@@ -16,6 +16,19 @@ def database():
     return Path.home()/"Library/Application Support/LucyTop/Lazy/baseline.sqlite3"
 
 
+def private(path):
+    """Create or tighten a data file to owner-only. SQLite copies the mode to -wal and -shm."""
+    if not path.exists():
+        os.close(os.open(path,os.O_CREAT|os.O_WRONLY,0o600))
+    for item in (path,path.with_name(path.name+"-wal"),path.with_name(path.name+"-shm")):
+        try:
+            if item.exists() and not item.is_symlink() and item.stat().st_mode & 0o077:
+                os.chmod(item,0o600)
+        except OSError:
+            pass
+    return path
+
+
 @contextmanager
 def connect(catalog=False):
     path=database().with_name("catalog.sqlite3") if catalog else database()
@@ -23,6 +36,7 @@ def connect(catalog=False):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if root.is_symlink() or root.stat().st_uid!=os.getuid() or root.stat().st_mode & 0o077 or path.is_symlink():
         raise PermissionError("Expected private Lazy directory")
+    private(path)
     with closing(sqlite3.connect(path,timeout=2)) as db:
         db.row_factory=sqlite3.Row
         # Two fresh panes may try to switch an empty database to WAL at once.

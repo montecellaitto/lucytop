@@ -12,15 +12,17 @@ zmodload zsh/datetime
 typeset -g _lazy_pending='' _lazy_started='' _lazy_usercmd=''
 typeset -g _lazy_prompt='%F{cyan}%n@%m%f %F{green}%~%f %# '
 typeset -g _lazy_review='%F{yellow}Review%f %~ %# '
-typeset -g _lazy_replying=0
+typeset -g _lazy_replying=${LUCY_REPLYING:-0}
+[[ -n $LUCY_RESTORED ]] && print -r -- $'\e[2;37m'"$LUCY_RESTORED"$'\e[0m'
+unset LUCY_REPLYING LUCY_RESTORED
 _lazy_input_prompt() {
     if (( _lazy_replying )) && [[ $_lazy_mode == on ]]; then
-        PROMPT='%F{cyan}Reply%f %# '
+        PROMPT='%F{cyan}Reply ›%f '
     else
         PROMPT=$_lazy_prompt
     fi
 }
-PROMPT=$_lazy_prompt
+_lazy_input_prompt
 _lazy_preexec() {
     [[ $_lazy_mode == on && ! $1 =~ '^[[:space:]]*lazy([[:space:]]|$)' ]] || return
     _lazy_started=$SECONDS
@@ -53,6 +55,11 @@ lazy optimize
 lazy optimize list
 lazy optimize show | apply | rollback ID
 optimize sage
+lazy route <line>   Show how a line would be handled
+lazy doctor         Check Python, Claude, tmux and data files
+? <question>        Ask Lazy
+?? <task>           Have Lazy write a command for you to edit
+Alt-Enter           Run the line exactly as typed
 Ctrl-T  Add advice while Claude works
 Ctrl-L  Activity feed
 Ctrl-G  Clear session context
@@ -84,7 +91,8 @@ Ctrl-R  Search history%f'
             return ;;
         on|activate) _lazy_mode=on ;;
         off|deactivate) _lazy_mode=off ;;
-        status|'') ;;
+        status|'') print -r -- "Lazy is $_lazy_mode"; "$LUCY_PYTHON" "$LUCY_HELPER" --status; return ;;
+        route\ *|doctor|--version|--help) "$LUCY_PYTHON" "${LUCY_HELPER:h}/lazy" "$@"; return ;;
         *) print 'Usage: lazy on | off | status | optimize | machine [refresh|show] | timings [summary] | catalog | comment <text>'; return 2 ;;
     esac
     print -r -- "$_lazy_mode" >| "$LUCY_SESSION/mode"
@@ -130,13 +138,16 @@ _lazy_accept() {
         zle reset-prompt
         return
     fi
-    if [[ $_lazy_mode == off || -z ${BUFFER//[[:space:]]/} || $BUFFER =~ '^[[:space:]]*lazy([[:space:]]|$)' ]]; then
+    if [[ $_lazy_mode == off || -z ${BUFFER//[[:space:]]/} || $BUFFER =~ '^[[:space:]]*lazy([[:space:]]|$)' \
+          || $BUFFER =~ '^[[:space:]]*(exit|logout)[[:space:]]*$' ]]; then
         zle .accept-line
         return
     fi
     zle -I
     printf '\033]777;%sS\a' "$LUCY_MARK"
-    answer=$("$LUCY_PYTHON" "$LUCY_HELPER" "${draft_args[@]}" <<< "$BUFFER")
+    local first_kind
+    first_kind=$(whence -w -- "${${(z)BUFFER}[1]}" 2>/dev/null)
+    answer=$(LUCY_FIRST_KIND=${first_kind##*: } "$LUCY_PYTHON" "$LUCY_HELPER" "${draft_args[@]}" <<< "$BUFFER")
     local rc=$?
     if (( rc == 10 )) && [[ -z $answer ]]; then
         zle reset-prompt
@@ -151,10 +162,15 @@ _lazy_accept() {
     fi
     # Discard queued keystrokes before displaying the proposed command.
     "$LUCY_PYTHON" -c 'import termios; termios.tcflush(0,termios.TCIFLUSH)' </dev/tty 2>/dev/null || true
-    if (( rc == 12 )); then
+    if (( rc == 13 )); then
+        # Timed out, failed or cancelled: keep the line and any pending question.
+        printf '\r\033[2K\033[33m%s\033[0m\n' "$answer"
+        CURSOR=${#BUFFER}
+        _lazy_input_prompt
+    elif (( rc == 12 )); then
         _lazy_replying=1
         BUFFER=''
-        printf '\r\033[2K%s\n' "$answer"
+        printf '\r\033[2K\033[1;36m%s\033[0m\n\033[2;37m%s\033[0m\n' "$answer" 'Type your answer. Alt-Enter runs a shell command instead. Ctrl-G drops the question.'
         _lazy_input_prompt
     elif (( rc == 0 )) && [[ -n $answer && $answer != *$'\n'* ]]; then
         _lazy_replying=0
@@ -162,6 +178,8 @@ _lazy_accept() {
         PROMPT=$_lazy_review
         BUFFER=$answer
         CURSOR=${#BUFFER}
+        # Nothing was printed, so repaint the prompt to show Review.
+        zle reset-prompt
     else
         printf '\r\033[2K%s\n' "${answer:-No proposal returned.}"
         if (( rc == 1 )); then
@@ -170,8 +188,8 @@ _lazy_accept() {
             _lazy_input_prompt
         fi
     fi
-    zle reset-prompt
-    zle -R
+    # No reset-prompt here: after zle -I, zle redraws the prompt below the output by itself.
+    # Forcing a redraw moved the cursor up one line and erased Lazy's answer.
     printf '\033]777;%sD\a' "$LUCY_MARK"
 }
 _lazy_clear() {
@@ -193,11 +211,22 @@ _lazy_feed() {
 }
 add-zsh-hook preexec _lazy_preexec
 add-zsh-hook precmd _lazy_precmd
+_lazy_literal() {
+    # A proposal under review keeps the normal approval guard.
+    if [[ -n $_lazy_pending ]]; then
+        zle _lazy_accept
+        return
+    fi
+    zle .accept-line
+}
 zle -N _lazy_accept
+zle -N _lazy_literal
 zle -N _lazy_clear
 zle -N _lazy_feed
 bindkey '^M' _lazy_accept
 bindkey '^J' _lazy_accept
+bindkey '^[^M' _lazy_literal
+bindkey '^[^J' _lazy_literal
 bindkey '^G' _lazy_clear
 bindkey '^L' _lazy_feed
 if [[ -n $TMUX ]]; then

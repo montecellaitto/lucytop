@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Lucy top — read-only macOS process and socket monitor."""
 if __name__ == "__main__":
+    from lucy_python import ensure
+    ensure(__file__)
     from lucy_account import use_invoking_account
     use_invoking_account()
 
@@ -139,7 +141,8 @@ def ensure_tmux_path():
                 break
 
 
-MAIN = ["tmux", "-L", "lucytop-main", "-f", "/dev/null"]
+SOCKET = os.environ.get("LUCYTOP_SOCKET") or "lucytop-main"
+MAIN = ["tmux", "-L", SOCKET, "-f", "/dev/null"]
 
 
 def main_call(*args):
@@ -215,34 +218,54 @@ def bottom_bar(compact):
         return
     buttons = [("quit","Q Quit","Quit","confirm-before -p 'Close LucyTop, Terminal, Claude and Lazy Terminal? (y/n)' 'kill-session -t main'")]
     for key,label,short in [("Home","F2 Dashboard","F2 Home"),("T","F3 Terminal","F3 Sh"),("Logs","F7 System Logs","F7 Logs"),
-                            ("C","F4 Claude","F4 AI"),("B","F5 Lazy","F5 Lazy"),("Rail","F6 Machine","F6")]:
+                            ("C","F4 Claude","F4 AI"),("B","F5 Lazy","F5 Lazy"),("Rail","F6 Machine","F6 Rail")]:
         target=panes[key]
         if not target.startswith("%"):
             continue
         action=f"select-window -t main:LucyTop ; select-pane -t {target}"
         buttons.append((key,label,short,action))
-    for key,label in [("L","Logs"),("H","Tree"),("I","Inspect"),("V","View"),("R","Refresh"),("P","Pause/Play"),("M","Monitor"),("D","Report"),("?","Help")]:
-        action=f"select-window -t main:LucyTop ; select-pane -t {home} ; send-keys -t {home} -l '{key}'"
-        buttons.append(("help" if key=="?" else key,key+" "+label,key,action))
+    for key,label,short in [("L","Logs","Logs"),("H","Tree","Tree"),("I","Inspect","Insp"),("V","View","View"),("R","Refresh","Run"),
+                            ("P","Pause/Play","Pause"),("M","Monitor","Mon"),("D","Report","Rpt"),("?","Help","Help")]:
+        typed=shlex.join(["send-keys","-t",home,"-l",key])
+        action=(f"select-window -t main:LucyTop ; select-pane -t {home} ; "
+                +shlex.join(["if-shell","-F","-t",home,"#{!=:#{@lucy_busy},1}",typed]))
+        buttons.append(("help" if key=="?" else key,key+" "+label,key+" "+short,action))
     buttons.append(("zoom","Zoom","Zoom","resize-pane -Z"))
     buttons.append(("detach","Detach","Detach","detach-client"))
-    def render(short):
-        return " ".join("#[range=user|"+key+",bold,fg=colour232,bg="+
-                        ("colour210" if key=="quit" else "colour81" if key in panes else "colour252")+
-                        "] "+(brief if short else label)+" #[norange,default]"
-                        for key,label,brief,_ in buttons)
+    tiers=status_tiers(buttons)
     main_call("set-option","-t","main","status-position","bottom")
     main_call("set-option","-t","main","status","on")
     main_call("set-option","-t","main","status-style","bg=colour234,fg=colour252")
-    # Store the two styles separately so their colour commas stay outside conditionals.
-    for name,short in (("short",True),("long",False)):
-        main_call("set-option","-t","main","@bar_"+name,render(short))
-    main_call("set-option","-t","main","status-format[0]",
-              "#{?#{>=:#{client_width},148},#{E:@bar_long},#{E:@bar_short}}")
+    # Store the styles separately so their colour commas stay outside conditionals.
+    for name,(_,bar) in tiers.items():
+        main_call("set-option","-t","main","@bar_"+name,bar)
+    main_call("set-option","-t","main","status-format[0]",status_format(tiers))
     commands=[]
     for key,_,_,action in buttons:
         commands.append(shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+key+"}",action]))
     main_call("bind-key","-n","MouseDown1Status"," ; ".join(commands))
+
+
+# Buttons dropped first from the narrowest status bar.
+TINY_DROP=("detach","V","R","P","I","H","D")
+
+
+def status_tiers(buttons):
+    """Return {name: (visible width, tmux markup)} for the long, short and tiny bars."""
+    def render(items,short):
+        texts=[(key,brief if short else label) for key,label,brief,_ in items]
+        markup=" ".join("#[range=user|"+key+",bold,fg=colour232,bg="+
+                        ("colour210" if key=="quit" else "colour81" if key in ("Home","T","Logs","C","B","Rail") else "colour252")+
+                        "] "+text+" #[norange,default]" for key,text in texts)
+        return sum(len(text)+2 for _,text in texts)+max(0,len(texts)-1),markup
+    return {"long":render(buttons,False),"short":render(buttons,True),
+            "tiny":render([b for b in buttons if b[0] not in TINY_DROP],True)}
+
+
+def status_format(tiers):
+    # Numeric comparison (e|>=); a plain >= compares the widths as strings.
+    return ("#{?#{e|>=:#{client_width},"+str(tiers["long"][0])+"},#{E:@bar_long},"
+            "#{?#{e|>=:#{client_width},"+str(tiers["short"][0])+"},#{E:@bar_short},#{E:@bar_tiny}}}")
 
 
 def claude_command():
@@ -268,7 +291,7 @@ def restore_main():
     if main_call("display-message","-p","-t",first,"#{window_zoomed_flag}")=="1":
         main_call("resize-pane","-Z","-t",first)
     found={}
-    for key,shortcut in (("Home","F2"),("T","Terminal     F3"),("Logs","F7"),("C","F4"),("B","F5"),("Rail","F6"),("feed","Activity Feed"),("header","Lazy Terminal   ·")):
+    for key,shortcut in (("Home","F2"),("T","Terminal     F3"),("Logs","F7"),("C","F4"),("B","F5"),("Rail","F6"),("feed","Activity Feed"),("header","·   F5")):
         saved=option(key)
         current=saved if saved in panes and not (key=="T" and "System Logs" in panes[saved][1]) else next((p for p,(_,title) in panes.items()
             if (shortcut in title or key=="T" and title.startswith("Terminal ")) and (key=="header" or "·" not in title)),"")
@@ -338,7 +361,7 @@ def reflow_main(width,height,reattach=False):
             header=main_call("split-window","-d","-b","-v","-l",str(n),"-t",lazy,"-P","-F","#{pane_id}",
                              sys.executable,os.path.abspath(lazy_header.__file__),folder or "-",lazy)
             main_call("set-option","-t","main","@lucy_header",header)
-            main_call("set-option","-p","-t",header,"@lucy_title","Lazy Terminal   ·   F5")
+            main_call("set-option","-p","-t",header,"@lucy_title","Lazy   ·   F5")
     size_main(width,height,rail,lazy,terminal,feed,header,get("Logs"))
 
 
@@ -349,7 +372,8 @@ def size_main(width,height,rail,lazy,terminal,feed,header,logs=""):
     left=rail_width(width)
     log_width = 0
     if logs:
-        left = min(left,max(8,width//6))
+        # Below ~22 columns the rail wraps one word per line; keep it usable.
+        left = min(left,max(22,width//6))
         right = min(right,max(12,width//4))
         log_width = max(10,width//5)
     center=max(5,(width-left-right-log_width-3-bool(logs))//2)
@@ -380,19 +404,33 @@ def resize_current():
     fields=main_call("display-message","-p","-t","main:LucyTop",
                      "#{window_width}|#{window_height}|#{window_zoomed_flag}|"
                      "#{@lucy_Rail}|#{@lucy_B}|#{@lucy_T}|#{@lucy_feed}|#{@lucy_header}|#{@lucy_Logs}").split("|")
-    if len(fields) not in (8,9) or fields[2]!="0" or not all(fields[3:6]):
+    if len(fields) not in (8,9) or not all(fields[3:6]):
         return
+    if fields[2]!="0":
+        # Zoomed: the layout hook re-runs this once the pane is unzoomed.
+        main_call("set-option","-t","main","@lucy_resize_pending","1")
+        return
+    main_call("set-option","-u","-t","main","@lucy_resize_pending")
     size_main(int(fields[0]),int(fields[1])+1,*fields[3:])
 
 
 def install_resize_hook():
     # Coalesce drag events: only start Python if this is still the latest size.
-    tmux=shlex.join([shutil.which("tmux") or "tmux","-L","lucytop-main"])
-    launch=shlex.join([sys.executable,os.path.abspath(__file__),"--resize-main"])
+    tmux=shlex.join([shutil.which("tmux") or "tmux","-L",SOCKET])
+    launch=shlex.join(["/usr/bin/env","LUCYTOP_SOCKET="+SOCKET,sys.executable,os.path.abspath(__file__),"--resize-main"])
     command=('sleep 0.12; current=$('+tmux+' display-message -p -t main:LucyTop '
              '"##{window_width}x##{window_height}"); '
              '[ "$current" = "#{window_width}x#{window_height}" ] || exit 0; exec '+launch)
     main_call("set-hook","-t","main","window-resized[71]","run-shell -b "+shlex.quote(command))
+    main_call("set-hook","-t","main","window-layout-changed[71]",unzoom_hook(command))
+
+
+def unzoom_hook(command):
+    # A resize while zoomed is deferred. Re-run it once on unzoom. The flag is
+    # cleared before sizing, so the panes size_main moves cannot loop.
+    ready="#{&&:#{@lucy_resize_pending},#{==:#{window_zoomed_flag},0}}"
+    then="set-option -u -t main @lucy_resize_pending ; run-shell -b "+shlex.quote(command)
+    return "if-shell -F "+shlex.quote(ready)+" "+shlex.quote(then)
 
 
 
@@ -602,7 +640,10 @@ def open_view(screen, args, key):
             error = main_focus(dest)
             if not error:
                 pane = main_call("show-options","-qv","-t","main","@lucy_"+dest)
-                main_call("send-keys","-t",pane,"-l",key)
+                # Only type the key into the dashboard grid, not into an open
+                # inspector, search, log or monitor view.
+                if main_call("show-options","-pqv","-t",pane,"@lucy_busy")!="1":
+                    main_call("send-keys","-t",pane,"-l",key)
             return error
         except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
             return str(exc)
@@ -648,6 +689,7 @@ def open_view(screen, args, key):
 
 
 def monitor(screen, args):
+    from lucy_layout import fit
     embedded = getattr(args,"embedded",False)
     colors = [0]*7
     if c.has_colors() and c.COLORS >= 8 and c.COLOR_PAIRS >= 7 and "NO_COLOR" not in os.environ:
@@ -670,7 +712,9 @@ def monitor(screen, args):
         pass
     view, query, interval = args.view, args.filter, args.interval
     confirm_quit = False
-    previous = "ports"
+    # Report opened directly (D) goes back to the caller, not to Ports.
+    previous = None if embedded and view == "report" else "ports"
+    entry = view
     paused = False
     editor = None
     cache, buttons = {}, []
@@ -684,7 +728,7 @@ def monitor(screen, args):
 
     def put(y, x, value, style=0):
         if 0 <= y < height and 0 <= x < width - 1:
-            screen.addnstr(y, x, value, width - x - 1, style)
+            screen.addnstr(y, x, fit(value, width - x - 1), width - x - 1, style)
 
     try:
         os.write(1, b"\x1b[?1000h\x1b[?1006h")
@@ -733,7 +777,7 @@ def monitor(screen, args):
                 buttons.append((0, x, x+len(label)+2, action))
                 x += len(label)+3
             mode = "SNAPSHOT" if view=="report" else ("PAUSED" if paused else f"LIVE {interval:g}s")
-            put(1, 0, f"Lucy {index+1 if rows else 0}/{len(rows)}  {stamp}  {mode}  {len(rows)}/{len(data)}  filter {query or '—'}", yellow if paused else green)
+            put(1, 0, f"Lucy {index+1 if rows else 0}/{len(rows)}  {stamp}  {mode}  {len(rows)}/{len(data)}  filter {query or '—'}"+(f"  →+{offset}" if offset else ""), yellow if paused else green)
             headers = VIEWS[view]
             sizes = [min(256, max([len(h)+2]+[len(r[i]) for r in rows]))+2
                      for i,h in enumerate(headers)]
@@ -767,17 +811,18 @@ def monitor(screen, args):
                     put(height-2,x,label,(red if action=="Q" else cyan) | c.A_REVERSE)
                     buttons.append((height-2,x,x+len(label),action))
                     x += len(label)+1
-            else:
+            elif not embedded:
                 put(height-2,0,message or {"report":"[ ] section   r refresh snapshot   b back","ports":"TCP listeners and UDP sockets visible to your account",
                 "services":"Running jobs in your launchctl domain","processes":"Processes visible to ps"}[view])
             if embedded and editor is None:
                 x=0
-                for label,action in [(" Q Quit ","Q"),(" Esc Back ","\x1b"),(" R Refresh ","R"),(" D Report ","D"),(" M Monitor ","M")]:
+                put(height-2,0," "*max(0,width-1))
+                for label,action in [(" Esc Back ","\x1b"),(" R Refresh ","R"),(" D Report ","D"),(" M Monitor ","M")]:
                     put(height-2,x,label,cyan | c.A_REVERSE)
                     buttons.append((height-2,x,x+len(label),action))
                     x+=len(label)+1
             put(height-1,0,editor+"_" if editor is not None else message or
-                ("[ ] section  r refresh  / filter  b back" if view=="report" else "› click / Enter inspect PID   H tree   / filter   ↑↓ move   Q quit"),accent | c.A_REVERSE)
+                ("[ ] section  r refresh  / filter  b back" if view=="report" else "› click / Enter inspect PID   H tree   / filter   ↑↓ move   "+("Esc back" if embedded else "Q quit")),accent | c.A_REVERSE)
             screen.refresh()
             try:
                 key = read_key(screen)
@@ -851,13 +896,16 @@ def monitor(screen, args):
                 import lucy_explorer
                 result=lucy_explorer.explore(screen,read_key,"tree:" if key=="H" else "pid:"+selected[0])
                 screen.clear()
-                if result!="quit":
+                if result!="quit" or embedded:
                     continue
                 key="Q"
+            # Inside LucyTop, Esc, q, Q and Backspace go back; the key that opened
+            # this view (M or D) closes it again.
+            if embedded and (key in ("q","Q","\x1b",c.KEY_BACKSPACE,"\x7f","\b") or
+                             key==("D" if entry=="report" else "M") and (view=="report")==(entry=="report")):
+                return
             if not args.dashboard_pane and key=="Q":
                 return "quit"
-            if embedded and key in ("q","\x1b"):
-                return
             if key in ("R","P","D","M") and not args.dashboard_pane:
                 key={"R":"r","P":" ","D":"4","M":"1"}[key]
             if args.dashboard_pane and key == "Q":
@@ -892,6 +940,8 @@ def monitor(screen, args):
             if view=="report" and key in ("s","d"," "):
                 continue
             if key=="b" and view=="report":
+                if previous is None:
+                    return
                 key = str(list(VIEWS).index(previous)+1)
             if key in ("1","2","3","4"):
                 if key=="4" and view!="report":

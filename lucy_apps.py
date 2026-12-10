@@ -44,7 +44,7 @@ def collect(apps,rows,read,argv,task):
             if app.get("path"):
                 bundles[app["path"]]=roots[pid]
     panes={}
-    for server in (["tmux"],["tmux","-L","lucytop-main"]):
+    for server in (["tmux"],["tmux","-L",os.environ.get("LUCYTOP_SOCKET") or "lucytop-main"]):
         for line in read(*server,"list-panes","-a","-F","#{pane_pid} #{session_name}:#{window_index}.#{pane_index}").splitlines():
             pid,_,title=line.partition(" ")
             if pid.isdigit() and title:

@@ -135,7 +135,8 @@ def build(requested=None):
     root.mkdir(parents=True,mode=0o700,exist_ok=True)
     if root.is_symlink() or root.stat().st_uid!=os.getuid() or root.stat().st_mode & 0o077:
         raise PermissionError("Expected private Lazy directory")
-    with (root/"machine.lock").open("a") as lock:
+    from lazy_baseline import private
+    with private(root/"machine.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         stamp=root/"machine.started"
         if requested and target.exists() and stamp.exists() and stamp.stat().st_mtime_ns>=requested:

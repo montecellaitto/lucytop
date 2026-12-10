@@ -245,9 +245,11 @@ def tables(rows,events=(),seen=None):
 def format_table(headers,records,width):
     """Keep identity columns together, moving secondary fields to indented lines."""
     width=max(1,width)
-    sizes=[max(len(h),min(34,max((len(r[i]) for r in records),default=0))) for i,h in enumerate(headers)]
+    longest=[max((len(r[i]) for r in records),default=0) for i in range(len(headers))]
+    sizes=[max(len(h),min(34,longest[i])) for i,h in enumerate(headers)]
+    # Secondary columns keep short words such as "inactive" whole.
     minimum=[max(len(h),{"Hardware MAC":17,"Current MAC":17,"MAC":17,"IP":12,"Job":16,"Process":10,"User":9,"When (local)":15,
-                         "Meaning":17,"Basic function":17,"Value":12}.get(h,6)) for h in headers]
+                         "Meaning":17,"Basic function":17,"Value":12}.get(h,max(6,min(8,longest[i])))) for i,h in enumerate(headers)]
     sizes=[max(a,b) for a,b in zip(sizes,minimum)]
     n=len(headers)
     while n>1 and sum(minimum[:n])+2*(n-1)>width:
