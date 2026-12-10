@@ -6,6 +6,7 @@ if __name__ == "__main__":
 
 import argparse
 import lucy_config
+import lucy_panes
 import curses as c
 import os
 import subprocess
@@ -198,10 +199,10 @@ def add_lazy(width,height):
         flags = ["-f"]
         size = str(right)
         pane = main_call("split-window","-d",*flags,"-h","-l",size,"-P","-F","#{pane_id}",
-                         "-t",root,"/usr/bin/env","LUCY_DASHBOARD=1",sys.executable,os.path.abspath(__file__),"--lazy")
+                         "-t",root,*pane_command("B"))
         main_call("set-option","-t","main","@lucy_B",pane)
     elif main_call("show-options","-pqv","-t",pane,"@lucy_title").startswith("btop "):
-        main_call("respawn-pane","-k","-t",pane,"/usr/bin/env","LUCY_DASHBOARD=1",sys.executable,os.path.abspath(__file__),"--lazy")
+        main_call("respawn-pane","-k","-t",pane,*pane_command("B"))
     elif main_call("display-message","-p","-t",pane,"#{pane_dead}")=="1":
         main_call("respawn-pane","-t",pane)
     main_call("set-option","-p","-t",pane,"@lucy_title","Lazy Terminal     F5")
@@ -215,7 +216,7 @@ def bottom_bar(compact):
     if not home.startswith("%"):
         return
     buttons = [("quit","Q Quit","Quit","confirm-before -p 'Close LucyTop, Terminal, Claude and Lazy Terminal? (y/n)' 'kill-session -t main'")]
-    for key,label,short in [("Home","F2 Dashboard","F2 Home"),("T","F3 Terminal","F3 Sh"),("Logs","F7 System Logs","F7 Logs"),
+    for key,label,short in [("Home","F2 Dashboard","F2 Home"),("T","F3 LucyTop Claude","F3 Claude"),("Logs","F7 System Logs","F7 Logs"),
                             ("C","F4 Claude","F4 AI"),("B","F5 Lazy","F5 Lazy"),("Rail","F6 Machine","F6")]:
         target=panes[key]
         if not target.startswith("%"):
@@ -246,15 +247,31 @@ def bottom_bar(compact):
     main_call("bind-key","-n","MouseDown1Status"," ; ".join(commands))
 
 
+REPO = os.path.dirname(os.path.abspath(__file__))
+NO_CLAUDE = ["/bin/zsh","-c","echo 'Claude Code unavailable. Opening Zsh.'; exec /bin/zsh -l"]
+
+
 def claude_command():
-    cli=lucy_config.claude_cli()
-    if cli:
-        return ["/bin/zsh","-c",'exec "$1"', "lucytop",cli],"Claude Code     F4"
-    return ["/bin/zsh","-c","echo 'Claude Code unavailable. Opening Zsh.'; exec /bin/zsh -l"],"Zsh     Claude unavailable"
+    return lucy_panes.claude_argv("C") or NO_CLAUDE,"Claude Code     F4"
+
+
+def lucy_claude_command():
+    return lucy_panes.claude_argv("T") or NO_CLAUDE,"LucyTop Claude     F3"
+
+
+def pane_command(key):
+    """The usual command of each main-layout pane. Lazy owns its feed and header panes."""
+    if key in ("T","C"):
+        return (lucy_claude_command if key=="T" else claude_command)()[0]
+    here = os.path.abspath(__file__)
+    return {"Home":[sys.executable,here,"--overview","--main-pane"],
+            "Rail":[sys.executable,here,"--overview","--main-pane","--rail"],
+            "Logs":[sys.executable,here,"--system-log-pane"],
+            "B":["/usr/bin/env","LUCY_DASHBOARD=1",sys.executable,here,"--lazy"]}[key]
 
 
 def restore_main():
-    """Recover the saved layout without replacing a live terminal."""
+    """Recover the saved layout. Live persistent panes are kept; the others restart fresh."""
     records=main_call("list-panes","-t","main:LucyTop","-F","#{pane_id} #{pane_dead} #{@lucy_title}")
     panes={}
     for line in records.splitlines():
@@ -269,10 +286,11 @@ def restore_main():
     if main_call("display-message","-p","-t",first,"#{window_zoomed_flag}")=="1":
         main_call("resize-pane","-Z","-t",first)
     found={}
-    for key,shortcut in (("Home","F2"),("T","Terminal     F3"),("Logs","F7"),("C","F4"),("B","F5"),("Rail","F6"),("feed","Activity Feed"),("header","Lazy Terminal   ·")):
+    for key,shortcut in (("Home","F2"),("T","LucyTop Claude"),("Logs","F7"),("C","F4"),("B","F5"),("Rail","F6"),("feed","Activity Feed"),("header","Lazy Terminal   ·")):
         saved=option(key)
         current=saved if saved in panes and not (key=="T" and "System Logs" in panes[saved][1]) else next((p for p,(_,title) in panes.items()
-            if (shortcut in title or key=="T" and title.startswith("Terminal ")) and (key=="header" or "·" not in title)),"")
+            if ((title.startswith(shortcut) or title.startswith("Terminal ")) if key=="T" else shortcut in title)
+            and (key=="header" or "·" not in title)),"")
         if current!=saved:
             main_call("set-option","-t","main","@lucy_"+key,current)
         found[key]=current
@@ -284,13 +302,23 @@ def restore_main():
             else:
                 main_call("kill-pane","-t",panel)
                 main_call("set-option","-u","-t","main","@lucy_"+part)
-    command,title=claude_command()
-    for key,label,cmd in (("Home","LucyTop     F2",[sys.executable,os.path.abspath(__file__),"--overview","--main-pane"]),
-                          ("T","Terminal     F3",["/bin/zsh","-l"]),("C",title,command)):
+    labels={"Home":"LucyTop     F2","T":lucy_claude_command()[1],"C":claude_command()[1]}
+    for key in ("Home","T","C","Rail","Logs","B"):
         pane=found[key]
-        if pane:
-            if panes[pane][0]=="1":
-                main_call("respawn-pane","-t",pane,*cmd)
+        if not pane:
+            continue
+        dead,title=panes[pane]
+        where=["-c",REPO] if key=="T" else []
+        if key=="T" and title.startswith("Terminal "):
+            # A pre-F3-Claude session: replace its zsh once; the new title stops this matching again.
+            main_call("respawn-pane","-k",*where,"-t",pane,*pane_command(key))
+            main_call("set-option","-p","-t",pane,"@lucy_title",labels[key])
+        elif not lucy_panes.persistent(key):
+            main_call("respawn-pane","-k",*where,"-t",pane,*pane_command(key))
+        elif dead=="1":
+            main_call("respawn-pane",*where,"-t",pane,*pane_command(key))
+    for key in ("Home","T","C"):
+        if found[key]:
             continue
         if key=="Home":
             target=found["T"] or found["C"] or first
@@ -304,18 +332,22 @@ def restore_main():
         else:
             target=found["T"]
             flags=["-h","-l","50%"]
-        pane=main_call("split-window","-d",*flags,"-P","-F","#{pane_id}","-t",target,*cmd)
+        where=["-c",REPO] if key=="T" else []
+        pane=main_call("split-window","-d",*flags,*where,"-P","-F","#{pane_id}","-t",target,*pane_command(key))
         main_call("set-option","-t","main","@lucy_"+key,pane)
-        main_call("set-option","-p","-t",pane,"@lucy_title",label)
+        main_call("set-option","-p","-t",pane,"@lucy_title",labels[key])
         found[key]=pane
     return found["Home"]
 
 
-def reflow_main(width,height,reattach=False):
-    """Move existing tmux panes without restarting the processes inside them."""
+def reflow_main(width,height,reattach=False,companions=True):
+    """Move existing tmux panes without restarting the processes inside them.
+    companions=False: a freshly respawned Lazy is recreating its own feed and header."""
     def get(key):
         return main_call("show-options","-qv","-t","main","@lucy_"+key)
     root,rail,lazy,terminal,feed,header=map(get,("Home","Rail","B","T","feed","header"))
+    if not companions:
+        feed=header=""
     if not all(p.startswith("%") for p in (root,rail,lazy,terminal)):
         return
     _,_,right,bottom=main_geometry(width,height)
@@ -326,7 +358,7 @@ def reflow_main(width,height,reattach=False):
         folder=main_call("show-options","-pqv","-t",lazy,"@lucy_session_dir")
         if feed:
             main_call("move-pane","-d","-v","-l",str(max(2,height//7)),"-s",feed,"-t",lazy)
-        elif folder and os.path.isfile(os.path.join(folder,"activity.log")):
+        elif companions and folder and os.path.isfile(os.path.join(folder,"activity.log")):
             feed=main_call("split-window","-d","-v","-l","14%","-t",lazy,"-P","-F","#{pane_id}",
                            "tail","-n",str(lucy_config.get("limits.feed_tail")),"-F",os.path.join(folder,"activity.log"))
             main_call("set-option","-t","main","@lucy_feed",feed)
@@ -335,7 +367,7 @@ def reflow_main(width,height,reattach=False):
         n=lazy_header.banner_height(right,height-4-max(2,height//7))
         if header:
             main_call("move-pane","-d","-b","-v","-l",str(n),"-s",header,"-t",lazy)
-        elif height>=15:
+        elif companions and height>=15:
             header=main_call("split-window","-d","-b","-v","-l",str(n),"-t",lazy,"-P","-F","#{pane_id}",
                              sys.executable,os.path.abspath(lazy_header.__file__),folder or "-",lazy)
             main_call("set-option","-t","main","@lucy_header",header)
@@ -407,8 +439,7 @@ def main_page():
         if any(x in probe.stderr.lower() for x in ("permission denied","operation not permitted")):
             raise RuntimeError(probe.stderr.strip())
         root = main_call("new-session","-d","-P","-F","#{pane_id}","-s","main","-n","LucyTop",
-                         "-x",str(max(60,size.columns)),"-y",str(max(24,size.lines)),
-                         sys.executable,os.path.abspath(__file__),"--overview","--main-pane")
+                         "-x",str(max(60,size.columns)),"-y",str(max(24,size.lines)),*pane_command("Home"))
         if not root.startswith("%"):
             raise RuntimeError("tmux did not return the dashboard pane ID")
         try:
@@ -420,13 +451,14 @@ def main_page():
                 "remain-on-exit":"on",
             }.items():
                 main_call("set-option","-g",option,value)
-            def split(target,direction,percent,*cmd):
+            def split(target,direction,percent,*cmd,cwd=os.getcwd()):
                 return main_call("split-window","-d",direction,"-l",percent,"-P","-F","#{pane_id}",
-                                 "-c",os.getcwd(),"-t",target,*cmd)
-            shell = split(root,"-v",str(bottom),"/bin/zsh","-l")
+                                 "-c",cwd,"-t",target,*cmd)
+            command,lucy_title=lucy_claude_command()
+            lucy = split(root,"-v",str(bottom),*command,cwd=REPO)
             command,claude_title=claude_command()
-            claude = split(shell,"-h","50%",*command)
-            for key,pane,title in [("Home",root,"LucyTop     F2"),("T",shell,"Terminal     F3"),
+            claude = split(lucy,"-h","50%",*command)
+            for key,pane,title in [("Home",root,"LucyTop     F2"),("T",lucy,lucy_title),
                                    ("C",claude,claude_title)]:
                 main_call("set-option","-t","main","@lucy_"+key,pane)
                 main_call("set-option","-p","-t",pane,"@lucy_title",title)
@@ -440,14 +472,13 @@ def main_page():
     rail_size = str(rail_width(size.columns))
     if not rail:
         rail = main_call("split-window","-d","-f","-b","-h","-l",rail_size,
-                         "-P","-F","#{pane_id}","-t",root,sys.executable,
-                         os.path.abspath(__file__),"--overview","--main-pane","--rail")
+                         "-P","-F","#{pane_id}","-t",root,*pane_command("Rail"))
         main_call("set-option","-t","main","@lucy_Rail",rail)
         main_call("set-option","-p","-t",rail,"@lucy_title","System   F6")
     elif main_call("display-message","-p","-t",rail,"#{pane_dead}")=="1":
         main_call("respawn-pane","-t",rail)
     logs = main_call("show-options","-qv","-t","main","@lucy_Logs")
-    log_cmd = [sys.executable,os.path.abspath(__file__),"--system-log-pane"]
+    log_cmd = pane_command("Logs")
     if not logs:
         logs = main_call("split-window","-d","-h","-l","50%","-P","-F","#{pane_id}","-t",rail,*log_cmd)
         main_call("set-option","-t","main","@lucy_Logs",logs)
@@ -461,9 +492,11 @@ def main_page():
     main_call("set-option","-t","main","@lucy_compact","1" if compact else "0")
     already=main_call("show-options","-qv","-t","main","@lucy_B")
     live=bool(already) and main_call("display-message","-p","-t",already,"#{pane_dead}")!="1"
+    # On reattach restore_main restarted a non-persistent Lazy, which recreates its own feed and header.
+    fresh=not probe.returncode and bool(already) and not lucy_panes.persistent("B")
     add_lazy(size.columns,size.lines)
     try:
-        reflow_main(size.columns,size.lines,live)
+        reflow_main(size.columns,size.lines,live,companions=not fresh)
     except RuntimeError as exc:
         print(f"Layout adjustment skipped: {exc}",file=sys.stderr)
     bind_focus("F6",rail,compact)
@@ -628,14 +661,15 @@ def open_view(screen, args, key):
                 c.init_pair(i,fg,bg)
     if args.dashboard_pane:
         return focus_pane("5" if key=="T" else "6").stderr.strip()
-    executable = "/bin/zsh" if key=="T" else lucy_config.claude_cli()
-    if not executable:
+    cli = lucy_config.claude_cli()
+    argv = lucy_panes.claude_argv("T") if key=="T" else [cli] if cli else None
+    if not argv:
         return "Claude Code unavailable"
     os.write(1,b"\x1b[?1006l\x1b[?1000l")
     c.def_prog_mode()
     c.endwin()
     try:
-        subprocess.run([executable,"-l"] if key=="T" else [executable])
+        subprocess.run(argv)
     except KeyboardInterrupt:
         pass
     except OSError as exc:

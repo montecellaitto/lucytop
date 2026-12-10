@@ -70,3 +70,10 @@ ui:
     clear: "clear"
     sort: "s"
     reverse: "d"
+panes:
+  Home: {persistent: false}
+  T: {persistent: true}
+  C: {persistent: true}
+  Rail: {persistent: false}
+  Logs: {persistent: false}
+  B: {persistent: false}

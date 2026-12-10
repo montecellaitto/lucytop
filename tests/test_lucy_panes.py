@@ -1,0 +1,129 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from unittest import mock
+
+import lucy_config
+import lucy_mcp
+import lucy_panes
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.data = Path(self.tmp.name)/"data"
+        patcher = mock.patch.object(lucy_config, "data_dir", return_value=self.data)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def saved(self):
+        return json.loads((self.data/"claude_sessions.json").read_text())
+
+    def test_session_id_persists_across_calls(self):
+        first = lucy_panes.session_id("T")
+        self.assertEqual(str(uuid.UUID(first)), first)
+        self.assertEqual(lucy_panes.session_id("T"), first)
+        other = lucy_panes.session_id("C")
+        self.assertNotEqual(other, first)
+        fresh = lucy_panes.session_id("T", new=True)
+        self.assertNotEqual(fresh, first)
+        self.assertEqual(lucy_panes.session_id("T"), fresh)
+        self.assertEqual(self.saved(), {"T": fresh, "C": other})
+        self.assertEqual(sorted(p.name for p in self.data.iterdir() if p.suffix != ".lock"), ["claude_sessions.json"])
+
+    def test_corrupt_saved_id_is_replaced(self):
+        self.data.mkdir()
+        (self.data/"claude_sessions.json").write_text('{"T": "--dangerous"}')
+        self.assertEqual(str(uuid.UUID(lucy_panes.session_id("T"))), self.saved()["T"])
+
+    def fake_claude(self, resume_code):
+        home = Path(self.tmp.name)/"home"
+        bin_dir = home/".local/bin"
+        bin_dir.mkdir(parents=True)
+        log = Path(self.tmp.name)/"calls.log"
+        script = bin_dir/"claude"
+        script.write_text(f'#!/bin/sh\necho "$*" >> "{log}"\ncase "$1" in --resume) exit {resume_code};; esac\nexit 0\n')
+        script.chmod(0o755)
+        env = mock.patch.dict(os.environ, {"HOME": str(home), "PATH": "/usr/bin:/bin"})
+        env.start()
+        self.addCleanup(env.stop)
+        return log
+
+    def test_resume_failure_starts_new(self):
+        log = self.fake_claude(1)
+        old = lucy_panes.session_id("C")
+        self.assertEqual(lucy_panes.launch("C"), 0)
+        calls = log.read_text().splitlines()
+        new = self.saved()["C"]
+        self.assertNotEqual(new, old)
+        self.assertEqual(calls, [f"--resume {old}", f"--session-id {new}"])
+
+    def test_resume_success_keeps_id(self):
+        log = self.fake_claude(0)
+        old = lucy_panes.session_id("C")
+        self.assertEqual(lucy_panes.launch("C"), 0)
+        self.assertEqual(log.read_text().splitlines(), [f"--resume {old}"])
+        self.assertEqual(self.saved()["C"], old)
+
+    def test_first_launch_saves_new_id(self):
+        log = self.fake_claude(0)
+        self.assertEqual(lucy_panes.launch("C"), 0)
+        self.assertEqual(log.read_text().splitlines(), ["--session-id "+self.saved()["C"]])
+
+    def test_slow_resume_failure_is_returned(self):
+        log = self.fake_claude(3)
+        old = lucy_panes.session_id("C")
+        with mock.patch.object(lucy_panes.time, "monotonic", side_effect=[0.0, 6.0]):
+            self.assertEqual(lucy_panes.launch("C"), 3)
+        self.assertEqual(log.read_text().splitlines(), [f"--resume {old}"])
+        self.assertEqual(self.saved()["C"], old)
+
+    def test_nonpersistent_pane_starts_fresh(self):
+        log = self.fake_claude(0)
+        with mock.patch.object(lucy_panes, "persistent", return_value=False):
+            self.assertEqual(lucy_panes.launch("C"), 0)
+        self.assertEqual(log.read_text().splitlines(), [""])
+        self.assertFalse((self.data/"claude_sessions.json").exists())
+
+
+class ArgsTests(unittest.TestCase):
+    def test_claude_args_T_has_mcp_and_prompt(self):
+        args = lucy_panes.claude_args_for("T")
+        for flag in ("--mcp-config", "--append-system-prompt", "--allowedTools"):
+            self.assertIn(flag, args)
+        allowed = args[args.index("--allowedTools")+1].split(",")
+        self.assertNotIn("Bash", allowed)
+        self.assertNotIn("mcp__lucytop__run_tests", allowed)
+        self.assertEqual(allowed, ["mcp__lucytop__"+fn.__name__ for fn in lucy_mcp.TOOLS if fn is not lucy_mcp.run_tests])
+        self.assertEqual(args[-2], "--allowedTools")
+        server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lucytop"]
+        self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())]})
+        self.assertEqual(args[args.index("--append-system-prompt")+1], lucy_config.prompt("lucytop_claude"))
+        self.assertEqual(lucy_panes.claude_args_for("C"), [])
+
+    def test_claude_args_without_mcp(self):
+        with mock.patch.dict(sys.modules, {"mcp": None}):
+            args = lucy_panes.claude_args_for("T")
+        self.assertNotIn("--mcp-config", args)
+        self.assertIn("--append-system-prompt", args)
+
+    def test_claude_argv_is_wrapper(self):
+        with mock.patch.object(lucy_config, "claude_cli", return_value="/x/claude"):
+            self.assertEqual(lucy_panes.claude_argv("T"),
+                             [sys.executable, str(Path(lucy_panes.__file__).resolve()), "--launch", "T"])
+        with mock.patch.object(lucy_config, "claude_cli", return_value=None):
+            self.assertIsNone(lucy_panes.claude_argv("C"))
+
+    def test_persistent_defaults(self):
+        self.assertEqual({k: lucy_panes.persistent(k) for k in ("Home", "T", "C", "Rail", "Logs", "B")},
+                         {"Home": False, "T": True, "C": True, "Rail": False, "Logs": False, "B": False})
+
+    def test_prompt_mentions_tools_and_safety(self):
+        text = lucy_config.prompt("lucytop_claude")
+        for word in ("snapshot", "read_pane", "dashboard_key", "untrusted", "pytest tests/", "F3"):
+            self.assertIn(word, text)
