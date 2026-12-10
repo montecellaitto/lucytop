@@ -100,7 +100,7 @@ else:
 
 class NativeTerminalTests(unittest.TestCase):
     def test_output_excerpt(self):
-        self.assertEqual(lazy.output_excerpt(b"\x1b[31merror\x1b[0m\r\ntoken=abc"),"error\ntoken [redacted]")
+        self.assertEqual(lazy.output_excerpt(b"\x1b[31merror\x1b[0m\r\ntoken=abc"),"error\ntoken=[redacted]")
         self.assertNotIn("hidden",lazy.output_excerpt(b"\x1b[?1049hhidden"))
         excerpt=lazy.output_excerpt(b"start"+b"x"*9000+b"end")
         self.assertTrue(excerpt.endswith("end"))
@@ -367,3 +367,56 @@ else:
             lazy.event(folder,"Clear","Reset")
             lazy.event(folder,"Ask","current")
             self.assertEqual(len(lazy.recent_log(folder)),1)
+
+
+class SecretFilterTests(unittest.TestCase):
+    SECRETS={
+        "GITHUB_TOKEN=ghx1234567":"ghx1234567",
+        "export AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCY":"wJalrXUtnFEMI",
+        "DB_PASSWORD=hunter2":"hunter2",
+        "db.password = hunter2":"hunter2",
+        '{"token": "abc123def"}':"abc123def",
+        "'api_key': 'k-998877'":"k-998877",
+        "client_secret: s3cr3tvalue":"s3cr3tvalue",
+        "Authorization: Bearer eyJhbGciOi.payload.sig":"eyJhbGciOi",
+        "curl -H 'Authorization: Basic dXNlcjpwYXNz'":"dXNlcjpwYXNz",
+        "password hunter2":"hunter2",
+        "--password=hunter2":"hunter2",
+        "key AKIAIOSFODNN7EXAMPLE":"AKIAIOSFODNN7EXAMPLE",
+        "gho_abcdefghijklmnop":"abcdefghijklmnop",
+        "slack xoxb-1234-5678-abcdefgh":"abcdefgh",
+        "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl":"c2lnbmF0dXJl",
+        "git clone https://user:p4ssw0rd@github.com/x/y":"p4ssw0rd",
+        "postgres://admin:hunter2@db:5432/app":"hunter2",
+        "sk-ant-api03-abcdefghijkl":"abcdefghijkl",
+    }
+
+    def test_secrets_are_redacted(self):
+        for text,secret in self.SECRETS.items():
+            with self.subTest(text=text):
+                cleaned=lazy.clean(text)
+                self.assertNotIn(secret,cleaned)
+                self.assertIn("[redacted]",cleaned)
+
+    def test_variable_name_is_kept(self):
+        self.assertEqual(lazy.clean("GITHUB_TOKEN=abc123"),"GITHUB_TOKEN=[redacted]")
+        self.assertEqual(lazy.clean('{"token": "abc"}'),'{"token": "[redacted]"}')
+
+    def test_ordinary_text_is_untouched(self):
+        for text in ("tokens used: 1500","ls -la ~/.ssh","git push origin main",
+                     "Docker listening on 127.0.0.1:5432","the secret sauce is tests",
+                     "https://github.com/x/y","PID 123 tokenizer.py running"):
+            with self.subTest(text=text):
+                self.assertEqual(lazy.clean(text),text)
+
+    def test_redaction_is_idempotent(self):
+        for text in self.SECRETS:
+            with self.subTest(text=text):
+                once=lazy.clean(text)
+                self.assertEqual(lazy.clean(once),once)
+
+    def test_long_lines_stay_fast(self):
+        start=time.perf_counter()
+        for text in ("a"*9000,"a."*4500,"a:"*4500,"x=-"*3000):
+            lazy.clean(text)
+        self.assertLess(time.perf_counter()-start,0.1)
