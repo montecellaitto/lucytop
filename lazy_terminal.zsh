@@ -1,0 +1,223 @@
+# Private startup file for this interactive shell only.
+export ZDOTDIR="$LUCY_ORIGINAL_DOTDIR"
+[[ -r "$ZDOTDIR/.zshrc" ]] && source "$ZDOTDIR/.zshrc"
+if [[ -z $HISTFILE ]]; then
+    HISTFILE="$ZDOTDIR/.lucytop_history"
+    HISTSIZE=10000
+    SAVEHIST=9000
+    [[ -r $HISTFILE ]] && builtin fc -R "$HISTFILE"
+fi
+autoload -Uz add-zsh-hook
+zmodload zsh/datetime
+typeset -g _lazy_pending='' _lazy_started='' _lazy_usercmd=''
+typeset -g _lazy_prompt='%F{cyan}%n@%m%f %F{green}%~%f %# '
+typeset -g _lazy_review='%F{yellow}Review%f %~ %# '
+typeset -g _lazy_replying=0
+_lazy_input_prompt() {
+    if (( _lazy_replying )) && [[ $_lazy_mode == on ]]; then
+        PROMPT='%F{cyan}Reply%f %# '
+    else
+        PROMPT=$_lazy_prompt
+    fi
+}
+PROMPT=$_lazy_prompt
+_lazy_preexec() {
+    [[ $_lazy_mode == on && ! $1 =~ '^[[:space:]]*lazy([[:space:]]|$)' ]] || return
+    _lazy_started=$SECONDS
+    _lazy_usercmd=$1
+    "$LUCY_PYTHON" "$LUCY_HELPER" --event "${_lazy_source:-Local}" <<< "$1"
+    _lazy_source=Local
+    printf '\033]777;%sB\a' "$LUCY_MARK"
+}
+_lazy_precmd() {
+    local rc=$?
+    if [[ -n $_lazy_started ]]; then
+        print -r -- "$rc" >| "$LUCY_SESSION/exit-code"
+        printf '\033]777;%sE\a' "$LUCY_MARK"
+        "$LUCY_PYTHON" "$LUCY_HELPER" --event Exit <<< "$rc  $(( SECONDS - _lazy_started ))s"
+        _lazy_started=''
+    fi
+    _lazy_pending=''
+    _lazy_input_prompt
+}
+typeset -g _lazy_mode=on
+lazy() {
+    if [[ $1 == help ]]; then
+        print -Pr -- '%F{cyan}lazy on | off | status
+lazy activate | deactivate
+lazy machine [refresh | show]
+lazy catalog [advice | ID | delete ID]
+lazy timings [summary]
+lazy comment <feedback>
+lazy optimize
+lazy optimize list
+lazy optimize show | apply | rollback ID
+optimize sage
+Ctrl-T  Add advice while Claude works
+Ctrl-L  Activity feed
+Ctrl-G  Clear session context
+Ctrl-R  Search history%f'
+        return
+    fi
+    if [[ $1 == optimize ]]; then
+        shift
+        if [[ $_lazy_mode == off ]]; then
+            print 'Enable Lazy first with lazy on.'
+            return 1
+        fi
+        "$LUCY_PYTHON" "$LUCY_HELPER" --optimize "$@"
+        return
+    fi
+    if [[ $1 == catalog ]]; then
+        shift
+        "$LUCY_PYTHON" "$LUCY_HELPER" --catalog "$@"
+        return
+    fi
+    case "$*" in
+        machine|'machine refresh') "$LUCY_PYTHON" "${LUCY_HELPER:h}/lazy_machine.py"; return ;;
+        'machine show') command less "$HOME/Library/Application Support/LucyTop/Lazy/Machine.md"; return ;;
+        timings) "$LUCY_PYTHON" "$LUCY_HELPER" --baseline latest; return ;;
+        'timings summary') "$LUCY_PYTHON" "$LUCY_HELPER" --baseline summary; return ;;
+        comment\ *)
+            [[ $_lazy_mode == on ]] || { print 'Lazy is off'; return 1; }
+            "$LUCY_PYTHON" "$LUCY_HELPER" --baseline comment <<< "${*:2}"
+            return ;;
+        on|activate) _lazy_mode=on ;;
+        off|deactivate) _lazy_mode=off ;;
+        status|'') ;;
+        *) print 'Usage: lazy on | off | status | optimize | machine [refresh|show] | timings [summary] | catalog | comment <text>'; return 2 ;;
+    esac
+    print -r -- "$_lazy_mode" >| "$LUCY_SESSION/mode"
+    print -r -- "Lazy is $_lazy_mode"
+}
+_lazy_accept() {
+    local answer
+    local -a draft_args
+    draft_args=(--draft)
+    (( _lazy_replying )) && draft_args+=(--reply)
+    if [[ -n $_lazy_pending ]]; then
+        if (( EPOCHREALTIME - _lazy_pending < 0.35 || PENDING || KEYS_QUEUED_COUNT )); then
+            zle -M 'Review first, then press Enter.'
+            return
+        fi
+        if [[ -n $BUFFER ]] && ! "$LUCY_PYTHON" "$LUCY_HELPER" --verify; then
+            zle -M 'Selection changed. Ctrl-C to discard and ask again.'
+            return
+        fi
+        _lazy_source=Approved
+        _lazy_pending=''
+        PROMPT=$_lazy_prompt
+        zle .accept-line
+        return
+    fi
+    # These are local shell controls. Never elevate the interactive shell.
+    if [[ $BUFFER == 'optimize sage' ]]; then
+        BUFFER='lazy optimize sage'
+        zle .accept-line
+        return
+    fi
+    if [[ $BUFFER =~ '^sudo +lazy +machine( +(show|refresh))?$' ]]; then
+        BUFFER=${BUFFER#sudo}
+        BUFFER=${BUFFER# }
+        zle -M 'Running the machine reference as your account.'
+        zle .accept-line
+        return
+    fi
+    if [[ $_lazy_mode == on && $BUFFER == 'lazy comment '* ]]; then
+        zle -I
+        "$LUCY_PYTHON" "$LUCY_HELPER" --baseline comment <<< "${BUFFER#lazy comment }"
+        BUFFER=''
+        zle reset-prompt
+        return
+    fi
+    if [[ $_lazy_mode == off || -z ${BUFFER//[[:space:]]/} || $BUFFER =~ '^[[:space:]]*lazy([[:space:]]|$)' ]]; then
+        zle .accept-line
+        return
+    fi
+    zle -I
+    printf '\033]777;%sS\a' "$LUCY_MARK"
+    answer=$("$LUCY_PYTHON" "$LUCY_HELPER" "${draft_args[@]}" <<< "$BUFFER")
+    local rc=$?
+    if (( rc == 10 )) && [[ -z $answer ]]; then
+        zle reset-prompt
+        zle -R
+        printf '\033]777;%sD\a' "$LUCY_MARK"
+        zle .accept-line
+        return
+    fi
+    if (( rc == 0 || rc == 1 || rc == 12 )); then
+        builtin print -rs -- "$BUFFER"
+        (( SAVEHIST > 0 )) && builtin fc -AI "$HISTFILE"
+    fi
+    # Discard queued keystrokes before displaying the proposed command.
+    "$LUCY_PYTHON" -c 'import termios; termios.tcflush(0,termios.TCIFLUSH)' </dev/tty 2>/dev/null || true
+    if (( rc == 12 )); then
+        _lazy_replying=1
+        BUFFER=''
+        printf '\r\033[2K%s\n' "$answer"
+        _lazy_input_prompt
+    elif (( rc == 0 )) && [[ -n $answer && $answer != *$'\n'* ]]; then
+        _lazy_replying=0
+        _lazy_pending=$EPOCHREALTIME
+        PROMPT=$_lazy_review
+        BUFFER=$answer
+        CURSOR=${#BUFFER}
+    else
+        printf '\r\033[2K%s\n' "${answer:-No proposal returned.}"
+        if (( rc == 1 )); then
+            BUFFER=''
+            _lazy_replying=0
+            _lazy_input_prompt
+        fi
+    fi
+    zle reset-prompt
+    zle -R
+    printf '\033]777;%sD\a' "$LUCY_MARK"
+}
+_lazy_clear() {
+    "$LUCY_PYTHON" "$LUCY_HELPER" --clear
+    _lazy_replying=0
+    _lazy_input_prompt
+    zle reset-prompt
+    zle -M 'Selection and conversation cleared'
+}
+_lazy_feed() {
+    zle -I
+    print -r -- "Live feed: tail -F ${(q)LUCY_SESSION}/activity.log"
+    if [[ -n $TMUX ]]; then
+        command tmux display-popup -E -w 90% -h 80% "less +G ${(q)LUCY_SESSION}/activity.log"
+    else
+        command less +G "$LUCY_SESSION/activity.log"
+    fi
+    zle reset-prompt
+}
+add-zsh-hook preexec _lazy_preexec
+add-zsh-hook precmd _lazy_precmd
+zle -N _lazy_accept
+zle -N _lazy_clear
+zle -N _lazy_feed
+bindkey '^M' _lazy_accept
+bindkey '^J' _lazy_accept
+bindkey '^G' _lazy_clear
+bindkey '^L' _lazy_feed
+if [[ -n $TMUX ]]; then
+    _lazy_page() { command tmux copy-mode -u -t "$TMUX_PANE" }
+    zle -N _lazy_page
+    bindkey '^[[5~' _lazy_page
+fi
+_lazy_highlight() {
+    local pattern='^([[:space:]]*)(lazy)($|[[:space:]]+)([[:alnum:]_-]*)'
+    region_highlight=("${(@)region_highlight:#*memo=lazy_control}")
+    if [[ $BUFFER =~ $pattern ]]; then
+        local -i start=${#match[1]} substart=$(( ${#match[1]} + 4 + ${#match[3]} ))
+        region_highlight+=("$start $((start+4)) fg=yellow,bold memo=lazy_control")
+        if [[ -n $match[4] ]]; then
+            region_highlight+=("$substart $((substart+${#match[4]})) fg=cyan,bold memo=lazy_control")
+        fi
+    fi
+}
+autoload -Uz add-zle-hook-widget
+add-zle-hook-widget line-pre-redraw _lazy_highlight
+if [[ -z $LUCY_HEADER ]]; then
+    "$LUCY_PYTHON" "${LUCY_HELPER:h}/lazy_header.py" --once
+fi

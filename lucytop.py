@@ -1,0 +1,1014 @@
+#!/usr/bin/env python3
+"""Lucy top — read-only macOS process and socket monitor."""
+if __name__ == "__main__":
+    from lucy_account import use_invoking_account
+    use_invoking_account()
+
+import argparse
+import curses as c
+import os
+import subprocess
+import shutil
+import shlex
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+VIEWS = {
+    "ports": ("PID", "PROCESS", "UID", "FD", "PROTO", "FAMILY", "LOCAL → PEER"),
+    "processes": ("PID", "STATE", "USER", "CPU%", "MEM%", "COMMAND"),
+    "services": ("PID", "STATE", "LAST EXIT", "LAUNCHD LABEL"),
+    "report": ("LINE", "DIAGNOSTIC REPORT"),
+}
+
+
+SECTIONS = [
+    ("Listening TCP ports", ["lsof","-nP","-iTCP","-sTCP:LISTEN"]),
+    ("UDP ports", ["lsof","-nP","-iUDP"]),
+    ("System TCP listeners", ["netstat","-anv","-p","tcp"]),
+    ("System UDP sockets", ["netstat","-anv","-p","udp"]),
+    ("Established connections", ["lsof","-nP","-iTCP","-sTCP:ESTABLISHED"]),
+    ("Running user services", ["launchctl","list"]),
+    ("System services", ["launchctl","print","system"]),
+    ("Running processes", ["ps","-axo","user,pid,ppid,%cpu,%mem,comm"]),
+    ("Third-party daemons", ["ls","-la","/Library/LaunchDaemons/"]),
+    ("Third-party agents", ["ls","-la","/Library/LaunchAgents/"]),
+    ("User agents", ["ls","-la",os.path.expanduser("~/Library/LaunchAgents/")]),
+    ("Network extensions", ["systemextensionsctl","list"]),
+    ("VPN configurations", ["scutil","--nc","list"]),
+]
+
+
+def section(item):
+    title, command = item
+    result = ["===== "+title+" ====="]
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=8)
+        lines = proc.stdout.splitlines()
+        if title == "System TCP listeners":
+            lines = [s for s in lines if "LISTEN" in s or "Local Address" in s]
+        elif command[0] == "launchctl":
+            lines = [s for s in lines if s.split() and s.split()[0].isdigit()]
+        result.extend(s.expandtabs(8) for s in lines)
+        if proc.stderr.strip():
+            result.extend("! "+s for s in proc.stderr.splitlines())
+        if proc.returncode and not (command[0]=="lsof" and proc.returncode==1 and not proc.stderr):
+            result.append(f"! {command[0]} exited {proc.returncode}")
+        if len(result)==1:
+            result.append("(No visible entries)")
+    except (OSError, subprocess.SubprocessError) as exc:
+        result.append("! "+str(exc))
+    return result
+
+
+def report():
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        return [line for block in workers.map(section, SECTIONS) for line in block]
+
+
+def focus_pane(key):
+    tm = ["tmux", "-L", "lucytop"]
+    opts = dict(capture_output=True, text=True, timeout=3)
+    if key in ("5", "6", "7"):
+        name = {"5":"Terminal","6":"Claude","7":"Overview"}[key]
+        return subprocess.run(tm + ["select-window", "-t", "lucytop:"+name], **opts)
+    if key == "b":
+        return subprocess.run(tm + ["last-pane"], **opts)
+    target = subprocess.run(tm + ["show-options", "-qv", "-t", "lucytop",
+                                  "@lucy_pane_" + key], **opts)
+    if not target.stdout.strip():
+        return subprocess.CompletedProcess(tm, 1, "", "Pane unavailable")
+    return subprocess.run(tm + ["select-pane", "-t", target.stdout.strip()], **opts)
+
+
+def dashboard_action(key):
+    args = {"Q":["kill-session","-t","lucytop"],
+            "D":["detach-client","-s","lucytop"],
+            "Z":["resize-pane","-Z","-t",os.environ.get("TMUX_PANE","")]}
+    return subprocess.run(["tmux","-L","lucytop",*args[key]],
+                          capture_output=True,text=True,timeout=3)
+
+
+def run(*args):
+    result = subprocess.run(args, capture_output=True, text=True,
+                            errors="replace", timeout=5)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or f"{args[0]} exited {result.returncode}")
+    return result.stdout.splitlines()
+
+
+def sockets(lines):
+    fields = {}
+    for line in lines:
+        key, value = line[:1], line[1:]
+        if key == "p":
+            fields = {}
+        if key == "f":
+            fields = {k: fields[k] for k in "pcu" if k in fields}
+        fields[key] = value
+        if key == "n":
+            yield tuple(fields.get(k, "-") for k in "pcufPtn")
+
+
+def collect(view):
+    try:
+        if view == "report":
+            return [(str(i),line) for i,line in enumerate(report(),1)], ""
+        if view == "ports":
+            rows = list(sockets(run("lsof", "-nP", "-iTCP", "-sTCP:LISTEN",
+                                    "-iUDP", "-FpcuPnt")))
+        elif view == "processes":
+            from lucy_explorer import process_state
+            rows = [(p[0],process_state(p[1]),*p[2:]) for line in
+                    run("ps","-axo","pid=,state=,user=,%cpu=,%mem=,comm=")
+                    if len(p:=line.split(None,5))==6]
+        else:
+            rows = [(p[0],"Running",p[1],p[2]) for line in run("launchctl", "list")
+                    if len(p:=line.split(None,2))==3 and p[0].isdigit() and int(p[0])>0]
+        return [r for r in rows if len(r) == len(VIEWS[view])], ""
+    except (OSError, subprocess.SubprocessError, RuntimeError) as error:
+        return [], str(error).splitlines()[0]
+
+
+def ensure_tmux_path():
+    # A non-login Zsh may skip Homebrew's .zprofile initialization.
+    if not shutil.which("tmux"):
+        for directory in ("/opt/homebrew/bin", "/usr/local/bin"):
+            if shutil.which("tmux", path=directory):
+                os.environ["PATH"] = os.pathsep.join((os.environ.get("PATH", os.defpath), directory))
+                break
+
+
+MAIN = ["tmux", "-L", "lucytop-main", "-f", "/dev/null"]
+
+
+def main_call(*args):
+    result = subprocess.run([*MAIN,*args],capture_output=True,text=True,timeout=6)
+    if result.returncode or (args[0]=="new-session" and not result.stdout.strip() and result.stderr.strip()):
+        raise RuntimeError(f"tmux {args[0]} — {result.stderr.strip() or result.returncode}")
+    return result.stdout.strip()
+
+
+def rail_width(width):
+    preferred = min(48,max(34,width//5),max(24,width//3))
+    # Keep the consoles and full-height Lazy Terminal when just above a breakpoint.
+    for reserve in (223,141):
+        if width-reserve >= 34:
+            return min(preferred,width-reserve)
+    return preferred
+
+
+def main_geometry(width,height):
+    available=width-rail_width(width)-2
+    # The right column spans both the dashboard and the consoles.
+    right=min(82,max(52,round(available*.32)),max(12,available//2))
+    compact=available-right<138 or height<40
+    bottom=max(5,round((height-2)*.45))
+    return True,compact,right,bottom
+
+
+def focus_commands(pane,compact):
+    return ["select-pane","-t",pane]
+
+
+def bind_focus(shortcut,pane,compact):
+    # Keep separators inside the binding, rather than executing them at setup.
+    commands = " ".join(";" if token==";" else shlex.quote(token) for token in focus_commands(pane,compact))
+    main_call("bind-key","-n",shortcut,"select-window -t main:LucyTop ; "+commands)
+
+
+def main_focus(key):
+    target = main_call("show-options","-qv","-t","main","@lucy_"+key)
+    if not target.startswith("%"):
+        return "Pane unavailable"
+    if main_call("display-message","-p","-t",target,"#{pane_dead}")=="1":
+        main_call("respawn-pane","-t",target)
+    small = main_call("show-options","-qv","-t","main","@lucy_compact")=="1"
+    main_call(*focus_commands(target,small))
+    return ""
+
+
+def add_lazy(width,height):
+    wide,compact,right,_ = main_geometry(width,height)
+    main_call("set-option","-t","main","history-limit","100000")
+    pane = main_call("show-options","-qv","-t","main","@lucy_B")
+    if not pane:
+        root = main_call("show-options","-qv","-t","main","@lucy_Home")
+        flags = ["-f"]
+        size = str(right)
+        pane = main_call("split-window","-d",*flags,"-h","-l",size,"-P","-F","#{pane_id}",
+                         "-t",root,"/usr/bin/env","LUCY_DASHBOARD=1",sys.executable,os.path.abspath(__file__),"--lazy")
+        main_call("set-option","-t","main","@lucy_B",pane)
+    elif main_call("show-options","-pqv","-t",pane,"@lucy_title").startswith("btop "):
+        main_call("respawn-pane","-k","-t",pane,"/usr/bin/env","LUCY_DASHBOARD=1",sys.executable,os.path.abspath(__file__),"--lazy")
+    elif main_call("display-message","-p","-t",pane,"#{pane_dead}")=="1":
+        main_call("respawn-pane","-t",pane)
+    main_call("set-option","-p","-t",pane,"@lucy_title","Lazy Terminal     F5")
+    bind_focus("F5",pane,compact)
+
+
+def bottom_bar(compact):
+    panes = {key:main_call("show-options","-qv","-t","main","@lucy_"+key)
+             for key in ("Home","T","Logs","C","B","Rail")}
+    home = panes["Home"]
+    if not home.startswith("%"):
+        return
+    buttons = [("quit","Q Quit","Quit","confirm-before -p 'Close LucyTop, Terminal, Claude and Lazy Terminal? (y/n)' 'kill-session -t main'")]
+    for key,label,short in [("Home","F2 Dashboard","F2 Home"),("T","F3 Terminal","F3 Sh"),("Logs","F7 System Logs","F7 Logs"),
+                            ("C","F4 Claude","F4 AI"),("B","F5 Lazy","F5 Lazy"),("Rail","F6 Machine","F6")]:
+        target=panes[key]
+        if not target.startswith("%"):
+            continue
+        action=f"select-window -t main:LucyTop ; select-pane -t {target}"
+        buttons.append((key,label,short,action))
+    for key,label in [("L","Logs"),("H","Tree"),("I","Inspect"),("V","View"),("R","Refresh"),("P","Pause/Play"),("M","Monitor"),("D","Report"),("?","Help")]:
+        action=f"select-window -t main:LucyTop ; select-pane -t {home} ; send-keys -t {home} -l '{key}'"
+        buttons.append(("help" if key=="?" else key,key+" "+label,key,action))
+    buttons.append(("zoom","Zoom","Zoom","resize-pane -Z"))
+    buttons.append(("detach","Detach","Detach","detach-client"))
+    def render(short):
+        return " ".join("#[range=user|"+key+",bold,fg=colour232,bg="+
+                        ("colour210" if key=="quit" else "colour81" if key in panes else "colour252")+
+                        "] "+(brief if short else label)+" #[norange,default]"
+                        for key,label,brief,_ in buttons)
+    main_call("set-option","-t","main","status-position","bottom")
+    main_call("set-option","-t","main","status","on")
+    main_call("set-option","-t","main","status-style","bg=colour234,fg=colour252")
+    # Store the two styles separately so their colour commas stay outside conditionals.
+    for name,short in (("short",True),("long",False)):
+        main_call("set-option","-t","main","@bar_"+name,render(short))
+    main_call("set-option","-t","main","status-format[0]",
+              "#{?#{>=:#{client_width},148},#{E:@bar_long},#{E:@bar_short}}")
+    commands=[]
+    for key,_,_,action in buttons:
+        commands.append(shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+key+"}",action]))
+    main_call("bind-key","-n","MouseDown1Status"," ; ".join(commands))
+
+
+def claude_command():
+    cli=shutil.which("claude",path=os.path.expanduser("~/.local/bin")) or shutil.which("claude")
+    if cli:
+        return ["/bin/zsh","-c",'exec "$1"', "lucytop",cli],"Claude Code     F4"
+    return ["/bin/zsh","-c","echo 'Claude Code unavailable. Opening Zsh.'; exec /bin/zsh -l"],"Zsh     Claude unavailable"
+
+
+def restore_main():
+    """Recover the saved layout without replacing a live terminal."""
+    records=main_call("list-panes","-t","main:LucyTop","-F","#{pane_id} #{pane_dead} #{@lucy_title}")
+    panes={}
+    for line in records.splitlines():
+        fields=line.split(" ",2)
+        if len(fields)>=2 and fields[0].startswith("%"):
+            panes[fields[0]]=(fields[1],fields[2] if len(fields)>2 else "")
+    def option(key):
+        return main_call("show-options","-qv","-t","main","@lucy_"+key)
+    if not panes:
+        return option("Home")
+    first=next(iter(panes))
+    if main_call("display-message","-p","-t",first,"#{window_zoomed_flag}")=="1":
+        main_call("resize-pane","-Z","-t",first)
+    found={}
+    for key,shortcut in (("Home","F2"),("T","Terminal     F3"),("Logs","F7"),("C","F4"),("B","F5"),("Rail","F6"),("feed","Activity Feed"),("header","Lazy Terminal   ·")):
+        saved=option(key)
+        current=saved if saved in panes and not (key=="T" and "System Logs" in panes[saved][1]) else next((p for p,(_,title) in panes.items()
+            if (shortcut in title or key=="T" and title.startswith("Terminal ")) and (key=="header" or "·" not in title)),"")
+        if current!=saved:
+            main_call("set-option","-t","main","@lucy_"+key,current)
+        found[key]=current
+    for part in ("header","feed"):
+        panel=found[part]
+        if panel and panes[panel][0]=="1":
+            if found["B"] and panes[found["B"]][0]=="0":
+                main_call("respawn-pane","-t",panel)
+            else:
+                main_call("kill-pane","-t",panel)
+                main_call("set-option","-u","-t","main","@lucy_"+part)
+    command,title=claude_command()
+    for key,label,cmd in (("Home","LucyTop     F2",[sys.executable,os.path.abspath(__file__),"--overview","--main-pane"]),
+                          ("T","Terminal     F3",["/bin/zsh","-l"]),("C",title,command)):
+        pane=found[key]
+        if pane:
+            if panes[pane][0]=="1":
+                main_call("respawn-pane","-t",pane,*cmd)
+            continue
+        if key=="Home":
+            target=found["T"] or found["C"] or first
+            flags=["-b","-v","-l","50%"]
+        elif key=="T" and found["C"]:
+            target=found["C"]
+            flags=["-b","-h","-l","50%"]
+        elif key=="T":
+            target=found["Home"]
+            flags=["-v","-l","45%"]
+        else:
+            target=found["T"]
+            flags=["-h","-l","50%"]
+        pane=main_call("split-window","-d",*flags,"-P","-F","#{pane_id}","-t",target,*cmd)
+        main_call("set-option","-t","main","@lucy_"+key,pane)
+        main_call("set-option","-p","-t",pane,"@lucy_title",label)
+        found[key]=pane
+    return found["Home"]
+
+
+def reflow_main(width,height,reattach=False):
+    """Move existing tmux panes without restarting the processes inside them."""
+    def get(key):
+        return main_call("show-options","-qv","-t","main","@lucy_"+key)
+    root,rail,lazy,terminal,feed,header=map(get,("Home","Rail","B","T","feed","header"))
+    if not all(p.startswith("%") for p in (root,rail,lazy,terminal)):
+        return
+    _,_,right,bottom=main_geometry(width,height)
+    if reattach:
+        # Older sessions placed F5 alongside Home only. Lift it out first,
+        # then move its two companion panes back into the new column.
+        main_call("move-pane","-d","-f","-h","-l",str(right),"-s",lazy,"-t",root)
+        folder=main_call("show-options","-pqv","-t",lazy,"@lucy_session_dir")
+        if feed:
+            main_call("move-pane","-d","-v","-l",str(max(2,height//7)),"-s",feed,"-t",lazy)
+        elif folder and os.path.isfile(os.path.join(folder,"activity.log")):
+            feed=main_call("split-window","-d","-v","-l","14%","-t",lazy,"-P","-F","#{pane_id}",
+                           "tail","-n","30","-F",os.path.join(folder,"activity.log"))
+            main_call("set-option","-t","main","@lucy_feed",feed)
+            main_call("set-option","-p","-t",feed,"@lucy_title","Activity Feed")
+        import lazy_header
+        n=lazy_header.banner_height(right,height-4-max(2,height//7))
+        if header:
+            main_call("move-pane","-d","-b","-v","-l",str(n),"-s",header,"-t",lazy)
+        elif height>=15:
+            header=main_call("split-window","-d","-b","-v","-l",str(n),"-t",lazy,"-P","-F","#{pane_id}",
+                             sys.executable,os.path.abspath(lazy_header.__file__),folder or "-",lazy)
+            main_call("set-option","-t","main","@lucy_header",header)
+            main_call("set-option","-p","-t",header,"@lucy_title","Lazy Terminal   ·   F5")
+    size_main(width,height,rail,lazy,terminal,feed,header,get("Logs"))
+
+
+def size_main(width,height,rail,lazy,terminal,feed,header,logs=""):
+    """Only adjust existing splits. Width is shared by all three F5 panes."""
+    import lazy_header
+    _,_,right,bottom=main_geometry(width,height)
+    left=rail_width(width)
+    log_width = 0
+    if logs:
+        left = min(left,max(8,width//6))
+        right = min(right,max(12,width//4))
+        log_width = max(10,width//5)
+    center=max(5,(width-left-right-log_width-3-bool(logs))//2)
+    changes=[(rail,"-x",left),(lazy,"-x",right),(terminal,"-y",bottom),
+             (terminal,"-x",center)]
+    if logs:
+        changes.insert(1,(logs,"-x",log_width))
+    feed_rows=max(2,height//7) if feed else 0
+    if feed:
+        changes.append((feed,"-y",feed_rows))
+    if header:
+        room=height-4-feed_rows
+        changes.append((header,"-y",min(lazy_header.banner_height(right,room),max(1,room-5))))
+    commands=[]
+    for pane,axis,amount in changes:
+        if not pane.startswith("%"):
+            continue
+        if commands:
+            commands.append(";")
+        commands.extend(["resize-pane","-t",pane,axis,str(amount)])
+    if commands:
+        main_call(*commands)
+
+
+def resize_current():
+    # The window is already resized at this point. Read its usable dimensions,
+    # not the dimensions of the pane or the non-interactive hook process.
+    fields=main_call("display-message","-p","-t","main:LucyTop",
+                     "#{window_width}|#{window_height}|#{window_zoomed_flag}|"
+                     "#{@lucy_Rail}|#{@lucy_B}|#{@lucy_T}|#{@lucy_feed}|#{@lucy_header}|#{@lucy_Logs}").split("|")
+    if len(fields) not in (8,9) or fields[2]!="0" or not all(fields[3:6]):
+        return
+    size_main(int(fields[0]),int(fields[1])+1,*fields[3:])
+
+
+def install_resize_hook():
+    # Coalesce drag events: only start Python if this is still the latest size.
+    tmux=shlex.join([shutil.which("tmux") or "tmux","-L","lucytop-main"])
+    launch=shlex.join([sys.executable,os.path.abspath(__file__),"--resize-main"])
+    command=('sleep 0.12; current=$('+tmux+' display-message -p -t main:LucyTop '
+             '"##{window_width}x##{window_height}"); '
+             '[ "$current" = "#{window_width}x#{window_height}" ] || exit 0; exec '+launch)
+    main_call("set-hook","-t","main","window-resized[71]","run-shell -b "+shlex.quote(command))
+
+
+
+def main_page():
+    """A single tmux window. Keep the legacy workspace and its jobs independent."""
+    ensure_tmux_path()
+    size = shutil.get_terminal_size()
+    wide,compact,right,bottom = main_geometry(size.columns,size.lines)
+    probe = subprocess.run([*MAIN,"has-session","-t","main"],capture_output=True,text=True)
+    if probe.returncode:
+        if any(x in probe.stderr.lower() for x in ("permission denied","operation not permitted")):
+            raise RuntimeError(probe.stderr.strip())
+        root = main_call("new-session","-d","-P","-F","#{pane_id}","-s","main","-n","LucyTop",
+                         "-x",str(max(60,size.columns)),"-y",str(max(24,size.lines)),
+                         sys.executable,os.path.abspath(__file__),"--overview","--main-pane")
+        if not root.startswith("%"):
+            raise RuntimeError("tmux did not return the dashboard pane ID")
+        try:
+            for option,value in {
+                "mouse":"on","status":"off","automatic-rename":"off",
+                "pane-border-status":"top","pane-border-style":"fg=colour245",
+                "pane-active-border-style":"fg=colour81,bold",
+                "pane-border-format":" #{@lucy_title} ",
+                "remain-on-exit":"on",
+            }.items():
+                main_call("set-option","-g",option,value)
+            def split(target,direction,percent,*cmd):
+                return main_call("split-window","-d",direction,"-l",percent,"-P","-F","#{pane_id}",
+                                 "-c",os.getcwd(),"-t",target,*cmd)
+            shell = split(root,"-v",str(bottom),"/bin/zsh","-l")
+            command,claude_title=claude_command()
+            claude = split(shell,"-h","50%",*command)
+            for key,pane,title in [("Home",root,"LucyTop     F2"),("T",shell,"Terminal     F3"),
+                                   ("C",claude,claude_title)]:
+                main_call("set-option","-t","main","@lucy_"+key,pane)
+                main_call("set-option","-p","-t",pane,"@lucy_title",title)
+            main_call("select-pane","-t",root)
+        except Exception:
+            subprocess.run([*MAIN,"kill-session","-t","main"],capture_output=True)
+            raise
+    if not probe.returncode:
+        root = restore_main()
+    rail = main_call("show-options","-qv","-t","main","@lucy_Rail")
+    rail_size = str(rail_width(size.columns))
+    if not rail:
+        rail = main_call("split-window","-d","-f","-b","-h","-l",rail_size,
+                         "-P","-F","#{pane_id}","-t",root,sys.executable,
+                         os.path.abspath(__file__),"--overview","--main-pane","--rail")
+        main_call("set-option","-t","main","@lucy_Rail",rail)
+        main_call("set-option","-p","-t",rail,"@lucy_title","System   F6")
+    elif main_call("display-message","-p","-t",rail,"#{pane_dead}")=="1":
+        main_call("respawn-pane","-t",rail)
+    logs = main_call("show-options","-qv","-t","main","@lucy_Logs")
+    log_cmd = [sys.executable,os.path.abspath(__file__),"--system-log-pane"]
+    if not logs:
+        logs = main_call("split-window","-d","-h","-l","50%","-P","-F","#{pane_id}","-t",rail,*log_cmd)
+        main_call("set-option","-t","main","@lucy_Logs",logs)
+    else:
+        if main_call("display-message","-p","-t",logs,"#{pane_height}") != main_call(
+                "display-message","-p","-t",rail,"#{pane_height}"):
+            main_call("move-pane","-d","-h","-l","50%","-s",logs,"-t",rail)
+        if main_call("display-message","-p","-t",logs,"#{pane_dead}")=="1":
+            main_call("respawn-pane","-t",logs,*log_cmd)
+    main_call("set-option","-p","-t",logs,"@lucy_title","System Logs     F7")
+    main_call("set-option","-t","main","@lucy_compact","1" if compact else "0")
+    already=main_call("show-options","-qv","-t","main","@lucy_B")
+    live=bool(already) and main_call("display-message","-p","-t",already,"#{pane_dead}")!="1"
+    add_lazy(size.columns,size.lines)
+    try:
+        reflow_main(size.columns,size.lines,live)
+    except RuntimeError as exc:
+        print(f"Layout adjustment skipped: {exc}",file=sys.stderr)
+    bind_focus("F6",rail,compact)
+    for key,shortcut in [("Home","F2"),("T","F3"),("Logs","F7"),("C","F4")]:
+        pane=main_call("show-options","-qv","-t","main","@lucy_"+key)
+        if pane.startswith("%"):
+            bind_focus(shortcut,pane,compact)
+    bottom_bar(compact)
+    try:
+        install_resize_hook()
+    except RuntimeError as exc:
+        print(f"Automatic sizing unavailable: {exc}",file=sys.stderr)
+    main_call("select-window","-t","main:LucyTop")
+    # Zoom is always explicit.
+    main_call("select-pane","-t",root)
+    os.execvp("tmux",[*MAIN,"attach-session","-t","main"])
+
+
+def dashboard(args):
+    ensure_tmux_path()
+    if not shutil.which("tmux"):
+        raise SystemExit("tmux is required for --tmux. Run without it for single-pane mode.")
+    tm = ["tmux", "-L", "lucytop", "-f", "/dev/null"]
+    def call(*options):
+        result = subprocess.run(tm + list(options), capture_output=True, text=True)
+        if result.returncode:
+            detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
+            step = options[0]
+            if step == "set-option":
+                step += " " + options[-2]
+            raise RuntimeError(f"tmux {step} failed — {detail}")
+        return result.stdout.strip()
+
+    probe = subprocess.run(tm + ["has-session", "-t", "lucytop"],
+                           capture_output=True, text=True)
+    if probe.returncode:
+        if any(reason in probe.stderr.lower() for reason in
+               ("permission denied", "operation not permitted")):
+            raise RuntimeError("tmux cannot access its socket — " + probe.stderr.strip())
+        def pane(name):
+            return [sys.executable, os.path.abspath(__file__), "--dashboard-pane", "--view", name,
+                    "--interval", str(args.interval), "--filter="+args.filter]
+        size = shutil.get_terminal_size()
+        created = call("new-session", "-d", "-P", "-F", "#{session_id} #{pane_id}", "-s", "lucytop",
+                     "-x", str(max(100,size.columns)), "-y", str(max(30,size.lines)),
+                     "-n", "Monitor", *pane("ports"))
+        session_id, _, first = created.partition(" ")
+        if not session_id.startswith("$") or not first.startswith("%"):
+            raise SystemExit("tmux could not start a session. Try running from Terminal.")
+        try:
+            for option, value in {
+                "mouse":"on", "status-style":"bg=colour234,fg=colour252",
+                "pane-border-style":"fg=colour240", "pane-active-border-style":"fg=colour81",
+                "status-left":"#[bold,fg=colour81] LucyTop  ",
+                "status-left-length":"14", "window-status-current-format":"#[bold,fg=colour81] #W ", "window-status-format":" #W ", "automatic-rename":"off",
+                "status-right-length":"80",
+                "status-right":"1 Ports  2 Processes  3 Services  4 Report  Z Zoom  Q Quit All ",
+            }.items():
+                call("set-option", "-g", option, value)
+            bottom = call("split-window","-d","-v","-l","48%","-P","-F","#{pane_id}",
+                          "-t",first,*pane("services"))
+            def split_right(left, view):
+                return call("split-window","-d","-h","-P","-F","#{pane_id}",
+                            "-t",left,*pane(view))
+            process = split_right(first, "processes")
+            report_id = split_right(bottom, "report")
+            for number, pane_id in enumerate((first, process, bottom, report_id), 1):
+                call("set-option", "-t", session_id, "@lucy_pane_"+str(number), pane_id)
+            call("select-pane","-t",first)
+        except Exception:
+            subprocess.run(tm + ["kill-session","-t",session_id], capture_output=True)
+            raise
+    # Upgrade existing sessions without interrupting any running jobs.
+    windows = call("list-windows", "-t", "lucytop", "-F", "#{window_name}").splitlines()
+    call("set-option", "-t", "lucytop", "status-right-length", "32")
+    call("set-option", "-t", "lucytop", "status-right", "Ctrl-b w windows • Ctrl-b d detach")
+    call("set-option", "-g", "automatic-rename", "off")
+    cwd = os.getcwd()
+    if "Overview" not in windows:
+        call("new-window", "-d", "-t", "lucytop:", "-n", "Overview",
+             "-c", cwd, sys.executable, os.path.abspath(__file__), "--overview","--dashboard-pane")
+        call("select-window","-t","lucytop:Overview")
+    if "Terminal" not in windows:
+        call("new-window", "-d", "-t", "lucytop:", "-n", "Terminal",
+             "-c", cwd, "/bin/zsh", "-l")
+    if "Claude" not in windows:
+        claude = shutil.which("claude", path=os.path.expanduser("~/.local/bin")) or shutil.which("claude")
+        if not claude:
+            claude = shutil.which("claude", path=os.path.expanduser("~/.local/bin") +
+                                  ":/opt/homebrew/bin:/usr/local/bin")
+        if claude:
+            call("new-window", "-d", "-t", "lucytop:", "-n", "Claude",
+                 "-c", cwd, "/bin/zsh", "-c", 'exec "$1"', "lucytop", claude)
+        else:
+            print("Claude Code was not found. Terminal and Monitor are available.",file=sys.stderr)
+    os.execvp("tmux",tm+["attach-session","-t","lucytop"])
+
+
+def read_key(screen):
+    """Decode terminal keys and SGR mouse events, including older macOS curses."""
+    key = screen.get_wch()
+    if key != "\x1b":
+        return key
+    seq = ""
+    screen.timeout(35)
+    try:
+        for _ in range(40):
+            part = screen.get_wch()
+            if not isinstance(part, str):
+                return part
+            seq += part
+            if len(seq) == 1 and part not in "[O":
+                return "\x1b"
+            if len(seq) > 1 and "@" <= part <= "~":
+                break
+    except c.error:
+        return "\x1b"
+    finally:
+        screen.timeout(100)
+    if seq.startswith("[<") and seq.endswith("M"):
+        try:
+            button, x, y = map(int, seq[2:-1].split(";"))
+        except ValueError:
+            return None
+        return ("mouse", button & ~28, x-1, y-1)
+    return {"A":c.KEY_UP,"B":c.KEY_DOWN,"C":c.KEY_RIGHT,"D":c.KEY_LEFT,
+            "H":c.KEY_HOME,"F":c.KEY_END,"1~":c.KEY_HOME,"4~":c.KEY_END,
+            "5~":c.KEY_PPAGE,"6~":c.KEY_NPAGE}.get(seq[1:])
+
+
+def open_view(screen, args, key):
+    """Temporarily use the same terminal, preserving the overview's samples."""
+    import copy
+    if getattr(args,"main_pane",False) and key in "1234567":
+        dest = "Rail" if key in "127" else "Home"
+        try:
+            error = main_focus(dest)
+            if not error:
+                pane = main_call("show-options","-qv","-t","main","@lucy_"+dest)
+                main_call("send-keys","-t",pane,"-l",key)
+            return error
+        except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
+            return str(exc)
+    if getattr(args,"main_pane",False) and key in ("T","C","B","Q"):
+        try:
+            if key=="Q":
+                return main_call("kill-session","-t","main")
+            return main_focus(key)
+        except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
+            return str(exc)
+    if key=="L":
+        from lucy_system_log import view
+        return view(screen,read_key)
+    if key in ("M","D"):
+        child = copy.copy(args)
+        child.view = "report" if key=="D" else "ports"
+        child.embedded = True
+        child.dashboard_pane = False
+        palette = {i:c.pair_content(i) for i in range(1,min(7,c.COLOR_PAIRS))} if c.has_colors() and "NO_COLOR" not in os.environ else {}
+        try:
+            result = monitor(screen,child)
+            return "confirm" if result=="quit" and getattr(args,"main_pane",False) else result
+        finally:
+            for i,(fg,bg) in palette.items():
+                c.init_pair(i,fg,bg)
+    if args.dashboard_pane:
+        return focus_pane("5" if key=="T" else "6").stderr.strip()
+    executable = "/bin/zsh" if key=="T" else (shutil.which("claude",path=os.path.expanduser("~/.local/bin")) or shutil.which("claude"))
+    if not executable:
+        return "Claude Code unavailable"
+    os.write(1,b"\x1b[?1006l\x1b[?1000l")
+    c.def_prog_mode()
+    c.endwin()
+    try:
+        subprocess.run([executable,"-l"] if key=="T" else [executable])
+    except KeyboardInterrupt:
+        pass
+    except OSError as exc:
+        return str(exc)
+    finally:
+        c.reset_prog_mode()
+        screen.refresh()
+
+
+def monitor(screen, args):
+    embedded = getattr(args,"embedded",False)
+    colors = [0]*7
+    if c.has_colors() and c.COLORS >= 8 and c.COLOR_PAIRS >= 7 and "NO_COLOR" not in os.environ:
+        background = c.COLOR_BLACK
+        try:
+            c.use_default_colors()
+            background = -1
+        except c.error:
+            pass
+        for i,fg in enumerate((c.COLOR_CYAN,c.COLOR_GREEN,c.COLOR_MAGENTA,
+                               c.COLOR_YELLOW,c.COLOR_RED,c.COLOR_WHITE),1):
+            c.init_pair(i,fg,background)
+            colors[i] = c.color_pair(i)
+    cyan,green,purple,yellow,red,white = colors[1:]
+    screen.keypad(False)
+    screen.timeout(100)
+    try:
+        c.curs_set(0)
+    except c.error:
+        pass
+    view, query, interval = args.view, args.filter, args.interval
+    confirm_quit = False
+    previous = "ports"
+    paused = False
+    editor = None
+    cache, buttons = {}, []
+    offset = column = start = index = 0
+    reverse = False
+    selected = None
+    pending = None
+    due = 0
+    message = ""
+    pool = ThreadPoolExecutor(max_workers=1)
+
+    def put(y, x, value, style=0):
+        if 0 <= y < height and 0 <= x < width - 1:
+            screen.addnstr(y, x, value, width - x - 1, style)
+
+    try:
+        os.write(1, b"\x1b[?1000h\x1b[?1006h")
+        while True:
+            now = time.monotonic()
+            if pending and pending.done() and not paused:
+                cache[source] = (*pending.result(), time.strftime("%H:%M:%S"))
+                pending = None
+                due = (float("inf") if source == "report" else now + interval) if source == view else 0
+            if not paused and not pending and now >= due:
+                source = view
+                pending = pool.submit(collect, view)
+            data, error, stamp = cache.get(view, ([], "", "loading"))
+            rows = [r for r in data if query.casefold() in " ".join(r).casefold()]
+            def sort_key(row):
+                try:
+                    return (0, float(row[column]))
+                except ValueError:
+                    return (1, row[column].casefold())
+            rows.sort(key=sort_key, reverse=reverse)
+            height, width = screen.getmaxyx()
+            limit = max(1, height - 6)
+            if selected and view != "ports":
+                index = next((i for i,r in enumerate(rows) if r[0] == selected[0]), index)
+            elif selected in rows:
+                index = rows.index(selected)
+            index = max(0, min(index, len(rows) - 1))
+            selected = rows[index] if rows else None
+            start = max(0, min(start, index, max(0, len(rows)-limit)))
+            start = max(start, index-limit+1)
+            screen.erase()
+            buttons.clear()
+            x = 0
+            accent = {"ports":cyan,"processes":green,"services":purple,"report":yellow}[view]
+            controls = [("1 Ports","1"),("2 Processes","2"),("3 Services","3"),("4 Report","4"),
+                                  ("Resume" if paused else "Pause"," "),("Refresh","r"),
+                                  ("Filter","/"),("Back" if embedded else "Quit","q")]
+            if width < 88:
+                controls = [(view.title(), str(list(VIEWS).index(view)+1)), ("Report","4"), *controls[4:]]
+            if view == "report":
+                controls = [("4 Report","4"),("Prev","["),("Next","]"),("Refresh","r"),("Filter","/"),("Back","b")]
+            if view!="report":
+                controls.insert(1,("H Tree","H"))
+            for label, action in controls:
+                put(0, x, " "+label+" ", accent | c.A_REVERSE if action == str(list(VIEWS).index(view)+1) else white | c.A_BOLD | c.A_UNDERLINE)
+                buttons.append((0, x, x+len(label)+2, action))
+                x += len(label)+3
+            mode = "SNAPSHOT" if view=="report" else ("PAUSED" if paused else f"LIVE {interval:g}s")
+            put(1, 0, f"Lucy {index+1 if rows else 0}/{len(rows)}  {stamp}  {mode}  {len(rows)}/{len(data)}  filter {query or '—'}", yellow if paused else green)
+            headers = VIEWS[view]
+            sizes = [min(256, max([len(h)+2]+[len(r[i]) for r in rows]))+2
+                     for i,h in enumerate(headers)]
+            if view!="report":
+                sizes[0]+=2
+            extent = sum(sizes[:-1]) + max([len(headers[-1])+2]+[len(r[-1]) for r in rows])
+            offset = min(offset, max(0, extent-width+2))
+            x = -offset
+            for i,h in enumerate(headers):
+                title = ("  " if i==0 and view!="report" else "")+h+((" ↓" if reverse else " ↑") if i == column else "")
+                put(2,max(0,x),title[max(0,-x):],accent | c.A_BOLD | (c.A_UNDERLINE if view!="report" else 0))
+                buttons.append((2,x,x+sizes[i],i))
+                x += sizes[i]
+            thumb = max(1,limit*limit//max(limit,len(rows)))
+            top = start*(limit-thumb)//max(1,len(rows)-limit)
+            for pos,row in enumerate(rows[start:start+limit]):
+                display = (("› "+row[0],)+row[1:]) if view!="report" else row
+                line = "".join(s[:n-1].ljust(n) for s,n in zip(display[:-1],sizes))+row[-1]
+                tint = (cyan if row[4] == "TCP" else yellow) if view == "ports" else accent
+                if view == "report":
+                    tint = cyan | c.A_BOLD if row[1].startswith("=====") else red if row[1].startswith("!") else white
+                put(3+pos,0,line[offset:offset+max(0,width-2)],tint | (c.A_REVERSE if pos+start == index else 0))
+                if len(rows) > limit:
+                    put(3+pos,width-2,"█" if top <= pos < top+thumb else "│",accent)
+            if not rows:
+                put(3,0,error or ("Loading…" if view not in cache else "No visible matches"),red if error else yellow)
+            put(height-3,0,"  ".join(selected or ()),accent)
+            if args.dashboard_pane:
+                x = 0
+                for label, action in [("7 Overview","7"),("5 Shell","5"),("6 Claude","6"),("Q Quit All","Q"),("D Detach","D"),("Z Zoom","Z"),("b Back","b") if view=="report" else ("4 Report","4")]:
+                    put(height-2,x,label,(red if action=="Q" else cyan) | c.A_REVERSE)
+                    buttons.append((height-2,x,x+len(label),action))
+                    x += len(label)+1
+            else:
+                put(height-2,0,message or {"report":"[ ] section   r refresh snapshot   b back","ports":"TCP listeners and UDP sockets visible to your account",
+                "services":"Running jobs in your launchctl domain","processes":"Processes visible to ps"}[view])
+            if embedded and editor is None:
+                x=0
+                for label,action in [(" Q Quit ","Q"),(" Esc Back ","\x1b"),(" R Refresh ","R"),(" D Report ","D"),(" M Monitor ","M")]:
+                    put(height-2,x,label,cyan | c.A_REVERSE)
+                    buttons.append((height-2,x,x+len(label),action))
+                    x+=len(label)+1
+            put(height-1,0,editor+"_" if editor is not None else message or
+                ("[ ] section  r refresh  / filter  b back" if view=="report" else "› click / Enter inspect PID   H tree   / filter   ↑↓ move   Q quit"),accent | c.A_REVERSE)
+            screen.refresh()
+            try:
+                key = read_key(screen)
+                if key is None:
+                    continue
+            except c.error:
+                continue
+            if confirm_quit and key != c.KEY_RESIZE:
+                confirm_quit = False
+                message = ""
+                if key not in ("y","Y"):
+                    continue
+                result = dashboard_action("Q")
+                message = result.stderr.strip()
+                continue
+            if key == c.KEY_RESIZE:
+                continue
+            if editor is not None:
+                if key == "\x1b":
+                    editor = None
+                elif key in (c.KEY_BACKSPACE,"\x7f","\b"):
+                    editor = editor[:-1] if len(editor)>1 else None
+                elif key in ("\n","\r",c.KEY_ENTER):
+                    cmd = editor[1:].strip()
+                    key = "/" if editor.startswith("/") else cmd
+                    editor = None
+                    if key == "/" or cmd.startswith("filter "):
+                        query = cmd if key == "/" else cmd[7:]
+                        offset, index, selected = 0, 0, None
+                        continue
+                    key = {"ports":"1","processes":"2","services":"3","report":"4","shell":"5","claude":"6","overview":"7","quitall":"Q","detach":"D","zoom":"Z","pause":" ",
+                           "refresh":"r","quit":"q","clear":"clear","sort":"s","reverse":"d"}.get(cmd,"?")
+                elif isinstance(key,str) and key.isprintable():
+                    editor += key
+                    continue
+                else:
+                    continue
+                if editor is not None or key == "\x1b":
+                    continue
+            if isinstance(key, tuple):
+                _,button,x,y = key
+                if button in (64,65):
+                    delta = -3 if button == 64 else 3
+                    start = max(0,min(start+delta,len(rows)-limit))
+                    index = max(start,min(index+delta,start+limit-1))
+                    selected = None
+                    continue
+                elif button == 0:
+                    if x == width-2 and 3 <= y < 3+limit and len(rows)>limit:
+                        start = round((y-3)*(len(rows)-limit)/max(1,limit-1))
+                        index, selected = start, None
+                        continue
+                    if 3 <= y < 3+limit and start+y-3 < len(rows):
+                        index = start+y-3
+                        selected=rows[index]
+                        if view=="report":
+                            continue
+                        action="inspect"
+                    else:
+                        action = next((a for yy,l,r,a in buttons if yy==y and l<=x<r),None)
+                    if isinstance(action,int) and view=="report":
+                        continue
+                    if isinstance(action,int):
+                        reverse = not reverse if column == action else False
+                        column = action
+                        offset, index, selected = 0, 0, None
+                        continue
+                    key = action
+            message = ""
+            if key=="H" or (key in ("inspect","\n","\r",c.KEY_ENTER) and selected and view!="report"):
+                import lucy_explorer
+                result=lucy_explorer.explore(screen,read_key,"tree:" if key=="H" else "pid:"+selected[0])
+                screen.clear()
+                if result!="quit":
+                    continue
+                key="Q"
+            if not args.dashboard_pane and key=="Q":
+                return "quit"
+            if embedded and key in ("q","\x1b"):
+                return
+            if key in ("R","P","D","M") and not args.dashboard_pane:
+                key={"R":"r","P":" ","D":"4","M":"1"}[key]
+            if args.dashboard_pane and key == "Q":
+                confirm_quit = True
+                message = "Close ALL incl. shell + Claude? y/N"
+                continue
+            if args.dashboard_pane and key in ("1","2","3","4","5","6","7","b"):
+                try:
+                    result = focus_pane(key)
+                    message = result.stderr.strip()
+                except (OSError, subprocess.SubprocessError) as exc:
+                    message = str(exc)
+                continue
+            if key == "q":
+                break
+            if key in ("Q","D","Z") and args.dashboard_pane:
+                try:
+                    result = dashboard_action(key)
+                    message = result.stderr.strip() or ""
+                except (OSError, subprocess.SubprocessError) as exc:
+                    message = str(exc)
+                continue
+            if view=="report" and key in ("[","]"):
+                markers = [i for i,row in enumerate(rows) if row[1].startswith("=====")]
+                if markers:
+                    if key=="]":
+                        index = next((i for i in markers if i>index),markers[0])
+                    else:
+                        index = next((i for i in reversed(markers) if i<index),markers[-1])
+                    start, selected, offset = index, None, 0
+                continue
+            if view=="report" and key in ("s","d"," "):
+                continue
+            if key=="b" and view=="report":
+                key = str(list(VIEWS).index(previous)+1)
+            if key in ("1","2","3","4"):
+                if key=="4" and view!="report":
+                    previous = view
+                if key=="4" or view=="report":
+                    query, paused = "", False
+                view = list(VIEWS)[int(key)-1]
+                offset = index = column = start = due = 0
+                reverse, selected = False, None
+            elif key in ("/",":"):
+                editor = key
+            elif key == "clear":
+                query = ""
+            elif key == " ":
+                paused, due = not paused, 0
+            elif key == "r":
+                paused, due = False, 0
+            elif key in ("+","-"):
+                interval = min(60,max(1,interval+(1 if key=="+" else -1)))
+                due = 0
+            elif key in ("s","d"):
+                if key == "s":
+                    column = (column+1)%len(headers)
+                else:
+                    reverse = not reverse
+                offset, index, selected = 0, 0, None
+            elif key in (c.KEY_LEFT,c.KEY_RIGHT,"h","l"):
+                offset = max(0,offset+(-8 if key in (c.KEY_LEFT,"h") else 8))
+            elif key in (c.KEY_HOME,c.KEY_END,"g","G"):
+                index = 0 if key in (c.KEY_HOME,"g") else len(rows)-1
+                selected = None
+            elif key in (c.KEY_DOWN,"j",c.KEY_UP,"k",c.KEY_NPAGE,c.KEY_PPAGE):
+                if key in (c.KEY_NPAGE,c.KEY_PPAGE):
+                    start += limit if key == c.KEY_NPAGE else -limit
+                index += {c.KEY_NPAGE:limit,c.KEY_PPAGE:-limit,c.KEY_UP:-1,"k":-1}.get(key,1)
+                selected = None
+            elif key == "?":
+                message = ":report :quitall :detach :zoom :filter TEXT :clear :refresh :quit"
+    finally:
+        os.write(1, b"\x1b[?1006l\x1b[?1000l")
+        pool.shutdown(wait=False)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--view",choices=VIEWS)
+    parser.add_argument("--filter",default="")
+    parser.add_argument("--interval",type=int,default=2,metavar="SECONDS")
+    parser.add_argument("--tmux", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--rail",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--system-log-pane",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--system-log",action="store_true",help="Watch the live macOS unified log")
+    parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--main-pane",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--workspace", action="store_true", help="Open the optional multi-window tmux workspace")
+    parser.add_argument("--dashboard-pane",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--report",action="store_true",help="Print all 13 diagnostic sections and exit")
+    parser.add_argument("--overview",action="store_true",help="Open live machine overview")
+    sections = ("resources","info","docker","access","network","storage","apps")
+    parser.add_argument("--inspect",metavar="QUERY",help="Print linked records such as port:5432 or pid:123")
+    parser.add_argument("--verbose",action="store_true",help="Show verbose overview readings")
+    parser.add_argument("--panel",choices=sections,help="Open one live overview panel")
+    parser.add_argument("--snapshot",choices=("all",*sections),help="Print read-only status and exit")
+    parser.add_argument("--lazy",action="store_true",help="Open Lazy Terminal and its live feed")
+    args = parser.parse_args()
+    if args.system_log or args.system_log_pane:
+        from lucy_system_log import view
+        pane=os.getenv("TMUX_PANE")
+        if pane and not args.system_log_pane:
+            subprocess.run(["tmux","set-option","-p","-t",pane,"remain-on-exit","off"],capture_output=True)
+        message=c.wrapper(view,read_key,(lambda:main_focus("Home")) if args.system_log_pane else None,args.system_log_pane)
+        raise SystemExit(message or 0)
+    if args.resize_main:
+        ensure_tmux_path()
+        try:
+            resize_current()
+        except (RuntimeError,OSError,subprocess.SubprocessError):
+            # A pane or session may have closed during the drag.
+            pass
+        raise SystemExit
+    if args.inspect is not None:
+        from lucy_explorer import print_search
+        print_search(args.inspect)
+        raise SystemExit
+    if not (args.lazy or args.report or args.snapshot or args.dashboard_pane or args.panel or args.main_pane or args.rail):
+        from lazy_machine import schedule
+        schedule()
+    if args.lazy:
+        ensure_tmux_path()
+        from lazy_terminal import main as lazy_main
+        raise SystemExit(lazy_main())
+    if args.dashboard_pane:
+        ensure_tmux_path()
+    if args.report:
+        print("\n".join(report()))
+        raise SystemExit
+    if not 1 <= args.interval <= 60:
+        parser.error("interval must be 1–60 seconds")
+    try:
+        if not (args.snapshot or args.overview or args.panel or args.workspace or args.view or args.verbose):
+            try:
+                main_page()
+            except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
+                raise SystemExit(f"{exc}\nUse lucytop --overview for standalone monitoring.")
+        if args.snapshot or args.overview or args.panel or args.verbose:
+            ensure_tmux_path()
+            import lucy_overview
+            if args.snapshot:
+                lucy_overview.snapshot(args.snapshot)
+            else:
+                c.wrapper(lucy_overview.overview,args,read_key,open_view)
+            raise SystemExit
+        if args.workspace:
+            try:
+                dashboard(args)
+            except (RuntimeError, OSError) as error:
+                raise SystemExit(f"{error}\nSingle-pane mode: {os.path.abspath(__file__)}")
+        c.wrapper(monitor,args)
+    except KeyboardInterrupt:
+        pass
