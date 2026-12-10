@@ -4,6 +4,7 @@ if __name__ == "__main__":
     use_invoking_account()
 
 import collections
+import lucy_config
 import curses as c
 import json
 import os
@@ -261,7 +262,7 @@ class Session:
             self.mode,self.last=proposal(request.removeprefix(":"))
             self.log("Local draft",self.last)
             return
-        cli=cli or shutil.which("claude") or str(Path.home()/".local/bin/claude")
+        cli=cli or lucy_config.claude_cli() or str(Path.home()/".local/bin/claude")
         self.target=context()
         if self.target and time.time()-self.target.get("time",0)>300:
             self.log("Context","Selection expired. Select again or clear with Ctrl-G.")
@@ -554,7 +555,7 @@ def claude_args(cli,prompt):
             "--no-session-persistence","--setting-sources","","--system-prompt",prompt]
 
 def classify(line,folder,turns,trace):
-    cli=shutil.which("claude") or str(Path.home()/".local/bin/claude")
+    cli=lucy_config.claude_cli() or str(Path.home()/".local/bin/claude")
     payload={"line":line}
     if turns:
         payload["previous_turn"]=turns[-1]
@@ -936,7 +937,7 @@ def native(folder):
     shutil.copyfile(Path(__file__).with_suffix(".zsh"),root/".zshrc")
     original=os.environ.get("ZDOTDIR",str(Path.home()))
     env=dict(os.environ,ZDOTDIR=folder,LUCY_SESSION=folder,LUCY_HELPER=helper_path,
-             LUCY_PYTHON=sys.executable,LUCY_ORIGINAL_DOTDIR=original)
+             LUCY_PYTHON=sys.executable,LUCY_ORIGINAL_DOTDIR=original,LUCY_DATA_DIR=str(lucy_config.data_dir()))
     event(root,"Ready","Interactive zsh. Lazy on. Claude classifies input. Use lazy off for local input. Ctrl-L opens activity history.")
     feed=None
     pane=os.getenv("TMUX_PANE")

@@ -75,7 +75,7 @@ Ctrl-R  Search history%f'
     fi
     case "$*" in
         machine|'machine refresh') "$LUCY_PYTHON" "${LUCY_HELPER:h}/lazy_machine.py"; return ;;
-        'machine show') command less "$HOME/Library/Application Support/LucyTop/Lazy/Machine.md"; return ;;
+        'machine show') command less "$LUCY_DATA_DIR/Machine.md"; return ;;
         timings) "$LUCY_PYTHON" "$LUCY_HELPER" --baseline latest; return ;;
         'timings summary') "$LUCY_PYTHON" "$LUCY_HELPER" --baseline summary; return ;;
         comment\ *)

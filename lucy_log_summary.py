@@ -2,12 +2,12 @@
 from collections import deque
 import json
 from pathlib import Path
-import shutil
 import sqlite3
 import subprocess
 import tempfile
 import time
 
+import lucy_config
 from lazy_catalog import sample
 from lazy_terminal import claude_args
 
@@ -202,7 +202,7 @@ class Summaries:
                 break
             records.append((rid,message))
         self.low,self.high = records[0][0],records[-1][0]
-        cli = shutil.which("claude") or str(Path.home()/".local/bin/claude")
+        cli = lucy_config.claude_cli() or str(Path.home()/".local/bin/claude")
         self.output = tempfile.TemporaryFile(dir=self.folder.name)
         try:
             with tempfile.TemporaryFile(dir=self.folder.name) as data:

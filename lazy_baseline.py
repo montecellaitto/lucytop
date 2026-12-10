@@ -4,6 +4,7 @@ import json
 import math
 import os
 from pathlib import Path
+import lucy_config
 import secrets
 import sqlite3
 import statistics
@@ -13,7 +14,7 @@ from datetime import datetime, timezone
 
 
 def database():
-    return Path.home()/"Library/Application Support/LucyTop/Lazy/baseline.sqlite3"
+    return lucy_config.data_dir()/"baseline.sqlite3"
 
 
 @contextmanager

@@ -3,11 +3,11 @@ import fcntl
 import hashlib
 import json
 import re
-import shutil
 import subprocess
 import time
 from pathlib import Path
 
+import lucy_config
 import lazy_baseline as baseline
 import lazy_catalog as catalog
 
@@ -125,7 +125,7 @@ def generate(kind,folder):
                     flow="Classify, read session history, match recipes and machine index, plan, checks, answer or draft, human approval.",
                     active=[json.loads(row["payload"]) for row in previous[:2]])
     encoded=json.dumps(data,ensure_ascii=False)
-    cli=shutil.which("claude") or str(Path.home()/".local/bin/claude")
+    cli=lucy_config.claude_cli() or str(Path.home()/".local/bin/claude")
     start=time.monotonic()
     print(f"Analyzing {len(batch)} filtered examples • {source}",flush=True)
     response=subprocess.run(claude_args(cli,prompt),input=encoded,text=True,capture_output=True,

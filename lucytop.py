@@ -5,6 +5,7 @@ if __name__ == "__main__":
     use_invoking_account()
 
 import argparse
+import lucy_config
 import curses as c
 import os
 import subprocess
@@ -139,7 +140,7 @@ def ensure_tmux_path():
                 break
 
 
-MAIN = ["tmux", "-L", "lucytop-main", "-f", "/dev/null"]
+MAIN = ["tmux", "-L", lucy_config.tmux_socket(), "-f", "/dev/null"]
 
 
 def main_call(*args):
@@ -246,7 +247,7 @@ def bottom_bar(compact):
 
 
 def claude_command():
-    cli=shutil.which("claude",path=os.path.expanduser("~/.local/bin")) or shutil.which("claude")
+    cli=lucy_config.claude_cli()
     if cli:
         return ["/bin/zsh","-c",'exec "$1"', "lucytop",cli],"Claude Code     F4"
     return ["/bin/zsh","-c","echo 'Claude Code unavailable. Opening Zsh.'; exec /bin/zsh -l"],"Zsh     Claude unavailable"
@@ -387,7 +388,7 @@ def resize_current():
 
 def install_resize_hook():
     # Coalesce drag events: only start Python if this is still the latest size.
-    tmux=shlex.join([shutil.which("tmux") or "tmux","-L","lucytop-main"])
+    tmux=shlex.join([shutil.which("tmux") or "tmux","-L",lucy_config.tmux_socket()])
     launch=shlex.join([sys.executable,os.path.abspath(__file__),"--resize-main"])
     command=('sleep 0.12; current=$('+tmux+' display-message -p -t main:LucyTop '
              '"##{window_width}x##{window_height}"); '
@@ -549,10 +550,7 @@ def dashboard(args):
         call("new-window", "-d", "-t", "lucytop:", "-n", "Terminal",
              "-c", cwd, "/bin/zsh", "-l")
     if "Claude" not in windows:
-        claude = shutil.which("claude", path=os.path.expanduser("~/.local/bin")) or shutil.which("claude")
-        if not claude:
-            claude = shutil.which("claude", path=os.path.expanduser("~/.local/bin") +
-                                  ":/opt/homebrew/bin:/usr/local/bin")
+        claude = lucy_config.claude_cli()
         if claude:
             call("new-window", "-d", "-t", "lucytop:", "-n", "Claude",
                  "-c", cwd, "/bin/zsh", "-c", 'exec "$1"', "lucytop", claude)
@@ -630,7 +628,7 @@ def open_view(screen, args, key):
                 c.init_pair(i,fg,bg)
     if args.dashboard_pane:
         return focus_pane("5" if key=="T" else "6").stderr.strip()
-    executable = "/bin/zsh" if key=="T" else (shutil.which("claude",path=os.path.expanduser("~/.local/bin")) or shutil.which("claude"))
+    executable = "/bin/zsh" if key=="T" else lucy_config.claude_cli()
     if not executable:
         return "Claude Code unavailable"
     os.write(1,b"\x1b[?1006l\x1b[?1000l")

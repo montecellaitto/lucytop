@@ -4,6 +4,7 @@ import os
 import re
 import time
 import textwrap
+import lucy_config
 import lucy_metrics as m
 import lucy_services as services
 import lucy_network
@@ -814,9 +815,9 @@ def overview(screen,args,read_key,open_view=None):
                 offsets=[0]*7
                 if main_page and key!="\x16":
                     dest="Home" if rail else "Rail"
-                    pane=m.optional("tmux","-L","lucytop-main","show-options","-qv","-t","main","@lucy_"+dest)
+                    pane=m.optional("tmux","-L",lucy_config.tmux_socket(),"show-options","-qv","-t","main","@lucy_"+dest)
                     if pane.startswith("%"):
-                        m.optional("tmux","-L","lucytop-main","send-keys","-t",pane,"C-v")
+                        m.optional("tmux","-L",lucy_config.tmux_socket(),"send-keys","-t",pane,"C-v")
                 continue
             if zoom and list(PANELS)[focus]=="access" and key in ("a","s","u","x","l"):
                 target={"a":"ACTIVITY","s":"SYSTEM DAEMONS","l":"SYSTEM DAEMONS | LOADED","u":"USER JOBS","x":"LAST NONZERO"}[key]

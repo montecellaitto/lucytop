@@ -1,0 +1,5 @@
+paths:
+  data_dir: "~/Library/Application Support/LucyTop/Lazy"
+  tmux_socket: lucytop-main
+claude:
+  search_paths: ["~/.local/bin"]

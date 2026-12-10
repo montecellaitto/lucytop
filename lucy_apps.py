@@ -2,6 +2,7 @@
 import os
 import re
 from collections import defaultdict
+import lucy_config
 from lucy_layout import wrap
 
 
@@ -44,7 +45,7 @@ def collect(apps,rows,read,argv,task):
             if app.get("path"):
                 bundles[app["path"]]=roots[pid]
     panes={}
-    for server in (["tmux"],["tmux","-L","lucytop-main"]):
+    for server in (["tmux"],["tmux","-L",lucy_config.tmux_socket()]):
         for line in read(*server,"list-panes","-a","-F","#{pane_pid} #{session_name}:#{window_index}.#{pane_index}").splitlines():
             pid,_,title=line.partition(" ")
             if pid.isdigit() and title:
