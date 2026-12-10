@@ -23,7 +23,7 @@ def connect(catalog=False):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if root.is_symlink() or root.stat().st_uid!=os.getuid() or root.stat().st_mode & 0o077 or path.is_symlink():
         raise PermissionError("Expected private Lazy directory")
-    with closing(sqlite3.connect(path,timeout=.4)) as db:
+    with closing(sqlite3.connect(path,timeout=2)) as db:
         db.row_factory=sqlite3.Row
         # Two fresh panes may try to switch an empty database to WAL at once.
         try:
