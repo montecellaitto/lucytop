@@ -4,7 +4,7 @@ paths:
 claude:
   search_paths: ["~/.local/bin"]
   timeouts: {classify: 20, optimize: 180}
-  lucytop: {timeouts: {snapshot: 60, inspect: 20, report: 20, tmux: 3}, tail_lines: 200}
+  lucytop: {timeouts: {snapshot: 60, inspect: 20, tmux: 3}, tail_lines: 200}
 limits:
   log_line: 2400
   run_logs_kept: 21

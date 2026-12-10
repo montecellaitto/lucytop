@@ -25,9 +25,16 @@ def _run(argv, timeout):
     return proc.stdout if proc.returncode == 0 else f"Error: exit {proc.returncode}: {(proc.stderr or proc.stdout).strip()[:500]}"
 
 
+class TmuxError(subprocess.SubprocessError):
+    pass
+
+
 def tmux(*args):
-    return subprocess.run(["tmux", "-L", lucy_config.tmux_socket(), *args], capture_output=True, text=True,
-                          errors="replace", timeout=_t("tmux"), check=True).stdout
+    proc = subprocess.run(["tmux", "-L", lucy_config.tmux_socket(), *args], capture_output=True, text=True,
+                          errors="replace", timeout=_t("tmux"))
+    if proc.returncode:
+        raise TmuxError(f"tmux {args[0]} failed: {(proc.stderr or proc.stdout).strip()[:300] or proc.returncode}")
+    return proc.stdout
 
 
 def _count(lines, default):
@@ -53,15 +60,15 @@ def inspect(query):
 
 def report(section):
     """Run one diagnostic report section by title (case-insensitive), e.g. 'Listening TCP ports'."""
-    import lucytop
     want = str(section).strip().lower()
-    for item in lucytop.SECTIONS:
-        if item[0].lower() == want:
-            try:
+    try:
+        import lucytop
+        for item in lucytop.SECTIONS:
+            if item[0].lower() == want:
                 return "\n".join(lucytop.section(item))
-            except Exception as exc:
-                return f"Error: {type(exc).__name__}: {exc}"
-    return "Error: unknown section; choose one of " + ", ".join(t for t, _ in lucytop.SECTIONS)
+        return "Error: unknown section; choose one of " + ", ".join(t for t, _ in lucytop.SECTIONS)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
 
 
 def _pane(key):
@@ -111,7 +118,79 @@ def lazy_feed(lines=50):
     return "\n".join(text.splitlines()[-_count(lines, 50):])
 
 
-TOOLS = (snapshot, inspect, report, layout, read_pane, lazy_feed)
+def _view(key, *cmds):
+    try:
+        pane = _pane(key)
+        tmux("select-window", "-t", "main:LucyTop")
+        for cmd in cmds:
+            tmux(*cmd, "-t", pane)
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return f"OK: {key}"
+
+
+def focus(key):
+    """Select a dashboard pane (Home,T,C,B,Rail,Logs,feed,header) so the user sees it focused."""
+    return _view(key, ("select-pane",))
+
+
+def zoom(key):
+    """Select a dashboard pane and toggle tmux zoom on it."""
+    return _view(key, ("select-pane",), ("resize-pane", "-Z"))
+
+
+DASHBOARD_PANES = ("Home", "Rail", "Logs")
+DASHBOARD_KEYS = frozenset("1234567rVv[]asuxlHIZbq") | {"Space", "Up", "Down", "Left", "Right", "Enter", "Escape",
+                                                          "PageUp", "PageDown", "Tab", "C-v"}
+RESTART = {"Home": [sys.executable, str(LUCYTOP), "--overview", "--main-pane"],
+           "Rail": [sys.executable, str(LUCYTOP), "--overview", "--main-pane", "--rail"],
+           "Logs": [sys.executable, str(LUCYTOP), "--system-log-pane"]}
+
+
+def dashboard_key(key, keys):
+    """Send named keys (1-7 r V v [ ] a s u x l H I Z b q Space Up Down Left Right Enter Escape PageUp PageDown Tab C-v) to Home, Rail or Logs. Never literal text."""
+    if key not in DASHBOARD_PANES:
+        return "Error: pane must be one of " + ", ".join(DASHBOARD_PANES)
+    if not isinstance(keys, (list, tuple)) or not 1 <= len(keys) <= 20 or not all(isinstance(k, str) and k in DASHBOARD_KEYS for k in keys):
+        return "Error: keys must be 1-20 names from: " + " ".join(sorted(DASHBOARD_KEYS))
+    try:
+        pane = _pane(key)
+        for k in keys:
+            tmux("send-keys", "-t", pane, k)
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return f"OK: sent {len(keys)} key(s) to {key}"
+
+
+def restart_pane(key):
+    """Respawn a dead Home, Rail or Logs pane with its dashboard command. Live panes are left alone."""
+    if key not in RESTART:
+        return "Error: pane must be one of " + ", ".join(RESTART)
+    try:
+        pane = _pane(key)
+        if tmux("display-message", "-p", "-t", pane, "#{pane_dead}").strip() != "1":
+            return f"Error: {key} is still running; nothing restarted"
+        tmux("respawn-pane", "-t", pane, *RESTART[key])
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return f"OK: restarted {key}"
+
+
+def run_tests(pattern=""):
+    """Run the LucyTop test suite (optionally -k pattern) and return the last 60 lines."""
+    argv = [sys.executable, "-m", "pytest", "-q", "tests"]
+    if pattern:
+        if not isinstance(pattern, str) or len(pattern) > 100 or pattern.startswith("-") or not re.fullmatch(r"[\w .:\[\]-]+", pattern):
+            return "Error: pattern must be a plain test-name expression"
+        argv += ["-k", pattern]
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=300, cwd=LUCYTOP.parent)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return "\n".join((proc.stdout + proc.stderr).splitlines()[-60:])
+
+
+TOOLS = (snapshot, inspect, report, layout, read_pane, lazy_feed, focus, zoom, dashboard_key, restart_pane, run_tests)
 
 
 def build():

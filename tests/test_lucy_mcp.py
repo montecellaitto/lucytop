@@ -85,5 +85,70 @@ class McpReadTests(unittest.TestCase):
                 self.assertTrue(lucy_mcp.lazy_feed().startswith("Error:"))
 
 
+class McpControlTests(unittest.TestCase):
+    def test_dashboard_key_refuses_shell_pane(self):
+        with mock.patch("lucy_mcp.tmux") as tmux:
+            for pane in ("T", "C", "B", "feed", "header", "x"):
+                self.assertTrue(lucy_mcp.dashboard_key(pane, ["1"]).startswith("Error:"), pane)
+            tmux.assert_not_called()
+
+    def test_dashboard_key_refuses_text(self):
+        with mock.patch("lucy_mcp.tmux") as tmux:
+            for keys in (["ls\n"], ["rm"], ["2", "Down", "-l"], [], "ls", ["1"]*21, [1], ["Q"]):
+                self.assertTrue(lucy_mcp.dashboard_key("Home", keys).startswith("Error:"), keys)
+            tmux.assert_not_called()
+
+    def test_dashboard_key_sends_each(self):
+        with mock.patch("lucy_mcp.tmux", side_effect=["%1\n", "", ""]) as tmux:
+            self.assertTrue(lucy_mcp.dashboard_key("Home", ["2", "Down"]).startswith("OK"))
+        self.assertEqual([c.args for c in tmux.call_args_list[1:]], [("send-keys", "-t", "%1", "2"), ("send-keys", "-t", "%1", "Down")])
+
+    def test_restart_only_dead(self):
+        with mock.patch("lucy_mcp.tmux", side_effect=["%1\n", "0\n"]) as tmux:
+            self.assertTrue(lucy_mcp.restart_pane("Rail").startswith("Error:"))
+        self.assertEqual(len(tmux.call_args_list), 2)
+        with mock.patch("lucy_mcp.tmux", side_effect=["%1\n", "1\n", ""]) as tmux:
+            self.assertTrue(lucy_mcp.restart_pane("Logs").startswith("OK"))
+        self.assertEqual(tmux.call_args_list[2].args, ("respawn-pane", "-t", "%1", *lucy_mcp.RESTART["Logs"]))
+        with mock.patch("lucy_mcp.tmux") as tmux:
+            self.assertTrue(lucy_mcp.restart_pane("T").startswith("Error:"))
+            tmux.assert_not_called()
+
+    def test_focus_and_zoom(self):
+        with mock.patch("lucy_mcp.tmux", side_effect=["%3\n", "", ""]) as tmux:
+            self.assertTrue(lucy_mcp.focus("C").startswith("OK"))
+        self.assertEqual(tmux.call_args_list[2].args, ("select-pane", "-t", "%3"))
+        with mock.patch("lucy_mcp.tmux", side_effect=["%3\n", "", "", ""]) as tmux:
+            self.assertTrue(lucy_mcp.zoom("C").startswith("OK"))
+        self.assertEqual(tmux.call_args_list[3].args, ("resize-pane", "-Z", "-t", "%3"))
+        self.assertTrue(lucy_mcp.zoom("nope").startswith("Error:"))
+
+    def test_run_tests_argv(self):
+        with mock.patch("subprocess.run", return_value=done("\n".join(map(str, range(100))))) as run:
+            out = lucy_mcp.run_tests()
+            self.assertEqual(out.splitlines()[0], "40")
+            lucy_mcp.run_tests("foo or bar")
+            self.assertTrue(lucy_mcp.run_tests("--co").startswith("Error:"))
+            self.assertTrue(lucy_mcp.run_tests("a;b").startswith("Error:"))
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[0].args[0], [lucy_mcp.sys.executable, "-m", "pytest", "-q", "tests"])
+        self.assertEqual(run.call_args_list[1].args[0][-2:], ["-k", "foo or bar"])
+        self.assertEqual(run.call_args_list[0].kwargs["timeout"], 300)
+        self.assertEqual(run.call_args_list[0].kwargs["cwd"], lucy_mcp.LUCYTOP.parent)
+
+    def test_report_import_error_is_error_text(self):
+        with mock.patch.dict("sys.modules", {"lucytop": None}):
+            self.assertTrue(lucy_mcp.report("x").startswith("Error:"))
+
+    def test_tmux_failure_includes_stderr(self):
+        bad = subprocess.CompletedProcess([], 1, "", "no server running on /tmp/x\n")
+        with mock.patch("subprocess.run", return_value=bad):
+            self.assertIn("no server running", lucy_mcp.read_pane("Home"))
+
+    def test_tools_registered(self):
+        names = {f.__name__ for f in lucy_mcp.TOOLS}
+        self.assertTrue({"focus", "zoom", "dashboard_key", "restart_pane", "run_tests"} <= names)
+
+
 if __name__ == "__main__":
     unittest.main()
