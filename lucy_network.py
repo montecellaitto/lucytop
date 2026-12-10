@@ -2,24 +2,10 @@
 import re
 from functools import lru_cache
 from lucy_services import tables, render_tables, program_name
+from lucy_config import load
 from lucy_layout import wrap
 
-ROLES = {
-    "lo":"Loopback for traffic within this Mac",
-    "utun":"Virtual tunnel used by apps or system services",
-    "awdl":"Apple peer-to-peer links such as AirDrop",
-    "llw":"Low-latency wireless link",
-    "bridge":"Connects multiple network interfaces",
-    "gif":"Generic IP tunnel",
-    "stf":"IPv6 over IPv4 tunnel",
-    "ap":"Wireless access point interface",
-    "nan":"Nearby wireless device discovery",
-    "en":"Network adapter (Wi-Fi or Ethernet)",
-    "anpi":"Internal network interface",
-    "vlan":"Virtual LAN interface",
-    "ipsec":"IPsec tunnel",
-    "p2p":"Peer-to-peer link",
-}
+ROLES = load("config/data/network.yaml")["roles"]
 
 
 def interfaces(raw,hardware,default):

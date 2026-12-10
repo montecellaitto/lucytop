@@ -1,0 +1,22 @@
+excluded:
+  - "DiagnosticReports"
+  - "CrashReporter"
+  - "WindowServer"
+  - "Xsan"
+  - "hidfw-crashlogs"
+  - "LKDC-setup.log"
+  - "MCXTools.log"
+excluded_prefixes:
+  - "compliance_benchmark_"
+extensions:
+  - ".log"
+  - ".out"
+  - ".err"
+  - ".jsonl"
+  - ".ndjson"
+  - ".txt"
+  - ".ips"
+  - ".crash"
+  - ".panic"
+  - ".diag"
+  - ".spin"

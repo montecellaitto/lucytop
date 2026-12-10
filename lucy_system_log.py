@@ -9,6 +9,9 @@ from pathlib import Path
 import stat
 import time
 import textwrap
+from lucy_config import load
+
+LOGS = load("config/data/system_logs.yaml")
 
 
 def log_roots():
@@ -20,10 +23,7 @@ def application_log(path):
     for root in (Path("/Library/Logs"), Path.home()/"Library/Logs"):
         if path.is_relative_to(root):
             parts = path.relative_to(root).parts
-            return bool(parts) and parts[0] not in {
-                "DiagnosticReports", "CrashReporter", "WindowServer", "Xsan",
-                "hidfw-crashlogs", "LKDC-setup.log", "MCXTools.log",
-            } and not parts[0].startswith("compliance_benchmark_")
+            return bool(parts) and parts[0] not in LOGS["excluded"] and not parts[0].startswith(tuple(LOGS["excluded_prefixes"]))
     return False
 
 
@@ -38,7 +38,7 @@ def inventory():
             dirs[:] = [d for d in dirs if not d.endswith(".logarchive")]
             for name in names:
                 path = Path(directory)/name
-                if path.suffix.lower() not in (".log",".out",".err",".jsonl",".ndjson",".txt",".ips",".crash",".panic",".diag",".spin"):
+                if path.suffix.lower() not in LOGS["extensions"]:
                     continue
                 try:
                     info = path.lstat()
