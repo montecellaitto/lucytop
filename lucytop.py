@@ -328,7 +328,7 @@ def reflow_main(width,height,reattach=False):
             main_call("move-pane","-d","-v","-l",str(max(2,height//7)),"-s",feed,"-t",lazy)
         elif folder and os.path.isfile(os.path.join(folder,"activity.log")):
             feed=main_call("split-window","-d","-v","-l","14%","-t",lazy,"-P","-F","#{pane_id}",
-                           "tail","-n","30","-F",os.path.join(folder,"activity.log"))
+                           "tail","-n",str(lucy_config.get("limits.feed_tail")),"-F",os.path.join(folder,"activity.log"))
             main_call("set-option","-t","main","@lucy_feed",feed)
             main_call("set-option","-p","-t",feed,"@lucy_title","Activity Feed")
         import lazy_header

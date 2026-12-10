@@ -3,3 +3,12 @@ paths:
   tmux_socket: lucytop-main
 claude:
   search_paths: ["~/.local/bin"]
+limits:
+  log_line: 2400
+  run_logs_kept: 21
+  sample: 1200
+  feed_tail: 30
+  lazy_context: 2000
+  checks_per_round: 4
+  rounds: 4
+  checks_total: 8

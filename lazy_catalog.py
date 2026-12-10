@@ -4,11 +4,14 @@ import os
 import re
 from pathlib import Path
 
+import lucy_config
+
 SENSITIVE=re.compile(r"(?i)(?:password|passwd|passphrase|secret|authorization|bearer\s|cookie|token|api[_-]?key|private key|\.env\b|\.ssh/|keychain|credentials|\[redacted\]|sk-|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|://[^/\s]+@|(?:^|[;&| ])(?:env|printenv|set|export|security|base64|pbpaste)(?:\s|$)|[A-Za-z0-9_+=-]{48,})")
 OMIT="[sensitive content omitted]"
 
 
-def sample(value,limit=1200):
+def sample(value,limit=None):
+    limit=limit or lucy_config.get("limits.sample")
     if SENSITIVE.search(value):
         return OMIT
     text="".join(ch if ch.isprintable() or ch=="\n" else " " for ch in value)

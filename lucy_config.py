@@ -1,6 +1,7 @@
 """YAML settings loader and shared helpers (Claude finder, data folder, tmux socket)."""
 import os
 import shutil
+import string
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -54,3 +55,7 @@ def data_dir():
 
 def tmux_socket():
     return str(get("paths.tmux_socket"))
+
+
+def prompt(name, **values):
+    return string.Template(load(f"prompts/{name}.yaml")["text"]).substitute(values)
