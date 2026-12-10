@@ -9,6 +9,7 @@ from pathlib import Path
 import stat
 import time
 import textwrap
+import lucy_config
 from lucy_config import load
 
 LOGS = load("config/data/system_logs.yaml")
@@ -119,11 +120,7 @@ class FileStream:
         return rows
 
 
-ACTION_COLORS = {
-    "START": curses.COLOR_GREEN, "RECOVER": curses.COLOR_GREEN,
-    "STOP": curses.COLOR_MAGENTA, "CHANGE": curses.COLOR_CYAN,
-    "RETRY": curses.COLOR_YELLOW, "FAIL": curses.COLOR_RED, "INFO": curses.COLOR_BLUE,
-}
+ACTION_COLORS = {action:getattr(curses,"COLOR_"+color) for action,color in lucy_config.get("ui.action_colors").items()}
 ACTION_LABEL = re.compile(r"^\d{2}:\d{2}:\d{2}  (?:ANOMALY )?(START|RECOVER|STOP|CHANGE|RETRY|FAIL|INFO)  ")
 
 

@@ -806,8 +806,7 @@ def monitor(screen, args):
                         query = cmd if key == "/" else cmd[7:]
                         offset, index, selected = 0, 0, None
                         continue
-                    key = {"ports":"1","processes":"2","services":"3","report":"4","shell":"5","claude":"6","overview":"7","quitall":"Q","detach":"D","zoom":"Z","pause":" ",
-                           "refresh":"r","quit":"q","clear":"clear","sort":"s","reverse":"d"}.get(cmd,"?")
+                    key = lucy_config.get("ui.commands").get(cmd,"?")
                 elif isinstance(key,str) and key.isprintable():
                     editor += key
                     continue
@@ -937,7 +936,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
-    parser.add_argument("--interval",type=int,default=2,metavar="SECONDS")
+    parser.add_argument("--interval",type=int,default=lucy_config.get("intervals.default_refresh"),metavar="SECONDS")
     parser.add_argument("--tmux", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--rail",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--system-log-pane",action="store_true",help=argparse.SUPPRESS)

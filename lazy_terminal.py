@@ -541,7 +541,7 @@ def classify(line,folder,turns,trace):
     encoded=json.dumps(payload)
     trace.begin("classify",len(encoded.encode())+len(INTENT.encode()))
     result=sp.run(claude_args(cli,INTENT),cwd=folder,input=encoded,
-                  text=True,capture_output=True,timeout=20,check=True)
+                  text=True,capture_output=True,timeout=lucy_config.get("claude.timeouts.classify"),check=True)
     verdict=result.stdout.strip()
     if verdict not in ("YES","NO"):
         raise ValueError("Invalid classification")

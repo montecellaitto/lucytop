@@ -118,7 +118,7 @@ def generate(kind,folder):
     start=time.monotonic()
     print(f"Analyzing {len(batch)} filtered examples • {source}",flush=True)
     response=subprocess.run(claude_args(cli,prompt),input=encoded,text=True,capture_output=True,
-                            cwd=folder,timeout=180,check=True)
+                            cwd=folder,timeout=lucy_config.get("claude.timeouts.optimize"),check=True)
     result=validate(kind,json.loads(response.stdout),{x["id"] for x in batch.values()})
     state="pending"
     if kind=="sage" and result["decision"]!="GO":

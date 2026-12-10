@@ -257,7 +257,7 @@ def inventory():
     return rows
 
 
-JOBS = {cpu:2, memory:2, gpu:2, storage:15, hardware:600, network:15, interface_details:15, firewall:60, docker:5, inventory:60, accounts:30}
+JOBS = {}
 
 
 def exit_log():
@@ -377,9 +377,6 @@ def workloads():
     return rows
 
 
-JOBS[workloads] = 5
-
-
 def system_jobs():
     """Only the launchd services block contains PID/status/label rows."""
     output = command("launchctl","print","system")
@@ -394,9 +391,6 @@ def system_jobs():
         elif len(parts)==3 and parts[0] in ("0","-"):
             inactive.append(("System inactive",parts[2]))
     return [("System jobs",str(len(active)))]+sorted(active+inactive,key=lambda r:r[1].lower())
-
-
-JOBS[system_jobs] = 30
 
 
 def app_inventory():
@@ -543,9 +537,8 @@ def volumes():
     return rows
 
 
-JOBS.update({applications:4,power:30,volumes:30})
 
 
 import lucy_storage
-JOBS.update({lucy_storage.activity:3,lucy_storage.health:120,
-             lucy_storage.bundle_sizes:900,lucy_storage.docker_usage:120})
+import lucy_config
+JOBS.update({lucy_config.resolve(name):period for name,period in lucy_config.get("intervals.jobs").items()})

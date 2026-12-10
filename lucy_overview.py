@@ -14,24 +14,11 @@ import lazy_terminal
 import lucy_storage as disks
 from lucy_layout import columns, wrap
 
-GROUPS = {
-    "resources": (m.cpu,m.memory,m.gpu,m.storage),
-    "info": (m.hardware,m.network,m.power),
-    "docker": (m.docker,m.inventory),
-    "access": (m.accounts,m.workloads,m.system_jobs),
-}
-PANELS = {
-    "resources": ("Compute & processes", (m.cpu,m.memory,m.gpu,m.workloads)),
-    "info": ("Machine & versions", (m.hardware,m.power,m.network)),
-    "docker": ("Docker & containers", (m.docker,m.inventory)),
-    "access": ("Users & services", (m.accounts,m.workloads,m.system_jobs)),
-    "network": ("Network & listeners", (m.network,m.workloads,m.interface_details,m.firewall)),
-    "storage": ("Storage & mounts", (m.storage,m.volumes,disks.activity,disks.health,disks.bundle_sizes,disks.docker_usage)),
-    "apps": ("Running apps", (m.applications,)),
-}
+UI = lucy_config.get("ui")
+PANELS = {name:(p["title"],tuple(lucy_config.resolve(j) for j in p["jobs"])) for name,p in UI["panels"].items()}
+GROUPS = {name:tuple(lucy_config.resolve(j) for j in UI.get("groups",{}).get(name,p["jobs"])) for name,p in UI["panels"].items()}
 TITLES = [v[0] for v in PANELS.values()]
-GROUPS.update(network=(m.network,m.workloads,m.interface_details,m.firewall),storage=(m.storage,m.volumes,disks.activity,disks.health,disks.bundle_sizes,disks.docker_usage),apps=(m.applications,))
-SHORT = ["Compute","Machine","Docker","Users","Network","Storage","Apps"]
+SHORT = [p["short"] for p in UI["panels"].values()]
 
 
 def panel_rows(samples, name, detail=False):
@@ -299,9 +286,9 @@ def format_value(value):
 
 
 # Visual order: left column first, then the center grid in reading order.
-ORDER = (1,5,0,2,3,4,6)
-RAIL = (1,5,6)
-CENTER = (0,2,3,4)
+ORDER = tuple(UI["order"])
+RAIL = tuple(UI["rail"])
+CENTER = tuple(UI["center"])
 
 
 def rail_heights(available, demand):

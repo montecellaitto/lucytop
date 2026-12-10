@@ -59,3 +59,13 @@ def tmux_socket():
 
 def prompt(name, **values):
     return string.Template(load(f"prompts/{name}.yaml")["text"]).substitute(values)
+
+
+def resolve(name):
+    import inspect
+    import lucy_metrics, lucy_storage
+    for module in (lucy_metrics, lucy_storage):
+        fn = vars(module).get(name)
+        if inspect.isfunction(fn) and fn.__module__ == module.__name__ and not name.startswith("_"):
+            return fn
+    raise ValueError(f"unknown job: {name}")

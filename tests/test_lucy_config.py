@@ -80,3 +80,32 @@ class LookupTableTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UiConfigTests(unittest.TestCase):
+    def test_resolve_rejects_unknown(self):
+        for name in ("os.system", "os", "subprocess", "nope", "_x"):
+            with self.assertRaisesRegex(ValueError, "unknown job"):
+                lucy_config.resolve(name)
+
+    def test_resolve_finds_metrics_then_storage(self):
+        import lucy_metrics, lucy_storage
+        self.assertIs(lucy_config.resolve("cpu"), lucy_metrics.cpu)
+        self.assertIs(lucy_config.resolve("health"), lucy_storage.health)
+
+    def test_jobs_from_yaml(self):
+        import lucy_metrics as m
+        self.assertTrue(m.JOBS[m.cpu] == 2 and m.JOBS[m.hardware] == 600)
+        self.assertEqual(len(m.JOBS), 20)
+
+    def test_action_colors(self):
+        import curses
+        import lucy_system_log
+        self.assertEqual(lucy_system_log.ACTION_COLORS["FAIL"], curses.COLOR_RED)
+
+    def test_layout_shapes(self):
+        import lucy_overview as o
+        self.assertEqual(len(o.PANELS), 7)
+        self.assertEqual(list(o.GROUPS), list(o.PANELS))
+        self.assertEqual((o.ORDER, o.RAIL, o.CENTER), ((1,5,0,2,3,4,6), (1,5,6), (0,2,3,4)))
+        self.assertEqual(lucy_config.get("ui.commands")["pause"], " ")

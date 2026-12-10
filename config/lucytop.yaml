@@ -3,6 +3,7 @@ paths:
   tmux_socket: lucytop-main
 claude:
   search_paths: ["~/.local/bin"]
+  timeouts: {classify: 20, optimize: 180}
 limits:
   log_line: 2400
   run_logs_kept: 21
@@ -12,3 +13,59 @@ limits:
   checks_per_round: 4
   rounds: 4
   checks_total: 8
+intervals:
+  default_refresh: 2
+  jobs:
+    cpu: 2
+    memory: 2
+    gpu: 2
+    storage: 15
+    hardware: 600
+    network: 15
+    interface_details: 15
+    firewall: 60
+    docker: 5
+    inventory: 60
+    accounts: 30
+    workloads: 5
+    system_jobs: 30
+    applications: 4
+    power: 30
+    volumes: 30
+    activity: 3
+    health: 120
+    bundle_sizes: 900
+    docker_usage: 120
+ui:
+  panels:
+    resources: {title: "Compute & processes", short: Compute, jobs: [cpu, memory, gpu, workloads]}
+    info: {title: "Machine & versions", short: Machine, jobs: [hardware, power, network]}
+    docker: {title: "Docker & containers", short: Docker, jobs: [docker, inventory]}
+    access: {title: "Users & services", short: Users, jobs: [accounts, workloads, system_jobs]}
+    network: {title: "Network & listeners", short: Network, jobs: [network, workloads, interface_details, firewall]}
+    storage: {title: "Storage & mounts", short: Storage, jobs: [storage, volumes, activity, health, bundle_sizes, docker_usage]}
+    apps: {title: "Running apps", short: Apps, jobs: [applications]}
+  groups:
+    resources: [cpu, memory, gpu, storage]
+    info: [hardware, network, power]
+  order: [1, 5, 0, 2, 3, 4, 6]
+  rail: [1, 5, 6]
+  center: [0, 2, 3, 4]
+  action_colors: {START: GREEN, RECOVER: GREEN, STOP: MAGENTA, CHANGE: CYAN, RETRY: YELLOW, FAIL: RED, INFO: BLUE}
+  commands:
+    ports: "1"
+    processes: "2"
+    services: "3"
+    report: "4"
+    shell: "5"
+    claude: "6"
+    overview: "7"
+    quitall: "Q"
+    detach: "D"
+    zoom: "Z"
+    pause: " "
+    refresh: "r"
+    quit: "q"
+    clear: "clear"
+    sort: "s"
+    reverse: "d"
