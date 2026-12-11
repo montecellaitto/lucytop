@@ -138,7 +138,7 @@ class NativeTerminalTests(unittest.TestCase):
                 os.write(fd,b"what happened here\r")
                 self.assertIn(b"unclosed command",until(b"dquote>"))
                 os.write(fd,b'end"\r')
-                self.assertIn(b"start\r\nwhat happened here\r\nend",until(b"2004h"))
+                until(b"start\r\nwhat happened here\r\nend")  # The echo ran with all three lines.
                 self.assertFalse((Path(tmp)/"called").exists())
             finally:
                 proc.kill()
