@@ -267,3 +267,9 @@ Facts from the code that bear on it (Claude's findings):
 **Open question:** where the owner wants to look at it: inside the tmux layout, or in a browser or app window beside it.
 
 **Owner (answer):** "both". Pads are viewed in a tmux pane (Markdown, with Mermaid drawn as text) and in a local 127.0.0.1 browser page (full mermaid.js, checkboxes, editing). A key in the pane opens the browser view. One source of truth: pads in the store. Placement: a design add-on to 08 (a new §5.x), built with stage 3 (tasks, events). Owner still to decide: pane F-key/location, and whether pads can be edited from the terminal pane or only viewed there.
+
+**Owner:** "i want dynamic and colors and mermaids also for things like decision trees and relationship diagrams"
+- The diagram set to support: flowcharts, decision trees (flowchart with branch labels), relationship diagrams (Mermaid `erDiagram`/`classDiagram` and graph links), sequence diagrams, and task/Gantt tracking.
+- **Dynamic:** diagrams update live as the pad changes (event bus). Node state such as done, active, failed or chosen branch is shown with colour, using Mermaid `classDef`/`style` in the browser and curses colour pairs in the pane.
+- **Colours:** one shared palette maps node states and classes to colours in both views (YAML in config/, overridable).
+- **Implication:** the terminal pane needs a real layout engine for graphs (layered/Sugiyama layout for trees and flowcharts, plus box-and-line routing for relationships), not just a list rendering. The browser uses mermaid.js as-is. Pane fidelity is good for trees and flows; dense relationship graphs fall back to a grouped list with an "open in browser" hint.
