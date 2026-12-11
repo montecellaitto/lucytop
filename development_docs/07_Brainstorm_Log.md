@@ -104,6 +104,23 @@ Owner, Dec 11 (picked option A, the "collection plane"; collector always on as a
   - Lucy Claude's replies exist only in Claude Code's transcript `.jsonl` files.
   - Dashboard actions aren't recorded anywhere.
 
+Owner, Dec 11: situations are "learned overtime... potentially cause and effect \"memories\" that can be grabbed by a RAG capablity"
+- **Proposed memory record:**
+  - situation (state signals plus what was asked or done);
+  - action;
+  - effect (what changed afterwards, verified from state changes);
+  - host;
+  - times seen and times it worked;
+  - maturity (unverified → repeated → established);
+  - links back to journal entries.
+- **Sources:**
+  - the activity journal and state `changes` (for example, "after wake, DNS failed → restarted X → resolved");
+  - Lazy and Lucy Claude propose a memory when an episode ends;
+  - the user can state one directly.
+- **Retrieval:** hybrid. Structured matching on current state signals, plus SQLite FTS5 (available: sqlite 3.55), with embeddings as an optional plug-in.
+  - Recon: numpy and onnxruntime are present; sqlite-vec and sentence-transformers are not; Ollama is installed but its server isn't running.
+- **Promotion:** an established memory becomes a recipe or shortcut that runs on the known path without the LLM, the same way Lazy's router works.
+
 Further points from the full transcript (still the assistant's ideas there, not decisions):
 - **Define each capability once.** A single registry would produce the CLI command, the TUI action, the LLM tool and the permission rule. LucyTop has three separate lists today: Lucy Claude's MCP tools, Lazy's `CHECKS`, and the dashboard keys.
 - **Known path vs. unknown path.** A known operation runs directly with no LLM. An unknown one uses the LLM once, then is kept as a reusable, machine-readable recipe. Recipes mature in stages: discovered → tested → validated → established, and are invalidated when the app changes.
