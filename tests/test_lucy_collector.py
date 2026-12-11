@@ -111,7 +111,12 @@ class CollectorTests(unittest.TestCase):
             with store.connect() as db:
                 r = store.read(db, HOST, ["exit_log"])["exit_log"]
             self.assertIsInstance(r.rows, store.ExitRows)
-            self.assertEqual(len(r.rows.exit_seen), 1)
+            self.assertEqual(list(r.rows.exit_seen), [("svc", 3)])
+            import lucy_services
+            tables = list(lucy_services.tables([("Last exit 3", "svc")], seen=r.rows.exit_seen))
+            flat = str(tables)
+            self.assertIn("First seen", flat)
+            pass
             c2 = self.make({"system_jobs": (system_jobs, 5), "workloads": (workloads, 2)})
             c2.step()
             self.assertEqual(list(c2.exit_seen), [("svc", 3)])

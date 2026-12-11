@@ -126,11 +126,30 @@ def _classes():
 _ATTRS = ("usage", "apps", "partial", "procs", "exit_seen")
 
 
+def _pack_seen(seen):
+    """exit_seen has (label, code) keys; JSON needs string keys."""
+    return {json.dumps(list(k)) if isinstance(k, tuple) else k: v for k, v in seen.items()}
+
+
+def _unpack_seen(seen):
+    out = {}
+    for k, v in seen.items():
+        try:
+            label, code = json.loads(k)
+            out[label, code] = v
+        except (ValueError, TypeError):
+            out[k] = v
+    return out
+
+
 def encode(rows):
     name = type(rows).__name__
     extra = None
     if name in ("WorkloadRows", "Inventory", "ExitRows"):
-        extra = json.dumps({"cls": name, **{a: getattr(rows, a) for a in _ATTRS if hasattr(rows, a)}}, default=str)
+        attrs = {a: getattr(rows, a) for a in _ATTRS if hasattr(rows, a)}
+        if "exit_seen" in attrs:
+            attrs["exit_seen"] = _pack_seen(attrs["exit_seen"])
+        extra = json.dumps({"cls": name, **attrs}, default=str)
     return json.dumps(list(rows), default=str), extra
 
 
@@ -144,6 +163,8 @@ def decode(rows_json, extra_json):
     if cls.__name__ == "WorkloadRows":
         out.extend(rows)
     for key, value in extra.items():
+        if key == "exit_seen":
+            value = _unpack_seen(value)
         setattr(out, key, value)
     return out
 

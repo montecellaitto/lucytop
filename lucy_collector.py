@@ -45,22 +45,6 @@ def lock(scope):
     return handle
 
 
-def pack_seen(seen):
-    """exit_seen has (label, code) keys; JSON needs string keys."""
-    return {json.dumps(list(k)): v for k, v in seen.items()}
-
-
-def unpack_seen(seen):
-    out = {}
-    for k, v in (seen or {}).items():
-        try:
-            label, code = json.loads(k)
-            out[label, code] = v
-        except (ValueError, TypeError):
-            continue
-    return out
-
-
 def _run(name, fn):
     try:
         return fn() or [(name, "No visible entries")], None
@@ -94,7 +78,7 @@ class Collector:
         self.restored = True
         got = store.read(db, self.host, ["exit_log"]).get("exit_log")
         if got is not None:
-            self.exit_seen = unpack_seen(getattr(got.rows, "exit_seen", {}))
+            self.exit_seen = dict(getattr(got.rows, "exit_seen", {}))
 
     def _track(self, rows):
         from lucy_services import track_exits
@@ -146,7 +130,7 @@ class Collector:
             for name, rows, error in results:
                 if name == "exit_log":
                     rows = store.ExitRows(rows)
-                    rows.exit_seen = pack_seen(self.exit_seen)
+                    rows.exit_seen = dict(self.exit_seen)
                 store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error)
                 written.append(name)
         return written
