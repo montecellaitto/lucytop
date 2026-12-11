@@ -128,6 +128,16 @@ class PlaneTests(unittest.TestCase):
         self.assertIsNot(s.values[m.docker], first)
         self.assertEqual(s.rows(m.docker), [("Context", "y")])
 
+    def test_unchanged_reading_is_decoded_once(self):
+        self.seed("docker", [("Context", "x")])
+        s = self.make((m.docker,))
+        with patch.object(store, "decode", wraps=store.decode) as decode:
+            for _ in range(4):
+                self.clock.t += 1
+                self.sync(s)
+        self.assertEqual(decode.call_count, 1)
+        self.assertEqual(s.rows(m.docker), [("Context", "x")])
+
     def test_exit_seen_and_exit_log_included(self):
         self.seed("system_jobs", [("a", "b")])
         self.seed("workloads", [("Processes", "1")])

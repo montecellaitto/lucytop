@@ -31,6 +31,7 @@ class CollectorTests(unittest.TestCase):
         c = collector.Collector(HOST, jobs, scope, clock=self.clock)
         c.settle = 2.0
         self.addCleanup(c.pool.shutdown, wait=False, cancel_futures=True)
+        self.addCleanup(c.close)
         return c
 
     def want(self, *names):
@@ -65,6 +66,26 @@ class CollectorTests(unittest.TestCase):
             store.want_now(db, HOST)
         self.clock.t = 2
         self.assertEqual(c.step(), ["storage"])
+
+    def test_steps_reuse_one_connection(self):
+        c = self.make({"cpu": (lambda: [("cpu", "1")], 2), "storage": (lambda: [("s", "1")], 15)})
+        self.want("cpu")
+        with patch.object(store, "open_db", wraps=store.open_db) as opened:
+            self.assertEqual(sorted(c.step()), ["cpu", "storage"])
+            for t in (1, 2.1, 3):
+                self.clock.t = t
+                c.step()
+            self.assertEqual(opened.call_count, 1)
+            with store.connect() as db:
+                self.assertEqual(store.read(db, HOST, ["cpu"])["cpu"].rows, [["cpu", "1"]])
+            for ext in ("", "-wal", "-shm"):  # a replaced store is reopened, not written blind
+                store.path().with_name(store.path().name+ext).unlink(missing_ok=True)
+            self.want("cpu")
+            self.clock.t, before = 5, opened.call_count
+            self.assertEqual(c.step(), ["cpu"])
+            self.assertEqual(opened.call_count, before+1)
+        with store.connect() as db:
+            self.assertIn("cpu", store.read(db, HOST, ["cpu"]))
 
     def test_job_exception_becomes_error_reading(self):
         def boom():

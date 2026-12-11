@@ -68,6 +68,27 @@ class Collector:
         self.pending, self.last = {}, {}
         self.exit_seen = {}
         self.restored = False
+        self.db = self.ident = None
+
+    def _connect(self):
+        """The collector keeps one connection: opening one (and the WAL checkpoint when the last one closes) every 0.5 s
+        cost more than the jobs. It reopens if the store file was replaced or removed."""
+        try:
+            st = store.path().stat()
+            ident = st.st_dev, st.st_ino
+        except OSError:
+            ident = None
+        if self.db is None or ident != self.ident:
+            self.close()
+            self.db = store.open_db()
+            st = store.path().stat()
+            self.ident = st.st_dev, st.st_ino
+        return self.db
+
+    def close(self):
+        if self.db is not None:
+            self.db, db = None, self.db
+            db.close()
 
     def _interval(self, name, watched):
         period = self.jobs[name][1]
@@ -104,13 +125,19 @@ class Collector:
 
     def step(self):
         now = self.clock()
-        with store.connect() as db:
-            if not self.restored:
-                self._restore(db)
-            store.beat(db, self.host, os.getpid(), self.scope)
-            watched = store.wanted(db, self.host, now)
-            if store.take_refresh(db, self.host):
-                self.last.clear()
+        try:
+            return self._step(now, self._connect())
+        except BaseException:
+            self.close()
+            raise
+
+    def _step(self, now, db):
+        if not self.restored:
+            self._restore(db)
+        store.beat(db, self.host, os.getpid(), self.scope)
+        watched = store.wanted(db, self.host, now)
+        if store.take_refresh(db, self.host):
+            self.last.clear()
         results = self._harvest(now, watched)
         started = []
         for name, (fn, _) in self.jobs.items():
@@ -124,16 +151,13 @@ class Collector:
         if started:
             wait(started, timeout=self.settle)
         results += self._harvest(now, watched)
-        if not results:
-            return []
         written = []
-        with store.connect() as db:
-            for name, rows, error in results:
-                if name == "exit_log":
-                    rows = store.ExitRows(rows)
-                    rows.exit_seen = dict(self.exit_seen)
-                store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error)
-                written.append(name)
+        for name, rows, error in results:
+            if name == "exit_log":
+                rows = store.ExitRows(rows)
+                rows.exit_seen = dict(self.exit_seen)
+            store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error)
+            written.append(name)
         return written
 
     def run(self, stop=None):
@@ -144,6 +168,7 @@ class Collector:
             except Exception as exc:
                 print(f"collector step failed: {exc}", file=sys.stderr)
             stop.wait(.5)
+        self.close()
         self.pool.shutdown(wait=False, cancel_futures=True)
 
 

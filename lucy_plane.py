@@ -62,12 +62,12 @@ class StoreSamples:
         except (sqlite3.Error, OSError):
             pass
 
-    def _cycle(self, want):
+    def _cycle(self, want, since=None):
         ttl = lucy_config.get("collector.demand_ttl")
         with store.connect() as db:
             if want:
                 store.want(db, self.reader, self.host, list(self._byname), ttl)
-            got = store.read(db, self.host, list(self._byname))
+            got = store.read(db, self.host, list(self._byname), since)
             return got, store.alive(db, self.host, lucy_config.get("collector.alive_age"))
 
     def _apply(self, got, alive):
@@ -94,7 +94,7 @@ class StoreSamples:
             want = now >= self.last_want+float(lucy_config.get("collector.demand_ttl"))/2
             if want:
                 self.last_want = now
-            self.pending = self.pool.submit(self._cycle, want)
+            self.pending = self.pool.submit(self._cycle, want, {j.__name__: at for j, at in self.collected.items()})
         if self.alive:
             self.began = now
         elif now-self.began >= float(lucy_config.get("collector.start_grace")) and now >= self.last_spawn+RESPAWN_EVERY:

@@ -73,6 +73,30 @@ class StoreTests(unittest.TestCase):
         self.assertIn(ident, raw)
         self.assertEqual(got[2][1], 1.5)
 
+    def test_repeated_strings_are_masked_once(self):
+        rows = [("Command", "psql postgres://u:pw@h/db"), ("Program 1", "/usr/bin/x"), ("Program 2", "/usr/bin/x")]
+        with patch.object(store.lucy_secrets, "clean", wraps=store.lucy_secrets.clean) as clean, store.connect() as db:
+            store._clean.cache_clear()
+            store.write(db, "h", "j", rows, 5)
+            store.write(db, "h", "j", rows, 5)
+            raw = db.execute("SELECT rows FROM latest").fetchone()[0]
+        self.assertIn("[redacted]@", raw)
+        self.assertEqual(clean.call_count, 5)
+
+    def test_read_since_skips_unchanged_without_decoding(self):
+        with store.connect() as db:
+            store.write(db, "h", "a", [("A", "1")], 5)
+            store.write(db, "h", "b", [("B", "1")], 5)
+            first = store.read(db, "h", ["a", "b"])
+            since = {n: r.collected_at for n, r in first.items()}
+            time.sleep(.01)
+            store.write(db, "h", "b", [("B", "2")], 5)
+            with patch.object(store, "decode", wraps=store.decode) as decode:
+                got = store.read(db, "h", ["a", "b"], since)
+        self.assertEqual(list(got), ["b"])
+        self.assertEqual(got["b"].rows, [["B", "2"]])
+        self.assertEqual(decode.call_count, 1)
+
     def test_demand_ttl_and_refresh(self):
         t0 = 1000.0
         with store.connect() as db:

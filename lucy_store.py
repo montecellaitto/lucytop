@@ -5,6 +5,7 @@ import socket
 import sqlite3
 import time
 from contextlib import closing, contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -103,9 +104,8 @@ def _open(file):
         raise
 
 
-@contextmanager
-def connect():
-    """Open, do short operations, leave: never run jobs inside. Each helper commits its own work."""
+def open_db():
+    """A store connection the caller closes. Each helper commits its own work, so it holds no transaction between calls."""
     file = path()
     root = file.parent
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -123,9 +123,15 @@ def connect():
             file.with_name(file.name+ext).unlink(missing_ok=True)
         private(file)
         db = _open(file)
-    with closing(db):
+    return db
+
+
+@contextmanager
+def connect():
+    """Open, do short operations, leave: never run jobs inside."""
+    with closing(open_db()) as db:
         yield db
-    private(file)
+    private(path())
 
 
 def _classes():
@@ -180,9 +186,15 @@ def decode(rows_json, extra_json):
     return out
 
 
+@lru_cache(maxsize=32768)
+def _clean(text):
+    """Jobs repeat most strings every run (paths, labels), so each distinct one is masked once."""
+    return lucy_secrets.clean(text)
+
+
 def mask(value):
     if isinstance(value, str):
-        return lucy_secrets.clean(value)
+        return _clean(value)
     if isinstance(value, (list, tuple)):
         return [mask(v) for v in value]
     if isinstance(value, dict):
@@ -201,8 +213,13 @@ def write(db, host, job, rows, interval, error=None, source="collector"):
                    (host, job, now, now+interval, rows_json, extra_json, None if error is None else lucy_secrets.clean(error), source))
 
 
-def read(db, host, jobs):
+def read(db, host, jobs, since=None):
+    """since={job: collected_at} leaves out (and never decodes) readings unchanged since then."""
     jobs = list(jobs)
+    if jobs and since:
+        marks = ",".join("?"*len(jobs))
+        jobs = [j for j, at in db.execute(f"SELECT job, collected_at FROM latest WHERE host=? AND job IN ({marks})", (host, *jobs))
+                if since.get(j) != at]
     if not jobs:
         return {}
     marks = ",".join("?"*len(jobs))
