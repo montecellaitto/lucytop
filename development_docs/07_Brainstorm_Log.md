@@ -284,3 +284,11 @@ Facts from the code that bear on it (Claude's findings):
 - **behaviour:** the process tree (children as they spawn and exit), CPU and RAM over time, open files and ports, network connections, and the exit code and duration, sampled while it runs and recorded as a timeline.
 
 The collector supplies the behaviour side: while a capture is active it runs a per-pid capture job at metric cadence, a demand-driven job of the kind the plane already supports. That gives one capture record (output + timeline) that surfaces can show live or replay, and that the journal, episodes and memories can cite. Safety: output and arguments are masked by `lucy_secrets`. Capture only attaches to the user's own processes, never to root's or other users'. Captures are read-only observation and never inject input.
+
+**Owner:** "it can type into". Capture surfaces are interactive: input can be sent to the captured process or pane. This supersedes "captures never inject input" above.
+
+**Proposal (Claude's call; owner may correct):** input is a separate, gated capability, not part of observation.
+- The user types directly into a surface; it goes to the process's terminal (tmux `send-keys`/pty).
+- Lucy Claude or a task may type only through a confirmed action: the existing confirmation guard, the same as a drafted Lazy command. Each send shows the text and its target and needs the user's approval. A per-capture "allow this task to type" grant is possible, scoped to one process and one session.
+- Input is only ever sent to processes LucyTop started or panes the user explicitly attached. It is never sent to root or other users' processes, and never to a password prompt. Prompts that look like secret entry are detected, and LLM input to them is refused.
+- Every send is journaled (masked).
