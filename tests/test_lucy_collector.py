@@ -1,0 +1,147 @@
+import os
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+import lucy_collector as collector
+import lucy_store as store
+
+HOST = "testhost"
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+class CollectorTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p = patch.dict(os.environ, HOME=self.tmp.name)
+        p.start()
+        self.addCleanup(p.stop)
+        self.clock = Clock()
+
+    def make(self, jobs, scope="all"):
+        c = collector.Collector(HOST, jobs, scope, clock=self.clock)
+        c.settle = 2.0
+        self.addCleanup(c.pool.shutdown, wait=False, cancel_futures=True)
+        return c
+
+    def want(self, *names):
+        with store.connect() as db:
+            store.want(db, "t", HOST, names, 1000)
+
+    def test_watched_job_runs_at_interval(self):
+        c = self.make({"cpu": (lambda: [("cpu", "1")], 2)})
+        self.want("cpu")
+        ran = []
+        for t in (0, 1, 2.1):
+            self.clock.t = t
+            ran.append(c.step())
+        self.assertEqual(ran, [["cpu"], [], ["cpu"]])
+
+    def test_unwatched_metric_skipped_state_uses_floor(self):
+        c = self.make({"cpu": (lambda: [("cpu", "1")], 2), "storage": (lambda: [("s", "1")], 15)})
+        ran = []
+        for t in (0, 100, 299, 301):
+            self.clock.t = t
+            ran.append(c.step())
+        self.assertEqual(ran, [["storage"], [], [], ["storage"]])
+        with store.connect() as db:
+            self.assertNotIn("cpu", store.read(db, HOST, ["cpu"]))
+
+    def test_refresh_forces_all_due(self):
+        c = self.make({"storage": (lambda: [("s", "1")], 15)})
+        self.assertEqual(c.step(), ["storage"])
+        self.clock.t = 1
+        self.assertEqual(c.step(), [])
+        with store.connect() as db:
+            store.want_now(db, HOST)
+        self.clock.t = 2
+        self.assertEqual(c.step(), ["storage"])
+
+    def test_job_exception_becomes_error_reading(self):
+        def boom():
+            raise RuntimeError("bad thing")
+        c = self.make({"storage": (boom, 15)})
+        self.assertEqual(c.step(), ["storage"])
+        with store.connect() as db:
+            r = store.read(db, HOST, ["storage"])["storage"]
+        self.assertEqual(r.error, "bad thing")
+        self.assertEqual(r.rows, [["storage", "bad thing"]])
+
+    def test_hung_job_does_not_block_others(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        c = self.make({"a": (gate.wait, 1), "b": (lambda: [("b", "1")], 1)})
+        c.settle = 0.3
+        self.want("a", "b")
+        written = []
+        for t in (0, 1.1, 2.2, 3):
+            self.clock.t = t
+            written += c.step()
+        self.assertGreaterEqual(written.count("b"), 2)
+        self.assertNotIn("a", written)
+
+    def test_exit_log_follows_workloads(self):
+        import lucy_metrics
+        seen = {}
+
+        def system_jobs():
+            return [("s", "1")]
+
+        def workloads():
+            rows = lucy_metrics.WorkloadRows()
+            rows.extend([("Nonzero exits", "1"), ("Last exit 3", "svc")])
+            return rows
+        with patch.object(lucy_metrics, "exit_log", lambda: [("Exit event", ("svc", 3, "x"))]):
+            c = self.make({"system_jobs": (system_jobs, 5), "workloads": (workloads, 2)})
+            self.want("workloads", "system_jobs")
+            ran = c.step()
+            self.assertIn("workloads", ran)
+            self.assertEqual(list(c.exit_seen), [("svc", 3)])
+            self.clock.t = 1
+            self.assertIn("exit_log", c.step())
+            with store.connect() as db:
+                r = store.read(db, HOST, ["exit_log"])["exit_log"]
+            self.assertIsInstance(r.rows, store.ExitRows)
+            self.assertEqual(len(r.rows.exit_seen), 1)
+            c2 = self.make({"system_jobs": (system_jobs, 5), "workloads": (workloads, 2)})
+            c2.step()
+            self.assertEqual(list(c2.exit_seen), [("svc", 3)])
+
+    def test_second_collector_exits_on_lock(self):
+        held = collector.lock("all")
+        self.assertIsNotNone(held)
+        self.addCleanup(held.close)
+        self.assertIsNone(collector.lock("all"))
+        self.assertEqual(collector.main(["run"]), 0)
+        with store.connect() as db:
+            self.assertFalse(store.alive(db, store.local_host(), 60))
+
+    def test_collect_once_writes_and_returns(self):
+        jobs = {"storage": (lambda: [("s", "1")], 15)}
+        with patch.object(collector, "default_jobs", lambda scope="all": jobs):
+            got = collector.collect_once(["storage", "nope"], HOST)
+        self.assertEqual(list(got), ["storage"])
+        self.assertEqual(got["storage"].rows, [["s", "1"]])
+        with store.connect() as db:
+            self.assertIn("storage", store.read(db, HOST, ["storage"]))
+
+    def test_default_jobs_scope(self):
+        import lucy_metrics
+        names = {fn.__name__ for fn in lucy_metrics.JOBS}
+        self.assertEqual(set(collector.default_jobs("all")), names)
+        with patch.object(collector.lucy_config, "get", lambda key, *a: ["workloads"] if key == "collector.interactive" else None):
+            self.assertNotIn("workloads", collector.default_jobs("service"))
+            self.assertEqual(set(collector.default_jobs("interactive")), {"workloads"})
+
+
+if __name__ == "__main__":
+    unittest.main()

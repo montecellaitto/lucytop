@@ -1,0 +1,203 @@
+"""The single collector: runs jobs on a demand-driven cadence and writes them to the store."""
+import sys
+
+if __name__ == "__main__":
+    import lucy_python
+    lucy_python.ensure()
+
+import argparse
+import fcntl
+import json
+import os
+import signal
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
+
+import lucy_config
+import lucy_store as store
+
+SCOPES = ("all", "service", "interactive")
+
+
+def default_jobs(scope="all"):
+    """Every dashboard job as {name: (function, interval)}, narrowed by scope."""
+    import lucy_metrics
+    interactive = set(lucy_config.get("collector.interactive") or [])
+    jobs = {fn.__name__: (fn, period) for fn, period in lucy_metrics.JOBS.items()}
+    if scope == "service":
+        return {n: j for n, j in jobs.items() if n not in interactive}
+    if scope == "interactive":
+        return {n: j for n, j in jobs.items() if n in interactive}
+    return jobs
+
+
+def lock(scope):
+    """Hold the collector lock for a scope for the life of the returned file; None if someone else has it."""
+    root = lucy_config.data_dir()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle = open(root/f"collector-{scope}.lock", "a+")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
+
+
+def pack_seen(seen):
+    """exit_seen has (label, code) keys; JSON needs string keys."""
+    return {json.dumps(list(k)): v for k, v in seen.items()}
+
+
+def unpack_seen(seen):
+    out = {}
+    for k, v in (seen or {}).items():
+        try:
+            label, code = json.loads(k)
+            out[label, code] = v
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
+def _run(name, fn):
+    try:
+        return fn() or [(name, "No visible entries")], None
+    except Exception as exc:
+        return [(name, str(exc))], str(exc)
+
+
+class Collector:
+    settle = .2  # seconds a step waits for the jobs it just started before moving on
+
+    def __init__(self, host, jobs, scope="all", clock=time.time):
+        self.host, self.scope, self.clock = host, scope, clock
+        self.jobs = dict(jobs)
+        if "system_jobs" in self.jobs and "workloads" in self.jobs:
+            import lucy_metrics
+            self.jobs["exit_log"] = (lucy_metrics.exit_log, 300)
+        self.metric = set(lucy_config.get("collector.metric") or [])
+        self.floor = float(lucy_config.get("collector.floor_seconds"))
+        self.pool = ThreadPoolExecutor(max_workers=7)
+        self.pending, self.last = {}, {}
+        self.exit_seen = {}
+        self.restored = False
+
+    def _interval(self, name, watched):
+        period = self.jobs[name][1]
+        if name in watched:
+            return period
+        return None if name in self.metric else max(period, self.floor)
+
+    def _restore(self, db):
+        self.restored = True
+        got = store.read(db, self.host, ["exit_log"]).get("exit_log")
+        if got is not None:
+            self.exit_seen = unpack_seen(getattr(got.rows, "exit_seen", {}))
+
+    def _track(self, rows):
+        from lucy_services import track_exits
+        if "Nonzero exits" not in dict(rows):
+            return
+        seen = track_exits(rows, self.exit_seen, time.strftime("%m-%d %H:%M:%S"))
+        if seen.keys() != self.exit_seen.keys():
+            self.last.pop("exit_log", None)
+        self.exit_seen = seen
+
+    def _harvest(self, now, watched):
+        results = []
+        for name, task in list(self.pending.items()):
+            if task.done():
+                del self.pending[name]
+                rows, error = task.result()
+                self.last[name] = now
+                if name == "workloads" and error is None:
+                    self._track(rows)
+                results.append((name, rows, error))
+        return results
+
+    def step(self):
+        now = self.clock()
+        with store.connect() as db:
+            if not self.restored:
+                self._restore(db)
+            store.beat(db, self.host, os.getpid(), self.scope)
+            watched = store.wanted(db, self.host, now)
+            if store.take_refresh(db, self.host):
+                self.last.clear()
+        results = self._harvest(now, watched)
+        started = []
+        for name, (fn, _) in self.jobs.items():
+            if name in self.pending or (name == "exit_log" and not self.exit_seen):
+                continue
+            period = self._interval(name, watched)
+            if period is None or now < self.last.get(name, float("-inf"))+period:
+                continue
+            self.pending[name] = self.pool.submit(_run, name, fn)
+            started.append(self.pending[name])
+        if started:
+            wait(started, timeout=self.settle)
+        results += self._harvest(now, watched)
+        if not results:
+            return []
+        written = []
+        with store.connect() as db:
+            for name, rows, error in results:
+                if name == "exit_log":
+                    rows = store.ExitRows(rows)
+                    rows.exit_seen = pack_seen(self.exit_seen)
+                store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error)
+                written.append(name)
+        return written
+
+    def run(self, stop=None):
+        stop = stop or threading.Event()
+        while not stop.is_set():
+            try:
+                self.step()
+            except Exception as exc:
+                print(f"collector step failed: {exc}", file=sys.stderr)
+            stop.wait(.5)
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+
+def collect_once(names, host=None, source="reader"):
+    """Run the named jobs now (outside any connection) and store them as a reader's readings."""
+    host = host or store.local_host()
+    jobs = default_jobs("all")
+    wanted_jobs = {n: jobs[n] for n in names if n in jobs}
+    with ThreadPoolExecutor(max_workers=7) as pool:
+        futures = {n: pool.submit(_run, n, fn) for n, (fn, _) in wanted_jobs.items()}
+        done = {n: f.result() for n, f in futures.items()}
+    with store.connect() as db:
+        for n, (rows, error) in done.items():
+            store.write(db, host, n, rows, wanted_jobs[n][1], error, source=source)
+        return store.read(db, host, list(done))
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="collector")
+    parser.add_argument("command", choices=("run", "once"))
+    parser.add_argument("--scope", choices=SCOPES, default="all")
+    args = parser.parse_args(argv)
+    host = store.local_host()
+    if args.command == "once":
+        collect_once(list(default_jobs(args.scope)), host, "collector")
+        return 0
+    held = lock(args.scope)
+    if held is None:
+        return 0
+    stop = threading.Event()
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+    try:
+        Collector(host, default_jobs(args.scope), args.scope).run(stop)
+    finally:
+        held.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
