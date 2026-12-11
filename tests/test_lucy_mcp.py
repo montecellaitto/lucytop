@@ -1,11 +1,17 @@
+import os
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import lucy_config
 import lucy_mcp
+import lucy_collector
+import lucy_overview
+import lucy_store as store
 
 
 def done(out="", code=0):
@@ -29,18 +35,18 @@ class McpReadTests(unittest.TestCase):
             self.assertTrue(lucy_mcp.snapshot("rm -rf").startswith("Error:"))
             run.assert_not_called()
 
-    def test_snapshot_argv(self):
+    def test_connections_snapshot_keeps_subprocess(self):
         with mock.patch("subprocess.run", return_value=done("data")) as run:
-            self.assertEqual(lucy_mcp.snapshot("docker"), "data")
-        self.assertEqual(run.call_args.args[0], [lucy_mcp.sys.executable, str(lucy_mcp.LUCYTOP), "--snapshot", "docker"])
+            self.assertEqual(lucy_mcp.snapshot("connections"), "data")
+        self.assertEqual(run.call_args.args[0], [lucy_mcp.sys.executable, str(lucy_mcp.LUCYTOP), "--snapshot", "connections"])
 
     def test_snapshot_timeout_is_error_text(self):
         with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("x", 1)):
-            self.assertTrue(lucy_mcp.snapshot("all").startswith("Error:"))
+            self.assertTrue(lucy_mcp.snapshot("connections").startswith("Error:"))
 
     def test_report_matches_title_case_insensitively(self):
         with mock.patch("lucytop.section", return_value=["a", "b"]) as sec:
-            self.assertEqual(lucy_mcp.report("udp PORTS"), "a\nb")
+            self.assertTrue(lucy_mcp.report("udp PORTS").endswith("\na\nb"))
         self.assertEqual(sec.call_args.args[0][0], "UDP ports")
         self.assertTrue(lucy_mcp.report("nope").startswith("Error:"))
 
@@ -144,7 +150,7 @@ class McpControlTests(unittest.TestCase):
 
     def test_results_are_capped_and_filtered(self):
         text = "\n".join(["CPU"] + [f"proc {i} chrome" if i % 2 else f"proc {i} R" for i in range(1000)])
-        with mock.patch("lucy_mcp._run", return_value=text):
+        with mock.patch("lucy_overview.snapshot_text", return_value=text):
             out = lucy_mcp.snapshot("all")
             self.assertEqual(len(out.splitlines()), lucy_config.get("claude.lucytop.result_lines") + 1)
             self.assertIn("more lines", out)
@@ -280,3 +286,57 @@ class McpControlTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class McpPlaneTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for p in (mock.patch.dict(os.environ, HOME=tmp.name), mock.patch.object(store, "local_host", lambda: "mcphost")):
+            p.start()
+            self.addCleanup(p.stop)
+        with store.connect() as db:
+            for job in lucy_overview.GROUPS["resources"]:
+                store.write(db, "mcphost", job.__name__, [("L", "stored-"+job.__name__)], 2)
+
+    def test_mcp_snapshot_fast_from_store(self):
+        with mock.patch("subprocess.run") as run, \
+                mock.patch.object(lucy_collector, "collect_once", side_effect=AssertionError("collected")):
+            t = time.time()
+            out = lucy_mcp.snapshot("resources")
+            took = time.time()-t
+        self.assertLess(took, 0.2)
+        run.assert_not_called()
+        self.assertIn("stored-cpu", out)
+        self.assertTrue(out.startswith("As of"))
+
+    def test_fresh_snapshot_does_not_hang_on_blocked_collect(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        def slow(names, host=None, source="reader"):
+            release.wait(30)
+            return {}
+        with mock.patch.object(lucy_collector, "collect_once", side_effect=slow), \
+                mock.patch.object(lucy_mcp, "FRESH_WAIT", 0.5):
+            t = time.time()
+            out = lucy_mcp.snapshot("resources", fresh=True)
+            took = time.time()-t
+        self.assertLess(took, 2.0)
+        self.assertIn("(refresh still running)", out)
+        self.assertIn("stored-cpu", out)
+
+    def test_snapshot_does_not_hang_on_blocked_store(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with mock.patch.object(lucy_overview, "snapshot_text", side_effect=lambda *a, **k: release.wait(30)), \
+                mock.patch.object(lucy_mcp, "READ_WAIT", 0.3):
+            t = time.time()
+            out = lucy_mcp.snapshot("resources")
+        self.assertLess(time.time()-t, 2.0)
+        self.assertTrue(out.startswith("Error:"))
+
+    def test_report_has_live_header(self):
+        with mock.patch("lucytop.section", return_value=["a", "b"]):
+            out = lucy_mcp.report("udp PORTS")
+        self.assertRegex(out.splitlines()[0], r"^Live \u00b7 collected \d\d:\d\d:\d\d$")
+        self.assertTrue(out.endswith("a\nb"))

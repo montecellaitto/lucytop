@@ -4,6 +4,8 @@ types text (lazy_request) only hands Lazy Terminal a request, and Lazy never run
 import re
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import lucy_config
@@ -57,13 +59,56 @@ def _trim(text, match="", max_lines=None):
     return "\n".join(lines[:limit]) + f"\n… {len(lines)-limit} more lines. Narrow with match= or raise max_lines."
 
 
-def snapshot(section: str, match: str = "", max_lines: int = 0):
+FRESH_WAIT = 1.5  # seconds a fresh=True collect may take before stored data is returned
+READ_WAIT = 2.0   # seconds a store read may take before giving up
+
+
+def _bounded(fn, wait):
+    """Run fn in a daemon thread; (True, value) or (False, None) if it did not finish (or raised) in `wait` seconds."""
+    box = []
+    def work():
+        try:
+            box.append(("ok", fn()))
+        except Exception as exc:
+            box.append(("err", exc))
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(wait)
+    if not box:
+        return False, None
+    if box[0][0] == "err":
+        raise box[0][1]
+    return True, box[0][1]
+
+
+def _stored_snapshot(section, fresh):
+    import lucy_overview
+    note = ""
+    if fresh:
+        done, text = _bounded(lambda: lucy_overview.snapshot_text(section, True), FRESH_WAIT)
+        if done:
+            return text
+        note = "\n(refresh still running)"
+    done, text = _bounded(lambda: lucy_overview.snapshot_text(section), READ_WAIT)
+    if not done:
+        return "Error: store read timed out"
+    return text + note
+
+
+def snapshot(section: str, match: str = "", max_lines: int = 0, fresh: bool = False):
     """Read-only status snapshot: all|resources|info|docker|access|network|storage|apps|connections
     (connections: Wi-Fi, wired, VPN, Tailscale, telemetry, mic/camera/speaker, screen sharing, devices, outbound).
-    match keeps only lines containing that text (headings stay); max_lines caps the result (default from config)."""
+    match keeps only lines containing that text (headings stay); max_lines caps the result (default from config).
+    Reads the collection store (instant, with an "As of" age line); fresh=True re-collects (bounded wait)."""
     if section not in SECTIONS:
         return f"Error: section must be one of {', '.join(SECTIONS)}"
-    out = _run([sys.executable, str(LUCYTOP), "--snapshot", section], _t("snapshot"))
+    if section == "connections":
+        out = _run([sys.executable, str(LUCYTOP), "--snapshot", section], _t("snapshot"))
+    else:
+        try:
+            out = _stored_snapshot(section, fresh)
+        except Exception as exc:
+            return f"Error: {type(exc).__name__}: {exc}"
     return out if out.startswith("Error") else _trim(out, match, max_lines or None)
 
 
@@ -82,7 +127,8 @@ def report(section: str, match: str = "", max_lines: int = 0):
         import lucytop
         for item in lucytop.SECTIONS:
             if item[0].lower() == want:
-                return _trim("\n".join(lucytop.section(item)), match, max_lines or None)
+                body = "\n".join(lucytop.section(item))
+                return _trim(f"Live · collected {time.strftime('%H:%M:%S')}\n"+body, match, max_lines or None)
         return "Error: unknown section; choose one of " + ", ".join(t for t, _ in lucytop.SECTIONS)
     except Exception as exc:
         return f"Error: {type(exc).__name__}: {exc}"

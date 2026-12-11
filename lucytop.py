@@ -67,7 +67,8 @@ def section(item):
 
 def report():
     with ThreadPoolExecutor(max_workers=4) as workers:
-        return [line for block in workers.map(section, SECTIONS) for line in block]
+        body = [line for block in workers.map(section, SECTIONS) for line in block]
+    return [f"Live · collected {time.strftime('%H:%M:%S')}"]+body
 
 
 def focus_pane(key):
@@ -1088,6 +1089,7 @@ if __name__ == "__main__":
     parser.add_argument("--inspect",metavar="QUERY",help="Print linked records such as port:5432 or pid:123")
     parser.add_argument("--verbose",action="store_true",help="Show verbose overview readings")
     parser.add_argument("--panel",choices=sections,help="Open one live overview panel")
+    parser.add_argument("--fresh",action="store_true",help="With --snapshot: re-collect instead of reading the store")
     parser.add_argument("--snapshot",choices=("all",*sections,"connections"),help="Print read-only status and exit")
     parser.add_argument("--lazy",action="store_true",help="Open Lazy Terminal and its live feed")
     parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
@@ -1150,7 +1152,7 @@ if __name__ == "__main__":
             ensure_tmux_path()
             import lucy_overview
             if args.snapshot:
-                lucy_overview.snapshot(args.snapshot)
+                lucy_overview.snapshot(args.snapshot,args.fresh)
             else:
                 c.wrapper(lucy_overview.overview,args,read_key,open_view)
             raise SystemExit

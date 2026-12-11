@@ -8,6 +8,7 @@ have to work it out again.
 
 - Pane text is the cheapest view of anything already on screen: Home ~1.5K chars, Rail ~2.5K,
   Logs ~2.5K, Connections ~0.8K. Read it before calling a snapshot.
+- snapshot is store-backed, ~instant (first line "As of ..."); fresh=True re-collects (bounded wait).
 - Snapshot costs (chars): apps 0.6K, resources 1.2K, info 1.9K, connections 8.5K, storage 10K,
   docker 12K, network 25K, access 196K. Never take "all" or "access" without match=.
 - Always narrow big results: snapshot(section, match="word") or report(section, match="word").
