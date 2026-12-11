@@ -278,3 +278,9 @@ Facts from the code that bear on it (Claude's findings):
 - **Reframed: a render surface, not just a pad.** Any producer (a Lucy Claude answer, a task, a recipe review, a diff, a table, a chart, a log tail, a diagram) asks the plane for "a place to render" and gets a surface. Pads are one kind of content.
 - **Placement:** an existing pane if one is free; otherwise LucyTop spawns one: a tmux pane or window, or a new terminal app window when asked; and/or the browser view. Surfaces close or persist by request.
 - **Process capturing (proposed meaning, to confirm):** attach to a process or command and stream its output into a surface, live and recorded. Sources include a Lazy command, a task session, a build or test, a tmux pane (`pipe-pane`/`capture-pane`), or a log. The output is kept in the store, so a surface can replay it, and recipes/memories can cite what happened. Secrets are masked through `lucy_secrets` before storage.
+
+**Owner (answer):** "both". Process capturing covers:
+- **output:** stdout and stderr, or the pane text, streamed live into a surface and recorded with masking;
+- **behaviour:** the process tree (children as they spawn and exit), CPU and RAM over time, open files and ports, network connections, and the exit code and duration, sampled while it runs and recorded as a timeline.
+
+The collector supplies the behaviour side: while a capture is active it runs a per-pid capture job at metric cadence, a demand-driven job of the kind the plane already supports. That gives one capture record (output + timeline) that surfaces can show live or replay, and that the journal, episodes and memories can cite. Safety: output and arguments are masked by `lucy_secrets`. Capture only attaches to the user's own processes, never to root's or other users'. Captures are read-only observation and never inject input.
