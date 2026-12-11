@@ -81,15 +81,23 @@ def _bounded(fn, wait):
     return True, box[0][1]
 
 
+_COLLECTING = threading.Lock()  # held while any collect started by snapshot is running (single flight)
+
+
 def _stored_snapshot(section, fresh):
     import lucy_overview
     note = ""
-    if fresh:
-        done, text = _bounded(lambda: lucy_overview.snapshot_text(section, True), FRESH_WAIT)
+    if _COLLECTING.acquire(blocking=False):
+        def run():
+            try:
+                return lucy_overview.snapshot_text(section, fresh, True)
+            finally:
+                _COLLECTING.release()
+        done, text = _bounded(run, FRESH_WAIT if fresh else READ_WAIT)
         if done:
             return text
-        note = "\n(refresh still running)"
-    done, text = _bounded(lambda: lucy_overview.snapshot_text(section), READ_WAIT)
+    note = "\n(refresh still running)"
+    done, text = _bounded(lambda: lucy_overview.snapshot_text(section, False, False), READ_WAIT)
     if not done:
         return "Error: store read timed out"
     return text + note

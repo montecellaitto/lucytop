@@ -284,10 +284,6 @@ class McpControlTests(unittest.TestCase):
         self.assertTrue({"focus", "zoom", "dashboard_key", "restart_pane", "run_tests"} <= names)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class McpPlaneTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -325,6 +321,43 @@ class McpPlaneTests(unittest.TestCase):
         self.assertIn("(refresh still running)", out)
         self.assertIn("stored-cpu", out)
 
+    def test_repeated_fresh_timeouts_start_one_collect(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        calls = []
+        def slow(names, host=None, source="reader"):
+            calls.append(1)
+            release.wait(30)
+            return {}
+        with mock.patch.object(lucy_collector, "collect_once", side_effect=slow), \
+                mock.patch.object(lucy_mcp, "FRESH_WAIT", 0.3):
+            t = time.time()
+            first = lucy_mcp.snapshot("resources", fresh=True)
+            second = lucy_mcp.snapshot("resources", fresh=True)
+            self.assertLess(time.time()-t, 2.0)
+        self.assertEqual(len(calls), 1)
+        for out in (first, second):
+            self.assertIn("(refresh still running)", out)
+            self.assertIn("stored-cpu", out)
+
+    def test_fallback_read_never_collects(self):
+        # empty store: a store-only fallback must not call collect_once
+        with store.connect() as db:
+            db.execute("DELETE FROM latest")
+        release = threading.Event()
+        self.addCleanup(release.set)
+        calls = []
+        def slow(names, host=None, source="reader"):
+            calls.append(1)
+            release.wait(30)
+            return {}
+        with mock.patch.object(lucy_collector, "collect_once", side_effect=slow), \
+                mock.patch.object(lucy_mcp, "FRESH_WAIT", 0.3):
+            out = lucy_mcp.snapshot("resources", fresh=True)
+            lucy_mcp.snapshot("resources")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("(refresh still running)", out)
+
     def test_snapshot_does_not_hang_on_blocked_store(self):
         release = threading.Event()
         self.addCleanup(release.set)
@@ -340,3 +373,7 @@ class McpPlaneTests(unittest.TestCase):
             out = lucy_mcp.report("udp PORTS")
         self.assertRegex(out.splitlines()[0], r"^Live \u00b7 collected \d\d:\d\d:\d\d$")
         self.assertTrue(out.endswith("a\nb"))
+
+
+if __name__ == "__main__":
+    unittest.main()

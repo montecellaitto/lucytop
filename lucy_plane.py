@@ -116,8 +116,8 @@ class StoreSamples:
         return age is not None and age > float(lucy_config.get("collector.stale_factor"))*self.jobs[job]
 
 
-def fetch(jobs, fresh=False, host=None):
-    """Readings for jobs from the store; collect the missing (or all, if fresh, or stale with no collector) once."""
+def fetch(jobs, fresh=False, host=None, collect=True):
+    """Readings for jobs from the store; collect the missing (or all, if fresh, or stale with no collector) once. collect=False never runs jobs."""
     import lucy_collector
     host = host or store.local_host()
     by_name = {j.__name__: j for j in jobs}
@@ -128,6 +128,6 @@ def fetch(jobs, fresh=False, host=None):
     factor = float(lucy_config.get("collector.stale_factor"))
     redo = [n for n, j in by_name.items()
             if fresh or n not in got or (not alive and now-got[n].collected_at > factor*m.JOBS.get(j, 0))]
-    if redo:
+    if redo and collect:
         got.update(lucy_collector.collect_once(redo, host))
     return {by_name[n]: r for n, r in got.items() if n in by_name}

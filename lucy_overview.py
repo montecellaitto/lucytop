@@ -124,12 +124,12 @@ def _tuples(rows):
     return rows
 
 
-def snapshot(section, fresh=False, out=None):
+def snapshot(section, fresh=False, out=None, collect=True):
     """Print the section from the collection plane. `out` receives each line (default print)."""
     import lucy_plane
     out = out or print
     jobs = list(m.JOBS) if section=="all" else list(GROUPS[section])
-    readings = lucy_plane.fetch(jobs, fresh=fresh)
+    readings = lucy_plane.fetch(jobs, fresh=fresh, collect=collect)
     shown = [readings[j] for j in jobs if j in readings]
     if shown:
         newest = max(r.collected_at for r in shown)
@@ -174,10 +174,10 @@ def snapshot(section, fresh=False, out=None):
             out(f"Unavailable — {exc}")
 
 
-def snapshot_text(section, fresh=False):
+def snapshot_text(section, fresh=False, collect=True):
     """snapshot() output as a string. Collects lines through `out` (not a global stdout swap), so it is thread-safe."""
     lines = []
-    snapshot(section, fresh, out=lines.append)
+    snapshot(section, fresh, out=lines.append, collect=collect)
     return "\n".join(lines)
 
 

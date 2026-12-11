@@ -168,6 +168,14 @@ class PlaneTests(unittest.TestCase):
             lucy_plane.fetch([m.cpu], fresh=True, host=HOST)
             once.assert_called_once()
 
+    def test_fetch_collect_false_never_runs_jobs(self):
+        with patch("lucy_collector.collect_once") as once, patch.object(store, "alive", return_value=False):
+            self.assertEqual(lucy_plane.fetch([m.cpu], host=HOST, collect=False), {})
+            self.seed()
+            out = lucy_plane.fetch([m.cpu], fresh=True, host=HOST, collect=False)
+            once.assert_not_called()
+        self.assertEqual(out[m.cpu].rows, [["CPU", "5%"]])
+
     def test_tick_never_blocks_on_the_store(self):
         self.seed()
         s = self.make()
