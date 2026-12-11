@@ -88,6 +88,12 @@ Approaches laid out Dec 11 (awaiting the owner's pick):
   - A periodic machine brief (an expanded `Machine.md` plus recent changes) is injected into Lucy Claude.
   - Cheapest and fastest payoff, but it isn't unified and doesn't make LucyTop the control plane.
 
+Owner, Dec 11: "its could be a remote connection"
+- **Multiple hosts are in scope after all.** The store keys every reading by host from the start. "This machine" is just the default host.
+- **Code finding:** LucyTop has no remote support today. SSH appears only in Lazy's secret redaction and in `lazy_machine`'s list of config files.
+- **Proposed remote method (my call, pending the owner):** agentless first. The local LucyTop sends a small stdlib-only Python probe over the user's existing SSH (no install, no psutil required on the remote) and stores the result under that host. Because LucyTop is meant to lay over any computer, installing it on the remote later should also be possible, with the local one reading that host's store.
+- **Effect on the approaches:** A absorbs remotes naturally. B can't, because panes only collect locally. C could brief per host but still isn't unified.
+
 Further points from the full transcript (still the assistant's ideas there, not decisions):
 - **Define each capability once.** A single registry would produce the CLI command, the TUI action, the LLM tool and the permission rule. LucyTop has three separate lists today: Lucy Claude's MCP tools, Lazy's `CHECKS`, and the dashboard keys.
 - **Known path vs. unknown path.** A known operation runs directly with no LLM. An unknown one uses the LLM once, then is kept as a reusable, machine-readable recipe. Recipes mature in stages: discovered → tested → validated → established, and are invalidated when the app changes.
