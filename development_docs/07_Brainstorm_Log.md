@@ -63,6 +63,35 @@ What that conversation proposed (assistant's ideas, not yet decisions):
 
 On this Mac: `psutil` 7.2.2 is installed in the venv but LucyTop doesn't use it; osquery isn't installed.
 
+Further points from the full transcript (still the assistant's ideas there, not decisions):
+- **Define each capability once.** A single registry would produce the CLI command, the TUI action, the LLM tool and the permission rule. LucyTop has three separate lists today: Lucy Claude's MCP tools, Lazy's `CHECKS`, and the dashboard keys.
+- **Known path vs. unknown path.** A known operation runs directly with no LLM. An unknown one uses the LLM once, then is kept as a reusable, machine-readable recipe. Recipes mature in stages: discovered → tested → validated → established, and are invalidated when the app changes.
+- **Kinds of knowledge:**
+
+  | Kind | What it holds | Where it lives today |
+  |---|---|---|
+  | Declarative | Facts | `Machine.md` |
+  | Procedural | Recipes | Runbook |
+  | Episodic | Past incidents | Nowhere |
+  | Observational | User notes such as "this python process is my dashboard" | Nowhere |
+  | Preferential | User preferences | Nowhere |
+  | Contextual | What I was doing | Nowhere |
+
+- **Knowledge stays as files.** It is kept as editable Markdown and YAML, and SQLite only indexes it (the index can be rebuilt). This matches how `config/` and the runbook already work. Nothing should live only inside the LLM's conversation.
+- **User observations are first-class.** The user records them with `observe "..."`. They attach to the current context, are treated as evidence rather than fact, and a correction supersedes earlier evidence without erasing it.
+- **Every operation shows its cost and trace.** The trace lists native commands, cached queries and LLM calls. Suggested metrics are the deterministic-execution rate, the repeated-discovery rate and LLM calls per task. These directly measure "Claude ran everything again".
+- **Context is separate from the pane.** Which pane has visual focus, what is executing, and what the LLM is thinking about are three independent things. Several LLM workers share one state and knowledge store, and an event bus spreads state changes.
+- **Structured inside, fluid outside.** Investigations and recipes emerge from activity. The user never has to create one up front. Minimal primitives: Process, Context, Action, Observation, Artifact, Relationship, Event, Recipe.
+- **Execution broker.** The LLM proposes, and the controller executes. Breakpoints fire before points of no return. Plans are live and editable, with three views: planned, executing, executed. LucyTop's Lazy (draft → Enter) and Lucy Claude's confirm guard are early forms of this.
+
+Already in LucyTop that a unified store would absorb:
+- `Machine.md` (static facts);
+- `baseline.sqlite3` (timings);
+- `catalog.sqlite3` (examples and advice);
+- the runbook (recipes);
+- Lazy conversations;
+- each pane's own collectors (live state, never shared).
+
 What this says, as understood so far:
 - **Unified architecture:** one design, not a set of separate panes that each collect on their own.
 - **A working state:** LucyTop holds a current picture of the machine and of itself, which every part reads.
