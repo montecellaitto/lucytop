@@ -56,6 +56,13 @@ class MeasureTests(unittest.TestCase):
         run = lambda *a, **k: type("R", (), {"stdout": next(outs)})()
         self.assertAlmostEqual(lucy_measure.cpu_percent("--overview --main-pane", 10, run=run, sleep=lambda s: None), 30.0)
 
+    def test_cpu_percent_ignores_tmux(self):
+        tm = "7 %s /opt/homebrew/bin/tmux -L x new-session python3 lucytop.py --overview --main-pane\n"
+        outs = iter([tm % "0:01.00" + "12 0:01.00 python3 lucytop.py --overview --main-pane\n",
+                     tm % "0:50.00" + "12 0:03.00 python3 lucytop.py --overview --main-pane\n"])
+        run = lambda *a, **k: type("R", (), {"stdout": next(outs)})()
+        self.assertAlmostEqual(lucy_measure.cpu_percent("--overview --main-pane", 10, run=run, sleep=lambda s: None), 20.0)
+
     def test_cpu_time_parsing(self):
         self.assertEqual(lucy_measure.cpu_seconds("1:02:03.50"), 3723.5)
         self.assertEqual(lucy_measure.cpu_seconds("0:01.25"), 1.25)

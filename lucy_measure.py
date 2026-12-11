@@ -96,7 +96,7 @@ def cpu_times(pattern, run):
     found = {}
     for line in out.splitlines():
         bits = line.split(None, 2)
-        if len(bits) == 3 and pattern in bits[2]:
+        if len(bits) == 3 and pattern in bits[2] and Path(bits[2].split()[0]).name != "tmux":
             try:
                 found[bits[0]] = cpu_seconds(bits[1])
             except ValueError:
