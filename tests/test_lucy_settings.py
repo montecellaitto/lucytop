@@ -227,3 +227,54 @@ def test_runtime_never_writes_repo_config():
     lucy_settings.reset("lucytop.yaml:collector.floor_seconds")
     lucy_settings.reset_prompt("lazy_agent")
     assert status() == before
+
+
+def test_wildcard_covers_only_known_children():
+    for key in ("lucytop.yaml:intervals.jobs.typo", "lucytop.yaml:intervals.jobs.", "lucytop.yaml:lazy.models.other",
+                "lucytop.yaml:intervals.jobs.cpu.x"):
+        assert lucy_settings.spec(key) is None, key
+        with pytest.raises(ValueError, match="not editable"):
+            lucy_settings.set_value(key, 5)
+    assert lucy_settings.spec("lucytop.yaml:intervals.jobs.cpu") is not None
+    assert not settings_file().exists()
+
+
+def test_hand_edited_unknown_job_dropped_and_metrics_imports():
+    write_overrides('{"lucytop.yaml": {intervals: {jobs: {typo: 5, cpu: 3}}}}')
+    err = io.StringIO()
+    with redirect_stderr(err):
+        jobs = lucy_config.get("intervals.jobs")
+    assert "typo" not in jobs and jobs["cpu"] == 3 and "typo" in err.getvalue()
+    out = subprocess.run([sys.executable, "-c", "import lucy_metrics"], cwd=lucy_config.ROOT, capture_output=True, text=True,
+                         env={**os.environ, "HOME": str(lucy_config.data_dir().parents[3])})
+    assert out.returncode == 0, out.stderr
+
+
+def test_failed_write_leaves_cache_and_versions_unchanged(monkeypatch):
+    lucy_settings.set_value("lucytop.yaml:collector.floor_seconds", 100)
+    before = {e["key"]: e["yours"] for e in lucy_settings.entries()}
+    def boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(lucy_settings, "_write", boom)
+    with pytest.raises(OSError):
+        lucy_settings.set_value("lucytop.yaml:collector.floor_seconds", 200)
+    with pytest.raises(OSError):
+        lucy_settings.reset("lucytop.yaml:collector.floor_seconds")
+    assert {e["key"]: e["yours"] for e in lucy_settings.entries()} == before
+    assert lucy_config.get("collector.floor_seconds") == 100
+    assert len(versions()) == 1
+
+
+def test_reordered_placeholders_accepted_and_used():
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    text = "$rounds first. " + base
+    lucy_settings.set_prompt("lazy_agent", text)
+    assert lucy_config.prompt_layers("lazy_agent")["effective"] == text
+
+
+def test_store_bodies_are_masked():
+    secret = "sk-ant-api03-" + "A"*40
+    lucy_settings.set_prompt("lazy_agent", lucy_config.prompt_layers("lazy_agent")["base"] + f"\nkey {secret}")
+    with lucy_store.connect() as db:
+        rows = db.execute("SELECT body FROM versions").fetchall()
+    assert rows and all(secret not in r["body"] for r in rows)

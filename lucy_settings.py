@@ -1,8 +1,10 @@
 """Personal overrides: what the owner may change (config/schema.yaml), how a change is validated, written,
 versioned and undone. Overrides are values only and live in <data folder>/settings.yaml; nothing here writes
 to the repo's config/. Prompt text is data: it is only ever substituted into a template."""
+import copy
 import json
 import os
+import threading
 import string
 import time
 
@@ -68,8 +70,9 @@ def validate(key, value):
 
 def _write(path, text):
     """Atomic, owner-only."""
+    lucy_config.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)  # the store insists on a private folder
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -89,7 +92,7 @@ def _store(overrides):
 
 def _current():
     mine = lucy_config.overrides()
-    return {name: dict(tree) for name, tree in mine.items()}
+    return copy.deepcopy(mine)
 
 
 def _set_leaf(tree, dotted, value):
@@ -121,7 +124,7 @@ def _record(db, kind, body, text, topic, payload):
     with db:
         db.execute("UPDATE versions SET active=0 WHERE kind=?", (kind,))
         db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,NULL)",
-                   (kind, str(time.time_ns()), now, body))
+                   (kind, str(time.time_ns()), now, lucy_store.mask(body)))
         db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
                    (now, lucy_store.local_host(), "control", "setting", lucy_store.mask(text)))
     lucy_store.publish(db, topic, "control", payload)
@@ -137,9 +140,9 @@ def set_value(key, value):
     relpath, dotted = _split(key)
     current = _current()
     _set_leaf(current.setdefault(relpath, {}), dotted, value)
-    with lucy_store.connect() as db:
-        _record(db, "settings", json.dumps(current), f"{key} = {value}", "settings.changed", {"key": key, "value": value})
     _store(current)
+    with lucy_store.connect() as db:
+        _record(db, "settings", json.dumps(lucy_store.mask(current)), f"{key} = {value}", "settings.changed", {"key": key, "value": value})
     return {"key": key, "value": value, "effective": _effective(key)}
 
 
@@ -151,9 +154,9 @@ def reset(key):
     if relpath in current and _drop_leaf(current[relpath], dotted):
         if not current[relpath]:
             del current[relpath]
-        with lucy_store.connect() as db:
-            _record(db, "settings", json.dumps(current), f"{key} reset to default", "settings.changed", {"key": key, "value": None})
         _store(current)
+        with lucy_store.connect() as db:
+            _record(db, "settings", json.dumps(lucy_store.mask(current)), f"{key} reset to default", "settings.changed", {"key": key, "value": None})
     return {"key": key, "effective": _effective(key)}
 
 
@@ -163,16 +166,15 @@ def undo():
         rows = db.execute("SELECT rowid, body FROM versions WHERE kind='settings' ORDER BY rowid").fetchall()
         if not rows:
             return None
+        restored = json.loads(rows[-2]["body"]) if len(rows) > 1 else {}
+        _store(restored)
         with db:
             db.execute("DELETE FROM versions WHERE rowid=?", (rows[-1]["rowid"],))
             if len(rows) > 1:
                 db.execute("UPDATE versions SET active=1 WHERE rowid=?", (rows[-2]["rowid"],))
-        restored = json.loads(rows[-2]["body"]) if len(rows) > 1 else {}
-        with db:
             db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
                        (time.time(), lucy_store.local_host(), "control", "setting", "settings undone"))
         lucy_store.publish(db, "settings.changed", "control", {"key": "undo", "value": None})
-    _store(restored)
     return {"overrides": restored}
 
 
@@ -196,9 +198,9 @@ def set_prompt(name, text):
         missing, extra = sorted(set(want)-set(got)), sorted(set(got)-set(want))
         raise ValueError("placeholders must stay the same"+(f"; missing: {', '.join('$'+m for m in missing)}" if missing else "")
                          + (f"; unknown: {', '.join('$'+m for m in extra)}" if extra else ""))
+    _write(lucy_config.data_dir()/"prompts"/f"{name}.yaml", yaml.safe_dump({"text": text}, allow_unicode=True))
     with lucy_store.connect() as db:
         _record(db, f"prompt:{name}", text, f"prompt {name} changed", "settings.changed", {"key": f"prompt:{name}", "chars": len(text)})
-    _write(lucy_config.data_dir()/"prompts"/f"{name}.yaml", yaml.safe_dump({"text": text}, allow_unicode=True))
 
 
 def reset_prompt(name):
@@ -206,9 +208,9 @@ def reset_prompt(name):
     path = lucy_config.data_dir()/"prompts"/f"{name}.yaml"
     if not path.exists():
         return
+    path.unlink(missing_ok=True)
     with lucy_store.connect() as db:
         _record(db, f"prompt:{name}", "", f"prompt {name} reset to default", "settings.changed", {"key": f"prompt:{name}", "chars": 0})
-    path.unlink(missing_ok=True)
 
 
 def prompt_versions(name):

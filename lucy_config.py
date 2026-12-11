@@ -52,7 +52,16 @@ def spec(key):
     if key in table:
         return table[key]
     head, _, last = key.rpartition(".")
-    return table.get(head+".*") if head else None
+    if not head or not last or head+".*" not in table:
+        return None
+    # A wildcard covers only children that exist in the base file, so a typo cannot add a new job or key.
+    relpath, _, dotted = key.partition(":")
+    node = base(f"config/{relpath}")
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return None
+        node = node[part]
+    return table[head+".*"]
 
 
 def validate_value(entry, value):
@@ -262,7 +271,7 @@ def prompt_layers(name):
                 raise ValueError("text must be a string")
             if not string.Template(candidate).is_valid():
                 raise ValueError("invalid $ placeholder")
-            if string.Template(candidate).get_identifiers() != string.Template(text).get_identifiers():
+            if set(string.Template(candidate).get_identifiers()) != set(string.Template(text).get_identifiers()):
                 raise ValueError("placeholders differ from the repo prompt")
             yours = candidate
         except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError, UnicodeDecodeError) as exc:

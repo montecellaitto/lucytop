@@ -8,6 +8,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -541,4 +542,8 @@ def volumes():
 
 import lucy_storage
 import lucy_config
-JOBS.update({lucy_config.resolve(name):period for name,period in lucy_config.get("intervals.jobs").items()})
+for _name, _period in lucy_config.get("intervals.jobs").items():
+    try:
+        JOBS[lucy_config.resolve(_name)] = _period
+    except ValueError as _exc:  # a bad personal override must not stop every pane from importing
+        print(f"LucyTop: ignoring interval for {_exc}", file=sys.stderr)
