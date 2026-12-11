@@ -105,11 +105,13 @@ collector:
   stale_factor: 2             # a reading older than stale_factor x interval is stale
   alive_age: 15               # a collector heartbeat newer than this many seconds counts as alive
   start_grace: 5              # seconds a reader waits for a collector before starting one
+  lock_retry: 5               # seconds the login service waits between tries for a lock another collector holds
+  call_timeout: 5             # seconds LucyTop allows each launchctl/systemctl call when it ensures the collector
   busy_timeout_ms: 2000
   event_bytes: 4096           # largest event payload kept in the events table
   viewers: store              # store | local  (local = old per-pane Samples, rollback switch)
   metric: [cpu, memory, gpu, activity, workloads]   # all other jobs are state jobs
-  interactive: []             # jobs needing Terminal's privacy permissions (filled in Task 8)
+  interactive: []             # jobs needing Terminal's privacy permissions; none differed between the login service and Terminal (checked Dec 2026)
 panes:
   Home: {persistent: false}
   T: {persistent: false}   # F3 Connections

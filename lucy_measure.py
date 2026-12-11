@@ -113,6 +113,53 @@ def cpu_percent(pattern, seconds, run=subprocess.run, sleep=time.sleep):
     return round(100*sum(max(0.0, t - first[p]) for p, t in second.items() if p in first)/wall, 1)
 
 
+def processes(run):
+    """{pid: (ppid, cpu seconds, command)} for every process."""
+    found = {}
+    for line in run(["ps", "-A", "-o", "pid=,ppid=,time=,command="], capture_output=True, text=True).stdout.splitlines():
+        bits = line.split(None, 3)
+        if len(bits) == 4:
+            try:
+                found[int(bits[0])] = (int(bits[1]), cpu_seconds(bits[2]), bits[3])
+            except ValueError:
+                pass
+    return found
+
+
+def descendants(procs, roots):
+    keep, grew = set(roots) & set(procs), True
+    while grew:
+        more = {p for p, (pp, _, _) in procs.items() if pp in keep} - keep
+        keep, grew = keep | more, bool(more)
+    return keep
+
+
+def socket_cpu(socket, pattern, seconds, collectors, run=subprocess.run, sleep=time.sleep):
+    """CPU % of the pattern's panes under one tmux server, and of the given collector pids with their children."""
+    got = run(["tmux", "-L", socket, "list-sessions", "-F", "#{pid}"], capture_output=True, text=True, timeout=5)
+    server = int((got.stdout.split() or ["0"])[0]) if got.returncode == 0 else 0
+    first = processes(run)
+    panes = {p for p in descendants(first, [server]) if pattern in first[p][2] and Path(first[p][2].split()[0]).name != "tmux"}
+    mine = descendants(first, [p for p in collectors if p in first and "--collector" in first[p][2]])
+    t0 = time.monotonic()
+    sleep(seconds)
+    second = processes(run)
+    wall = seconds if sleep is not time.sleep else max(time.monotonic() - t0, 1e-9)
+    def pct(pids):
+        return round(100*sum(max(0.0, second[p][1] - first[p][1]) for p in pids if p in second)/wall, 1)
+    home, coll = pct(panes), pct(mine)
+    return {"Home+Rail": home, "Collector": coll, "Collector+Home+Rail": round(home + coll, 1)}
+
+
+def heartbeat_pids():
+    import lucy_store as store
+    try:
+        with store.connect() as db:
+            return [pid for (pid,) in db.execute("SELECT pid FROM heartbeat WHERE host=?", (store.local_host(),))]
+    except (OSError, sqlite3.Error):
+        return []
+
+
 def find_transcript(session):
     here = str(Path(__file__).resolve().parent).replace("/", "-")
     home = Path.home()/".claude/projects"
@@ -137,7 +184,7 @@ def stat(label, values, unit=""):
     return f"{label}: median {statistics.median(values):g}{unit}  p90 {p90:g}{unit}  n={len(values)}"
 
 
-def baseline(seconds=60, transcript=None):
+def baseline(seconds=60, transcript=None, socket=None):
     data, lines = lucy_config.data_dir(), []
     try:
         path = Path(transcript) if transcript else find_transcript(json.loads((data/"claude_sessions.json").read_text())["C"])
@@ -151,7 +198,11 @@ def baseline(seconds=60, transcript=None):
         lines.append(stat("Lazy claude input_bytes", lazy_claude_bytes(db), " B"))
     except sqlite3.Error as err:
         lines.append(f"Lazy checks per request: unavailable ({err})")
-    lines.append(f"Home+Rail CPU over {seconds:g}s: {cpu_percent('--overview --main-pane', seconds)}%")
+    if socket:
+        for name, value in socket_cpu(socket, "--overview --main-pane", seconds, heartbeat_pids()).items():
+            lines.append(f"{name} CPU over {seconds:g}s (socket {socket}): {value}%")
+    else:
+        lines.append(f"Home+Rail CPU over {seconds:g}s: {cpu_percent('--overview --main-pane', seconds)}%")
     try:
         lines.append(f"Machine.md size: {(data/'Machine.md').stat().st_size} B")
     except OSError:
@@ -166,8 +217,9 @@ def main(argv=None):
     ap.add_argument("command", choices=["baseline"])
     ap.add_argument("--seconds", type=float, default=60)
     ap.add_argument("--transcript")
+    ap.add_argument("--socket", help="count only panes under this tmux socket, plus this data folder's collectors")
     args = ap.parse_args(argv)
-    print(baseline(args.seconds, args.transcript))
+    print(baseline(args.seconds, args.transcript, args.socket))
 
 
 if __name__ == "__main__":

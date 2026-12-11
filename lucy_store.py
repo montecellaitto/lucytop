@@ -238,9 +238,11 @@ def beat(db, host, pid, scope):
 
 
 def alive(db, host, max_age, scope="all"):
+    """scope "all" means any scope's heartbeat; a name or a tuple of names narrows it."""
     sql, args = "SELECT 1 FROM heartbeat WHERE host=? AND at>=?", [host, time.time()-max_age]
     if scope != "all":
-        sql, args = sql+" AND scope=?", args+[scope]
+        scopes = (scope,) if isinstance(scope, str) else tuple(scope)
+        sql, args = sql+f" AND scope IN ({','.join('?'*len(scopes))})", args+list(scopes)
     return db.execute(sql, args).fetchone() is not None
 
 

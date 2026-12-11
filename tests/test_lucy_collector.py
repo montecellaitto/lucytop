@@ -129,6 +129,37 @@ class CollectorTests(unittest.TestCase):
         with store.connect() as db:
             self.assertFalse(store.alive(db, store.local_host(), 60))
 
+    def test_service_and_all_share_one_lock(self):
+        held = collector.lock("all")
+        self.addCleanup(held.close)
+        self.assertIsNone(collector.lock("service"))
+        other = collector.lock("interactive")
+        self.assertIsNotNone(other)
+        other.close()
+
+    def test_service_waits_for_lock_without_heartbeat(self):
+        held = collector.lock("all")
+        self.addCleanup(held.close)
+        pauses = []
+        self.assertEqual(collector.main(["run", "--scope", "service"], sleep=pauses.append, tries=3), 0)
+        self.assertEqual(pauses, [5.0]*3)
+        with store.connect() as db:
+            self.assertFalse(store.alive(db, store.local_host(), 60))
+        self.assertEqual(collector.main(["run", "--scope", "all"], sleep=pauses.append, tries=3), 0)
+        self.assertEqual(len(pauses), 3)
+
+    def test_service_takes_over_when_lock_frees(self):
+        held = collector.lock("all")
+        ran = []
+        class Fake:
+            def __init__(self, host, jobs, scope):
+                self.scope = scope
+            def run(self, stop):
+                ran.append(self.scope)
+        with patch.object(collector, "Collector", Fake):
+            self.assertEqual(collector.main(["run", "--scope", "service"], sleep=lambda s: held.close(), tries=3), 0)
+        self.assertEqual(ran, ["service"])
+
     def test_collect_once_writes_and_returns(self):
         jobs = {"storage": (lambda: [("s", "1")], 15)}
         with patch.object(collector, "default_jobs", lambda scope="all": jobs):

@@ -251,3 +251,135 @@ class MainPageTests(unittest.TestCase):
         self.assertIn("#{&&:#{@lucy_resize_pending},#{==:#{window_zoomed_flag},0}}",unzoom)
         self.assertLess(unzoom.index("-u -t main @lucy_resize_pending"),unzoom.index("run-shell"))
         self.assertIn("--resize-main",unzoom)
+
+
+
+class EnsureCollectorTests(unittest.TestCase):
+    def setUp(self):
+        import os, tempfile
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p=patch.dict(os.environ,HOME=self.tmp.name,LUCYTOP_COLLECTOR_LABEL="io.lucytop.collector.unit")
+        p.start()
+        self.addCleanup(p.stop)
+        self.calls=[]
+        self.windows=""
+
+    def call(self,*args):
+        self.calls.append(args)
+        return self.windows if args[0]=="list-windows" else ""
+
+    def beat(self,scope):
+        import lucy_store as store
+        with store.connect() as db:
+            store.beat(db,store.local_host(),1,scope)
+
+    def test_ensure_collector_prefers_running(self):
+        import lucy_service
+        self.beat("service")
+        with patch.object(lucy_service,"install") as install:
+            self.assertEqual(app.ensure_collector(self.call),"running")
+        install.assert_not_called()
+        self.assertFalse(any(a[0]=="new-window" for a in self.calls))
+
+    def test_interactive_heartbeat_alone_is_not_running(self):
+        import lucy_service
+        lucy_service.set_disabled(True)
+        self.beat("interactive")
+        self.assertEqual(app.ensure_collector(self.call),"window")
+
+    def test_ensure_collector_installs_service(self):
+        import lucy_service
+        with patch.object(lucy_service,"install",return_value="Installed x") as install, \
+             patch.object(lucy_service,"status",return_value={"installed":False}):
+            self.assertEqual(app.ensure_collector(self.call),"service")
+        install.assert_called_once_with(app.timed_run)
+        self.assertFalse(any(a[0]=="new-window" for a in self.calls))
+        with patch.object(lucy_service,"install") as install, \
+             patch.object(lucy_service,"status",return_value={"installed":True}):
+            self.assertEqual(app.ensure_collector(self.call),"service")
+        install.assert_not_called()
+
+    def test_failed_install_falls_back_to_window(self):
+        import lucy_service
+        with patch.object(lucy_service,"install",return_value="Failed: wrote x but launchctl bootstrap failed") as install, \
+             patch.object(lucy_service,"status",return_value={"installed":False}):
+            self.assertEqual(app.ensure_collector(self.call),"window")
+        install.assert_called_once()
+        made=[a for a in self.calls if a[0]=="new-window"]
+        self.assertEqual(made,[("new-window","-d","-t","main:","-n","collector",*lucy_service.argv("all"))])
+
+    def test_ensure_collector_window_when_disabled(self):
+        import lucy_service
+        lucy_service.set_disabled(True)
+        with patch.object(lucy_service,"install") as install:
+            self.assertEqual(app.ensure_collector(self.call),"window")
+            made=[a for a in self.calls if a[0]=="new-window"]
+            self.assertEqual(made,[("new-window","-d","-t","main:","-n","collector",*lucy_service.argv("all"))])
+            self.windows="LucyTop 0\ncollector 0"
+            self.calls.clear()
+            self.assertEqual(app.ensure_collector(self.call),"window")
+            self.assertFalse(any(a[0] in ("new-window","respawn-window") for a in self.calls))
+            self.windows="LucyTop 0\ncollector 1"
+            self.assertEqual(app.ensure_collector(self.call),"window")
+            self.assertIn(("respawn-window","-t","main:collector"),self.calls)
+        install.assert_not_called()
+
+    def test_interactive_window_with_service(self):
+        import lucy_service
+        with patch.object(app.lucy_config,"get",lambda key,*a: ["workloads"] if key=="collector.interactive" else ORIG_GET(key,*a)), \
+             patch.object(lucy_service,"status",return_value={"installed":True}):
+            self.assertEqual(app.ensure_collector(self.call),"service")
+        made=[a for a in self.calls if a[0]=="new-window"]
+        self.assertEqual(made,[("new-window","-d","-t","main:","-n","collector-interactive",*lucy_service.argv("interactive"))])
+
+    def test_timed_run_has_timeout(self):
+        import subprocess
+        seen={}
+        def run(cmd,**kw):
+            seen.update(kw)
+            raise subprocess.TimeoutExpired(cmd,kw["timeout"])
+        with patch.object(app.subprocess,"run",run):
+            got=app.timed_run(["launchctl","print","x"],capture_output=True,text=True)
+        self.assertEqual(seen["timeout"],float(app.lucy_config.get("collector.call_timeout")))
+        self.assertNotEqual(got.returncode,0)
+
+    def test_main_page_calls_ensure_collector(self):
+        import time
+        opts={}
+        ids=iter(["%10","%11","%12","%13","%14","%15","%16"])
+        def call(*args):
+            if args[0] in ("new-session","split-window"):
+                return next(ids)
+            if args[0]=="set-option" and "-p" not in args:
+                opts[args[-2]]=args[-1]
+            if args[0]=="show-options":
+                return opts.get(args[-1],"")
+            return ""
+        order=[]
+        class Slow:
+            def __init__(self,cmd,**kw):
+                order.append(("spawn",cmd,kw))
+            def wait(self,*a,**k):
+                time.sleep(5)
+            communicate=wait
+        with patch.object(app.shutil,"get_terminal_size",return_value=__import__("os").terminal_size((268,52))), \
+             patch.object(app.shutil,"which",return_value="/bin/mock"), patch.object(app,"main_call",call), \
+             patch("subprocess.run",return_value=CompletedProcess([],1,"","")), patch.object(app,"_spawn",Slow), \
+             patch("os.execvp",lambda *a: order.append(("attach",))):
+            began=time.monotonic()
+            app.main_page()
+            self.assertLess(time.monotonic()-began,2)
+        self.assertEqual([o[0] for o in order],["spawn","attach"])
+        cmd,kw=order[0][1],order[0][2]
+        self.assertTrue(kw.get("start_new_session"))
+        self.assertIn("ensure_collector",cmd[2])
+        order.clear()
+        listing="%1 0 LucyTop     F2"
+        with patch.object(app,"main_call",lambda *a: listing if a[0]=="list-panes" else ""), \
+             patch.object(app.lucy_config,"claude_cli",return_value="/x/claude"), patch.object(app,"_spawn",Slow):
+            app.restore_main()
+        self.assertEqual([o[0] for o in order],["spawn"])
+
+
+ORIG_GET=app.lucy_config.get

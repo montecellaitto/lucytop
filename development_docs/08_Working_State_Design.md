@@ -460,6 +460,19 @@ Machine.md size: 909919 B
 
 Notes: only 3 turns were in Lucy's transcript, so its figure is thin. The CPU figure sums the Home (`--overview --main-pane`) and Rail (`--overview --main-pane --rail`) processes; the tmux server is excluded.
 
+**Stage 1 (Dec 2026)**: `python3 lucy_measure.py baseline --seconds 300 --socket lucytest`. It ran on a scratch layout (`LUCYTOP_SOCKET=lucytest`, scratch HOME) with the test login service (`--scope service`) as the only collector. It counts only that tmux server's Home and Rail panes, plus the collector pids in the scratch store's heartbeat table and their children:
+
+```
+Home+Rail CPU over 300s (socket lucytest): 5.3%
+Collector CPU over 300s (socket lucytest): 6.4%
+Collector+Home+Rail CPU over 300s (socket lucytest): 11.7%
+```
+
+| | Stage 0 | Stage 1 |
+|---|---|---|
+| Home+Rail CPU | 6.8% (60 s, live) | 5.3% (300 s, scratch) |
+| Collector + Home + Rail CPU | 6.8% | **11.7%: higher, so the stage 1 check fails** (Task 8 was reported BLOCKED, untuned) |
+
 ## 7. Constraints
 - **Settings in `config/`** (each listed in `config/README.md`):
   - intervals, the floor cadence, staleness, retention;

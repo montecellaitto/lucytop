@@ -63,6 +63,27 @@ class MeasureTests(unittest.TestCase):
         run = lambda *a, **k: type("R", (), {"stdout": next(outs)})()
         self.assertAlmostEqual(lucy_measure.cpu_percent("--overview --main-pane", 10, run=run, sleep=lambda s: None), 20.0)
 
+    def test_socket_cpu_counts_only_that_server_and_its_collector(self):
+        def ps(home, rail, coll, live, child):
+            return (f" 50     1 {live} tmux -L lucytop-main new-session\n"
+                    f" 51    50 {live} python3 lucytop.py --overview --main-pane\n"
+                    f" 70     1 0:09.00 tmux -L lucytest new-session\n"
+                    f" 71    70 {home} python3 lucytop.py --overview --main-pane\n"
+                    f" 72    70 {rail} python3 lucytop.py --overview --main-pane --rail\n"
+                    f" 73    70 0:05.00 python3 lucytop.py --connections-pane\n"
+                    f" 90     1 {coll} python3 lucytop.py --collector run --scope service\n"
+                    f" 91    90 {child} LucySensors\n"
+                    f" 95     1 0:01.00 python3 lucytop.py --collector run --scope service\n")
+        outs = iter([ps("0:01.00", "0:02.00", "0:10.00", "0:00.00", "0:00.50"),
+                     ps("0:02.00", "0:03.00", "0:13.00", "0:50.00", "0:01.50")])
+        def run(cmd, **kw):
+            if cmd[0] == "tmux":
+                self.assertEqual(cmd[1:3], ["-L", "lucytest"])
+                return type("R", (), {"stdout": "70\n", "returncode": 0})()
+            return type("R", (), {"stdout": next(outs), "returncode": 0})()
+        got = lucy_measure.socket_cpu("lucytest", "--overview --main-pane", 10, [90], run=run, sleep=lambda s: None)
+        self.assertEqual(got, {"Home+Rail": 20.0, "Collector": 40.0, "Collector+Home+Rail": 60.0})
+
     def test_cpu_time_parsing(self):
         self.assertEqual(lucy_measure.cpu_seconds("1:02:03.50"), 3723.5)
         self.assertEqual(lucy_measure.cpu_seconds("0:01.25"), 1.25)

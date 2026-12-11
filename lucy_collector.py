@@ -33,10 +33,11 @@ def default_jobs(scope="all"):
 
 
 def lock(scope):
-    """Hold the collector lock for a scope for the life of the returned file; None if someone else has it."""
+    """Hold the collector lock for a scope for the life of the returned file; None if someone else has it.
+    "service" and "all" collect the same state, so they share one lock."""
     root = lucy_config.data_dir()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    handle = open(root/f"collector-{scope}.lock", "a+")
+    handle = open(root/f"collector-{'all' if scope == 'service' else scope}.lock", "a+")
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -160,7 +161,8 @@ def collect_once(names, host=None, source="reader"):
         return store.read(db, host, list(done))
 
 
-def main(argv):
+def main(argv, sleep=None, tries=None):
+    """tries/sleep bound and replace the service's wait for the lock (tests)."""
     parser = argparse.ArgumentParser(prog="collector")
     parser.add_argument("command", choices=("run", "once"))
     parser.add_argument("--scope", choices=SCOPES, default="all")
@@ -169,13 +171,19 @@ def main(argv):
     if args.command == "once":
         collect_once(list(default_jobs(args.scope)), host, "collector")
         return 0
-    held = lock(args.scope)
-    if held is None:
-        return 0
     stop = threading.Event()
     if threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
+    held, waited = lock(args.scope), 0
+    # The login service waits for the lock rather than exiting, so KeepAlive doesn't respawn it in a loop;
+    # it takes over when the other collector stops. Other scopes leave at once.
+    while held is None and args.scope == "service" and not stop.is_set() and (tries is None or waited < tries):
+        (sleep or stop.wait)(float(lucy_config.get("collector.lock_retry")))
+        waited += 1
+        held = lock(args.scope)
+    if held is None:
+        return 0
     try:
         Collector(host, default_jobs(args.scope), args.scope).run(stop)
     finally:

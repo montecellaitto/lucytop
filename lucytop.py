@@ -154,6 +154,70 @@ def main_call(*args):
     return result.stdout.strip()
 
 
+def timed_run(cmd,**kw):
+    """subprocess.run with collector.call_timeout; a hung launchctl reads as a failure instead of freezing LucyTop."""
+    try:
+        return subprocess.run(cmd,timeout=float(lucy_config.get("collector.call_timeout")),**kw)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd,124,"",f"{cmd[0]} timed out")
+
+
+def collector_window(call,scope):
+    import lucy_service
+    name="collector" if scope=="all" else "collector-"+scope
+    for line in call("list-windows","-t","main","-F","#{window_name} #{pane_dead}").splitlines():
+        got,_,dead=line.rpartition(" ")
+        if got==name:
+            if dead=="1":
+                call("respawn-window","-t","main:"+name)
+            return
+    call("new-window","-d","-t","main:","-n",name,*lucy_service.argv(scope))
+
+
+def ensure_collector(call=main_call):
+    """Keep one collector alive: the login service when it's on, else a hidden window that lives with LucyTop."""
+    import sqlite3
+    import lucy_service
+    import lucy_store as store
+    interactive=bool(lucy_config.get("collector.interactive"))
+    service=bool(lucy_config.get("collector.background")) and not lucy_service.disabled()
+    try:
+        with store.connect() as db:
+            host,age=store.local_host(),float(lucy_config.get("collector.alive_age"))
+            running=store.alive(db,host,age,("all","service"))
+            served=store.alive(db,host,age,"service")
+    except (OSError,sqlite3.Error):
+        running=served=False
+    if running:
+        if served and interactive:
+            collector_window(call,"interactive")
+        return "running"
+    if service and (lucy_service.status(timed_run)["installed"] or not lucy_service.install(timed_run).startswith("Failed")):
+        if interactive:
+            collector_window(call,"interactive")
+        return "service"
+    collector_window(call,"all")
+    return "window"
+
+
+_spawn=subprocess.Popen
+
+
+def start_collector():
+    """Run ensure_collector in a detached child so LucyTop's start never waits on launchctl or tmux."""
+    import lucy_service
+    try:
+        log=lucy_service.log_path()
+        log.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        with open(log,"a") as out:
+            from lazy_baseline import private
+            private(log)
+            _spawn([sys.executable,"-c","import sys;sys.path.insert(0,sys.argv[1]);import lucytop;print('ensure_collector:',lucytop.ensure_collector())",REPO],
+                   start_new_session=True,stdin=subprocess.DEVNULL,stdout=out,stderr=out)
+    except OSError as exc:
+        print(f"Collector check skipped: {exc}",file=sys.stderr)
+
+
 def rail_width(width):
     preferred = min(48,max(34,width//5),max(24,width//3))
     # Keep the consoles and full-height Lazy Terminal when just above a breakpoint.
@@ -312,6 +376,7 @@ def restore_main():
             panes[fields[0]]=(fields[1],fields[2] if len(fields)>2 else "")
     def option(key):
         return main_call("show-options","-qv","-t","main","@lucy_"+key)
+    start_collector()
     if not panes:
         return option("Home")
     first=next(iter(panes))
@@ -551,6 +616,7 @@ def main_page():
         except Exception:
             subprocess.run([*MAIN,"kill-session","-t","main"],capture_output=True)
             raise
+        start_collector()
     if not probe.returncode:
         root = restore_main()
     rail = main_call("show-options","-qv","-t","main","@lucy_Rail")
