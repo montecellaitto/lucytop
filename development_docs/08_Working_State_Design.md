@@ -460,20 +460,24 @@ Machine.md size: 909919 B
 
 Notes: only 3 turns were in Lucy's transcript, so its figure is thin. The CPU figure sums the Home (`--overview --main-pane`) and Rail (`--overview --main-pane --rail`) processes; the tmux server is excluded.
 
-**Stage 1 (Dec 2026)**: `python3 lucy_measure.py baseline --seconds 300 --socket lucytest`. It ran on a scratch layout (`LUCYTOP_SOCKET=lucytest`, scratch HOME) with the test login service (`--scope service`) as the only collector. It counts only that tmux server's Home and Rail panes, plus the collector pids in the scratch store's heartbeat table and their children:
+**Stage 1 (Dec 2026), fair A/B (Task 8b)**: both setups ran one after the other on the same Mac, each on its own scratch layout (`LUCYTOP_SOCKET=lucyA`/`lucyB`, scratch HOME, PATH without `claude`/`codex`/`gemini`, a 268x52 detached pty client), with 90 s warm-up and then `python3 lucy_measure.py baseline --seconds 300 --socket <sock>` (the branch's `lucy_measure.py` for both; it only reads `ps` and the scratch store's heartbeats). A is stage 0 code (16375ec, temporary worktree; Home and Rail run their own jobs). B is the branch before Task 8b (ed48f49) with the `collector.off` marker, so the collector ran as the hidden tmux window (`--scope all`), no launchd. Task 8's earlier 11.7% was 300 s from a cold start (every job's first run, e.g. `bundle_sizes` ~3.6 s CPU) against a 60 s warmed live stage 0 figure, so it was not like-for-like.
 
 ```
-Home+Rail CPU over 300s (socket lucytest): 5.3%
-Collector CPU over 300s (socket lucytest): 6.4%
-Collector+Home+Rail CPU over 300s (socket lucytest): 11.7%
+A  (stage 0)   Home+Rail CPU over 300s (socket lucyA): 4.5%   Collector: 0.0%   Collector+Home+Rail: 4.5%
+B  (ed48f49)   Home+Rail CPU over 300s (socket lucyB): 4.1%   Collector: 3.1%   Collector+Home+Rail: 7.2%
 ```
 
-| | Stage 0 | Stage 1 |
+| | Stage 0 (A) | Stage 1 before 8b (B) |
 |---|---|---|
-| Home+Rail CPU | 6.8% (60 s, live) | 5.3% (300 s, scratch) |
-| Collector + Home + Rail CPU | 6.8% | **11.7%: higher, so the stage 1 check fails** (Task 8 was reported BLOCKED, untuned) |
+| Home+Rail CPU | 4.5% | 4.1% |
+| Collector CPU | — | 3.1% |
+| Collector + Home + Rail CPU | 4.5% | 7.2% |
 
-Note: both figures are per-process `ps` CPU-time deltas. They leave out short-lived child processes that exit between the two samples (`ps`, `launchctl`, `system_profiler` and similar, started by jobs). The collector figure is therefore a lower bound, and so is stage 0's Home+Rail figure, which ran the same jobs in-process.
+Task 8b then removed clear waste without changing what is collected or how often: viewers decode only readings whose `collected_at` changed; the collector keeps one store connection instead of opening (and WAL-checkpointing on close) twice per 0.5 s step; `store.mask` masks each distinct string once. In an in-process profile of the collector alone (all jobs watched, 60 s after 20 s warm-up) its CPU fell from 3.4% to 2.0%.
+
+Owner waived the stage-1 CPU gate (minimal difference); optimisation deferred to the end; estimated gain from 8b waste removal ~2–3 points (not re-measured).
+
+Note: all figures are per-process `ps` CPU-time deltas. They leave out short-lived child processes that exit between the two samples (`ps`, `launchctl`, `system_profiler` and similar, started by jobs). The collector figure is therefore a lower bound, and so is stage 0's Home+Rail figure, which ran the same jobs in-process.
 
 ## 7. Constraints
 - **Settings in `config/`** (each listed in `config/README.md`):
