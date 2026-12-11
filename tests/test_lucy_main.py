@@ -33,12 +33,13 @@ class MainPageTests(unittest.TestCase):
             splits=[a for a in calls if a[0]=="split-window"]
             # Reattach adds no panes: a restarted Lazy recreates its own feed and header.
             self.assertEqual(len(splits),5)
-            self.assertEqual(splits[0][splits[0].index("-c")+1],app.REPO)
-            self.assertEqual(splits[0][-2:],("--launch","T"))
-            self.assertEqual(titles["%11"],"LucyTop Claude     F3")
+            self.assertEqual(splits[0][-1],"--connections-pane")
+            self.assertEqual(titles["%11"],"Connections     F3")
+            self.assertEqual(splits[1][splits[1].index("-c")+1],app.REPO)
             self.assertEqual(splits[1][-2:],("--launch","C"))
+            self.assertEqual(titles["%12"],"Lucy Claude     F4")
             respawns=[a for a in calls[created:] if a[0]=="respawn-pane"]
-            self.assertEqual(sorted(a[a.index("-t")+1] for a in respawns),["%10","%13","%14","%15"])
+            self.assertEqual(sorted(a[a.index("-t")+1] for a in respawns),["%10","%11","%13","%14","%15"])
             self.assertTrue(all("-k" in a for a in respawns))
             self.assertIn("-f",splits[2])
             self.assertIn("-h",splits[2])
@@ -109,8 +110,12 @@ class MainPageTests(unittest.TestCase):
         self.assertEqual(len(respawns),len([a for a in calls if a[0]=="respawn-pane"]))
         return home,calls,respawns
 
+    HOME="%1 0 LucyTop     F2"
+    CONN="Connections     F3"
+    LUCY="Lucy Claude     F4"
+
     def test_repair_missing_and_dead(self):
-        home,calls,respawns=self.restore("%1 0 LucyTop F2\n%2 1 Terminal F3\n%4 0 Lazy Terminal F5\n%5 0 System F6",
+        home,calls,respawns=self.restore(f"{self.HOME}\n%2 1 {self.CONN}\n%4 0 Lazy Terminal F5\n%5 0 System F6",
                                          {"@lucy_C":"%99"})
         self.assertEqual(home,"%1")
         self.assertEqual(sorted(respawns),["%1","%2","%4","%5"])
@@ -119,48 +124,51 @@ class MainPageTests(unittest.TestCase):
         self.assertEqual(respawns["%5"][-1],"--rail")
         self.assertEqual(respawns["%4"][-7:],("-t","%4","/usr/bin/env","LUCY_DASHBOARD=1",app.sys.executable,
                                                app.os.path.abspath(app.__file__),"--lazy"))
-        self.assertEqual(respawns["%2"][-2:],("--launch","T"))
+        self.assertEqual(respawns["%2"][-1],"--connections-pane")
         self.assertIn(("set-option","-t","main","@lucy_C","%6"),calls)
         split=next(a for a in calls if a[0]=="split-window")
         self.assertEqual(split[-2:],("--launch","C"))
-        self.assertIn(("set-option","-p","-t","%6","@lucy_title","Claude Code     F4"),calls)
+        self.assertEqual(split[split.index("-c")+1],app.REPO)
+        self.assertIn(("set-option","-p","-t","%6","@lucy_title",self.LUCY),calls)
         self.assertFalse(any(a[0]=="kill-session" for a in calls))
 
-    def test_restore_replaces_old_terminal_once(self):
-        listing="%1 0 LucyTop F2\n%2 0 Terminal F3\n%3 0 Claude Code F4"
-        _,calls,respawns=self.restore(listing,{"@lucy_T":"%2","@lucy_C":"%3"})
-        self.assertNotIn("%3",respawns)
-        old=respawns["%2"]
-        self.assertIn("-k",old)
-        self.assertEqual(old[old.index("-c")+1],app.os.path.dirname(app.os.path.abspath(app.__file__)))
-        self.assertEqual(old[-4:],(app.sys.executable,app.os.path.abspath(app.lucy_panes.__file__),"--launch","T"))
-        self.assertIn(("set-option","-p","-t","%2","@lucy_title","LucyTop Claude     F3"),calls)
-        self.assertFalse(any(a[0] in ("kill-pane","split-window") for a in calls))
-        # Once retitled, the live LucyTop Claude is persistent and kept.
-        _,calls,respawns=self.restore(listing.replace("Terminal F3","LucyTop Claude     F3"),{"@lucy_T":"%2","@lucy_C":"%3"})
-        self.assertEqual(sorted(respawns),["%1"])
+    def test_restore_upgrades_old_layouts_once(self):
+        # F3 was a Zsh, then LucyTop Claude; F4 was plain Claude Code. All become the new panes.
+        for f3 in ("Terminal     F3","LucyTop Claude     F3"):
+            listing=f"{self.HOME}\n%2 0 {f3}\n%3 0 Claude Code     F4"
+            _,calls,respawns=self.restore(listing,{"@lucy_T":"%2","@lucy_C":"%3"})
+            self.assertEqual(respawns["%2"][-1],"--connections-pane")
+            self.assertIn(("set-option","-p","-t","%2","@lucy_title",self.CONN),calls)
+            lucy=respawns["%3"]
+            self.assertIn("-k",lucy)
+            self.assertEqual(lucy[lucy.index("-c")+1],app.REPO)
+            self.assertEqual(lucy[-4:],(app.sys.executable,app.os.path.abspath(app.lucy_panes.__file__),"--launch","C"))
+            self.assertIn(("set-option","-p","-t","%3","@lucy_title",self.LUCY),calls)
+            self.assertFalse(any(a[0] in ("kill-pane","split-window") for a in calls))
+        # Once retitled, the live Lucy Claude is persistent and kept.
+        _,calls,respawns=self.restore(f"{self.HOME}\n%2 0 {self.CONN}\n%3 0 {self.LUCY}",{"@lucy_T":"%2","@lucy_C":"%3"})
+        self.assertEqual(sorted(respawns),["%1","%2"])
 
-    def test_restore_finds_T_by_new_title(self):
-        _,calls,respawns=self.restore("%1 0 LucyTop F2\n%2 0 LucyTop Claude     F3\n%3 0 Claude Code F4")
+    def test_restore_finds_panes_by_title(self):
+        _,calls,respawns=self.restore(f"{self.HOME}\n%2 0 {self.CONN}\n%3 0 {self.LUCY}")
         self.assertIn(("set-option","-t","main","@lucy_T","%2"),calls)
         self.assertIn(("set-option","-t","main","@lucy_C","%3"),calls)
-        self.assertEqual(sorted(respawns),["%1"])
+        self.assertNotIn("%3",respawns)
 
     def test_restore_keeps_live_persistent(self):
-        _,calls,respawns=self.restore("%1 0 LucyTop F2\n%2 0 LucyTop Claude     F3\n%3 1 Claude Code     F4",
+        _,calls,respawns=self.restore(f"{self.HOME}\n%2 0 {self.CONN}\n%3 1 {self.LUCY}",
                                       {"@lucy_T":"%2","@lucy_C":"%3"})
-        self.assertNotIn("%2",respawns)
         self.assertNotIn("-k",respawns["%3"])
         self.assertEqual(respawns["%3"][-2:],("--launch","C"))
 
     def test_restore_respawns_nonpersistent_live(self):
-        _,calls,respawns=self.restore("%1 0 LucyTop F2\n%2 0 LucyTop Claude     F3\n%3 0 Claude Code F4\n%7 0 System Logs     F7",
+        _,calls,respawns=self.restore(f"{self.HOME}\n%2 0 {self.CONN}\n%3 0 {self.LUCY}\n%7 0 System Logs     F7",
                                       {"@lucy_Home":"%1","@lucy_T":"%2","@lucy_C":"%3","@lucy_Logs":"%7"})
-        self.assertEqual(sorted(respawns),["%1","%7"])
+        self.assertEqual(sorted(respawns),["%1","%2","%7"])
         self.assertIn("-k",respawns["%1"])
         self.assertEqual(respawns["%7"][-1],"--system-log-pane")
         with patch.object(app.lucy_panes,"persistent",return_value=True):
-            _,_,respawns=self.restore("%1 0 LucyTop F2\n%2 0 LucyTop Claude     F3",{"@lucy_Home":"%1","@lucy_T":"%2"})
+            _,_,respawns=self.restore(f"{self.HOME}\n%2 0 {self.CONN}",{"@lucy_Home":"%1","@lucy_T":"%2"})
         self.assertEqual(respawns,{})
 
     def test_reflow_leaves_fresh_lazy_companions_alone(self):

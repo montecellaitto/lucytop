@@ -217,9 +217,10 @@ def bottom_bar(compact):
     home = panes["Home"]
     if not home.startswith("%"):
         return
-    buttons = [("quit","Q Quit","Quit","confirm-before -p 'Close LucyTop, Terminal, Claude and Lazy Terminal? (y/n)' 'kill-session -t main'")]
-    for key,label,short in [("Home","F2 Dashboard","F2 Home"),("T","F3 LucyTop Claude","F3 Claude"),("Logs","F7 System Logs","F7 Logs"),
-                            ("C","F4 Claude","F4 AI"),("B","F5 Lazy","F5 Lazy"),("Rail","F6 Machine","F6 Rail")]:
+    buttons = [("quit","Q Quit","Quit","confirm-before -p 'Close LucyTop, Lucy Claude and Lazy Terminal? (y/n)' 'kill-session -t main'")]
+    lucy_long,lucy_short=lucy_config.get("claude.lucy.button")
+    for key,label,short in [("Home","F2 Dashboard","F2 Home"),("T","F3 Connections","F3 Conn"),("Logs","F7 System Logs","F7 Logs"),
+                            ("C",lucy_long,lucy_short),("B","F5 Lazy","F5 Lazy"),("Rail","F6 Machine","F6 Rail")]:
         target=panes[key]
         if not target.startswith("%"):
             continue
@@ -273,20 +274,28 @@ def status_format(tiers):
             "#{?#{e|>=:#{client_width},"+str(tiers["short"][0])+"},#{E:@bar_short},#{E:@bar_tiny}}}")
 
 
+CONNECTIONS_TITLE = "Connections     F3"
+
+
+def lucy_title():
+    return lucy_config.get("claude.lucy.title")
+
+
 def claude_command():
-    return lucy_panes.claude_argv("C") or NO_CLAUDE,"Claude Code     F4"
+    """F4: Lucy Claude, Claude Code with the LucyTop tools, working in the LucyTop folder."""
+    return lucy_panes.claude_argv(lucy_panes.LUCY) or NO_CLAUDE,lucy_title()
 
 
-def lucy_claude_command():
-    return lucy_panes.claude_argv("T") or NO_CLAUDE,"LucyTop Claude     F3"
+def connections_command():
+    return [sys.executable,os.path.abspath(__file__),"--connections-pane"]
 
 
 def pane_command(key):
     """The usual command of each main-layout pane. Lazy owns its feed and header panes."""
-    if key in ("T","C"):
-        return (lucy_claude_command if key=="T" else claude_command)()[0]
+    if key=="C":
+        return claude_command()[0]
     here = os.path.abspath(__file__)
-    return {"Home":[sys.executable,here,"--overview","--main-pane"],
+    return {"T":connections_command(),"Home":[sys.executable,here,"--overview","--main-pane"],
             "Rail":[sys.executable,here,"--overview","--main-pane","--rail"],
             "Logs":[sys.executable,here,"--system-log-pane"],
             "B":["/usr/bin/env","LUCY_DASHBOARD=1",sys.executable,here,"--lazy"]}[key]
@@ -308,11 +317,10 @@ def restore_main():
     if main_call("display-message","-p","-t",first,"#{window_zoomed_flag}")=="1":
         main_call("resize-pane","-Z","-t",first)
     found={}
-    for key,shortcut in (("Home","F2"),("T","LucyTop Claude"),("Logs","F7"),("C","F4"),("B","F5"),("Rail","F6"),("feed","Activity Feed"),("header","·   F5")):
+    for key,shortcut in (("Home","F2"),("T","F3"),("Logs","F7"),("C","F4"),("B","F5"),("Rail","F6"),("feed","Activity Feed"),("header","·   F5")):
         saved=option(key)
         current=saved if saved in panes and not (key=="T" and "System Logs" in panes[saved][1]) else next((p for p,(_,title) in panes.items()
-            if ((title.startswith(shortcut) or title.startswith(("Terminal ","Connections "))) if key=="T" else shortcut in title)
-            and (key=="header" or "·" not in title)),"")
+            if shortcut in title and (key=="header" or "·" not in title)),"")
         if current!=saved:
             main_call("set-option","-t","main","@lucy_"+key,current)
         found[key]=current
@@ -324,15 +332,16 @@ def restore_main():
             else:
                 main_call("kill-pane","-t",panel)
                 main_call("set-option","-u","-t","main","@lucy_"+part)
-    labels={"Home":"LucyTop     F2","T":lucy_claude_command()[1],"C":claude_command()[1]}
+    labels={"Home":"LucyTop     F2","T":CONNECTIONS_TITLE,"C":claude_command()[1]}
     for key in ("Home","T","C","Rail","Logs","B"):
         pane=found[key]
         if not pane:
             continue
         dead,title=panes[pane]
-        where=["-c",REPO] if key=="T" else []
-        if key=="T" and title.startswith(("Terminal ","Connections ")):
-            # An older F3 (Zsh or Connections): replace it once; the new title stops this matching again.
+        where=["-c",REPO] if key=="C" else []
+        if key in labels and title!=labels[key]:
+            # An older layout (F3 Zsh or Claude, F4 plain Claude): replace it once.
+            # A saved F4 conversation resumes, so nothing typed there is lost.
             main_call("respawn-pane","-k",*where,"-t",pane,*pane_command(key))
             main_call("set-option","-p","-t",pane,"@lucy_title",labels[key])
         elif not lucy_panes.persistent(key):
@@ -354,7 +363,7 @@ def restore_main():
         else:
             target=found["T"]
             flags=["-h","-l","50%"]
-        where=["-c",REPO] if key=="T" else []
+        where=["-c",REPO] if key=="C" else []
         pane=main_call("split-window","-d",*flags,*where,"-P","-F","#{pane_id}","-t",target,*pane_command(key))
         main_call("set-option","-t","main","@lucy_"+key,pane)
         main_call("set-option","-p","-t",pane,"@lucy_title",labels[key])
@@ -505,11 +514,10 @@ def main_page():
             def split(target,direction,percent,*cmd,cwd=os.getcwd()):
                 return main_call("split-window","-d",direction,"-l",percent,"-P","-F","#{pane_id}",
                                  "-c",cwd,"-t",target,*cmd)
-            command,lucy_title=lucy_claude_command()
-            lucy = split(root,"-v",str(bottom),*command,cwd=REPO)
+            connections = split(root,"-v",str(bottom),*connections_command())
             command,claude_title=claude_command()
-            claude = split(lucy,"-h","50%",*command)
-            for key,pane,title in [("Home",root,"LucyTop     F2"),("T",lucy,lucy_title),
+            claude = split(connections,"-h","50%",*command,cwd=REPO)
+            for key,pane,title in [("Home",root,"LucyTop     F2"),("T",connections,CONNECTIONS_TITLE),
                                    ("C",claude,claude_title)]:
                 main_call("set-option","-t","main","@lucy_"+key,pane)
                 main_call("set-option","-p","-t",pane,"@lucy_title",title)
@@ -718,8 +726,10 @@ def open_view(screen, args, key):
                 c.init_pair(i,fg,bg)
     if args.dashboard_pane:
         return focus_pane("5" if key=="T" else "6").stderr.strip()
-    cli = lucy_config.claude_cli()
-    argv = lucy_panes.claude_argv("T") if key=="T" else [cli] if cli else None
+    if key=="T":
+        import lucy_connections
+        return lucy_connections.view(screen,read_key)
+    argv = lucy_panes.claude_argv(lucy_panes.LUCY)
     if not argv:
         return "Claude Code unavailable"
     os.write(1,b"\x1b[?1006l\x1b[?1000l")

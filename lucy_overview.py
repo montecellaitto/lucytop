@@ -421,7 +421,7 @@ HELP = [("LucyTop","? or Esc to close"),("Q","Quit LucyTop"),("1–7 / Tab","Sel
         ("P","Pause or resume all samples"),("R","Resume and refresh all"),
         ("L","Live macOS system log"),("M","Raw ports, processes, services"),("D","Combined diagnostic report"),
         ("I  /","Inspect  ·  search"),("H  [ ]","Process tree  ·  jump groups"),("V","Summary or verbose"),
-        (CONNECTIONS_KEY,"Connections: Wi-Fi, VPN, sensors, devices"),("T  C  B","F3 LucyTop Claude  ·  F4 Claude  ·  Lazy"),("S","Reveal or hide serial"),
+        (CONNECTIONS_KEY,"Connections: Wi-Fi, VPN, sensors, devices"),("T  C  B","F3 Connections  ·  F4 Lucy Claude  ·  F5 Lazy"),("S","Reveal or hide serial"),
         ("F  U","Pin in inspector  ·  clear pin"),("▸ › ▾","Expand  ·  open link  ·  collapse")]
 
 

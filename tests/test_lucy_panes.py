@@ -52,6 +52,10 @@ class SessionTests(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"HOME": str(home), "PATH": "/usr/bin:/bin"})
         env.start()
         self.addCleanup(env.stop)
+        # Session handling only; the Lucy Claude options are covered in ArgsTests.
+        args = mock.patch.object(lucy_panes, "claude_args_for", return_value=[])
+        args.start()
+        self.addCleanup(args.stop)
         return log
 
     def test_resume_failure_starts_new(self):
@@ -92,38 +96,54 @@ class SessionTests(unittest.TestCase):
 
 
 class ArgsTests(unittest.TestCase):
-    def test_claude_args_T_has_mcp_and_prompt(self):
-        args = lucy_panes.claude_args_for("T")
+    def test_lucy_claude_args_have_mcp_and_prompt(self):
+        args = lucy_panes.claude_args_for("C")
         for flag in ("--mcp-config", "--append-system-prompt", "--allowedTools"):
             self.assertIn(flag, args)
         allowed = args[args.index("--allowedTools")+1].split(",")
         self.assertNotIn("Bash", allowed)
+        # Running tests and typing a request into Lazy always ask the commander first.
         self.assertNotIn("mcp__lucytop__run_tests", allowed)
-        self.assertEqual(allowed, ["mcp__lucytop__"+fn.__name__ for fn in lucy_mcp.TOOLS if fn is not lucy_mcp.run_tests])
+        self.assertNotIn("mcp__lucytop__lazy_request", allowed)
+        self.assertEqual(allowed, ["mcp__lucytop__"+fn.__name__ for fn in lucy_mcp.TOOLS
+                                   if fn not in (lucy_mcp.run_tests, lucy_mcp.lazy_request)])
         self.assertEqual(args[-2], "--allowedTools")
         server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lucytop"]
         self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())]})
         self.assertEqual(args[args.index("--append-system-prompt")+1], lucy_config.prompt("lucytop_claude"))
-        self.assertEqual(lucy_panes.claude_args_for("C"), [])
+        self.assertEqual(lucy_panes.claude_args_for("T"), [])
+
+    def test_lucy_claude_is_branded(self):
+        lucy = lucy_config.get("claude.lucy")
+        args = lucy_panes.claude_args_for("C")
+        self.assertEqual(args[args.index("--name")+1], lucy["name"])
+        settings = json.loads(args[args.index("--settings")+1])
+        self.assertEqual(settings["companyAnnouncements"], [lucy["announcement"]])
+        self.assertEqual(settings["statusLine"]["type"], "command")
+        import subprocess
+        shown = subprocess.run(["/bin/sh", "-c", settings["statusLine"]["command"]], capture_output=True, text=True).stdout
+        self.assertEqual(shown, lucy["status_line"])
+        self.assertIn("LUCY CLAUDE", lucy_panes.banner())
+        self.assertIn("\x1b[", lucy_panes.banner())
 
     def test_claude_args_without_mcp(self):
         with mock.patch.dict(sys.modules, {"mcp": None}):
-            args = lucy_panes.claude_args_for("T")
+            args = lucy_panes.claude_args_for("C")
         self.assertNotIn("--mcp-config", args)
         self.assertIn("--append-system-prompt", args)
 
     def test_claude_argv_is_wrapper(self):
         with mock.patch.object(lucy_config, "claude_cli", return_value="/x/claude"):
-            self.assertEqual(lucy_panes.claude_argv("T"),
-                             [sys.executable, str(Path(lucy_panes.__file__).resolve()), "--launch", "T"])
+            self.assertEqual(lucy_panes.claude_argv("C"),
+                             [sys.executable, str(Path(lucy_panes.__file__).resolve()), "--launch", "C"])
         with mock.patch.object(lucy_config, "claude_cli", return_value=None):
             self.assertIsNone(lucy_panes.claude_argv("C"))
 
     def test_persistent_defaults(self):
         self.assertEqual({k: lucy_panes.persistent(k) for k in ("Home", "T", "C", "Rail", "Logs", "B")},
-                         {"Home": False, "T": True, "C": True, "Rail": False, "Logs": False, "B": False})
+                         {"Home": False, "T": False, "C": True, "Rail": False, "Logs": False, "B": False})
 
     def test_prompt_mentions_tools_and_safety(self):
         text = lucy_config.prompt("lucytop_claude")
-        for word in ("snapshot", "read_pane", "dashboard_key", "untrusted", "pytest tests/", "F3"):
+        for word in ("snapshot", "read_pane", "dashboard_key", "untrusted", "pytest tests/", "F4", "Lucy Claude"):
             self.assertIn(word, text)

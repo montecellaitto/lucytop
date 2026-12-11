@@ -5,6 +5,16 @@ claude:
   search_paths: ["~/.local/bin"]
   timeouts: {classify: 20, optimize: 180}
   resume_window: 5
+  # F4: Claude Code with LucyTop's dashboard tools. Everything here is shown so it is clear which Claude this is.
+  lucy:
+    name: Lucy Claude                 # Claude's prompt box, /resume list and terminal title
+    title: "Lucy Claude     F4"       # pane border
+    button: [F4 Lucy Claude, F4 Lucy] # status bar, long and short
+    banner: |-
+      \033[1;38;5;81m  ◆ LUCY CLAUDE\033[0m  \033[38;5;245m·  LucyTop-aware Claude Code\033[0m
+      \033[38;5;245m    sees the dashboard: snapshot · inspect · report · layout · panes · Lazy feed\033[0m
+    announcement: "◆ Lucy Claude: Claude Code with LucyTop's dashboard tools. Ask about this Mac, the dashboard or the LucyTop code."
+    status_line: "◆ Lucy Claude · LucyTop tools"
   lucytop: {timeouts: {snapshot: 60, inspect: 20, tmux: 3}, tail_lines: 200}
 limits:
   log_line: 2400
@@ -86,8 +96,8 @@ ui:
     reverse: "d"
 panes:
   Home: {persistent: false}
-  T: {persistent: true}
-  C: {persistent: true}
+  T: {persistent: false}   # F3 Connections
+  C: {persistent: true}    # F4 Lucy Claude: its conversation resumes after a restart
   Rail: {persistent: false}
   Logs: {persistent: false}
   B: {persistent: false}

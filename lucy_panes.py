@@ -2,6 +2,7 @@
 """Claude pane launcher: per-pane persistence with saved conversation ids (--launch KEY)."""
 import fcntl
 import json
+import shlex
 import signal
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from pathlib import Path
 import lucy_config
 
 HERE = Path(__file__).resolve()
-# Fixed in code: the MCP server name, its command and the tools F3 may use without a prompt.
+# Fixed in code: the MCP server name, its command and the tools Lucy Claude may use without a prompt.
 ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "read_pane", "lazy_feed",
     "focus", "zoom", "dashboard_key", "restart_pane"))
@@ -63,11 +64,28 @@ def session_id(key, new=False):
         return data[key]
 
 
+# The pane that runs Lucy Claude (F4).
+LUCY = "C"
+
+
+def branding():
+    """Claude Code options that mark this session as Lucy Claude (claude.lucy in lucytop.yaml)."""
+    lucy = lucy_config.get("claude.lucy")
+    settings = {"companyAnnouncements": [lucy["announcement"]],
+                "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(lucy["status_line"])}}
+    return ["--name", lucy["name"], "--settings", json.dumps(settings)]
+
+
+def banner():
+    """The startup banner printed above Claude Code's own welcome screen."""
+    return lucy_config.get("claude.lucy.banner").replace("\\033", "\x1b")
+
+
 def claude_args_for(key):
-    if key != "T":
+    if key != LUCY:
         return []
     args = ["--mcp-config", MCP_JSON] if has_mcp() else []
-    return [*args, "--append-system-prompt", lucy_config.prompt("lucytop_claude"), "--allowedTools", ",".join(ALLOWED)]
+    return [*args, *branding(), "--append-system-prompt", lucy_config.prompt("lucytop_claude"), "--allowedTools", ",".join(ALLOWED)]
 
 
 def claude_argv(key):
@@ -81,8 +99,10 @@ def launch(key):
     if not cli:
         print("Claude Code unavailable.")
         return 127
-    if key == "T" and not has_mcp():
-        print("LucyTop tools unavailable: install mcp")
+    if key == LUCY:
+        print(banner(), flush=True)
+        if not has_mcp():
+            print("LucyTop tools unavailable: install mcp", flush=True)
     args = claude_args_for(key)
     # Ctrl-C belongs to Claude; a Python handler (not SIG_IGN) resets to default in the child.
     old = signal.signal(signal.SIGINT, lambda *_: None)
@@ -101,6 +121,6 @@ def launch(key):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] != "--launch" or sys.argv[2] not in ("T", "C"):
-        sys.exit("usage: lucy_panes.py --launch T|C")
+    if len(sys.argv) != 3 or sys.argv[1] != "--launch" or sys.argv[2] != LUCY:
+        sys.exit(f"usage: lucy_panes.py --launch {LUCY}")
     sys.exit(launch(sys.argv[2]))

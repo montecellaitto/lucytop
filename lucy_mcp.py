@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""LucyTop MCP server (stdio): read-only tools. No tool runs caller-supplied commands."""
+"""LucyTop MCP server (stdio) for Lucy Claude. No tool runs caller-supplied commands; the one tool that
+types text (lazy_request) only hands Lazy Terminal a request, and Lazy never runs a command without the user."""
 import re
 import subprocess
 import sys
@@ -8,7 +9,7 @@ from pathlib import Path
 import lucy_config
 
 LUCYTOP = Path(__file__).resolve().with_name("lucytop.py")
-SECTIONS = ("all", "resources", "info", "docker", "access", "network", "storage", "apps")
+SECTIONS = ("all", "resources", "info", "docker", "access", "network", "storage", "apps", "connections")
 PANE_KEYS = ("Home", "T", "C", "B", "Rail", "Logs", "feed", "header")
 MAX_LINES = lucy_config.get("limits.read_pane_lines")
 
@@ -45,7 +46,8 @@ def _count(lines, default):
 
 
 def snapshot(section):
-    """Print a read-only status snapshot: all|resources|info|docker|access|network|storage|apps."""
+    """Print a read-only status snapshot: all|resources|info|docker|access|network|storage|apps|connections
+    (connections: Wi-Fi, wired, VPN, Tailscale, telemetry, mic/camera/speaker, screen sharing, devices, outbound)."""
     if section not in SECTIONS:
         return f"Error: section must be one of {', '.join(SECTIONS)}"
     return _run([sys.executable, str(LUCYTOP), "--snapshot", section], _t("snapshot"))
@@ -139,22 +141,26 @@ def zoom(key):
     return _view(key, ("select-pane",), ("resize-pane", "-Z"))
 
 
-DASHBOARD_PANES = ("Home", "Rail", "Logs")
-DASHBOARD_KEYS = frozenset("1234567rVv[]asuxlHIZbq") | {"Space", "Up", "Down", "Left", "Right", "Enter", "Escape",
+DASHBOARD_PANES = ("Home", "Rail", "Logs", "T")
+DASHBOARD_KEYS = frozenset("1234567rVv[]asuxlHIZbqA") | {"Space", "Up", "Down", "Left", "Right", "Enter", "Escape",
                                                           "PageUp", "PageDown", "Tab", "C-v"}
 RESTART = {"Home": [sys.executable, str(LUCYTOP), "--overview", "--main-pane"],
            "Rail": [sys.executable, str(LUCYTOP), "--overview", "--main-pane", "--rail"],
-           "Logs": [sys.executable, str(LUCYTOP), "--system-log-pane"]}
+           "Logs": [sys.executable, str(LUCYTOP), "--system-log-pane"],
+           "T": [sys.executable, str(LUCYTOP), "--connections-pane"]}
 
 
 def dashboard_key(key, keys):
-    """Send named keys (1-7 r V v [ ] a s u x l H I Z b q Space Up Down Left Right Enter Escape PageUp PageDown Tab C-v) to Home, Rail or Logs. Never literal text."""
+    """Send named keys (1-7 r V v [ ] a s u x l H I Z b q Space Up Down Left Right Enter Escape PageUp PageDown Tab C-v) to Home, Rail, Logs or T (Connections: a/A show all, Enter details). Never literal text."""
     if key not in DASHBOARD_PANES:
         return "Error: pane must be one of " + ", ".join(DASHBOARD_PANES)
     if not isinstance(keys, (list, tuple)) or not 1 <= len(keys) <= 20 or not all(isinstance(k, str) and k in DASHBOARD_KEYS for k in keys):
         return "Error: keys must be 1-20 names from: " + " ".join(sorted(DASHBOARD_KEYS))
     try:
         pane = _pane(key)
+        # F3 was a shell in older layouts: only send keys once it is really the Connections viewer.
+        if key == "T" and not tmux("display-message", "-p", "-t", pane, "#{@lucy_title}").startswith("Connections"):
+            return "Error: F3 is not the Connections viewer yet; restart LucyTop to upgrade the layout"
         for k in keys:
             tmux("send-keys", "-t", pane, k)
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
@@ -163,7 +169,7 @@ def dashboard_key(key, keys):
 
 
 def restart_pane(key):
-    """Respawn a dead Home, Rail or Logs pane with its dashboard command. Live panes are left alone."""
+    """Respawn a dead Home, Rail, Logs or Connections (T) pane with its usual command. Live panes are left alone."""
     if key not in RESTART:
         return "Error: pane must be one of " + ", ".join(RESTART)
     try:
@@ -174,6 +180,57 @@ def restart_pane(key):
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return f"Error: {exc}"
     return f"OK: restarted {key}"
+
+
+def _shell_idle(pane_pid):
+    """True when the shell under a pane (Lazy runs zsh beneath a relay) is at its prompt:
+    no program holds the terminal's foreground."""
+    try:
+        table = subprocess.run(["/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,tpgid=,comm="], capture_output=True,
+                               text=True, errors="replace", timeout=_t("tmux")).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    procs = {}
+    for row in table.splitlines():
+        parts = row.split(None, 4)
+        if len(parts) == 5 and parts[0].isdigit():
+            procs[parts[0]] = parts
+    family, todo = set(), [str(pane_pid)]
+    while todo:
+        pid = todo.pop()
+        family.add(pid)
+        todo += [p for p, row in procs.items() if row[1] == pid and p not in family]
+    shells = [procs[p] for p in family if p in procs and procs[p][4].rsplit("/", 1)[-1].lstrip("-") in ("zsh", "bash", "sh")]
+    return bool(shells) and all(row[2] == row[3] for row in shells)
+
+
+REQUEST = re.compile(r"[^\x00-\x1f\x7f]{1,500}")
+
+
+def lazy_request(request, write_command=False):
+    """Hand Lazy Terminal (F5) a request, as if the user typed '? request' (or '?? request' to draft a
+    command). Lazy investigates with its read-only checks and answers or drafts; it never runs a drafted
+    command until the user presses Enter on it. Refused while the user is typing in Lazy or Lazy is waiting
+    for the user. Read the outcome with lazy_feed or read_pane('B')."""
+    if not isinstance(request, str) or not REQUEST.fullmatch(request.strip()) or request.strip().startswith("?"):
+        return "Error: request must be one line of plain text (1-500 characters, no leading ?)"
+    try:
+        pane = _pane("B")
+        state = tmux("display-message", "-p", "-t", pane, "#{pane_pid} #{cursor_x} #{cursor_y}").split()
+        if len(state) != 3 or not _shell_idle(state[0]):
+            return "Error: Lazy Terminal is busy running a program; try again when it is back at its prompt"
+        x, y = int(state[1]), int(state[2])
+        line = tmux("capture-pane", "-p", "-t", pane, "-S", str(y), "-E", str(y)).rstrip("\n")
+        before, after = line[:x].rstrip(), line[x:].strip()
+        if "Review" in before or "Reply" in before:
+            return "Error: Lazy is waiting for the user (a drafted command or a question); read_pane('B') and tell the user"
+        if after or not before.endswith(("%", "#", "$")):
+            return "Error: Lazy Terminal is working or the user is typing there; not interrupting. Try again shortly."
+        tmux("send-keys", "-t", pane, "-l", ("?? " if write_command else "? ") + request.strip())
+        tmux("send-keys", "-t", pane, "Enter")
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return "OK: Lazy has the request; read lazy_feed for its plan, findings and answer"
 
 
 def run_tests(pattern=""):
@@ -190,7 +247,7 @@ def run_tests(pattern=""):
     return "\n".join((proc.stdout + proc.stderr).splitlines()[-60:])
 
 
-TOOLS = (snapshot, inspect, report, layout, read_pane, lazy_feed, focus, zoom, dashboard_key, restart_pane, run_tests)
+TOOLS = (snapshot, inspect, report, layout, read_pane, lazy_feed, focus, zoom, dashboard_key, restart_pane, lazy_request, run_tests)
 
 
 def build():

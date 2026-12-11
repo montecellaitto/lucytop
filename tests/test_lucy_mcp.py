@@ -88,7 +88,7 @@ class McpReadTests(unittest.TestCase):
 class McpControlTests(unittest.TestCase):
     def test_dashboard_key_refuses_shell_pane(self):
         with mock.patch("lucy_mcp.tmux") as tmux:
-            for pane in ("T", "C", "B", "feed", "header", "x"):
+            for pane in ("C", "B", "feed", "header", "x"):
                 self.assertTrue(lucy_mcp.dashboard_key(pane, ["1"]).startswith("Error:"), pane)
             tmux.assert_not_called()
 
@@ -111,7 +111,7 @@ class McpControlTests(unittest.TestCase):
             self.assertTrue(lucy_mcp.restart_pane("Logs").startswith("OK"))
         self.assertEqual(tmux.call_args_list[2].args, ("respawn-pane", "-t", "%1", *lucy_mcp.RESTART["Logs"]))
         with mock.patch("lucy_mcp.tmux") as tmux:
-            self.assertTrue(lucy_mcp.restart_pane("T").startswith("Error:"))
+            self.assertTrue(lucy_mcp.restart_pane("C").startswith("Error:"))
             tmux.assert_not_called()
 
     def test_focus_and_zoom(self):
@@ -144,6 +144,56 @@ class McpControlTests(unittest.TestCase):
         bad = subprocess.CompletedProcess([], 1, "", "no server running on /tmp/x\n")
         with mock.patch("subprocess.run", return_value=bad):
             self.assertIn("no server running", lucy_mcp.read_pane("Home"))
+
+    def lazy(self, state, line):
+        sent=[]
+        def tmux(*args):
+            sent.append(args)
+            return {"show-options":"%5\n","display-message":state,"capture-pane":line+"\n"}.get(args[0],"")
+        with mock.patch("lucy_mcp.tmux", side_effect=tmux), mock.patch("lucy_mcp._shell_idle", return_value=state.split()[0]!="busy"):
+            result=lucy_mcp.lazy_request("why is the fan loud")
+        return result,[a for a in sent if a[0]=="send-keys"]
+
+    def test_lazy_request_types_a_question_at_an_empty_prompt(self):
+        result,keys=self.lazy("123 22 4","ish@mac ~/Downloads % ")
+        self.assertTrue(result.startswith("OK"),result)
+        self.assertEqual(keys,[("send-keys","-t","%5","-l","? why is the fan loud"),("send-keys","-t","%5","Enter")])
+        with mock.patch("lucy_mcp.tmux", side_effect=lambda *a:{"show-options":"%5\n","display-message":"123 2 0",
+                                                                "capture-pane":"% \n"}.get(a[0],"")) as tmux, \
+                mock.patch("lucy_mcp._shell_idle", return_value=True):
+            lucy_mcp.lazy_request("list big files", write_command=True)
+        self.assertIn(("send-keys","-t","%5","-l","?? list big files"),[c.args for c in tmux.call_args_list])
+
+    def test_lazy_request_never_interrupts(self):
+        for state,line in (("123 30 4","ish@mac ~ % git sta"),       # the user is typing
+                           ("busy 0 0","anything"),                 # a program is running
+                           ("123 15 4","Review ~ % rm -rf x"),       # a draft waits for approval
+                           ("123 8 4","Reply › ")):                  # Lazy asked the user something
+            result,keys=self.lazy(state,line)
+            self.assertTrue(result.startswith("Error"),(state,line,result))
+            self.assertEqual(keys,[],(state,line))
+
+    def test_lazy_request_rejects_control_text(self):
+        with mock.patch("lucy_mcp.tmux") as tmux:
+            for bad in ("", "a\nrm -rf ~", "\x1b[31m", "?? sneaky", "x"*501, None):
+                self.assertTrue(lucy_mcp.lazy_request(bad).startswith("Error"), repr(bad))
+            tmux.assert_not_called()
+
+    def test_shell_idle_reads_foreground_group(self):
+        ps=("  10     1    10    10 Python\n  11    10    11    11 -zsh\n")
+        busy=ps.replace("  11    10    11    11 -zsh","  11    10    11    12 -zsh\n  12    11    12    12 vim")
+        for table,idle in ((ps,True),(busy,False),("  10 1 10 10 Python\n",False)):
+            with mock.patch("lucy_mcp.subprocess.run", return_value=subprocess.CompletedProcess([],0,table,"")):
+                self.assertEqual(lucy_mcp._shell_idle("10"), idle, table)
+
+    def test_connections_reachable(self):
+        self.assertIn("connections", lucy_mcp.SECTIONS)
+        with mock.patch("lucy_mcp.tmux", side_effect=["%2\n", "Connections     F3\n", ""]) as tmux:
+            self.assertTrue(lucy_mcp.dashboard_key("T", ["A"]).startswith("OK"))
+        self.assertEqual(tmux.call_args_list[-1].args, ("send-keys", "-t", "%2", "A"))
+        with mock.patch("lucy_mcp.tmux", side_effect=["%2\n", "Terminal     F3\n"]) as tmux:
+            self.assertTrue(lucy_mcp.dashboard_key("T", ["1"]).startswith("Error"))
+        self.assertEqual(len(tmux.call_args_list), 2)
 
     def test_tools_registered(self):
         names = {f.__name__ for f in lucy_mcp.TOOLS}
