@@ -448,6 +448,18 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
 - The summary core stays within budget.
 - Collector CPU stays at or below the stage 0 figure.
 
+**Stage 0 baseline (Dec 2026)** — `python3 lucy_measure.py baseline --seconds 60`, read-only, against the live machine:
+
+```
+Lucy discovery calls per turn: median 6  p90 8  n=3
+Lazy checks per request: median 1  p90 2  n=105
+Lazy claude input_bytes: median 8888 B  p90 16029 B  n=183
+Home+Rail CPU over 60s: 7.1%
+Machine.md size: 909919 B
+```
+
+Notes: only 3 turns were in Lucy's transcript, so its figure is thin. The CPU figure is the Home process only (`--overview --main-pane`).
+
 ## 7. Constraints
 - **Settings in `config/`** (each listed in `config/README.md`):
   - intervals, the floor cadence, staleness, retention;
