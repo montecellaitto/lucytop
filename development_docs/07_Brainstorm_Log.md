@@ -250,3 +250,20 @@ Facts from the code that bear on it (Claude's findings):
 - Recorded what has changed since Dec 10, and decisions D2–D6 made in practice during the build.
 - Raised the central tension (§2). Next: Q1, starting from a real moment in the owner's week.
 - Owner direction recorded in §2a: unified architecture, a working state, state-aware Lucy Claude, growing experience, standardized OS queries. Waiting on the text of the referenced ChatGPT conversation.
+
+### Pad pane: Markdown + live Mermaid (raised 2026-12-11, during the stage 1 build)
+
+**Owner:** "we should consider integration of a leaf panel for dynamic mermaid graphs and markdowns for a note/scratch/communications pad outside of pure command line ... for example recipe review or complex problems or task planning and execution tracking"
+
+**Found:** the user's terminal is Apple Terminal (Ghostty and iTerm are installed). tmux `allow-passthrough` is off. No mmdc, glow or chafa is installed.
+
+**Proposal (open):**
+- Pads are Markdown documents in the store (`documents`), so Lucy Claude, Task Claude, Lazy and the user all read and write the same pad. Writes go through an MCP tool and the event bus, which refreshes viewers.
+- Pads are viewed two ways:
+  - (a) a terminal pane that renders Markdown and draws simple Mermaid (flowchart, sequence, Gantt-style task lists) as text;
+  - (b) the same pad in a local 127.0.0.1 page with mermaid.js, for full diagrams.
+- Inline images (iTerm/Ghostty protocols through tmux passthrough) were rejected as fragile.
+
+**Open question:** where the owner wants to look at it: inside the tmux layout, or in a browser or app window beside it.
+
+**Owner (answer):** "both". Pads are viewed in a tmux pane (Markdown, with Mermaid drawn as text) and in a local 127.0.0.1 browser page (full mermaid.js, checkboxes, editing). A key in the pane opens the browser view. One source of truth: pads in the store. Placement: a design add-on to 08 (a new §5.x), built with stage 3 (tasks, events). Owner still to decide: pane F-key/location, and whether pads can be edited from the terminal pane or only viewed there.
