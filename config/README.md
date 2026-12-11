@@ -11,6 +11,12 @@ Edit these files to change how LucyTop behaves. Changes apply the next time a pa
 | `prompts/*.yaml` | Every prompt sent to Claude, including Lucy Claude's standing orders (`lucytop_claude.yaml`) |
 | `lucy_runbook.md` | Lucy Claude's operating book: costs, keys and recipes. Loaded into its instructions at start; Lucy Claude adds recipes as it learns (`runbook_save`) |
 
+## Personal overrides
+
+Change a setting or prompt for yourself without editing these files: `<data folder>/settings.yaml` (keyed by file, e.g. `{"lucytop.yaml": {collector: {floor_seconds: 120}}}`) and `<data folder>/prompts/<name>.yaml` (same `$placeholders` as the repo prompt). Overrides are values only, are checked against `schema.yaml`, are versioned and can be undone, and never change the files here. Lucy Claude can change a setting with the `setting` tool, and you approve each change.
+
+`schema.yaml` lists the editable keys with their type, range, description and whether the change applies live or on the next pane start: `collector.*` cadence and timing (`floor_seconds`, `demand_ttl`, `stale_factor`, `alive_age`, `start_grace`, `lock_retry`, `call_timeout`, `busy_timeout_ms`, `event_bytes`, `viewers`), `intervals.*`, `ui.layout.*`, `ui.order`, `ui.rail`, `ui.center`, `lazy.timeouts.*`, `lazy.context.*`, `lazy.models.*` (model name only), `lazy.approve_delay` and `limits.*`. Never editable: `paths.*`, `claude.*`, `collector.label`, `collector.background`, `collector.metric`, `collector.interactive`, `ui.commands`, `ui.panels`, `ui.groups`, `panes.*` and the `data/` tables. A bad or unreadable `settings.yaml`, or a value of the wrong type, is ignored with a warning on stderr.
+
 Environment variables override a few settings for one run: `LUCYTOP_SOCKET`, `LUCYTOP_COLLECTOR_LABEL` (test service label), `LAZY_MODEL`, `LAZY_CLASSIFY_MODEL`, `LAZY_CALL_TIMEOUT`, `LAZY_TIMEOUT`, `LUCY_PYTHON`.
 
 Kept in code on purpose: Lazy's allowlist of read-only checks (`CHECKS` in `lazy_terminal.py`) and its secret-redaction rules. They are safety boundaries; a config edit should not be able to widen what Claude may run or what gets stored.

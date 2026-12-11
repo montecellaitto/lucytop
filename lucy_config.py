@@ -1,5 +1,8 @@
 """YAML settings loader and shared helpers (Claude finder, data folder, tmux socket)."""
+import copy
+import fnmatch
 import os
+import re
 import shutil
 import string
 import sys
@@ -15,10 +18,190 @@ ROOT = Path(__file__).resolve().parent
 MAIN = "config/lucytop.yaml"
 
 
+# Security boundary, in code on purpose: no override may touch these, whatever the schema file says.
+DENIED = ("lucytop.yaml:paths.*", "lucytop.yaml:claude.*", "lucytop.yaml:collector.label", "lucytop.yaml:collector.background",
+          "lucytop.yaml:collector.metric", "lucytop.yaml:collector.interactive", "lucytop.yaml:ui.commands.*",
+          "lucytop.yaml:ui.panels.*", "lucytop.yaml:ui.groups.*", "lucytop.yaml:panes.*")
+_NAME = re.compile(r"[a-z][a-z0-9_]*")
+
+
+def warn(message):
+    print(f"LucyTop: {message}", file=sys.stderr)
+
+
 @lru_cache(maxsize=None)
-def load(relpath):
+def base(relpath):
+    """The repo's YAML, without personal overrides."""
     with open(ROOT/relpath, encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
+
+
+def _relkey(relpath):
+    return str(relpath).removeprefix("config/")
+
+
+def schema():
+    return base("config/schema.yaml")
+
+
+def spec(key):
+    """The schema entry that covers "<relpath>:<dotted.path>", or None. Denied keys are never covered."""
+    if any(fnmatch.fnmatchcase(key, pattern) for pattern in DENIED):
+        return None
+    table = schema()
+    if key in table:
+        return table[key]
+    head, _, last = key.rpartition(".")
+    return table.get(head+".*") if head else None
+
+
+def validate_value(entry, value):
+    """Coerce value to the schema entry's type or raise ValueError with the reason."""
+    kind = entry.get("type")
+    if kind == "bool":
+        if isinstance(value, str) and value.strip().lower() in ("true", "false", "yes", "no", "on", "off"):
+            value = value.strip().lower() in ("true", "yes", "on")
+        if not isinstance(value, bool):
+            raise ValueError("expected true or false")
+        return value
+    if kind in ("int", "float"):
+        what = "a whole number" if kind == "int" else "a number"
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            raise ValueError(f"expected {what}")
+        try:
+            number = value if not isinstance(value, str) else (int(value) if re.fullmatch(r"\s*[-+]?\d+\s*", value) else float(value))
+        except ValueError:
+            raise ValueError(f"expected {what}") from None
+        if number != number or number in (float("inf"), float("-inf")):
+            raise ValueError("expected a finite number")
+        if kind == "int":
+            if number != int(number):
+                raise ValueError(f"expected {what}")
+            number = int(number)
+        else:
+            number = float(number)
+        if "min" in entry and number < entry["min"]:
+            raise ValueError(f"must be at least {entry['min']}")
+        if "max" in entry and number > entry["max"]:
+            raise ValueError(f"must be at most {entry['max']}")
+        return number
+    if kind == "choice":
+        if value not in entry["choices"]:
+            raise ValueError("must be one of " + ", ".join(map(str, entry["choices"])))
+        return value
+    if kind == "str":
+        if not isinstance(value, str):
+            raise ValueError("expected text")
+        if "pattern" in entry and not re.fullmatch(entry["pattern"], value):
+            raise ValueError("not an allowed value")
+        return value
+    if kind == "list":
+        if isinstance(value, str):
+            try:
+                value = yaml.safe_load(value)
+            except yaml.YAMLError:
+                raise ValueError("expected a list like [1, 2]") from None
+        if not isinstance(value, list):
+            raise ValueError("expected a list like [1, 2]")
+        items = []
+        for item in value:
+            if isinstance(item, bool) or not isinstance(item, int):
+                raise ValueError("list items must be whole numbers")
+            if item < entry.get("item_min", item) or item > entry.get("item_max", item):
+                raise ValueError(f"list items must be {entry.get('item_min')}..{entry.get('item_max')}")
+            items.append(item)
+        if entry.get("unique") and len(set(items)) != len(items):
+            raise ValueError("list items must be distinct")
+        if "length" in entry and len(items) != entry["length"]:
+            raise ValueError(f"list must have {entry['length']} items")
+        if len(items) > entry.get("max_length", len(items)):
+            raise ValueError(f"list may have at most {entry['max_length']} items")
+        if entry.get("length") and sorted(items) != list(range(entry["item_min"], entry["item_min"]+entry["length"])):
+            raise ValueError("list must use every index once")
+        return items
+    raise ValueError("unknown setting type")
+
+
+def overrides_path():
+    return data_dir()/"settings.yaml"
+
+
+_overrides_cache = {}
+
+
+def overrides():
+    """Personal overrides keyed by config relpath. Cached on the file's mtime; never raises."""
+    path = overrides_path()
+    try:
+        st = os.stat(path)
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        stamp = ("error", str(exc))
+    hit = _overrides_cache.get(path)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    data = {}
+    try:
+        if stamp[0] == "error":
+            raise OSError(stamp[1])
+        with open(path, encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+        if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in data.items()):
+            raise ValueError("expected a mapping of file name to settings")
+    except (OSError, ValueError, yaml.YAMLError, UnicodeDecodeError) as exc:
+        warn(f"ignoring {path}: {str(exc).splitlines()[0] if str(exc) else type(exc).__name__}")
+        data = {}
+    _overrides_cache[path] = (stamp, data)
+    return data
+
+
+def leaves(node, prefix=""):
+    """(dotted path, value) for every leaf: lists, scalars and empty mappings are leaves."""
+    if isinstance(node, dict) and node:
+        for key, value in node.items():
+            yield from leaves(value, f"{prefix}.{key}" if prefix else str(key))
+    else:
+        yield prefix, node
+
+
+def _merged(relpath, mine):
+    out = copy.deepcopy(base(relpath))
+    name = _relkey(relpath)
+    for dotted, value in leaves(mine):
+        entry = spec(f"{name}:{dotted}")
+        try:
+            if entry is None:
+                raise ValueError("not an editable setting")
+            value = validate_value(entry, value)
+        except ValueError as exc:
+            warn(f"ignoring override {name}:{dotted}: {exc}")
+            continue
+        node = out
+        parts = dotted.split(".")
+        for part in parts[:-1]:
+            if not isinstance(node.get(part), dict):
+                node[part] = {}
+            node = node[part]
+        node[parts[-1]] = value
+    return out
+
+
+_loaded = {}
+
+
+def load(relpath):
+    """The base YAML with personal overrides merged in. Cached; edits to settings.yaml apply by mtime."""
+    mine = overrides().get(_relkey(relpath))
+    if not mine:
+        return base(relpath)
+    hit = _loaded.get(relpath)
+    if hit and hit[0] is mine:
+        return hit[1]
+    merged = _merged(relpath, mine)
+    _loaded[relpath] = (mine, merged)
+    return merged
 
 
 def config():
@@ -26,7 +209,12 @@ def config():
 
 
 def reset():
-    load.cache_clear()
+    base.cache_clear()
+    _overrides_cache.clear()
+    _loaded.clear()
+
+
+load.cache_clear = reset
 
 
 def get(path):
@@ -50,16 +238,40 @@ def claude_cli():
 
 
 def data_dir():
-    return Path(os.path.expanduser(str(get("paths.data_dir"))))
+    # From the base file: paths are not overridable, and reading overrides needs the data folder.
+    return Path(os.path.expanduser(str(base(MAIN)["paths"]["data_dir"])))
 
 
 def tmux_socket():
     # LUCYTOP_SOCKET overrides the config so tests and a second copy can run beside the live one.
-    return os.environ.get("LUCYTOP_SOCKET") or str(get("paths.tmux_socket"))
+    return os.environ.get("LUCYTOP_SOCKET") or str(base(MAIN)["paths"]["tmux_socket"])
+
+
+def prompt_layers(name):
+    """{"base": repo text, "yours": your override text or None, "effective": what prompt() uses}."""
+    if not _NAME.fullmatch(name):
+        raise ValueError(f"bad prompt name: {name}")
+    text = base(f"config/prompts/{name}.yaml")["text"]
+    yours = None
+    path = data_dir()/"prompts"/f"{name}.yaml"
+    if path.exists():
+        try:
+            with open(path, encoding="utf-8") as f:
+                candidate = (yaml.safe_load(f) or {})["text"]
+            if not isinstance(candidate, str):
+                raise ValueError("text must be a string")
+            if not string.Template(candidate).is_valid():
+                raise ValueError("invalid $ placeholder")
+            if string.Template(candidate).get_identifiers() != string.Template(text).get_identifiers():
+                raise ValueError("placeholders differ from the repo prompt")
+            yours = candidate
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError, UnicodeDecodeError) as exc:
+            warn(f"ignoring prompt override {path}: {exc!r}"[:300])
+    return {"base": text, "yours": yours, "effective": yours if yours is not None else text}
 
 
 def prompt(name, **values):
-    return string.Template(load(f"config/prompts/{name}.yaml")["text"]).substitute(values)
+    return string.Template(prompt_layers(name)["effective"]).substitute(values)
 
 
 def resolve(name):

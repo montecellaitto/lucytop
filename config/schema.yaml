@@ -1,0 +1,40 @@
+# Which settings the owner may change from the dashboard or Lucy Claude (personal overrides in <data folder>/settings.yaml).
+# Only keys listed here are editable. Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
+# timeouts, Lucy Claude name/banner/runbook), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
+# ui.panels, ui.groups, panes.*, and every data/*.yaml table. Tools, MCP command, Claude flags, CHECKS and redaction live in code.
+# Descriptions match config/README.md. apply: live = takes effect on the next read; restart = next pane start.
+"lucytop.yaml:collector.floor_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Cadence in seconds for unwatched state jobs", "apply": "live"}
+"lucytop.yaml:collector.demand_ttl": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds a reader's demand for a job stays valid", "apply": "live"}
+"lucytop.yaml:collector.stale_factor": {"type": "float", "min": 1, "max": 100, "desc": "A reading older than this many times its interval counts as stale", "apply": "live"}
+"lucytop.yaml:collector.alive_age": {"type": "int", "min": 2, "max": 3600, "desc": "A collector heartbeat newer than this many seconds counts as alive", "apply": "live"}
+"lucytop.yaml:collector.start_grace": {"type": "int", "min": 1, "max": 120, "desc": "Seconds a reader waits for a collector before starting one", "apply": "live"}
+"lucytop.yaml:collector.lock_retry": {"type": "int", "min": 1, "max": 300, "desc": "Seconds the waiting login service sleeps between tries for a lock", "apply": "live"}
+"lucytop.yaml:collector.call_timeout": {"type": "int", "min": 1, "max": 120, "desc": "Seconds allowed for each launchctl/systemctl call when ensuring the collector", "apply": "live"}
+"lucytop.yaml:collector.busy_timeout_ms": {"type": "int", "min": 100, "max": 60000, "desc": "Milliseconds the store waits on a locked database", "apply": "live"}
+"lucytop.yaml:collector.event_bytes": {"type": "int", "min": 256, "max": 1048576, "desc": "Largest event payload kept in the events table, in bytes", "apply": "live"}
+"lucytop.yaml:collector.viewers": {"type": "choice", "choices": ["store", "local"], "desc": "Where panes read from: store (collector) or local (old per-pane sampling, rollback switch)", "apply": "restart"}
+"lucytop.yaml:intervals.default_refresh": {"type": "int", "min": 1, "max": 3600, "desc": "Default refresh interval in seconds", "apply": "restart"}
+"lucytop.yaml:intervals.jobs.*": {"type": "int", "min": 1, "max": 86400, "desc": "Refresh interval in seconds for this job", "apply": "restart"}
+"lucytop.yaml:ui.layout.rail_min": {"type": "int", "min": 10, "max": 80, "desc": "Minimum rail width in columns", "apply": "restart"}
+"lucytop.yaml:ui.layout.lazy_share": {"type": "float", "min": 0.05, "max": 0.9, "desc": "Share of the screen height given to Lazy Terminal", "apply": "restart"}
+"lucytop.yaml:ui.layout.logs_share": {"type": "float", "min": 0.02, "max": 0.5, "desc": "Share of the screen height given to the logs strip", "apply": "restart"}
+"lucytop.yaml:ui.order": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "length": 7, "desc": "Order of the seven dashboard panels (each index 0-6 once)", "apply": "restart"}
+"lucytop.yaml:ui.rail": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "max_length": 7, "desc": "Panel indexes shown in the rail", "apply": "restart"}
+"lucytop.yaml:ui.center": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "max_length": 7, "desc": "Panel indexes shown in the center", "apply": "restart"}
+"lucytop.yaml:lazy.timeouts.*": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds Lazy allows for one Claude call or a whole request", "apply": "restart"}
+"lucytop.yaml:lazy.context.keep_hours": {"type": "int", "min": 1, "max": 168, "desc": "Hours Lazy keeps context", "apply": "restart"}
+"lucytop.yaml:lazy.context.question_minutes": {"type": "int", "min": 1, "max": 1440, "desc": "Minutes a pending question stays valid", "apply": "restart"}
+"lucytop.yaml:lazy.context.selection_minutes": {"type": "int", "min": 1, "max": 1440, "desc": "Minutes a selection stays valid", "apply": "restart"}
+"lucytop.yaml:lazy.models.*": {"type": "str", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,63}$", "desc": "Claude model name (alias or full id) for this Lazy role; letters, digits and . _ : [ ] - only, never starting with -", "apply": "restart"}
+"lucytop.yaml:lazy.approve_delay": {"type": "float", "min": 0, "max": 5, "desc": "Seconds Lazy waits before an approval keypress counts", "apply": "restart"}
+"lucytop.yaml:limits.log_line": {"type": "int", "min": 100, "max": 100000, "desc": "Limit: log line", "apply": "restart"}
+"lucytop.yaml:limits.run_logs_kept": {"type": "int", "min": 1, "max": 1000, "desc": "Limit: run logs kept", "apply": "restart"}
+"lucytop.yaml:limits.sample": {"type": "int", "min": 100, "max": 100000, "desc": "Limit: sample", "apply": "restart"}
+"lucytop.yaml:limits.feed_tail": {"type": "int", "min": 1, "max": 1000, "desc": "Limit: feed tail", "apply": "restart"}
+"lucytop.yaml:limits.lazy_context": {"type": "int", "min": 200, "max": 100000, "desc": "Limit: lazy context", "apply": "restart"}
+"lucytop.yaml:limits.checks_per_round": {"type": "int", "min": 1, "max": 20, "desc": "Limit: checks per round", "apply": "restart"}
+"lucytop.yaml:limits.rounds": {"type": "int", "min": 1, "max": 20, "desc": "Limit: rounds", "apply": "restart"}
+"lucytop.yaml:limits.checks_total": {"type": "int", "min": 1, "max": 100, "desc": "Limit: checks total", "apply": "restart"}
+"lucytop.yaml:limits.terminal_capture_kb": {"type": "int", "min": 16, "max": 65536, "desc": "Limit: terminal capture kb", "apply": "restart"}
+"lucytop.yaml:limits.read_pane_lines": {"type": "int", "min": 100, "max": 100000, "desc": "Limit: read pane lines", "apply": "restart"}
+"lucytop.yaml:limits.log_lines_kept": {"type": "int", "min": 100, "max": 1000000, "desc": "Limit: log lines kept", "apply": "restart"}

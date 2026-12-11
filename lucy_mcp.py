@@ -471,6 +471,21 @@ def runbook_save(title: str, steps: str):
     return f"OK: {'updated' if replaced else 'saved'} recipe: {title}"
 
 
+def setting(key: str, value: str):
+    """Change one personal setting (saved in your data folder, never in the repo). key is
+    "<file>:<dotted.path>", e.g. "lucytop.yaml:collector.floor_seconds"; value is text (lists as [1, 2]).
+    Only keys in config/schema.yaml are editable. The user is asked to approve every call. Returns the new
+    effective value, or the reason it was refused."""
+    import lucy_settings
+    try:
+        out = lucy_settings.set_value(key, value)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return f"OK: {out['key']} = {out['effective']!r} (applies on {lucy_settings.spec(key)['apply']})"
+
+
 def run_tests(pattern=""):
     """Run the LucyTop test suite (optionally -k pattern) and return the last 60 lines."""
     argv = [sys.executable, "-m", "pytest", "-q", "tests"]
@@ -486,7 +501,7 @@ def run_tests(pattern=""):
 
 
 TOOLS = (snapshot, inspect, report, layout, read_pane, lazy_feed, focus, zoom, dashboard_key, dashboard_click,
-         dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, run_tests)
+         dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, setting, run_tests)
 
 
 def build():

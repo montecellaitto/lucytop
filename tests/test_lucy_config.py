@@ -127,3 +127,19 @@ class UsabilitySettingsTest(unittest.TestCase):
     def test_socket_env_overrides_config(self):
         with mock.patch.dict(os.environ, {"LUCYTOP_SOCKET": "lucytest"}):
             self.assertEqual(lucy_config.tmux_socket(), "lucytest")
+
+
+class OverrideConfigTests(unittest.TestCase):
+    def setUp(self):
+        lucy_config.reset()
+        self.addCleanup(lucy_config.reset)
+
+    def test_load_is_cached_and_base_is_unmerged(self):
+        self.assertIs(lucy_config.load("config/lucytop.yaml"), lucy_config.load("config/lucytop.yaml"))
+        self.assertIs(lucy_config.base("config/lucytop.yaml"), lucy_config.load("config/lucytop.yaml"))
+
+    def test_data_dir_ignores_overrides(self):
+        folder = lucy_config.data_dir()
+        folder.mkdir(parents=True)
+        (folder/"settings.yaml").write_text('{"lucytop.yaml": {paths: {data_dir: "/tmp/x"}}}')
+        self.assertEqual(lucy_config.data_dir(), folder)
