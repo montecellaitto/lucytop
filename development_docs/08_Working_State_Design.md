@@ -310,6 +310,36 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
 - **LLM improvements must pay off without the LLM.** The output of tuning work is deterministic artefacts (shortcuts, recipes, intent mappings, summary specs, views) that later run with no model call.
 - **Measurement covers both:** time to result for manual paths as well as model calls per task.
 
+### 5.12 LLM-agnostic: any model plugs in (owner, Dec 11)
+"this is LLM agnostic … any LLM local or codex or anything should be plug and play"
+
+- **The four interaction types are roles, not products:**
+  - Lucy (operator)
+  - Stateless (Lazy)
+  - Task
+  - Native assistant
+
+  "Lucy Claude" is the Lucy role played by Claude Code, which is the default and nothing more.
+- **Provider adapters** in the LLM gateway (`lucy_llm.py`) all share one contract: `call(profile, prompt, context) -> Result(text, usage, provider, model, ms)`, plus `session_*` for the roles that keep a conversation.
+
+  | Adapter | Installed here (Dec 11) | Roles it can play |
+  |---|---|---|
+  | `claude` (Claude Code CLI, `-p` / interactive) | yes | all |
+  | `codex` (`codex exec --json` / `codex app-server`) | yes, codex-cli 0.175 | all |
+  | `gemini` (Gemini CLI) | yes | stateless, task, native |
+  | `ollama` (local models, HTTP on localhost) | installed, server not running | stateless, task |
+  | `openai-compatible` (any local or remote server speaking that API, e.g. llama.cpp, LM Studio) | n/a | stateless, task |
+
+- **Profiles pick the provider and model in config.** For example, `llm.profiles.stateless: {provider: claude, model: haiku}` can switch to `{provider: ollama, model: qwen…}` with no code change. A per-profile fallback list handles a provider that's unavailable.
+- **Each adapter declares its capabilities:** sessions, tool/MCP support, JSON or schema output, streaming, local or cloud. The gateway refuses a profile that needs a capability the provider lacks, and says why.
+- **The plane is reached through MCP and the CLI.** Any MCP-capable agent (Claude Code, Codex, Gemini CLI) can be the Lucy operator or a native assistant using the same `lucy_mcp` server, with the same allowed-tool profiles. Providers without MCP get their context as text from the gateway.
+- **Prompts are provider-neutral.**
+  - Base prompts in `config/prompts` avoid product-specific syntax.
+  - Provider quirks live in the adapter.
+  - Prompt overlays (§5.10) can be scoped per provider, because what works for one model may not for another.
+- **Measurement is per provider and model**, so tuning and comparisons are fair.
+- **Security doesn't depend on the provider.** Masking, the allowed-tool profiles, Lazy's approval step and the confirmation guard are enforced by LucyTop, never by trusting a model or CLI flag alone.
+
 ## 6. Stages
 
 | Stage | Delivers | Done right (checked at delivery) |
@@ -317,7 +347,7 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
 | 0 Baseline | Script counting Lucy Claude's discovery tool calls per request from transcripts; Lazy's checks per request from `baseline.sqlite3`; CPU of Home and Rail; size of what Lazy loads today | Numbers recorded here |
 | 1 Collection plane | Store with **all tables created up front**; collector login service (on, off, status); `StoreSamples` for Home and Rail; `snapshot`/`report` from the store; fallback with no collector | Tests pass; each job is collected by one process; Home and Rail look the same; MCP `snapshot` under 200 ms; everything works with the collector off |
 | 2 State summary and history | `history`/`changes`/`metrics`; summary spec, core and sections; `brief()`, `summary()`, `changes()`; opt-in read-only access for plain Claude Code (`--claude-access`); Lazy switched to the summary; Connections, detail views and `--inspect` read the store (actions re-check live) | The summary core stays within budget; Lazy and Lucy Claude answer workbench questions without discovery commands |
-| 3 Activity journal and LLM gateway | Journal and episodes from the dashboard, Lazy, Lucy Claude hooks and MCP; `lucy_llm.py` profiles; task runner with log summary and optimizer migrated | One timeline shows a mixed session correctly |
+| 3 Activity journal and LLM gateway | Journal and episodes from the dashboard, Lazy, Lucy Claude hooks and MCP; `lucy_llm.py` profiles and provider adapters (claude, codex, gemini, ollama, openai-compatible); task runner with log summary and optimizer migrated | One timeline shows a mixed session correctly |
 | 4 Knowledge library | `knowledge/` files, recipe migration, memories with fading and reinforcement, FTS retrieval, `recall`/`remember`/`pin`/`forget` | An explicit memory is recalled in a later, unrelated session |
 | 5 Learning loops | Automatic memory proposals at episode end; tier 1 shortcuts; summary spec, prompt overlays, context recipes and intent map tuned by Lucy Claude and Task Claude, with validation and rollback; learning from manual sequences | A repeated situation takes the shortcut with no model call; a tuning change applies and rolls back cleanly |
 | 6 Any computer and remotes | Platform routing, `lucy_psutil.py`, `lucy_probe.py`, active-host discovery | Common jobs run on psutil alone; a remote host appears with no install |
