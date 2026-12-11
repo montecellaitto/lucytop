@@ -21,6 +21,24 @@ TITLES = [v[0] for v in PANELS.values()]
 SHORT = [p["short"] for p in UI["panels"].values()]
 
 
+def samples_class(viewers):
+    """The store-backed reader unless collector.viewers is local (the rollback switch)."""
+    if viewers == "store":
+        import lucy_plane
+        return lucy_plane.StoreSamples
+    return m.Samples
+
+
+def stale_note(samples, jobs, now=None):
+    """" · 40s old" or " · 3m old" for the oldest stale job; "" when nothing is stale."""
+    stale = getattr(samples, "stale", None)
+    ages = [samples.age(j) for j in jobs if stale and stale(j)]
+    if not ages:
+        return ""
+    age = max(ages)
+    return f" · {int(age)}s old" if age < 60 else f" · {int(age//60)}m old"
+
+
 def panel_rows(samples, name, detail=False):
     jobs = PANELS[name][1]
     rows = samples.rows(*jobs)
@@ -466,7 +484,8 @@ def overview(screen,args,read_key,open_view=None):
     rail = getattr(args,"rail",False)
     visible = (RAIL if rail else CENTER) if main_page else ORDER
     jobs = {j for i in visible for j in list(PANELS.values())[i][1]}
-    samples = m.Samples(jobs)
+    cls = samples_class(lucy_config.get("collector.viewers"))
+    samples = cls(jobs, reader="rail" if rail else "home") if cls is not m.Samples else m.Samples(jobs)
     focus = list(PANELS).index(args.panel) if args.panel else visible[0]
     zoom = bool(args.panel)
     offsets = [0]*7
@@ -649,7 +668,7 @@ def overview(screen,args,read_key,open_view=None):
                 if name=="apps":
                     partial=any(v=="Running*" for _,v in rows)
                     title=" 7 Apps"+(" (partial)" if partial else "")+" "
-                title=(" ▾" if single else " ▸")+title
+                title=(" ▾" if single else " ▸")+title.rstrip()+stale_note(samples,PANELS[name][1])+" "
                 put(top,left,tl+bar*(cw-2)+tr,cw,edge)
                 put(top,left+2,title,cw-4,edge | c.A_UNDERLINE | (c.A_REVERSE if active else 0))
                 put(top+ch-1,left,bl+bar*(cw-2)+br,cw,edge)
