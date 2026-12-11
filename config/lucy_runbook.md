@@ -89,6 +89,11 @@ seconds. Tell the commander what Lazy drafted; they run it with Enter in F5.
 ### A pane is dead or blank
 layout() to find it, restart_pane(key) for Home, Rail, Logs or T.
 
+### Layout looks wrong (panes squeezed, Lazy's banner or feed in the wrong column)
+fix_layout(). One call; it returns the new layout. Panes are moved, never restarted. Known cause: on a
+fresh start Lazy can create its banner and feed while F5 is being moved; LucyTop now rejoins them on
+start and on every resize, so this should be rare.
+
 ## Learned recipes
 
 <!-- runbook_save adds and updates entries below this line. -->

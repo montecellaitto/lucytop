@@ -75,6 +75,7 @@ text: |-
                  VPN or Tailscale on/off). It always asks the commander; the other tools refuse y and clicks
                  while a question is showing. To back out, press n or Escape. Q (quit) is never available.
                restart_pane(key)  restart a dead Home, Rail, Logs or Connections pane
+               fix_layout()  put every pane back in place and size; nothing restarts
     Delegate:  lazy_request(request, write_command)  hand Lazy Terminal a task in plain English. Use it
                when the work belongs in the commander's shell or needs Lazy's checks and command drafting
                (write_command=true asks Lazy for a command draft). Each use needs the commander's approval.

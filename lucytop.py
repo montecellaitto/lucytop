@@ -403,7 +403,30 @@ def reflow_main(width,height,reattach=False,companions=True):
                              sys.executable,os.path.abspath(lazy_header.__file__),folder or "-",lazy)
             main_call("set-option","-t","main","@lucy_header",header)
             main_call("set-option","-p","-t",header,"@lucy_title","Lazy   ·   F5")
+    # A fresh Lazy creates its feed and banner on its own, possibly after the ids were read above.
+    feed,header=get("feed"),get("header")
+    rejoin_companions(lazy,feed,header,height,right)
     size_main(width,height,rail,lazy,terminal,feed,header,get("Logs"))
+
+
+def rejoin_companions(lazy,feed,header,height,right):
+    """Keep Lazy's banner above it and its Activity Feed below it, in Lazy's own column.
+    Either can be left behind when F5 is moved while Lazy is still creating them."""
+    def column(pane):
+        return main_call("display-message","-p","-t",pane,"#{pane_left} #{pane_width}")
+    try:
+        home=column(lazy)
+    except RuntimeError:
+        return
+    for pane,flags in ((feed,["-v","-l",str(feed_height(height))]),
+                       (header,["-b","-v","-l",str(header_height(right,height-4-feed_height(height)))])):
+        if not pane.startswith("%"):
+            continue
+        try:
+            if column(pane)!=home:
+                main_call("move-pane","-d",*flags,"-s",pane,"-t",lazy)
+        except RuntimeError:
+            continue  # gone, or already being rebuilt by Lazy
 
 
 def feed_height(height):
@@ -466,7 +489,9 @@ def resize_current():
         main_call("set-option","-t","main","@lucy_resize_pending","1")
         return
     main_call("set-option","-u","-t","main","@lucy_resize_pending")
-    size_main(int(fields[0]),int(fields[1])+1,*fields[3:])
+    width,height=int(fields[0]),int(fields[1])+1
+    rejoin_companions(fields[4],fields[6],fields[7],height,main_geometry(width,height)[2])
+    size_main(width,height,*fields[3:])
 
 
 def install_resize_hook():

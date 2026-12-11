@@ -267,6 +267,12 @@ class McpControlTests(unittest.TestCase):
                                      ("Fine title", "a\x1b[31m"), ("Fine title", "x"*1501)):
                     self.assertTrue(lucy_mcp.runbook_save(title, steps).startswith("Error"), (title, steps))
 
+    def test_fix_layout_runs_resize_then_reports(self):
+        with mock.patch("lucy_mcp._run", return_value="") as run, mock.patch("lucy_mcp.layout", return_value="Home: %0"):
+            self.assertEqual(lucy_mcp.fix_layout(), "Home: %0")
+        self.assertEqual(run.call_args.args[0][-1], "--resize-main")
+        self.assertIn("LUCYTOP_SOCKET="+lucy_config.tmux_socket(), run.call_args.args[0])
+
     def test_tools_registered(self):
         names = {f.__name__ for f in lucy_mcp.TOOLS}
         self.assertTrue({"focus", "zoom", "dashboard_key", "restart_pane", "run_tests"} <= names)

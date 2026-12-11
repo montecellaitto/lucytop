@@ -354,6 +354,15 @@ def lazy_request(request: str, write_command: bool = False):
     return "OK: Lazy has the request; read lazy_feed for its plan, findings and answer"
 
 
+def fix_layout():
+    """Put every pane back in its place and size for the current window (as a window resize would):
+    Lazy's banner and feed back in Lazy's column, rail, logs and centre panes resized. Moves panes only;
+    nothing inside them restarts."""
+    out = _run(["/usr/bin/env", "LUCYTOP_SOCKET="+lucy_config.tmux_socket(), sys.executable, str(LUCYTOP), "--resize-main"],
+               _t("snapshot"))
+    return out if out.startswith("Error") else layout()
+
+
 def runbook(match: str = ""):
     """Look up your operating book (config/lucy_runbook.md): recipes whose title or steps contain match,
     or the list of recipe titles when match is empty. Your instructions hold the book as it was at start;
@@ -423,7 +432,7 @@ def run_tests(pattern=""):
 
 
 TOOLS = (snapshot, inspect, report, layout, read_pane, lazy_feed, focus, zoom, dashboard_key, dashboard_click,
-         dashboard_confirm, restart_pane, lazy_request, runbook, runbook_save, run_tests)
+         dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, run_tests)
 
 
 def build():

@@ -186,7 +186,11 @@ class MainPageTests(unittest.TestCase):
     def test_window_resize_preserves_column(self):
         for width,height in [(268,52),(138,35),(80,24),(230,60)]:
             info=f"{width}|{height-1}|0|%3|%4|%1|%5|%6"
-            with patch.object(app,"main_call",side_effect=[info,"",""]) as call:
+            def reply(*args):
+                if args[0]=="display-message" and "#{window_width}" in args[-1]:
+                    return info
+                return "150 60" if args[0]=="display-message" else ""   # every Lazy pane in one column
+            with patch.object(app,"main_call",side_effect=reply) as call:
                 app.resize_current()
             self.assertIn("@lucy_resize_pending",call.call_args_list[1].args)
             batch=call.call_args.args
@@ -202,6 +206,25 @@ class MainPageTests(unittest.TestCase):
             self.assertNotIn(("%6","-x"),sizes)
             self.assertGreaterEqual(height-4-sizes["%6","-y"]-sizes["%5","-y"],5)
             self.assertFalse(set(batch)&{"move-pane","select-pane","respawn-pane","kill-pane","-Z"})
+
+    def test_resize_rejoins_stranded_lazy_companions(self):
+        # Live bug: a fresh Lazy made its feed and banner while F5 was being moved; they were left in
+        # a column of their own beside Home, squeezing Lucy Claude to 4 columns.
+        columns={"%4":"154 61","%5":"118 35","%6":"118 35"}
+        moves=[]
+        def reply(*args):
+            if args[0]=="display-message" and "#{window_width}" in args[-1]:
+                return "215|57|0|%3|%4|%1|%5|%6|%7"
+            if args[0]=="display-message":
+                return columns[args[3]]
+            if args[0]=="move-pane":
+                moves.append(args)
+            return ""
+        with patch.object(app,"main_call",side_effect=reply):
+            app.resize_current()
+        self.assertEqual([(m[-3],m[-1]) for m in moves],[("%5","%4"),("%6","%4")])
+        self.assertIn("-b",moves[1])            # the banner goes above Lazy, the feed below
+        self.assertNotIn("-b",moves[0])
 
     def test_resize_ignores_zoom_and_partial_setup(self):
         with patch.object(app,"main_call",return_value="180|42|0|%3||%1||") as call:
