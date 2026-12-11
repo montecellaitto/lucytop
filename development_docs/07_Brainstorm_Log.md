@@ -66,6 +66,12 @@ On this Mac: `psutil` 7.2.2 is installed in the venv but LucyTop doesn't use it;
 Owner, Dec 11 (the why): "the way you work is you take a basic command to get all the context you need you run dozens of commands write scripts execute and complie results ect like to move a directory you take 20 secods to figure everything out which is fine because you dont know the computer you are on ... we can shorten this by have that avaiable already and the current state of the computer details the hisotry giving context so you dont have to build it"
 - **Success test (proposed):** an ordinary request, such as moving a directory, starts with the orientation already done. The answer comes in seconds with few or no discovery commands. "Discovery commands per request" is the measure.
 
+Owner, Dec 11 (scope): "i would have lucy claude be the base but not everything you do is going to be on this conputer or for this computer so its not always applicable lucyclaude is a universal control plane AI interface but LucyTop is the universal control plane so the architecture is critical and must lay over whatever computer it is installed on"
+- **LucyTop** is the control plane. It must lay over whatever computer it's installed on.
+- **Lucy Claude** is the base AI interface to that control plane.
+- **Machine context is used only when it's relevant.** Some work isn't on or about this computer.
+- **Code finding:** only `lucy_connections.sensors_probe` branches by platform. About 14 files call macOS tools directly (launchctl, scutil, networksetup, system_profiler, ioreg, vm_stat, pmset, Swift helpers). Laying over any host needs a platform layer underneath the store; psutil covers the common part on macOS, Linux and Windows.
+
 Further points from the full transcript (still the assistant's ideas there, not decisions):
 - **Define each capability once.** A single registry would produce the CLI command, the TUI action, the LLM tool and the permission rule. LucyTop has three separate lists today: Lucy Claude's MCP tools, Lazy's `CHECKS`, and the dashboard keys.
 - **Known path vs. unknown path.** A known operation runs directly with no LLM. An unknown one uses the LLM once, then is kept as a reusable, machine-readable recipe. Recipes mature in stages: discovered → tested → validated → established, and are invalidated when the app changes.
