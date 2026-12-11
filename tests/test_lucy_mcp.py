@@ -244,6 +244,29 @@ class McpControlTests(unittest.TestCase):
             self.assertTrue(lucy_mcp.dashboard_key("T", ["1"]).startswith("Error"))
         self.assertEqual(len(tmux.call_args_list), 2)
 
+    def test_runbook_save_adds_replaces_and_looks_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"config").mkdir()
+            book = root/"config/lucy_runbook.md"
+            book.write_text("# Book\n\n### Brief\nread_pane Rail\n\n## Learned recipes\n\n<!-- note -->\n")
+            with mock.patch.object(lucy_config, "ROOT", root):
+                self.assertEqual(lucy_mcp.runbook_save("Find open file", "inspect pid\n# not a heading"), "OK: saved recipe: Find open file")
+                self.assertEqual(lucy_mcp.runbook_save("Docker size", "snapshot docker match=GB"), "OK: saved recipe: Docker size")
+                self.assertEqual(lucy_mcp.runbook_save("find OPEN file", "report Open files match=x"), "OK: updated recipe: find OPEN file")
+                text = book.read_text()
+                self.assertEqual(text.count("### "), 3)
+                self.assertNotIn("inspect pid", text)
+                self.assertNotIn("# not a heading", text)
+                self.assertIn("<!-- note -->", text)
+                self.assertLess(text.index("### Docker size"), text.index("### find OPEN file"))
+                self.assertEqual(lucy_mcp.runbook(), "Brief\nDocker size\nfind OPEN file")
+                self.assertIn("match=GB", lucy_mcp.runbook("docker"))
+                self.assertIn("No recipe", lucy_mcp.runbook("zzz"))
+                for title, steps in (("x", "ok"), ("Two\nlines", "ok"), ("## sneaky", "ok"), ("Fine title", ""),
+                                     ("Fine title", "a\x1b[31m"), ("Fine title", "x"*1501)):
+                    self.assertTrue(lucy_mcp.runbook_save(title, steps).startswith("Error"), (title, steps))
+
     def test_tools_registered(self):
         names = {f.__name__ for f in lucy_mcp.TOOLS}
         self.assertTrue({"focus", "zoom", "dashboard_key", "restart_pane", "run_tests"} <= names)

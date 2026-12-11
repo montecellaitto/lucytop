@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve()
 # Fixed in code: the MCP server name, its command and the tools Lucy Claude may use without a prompt.
 ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "read_pane", "lazy_feed",
-    "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane"))
+    "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "runbook", "runbook_save"))
 MCP_JSON = json.dumps({"mcpServers": {"lucytop": {"command": sys.executable, "args": [str(HERE.with_name("lucy_mcp.py"))]}}})
 # A resume that fails this quickly means the saved Claude session is gone; start a new one.
 RESUME_WINDOW = lucy_config.get("claude.resume_window")
@@ -85,7 +85,19 @@ def claude_args_for(key):
     if key != LUCY:
         return []
     args = ["--mcp-config", MCP_JSON] if has_mcp() else []
-    return [*args, *branding(), "--append-system-prompt", lucy_config.prompt("lucytop_claude"), "--allowedTools", ",".join(ALLOWED)]
+    return [*args, *branding(), "--append-system-prompt", system_prompt(), "--allowedTools", ",".join(ALLOWED)]
+
+
+def runbook_text():
+    try:
+        return (lucy_config.ROOT/lucy_config.get("claude.lucy.runbook")).read_text(encoding="utf-8").strip()
+    except OSError:
+        return "(The operating book is missing. Work carefully and save what you learn with runbook_save.)"
+
+
+def system_prompt():
+    """Lucy Claude's standing orders with the operating book included, so no tool call is spent reading it."""
+    return lucy_config.prompt("lucytop_claude", runbook=runbook_text())
 
 
 def claude_argv(key):

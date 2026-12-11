@@ -111,7 +111,11 @@ class ArgsTests(unittest.TestCase):
         self.assertEqual(args[-2], "--allowedTools")
         server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lucytop"]
         self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())]})
-        self.assertEqual(args[args.index("--append-system-prompt")+1], lucy_config.prompt("lucytop_claude"))
+        prompt = args[args.index("--append-system-prompt")+1]
+        self.assertEqual(prompt, lucy_panes.system_prompt())
+        self.assertIn("## Recipes", prompt)          # the operating book is included
+        self.assertIn("runbook_save", prompt)
+        self.assertNotIn("$runbook", prompt)
         self.assertEqual(lucy_panes.claude_args_for("T"), [])
 
     def test_lucy_claude_is_branded(self):
@@ -145,6 +149,6 @@ class ArgsTests(unittest.TestCase):
                          {"Home": False, "T": False, "C": True, "Rail": False, "Logs": False, "B": False})
 
     def test_prompt_mentions_tools_and_safety(self):
-        text = lucy_config.prompt("lucytop_claude")
+        text = lucy_panes.system_prompt()
         for word in ("snapshot", "read_pane", "dashboard_key", "untrusted", "pytest tests/", "F4", "Lucy Claude"):
             self.assertIn(word, text)

@@ -1,0 +1,94 @@
+# Lucy Claude operating book
+
+Check this book before working anything out. Use the cheapest recipe that answers the order. When you
+work out something new, or a recipe here turns out wrong, save the fix with runbook_save so you never
+have to work it out again.
+
+## Cost rules
+
+- Pane text is the cheapest view of anything already on screen: Home ~1.5K chars, Rail ~2.5K,
+  Logs ~2.5K, Connections ~0.8K. Read it before calling a snapshot.
+- Snapshot costs (chars): apps 0.6K, resources 1.2K, info 1.9K, connections 8.5K, storage 10K,
+  docker 12K, network 25K, access 196K. Never take "all" or "access" without match=.
+- Always narrow big results: snapshot(section, match="word") or report(section, match="word").
+  Headings stay, so the match lines keep their context.
+- One tool call per fact. Don't re-read a pane you just read unless an action changed it.
+- read_pane(key, lines) with a small lines value (20-40) when only the top matters.
+- Answer from the book and the conversation when they already hold the fact; recheck only live state.
+
+## Panes and panel numbers
+
+| Key | F-key | Pane | Notes |
+|---|---|---|---|
+| Home | F2 | Dashboard centre | panels 3 Compute & processes, 4 Docker, 5 Users & services, 6 Network |
+| Rail | F6 | Machine column | panels 1 Machine & versions, 2 Storage, 7 Apps |
+| T | F3 | Connections | Wi-Fi, wired, VPN, Tailscale, telemetry, mic/camera/speaker, screen, devices, outbound |
+| C | F4 | Lucy Claude (you) | never send keys here |
+| B | F5 | Lazy Terminal | the commander's shell; only lazy_request |
+| Logs | F7 | System Logs | boxes: current state, Claude summaries, live feed |
+
+Pressing 1-7 in Home or Rail selects that panel even if it lives in the other pane.
+
+## Keys
+
+- Home / Rail: 1-7 select panel · Enter or Z zoom/restore · Escape or q back one level · arrows scroll ·
+  Tab next panel · I inspect · / search · H process tree · [ ] jump groups · V summary/verbose ·
+  P pause · R refresh · L system log view · M raw monitor · D diagnostic report · N connections view ·
+  ? help. Never Q.
+- Docker panel zoomed (4 then Enter): e show/hide exited containers · n / b next / previous container.
+- Connections (T): Enter details of the selected row · Up/Down or j/k move · a show all rows (quiet ones
+  are hidden) · e expand/collapse every row's details · r refresh · Space pause · g / G top / bottom · Escape back.
+  In a row's details, letter keys run actions (t stop, k kill, w Wi-Fi, v VPN, u Tailscale, c copy);
+  every action asks y/n, and only dashboard_confirm can answer yes.
+- Logs: arrows move · Enter details · Left/Right pan · g / G top / bottom · Space hold/release the
+  scroll position · q back.
+- Clicks: a panel title zooms it; a row selects or opens it; [x] labels are buttons. Wheel scrolls
+  the region under the target.
+
+## Recipes
+
+### Brief: what's going on
+1. read_pane("Rail", 60) and read_pane("Home", 40): machine, storage, compute, Docker at a glance.
+2. read_pane("Logs", 20): the current-state box lists FAIL/anomaly items.
+3. snapshot("connections", max_lines=3): the one-line status summary.
+4. Report bottom line first; focus the pane holding the worst item.
+
+### What's using memory or CPU
+1. snapshot("resources") for totals and pressure.
+2. report("Running processes", match="<app or user>") to size a suspect, or read_pane("Home") with
+   panel 3 zoomed (dashboard_key("Home", "3 Enter")) for the live top list. Avoid the full report
+   (145K chars).
+
+### Who owns port N / what is process N
+inspect("port:N") or inspect("pid:N"). One call.
+
+### Open, zoom or show a panel
+dashboard_key("Home", "N Enter") (N from the panel table), then focus("Home"). Escape restores.
+Rail panels (1, 2, 7) live in Rail: dashboard_key("Rail", "N Enter"), focus("Rail").
+
+### Docker: failed or exited containers
+dashboard_key("Home", "4 Enter e"), then read_pane("Home", 60). Or snapshot("docker", match="Exited").
+
+### Network status
+snapshot("connections", max_lines=40) for Wi-Fi, VPN, Tailscale and outbound; snapshot("network",
+match="<interface or word>") for addresses and routes; report("Listening TCP ports") for listeners.
+
+### Act on a connection or process from Connections
+1. focus("T"); dashboard_click("T", "<row text>") or move with Up/Down, then Enter.
+2. Press the action letter with dashboard_key; a y/n question appears.
+3. Tell the commander what will happen; dashboard_confirm("T") only with their go. Otherwise "n".
+
+### Recent problems in the system log
+read_pane("Logs", 30): current state and summaries. For one item: focus("Logs"), move to it,
+dashboard_key("Logs", "Enter"), read_pane("Logs").
+
+### Hand a shell task to Lazy
+lazy_request("<plain English>") (or write_command=true for a draft), then lazy_feed(20) after a few
+seconds. Tell the commander what Lazy drafted; they run it with Enter in F5.
+
+### A pane is dead or blank
+layout() to find it, restart_pane(key) for Home, Rail, Logs or T.
+
+## Learned recipes
+
+<!-- runbook_save adds and updates entries below this line. -->

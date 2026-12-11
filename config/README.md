@@ -8,7 +8,8 @@ Edit these files to change how LucyTop behaves. Changes apply the next time a pa
 | `data/connections.yaml` | Connections view: group order, slow groups and refresh, what counts as working/idle/failing, telemetry hosts, processes and ports, screen-sharing ports, input device kinds |
 | `data/lazy_route.yaml` | How Lazy tells a command from a question: filler words, question words, reply phrases, "how do I" phrases, destructive commands |
 | `data/services.yaml`, `data/network.yaml`, `data/system_logs.yaml` | Service descriptions, network lookup tables, which system logs are read |
-| `../prompts/*.yaml` | Every prompt sent to Claude, including Lucy Claude's standing orders (`lucytop_claude.yaml`) |
+| `prompts/*.yaml` | Every prompt sent to Claude, including Lucy Claude's standing orders (`lucytop_claude.yaml`) |
+| `lucy_runbook.md` | Lucy Claude's operating book: costs, keys and recipes. Loaded into its instructions at start; Lucy Claude adds recipes as it learns (`runbook_save`) |
 
 Environment variables override a few settings for one run: `LUCYTOP_SOCKET`, `LAZY_MODEL`, `LAZY_CLASSIFY_MODEL`, `LAZY_CALL_TIMEOUT`, `LAZY_TIMEOUT`, `LUCY_PYTHON`.
 

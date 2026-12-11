@@ -15,6 +15,9 @@ claude:
       \033[38;5;245m    sees the dashboard: snapshot · inspect · report · layout · panes · Lazy feed\033[0m
     announcement: "◆ Lucy Claude: Claude Code with LucyTop's dashboard tools. Ask about this Mac, the dashboard or the LucyTop code."
     status_line: "◆ Lucy Claude · LucyTop tools"
+    # Operating book Lucy Claude reads at startup and extends with runbook_save (path from the repo folder).
+    runbook: config/lucy_runbook.md
+    runbook_limits: {recipe_chars: 1500, book_kb: 64}
   lucytop: {timeouts: {snapshot: 60, inspect: 20, tmux: 3}, tail_lines: 200, result_lines: 300}
 limits:
   log_line: 2400

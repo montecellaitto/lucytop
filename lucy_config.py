@@ -59,7 +59,7 @@ def tmux_socket():
 
 
 def prompt(name, **values):
-    return string.Template(load(f"prompts/{name}.yaml")["text"]).substitute(values)
+    return string.Template(load(f"config/prompts/{name}.yaml")["text"]).substitute(values)
 
 
 def resolve(name):

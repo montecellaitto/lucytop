@@ -354,6 +354,60 @@ def lazy_request(request: str, write_command: bool = False):
     return "OK: Lazy has the request; read lazy_feed for its plan, findings and answer"
 
 
+def runbook(match: str = ""):
+    """Look up your operating book (config/lucy_runbook.md): recipes whose title or steps contain match,
+    or the list of recipe titles when match is empty. Your instructions hold the book as it was at start;
+    use this for recipes saved since, or after a long conversation."""
+    try:
+        text = (lucy_config.ROOT/lucy_config.get("claude.lucy.runbook")).read_text(encoding="utf-8")
+    except OSError as exc:
+        return f"Error: {exc}"
+    recipes = [r for r in re.split(r"(?m)^(?=### )", text) if r.startswith("### ")]
+    if not match:
+        return "\n".join(r.split("\n", 1)[0][4:] for r in recipes) or "No recipes yet"
+    want = str(match).lower()
+    hits = [r.strip() for r in recipes if want in r.lower()]
+    return "\n\n".join(hits) if hits else f"No recipe mentions {match!r}; work it out, then runbook_save it"
+
+
+TITLE = re.compile(r"[^\x00-\x1f\x7f#]{3,80}")
+
+
+def runbook_save(title: str, steps: str):
+    """Add or replace a recipe in your operating book (config/lucy_runbook.md, "Learned recipes"), so the
+    next time you skip working it out. title: the order it answers, e.g. "Find what holds a file open".
+    steps: the shortest working tool sequence with exact arguments, plus any trap you hit. Same title
+    replaces the old entry. Saved recipes load into your instructions at the next start."""
+    limits = lucy_config.get("claude.lucy.runbook_limits")
+    title = title.strip() if isinstance(title, str) else ""
+    steps = steps.strip() if isinstance(steps, str) else ""
+    if not TITLE.fullmatch(title):
+        return "Error: title must be one line of 3-80 characters without #"
+    if not steps or len(steps) > limits["recipe_chars"] or any(ord(ch) < 32 and ch != "\n" for ch in steps):
+        return f"Error: steps must be 1-{limits['recipe_chars']} characters of plain text"
+    steps = "\n".join(line.rstrip() for line in steps.splitlines() if not line.lstrip().startswith("#"))
+    path = lucy_config.ROOT/lucy_config.get("claude.lucy.runbook")
+    marker = "## Learned recipes"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return f"Error: {exc}"
+    head, found, learned = text.partition(marker)
+    if not found:
+        head, learned = text.rstrip()+"\n\n", ""
+    entries = re.split(r"(?m)^(?=### )", learned)
+    intro, entries = entries[0], [e for e in entries[1:] if e.split("\n", 1)[0][4:].strip().lower() != title.lower()]
+    replaced = len(re.split(r"(?m)^(?=### )", learned)) - 1 != len(entries)
+    entries.append(f"### {title}\n{steps}\n\n")
+    out = head + marker + intro.rstrip("\n") + "\n\n" + "".join(e.rstrip("\n")+"\n\n" for e in entries)
+    if len(out.encode()) > limits["book_kb"]*1024:
+        return "Error: the operating book is full; ask the commander to prune Learned recipes"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(out.rstrip("\n")+"\n", encoding="utf-8")
+    tmp.replace(path)
+    return f"OK: {'updated' if replaced else 'saved'} recipe: {title}"
+
+
 def run_tests(pattern=""):
     """Run the LucyTop test suite (optionally -k pattern) and return the last 60 lines."""
     argv = [sys.executable, "-m", "pytest", "-q", "tests"]
@@ -369,7 +423,7 @@ def run_tests(pattern=""):
 
 
 TOOLS = (snapshot, inspect, report, layout, read_pane, lazy_feed, focus, zoom, dashboard_key, dashboard_click,
-         dashboard_confirm, restart_pane, lazy_request, run_tests)
+         dashboard_confirm, restart_pane, lazy_request, runbook, runbook_save, run_tests)
 
 
 def build():
