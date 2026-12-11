@@ -63,6 +63,9 @@ What that conversation proposed (assistant's ideas, not yet decisions):
 
 On this Mac: `psutil` 7.2.2 is installed in the venv but LucyTop doesn't use it; osquery isn't installed.
 
+Owner, Dec 11 (the why): "the way you work is you take a basic command to get all the context you need you run dozens of commands write scripts execute and complie results ect like to move a directory you take 20 secods to figure everything out which is fine because you dont know the computer you are on ... we can shorten this by have that avaiable already and the current state of the computer details the hisotry giving context so you dont have to build it"
+- **Success test (proposed):** an ordinary request, such as moving a directory, starts with the orientation already done. The answer comes in seconds with few or no discovery commands. "Discovery commands per request" is the measure.
+
 Further points from the full transcript (still the assistant's ideas there, not decisions):
 - **Define each capability once.** A single registry would produce the CLI command, the TUI action, the LLM tool and the permission rule. LucyTop has three separate lists today: Lucy Claude's MCP tools, Lazy's `CHECKS`, and the dashboard keys.
 - **Known path vs. unknown path.** A known operation runs directly with no LLM. An unknown one uses the LLM once, then is kept as a reusable, machine-readable recipe. Recipes mature in stages: discovered → tested → validated → established, and are invalidated when the app changes.
