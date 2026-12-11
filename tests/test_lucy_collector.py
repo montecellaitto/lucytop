@@ -116,7 +116,6 @@ class CollectorTests(unittest.TestCase):
             tables = list(lucy_services.tables([("Last exit 3", "svc")], seen=r.rows.exit_seen))
             flat = str(tables)
             self.assertIn("First seen", flat)
-            pass
             c2 = self.make({"system_jobs": (system_jobs, 5), "workloads": (workloads, 2)})
             c2.step()
             self.assertEqual(list(c2.exit_seen), [("svc", 3)])
