@@ -27,6 +27,9 @@
 - **Home and Rail look the same as today**, except for masked secrets and a stale-age note when data is stale.
 - **MCP `snapshot`** returns in under 200 ms from a populated store.
 - **Full suite** (`timeout 100 python3 -m pytest -q`) passes at every commit.
+- Personal overrides live only in `<data_dir>/settings.yaml` and `<data_dir>/prompts/`. Repo `config/` files are never written at runtime.
+- Security boundaries (`CHECKS`, `ALLOWED`, the confirmation guard, `lucy_secrets`) are never editable settings.
+- Confirmations in the Control panes use the `⚠ …?` form, so Lucy's confirmation guard covers them.
 
 ## Review Focus
 1. **The collector dies mid-session.** Viewers keep showing the last rows with their age, and a new collector is started within `start_grace` + 30 s. Test: `test_store_samples_spawns_when_dead` (Task 6).
