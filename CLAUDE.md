@@ -36,6 +36,7 @@ The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, s
   | B | F5 | Lazy Terminal (with `feed` and `header` companion panes) | `--lazy` |
   | Rail | F6 | Rail | `--rail` |
   | Logs | F7 | System Logs | `--system-log-pane` |
+  | Control | F8 | Second window `main:Control`: Settings, Services & Tasks, Context & Prompts (stubs for now) | `--control`, `--control-pane <kind>`; made at start, F8 heals it |
 
   - `main_page()` creates the layout. `restore_main()` repairs it on reattach: it finds panes by title and upgrades panes from older layouts once.
   - `reflow_main()`, `size_main()` and `resize_current()` lay the panes out. A tmux resize hook calls `--resize-main`. Lazy creates its own feed and banner panes, and `rejoin_companions()` keeps them in Lazy's column.

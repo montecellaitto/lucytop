@@ -8,6 +8,7 @@ if __name__ == "__main__":
 
 import argparse
 import lucy_config
+import lucy_control
 import lucy_panes
 import curses as c
 import os
@@ -369,7 +370,7 @@ def pane_command(key):
             "B":["/usr/bin/env","LUCY_DASHBOARD=1",sys.executable,here,"--lazy"]}[key]
 
 
-CONTROL_TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts"}
+CONTROL_TITLES=lucy_control.TITLES
 
 
 def control_command(kind):
@@ -377,13 +378,31 @@ def control_command(kind):
 
 
 def control_action():
-    """Create the Control window if needed (idempotent), then show it."""
-    run=shlex.join(["run-shell",shlex.join([sys.executable,os.path.abspath(__file__),"--control"])])
-    return run+" ; select-window -t main:Control"
+    """Plain tmux, never a synchronous Python start: select Control if it exists, else heal it in the background."""
+    heal=shlex.join(["run-shell","-b",shlex.join([sys.executable,os.path.abspath(__file__),"--control","--select"])])
+    return shlex.join(["if-shell","-F","#{N/w:Control}","select-window -t main:Control",heal])
 
 
 def bind_control():
     main_call("bind-key","-n","F8",control_action())
+
+
+def start_control():
+    """Create main:Control in a detached child so LucyTop's start never waits on it."""
+    try:
+        _spawn([sys.executable,os.path.abspath(__file__),"--control"],start_new_session=True,
+               stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        print(f"Control window skipped: {exc}",file=sys.stderr)
+
+
+def control_back():
+    """Leave a Control pane for the dashboard without ending the pane's process."""
+    try:
+        main_call("select-window","-t","main:LucyTop")
+        main_focus("Home")
+    except (RuntimeError,OSError,subprocess.SubprocessError):
+        pass
 
 
 def control_page():
@@ -408,7 +427,10 @@ def control_page():
     if records.strip():
         main_call("kill-window","-t","main:Control")
     settings=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n","Control",*control_command("settings"))
-    share=round(float(lucy_config.get("ui.control.prompts_share"))*100)
+    try:
+        share=max(20,min(80,round(float(lucy_config.get("ui.control.prompts_share"))*100)))
+    except (TypeError,ValueError,KeyError):
+        share=45
     panes={"settings":settings,
            "prompts":main_call("split-window","-d","-h","-l",f"{share}%","-P","-F","#{pane_id}","-t",settings,*control_command("prompts"))}
     panes["services"]=main_call("split-window","-d","-v","-l","40%","-P","-F","#{pane_id}","-t",settings,*control_command("services"))
@@ -428,6 +450,7 @@ def restore_main():
     def option(key):
         return main_call("show-options","-qv","-t","main","@lucy_"+key)
     start_collector()
+    start_control()
     if not panes:
         return option("Home")
     first=next(iter(panes))
@@ -668,6 +691,7 @@ def main_page():
             subprocess.run([*MAIN,"kill-session","-t","main"],capture_output=True)
             raise
         start_collector()
+        start_control()
     if not probe.returncode:
         root = restore_main()
     rail = main_call("show-options","-qv","-t","main","@lucy_Rail")
@@ -1198,6 +1222,7 @@ if __name__ == "__main__":
     parser.add_argument("--connections-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--connections",action="store_true",help="Watch Wi-Fi, VPN, Tailscale, telemetry and attached devices")
     parser.add_argument("--control",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--select",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--control-pane",choices=("settings","services","prompts"),help=argparse.SUPPRESS)
     parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--main-pane",action="store_true",help=argparse.SUPPRESS)
@@ -1235,10 +1260,12 @@ if __name__ == "__main__":
     if args.control:
         ensure_tmux_path()
         control_page()
+        if args.select:
+            main_call("select-window","-t","main:Control")
         raise SystemExit
     if args.control_pane:
         import lucy_control
-        c.wrapper(lucy_control.view,args.control_pane,read_key,lambda:(main_call("select-window","-t","main:LucyTop"),main_focus("Home")))
+        c.wrapper(lucy_control.view,args.control_pane,read_key,control_back)
         raise SystemExit
     if args.snapshot=="connections":
         import lucy_connections

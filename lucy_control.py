@@ -19,19 +19,23 @@ def draw(screen,kind):
 
 
 def view(screen,kind,read_key,back):
-    """Draw the pane title and a note. q/Esc/F2 go back (if given); resize redraws."""
+    """Draw the pane title and a note. q/Esc/F2 call back() and keep running (the pane process never exits);
+    the screen redraws on a key or resize only."""
     try:
         curses.curs_set(0)
     except curses.error:
         pass
     screen.timeout(100)
+    draw(screen,kind)
     while True:
-        draw(screen,kind)
         try:
             key=read_key(screen)
         except curses.error:
             continue
-        if key in ("q","Q","\x1b",curses.KEY_F2):
-            if back:
+        if key in ("q","Q","\x1b",curses.KEY_F2) and back:
+            try:
                 back()
-            return
+            except Exception:
+                pass
+        if key is not None:
+            draw(screen,kind)

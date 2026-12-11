@@ -27,6 +27,7 @@ have to work it out again.
 | C | F4 | Lucy Claude (you) | never send keys here |
 | B | F5 | Lazy Terminal | the commander's shell; only lazy_request |
 | Logs | F7 | System Logs | boxes: current state, Claude summaries, live feed |
+| Control | F8 | Control window (`main:Control`) | Settings, Services & Tasks, Context & Prompts; stubs for now, a separate window, not in layout() |
 
 Pressing 1-7 in Home or Rail selects that panel even if it lives in the other pane.
 
