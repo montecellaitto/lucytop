@@ -36,8 +36,9 @@ def _tuples(rows):
 
 
 class StoreSamples:
-    def __init__(self, jobs, reader, host=None, clock=time.time):
-        self.reader, self.host, self.clock = reader, host or store.local_host(), clock
+    """All store I/O runs on the pool; tick() only swaps in finished results and never blocks."""
+    def __init__(self, jobs, reader, host=None, clock=time.monotonic, wall=time.time):
+        self.reader, self.host, self.clock, self.wall = reader, host or store.local_host(), clock, wall
         self.jobs = {j: m.JOBS[j] for j in jobs}
         self.exit_seen = {}
         if m.system_jobs in self.jobs and m.workloads in self.jobs:
@@ -48,29 +49,28 @@ class StoreSamples:
         self.collected = {}
         self.began = clock()
         self.last_read = self.last_want = self.last_spawn = float("-inf")
-        self.refreshing = False
+        self.alive = False
+        self.pending = None
 
     def refresh(self):
+        self.pool.submit(self._refresh)
+
+    def _refresh(self):
         try:
             with store.connect() as db:
                 store.want_now(db, self.host)
         except (sqlite3.Error, OSError):
             pass
 
-    def tick(self):
-        now = self.clock()
-        if now < self.last_read+READ_EVERY:
-            return
-        self.last_read = now
-        try:
-            with store.connect() as db:
-                if now >= self.last_want+float(lucy_config.get("collector.demand_ttl"))/2:
-                    store.want(db, self.reader, self.host, list(self._byname), lucy_config.get("collector.demand_ttl"))
-                    self.last_want = now
-                got = store.read(db, self.host, list(self._byname))
-                alive = store.alive(db, self.host, lucy_config.get("collector.alive_age"))
-        except (sqlite3.Error, OSError):
-            return  # keep the last values; try again next tick
+    def _cycle(self, want):
+        ttl = lucy_config.get("collector.demand_ttl")
+        with store.connect() as db:
+            if want:
+                store.want(db, self.reader, self.host, list(self._byname), ttl)
+            got = store.read(db, self.host, list(self._byname))
+            return got, store.alive(db, self.host, lucy_config.get("collector.alive_age"))
+
+    def _apply(self, got, alive):
         for name, reading in got.items():
             job = self._byname[name]
             if self.collected.get(job) == reading.collected_at:
@@ -79,7 +79,23 @@ class StoreSamples:
             self.values[job] = _tuples(reading.rows)
             if name == "exit_log":
                 self.exit_seen = dict(getattr(reading.rows, "exit_seen", {}))
-        if alive:
+        self.alive = alive
+
+    def tick(self):
+        now = self.clock()
+        if self.pending is not None and self.pending.done():
+            task, self.pending = self.pending, None
+            try:
+                self._apply(*task.result())
+            except (sqlite3.Error, OSError):
+                pass  # keep the last values; try again next tick
+        if self.pending is None and now >= self.last_read+READ_EVERY:
+            self.last_read = now
+            want = now >= self.last_want+float(lucy_config.get("collector.demand_ttl"))/2
+            if want:
+                self.last_want = now
+            self.pending = self.pool.submit(self._cycle, want)
+        if self.alive:
             self.began = now
         elif now-self.began >= float(lucy_config.get("collector.start_grace")) and now >= self.last_spawn+RESPAWN_EVERY:
             self.last_spawn = now
@@ -93,7 +109,7 @@ class StoreSamples:
 
     def age(self, job):
         at = self.collected.get(job)
-        return None if at is None else max(0.0, self.clock()-at)
+        return None if at is None else max(0.0, self.wall()-at)
 
     def stale(self, job):
         age = self.age(job)

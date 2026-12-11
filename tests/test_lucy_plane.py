@@ -1,6 +1,9 @@
 import os
 import sqlite3
+from concurrent.futures import wait
+import threading
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -41,81 +44,87 @@ class PlaneTests(unittest.TestCase):
             store.write(db, HOST, name, list(rows), interval)
 
     def make(self, jobs=(m.cpu,)):
-        s = lucy_plane.StoreSamples(jobs, "home", HOST, clock=self.clock)
+        s = lucy_plane.StoreSamples(jobs, "home", HOST, clock=self.clock, wall=time.time)
         self.addCleanup(s.pool.shutdown, wait=False, cancel_futures=True)
         return s
+
+    def sync(self, s):
+        """Tick, let the pooled store cycle finish, tick again to swap its result in."""
+        s.tick()
+        if s.pending is not None:
+            wait([s.pending])
+        s.tick()
 
     def test_store_samples_rows_match_store(self):
         self.seed()
         s = self.make()
         self.assertEqual(s.rows(m.cpu), [("cpu", "Sampling…")])
         self.clock.t += 1
-        s.tick()
+        self.sync(s)
         self.assertEqual(s.rows(m.cpu), [("CPU", "5%")])
         self.assertEqual(s.rows(m.memory), [("memory", "Sampling…")])
         self.assertIsInstance(s.values[m.cpu][0], tuple)
 
     def test_store_samples_registers_demand(self):
         s = self.make((m.cpu, m.memory))
-        s.tick()
+        self.sync(s)
         with store.connect() as db:
-            self.assertEqual(store.wanted(db, HOST, self.clock()), {"cpu", "memory"})
+            self.assertEqual(store.wanted(db, HOST, time.time()), {"cpu", "memory"})
 
     def test_refresh_clear_sets_flag(self):
         s = self.make()
         s.due.clear()
+        s.pool.shutdown(wait=True)
         with store.connect() as db:
             self.assertTrue(store.take_refresh(db, HOST))
 
     def test_store_samples_spawns_when_dead(self):
         s = self.make()
-        s.tick()
+        self.sync(s)
         self.spawned.assert_not_called()
         self.clock.t += lucy_config.get("collector.start_grace") + 1
-        s.tick()
+        self.sync(s)
         self.assertEqual(self.spawned.call_count, 1)
         self.clock.t += 10
-        s.tick()
+        self.sync(s)
         self.assertEqual(self.spawned.call_count, 1)
         self.clock.t += 30
-        s.tick()
+        self.sync(s)
         self.assertEqual(self.spawned.call_count, 2)
 
     def test_no_spawn_when_alive(self):
-        import time
         with store.connect() as db:
             store.beat(db, HOST, 1, "service")
         s = self.make()
-        s.tick()
+        self.sync(s)
         self.clock.t += 100
         with patch.object(store, "alive", return_value=True):
-            s.tick()
+            self.sync(s)
         self.spawned.assert_not_called()
 
     def test_store_samples_survives_locked_db(self):
         self.seed()
         s = self.make()
         self.clock.t += 1
-        s.tick()
+        self.sync(s)
         self.clock.t += 1
         with patch.object(store, "read", side_effect=sqlite3.OperationalError("database is locked")):
-            s.tick()
+            self.sync(s)
         self.assertEqual(s.rows(m.cpu), [("CPU", "5%")])
 
     def test_values_identity_stable_until_reading_changes(self):
         self.seed("docker", [("Context", "x")])
         s = self.make((m.docker,))
         self.clock.t += 1
-        s.tick()
+        self.sync(s)
         first = s.values[m.docker]
         self.clock.t += 1
-        s.tick()
+        self.sync(s)
         self.assertIs(s.values[m.docker], first)
-        import time
         time.sleep(.01)
         self.seed("docker", [("Context", "y")])
         self.clock.t += 1
-        s.tick()
+        self.sync(s)
         self.assertIsNot(s.values[m.docker], first)
         self.assertEqual(s.rows(m.docker), [("Context", "y")])
 
@@ -128,7 +137,7 @@ class PlaneTests(unittest.TestCase):
             store.write(db, HOST, "exit_log", rows, 300)
         s = self.make((m.system_jobs, m.workloads))
         self.clock.t += 1
-        s.tick()
+        self.sync(s)
         self.assertEqual(s.exit_seen, {("lbl", 1): "t"})
         self.assertEqual(list(s.values[m.exit_log]), [("e", "1")])
 
@@ -136,11 +145,11 @@ class PlaneTests(unittest.TestCase):
         self.seed()
         s = self.make()
         self.assertIsNone(s.age(m.cpu))
-        self.clock.t = __import__("time").time() + 1
-        s.tick()
+        self.clock.t += 1
+        self.sync(s)
         self.assertLess(s.age(m.cpu), 5)
         self.assertFalse(s.stale(m.cpu))
-        self.clock.t += 500
+        s.wall = lambda: time.time()+500
         self.assertTrue(s.stale(m.cpu))
 
     def test_fetch_collects_missing_once(self):
@@ -158,6 +167,33 @@ class PlaneTests(unittest.TestCase):
             self.assertEqual(out[m.cpu].rows, [["CPU", "5%"]])
             lucy_plane.fetch([m.cpu], fresh=True, host=HOST)
             once.assert_called_once()
+
+    def test_tick_never_blocks_on_the_store(self):
+        self.seed()
+        s = self.make()
+        self.sync(s)
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        real = store.read
+        with patch.object(store, "read", lambda *a: gate.wait(5) and real(*a)):
+            self.clock.t += 1
+            t0 = time.monotonic()
+            s.tick()
+            s.tick()
+            s.due.clear()
+            self.assertLess(time.monotonic()-t0, .1)
+            self.assertEqual(s.rows(m.cpu), [("CPU", "5%")])
+            self.assertIsNotNone(s.pending)
+            gate.set()
+            wait([s.pending])
+
+    def test_throttle_ignores_wall_clock_steps(self):
+        s = self.make()
+        s.wall = lambda: 0.0
+        self.sync(s)
+        self.clock.t += 1
+        s.tick()
+        self.assertIsNotNone(s.pending)
 
     def test_stale_note_format(self):
         class Fake:

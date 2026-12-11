@@ -134,8 +134,7 @@ class StoreTests(unittest.TestCase):
     def test_locked_db_not_renamed(self):
         import sqlite3
         import lucy_config
-        with store.connect():
-            pass
+        store.path().parent.mkdir(mode=0o700, parents=True)  # a store not yet initialised, so opening must write
         real = lucy_config.get
         holder = sqlite3.connect(store.path(), isolation_level=None)
         holder.execute("BEGIN EXCLUSIVE")
@@ -152,3 +151,15 @@ class StoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenIsReadOnlyTests(unittest.TestCase):
+    def test_second_connect_does_not_write(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp):
+            with store.connect():
+                pass
+            with store.connect() as db:
+                self.assertEqual(db.total_changes, 0)

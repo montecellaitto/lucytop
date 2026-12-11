@@ -71,6 +71,16 @@ def local_host():
     return socket.gethostname()
 
 
+def _current(db):
+    try:
+        row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc):
+            return False
+        raise
+    return row is not None and row[0] == str(SCHEMA_VERSION)
+
+
 def _open(file):
     db = sqlite3.connect(file, timeout=lucy_config.get("collector.busy_timeout_ms")/1000)
     try:
@@ -83,9 +93,10 @@ def _open(file):
                 raise
             time.sleep(.03)
             db.execute("PRAGMA journal_mode=WAL")
-        db.executescript(SCHEMA)
-        db.execute("INSERT OR IGNORE INTO meta VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
-        db.commit()
+        if not _current(db):  # readers must not take the write lock just to open
+            db.executescript(SCHEMA)
+            db.execute("INSERT OR REPLACE INTO meta VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+            db.commit()
         return db
     except BaseException:
         db.close()
