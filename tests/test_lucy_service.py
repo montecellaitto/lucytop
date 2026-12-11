@@ -1,0 +1,105 @@
+import os
+import plistlib
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import lucy_service as service
+import lucy_store as store
+
+
+class ServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p = patch.dict(os.environ, HOME=self.tmp.name, LUCYTOP_COLLECTOR_LABEL="io.lucytop.test")
+        p.start()
+        self.addCleanup(p.stop)
+        self.calls = []
+
+    def run_(self, cmd, **kw):
+        self.calls.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def test_label_env_override(self):
+        self.assertEqual(service.label(), "io.lucytop.test")
+
+    def test_launch_agent_plist_fields(self):
+        data = service.launch_agent("io.lucytop.test", service.argv("service"), Path(self.tmp.name)/"c.log")
+        plist = plistlib.loads(data)
+        self.assertEqual(plist["Label"], "io.lucytop.test")
+        self.assertEqual(plist["ProgramArguments"], service.argv("service"))
+        self.assertIs(plist["KeepAlive"], True)
+        self.assertIs(plist["RunAtLoad"], True)
+        self.assertEqual(plist["ProcessType"], "Background")
+        self.assertEqual(plist["Nice"], 10)
+        self.assertEqual(plist["EnvironmentVariables"]["HOME"], self.tmp.name)
+        self.assertEqual(set(plist["EnvironmentVariables"]) - {"HOME", "PATH"}, set())
+
+    def test_install_remove_macos_calls(self):
+        path = Path(self.tmp.name)/"Library/LaunchAgents/io.lucytop.test.plist"
+        service.install(self.run_, "darwin")
+        self.assertTrue(path.exists())
+        self.assertEqual(path.stat().st_mode & 0o077, 0)
+        self.assertIn(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)], self.calls)
+        service.remove(self.run_, "darwin")
+        self.assertIn(["launchctl", "bootout", f"gui/{os.getuid()}/io.lucytop.test"], self.calls)
+        self.assertFalse(path.exists())
+        service.remove(self.run_, "darwin")
+
+    def test_install_remove_linux_calls(self):
+        path = Path(self.tmp.name)/".config/systemd/user/io.lucytop.test.service"
+        service.install(self.run_, "linux")
+        text = path.read_text()
+        self.assertIn("ExecStart=", text)
+        self.assertIn(["systemctl", "--user", "daemon-reload"], self.calls)
+        self.assertIn(["systemctl", "--user", "enable", "--now", "io.lucytop.test.service"], self.calls)
+        service.remove(self.run_, "linux")
+        self.assertIn(["systemctl", "--user", "disable", "--now", "io.lucytop.test.service"], self.calls)
+        self.assertFalse(path.exists())
+        service.remove(self.run_, "linux")
+
+    def test_remove_tolerates_failures(self):
+        bad = lambda cmd, **kw: SimpleNamespace(returncode=3, stdout="", stderr="not loaded")
+        service.remove(bad, "darwin")
+
+    def test_off_sets_marker_on_clears(self):
+        marker = Path(self.tmp.name)/"Library/Application Support/LucyTop/Lazy/collector.off"
+        self.assertFalse(service.disabled())
+        service.set_disabled(True)
+        self.assertTrue(marker.exists())
+        self.assertTrue(service.disabled())
+        service.set_disabled(False)
+        self.assertFalse(marker.exists())
+        service.set_disabled(False)
+
+    def test_cli_on_off(self):
+        marker = service.marker()
+        with patch.object(service, "install", return_value="ok") as i, patch.object(service, "remove", return_value="gone") as r:
+            service.command("off")
+            self.assertTrue(marker.exists())
+            service.command("on")
+            self.assertFalse(marker.exists())
+        i.assert_called_once()
+        r.assert_called_once()
+
+    def test_status_reports_alive_from_heartbeat(self):
+        st = service.status(self.run_, "darwin")
+        self.assertFalse(st["alive"])
+        self.assertIsNone(st["beat_age"])
+        self.assertFalse(st["installed"])
+        service.install(self.run_, "darwin")
+        with store.connect() as db:
+            store.beat(db, store.local_host(), 1, "service")
+        st = service.status(self.run_, "darwin")
+        self.assertTrue(st["installed"])
+        self.assertTrue(st["loaded"])
+        self.assertTrue(st["alive"])
+        self.assertLess(st["beat_age"], 5)
+        self.assertFalse(st["disabled"])
+
+
+if __name__ == "__main__":
+    unittest.main()

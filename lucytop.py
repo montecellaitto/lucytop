@@ -1090,7 +1090,16 @@ if __name__ == "__main__":
     parser.add_argument("--panel",choices=sections,help="Open one live overview panel")
     parser.add_argument("--snapshot",choices=("all",*sections,"connections"),help="Print read-only status and exit")
     parser.add_argument("--lazy",action="store_true",help="Open Lazy Terminal and its live feed")
+    parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
+    parser.add_argument("--scope",choices=("all","service","interactive"),default="all",help="Job scope for --collector run|once")
     args = parser.parse_args()
+    if args.collector:
+        if args.collector in ("run","once"):
+            from lucy_collector import main as collector_main
+            raise SystemExit(collector_main([args.collector,"--scope",args.scope]))
+        import lucy_service
+        lucy_service.command(args.collector)
+        raise SystemExit
     if args.system_log or args.system_log_pane:
         from lucy_system_log import view
         pane=os.getenv("TMUX_PANE")

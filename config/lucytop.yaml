@@ -103,6 +103,7 @@ collector:
   floor_seconds: 300          # cadence for unwatched state jobs
   demand_ttl: 10              # seconds a reader's demand stays valid
   stale_factor: 2             # a reading older than stale_factor x interval is stale
+  alive_age: 15               # a collector heartbeat newer than this many seconds counts as alive
   start_grace: 5              # seconds a reader waits for a collector before starting one
   busy_timeout_ms: 2000
   event_bytes: 4096           # largest event payload kept in the events table
