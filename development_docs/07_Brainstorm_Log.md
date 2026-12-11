@@ -143,6 +143,16 @@ Owner, Dec 11 (Lazy's standing context): "there are permanent prompts, permanent
   - It's built from the store, with no re-collection, and refreshed on state-change events.
   - A tuning prompt reviews usage (sections asked for beyond the core, sections never used, discovery commands still run) and adjusts a declarative spec (sections, sources, limits, priority) that the script interprets.
 
+Owner, Dec 11 (after plan 09 was written): "the front dashboards and panes are the computer contoller, there needs to be another dashboard with its own panes that allows me to control the LucyTop like the configs, the data and setting and the LLMS and how they are all wired together"
+- **Two dashboards.** The existing window, `main:LucyTop`, is the computer controller. A new second window is the LucyTop controller: the PRD's "meta-controller".
+- **Proposed panes for the new window:**
+  - **Settings:** the config tree with descriptions, defaults vs. overrides, and validated edits.
+  - **AI wiring:** roles → profiles → providers and models, plus availability, capabilities, usage and fallbacks.
+  - **Data and knowledge:** store tables and sizes, retention, journal, memories (pin, forget), recipes, summary-spec versions (rollback), context docs.
+  - **Services and tasks:** collector status, jobs and cadence, demand, the task queue, budgets.
+- **Proposed keys:** F8 toggles the window, F2 returns. Both are free today; F2–F7 are taken.
+- **Open:** where edits are written. The repo `config/` files directly, or a personal overrides layer in the data folder.
+
 Further points from the full transcript (still the assistant's ideas there, not decisions):
 - **Define each capability once.** A single registry would produce the CLI command, the TUI action, the LLM tool and the permission rule. LucyTop has three separate lists today: Lucy Claude's MCP tools, Lazy's `CHECKS`, and the dashboard keys.
 - **Known path vs. unknown path.** A known operation runs directly with no LLM. An unknown one uses the LLM once, then is kept as a reusable, machine-readable recipe. Recipes mature in stages: discovered → tested → validated → established, and are invalidated when the app changes.
