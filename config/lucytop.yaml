@@ -4,6 +4,7 @@ paths:
 claude:
   search_paths: ["~/.local/bin"]
   timeouts: {classify: 20, optimize: 180}
+  resume_window: 5
   lucytop: {timeouts: {snapshot: 60, inspect: 20, tmux: 3}, tail_lines: 200}
 limits:
   log_line: 2400
@@ -14,6 +15,9 @@ limits:
   checks_per_round: 4
   rounds: 4
   checks_total: 8
+  terminal_capture_kb: 512
+  read_pane_lines: 5000
+  log_lines_kept: 5000
 lazy:
   # Environment variables LAZY_MODEL, LAZY_CLASSIFY_MODEL, LAZY_CALL_TIMEOUT and LAZY_TIMEOUT override these.
   models: {answer: null, classify: haiku}
@@ -45,6 +49,7 @@ intervals:
     docker_usage: 120
 ui:
   layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667}
+  logs: {source_width: 9, component_width: 18, state_width: 7}
   status_drop_narrow: [detach, V, R, P, I, H, D]
   panels:
     resources: {title: "Compute & processes", short: Compute, jobs: [cpu, memory, gpu, workloads]}

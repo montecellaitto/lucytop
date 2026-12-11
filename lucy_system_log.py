@@ -121,7 +121,7 @@ class FileStream:
         return rows
 
 
-TAG_WIDTH = 9
+TAG_WIDTH = lucy_config.get("ui.logs.source_width")
 UNIFIED = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\w+\s+([^\[\s]+)\[\d+")
 
 
@@ -153,8 +153,8 @@ def tag_colour(tag):
 ACTION_COLORS = {action:getattr(curses,"COLOR_"+color) for action,color in lucy_config.get("ui.action_colors").items()}
 ACTION_LABEL = re.compile(r"^\d{2}:\d{2}:\d{2}  (?:ANOMALY )?(START|RECOVER|STOP|CHANGE|RETRY|FAIL|INFO)  ")
 DIM_STATES = {"STOP","INFO"}
-COMPONENT_WIDTH = 18
-BADGE_WIDTH = 7
+COMPONENT_WIDTH = lucy_config.get("ui.logs.component_width")
+BADGE_WIDTH = lucy_config.get("ui.logs.state_width")
 
 
 def badge(entry):

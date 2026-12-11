@@ -16,19 +16,14 @@ import sys
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+import lucy_config
 from lucy_layout import fit, wrap
 
-GROUPS = ("Wi-Fi","Wired","VPN","Tailscale","Telemetry","Microphone","Camera","Speaker","Screen",
-          "Listening","Bluetooth","Input","Displays","Audio","USB","Thunderbolt","Outbound")
-# Groups whose devices are discovered by LucySensors.swift; Audio is the fallback when it cannot run.
-SENSORS = ("Microphone","Camera","Speaker")
-# States that mean "working now", "present but idle" and "off or failing".
-GOOD = {"Connected","On","Running","Online","Active","Default","Sending","Receiving","In use"}
-IDLE = {"Paired","Available","Idle","Configured","Offline","Inactive","Open","Reporting"}
-BAD = {"Off","Disconnected","Stopped","NeedsLogin","Error","Unavailable","Down"}
-# Hidden until A (show all) is pressed; their count is still shown.
-QUIET = {"Paired","Offline","Inactive","Available"}
-TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+CONF = lucy_config.load("config/data/connections.yaml")
+GROUPS = tuple(CONF["groups"])
+SENSORS = tuple(CONF["sensors"])
+GOOD, IDLE, BAD, QUIET = (set(CONF["states"][k]) for k in ("good","idle","bad","quiet"))
+TAILSCALE_APP = CONF["tailscale_app"]
 
 
 def read(*args, timeout=5):
@@ -155,7 +150,7 @@ def bluetooth_rows(data):
     return rows
 
 
-KINDS = {(1,6):"Keyboard",(1,2):"Mouse / trackpad",(1,5):"Game controller",(1,4):"Joystick",(13,5):"Touch pad"}
+KINDS = {tuple(map(int,k.split("/"))):v for k,v in CONF["input_kinds"].items()}
 
 
 def input_rows(hidutil):
@@ -439,8 +434,7 @@ def listening_rows(records):
     return rows or [("Listening","No open ports","Idle","nothing reachable from other machines")]
 
 
-# Well-known remote-screen protocols (IANA ports), not machine settings.
-SHARING_PORTS = {"5900":"VNC screen sharing","3283":"Apple Remote Desktop","3389":"Remote Desktop (RDP)"}
+SHARING_PORTS = {str(k):v for k,v in CONF["sharing_ports"].items()}
 
 
 def screen_rows(sessions):
@@ -454,16 +448,9 @@ def screen_rows(sessions):
     return rows or [("Screen","Remote viewing","Idle","no screen sharing or remote desktop session")]
 
 
-# Hosts, processes and ports that indicate telemetry, analytics or crash reporting.
-TELEMETRY_HOSTS = re.compile(r"telemetry|analytic|metrics?\.|\bstats?\.|crash|sentry|bugsnag|datadog|ddog|"
-    r"segment\.(io|com)|amplitude|mixpanel|newrelic|nr-data|honeycomb|statsig|launchdarkly|posthog|"
-    r"app-measurement|google-analytics|googletagmanager|doubleclick|firebaselogging|crashlytics|"
-    r"appcenter|vortex\.data\.microsoft|events\.data\.microsoft|xp\.apple\.com|"
-    r"(^|\.)diagnostics?\.|(^|\.)events?\.|(^|\.)log(s|ging)?\.|otel|otlp|heap(analytics)?\.|fullstory|hotjar",re.I)
-TELEMETRY_PROCESSES = {"analyticsd":"Apple analytics","SubmitDiagInfo":"Apple diagnostics upload",
-                       "diagnosticextensionsd":"Apple diagnostics","osanalyticshelper":"Apple analytics",
-                       "ReportCrash":"crash reporter","CrashReporter":"crash reporter"}
-TELEMETRY_PORTS = {"4317":"OTLP gRPC","4318":"OTLP HTTP","8125":"StatsD","8126":"Datadog APM","2003":"Graphite"}
+TELEMETRY_HOSTS = re.compile("|".join(CONF["telemetry"]["hosts"]),re.I)
+TELEMETRY_PROCESSES = dict(CONF["telemetry"]["processes"])
+TELEMETRY_PORTS = {str(k):v for k,v in CONF["telemetry"]["ports"].items()}
 HOSTNAMES = {}
 _resolver = ThreadPoolExecutor(max_workers=6)
 
@@ -609,10 +596,10 @@ def traffic(state):
     return traffic_rows(conns,names,counters,previous,now-stamp if stamp else 0)
 
 
-SLOW = ("Bluetooth","Displays","Audio","USB","Thunderbolt")
+SLOW = tuple(CONF["slow"])
 
 
-def collect(state=None, slow_every=15):
+def collect(state=None, slow_every=CONF["refresh"]["slow_every"]):
     """Run every probe in parallel. A failing probe becomes an Error row in its group.
     Pass the same `state` dict on every call to get outbound send and receive rates;
     the system_profiler groups in SLOW are then re-read only every `slow_every` seconds."""
@@ -966,13 +953,13 @@ ACCENTS = [
     (re.compile(r"\b(ESTABLISHED|Connected|Running|Online|direct|Built-in|built-in|main)\b"),"good"),
     (re.compile(r"\b(LISTEN|default (output|input)( \+ input)?)\b"),"heading"),
     (re.compile(r"\b(CLOSE_WAIT|TIME_WAIT|SYN_SENT|FIN_WAIT_\d|relay \w+|login needed|discoverable|Location Services)\b"),"idle"),
-    (re.compile(r"telemetry: .*|host matches “[^”]+”|OTLP \w+|StatsD|Datadog APM|Graphite|Apple (analytics|diagnostics)( upload)?|crash reporter"),"telemetry"),
+    (re.compile(r"telemetry: .*|host matches “[^”]+”|"+"|".join(map(re.escape,sorted(
+        set(TELEMETRY_PORTS.values())|set(TELEMETRY_PROCESSES.values()),key=len,reverse=True)))),"telemetry"),
     (re.compile(r"\b(Error|exited|Permission denied|No longer present.*)\b"),"bad"),
     (re.compile(r"\b(?:battery|L|R|case) (\d+)%"),"battery"),
     (re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?:/\d+)?\b"),"address"),
 ]
-GROUP_KIND = {"Wi-Fi":"net","Wired":"net","VPN":"net","Tailscale":"net","Telemetry":"telemetry","Outbound":"traffic",
-              "Bluetooth":"device","Input":"device","Displays":"device","Audio":"device","USB":"device","Thunderbolt":"device"}
+GROUP_KIND = dict(CONF["group_kind"])
 
 
 def accents(text, start=0):
@@ -1016,7 +1003,7 @@ def bar(items, width):
     return text,spans
 
 
-def view(screen, read_key, return_focus=None, interval=3):
+def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval"]):
     """Live pane. Esc/q/Backspace close the details panel, then hand focus back.
     Mouse: wheel scrolls the region under the pointer; click a row to open its
     details and actions, a heading to fold it, a summary item to jump to its group,

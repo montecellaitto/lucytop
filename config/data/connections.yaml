@@ -1,0 +1,76 @@
+# Connections view (lucy_connections.py). Edit to change what is shown and how it is judged.
+
+# Display order of groups. Anything collected that is not listed is shown after these.
+groups: [Wi-Fi, Wired, VPN, Tailscale, Telemetry, Microphone, Camera, Speaker, Screen,
+         Listening, Bluetooth, Input, Displays, Audio, USB, Thunderbolt, Outbound]
+# Groups discovered by LucySensors.swift; Audio is the fallback when it cannot run.
+sensors: [Microphone, Camera, Speaker]
+# system_profiler groups that are slow to read: refreshed only every refresh.slow_every seconds.
+slow: [Bluetooth, Displays, Audio, USB, Thunderbolt]
+refresh: {interval: 3, slow_every: 15}
+
+# How a row's state is coloured: working now, present but idle, off or failing.
+states:
+  good: [Connected, "On", Running, Online, Active, Default, Sending, Receiving, In use]
+  idle: [Paired, Available, Idle, Configured, Offline, Inactive, Open, Reporting]
+  bad: ["Off", Disconnected, Stopped, NeedsLogin, Error, Unavailable, Down]
+  # Hidden until A (show all) is pressed; their count is still shown.
+  quiet: [Paired, Offline, Inactive, Available]
+
+# Colour family per group.
+group_kind: {Wi-Fi: net, Wired: net, VPN: net, Tailscale: net, Telemetry: telemetry, Outbound: traffic,
+             Bluetooth: device, Input: device, Displays: device, Audio: device, USB: device, Thunderbolt: device}
+
+# Used when `tailscale` is not on PATH.
+tailscale_app: /Applications/Tailscale.app/Contents/MacOS/Tailscale
+
+# HID usage page/usage → input device kind (hidutil list).
+input_kinds: {"1/6": Keyboard, "1/2": Mouse / trackpad, "1/5": Game controller, "1/4": Joystick, "13/5": Touch pad}
+
+# Well-known remote-screen protocols (local port → label).
+sharing_ports: {"5900": VNC screen sharing, "3283": Apple Remote Desktop, "3389": Remote Desktop (RDP)}
+
+# What counts as telemetry, analytics or crash reporting.
+telemetry:
+  # Case-insensitive regex fragments matched against remote host names.
+  hosts:
+    - telemetry
+    - analytic
+    - metrics?\.
+    - \bstats?\.
+    - crash
+    - sentry
+    - bugsnag
+    - datadog
+    - ddog
+    - segment\.(io|com)
+    - amplitude
+    - mixpanel
+    - newrelic
+    - nr-data
+    - honeycomb
+    - statsig
+    - launchdarkly
+    - posthog
+    - app-measurement
+    - google-analytics
+    - googletagmanager
+    - doubleclick
+    - firebaselogging
+    - crashlytics
+    - appcenter
+    - vortex\.data\.microsoft
+    - events\.data\.microsoft
+    - xp\.apple\.com
+    - (^|\.)diagnostics?\.
+    - (^|\.)events?\.
+    - (^|\.)log(s|ging)?\.
+    - otel
+    - otlp
+    - heap(analytics)?\.
+    - fullstory
+    - hotjar
+  processes: {analyticsd: Apple analytics, SubmitDiagInfo: Apple diagnostics upload,
+              diagnosticextensionsd: Apple diagnostics, osanalyticshelper: Apple analytics,
+              ReportCrash: crash reporter, CrashReporter: crash reporter}
+  ports: {"4317": OTLP gRPC, "4318": OTLP HTTP, "8125": StatsD, "8126": Datadog APM, "2003": Graphite}

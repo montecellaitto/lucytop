@@ -10,7 +10,7 @@ import lucy_config
 LUCYTOP = Path(__file__).resolve().with_name("lucytop.py")
 SECTIONS = ("all", "resources", "info", "docker", "access", "network", "storage", "apps")
 PANE_KEYS = ("Home", "T", "C", "B", "Rail", "Logs", "feed", "header")
-MAX_LINES = 5000
+MAX_LINES = lucy_config.get("limits.read_pane_lines")
 
 
 def _t(name):

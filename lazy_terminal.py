@@ -94,7 +94,7 @@ def inspect_local(name,cwd):
     return f"exit {run.returncode}\n"+text+("\n[truncated]" if len(raw)>9000 else "")
 
 
-LIMIT=512*1024
+LIMIT=lucy_config.get("limits.terminal_capture_kb")*1024
 def setting(env,path):
     """An environment override, else the value from config/lucytop.yaml."""
     return os.getenv(env) or lucy_config.get(path)

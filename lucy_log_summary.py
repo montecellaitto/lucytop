@@ -108,7 +108,7 @@ def attention(history):
     return list(active.values())
 
 
-RAW_KEEP = 5000
+RAW_KEEP = lucy_config.get("limits.log_lines_kept")
 
 
 class Summaries:

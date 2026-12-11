@@ -17,7 +17,8 @@ ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "read_pane", "lazy_feed",
     "focus", "zoom", "dashboard_key", "restart_pane"))
 MCP_JSON = json.dumps({"mcpServers": {"lucytop": {"command": sys.executable, "args": [str(HERE.with_name("lucy_mcp.py"))]}}})
-RESUME_WINDOW = 5
+# A resume that fails this quickly means the saved Claude session is gone; start a new one.
+RESUME_WINDOW = lucy_config.get("claude.resume_window")
 
 
 def persistent(key):
