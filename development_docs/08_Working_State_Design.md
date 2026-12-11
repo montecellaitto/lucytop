@@ -260,7 +260,7 @@ Data lives in `paths.data_dir`. `state.sqlite3` holds the state, activity and me
 |---|---|---|
 | 0 Baseline | Script counting Lucy Claude's discovery tool calls per request from transcripts; Lazy's checks per request from `baseline.sqlite3`; CPU of Home and Rail; size of what Lazy loads today | Numbers recorded here |
 | 1 Collection plane | Store with **all tables created up front**; collector login service (on, off, status); `StoreSamples` for Home and Rail; `snapshot`/`report` from the store; fallback with no collector | Tests pass; each job is collected by one process; Home and Rail look the same; MCP `snapshot` under 200 ms; everything works with the collector off |
-| 2 State summary and history | `history`/`changes`/`metrics`; summary spec, core and sections; `brief()`, `summary()`, `changes()`; Lazy switched to the summary; Connections as jobs | The summary core stays within budget; Lazy and Lucy Claude answer workbench questions without discovery commands |
+| 2 State summary and history | `history`/`changes`/`metrics`; summary spec, core and sections; `brief()`, `summary()`, `changes()`; Lazy switched to the summary; Connections, detail views and `--inspect` read the store (actions re-check live) | The summary core stays within budget; Lazy and Lucy Claude answer workbench questions without discovery commands |
 | 3 Activity journal | Journal and episodes from the dashboard, Lazy, Lucy Claude hooks and MCP | One timeline shows a mixed session correctly |
 | 4 Knowledge library | `knowledge/` files, recipe migration, memories with fading and reinforcement, FTS retrieval, `recall`/`remember`/`pin`/`forget` | An explicit memory is recalled in a later, unrelated session |
 | 5 Learning loops | Automatic memory proposals at episode end; tier 1 shortcuts; summary spec auto-tuning with validation and rollback | A repeated situation takes the shortcut with no model call; a tuning change applies and rolls back cleanly |
@@ -299,6 +299,31 @@ Data lives in `paths.data_dir`. `state.sqlite3` holds the state, activity and me
 7. Automatic memory proposals use the cheap `classify` model, capped by a daily budget.
 8. Embeddings are off by default; FTS5 plus structured matching comes first.
 9. Order of stages: summary and history (2) before the journal (3), because the summary removes most of the 20-second warm-up on its own.
+
+10. **macOS permissions.**
+    - The background login service doesn't inherit Terminal's privacy permissions (Location for the Wi-Fi name, Full Disk Access, and so on).
+    - Jobs that need them are tagged `needs: interactive` in config. They run in the dashboard-hosted collector while LucyTop is open. In the background, the store keeps their last value with its age.
+    - The user is never asked to grant permissions to a new identity. A signed helper is a later packaging question.
+    - "Home and Rail look the same" therefore holds while the dashboard is open.
+11. **Detail views and actions.**
+    - The detail views (explorer, services, network, docker) and `--inspect` move to the store in stage 2.
+    - Any action (kill, restart, Wi-Fi toggle, confirm) re-checks its target live, just before acting. An action never relies on a stored reading.
+12. **What "discovery command" means:**
+    - For Lucy Claude: a shell, file-read or search call, or an MCP look tool, that reads machine state rather than the user's project files, made before its first change or answer in that request.
+    - For Lazy: the CHECKs run per request.
+    - Measured as the 7-day median per request.
+    - Automatic rollback of a summary spec needs at least 30 requests under the new spec and a median at least 20% worse than under the previous one (both thresholds in config).
+13. **Remote probing (conservative).**
+    - LucyTop probes only the host of a pane currently running `ssh <host>`, and only while that session is open.
+    - It uses key or agent authentication with `BatchMode=yes`, so it never prompts and never stores passwords.
+    - The background service never opens SSH connections on its own.
+14. **Writers.**
+    - The store uses WAL with a busy timeout, and several processes write to it: the collector, the fallback collectors, the Lazy relay, Claude Code hooks, `lucy_mcp` and the summary builder.
+    - "Single collection" means one collector per host writes the state tables. It is not a single process for every table.
+15. **Journal vs. the catalog.**
+    - From stage 3, the journal is the record. Lazy's `catalog.sqlite3` trace keeps running alongside it until stage 4.
+    - In stage 4, `lazy_optimize` reads episodes from the journal and the catalog trace is retired. `baseline.sqlite3` timings stay as they are.
+16. **The runbook stays in Lucy Claude's launch prompt**, appended after the permanent context documents and the machine card. It is also indexed for `recall`. `runbook_save` is unchanged.
 
 ## 9. Left to the builder
 - Exact schemas, indexes and JSON encodings.
