@@ -1,0 +1,74 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+LucyTop is a macOS terminal dashboard (Python curses + tmux) with an AI shell (Lazy Terminal) and a LucyTop-aware Claude pane (Lucy Claude). Local git repo, no remote; work on `main` unless told otherwise.
+
+## Commands
+
+```sh
+python3 -m pytest -q                                   # full suite (~10s); run from the repo root
+python3 -m pytest -q tests/test_lucy_mcp.py -k confirm # one file / one test
+python3 lucytop.py                                     # start or reattach the main tmux layout
+python3 lucytop.py --snapshot resources                # read-only status (all|resources|info|docker|access|network|storage|apps|connections)
+python3 lucytop.py --inspect port:5432                 # linked records for a port or pid
+python3 lucytop.py --resize-main                       # re-fit the live layout (moves panes, restarts nothing)
+./lazy doctor | ./lazy route <line> | ./lazy           # standalone Lazy Terminal CLI (symlinked to ~/.local/bin/lazy)
+```
+
+- Needs Python 3.11+ with PyYAML (`requirements.txt`; `mcp` is needed for Lucy Claude's tools). Entry points call `lucy_python.ensure()` first, which re-execs under a suitable interpreter, so never import 3.11-only modules before it.
+- Swift helpers (`LucySensors.swift`, `LucyApps.swift`) are compiled on demand with `swiftc` into the data folder; there is no build step.
+- One timing-sensitive Lazy shell test is occasionally flaky; rerun before chasing it.
+
+## Never touch the live session
+
+The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, start a separate copy with `LUCYTOP_SOCKET=<name>` (it overrides `paths.tmux_socket`). Also give it a scratch `HOME`/`PATH` without `claude`, because the F4 pane resumes the user's real Claude conversation from `claude_sessions.json`. Never send keys to, kill or restart panes on `lucytop-main` unless asked.
+
+## Architecture
+
+- **Main layout** (`lucytop.py`): one tmux window. Pane ids are stored as session options `@lucy_<key>`, and titles as `@lucy_title`.
+
+  | Key | F-key | Pane | Started by |
+  |---|---|---|---|
+  | Home | F2 | Dashboard | `--overview --main-pane` |
+  | T | F3 | Connections | `--connections-pane` |
+  | C | F4 | Lucy Claude | `lucy_panes.py --launch C` |
+  | B | F5 | Lazy Terminal (with `feed` and `header` companion panes) | `--lazy` |
+  | Rail | F6 | Rail | `--rail` |
+  | Logs | F7 | System Logs | `--system-log-pane` |
+
+  - `main_page()` creates the layout. `restore_main()` repairs it on reattach: it finds panes by title and upgrades panes from older layouts once.
+  - `reflow_main()`, `size_main()` and `resize_current()` lay the panes out. A tmux resize hook calls `--resize-main`. Lazy creates its own feed and banner panes, and `rejoin_companions()` keeps them in Lazy's column.
+  - The dashboard panes are curses viewers. They decode SGR mouse sequences themselves in `read_key`.
+- **Dashboard** (`lucy_overview.py`): panels are defined in `config/lucytop.yaml` (`ui.panels`, `order`, `rail`, `center`). Their jobs resolve to functions in `lucy_metrics.py` and `lucy_storage.py` through `lucy_config.resolve`. Detail views live in `lucy_explorer.py`, `lucy_services.py`, `lucy_network.py` and `lucy_docker.py`. `lucy_layout.py` holds the text helpers (`fit`, `wrap`, `columns`). `@lucy_busy` marks an open sub-view, so keys forwarded from the rail aren't typed into it.
+- **Lazy Terminal** (`lazy_terminal.py`, `lazy_terminal.zsh`, `lazy_route.py`, `lazy` CLI):
+  - It's a real zsh, behind a Python relay, with a Python helper. `lazy_route.decide()` routes each line locally: run it, ask Lazy, write a command, or (when unsure) ask the Claude classifier.
+  - Requests go through `claude -p` with tools disabled, in stages: PLAN → CHECK → FINDING → NOTE / COMMAND / ASK. CHECK runs only allowlisted read-only checks (`CHECKS`). The model never executes anything; the user approves a drafted COMMAND with Enter.
+  - Helper exit codes drive the zsh side: 10 run natively, 0 review a draft, 1 done, 12 a question (Reply mode), 13 kept context after a timeout or failure.
+  - Conversations persist per slot (`lucytop` or `standalone`) under the data folder.
+- **Lucy Claude** (F4):
+  - `lucy_panes.py` launches Claude Code with three things:
+    - the `lucy_mcp.py` MCP server;
+    - branding from `claude.lucy`;
+    - a system prompt built from `config/prompts/lucytop_claude.yaml` with `config/lucy_runbook.md` (the operating book) appended.
+  - `ALLOWED` lists the tools that need no approval. `dashboard_confirm`, `lazy_request` and `run_tests` always ask the user.
+  - MCP tools never run arbitrary commands. While a y/n confirmation is on screen, `dashboard_key` and `dashboard_click` refuse `y` and clicks, and `Q` (quit) is never sent.
+- **Persistence**: data lives in `~/Library/Application Support/LucyTop/Lazy` (`paths.data_dir`):
+  - SQLite: `baseline.sqlite3` for timings, `catalog.sqlite3` for examples and advice;
+  - `Machine.md`, the reference built on launch;
+  - saved Claude session ids;
+  - Lazy conversations.
+
+  Files are kept 0600 through `lazy_baseline.private`.
+
+## Conventions
+
+- **Settings live in `config/`, not code.** This covers `config/lucytop.yaml`, `config/data/*.yaml` and `config/prompts/*.yaml`, all read through `lucy_config` (`get("a.b")`, `load()`, `prompt(name, **values)`, which is a `string.Template`, so a literal `$` must be written `$$`). Add any new tunable value there and list it in `config/README.md`.
+- **Security boundaries stay in code:**
+  - Lazy's `CHECKS` allowlist, the `claude_args` sandbox flags and the `SENSITIVE`/secret redaction;
+  - the MCP server command and Lucy Claude's `ALLOWED` list;
+  - the confirmation guard.
+- **Discover, don't hard-code:** hardware, sensors and devices are discovered at runtime (see the `lucy_connections.py` collectors). Never hard-code device names or paths.
+- **Operating book:** `config/lucy_runbook.md` records tool costs, keys per pane and recipes for operating LucyTop. Check it before working out how to drive the dashboard. Add a recipe whenever you learn something; Lucy Claude does the same through `runbook_save`.
+- **Style:** keep the existing dense code style. Make surgical fixes rather than rewriting large functions such as `overview()`.
+- **Docs:** planning and assessment docs are in `development_docs/`. The Lazy optimization and operator notes are in `LucyTop-Plan.md`.
