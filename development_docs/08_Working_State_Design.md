@@ -353,6 +353,25 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
   | AI wiring | Roles → profiles → provider and model, fallbacks, live availability, capabilities, usage per provider | Switch a role's provider or model, test a provider | Stage 3 |
   | Data & knowledge | Store size and tables, retention, journal, memories (strength, pin), recipes, summary-spec and overlay versions, context docs | Pin, forget, roll back a version, open a context doc in `$EDITOR` | Grows from stage 2 |
 
+- **Everything in it is modifiable** (owner, Dec 11: "things need to be modifiable from that second control panel"). The rule: anything the Control dashboard shows can be edited there, except the security boundaries, which are shown read-only with the reason. Concretely:
+
+  | What | Edits possible | Saved to |
+  |---|---|---|
+  | Settings (all of `config/lucytop.yaml`, `config/data/*.yaml`) | change, reset to default | personal overrides |
+  | Jobs | interval, state/metric, interactive, enable/disable | personal overrides |
+  | Dashboard panels | which panels show where, order | personal overrides |
+  | Prompts | edit a base prompt (as a personal override), edit/remove tuned overlays, diff against the default | `<data_dir>/prompts/` overrides; `knowledge/prompts/` overlays |
+  | AI wiring | role → provider/model, fallbacks, add/remove a provider endpoint, budgets, test a provider | personal overrides |
+  | Tasks | create, edit, enable/disable, schedule, budget, run now, cancel | personal overrides (definitions) · store (runs) |
+  | Collector / service | on/off, floor cadence, retention | service + personal overrides |
+  | Memories | edit, pin, forget, add, confirm/reject | store |
+  | Recipes, skills, intent map | edit, add, delete, promote/demote | `knowledge/` files |
+  | Context docs and user profile | edit in `$EDITOR` or in place | `knowledge/context/` |
+  | Summary spec and versions | edit, activate, roll back | store versions + `knowledge/summary_spec.yaml` |
+  | Data | retention, purge a table or a date range (with confirmation), export | store |
+
+- **Every edit is validated, takes effect live or says "restart needed", and is undoable.** There's an edit history with undo, and reset to default.
+- **Edits are recorded in the journal** as source `control`.
 - **Personal overrides** (owner decision): edits go to `<data_dir>/settings.yaml`, never to the repo.
   - `lucy_config.get()` deep-merges it over `config/lucytop.yaml` and `config/data/*.yaml`.
   - The repo files stay as clean defaults, so the same defaults work on any computer.
