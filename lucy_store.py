@@ -1,0 +1,220 @@
+"""The shared state store (state.sqlite3): latest readings, demand, heartbeats and the later-stage tables."""
+import json
+import os
+import socket
+import sqlite3
+import time
+from contextlib import closing, contextmanager
+from pathlib import Path
+from typing import NamedTuple
+
+import lucy_config
+import lucy_secrets
+from lazy_baseline import private
+
+SCHEMA_VERSION = 1
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS hosts(id TEXT PRIMARY KEY, name TEXT, kind TEXT, platform TEXT, last_seen REAL);
+CREATE TABLE IF NOT EXISTS latest(host TEXT, job TEXT, collected_at REAL, expires_at REAL, rows TEXT, extra TEXT,
+  error TEXT, source TEXT, PRIMARY KEY(host,job));
+CREATE TABLE IF NOT EXISTS history(host TEXT, job TEXT, at REAL, hash TEXT, rows TEXT, extra TEXT);
+CREATE TABLE IF NOT EXISTS changes(host TEXT, job TEXT, at REAL, kind TEXT, label TEXT, before TEXT, after TEXT);
+CREATE TABLE IF NOT EXISTS metrics(host TEXT, job TEXT, label TEXT, minute INTEGER, min REAL, avg REAL, max REAL);
+CREATE TABLE IF NOT EXISTS demand(reader TEXT, host TEXT, job TEXT, until REAL, PRIMARY KEY(reader,host,job));
+CREATE TABLE IF NOT EXISTS heartbeat(host TEXT, scope TEXT, pid INTEGER, at REAL, PRIMARY KEY(host,scope));
+CREATE TABLE IF NOT EXISTS cursors(client TEXT, host TEXT, last_change REAL, PRIMARY KEY(client,host));
+CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY, at REAL, host TEXT, source TEXT, kind TEXT, episode TEXT,
+  text TEXT, refs TEXT);
+CREATE TABLE IF NOT EXISTS episodes(id TEXT PRIMARY KEY, started REAL, ended REAL, host TEXT, source TEXT, summary TEXT);
+CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, host TEXT, situation_signals TEXT, situation_text TEXT,
+  action TEXT, effect TEXT, sources TEXT, created REAL, last_used REAL, uses INTEGER, successes INTEGER, failures INTEGER,
+  explicit INTEGER, pinned INTEGER, strength REAL, half_life REAL, maturity TEXT, status TEXT, supersedes TEXT);
+CREATE TABLE IF NOT EXISTS versions(kind TEXT, version TEXT, created REAL, body TEXT, active INTEGER, metrics TEXT);
+CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, name TEXT, state TEXT, created REAL, started REAL, ended REAL,
+  input TEXT, output TEXT, error TEXT);
+CREATE TABLE IF NOT EXISTS llm_calls(id INTEGER PRIMARY KEY, at REAL, role TEXT, provider TEXT, model TEXT, ms REAL,
+  in_bytes INTEGER, out_bytes INTEGER, outcome TEXT, task TEXT);
+CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(kind, ref, text);
+CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY, kind TEXT, ref TEXT, host TEXT, at REAL, text TEXT, meta TEXT);
+CREATE TABLE IF NOT EXISTS chunks(doc TEXT, seq INTEGER, text TEXT, PRIMARY KEY(doc,seq));
+CREATE TABLE IF NOT EXISTS vectors(kind TEXT, ref TEXT, model TEXT, dim INTEGER, vec BLOB, PRIMARY KEY(kind,ref,model));
+CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, topic TEXT, source TEXT, payload TEXT);
+CREATE INDEX IF NOT EXISTS history_host_job_at ON history(host,job,at);
+CREATE INDEX IF NOT EXISTS changes_host_at ON changes(host,at);
+CREATE INDEX IF NOT EXISTS journal_at ON journal(at);
+"""
+
+
+class ExitRows(list):
+    """Rows of the exit_log job plus the exits already seen (so a restart does not repeat them)."""
+    def __init__(self, rows=()):
+        super().__init__(rows)
+        self.exit_seen = {}
+
+
+class Reading(NamedTuple):
+    job: str
+    rows: list
+    collected_at: float
+    expires_at: float
+    error: str | None
+    source: str
+
+
+def path():
+    return lucy_config.data_dir()/"state.sqlite3"
+
+
+def local_host():
+    return socket.gethostname()
+
+
+def _open(file):
+    db = sqlite3.connect(file, timeout=lucy_config.get("collector.busy_timeout_ms")/1000)
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute(f"PRAGMA busy_timeout={int(lucy_config.get('collector.busy_timeout_ms'))}")
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc):
+                raise
+            time.sleep(.03)
+            db.execute("PRAGMA journal_mode=WAL")
+        db.executescript(SCHEMA)
+        db.execute("INSERT OR IGNORE INTO meta VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+        db.commit()
+        return db
+    except BaseException:
+        db.close()
+        raise
+
+
+@contextmanager
+def connect():
+    file = path()
+    root = file.parent
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077 or file.is_symlink():
+        raise PermissionError("Expected private LucyTop data directory")
+    private(file)
+    try:
+        db = _open(file)
+    except sqlite3.DatabaseError as exc:
+        if isinstance(exc, sqlite3.OperationalError) and "not a database" not in str(exc) and "malformed" not in str(exc):
+            raise
+        # Keep the damaged file for inspection and start a fresh store.
+        file.rename(file.with_name(f"{file.name}.corrupt-{int(time.time())}"))
+        for ext in ("-wal", "-shm"):
+            file.with_name(file.name+ext).unlink(missing_ok=True)
+        private(file)
+        db = _open(file)
+    with closing(db):
+        with db:
+            yield db
+    private(file)
+
+
+def _classes():
+    import lucy_apps
+    import lucy_metrics
+    return {"WorkloadRows": lucy_metrics.WorkloadRows, "Inventory": lucy_apps.Inventory, "ExitRows": ExitRows}
+
+
+_ATTRS = ("usage", "apps", "partial", "procs", "exit_seen")
+
+
+def encode(rows):
+    name = type(rows).__name__
+    extra = None
+    if name in ("WorkloadRows", "Inventory", "ExitRows"):
+        extra = json.dumps({"cls": name, **{a: getattr(rows, a) for a in _ATTRS if hasattr(rows, a)}}, default=str)
+    return json.dumps(list(rows), default=str), extra
+
+
+def decode(rows_json, extra_json):
+    rows = json.loads(rows_json)
+    if not extra_json:
+        return rows
+    extra = json.loads(extra_json)
+    cls = _classes()[extra.pop("cls")]
+    out = cls() if cls.__name__ == "WorkloadRows" else cls(rows)
+    if cls.__name__ == "WorkloadRows":
+        out.extend(rows)
+    for key, value in extra.items():
+        setattr(out, key, value)
+    return out
+
+
+def mask(value):
+    if isinstance(value, str):
+        return lucy_secrets.clean(value)
+    if isinstance(value, (list, tuple)):
+        return [mask(v) for v in value]
+    if isinstance(value, dict):
+        return {k: mask(v) for k, v in value.items()}
+    return value
+
+
+def write(db, host, job, rows, interval, error=None, source="collector"):
+    rows_json, extra_json = encode(rows)
+    rows_json = json.dumps(mask(json.loads(rows_json)))
+    if extra_json:
+        extra_json = json.dumps(mask(json.loads(extra_json)))
+    now = time.time()
+    db.execute("INSERT OR REPLACE INTO latest VALUES(?,?,?,?,?,?,?,?)",
+               (host, job, now, now+interval, rows_json, extra_json, None if error is None else lucy_secrets.clean(error), source))
+
+
+def read(db, host, jobs):
+    jobs = list(jobs)
+    if not jobs:
+        return {}
+    marks = ",".join("?"*len(jobs))
+    out = {}
+    for r in db.execute(f"SELECT * FROM latest WHERE host=? AND job IN ({marks})", (host, *jobs)):
+        out[r["job"]] = Reading(r["job"], decode(r["rows"], r["extra"]), r["collected_at"], r["expires_at"], r["error"], r["source"])
+    return out
+
+
+def want(db, reader, host, jobs, ttl):
+    until = time.time()+ttl
+    db.executemany("INSERT OR REPLACE INTO demand VALUES(?,?,?,?)", [(reader, host, job, until) for job in jobs])
+
+
+def wanted(db, host, now):
+    return {r[0] for r in db.execute("SELECT DISTINCT job FROM demand WHERE host=? AND until>? AND job!='*'", (host, now))}
+
+
+def want_now(db, host):
+    db.execute("INSERT OR REPLACE INTO demand VALUES('refresh',?,'*',?)", (host, time.time()))
+
+
+def take_refresh(db, host):
+    return db.execute("DELETE FROM demand WHERE host=? AND job='*'", (host,)).rowcount > 0
+
+
+def beat(db, host, pid, scope):
+    db.execute("INSERT OR REPLACE INTO heartbeat VALUES(?,?,?,?)", (host, scope, pid, time.time()))
+
+
+def alive(db, host, max_age, scope="all"):
+    sql, args = "SELECT 1 FROM heartbeat WHERE host=? AND at>=?", [host, time.time()-max_age]
+    if scope != "all":
+        sql, args = sql+" AND scope=?", args+[scope]
+    return db.execute(sql, args).fetchone() is not None
+
+
+def publish(db, topic, source, payload):
+    limit = int(lucy_config.get("collector.event_bytes"))
+    text = json.dumps(mask(payload))
+    if len(text.encode()) > limit:
+        keep = text[:limit]
+        while True:
+            text = json.dumps({"truncated": keep})
+            if len(text.encode()) <= limit:
+                break
+            keep = keep[:max(0, len(keep)-max(1, len(text.encode())-limit))]
+    return db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (time.time(), topic, source, text)).lastrowid

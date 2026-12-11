@@ -97,6 +97,18 @@ ui:
     clear: "clear"
     sort: "s"
     reverse: "d"
+collector:
+  background: true            # always-on login service; `lucytop.py --collector off` turns it off
+  label: io.lucytop.collector # service label; LUCYTOP_COLLECTOR_LABEL overrides (tests)
+  floor_seconds: 300          # cadence for unwatched state jobs
+  demand_ttl: 10              # seconds a reader's demand stays valid
+  stale_factor: 2             # a reading older than stale_factor x interval is stale
+  start_grace: 5              # seconds a reader waits for a collector before starting one
+  busy_timeout_ms: 2000
+  event_bytes: 4096           # largest event payload kept in the events table
+  viewers: store              # store | local  (local = old per-pane Samples, rollback switch)
+  metric: [cpu, memory, gpu, activity, workloads]   # all other jobs are state jobs
+  interactive: []             # jobs needing Terminal's privacy permissions (filled in Task 8)
 panes:
   Home: {persistent: false}
   T: {persistent: false}   # F3 Connections
