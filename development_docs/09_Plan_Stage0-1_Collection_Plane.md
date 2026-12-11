@@ -2,7 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every agent also follows `development_docs/11_Agent_Development_Framework.md`.
 
-**Goal:** Measure today's orientation cost, then replace per-pane collection with one collector writing a shared SQLite store that Home, Rail, `--snapshot` and Lucy's MCP tools read.
+**Goal:** Measure today's orientation cost, then:
+- replace per-pane collection with one collector writing a shared SQLite store that Home, Rail, `--snapshot` and Lucy's MCP tools read;
+- add the LucyTop Control dashboard (F8), with personal overrides for settings and prompts.
 
 **Architecture:**
 - One collector (`lucy_collector.py`) runs the existing `lucy_metrics` jobs at demand-driven cadence and writes `state.sqlite3` (`lucy_store.py`).
@@ -333,6 +335,133 @@ collector:
   5. `python3 lucytop.py --collector off`. Afterwards the plist is gone, `launchctl print gui/$(id -u)/io.lucytop.collector.test` fails, and `collector.off` exists.
   6. **CPU.** Run `python3 lucy_measure.py baseline --seconds 300` with the layout running, using the scratch socket. Record collector + Home + Rail CPU next to the stage 0 figure in design 08 §6. If it's higher, stop and report; don't continue.
 - [ ] **Step 6:** Commit with `feat: LucyTop keeps one collector alive; docs`.
+
+### Task 9: Personal overrides and the settings schema
+
+**Files:**
+- Modify:
+  - `lucy_config.py`: overrides merge for `load()`, plus prompt overrides in `prompt()`.
+  - `lucy_mcp.py`: add the `setting` tool. It is **not** added to `lucy_panes.ALLOWED`.
+  - `config/README.md`.
+- Create: `lucy_settings.py`, `config/schema.yaml`
+- Test: `tests/test_lucy_settings.py`, `tests/test_lucy_config.py`
+
+**Interfaces:**
+- **Override file:** `<data_dir>/settings.yaml` is keyed by config relpath, for example:
+
+  ```yaml
+  {"lucytop.yaml": {collector: {floor_seconds: 120}}, "data/connections.yaml": {...}}
+  ```
+
+- **Base vs. effective config:**
+  - `lucy_config.load(relpath)` returns the base YAML deep-merged with `overrides().get(relpath.removeprefix("config/"), {})`. Dicts merge; anything else is replaced.
+  - `lucy_config.base(relpath)` returns the unmerged repo YAML.
+  - `data_dir()` is resolved from the **base** `paths.data_dir`, which avoids recursion; `paths.*` isn't overridable.
+- **Prompts:** `lucy_config.prompt(name, **values)` uses `<data_dir>/prompts/<name>.yaml` when it exists. `prompt_layers(name) -> dict` returns `{"base": str, "yours": str | None, "effective": str}`.
+- **`lucy_settings` produces:**
+  - `schema() -> dict`, loaded from `config/schema.yaml` and keyed `"<relpath>:<dotted.path>"`. Each entry is `{type: int|float|bool|str|choice|list, min?, max?, choices?, desc, apply: live|restart}`. A key in the form `"lucytop.yaml:intervals.jobs.*"` covers every child.
+  - `entries() -> list[dict]`: every leaf of every config file, as `{key, file, path, default, yours, effective, editable, desc, apply}`. A leaf is `editable` only if the schema covers it.
+  - `validate(key: str, value) -> object`: coerces the value or raises `ValueError` with a reason.
+  - `set_value(key: str, value) -> dict`: validates, writes the override atomically (0600), records a `versions` row with `kind="settings"` and the full overrides as the body, and records a journal row with `source="control"`.
+  - `reset(key: str) -> dict`: removes the override.
+  - `undo() -> dict | None`: restores the previous `settings` version.
+  - `set_prompt(name: str, text: str) -> None`: raises `ValueError` unless the set of `$placeholders` (`string.Template.get_identifiers`) equals the base set. Writes `<data_dir>/prompts/<name>.yaml` and records a `versions` row with `kind="prompt:<name>"`.
+  - `reset_prompt(name: str) -> None`.
+  - `prompt_versions(name: str) -> list[dict]`.
+- **MCP:** `setting(key: str, value: str)` calls `lucy_settings.set_value`, and returns the new effective value or the validation error.
+- **The schema** must cover at least `collector.*`, `intervals.jobs.*`, `intervals.default_refresh`, `ui.layout.*`, `ui.order`, `ui.rail`, `ui.center`, `lazy.timeouts.*`, `lazy.context.*`, `lazy.models.*`, `lazy.approve_delay` and `limits.*`. It takes its descriptions from `config/README.md`.
+
+- [ ] **Step 1: Write the failing tests** (temp `HOME`):
+  - `test_override_merges_over_base`: an override of `collector.floor_seconds: 120` makes `get("collector.floor_seconds") == 120`, and `base(...)` is still 300.
+  - `test_malformed_overrides_fall_back`: when `settings.yaml` contains `"::bad"`, `get()` returns the defaults and a warning goes to stderr. No exception is raised.
+  - `test_validate_rejects_out_of_range`: `floor_seconds` below its schema minimum → `ValueError`.
+  - `test_unschema_key_not_editable`: `set_value` on an uncovered key → `ValueError("not editable")`.
+  - `test_set_undo_reset_cycle`: after set A, then set B, `undo()` restores A and `reset()` restores the default. Two `versions` rows exist.
+  - `test_prompt_override_requires_same_placeholders`: removing `$checks` from `lazy_agent` → `ValueError`. With placeholders kept, `prompt("lazy_agent", …)` uses the override.
+  - `test_paths_not_overridable`.
+  - `test_mcp_setting_not_preallowed`: `"mcp__lucytop__setting"` isn't in `lucy_panes.ALLOWED`.
+  - `test_runtime_never_writes_repo_config`: after `set_value` and `set_prompt`, `git status --porcelain config/` is empty.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3:** Implement the changes. Keep `load()` cached, but key the overrides cache on the file's mtime so edits apply without a restart.
+- [ ] **Step 4:** Run the tests. Expected: PASS. Then run the full suite.
+- [ ] **Step 5:** Commit with `feat: personal overrides, settings schema, prompt overrides`.
+
+### Task 10: The Control window (F8)
+
+**Files:**
+- Modify: `lucytop.py`
+  - Add `control_page() -> None` and `control_command(kind: str) -> list[str]`.
+  - Add the F8 binding.
+  - Add a status-bar button `F8 Control`.
+  - `restore_main()` keeps an existing Control window.
+  - Add the argument `--control-pane {settings,services,prompts}`.
+- Create: `lucy_control.py` (Task 11 fills in the viewers; this task adds a stub view per kind that draws its title)
+- Test: `tests/test_lucy_main.py`
+
+**Interfaces:**
+- `control_page()` creates window `main:Control` if it's missing, with three panes:
+  - left top: Settings, about 60% of height;
+  - left bottom: Services;
+  - right: Context & Prompts, `ui.control.prompts_share` of the width (add to config and schema, default `0.45`).
+- Pane ids are stored as `@lucy_ctl_settings`, `@lucy_ctl_services` and `@lucy_ctl_prompts`. The titles are `Settings     F8`, `Services & Tasks` and `Context & Prompts`.
+- **F8** is bound to `control_page` (via `lucytop.py --control`, a hidden flag) and then `select-window -t main:Control`. **F2** still runs `select-window -t main:LucyTop`.
+- `lucy_control.view(screen, kind: str, read_key, back) -> None` is the entry point used by `--control-pane`.
+
+- [ ] **Step 1: Write the failing tests** (mock `main_call`):
+  - `test_control_page_creates_window_and_three_panes`.
+  - `test_control_page_idempotent`.
+  - `test_f8_binding_and_status_button`.
+  - `test_restore_main_keeps_control_window`.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3:** Implement the changes.
+- [ ] **Step 4:** Run the tests. Expected: PASS. Then run the full suite.
+- [ ] **Step 5:** Commit with `feat: LucyTop Control window on F8`.
+
+### Task 11: Settings, Services and Context & Prompts panes (stage 1 scope)
+
+**Files:**
+- Modify: `lucy_control.py`, `config/lucy_runbook.md` (add Control's keys to the panes table, plus the recipe "change a setting"), `CLAUDE.md` (Control window in the layout table).
+- Test: `tests/test_lucy_control.py`
+
+**Interfaces:**
+- Consumes:
+  - `lucy_settings.*` (Task 9);
+  - `lucy_service.status` and `install`/`remove`/`set_disabled` (Task 5);
+  - `lucy_store.read`, `wanted` and `want_now` (Task 3);
+  - `lucy_config.prompt_layers` (Task 9);
+  - `lucy_layout.fit`/`wrap`.
+- Produces pure render functions, which are tested without curses:
+  - `settings_lines(entries: list[dict], width: int, filter: str = "", selected: int = 0) -> list[str]`. Each row is `path  yours→ / default  [restart]`. A non-editable row shows `🔒` and, when selected, its reason.
+  - `services_lines(status: dict, readings: dict, watched: set[str], width: int) -> list[str]`. It shows collector state and the heartbeat age, and each job with its interval, last-collected age and "watched" mark.
+  - `prompt_lines(name: str, layers: dict, mode: str, width: int) -> list[str]`, where `mode` is one of `effective`, `base`, `yours` or `diff`. `diff` is a `difflib.unified_diff` of base against yours.
+- **Keys:**
+
+  | Pane | Keys |
+  |---|---|
+  | Settings | `↑↓` move · `e`/Enter edit (inline input line; validation error shown in red, value kept) · `r` reset (asks `⚠ Reset <path>?`) · `u` undo · `/` filter · `Esc` clear |
+  | Services | `o` collector on/off (asks `⚠ Turn collector off?`) · `f` refresh now (`want_now`) |
+  | Context & Prompts | `↑↓` select prompt · `1` effective · `2` base · `3` yours · `4` diff · `e` edit yours in `$EDITOR` (curses suspended; on save `set_prompt`; a placeholder mismatch shows the error and keeps a temp copy) · `r` reset yours (asks) · `v` versions (Enter restores) |
+
+- Every view refreshes after an edit. A setting marked `apply: restart` shows `restart <pane> to apply`.
+
+- [ ] **Step 1: Write the failing tests**:
+  - `test_settings_lines_show_default_and_yours`: `floor_seconds` overridden to 120 shows `120` and `default 300`.
+  - `test_settings_lines_lock_uneditable`.
+  - `test_services_lines_ages_and_watched`.
+  - `test_prompt_lines_diff_mode`: the diff contains `-`/`+` lines for a changed sentence.
+  - `test_edit_flow_rejects_invalid_keeps_value`: driven with a fake `read_key`, an invalid value leaves the override file unchanged.
+  - `test_confirm_prompts_use_warning_form`: the off and reset confirmations match `lucy_mcp.CONFIRMING`.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3:** Implement the viewers in `lucy_control.py`, reusing `read_key`, the mouse decoding and the `lucy_layout` helpers the way `lucy_connections.view` does.
+- [ ] **Step 4:** Run the tests. Expected: PASS. Then run the full suite.
+- [ ] **Step 5: Harness check.** Use `LUCYTOP_SOCKET=lucytest` with a scratch `HOME`.
+  1. F8 opens Control, showing three titled panes.
+  2. Edit `collector.floor_seconds` to 120. Services shows the new cadence after the next step, and `<scratch HOME>/…/settings.yaml` has the override. `git status config/` is clean.
+  3. Edit `lazy_agent` and save it without `$checks`. It's refused with the reason. Saving with the placeholders intact makes `4` diff show the change.
+  4. F2 returns to the computer dashboard.
+
+  Quote the pane captures.
+- [ ] **Step 6:** Commit with `feat: Control panes for settings, services and prompts`.
 
 ---
 
