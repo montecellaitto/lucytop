@@ -72,6 +72,22 @@ Owner, Dec 11 (scope): "i would have lucy claude be the base but not everything 
 - **Machine context is used only when it's relevant.** Some work isn't on or about this computer.
 - **Code finding:** only `lucy_connections.sensors_probe` branches by platform. About 14 files call macOS tools directly (launchctl, scutil, networksetup, system_profiler, ioreg, vm_stat, pmset, Swift helpers). Laying over any host needs a platform layer underneath the store; psutil covers the common part on macOS, Linux and Windows.
 
+Owner, Dec 11: "its could be coding a project or application and this machine just the machine its being done on"
+- **One host is enough.** No multi-host state is needed now, but nothing should rule it out later.
+- **During project work, the machine is the workbench.** Lucy Claude needs a short "where you're working" view: installed toolchains and runtimes, ports in use, Docker state, disk space, and what's running. It doesn't need the full machine state.
+
+Approaches laid out Dec 11 (awaiting the owner's pick):
+- **A. Shared state service** (recommended):
+  - One LucyTop collector process, with platform adapters underneath (psutil for the common part, OS-specific adapters for the rest).
+  - It writes a single SQLite store with ages and history.
+  - The panes, Lazy and Lucy Claude only read it. Lucy Claude gets a briefing at startup and pulls more through MCP.
+- **B. Write-through cache:**
+  - Each pane keeps its own collectors but also writes what it collects into the shared store, and Lucy Claude reads the store first.
+  - Least disruption, but collection is still duplicated, nobody owns freshness, and the platform layer is deferred.
+- **C. Briefing only:**
+  - A periodic machine brief (an expanded `Machine.md` plus recent changes) is injected into Lucy Claude.
+  - Cheapest and fastest payoff, but it isn't unified and doesn't make LucyTop the control plane.
+
 Further points from the full transcript (still the assistant's ideas there, not decisions):
 - **Define each capability once.** A single registry would produce the CLI command, the TUI action, the LLM tool and the permission rule. LucyTop has three separate lists today: Lucy Claude's MCP tools, Lazy's `CHECKS`, and the dashboard keys.
 - **Known path vs. unknown path.** A known operation runs directly with no LLM. An unknown one uses the LLM once, then is kept as a reusable, machine-readable recipe. Recipes mature in stages: discovered → tested → validated → established, and are invalidated when the app changes.
