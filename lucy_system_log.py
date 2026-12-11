@@ -13,6 +13,7 @@ import lucy_config
 from lucy_config import load
 
 LOGS = load("config/data/system_logs.yaml")
+from lucy_layout import fit
 
 
 def log_roots():
@@ -249,21 +250,21 @@ def view(screen, read_key, return_focus=None, summarize=False):
             def put(y, text, style=0):
                 if 0 <= y < height and width > 1:
                     try:
-                        screen.addnstr(y, 0, text, width - 1, style)
+                        screen.addnstr(y, 0, fit(text, width - 1), width - 1, style)
                     except curses.error:
                         pass
             if top:
                 put(1, "Current state" + (" · Claude off" if not summaries.enabled else ""), yellow | curses.A_BOLD)
                 for i,line in enumerate(overview_lines[overview_offset:overview_offset+top-2]):
                     put(i+2,line,yellow)
-            put(top, f"Log feed   {state}", curses.A_REVERSE)
+            put(top, f"Log feed   {state}"+(f"   →+{horizontal}" if horizontal else ""), curses.A_REVERSE)
             for i, line in enumerate(list(rows)[start-oldest:start-oldest+count]):
                 put(top+i+1, line[horizontal:])
             if not rows:
                 put(top+1, "No events received." if ended else "Waiting for system events…")
             summary_max = 0
             if summaries and split < height-1:
-                put(split,f"Claude summaries   {summaries.status}   {summaries.pending} pending",curses.A_REVERSE)
+                put(split,f"Claude summaries   {summaries.status}   {summaries.pending} pending"+(f"   →+{summary_horizontal}" if summary_horizontal else ""),curses.A_REVERSE)
                 records = list(summaries.history)
                 capacity = max(0,height-split-2)
                 summary_max = max(0,len(records)-capacity)
@@ -351,7 +352,8 @@ def view(screen, read_key, return_focus=None, summarize=False):
                     cursor = min(len(items)-1,max(0,cursor+{curses.KEY_UP:-1,curses.KEY_DOWN:1,
                                  curses.KEY_PPAGE:-visible,curses.KEY_NPAGE:visible}.get(key,0)))
                 continue
-            if key in ("q","Q","\x1b"):
+            # Esc, q and Backspace go back; L closes the log view it opened.
+            if key in ("q","Q","\x1b",curses.KEY_BACKSPACE,"\x7f","\b") or (key=="L" and not return_focus):
                 if return_focus:
                     return_focus()
                     continue
@@ -388,7 +390,9 @@ def view(screen, read_key, return_focus=None, summarize=False):
             elif key == " ":
                 first = start if first is None else None
             elif key in (curses.KEY_LEFT,curses.KEY_RIGHT):
-                horizontal = max(0, horizontal + (16 if key==curses.KEY_RIGHT else -16))
+                shown = list(rows)[start-oldest:start-oldest+count]
+                widest = max((len(line) for line in shown),default=0)
+                horizontal = min(max(0,widest-width+2), max(0, horizontal + (16 if key==curses.KEY_RIGHT else -16)))
             else:
                 move = {curses.KEY_UP:-1,curses.KEY_DOWN:1,curses.KEY_PPAGE:-count,curses.KEY_NPAGE:count}.get(key,0)
                 if isinstance(key,tuple) and key[1] in (64,65):

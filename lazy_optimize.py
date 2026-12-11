@@ -148,7 +148,7 @@ def display(version,state,result):
 def operate(args,folder):
     with catalog.store() as db:
         setup(db)
-    with (baseline.database().parent/"optimize.lock").open("a") as lock:
+    with baseline.private(baseline.database().parent/"optimize.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if not args or args==["sage"]:
             return generate("sage" if args else "recipes",folder)

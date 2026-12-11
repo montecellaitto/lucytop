@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""lazy — Lazy Terminal on its own, outside LucyTop.
+
+A real zsh where commands run directly and plain-English requests go to Claude,
+which investigates with read-only checks and drafts commands for you to review.
+Nothing Claude drafts runs until you press Enter on it.
+"""
+import os
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from lucy_python import ensure  # noqa: E402  (must run before 3.11-only modules load)
+
+ensure(__file__)
+
+import argparse  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+VERSION = "0.2.0"
+import lucy_config  # noqa: E402
+
+DATA = lucy_config.data_dir()
+
+
+def start(args):
+    if os.environ.get("LUCY_SESSION"):
+        print("Already inside Lazy Terminal. Use lazy on / lazy off here.", file=sys.stderr)
+        return 1
+    if args.directory:
+        try:
+            os.chdir(os.path.expanduser(args.directory))
+        except OSError as exc:
+            print(f"Cannot open {args.directory}: {exc.strerror}", file=sys.stderr)
+            return 1
+    # Never act on LucyTop's own tmux session from a standalone shell.
+    for key in ("LUCY_DASHBOARD", "LUCY_HEADER", "LUCY_STANDALONE"):
+        os.environ.pop(key, None)
+    if args.no_tmux:
+        os.environ["LUCY_STANDALONE"] = "1"
+    from lucy_account import use_invoking_account
+    use_invoking_account()
+    import lazy_terminal
+    return lazy_terminal.main()
+
+
+def first_word_kind(line):
+    import shlex
+    try:
+        word = shlex.split(line)[0]
+    except (ValueError, IndexError):
+        return ""
+    env = dict(os.environ)
+    if env.get("LUCY_ORIGINAL_DOTDIR"):  # inside a Lazy shell, read the user's own zshrc
+        env["ZDOTDIR"] = env["LUCY_ORIGINAL_DOTDIR"]
+    try:
+        result = subprocess.run(["/bin/zsh", "-ic", 'whence -w -- "$1"', "lazy", word], env=env,
+                                capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    lines = [l for l in result.stdout.splitlines() if l.startswith(word + ": ")]
+    return lines[-1].rpartition(": ")[2] if lines else ""
+
+
+def route(args):
+    from lazy_route import decide
+    line = " ".join(args.line)
+    if not line.strip():
+        print("Usage: lazy route <line>", file=sys.stderr)
+        return 2
+    kind = first_word_kind(line)
+    choice, reason = decide(line, kind, os.getcwd())
+    meaning = {"run": "runs in zsh as typed",
+               "ask": "goes to Lazy as a request",
+               "write": "Lazy drafts a command for you to edit",
+               "unsure": "Claude decides (ambiguous)"}[choice]
+    print(f"{choice:7} {meaning}\n        reason: {reason}" + (f"   first word: {kind}" if kind else ""))
+    return 0
+
+
+def doctor(_args):
+    rows = []
+    ok = True
+    rows.append(("Python", f"{sys.version.split()[0]}  {sys.executable}"))
+    claude = shutil.which("claude") or shutil.which("claude", path=str(Path.home() / ".local/bin"))
+    rows.append(("Claude CLI", claude or "MISSING: requests cannot be answered"))
+    ok &= bool(claude)
+    tmux = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin")
+    rows.append(("tmux", tmux or "missing (lazy runs without a header pane)"))
+    if DATA.exists():
+        mode = DATA.stat().st_mode & 0o777
+        private = not mode & 0o077
+        rows.append(("Data folder", f"{DATA}  {oct(mode)[2:]}" + ("" if private else "  NOT PRIVATE")))
+        ok &= private
+        loose = [p.name for p in DATA.iterdir() if p.is_file() and p.stat().st_mode & 0o077]
+        if loose:
+            rows.append(("Readable by others", ", ".join(sorted(loose))))
+        machine = DATA / "Machine.md"
+        rows.append(("Machine.md", f"{machine.stat().st_size // 1024} KB" if machine.exists() else "not built yet (lazy machine refresh)"))
+        memory = DATA / "conversations"
+        saved = sorted(p.stem for p in memory.glob("*.json")) if memory.exists() else []
+        rows.append(("Saved context", ", ".join(saved) or "none"))
+    else:
+        rows.append(("Data folder", f"{DATA} (created on first use)"))
+    for key in ("LAZY_MODEL", "LAZY_CLASSIFY_MODEL", "LAZY_CALL_TIMEOUT", "LAZY_TIMEOUT"):
+        if os.environ.get(key):
+            rows.append((key, os.environ[key]))
+    width = max(len(k) for k, _ in rows)
+    print("\n".join(f"{k:<{width}}  {v}" for k, v in rows))
+    return 0 if ok else 1
+
+
+def machine(args):
+    action = args.action
+    target = DATA / "Machine.md"
+    if action == "show":
+        if not target.exists():
+            print("No machine reference yet. Run: lazy machine refresh", file=sys.stderr)
+            return 1
+        return subprocess.call(["less", str(target)]) if sys.stdout.isatty() else print(target.read_text()) or 0
+    if action != "refresh":
+        print("Usage: lazy machine [refresh | show]", file=sys.stderr)
+        return 2
+    import lazy_machine
+    print("Machine reference saved to", lazy_machine.build())
+    return 0
+
+
+def catalog(args):
+    import lazy_baseline
+    import lazy_catalog
+    try:
+        print(lazy_catalog.report(args.rest))
+    except (OSError, lazy_baseline.sqlite3.Error) as exc:
+        print("Catalog unavailable:", exc, file=sys.stderr)
+        return 1
+    return 0
+
+
+def timings(args):
+    import lazy_baseline
+    action = "summary" if args.rest[:1] == ["summary"] else "latest"
+    try:
+        print(lazy_baseline.report("", action))
+    except (OSError, lazy_baseline.sqlite3.Error) as exc:
+        print("Timings unavailable:", exc, file=sys.stderr)
+        return 1
+    return 0
+
+
+def clear(_args):
+    removed = [p.stem for p in (DATA / "conversations").glob("*.json")] if (DATA / "conversations").exists() else []
+    for name in removed:
+        (DATA / "conversations" / f"{name}.json").unlink(missing_ok=True)
+    print("Saved conversations cleared." if removed else "No saved conversations.")
+    return 0
+
+
+def parser():
+    p = argparse.ArgumentParser(
+        prog="lazy", description=__doc__.split("\n\n")[1].replace("\n", " "),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""in the shell:
+  ls -la              runs directly (commands are recognised locally, instantly)
+  why is port 5432 busy?        goes to Lazy
+  ? <anything>        always goes to Lazy
+  ?? <task>           Lazy writes a command into the prompt for you to edit
+  Alt-Enter           run the line exactly as typed
+  Ctrl-G              forget the conversation   Ctrl-L  activity feed
+  lazy off / lazy on  stop / resume sending lines to Lazy
+
+environment:
+  LAZY_MODEL            model for answers (default: Claude Code's default)
+  LAZY_CLASSIFY_MODEL   model for the rare ambiguous-line check (default: haiku)
+  LAZY_CALL_TIMEOUT     seconds before one slow call is retried (default 50)
+  LAZY_TIMEOUT          seconds per request in total (default 120)
+  LUCY_PYTHON           Python 3.11+ to use if the default python3 is older""")
+    p.add_argument("--version", action="version", version=f"lazy {VERSION}")
+    p.add_argument("-C", "--directory", metavar="DIR", help="start in DIR instead of the current folder")
+    p.add_argument("--no-tmux", action="store_true", help="run in this terminal without the private tmux and header")
+    sub = p.add_subparsers(dest="command", metavar="command")
+    r = sub.add_parser("route", help="show how a line would be handled, without running it")
+    r.add_argument("line", nargs=argparse.REMAINDER)
+    sub.add_parser("doctor", help="check Python, Claude CLI, tmux and the data folder")
+    m = sub.add_parser("machine", help="rebuild or show the machine reference Lazy consults")
+    m.add_argument("action", nargs="?", choices=["refresh", "show"], default="refresh")
+    c = sub.add_parser("catalog", help="list past requests: [advice | ID | delete ID]")
+    c.add_argument("rest", nargs=argparse.REMAINDER)
+    t = sub.add_parser("timings", help="latency of the latest request, or 'summary'")
+    t.add_argument("rest", nargs=argparse.REMAINDER)
+    sub.add_parser("clear", help="forget saved conversations (same as Ctrl-G in every shell)")
+    return p
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    handler = {"route": route, "doctor": doctor, "machine": machine, "catalog": catalog,
+               "timings": timings, "clear": clear}.get(args.command, start)
+    try:
+        return handler(args)
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

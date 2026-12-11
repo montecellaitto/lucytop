@@ -14,6 +14,12 @@ limits:
   checks_per_round: 4
   rounds: 4
   checks_total: 8
+lazy:
+  # Environment variables LAZY_MODEL, LAZY_CLASSIFY_MODEL, LAZY_CALL_TIMEOUT and LAZY_TIMEOUT override these.
+  models: {answer: null, classify: haiku}
+  timeouts: {call: 50, total: 120}
+  context: {keep_hours: 4, question_minutes: 30, selection_minutes: 5}
+  approve_delay: 0.35
 intervals:
   default_refresh: 2
   jobs:
@@ -38,6 +44,8 @@ intervals:
     bundle_sizes: 900
     docker_usage: 120
 ui:
+  layout: {rail_min: 22}
+  status_drop_narrow: [detach, V, R, P, I, H, D]
   panels:
     resources: {title: "Compute & processes", short: Compute, jobs: [cpu, memory, gpu, workloads]}
     info: {title: "Machine & versions", short: Machine, jobs: [hardware, power, network]}

@@ -1,0 +1,18 @@
+# Vocabulary the local router uses to tell a shell command from a request (lazy_route.py).
+# English filler words: two or more in a line make it a request, not a command.
+prose: >-
+  a an the my me i we you your our is are was were be been am it its it's this that these those
+  all every everything anything something any some each which what whats what's why how where when who
+  whose please can could should would will do does did don't doesnt doesn't isn't not
+  of for from with without about into onto to in on at by and or but if then than so just also
+  show tell list give get make help explain find out up down there here
+# Words that begin a question or request but are not commands themselves.
+question: how what why where when who whose can could should would is are does do did please explain tell show give help
+# A short reply to a pending conversation, never a command in that situation (case-insensitive regex).
+continuation: >-
+  ^(yes|no|yep|nope|ok(ay)?|sure|thanks|thank you|why\??|do it|go ahead|that one|this one|the (first|second|third|fourth|last|other) one|(first|second|third|last) one|both|neither|none|all of them|again|try again|retry|same|same thing|more|continue|cancel|never ?mind)[.!?]*$
+# Phrases asking for help writing a command (case-insensitive regex).
+write: >-
+  \b(how (do|can|would|should) (i|we|you)|how to|what('?s| is) the command|command (to|for|that)|write (me )?a command|give me (a |the )?command|one-?liner|syntax (for|to))\b
+# Destructive commands: bare words after them get a second opinion.
+careful: rm rmdir mv cp dd kill killall pkill chmod chown chflags shutdown reboot halt launchctl diskutil defaults sudo truncate srm shred

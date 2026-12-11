@@ -21,3 +21,21 @@ class HeaderTests(unittest.TestCase):
             self.assertIn("-b",split)
             self.assertEqual(split[split.index("-t")+1],"%4")
             self.assertEqual(split[split.index("-l")+1],"18")
+
+
+class NarrowHeaderTests(unittest.TestCase):
+    def test_rows_fit_without_cutting_words(self):
+        strip=lambda r:re.sub(r"\033\[[0-9;]*m","",r)
+        vocabulary={"I/O"}
+        for mode in ("on","off","local"):
+            for height in range(4,19):
+                for width in (20,82):
+                    vocabulary.update(w for r in lazy_header.layout(width,height,mode) for w in strip(r).split())
+        for mode in ("on","off","local"):
+            for width in range(20,60):
+                for height in range(4,19):
+                    for row in lazy_header.layout(width,height,mode):
+                        text=strip(row)
+                        self.assertLessEqual(len(text),width,(width,height,text))
+                        for word in text.split():
+                            self.assertIn(word,vocabulary,(width,height,text))

@@ -12,7 +12,7 @@ import lucy_docker
 import lucy_apps
 import lazy_terminal
 import lucy_storage as disks
-from lucy_layout import columns, wrap
+from lucy_layout import columns, fit, wrap
 
 UI = lucy_config.get("ui")
 PANELS = {name:(p["title"],tuple(lucy_config.resolve(j) for j in p["jobs"])) for name,p in UI["panels"].items()}
@@ -336,7 +336,7 @@ def wrapped_rows(rows,width):
         if len(k)+len(text)+1<=width and "\n" not in text:
             result.append((k,text))
         else:
-            result.extend((part,"") for part in textwrap.wrap(k,width=max(1,width)))
+            result.extend((part,"") for part in (wrap(k,width) if k else []))
             result.extend(("",part) for part in wrap(text,width))
     return result
 
@@ -397,7 +397,54 @@ def pin_summary(root,rows,system=()):
                 "network":"TCP "+(", ".join(sorted(ports)) or ("none visible" if "TCP owners" in data else "unavailable"))}
 
 
+def fit_header(head,hint,w,clock="",back=True):
+    """Fit the title and key hints on one row: drop the clock, then trailing
+    hints. With back=True the first hint ("Esc back") outranks the title."""
+    def fits():
+        return len(head)+len(hint)+3<w
+    if not fits() and clock and head.endswith(clock):
+        head=head[:-len(clock)]
+    items=re.split(r"\s{2,}",hint.strip())
+    while not fits() and len(items)>1:
+        items.pop()
+        hint="  ".join(items)
+    if not fits() and back:
+        head=""
+    if len(hint)+2>=w or not fits():
+        hint=""
+    return head,hint
+
+
+HELP = [("LucyTop","? or Esc to close"),("Q","Quit LucyTop"),("1–7 / Tab","Select a panel"),
+        ("Enter / Z","Expand or restore"),("Esc / q","Back one level"),("Arrows / wheel","Scroll focused panel"),
+        ("P","Pause or resume all samples"),("R","Resume and refresh all"),
+        ("L","Live macOS system log"),("M","Raw ports, processes, services"),("D","Combined diagnostic report"),
+        ("I  /","Inspect  ·  search"),("H  [ ]","Process tree  ·  jump groups"),("V","Summary or verbose"),
+        ("T  C  B","Shell  ·  Claude Code  ·  btop"),("S","Reveal or hide serial"),
+        ("F  U","Pin in inspector  ·  clear pin"),("▸ › ▾","Expand  ·  open link  ·  collapse")]
+
+
+def help_lines(h,width):
+    """Aligned help rows; when the pane is too short, the last row says more is hidden."""
+    stop=max(len(k) for k,_ in HELP)+2
+    lines=[fit(k.ljust(stop)+v,width-2) for k,v in HELP]
+    room=max(1,h-1)
+    if len(lines)>room:
+        lines=lines[:room-1]+[f"… {len(lines)-room+1} more (enlarge pane)"]
+    return lines
+
+
+def mark_busy(busy):
+    """Publish on this pane whether a sub-view (inspector, logs, monitor) is open.
+    Keys forwarded from the rail or the status bar are only typed when it isn't."""
+    pane=os.environ.get("TMUX_PANE")
+    if pane:
+        m.optional("tmux","-L",lucy_config.tmux_socket(),"set-option","-p","-t",pane,
+                   *(("@lucy_busy","1") if busy else ("-u","@lucy_busy")))
+
+
 def overview(screen,args,read_key,open_view=None):
+    mark_busy(False)  # a killed sub-view may have left the flag set; respawn keeps pane options
     screen.keypad(False)
     screen.timeout(200)
     try:
@@ -422,6 +469,11 @@ def overview(screen,args,read_key,open_view=None):
     focus = list(PANELS).index(args.panel) if args.panel else visible[0]
     zoom = bool(args.panel)
     offsets = [0]*7
+    # Scroll positions kept separately for the grid and the zoomed panel.
+    kept = {False:[0]*7, True:[0]*7}
+    def rezoom(on):
+        kept[zoom]=list(offsets)
+        return list(kept[on])
     verbose = getattr(args,"verbose",False)
     reveal = paused = help_open = confirming = False
     notice = ""
@@ -452,25 +504,23 @@ def overview(screen,args,read_key,open_view=None):
             areas, buttons = {}, []
             compact = w<65
             status = "PAUSED" if paused else "LIVE"
-            head = f" LucyTop   {'Verbose' if verbose else 'Summary'}   {status}   {time.strftime('%H:%M:%S')}"
+            clock = "   "+time.strftime('%H:%M:%S')
+            head = f" LucyTop   {'Verbose' if verbose else 'Summary'}   {status}"+clock
             if rail:
                 head = (" Verbose " if verbose else " Summary ")+status
-            put(0,0,head,w-1,c.A_BOLD | colors[0])
-            hint = notice or ("▸ expand   › inspect   H tree   / find" if not zoom else "[ ] groups   Esc return   ↑↓ scroll")
+            hint = notice or ("▸ expand   › inspect   H tree   / find" if not zoom else "Esc back   ↑↓ scroll   [ ] groups")
             if zoom and focus==6 and not notice:
-                hint="[ ] move  o open  Esc back"
+                hint="Esc back  [ ] move  o open"
             if zoom and focus==2 and not notice:
-                hint="e Exited  n/b select  [ ] groups  Esc back"
+                hint="Esc back  e Exited  n/b select  [ ] groups"
             if zoom and list(PANELS)[focus]=="access" and not notice:
                 head=" 5 Users & services"
-                hint="a Activity  s Daemons  u Jobs  l Loaded  x Exits  [ ]"
-                if len(head)+len(hint)+3>=w:
-                    head=""
-                    hint="a Activity  s Daemons  u Jobs  l Loaded  x Exits"
-            if len(head)+len(hint)+3<w:
-                if zoom and list(PANELS)[focus]=="access":
-                    put(0,0," "*max(0,w-1),w-1)
-                    put(0,0,head,w-1,c.A_BOLD)
+                hint="Esc back  a Activity  s Daemons  u Jobs  l Loaded  x Exits  [ ]"
+            head,hint=fit_header(head,hint,w,clock if zoom else "",zoom)
+            if zoom and list(PANELS)[focus]=="access":
+                put(0,0," "*max(0,w-1),w-1)
+            put(0,0,head,w-1,c.A_BOLD | (0 if zoom and list(PANELS)[focus]=="access" else colors[0]))
+            if hint:
                 put(0,w-len(hint)-2,hint,len(hint),c.A_BOLD)
             pinned_ids=set()
             summaries={}
@@ -581,7 +631,7 @@ def overview(screen,args,read_key,open_view=None):
                         text = "█"*filled+"░"*(n-filled)+" "+text
                     parts = [text] if isinstance(val,float) and room>12 else cells[number]
                     if len(key)>keywidth:
-                        lines.extend((part,"") for part in textwrap.wrap(key,width=keywidth))
+                        lines.extend((part,"") for part in wrap(key,keywidth))
                         key=""
                     lines.extend((key if j==0 else "",s) for j,s in enumerate(parts))
                 if single and name=="resources":
@@ -609,8 +659,8 @@ def overview(screen,args,read_key,open_view=None):
                     if len(summary)>cw-6:
                         summary=summary[:max(1,cw-7)]+"…"
                     put(top+ch-1,left+2," "+summary+" ",cw-4,colors[2]|c.A_BOLD|c.A_REVERSE)
-                if len(lines)>capacity and (name not in summaries or cw>len(summaries[name])+22):
-                    count = f" {pos+1}–{pos+capacity}/{len(lines)} "
+                count = f" {pos+1}–{pos+capacity}/{len(lines)} "
+                if len(lines)>capacity and len(count)<=cw-4 and (name not in summaries or cw>len(summaries[name])+22):
                     put(top+ch-1,left+max(1,cw-2-len(count)),count,cw-2,edge)
                 for j in range(capacity):
                     y = top+1+j
@@ -632,6 +682,7 @@ def overview(screen,args,read_key,open_view=None):
                                 attr|=c.A_REVERSE
                             put(y,left+2,text,cw-4,attr)
                             if key:
+                                key=fit(key,cw-4)
                                 put(y,left+cw-2-len(key),key,len(key),colors[0]|c.A_BOLD if key=="Front" else 0)
                         elif name=="network" and not single and not verbose:
                             attr=colors[i] | c.A_BOLD if key.startswith("── ") or key=="primary" else c.A_UNDERLINE if key=="header" else 0
@@ -671,6 +722,7 @@ def overview(screen,args,read_key,open_view=None):
                             if link:
                                 put(y,left+1,"›",1,colors[1]|c.A_BOLD)
                             put(y,left+2,key,cw-4,c.A_UNDERLINE if link else 0)
+                            text=fit(text,cw-4)
                             put(y,left+cw-2-len(text),text,len(text),attr)
             if not areas:
                 put(1,0,"Enlarge terminal or press Enter for details",w-1)
@@ -691,13 +743,8 @@ def overview(screen,args,read_key,open_view=None):
                 buttons.append((x,x+len(text),action))
                 x+=len(text)+1
             if help_open:
-                tips = ["LucyTop       ? or Esc to close", "1–7 / Tab    Select a panel",
-                        "Enter / Z    Expand or restore", "Arrows / wheel    Scroll focused panel",
-                        "P    Pause or resume all samples", "R    Resume and refresh all",
-                        "L    Live macOS system log", "M    Raw ports, processes and services", "D    Combined diagnostic report",
-                        "T    Shell     C    Claude Code     B    btop", "S    Reveal or hide serial in Machine details",
-                        "I inspect  / search  V summary/verbose","F pin in inspector  U clear on dashboard","7 Running apps   click a name to inspect","H process tree  [ ] jump groups","▸ expand   › open link   ▾ collapse","Q    Quit LucyTop"]
-                width=min(w-2,50)
+                width=min(w-2,52)
+                tips=help_lines(h,width)
                 for j,line in enumerate(tips):
                     put(max(0,(h-len(tips))//2)+j,max(0,(w-width)//2),("  "+line).ljust(width),width,c.A_REVERSE)
             screen.refresh()
@@ -715,6 +762,14 @@ def overview(screen,args,read_key,open_view=None):
                     else:
                         m.optional("tmux","-L","lucytop","kill-session","-t","lucytop")
                 confirming=False
+                continue
+            if key in ("q",c.KEY_BACKSPACE,"\x7f","\b",c.KEY_LEFT) and zoom:
+                key="\x1b"
+            if key=="q" and (main_page or args.dashboard_pane):
+                if help_open:
+                    help_open=False
+                else:
+                    notice="Q quits LucyTop"
                 continue
             if key in ("Q","q"):
                 if main_page or (args.dashboard_pane and key=="Q"):
@@ -749,6 +804,8 @@ def overview(screen,args,read_key,open_view=None):
                 if main_page:
                     record=next((r for r in lucy_docker.records(samples.rows(m.docker)) if r["id"]==chosen),{})
                     lazy_terminal.publish("Docker",container=chosen,name=record.get("name"),context=dict(samples.rows(m.docker)).get("Context"))
+                if not zoom:
+                    offsets=rezoom(True)
                 focus,zoom,container_id=2,True,chosen
                 offsets[2]=0
                 top_task=top_sample=None
@@ -824,9 +881,17 @@ def overview(screen,args,read_key,open_view=None):
                 query={0:"pid:",1:"app:",2:"port:",3:"service:",4:"port:",5:"dep:",6:"app:"}[focus]
                 if direct and direct.startswith("pid:"):
                     query,direct=direct,None
-                result=lucy_explorer.explore(screen,read_key,"tree:" if key in ("H","h") else "" if key=="/" else "app:"+direct if direct else query,key=="/",program=program,workload=workload,allow_pin=not rail)
+                if main_page:
+                    mark_busy(True)
+                try:
+                    result=lucy_explorer.explore(screen,read_key,"tree:" if key in ("H","h") else "" if key=="/" else "app:"+direct if direct else query,key=="/",program=program,workload=workload,allow_pin=not rail)
+                finally:
+                    if main_page:
+                        mark_busy(False)
                 if isinstance(result,tuple) and result[0]=="pin":
                     pinned=result[1]
+                    if zoom:
+                        offsets=rezoom(False)
                     zoom=False
                 if result=="quit":
                     if not (main_page or args.dashboard_pane):
@@ -844,13 +909,20 @@ def overview(screen,args,read_key,open_view=None):
                         if button==0 and y==b:
                             if main_page:
                                 lazy_terminal.publish(TITLES[i])
-                            offsets[i]=0
+                            offsets=rezoom(not zoom)
                             zoom=not zoom
                         elif button in (64,65):
                             offsets[i]+=3 if button==65 else -3
                         break
             elif key in ("L","m","M","d","D","T","C","B") and open_view and (key!="B" or main_page):
-                result=open_view(screen,args,key.upper())
+                busy=main_page and key.upper() in ("L","M","D")
+                if busy:
+                    mark_busy(True)
+                try:
+                    result=open_view(screen,args,key.upper())
+                finally:
+                    if busy:
+                        mark_busy(False)
                 if result=="quit":
                     break
                 confirming = result=="confirm"
@@ -861,8 +933,11 @@ def overview(screen,args,read_key,open_view=None):
             elif key in ("p","P"," "):
                 paused=not paused
             elif key=="\x1b":
+                if zoom:
+                    offsets=rezoom(False)
+                else:
+                    offsets[focus]=0
                 zoom=False
-                offsets[focus]=0
             elif key in ("1","2","3","4","5","6","7"):
                 target=ORDER[int(key)-1]
                 if target in visible:
@@ -872,7 +947,7 @@ def overview(screen,args,read_key,open_view=None):
             elif key=="\t":
                 focus=visible[(visible.index(focus)+1)%len(visible)]
             elif key in ("\n","\r","z","Z"):
-                offsets[focus]=0
+                offsets=rezoom(not zoom)
                 zoom=not zoom
             elif key=="S":
                 reveal=not reveal

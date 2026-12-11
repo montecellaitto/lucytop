@@ -8,7 +8,7 @@ import time
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
 import lucy_metrics as m
-from lucy_layout import pair_lines, wrap
+from lucy_layout import fit, pair_lines, wrap
 
 
 def process_state(code):
@@ -296,7 +296,7 @@ def item_lines(text,target,width):
         label,sep,value=text.partition("  ")
         if sep:
             return pair_lines(label,value,width,20)
-    return wrap(text,width)
+    return wrap(text,width,True)
 
 
 def print_search(query):
@@ -501,7 +501,7 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
         def put(y,text,style=0):
             if 0<=y<h:
                 try:
-                    screen.addnstr(y,0,text,width,style)
+                    screen.addnstr(y,0,fit(text,width),width,style)
                 except c.error:
                     pass
         screen.erase()
@@ -522,12 +522,12 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
             put(0,title+stamp,c.A_REVERSE)
             put(1,status_line(idx,node,width),c.A_BOLD)
         else:
-            put(1,("▸ branch   › inspect" if tree else "/ "+query+("_" if typing else "")),c.A_REVERSE)
+            put(1,("Process tree   ▸ branch   › inspect" if tree else "/ "+query+("_" if typing else "")),c.A_REVERSE)
         if last!=(query,node,width,typing,h):
             lines=[]
             continuations=set()
             def add(text,target=None,table=False):
-                pieces=item_lines(text,target,width) if table else wrap(text,width)
+                pieces=item_lines(text,target,width) if table else wrap(text,width,True)
                 for n,line in enumerate(pieces):
                     if n:
                         continuations.add(len(lines))
@@ -580,12 +580,13 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
                     text=text.ljust(width-max(len(state),min(16,width-len(text)-2)))+state
             put(j+2,text,style)
         section=next((lines[i][0].strip("─ ") for i in reversed(markers) if i<=selected),"")
-        put(h-2,f"{selected+1}/{len(lines)} {section}  [ ] groups  › open  Space fold  ← → history")
+        put(h-2,"  ".join(p for p in (f"{selected+1}/{len(lines)}",section,"[ ] groups  › open  Space fold  ← → history") if p))
         pin=pin_path(idx,node) if allow_pin and not typing else None
         if pin:
             put(h-1,"[F Pin program]  Esc back   R refresh   / search",c.A_REVERSE)
         else:
-            put(h-1,"H tree   / search   Esc back to dashboard   R refresh   ! gaps" if not typing else "Type a name or port:5432   Enter search   Esc cancel")
+            # The back hint comes first so it survives narrow panes.
+            put(h-1,"Esc back   H tree   / search   R refresh   ! gaps" if not typing else "Esc cancel   Enter search   Type a name or port:5432")
         screen.refresh()
         try:
             key=read_key(screen)
@@ -595,7 +596,12 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
             if key in ("\n","\r",c.KEY_ENTER):
                 typing=False
             elif key=="\x1b":
-                return
+                # Cancel the search and return to the screen it was opened from.
+                if not history:
+                    return
+                query,node,selected,offset=history.pop()
+                typing=False
+                continue
             elif key in (c.KEY_BACKSPACE,"\x7f","\b"):
                 query=query[:-1]
             elif isinstance(key,str) and key.isprintable():
@@ -616,10 +622,9 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
             if not target:
                 continue
             key=" " if label.lstrip().startswith(("▸","▾")) and x<=len(label)-len(label.lstrip())+1 else "\n"
-        if key in ("\x1b","q"):
+        # Esc, q, Q and Backspace all go back one level; only the dashboard quits.
+        if key in ("\x1b","q","Q",c.KEY_BACKSPACE,"\x7f","\b"):
             return
-        if key=="Q":
-            return "quit"
         if key in (c.KEY_DOWN,"j",c.KEY_UP,"k",c.KEY_NPAGE,c.KEY_PPAGE):
             selected+={c.KEY_UP:-1,"k":-1,c.KEY_NPAGE:cap,c.KEY_PPAGE:-cap}.get(key,1)
         elif key in ("[","]") and markers:
@@ -639,7 +644,7 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
                 last=None
         elif key=="!":
             screen.erase()
-            for i,line in enumerate(wrap("\n\n".join(idx.gaps) or "All sources responded",width)):
+            for i,line in enumerate(wrap("\n\n".join(idx.gaps) or "All sources responded",width,True)):
                 put(i,line)
             put(h-1,"Press any key to return")
             screen.refresh()

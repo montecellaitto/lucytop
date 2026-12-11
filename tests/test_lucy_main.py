@@ -177,8 +177,9 @@ class MainPageTests(unittest.TestCase):
     def test_window_resize_preserves_column(self):
         for width,height in [(268,52),(138,35),(80,24),(230,60)]:
             info=f"{width}|{height-1}|0|%3|%4|%1|%5|%6"
-            with patch.object(app,"main_call",side_effect=[info,""]) as call:
+            with patch.object(app,"main_call",side_effect=[info,"",""]) as call:
                 app.resize_current()
+            self.assertIn("@lucy_resize_pending",call.call_args_list[1].args)
             batch=call.call_args.args
             self.assertEqual(batch.count("resize-pane"),6)
             sizes={}
@@ -194,15 +195,27 @@ class MainPageTests(unittest.TestCase):
             self.assertFalse(set(batch)&{"move-pane","select-pane","respawn-pane","kill-pane","-Z"})
 
     def test_resize_ignores_zoom_and_partial_setup(self):
-        for info in ("180|42|1|%3|%4|%1|%5|%6","180|42|0|%3||%1||"):
-            with patch.object(app,"main_call",return_value=info) as call:
-                app.resize_current()
-            self.assertEqual(call.call_count,1)
+        with patch.object(app,"main_call",return_value="180|42|0|%3||%1||") as call:
+            app.resize_current()
+        self.assertEqual(call.call_count,1)
+
+    def test_resize_while_zoomed_is_deferred_until_unzoom(self):
+        with patch.object(app,"main_call",return_value="180|42|1|%3|%4|%1|%5|%6") as call:
+            app.resize_current()
+        self.assertEqual(call.call_count,2)
+        self.assertEqual(call.call_args.args,("set-option","-t","main","@lucy_resize_pending","1"))
+        self.assertFalse(any("resize-pane" in c.args for c in call.call_args_list))
 
     def test_resize_hook(self):
         with patch.object(app,"main_call") as call:
             app.install_resize_hook()
-        args=call.call_args.args
-        self.assertIn("window-resized[71]",args)
-        self.assertIn("run-shell -b",args[-1])
-        self.assertIn("--resize-main",args[-1])
+        hooks={c.args[3]:c.args[4] for c in call.call_args_list}
+        args=hooks["window-resized[71]"]
+        self.assertIn("run-shell -b",args)
+        self.assertIn("--resize-main",args)
+        unzoom=hooks["window-layout-changed[71]"]
+        # Only when a resize was deferred and the window is no longer zoomed;
+        # the flag is cleared first so size_main's own resizes don't loop.
+        self.assertIn("#{&&:#{@lucy_resize_pending},#{==:#{window_zoomed_flag},0}}",unzoom)
+        self.assertLess(unzoom.index("-u -t main @lucy_resize_pending"),unzoom.index("run-shell"))
+        self.assertIn("--resize-main",unzoom)

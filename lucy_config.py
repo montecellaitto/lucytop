@@ -54,7 +54,8 @@ def data_dir():
 
 
 def tmux_socket():
-    return str(get("paths.tmux_socket"))
+    # LUCYTOP_SOCKET overrides the config so tests and a second copy can run beside the live one.
+    return os.environ.get("LUCYTOP_SOCKET") or str(get("paths.tmux_socket"))
 
 
 def prompt(name, **values):

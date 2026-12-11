@@ -16,7 +16,13 @@ def layout(width,height,mode="on"):
         remaining=width-left
         line=" "*left
         for text,color in parts:
-            line+=f"\033[{color}m"+text[:remaining]
+            if len(text)>remaining:
+                # Never cut mid-word: drop the words that don't fit.
+                cut=text[:remaining+1]
+                text=cut[:cut.rfind(" ")].rstrip() if " " in cut.strip() else ""
+                line+=f"\033[{color}m"+text
+                break
+            line+=f"\033[{color}m"+text
             remaining=max(0,remaining-len(text))
         rows.append(line+"\033[0m")
 
@@ -40,14 +46,14 @@ def layout(width,height,mode="on"):
         row(state)
         return rows
     else:
-        row(("L A Z Y   T E R M I N A L",gold),("   v0.1","37"),("   ","0"),state)
+        row(("L A Z Y   T E R M I N A L",gold),("   v0.1" if width>=37 else "","37"),("   ","0"),state)
     if 7<=height<11 and width>=28:
         row(("TERMINAL  v0.1   ",gold),("lazy help",cyan))
         row((mode.upper(),state[1]),(" · ^T advice · ^L feed",gray))
         return rows[:height]
     if height>=5:
         if height>=11 and (height<15 or width<52):
-            row(("TERMINAL  ",gold),("v0.1  ·  Ismael Montecel","37"))
+            row(("TERMINAL  ",gold),("v0.1  ·  Ismael Montecel" if width>=34 else "v0.1","37"))
         else:
             row((("v0.1  ·  " if height>=15 else "")+"by Ismael Montecel  ·  "+date,"37"))
     if width>=52:
@@ -57,10 +63,11 @@ def layout(width,height,mode="on"):
         row(("lazy ","33"),("on  off  status  help  machine",cyan))
         row(("lazy ","33"),("catalog  timings  optimize",cyan))
     if len(rows)<height-1:
-        row(("^T","33"),(" Advice    ",gray),("^L","33"),(" Feed    ",gray),("^G","33"),(" Clear",gray))
+        gap="    " if width>=32 else "  "
+        row(("^T","33"),(" Advice"+gap,gray),("^L","33"),(" Feed"+gap,gray),("^G","33"),(" Clear",gray))
     if len(rows)<height:
         if mode=="on":
-            row(state,("  Claude sees input + output",gray),("  ·  Catalog on" if width>=45 else "",gray))
+            row(state,("  Claude sees input + output" if width>=30 else "  Claude sees I/O",gray),("  ·  Catalog on" if width>=45 else "",gray))
         elif mode=="local":
             row(("lazy status  ·  check mode",cyan))
         else:
@@ -88,7 +95,7 @@ def pin(pane,folder):
                     sys.executable,str(Path(__file__).resolve()),str(folder),pane)
         if os.getenv("LUCY_DASHBOARD"):
             sp.run(["tmux","set-option","-t","main","@lucy_header",target],capture_output=True)
-        sp.run(["tmux","set-option","-p","-t",target,"@lucy_title","Lazy Terminal   ·   F5"],capture_output=True)
+        sp.run(["tmux","set-option","-p","-t",target,"@lucy_title","Lazy   ·   F5"],capture_output=True)
         return target
     except (ValueError,OSError,sp.SubprocessError):
         return None

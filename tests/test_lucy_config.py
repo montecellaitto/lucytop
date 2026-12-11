@@ -109,3 +109,21 @@ class UiConfigTests(unittest.TestCase):
         self.assertEqual(list(o.GROUPS), list(o.PANELS))
         self.assertEqual((o.ORDER, o.RAIL, o.CENTER), ((1,5,0,2,3,4,6), (1,5,6), (0,2,3,4)))
         self.assertEqual(lucy_config.get("ui.commands")["pause"], " ")
+
+
+class UsabilitySettingsTest(unittest.TestCase):
+    def setUp(self):
+        lucy_config.reset()
+
+    def test_lazy_and_layout_settings_live_in_yaml(self):
+        self.assertEqual(lucy_config.get("lazy.timeouts.total"), 120)
+        self.assertEqual(lucy_config.get("lazy.models.classify"), "haiku")
+        self.assertEqual(lucy_config.get("lazy.context.keep_hours"), 4)
+        self.assertEqual(lucy_config.get("ui.layout.rail_min"), 22)
+        self.assertIn("detach", lucy_config.get("ui.status_drop_narrow"))
+        words = lucy_config.load("config/data/lazy_route.yaml")
+        self.assertIn("rm", words["careful"].split())
+
+    def test_socket_env_overrides_config(self):
+        with mock.patch.dict(os.environ, {"LUCYTOP_SOCKET": "lucytest"}):
+            self.assertEqual(lucy_config.tmux_socket(), "lucytest")
