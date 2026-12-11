@@ -71,4 +71,5 @@ The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, s
 - **Discover, don't hard-code:** hardware, sensors and devices are discovered at runtime (see the `lucy_connections.py` collectors). Never hard-code device names or paths.
 - **Operating book:** `config/lucy_runbook.md` records tool costs, keys per pane and recipes for operating LucyTop. Check it before working out how to drive the dashboard. Add a recipe whenever you learn something; Lucy Claude does the same through `runbook_save`.
 - **Style:** keep the existing dense code style. Make surgical fixes rather than rewriting large functions such as `overview()`.
+- **Target architecture and agent rules:** `development_docs/10_Architecture.md` describes the collection plane and its LLM-agnostic roles. `development_docs/11_Agent_Development_Framework.md` gives the hard rules every agent follows. Read both before building anything from design 08.
 - **Docs:** planning and assessment docs are in `development_docs/`. The Lazy optimization and operator notes are in `LucyTop-Plan.md`.
