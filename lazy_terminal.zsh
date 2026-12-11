@@ -98,11 +98,23 @@ Ctrl-R  Search history%f'
     print -r -- "$_lazy_mode" >| "$LUCY_SESSION/mode"
     print -r -- "Lazy is $_lazy_mode"
 }
+# True when $1 parses as a complete command: no unclosed quote, bracket or here-document.
+_lazy_complete() {
+    # Command substitution, so zle keeps the terminal (no job-control handover mid-widget).
+    [[ $(command zsh -fn -c "$1" </dev/null >/dev/null 2>&1; print -r -- $?) == 0 ]]
+}
 _lazy_accept() {
     local answer
     local -a draft_args
     draft_args=(--draft)
     (( _lazy_replying )) && draft_args+=(--reply)
+    # The shell is continuing an unfinished command (dquote>, quote>, for> ...): this line
+    # belongs to it, not to Lazy. Hand it straight to zsh.
+    if [[ -n $PREBUFFER ]]; then
+        zle -M 'Shell is finishing an unclosed command (quote or bracket). Close it, or Ctrl-C to cancel.'
+        zle .accept-line
+        return
+    fi
     if [[ -n $_lazy_pending ]]; then
         if (( EPOCHREALTIME - _lazy_pending < 0.35 || PENDING || KEYS_QUEUED_COUNT )); then
             zle -M 'Review first, then press Enter.'
@@ -110,6 +122,10 @@ _lazy_accept() {
         fi
         if [[ -n $BUFFER ]] && ! "$LUCY_PYTHON" "$LUCY_HELPER" --verify; then
             zle -M 'Selection changed. Ctrl-C to discard and ask again.'
+            return
+        fi
+        if ! _lazy_complete "$BUFFER"; then
+            zle -M 'This command is incomplete: a quote, bracket or block is not closed. Fix it, or Ctrl-C to discard.'
             return
         fi
         _lazy_source=Approved

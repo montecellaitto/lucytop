@@ -106,6 +106,57 @@ class NativeTerminalTests(unittest.TestCase):
         self.assertTrue(excerpt.endswith("end"))
         self.assertNotIn("start",excerpt)
 
+    def test_unfinished_command_stays_with_the_shell(self):
+        """A line typed at zsh's continuation prompt (dquote> etc.) completes the shell
+        command; it is never sent to Lazy as a question."""
+        import os,pty,select,subprocess,sys
+        if not Path("/bin/zsh").exists() and not __import__("shutil").which("zsh"):
+            self.skipTest("Requires zsh")
+        with tempfile.TemporaryDirectory() as tmp:
+            fake=Path(tmp)/"claude"
+            fake.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nPath({tmp!r},'called').touch()\nprint('NO')\n")
+            fake.chmod(0o700)
+            (Path(tmp)/".zshrc").write_text("unset HISTFILE\n")
+            env=dict(os.environ,HOME=tmp,ZDOTDIR=tmp,TERM="xterm-256color",PATH=tmp+":"+os.environ["PATH"])
+            for key in ("TMUX","TMUX_PANE","LUCY_DASHBOARD","TERM_PROGRAM","HISTFILE"):
+                env.pop(key,None)
+            fd,slave=pty.openpty()
+            proc=subprocess.Popen([sys.executable,lazy.__file__],env=env,stdin=slave,stdout=slave,stderr=slave)
+            os.close(slave)
+            def until(expected):
+                buf=b""
+                deadline=time.monotonic()+5
+                while expected not in buf and time.monotonic()<deadline:
+                    if select.select([fd],[],[],.15)[0]:
+                        buf+=os.read(fd,65536)
+                self.assertIn(expected,buf)
+                return buf
+            try:
+                until(b"2004h")
+                os.write(fd,b'echo "start\x1b\r')  # Alt-Enter: run as typed, like an approved draft.
+                until(b"dquote>")
+                os.write(fd,b"what happened here\r")
+                self.assertIn(b"unclosed command",until(b"dquote>"))
+                os.write(fd,b'end"\r')
+                self.assertIn(b"start\r\nwhat happened here\r\nend",until(b"2004h"))
+                self.assertFalse((Path(tmp)/"called").exists())
+            finally:
+                proc.kill()
+                proc.wait()
+                os.close(fd)
+
+    def test_incomplete_draft_is_detected(self):
+        import shutil,subprocess
+        zsh=shutil.which("zsh")
+        if not zsh:
+            self.skipTest("Requires zsh")
+        source=Path(lazy.__file__).with_name("lazy_terminal.zsh").read_text()
+        func=source[source.index("_lazy_complete() {"):source.index("_lazy_accept() {")]
+        for command,complete in [('cd "/tmp/x"',True),('cd "/tmp/x',False),("echo $(date",False),
+                                 ("if true; then echo hi",False),("ls -la ~",True)]:
+            rc=subprocess.run([zsh,"-fc",func+'\n_lazy_complete "$1"',"zsh",command]).returncode
+            self.assertEqual(rc==0,complete,command)
+
     def test_interactive_shell(self):
         import os,pty,select,subprocess,sys
         if not Path("/bin/zsh").exists():
