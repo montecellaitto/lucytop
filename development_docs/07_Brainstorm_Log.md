@@ -292,3 +292,19 @@ The collector supplies the behaviour side: while a capture is active it runs a p
 - Lucy Claude or a task may type only through a confirmed action: the existing confirmation guard, the same as a drafted Lazy command. Each send shows the text and its target and needs the user's approval. A per-capture "allow this task to type" grant is possible, scoped to one process and one session.
 - Input is only ever sent to processes LucyTop started or panes the user explicitly attached. It is never sent to root or other users' processes, and never to a password prompt. Prompts that look like secret entry are detected, and LLM input to them is refused.
 - Every send is journaled (masked).
+
+**Owner (core principle):** "one of the main things is that we should be able to manage applications from the universal control plane by jumping into their process and controlling where appropriate"
+- **Principle:** the plane manages applications as well as observing them. Any application or process found by discovery can be attached to: a capture (output + behaviour) plus control through the right channel for that kind of app.
+- **Proposed control adapters, chosen per app ("where appropriate"):**
+  - terminal programs: a pty/tmux pane (typing, keys);
+  - GUI apps: Accessibility/AppleScript, the keyboard/mouse tools Lucy Claude already has, and app activation;
+  - services: launchctl / systemd;
+  - containers: docker;
+  - any process: signals (stop/continue/terminate) and priority.
+- **Discovery:** each app record carries the adapters it supports, discovered at runtime and never hard-coded.
+- **Gates (same as input):**
+  - the user acts directly;
+  - LLM actions go through the confirmation guard, or a scoped grant;
+  - only the user's own processes;
+  - destructive actions (terminate, uninstall, stop a service) always confirm;
+  - everything is journaled.
