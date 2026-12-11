@@ -179,7 +179,7 @@ def main(argv, sleep=None, tries=None):
     # The login service waits for the lock rather than exiting, so KeepAlive doesn't respawn it in a loop;
     # it takes over when the other collector stops. Other scopes leave at once.
     while held is None and args.scope == "service" and not stop.is_set() and (tries is None or waited < tries):
-        (sleep or stop.wait)(float(lucy_config.get("collector.lock_retry")))
+        (sleep or stop.wait)(max(1.0, float(lucy_config.get("collector.lock_retry"))))
         waited += 1
         held = lock(args.scope)
     if held is None:

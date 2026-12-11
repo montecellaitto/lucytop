@@ -1,4 +1,5 @@
 import unittest
+import pytest
 from unittest.mock import patch
 from subprocess import CompletedProcess
 import lucytop as app
@@ -333,6 +334,21 @@ class EnsureCollectorTests(unittest.TestCase):
         made=[a for a in self.calls if a[0]=="new-window"]
         self.assertEqual(made,[("new-window","-d","-t","main:","-n","collector-interactive",*lucy_service.argv("interactive"))])
 
+    def test_scratch_socket_without_test_label_never_installs(self):
+        import os, lucy_service
+        os.environ.pop("LUCYTOP_COLLECTOR_LABEL",None)
+        with patch.dict(os.environ,LUCYTOP_SOCKET="lucyscratch"), patch.object(lucy_service,"install") as install, \
+             patch.object(lucy_service,"status",return_value={"installed":False}):
+            self.assertEqual(app.ensure_collector(self.call),"window")
+        install.assert_not_called()
+        self.assertEqual([a for a in self.calls if a[0]=="new-window"],
+                         [("new-window","-d","-t","main:","-n","collector",*lucy_service.argv("all"))])
+        with patch.dict(os.environ,LUCYTOP_SOCKET="lucyscratch",LUCYTOP_COLLECTOR_LABEL="io.lucytop.collector.test"), \
+             patch.object(lucy_service,"install",return_value="Installed x") as install, \
+             patch.object(lucy_service,"status",return_value={"installed":False}):
+            self.assertEqual(app.ensure_collector(self.call),"service")
+        install.assert_called_once()
+
     def test_timed_run_has_timeout(self):
         import subprocess
         seen={}
@@ -344,6 +360,7 @@ class EnsureCollectorTests(unittest.TestCase):
         self.assertEqual(seen["timeout"],float(app.lucy_config.get("collector.call_timeout")))
         self.assertNotEqual(got.returncode,0)
 
+    @pytest.mark.real_start_collector
     def test_main_page_calls_ensure_collector(self):
         import time
         opts={}

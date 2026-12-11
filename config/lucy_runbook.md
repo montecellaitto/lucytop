@@ -97,11 +97,18 @@ start and on every resize, so this should be rare.
 
 ### Data looks stale ("stale 3m", "oldest reading ...") or the collector seems down
 1. The commander runs `python3 lucytop.py --collector status`: installed / loaded / alive / beat_age / disabled.
-2. alive False and disabled True: the service was turned off; LucyTop runs the collector in a hidden tmux
-   window named `collector` while it's open. `--collector on` brings the login service back.
+2. alive False and disabled True: the service was turned off, and LucyTop isn't open or its hidden
+   `collector` window has died (while LucyTop is open it runs the collector in that window; reopening
+   LucyTop restarts it). `--collector on` brings the login service back.
 3. alive False with the service loaded: read `collector.log` in the data folder. Never start a second
    collector by hand; only one runs per data folder (the lock decides), and the service waits for it.
 4. snapshot answers from the store even with no collector (the first line says how old it is).
+
+### Run a scratch copy of LucyTop (testing)
+Set `LUCYTOP_SOCKET=<name>`, a scratch `HOME` and a `PATH` without `claude`/`codex`/`gemini`, and
+`LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test`. Without a test label a scratch copy never installs the
+login service (it uses a hidden collector window); with it, clean up with `--collector off` and
+`launchctl bootout gui/$(id -u)/io.lucytop.collector.test`. Never use socket `lucytop-main`.
 
 ## Learned recipes
 

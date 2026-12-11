@@ -180,7 +180,9 @@ def ensure_collector(call=main_call):
     import lucy_service
     import lucy_store as store
     interactive=bool(lucy_config.get("collector.interactive"))
-    service=bool(lucy_config.get("collector.background")) and not lucy_service.disabled()
+    # A scratch copy (LUCYTOP_SOCKET) must never install the real login service; it needs a test label for that.
+    scratch=bool(os.environ.get("LUCYTOP_SOCKET")) and not os.environ.get("LUCYTOP_COLLECTOR_LABEL")
+    service=bool(lucy_config.get("collector.background")) and not lucy_service.disabled() and not scratch
     try:
         with store.connect() as db:
             host,age=store.local_host(),float(lucy_config.get("collector.alive_age"))

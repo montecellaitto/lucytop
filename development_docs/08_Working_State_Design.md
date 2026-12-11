@@ -473,6 +473,8 @@ Collector+Home+Rail CPU over 300s (socket lucytest): 11.7%
 | Home+Rail CPU | 6.8% (60 s, live) | 5.3% (300 s, scratch) |
 | Collector + Home + Rail CPU | 6.8% | **11.7%: higher, so the stage 1 check fails** (Task 8 was reported BLOCKED, untuned) |
 
+Note: both figures are per-process `ps` CPU-time deltas. They leave out short-lived child processes that exit between the two samples (`ps`, `launchctl`, `system_profiler` and similar, started by jobs). The collector figure is therefore a lower bound, and so is stage 0's Home+Rail figure, which ran the same jobs in-process.
+
 ## 7. Constraints
 - **Settings in `config/`** (each listed in `config/README.md`):
   - intervals, the floor cadence, staleness, retention;
