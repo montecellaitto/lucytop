@@ -8,8 +8,10 @@ import shutil
 import sys
 
 MINIMUM = (3, 11)
-CANDIDATES = ("python3.14", "python3.13", "python3.12", "python3.11",
-              "/opt/homebrew/bin/python3", "/usr/local/bin/python3", "python3")
+VERSIONS = ("python3.14", "python3.13", "python3.12", "python3.11")
+# On PATH first, then the usual install folders, for launches with a minimal PATH.
+CANDIDATES = VERSIONS + tuple(f"{folder}/{name}" for folder in ("/opt/homebrew/bin", "/usr/local/bin")
+                              for name in VERSIONS + ("python3",)) + ("python3",)
 GUARD = "LUCY_PYTHON_REEXEC"
 
 
