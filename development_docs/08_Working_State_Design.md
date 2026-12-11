@@ -254,6 +254,32 @@ Data lives in `paths.data_dir`. `state.sqlite3` holds the state, activity and me
 - **Active host:** LucyTop reads the active host from the process tree when a pane is running `ssh <host>`. `brief()` and the summary then follow that host.
 - **LucyTop installed remotely:** if the remote runs LucyTop itself, the local copy reads that host's store over the same connection instead of probing.
 
+### 5.9 Four kinds of LLM interaction (owner, Dec 11)
+
+The owner's types, each served differently by the plane:
+
+| Type | What it is | Conversation | Built for | Context from the plane |
+|---|---|---|---|---|
+| **Native Claude Code** | Ordinary Claude Code sessions, like project coding sessions | Claude Code's own | Whatever the user is doing | *Open question for the owner:* read-only plane access or none |
+| **Lucy Claude** (F4) | Controls the plane | Persistent, resumed | Judgment and operating LucyTop | Launch prompt (context docs, card, runbook) + `brief()` + all MCP tools |
+| **Stateless Claude** (Lazy) | Every call carries its full context and prompt; nothing is kept in a chat | None | **Speed** | A context package assembled per call: summary core, retrieved memories and recipes, a journal slice, recent terminal results. Precomputed so that assembly is near-instant |
+| **Task Claude** | A session started for one specific task, running as a background process of LucyTop | Kept for the task's duration only | Unattended, bounded work | Inputs named by the task definition; results validated and written back to the plane |
+
+- **One LLM gateway** (`lucy_llm.py`) replaces today's ad hoc `claude_args` calls in Lazy, `lucy_log_summary` and `lazy_optimize`.
+  - It runs every call through a named **profile** in config: model, tools allowed, MCP config, persistence, context recipe, timeout and budget.
+  - It writes every call to the journal (type, model, size, time, outcome), so model usage per task can be measured.
+- **Task runner.**
+  - Tasks are defined in config: prompt name, trigger (schedule, event or demand), input sources from the plane, output schema, validation, destination, budget.
+  - The collector service runs the queue: one task at a time by default, each with its own task session.
+  - Tasks get read-only plane tools only, and never shell access.
+  - Task state is visible in the dashboard and through MCP (`tasks()`), and Lucy Claude can queue, cancel or inspect tasks.
+  - First tasks are the existing log summary and Lazy optimizer, then the new memory proposer (§5.5) and summary tuner (§5.6).
+- **Speed for the stateless path:**
+  - The summary core and the retrieval index are kept warm.
+  - The context package is cached until the next state change.
+  - The `classify` model is used where it suffices.
+  - Context package size is budgeted in config and tuned like the summary.
+
 ## 6. Stages
 
 | Stage | Delivers | Done right (checked at delivery) |
@@ -261,7 +287,7 @@ Data lives in `paths.data_dir`. `state.sqlite3` holds the state, activity and me
 | 0 Baseline | Script counting Lucy Claude's discovery tool calls per request from transcripts; Lazy's checks per request from `baseline.sqlite3`; CPU of Home and Rail; size of what Lazy loads today | Numbers recorded here |
 | 1 Collection plane | Store with **all tables created up front**; collector login service (on, off, status); `StoreSamples` for Home and Rail; `snapshot`/`report` from the store; fallback with no collector | Tests pass; each job is collected by one process; Home and Rail look the same; MCP `snapshot` under 200 ms; everything works with the collector off |
 | 2 State summary and history | `history`/`changes`/`metrics`; summary spec, core and sections; `brief()`, `summary()`, `changes()`; Lazy switched to the summary; Connections, detail views and `--inspect` read the store (actions re-check live) | The summary core stays within budget; Lazy and Lucy Claude answer workbench questions without discovery commands |
-| 3 Activity journal | Journal and episodes from the dashboard, Lazy, Lucy Claude hooks and MCP | One timeline shows a mixed session correctly |
+| 3 Activity journal and LLM gateway | Journal and episodes from the dashboard, Lazy, Lucy Claude hooks and MCP; `lucy_llm.py` profiles; task runner with log summary and optimizer migrated | One timeline shows a mixed session correctly |
 | 4 Knowledge library | `knowledge/` files, recipe migration, memories with fading and reinforcement, FTS retrieval, `recall`/`remember`/`pin`/`forget` | An explicit memory is recalled in a later, unrelated session |
 | 5 Learning loops | Automatic memory proposals at episode end; tier 1 shortcuts; summary spec auto-tuning with validation and rollback | A repeated situation takes the shortcut with no model call; a tuning change applies and rolls back cleanly |
 | 6 Any computer and remotes | Platform routing, `lucy_psutil.py`, `lucy_probe.py`, active-host discovery | Common jobs run on psutil alone; a remote host appears with no install |
