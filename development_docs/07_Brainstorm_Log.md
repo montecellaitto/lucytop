@@ -94,6 +94,16 @@ Owner, Dec 11: "its could be a remote connection"
 - **Proposed remote method (my call, pending the owner):** agentless first. The local LucyTop sends a small stdlib-only Python probe over the user's existing SSH (no install, no psutil required on the remote) and stores the result under that host. Because LucyTop is meant to lay over any computer, installing it on the remote later should also be possible, with the local one reading that host's store.
 - **Effect on the approaches:** A absorbs remotes naturally. B can't, because panes only collect locally. C could brief per host but still isn't unified.
 
+Owner, Dec 11 (picked option A, the "collection plane"; collector always on as a light background service that can be turned off; design 08 drafted but NOT approved): "we need a robust context that is just not the streams of data this includes inputs that were manually done in LucyTop or lazy terminal an the responses from LucyClaude and all the other contexts... additionally there needs to be a repo of skills and recipies and ways to identify situations and shortcuts like in lazy terminal figuringing out if its a command or looking for a command and we need contexts and prompts for lazy terminal that exisit outside a conversation since they are not in a specific session"
+- **Activity context.** What the user did by hand (dashboard actions, Lazy commands and their output) and what Lucy Claude answered sit beside the machine data streams.
+- **A repo of skills, recipes, situation recognisers and shortcuts.** Lazy's router (`lazy_route.yaml`: command, request or "write me a command") is the model.
+- **Lazy's standing context and prompts live outside any conversation.**
+- **What already exists:**
+  - Lazy's prompt already takes `activity_log`, `reviewed_guidance`, `machine_reference`, `terminal_results` and `conversation`. These are built per call, from per-slot files and `catalog.sqlite3`.
+  - The router vocabulary lives in `config/data/lazy_route.yaml`.
+  - Lucy Claude's replies exist only in Claude Code's transcript `.jsonl` files.
+  - Dashboard actions aren't recorded anywhere.
+
 Further points from the full transcript (still the assistant's ideas there, not decisions):
 - **Define each capability once.** A single registry would produce the CLI command, the TUI action, the LLM tool and the permission rule. LucyTop has three separate lists today: Lucy Claude's MCP tools, Lazy's `CHECKS`, and the dashboard keys.
 - **Known path vs. unknown path.** A known operation runs directly with no LLM. An unknown one uses the LLM once, then is kept as a reusable, machine-readable recipe. Recipes mature in stages: discovered → tested → validated → established, and are invalidated when the app changes.
