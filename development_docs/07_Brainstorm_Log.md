@@ -46,7 +46,22 @@ Recent direction (Lucy Claude as the executive officer acting for LucyTop) leans
 
 > "there is a python package that can query the OS in a standardized manner"
 
-Reference: a ChatGPT conversation the owner says "addresses a lot of it" (https://chatgpt.com/share/6b1c646c-b1d4-83e8-b5bd-c7a2f1a21861). It couldn't be fetched (the page renders with JavaScript), so its text is still needed.
+Reference: the owner's ChatGPT conversation that produced the PRD (`~/Downloads/Universal_Meta_Controller_Chat_Transcript.md`; share link https://chatgpt.com/share/6b1c646c-b1d4-83e8-b5bd-c7a2f1a21861). The owner's own words there (message 11): "the state must be kept and perhaps have a vector database for rag as well as having states of the computer that don't change often so that the llm doesn't have to execute a bunch of commands to gain the context of where it was at".
+
+What that conversation proposed (assistant's ideas, not yet decisions):
+- **Five kinds of memory, kept by the application, not the LLM:** system knowledge (static), system state (current), history (changes), semantic memory (what things are, past diagnoses), and conversation as a separate fifth. Losing a conversation loses none of the other four.
+- **Refresh by how fast things change:** hardware on change, OS on boot, apps daily, listeners every 10–30 s, CPU every 1–2 s while watched. Policies are configurable. Invalidation is event-driven where possible.
+- **Every observation carries provenance:** entity, source, `collected_at`, `expires_after`, state version, verified or not.
+- **SQLite as the store:** SQL for exact state ("who owns port 8080"), FTS5 for names and errors, optional vector search for "similar past problems", and recursive CTEs for process lineage. No separate DB server. Never embed live metrics.
+- **Stable identities:** a process is host + boot + PID + start time, not just a PID.
+- **Investigations as objects:** observations, hypotheses, ruled out, pending and evidence, which survive restarts and model switches.
+- **Context assembly:** the application prepares a context package (relevant state, changes since the LLM last looked, past findings) before the LLM starts, instead of the LLM discovering from scratch. Plus `context preview` and per-call context budgets.
+- **State versions and diffs:** "what changed since yesterday" and "what was different before it broke".
+- **Collectors:** psutil as the live collector (CPU, memory, processes, sockets); osquery as an optional SQL layer for inspection and relationships (listeners → processes → users, launchd, apps); native commands where they're richer (launchctl, unified log). osquery observes but doesn't manage.
+- **Principles:** shared state (no pane collects the same thing twice), lazy loading, data provenance shown in the UI, privilege separation, and keeping the implementation light.
+- **Suggested order:** system model → collection engine → persistent memory → query engine → UI → context engine → LLM → semantic memory → investigations. "The intelligence should accumulate within your application, not within the LLM's conversation."
+
+On this Mac: `psutil` 7.2.2 is installed in the venv but LucyTop doesn't use it; osquery isn't installed.
 
 What this says, as understood so far:
 - **Unified architecture:** one design, not a set of separate panes that each collect on their own.
