@@ -131,6 +131,18 @@ Owner, Dec 11 (decision): memories are recorded "automatic with explict as an op
   - Only established and strong memories become no-LLM shortcuts.
   - All rates and thresholds live in config.
 
+Owner, Dec 11 (Lazy's standing context): "there are permanent prompts, permanent context mds and a comprehesive state summary that has all the basic information of the computer the file system and what it was recently doing this summary is dynamic but usually updates when needed but pretty comprehensive... its the information a user would know about their computer if they were a very skilled developer or technician ... this format and what is kept should be pretty standard and machine readable but executed by a script that is built and tweeked by a prompt over time. it should not be intensive but adapt to balance information imideately needed vs length and optimized for speed"
+- **Three layers:**
+  - permanent prompts (`config/prompts`, which exist);
+  - permanent context Markdown files (partly exist: the runbook, CLAUDE.md);
+  - a dynamic state summary.
+- **Finding:** today's summary, `Machine.md`, is 910 KB (about 225K tokens). It's comprehensive but unprioritised, so it's far too long to load.
+- **Precedent:** `lazy_optimize.py` with `optimize_recipe.yaml` already has a prompt turning examples into reviewable guidance.
+- **Proposal:**
+  - The summary has a standard schema with a small core that is always loaded (about 1–2K tokens) and deeper sections fetched on demand.
+  - It's built from the store, with no re-collection, and refreshed on state-change events.
+  - A tuning prompt reviews usage (sections asked for beyond the core, sections never used, discovery commands still run) and adjusts a declarative spec (sections, sources, limits, priority) that the script interprets.
+
 Further points from the full transcript (still the assistant's ideas there, not decisions):
 - **Define each capability once.** A single registry would produce the CLI command, the TUI action, the LLM tool and the permission rule. LucyTop has three separate lists today: Lucy Claude's MCP tools, Lazy's `CHECKS`, and the dashboard keys.
 - **Known path vs. unknown path.** A known operation runs directly with no LLM. An unknown one uses the LLM once, then is kept as a reusable, machine-readable recipe. Recipes mature in stages: discovered → tested → validated → established, and are invalidated when the app changes.
