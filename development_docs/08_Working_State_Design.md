@@ -280,6 +280,31 @@ The owner's types, each served differently by the plane:
   - The `classify` model is used where it suffices.
   - Context package size is budgeted in config and tuned like the summary.
 
+### 5.10 Lucy Claude as context and prompt engineer (owner, Dec 11)
+The owner: "lucyclaude should also run context and prompt engineering tasks and save them for the future to better decern intent to direction and improve inteoperation with the user"
+
+- **Lucy Claude owns the improvement work.** It can run, queue and review context and prompt engineering tasks through the task runner. Some it runs itself; others are delegated to Task Claude.
+- **What gets tuned and saved:**
+  - **Prompt overlays.**
+    - The base prompts in `config/prompts` stay as written and keep their safety text.
+    - Tuned additions go in `knowledge/prompts/<name>.yaml` as versioned overlays, which `lucy_config.prompt()` merges in.
+    - An overlay may add guidance and examples. It may not remove or contradict base text, and validation checks this.
+  - **Context recipes.** These set what goes into each profile's context package (§5.9) and in what order and size. They are tuned like the summary spec.
+  - **Intent map.** This connects the user's own phrasings, shorthand and frequent typos to what they mean and to the direction to take: which pane, recipe, check or command.
+    - It is learned from journal episodes where the user rephrased, corrected or confirmed something.
+    - It feeds situation recognition: tier 1 shortcuts and Lazy's router.
+  - **User interaction profile.** How the user likes to work: answer length, when to ask and when to act, preferred tools. It lives in `knowledge/context/` and is always loaded.
+- **Rules:** the same as the summary spec. Changes are applied automatically after validation, versioned, rolled back if the measured effect gets worse, and never touch code or security rules.
+
+### 5.11 Most interaction is not through an LLM (owner, Dec 11)
+"remember most interaction with the control plane might not be via LLM"
+
+- **The plane is fully usable with no model.** That covers the dashboard keys and mouse, the CLI (`--snapshot`, `--inspect`, `--collector`, `--summary`), Lazy's native commands and the fixed shortcuts. No read or view ever waits on a model.
+- **The journal records non-LLM interaction first-class.** Keys, views, confirmed actions and native commands are recorded, not only AI requests and replies.
+- **Learning comes from manual use too.** Repeated manual sequences can become recipes and shortcuts. Intent and memories learn from what the user did, not only from what they asked.
+- **LLM improvements must pay off without the LLM.** The output of tuning work is deterministic artefacts (shortcuts, recipes, intent mappings, summary specs, views) that later run with no model call.
+- **Measurement covers both:** time to result for manual paths as well as model calls per task.
+
 ## 6. Stages
 
 | Stage | Delivers | Done right (checked at delivery) |
@@ -289,7 +314,7 @@ The owner's types, each served differently by the plane:
 | 2 State summary and history | `history`/`changes`/`metrics`; summary spec, core and sections; `brief()`, `summary()`, `changes()`; Lazy switched to the summary; Connections, detail views and `--inspect` read the store (actions re-check live) | The summary core stays within budget; Lazy and Lucy Claude answer workbench questions without discovery commands |
 | 3 Activity journal and LLM gateway | Journal and episodes from the dashboard, Lazy, Lucy Claude hooks and MCP; `lucy_llm.py` profiles; task runner with log summary and optimizer migrated | One timeline shows a mixed session correctly |
 | 4 Knowledge library | `knowledge/` files, recipe migration, memories with fading and reinforcement, FTS retrieval, `recall`/`remember`/`pin`/`forget` | An explicit memory is recalled in a later, unrelated session |
-| 5 Learning loops | Automatic memory proposals at episode end; tier 1 shortcuts; summary spec auto-tuning with validation and rollback | A repeated situation takes the shortcut with no model call; a tuning change applies and rolls back cleanly |
+| 5 Learning loops | Automatic memory proposals at episode end; tier 1 shortcuts; summary spec, prompt overlays, context recipes and intent map tuned by Lucy Claude and Task Claude, with validation and rollback; learning from manual sequences | A repeated situation takes the shortcut with no model call; a tuning change applies and rolls back cleanly |
 | 6 Any computer and remotes | Platform routing, `lucy_psutil.py`, `lucy_probe.py`, active-host discovery | Common jobs run on psutil alone; a remote host appears with no install |
 
 **The right thing (checked two weeks after stages 2 and 5):**
