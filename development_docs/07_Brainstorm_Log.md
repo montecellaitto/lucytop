@@ -40,6 +40,28 @@ Recent direction (Lucy Claude as the executive officer acting for LucyTop) leans
 
 ---
 
+## 2a. Owner direction (session 1, in the owner's words)
+
+> "it needs to be more unified in its architecture and have a working state. the Lucy claude needs to know about the state of the application and all the feeds going into it and need to have a growing source of experience so that claude doesnt automatically start everything by running every command possible to get the information it needs"
+
+> "there is a python package that can query the OS in a standardized manner"
+
+Reference: a ChatGPT conversation the owner says "addresses a lot of it" (https://chatgpt.com/share/6b1c646c-b1d4-83e8-b5bd-c7a2f1a21861). It couldn't be fetched (the page renders with JavaScript), so its text is still needed.
+
+What this says, as understood so far:
+- **Unified architecture:** one design, not a set of separate panes that each collect on their own.
+- **A working state:** LucyTop holds a current picture of the machine and of itself, which every part reads.
+- **Lucy Claude is state-aware:** it sees that state and every feed (dashboard samples, Connections, system log, Lazy activity) without re-collecting.
+- **A growing experience base:** what was learned before is reused, so Lucy Claude doesn't start each task by running every command.
+- **Standardized OS queries:** one consistent way to ask the OS, rather than many ad-hoc commands and parsers.
+
+Facts from the code that bear on it (Claude's findings):
+- Every pane collects its own data today. The dashboard samples on its own timers, Connections has its own collectors, and System Logs streams separately.
+- Lucy Claude's `snapshot` tool starts a new `lucytop.py --snapshot` process, which re-collects from scratch. It never sees what the dashboard has already sampled.
+- Nothing is shared between panes except tmux options, the Lazy activity log and the two Lazy SQLite files.
+
+---
+
 ## 3. Decisions
 
 | # | Decision | Why | Date | Revisit when |
@@ -55,7 +77,7 @@ Recent direction (Lucy Claude as the executive officer acting for LucyTop) leans
 
 ## 4. Open questions (priority order)
 
-1. **Q1. What is the core of the product: Lucy Claude acting for you, or a LucyTop-owned governed execution loop that any agent proposes into?** This decides the next build (doc 02 Phase 1 versus deepening Lucy Claude). *First, the owner describes a real moment from the past week they wish LucyTop had handled, and how far it should go alone.*
+1. **Q1. (Being answered; see §2a.) What is the core of the product: Lucy Claude acting for you, or a LucyTop-owned governed execution loop that any agent proposes into?** This decides the next build (doc 02 Phase 1 versus deepening Lucy Claude). *First, the owner describes a real moment from the past week they wish LucyTop had handled, and how far it should go alone.*
 2. **Q2. The first end-to-end task.** Which concrete job must work completely first, for example "free port 5432" or "why is the fan loud"? (03 C1)
 3. **Q3. Does Lazy Terminal stay a separate agent,** or become the commander's governed shell that Lucy Claude drives? (04 provocation)
 4. **Q4. Provider:** Claude first behind a thin adapter, with Codex later? Check the subscription terms for automated use. (03 A2)
@@ -93,3 +115,4 @@ Recent direction (Lucy Claude as the executive officer acting for LucyTop) leans
 - Reviewed docs 01–06 and the PRD against the code as it is now.
 - Recorded what has changed since Dec 10, and decisions D2–D6 made in practice during the build.
 - Raised the central tension (§2). Next: Q1, starting from a real moment in the owner's week.
+- Owner direction recorded in §2a: unified architecture, a working state, state-aware Lucy Claude, growing experience, standardized OS queries. Waiting on the text of the referenced ChatGPT conversation.
