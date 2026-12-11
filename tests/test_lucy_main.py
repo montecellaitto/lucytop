@@ -400,3 +400,98 @@ class EnsureCollectorTests(unittest.TestCase):
 
 
 ORIG_GET=app.lucy_config.get
+
+
+class ControlWindowTests(unittest.TestCase):
+    TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts"}
+
+    def run_page(self,listing=""):
+        calls=[]
+        ids=iter(["%20","%21","%22","%23"])
+        def call(*args):
+            calls.append(args)
+            if args[0]=="list-panes":
+                return listing
+            if args[0] in ("new-window","split-window"):
+                return next(ids)
+            return ""
+        with patch.object(app,"main_call",call):
+            app.control_page()
+        return calls
+
+    def test_control_page_creates_window_and_three_panes(self):
+        calls=self.run_page()
+        new=[a for a in calls if a[0]=="new-window"]
+        splits=[a for a in calls if a[0]=="split-window"]
+        self.assertEqual(len(new),1)
+        self.assertIn("main:",new[0][new[0].index("-t")+1])
+        self.assertIn("Control",new[0])
+        self.assertEqual(new[0][-4:],tuple(app.control_command("settings")))
+        self.assertEqual(len(splits),2)
+        self.assertEqual(splits[0][-4:],tuple(app.control_command("prompts")))
+        self.assertIn("-h",splits[0])
+        self.assertEqual(splits[0][splits[0].index("-l")+1],"45%")
+        self.assertEqual(splits[1][-4:],tuple(app.control_command("services")))
+        self.assertIn("-v",splits[1])
+        self.assertEqual(splits[1][splits[1].index("-l")+1],"40%")
+        for kind,pane in (("settings","%20"),("prompts","%21"),("services","%22")):
+            self.assertIn(("set-option","-t","main","@lucy_ctl_"+kind,pane),calls)
+            self.assertIn(("set-option","-p","-t",pane,"@lucy_title",self.TITLES[kind]),calls)
+        self.assertEqual(app.control_command("services")[-2:],["--control-pane","services"])
+
+    def test_control_page_idempotent(self):
+        listing="\n".join(f"%{30+i} 0 {t}" for i,t in enumerate(self.TITLES.values()))
+        calls=self.run_page(listing)
+        self.assertFalse(any(a[0] in ("new-window","split-window","kill-pane","respawn-pane") for a in calls))
+
+    def test_f8_binding_and_status_button(self):
+        calls=[]
+        with patch.object(app,"main_call",lambda *a:calls.append(a) or "%1"):
+            app.bind_control()
+        bind=next(a for a in calls if a[:3]==("bind-key","-n","F8"))
+        self.assertIn("--control",bind[-1])
+        self.assertTrue(bind[-1].endswith("select-window -t main:Control"))
+        with patch.object(app,"main_call",lambda *a:calls.append(a) or "%1"):
+            app.bottom_bar(True)
+        self.assertTrue(any(a[0]=="set-option" and "F8 Control" in a[-1] for a in calls))
+        mouse=next(a for a in calls if a[:3]==("bind-key","-n","MouseDown1Status"))
+        self.assertIn("main:Control",mouse[-1])
+        self.assertIn("--control",mouse[-1])
+
+    def test_restore_main_keeps_control_window(self):
+        calls=[]
+        def call(*args):
+            calls.append(args)
+            if args[0]=="list-panes":
+                return "%1 0 LucyTop     F2\n%2 0 Connections     F3\n%3 0 Lucy Claude     F4"
+            if args[0]=="show-options":
+                return {"@lucy_Home":"%1","@lucy_T":"%2","@lucy_C":"%3"}.get(args[-1],"")
+            return ""
+        with patch.object(app,"main_call",call), patch.object(app.lucy_config,"claude_cli",return_value="/x/claude"):
+            app.restore_main()
+        self.assertFalse(any("Control" in " ".join(a) or "ctl" in " ".join(a) for a in calls))
+        self.assertTrue(all(a[a.index("-t")+1].startswith("main:LucyTop") or a[a.index("-t")+1] in ("main","%1","%2","%3")
+                            for a in calls if "-t" in a))
+
+
+class ControlViewTests(unittest.TestCase):
+    def test_stub_view_draws_title_and_never_blocks(self):
+        import lucy_control
+        class Screen:
+            def __init__(s): s.text=[]
+            def erase(s): pass
+            def getmaxyx(s): return (10,40)
+            def addnstr(s,y,x,t,n,*a): s.text.append(t)
+            def refresh(s): pass
+            def timeout(s,ms): pass
+        keys=iter([lucy_control.curses.KEY_RESIZE,"x","q"])
+        screen=Screen()
+        back=[]
+        with patch.object(lucy_control.curses,"curs_set",create=True), patch.object(lucy_control.curses,"doupdate",create=True):
+            lucy_control.view(screen,"settings",lambda s:next(keys),lambda:back.append(1))
+        self.assertTrue(any("Settings" in t for t in screen.text))
+        self.assertTrue(any("next update" in t for t in screen.text))
+        self.assertEqual(back,[1])
+        for key in ("\x1b",lucy_control.curses.KEY_F2):
+            with patch.object(lucy_control.curses,"curs_set",create=True):
+                lucy_control.view(Screen(),"services",lambda s,k=key:k,None)

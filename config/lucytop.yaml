@@ -62,6 +62,7 @@ intervals:
     docker_usage: 120
 ui:
   layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667}
+  control: {prompts_share: 0.45}
   logs: {source_width: 9, component_width: 18, state_width: 7}
   status_drop_narrow: [detach, V, R, P, I, H, D]
   panels:

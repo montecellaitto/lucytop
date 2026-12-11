@@ -299,6 +299,7 @@ def bottom_bar(compact):
         action=(f"select-window -t main:LucyTop ; select-pane -t {home} ; "
                 +shlex.join(["if-shell","-F","-t",home,"#{!=:#{@lucy_busy},1}",typed]))
         buttons.append(("help" if key=="?" else key,key+" "+label,key+" "+short,action))
+    buttons.append(("Ctl","F8 Control","F8 Ctl",control_action()))
     buttons.append(("zoom","Zoom","Zoom","resize-pane -Z"))
     buttons.append(("detach","Detach","Detach","detach-client"))
     tiers=status_tiers(buttons)
@@ -328,7 +329,7 @@ def status_tiers(buttons):
     def render(items,short):
         texts=[(key,brief if short else label) for key,label,brief,_ in items]
         markup=" ".join("#[range=user|"+key+",bold,fg=colour232,bg="+
-                        ("colour210" if key=="quit" else "colour81" if key in ("Home","T","Logs","C","B","Rail") else "colour252")+
+                        ("colour210" if key=="quit" else "colour81" if key in ("Home","T","Logs","C","B","Rail","Ctl") else "colour252")+
                         "] "+text+" #[norange,default]" for key,text in texts)
         return sum(len(text)+2 for _,text in texts)+max(0,len(texts)-1),markup
     return {"long":render(buttons,False),"short":render(buttons,True),
@@ -366,6 +367,54 @@ def pane_command(key):
             "Rail":[sys.executable,here,"--overview","--main-pane","--rail"],
             "Logs":[sys.executable,here,"--system-log-pane"],
             "B":["/usr/bin/env","LUCY_DASHBOARD=1",sys.executable,here,"--lazy"]}[key]
+
+
+CONTROL_TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts"}
+
+
+def control_command(kind):
+    return [sys.executable,os.path.abspath(__file__),"--control-pane",kind]
+
+
+def control_action():
+    """Create the Control window if needed (idempotent), then show it."""
+    run=shlex.join(["run-shell",shlex.join([sys.executable,os.path.abspath(__file__),"--control"])])
+    return run+" ; select-window -t main:Control"
+
+
+def bind_control():
+    main_call("bind-key","-n","F8",control_action())
+
+
+def control_page():
+    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (right). Existing panes are kept."""
+    try:
+        records=main_call("list-panes","-t","main:Control","-F","#{pane_id} #{pane_dead} #{@lucy_title}")
+    except RuntimeError:
+        records=""
+    found={}
+    for line in records.splitlines():
+        fields=line.split(" ",2)
+        if len(fields)==3 and fields[0].startswith("%"):
+            for kind,title in CONTROL_TITLES.items():
+                if fields[2]==title:
+                    found[kind]=(fields[0],fields[1])
+    if len(found)==3:
+        for kind,(pane,dead) in found.items():
+            main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
+            if dead=="1":
+                main_call("respawn-pane","-t",pane,*control_command(kind))
+        return
+    if records.strip():
+        main_call("kill-window","-t","main:Control")
+    settings=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n","Control",*control_command("settings"))
+    share=round(float(lucy_config.get("ui.control.prompts_share"))*100)
+    panes={"settings":settings,
+           "prompts":main_call("split-window","-d","-h","-l",f"{share}%","-P","-F","#{pane_id}","-t",settings,*control_command("prompts"))}
+    panes["services"]=main_call("split-window","-d","-v","-l","40%","-P","-F","#{pane_id}","-t",settings,*control_command("services"))
+    for kind,pane in panes.items():
+        main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
+        main_call("set-option","-p","-t",pane,"@lucy_title",CONTROL_TITLES[kind])
 
 
 def restore_main():
@@ -657,6 +706,7 @@ def main_page():
         pane=main_call("show-options","-qv","-t","main","@lucy_"+key)
         if pane.startswith("%"):
             bind_focus(shortcut,pane,compact)
+    bind_control()
     bottom_bar(compact)
     try:
         install_resize_hook()
@@ -1147,6 +1197,8 @@ if __name__ == "__main__":
     parser.add_argument("--system-log",action="store_true",help="Watch the live macOS unified log")
     parser.add_argument("--connections-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--connections",action="store_true",help="Watch Wi-Fi, VPN, Tailscale, telemetry and attached devices")
+    parser.add_argument("--control",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--control-pane",choices=("settings","services","prompts"),help=argparse.SUPPRESS)
     parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--main-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--workspace", action="store_true", help="Open the optional multi-window tmux workspace")
@@ -1180,6 +1232,14 @@ if __name__ == "__main__":
         import lucy_connections
         message=c.wrapper(lucy_connections.view,read_key,(lambda:main_focus("Home")) if args.connections_pane else None)
         raise SystemExit(message or 0)
+    if args.control:
+        ensure_tmux_path()
+        control_page()
+        raise SystemExit
+    if args.control_pane:
+        import lucy_control
+        c.wrapper(lucy_control.view,args.control_pane,read_key,lambda:(main_call("select-window","-t","main:LucyTop"),main_focus("Home")))
+        raise SystemExit
     if args.snapshot=="connections":
         import lucy_connections
         lucy_connections.snapshot()
@@ -1196,7 +1256,7 @@ if __name__ == "__main__":
         from lucy_explorer import print_search
         print_search(args.inspect)
         raise SystemExit
-    if not (args.lazy or args.report or args.snapshot or args.dashboard_pane or args.panel or args.main_pane or args.rail):
+    if not (args.lazy or args.report or args.snapshot or args.dashboard_pane or args.panel or args.main_pane or args.rail or args.control or args.control_pane):
         from lazy_machine import schedule
         schedule()
     if args.lazy:
