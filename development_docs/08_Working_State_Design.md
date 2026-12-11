@@ -340,12 +340,35 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
 - **Measurement is per provider and model**, so tuning and comparisons are fair.
 - **Security doesn't depend on the provider.** Masking, the allowed-tool profiles, Lazy's approval step and the confirmation guard are enforced by LucyTop, never by trusting a model or CLI flag alone.
 
+### 5.13 LucyTop Control: the second dashboard (owner, Dec 11; draft, awaiting approval)
+"the front dashboards and panes are the computer contoller, there needs to be another dashboard with its own panes that allows me to control the LucyTop like the configs, the data and setting and the LLMS and how they are all wired together"
+
+- **A second tmux window**, `main:Control`, beside `main:LucyTop`. F8 opens it and F2 returns. It's built like the existing dashboard: curses viewers in panes, titles in `@lucy_title`, SGR mouse, and the same keys conventions.
+- **Panes:**
+
+  | Pane | Shows | Controls | Arrives |
+  |---|---|---|---|
+  | Settings | Every setting from `config/` with its description, default and personal value | Edit with validation, reset to default | Stage 1 |
+  | Services & tasks | Collector status, heartbeat, watched jobs and cadence; task queue and budgets | Collector on/off, refresh, run or cancel a task | Stage 1 (collector) · 3 (tasks) |
+  | AI wiring | Roles → profiles → provider and model, fallbacks, live availability, capabilities, usage per provider | Switch a role's provider or model, test a provider | Stage 3 |
+  | Data & knowledge | Store size and tables, retention, journal, memories (strength, pin), recipes, summary-spec and overlay versions, context docs | Pin, forget, roll back a version, open a context doc in `$EDITOR` | Grows from stage 2 |
+
+- **Personal overrides** (owner decision): edits go to `<data_dir>/settings.yaml`, never to the repo.
+  - `lucy_config.get()` deep-merges it over `config/lucytop.yaml` and `config/data/*.yaml`.
+  - The repo files stay as clean defaults, so the same defaults work on any computer.
+- **A settings schema** (`config/schema.yaml`) gives each setting a type, an allowed range or choices, a description, and whether it applies live or after a restart.
+  - The Settings pane and the override writer validate against it.
+  - A setting missing from the schema is read-only in the pane.
+  - The schema is generated once from `config/README.md`'s descriptions, and every new setting adds an entry.
+- **Security lists are not settings.** `CHECKS`, `ALLOWED`, the confirmation guard and the masking rules live in code and never appear as editable settings.
+- **Lucy can read the Control dashboard** through `layout()` and `read_pane`, like any pane. It changes settings only through a new `setting(path, value)` MCP tool, which isn't pre-allowed, so the user always approves.
+
 ## 6. Stages
 
 | Stage | Delivers | Done right (checked at delivery) |
 |---|---|---|
 | 0 Baseline | Script counting Lucy Claude's discovery tool calls per request from transcripts; Lazy's checks per request from `baseline.sqlite3`; CPU of Home and Rail; size of what Lazy loads today | Numbers recorded here |
-| 1 Collection plane | Store with **all tables created up front**; collector login service (on, off, status); `StoreSamples` for Home and Rail; `snapshot`/`report` from the store; fallback with no collector | Tests pass; each job is collected by one process; Home and Rail look the same; MCP `snapshot` under 200 ms; everything works with the collector off |
+| 1 Collection plane | Personal overrides layer + settings schema; Control window (F8) with Settings and Services panes; store with **all tables created up front**; collector login service (on, off, status); `StoreSamples` for Home and Rail; `snapshot`/`report` from the store; fallback with no collector | Tests pass; each job is collected by one process; Home and Rail look the same; MCP `snapshot` under 200 ms; everything works with the collector off |
 | 2 State summary and history | `history`/`changes`/`metrics`; summary spec, core and sections; `brief()`, `summary()`, `changes()`; opt-in read-only access for plain Claude Code (`--claude-access`); Lazy switched to the summary; Connections, detail views and `--inspect` read the store (actions re-check live) | The summary core stays within budget; Lazy and Lucy Claude answer workbench questions without discovery commands |
 | 3 Activity journal and LLM gateway | Journal and episodes from the dashboard, Lazy, Lucy Claude hooks and MCP; `lucy_llm.py` profiles and provider adapters (claude, codex, gemini, ollama, openai-compatible); task runner with log summary and optimizer migrated | One timeline shows a mixed session correctly |
 | 4 Knowledge library | `knowledge/` files, recipe migration, memories with fading and reinforcement, FTS retrieval, `recall`/`remember`/`pin`/`forget` | An explicit memory is recalled in a later, unrelated session |
