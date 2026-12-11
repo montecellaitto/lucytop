@@ -113,6 +113,42 @@ class StoreTests(unittest.TestCase):
             db.execute("SELECT count(*) FROM latest")
         self.assertTrue(list(store.path().parent.glob("state.sqlite3.corrupt-*")))
 
+    def test_write_commits_immediately(self):
+        import sqlite3
+        with store.connect() as db:
+            store.write(db, "h", "j", [("A", 1.0)], 5)
+            other = sqlite3.connect(store.path())
+            try:
+                self.assertEqual(other.execute("SELECT count(*) FROM latest").fetchone()[0], 1)
+            finally:
+                other.close()
+
+    def test_every_connection_wal_and_busy_timeout(self):
+        import lucy_config
+        with store.connect():
+            pass
+        with store.connect() as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], lucy_config.get("collector.busy_timeout_ms"))
+
+    def test_locked_db_not_renamed(self):
+        import sqlite3
+        import lucy_config
+        with store.connect():
+            pass
+        real = lucy_config.get
+        holder = sqlite3.connect(store.path(), isolation_level=None)
+        holder.execute("BEGIN EXCLUSIVE")
+        try:
+            with patch.object(lucy_config, "get", lambda k: 100 if k == "collector.busy_timeout_ms" else real(k)):
+                with self.assertRaises(sqlite3.OperationalError):
+                    with store.connect():
+                        pass
+        finally:
+            holder.close()
+        self.assertFalse(list(store.path().parent.glob("state.sqlite3.corrupt-*")))
+        self.assertTrue(store.path().exists())
+
 
 if __name__ == "__main__":
     unittest.main()

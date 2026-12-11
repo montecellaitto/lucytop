@@ -94,6 +94,7 @@ def _open(file):
 
 @contextmanager
 def connect():
+    """Open, do short operations, leave: never run jobs inside. Each helper commits its own work."""
     file = path()
     root = file.parent
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -112,8 +113,7 @@ def connect():
         private(file)
         db = _open(file)
     with closing(db):
-        with db:
-            yield db
+        yield db
     private(file)
 
 
@@ -164,8 +164,9 @@ def write(db, host, job, rows, interval, error=None, source="collector"):
     if extra_json:
         extra_json = json.dumps(mask(json.loads(extra_json)))
     now = time.time()
-    db.execute("INSERT OR REPLACE INTO latest VALUES(?,?,?,?,?,?,?,?)",
-               (host, job, now, now+interval, rows_json, extra_json, None if error is None else lucy_secrets.clean(error), source))
+    with db:
+        db.execute("INSERT OR REPLACE INTO latest VALUES(?,?,?,?,?,?,?,?)",
+                   (host, job, now, now+interval, rows_json, extra_json, None if error is None else lucy_secrets.clean(error), source))
 
 
 def read(db, host, jobs):
@@ -181,7 +182,8 @@ def read(db, host, jobs):
 
 def want(db, reader, host, jobs, ttl):
     until = time.time()+ttl
-    db.executemany("INSERT OR REPLACE INTO demand VALUES(?,?,?,?)", [(reader, host, job, until) for job in jobs])
+    with db:
+        db.executemany("INSERT OR REPLACE INTO demand VALUES(?,?,?,?)", [(reader, host, job, until) for job in jobs])
 
 
 def wanted(db, host, now):
@@ -189,15 +191,18 @@ def wanted(db, host, now):
 
 
 def want_now(db, host):
-    db.execute("INSERT OR REPLACE INTO demand VALUES('refresh',?,'*',?)", (host, time.time()))
+    with db:
+        db.execute("INSERT OR REPLACE INTO demand VALUES('refresh',?,'*',?)", (host, time.time()))
 
 
 def take_refresh(db, host):
-    return db.execute("DELETE FROM demand WHERE host=? AND job='*'", (host,)).rowcount > 0
+    with db:
+        return db.execute("DELETE FROM demand WHERE host=? AND job='*'", (host,)).rowcount > 0
 
 
 def beat(db, host, pid, scope):
-    db.execute("INSERT OR REPLACE INTO heartbeat VALUES(?,?,?,?)", (host, scope, pid, time.time()))
+    with db:
+        db.execute("INSERT OR REPLACE INTO heartbeat VALUES(?,?,?,?)", (host, scope, pid, time.time()))
 
 
 def alive(db, host, max_age, scope="all"):
@@ -217,4 +222,5 @@ def publish(db, topic, source, payload):
             if len(text.encode()) <= limit:
                 break
             keep = keep[:max(0, len(keep)-max(1, len(text.encode())-limit))]
-    return db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (time.time(), topic, source, text)).lastrowid
+    with db:
+        return db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (time.time(), topic, source, text)).lastrowid
