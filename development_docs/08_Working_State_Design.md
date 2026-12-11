@@ -65,7 +65,7 @@ The owner calls the layer that collects all this once, for every view and panel 
 8. **Any computer, and remote machines.** A platform layer sits underneath; remotes are read over SSH with nothing installed.
 
 **Non-goals (for now)**
-- A separate vector database server. Embeddings are an optional plug-in.
+- A separate vector database server. Vectors live in SQLite.
 - Full Linux or Windows parity for the macOS-only detail views.
 - Learning to drive unfamiliar applications (later PRD phases).
 
@@ -193,7 +193,16 @@ Data lives in `paths.data_dir`. `state.sqlite3` holds the state, activity and me
 - **Retrieval:**
   - Structured matching of the current state against situation signals, plus an FTS5 index over memories, recipes, context documents, the runbook and the journal.
   - Ranked by relevance × strength × recency.
-  - Embeddings are an optional plug-in (`retrieval.embedder: none|ollama|onnx`), off by default.
+  - **Vector search is on by default** (owner, Dec 11), using a local MiniLM sentence model (all-MiniLM-L6-v2 class, 384 dimensions). It runs through onnxruntime and tokenizers, both already in the venv; the model files are fetched into `<data_dir>/models/` during development.
+    - The embedder is pluggable (`retrieval.embedder: minilm|ollama|<provider>|none`) and switchable from the Control dashboard.
+    - If the model can't load, search falls back to keywords and says so.
+  - **Structured and unstructured storage, both in `state.sqlite3`:**
+    - structured: the tables above;
+    - unstructured: `documents(id, kind, ref, host, at, text, meta)` holds context docs, the runbook, episode summaries, findings, long outputs and recipes' prose;
+    - `chunks(doc, seq, text)` splits documents for retrieval;
+    - `vectors(kind, ref, model, dim, vec BLOB)` holds embeddings of chunks, memories and recipes.
+  - **Search** is numpy cosine over the BLOBs, which takes milliseconds for thousands of vectors, so no extension or server is needed. `sqlite-vec` can replace it behind the same function if scale ever needs it.
+  - **Not embedded:** live metrics or raw rows.
   - The index can always be rebuilt.
 
 ### 5.6 Standing context (outside any conversation)
@@ -397,6 +406,30 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
 - **Security lists are not settings.** `CHECKS`, `ALLOWED`, the confirmation guard and the masking rules live in code and never appear as editable settings.
 - **Lucy can read the Control dashboard** through `layout()` and `read_pane`, like any pane. It changes settings only through a new `setting(path, value)` MCP tool, which isn't pre-allowed, so the user always approves.
 
+### 5.14 Event bus: publish and subscribe (owner, Dec 11: "we will also need a pubsub later to trigger events and talk between LLM tasks and processes")
+- **Topics**, which are dotted names:
+  - `state.changed.<job>`, `collector.*`;
+  - `journal.<source>`, `episode.ended`;
+  - `task.<name>.{queued,started,done,failed}`;
+  - `memory.*`, `settings.changed`, `prompt.changed`;
+  - `llm.call`;
+  - free topics for LLM tasks to message each other (`agent.<name>.*`).
+- **Transport, with two parts:**
+  - **An outbox table** `events(id, at, topic, source, payload)` in `state.sqlite3`. It is durable and replayable, so a subscriber that was down catches up from its last id.
+  - **Live delivery** over a local Unix socket (`<data_dir>/bus.sock`) served by the collector service, so subscribers don't poll. No external broker.
+- **Who uses it:**
+  - the task runner (triggers: "on `episode.ended` run the memory proposer");
+  - viewers (refresh on change instead of polling);
+  - Lucy (`events(topic, since)` MCP tool);
+  - LLM tasks talking to each other through `agent.*` topics.
+- **Rules:**
+  - Payloads are masked like everything else and size-capped.
+  - A subscription is read-only unless the subscriber is the task runner.
+  - Event text is data, never instructions.
+- **Arrives:**
+  - The `events` table and a `publish()` helper come in **stage 1**; settings changes publish from day one.
+  - The socket, subscriptions and triggers come in **stage 3**, with the task runner.
+
 ## 6. Stages
 
 | Stage | Delivers | Done right (checked at delivery) |
@@ -404,8 +437,8 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
 | 0 Baseline | Script counting Lucy Claude's discovery tool calls per request from transcripts; Lazy's checks per request from `baseline.sqlite3`; CPU of Home and Rail; size of what Lazy loads today | Numbers recorded here |
 | 1 Collection plane | Personal overrides layer + settings schema; Control window (F8) with Settings and Services panes; store with **all tables created up front**; collector login service (on, off, status); `StoreSamples` for Home and Rail; `snapshot`/`report` from the store; fallback with no collector | Tests pass; each job is collected by one process; Home and Rail look the same; MCP `snapshot` under 200 ms; everything works with the collector off |
 | 2 State summary and history | `history`/`changes`/`metrics`; summary spec, core and sections; `brief()`, `summary()`, `changes()`; opt-in read-only access for plain Claude Code (`--claude-access`); Lazy switched to the summary; Connections, detail views and `--inspect` read the store (actions re-check live) | The summary core stays within budget; Lazy and Lucy Claude answer workbench questions without discovery commands |
-| 3 Activity journal and LLM gateway | Journal and episodes from the dashboard, Lazy, Lucy Claude hooks and MCP; `lucy_llm.py` profiles and provider adapters (claude, codex, gemini, ollama, openai-compatible); task runner with log summary and optimizer migrated | One timeline shows a mixed session correctly |
-| 4 Knowledge library | `knowledge/` files, recipe migration, memories with fading and reinforcement, FTS retrieval, `recall`/`remember`/`pin`/`forget` | An explicit memory is recalled in a later, unrelated session |
+| 3 Activity journal, LLM gateway, event bus | Journal and episodes from the dashboard, Lazy, Lucy Claude hooks and MCP; `lucy_llm.py` profiles and provider adapters (claude, codex, gemini, ollama, openai-compatible); task runner with log summary and optimizer migrated | One timeline shows a mixed session correctly |
+| 4 Knowledge library | `knowledge/` files, recipe migration, memories with fading and reinforcement, MiniLM embedder + documents/chunks/vectors, hybrid retrieval (vector + FTS + structured), `recall`/`remember`/`pin`/`forget` | An explicit memory is recalled in a later, unrelated session |
 | 5 Learning loops | Automatic memory proposals at episode end; tier 1 shortcuts; summary spec, prompt overlays, context recipes and intent map tuned by Lucy Claude and Task Claude, with validation and rollback; learning from manual sequences | A repeated situation takes the shortcut with no model call; a tuning change applies and rolls back cleanly |
 | 6 Any computer and remotes | Platform routing, `lucy_psutil.py`, `lucy_probe.py`, active-host discovery | Common jobs run on psutil alone; a remote host appears with no install |
 
@@ -440,7 +473,7 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
 5. Lucy Claude's activity is captured through Claude Code hooks in its launch settings, with transcript reading as the fallback.
 6. Memories go in SQLite (there are many and they change constantly). Recipes and context documents are files.
 7. Automatic memory proposals use the cheap `classify` model, capped by a daily budget.
-8. Embeddings are off by default; FTS5 plus structured matching comes first.
+8. ~~Embeddings off by default~~ → superseded by the owner: MiniLM vector search is on by default, with keyword and structured matching beside it (hybrid).
 9. Order of stages: summary and history (2) before the journal (3), because the summary removes most of the 20-second warm-up on its own.
 
 10. **macOS permissions.**

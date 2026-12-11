@@ -145,6 +145,7 @@ collector:
   - `take_refresh(db, host: str) -> bool`, which deletes the `*` row and reports whether one existed
   - `beat(db, host: str, pid: int, scope: str) -> None`
   - `alive(db, host: str, max_age: float, scope: str = "all") -> bool`
+  - `publish(db, topic: str, source: str, payload: dict) -> int`: masks the payload, caps it at `collector.event_bytes` (default 4096; add to config), and returns the event id
 - **Schema.** Every table is created now, so later stages need no migration:
   - `meta(key PRIMARY KEY, value)`
   - `hosts(id PRIMARY KEY, name, kind, platform, last_seen)`
@@ -162,6 +163,10 @@ collector:
   - `tasks(id PRIMARY KEY, name, state, created, started, ended, input, output, error)`
   - `llm_calls(id INTEGER PRIMARY KEY, at, role, provider, model, ms, in_bytes, out_bytes, outcome, task)`
   - `knowledge_fts`, an FTS5 virtual table over `(kind, ref, text)`
+  - `documents(id PRIMARY KEY, kind, ref, host, at, text, meta)`
+  - `chunks(doc, seq, text, PRIMARY KEY(doc,seq))`
+  - `vectors(kind, ref, model, dim, vec BLOB, PRIMARY KEY(kind,ref,model))`
+  - `events(id INTEGER PRIMARY KEY, at, topic, source, payload)`
   - Indexes on `history(host,job,at)`, `changes(host,at)`, `journal(at)`.
 
 - [ ] **Step 1: Write the failing tests** (patch `HOME` to a temp dir):
@@ -170,6 +175,7 @@ collector:
   - `test_write_masks_secrets_keeps_ids`: `("Command","psql postgres://u:pw@h/db")` is stored with `[redacted]@`, and `("ID","<64 hex chars>")` is stored unchanged.
   - `test_demand_ttl_and_refresh`: `want(..., ttl=10)` at t0. `wanted(now=t0+5)` contains the job; `wanted(now=t0+11)` is empty. `want_now` then `take_refresh` → True, and a second `take_refresh` → False.
   - `test_alive_by_scope`: `beat(scope="service")`. `alive(max_age=5, scope="service")` is True and False after 6 s. `scope="all"` matches any scope.
+  - `test_publish_masks_and_caps`: a payload containing `token=abc123secret` is stored masked, and a 10 KB payload is truncated to `event_bytes`.
   - `test_connect_recovers_corrupt_file`: write `b"garbage"` to `path()`. `connect()` succeeds, and a file matching `state.sqlite3.corrupt-*` exists.
 - [ ] **Step 2:** Run `python3 -m pytest -q tests/test_lucy_store.py`. Expected: FAIL.
 - [ ] **Step 3:** Implement `lucy_store.py`. On `sqlite3.DatabaseError` at open, rename the file to `state.sqlite3.corrupt-<epoch>` and recreate it. Use the data-folder checks from `lazy_baseline.connect`.
@@ -365,7 +371,7 @@ collector:
   - `schema() -> dict`, loaded from `config/schema.yaml` and keyed `"<relpath>:<dotted.path>"`. Each entry is `{type: int|float|bool|str|choice|list, min?, max?, choices?, desc, apply: live|restart}`. A key in the form `"lucytop.yaml:intervals.jobs.*"` covers every child.
   - `entries() -> list[dict]`: every leaf of every config file, as `{key, file, path, default, yours, effective, editable, desc, apply}`. A leaf is `editable` only if the schema covers it.
   - `validate(key: str, value) -> object`: coerces the value or raises `ValueError` with a reason.
-  - `set_value(key: str, value) -> dict`: validates, writes the override atomically (0600), records a `versions` row with `kind="settings"` and the full overrides as the body, and records a journal row with `source="control"`.
+  - `set_value(key: str, value) -> dict`: validates, writes the override atomically (0600), records a `versions` row with `kind="settings"` and the full overrides as the body, and records a journal row with `source="control"`, and publishes `settings.changed` with `{key, value}`.
   - `reset(key: str) -> dict`: removes the override.
   - `undo() -> dict | None`: restores the previous `settings` version.
   - `set_prompt(name: str, text: str) -> None`: raises `ValueError` unless the set of `$placeholders` (`string.Template.get_identifiers`) equals the base set. Writes `<data_dir>/prompts/<name>.yaml` and records a `versions` row with `kind="prompt:<name>"`.
