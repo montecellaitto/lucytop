@@ -432,7 +432,7 @@ HELP = [("LucyTop","? or Esc to close"),("Q","Quit LucyTop"),("1–7 / Tab","Sel
         ("P","Pause or resume all samples"),("R","Resume and refresh all"),
         ("L","Live macOS system log"),("M","Raw ports, processes, services"),("D","Combined diagnostic report"),
         ("I  /","Inspect  ·  search"),("H  [ ]","Process tree  ·  jump groups"),("V","Summary or verbose"),
-        ("T  C  B","Shell  ·  Claude Code  ·  btop"),("S","Reveal or hide serial"),
+        ("T  C  B","F3 Connections or shell  ·  Claude  ·  Lazy"),("S","Reveal or hide serial"),
         ("F  U","Pin in inspector  ·  clear pin"),("▸ › ▾","Expand  ·  open link  ·  collapse")]
 
 

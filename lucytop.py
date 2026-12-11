@@ -164,7 +164,7 @@ def rail_width(width):
 def main_geometry(width,height):
     available=width-rail_width(width)-2
     # The right column spans both the dashboard and the consoles.
-    right=min(82,max(52,round(available*.32)),max(12,available//2))
+    right=min(90,max(52,round(available*.36)),max(12,available//2))
     compact=available-right<138 or height<40
     bottom=max(5,round((height-2)*.45))
     return True,compact,right,bottom
@@ -216,8 +216,8 @@ def bottom_bar(compact):
     home = panes["Home"]
     if not home.startswith("%"):
         return
-    buttons = [("quit","Q Quit","Quit","confirm-before -p 'Close LucyTop, Terminal, Claude and Lazy Terminal? (y/n)' 'kill-session -t main'")]
-    for key,label,short in [("Home","F2 Dashboard","F2 Home"),("T","F3 Terminal","F3 Sh"),("Logs","F7 System Logs","F7 Logs"),
+    buttons = [("quit","Q Quit","Quit","confirm-before -p 'Close LucyTop, Claude and Lazy Terminal? (y/n)' 'kill-session -t main'")]
+    for key,label,short in [("Home","F2 Dashboard","F2 Home"),("T","F3 Connections","F3 Conn"),("Logs","F7 System Logs","F7 Logs"),
                             ("C","F4 Claude","F4 AI"),("B","F5 Lazy","F5 Lazy"),("Rail","F6 Machine","F6 Rail")]:
         target=panes[key]
         if not target.startswith("%"):
@@ -275,6 +275,22 @@ def claude_command():
     return ["/bin/zsh","-c","echo 'Claude Code unavailable. Opening Zsh.'; exec /bin/zsh -l"],"Zsh     Claude unavailable"
 
 
+CONNECTIONS_TITLE = "Connections     F3"
+
+
+def connections_command():
+    return [sys.executable,os.path.abspath(__file__),"--connections-pane"]
+
+
+def migrate_terminal(pane,title):
+    """F3 used to be a plain Zsh. Replace it only while that shell is idle, so a
+    running job is never killed; otherwise the next launch tries again."""
+    if title.startswith("Terminal ") and main_call("display-message","-p","-t",pane,
+                                                  "#{pane_current_command}").lstrip("-") in ("zsh","bash","sh","login"):
+        main_call("respawn-pane","-k","-t",pane,*connections_command())
+        main_call("set-option","-p","-t",pane,"@lucy_title",CONNECTIONS_TITLE)
+
+
 def restore_main():
     """Recover the saved layout without replacing a live terminal."""
     records=main_call("list-panes","-t","main:LucyTop","-F","#{pane_id} #{pane_dead} #{@lucy_title}")
@@ -291,10 +307,10 @@ def restore_main():
     if main_call("display-message","-p","-t",first,"#{window_zoomed_flag}")=="1":
         main_call("resize-pane","-Z","-t",first)
     found={}
-    for key,shortcut in (("Home","F2"),("T","Terminal     F3"),("Logs","F7"),("C","F4"),("B","F5"),("Rail","F6"),("feed","Activity Feed"),("header","·   F5")):
+    for key,shortcut in (("Home","F2"),("T",CONNECTIONS_TITLE),("Logs","F7"),("C","F4"),("B","F5"),("Rail","F6"),("feed","Activity Feed"),("header","·   F5")):
         saved=option(key)
         current=saved if saved in panes and not (key=="T" and "System Logs" in panes[saved][1]) else next((p for p,(_,title) in panes.items()
-            if (shortcut in title or key=="T" and title.startswith("Terminal ")) and (key=="header" or "·" not in title)),"")
+            if (shortcut in title or key=="T" and title.startswith(("Terminal ","Connections "))) and (key=="header" or "·" not in title)),"")
         if current!=saved:
             main_call("set-option","-t","main","@lucy_"+key,current)
         found[key]=current
@@ -308,11 +324,14 @@ def restore_main():
                 main_call("set-option","-u","-t","main","@lucy_"+part)
     command,title=claude_command()
     for key,label,cmd in (("Home","LucyTop     F2",[sys.executable,os.path.abspath(__file__),"--overview","--main-pane"]),
-                          ("T","Terminal     F3",["/bin/zsh","-l"]),("C",title,command)):
+                          ("T",CONNECTIONS_TITLE,connections_command()),("C",title,command)):
         pane=found[key]
         if pane:
             if panes[pane][0]=="1":
                 main_call("respawn-pane","-t",pane,*cmd)
+                main_call("set-option","-p","-t",pane,"@lucy_title",label)
+            elif key=="T":
+                migrate_terminal(pane,panes[pane][1])
             continue
         if key=="Home":
             target=found["T"] or found["C"] or first
@@ -347,14 +366,14 @@ def reflow_main(width,height,reattach=False):
         main_call("move-pane","-d","-f","-h","-l",str(right),"-s",lazy,"-t",root)
         folder=main_call("show-options","-pqv","-t",lazy,"@lucy_session_dir")
         if feed:
-            main_call("move-pane","-d","-v","-l",str(max(2,height//7)),"-s",feed,"-t",lazy)
+            main_call("move-pane","-d","-v","-l",str(feed_height(height)),"-s",feed,"-t",lazy)
         elif folder and os.path.isfile(os.path.join(folder,"activity.log")):
             feed=main_call("split-window","-d","-v","-l","14%","-t",lazy,"-P","-F","#{pane_id}",
                            "tail","-n","30","-F",os.path.join(folder,"activity.log"))
             main_call("set-option","-t","main","@lucy_feed",feed)
             main_call("set-option","-p","-t",feed,"@lucy_title","Activity Feed")
         import lazy_header
-        n=lazy_header.banner_height(right,height-4-max(2,height//7))
+        n=header_height(right,height-4-feed_height(height))
         if header:
             main_call("move-pane","-d","-b","-v","-l",str(n),"-s",header,"-t",lazy)
         elif height>=15:
@@ -363,6 +382,18 @@ def reflow_main(width,height,reattach=False):
             main_call("set-option","-t","main","@lucy_header",header)
             main_call("set-option","-p","-t",header,"@lucy_title","Lazy   ·   F5")
     size_main(width,height,rail,lazy,terminal,feed,header,get("Logs"))
+
+
+def feed_height(height):
+    """Activity Feed rows under Lazy Terminal: about a quarter of the screen."""
+    return max(2,height//4)
+
+
+def header_height(width,room):
+    """Lazy banner: the compact 11-row form unless the screen is very tall, so the
+    space goes to typing and the feed instead."""
+    import lazy_header
+    return min(lazy_header.banner_height(width,room if room>=60 else min(room,27)),max(1,room-5))
 
 
 def size_main(width,height,rail,lazy,terminal,feed,header,logs=""):
@@ -374,19 +405,20 @@ def size_main(width,height,rail,lazy,terminal,feed,header,logs=""):
     if logs:
         # Below ~22 columns the rail wraps one word per line; keep it usable.
         left = min(left,max(22,width//6))
-        right = min(right,max(12,width//4))
-        log_width = max(10,width//5)
+        # Lazy Terminal gets ~30% so prompts have room; logs give up the difference.
+        right = min(right,max(12,width*3//10))
+        log_width = max(10,width//6)
     center=max(5,(width-left-right-log_width-3-bool(logs))//2)
     changes=[(rail,"-x",left),(lazy,"-x",right),(terminal,"-y",bottom),
              (terminal,"-x",center)]
     if logs:
         changes.insert(1,(logs,"-x",log_width))
-    feed_rows=max(2,height//7) if feed else 0
+    feed_rows=feed_height(height) if feed else 0
     if feed:
         changes.append((feed,"-y",feed_rows))
     if header:
         room=height-4-feed_rows
-        changes.append((header,"-y",min(lazy_header.banner_height(right,room),max(1,room-5))))
+        changes.append((header,"-y",header_height(right,room)))
     commands=[]
     for pane,axis,amount in changes:
         if not pane.startswith("%"):
@@ -460,10 +492,10 @@ def main_page():
             def split(target,direction,percent,*cmd):
                 return main_call("split-window","-d",direction,"-l",percent,"-P","-F","#{pane_id}",
                                  "-c",os.getcwd(),"-t",target,*cmd)
-            shell = split(root,"-v",str(bottom),"/bin/zsh","-l")
+            shell = split(root,"-v",str(bottom),*connections_command())
             command,claude_title=claude_command()
             claude = split(shell,"-h","50%",*command)
-            for key,pane,title in [("Home",root,"LucyTop     F2"),("T",shell,"Terminal     F3"),
+            for key,pane,title in [("Home",root,"LucyTop     F2"),("T",shell,CONNECTIONS_TITLE),
                                    ("C",claude,claude_title)]:
                 main_call("set-option","-t","main","@lucy_"+key,pane)
                 main_call("set-option","-p","-t",pane,"@lucy_title",title)
@@ -994,6 +1026,8 @@ if __name__ == "__main__":
     parser.add_argument("--rail",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--system-log-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--system-log",action="store_true",help="Watch the live macOS unified log")
+    parser.add_argument("--connections-pane",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--connections",action="store_true",help="Watch Wi-Fi, VPN, Tailscale, telemetry and attached devices")
     parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--main-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--workspace", action="store_true", help="Open the optional multi-window tmux workspace")
@@ -1004,7 +1038,7 @@ if __name__ == "__main__":
     parser.add_argument("--inspect",metavar="QUERY",help="Print linked records such as port:5432 or pid:123")
     parser.add_argument("--verbose",action="store_true",help="Show verbose overview readings")
     parser.add_argument("--panel",choices=sections,help="Open one live overview panel")
-    parser.add_argument("--snapshot",choices=("all",*sections),help="Print read-only status and exit")
+    parser.add_argument("--snapshot",choices=("all",*sections,"connections"),help="Print read-only status and exit")
     parser.add_argument("--lazy",action="store_true",help="Open Lazy Terminal and its live feed")
     args = parser.parse_args()
     if args.system_log or args.system_log_pane:
@@ -1014,6 +1048,14 @@ if __name__ == "__main__":
             subprocess.run(["tmux","set-option","-p","-t",pane,"remain-on-exit","off"],capture_output=True)
         message=c.wrapper(view,read_key,(lambda:main_focus("Home")) if args.system_log_pane else None,args.system_log_pane)
         raise SystemExit(message or 0)
+    if args.connections or args.connections_pane:
+        import lucy_connections
+        message=c.wrapper(lucy_connections.view,read_key,(lambda:main_focus("Home")) if args.connections_pane else None)
+        raise SystemExit(message or 0)
+    if args.snapshot=="connections":
+        import lucy_connections
+        lucy_connections.snapshot()
+        raise SystemExit
     if args.resize_main:
         ensure_tmux_path()
         try:

@@ -37,6 +37,8 @@ class MainPageTests(unittest.TestCase):
             self.assertEqual(opts["@lucy_Rail"],"%13")
             self.assertEqual(opts["@lucy_B"],"%15")
             self.assertIn("%10",splits[0])
+            self.assertIn("--connections-pane",splits[0])
+            self.assertNotIn("/bin/zsh",splits[0])
             self.assertIn("%11",splits[1])
             self.assertFalse(any(a[0]=="new-window" for a in calls))
             self.assertEqual(opts["@lucy_C"],"%12")
@@ -90,8 +92,29 @@ class MainPageTests(unittest.TestCase):
         with patch.object(app,"main_call",call):
             self.assertEqual(app.restore_main(),"%1")
         self.assertEqual([a[2] for a in calls if a[0]=="respawn-pane"],["%2"])
+        self.assertIn("--connections-pane",str([a for a in calls if a[0]=="respawn-pane"]))
+        self.assertIn(("set-option","-p","-t","%2","@lucy_title",app.CONNECTIONS_TITLE),calls)
         self.assertIn(("set-option","-t","main","@lucy_C","%6"),calls)
         self.assertFalse(any(a[0]=="kill-session" for a in calls))
+
+    def test_live_terminal_becomes_connections_only_when_idle(self):
+        for current,replaced in (("zsh",True),("-zsh",True),("vim",False)):
+            calls=[]
+            def call(*args):
+                calls.append(args)
+                if args[0]=="list-panes":
+                    return "%1 0 LucyTop     F2\n%2 0 Terminal     F3\n%3 0 Claude Code     F4"
+                if args[0]=="display-message":
+                    return current if "pane_current_command" in args[-1] else "0"
+                return ""
+            with patch.object(app,"main_call",call):
+                app.restore_main()
+            respawns=[a for a in calls if a[0]=="respawn-pane"]
+            self.assertEqual(bool(respawns),replaced,current)
+            if replaced:
+                self.assertEqual(respawns[0][:4],("respawn-pane","-k","-t","%2"))
+                self.assertIn("--connections-pane",respawns[0][-1])
+            self.assertFalse(any(a[0]=="split-window" for a in calls))
 
     def test_window_resize_preserves_column(self):
         for width,height in [(268,52),(138,35),(80,24),(230,60)]:
