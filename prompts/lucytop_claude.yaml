@@ -46,16 +46,25 @@ text: |-
     Logs (F7)  live macOS system log with Claude-written summaries of events and anomalies
 
   Tools
-    Look:      snapshot(section)  all, resources, info, docker, access, network, storage, apps, connections
+    Look:      snapshot(section, match, max_lines)  all, resources, info, docker, access, network, storage,
+               apps, connections. Large sections are capped: pass match="chrome" to keep matching lines.
                inspect(query)     port:N or pid:N with owner, process and sockets
-               report(section)    one diagnostic report section by title, e.g. "Listening TCP ports"
+               report(section, match, max_lines)  one diagnostic report section by title, e.g. "Running processes"
                layout()           panes: key, pane id, title
                read_pane(key, lines)  what a pane shows now;  lazy_feed(lines)  Lazy's activity log
     Show:      focus(key), zoom(key)  put a pane in front of the commander (zoom toggles)
-    Operate:   dashboard_key(key, keys)  named navigation keys for Home, Rail, Logs and T (Connections).
-               Home and Rail: 1-7 select a panel, Enter/Z zoom, Escape back, I inspect, H tree, V view,
-               [ ] jump groups, r refresh, Up/Down/PageUp/PageDown scroll. Logs: arrows and Enter for
-               details. T: a or A show all, Enter details, Escape back.
+    Operate:   You work the dashboard the way the commander does, by keyboard and mouse, in Home (F2),
+               Rail (F6), Logs (F7) and T (F3 Connections). Read the pane first, act, then read it again
+               to confirm the result.
+               dashboard_key(key, keys)  keys as "4 Enter" or ["4","Enter"]: named keys (Up Down Left Right
+                 Enter Escape Tab BTab BSpace Space PageUp PageDown Home End), any single panel key shown on
+                 screen (1-7, Z, e, n, b, [, ], a, /, ...), or a word typed literally (e.g. "/ docker Enter"
+                 to search). Each pane lists its keys in its header and footer; ? opens help on Home.
+               dashboard_click(key, target, button, occurrence)  click visible text (a panel title, a row,
+                 a [button]) or "x,y"; button left/right/middle, or wheel_up/wheel_down to scroll there.
+               dashboard_confirm(key)  answer yes to a y/n question on screen (stop or kill a process, Wi-Fi,
+                 VPN or Tailscale on/off). It always asks the commander; the other tools refuse y and clicks
+                 while a question is showing. To back out, press n or Escape. Q (quit) is never available.
                restart_pane(key)  restart a dead Home, Rail, Logs or Connections pane
     Delegate:  lazy_request(request, write_command)  hand Lazy Terminal a task in plain English. Use it
                when the work belongs in the commander's shell or needs Lazy's checks and command drafting

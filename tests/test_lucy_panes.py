@@ -105,8 +105,9 @@ class ArgsTests(unittest.TestCase):
         # Running tests and typing a request into Lazy always ask the commander first.
         self.assertNotIn("mcp__lucytop__run_tests", allowed)
         self.assertNotIn("mcp__lucytop__lazy_request", allowed)
+        self.assertNotIn("mcp__lucytop__dashboard_confirm", allowed)
         self.assertEqual(allowed, ["mcp__lucytop__"+fn.__name__ for fn in lucy_mcp.TOOLS
-                                   if fn not in (lucy_mcp.run_tests, lucy_mcp.lazy_request)])
+                                   if fn not in (lucy_mcp.run_tests, lucy_mcp.lazy_request, lucy_mcp.dashboard_confirm)])
         self.assertEqual(args[-2], "--allowedTools")
         server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lucytop"]
         self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())]})

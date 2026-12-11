@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import lucy_config
 import lucy_mcp
 
 
@@ -92,16 +93,64 @@ class McpControlTests(unittest.TestCase):
                 self.assertTrue(lucy_mcp.dashboard_key(pane, ["1"]).startswith("Error:"), pane)
             tmux.assert_not_called()
 
-    def test_dashboard_key_refuses_text(self):
+    def test_dashboard_key_refuses_control_text_and_quit(self):
         with mock.patch("lucy_mcp.tmux") as tmux:
-            for keys in (["ls\n"], ["rm"], ["2", "Down", "-l"], [], "ls", ["1"]*21, [1], ["Q"]):
+            for keys in (["ls\n"], ["\x1b[A"], [], ["1"]*41, [1], ["Q"], "4 Q", None, ["x"*61]):
                 self.assertTrue(lucy_mcp.dashboard_key("Home", keys).startswith("Error:"), keys)
             tmux.assert_not_called()
 
-    def test_dashboard_key_sends_each(self):
-        with mock.patch("lucy_mcp.tmux", side_effect=["%1\n", "", ""]) as tmux:
-            self.assertTrue(lucy_mcp.dashboard_key("Home", ["2", "Down"]).startswith("OK"))
-        self.assertEqual([c.args for c in tmux.call_args_list[1:]], [("send-keys", "-t", "%1", "2"), ("send-keys", "-t", "%1", "Down")])
+    def test_dashboard_key_accepts_string_or_list(self):
+        # Lucy Claude sent "4" and "Tab" as plain strings; both forms work.
+        for keys in ("4", "Tab", "4 Enter", ["4", "Enter"], ["/", "docker", "Enter"], "e"):
+            with mock.patch("lucy_mcp.tmux", side_effect=lambda *a: "%1\n" if a[0]=="show-options" else "") as tmux:
+                self.assertTrue(lucy_mcp.dashboard_key("Home", keys).startswith("OK"), keys)
+        sent=[c.args for c in tmux.call_args_list if c.args[0]=="send-keys"]
+        self.assertEqual(sent, [("send-keys", "-t", "%1", "-l", "e")])
+        with mock.patch("lucy_mcp.tmux", side_effect=lambda *a: "%1\n" if a[0]=="show-options" else "") as tmux:
+            lucy_mcp.dashboard_key("Home", "/ docker Enter")
+        self.assertEqual([c.args for c in tmux.call_args_list if c.args[0]=="send-keys"],
+                         [("send-keys", "-t", "%1", "-l", "/"), ("send-keys", "-t", "%1", "-l", "docker"), ("send-keys", "-t", "%1", "Enter")])
+
+    def screen(self, text):
+        return lambda *a: {"show-options": "%2\n", "display-message": "Connections     F3\n", "capture-pane": text}.get(a[0], "")
+
+    def test_y_is_refused_while_a_confirmation_shows(self):
+        question = "list\n ⚠ Force kill python (123)?  [Y yes] [N no]\n"
+        with mock.patch("lucy_mcp.tmux", side_effect=self.screen(question)) as tmux, mock.patch("time.sleep"):
+            self.assertIn("confirmation", lucy_mcp.dashboard_key("T", "y"))
+            self.assertIn("confirmation", lucy_mcp.dashboard_key("T", ["k", "y"]))
+            self.assertIn("confirmation", lucy_mcp.dashboard_click("T", "Y yes"))
+        self.assertNotIn(("send-keys", "-t", "%2", "-l", "y"), [c.args for c in tmux.call_args_list])
+        with mock.patch("lucy_mcp.tmux", side_effect=self.screen("nothing pending\n")) as tmux, mock.patch("time.sleep"):
+            self.assertTrue(lucy_mcp.dashboard_key("T", "/ yarn").startswith("OK"))
+            self.assertTrue(lucy_mcp.dashboard_confirm("T").startswith("Error"))
+        with mock.patch("lucy_mcp.tmux", side_effect=self.screen(question)) as tmux:
+            self.assertIn("Force kill python (123)?", lucy_mcp.dashboard_confirm("T"))
+        self.assertIn(("send-keys", "-t", "%2", "-l", "y"), [c.args for c in tmux.call_args_list])
+
+    def test_click_by_text_and_coordinates(self):
+        screen = "┏━ ▸ 3 Compute ━┓\n┃ Docker  [e] expand ┃\n"
+        with mock.patch("lucy_mcp.tmux", side_effect=self.screen(screen)) as tmux:
+            self.assertEqual(lucy_mcp.dashboard_click("T", "[e]"), "OK: left click at 11,1 on T")
+        sent = [c.args for c in tmux.call_args_list if c.args[0] == "send-keys"]
+        self.assertEqual(bytes.fromhex("".join(sent[0][4:])), b"\x1b[<0;12;2M")
+        self.assertEqual(bytes.fromhex("".join(sent[1][4:])), b"\x1b[<0;12;2m")
+        with mock.patch("lucy_mcp.tmux", side_effect=self.screen(screen)) as tmux:
+            self.assertTrue(lucy_mcp.dashboard_click("T", "3,0", "wheel_down").startswith("OK"))
+            self.assertTrue(lucy_mcp.dashboard_click("T", "not there").startswith("Error"))
+            self.assertTrue(lucy_mcp.dashboard_click("T", "[e]", "double").startswith("Error"))
+        sent = [c.args for c in tmux.call_args_list if c.args[0] == "send-keys"]
+        self.assertEqual([bytes.fromhex("".join(a[4:])) for a in sent], [b"\x1b[<65;4;1M"])
+
+    def test_results_are_capped_and_filtered(self):
+        text = "\n".join(["CPU"] + [f"proc {i} chrome" if i % 2 else f"proc {i} R" for i in range(1000)])
+        with mock.patch("lucy_mcp._run", return_value=text):
+            out = lucy_mcp.snapshot("all")
+            self.assertEqual(len(out.splitlines()), lucy_config.get("claude.lucytop.result_lines") + 1)
+            self.assertIn("more lines", out)
+            out = lucy_mcp.snapshot("all", match="CHROME", max_lines=2000)
+            self.assertTrue(all("chrome" in l or l == "CPU" for l in out.splitlines()))
+            self.assertEqual(len(out.splitlines()), 501)
 
     def test_restart_only_dead(self):
         with mock.patch("lucy_mcp.tmux", side_effect=["%1\n", "0\n"]) as tmux:
@@ -190,7 +239,7 @@ class McpControlTests(unittest.TestCase):
         self.assertIn("connections", lucy_mcp.SECTIONS)
         with mock.patch("lucy_mcp.tmux", side_effect=["%2\n", "Connections     F3\n", ""]) as tmux:
             self.assertTrue(lucy_mcp.dashboard_key("T", ["A"]).startswith("OK"))
-        self.assertEqual(tmux.call_args_list[-1].args, ("send-keys", "-t", "%2", "A"))
+        self.assertEqual(tmux.call_args_list[-1].args, ("send-keys", "-t", "%2", "-l", "A"))
         with mock.patch("lucy_mcp.tmux", side_effect=["%2\n", "Terminal     F3\n"]) as tmux:
             self.assertTrue(lucy_mcp.dashboard_key("T", ["1"]).startswith("Error"))
         self.assertEqual(len(tmux.call_args_list), 2)

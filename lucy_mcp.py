@@ -45,12 +45,26 @@ def _count(lines, default):
         return default
 
 
-def snapshot(section):
-    """Print a read-only status snapshot: all|resources|info|docker|access|network|storage|apps|connections
-    (connections: Wi-Fi, wired, VPN, Tailscale, telemetry, mic/camera/speaker, screen sharing, devices, outbound)."""
+def _trim(text, match="", max_lines=None):
+    """Keep lines containing `match` (case-insensitive; headings are kept for context) and cap the count."""
+    limit = _count(max_lines, lucy_config.get("claude.lucytop.result_lines"))
+    lines = text.splitlines()
+    if match:
+        want = str(match).lower()
+        lines = [l for l in lines if want in l.lower() or l.isupper() or l.startswith(("=====", "──", "── "))]
+    if len(lines) <= limit:
+        return "\n".join(lines)
+    return "\n".join(lines[:limit]) + f"\n… {len(lines)-limit} more lines. Narrow with match= or raise max_lines."
+
+
+def snapshot(section: str, match: str = "", max_lines: int = 0):
+    """Read-only status snapshot: all|resources|info|docker|access|network|storage|apps|connections
+    (connections: Wi-Fi, wired, VPN, Tailscale, telemetry, mic/camera/speaker, screen sharing, devices, outbound).
+    match keeps only lines containing that text (headings stay); max_lines caps the result (default from config)."""
     if section not in SECTIONS:
         return f"Error: section must be one of {', '.join(SECTIONS)}"
-    return _run([sys.executable, str(LUCYTOP), "--snapshot", section], _t("snapshot"))
+    out = _run([sys.executable, str(LUCYTOP), "--snapshot", section], _t("snapshot"))
+    return out if out.startswith("Error") else _trim(out, match, max_lines or None)
 
 
 def inspect(query):
@@ -60,14 +74,15 @@ def inspect(query):
     return _run([sys.executable, str(LUCYTOP), "--inspect", query], _t("inspect"))
 
 
-def report(section):
-    """Run one diagnostic report section by title (case-insensitive), e.g. 'Listening TCP ports'."""
+def report(section: str, match: str = "", max_lines: int = 0):
+    """Run one diagnostic report section by title (case-insensitive), e.g. 'Listening TCP ports' or
+    'Running processes'. match keeps only lines containing that text; max_lines caps the result."""
     want = str(section).strip().lower()
     try:
         import lucytop
         for item in lucytop.SECTIONS:
             if item[0].lower() == want:
-                return "\n".join(lucytop.section(item))
+                return _trim("\n".join(lucytop.section(item)), match, max_lines or None)
         return "Error: unknown section; choose one of " + ", ".join(t for t, _ in lucytop.SECTIONS)
     except Exception as exc:
         return f"Error: {type(exc).__name__}: {exc}"
@@ -95,16 +110,16 @@ def layout():
     return "\n".join(rows)
 
 
-def read_pane(key, lines=None):
+def read_pane(key: str, lines: int = 0):
     """Return the last N lines of a dashboard pane (Home,T,C,B,Rail,Logs,feed,header)."""
     try:
-        n = _count(lines, lucy_config.get("claude.lucytop.tail_lines"))
+        n = _count(lines or None, lucy_config.get("claude.lucytop.tail_lines"))
         return tmux("capture-pane", "-p", "-J", "-t", _pane(key), "-S", f"-{n}")
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return f"Error: {exc}"
 
 
-def lazy_feed(lines=50):
+def lazy_feed(lines: int = 50):
     """Return the last N lines of the Lazy Terminal activity log."""
     try:
         pane = _pane("B")
@@ -142,30 +157,136 @@ def zoom(key):
 
 
 DASHBOARD_PANES = ("Home", "Rail", "Logs", "T")
-DASHBOARD_KEYS = frozenset("1234567rVv[]asuxlHIZbqA") | {"Space", "Up", "Down", "Left", "Right", "Enter", "Escape",
-                                                          "PageUp", "PageDown", "Tab", "C-v"}
+NAMED_KEYS = frozenset({"Space", "Up", "Down", "Left", "Right", "Enter", "Escape", "Tab", "BTab", "BSpace",
+                        "PageUp", "PageDown", "Home", "End", "C-v"})
+# Q quits LucyTop. Other keys are safe in these viewers except y/Y, which answers a confirmation.
+BLOCKED_KEYS = frozenset({"Q"})
+# A y/n question is on screen: Connections actions (stop/kill a process, Wi-Fi, VPN, Tailscale) and quit.
+CONFIRMING = re.compile(r"⚠ .*\?|\bY\s+(yes|Close all)")
+BUTTONS = {"left": 0, "middle": 1, "right": 2, "wheel_up": 64, "wheel_down": 65}
+
+
+def _viewer(key):
+    """The tmux pane of a dashboard viewer, or raise. F3 must really be the Connections viewer."""
+    if key not in DASHBOARD_PANES:
+        raise ValueError("pane must be one of " + ", ".join(DASHBOARD_PANES))
+    pane = _pane(key)
+    if key == "T" and not tmux("display-message", "-p", "-t", pane, "#{@lucy_title}").startswith("Connections"):
+        raise LookupError("F3 is not the Connections viewer yet; restart LucyTop to upgrade the layout")
+    return pane
+
+
+def _screen(pane):
+    return tmux("capture-pane", "-p", "-t", pane).splitlines()
+
+
+def _confirming(pane, settle=0.25):
+    import time
+    time.sleep(settle)  # let the viewer redraw after the previous key
+    return next((line.strip() for line in _screen(pane) if CONFIRMING.search(line)), "")
+
+
+def _tokens(keys):
+    if isinstance(keys, str):
+        keys = keys.split() if keys.strip() else [keys]
+    if not isinstance(keys, (list, tuple)) or not 1 <= len(keys) <= 40:
+        raise ValueError("keys must be 1-40 items")
+    out = []
+    for k in keys:
+        if not isinstance(k, str) or not k or any(ord(ch) < 32 or ord(ch) == 127 for ch in k) or len(k) > 60:
+            raise ValueError(f"not a key or plain text: {k!r}")
+        if k in BLOCKED_KEYS:
+            raise ValueError("Q would quit LucyTop; ask the commander to quit it")
+        out.append(k)
+    return out
+
+
+def dashboard_key(key: str, keys: list[str] | str):
+    """Press keys in a dashboard viewer: Home (F2), Rail (F6), Logs (F7) or T (F3 Connections).
+    keys is a list or a space-separated string. Each item is a named key (Up Down Left Right Enter Escape
+    Tab BTab BSpace Space PageUp PageDown Home End C-v), one character (any panel key such as 4, Z, e, /,
+    [, a), or a word typed literally (e.g. after / to search). Q is refused. While a y/n confirmation is
+    on screen, y is refused: use dashboard_confirm, which asks the commander."""
+    try:
+        items = _tokens(keys)
+        pane = _viewer(key)
+        for k in items:
+            if "y" in k.lower() and k not in NAMED_KEYS:
+                question = _confirming(pane)
+                if question:
+                    return f"Error: a confirmation is on screen ({question}). Use dashboard_confirm, or press n / Escape to cancel."
+            if k in NAMED_KEYS:
+                tmux("send-keys", "-t", pane, k)
+            else:
+                tmux("send-keys", "-t", pane, "-l", k)
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return f"OK: sent {len(items)} key(s) to {key}"
+
+
+def _find(lines, text, occurrence):
+    seen = 0
+    for y, line in enumerate(lines):
+        x = line.find(text)
+        while x >= 0:
+            seen += 1
+            if seen == occurrence:
+                return x + len(text)//2, y
+            x = line.find(text, x+1)
+    return None
+
+
+def dashboard_click(key: str, target: str, button: str = "left", occurrence: int = 1):
+    """Click in a dashboard viewer (Home, Rail, Logs or T Connections) the way the commander would with
+    the mouse. target is visible text to click (e.g. a panel title, a row, a [button] label; the
+    occurrence-th match, counting top to bottom) or "x,y" pane coordinates from 0. button: left, middle,
+    right, wheel_up or wheel_down (scrolls the region under the target). Read the pane first to see what
+    is clickable. Clicks are refused while a y/n confirmation is on screen: use dashboard_confirm."""
+    if button not in BUTTONS:
+        return "Error: button must be one of " + ", ".join(BUTTONS)
+    if not isinstance(target, str) or not target or len(target) > 120:
+        return "Error: target must be visible text or x,y"
+    try:
+        pane = _viewer(key)
+        question = _confirming(pane, settle=0)
+        if question:
+            return f"Error: a confirmation is on screen ({question}). Use dashboard_confirm, or press n / Escape to cancel."
+        lines = _screen(pane)
+        spot = re.fullmatch(r"\s*(\d{1,4})\s*,\s*(\d{1,4})\s*", target)
+        if spot:
+            x, y = int(spot[1]), int(spot[2])
+        else:
+            found = _find(lines, target, _count(occurrence, 1))
+            if not found:
+                return f"Error: {target!r} is not on the {key} pane now; read_pane({key!r}) to see it"
+            x, y = found
+        code = BUTTONS[button]
+        events = [f"\x1b[<{code};{x+1};{y+1}M"] + ([] if code >= 64 else [f"\x1b[<{code};{x+1};{y+1}m"])
+        for event in events:
+            tmux("send-keys", "-t", pane, "-H", *(f"{b:02x}" for b in event.encode()))
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return f"OK: {button} click at {x},{y} on {key}"
+
+
+def dashboard_confirm(key: str):
+    """Answer yes to the y/n confirmation on a dashboard viewer (stop or kill a process, Wi-Fi, VPN or
+    Tailscale on/off, quit). Always asks the commander first. Returns what was confirmed."""
+    try:
+        pane = _viewer(key)
+        question = _confirming(pane, settle=0)
+        if not question:
+            return f"Error: no confirmation is on the {key} pane"
+        tmux("send-keys", "-t", pane, "-l", "y")
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return f"OK: confirmed: {question}"
+
+
 RESTART = {"Home": [sys.executable, str(LUCYTOP), "--overview", "--main-pane"],
            "Rail": [sys.executable, str(LUCYTOP), "--overview", "--main-pane", "--rail"],
            "Logs": [sys.executable, str(LUCYTOP), "--system-log-pane"],
            "T": [sys.executable, str(LUCYTOP), "--connections-pane"]}
-
-
-def dashboard_key(key, keys):
-    """Send named keys (1-7 r V v [ ] a s u x l H I Z b q Space Up Down Left Right Enter Escape PageUp PageDown Tab C-v) to Home, Rail, Logs or T (Connections: a/A show all, Enter details). Never literal text."""
-    if key not in DASHBOARD_PANES:
-        return "Error: pane must be one of " + ", ".join(DASHBOARD_PANES)
-    if not isinstance(keys, (list, tuple)) or not 1 <= len(keys) <= 20 or not all(isinstance(k, str) and k in DASHBOARD_KEYS for k in keys):
-        return "Error: keys must be 1-20 names from: " + " ".join(sorted(DASHBOARD_KEYS))
-    try:
-        pane = _pane(key)
-        # F3 was a shell in older layouts: only send keys once it is really the Connections viewer.
-        if key == "T" and not tmux("display-message", "-p", "-t", pane, "#{@lucy_title}").startswith("Connections"):
-            return "Error: F3 is not the Connections viewer yet; restart LucyTop to upgrade the layout"
-        for k in keys:
-            tmux("send-keys", "-t", pane, k)
-    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
-        return f"Error: {exc}"
-    return f"OK: sent {len(keys)} key(s) to {key}"
 
 
 def restart_pane(key):
@@ -207,7 +328,7 @@ def _shell_idle(pane_pid):
 REQUEST = re.compile(r"[^\x00-\x1f\x7f]{1,500}")
 
 
-def lazy_request(request, write_command=False):
+def lazy_request(request: str, write_command: bool = False):
     """Hand Lazy Terminal (F5) a request, as if the user typed '? request' (or '?? request' to draft a
     command). Lazy investigates with its read-only checks and answers or drafts; it never runs a drafted
     command until the user presses Enter on it. Refused while the user is typing in Lazy or Lazy is waiting
@@ -247,7 +368,8 @@ def run_tests(pattern=""):
     return "\n".join((proc.stdout + proc.stderr).splitlines()[-60:])
 
 
-TOOLS = (snapshot, inspect, report, layout, read_pane, lazy_feed, focus, zoom, dashboard_key, restart_pane, lazy_request, run_tests)
+TOOLS = (snapshot, inspect, report, layout, read_pane, lazy_feed, focus, zoom, dashboard_key, dashboard_click,
+         dashboard_confirm, restart_pane, lazy_request, run_tests)
 
 
 def build():
