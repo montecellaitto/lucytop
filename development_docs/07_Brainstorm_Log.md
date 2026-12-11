@@ -121,6 +121,16 @@ Owner, Dec 11: situations are "learned overtime... potentially cause and effect 
   - Recon: numpy and onnxruntime are present; sqlite-vec and sentence-transformers are not; Ollama is installed but its server isn't running.
 - **Promotion:** an established memory becomes a recipe or shortcut that runs on the known path without the LLM, the same way Lazy's router works.
 
+Owner, Dec 11 (decision): memories are recorded "automatic with explict as an option and the memories decay over time while others are reinforced"
+- **Proposed mechanics:**
+  - Each memory has a strength that decays with a configured half-life.
+  - Reuse, success and user confirmation reinforce it. Failure or contradiction weakens it.
+  - Explicit (user-stated or pinned) memories decay much more slowly or not at all.
+  - Memories that fall below a threshold are archived, not deleted, so history is kept.
+  - Retrieval ranks by relevance × strength × recency.
+  - Only established and strong memories become no-LLM shortcuts.
+  - All rates and thresholds live in config.
+
 Further points from the full transcript (still the assistant's ideas there, not decisions):
 - **Define each capability once.** A single registry would produce the CLI command, the TUI action, the LLM tool and the permission rule. LucyTop has three separate lists today: Lucy Claude's MCP tools, Lazy's `CHECKS`, and the dashboard keys.
 - **Known path vs. unknown path.** A known operation runs directly with no LLM. An unknown one uses the LLM once, then is kept as a reusable, machine-readable recipe. Recipes mature in stages: discovered → tested → validated → established, and are invalidated when the app changes.
