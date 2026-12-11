@@ -44,7 +44,7 @@ intervals:
     bundle_sizes: 900
     docker_usage: 120
 ui:
-  layout: {rail_min: 22}
+  layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667}
   status_drop_narrow: [detach, V, R, P, I, H, D]
   panels:
     resources: {title: "Compute & processes", short: Compute, jobs: [cpu, memory, gpu, workloads]}
@@ -60,7 +60,7 @@ ui:
   order: [1, 5, 0, 2, 3, 4, 6]
   rail: [1, 5, 6]
   center: [0, 2, 3, 4]
-  action_colors: {START: GREEN, RECOVER: GREEN, STOP: MAGENTA, CHANGE: CYAN, RETRY: YELLOW, FAIL: RED, INFO: BLUE}
+  action_colors: {START: GREEN, RECOVER: GREEN, STOP: MAGENTA, CHANGE: CYAN, RETRY: YELLOW, FAIL: RED, INFO: BLUE, WARN: YELLOW}
   commands:
     ports: "1"
     processes: "2"
@@ -69,6 +69,7 @@ ui:
     shell: "5"
     claude: "6"
     overview: "7"
+    connections: "N"
     quitall: "Q"
     detach: "D"
     zoom: "Z"

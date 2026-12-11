@@ -266,11 +266,12 @@ class Session:
         if self.clarify:
             facts["clarification"]=self.clarify
         self.request=request
+        if self.target and "identity" in self.target and (not self.target["identity"] or identity(self.target)!=self.target["identity"]):
+            # Stale selection: drop it quietly and answer without it.
+            self.target={}
+            facts["selection"]={}
         if self.target:
             self.log("Target",json.dumps(self.target,ensure_ascii=False))
-            if "identity" in self.target and (not self.target["identity"] or identity(self.target)!=self.target["identity"]):
-                self.log("Cancelled","Target no longer verifiable. Clear with Ctrl-G or select again.")
-                return
         if re.search(r"\b(that|its?|previous|last|again|why|failed|error|those|them|earlier)\b",request,re.I) and self.history and not self.history[-1].get("local"):
             facts["recent"]=[x for x in list(self.history)[-2:] if not x.get("local")]
             self.log("Context","Using recent entries "+" ".join(str(x["entry"]) for x in facts["recent"]))

@@ -415,12 +415,13 @@ def fit_header(head,hint,w,clock="",back=True):
     return head,hint
 
 
+CONNECTIONS_KEY = str(lucy_config.get("ui.commands.connections"))
 HELP = [("LucyTop","? or Esc to close"),("Q","Quit LucyTop"),("1–7 / Tab","Select a panel"),
         ("Enter / Z","Expand or restore"),("Esc / q","Back one level"),("Arrows / wheel","Scroll focused panel"),
         ("P","Pause or resume all samples"),("R","Resume and refresh all"),
         ("L","Live macOS system log"),("M","Raw ports, processes, services"),("D","Combined diagnostic report"),
         ("I  /","Inspect  ·  search"),("H  [ ]","Process tree  ·  jump groups"),("V","Summary or verbose"),
-        ("T  C  B","Shell  ·  Claude Code  ·  btop"),("S","Reveal or hide serial"),
+        (CONNECTIONS_KEY,"Connections: Wi-Fi, VPN, sensors, devices"),("T  C  B","F3 LucyTop Claude  ·  F4 Claude  ·  Lazy"),("S","Reveal or hide serial"),
         ("F  U","Pin in inspector  ·  clear pin"),("▸ › ▾","Expand  ·  open link  ·  collapse")]
 
 
@@ -727,7 +728,7 @@ def overview(screen,args,read_key,open_view=None):
             if not areas:
                 put(1,0,"Enlarge terminal or press Enter for details",w-1)
             actions = [("Q Quit","Q"),("L Logs","L"),("/ Find","/"),("I Inspect","I"),("H Tree","H"),("V View","V"),("R Refresh","R"),("P Resume" if paused else "P Pause","P"),
-                       ("Z Back" if zoom else "Z Zoom","Z"),("M Monitor","M"),("D Report","D"),("? Help","?")]
+                       ("Z Back" if zoom else "Z Zoom","Z"),("M Monitor","M"),("D Report","D"),(CONNECTIONS_KEY+" Connections",CONNECTIONS_KEY),("? Help","?")]
             if main_page:
                 actions=[]
             if confirming:
@@ -914,6 +915,12 @@ def overview(screen,args,read_key,open_view=None):
                         elif button in (64,65):
                             offsets[i]+=3 if button==65 else -3
                         break
+            elif key==CONNECTIONS_KEY and open_view:
+                mark_busy(main_page)
+                try:
+                    notice=open_view(screen,args,"connections") or ""
+                finally:
+                    mark_busy(False)
             elif key in ("L","m","M","d","D","T","C","B") and open_view and (key!="B" or main_page):
                 busy=main_page and key.upper() in ("L","M","D")
                 if busy:

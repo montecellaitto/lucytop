@@ -20,7 +20,7 @@ class HeaderTests(unittest.TestCase):
             split=command.call_args_list[1].args[0]
             self.assertIn("-b",split)
             self.assertEqual(split[split.index("-t")+1],"%4")
-            self.assertEqual(split[split.index("-l")+1],"18")
+            self.assertEqual(split[split.index("-l")+1],"11")
 
 
 class NarrowHeaderTests(unittest.TestCase):

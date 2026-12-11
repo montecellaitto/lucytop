@@ -43,3 +43,31 @@ def pair_lines(label,value,width,stop):
         indent=" "*min(3,max(0,width-1))
         return wrap(label,width,True)+[indent+p for p in wrap(value,width-len(indent),True)]
     return [(label if i==0 else "").ljust(stop)+p for i,p in enumerate(wrap(value,width-stop,True))]
+
+
+def chip_spans(items, width, start=1):
+    """Lay out key chips "KEY label" left to right: [(x, key_text, label, action)]
+    for those that fit. items are (key_text, label, action); action is what a click sends."""
+    out,x=[],start
+    for key,label,action in items:
+        need=len(key)+2+(len(label)+2 if label else 0)
+        if x+need>width:
+            break
+        out.append((x,key,label,action))
+        x+=need+1
+    return out
+
+
+def draw_chips(put, y, items, width, key_style, label_style, start=1):
+    """Draw chips with put(y, x, text, style) as a coloured key box and a gray label.
+    Returns [(x0, x1, action)] click spans."""
+    spans=[]
+    for x,key,label,action in chip_spans(items,width,start):
+        style=key_style(action) if callable(key_style) else key_style
+        put(y,x,f" {key} ",style)
+        end=x+len(key)+2
+        if label:
+            put(y,end,f" {label} ",label_style)
+            end+=len(label)+2
+        spans.append((x,end,action))
+    return spans

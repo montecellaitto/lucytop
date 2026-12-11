@@ -51,6 +51,7 @@ class MainPageTests(unittest.TestCase):
             self.assertEqual(opts["@lucy_Rail"],"%13")
             self.assertEqual(opts["@lucy_B"],"%15")
             self.assertIn("%10",splits[0])
+            self.assertNotIn("/bin/zsh",splits[0])
             self.assertIn("%11",splits[1])
             self.assertFalse(any(a[0]=="new-window" for a in calls))
             self.assertEqual(opts["@lucy_C"],"%12")

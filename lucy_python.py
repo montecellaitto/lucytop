@@ -13,14 +13,33 @@ CANDIDATES = ("python3.14", "python3.13", "python3.12", "python3.11",
 GUARD = "LUCY_PYTHON_REEXEC"
 
 
-def version_of(path):
+# Third-party modules LucyTop cannot start without (see requirements.txt).
+REQUIRED = ("yaml",)
+PROBE = ("import sys, importlib.util as u;"
+         "print(*sys.version_info[:2], all(u.find_spec(m) for m in %r))" % (REQUIRED,))
+
+
+def probe(path):
+    """(major, minor, has required modules) for an interpreter, or () if it cannot run."""
     import subprocess
     try:
-        out = subprocess.run([path, "-c", "import sys;print(*sys.version_info[:2])"],
-                             capture_output=True, text=True, timeout=5).stdout.split()
-        return tuple(int(part) for part in out[:2])
-    except (OSError, ValueError, subprocess.SubprocessError):
+        out = subprocess.run([path, "-c", PROBE], capture_output=True, text=True, timeout=5).stdout.split()
+        return (int(out[0]), int(out[1]), out[2] == "True")
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return ()
+
+
+def version_of(path):
+    return probe(path)[:2]
+
+
+def usable(info):
+    return bool(info) and info[:2] >= MINIMUM and info[2]
+
+
+def has_modules():
+    import importlib.util
+    return all(importlib.util.find_spec(m) for m in REQUIRED)
 
 
 def find():
@@ -31,24 +50,25 @@ def find():
         if not path or os.path.realpath(path) in seen:
             continue
         seen.add(os.path.realpath(path))
-        if version_of(path) >= MINIMUM:
+        if usable(probe(path)):
             return path
     return None
 
 
 def ensure(script=None):
-    """Re-run the current program under Python 3.11+ or exit with a clear message."""
-    if sys.version_info[:2] >= MINIMUM:
+    """Re-run the current program under Python 3.11+ with PyYAML, or exit with a clear message."""
+    if sys.version_info[:2] >= MINIMUM and has_modules():
         os.environ.pop(GUARD, None)
         return
     have = ".".join(map(str, sys.version_info[:3]))
     need = ".".join(map(str, MINIMUM))
+    wants = f"Python {need} or newer with {', '.join(REQUIRED)} installed"
     if os.environ.get(GUARD):
-        raise SystemExit(f"LucyTop needs Python {need} or newer; {sys.executable} is {have}.")
+        raise SystemExit(f"LucyTop needs {wants}; {sys.executable} is {have}.")
     python = find()
     if not python:
-        raise SystemExit(f"LucyTop needs Python {need} or newer, but only Python {have} was found.\n"
-                         "Install one (for example: brew install python) or set LUCY_PYTHON to its path.")
+        raise SystemExit(f"LucyTop needs {wants}, and none was found ({sys.executable} is {have}).\n"
+                         "Install one (for example: python3 -m pip install pyyaml) or set LUCY_PYTHON to its path.")
     os.environ[GUARD] = "1"
     target = os.path.realpath(script or sys.argv[0])
     os.execv(python, [python, target, *sys.argv[1:]])

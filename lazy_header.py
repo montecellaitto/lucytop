@@ -6,7 +6,6 @@ import sys
 import time
 
 LAZY = (' _       ___   ________   __', '| |     / _ \\ |___  /\\ \\ / /', '| |    / /_\\ \\   / /  \\ V /', '| |    |  _  |  / /    \\ /', '| |____| | | |./ /___  | |', '\\_____/\\_| |_/\\_____/  \\_/')
-TERMINAL = (' _____ ______________  ________ _   _   ___   _', '|_   _|  ___| ___ \\  \\/  |_   _| \\ | | / _ \\ | |', '  | | | |__ | |_/ / .  . | | | |  \\| |/ /_\\ \\| |', '  | | |  __||    /| |\\/| | | | | . ` ||  _  || |', '  | | | |___| |\\ \\| |  | |_| |_| |\\  || | | || |____', '  \\_/ \\____/\\_| \\_\\_|  |_/\\___/\\_| \\_/\\_| |_/\\_____/')
 
 def layout(width,height,mode="on"):
     rows=[]
@@ -32,28 +31,28 @@ def layout(width,height,mode="on"):
     date=time.strftime("%Y-%m-%d")
     state=("ON","1;32") if mode=="on" else ("OFF","1;33")
     if width>=52 and height>=15:
-        for line in (*LAZY,"",*TERMINAL):
-            row((line.ljust(52),gold))
+        for line in LAZY:
+            row((line.ljust(28),gold))
     elif width>=28 and height>=7:
         for line in LAZY:
             row((line.ljust(28),gold))
     elif width>=20 and height>=7:
         for text in ("|    /\\   ___  \\ /","|   /__\\   /    Y ","|_ /    \\ /__   | "):
             row((text,gold))
-        row(("TERMINAL  v0.1",gold))
+        row(("v0.1",gold))
         row(("Ismael Montecel","37"))
         row(("lazy help",cyan))
         row(state)
         return rows
     else:
-        row(("L A Z Y   T E R M I N A L",gold),("   v0.1" if width>=37 else "","37"),("   ","0"),state)
+        row(("L A Z Y",gold),("   v0.1" if width>=37 else "","37"),("   ","0"),state)
     if 7<=height<11 and width>=28:
-        row(("TERMINAL  v0.1   ",gold),("lazy help",cyan))
+        row(("v0.1   ",gold),("lazy help",cyan))
         row((mode.upper(),state[1]),(" · ^T advice · ^L feed",gray))
         return rows[:height]
     if height>=5:
         if height>=11 and (height<15 or width<52):
-            row(("TERMINAL  ",gold),("v0.1  ·  Ismael Montecel" if width>=34 else "v0.1","37"))
+            row(("v0.1  ·  Ismael Montecel" if width>=34 else "v0.1","37"))
         else:
             row((("v0.1  ·  " if height>=15 else "")+"by Ismael Montecel  ·  "+date,"37"))
     if width>=52:
@@ -76,8 +75,6 @@ def layout(width,height,mode="on"):
 
 
 def banner_height(width,height):
-    if width>=52 and height>=28:
-        return 18
     if width>=28 and height>=19:
         return 11
     return 8 if height>=14 else 4

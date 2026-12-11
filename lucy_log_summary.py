@@ -1,5 +1,6 @@
 """Serial Claude summaries of the events received by the F7 log viewer."""
-from collections import deque
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field as datafield
 import json
 from pathlib import Path
 import sqlite3
@@ -33,6 +34,83 @@ def field(value, limit, name):
     return value
 
 
+@dataclass
+class Entry:
+    """One summary record. kind is event, anomaly or warning (a skipped entry)."""
+    time: str
+    kind: str
+    state: str
+    component: str
+    text: str
+    description: str = ""
+    details: str = ""
+    refs: set = datafield(default_factory=set)
+    count: int = 1
+
+    @property
+    def evidence(self):
+        return evidence_label(self.refs)
+
+    @property
+    def message(self):
+        return "  ".join(filter(None,(self.text,self.description,"Details  "+self.details if self.details else "")))
+
+    @property
+    def line(self):
+        """Single-line text form, as the older string history showed it."""
+        if self.kind=="warning":
+            return self.text
+        label = "ANOMALY " if self.kind=="anomaly" else ""
+        hits = f"{self.count} records · " if self.count>1 else ""
+        return f"{self.time}  {label}{self.state}  {self.component}  {self.message}  [{hits}{self.evidence}]"
+
+
+@dataclass
+class Folded:
+    """Entries with the same kind, component, state and text, shown as one line."""
+    last: Entry
+    times: int
+    first_time: str
+    records: int
+    refs: set
+
+    @property
+    def key(self):
+        return fold_key(self.last)
+
+
+def fold_key(entry):
+    return (entry.kind, entry.component, entry.state, entry.text)
+
+
+def fold(history):
+    """Repeated entries collapse into one, placed where the latest occurrence is."""
+    groups = OrderedDict()
+    for entry in history:
+        key = fold_key(entry)
+        old = groups.pop(key, None)
+        groups[key] = (Folded(entry, old.times+1, old.first_time, old.records+entry.count, old.refs|entry.refs)
+                       if old else Folded(entry, 1, entry.time, entry.count, set(entry.refs)))
+    return list(groups.values())
+
+
+def attention(history):
+    """Anomalies and failures not followed by a RECOVER of the same component, oldest first."""
+    active = OrderedDict()
+    for entry in history:
+        if entry.kind=="warning":
+            continue
+        if entry.state=="RECOVER":
+            active.pop(entry.component, None)
+        elif entry.kind=="anomaly" or entry.state=="FAIL":
+            active.pop(entry.component, None)
+            active[entry.component] = entry
+    return list(active.values())
+
+
+RAW_KEEP = 5000
+
+
 class Summaries:
     def __init__(self):
         self.folder = tempfile.TemporaryDirectory(prefix="lucytop-log-summary-")
@@ -45,6 +123,7 @@ class Summaries:
         self.child = None
         self.output = None
         self.history = deque(maxlen=240)
+        self.raw = OrderedDict()  # log id -> raw line, the newest RAW_KEEP lines
         self.previous = None
         self.status = "Collecting"
         self.ready = time.monotonic()+5
@@ -55,6 +134,9 @@ class Summaries:
         for line in lines:
             if line.strip():
                 self.last_id += 1
+                self.raw[self.last_id] = line[:4096]
+                if len(self.raw) > RAW_KEEP:
+                    self.raw.popitem(last=False)
                 if self.enabled:
                     records.append((self.last_id, sample(line, 4096)))
         if records:
@@ -134,37 +216,36 @@ class Summaries:
                             type(i) is int and self.low <= i <= self.high for i in refs):
                         raise ValueError(f"evidence must list integer IDs in #{self.low}–{self.high}")
                     message = field(entry["text"], 600, "text")
+                    extra = []
                     for name, limit in (("description",160), ("details",180)):
-                        if name in entry:
-                            value = field(entry[name], limit, name)
-                            if value != message:
-                                message += ("  Details  " if name=="details" else "  ") + value
-                    result.setdefault((kind,component,state,message), set()).update(refs)
+                        value = field(entry[name], limit, name) if name in entry else ""
+                        extra.append("" if value==message else value)
+                    result.setdefault((kind,component,state,message,*extra), set()).update(refs)
                 except (ValueError, KeyError) as exc:
                     reason = f"missing {exc.args[0]}" if isinstance(exc, KeyError) else str(exc)
                     errors.append(f"Entry {index} (batch #{self.low}–{self.high}) skipped: {reason}")
             with self.db:
                 self.db.execute("DELETE FROM pending WHERE id<=?",(self.high,))
             self.pending -= self.high-self.low+1
+            stamp = time.strftime('%H:%M:%S')
             for key,refs in sorted(result.items(), key=lambda item:min(item[1])):
-                kind, component, state, message = key
+                kind, component, state, message, description, details = key
                 first, last, count = min(refs), max(refs), len(refs)
                 contiguous = last - first + 1 == count
-                evidence = evidence_label(refs)
-                if contiguous and self.previous:
+                if contiguous and self.previous and self.history:
                     old_key, old_first, old_last = self.previous
                     if key == old_key and old_last + 1 == first:
-                        first = old_first
-                        count = last - first + 1
-                        evidence = f"#{first}–{last}"
-                        self.history.pop()
+                        merged = self.history[-1]
+                        merged.refs |= refs
+                        merged.count = len(merged.refs)
+                        merged.time = stamp
+                        self.previous = (key,old_first,last)
+                        continue
                 self.previous = (key,first,last) if contiguous else None
-                label = "ANOMALY " if kind=="anomaly" else ""
-                hits = f"{count} records · " if count>1 else ""
-                self.history.append((kind,f"{time.strftime('%H:%M:%S')}  {label}{state}  {component}  {message}  [{hits}{evidence}]"))
+                self.history.append(Entry(stamp,kind,state,component,message,description,details,set(refs),count))
             if errors:
                 self.previous = None
-                self.history.extend(("warning", error) for error in errors)
+                self.history.extend(Entry(stamp,"warning","WARN","summary",error) for error in errors)
             self.failures = 0
             self.ready = now+5
             self.status = "Collecting"
