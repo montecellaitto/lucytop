@@ -85,6 +85,39 @@ class ServiceTests(unittest.TestCase):
         i.assert_called_once()
         r.assert_called_once()
 
+    def failing(self, cmd, **kw):
+        return SimpleNamespace(returncode=5, stdout="", stderr="Bootstrap failed: 5: Input/output error\n")
+
+    def test_install_reports_failure(self):
+        for platform in ("darwin", "linux"):
+            msg = service.install(self.failing, platform)
+            self.assertTrue(msg.startswith("Failed"), msg)
+            self.assertIn("failed", msg)
+        with patch.object(service, "install", return_value=msg):
+            self.assertEqual(service.command("on"), 1)
+        with patch.object(service, "install", return_value="Installed x"):
+            self.assertEqual(service.command("on"), 0)
+
+    def test_install_missing_command_fails(self):
+        def boom(cmd, **kw):
+            raise FileNotFoundError(cmd[0])
+        self.assertTrue(service.install(boom, "darwin").startswith("Failed"))
+
+    def test_status_survives_sqlite_error(self):
+        import sqlite3
+        with patch.object(store, "connect", side_effect=sqlite3.OperationalError("database is locked")):
+            st = service.status(self.run_, "darwin")
+        self.assertFalse(st["alive"])
+        self.assertIsNone(st["beat_age"])
+
+    def test_label_validated(self):
+        for bad in ("../x", "a/b", "a b", "..", ""):
+            with patch.dict(os.environ, LUCYTOP_COLLECTOR_LABEL=bad):
+                if bad == "":
+                    continue  # empty falls back to config
+                with self.assertRaises(ValueError):
+                    service.label()
+
     def test_status_reports_alive_from_heartbeat(self):
         st = service.status(self.run_, "darwin")
         self.assertFalse(st["alive"])

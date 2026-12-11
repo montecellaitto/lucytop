@@ -3,6 +3,8 @@
 Runs as the user, never root. Nothing secret is written: the definition holds the command, HOME and PATH."""
 import os
 import plistlib
+import re
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -15,7 +17,10 @@ REPO = Path(__file__).resolve().parent
 
 
 def label():
-    return os.environ.get("LUCYTOP_COLLECTOR_LABEL") or str(lucy_config.get("collector.label"))
+    value = os.environ.get("LUCYTOP_COLLECTOR_LABEL") or str(lucy_config.get("collector.label"))
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", value) or value in (".", ".."):
+        raise ValueError(f"Invalid collector label: {value!r}")
+    return value
 
 
 def argv(scope="service"):
@@ -99,6 +104,14 @@ def _try(run, cmd):
         return None
 
 
+def _failure(got, what):
+    """None when the command worked, else a short reason."""
+    if got is not None and got.returncode == 0:
+        return None
+    detail = ((got.stderr or got.stdout or "").strip().splitlines() or [""])[-1][:200] if got is not None else "command not found"
+    return f"{what} failed: {detail}".rstrip(": ")
+
+
 def _write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
@@ -111,14 +124,14 @@ def install(run=subprocess.run, platform=sys.platform):
     if _mac(platform):
         _try(run, ["launchctl", "bootout", f"{_domain()}/{label()}"])  # re-install replaces a loaded copy
         _write(path, launch_agent(label(), argv("service"), log))
-        _try(run, ["launchctl", "bootstrap", _domain(), str(path)])
+        bad = _failure(_try(run, ["launchctl", "bootstrap", _domain(), str(path)]), "launchctl bootstrap")
     elif platform.startswith("linux"):
         _write(path, systemd_unit(argv("service"), log).encode())
-        _try(run, ["systemctl", "--user", "daemon-reload"])
-        _try(run, ["systemctl", "--user", "enable", "--now", f"{label()}.service"])
+        bad = (_failure(_try(run, ["systemctl", "--user", "daemon-reload"]), "systemctl daemon-reload")
+               or _failure(_try(run, ["systemctl", "--user", "enable", "--now", f"{label()}.service"]), "systemctl enable"))
     else:
-        return f"Collector service is not supported on {platform}"
-    return f"Installed {path}"
+        return f"Failed: collector service is not supported on {platform}"
+    return f"Failed: wrote {path} but {bad}" if bad else f"Installed {path}"
 
 
 def remove(run=subprocess.run, platform=sys.platform):
@@ -154,7 +167,7 @@ def status(run=subprocess.run, platform=sys.platform):
                 import time
                 beat_age = max(0.0, time.time()-row[0])
             alive = store.alive(db, host, float(lucy_config.get("collector.alive_age")))
-    except (OSError, PermissionError):
+    except (OSError, sqlite3.Error):
         pass
     return {"installed": path.exists(), "loaded": loaded, "alive": alive, "beat_age": beat_age, "disabled": disabled()}
 
@@ -163,10 +176,13 @@ def command(name):
     """Run a --collector on|off|status request and print the outcome."""
     if name == "on":
         set_disabled(False)
-        print(install())
+        message = install()
+        print(message)
+        return 1 if message.startswith("Failed") else 0
     elif name == "off":
         print(remove())
         set_disabled(True)
     else:
         for key, value in status().items():
             print(f"{key}: {value}")
+    return 0

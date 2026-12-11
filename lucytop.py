@@ -1098,8 +1098,7 @@ if __name__ == "__main__":
             from lucy_collector import main as collector_main
             raise SystemExit(collector_main([args.collector,"--scope",args.scope]))
         import lucy_service
-        lucy_service.command(args.collector)
-        raise SystemExit
+        raise SystemExit(lucy_service.command(args.collector))
     if args.system_log or args.system_log_pane:
         from lucy_system_log import view
         pane=os.getenv("TMUX_PANE")
