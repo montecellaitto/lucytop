@@ -370,6 +370,21 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
   | Summary spec and versions | edit, activate, roll back | store versions + `knowledge/summary_spec.yaml` |
   | Data | retention, purge a table or a date range (with confirmation), export | store |
 
+- **A Context & Prompts pane** (owner, Dec 11: "controlling contexts, prompts ect, meta prompting things like that"). This is the workbench for how every model is instructed and what it is given.
+  - **Prompt library:** every prompt, shown in layers. These are the base prompt (repo), your personal override, and tuned overlays (per provider). The **effective prompt** is the merged result, exactly as sent, and you can compare any two layers or versions.
+    - **Edit** your override; **remove or freeze** an overlay; **roll back** to any version.
+  - **Meta prompts:** the prompts that write or tune other things. These are the summary tuner, the overlay and context-recipe tuner, the intent-map learner and the memory proposer. Each is listed with its schedule, budget, auto-apply switch and validation thresholds (for example, the 20% rollback rule).
+    - **Edit** any of these like any other prompt.
+    - **Freeze** anything from being auto-tuned.
+  - **Context recipes per role** (Lucy, Stateless, Task, Native). The pane shows which sources go in (prompt, context docs, summary core or sections, memories, recipes, journal slice, terminal results), in what order and with what size budget.
+    - **Edit** the recipe, and see a live size meter.
+  - **Context preview:** type a sample request, pick a role, and see exactly what would be sent to the model, with the size of each part, without sending it.
+  - **Test bench:** send the same request through two prompt or context variants, or two providers, and compare the answers, time and size side by side. A winner can be saved as your override.
+  - **Rule:** your own edits always win over automatic tuning. Automatic tuning never overwrites a frozen or personal layer.
+  - **Arrives:**
+    - stage 1: prompt library with personal overrides and the effective view for today's prompts;
+    - stage 3: context recipes, preview and test bench, with the gateway;
+    - stage 5: meta-prompt controls, with the learning loops.
 - **Every edit is validated, takes effect live or says "restart needed", and is undoable.** There's an edit history with undo, and reset to default.
 - **Edits are recorded in the journal** as source `control`.
 - **Personal overrides** (owner decision): edits go to `<data_dir>/settings.yaml`, never to the repo.
