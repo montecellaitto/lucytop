@@ -411,11 +411,14 @@ def pane_command(key):
 
 
 def control_titles():
+    """Lucy Control's panes by kind (@lucy_ctl_<kind>) and title: the three Control viewers and Lucy Claude (Control)."""
     import lucy_control
-    return lucy_control.TITLES
+    return {**lucy_control.TITLES,"claude":lucy_panes.CONTROL_NAME}
 
 
 def control_command(kind):
+    if kind=="claude":
+        return lucy_panes.claude_argv(lucy_panes.CONTROL) or NO_CLAUDE
     return [sys.executable,os.path.abspath(__file__),"--control-pane",kind]
 
 
@@ -448,7 +451,8 @@ def control_back():
 
 
 def control_page():
-    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (right). Existing panes are kept.
+    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (middle), Lucy Claude (Control)
+    (right column, ui.control.claude_share wide). Existing panes are kept; a missing one rebuilds the window (found by title).
     Serialized by a lock in the data folder, so F8 presses, start_control and a second client never make two windows."""
     import fcntl
     root=lucy_config.data_dir()
@@ -483,7 +487,7 @@ def _control_page():
             for kind,title in control_titles().items():
                 if fields[2]==title:
                     found[kind]=(fields[0],fields[1])
-    if len(found)==3:
+    if len(found)==len(control_titles()):
         for kind,(pane,dead) in found.items():
             main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
             if dead=="1":
@@ -492,12 +496,15 @@ def _control_page():
     if window:
         main_call("kill-window","-t",window)
     settings=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n","Control",*control_command("settings"))
-    try:
-        share=max(20,min(80,round(float(lucy_config.get("ui.control.prompts_share"))*100)))
-    except (TypeError,ValueError,KeyError):
-        share=45
+    def share(key,low,high,default):
+        try:
+            return max(low,min(high,round(float(lucy_config.get(key))*100)))
+        except (TypeError,ValueError,KeyError):
+            return default
+    # Lucy Claude (Control) first, from the whole window: a full-height right column. The rest keep their arrangement.
     panes={"settings":settings,
-           "prompts":main_call("split-window","-d","-h","-l",f"{share}%","-P","-F","#{pane_id}","-t",settings,*control_command("prompts"))}
+           "claude":main_call("split-window","-d","-h","-l",f"{share('ui.control.claude_share',20,60,38)}%","-P","-F","#{pane_id}","-t",settings,*control_command("claude"))}
+    panes["prompts"]=main_call("split-window","-d","-h","-l",f"{share('ui.control.prompts_share',20,80,45)}%","-P","-F","#{pane_id}","-t",settings,*control_command("prompts"))
     panes["services"]=main_call("split-window","-d","-v","-l","40%","-P","-F","#{pane_id}","-t",settings,*control_command("services"))
     for kind,pane in panes.items():
         main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)

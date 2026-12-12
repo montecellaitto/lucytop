@@ -13,6 +13,8 @@ import lucy_config
 LUCYTOP = Path(__file__).resolve().with_name("lucytop.py")
 SECTIONS = ("all", "resources", "info", "docker", "access", "network", "storage", "apps", "connections")
 PANE_KEYS = ("Home", "T", "C", "B", "Rail", "Logs", "feed", "header")
+# Lucy Control (F8) panes, read-only for Lucy: the commander drives them. Key -> session option @lucy_ctl_<kind>.
+CONTROL_KEYS = {"settings": "settings", "services": "services", "prompts": "prompts", "meta": "meta", "CC": "claude"}
 MAX_LINES = lucy_config.get("limits.read_pane_lines")
 
 
@@ -151,12 +153,23 @@ def _pane(key):
     return pane
 
 
+def _any_pane(key):
+    """A Home pane by key, or a Lucy Control pane (settings, services, prompts, meta, CC) for reading only."""
+    if key not in CONTROL_KEYS:
+        return _pane(key)
+    pane = tmux("show-options", "-qv", "-t", "main", f"@lucy_ctl_{CONTROL_KEYS[key]}").strip()
+    if not pane:
+        raise LookupError(f"pane {key} not open")
+    return pane
+
+
 def layout():
-    """List the panes of the Home window: key, tmux pane id and title (key Home is the Dashboard pane)."""
+    """List the panes: key, tmux pane id and title. Home window first (key Home is the Dashboard pane), then
+    Lucy Control (F8): settings, services, prompts, meta (Meta Prompter) and CC (Lucy Claude · Control)."""
     rows = []
-    for key in PANE_KEYS:
+    for key in (*PANE_KEYS, *CONTROL_KEYS):
         try:
-            pane = _pane(key)
+            pane = _any_pane(key)
             title = tmux("display-message", "-p", "-t", pane, "#{@lucy_title}").strip()
             rows.append(f"{key}: {pane} {title}".rstrip())
         except (LookupError, OSError, subprocess.SubprocessError):
@@ -165,10 +178,11 @@ def layout():
 
 
 def read_pane(key: str, lines: int = 0):
-    """Return the last N lines of a pane by key (Home=Dashboard F2, T=Connections F3, C=Lucy Claude F4, B=Lazy Terminal F5, Rail F6, Logs F7, feed, header)."""
+    """Return the last N lines of a pane by key (Home=Dashboard F2, T=Connections F3, C=Lucy Claude F4, B=Lazy Terminal F5, Rail F6, Logs F7, feed, header;
+    Lucy Control F8: settings, services, prompts, meta, CC). Lucy Control panes are the commander's: read them, then propose()."""
     try:
         n = _count(lines or None, lucy_config.get("claude.lucytop.tail_lines"))
-        return tmux("capture-pane", "-p", "-J", "-t", _pane(key), "-S", f"-{n}")
+        return tmux("capture-pane", "-p", "-J", "-t", _any_pane(key), "-S", f"-{n}")
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return f"Error: {exc}"
 

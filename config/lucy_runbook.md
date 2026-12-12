@@ -29,7 +29,12 @@ Two windows: Home (all the panes below) and Lucy Control (F8). Window → pane �
 | C | F4 | Lucy Claude (you) | never send keys here |
 | B | F5 | Lazy Terminal | the commander's shell; only lazy_request |
 | Logs | F7 | Logs | panels: Summary state, Live summary, Live stream |
-| Control | F8 | Lucy Control window (`main:Control`) | Settings, Services & Tasks, Context & Prompts; a separate window, not in layout() |
+| Control | F8 | Lucy Control window (`main:Control`) | a separate window; read-only keys below, listed by layout() after the Home panes |
+| settings | F8 | Settings (Lucy Control) | read_pane only; the commander drives it |
+| services | F8 | Services & Tasks (Lucy Control) | read_pane only |
+| prompts | F8 | Context & Prompts (Lucy Control) | read_pane only |
+| meta | F8 | Meta Prompter (Lucy Control) | read_pane only; "not open" until the pane exists |
+| CC | F8 | Lucy Claude · Control (right column) | the Control officer, its own conversation; never send keys here |
 
 Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives in the other pane.
 
@@ -46,7 +51,7 @@ Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives
   every action asks y/n, and only dashboard_confirm can answer yes.
 - Logs: Tab focus Summary state / Live summary / Live stream · arrows move · Enter details · Left/Right pan · g / G top / bottom · Space hold/release the
   scroll position · q back.
-- Lucy Control (F8, three panes; q / Esc / F2 return to the Home window; confirmations are `⚠ …?`, only dashboard_confirm answers yes):
+- Lucy Control (F8: Settings, Services & Tasks, Context & Prompts, and Lucy Claude · Control in the right column; q / Esc / F2 return to the Home window; confirmations are `⚠ …?`, only dashboard_confirm answers yes):
   - Settings: Up/Down move · e or Enter edit (a bad value shows the reason in red and is kept, nothing is written) ·
     r reset (asks) · u undo · / filter · Escape clears the filter. `[restart]` rows say "restart <pane> to apply" after a save;
     🔒 rows are not editable (the reason shows when selected). F switches to the file view: `lucytop.yaml` and each
@@ -145,6 +150,14 @@ start and on every resize, so this should be rare.
    `file` (`lucytop.yaml` or `data/<name>.yaml`, the whole effective YAML). It is checked as an apply would be and
    saved as a draft; the owner applies or rejects it in the Meta Prompter. `drafts()` lists the open ones. A draft
    whose target changed since is refused at apply ("Changed since this draft"): propose again from the new text.
+
+### Tune a prompt or setting from Lucy Control (Lucy Claude · Control, key CC)
+1. read_pane("prompts", 80) or read_pane("settings", 60) for the current text; if the item is not on screen,
+   ask the commander to select it (Lucy Control panes take no dashboard_key).
+2. Follow the meta prompting method: intent, current text, least change, keep safety text and placeholders,
+   what to watch. drafts() first to avoid a duplicate.
+3. propose(kind, target, text, why) with a one-line why; tell the commander the draft id and that it waits in
+   the Meta Prompter. setting() only when the commander says "apply it now".
 
 ### Run a scratch copy of LucyTop (testing)
 Set `LUCYTOP_SOCKET=<name>`, a scratch `HOME` and a `PATH` without `claude`/`codex`/`gemini`, and

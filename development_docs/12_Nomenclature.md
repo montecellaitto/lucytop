@@ -15,7 +15,7 @@ Hierarchy: **Window → Pane → Panel**.
 | **LucyTop** | The whole application. | `lucytop.py` | |
 | **Window** | One rendering of the terminal window: all its tmux panes together. LucyTop has two: **Home** and **Lucy Control**. | tmux windows `main:LucyTop`, `main:Control` | "page", "screen" |
 | **Home** | The opening window. It shows everything current LucyTop has: Dashboard, Connections, Lucy Claude, Lazy Terminal, Rail and Logs. | `main:LucyTop` | Home as the name of the center pane only (the old usage) |
-| **Lucy Control** | The other window. It replaces Home's view and is for controlling LucyTop, with its own panes: Settings, Services & Tasks, and Context & Prompts. Reached with F8. | `main:Control`, `lucy_control.py` | "Control window", "settings window" |
+| **Lucy Control** | The other window. It replaces Home's view and is for controlling LucyTop, with its own panes: Settings, Services & Tasks, Context & Prompts, and the Lucy Claude (Control) column on the right. Reached with F8. | `main:Control`, `lucy_control.py` | "Control window", "settings window" |
 | **Pane** | One tmux pane: a group of panels, or a terminal (Lucy Claude, Lazy). The Rail is a pane. | `@lucy_<key>` | "view", "tab", "panel" |
 | **Panel** | One titled box inside a pane, for example "Compute & processes", built from jobs. | `ui.panels` | "widget", "card", "section" |
 | **Rail** | The pane on Home holding a specific group of panels: Machine, Storage, Apps. | `ui.rail` | "sidebar" |
@@ -30,7 +30,8 @@ The owner's live session finds its panes through these identifiers, so code keep
 | Name | Internal key / identifier | Pane title (`@lucy_title`) | Old titles upgraded on reattach |
 |---|---|---|---|
 | Home (window) | tmux window `main:LucyTop` | | |
-| Lucy Control (window) | tmux window `main:Control`, `--control`, `@lucy_ctl_<kind>` | `Settings     F8`, `Services & Tasks`, `Context & Prompts` (headings say "Lucy Control · …") | |
+| Lucy Control (window) | tmux window `main:Control`, `--control`, `@lucy_ctl_<kind>`; MCP `read_pane` keys `settings`, `services`, `prompts`, `meta` (`@lucy_ctl_meta`) | `Settings     F8`, `Services & Tasks`, `Context & Prompts` (headings say "Lucy Control · …") | |
+| Lucy Claude (Control) | key `CC` (`lucy_panes.py --launch CC`, its own saved session id), `@lucy_ctl_claude` | `Lucy Claude · Control` | |
 | Dashboard | key `Home` (`@lucy_Home`, MCP `read_pane("Home")`) | `Dashboard     F2` | `LucyTop     F2` |
 | Connections | key `T` | `Connections     F3` | `Terminal     F3`, `LucyTop Claude     F3` (restarted once) |
 | Lucy Claude | key `C` | `claude.lucy.title` | `Claude Code     F4` (restarted once) |
@@ -47,6 +48,7 @@ The owner's live session finds its panes through these identifiers, so code keep
 | Term | Meaning | Avoid |
 |---|---|---|
 | **Lucy Claude** | The interactive Claude Code session in F4. It uses LucyTop's MCP tools. | "the agent", "Lucy" (Lucy alone is the separate Shiny app) |
+| **Lucy Claude (Control)** | The second Claude Code session, in Lucy Control's right column: same MCP tools and `ALLOWED`, its own conversation (key `CC`) and standing orders (`lucy_control_claude.md`). It tunes settings, prompts and context by meta prompting (`meta_prompter.md`) and changes nothing itself: every change is a `propose()` draft. | "Lucy Claude" alone (that is F4), "Control Claude" |
 | **Lazy Terminal / Lazy** | The AI shell in F5. Also runs standalone as the `lazy` CLI. | |
 | **Stateless LLM call** | A sandboxed `claude -p` call with no tools and no session. Used by F7 summaries, Lazy, the classifier and `lazy_optimize`. | "Lucy Claude" for these |
 | **LLM gateway** *(stage 3)* | The single router that every stateless LLM call will go through. | |

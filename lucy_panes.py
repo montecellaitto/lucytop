@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude pane launcher: per-pane persistence with saved conversation ids (--launch KEY)."""
+"""Claude pane launcher: per-pane persistence with saved conversation ids (--launch C|CC)."""
 import fcntl
 import json
 import shlex
@@ -52,7 +52,7 @@ def _saved():
 def session_id(key, new=False):
     folder = lucy_config.data_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    # T and C start together on first launch; serialize the read-modify-write.
+    # T, C and CC start together on first launch; serialize the read-modify-write.
     with open(folder/"claude_sessions.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = _saved()
@@ -64,16 +64,22 @@ def session_id(key, new=False):
         return data[key]
 
 
-# The pane that runs Lucy Claude (F4).
+# The pane that runs Lucy Claude (F4), and Lucy Claude (Control) in the Lucy Control window (F8).
+# Each key has its own saved session id, so the two conversations never mix.
 LUCY = "C"
+CONTROL = "CC"
+CONTROL_NAME = "Lucy Claude · Control"   # its name in Claude Code and its pane title (@lucy_title)
+PROMPTS = {LUCY: "lucytop_claude", CONTROL: "lucy_control_claude"}
 
 
-def branding():
-    """Claude Code options that mark this session as Lucy Claude (claude.lucy in lucytop.yaml)."""
+def branding(key=LUCY):
+    """Claude Code options that mark this session as Lucy Claude (claude.lucy in lucytop.yaml); CC carries its own name."""
     lucy = lucy_config.get("claude.lucy")
-    settings = {"companyAnnouncements": [lucy["announcement"]],
-                "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(lucy["status_line"])}}
-    return ["--name", lucy["name"], "--settings", json.dumps(settings)]
+    name = CONTROL_NAME if key == CONTROL else lucy["name"]
+    mark = lambda text: text.replace(lucy["name"], name, 1)
+    settings = {"companyAnnouncements": [mark(lucy["announcement"])],
+                "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(mark(lucy["status_line"]))}}
+    return ["--name", name, "--settings", json.dumps(settings)]
 
 
 def banner():
@@ -82,10 +88,10 @@ def banner():
 
 
 def claude_args_for(key):
-    if key != LUCY:
+    if key not in PROMPTS:
         return []
     args = ["--mcp-config", MCP_JSON] if has_mcp() else []
-    return [*args, *branding(), "--append-system-prompt", system_prompt(), "--allowedTools", ",".join(ALLOWED)]
+    return [*args, *branding(key), "--append-system-prompt", system_prompt(key), "--allowedTools", ",".join(ALLOWED)]
 
 
 def runbook_text():
@@ -95,9 +101,12 @@ def runbook_text():
         return "(The operating book is missing. Work carefully and save what you learn with runbook_save.)"
 
 
-def system_prompt():
-    """Lucy Claude's standing orders with the operating book included, so no tool call is spent reading it."""
-    return lucy_config.prompt("lucytop_claude", runbook=runbook_text())
+def system_prompt(key=LUCY):
+    """Standing orders with the operating book included, so no tool call is spent reading it.
+    CC (Lucy Control) also gets the meta prompting method."""
+    if key == CONTROL:
+        return lucy_config.prompt(PROMPTS[key], runbook=runbook_text(), meta_prompter=lucy_config.prompt("meta_prompter"))
+    return lucy_config.prompt(PROMPTS[LUCY], runbook=runbook_text())
 
 
 def claude_argv(key):
@@ -111,8 +120,8 @@ def launch(key):
     if not cli:
         print("Claude Code unavailable.")
         return 127
-    if key == LUCY:
-        print(banner(), flush=True)
+    if key in PROMPTS:
+        print(banner() if key == LUCY else banner().replace("LUCY CLAUDE", "LUCY CLAUDE · CONTROL", 1), flush=True)
         if not has_mcp():
             print("LucyTop tools unavailable: install mcp", flush=True)
     args = claude_args_for(key)
@@ -133,6 +142,6 @@ def launch(key):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] != "--launch" or sys.argv[2] != LUCY:
-        sys.exit(f"usage: lucy_panes.py --launch {LUCY}")
+    if len(sys.argv) != 3 or sys.argv[1] != "--launch" or sys.argv[2] not in PROMPTS:
+        sys.exit(f"usage: lucy_panes.py --launch {'|'.join(PROMPTS)}")
     sys.exit(launch(sys.argv[2]))
