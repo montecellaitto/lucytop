@@ -39,6 +39,8 @@ Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives
   Tab next panel · I inspect · / search · H process tree · [ ] jump groups · V summary/verbose ·
   P pause · R refresh · L system log view · M raw monitor · D diagnostic report · N connections view ·
   ? help. Never Q.
+- Inspector / process tree (I, /, H): reads the stored explorer index (collected on demand; the header shows its
+  age) · r/R asks the collector for a new one (bounded by collector.fresh_wait) · Esc while reading backs out.
 - Docker panel zoomed (4 then Enter): e show/hide exited containers · n / b next / previous container.
 - Connections (T): Enter details of the selected row · Up/Down or j/k move · a show all rows (quiet ones
   are hidden) · e expand/collapse every row's details · r refresh · Space pause · g / G top / bottom · Escape back.
@@ -87,7 +89,7 @@ Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives
    (145K chars).
 
 ### Who owns port N / what is process N
-inspect("port:N") or inspect("pid:N"). One call.
+inspect("port:N") or inspect("pid:N"). One call. It asks for a fresh stored index (first line: its age).
 
 ### Open, zoom or show a panel
 dashboard_key("Home", "N Enter") (N from the panel table), then focus("Home"). Escape restores.

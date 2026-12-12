@@ -421,8 +421,8 @@ def prompt(name, **values):
 
 def resolve(name):
     import inspect
-    import lucy_metrics, lucy_storage
-    for module in (lucy_metrics, lucy_storage):
+    import lucy_metrics, lucy_storage, lucy_explorer
+    for module in (lucy_metrics, lucy_storage, lucy_explorer):
         fn = vars(module).get(name)
         if inspect.isfunction(fn) and fn.__module__ == module.__name__ and not name.startswith("_"):
             return fn

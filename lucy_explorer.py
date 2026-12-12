@@ -1,13 +1,13 @@
 """Read-only, point-in-time relationship index for LucyTop."""
 import collections
 import curses as c
+import json
 import os
 import pwd
 import re
 import time
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
-import lucy_metrics as m
 from lucy_layout import fit, pair_lines, wrap
 
 
@@ -88,6 +88,7 @@ class Index:
         self.links = collections.defaultdict(dict)
         self.gaps = []
         self.stamp = time.strftime("%H:%M:%S")
+        self.collected_at = None  # the stored reading's time, when built from one
 
     def node(self, kind, identity, name=None, **fields):
         key=(kind,identity)
@@ -239,34 +240,114 @@ class Index:
                       self.nodes[k].get("Listener")!="Yes",self.title(k).casefold()))
 
 
-def build():
-    idx=Index()
-    jobs={"processes":("ps","-axww","-o","pid=,ppid=,user=,state=,%cpu=,%mem=,etime=,comm="),
-          "sockets":("lsof","-nP","-iTCP","-iUDP","-FpcuPnT"),
-          "files":("lsof","-nP","-d","cwd,txt","-Fpn"),
-          "user jobs":("launchctl","list"),"system jobs":("launchctl","print","system")}
+SOURCES={"processes":("ps","-axww","-o","pid=,ppid=,user=,state=,%cpu=,%mem=,etime=,comm="),
+         "sockets":("lsof","-nP","-iTCP","-iUDP","-FpcuPnT"),
+         "files":("lsof","-nP","-d","cwd,txt","-Fpn"),
+         "user jobs":("launchctl","list"),"system jobs":("launchctl","print","system")}
+CHANGED="Process changed since last reading — refreshed"
+
+
+def explorer_index():
+    """On-demand collector job: the raw text of every source the explorer links. Rows are (source, "<n> lines") or
+    (source, "Error: …"); .records keeps {source: [lines]} (apps one JSON object per line). Lines, not one text:
+    masking turns control characters (newlines) into spaces, line by line keeps the structure."""
+    from lucy_store import Records
+    rows,raw=[],{}
     with ThreadPoolExecutor(max_workers=6) as pool:
-        tasks={k:pool.submit(m.command,*v,timeout=10) for k,v in jobs.items()}
+        tasks={k:pool.submit(m.command,*v,timeout=10) for k,v in SOURCES.items()}
         tasks["apps"]=pool.submit(m.app_inventory)
         for name,job in tasks.items():
             try:
                 value=job.result()
-                if name=="system jobs":
-                    block=re.search(r"(?ms)^\s*services = \{\s*$(.*?)^\s*\}",value)
-                    if not block:
-                        raise ValueError("Service list unavailable")
-                    idx.services(block[1],"system")
-                elif name=="user jobs":
-                    idx.services(value,"user")
-                elif name=="apps":
-                    idx.applications(value)
-                    if not value or value[0]["state"]=="Running*":
-                        idx.gaps.append("apps partial")
-                else:
-                    getattr(idx,name)(value)
+                raw[name]=[json.dumps(a) for a in value] if name=="apps" else value.splitlines()
+                rows.append((name,f"{len(raw[name])} lines"))
             except Exception as exc:
-                idx.gaps.append(f"{name}: {exc}")
+                rows.append((name,"Error: "+(str(exc) or type(exc).__name__)))
+    return Records(rows,raw)
+
+
+def build_from(raw,status=None):
+    """Today's parsing, fed from the stored raw text. status maps a source to its row ("Error: …") for the gaps."""
+    idx=Index()
+    status=status or {}
+    for name in (*SOURCES,"apps"):
+        try:
+            value=raw.get(name)
+            if value is None:
+                raise RuntimeError(str(status.get(name) or "no reading").removeprefix("Error: "))
+            if name=="apps":
+                value=[json.loads(line) for line in value]
+            elif isinstance(value,list):
+                value="\n".join(value)
+            if name=="system jobs":
+                block=re.search(r"(?ms)^\s*services = \{\s*$(.*?)^\s*\}",value)
+                if not block:
+                    raise ValueError("Service list unavailable")
+                idx.services(block[1],"system")
+            elif name=="user jobs":
+                idx.services(value,"user")
+            elif name=="apps":
+                idx.applications(value)
+                if not value or value[0]["state"]=="Running*":
+                    idx.gaps.append("apps partial")
+            else:
+                getattr(idx,name)(value)
+        except Exception as exc:
+            idx.gaps.append(f"{name}: {exc}")
     return idx
+
+
+def build(fresh=False):
+    """The index from the store: demand for explorer_index, then lucy_plane.fetch (a live collector is asked, bounded
+    by collector.fresh_wait; with none it is collected here once). A stale reading counts as fresh=True."""
+    import sqlite3
+    import lucy_config,lucy_plane,lucy_store as store
+    try:
+        with store.connect() as db:
+            store.want(db,"explorer",store.local_host(),["explorer_index"],lucy_config.get("collector.demand_ttl"))
+        got=lucy_plane.fetch([explorer_index],fresh).get(explorer_index)
+        limit=float(lucy_config.get("collector.stale_factor"))*m.JOBS.get(explorer_index,0)
+        if not fresh and got is not None and time.time()-got.collected_at>limit:
+            got=lucy_plane.fetch([explorer_index],True).get(explorer_index) or got
+    except (sqlite3.Error,OSError) as exc:
+        idx=build_from({},{name:"Error: store unavailable" for name in (*SOURCES,"apps")})
+        idx.gaps.append(f"store: {exc}")
+        return idx
+    if got is None:
+        return build_from({})
+    rows=got.rows
+    status={r[0]:r[1] for r in rows if len(r)==2}
+    if got.error:
+        status={name:"Error: "+got.error for name in (*SOURCES,"apps")}
+    idx=build_from(getattr(rows,"records",None) or {},status)
+    idx.collected_at=got.collected_at
+    idx.stamp=time.strftime("%H:%M:%S",time.localtime(got.collected_at))
+    return idx
+
+
+def age(idx):
+    """How old the index's reading is: "12s old", "3m old"; "" when it came from no reading."""
+    if idx.collected_at is None:
+        return ""
+    s=max(0,int(time.time()-idx.collected_at))
+    return f"{s}s old" if s<120 else f"{s//60}m old"
+
+
+def still_same(pid,comm):
+    """A live `ps -p <pid> -o comm=` check just before acting: the first word of the stored name must start the basename
+    of the live command (case-insensitive; a prefix, because lsof truncates names). Exited or reused pids fail."""
+    live=m.optional("ps","-p",str(pid),"-o","comm=").strip().rsplit("/",1)[-1].lower()
+    first=(str(comm).strip().rsplit("/",1)[-1].split() or [""])[0].lower()
+    return bool(live and first and live.startswith(first))
+
+
+def signal_process(pid,comm,sig):
+    """Every kill, quit or restart of a process goes through here: re-check live first, act only on the same program."""
+    import signal
+    if not still_same(pid,comm):
+        return CHANGED
+    os.kill(int(pid),getattr(signal,sig))
+    return f"Sent {sig} to {pid}"
 
 
 def describe(idx,key):
@@ -302,7 +383,9 @@ def item_lines(text,target,width):
 def print_search(query):
     import shutil
     width=max(16,shutil.get_terminal_size((100,24)).columns-2)
-    idx=build()
+    idx=build(fresh=True)
+    when=age(idx)
+    print(f"As of {idx.stamp} · reading {when}" if when else "As of unknown · no reading")
     hits=idx.search(query)
     for i,key in enumerate(hits):
         if i:
@@ -468,18 +551,40 @@ def pin_path(idx,node):
     return program_root(details.get("Location") or details.get("Executable"))
 
 
+_POOL=[]
+
+
+def _pool():
+    if not _POOL:
+        _POOL.append(ThreadPoolExecutor(max_workers=1,thread_name_prefix="explorer"))
+    return _POOL[0]
+
+
 def explore(screen,read_key,query="",typing=False,program=None,workload=None,allow_pin=False):
     history=[]
     forward=[]
     selected=0
     node=None
     offset=0
-    def load():
-        screen.erase()
-        screen.addnstr(0,0,"Reading visible applications, processes and sockets…",max(1,screen.getmaxyx()[1]-1))
-        screen.refresh()
-        return build()
+    def load(fresh=False):
+        """The store read (and any bounded wait for the collector) runs on a worker; Esc gives up waiting."""
+        task=_pool().submit(build,fresh)
+        while True:
+            try:
+                return task.result(timeout=.1)
+            except TimeoutError:
+                pass
+            screen.erase()
+            screen.addnstr(0,0,"Reading visible applications, processes and sockets…   Esc back",max(1,screen.getmaxyx()[1]-1))
+            screen.refresh()
+            try:
+                if read_key(screen) in ("\x1b","q","Q"):
+                    return None
+            except c.error:
+                pass
     idx=load()
+    if idx is None:
+        return
     published=None
     last=None
     expanded=set()
@@ -508,7 +613,7 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
         tree = node is None and query=="tree:" and not typing
         missing = any(g.startswith("processes:") for g in idx.gaps)
         head = "Process tree" if tree else "Inspector"
-        stamp="   "+idx.stamp+("   !" if idx.gaps else "")
+        stamp="   "+idx.stamp+(" · "+age(idx) if age(idx) else "")+("   !" if idx.gaps else "")
         if node is not None:
             if published!=node and os.getenv("TMUX"):
                 import lazy_terminal
@@ -653,9 +758,12 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
                 read_key(screen)
             finally:
                 screen.timeout(200)
-        elif key=="R":
+        elif key in ("r","R"):
             old=idx.nodes.get(node,{})
-            idx=load()
+            fresh=load(True)
+            if fresh is None:
+                continue
+            idx=fresh
             if workload is not None:
                 from lucy_apps import display
                 fresh=m.applications()
@@ -693,3 +801,7 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
                 if node[0]=="pid":
                     expanded.add(node)
             selected=offset=0
+
+
+# Last: lucy_metrics registers explorer_index (intervals.jobs) while importing, which may import this module first.
+import lucy_metrics as m  # noqa: E402
