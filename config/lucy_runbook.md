@@ -47,7 +47,12 @@ Pressing 1-7 in Home or Rail selects that panel even if it lives in the other pa
 - Control (F8, three panes; q / Esc / F2 return to the dashboard; confirmations are `⚠ …?`, only dashboard_confirm answers yes):
   - Settings: Up/Down move · e or Enter edit (a bad value shows the reason in red and is kept, nothing is written) ·
     r reset (asks) · u undo · / filter · Escape clears the filter. `[restart]` rows say "restart <pane> to apply" after a save;
-    🔒 rows are not editable (the reason shows when selected).
+    🔒 rows are not editable (the reason shows when selected). F switches to the file view: `lucytop.yaml` and each
+    `data/*.yaml`; e opens that file's effective YAML in leaf (`<data folder>/config_edit/<file>`), same pane and keys as
+    prompts below. Each save is checked as a batch (schema + locked keys): a locked change, a new key or a removed
+    locked key refuses everything (red, copy kept); deleting an editable key resets it to default; lists and mappings
+    are replaced whole. Locked in data/: lazy_route `careful`, connections `telemetry`, `sharing_ports`, `sensors`,
+    `tailscale_app`. F goes back to keys.
   - Services & Tasks: o collector on/off (off asks; shows "working…") · f refresh now.
   - Context & Prompts: Up/Down select prompt · 1 effective · 2 base · 3 yours · 4 diff · e edit in leaf ·
     r reset yours (asks) · v versions (Enter restores) · PgUp/PgDn scroll. A prompt must keep the same $placeholders.
@@ -127,7 +132,8 @@ start and on every resize, so this should be rare.
 1. Control is the owner's window: tell them to press F8. In the Settings pane: `/` and part of
    the name (for example `floor`), Enter to edit, type the value, Enter to save. Overrides land in `<data folder>/settings.yaml`
    (never in the repo's `config/`); `u` undoes the last change (refused if `settings.yaml` was edited by hand since),
-   `r` returns one setting to its default.
+   `r` returns one setting to its default. For many values or a `data/` table (service purposes, log extensions,
+   Lazy's vocabulary): `F`, pick the file, `e`, edit in leaf (Ctrl-E) and save.
 2. Rows marked `[restart]` apply when the named pane restarts; the rest apply on the next read. Services & Tasks shows the
    effective job cadence (watched = its interval; unwatched = max(interval, `collector.floor_seconds`)).
 3. For a prompt: Context & Prompts, pick it, `e` (a leaf pane opens; Ctrl-E there opens the editor), change the text keeping every `$placeholder` and save; `4` shows your diff against

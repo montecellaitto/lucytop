@@ -41,17 +41,22 @@ def _lookup(tree, dotted):
     return node
 
 
-def entries():
-    """Every leaf of every config file: {key, file, path, default, yours, effective, editable, desc, apply}."""
-    mine = lucy_config.overrides()
+def file_names():
+    """The config files the owner may override: lucytop.yaml and each data/*.yaml (never schema.yaml or prompts)."""
     config = lucy_config.ROOT/"config"
-    files = sorted(p.relative_to(config).as_posix() for pattern in ("*.yaml", "data/*.yaml") for p in config.glob(pattern)
-                   if p.name != "schema.yaml")
+    return sorted(p.relative_to(config).as_posix() for pattern in ("*.yaml", "data/*.yaml") for p in config.glob(pattern)
+                  if p.name != "schema.yaml")
+
+
+def entries():
+    """Every leaf of every config file: {key, file, path, default, yours, effective, editable, desc, apply}.
+    A strmap setting (a mapping replaced whole) is one row."""
+    mine = lucy_config.overrides()
     rows = []
-    for name in files:
+    for name in file_names():
         rel = f"config/{name}"
         effective = lucy_config.load(rel)
-        for dotted, default in lucy_config.leaves(lucy_config.base(rel)):
+        for dotted, default in lucy_config.leaves(lucy_config.base(rel), stop=lucy_config.whole(name)):
             key = f"{name}:{dotted}"
             entry = spec(key)
             yours = _lookup(mine.get(name, {}), dotted) if entry else None
@@ -186,6 +191,82 @@ def undo():
                        (time.time(), lucy_store.local_host(), "control", "setting", "settings undone"))
         lucy_store.publish(db, "settings.changed", "control", {"key": "undo", "value": None})
     return {"overrides": restored}
+
+
+def file_text(name):
+    """The effective YAML of one config file (repo base merged with your overrides), for editing as a whole file."""
+    if name not in file_names():
+        raise ValueError(f"unknown config file: {name}")
+    head = (f"# {name}: your effective settings (the repo file merged with your overrides; comments are in config/{name}).\n"
+            "# Saving makes each changed value a personal override. Locked keys and new keys are refused, and then nothing\n"
+            "# is saved. Deleting an editable key resets it to the default. Lists and mappings are replaced whole.\n")
+    return head + yaml.safe_dump(lucy_config.load(f"config/{name}"), allow_unicode=True, sort_keys=False, width=110)
+
+
+def _why_locked(key):
+    import fnmatch
+    if any(fnmatch.fnmatchcase(key, pattern) for pattern in lucy_config.DENIED):
+        return "locked (security boundary)"
+    return "locked (not in config/schema.yaml)"
+
+
+def set_file(name, text):
+    """Save a whole edited config file as personal overrides, all or nothing: every leaf that differs from the repo
+    goes through the schema and DENIED; a locked change, a new key or a locked key removed refuses the whole file.
+    An editable key that was deleted goes back to its default. One settings version is recorded (undo works)."""
+    if name not in file_names():
+        raise ValueError(f"unknown config file: {name}")
+    if not isinstance(text, str) or len(text) > 1_000_000:
+        raise ValueError("expected YAML text")
+    try:
+        new = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ValueError("YAML error: " + " ".join(str(exc).split())[:200]) from None
+    if not isinstance(new, dict):
+        raise ValueError("YAML error: expected a mapping at the top level")
+    stop = lucy_config.whole(name)
+    base = dict(lucy_config.leaves(lucy_config.base(f"config/{name}"), stop=stop))
+    got = dict(lucy_config.leaves(new, stop=stop))
+    errors = [f"{dotted}: new key, not in config/{name}" for dotted in sorted(set(got)-set(base))]
+    mine = {}
+    for dotted, default in base.items():
+        key = f"{name}:{dotted}"
+        entry = spec(key)
+        if dotted not in got:
+            if entry is None:
+                errors.append(f"{dotted}: {_why_locked(key)}, cannot be removed")
+            continue  # an editable key removed: back to its default
+        if got[dotted] == default:
+            continue  # the repo value: no override
+        if entry is None:
+            errors.append(f"{dotted}: {_why_locked(key)}")
+            continue
+        try:
+            value = lucy_config.validate_value(entry, got[dotted])
+        except ValueError as exc:
+            errors.append(f"{dotted}: {exc}")
+            continue
+        if value != default:
+            _set_leaf(mine, dotted, value)
+    if errors:
+        raise ValueError("nothing saved: " + "; ".join(errors[:6]) + (f" (+{len(errors)-6} more)" if len(errors) > 6 else ""))
+    current = _current()
+    before = current.get(name) or {}
+    old = dict(lucy_config.leaves(before, stop=stop)) if before else {}
+    now = dict(lucy_config.leaves(mine, stop=stop)) if mine else {}
+    changed = sorted(k for k in set(old) | set(now) if old.get(k) != now.get(k))
+    if not changed:
+        return {"file": name, "changed": [], "version": None}
+    if mine:
+        current[name] = mine
+    else:
+        current.pop(name, None)
+    _store(current)
+    with lucy_store.connect() as db:
+        _record(db, "settings", json.dumps(lucy_store.mask(current)), f"{name} edited: {', '.join(changed)[:300]}",
+                "settings.changed", {"key": f"file:{name}", "changed": changed[:50]})
+        count = db.execute("SELECT COUNT(*) FROM versions WHERE kind='settings'").fetchone()[0]
+    return {"file": name, "changed": changed, "version": count}
 
 
 def _check_prompt_name(name):

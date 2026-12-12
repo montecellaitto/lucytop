@@ -23,7 +23,8 @@ import lucy_settings
 import lucy_store
 
 TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts"}
-HINTS={"settings":"↑↓ move · e edit · r reset · u undo · / filter · Esc clear · q back",
+HINTS={"settings":"↑↓ move · e edit · r reset · u undo · / filter · Esc clear · F files · q back",
+       "files":"↑↓ file · e edit the whole file in leaf · F keys · q back",
        "services":"↑↓ scroll · o collector on/off · f refresh now · q back",
        "prompts":"↑↓ prompt · 1 effective 2 base 3 yours 4 diff · e edit (leaf) · r reset · v versions · q back"}
 EDITORS=("nano","vim","code","subl","emacs")   # what leaf --editor accepts
@@ -192,7 +193,11 @@ def tmux_call(*args):
 
 
 def edit_copy_path(kind,name):
-    """The leaf working copy: <data>/prompts/edit/<name>.md for a prompt."""
+    """The leaf working copy: <data>/prompts/edit/<name>.md for a prompt, <data>/config_edit/<file> for a config file."""
+    if kind=="file":
+        if name not in lucy_settings.file_names():
+            raise ValueError(f"unknown config file: {name}")
+        return lucy_config.data_dir()/"config_edit"/name
     return lucy_config.data_dir()/"prompts"/"edit"/f"{name}.md"
 
 
@@ -210,7 +215,7 @@ def write_copy(path,text):
 
 
 def copy_text(kind,name):
-    return lucy_config.prompt_layers(name)["effective"]
+    return lucy_settings.file_text(name) if kind=="file" else lucy_config.prompt_layers(name)["effective"]
 
 
 def mtime(path):
@@ -264,6 +269,11 @@ def save_copy(kind,name,path):
     """Pool job: save the working copy through lucy_settings (its validation and versioning)."""
     with open(path,encoding="utf-8") as f:
         text=f.read()
+    if kind=="file":
+        out=lucy_settings.set_file(name,text)
+        if not out["changed"]:
+            return "no change"
+        return f"saved v{out['version']} · {name}: "+", ".join(out["changed"][:4])+(" …" if len(out["changed"])>4 else "")
     if text==lucy_config.prompt_layers(name)["effective"]:
         return "no change"
     lucy_settings.set_prompt(name,text)
@@ -275,6 +285,7 @@ class Control:
     def __init__(self,kind,pool=None,clock=time.monotonic,editor=run_editor,tmux=tmux_call,which=shutil.which):
         self.kind,self.pool,self.clock,self.editor=kind,pool or ThreadPoolExecutor(max_workers=2),clock,editor
         self.tmux,self.which=tmux,which
+        self.fileview=False     # Settings: F toggles keys / whole files
         self.edit=None          # the open leaf edit this pane watches: {kind, name, path, pane, mtime, opened, ok}
         self.watch_due=0.0
         self.pending={}
@@ -453,7 +464,22 @@ class Control:
             self.filter,self.sel=self.buf,0
         return True
 
+    def files(self):
+        return sorted({e["file"] for e in self.entries})
+
+    def on_files(self,key):
+        files=self.files()
+        target=self.move(key,len(files))
+        if target is not None:
+            self.sel=target
+        elif key=="F":
+            self.fileview,self.sel=False,0
+        elif key in ("e",*ENTER) and files:
+            self.start_edit("file",files[min(self.sel,len(files)-1)])
+
     def on_settings(self,key):
+        if self.fileview:
+            return self.on_files(key)
         rows=self.rows_now()
         target=self.move(key,len(rows))
         if target is not None:
@@ -479,6 +505,8 @@ class Control:
                               lambda:self.work(lambda:_reset(entry),self._finished()))
         elif key=="u":
             self.work(lambda:"Undone" if lucy_settings.undo() is not None else "Nothing to undo",self._finished())
+        elif key=="F":
+            self.fileview,self.sel=True,0
 
     def save(self):
         entry,text=self.target,self.buf
@@ -570,7 +598,7 @@ class Control:
         the old flow: suspend curses and run $EDITOR."""
         leaf,here=self.which("leaf"),os.environ.get("TMUX_PANE")
         if not leaf or not here:
-            self.external=lambda:self.edit_prompt(name)
+            self.external=(lambda:self.edit_prompt(name)) if kind=="prompt" else (lambda:self.edit_file(name))
             return
         editor=editor_name()
         if not self.submit("leaf",lambda:open_leaf(self.tmux,leaf,editor,here,kind,name),
@@ -582,7 +610,7 @@ class Control:
             self.message=(f"leaf failed: {str(error) or type(error).__name__}",True)
             return
         if "focused" in result:
-            if self.edit is None and result["kind"]=="prompt" and result["path"]:   # adopt a pane this process lost
+            if self.edit is None and result["kind"]==("file" if self.kind=="settings" else "prompt") and result["path"]:   # adopt a pane this process lost
                 self.edit={"kind":result["kind"],"name":result["name"],"path":result["path"],"pane":result["focused"],
                            "mtime":result["mtime"],"opened":result["mtime"],"ok":True}
             self.message=(f"leaf edit pane already open ({result['what'] or 'another edit'}): {LEAF_KEY} opens the editor · q closes leaf",False)
@@ -613,6 +641,7 @@ class Control:
         if edit is None:
             return
         self.layers.pop(edit["name"],None)
+        self.need=self.need or edit["kind"]=="file"
         if error:
             edit["ok"]=False
             self.message=(f"{str(error) or type(error).__name__} · not saved; your copy is kept in {edit['path']}",True)
@@ -662,6 +691,32 @@ class Control:
                 self.message=(f"saved your {name} prompt",False)
         self.work(lambda:lucy_settings.set_prompt(name,text) or "saved",done,"saving…")
 
+    def edit_file(self,name):
+        """Fallback without leaf, curses suspended: edit the effective YAML in $EDITOR, then save it on the pool."""
+        path=edit_copy_path("file",name)
+        try:
+            start=lucy_settings.file_text(name)
+            write_copy(path,start)
+            self.editor(path)
+            with open(path,encoding="utf-8") as f:
+                text=f.read()
+        except (OSError,ValueError) as exc:
+            self.message=(f"editor failed: {exc}; your copy is kept in {path}",True)
+            return
+        if text==start:
+            os.unlink(path)
+            self.message=("no change",False)
+            return
+        def done(result,error):
+            self.working=""
+            self.need=True
+            if error:
+                self.message=(f"{error}; your text is kept in {path}",True)
+            else:
+                os.unlink(path)
+                self.message=(str(result),False)
+        self.work(lambda:save_copy("file",name,path),done,"saving…")
+
     def run_external(self):
         fn,self.external=self.external,None
         if fn:
@@ -672,7 +727,7 @@ class Control:
         _,button,x,y=key
         if self.confirm or self.mode:
             return False
-        count=len(self.rows_now()) if self.kind=="settings" else len(self.names) if self.kind=="prompts" else 0
+        count=(len(self.files()) if self.fileview else len(self.rows_now())) if self.kind=="settings" else len(self.names) if self.kind=="prompts" else 0
         if button in (64,65) and self.kind=="prompts" and self.versions is None and y>=self.top+len(self.names):
             self.scroll=max(0,self.scroll+(3 if button==65 else -3))
         elif button in (64,65) and count:
@@ -693,7 +748,7 @@ class Control:
         elif self.message[0]:
             shown,style=self.message[0],"bad" if self.message[1] else "good"
         notes=[(line,style) for line in lucy_layout.wrap(shown,width,True)[:4]] if shown else []
-        entry=(self.rows_now() or [None])[min(self.sel,max(0,len(self.rows_now())-1))] if self.kind=="settings" else None
+        entry=(self.rows_now() or [None])[min(self.sel,max(0,len(self.rows_now())-1))] if self.kind=="settings" and not self.fileview else None
         if not notes:
             notes=[(lucy_layout.fit(entry["desc"] if entry and entry["editable"] else "",width),"dim")]
         room=max(1,height-2-len(notes))
@@ -710,7 +765,7 @@ class Control:
             last=(f"/ {self.buf}▏  Enter keep · Esc clear","norm")
         else:
             last=((f"✎ leaf: {self.edit['name']} ({LEAF_KEY} edits) · " if self.edit else "")
-                  +HINTS[self.kind]+(f"   filter: {self.filter}" if self.filter else ""),"dim")
+                  +HINTS["files" if self.fileview else self.kind]+(f"   filter: {self.filter}" if self.filter and not self.fileview else ""),"dim")
         out.append((lucy_layout.fit(last[0],width),last[1]))
         return out[:height]
 
@@ -725,6 +780,14 @@ class Control:
     def body_settings(self,room,width):
         if not self.entries and "load" in self.pending:
             return [("loading…","dim")]
+        if self.fileview:
+            yours={}
+            for e in self.entries:
+                yours[e["file"]]=yours.get(e["file"],0)+(e["yours"] is not None)
+            lines=[lucy_layout.fit(("▶ " if i==self.sel else "  ")+f"{name}"+(f"  ✎ {yours[name]} yours" if yours.get(name) else ""),width)
+                   for i,name in enumerate(self.files())]
+            self.top=2
+            return [("Config files: e opens the effective YAML in leaf; saves become your overrides","dim")]+self.window(lines,self.sel,room-1)
         return self.window(settings_lines(self.entries,width,self.filter,self.sel),self.sel,room)
 
     def body_services(self,room,width):

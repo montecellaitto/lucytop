@@ -22,7 +22,13 @@ MAIN = "config/lucytop.yaml"
 # Security boundary, in code on purpose: no override may touch these, whatever the schema file says.
 DENIED = ("lucytop.yaml:paths.*", "lucytop.yaml:claude.*", "lucytop.yaml:collector.label", "lucytop.yaml:collector.background",
           "lucytop.yaml:collector.metric", "lucytop.yaml:collector.interactive", "lucytop.yaml:ui.commands.*",
-          "lucytop.yaml:ui.panels.*", "lucytop.yaml:ui.groups.*", "lucytop.yaml:panes.*")
+          "lucytop.yaml:ui.panels.*", "lucytop.yaml:ui.groups.*", "lucytop.yaml:panes.*",
+          # data tables: what feeds a safety or privacy judgement stays in the repo file.
+          "data/lazy_route.yaml:careful", "data/lazy_route.yaml:careful.*",          # destructive commands (second opinion)
+          "data/connections.yaml:telemetry", "data/connections.yaml:telemetry.*",    # what is flagged as telemetry
+          "data/connections.yaml:sharing_ports", "data/connections.yaml:sharing_ports.*",  # remote screen-sharing detection
+          "data/connections.yaml:sensors", "data/connections.yaml:sensors.*",        # mic/camera/speaker in use
+          "data/connections.yaml:tailscale_app")                                     # a program LucyTop runs
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 
@@ -105,6 +111,43 @@ def validate_value(entry, value):
         if "pattern" in entry and not re.fullmatch(entry["pattern"], value):
             raise ValueError("not an allowed value")
         return value
+    if kind == "strlist":
+        if isinstance(value, str):
+            try:
+                value = yaml.safe_load(value)
+            except yaml.YAMLError:
+                raise ValueError("expected a list like [a, b]") from None
+        if not isinstance(value, list):
+            raise ValueError("expected a list like [a, b]")
+        if not all(_text(item, 200) for item in value):
+            raise ValueError("list items must be text (1-200 characters; quote words like On or Off)")
+        if len(value) > entry.get("max_length", 500):
+            raise ValueError(f"list may have at most {entry.get('max_length', 500)} items")
+        return list(value)
+    if kind == "strmap":
+        if isinstance(value, str):
+            try:
+                value = yaml.safe_load(value)
+            except yaml.YAMLError:
+                raise ValueError("expected a mapping like {key: text}") from None
+        if not isinstance(value, dict):
+            raise ValueError("expected a mapping like {key: text}")
+        if len(value) > entry.get("max_length", 1000):
+            raise ValueError(f"at most {entry.get('max_length', 1000)} entries")
+        for k, v in value.items():
+            if not _text(k, 200) or not _text(v, 300):
+                raise ValueError(f"entry {k!r}: keys and values must be text (quote words like On or Off)")
+            if "choices" in entry and v not in entry["choices"]:
+                raise ValueError(f"entry {k!r}: must be one of " + ", ".join(entry["choices"]))
+        return dict(value)
+    if kind == "regex":
+        if not _text(value, entry.get("max_chars", 2000)):
+            raise ValueError("expected a regular expression as text")
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError(f"not a valid regular expression: {exc}") from None
+        return value
     if kind == "list":
         if isinstance(value, str):
             try:
@@ -130,6 +173,19 @@ def validate_value(entry, value):
             raise ValueError("list must use every index once")
         return items
     raise ValueError("unknown setting type")
+
+
+def _text(value, most):
+    return isinstance(value, str) and 0 < len(value) <= most and not any(ch in value for ch in "\x00\r")
+
+
+def whole(name):
+    """For a config file name: True for a dotted path that is one value (a mapping replaced whole, type strmap), so
+    leaves() stops there; its keys may hold dots (service labels)."""
+    def stop(dotted):
+        entry = spec(f"{name}:{dotted}") if dotted else None
+        return bool(entry) and entry.get("type") == "strmap"
+    return stop
 
 
 def overrides_path():
@@ -176,11 +232,12 @@ def overrides(fresh=False):
     return data
 
 
-def leaves(node, prefix=""):
-    """(dotted path, value) for every leaf: lists, scalars and empty mappings are leaves."""
-    if isinstance(node, dict) and node:
+def leaves(node, prefix="", stop=None):
+    """(dotted path, value) for every leaf: lists, scalars and empty mappings are leaves, and so is any path stop()
+    accepts (see whole())."""
+    if isinstance(node, dict) and node and not (stop and prefix and stop(prefix)):
         for key, value in node.items():
-            yield from leaves(value, f"{prefix}.{key}" if prefix else str(key))
+            yield from leaves(value, f"{prefix}.{key}" if prefix else str(key), stop)
     else:
         yield prefix, node
 
@@ -188,7 +245,7 @@ def leaves(node, prefix=""):
 def _merged(relpath, mine):
     out = copy.deepcopy(base(relpath))
     name = _relkey(relpath)
-    for dotted, value in leaves(mine):
+    for dotted, value in leaves(mine, stop=whole(name)):
         entry = spec(f"{name}:{dotted}")
         try:
             if entry is None:

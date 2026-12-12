@@ -1,7 +1,9 @@
 # Which settings the owner may change from the dashboard or Lucy Claude (personal overrides in <data folder>/settings.yaml).
 # Only keys listed here are editable. Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
 # timeouts, Lucy Claude name/banner/runbook), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
-# ui.panels, ui.groups, panes.*, and every data/*.yaml table. Tools, MCP command, Claude flags, CHECKS and redaction live in code.
+# ui.panels, ui.groups, panes.*; in data/: lazy_route careful (destructive commands), connections telemetry, sharing_ports,
+# sensors and tailscale_app (privacy/safety judgements and a program path). Tools, MCP command, Claude flags, CHECKS and redaction live in code.
+# Types: strlist (list of text, replaced whole), strmap (mapping of text to text, replaced whole), regex (must compile).
 # Descriptions match config/README.md. apply: live = takes effect on the next read; restart = next pane start.
 "lucytop.yaml:collector.floor_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Cadence in seconds for unwatched state jobs", "apply": "live"}
 "lucytop.yaml:collector.demand_ttl": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds a reader's demand for a job stays valid", "apply": "live"}
@@ -25,7 +27,7 @@
 "lucytop.yaml:ui.control.prompts_share": {"type": "float", "min": 0.2, "max": 0.8, "desc": "Share of the Control window width given to Context & Prompts", "apply": "restart"}
 "lucytop.yaml:ui.control.refresh_seconds": {"type": "int", "min": 1, "max": 300, "desc": "Seconds between Services & Tasks refreshes", "apply": "restart"}
 "lucytop.yaml:ui.control.service_seconds": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds between Services & Tasks launchctl/systemctl checks (f and on/off check at once)", "apply": "restart"}
-"lucytop.yaml:ui.control.editor": {"type": "choice", "choices": ["nano", "vim", "code", "subl", "emacs"], "desc": "Editor leaf opens with Ctrl-E when you press e on a prompt ($VISUAL/$EDITOR win when one of these)", "apply": "live"}
+"lucytop.yaml:ui.control.editor": {"type": "choice", "choices": ["nano", "vim", "code", "subl", "emacs"], "desc": "Editor leaf opens with Ctrl-E when you press e on a prompt or a config file ($VISUAL/$EDITOR win when one of these)", "apply": "live"}
 "lucytop.yaml:ui.order": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "length": 7, "desc": "Order of the seven dashboard panels (each index 0-6 once)", "apply": "restart"}
 "lucytop.yaml:ui.rail": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "max_length": 7, "desc": "Panel indexes shown in the rail", "apply": "restart"}
 "lucytop.yaml:ui.center": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "max_length": 7, "desc": "Panel indexes shown in the center", "apply": "restart"}
@@ -46,3 +48,20 @@
 "lucytop.yaml:limits.terminal_capture_kb": {"type": "int", "min": 16, "max": 65536, "desc": "KB of terminal output Lazy Terminal keeps for context", "apply": "restart"}
 "lucytop.yaml:limits.read_pane_lines": {"type": "int", "min": 100, "max": 100000, "desc": "Most lines the MCP read_pane tool returns", "apply": "restart"}
 "lucytop.yaml:limits.log_lines_kept": {"type": "int", "min": 100, "max": 1000000, "desc": "Raw System Logs lines kept in memory for summaries", "apply": "restart"}
+"data/connections.yaml:groups": {"type": "strlist", "max_length": 100, "desc": "Display order of Connections groups (others follow)", "apply": "restart"}
+"data/connections.yaml:slow": {"type": "strlist", "max_length": 100, "desc": "Connections groups refreshed only every refresh.slow_every seconds", "apply": "restart"}
+"data/connections.yaml:refresh.interval": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds between Connections view refreshes", "apply": "restart"}
+"data/connections.yaml:refresh.slow_every": {"type": "int", "min": 1, "max": 86400, "desc": "Seconds between refreshes of the slow Connections groups", "apply": "restart"}
+"data/connections.yaml:states.*": {"type": "strlist", "max_length": 200, "desc": "Row states coloured good / idle / bad, or hidden until A (quiet); display only", "apply": "restart"}
+"data/connections.yaml:group_kind": {"type": "strmap", "choices": ["net", "telemetry", "traffic", "device", "up", "down"], "desc": "Colour family per Connections group", "apply": "restart"}
+"data/connections.yaml:input_kinds": {"type": "strmap", "desc": "HID usage page/usage to input device kind", "apply": "restart"}
+"data/lazy_route.yaml:prose": {"type": "str", "pattern": "^[A-Za-z' \\n-]{1,4000}$", "desc": "Filler words (space separated): two or more make a line a request, not a command", "apply": "restart"}
+"data/lazy_route.yaml:question": {"type": "str", "pattern": "^[A-Za-z' \\n-]{1,4000}$", "desc": "Words (space separated) that begin a question or request", "apply": "restart"}
+"data/lazy_route.yaml:continuation": {"type": "regex", "desc": "Short reply phrases to a pending conversation (case-insensitive regex)", "apply": "restart"}
+"data/lazy_route.yaml:write": {"type": "regex", "desc": "\"How do I\" phrases asking for help writing a command (case-insensitive regex)", "apply": "restart"}
+"data/network.yaml:roles": {"type": "strmap", "desc": "Interface name prefix to its role", "apply": "restart"}
+"data/services.yaml:purposes": {"type": "strmap", "desc": "Service label to what it does", "apply": "restart"}
+"data/services.yaml:programs": {"type": "strmap", "desc": "Program name to what it does", "apply": "restart"}
+"data/system_logs.yaml:excluded": {"type": "strlist", "max_length": 500, "desc": "Log folder or file names System Logs skips", "apply": "restart"}
+"data/system_logs.yaml:excluded_prefixes": {"type": "strlist", "max_length": 500, "desc": "Name prefixes System Logs skips", "apply": "restart"}
+"data/system_logs.yaml:extensions": {"type": "strlist", "max_length": 100, "desc": "File extensions System Logs reads", "apply": "restart"}

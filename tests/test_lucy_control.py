@@ -557,3 +557,69 @@ def test_editor_choice_env_wins_when_allowed(monkeypatch):
     assert ctl.editor_name() == "code"
     with pytest.raises(ValueError):
         lucy_settings.set_value("lucytop.yaml:ui.control.editor", "vi")
+
+
+# ---- leaf edit pane (config files, Settings file view)
+def open_file(monkeypatch, name="lucytop.yaml"):
+    c, tmux, now = leaf_pane(monkeypatch, "settings")
+    c.key("F")
+    c.tick()
+    c.sel = c.files().index(name)
+    c.key("e")
+    c.tick()
+    return c, tmux, now
+
+
+def test_file_view_opens_leaf_on_the_effective_yaml(monkeypatch):
+    c, tmux, now = open_file(monkeypatch)
+    path = lucy_config.data_dir()/"config_edit"/"lucytop.yaml"
+    assert tmux.named("split-window")[0][-1] == str(path)
+    assert yaml.safe_load(path.read_text())["intervals"]["jobs"]["cpu"] == 2
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 and stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
+    text = "\n".join(t for t, s in c.render(30, 120))
+    assert "lucytop.yaml" in text and "data/connections.yaml" in text
+
+
+def test_file_view_valid_save_shows_saved_version(monkeypatch):
+    c, tmux, now = open_file(monkeypatch)
+    path = c.edit["path"]
+    rewrite(path, path.read_text().replace("cpu: 2", "cpu: 9", 1))
+    step(c, now)
+    assert c.message[0].startswith("saved v1 · lucytop.yaml") and not c.message[1]
+    assert lucy_config.get("intervals.jobs.cpu") == 9
+
+
+def test_file_view_bad_yaml_is_red_and_copy_kept(monkeypatch):
+    c, tmux, now = open_file(monkeypatch)
+    path = c.edit["path"]
+    rewrite(path, "intervals: [unclosed")
+    step(c, now)
+    assert c.message[1] and "YAML" in c.message[0] and "kept" in c.message[0]
+    del tmux.panes["%11"]
+    step(c, now)
+    assert path.exists() and overrides() is None
+
+
+def test_file_view_locked_change_is_red_nothing_written(monkeypatch):
+    c, tmux, now = open_file(monkeypatch)
+    path = c.edit["path"]
+    rewrite(path, path.read_text().replace("tmux_socket:", "tmux_socket: evil #", 1))
+    step(c, now)
+    assert c.message[1] and "paths.tmux_socket" in c.message[0]
+    assert overrides() is None
+
+
+def test_file_view_without_leaf_uses_editor_and_saves(monkeypatch):
+    def edit(path):
+        text = open(path).read().replace("cpu: 2", "cpu: 11", 1)
+        with open(path, "w") as f:
+            f.write(text)
+    c = ctl.Control("settings", pool=Inline(), editor=edit, which=lambda tool: None, tmux=FakeTmux())
+    for _ in range(4):
+        c.tick()
+    c.key("F")
+    c.sel = c.files().index("lucytop.yaml")
+    c.key("e")
+    c.run_external()
+    c.tick()
+    assert c.message[0].startswith("saved v1 · lucytop.yaml") and lucy_config.get("intervals.jobs.cpu") == 11

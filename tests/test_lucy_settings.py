@@ -6,6 +6,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 
 import pytest
+import yaml
 
 import lucy_config
 import lucy_settings
@@ -130,7 +131,12 @@ def test_no_security_key_is_editable():
                  "claude.", "ui.commands", "ui.panels", "ui.groups", "panes.", "search_paths", "runbook")
     bad = [k for k in editable if any(f in k for f in forbidden)]
     assert not bad
-    assert not [k for k in editable if not k.startswith("lucytop.yaml:")]
+    # The data tables are editable except what feeds a safety or privacy judgement.
+    locked = ("data/lazy_route.yaml:careful", "data/connections.yaml:telemetry", "data/connections.yaml:tailscale_app",
+              "data/connections.yaml:sharing_ports", "data/connections.yaml:sensors")
+    assert not [k for k in editable if k.startswith(locked)]
+    for key in locked:
+        assert lucy_settings.spec(key) is None
     for key in ("lucytop.yaml:collector.label", "lucytop.yaml:claude.lucy.runbook", "lucytop.yaml:claude.search_paths"):
         assert lucy_settings.spec(key) is None
     # Even a wildcard cannot cover a denied leaf.
@@ -331,3 +337,85 @@ def test_prompt_version_with_secret_is_masked_flagged_and_not_restorable():
     with pytest.raises(ValueError, match="redacted"):
         lucy_control._restore("lazy_intent", version)
     assert secret in lucy_config.prompt_layers("lazy_intent")["yours"]  # the live text is untouched
+
+
+# ---- whole-file edits (Control's file view)
+def edited(name, change):
+    data = yaml.safe_load(lucy_settings.file_text(name))
+    change(data)
+    return yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
+
+
+def test_file_text_round_trips_with_no_change_for_every_file():
+    for name in lucy_settings.file_names():
+        out = lucy_settings.set_file(name, lucy_settings.file_text(name))
+        assert out["version"] is None and out["changed"] == []
+    assert not settings_file().exists() and versions() == []
+
+
+def test_file_edit_valid_change_saves_one_version():
+    def change(d):
+        d["intervals"]["jobs"]["cpu"] = 7
+        d["collector"]["floor_seconds"] = 120
+    out = lucy_settings.set_file("lucytop.yaml", edited("lucytop.yaml", change))
+    assert out["changed"] == ["collector.floor_seconds", "intervals.jobs.cpu"] and out["version"] == 1
+    assert len(versions()) == 1
+    assert lucy_config.get("intervals.jobs.cpu") == 7 and lucy_config.get("collector.floor_seconds") == 120
+    assert lucy_settings.undo() is not None and lucy_config.get("intervals.jobs.cpu") == 2
+
+
+def test_file_edit_locked_key_refused_nothing_written():
+    def change(d):
+        d["intervals"]["jobs"]["cpu"] = 7
+        d["paths"]["data_dir"] = "/tmp/evil"
+    with pytest.raises(ValueError, match=r"paths\.data_dir.*locked"):
+        lucy_settings.set_file("lucytop.yaml", edited("lucytop.yaml", change))
+    assert not settings_file().exists() and versions() == []
+
+
+def test_file_edit_destructive_list_refused():
+    def change(d):
+        d["careful"] = "ls"
+    with pytest.raises(ValueError, match="careful"):
+        lucy_settings.set_file("data/lazy_route.yaml", edited("data/lazy_route.yaml", change))
+    with pytest.raises(ValueError, match="not editable"):
+        lucy_settings.set_value("data/lazy_route.yaml:careful", "ls")
+    assert not settings_file().exists()
+
+
+def test_file_edit_unknown_key_refused():
+    def change(d):
+        d["intervals"]["jobs"]["bogus"] = 5
+    with pytest.raises(ValueError, match=r"intervals\.jobs\.bogus.*new key"):
+        lucy_settings.set_file("lucytop.yaml", edited("lucytop.yaml", change))
+    assert not settings_file().exists()
+
+
+def test_file_edit_bad_yaml_refused():
+    with pytest.raises(ValueError, match="YAML"):
+        lucy_settings.set_file("lucytop.yaml", "a: [unclosed")
+    assert not settings_file().exists()
+
+
+def test_file_edit_deleting_a_key_resets_it_locked_delete_refused():
+    lucy_settings.set_value("lucytop.yaml:collector.floor_seconds", 120)
+    out = lucy_settings.set_file("lucytop.yaml", edited("lucytop.yaml", lambda d: d["collector"].pop("floor_seconds")))
+    assert out["changed"] == ["collector.floor_seconds"] and lucy_config.get("collector.floor_seconds") == 300
+    with pytest.raises(ValueError, match=r"collector\.label"):
+        lucy_settings.set_file("lucytop.yaml", edited("lucytop.yaml", lambda d: d["collector"].pop("label")))
+
+
+def test_data_tables_replace_lists_and_maps_whole():
+    def change(d):
+        d["purposes"]["com.example.thing"] = "Does a thing"
+    lucy_settings.set_file("data/services.yaml", edited("data/services.yaml", change))
+    purposes = lucy_config.load("config/data/services.yaml")["purposes"]
+    assert purposes["com.example.thing"] == "Does a thing" and "com.apple.finder" in purposes
+    lucy_settings.set_value("data/system_logs.yaml:extensions", "[.log, .txt]")
+    assert lucy_config.load("config/data/system_logs.yaml")["extensions"] == [".log", ".txt"]
+    with pytest.raises(ValueError):
+        lucy_settings.set_value("data/system_logs.yaml:extensions", "[1, 2]")
+    with pytest.raises(ValueError, match="regular expression"):
+        lucy_settings.set_value("data/lazy_route.yaml:write", "(unclosed")
+    rows = {e["key"] for e in lucy_settings.entries()}
+    assert "data/services.yaml:purposes" in rows and not any(k.startswith("data/services.yaml:purposes.") for k in rows)
