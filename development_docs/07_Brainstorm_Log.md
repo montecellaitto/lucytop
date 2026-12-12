@@ -308,3 +308,12 @@ The collector supplies the behaviour side: while a capture is active it runs a p
   - only the user's own processes;
   - destructive actions (terminate, uninstall, stop a service) always confirm;
   - everything is journaled.
+
+**Owner:** "lazy_optimize will one day need to use the persistent data in vectors and the database; right now it is not the best; the optimizer has a lot of room to grow"
+- **Today:** `lazy_optimize` makes one stateless `claude -p` call over recent Lazy examples (catalog.sqlite3) and produces recipes. It has no memory of what worked, and no retrieval.
+- **Direction (stage 4–5):** the optimizer becomes a Task Claude job through the gateway, fed by the plane:
+  - hybrid retrieval over the knowledge library: FTS5 + MiniLM vectors + structured matches over journal, episodes, memories and recipes;
+  - outcome data: which recipes and shortcuts were used, succeeded or were reverted (reinforcement and decay);
+  - baseline timings.
+- Its outputs (recipes, intent-map entries, prompt overlays) are versioned with validation and rollback, the same as the summary-spec tuner (design 08 §5.10/§5.12).
+- **Ties to the brief:** add this to design 08's stage 4/5 scope when those plans are written.
