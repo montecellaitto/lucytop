@@ -45,7 +45,7 @@ class PlaneTests(unittest.TestCase):
 
     def make(self, jobs=(m.cpu,)):
         s = lucy_plane.StoreSamples(jobs, "home", HOST, clock=self.clock, wall=time.time)
-        self.addCleanup(s.pool.shutdown, wait=False, cancel_futures=True)
+        self.addCleanup(s.pool.shutdown, wait=True)  # no store I/O may outlive the test's HOME
         return s
 
     def sync(self, s):

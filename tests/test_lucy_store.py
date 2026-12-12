@@ -30,6 +30,16 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
         self.assertEqual(store.path().stat().st_mode & 0o777, 0o600)
 
+    def test_connect_keeps_its_file_when_home_changes(self):
+        """A connection still open when HOME changes (a pool thread past a test's teardown) must not create a file
+        under the new HOME: connect() fixes its path once."""
+        file = store.path()
+        with tempfile.TemporaryDirectory() as other:
+            with store.connect():
+                os.environ["HOME"] = other
+            self.assertEqual(os.listdir(other), [])
+        self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+
     def test_write_read_roundtrip_with_extra(self):
         w = lucy_metrics.WorkloadRows()
         w.append(("A", 1.0))

@@ -104,9 +104,9 @@ def _open(file):
         raise
 
 
-def open_db():
+def open_db(file=None):
     """A store connection the caller closes. Each helper commits its own work, so it holds no transaction between calls."""
-    file = path()
+    file = file or path()
     root = file.parent
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077 or file.is_symlink():
@@ -129,9 +129,10 @@ def open_db():
 @contextmanager
 def connect():
     """Open, do short operations, leave: never run jobs inside."""
-    with closing(open_db()) as db:
+    file = path()  # fixed once: HOME may change while the connection is open
+    with closing(open_db(file)) as db:
         yield db
-    private(path())
+    private(file)
 
 
 def _classes():

@@ -1,4 +1,8 @@
 import os
+import shutil
+import tempfile
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -21,6 +25,11 @@ def listing(root):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "real_start_collector: keep lucytop.start_collector (its spawn stays stubbed)")
+    # The whole session runs under a scratch HOME, so a per-test HOME restore (or a thread that outlives its test)
+    # never lands back in the real one. REAL above was captured first.
+    config._scratch_home = tempfile.mkdtemp(prefix="lucytop-tests-home-")
+    config._real_home = os.environ.get("HOME")
+    os.environ["HOME"] = config._scratch_home
 
 
 def pytest_sessionstart(session):
@@ -28,6 +37,10 @@ def pytest_sessionstart(session):
 
 
 def pytest_sessionfinish(session, exitstatus):
+    deadline = time.monotonic()+5  # let pool threads that outlived their tests finish before comparing
+    for thread in threading.enumerate():
+        if thread is not threading.current_thread() and not thread.daemon:
+            thread.join(max(0.0, deadline-time.monotonic()))
     before, after = session.config._real_before, listing(REAL)
     changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
     if changed:
@@ -36,6 +49,12 @@ def pytest_sessionfinish(session, exitstatus):
         if reporter:
             reporter.write_line("\n".join(lines), red=True)
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_unconfigure(config):
+    if getattr(config, "_real_home", None) is not None:
+        os.environ["HOME"] = config._real_home
+    shutil.rmtree(getattr(config, "_scratch_home", ""), ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

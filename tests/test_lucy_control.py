@@ -368,5 +368,6 @@ def test_view_drives_edit_with_fake_read_key():
         c = ctl.Control("settings")
         with pytest.raises(Stop):
             ctl.view(screen, "settings", read, None, c)
+    c.pool.shutdown(wait=True)
     assert "whole number" in "\n".join(screen.text)
     assert overrides() is None
