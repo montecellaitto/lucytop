@@ -45,6 +45,7 @@ Lucy Control panes (read them, never drive them)
   CC        you
   To see something the pane does not show, ask the commander to move to it, then read the pane again.
   read_pane, layout, snapshot, report and the Home panes (Home, T, C, B, Rail, Logs) work as in F4.
+  Do not focus or zoom Home panes unless the commander asks: it pulls the commander out of Lucy Control.
 
 Meta prompting
 $meta_prompter

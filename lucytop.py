@@ -452,7 +452,8 @@ def control_back():
 
 def control_page():
     """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (middle), Lucy Claude (Control)
-    (right column, ui.control.claude_share wide). Existing panes are kept; a missing one rebuilds the window (found by title).
+    (right column, ui.control.claude_share wide). Existing panes are kept (found by title); a missing column is added alone,
+    any other missing pane rebuilds the window.
     Serialized by a lock in the data folder, so F8 presses, start_control and a second client never make two windows."""
     import fcntl
     root=lucy_config.data_dir()
@@ -487,28 +488,42 @@ def _control_page():
             for kind,title in control_titles().items():
                 if fields[2]==title:
                     found[kind]=(fields[0],fields[1])
-    if len(found)==len(control_titles()):
-        for kind,(pane,dead) in found.items():
-            main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
-            if dead=="1":
-                main_call("respawn-pane","-t",pane,*control_command(kind))
-        return
-    if window:
-        main_call("kill-window","-t",window)
-    settings=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n","Control",*control_command("settings"))
     def share(key,low,high,default):
         try:
             return max(low,min(high,round(float(lucy_config.get(key))*100)))
         except (TypeError,ValueError,KeyError):
             return default
-    # Lucy Claude (Control) first, from the whole window: a full-height right column. The rest keep their arrangement.
-    panes={"settings":settings,
-           "claude":main_call("split-window","-d","-h","-l",f"{share('ui.control.claude_share',20,60,38)}%","-P","-F","#{pane_id}","-t",settings,*control_command("claude"))}
-    panes["prompts"]=main_call("split-window","-d","-h","-l",f"{share('ui.control.prompts_share',20,80,45)}%","-P","-F","#{pane_id}","-t",settings,*control_command("prompts"))
-    panes["services"]=main_call("split-window","-d","-v","-l","40%","-P","-F","#{pane_id}","-t",settings,*control_command("services"))
-    for kind,pane in panes.items():
+    def claude_column(target,*full):
+        # Lucy Claude (Control) works in the repo, like F4: Claude Code scopes project, trust and --resume by cwd.
+        return main_call("split-window","-d",*full,"-h","-l",f"{share('ui.control.claude_share',20,60,38)}%","-P","-F","#{pane_id}",
+                         "-c",REPO,"-t",target,*control_command("claude"))
+    def mark(kind,pane):
         main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
         main_call("set-option","-p","-t",pane,"@lucy_title",control_titles()[kind])
+    if all(kind in found for kind in lucy_control_kinds()):
+        for kind,(pane,dead) in found.items():
+            main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
+            if dead=="1":
+                main_call("respawn-pane","-t",pane,*(("-c",REPO) if kind=="claude" else ()),*control_command(kind))
+        if "claude" not in found:
+            # Only the column is missing (e.g. an older three-pane window): add it across the full height, keep the rest.
+            mark("claude",claude_column(found["settings"][0],"-f"))
+        return
+    if window:
+        main_call("kill-window","-t",window)
+    settings=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n","Control",*control_command("settings"))
+    # Lucy Claude (Control) first, from the whole window: a full-height right column. The rest keep their arrangement.
+    panes={"settings":settings,"claude":claude_column(settings)}
+    panes["prompts"]=main_call("split-window","-d","-h","-l",f"{share('ui.control.prompts_share',20,80,58)}%","-P","-F","#{pane_id}","-t",settings,*control_command("prompts"))
+    panes["services"]=main_call("split-window","-d","-v","-l","40%","-P","-F","#{pane_id}","-t",settings,*control_command("services"))
+    for kind,pane in panes.items():
+        mark(kind,pane)
+
+
+def lucy_control_kinds():
+    """The Control viewer panes (Settings, Services & Tasks, Context & Prompts), without Lucy Claude (Control)."""
+    import lucy_control
+    return tuple(lucy_control.TITLES)
 
 
 def restore_main():

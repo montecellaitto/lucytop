@@ -139,12 +139,16 @@ class ArgsTests(unittest.TestCase):
             self.assertEqual(args[args.index("--mcp-config")+1], c_args[c_args.index("--mcp-config")+1])
         self.assertEqual(args[args.index("--name")+1], "Lucy Claude · Control")
         self.assertIn("Lucy Claude · Control", json.loads(args[args.index("--settings")+1])["statusLine"]["command"])
+        announcement = json.loads(args[args.index("--settings")+1])["companyAnnouncements"]
+        self.assertEqual(announcement, [lucy_config.get("claude.lucy.control_announcement")])
+        self.assertIn("draft", announcement[0])
+        self.assertNotIn("code", announcement[0])
         prompt = args[args.index("--append-system-prompt")+1]
         self.assertEqual(prompt, lucy_panes.system_prompt("CC"))
         self.assertNotEqual(prompt, lucy_panes.system_prompt())
         self.assertIn(lucy_config.prompt("meta_prompter"), prompt)
         self.assertIn("## Recipes", prompt)
-        for word in ("propose(", "read_pane", "apply it now", "data", "DENIED"):
+        for word in ("propose(", "read_pane", "apply it now", "data", "DENIED", "Do not focus or zoom Home panes"):
             self.assertIn(word, prompt)
         self.assertNotIn("$meta_prompter", prompt)
         self.assertNotIn("$runbook", prompt)

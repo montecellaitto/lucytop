@@ -26,7 +26,7 @@ Two windows: Home (all the panes below) and Lucy Control (F8). Window → pane �
 | Home | F2 | Dashboard (centre) | panels 3 Compute & processes, 4 Docker, 5 Users & services, 6 Network |
 | Rail | F6 | Rail (machine column) | panels 1 Machine & versions, 2 Storage, 7 Apps |
 | T | F3 | Connections | Wi-Fi, wired, VPN, Tailscale, telemetry, mic/camera/speaker, screen, devices, outbound |
-| C | F4 | Lucy Claude (you) | never send keys here |
+| C | F4 | Lucy Claude (F4) | never send keys here |
 | B | F5 | Lazy Terminal | the commander's shell; only lazy_request |
 | Logs | F7 | Logs | panels: Summary state, Live summary, Live stream |
 | Control | F8 | Lucy Control window (`main:Control`) | a separate window; read-only keys below, listed by layout() after the Home panes |
@@ -34,7 +34,7 @@ Two windows: Home (all the panes below) and Lucy Control (F8). Window → pane �
 | services | F8 | Services & Tasks (Lucy Control) | read_pane only |
 | prompts | F8 | Context & Prompts (Lucy Control) | read_pane only |
 | meta | F8 | Meta Prompter (Lucy Control) | read_pane only; "not open" until the pane exists |
-| CC | F8 | Lucy Claude · Control (right column) | the Control officer, its own conversation; never send keys here |
+| CC | F8 | Lucy Claude · Control (F8) | right column of Lucy Control, its own conversation; never send keys here |
 
 Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives in the other pane.
 

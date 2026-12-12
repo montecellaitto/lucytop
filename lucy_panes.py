@@ -77,7 +77,7 @@ def branding(key=LUCY):
     lucy = lucy_config.get("claude.lucy")
     name = CONTROL_NAME if key == CONTROL else lucy["name"]
     mark = lambda text: text.replace(lucy["name"], name, 1)
-    settings = {"companyAnnouncements": [mark(lucy["announcement"])],
+    settings = {"companyAnnouncements": [lucy["control_announcement"] if key == CONTROL else lucy["announcement"]],
                 "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(mark(lucy["status_line"]))}}
     return ["--name", name, "--settings", json.dumps(settings)]
 

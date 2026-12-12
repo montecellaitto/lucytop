@@ -557,7 +557,7 @@ class ControlWindowTests(unittest.TestCase):
         self.assertEqual(len(splits),3)
         self.assertEqual(splits[1][-4:],tuple(app.control_command("prompts")))
         self.assertIn("-h",splits[1])
-        self.assertEqual(splits[1][splits[1].index("-l")+1],"45%")
+        self.assertEqual(splits[1][splits[1].index("-l")+1],"58%")
         self.assertEqual(splits[2][-4:],tuple(app.control_command("services")))
         self.assertIn("-v",splits[2])
         self.assertEqual(splits[2][splits[2].index("-l")+1],"40%")
@@ -577,6 +577,7 @@ class ControlWindowTests(unittest.TestCase):
         # The first split, from the whole Settings pane: a right-hand column across the full window height.
         self.assertIs(split,next(a for a in calls if a[0]=="split-window"))
         self.assertEqual(split[split.index("-t")+1],"%20")
+        self.assertEqual(split[split.index("-c")+1],app.REPO)   # Claude Code scopes project and --resume by cwd
         self.assertIn("-h",split)
         self.assertEqual(split[split.index("-l")+1],"38%")
         self.assertIn(("set-option","-t","main","@lucy_ctl_claude","%21"),calls)
@@ -589,18 +590,36 @@ class ControlWindowTests(unittest.TestCase):
 
     def test_heal_recreates_cc_by_title(self):
         three="\n".join(f"%{30+i} 0 {t}" for i,t in enumerate(list(self.TITLES.values())[:3]))
-        calls=self.run_page(three)
+        # Only the column is missing (an older three-pane window): add it alone, keep the others (a leaf edit survives).
+        with patch.object(app.lucy_config,"claude_cli",return_value="/x/claude"):
+            calls=self.run_page(three)
+            command=app.control_command("claude")
+        self.assertFalse(any(a[0] in ("new-window","kill-window","kill-pane","respawn-pane") for a in calls))
+        splits=[a for a in calls if a[0]=="split-window"]
+        self.assertEqual(len(splits),1)
+        split=splits[0]
+        self.assertEqual(split[-len(command):],tuple(command))
+        for flag in ("-d","-f","-h"):
+            self.assertIn(flag,split)
+        self.assertEqual(split[split.index("-l")+1],"38%")
+        self.assertEqual(split[split.index("-c")+1],app.REPO)
+        self.assertEqual(split[split.index("-t")+1],"%30")   # the Settings pane, found by its title
+        self.assertIn(("set-option","-t","main","@lucy_ctl_claude","%20"),calls)
+        self.assertIn(("set-option","-p","-t","%20","@lucy_title","Lucy Claude · Control"),calls)
+        for kind,pane in (("settings","%30"),("services","%31"),("prompts","%32")):
+            self.assertIn(("set-option","-t","main","@lucy_ctl_"+kind,pane),calls)
+        # A viewer missing still rebuilds the window, with the column.
+        calls=self.run_page("%30 0 Settings     F8\n%33 0 Lucy Claude · Control")
         self.assertIn(("kill-window","-t","@7"),calls)
         self.assertEqual([a[0] for a in calls].count("new-window"),1)
         self.assertTrue(any(a[0]=="set-option" and a[-2:]==("@lucy_title","Lucy Claude · Control") for a in calls))
+        # A dead column is respawned in place, in the repo.
         dead=three+"\n%33 1 Lucy Claude · Control"
         with patch.object(app.lucy_config,"claude_cli",return_value="/x/claude"):
             calls=self.run_page(dead)
-            command=app.control_command("claude")
         self.assertFalse(any(a[0] in ("new-window","split-window","kill-window") for a in calls))
-        self.assertIn(("respawn-pane","-t","%33",*command),calls)
         self.assertIn(("set-option","-t","main","@lucy_ctl_claude","%33"),calls)
-        self.assertEqual([a for a in calls if a[0]=="respawn-pane"],[("respawn-pane","-t","%33",*command)])
+        self.assertEqual([a for a in calls if a[0]=="respawn-pane"],[("respawn-pane","-t","%33","-c",app.REPO,*command)])
 
     def test_control_page_idempotent(self):
         listing="\n".join(f"%{30+i} 0 {t}" for i,t in enumerate(self.TITLES.values()))
@@ -735,7 +754,7 @@ class ControlWindowTests(unittest.TestCase):
         self.assertEqual([a[0] for a in calls].count("kill-window"),0)
 
     def test_prompts_share_is_clamped(self):
-        for value,expect in ((0.9,"80%"),(0.05,"20%"),("junk","45%"),(0.3,"30%")):
+        for value,expect in ((0.9,"80%"),(0.05,"20%"),("junk","58%"),(0.3,"30%")):
             calls=[]
             def call(*args):
                 calls.append(args)
