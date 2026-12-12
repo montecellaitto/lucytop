@@ -4,17 +4,22 @@
 **Rule once approved:** code, docs, UI text and agent prompts use these words with these meanings. A word marked *avoid* is not used for that meaning.
 **Owner:** correct anything. Your word wins, and the code and docs get renamed to match.
 
-## Screen
+## Screen (owner-defined, Dec 11 2026)
+
+> **Owner:** "home is opening view showing everything current lucytop has, a window is a rendering of the terminal window with all the tmux panels in it, the rail is a specific group of panels on the home screen, the lucy control panel is another window view that replaces the home dashboard for controlling lucytop with all its tmux panels … a pane is a group of panels so the rail is a pane"
+
+Hierarchy: **Window → Pane → Panel**.
 
 | Term | Meaning | Today in code / UI | Avoid |
 |---|---|---|---|
-| **LucyTop** | The whole application: the tmux layout, its panes and the plane behind them. | `lucytop.py` | "the app", "the dashboard" (when meaning the whole thing) |
-| **Window** | A tmux window. There are two: **Main** (`main:LucyTop`) and **Control** (`main:Control`). | | "page", "screen" |
-| **Pane** | One tmux pane in a window, reached by its F-key. Main has Home (F2), Connections (F3), Lucy Claude (F4), Lazy Terminal (F5), Rail (F6) and Logs (F7). Control (F8) holds three panes. | `@lucy_<key>` | "view", "tab" |
-| **Home** | The center dashboard pane (F2). Shows the resources, docker, access and network panels. | `ui.center` | "overview", "main pane" |
-| **Rail** | The narrow side dashboard pane (F6). Shows the machine, storage and apps panels. | `ui.rail` | "sidebar" |
-| **Panel** | A titled box inside Home or Rail, for example "Compute & processes". It is built from one or more jobs. | `ui.panels` | "widget", "card", "section" |
-| **Control** | The F8 window, LucyTop's master control pane. It has three panes: Settings, Services & Tasks, and Context & Prompts. | `lucy_control.py` | "settings window" |
+| **LucyTop** | The whole application. | `lucytop.py` | |
+| **Window** | One rendering of the terminal window: all its tmux panes together. LucyTop has two: **Home** and **Lucy Control**. | tmux windows `main:LucyTop`, `main:Control` | "page", "screen" |
+| **Home** | The opening window. It shows everything current LucyTop has: Dashboard, Connections, Lucy Claude, Lazy Terminal, Rail and Logs. | `main:LucyTop` | Home as the name of the center pane only (the old usage) |
+| **Lucy Control** | The other window. It replaces Home's view and is for controlling LucyTop, with its own panes: Settings, Services & Tasks, and Context & Prompts. Reached with F8. | `main:Control`, `lucy_control.py` | "Control window", "settings window" |
+| **Pane** | One tmux pane: a group of panels, or a terminal (Lucy Claude, Lazy). The Rail is a pane. | `@lucy_<key>` | "view", "tab", "panel" |
+| **Panel** | One titled box inside a pane, for example "Compute & processes", built from jobs. | `ui.panels` | "widget", "card", "section" |
+| **Rail** | The pane on Home holding a specific group of panels: Machine, Storage, Apps. | `ui.rail` | "sidebar" |
+| **Dashboard** *(proposed, owner to confirm)* | Home's large center pane with the Compute, Docker, Users and Network panels. It was called "Home" before; F2 focuses it. | `ui.center`, `@lucy_Home` | "Home" for this pane |
 | **Status bar** | The bottom line with key hints, including `Ctl`. | | |
 
 ## Assistants
