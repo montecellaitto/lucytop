@@ -16,7 +16,7 @@ FIELDS={
     "mode":".HostConfig.NetworkMode","networks":".NetworkSettings.Networks",
     "policy":".HostConfig.RestartPolicy.Name","started":".State.StartedAt",
     "finished":".State.FinishedAt","executable":".Path","oom":".State.OOMKilled"}
-TEMPLATE="\t".join("{{json ("+expr+")}}" for expr in FIELDS)
+TEMPLATE="\t".join("{{json ("+expr+")}}" for expr in FIELDS.values())
 
 
 def collect(command):

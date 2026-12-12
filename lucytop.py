@@ -67,7 +67,8 @@ def section(item):
 
 def report():
     with ThreadPoolExecutor(max_workers=4) as workers:
-        return [line for block in workers.map(section, SECTIONS) for line in block]
+        body = [line for block in workers.map(section, SECTIONS) for line in block]
+    return [f"Live · collected {time.strftime('%H:%M:%S')}"]+body
 
 
 def focus_pane(key):
@@ -153,6 +154,96 @@ def main_call(*args):
     return result.stdout.strip()
 
 
+def timed_run(cmd,**kw):
+    """subprocess.run with collector.call_timeout (lucy_service.timed_run)."""
+    import lucy_service
+    return lucy_service.timed_run(cmd,**kw)
+
+
+def collector_window(call,scope):
+    """One tmux window per collector scope. Home and Rail can both call this at once, so a lock in the data folder
+    (bounded by ui.control.lock_wait) serializes list/new; the window is targeted and extras are killed by #{window_id}."""
+    import fcntl
+    root=lucy_config.data_dir()
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with open(root/"collector-window.lock","a+") as handle:
+        deadline=time.monotonic()+float(lucy_config.get("ui.control.lock_wait"))
+        while True:
+            try:
+                fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic()>=deadline:
+                    raise RuntimeError("collector window: another start holds collector-window.lock")
+                time.sleep(.05)
+        _collector_window(call,scope)
+
+
+def _collector_window(call,scope):
+    import lucy_service
+    name="collector" if scope=="all" else "collector-"+scope
+    found=[]
+    for line in call("list-windows","-t","main","-F","#{window_id} #{window_name} #{pane_dead}").splitlines():
+        ident,_,rest=line.partition(" ")
+        got,_,dead=rest.rpartition(" ")
+        if got==name:
+            found.append((ident,dead))
+    for extra,_ in found[1:]:
+        call("kill-window","-t",extra)
+    if found:
+        if found[0][1]=="1":
+            call("respawn-window","-t",found[0][0])
+        return
+    call("new-window","-d","-P","-F","#{window_id}","-t","main:","-n",name,*lucy_service.argv(scope))
+
+
+def ensure_collector(call=main_call):
+    """Keep one collector alive: the login service when it's on, else a hidden window that lives with LucyTop."""
+    import sqlite3
+    import lucy_service
+    import lucy_store as store
+    interactive=bool(lucy_config.get("collector.interactive"))
+    # A scratch copy (LUCYTOP_SOCKET) must never install the real login service; it needs a test label for that.
+    scratch=bool(os.environ.get("LUCYTOP_SOCKET")) and not os.environ.get("LUCYTOP_COLLECTOR_LABEL")
+    service=bool(lucy_config.get("collector.background")) and not lucy_service.disabled() and not scratch
+    try:
+        with store.connect() as db:
+            host,age=store.local_host(),float(lucy_config.get("collector.alive_age"))
+            running=store.alive(db,host,age,("all","service"))
+            served=store.alive(db,host,age,"service")
+    except (OSError,sqlite3.Error):
+        running=served=False
+    if running:
+        if served and interactive:
+            collector_window(call,"interactive")
+        return "running"
+    # A plist on disk is not a working service: re-bootstrap one that is not loaded, else fall back to the window.
+    if service and (lucy_service.status(timed_run).get("loaded") or not lucy_service.install(timed_run).startswith("Failed")):
+        if interactive:
+            collector_window(call,"interactive")
+        return "service"
+    collector_window(call,"all")
+    return "window"
+
+
+_spawn=subprocess.Popen
+
+
+def start_collector():
+    """Run ensure_collector in a detached child so LucyTop's start never waits on launchctl or tmux."""
+    import lucy_service
+    try:
+        log=lucy_service.log_path()
+        log.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        with open(log,"a") as out:
+            from lazy_baseline import private
+            private(log)
+            _spawn([sys.executable,"-c","import sys;sys.path.insert(0,sys.argv[1]);import lucytop;print('ensure_collector:',lucytop.ensure_collector())",REPO],
+                   start_new_session=True,stdin=subprocess.DEVNULL,stdout=out,stderr=out)
+    except OSError as exc:
+        print(f"Collector check skipped: {exc}",file=sys.stderr)
+
+
 def rail_width(width):
     preferred = min(48,max(34,width//5),max(24,width//3))
     # Keep the consoles and full-height Lazy Terminal when just above a breakpoint.
@@ -232,6 +323,7 @@ def bottom_bar(compact):
         action=(f"select-window -t main:LucyTop ; select-pane -t {home} ; "
                 +shlex.join(["if-shell","-F","-t",home,"#{!=:#{@lucy_busy},1}",typed]))
         buttons.append(("help" if key=="?" else key,key+" "+label,key+" "+short,action))
+    buttons.append(("Ctl","F8 Control","F8 Ctl",control_action()))
     buttons.append(("zoom","Zoom","Zoom","resize-pane -Z"))
     buttons.append(("detach","Detach","Detach","detach-client"))
     tiers=status_tiers(buttons)
@@ -261,7 +353,7 @@ def status_tiers(buttons):
     def render(items,short):
         texts=[(key,brief if short else label) for key,label,brief,_ in items]
         markup=" ".join("#[range=user|"+key+",bold,fg=colour232,bg="+
-                        ("colour210" if key=="quit" else "colour81" if key in ("Home","T","Logs","C","B","Rail") else "colour252")+
+                        ("colour210" if key=="quit" else "colour81" if key in ("Home","T","Logs","C","B","Rail","Ctl") else "colour252")+
                         "] "+text+" #[norange,default]" for key,text in texts)
         return sum(len(text)+2 for _,text in texts)+max(0,len(texts)-1),markup
     return {"long":render(buttons,False),"short":render(buttons,True),
@@ -301,6 +393,100 @@ def pane_command(key):
             "B":["/usr/bin/env","LUCY_DASHBOARD=1",sys.executable,here,"--lazy"]}[key]
 
 
+def control_titles():
+    import lucy_control
+    return lucy_control.TITLES
+
+
+def control_command(kind):
+    return [sys.executable,os.path.abspath(__file__),"--control-pane",kind]
+
+
+def control_action():
+    """Plain tmux, never a synchronous Python start: select Control if it exists, else heal it in the background."""
+    heal=shlex.join(["run-shell","-b",shlex.join([sys.executable,os.path.abspath(__file__),"--control","--select"])])
+    return shlex.join(["if-shell","-F","#{N/w:Control}","select-window -t main:Control",heal])
+
+
+def bind_control():
+    main_call("bind-key","-n","F8",control_action())
+
+
+def start_control():
+    """Create main:Control in a detached child so LucyTop's start never waits on it."""
+    try:
+        _spawn([sys.executable,os.path.abspath(__file__),"--control"],start_new_session=True,
+               stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        print(f"Control window skipped: {exc}",file=sys.stderr)
+
+
+def control_back():
+    """Leave a Control pane for the dashboard without ending the pane's process."""
+    try:
+        main_call("select-window","-t","main:LucyTop")
+        main_focus("Home")
+    except (RuntimeError,OSError,subprocess.SubprocessError):
+        pass
+
+
+def control_page():
+    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (right). Existing panes are kept.
+    Serialized by a lock in the data folder, so F8 presses, start_control and a second client never make two windows."""
+    import fcntl
+    root=lucy_config.data_dir()
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with open(root/"control.lock","a+") as handle:
+        deadline=time.monotonic()+float(lucy_config.get("ui.control.lock_wait"))
+        while True:
+            try:
+                fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic()>=deadline:
+                    raise RuntimeError("Control window: another start holds control.lock")
+                time.sleep(.05)
+        _control_page()
+
+
+def _control_page():
+    found_windows=[line.split(" ",1)[0] for line in main_call("list-windows","-t","main","-F","#{window_id} #{window_name}").splitlines()
+                   if line.split(" ",1)[1:]==["Control"]]
+    for extra in found_windows[1:]:
+        main_call("kill-window","-t",extra)
+    window=found_windows[0] if found_windows else None
+    try:
+        records=main_call("list-panes","-t",window,"-F","#{pane_id} #{pane_dead} #{@lucy_title}") if window else ""
+    except RuntimeError:
+        records=""
+    found={}
+    for line in records.splitlines():
+        fields=line.split(" ",2)
+        if len(fields)==3 and fields[0].startswith("%"):
+            for kind,title in control_titles().items():
+                if fields[2]==title:
+                    found[kind]=(fields[0],fields[1])
+    if len(found)==3:
+        for kind,(pane,dead) in found.items():
+            main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
+            if dead=="1":
+                main_call("respawn-pane","-t",pane,*control_command(kind))
+        return
+    if window:
+        main_call("kill-window","-t",window)
+    settings=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n","Control",*control_command("settings"))
+    try:
+        share=max(20,min(80,round(float(lucy_config.get("ui.control.prompts_share"))*100)))
+    except (TypeError,ValueError,KeyError):
+        share=45
+    panes={"settings":settings,
+           "prompts":main_call("split-window","-d","-h","-l",f"{share}%","-P","-F","#{pane_id}","-t",settings,*control_command("prompts"))}
+    panes["services"]=main_call("split-window","-d","-v","-l","40%","-P","-F","#{pane_id}","-t",settings,*control_command("services"))
+    for kind,pane in panes.items():
+        main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
+        main_call("set-option","-p","-t",pane,"@lucy_title",control_titles()[kind])
+
+
 def restore_main():
     """Recover the saved layout. Live persistent panes are kept; the others restart fresh."""
     records=main_call("list-panes","-t","main:LucyTop","-F","#{pane_id} #{pane_dead} #{@lucy_title}")
@@ -311,6 +497,8 @@ def restore_main():
             panes[fields[0]]=(fields[1],fields[2] if len(fields)>2 else "")
     def option(key):
         return main_call("show-options","-qv","-t","main","@lucy_"+key)
+    start_collector()
+    start_control()
     if not panes:
         return option("Home")
     first=next(iter(panes))
@@ -550,6 +738,8 @@ def main_page():
         except Exception:
             subprocess.run([*MAIN,"kill-session","-t","main"],capture_output=True)
             raise
+        start_collector()
+        start_control()
     if not probe.returncode:
         root = restore_main()
     rail = main_call("show-options","-qv","-t","main","@lucy_Rail")
@@ -588,6 +778,7 @@ def main_page():
         pane=main_call("show-options","-qv","-t","main","@lucy_"+key)
         if pane.startswith("%"):
             bind_focus(shortcut,pane,compact)
+    bind_control()
     bottom_bar(compact)
     try:
         install_resize_hook()
@@ -1078,6 +1269,9 @@ if __name__ == "__main__":
     parser.add_argument("--system-log",action="store_true",help="Watch the live macOS unified log")
     parser.add_argument("--connections-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--connections",action="store_true",help="Watch Wi-Fi, VPN, Tailscale, telemetry and attached devices")
+    parser.add_argument("--control",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--select",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--control-pane",choices=("settings","services","prompts"),help=argparse.SUPPRESS)
     parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--main-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--workspace", action="store_true", help="Open the optional multi-window tmux workspace")
@@ -1088,9 +1282,18 @@ if __name__ == "__main__":
     parser.add_argument("--inspect",metavar="QUERY",help="Print linked records such as port:5432 or pid:123")
     parser.add_argument("--verbose",action="store_true",help="Show verbose overview readings")
     parser.add_argument("--panel",choices=sections,help="Open one live overview panel")
+    parser.add_argument("--fresh",action="store_true",help="With --snapshot: re-collect instead of reading the store")
     parser.add_argument("--snapshot",choices=("all",*sections,"connections"),help="Print read-only status and exit")
     parser.add_argument("--lazy",action="store_true",help="Open Lazy Terminal and its live feed")
+    parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
+    parser.add_argument("--scope",choices=("all","service","interactive"),default="all",help="Job scope for --collector run|once")
     args = parser.parse_args()
+    if args.collector:
+        if args.collector in ("run","once"):
+            from lucy_collector import main as collector_main
+            raise SystemExit(collector_main([args.collector,"--scope",args.scope]))
+        import lucy_service
+        raise SystemExit(lucy_service.command(args.collector))
     if args.system_log or args.system_log_pane:
         from lucy_system_log import view
         pane=os.getenv("TMUX_PANE")
@@ -1102,6 +1305,16 @@ if __name__ == "__main__":
         import lucy_connections
         message=c.wrapper(lucy_connections.view,read_key,(lambda:main_focus("Home")) if args.connections_pane else None)
         raise SystemExit(message or 0)
+    if args.control:
+        ensure_tmux_path()
+        control_page()
+        if args.select:
+            main_call("select-window","-t","main:Control")
+        raise SystemExit
+    if args.control_pane:
+        import lucy_control
+        c.wrapper(lucy_control.view,args.control_pane,read_key,control_back)
+        raise SystemExit
     if args.snapshot=="connections":
         import lucy_connections
         lucy_connections.snapshot()
@@ -1118,7 +1331,7 @@ if __name__ == "__main__":
         from lucy_explorer import print_search
         print_search(args.inspect)
         raise SystemExit
-    if not (args.lazy or args.report or args.snapshot or args.dashboard_pane or args.panel or args.main_pane or args.rail):
+    if not (args.lazy or args.report or args.snapshot or args.dashboard_pane or args.panel or args.main_pane or args.rail or args.control or args.control_pane):
         from lazy_machine import schedule
         schedule()
     if args.lazy:
@@ -1142,7 +1355,7 @@ if __name__ == "__main__":
             ensure_tmux_path()
             import lucy_overview
             if args.snapshot:
-                lucy_overview.snapshot(args.snapshot)
+                lucy_overview.snapshot(args.snapshot,args.fresh)
             else:
                 c.wrapper(lucy_overview.overview,args,read_key,open_view)
             raise SystemExit

@@ -1,7 +1,9 @@
+import time
 import unittest
 from unittest.mock import patch
 import lucy_storage as disks
 import lucy_overview as ui
+import lucy_store
 
 class StorageTests(unittest.TestCase):
     def test_disk_rates_and_reset(self):
@@ -23,6 +25,8 @@ class StorageTests(unittest.TestCase):
             lines=disks.display(rows,width)
             self.assertTrue(all(len(v)<=width for _,v in lines))
             self.assertIn("Example"," ".join(v for _,v in lines))
-        with patch.dict(ui.GROUPS,{"storage":(lambda:rows,)}),patch("builtins.print") as output:
+        job=lambda:rows
+        reading=lucy_store.Reading("job",list(rows),time.time(),time.time()+9,None,"collector")
+        with patch.dict(ui.GROUPS,{"storage":(job,)}),patch("lucy_plane.fetch",return_value={job:reading}),patch("builtins.print") as output:
             ui.snapshot("storage")
             self.assertIn("CAPACITY",str(output.call_args_list))

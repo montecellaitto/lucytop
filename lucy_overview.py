@@ -21,6 +21,24 @@ TITLES = [v[0] for v in PANELS.values()]
 SHORT = [p["short"] for p in UI["panels"].values()]
 
 
+def samples_class(viewers):
+    """The store-backed reader unless collector.viewers is local (the rollback switch)."""
+    if viewers == "store":
+        import lucy_plane
+        return lucy_plane.StoreSamples
+    return m.Samples
+
+
+def stale_note(samples, jobs, now=None):
+    """" · 40s old" or " · 3m old" for the oldest stale job; "" when nothing is stale."""
+    stale = getattr(samples, "stale", None)
+    ages = [samples.age(j) for j in jobs if stale and stale(j)]
+    if not ages:
+        return ""
+    age = max(ages)
+    return f" · {int(age)}s old" if age < 60 else f" · {int(age//60)}m old"
+
+
 def panel_rows(samples, name, detail=False):
     jobs = PANELS[name][1]
     rows = samples.rows(*jobs)
@@ -101,35 +119,66 @@ def panel_rows(samples, name, detail=False):
 
 
 
-def snapshot(section):
-    jobs = list(m.JOBS) if section=="all" else GROUPS[section]
-    with m.ThreadPoolExecutor(max_workers=7) as workers:
-        tasks = {job:workers.submit(job) for job in jobs}
-        if section in ("network","docker","storage"):
-            rows=[]
-            for job,task in tasks.items():
-                try:
-                    rows.extend(task.result())
-                except Exception as exc:
-                    rows.append((job.__name__,str(exc)))
-            output=disks.display(rows,120) if section=="storage" else lucy_docker.display(rows,120,True,show_exited=True) if section=="docker" else lucy_network.display(tuple(rows),120)
-            for key,value in output:
-                print(key if key.startswith("── ") else value)
-            return
-        for job,task in tasks.items():
-            print("\n"+job.__name__.upper())
+def _tuples(rows):
+    rows[:] = [tuple(r) if isinstance(r, list) else r for r in rows]
+    return rows
+
+
+def snapshot(section, fresh=False, out=None, collect=True):
+    """Print the section from the collection plane. `out` receives each line (default print)."""
+    import lucy_plane
+    out = out or print
+    jobs = list(m.JOBS) if section=="all" else list(GROUPS[section])
+    readings = lucy_plane.fetch(jobs, fresh=fresh, collect=collect)
+    shown = [readings[j] for j in jobs if j in readings]
+    if shown:
+        newest = max(r.collected_at for r in shown)
+        oldest = max(0, int(time.time()-min(r.collected_at for r in shown)))
+        out(f"As of {time.strftime('%H:%M:%S', time.localtime(newest))} · oldest reading {oldest}s old")
+    else:
+        out("As of unknown · no readings")
+
+    def result(job):
+        r = readings.get(job)
+        if r is None:
+            raise RuntimeError("no reading")
+        if r.error and not r.rows:
+            raise RuntimeError(r.error)
+        return _tuples(r.rows)
+
+    if section in ("network","docker","storage"):
+        rows=[]
+        for job in jobs:
             try:
-                if job is m.docker:
-                    for key,text in lucy_docker.display(task.result(),120,True,show_exited=True):
-                        print(key if key.startswith("── ") else text)
-                    continue
-                for label,value in task.result():
-                    if label=="Serial":
-                        continue
-                    for n,field in enumerate(format_value(value).split(" · ")):
-                        print(f"{label if not n else '':20}  {field}")
+                rows.extend(result(job))
             except Exception as exc:
-                print("Unavailable —",exc)
+                rows.append((job.__name__,str(exc)))
+        output=disks.display(rows,120) if section=="storage" else lucy_docker.display(rows,120,True,show_exited=True) if section=="docker" else lucy_network.display(tuple(rows),120)
+        for key,value in output:
+            out(key if key.startswith("── ") else value)
+        return
+    for job in jobs:
+        out("\n"+job.__name__.upper())
+        try:
+            data = result(job)
+            if job is m.docker:
+                for key,text in lucy_docker.display(data,120,True,show_exited=True):
+                    out(key if key.startswith("── ") else text)
+                continue
+            for label,value in data:
+                if label=="Serial":
+                    continue
+                for n,field in enumerate(format_value(value).split(" · ")):
+                    out(f"{label if not n else '':20}  {field}")
+        except Exception as exc:
+            out(f"Unavailable — {exc}")
+
+
+def snapshot_text(section, fresh=False, collect=True):
+    """snapshot() output as a string. Collects lines through `out` (not a global stdout swap), so it is thread-safe."""
+    lines = []
+    snapshot(section, fresh, out=lines.append, collect=collect)
+    return "\n".join(lines)
 
 
 def issue_status(text):
@@ -466,7 +515,8 @@ def overview(screen,args,read_key,open_view=None):
     rail = getattr(args,"rail",False)
     visible = (RAIL if rail else CENTER) if main_page else ORDER
     jobs = {j for i in visible for j in list(PANELS.values())[i][1]}
-    samples = m.Samples(jobs)
+    cls = samples_class(lucy_config.get("collector.viewers"))
+    samples = cls(jobs, reader="rail" if rail else "home") if cls is not m.Samples else m.Samples(jobs)
     focus = list(PANELS).index(args.panel) if args.panel else visible[0]
     zoom = bool(args.panel)
     offsets = [0]*7
@@ -649,7 +699,7 @@ def overview(screen,args,read_key,open_view=None):
                 if name=="apps":
                     partial=any(v=="Running*" for _,v in rows)
                     title=" 7 Apps"+(" (partial)" if partial else "")+" "
-                title=(" ▾" if single else " ▸")+title
+                title=(" ▾" if single else " ▸")+title.rstrip()+stale_note(samples,PANELS[name][1])+" "
                 put(top,left,tl+bar*(cw-2)+tr,cw,edge)
                 put(top,left+2,title,cw-4,edge | c.A_UNDERLINE | (c.A_REVERSE if active else 0))
                 put(top+ch-1,left,bl+bar*(cw-2)+br,cw,edge)

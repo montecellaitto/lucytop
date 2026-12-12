@@ -1,7 +1,12 @@
+import os
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import lucy_metrics as m
 import lucy_overview as ui
+import lucy_collector
+import lucy_store as store
 
 
 class OverviewTests(unittest.TestCase):
@@ -133,3 +138,42 @@ class ResourceGridTests(unittest.TestCase):
                 links=[v.link for _,v in lines if hasattr(v,"link")]
                 self.assertEqual({p for _,_,p in links},{"1234","3456"}|({"2345"} if verbose else set()))
                 self.assertTrue(all(len(v)<=width for _,v in lines))
+
+
+class SnapshotPlaneTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for p in (patch.dict(os.environ, HOME=tmp.name), patch.object(store, "local_host", lambda: "snaphost")):
+            p.start()
+            self.addCleanup(p.stop)
+        with store.connect() as db:
+            for job in ui.GROUPS["resources"]:
+                store.write(db, "snaphost", job.__name__, [(job.__name__.upper()+" label", "stored-"+job.__name__)], 2)
+
+    def test_snapshot_reads_store_without_running_jobs(self):
+        with patch.object(lucy_collector, "collect_once", side_effect=AssertionError("collected")):
+            text = ui.snapshot_text("resources")
+        self.assertTrue(text.startswith("As of "), text)
+        first = text.splitlines()[0]
+        self.assertRegex(first, r"^As of \d\d:\d\d:\d\d \u00b7 oldest reading \d+s old$")
+        self.assertIn("stored-cpu", text)
+        self.assertIn("stored-memory", text)
+
+    def test_snapshot_fresh_collects(self):
+        def fake(names, host=None, source="reader"):
+            with store.connect() as db:
+                for n in names:
+                    store.write(db, "snaphost", n, [("X", "fresh-value")], 2, source=source)
+                return store.read(db, "snaphost", list(names))
+        with patch.object(lucy_collector, "collect_once", side_effect=fake) as c:
+            text = ui.snapshot_text("resources", fresh=True)
+        c.assert_called_once()
+        self.assertIn("fresh-value", text)
+        self.assertNotIn("stored-cpu", text)
+
+    def test_report_has_live_header(self):
+        import lucytop
+        with patch.object(lucytop, "section", return_value=["x"]):
+            lines = lucytop.report()
+        self.assertRegex(lines[0], r"^Live \u00b7 collected \d\d:\d\d:\d\d$")

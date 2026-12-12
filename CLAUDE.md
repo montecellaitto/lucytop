@@ -22,7 +22,7 @@ python3 lucytop.py --resize-main                       # re-fit the live layout 
 
 ## Never touch the live session
 
-The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, start a separate copy with `LUCYTOP_SOCKET=<name>` (it overrides `paths.tmux_socket`). Also give it a scratch `HOME`/`PATH` without `claude`, because the F4 pane resumes the user's real Claude conversation from `claude_sessions.json`. Never send keys to, kill or restart panes on `lucytop-main` unless asked.
+The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, start a separate copy with `LUCYTOP_SOCKET=<name>` (it overrides `paths.tmux_socket`). Also give it a scratch `HOME`/`PATH` without `claude`, because the F4 pane resumes the user's real Claude conversation from `claude_sessions.json`, and `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` so any collector login service it installs uses the test label (without a label, a `LUCYTOP_SOCKET` copy never installs the service and runs a hidden collector window instead). Remove it afterwards with `--collector off` and `launchctl bootout gui/$(id -u)/io.lucytop.collector.test`. Never send keys to, kill or restart panes on `lucytop-main` unless asked.
 
 ## Architecture
 
@@ -36,9 +36,11 @@ The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, s
   | B | F5 | Lazy Terminal (with `feed` and `header` companion panes) | `--lazy` |
   | Rail | F6 | Rail | `--rail` |
   | Logs | F7 | System Logs | `--system-log-pane` |
+  | Control | F8 | Second window `main:Control`: Settings (personal overrides via `lucy_settings`; `F` file view edits a whole `lucytop.yaml`/`data/*.yaml` in leaf, saved all-or-nothing by `lucy_settings.set_file`), Services & Tasks (collector state, job cadence, `o` on/off, `f` refresh), Context & Prompts (view, diff, `e` edits in a leaf pane split under Control (`leaf --watch --editor <ui.control.editor>`, Ctrl-E opens the editor; the pool watches the copy's mtime and saves through `lucy_settings.set_prompt`; one leaf pane at a time; without leaf, `$EDITOR`, default nano), versions) | `--control`, `--control-pane <kind>`; made at start, F8 heals it |
 
   - `main_page()` creates the layout. `restore_main()` repairs it on reattach: it finds panes by title and upgrades panes from older layouts once.
   - `reflow_main()`, `size_main()` and `resize_current()` lay the panes out. A tmux resize hook calls `--resize-main`. Lazy creates its own feed and banner panes, and `rejoin_companions()` keeps them in Lazy's column.
+  - Control panes (`lucy_control.py`) keep all store/service/settings I/O on a small pool and swap results in on the next tick; edits write only through `lucy_settings` (never the repo's `config/`).
   - The dashboard panes are curses viewers. They decode SGR mouse sequences themselves in `read_key`.
 - **Dashboard** (`lucy_overview.py`): panels are defined in `config/lucytop.yaml` (`ui.panels`, `order`, `rail`, `center`). Their jobs resolve to functions in `lucy_metrics.py` and `lucy_storage.py` through `lucy_config.resolve`. Detail views live in `lucy_explorer.py`, `lucy_services.py`, `lucy_network.py` and `lucy_docker.py`. `lucy_layout.py` holds the text helpers (`fit`, `wrap`, `columns`). `@lucy_busy` marks an open sub-view, so keys forwarded from the rail aren't typed into it.
 - **Lazy Terminal** (`lazy_terminal.py`, `lazy_terminal.zsh`, `lazy_route.py`, `lazy` CLI):
@@ -53,6 +55,12 @@ The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, s
     - a system prompt built from `config/prompts/lucytop_claude.yaml` with `config/lucy_runbook.md` (the operating book) appended.
   - `ALLOWED` lists the tools that need no approval. `dashboard_confirm`, `lazy_request` and `run_tests` always ask the user.
   - MCP tools never run arbitrary commands. While a y/n confirmation is on screen, `dashboard_key` and `dashboard_click` refuse `y` and clicks, and `Q` (quit) is never sent.
+- **Collection plane** (`lucy_collector.py`, `lucy_store.py`, `lucy_service.py`, `lucy_plane.py`): one collector per host runs every dashboard job and writes `<data_dir>/state.sqlite3`; viewers, `--snapshot` and MCP read the store.
+  - **Store** (`lucy_store`): WAL SQLite, `latest` readings plus `heartbeat`, `demand` and `events`. `alive(db, host, max_age, scope)` checks heartbeats (`"all"` = any scope; a name or tuple narrows it).
+  - **Collector**: `lucytop.py --collector run --scope all|service|interactive` (`once` runs every job one time). Scopes `all` and `service` share the lock `collector-all.lock`; `interactive` has its own. A second `all`/`interactive` collector exits; the `service` one waits (`collector.lock_retry`) without a heartbeat and takes over when the other stops, so launchd's KeepAlive never loops.
+  - **Service**: `--collector on|off|status` installs/removes a per-user LaunchAgent (systemd user unit on Linux) labelled `collector.label`, or `LUCYTOP_COLLECTOR_LABEL` for tests. `off` also sets the `collector.off` marker.
+  - **LucyTop keeps one alive**: `main_page()`/`restore_main()` start `ensure_collector()` in a detached child (never blocking startup; launchctl calls bounded by `collector.call_timeout`). It returns `running` (an `all`/`service` heartbeat is alive), `service` (installs the LaunchAgent unless `collector.off` is set, the install fails, or `LUCYTOP_SOCKET` is set without `LUCYTOP_COLLECTOR_LABEL`; adds a hidden `collector-interactive` window if `collector.interactive` lists jobs), else `window`: a detached tmux window `collector` running scope `all`. An installed service counts only when loaded; one that isn't is installed again (re-bootstrapped). Its output goes to `<data_dir>/collector.log`.
+  - **Viewer collectors**: a collector that isn't the login service (scope `all` or `interactive`) lives only while some viewer's demand is live; it leaves after `collector.idle_ttls` x `demand_ttl` without demand, and a waiting service takes over within `lock_retry`. When no collector beats after `start_grace`, Home and Rail start one through the same tmux `collector` window (a detached process only when there is no LucyTop session), from their pool, one check at a time; a service that is loaded but not beating yet is waited for up to `collector.service_grace`. Readers never run jobs beside a live collector: `fresh` asks it (`want_now`) and waits up to `collector.fresh_wait`.
 - **Persistence**: data lives in `~/Library/Application Support/LucyTop/Lazy` (`paths.data_dir`):
   - SQLite: `baseline.sqlite3` for timings, `catalog.sqlite3` for examples and advice;
   - `Machine.md`, the reference built on launch;

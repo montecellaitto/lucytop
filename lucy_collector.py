@@ -1,0 +1,246 @@
+"""The single collector: runs jobs on a demand-driven cadence and writes them to the store."""
+import sys
+
+if __name__ == "__main__":
+    import lucy_python
+    lucy_python.ensure()
+
+import argparse
+import fcntl
+import json
+import os
+import signal
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
+
+import lucy_config
+import lucy_secrets
+import lucy_store as store
+
+SCOPES = ("all", "service", "interactive")
+
+
+def default_jobs(scope="all"):
+    """Every dashboard job as {name: (function, interval)}, narrowed by scope."""
+    import lucy_metrics
+    interactive = set(lucy_config.get("collector.interactive") or [])
+    jobs = {fn.__name__: (fn, period) for fn, period in lucy_metrics.JOBS.items()}
+    if scope == "service":
+        return {n: j for n, j in jobs.items() if n not in interactive}
+    if scope == "interactive":
+        return {n: j for n, j in jobs.items() if n in interactive}
+    return jobs
+
+
+def lock(scope):
+    """Hold the collector lock for a scope for the life of the returned file; None if someone else has it.
+    "service" and "all" collect the same state, so they share one lock."""
+    root = lucy_config.data_dir()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle = open(root/f"collector-{'all' if scope == 'service' else scope}.lock", "a+")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
+
+
+def _run(name, fn):
+    try:
+        return fn() or [(name, "No visible entries")], None
+    except Exception as exc:
+        return [(name, str(exc))], str(exc)
+
+
+class Collector:
+    settle = .2  # seconds a step waits for the jobs it just started before moving on
+
+    def __init__(self, host, jobs, scope="all", clock=time.time):
+        self.host, self.scope, self.clock = host, scope, clock
+        self.jobs = dict(jobs)
+        if "system_jobs" in self.jobs and "workloads" in self.jobs:
+            import lucy_metrics
+            self.jobs["exit_log"] = (lucy_metrics.exit_log, 300)
+        self.metric = set(lucy_config.get("collector.metric") or [])
+        self.floor = float(lucy_config.get("collector.floor_seconds"))
+        self.pool = ThreadPoolExecutor(max_workers=7)
+        self.pending, self.last = {}, {}
+        self.exit_seen = {}
+        self.restored = False
+        self.db = self.ident = None
+        self.demand_seen = clock()
+        self.last_beat = float("-inf")
+        self.reported = {}  # masked error text -> clock time last written to the log
+
+    def _connect(self):
+        """The collector keeps one connection: opening one (and the WAL checkpoint when the last one closes) every 0.5 s
+        cost more than the jobs. It reopens if the store file was replaced or removed."""
+        try:
+            st = store.path().stat()
+            ident = st.st_dev, st.st_ino
+        except OSError:
+            ident = None
+        if self.db is None or ident != self.ident:
+            self.close()
+            self.db = store.open_db()
+            st = store.path().stat()
+            self.ident = st.st_dev, st.st_ino
+        return self.db
+
+    def close(self):
+        if self.db is not None:
+            self.db, db = None, self.db
+            db.close()
+
+    def idle(self):
+        """A viewer's collector (any scope but the login service) lives only while some viewer's demand does."""
+        quiet = float(lucy_config.get("collector.idle_ttls"))*float(lucy_config.get("collector.demand_ttl"))
+        return self.scope != "service" and self.clock()-self.demand_seen > quiet
+
+    def _interval(self, name, watched):
+        period = self.jobs[name][1]
+        if name in watched:
+            return period
+        return None if name in self.metric else max(period, self.floor)
+
+    def _restore(self, db):
+        self.restored = True
+        got = store.read(db, self.host, ["exit_log"]).get("exit_log")
+        if got is not None:
+            self.exit_seen = dict(getattr(got.rows, "exit_seen", {}))
+
+    def _track(self, rows):
+        from lucy_services import track_exits
+        if "Nonzero exits" not in dict(rows):
+            return
+        seen = track_exits(rows, self.exit_seen, time.strftime("%m-%d %H:%M:%S"))
+        if seen.keys() != self.exit_seen.keys():
+            self.last.pop("exit_log", None)
+        self.exit_seen = seen
+
+    def _harvest(self, now, watched):
+        results = []
+        for name, task in list(self.pending.items()):
+            if task.done():
+                del self.pending[name]
+                rows, error = task.result()
+                self.last[name] = now
+                if name == "workloads" and error is None:
+                    self._track(rows)
+                results.append((name, rows, error))
+        return results
+
+    def step(self):
+        now = self.clock()
+        try:
+            return self._step(now, self._connect())
+        except BaseException:
+            self.close()
+            raise
+
+    def _step(self, now, db):
+        if not self.restored:
+            self._restore(db)
+        beat = now >= self.last_beat+float(lucy_config.get("collector.beat_seconds"))
+        if beat:
+            self.last_beat = now
+        if store.beat_and_refresh(db, self.host, os.getpid(), self.scope, beat):
+            self.last.clear()
+        watched = store.wanted(db, self.host, now)
+        if watched:
+            self.demand_seen = now
+        results = self._harvest(now, watched)
+        started = []
+        for name, (fn, _) in self.jobs.items():
+            if name in self.pending or (name == "exit_log" and not self.exit_seen):
+                continue
+            period = self._interval(name, watched)
+            if period is None or now < self.last.get(name, float("-inf"))+period:
+                continue
+            self.pending[name] = self.pool.submit(_run, name, fn)
+            started.append(self.pending[name])
+        if started:
+            wait(started, timeout=self.settle)
+        results += self._harvest(now, watched)
+        written = []
+        for name, rows, error in results:
+            if name == "exit_log":
+                rows = store.ExitRows(rows)
+                rows.exit_seen = dict(self.exit_seen)
+            store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error)
+            written.append(name)
+        return written
+
+    def report(self, exc):
+        """Log a step failure masked, once a minute per distinct error, so collector.log cannot grow twice a second."""
+        text, now = lucy_secrets.clean(str(exc) or type(exc).__name__), self.clock()
+        if now < self.reported.get(text, float("-inf"))+60:
+            return
+        if len(self.reported) > 256:
+            self.reported.clear()
+        self.reported[text] = now
+        print(f"collector step failed: {text}", file=sys.stderr, flush=True)
+
+    def run(self, stop=None):
+        stop = stop or threading.Event()
+        while not stop.is_set():
+            try:
+                self.step()
+            except Exception as exc:
+                self.report(exc)
+            if self.idle():
+                print(f"collector ({self.scope}) leaving: no viewer demand", file=sys.stderr)
+                break
+            stop.wait(.5)
+        self.close()
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+
+def collect_once(names, host=None, source="reader"):
+    """Run the named jobs now (outside any connection) and store them as a reader's readings."""
+    host = host or store.local_host()
+    jobs = default_jobs("all")
+    wanted_jobs = {n: jobs[n] for n in names if n in jobs}
+    with ThreadPoolExecutor(max_workers=7) as pool:
+        futures = {n: pool.submit(_run, n, fn) for n, (fn, _) in wanted_jobs.items()}
+        done = {n: f.result() for n, f in futures.items()}
+    with store.connect() as db:
+        for n, (rows, error) in done.items():
+            store.write(db, host, n, rows, wanted_jobs[n][1], error, source=source)
+        return store.read(db, host, list(done))
+
+
+def main(argv, sleep=None, tries=None):
+    """tries/sleep bound and replace the service's wait for the lock (tests)."""
+    parser = argparse.ArgumentParser(prog="collector")
+    parser.add_argument("command", choices=("run", "once"))
+    parser.add_argument("--scope", choices=SCOPES, default="all")
+    args = parser.parse_args(argv)
+    host = store.local_host()
+    if args.command == "once":
+        collect_once(list(default_jobs(args.scope)), host, "collector")
+        return 0
+    stop = threading.Event()
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+    held, waited = lock(args.scope), 0
+    # The login service waits for the lock rather than exiting, so KeepAlive doesn't respawn it in a loop;
+    # it takes over when the other collector stops. Other scopes leave at once.
+    while held is None and args.scope == "service" and not stop.is_set() and (tries is None or waited < tries):
+        (sleep or stop.wait)(max(1.0, float(lucy_config.get("collector.lock_retry"))))
+        waited += 1
+        held = lock(args.scope)
+    if held is None:
+        return 0
+    try:
+        Collector(host, default_jobs(args.scope), args.scope).run(stop)
+    finally:
+        held.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

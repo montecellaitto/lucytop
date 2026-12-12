@@ -1,4 +1,6 @@
+import time
 import unittest
+import pytest
 from unittest.mock import patch
 from subprocess import CompletedProcess
 import lucytop as app
@@ -251,3 +253,426 @@ class MainPageTests(unittest.TestCase):
         self.assertIn("#{&&:#{@lucy_resize_pending},#{==:#{window_zoomed_flag},0}}",unzoom)
         self.assertLess(unzoom.index("-u -t main @lucy_resize_pending"),unzoom.index("run-shell"))
         self.assertIn("--resize-main",unzoom)
+
+
+
+class EnsureCollectorTests(unittest.TestCase):
+    def setUp(self):
+        import os, tempfile
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p=patch.dict(os.environ,HOME=self.tmp.name,LUCYTOP_COLLECTOR_LABEL="io.lucytop.collector.unit")
+        p.start()
+        self.addCleanup(p.stop)
+        self.calls=[]
+        self.windows=""
+
+    def call(self,*args):
+        self.calls.append(args)
+        return self.windows if args[0]=="list-windows" else ""
+
+    def beat(self,scope):
+        import lucy_store as store
+        with store.connect() as db:
+            store.beat(db,store.local_host(),1,scope)
+
+    def test_ensure_collector_prefers_running(self):
+        import lucy_service
+        self.beat("service")
+        with patch.object(lucy_service,"install") as install:
+            self.assertEqual(app.ensure_collector(self.call),"running")
+        install.assert_not_called()
+        self.assertFalse(any(a[0]=="new-window" for a in self.calls))
+
+    def test_interactive_heartbeat_alone_is_not_running(self):
+        import lucy_service
+        lucy_service.set_disabled(True)
+        self.beat("interactive")
+        self.assertEqual(app.ensure_collector(self.call),"window")
+
+    def test_ensure_collector_installs_service(self):
+        import lucy_service
+        with patch.object(lucy_service,"install",return_value="Installed x") as install, \
+             patch.object(lucy_service,"status",return_value={"installed":False}):
+            self.assertEqual(app.ensure_collector(self.call),"service")
+        install.assert_called_once_with(app.timed_run)
+        self.assertFalse(any(a[0]=="new-window" for a in self.calls))
+        with patch.object(lucy_service,"install") as install, \
+             patch.object(lucy_service,"status",return_value={"installed":True,"loaded":True}):
+            self.assertEqual(app.ensure_collector(self.call),"service")
+        install.assert_not_called()
+
+    def test_installed_but_not_loaded_service_is_reinstalled(self):
+        """A plist on disk is not a working service: after a failed bootstrap or a manual bootout it is bootstrapped again."""
+        import lucy_service
+        down={"installed":True,"loaded":False}
+        with patch.object(lucy_service,"install",return_value="Installed x") as install, \
+             patch.object(lucy_service,"status",return_value=down):
+            self.assertEqual(app.ensure_collector(self.call),"service")
+        install.assert_called_once_with(app.timed_run)
+        with patch.object(lucy_service,"install",return_value="Failed: wrote x but launchctl bootstrap failed"), \
+             patch.object(lucy_service,"status",return_value=down):
+            self.assertEqual(app.ensure_collector(self.call),"window")
+        self.assertEqual([a for a in self.calls if a[0]=="new-window"],
+                         [("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector",*lucy_service.argv("all"))])
+
+    def test_failed_install_falls_back_to_window(self):
+        import lucy_service
+        with patch.object(lucy_service,"install",return_value="Failed: wrote x but launchctl bootstrap failed") as install, \
+             patch.object(lucy_service,"status",return_value={"installed":False}):
+            self.assertEqual(app.ensure_collector(self.call),"window")
+        install.assert_called_once()
+        made=[a for a in self.calls if a[0]=="new-window"]
+        self.assertEqual(made,[("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector",*lucy_service.argv("all"))])
+
+    def test_ensure_collector_window_when_disabled(self):
+        import lucy_service
+        lucy_service.set_disabled(True)
+        with patch.object(lucy_service,"install") as install:
+            self.assertEqual(app.ensure_collector(self.call),"window")
+            made=[a for a in self.calls if a[0]=="new-window"]
+            self.assertEqual(made,[("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector",*lucy_service.argv("all"))])
+            self.windows="@1 LucyTop 0\n@2 collector 0"
+            self.calls.clear()
+            self.assertEqual(app.ensure_collector(self.call),"window")
+            self.assertFalse(any(a[0] in ("new-window","respawn-window") for a in self.calls))
+            self.windows="@1 LucyTop 0\n@2 collector 1"
+            self.assertEqual(app.ensure_collector(self.call),"window")
+            self.assertIn(("respawn-window","-t","@2"),self.calls)
+        install.assert_not_called()
+
+    def test_interactive_window_with_service(self):
+        import lucy_service
+        with patch.object(app.lucy_config,"get",lambda key,*a: ["workloads"] if key=="collector.interactive" else ORIG_GET(key,*a)), \
+             patch.object(lucy_service,"status",return_value={"installed":True,"loaded":True}):
+            self.assertEqual(app.ensure_collector(self.call),"service")
+        made=[a for a in self.calls if a[0]=="new-window"]
+        self.assertEqual(made,[("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector-interactive",*lucy_service.argv("interactive"))])
+
+    def test_scratch_socket_without_test_label_never_installs(self):
+        import os, lucy_service
+        os.environ.pop("LUCYTOP_COLLECTOR_LABEL",None)
+        with patch.dict(os.environ,LUCYTOP_SOCKET="lucyscratch"), patch.object(lucy_service,"install") as install, \
+             patch.object(lucy_service,"status",return_value={"installed":False}):
+            self.assertEqual(app.ensure_collector(self.call),"window")
+        install.assert_not_called()
+        self.assertEqual([a for a in self.calls if a[0]=="new-window"],
+                         [("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector",*lucy_service.argv("all"))])
+        with patch.dict(os.environ,LUCYTOP_SOCKET="lucyscratch",LUCYTOP_COLLECTOR_LABEL="io.lucytop.collector.test"), \
+             patch.object(lucy_service,"install",return_value="Installed x") as install, \
+             patch.object(lucy_service,"status",return_value={"installed":False}):
+            self.assertEqual(app.ensure_collector(self.call),"service")
+        install.assert_called_once()
+
+    def test_lucytop_import_skips_the_control_panes(self):
+        """--resize-main and every other start import lucytop; the Control panes (curses, settings, store) load lazily."""
+        import os, subprocess, sys
+        got=subprocess.run([sys.executable,"-c","import sys,lucytop;print('lucy_control' in sys.modules)"],cwd=app.REPO,
+                           capture_output=True,text=True,timeout=30,env=dict(os.environ))
+        self.assertEqual(got.stdout.strip(),"False",got.stderr)
+
+    def test_timed_run_has_timeout(self):
+        import subprocess
+        seen={}
+        def run(cmd,**kw):
+            seen.update(kw)
+            raise subprocess.TimeoutExpired(cmd,kw["timeout"])
+        with patch.object(app.subprocess,"run",run):
+            got=app.timed_run(["launchctl","print","x"],capture_output=True,text=True)
+        self.assertEqual(seen["timeout"],float(app.lucy_config.get("collector.call_timeout")))
+        self.assertNotEqual(got.returncode,0)
+
+    @pytest.mark.real_start_collector
+    def test_main_page_calls_ensure_collector(self):
+        import time
+        opts={}
+        ids=iter(["%10","%11","%12","%13","%14","%15","%16"])
+        def call(*args):
+            if args[0] in ("new-session","split-window"):
+                return next(ids)
+            if args[0]=="set-option" and "-p" not in args:
+                opts[args[-2]]=args[-1]
+            if args[0]=="show-options":
+                return opts.get(args[-1],"")
+            return ""
+        order=[]
+        class Slow:
+            def __init__(self,cmd,**kw):
+                order.append(("spawn",cmd,kw))
+            def wait(self,*a,**k):
+                time.sleep(5)
+            communicate=wait
+        with patch.object(app.shutil,"get_terminal_size",return_value=__import__("os").terminal_size((268,52))), \
+             patch.object(app.shutil,"which",return_value="/bin/mock"), patch.object(app,"main_call",call), \
+             patch("subprocess.run",return_value=CompletedProcess([],1,"","")), patch.object(app,"_spawn",Slow), \
+             patch("os.execvp",lambda *a: order.append(("attach",))):
+            began=time.monotonic()
+            app.main_page()
+            self.assertLess(time.monotonic()-began,2)
+        self.assertEqual([o[0] for o in order],["spawn","spawn","attach"])
+        cmd,kw=order[0][1],order[0][2]
+        self.assertTrue(kw.get("start_new_session"))
+        self.assertIn("ensure_collector",cmd[2])
+        self.assertEqual(order[1][1][-1],"--control")
+        self.assertTrue(order[1][2].get("start_new_session"))
+        order.clear()
+        listing="%1 0 LucyTop     F2"
+        with patch.object(app,"main_call",lambda *a: listing if a[0]=="list-panes" else ""), \
+             patch.object(app.lucy_config,"claude_cli",return_value="/x/claude"), patch.object(app,"_spawn",Slow):
+            app.restore_main()
+        self.assertEqual([o[0] for o in order],["spawn","spawn"])
+        self.assertEqual(order[1][1][-1],"--control")
+
+
+ORIG_GET=app.lucy_config.get
+
+
+class ControlWindowTests(unittest.TestCase):
+    TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts"}
+
+    def run_page(self,listing=""):
+        calls=[]
+        ids=iter(["%20","%21","%22","%23"])
+        def call(*args):
+            calls.append(args)
+            if args[0]=="list-windows":
+                return "@1 LucyTop\n@7 Control" if listing else "@1 LucyTop"
+            if args[0]=="list-panes":
+                return listing
+            if args[0] in ("new-window","split-window"):
+                return next(ids)
+            return ""
+        with patch.object(app,"main_call",call):
+            app.control_page()
+        return calls
+
+    def test_control_page_creates_window_and_three_panes(self):
+        calls=self.run_page()
+        new=[a for a in calls if a[0]=="new-window"]
+        splits=[a for a in calls if a[0]=="split-window"]
+        self.assertEqual(len(new),1)
+        self.assertIn("main:",new[0][new[0].index("-t")+1])
+        self.assertIn("Control",new[0])
+        self.assertEqual(new[0][-4:],tuple(app.control_command("settings")))
+        self.assertEqual(len(splits),2)
+        self.assertEqual(splits[0][-4:],tuple(app.control_command("prompts")))
+        self.assertIn("-h",splits[0])
+        self.assertEqual(splits[0][splits[0].index("-l")+1],"45%")
+        self.assertEqual(splits[1][-4:],tuple(app.control_command("services")))
+        self.assertIn("-v",splits[1])
+        self.assertEqual(splits[1][splits[1].index("-l")+1],"40%")
+        for kind,pane in (("settings","%20"),("prompts","%21"),("services","%22")):
+            self.assertIn(("set-option","-t","main","@lucy_ctl_"+kind,pane),calls)
+            self.assertIn(("set-option","-p","-t",pane,"@lucy_title",self.TITLES[kind]),calls)
+        self.assertEqual(app.control_command("services")[-2:],["--control-pane","services"])
+
+    def test_control_page_idempotent(self):
+        listing="\n".join(f"%{30+i} 0 {t}" for i,t in enumerate(self.TITLES.values()))
+        calls=self.run_page(listing)
+        self.assertFalse(any(a[0] in ("new-window","split-window","kill-pane","respawn-pane") for a in calls))
+
+    def fake_tmux(self,windows,delay=0.0):
+        """A tiny tmux: windows is [(id, name)]; new-window appends one. delay widens the list-then-create race."""
+        import itertools, time
+        ids=itertools.count(40)
+        calls=[]
+        def call(*args):
+            calls.append(args)
+            if args[0]=="list-windows":
+                time.sleep(delay)
+                return "\n".join(f"{w} {n}" for w,n in windows)
+            if args[0]=="list-panes":
+                target=args[args.index("-t")+1]
+                if target=="main:Control" and sum(n=="Control" for _,n in windows)!=1:
+                    raise RuntimeError("tmux list-panes — ambiguous or missing window")
+                return ""
+            if args[0]=="new-window":
+                windows.append((f"@{next(ids)}",args[args.index("-n")+1]))
+                time.sleep(delay)
+                return f"%{next(ids)}"
+            if args[0]=="kill-window":
+                target=args[args.index("-t")+1]
+                windows[:]=[w for w in windows if w[0]!=target and not (target=="main:Control" and w[1]=="Control")]
+            return f"%{next(ids)}" if args[0]=="split-window" else ""
+        return call,calls
+
+    def test_concurrent_control_page_makes_one_window(self):
+        import threading
+        windows=[("@1","LucyTop")]
+        call,calls=self.fake_tmux(windows,.05)
+        with patch.object(app,"main_call",call):
+            runs=[threading.Thread(target=app.control_page) for _ in range(3)]
+            for t in runs:
+                t.start()
+            for t in runs:
+                t.join(10)
+        self.assertEqual([n for _,n in windows].count("Control"),1)
+
+    def test_concurrent_collector_window_makes_one_window(self):
+        import threading
+        windows=[("@1","LucyTop","0")]
+        calls=[]
+        def call(*args):
+            calls.append(args)
+            if args[0]=="list-windows":
+                time.sleep(.05)
+                return "\n".join(" ".join(w) for w in windows)
+            if args[0]=="new-window":
+                time.sleep(.05)
+                windows.append((f"@{len(windows)+1}",args[args.index("-n")+1],"0"))
+                return windows[-1][0]
+            if args[0]=="kill-window":
+                windows[:]=[w for w in windows if w[0]!=args[-1]]
+            return ""
+        runs=[threading.Thread(target=app.collector_window,args=(call,"all")) for _ in range(3)]
+        for t in runs:
+            t.start()
+        for t in runs:
+            t.join(10)
+        self.assertEqual([n for _,n,_ in windows].count("collector"),1)
+        windows.append(("@9","collector","1"))
+        app.collector_window(call,"all")
+        self.assertEqual([n for _,n,_ in windows].count("collector"),1)
+        self.assertIn(("kill-window","-t","@9"),calls)
+
+    def test_extra_control_windows_are_killed_by_id(self):
+        windows=[("@1","LucyTop"),("@5","Control"),("@6","Control")]
+        call,calls=self.fake_tmux(windows)
+        with patch.object(app,"main_call",call):
+            app.control_page()
+        self.assertEqual([n for _,n in windows].count("Control"),1)
+        self.assertIn(("kill-window","-t","@6"),calls)
+        self.assertFalse(any(a[0]=="list-panes" and "main:Control" in a for a in calls))
+
+    def test_f8_binding_and_status_button(self):
+        calls=[]
+        with patch.object(app,"main_call",lambda *a:calls.append(a) or "%1"):
+            app.bind_control()
+        bind=next(a for a in calls if a[:3]==("bind-key","-n","F8"))[-1]
+        self.assertTrue(bind.startswith("if-shell -F '#{N/w:Control}' 'select-window -t main:Control'"))
+        # Self-heal runs in the background only; no synchronous run-shell in the key binding.
+        self.assertEqual(bind.count("run-shell"),1)
+        self.assertIn("run-shell -b",bind)
+        self.assertIn("--control --select",bind)
+        with patch.object(app,"main_call",lambda *a:calls.append(a) or "%1"):
+            app.bottom_bar(True)
+        self.assertTrue(any(a[0]=="set-option" and "F8 Control" in a[-1] for a in calls))
+        mouse=next(a for a in calls if a[:3]==("bind-key","-n","MouseDown1Status"))[-1]
+        self.assertIn("main:Control",mouse)
+        self.assertEqual(mouse.count("--control --select"),1)
+        self.assertNotIn("run-shell '",mouse.replace("run-shell -b",""))
+
+    def test_restore_main_keeps_control_window(self):
+        calls=[]
+        def call(*args):
+            calls.append(args)
+            if args[0]=="list-panes":
+                return "%1 0 LucyTop     F2\n%2 0 Connections     F3\n%3 0 Lucy Claude     F4"
+            if args[0]=="show-options":
+                return {"@lucy_Home":"%1","@lucy_T":"%2","@lucy_C":"%3"}.get(args[-1],"")
+            return ""
+        with patch.object(app,"main_call",call), patch.object(app,"start_control") as start, \
+             patch.object(app.lucy_config,"claude_cli",return_value="/x/claude"):
+            app.restore_main()
+        # restore_main only asks for the creation (idempotent) and never touches Control itself.
+        start.assert_called_once_with()
+        self.assertFalse(any(a[0] in ("new-window","kill-window","swap-window","move-window") for a in calls))
+        self.assertFalse(any("Control" in " ".join(a) or "ctl" in " ".join(a) for a in calls))
+        self.assertEqual([a[a.index("-t")+1] for a in calls if a[0]=="list-panes"],["main:LucyTop"])
+
+    def test_start_control_spawns_detached_and_page_recreates_missing_window(self):
+        spawned=[]
+        with patch.object(app,"_spawn",lambda *a,**k:spawned.append((a,k))):
+            app.start_control()
+        self.assertEqual(spawned[0][0][0][-1],"--control")
+        self.assertTrue(spawned[0][1]["start_new_session"])
+        calls=[]
+        ids=iter(["%20","%21","%22"])
+        def call(*args):
+            calls.append(args)
+            if args[0]=="list-panes":
+                raise RuntimeError("tmux list-panes — can't find window: Control")
+            return next(ids) if args[0] in ("new-window","split-window") else ""
+        with patch.object(app,"main_call",call):
+            app.control_page()
+        self.assertEqual([a[0] for a in calls].count("new-window"),1)
+        self.assertEqual([a[0] for a in calls].count("kill-window"),0)
+
+    def test_prompts_share_is_clamped(self):
+        for value,expect in ((0.9,"80%"),(0.05,"20%"),("junk","45%"),(0.3,"30%")):
+            calls=[]
+            def call(*args):
+                calls.append(args)
+                if args[0]=="list-panes":
+                    return ""
+                return "%2" if args[0] in ("new-window","split-window") else ""
+            with patch.object(app,"main_call",call), patch.object(app.lucy_config,"get",lambda k,*a,v=value: v if k=="ui.control.prompts_share" else ORIG_GET(k,*a)):
+                app.control_page()
+            split=next(a for a in calls if a[0]=="split-window")
+            self.assertEqual(split[split.index("-l")+1],expect)
+
+    def test_control_back_never_raises(self):
+        with patch.object(app,"main_call",side_effect=RuntimeError("gone")):
+            app.control_back()
+
+
+class ControlViewTests(unittest.TestCase):
+    class Screen:
+        def __init__(s): s.text=[]; s.draws=0
+        def erase(s): pass
+        def getmaxyx(s): return (10,40)
+        def addnstr(s,y,x,t,n,*a): s.text.append(t)
+        def refresh(s): s.draws+=1
+        def timeout(s,ms): pass
+
+    class Stop(Exception):
+        pass
+
+    def drive(self,keys,back):
+        import lucy_control
+        it=iter(keys)
+        def read(screen):
+            try:
+                return next(it)
+            except StopIteration:
+                raise self.Stop
+        screen=self.Screen()
+        with patch.object(lucy_control.curses,"curs_set",create=True):
+            with self.assertRaises(self.Stop):
+                lucy_control.view(screen,"settings",read,back)
+        return screen
+
+    def test_view_draws_title_and_keeps_running_on_back(self):
+        import lucy_control
+        back=[]
+        screen=self.drive([lucy_control.curses.KEY_RESIZE,"x","q","\x1b",lucy_control.curses.KEY_F2],lambda:back.append(1))
+        self.assertTrue(any("Settings" in t for t in screen.text))
+        # The pane process stays alive after each back key (the loop kept reading until the sentinel).
+        self.assertEqual(back,[1,1,1])
+
+    def test_view_redraws_only_on_key_or_resize(self):
+        import lucy_control
+        import curses
+        screen=self.drive([curses.error(),None,curses.error(),"x"],None) if False else None
+        class Quiet(lucy_control.Control):
+            def __init__(me): super().__init__("services")
+            def tick(me): return False
+        it=iter([None,"x"])
+        def read(scr):
+            try:
+                key=next(it)
+            except StopIteration:
+                raise self.Stop
+            if key is None:
+                raise curses.error()
+            return key
+        screen=self.Screen()
+        with patch.object(lucy_control.curses,"curs_set",create=True):
+            with self.assertRaises(self.Stop):
+                lucy_control.view(screen,"services",read,None,Quiet())
+        self.assertEqual(screen.draws,2)
+
+    def test_back_errors_are_swallowed(self):
+        def boom():
+            raise RuntimeError("x")
+        self.drive(["q"],boom)
