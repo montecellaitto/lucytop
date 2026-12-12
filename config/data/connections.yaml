@@ -8,6 +8,8 @@ sensors: [Microphone, Camera, Speaker]
 # system_profiler groups that are slow to read: refreshed only every refresh.slow_every seconds.
 slow: [Bluetooth, Displays, Audio, USB, Thunderbolt]
 refresh: {interval: 3, slow_every: 15}
+# The stored (summary/history) Outbound row counts apps in these steps, so per-process churn writes no history.
+outbound_buckets: [5, 10, 20, 50]
 
 # How a row's state is coloured: working now, present but idle, off or failing.
 states:

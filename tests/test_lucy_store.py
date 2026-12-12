@@ -231,6 +231,22 @@ class HistoryTests(unittest.TestCase):
         store.write(self.db, "h", "other", dict_rows, 15)
         self.assertEqual(store.read(self.db, "h", ["other"])["other"].rows.records, {"k": "v"})
 
+    def test_records_history_row_holds_no_records(self):
+        # latest keeps .records (remote IPs, SSIDs, peers); history keeps only the display rows.
+        store.write(self.db, "h", "explorer", store.Records([("a", "1")], [["10.0.0.5", "peer"]]), 15, kind="state")
+        rows, extra = self.db.execute("SELECT rows, extra FROM history WHERE job='explorer'").fetchone()
+        self.assertNotIn("10.0.0.5", rows+(extra or ""))
+        back = store.decode(rows, extra)
+        self.assertEqual(list(back), [["a", "1"]])
+        self.assertEqual(getattr(back, "records", []), [])
+        self.assertEqual(store.read(self.db, "h", ["explorer"])["explorer"].rows.records, [["10.0.0.5", "peer"]])
+        # Other classes keep their attributes in history as before.
+        ex = store.ExitRows([("job", "exit 1")])
+        ex.exit_seen = {("job", 1): 5.0}
+        store.write(self.db, "h", "exit_log", ex, 15, kind="state")
+        rows, extra = self.db.execute("SELECT rows, extra FROM history WHERE job='exit_log'").fetchone()
+        self.assertIn("exit_seen", extra)
+
     def test_plain_reading_decodes_without_records(self):
         store.write(self.db, "h", "network", [("a", "1")], 15, kind="state")
         got = store.read(self.db, "h", ["network"])["network"].rows

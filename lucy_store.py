@@ -294,6 +294,8 @@ def write(db, host, job, rows, interval, error=None, source="collector", kind=No
                    (host, job, now, now+interval, rows_json, extra_json, None if error is None else lucy_secrets.clean(error), source))
         if kind != "state" or error is not None or masked == [[job, "No visible entries"]]:
             return 0
+        if type(rows).__name__ == "Records":
+            extra_json = json.dumps({"cls": "Records"})  # history keeps the display rows only; latest keeps the records
         return _history(db, host, job, now, masked, rows_json, extra_json, source)
 
 

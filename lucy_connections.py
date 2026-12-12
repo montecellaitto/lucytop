@@ -688,14 +688,45 @@ def collect(state=None, slow_every=CONF["refresh"]["slow_every"]):
 
 
 _STATE = {}  # outbound byte counters and the slow system_profiler cadence, kept across the collector's runs
+PID = re.compile(r" \((\d+)\)")
+BUCKETS = tuple(CONF.get("outbound_buckets") or ())
+
+
+def bucket(n):
+    """A stable count for the stored Outbound row: "none", "1-4 apps", ..., "50+ apps"."""
+    if not n:
+        return "none"
+    edges=[1,*BUCKETS]
+    for low,high in zip(edges,edges[1:]):
+        if n<high:
+            return f"{low}-{high-1} apps"
+    return f"{edges[-1]}+ apps"
+
+
+def summary_rows(found):
+    """The stored display rows: stable facts only, so history and changes see real changes, not per-process churn.
+    Pids are dropped from names; Outbound folds into one counted row (its per-process rows stay in the records);
+    Telemetry keeps each flagged app and destination, with a fixed value (its Open/Reporting flips every sample)."""
+    rows,apps=[],set()
+    for g,n,s,_ in found:
+        name=PID.sub("",n).strip()
+        if g=="Outbound":
+            apps.add(name)
+            continue
+        if g=="Telemetry" and s!="Idle":
+            s="flagged"
+        rows.append((f"{g} · {name}",s))
+    if any(r[0]=="Outbound" for r in found):
+        rows.append(("Outbound · apps",bucket(len(apps))))
+    return list(dict.fromkeys(rows))
 
 
 def connections():
     """The collector's `connections` state job: one collect() with the module state, so outbound rates and the slow
-    groups' cadence persist inside the collector. Rows are ("group · name", state); `.records` keeps the full rows."""
+    groups' cadence persist inside the collector. Rows are summary_rows(); `.records` keeps the full rows."""
     from lucy_store import Records
     found=collect(_STATE)
-    return Records([(f"{g} · {n.strip()}",s) for g,n,s,_ in found],[list(r) for r in found])
+    return Records(summary_rows(found),[list(r) for r in found])
 
 
 def track(previous, rows, stamp):
@@ -935,7 +966,10 @@ def live_state(row):
     group,name=row[0],row[1].strip()
     if group=="Wi-Fi":
         from lucy_metrics import optional
-        found=wifi_rows({name:"Wi-Fi"},optional("networksetup","-getairportpower",name),optional("ipconfig","getsummary",name))
+        power=optional("networksetup","-getairportpower",name)
+        if not re.search(r":\s*(On|Off)\b",power):
+            return None  # the probe failed: unknown counts as changed
+        found=wifi_rows({name:"Wi-Fi"},power,optional("ipconfig","getsummary",name))
     elif group=="VPN":
         found=vpn_rows(read("scutil","--nc","list"),read("ifconfig"))
     elif group=="Tailscale":
@@ -971,8 +1005,10 @@ def actions(row):
             def run():
                 import signal
                 from lucy_metrics import optional
-                if not optional("ps","-o","comm=","-p",str(pid)).strip():
-                    return CHANGED  # exited since the stored reading
+                comm=optional("ps","-o","comm=","-p",str(pid)).strip().lower()
+                word=(PID.sub("",name).strip().split() or [""])[0].lower()
+                if not comm or word not in comm:
+                    return CHANGED  # exited, or the pid now belongs to another program
                 os.kill(pid,getattr(signal,sig))
                 return f"Sent {sig} to {pid}: {word}"
             return run
@@ -1079,10 +1115,14 @@ def bar(items, width):
     return text,spans
 
 
-def stale_note(samples):
-    """" · 40s old" when the stored reading is older than collector.stale_factor x its interval, else ""."""
-    age=samples.age(connections) if samples.stale(connections) else None
-    return "" if age is None else f" · {int(age)}s old" if age<60 else f" · {int(age//60)}m old"
+def stale_note(samples, gap=0):
+    """" · 40s old" when the stored reading is older than collector.stale_factor x the longer of its interval and
+    the gap seen between recent readings (a run's own probing time), so it never flickers in steady state."""
+    age=samples.age(connections)
+    limit=float(lucy_config.get("collector.stale_factor"))*max(float(samples.jobs[connections]),gap)
+    if age is None or age<=limit:
+        return ""
+    return f" · {int(age)}s old" if age<60 else f" · {int(age//60)}m old"
 
 
 def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval"], samples=None):
@@ -1142,6 +1182,8 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
     samples=lucy_plane.StoreSamples([connections],reader="connections") if samples is None else samples
     side=ThreadPoolExecutor(max_workers=2)  # details and actions, never blocking the sample loop
     seen=None              # the stored reading last shown (its rows object)
+    gaps=deque(maxlen=5)
+    taken_at=None   # seconds between recent readings, for the stale note
     rows,previous=[],None
     changes=deque(maxlen=40)
     stamp="sampling…"
@@ -1171,7 +1213,10 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
             if reading is not None and reading is not seen and not paused:
                 seen=reading
                 rows=stored(reading) or [("Probe","Collection","Error","the stored reading has no rows")]
-                taken=samples.collected.get(connections)
+                last,taken=taken_at,samples.collected.get(connections)
+                taken_at=taken
+                if last and taken:
+                    gaps.append(taken-last)
                 stamp=time.strftime("%H:%M:%S",time.localtime(taken)) if taken else "?"
                 changes.extend(track(previous,rows,stamp))
                 previous=rows
@@ -1229,7 +1274,7 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
             title=" ◆ CONNECTIONS "
             at(0,0,title,chip("heading"))
             x=len(title)+1
-            old=stale_note(samples)
+            old=stale_note(samples,max(gaps,default=0))
             for text,style in ((f" {live} ",chip("idle" if paused else "good")),(f" {stamp}{old} ",chip("idle") if old else palette["gray"]),
                                (f" ↓{offset} " if offset else "",palette["gray"])):
                 if text:

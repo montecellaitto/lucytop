@@ -1,3 +1,4 @@
+import re
 import unittest
 from unittest.mock import patch
 import lucy_connections as lc
@@ -264,7 +265,7 @@ class StoreBackedTests(unittest.TestCase):
         with patch.object(lc,"collect",return_value=list(self.ROWS)):
             out=lc.connections()
         self.assertIsInstance(out,store.Records)
-        self.assertEqual(list(out),[("Wi-Fi · en0","On"),("Tailscale · peer","Online"),("Outbound · app (9)","Open")])
+        self.assertEqual(list(out),[("Wi-Fi · en0","On"),("Tailscale · peer","Online"),("Outbound · apps","1-4 apps")])
         self.assertEqual(out.records,[list(r) for r in self.ROWS])
         self.assertEqual(lucy_metrics.JOBS[lc.connections],lc.CONF["refresh"]["interval"])
         self.assertIn("connections",__import__("lucy_collector").default_jobs())
@@ -283,8 +284,8 @@ class StoreBackedTests(unittest.TestCase):
              patch.object(lc,"resolve",return_value={}),patch.object(lc,"sensors_probe",return_value=[]):
             first=dict(lc.connections())
             second=lc.connections()
-        self.assertEqual(first["Outbound · app (9)"],"Open")
-        self.assertEqual(dict(second)["Outbound · app (9)"],"Receiving")
+        self.assertEqual(first["Outbound · apps"],"1-4 apps")
+        self.assertEqual(next(r for r in second.records if r[0]=="Outbound")[2],"Receiving")
         self.assertIn("↓",next(r for r in second.records if r[0]=="Outbound")[3])
 
     def test_tailscale_cli_mode_without_terminal(self):
@@ -299,6 +300,54 @@ class StoreBackedTests(unittest.TestCase):
             out=lc.tailscale_status("/x/Tailscale")
         self.assertEqual(out["BackendState"],"Stopped")
         self.assertTrue(seen and seen[0])
+
+    def test_churn_writes_no_history(self):
+        # Two readings differing only in outbound rates, states and pids: no new history or change rows.
+        import lucy_store as store
+        base=[("Wi-Fi","en0","Connected","home"),("Listening","rapportd (2138)","Open","port 1"),
+              ("Telemetry","agent (40) → metrics.example.com","Open","TCP 443"),("Microphone","  zoom (77)","In use","")]
+        one=base+[("Outbound","app (9)","Open","1 peer"),("Outbound","claude 2.1 (10)","Sending","↑ 2 KB/s")]
+        two=[("Wi-Fi","en0","Connected","home"),("Listening","rapportd (2201)","Open","port 2"),
+             ("Telemetry","agent (41) → metrics.example.com","Reporting","TCP 443 · ↑ 1 KB/s"),("Microphone","  zoom (78)","In use",""),
+             ("Outbound","claude 2.1 (11)","Receiving","↓ 3 KB/s"),("Outbound","app (12)","Sending","↑ 1 KB/s"),("Outbound","app (13)","Open","")]
+        with store.connect() as db:
+            for found in (one,two):
+                with patch.object(lc,"collect",return_value=found):
+                    store.write(db,"connhost","connections",lc.connections(),3,kind="state")
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history WHERE job='connections'").fetchone()[0],1)
+            first=db.execute("SELECT COUNT(*) FROM changes WHERE job='connections'").fetchone()[0]
+        self.assertEqual(first,len(lc.summary_rows(one)))
+        labels=[l for l,_ in lc.summary_rows(two)]
+        self.assertFalse(any(re.search(r"\(\d+\)",l) for l in labels),labels)
+        self.assertIn("Telemetry · agent → metrics.example.com",labels)
+
+    def test_stale_note_steady_state(self):
+        class Fake:
+            jobs={lc.connections:3}
+            def __init__(s,age): s.a=age
+            def age(s,job): return s.a
+        self.assertEqual(lc.stale_note(Fake(9),gap=8),"")       # a normal run: 3 s cadence plus ~5 s of probing
+        self.assertIn("old",lc.stale_note(Fake(40),gap=8))
+        self.assertIn("old",lc.stale_note(Fake(20)))             # no gap seen yet: stale_factor x interval
+
+    def test_wifi_failed_probe_counts_as_changed(self):
+        calls=[]
+        def fake_read(*args,**kw):
+            calls.append(args)
+            return ""
+        turn=next(run for key,_,run in lc.actions(("Wi-Fi","en0","Connected","home")) if key=="w")
+        with patch.object(lc,"read",fake_read),patch("lucy_metrics.optional",return_value=""):
+            self.assertEqual(turn(),lc.CHANGED)
+        self.assertFalse(any("-setairportpower" in a for a in calls))
+
+    def test_kill_rechecks_command(self):
+        killed=[]
+        stop=next(run for key,_,run in lc.actions(("Outbound","claude 2.1 (4242)","Open","")) if key=="t")
+        with patch("lucy_metrics.optional",return_value="/usr/sbin/sshd"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
+            self.assertEqual(stop(),lc.CHANGED)   # pid reused by another program
+        with patch("lucy_metrics.optional",return_value="/Users/x/.local/share/claude/versions/2.1"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
+            self.assertIn("Sent SIGTERM",stop())
+        self.assertEqual(len(killed),1)
 
     def _seed(self,rows=None):
         import lucy_store as store
