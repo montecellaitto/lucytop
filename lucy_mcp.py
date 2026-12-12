@@ -486,6 +486,32 @@ def setting(key: str, value: str):
     return f"OK: {out['key']} = {out['effective']!r} (applies on {lucy_settings.spec(key)['apply']})"
 
 
+def propose(kind: str, target: str, text: str, why: str):
+    """Draft a change for the owner to review in the Meta Prompter; nothing changes until they apply it there.
+    kind: "prompt" (target a prompt name, text the whole new body with the same $placeholders), "setting"
+    (target "<file>:<dotted.path>" as setting() takes, text the value) or "file" (target a config file such as
+    "lucytop.yaml" or "data/services.yaml", text the whole effective YAML). why: one line on what it is for.
+    Checked now as an apply would be (schema, locked keys, placeholders, YAML). Returns the draft id or the reason."""
+    import lucy_drafts
+    try:
+        draft = lucy_drafts.create(kind, target, text, why)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return f"Draft {draft.id} ready in the Meta Prompter"
+
+
+def drafts():
+    """The open drafts waiting for the owner in the Meta Prompter, newest first: id, kind, target and why."""
+    import lucy_drafts
+    try:
+        rows = lucy_drafts.list_drafts()
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return "\n".join(f"{d.id}  {d.kind} {d.target}  {d.why}" for d in rows) or "No open drafts"
+
+
 def run_tests(pattern=""):
     """Run the LucyTop test suite (optionally -k pattern) and return the last 60 lines."""
     argv = [sys.executable, "-m", "pytest", "-q", "tests"]
@@ -501,7 +527,7 @@ def run_tests(pattern=""):
 
 
 TOOLS = (snapshot, inspect, report, layout, read_pane, lazy_feed, focus, zoom, dashboard_key, dashboard_click,
-         dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, setting, run_tests)
+         dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts, setting, run_tests)
 
 
 def build():

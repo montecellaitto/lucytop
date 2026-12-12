@@ -1,0 +1,178 @@
+"""Drafts: changes Lucy proposes (propose()) that apply only when the owner applies them in the Meta Prompter.
+A draft is <data folder>/drafts/<id>.md: front matter (id, kind, target, why, base_hash, created, source), then the
+proposed text. It is validated when made, with the checks the apply path uses, and applied only through
+lucy_settings (versioned, undoable) and only while its target still has the text it was drafted against."""
+import difflib
+import hashlib
+import os
+import re
+import secrets
+import time
+from typing import NamedTuple
+
+import yaml
+
+import lucy_config
+import lucy_settings
+import lucy_store
+
+KINDS = ("prompt", "setting", "file")
+CHANGED = "Changed since this draft — ask Lucy again"
+_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
+
+
+class Draft(NamedTuple):
+    id: str
+    kind: str
+    target: str
+    why: str
+    base_hash: str
+    created: float
+    text: str
+    path: str
+
+
+def folder(*parts):
+    return lucy_config.data_dir().joinpath("drafts", *parts)
+
+
+def _hash(kind, target):
+    return hashlib.sha256(lucy_settings.target_text(kind, target).encode("utf-8")).hexdigest()
+
+
+def _check(kind, target, text):
+    """The apply path's own validation, writing nothing. Raises ValueError with the reason."""
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of {', '.join(KINDS)}")
+    if not isinstance(target, str) or not target:
+        raise ValueError("target is required")
+    if kind == "prompt":
+        lucy_settings.check_prompt(target, text)
+    elif kind == "setting":
+        lucy_settings.check_value(target, text)
+    else:
+        lucy_settings.check_file(target, text)
+
+
+def _prune():
+    cutoff = time.time() - float(lucy_config.get("meta.keep_days"))*86400
+    for sub in ("applied", "rejected"):
+        for path in folder(sub).glob("*.md") if folder(sub).exists() else ():
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                pass
+
+
+def _journal(text, topic, payload):
+    with lucy_store.connect() as db:
+        with db:
+            lucy_settings.journal(db, text, kind="action")
+        lucy_store.publish(db, topic, "control", payload)
+
+
+def create(kind, target, text, why, source="lucy-control"):
+    if not isinstance(text, str) or "\x00" in text:
+        raise ValueError("text must be plain text")
+    most = int(lucy_config.get("meta.draft_bytes"))
+    if len(text.encode("utf-8")) > most:
+        raise ValueError(f"draft is larger than meta.draft_bytes ({most} bytes)")
+    why = " ".join(str(why or "").split())[:300]
+    if not why:
+        raise ValueError("why is required: one line on what the change is for")
+    _check(kind, target, text)
+    _prune()
+    if len(list_drafts()) >= int(lucy_config.get("meta.max_open")):
+        raise ValueError(f"too many open drafts (meta.max_open {lucy_config.get('meta.max_open')}); apply or reject some first")
+    now = time.time()
+    draft_id = f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}-{secrets.token_hex(3)}"
+    path = folder(f"{draft_id}.md")
+    meta = {"id": draft_id, "kind": kind, "target": target, "why": lucy_store.mask(why), "base_hash": _hash(kind, target),
+            "created": now, "source": str(source)}
+    lucy_config.write_private(path, "---\n"+yaml.safe_dump(meta, allow_unicode=True, sort_keys=False)+"---\n"+text+"\n")
+    _journal(f"draft {kind} {target}: {meta['why']}", "draft.created", {"id": draft_id, "kind": kind, "target": target})
+    return _read(path)
+
+
+def _read(path):
+    meta, text = lucy_config.read_prompt_file(path)
+    return Draft(str(meta["id"]), str(meta["kind"]), str(meta["target"]), str(meta.get("why") or ""), str(meta["base_hash"]),
+                 float(meta["created"]), text, str(path))
+
+
+def list_drafts():
+    """Open drafts, newest first. An unreadable draft file is skipped with a warning."""
+    out = []
+    for path in folder().glob("*.md") if folder().exists() else ():
+        try:
+            out.append(_read(path))
+        except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError) as exc:
+            lucy_config.warn(f"ignoring draft {path}: {exc!r}"[:300])
+    return sorted(out, key=lambda d: (d.created, d.id), reverse=True)
+
+
+def load(draft_id):
+    if not isinstance(draft_id, str) or not _ID.fullmatch(draft_id):
+        raise ValueError(f"bad draft id: {draft_id!r}")
+    path = folder(f"{draft_id}.md")
+    if not path.exists():
+        raise ValueError(f"no open draft {draft_id}")
+    try:
+        return _read(path)
+    except (KeyError, TypeError) as exc:
+        raise ValueError(f"draft {draft_id} is unreadable: {exc!r}") from None
+
+
+def diff(draft):
+    """Unified diff of the target's current effective text against the draft."""
+    try:
+        current = lucy_settings.target_text(draft.kind, draft.target)
+    except (OSError, ValueError):
+        current = ""
+    return "".join(difflib.unified_diff(current.splitlines(keepends=True), draft.text.splitlines(keepends=True),
+                                        f"{draft.target} (current)", f"{draft.target} (draft {draft.id})"))
+
+
+def _move(path, sub):
+    dest = folder(sub, os.path.basename(path))
+    dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.replace(path, dest)
+    os.utime(dest)  # keep_days counts from the decision
+    return dest
+
+
+def apply(draft_id):
+    draft = load(draft_id)
+    if _hash(draft.kind, draft.target) != draft.base_hash:
+        raise ValueError(CHANGED)
+    try:
+        claimed = _move(draft.path, "applied")  # one apply only, even if two race
+    except FileNotFoundError:
+        raise ValueError(f"no open draft {draft_id}") from None
+    try:
+        if draft.kind == "prompt":
+            lucy_settings.set_prompt(draft.target, draft.text)
+        elif draft.kind == "setting":
+            lucy_settings.set_value(draft.target, draft.text)
+        elif draft.kind == "file":
+            lucy_settings.set_file(draft.target, draft.text)
+        else:
+            raise ValueError(f"unknown kind: {draft.kind!r}")
+    except BaseException:
+        os.replace(claimed, draft.path)
+        raise
+    _journal(f"draft applied {draft.kind} {draft.target}: {draft.why}", "draft.applied",
+             {"id": draft.id, "kind": draft.kind, "target": draft.target})
+    return f"Applied draft {draft.id}: {draft.kind} {draft.target}"
+
+
+def reject(draft_id):
+    draft = load(draft_id)
+    try:
+        _move(draft.path, "rejected")
+    except FileNotFoundError:
+        raise ValueError(f"no open draft {draft_id}") from None
+    _journal(f"draft rejected {draft.kind} {draft.target}: {draft.why}", "draft.rejected",
+             {"id": draft.id, "kind": draft.kind, "target": draft.target})
+    return f"Rejected draft {draft.id}: {draft.kind} {draft.target}"

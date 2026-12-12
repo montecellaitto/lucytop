@@ -53,7 +53,7 @@ The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, s
     - the `lucy_mcp.py` MCP server;
     - branding from `claude.lucy`;
     - a system prompt built from `config/prompts/lucytop_claude.md` with `config/lucy_runbook.md` (the operating book) appended.
-  - `ALLOWED` lists the tools that need no approval. `dashboard_confirm`, `lazy_request` and `run_tests` always ask the user.
+  - `ALLOWED` lists the tools that need no approval. `dashboard_confirm`, `lazy_request`, `setting` and `run_tests` always ask the user. `propose` (pre-allowed) only writes a validated draft to `<data folder>/drafts/` (`lucy_drafts`); the owner applies it later through `lucy_settings` (versioned, refused if the target changed since: base hash).
   - MCP tools never run arbitrary commands. While a y/n confirmation is on screen, `dashboard_key` and `dashboard_click` refuse `y` and clicks, and `Q` (quit) is never sent.
 - **Collection plane** (`lucy_collector.py`, `lucy_store.py`, `lucy_service.py`, `lucy_plane.py`): one collector per host runs every dashboard job and writes `<data_dir>/state.sqlite3`; viewers, `--snapshot` and MCP read the store.
   - **Store** (`lucy_store`): WAL SQLite, `latest` readings plus `heartbeat`, `demand` and `events`. `alive(db, host, max_age, scope)` checks heartbeats (`"all"` = any scope; a name or tuple narrows it).

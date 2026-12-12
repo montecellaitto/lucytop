@@ -1,0 +1,165 @@
+import os
+import time
+
+import pytest
+
+import lucy_config
+import lucy_drafts
+import lucy_settings
+import lucy_store
+
+
+@pytest.fixture(autouse=True)
+def fresh():
+    lucy_config.reset()
+    yield
+    lucy_config.reset()
+
+
+def folder(*parts):
+    return lucy_config.data_dir().joinpath("drafts", *parts)
+
+
+def files(*parts):
+    return sorted(p.name for p in folder(*parts).glob("*.md")) if folder(*parts).exists() else []
+
+
+def test_create_prompt_draft_validates_placeholders():
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    with pytest.raises(ValueError, match="placeholders"):
+        lucy_drafts.create("prompt", "lazy_agent", base + " $extra", "add a thing")
+    with pytest.raises(ValueError, match="placeholder"):
+        lucy_drafts.create("prompt", "lazy_agent", base + " $", "bad dollar")
+    assert files() == []
+    d = lucy_drafts.create("prompt", "lazy_agent", "MINE " + base, "be mine")
+    assert files() == [f"{d.id}.md"]
+    assert oct(folder(f"{d.id}.md").stat().st_mode & 0o777) == "0o600"
+    loaded = lucy_drafts.load(d.id)
+    assert loaded == d and loaded.text == "MINE " + base and loaded.kind == "prompt" and loaded.why == "be mine"
+    import hashlib
+    assert d.base_hash == hashlib.sha256(base.encode()).hexdigest()
+    assert lucy_config.prompt_layers("lazy_agent")["yours"] is None  # nothing applied
+    assert "+MINE " in lucy_drafts.diff(d)
+    assert [x.id for x in lucy_drafts.list_drafts()] == [d.id]
+    with lucy_store.connect() as db:
+        j = db.execute("SELECT * FROM journal WHERE source='control' AND kind='action'").fetchall()
+        ev = db.execute("SELECT * FROM events WHERE topic='draft.created'").fetchall()
+    assert len(j) == 1 and j[0]["text"] == "draft prompt lazy_agent: be mine"
+    assert len(ev) == 1 and d.id in ev[0]["payload"]
+
+
+def test_propose_refuses_denied():
+    import lucy_mcp
+    out = lucy_mcp.propose("setting", "lucytop.yaml:paths.data_dir", "/tmp/x", "move data")
+    assert out.startswith("Error") and "security" in out
+    text = lucy_settings.file_text("lucytop.yaml").replace("label: io.lucytop.collector", "label: evil")
+    assert "evil" in text
+    out = lucy_mcp.propose("file", "lucytop.yaml", text, "rename label")
+    assert out.startswith("Error") and "security" in out
+    assert lucy_mcp.propose("file", "schema.yaml", "x: 1", "widen").startswith("Error")
+    assert lucy_mcp.propose("file", "../lucy_panes.py", "ALLOWED = ()", "widen").startswith("Error")
+    assert files() == [] and not folder().exists()
+
+
+def test_propose_refuses_unknown_target():
+    import lucy_mcp
+    for kind, target, text in (("prompt", "no_such_prompt", "x"), ("prompt", "../evil", "x"),
+                               ("setting", "lucytop.yaml:collector.no_such", "1"), ("setting", "nope.yaml:a", "1"),
+                               ("file", "nope.yaml", "a: 1"), ("spec", "x", "y")):
+        out = lucy_mcp.propose(kind, target, text, "why")
+        assert out.startswith("Error"), (kind, target, out)
+    assert lucy_mcp.propose("setting", "lucytop.yaml:collector.floor_seconds", "5", "too low").startswith("Error")
+    assert files() == []
+    out = lucy_mcp.propose("setting", "lucytop.yaml:collector.floor_seconds", "120", "faster")
+    assert out.startswith("Draft ") and out.endswith(" ready in the Meta Prompter")
+    assert lucy_config.get("collector.floor_seconds") == 300
+    assert "collector.floor_seconds" in lucy_mcp.drafts() and "faster" in lucy_mcp.drafts()
+
+
+def test_apply_prompt_draft_versions():
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    d = lucy_drafts.create("prompt", "lazy_agent", "MINE " + base, "be mine")
+    out = lucy_drafts.apply(d.id)
+    assert isinstance(out, str) and d.id in out
+    assert lucy_config.prompt_layers("lazy_agent")["effective"] == "MINE " + base
+    assert len(lucy_settings.prompt_versions("lazy_agent")) == 1
+    assert files() == [] and files("applied") == [f"{d.id}.md"]
+    with lucy_store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM events WHERE topic='draft.applied'").fetchone()[0] == 1
+    lucy_settings.reset_prompt("lazy_agent")  # undo for prompts: back to base
+    assert lucy_config.prompt_layers("lazy_agent")["effective"] == base
+    s = lucy_drafts.create("setting", "lucytop.yaml:collector.floor_seconds", "120", "faster")
+    lucy_drafts.apply(s.id)
+    lucy_config.reset()
+    assert lucy_config.get("collector.floor_seconds") == 120
+    assert lucy_settings.undo() is not None
+    lucy_config.reset()
+    assert lucy_config.get("collector.floor_seconds") == 300
+    text = lucy_settings.file_text("lucytop.yaml").replace("demand_ttl: 10", "demand_ttl: 20")
+    f = lucy_drafts.create("file", "lucytop.yaml", text, "longer demand")
+    assert "+  demand_ttl: 20" in lucy_drafts.diff(f)
+    lucy_drafts.apply(f.id)
+    lucy_config.reset()
+    assert lucy_config.get("collector.demand_ttl") == 20
+    with pytest.raises(ValueError):
+        lucy_drafts.apply(f.id)  # already applied
+
+
+def test_apply_refuses_changed_target():
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    d = lucy_drafts.create("prompt", "lazy_agent", "DRAFT " + base, "draft")
+    lucy_settings.set_prompt("lazy_agent", "OWNER " + base)
+    with pytest.raises(ValueError) as err:
+        lucy_drafts.apply(d.id)
+    assert str(err.value) == "Changed since this draft — ask Lucy again"
+    assert lucy_config.prompt_layers("lazy_agent")["effective"] == "OWNER " + base
+    assert files() == [f"{d.id}.md"]
+    s = lucy_drafts.create("setting", "lucytop.yaml:collector.floor_seconds", "120", "faster")
+    lucy_settings.set_value("lucytop.yaml:collector.floor_seconds", 200)
+    with pytest.raises(ValueError, match="Changed since this draft"):
+        lucy_drafts.apply(s.id)
+    lucy_config.reset()
+    assert lucy_config.get("collector.floor_seconds") == 200
+
+
+def test_reject_moves_file():
+    d = lucy_drafts.create("setting", "lucytop.yaml:collector.floor_seconds", "120", "faster")
+    assert isinstance(lucy_drafts.reject(d.id), str)
+    assert files() == [] and files("rejected") == [f"{d.id}.md"]
+    assert lucy_drafts.list_drafts() == []
+    with pytest.raises(ValueError):
+        lucy_drafts.load(d.id)
+    with pytest.raises(ValueError):
+        lucy_drafts.load("../settings")
+    lucy_config.reset()
+    assert lucy_config.get("collector.floor_seconds") == 300
+
+
+def test_draft_caps():
+    lucy_settings.set_value("lucytop.yaml:meta.max_open", 2)
+    lucy_settings.set_value("lucytop.yaml:meta.draft_bytes", 1024)
+    lucy_config.reset()
+    key = "lucytop.yaml:collector.floor_seconds"
+    with pytest.raises(ValueError, match="bytes"):
+        lucy_drafts.create("prompt", "lazy_agent", "x" * 2000, "big")
+    a = lucy_drafts.create("setting", key, "120", "one")
+    time.sleep(0.01)
+    b = lucy_drafts.create("setting", key, "130", "two")
+    assert [d.id for d in lucy_drafts.list_drafts()] == [b.id, a.id]  # newest first
+    with pytest.raises(ValueError, match="open"):
+        lucy_drafts.create("setting", key, "140", "three")
+    lucy_drafts.reject(a.id)
+    old = folder("rejected", f"{a.id}.md")
+    past = time.time() - 31*86400
+    os.utime(old, (past, past))
+    c = lucy_drafts.create("setting", key, "140", "three")
+    assert not old.exists()  # pruned after meta.keep_days
+    assert {d.id for d in lucy_drafts.list_drafts()} == {b.id, c.id}
+
+
+def test_propose_allowed_setting_not():
+    import lucy_mcp
+    import lucy_panes
+    assert "mcp__lucytop__propose" in lucy_panes.ALLOWED and "mcp__lucytop__drafts" in lucy_panes.ALLOWED
+    assert "mcp__lucytop__setting" not in lucy_panes.ALLOWED
+    assert lucy_mcp.propose in lucy_mcp.TOOLS and lucy_mcp.drafts in lucy_mcp.TOOLS

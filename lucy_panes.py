@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve()
 # Fixed in code: the MCP server name, its command and the tools Lucy Claude may use without a prompt.
 ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "read_pane", "lazy_feed",
-    "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save"))
+    "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save", "propose", "drafts"))
 MCP_JSON = json.dumps({"mcpServers": {"lucytop": {"command": sys.executable, "args": [str(HERE.with_name("lucy_mcp.py"))]}}})
 # A resume that fails this quickly means the saved Claude session is gone; start a new one.
 RESUME_WINDOW = lucy_config.get("claude.resume_window")

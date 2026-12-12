@@ -140,6 +140,11 @@ start and on every resize, so this should be rare.
    effective job cadence (watched = its interval; unwatched = max(interval, `collector.floor_seconds`)).
 3. For a prompt: Context & Prompts, pick it, `e` (a leaf pane opens; Ctrl-E there opens the editor), change the text keeping every `$placeholder` and save; `4` shows your diff against
    the repo text, `v` lists versions, `r` goes back to the repo text.
+4. To suggest a change yourself, call `propose(kind, target, text, why)` (no approval needed; nothing changes):
+   kind `prompt` (whole new body, same `$placeholders`), `setting` (`"<file>:<dotted.path>"`, the value as text) or
+   `file` (`lucytop.yaml` or `data/<name>.yaml`, the whole effective YAML). It is checked as an apply would be and
+   saved as a draft; the owner applies or rejects it in the Meta Prompter. `drafts()` lists the open ones. A draft
+   whose target changed since is refused at apply ("Changed since this draft"): propose again from the new text.
 
 ### Run a scratch copy of LucyTop (testing)
 Set `LUCYTOP_SOCKET=<name>`, a scratch `HOME` and a `PATH` without `claude`/`codex`/`gemini`, and

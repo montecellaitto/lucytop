@@ -117,6 +117,10 @@ collector:
   viewers: store              # store | local  (local = old per-pane Samples, rollback switch)
   metric: [cpu, memory, gpu, activity, workloads]   # all other jobs are state jobs
   interactive: []             # jobs needing Terminal's privacy permissions; none differed between the login service and Terminal (checked Dec 2026)
+meta:                         # Meta Prompter drafts (<data folder>/drafts/): what Lucy proposes with propose(); nothing applies itself
+  draft_bytes: 65536          # largest draft text in bytes
+  max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected
+  keep_days: 30               # applied and rejected drafts are deleted after this many days
 panes:
   Home: {persistent: false}
   T: {persistent: false}   # F3 Connections
