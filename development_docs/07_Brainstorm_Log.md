@@ -365,3 +365,4 @@ The collector supplies the behaviour side: while a capture is active it runs a p
 - **Nothing hard-coded:** the list of kinds is built from what was discovered, with counts. An "Everything" search covers all kinds, and one detail template serves every thing. A new kind of thing appears without UI changes.
 - **Same gates everywhere** (see the manage-apps and input entries above).
 - **Mockup:** six terminal screens shown to the owner (scratchpad `mock/control_mock.py`). The last screen is a coverage list of every item raised so far.
+- **Owner correction (same day):** "it should look exactly like the old LucyTop for now, all that has changed is the backend." The terminal mockup's new look is rejected. The generic things/adapters model is a backend and data idea. LucyTop's visible design stays as it is: the same panels, colours, keys and layout. Any future Control growth uses that existing style.
