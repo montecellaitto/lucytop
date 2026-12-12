@@ -353,3 +353,15 @@ The collector supplies the behaviour side: while a capture is active it runs a p
   - LLM-initiated actions go through the confirmation guard.
   - Destructive actions always confirm.
 - **Design consequence (Claude's call):** Control grows as a navigator of manage surfaces (a list of areas, each opening its own pane) rather than more fixed panes. Every manage action keeps to the never-freeze rule: background work, bounded waits.
+
+## Control: a generic model for everything (Dec 11 2026)
+**Owner:** "i feel you are dropping things and this needs to work generically on everything"
+- **One model:** Control shows **things**, each with **facts**, **links**, **actions** and **history**.
+  - A thing is any discovered kind: process, app, service, container, device, sensor, host, volume, job, capture, pad, setting, prompt, recipe, memory or LLM route.
+  - Facts are whatever the thing's collector reports.
+  - Links are discovered relationships.
+  - Actions are derived from the adapters the thing supports, discovered at runtime.
+  - History comes from events and the journal.
+- **Nothing hard-coded:** the list of kinds is built from what was discovered, with counts. An "Everything" search covers all kinds, and one detail template serves every thing. A new kind of thing appears without UI changes.
+- **Same gates everywhere** (see the manage-apps and input entries above).
+- **Mockup:** six terminal screens shown to the owner (scratchpad `mock/control_mock.py`). The last screen is a coverage list of every item raised so far.
