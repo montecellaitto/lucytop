@@ -696,7 +696,7 @@ def bucket(n):
     """A stable count for the stored Outbound row: "none", "1-4 apps", ..., "50+ apps"."""
     if not n:
         return "none"
-    edges=[1,*BUCKETS]
+    edges=[1,*sorted(b for b in set(BUCKETS) if b>1)]
     for low,high in zip(edges,edges[1:]):
         if n<high:
             return f"{low}-{high-1} apps"
@@ -1005,9 +1005,12 @@ def actions(row):
             def run():
                 import signal
                 from lucy_metrics import optional
-                comm=optional("ps","-o","comm=","-p",str(pid)).strip().lower()
-                word=(PID.sub("",name).strip().split() or [""])[0].lower()
-                if not comm or word not in comm:
+                base=optional("ps","-o","comm=","-p",str(pid)).strip().rsplit("/",1)[-1].lower()
+                shown=PID.sub("",name).strip().lower()
+                first=(shown.split() or [""])[0]
+                # The program's own name, not a parent folder: lsof may truncate it (prefix), and a version-named
+                # binary (claude/versions/2.1.345) is shown as "claude 2.1.345".
+                if not base or not first or not (base.startswith(first) or base in shown.split()):
                     return CHANGED  # exited, or the pid now belongs to another program
                 os.kill(pid,getattr(signal,sig))
                 return f"Sent {sig} to {pid}: {word}"

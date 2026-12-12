@@ -443,3 +443,13 @@ def test_undo_of_a_first_change_keeps_other_hand_edits():
     lucy_config.reset()
     assert lucy_config.get("collector.floor_seconds") == 300
     assert lucy_config.get("collector.demand_ttl") == 20
+
+
+def test_outbound_buckets_is_editable_int_list():
+    import pytest
+    key = "data/connections.yaml:outbound_buckets"
+    assert lucy_settings.validate(key, [5, 10, 20, 50]) == [5, 10, 20, 50]
+    for bad in (["five"], [1], [5, 5]):
+        with pytest.raises(ValueError):
+            lucy_settings.validate(key, bad)
+    assert lucy_settings.spec(key)["apply"] == "restart"

@@ -346,8 +346,17 @@ class StoreBackedTests(unittest.TestCase):
         with patch("lucy_metrics.optional",return_value="/usr/sbin/sshd"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
             self.assertEqual(stop(),lc.CHANGED)   # pid reused by another program
         with patch("lucy_metrics.optional",return_value="/Users/x/.local/share/claude/versions/2.1"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
-            self.assertIn("Sent SIGTERM",stop())
+            self.assertEqual(stop(),"Sent SIGTERM to 4242: asked to quit")
         self.assertEqual(len(killed),1)
+        # The word must match the program's basename, not a parent folder ("app" vs /Applications/...).
+        stop=next(run for key,_,run in lc.actions(("Listening","app (4243)","Open","")) if key=="k")
+        with patch("lucy_metrics.optional",return_value="/Applications/Other.app/Contents/MacOS/Other"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
+            self.assertEqual(stop(),lc.CHANGED)
+        # lsof truncates command names: a prefix of the basename still matches.
+        stop=next(run for key,_,run in lc.actions(("Outbound","Google (4244)","Open","")) if key=="k")
+        with patch("lucy_metrics.optional",return_value="/Applications/G.app/Contents/MacOS/Google Chrome Helper"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
+            self.assertEqual(stop(),"Sent SIGKILL to 4244: killed")
+        self.assertEqual(len(killed),2)
 
     def _seed(self,rows=None):
         import lucy_store as store

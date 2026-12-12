@@ -65,6 +65,7 @@
 "data/connections.yaml:groups": {"type": "strlist", "max_length": 100, "desc": "Display order of Connections groups (others follow)", "apply": "restart"}
 "data/connections.yaml:slow": {"type": "strlist", "max_length": 100, "desc": "Connections groups refreshed only every refresh.slow_every seconds", "apply": "restart"}
 "data/connections.yaml:refresh.interval": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds between Connections view refreshes", "apply": "restart"}
+"data/connections.yaml:outbound_buckets": {"type": "list", "item_min": 2, "item_max": 100000, "unique": true, "max_length": 20, "desc": "App-count steps of the stored Outbound summary row (history and changes see only a step change)", "apply": "restart"}
 "data/connections.yaml:refresh.slow_every": {"type": "int", "min": 1, "max": 86400, "desc": "Seconds between refreshes of the slow Connections groups", "apply": "restart"}
 "data/connections.yaml:states.*": {"type": "strlist", "max_length": 200, "desc": "Row states coloured good / idle / bad, or hidden until A (quiet); display only", "apply": "restart"}
 "data/connections.yaml:group_kind": {"type": "strmap", "choices": ["net", "telemetry", "traffic", "device", "up", "down"], "desc": "Colour family per Connections group", "apply": "restart"}
