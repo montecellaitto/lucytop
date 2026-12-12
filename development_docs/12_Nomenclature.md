@@ -19,7 +19,8 @@ Hierarchy: **Window → Pane → Panel**.
 | **Pane** | One tmux pane: a group of panels, or a terminal (Lucy Claude, Lazy). The Rail is a pane. | `@lucy_<key>` | "view", "tab", "panel" |
 | **Panel** | One titled box inside a pane, for example "Compute & processes", built from jobs. | `ui.panels` | "widget", "card", "section" |
 | **Rail** | The pane on Home holding a specific group of panels: Machine, Storage, Apps. | `ui.rail` | "sidebar" |
-| **Dashboard** *(proposed, owner to confirm)* | Home's large center pane with the Compute, Docker, Users and Network panels. It was called "Home" before; F2 focuses it. | `ui.center`, `@lucy_Home` | "Home" for this pane |
+| **Dashboard** *(owner confirmed)* | Home's large center pane with the Compute, Docker, Users and Network panels. It was called "Home" before; F2 focuses it. | `ui.center`, `@lucy_Home` | "Home" for this pane |
+| **Logs** | The pane (F7) holding three panels (owner, Dec 11): **Live stream** (the live macOS log feed, today titled "Live feed"), **Live summary** (rolling LLM summaries, today "Claude summaries"), **Summary state** (the current-state summary, today "Current state"). | `lucy_system_log.py`, `lucy_log_summary.py` | "System Logs" as the pane name |
 | **Status bar** | The bottom line with key hints, including `Ctl`. | | |
 
 ## Assistants
