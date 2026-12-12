@@ -22,6 +22,11 @@
 "lucytop.yaml:collector.busy_timeout_ms": {"type": "int", "min": 100, "max": 60000, "desc": "Milliseconds the store waits on a locked database", "apply": "restart"}
 "lucytop.yaml:collector.event_bytes": {"type": "int", "min": 256, "max": 1048576, "desc": "Largest event payload kept in the events table, in bytes", "apply": "live"}
 "lucytop.yaml:collector.viewers": {"type": "choice", "choices": ["store", "local"], "desc": "Where panes read from: store (collector) or local (old per-pane sampling, rollback switch)", "apply": "restart"}
+"lucytop.yaml:history.days": {"type": "int", "min": 1, "max": 3650, "desc": "Days of state history and row changes kept", "apply": "live"}
+"lucytop.yaml:history.metrics_days": {"type": "int", "min": 1, "max": 365, "desc": "Days of per-minute metric rollups (min/avg/max) kept", "apply": "live"}
+"lucytop.yaml:history.max_changes_per_write": {"type": "int", "min": 1, "max": 10000, "desc": "Most change rows one reading records; the rest become one N more row", "apply": "live"}
+"lucytop.yaml:history.events_keep": {"type": "int", "min": 100, "max": 10000000, "desc": "Newest events kept in the events table", "apply": "live"}
+"lucytop.yaml:history.prune_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Seconds between the collector's retention passes", "apply": "live"}
 "lucytop.yaml:intervals.default_refresh": {"type": "int", "min": 1, "max": 3600, "desc": "Default refresh interval in seconds (single-pane mode)", "apply": "restart"}
 "lucytop.yaml:intervals.jobs.*": {"type": "int", "min": 1, "max": 86400, "desc": "Refresh interval in seconds for this job", "apply": "restart"}
 "lucytop.yaml:ui.layout.rail_min": {"type": "int", "min": 10, "max": 80, "desc": "Minimum rail width in columns (applies at the next resize)", "apply": "live"}

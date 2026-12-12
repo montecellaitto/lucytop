@@ -1,4 +1,5 @@
 """The shared state store (state.sqlite3): latest readings, demand, heartbeats and the later-stage tables."""
+import hashlib
 import json
 import os
 import socket
@@ -218,15 +219,88 @@ def mask_text(text):
     return "\n".join(out), hit
 
 
-def write(db, host, job, rows, interval, error=None, source="collector"):
+def row_key(row):
+    """A row's identity across readings: its label, or the first two cells of a wider row."""
+    row = list(row)
+    return str(row[0]) if len(row) <= 2 else " · ".join(str(c) for c in row[:2])
+
+
+def row_keys(rows):
+    """row_key per row; a key repeated within one reading gets #2, #3, ... in order."""
+    seen, out = {}, []
+    for row in rows:
+        key = row_key(row)
+        seen[key] = seen.get(key, 0)+1
+        out.append(key if seen[key] == 1 else f"{key}#{seen[key]}")
+    return out
+
+
+def row_value(row):
+    """The value text of a row: everything after its key cells."""
+    row = list(row)
+    rest = row[1:] if len(row) <= 2 else row[2:]
+    return " · ".join(str(c) for c in rest)
+
+
+def _diff(before, after, cap):
+    """Row-level changes between two masked readings as (kind, label, before, after), capped with one summary row."""
+    old = dict(zip(row_keys(before), map(row_value, before)))
+    new = dict(zip(row_keys(after), map(row_value, after)))
+    out = [("added", k, None, v) if k not in old else ("changed", k, old[k], v) for k, v in new.items() if old.get(k) != v]
+    out += [("removed", k, v, None) for k, v in old.items() if k not in new]
+    if len(out) > cap:
+        out = out[:cap]+[("changed", "…", None, f"{len(out)-cap} more")]
+    return out
+
+
+def _history(db, host, job, now, rows, rows_json, extra_json, source):
+    """Record a state reading in history and its row changes when it differs from the last one. Inside the caller's
+    transaction. Returns the number of change rows written."""
+    digest = hashlib.sha256(rows_json.encode()).hexdigest()
+    last = db.execute("SELECT hash, rows FROM history WHERE host=? AND job=? ORDER BY at DESC, rowid DESC LIMIT 1",
+                      (host, job)).fetchone()
+    if last is not None and last[0] == digest:
+        return 0
+    db.execute("INSERT INTO history VALUES(?,?,?,?,?,?)", (host, job, now, digest, rows_json, extra_json))
+    changes = _diff(json.loads(last[1]) if last is not None else [], rows, int(lucy_config.get("history.max_changes_per_write")))
+    db.executemany("INSERT INTO changes VALUES(?,?,?,?,?,?,?)", [(host, job, now, *c) for c in changes])
+    if changes:
+        publish(db, f"state.changed.{job}", source, {"count": len(changes)}, commit=False)
+    return len(changes)
+
+
+def write(db, host, job, rows, interval, error=None, source="collector", kind=None):
+    """Store the latest reading. kind "state" also keeps history and row changes (not for an error or the
+    "No visible entries" placeholder); "metric" and None keep only latest. Returns the change rows written."""
     rows_json, extra_json = encode(rows)
-    rows_json = json.dumps(mask(json.loads(rows_json)))
+    masked = mask(json.loads(rows_json))
+    rows_json = json.dumps(masked)
     if extra_json:
         extra_json = json.dumps(mask(json.loads(extra_json)))
     now = time.time()
     with db:
         db.execute("INSERT OR REPLACE INTO latest VALUES(?,?,?,?,?,?,?,?)",
                    (host, job, now, now+interval, rows_json, extra_json, None if error is None else lucy_secrets.clean(error), source))
+        if kind != "state" or error is not None or masked == [[job, "No visible entries"]]:
+            return 0
+        return _history(db, host, job, now, masked, rows_json, extra_json, source)
+
+
+def prune(db, now):
+    """Retention: history and changes older than history.days (the newest history row per job is kept, so the next
+    reading still diffs against it), metrics older than history.metrics_days, events beyond history.events_keep."""
+    cut = now-float(lucy_config.get("history.days"))*86400
+    minute = int((now-float(lucy_config.get("history.metrics_days"))*86400)//60)
+    keep = int(lucy_config.get("history.events_keep"))
+    with db:
+        return {
+            "history": db.execute("DELETE FROM history WHERE at<? AND rowid NOT IN (SELECT MAX(rowid) FROM history GROUP BY host, job)",
+                                  (cut,)).rowcount,
+            "changes": db.execute("DELETE FROM changes WHERE at<?", (cut,)).rowcount,
+            "metrics": db.execute("DELETE FROM metrics WHERE minute<?", (minute,)).rowcount,
+            "events": db.execute("DELETE FROM events WHERE id<=(SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?)",
+                                 (keep,)).rowcount,
+        }
 
 
 def read(db, host, jobs, since=None):
@@ -292,7 +366,8 @@ def alive(db, host, max_age, scope="all"):
     return db.execute(sql, args).fetchone() is not None
 
 
-def publish(db, topic, source, payload):
+def publish(db, topic, source, payload, commit=True):
+    """Append an event (masked, size-capped). commit=False joins the caller's open transaction instead."""
     limit = int(lucy_config.get("collector.event_bytes"))
     text = json.dumps(mask(payload))
     if len(text.encode()) > limit:
@@ -302,5 +377,8 @@ def publish(db, topic, source, payload):
             if len(text.encode()) <= limit:
                 break
             keep = keep[:max(0, len(keep)-max(1, len(text.encode())-limit))]
+    sql, args = "INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (time.time(), topic, source, text)
+    if not commit:
+        return db.execute(sql, args).lastrowid
     with db:
-        return db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (time.time(), topic, source, text)).lastrowid
+        return db.execute(sql, args).lastrowid

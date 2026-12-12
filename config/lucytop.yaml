@@ -117,6 +117,12 @@ collector:
   viewers: store              # store | local  (local = old per-pane Samples, rollback switch)
   metric: [cpu, memory, gpu, activity, workloads]   # all other jobs are state jobs
   interactive: []             # jobs needing Terminal's privacy permissions; none differed between the login service and Terminal (checked Dec 2026)
+history:                      # what the collector keeps beyond the latest reading (state jobs: history and row changes; metric jobs: per-minute rollups)
+  days: 30                    # days of history and changes kept
+  metrics_days: 7             # days of per-minute metric rollups (min/avg/max) kept
+  max_changes_per_write: 50   # most change rows one reading records; the rest become one "N more" row
+  events_keep: 10000          # newest events kept in the events table
+  prune_seconds: 3600         # seconds between the collector's retention passes
 panes:
   Home: {persistent: false}
   T: {persistent: false}   # F3 Connections

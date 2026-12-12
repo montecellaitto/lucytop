@@ -317,6 +317,38 @@ class CollectorTests(unittest.TestCase):
         with store.connect() as db:
             self.assertIn("storage", store.read(db, HOST, ["storage"]))
 
+    def test_collector_writes_kinds(self):
+        c = self.make({"cpu": (lambda: [("CPU", "12%")], 2), "storage": (lambda: [("s", "1")], 15)})
+        c.metric = {"cpu"}
+        self.want("cpu")
+        with patch.object(store, "write", wraps=store.write) as write, patch.object(c.rollup, "add", wraps=c.rollup.add) as add:
+            self.assertEqual(sorted(c.step()), ["cpu", "storage"])
+        kinds = {call.args[2]: call.kwargs["kind"] for call in write.call_args_list}
+        self.assertEqual(kinds, {"cpu": "metric", "storage": "state"})
+        self.assertEqual([call.args[:2] for call in add.call_args_list], [("cpu", [("CPU", "12%")])])
+        self.clock.t = 120.0  # the next step flushes the closed minute
+        c.step()
+        with store.connect() as db:
+            self.assertEqual([tuple(r) for r in db.execute("SELECT job, label, minute, avg FROM metrics")], [("cpu", "CPU", 0, 12.0)])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history WHERE job='storage'").fetchone()[0], 1)
+
+    def test_collector_prunes_on_its_cadence(self):
+        c = self.make({})
+        with patch.object(store, "prune", return_value={}) as prune:
+            for t in (0, 10, float(lucy_config.get("history.prune_seconds"))+1):
+                self.clock.t = t
+                c.step()
+        self.assertEqual(prune.call_count, 2)
+
+    def test_collect_once_passes_kinds(self):
+        jobs = {"storage": (lambda: [("s", "1")], 15), "cpu": (lambda: [("CPU", "1%")], 2)}
+        with patch.object(collector, "default_jobs", lambda scope="all": jobs), \
+             patch.object(store, "write", wraps=store.write) as write:
+            collector.collect_once(["storage", "cpu"], HOST)
+        metric = set(lucy_config.get("collector.metric"))
+        self.assertEqual({c.args[2]: c.kwargs["kind"] for c in write.call_args_list},
+                         {n: "metric" if n in metric else "state" for n in jobs})
+
     def test_default_jobs_scope(self):
         import lucy_metrics
         names = {fn.__name__ for fn in lucy_metrics.JOBS}

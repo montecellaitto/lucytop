@@ -9,6 +9,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import signal
 import threading
 import time
@@ -54,6 +55,42 @@ def _run(name, fn):
         return [(name, str(exc))], str(exc)
 
 
+NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+class Rollup:
+    """Per-minute min/avg/max of metric jobs' rows (the first number in each row's value), written once a minute closes."""
+    def __init__(self):
+        self.buckets = {}  # (job, label, minute) -> [min, total, count, max]
+
+    def add(self, job, rows, at):
+        minute = int(at//60)
+        for label, row in zip(store.row_keys(rows), rows):
+            found = NUMBER.search(store.row_value(row))
+            if found is None:
+                continue
+            value = float(found.group())
+            b = self.buckets.get((job, label, minute))
+            if b is None:
+                self.buckets[job, label, minute] = [value, value, 1, value]
+            else:
+                b[0], b[1], b[2], b[3] = min(b[0], value), b[1]+value, b[2]+1, max(b[3], value)
+
+    def flush(self, db, host, now):
+        """Write every minute before now's minute into metrics and forget it; nothing is written when none closed."""
+        current = int(now//60)
+        done = [k for k in self.buckets if k[2] < current]
+        if not done:
+            return 0
+        with db:
+            db.executemany("INSERT INTO metrics VALUES(?,?,?,?,?,?,?)",
+                           [(host, job, store.mask(label), minute, b[0], b[1]/b[2], b[3])
+                            for (job, label, minute), b in ((k, self.buckets[k]) for k in done)])
+        for k in done:
+            del self.buckets[k]
+        return len(done)
+
+
 class Collector:
     settle = .2  # seconds a step waits for the jobs it just started before moving on
 
@@ -75,6 +112,8 @@ class Collector:
         self.quiet_for, self.checked = 0.0, clock()
         self.last_beat = float("-inf")
         self.reported = {}  # masked error text -> clock time last written to the log
+        self.rollup = Rollup()
+        self.last_prune = float("-inf")
 
     def _connect(self):
         """The collector keeps one connection: opening one (and the WAL checkpoint when the last one closes) every 0.5 s
@@ -175,8 +214,15 @@ class Collector:
             if name == "exit_log":
                 rows = store.ExitRows(rows)
                 rows.exit_seen = dict(self.exit_seen)
-            store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error)
+            kind = "metric" if name in self.metric else "state"
+            store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error, kind=kind)
+            if kind == "metric" and error is None:
+                self.rollup.add(name, rows, now)
             written.append(name)
+        self.rollup.flush(db, self.host, now)
+        if now >= self.last_prune+float(lucy_config.get("history.prune_seconds")):
+            self.last_prune = now
+            store.prune(db, now)
         return written
 
     def report(self, exc):
@@ -212,9 +258,10 @@ def collect_once(names, host=None, source="reader"):
     with ThreadPoolExecutor(max_workers=7) as pool:
         futures = {n: pool.submit(_run, n, fn) for n, (fn, _) in wanted_jobs.items()}
         done = {n: f.result() for n, f in futures.items()}
+    metric = set(lucy_config.get("collector.metric") or [])
     with store.connect() as db:
         for n, (rows, error) in done.items():
-            store.write(db, host, n, rows, wanted_jobs[n][1], error, source=source)
+            store.write(db, host, n, rows, wanted_jobs[n][1], error, source=source, kind="metric" if n in metric else "state")
         return store.read(db, host, list(done))
 
 

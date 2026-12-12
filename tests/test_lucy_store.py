@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import time
@@ -197,3 +198,118 @@ class OpenIsReadOnlyTests(unittest.TestCase):
                 pass
             with store.connect() as db:
                 self.assertEqual(db.total_changes, 0)
+
+
+class HistoryTests(unittest.TestCase):
+    """state jobs keep history and row-level changes; metric jobs only feed rollups; retention prunes all three."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p = patch.dict(os.environ, HOME=self.tmp.name)
+        p.start()
+        self.addCleanup(p.stop)
+        self.db = store.open_db()
+        self.addCleanup(self.db.close)
+
+    def settings(self, **values):
+        """Override history.* keys for one test."""
+        import lucy_config
+        real = lucy_config.get
+        p = patch.object(lucy_config, "get", lambda k: values[k[8:]] if k.startswith("history.") and k[8:] in values else real(k))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_state_write_records_history_once(self):
+        db, rows = self.db, [("Port 5432", "postgres"), ("Port 8080", "python")]
+        self.assertEqual(store.write(db, "h", "network", rows, 15, kind="state"), 2)  # first reading: all added
+        self.assertEqual(store.write(db, "h", "network", rows, 15, kind="state"), 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 1)
+        topics = [r[0] for r in db.execute("SELECT topic FROM events")]
+        self.assertEqual(topics, ["state.changed.network"])
+
+    def test_changes_diff_add_remove_change(self):
+        db = self.db
+        store.write(db, "h", "j", [("a", "1"), ("b", "2")], 15, kind="state")
+        time.sleep(.01)
+        self.assertEqual(store.write(db, "h", "j", [("a", "9"), ("c", "3")], 15, kind="state"), 3)
+        got = {(r["kind"], r["label"], r["before"], r["after"])
+               for r in db.execute("SELECT * FROM changes WHERE at>(SELECT MIN(at) FROM changes)")}
+        self.assertEqual(got, {("changed", "a", "1", "9"), ("removed", "b", "2", None), ("added", "c", None, "3")})
+        payload = db.execute("SELECT payload FROM events ORDER BY id DESC LIMIT 1").fetchone()[0]
+        self.assertEqual(json.loads(payload), {"count": 3})
+
+    def test_row_key_repeats_and_wide_rows(self):
+        self.assertEqual(store.row_keys([("x", "1"), ("x", "2")]), ["x", "x#2"])
+        self.assertEqual(store.row_key(("Wi-Fi", "en0", "On", "detail")), "Wi-Fi · en0")
+        self.assertEqual(store.row_key(("solo",)), "solo")
+
+    def test_error_reading_records_no_changes(self):
+        db = self.db
+        store.write(db, "h", "j", [("a", "1")], 15, kind="state")
+        self.assertEqual(store.write(db, "h", "j", [("j", "boom")], 15, error="boom", kind="state"), 0)
+        self.assertEqual(store.write(db, "h", "j", [("j", "No visible entries")], 15, kind="state"), 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 1)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM changes WHERE kind='removed'").fetchone()[0], 0)
+        self.assertEqual(store.read(db, "h", ["j"])["j"].rows, [["j", "No visible entries"]])  # latest still updated
+
+    def test_changes_capped_per_write(self):
+        self.settings(max_changes_per_write=3)
+        db = self.db
+        store.write(db, "h", "j", [], 15, kind="state")
+        self.assertEqual(store.write(db, "h", "j", [(f"r{i}", "v") for i in range(10)], 15, kind="state"), 4)
+        rows = list(db.execute("SELECT label, after FROM changes ORDER BY rowid"))
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(tuple(rows[-1]), ("…", "7 more"))
+
+    def test_changes_are_masked(self):
+        db = self.db
+        store.write(db, "h", "j", [], 15, kind="state")
+        store.write(db, "h", "j", [("Command", "psql postgres://u:hunter2pw@h/db")], 15, kind="state")
+        text = json.dumps([list(r) for r in db.execute("SELECT * FROM changes")] + [list(r) for r in db.execute("SELECT rows FROM history")])
+        self.assertNotIn("hunter2pw", text)
+
+    def test_metric_write_keeps_no_history(self):
+        db = self.db
+        self.assertEqual(store.write(db, "h", "cpu", [("CPU", "12%")], 2, kind="metric"), 0)
+        self.assertEqual(store.write(db, "h", "cpu", [("CPU", "12%")], 2), 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM changes").fetchone()[0], 0)
+
+    def test_state_write_is_one_commit(self):
+        import sqlite3
+        store.write(self.db, "h", "j", [("a", "1")], 15, kind="state")
+        self.assertFalse(self.db.in_transaction)
+        other = sqlite3.connect(store.path())
+        try:
+            self.assertEqual([other.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("latest", "history", "changes", "events")],
+                             [1, 1, 1, 1])
+        finally:
+            other.close()
+
+    def test_rollup_flushes_closed_minutes(self):
+        from lucy_collector import Rollup
+        db, r = self.db, Rollup()
+        r.add("cpu", [("CPU", "10%")], 60.0)
+        r.add("cpu", [("CPU", "30%"), ("Load", "n/a")], 90.0)
+        r.add("cpu", [("CPU", "50%")], 125.0)
+        r.flush(db, "h", 130.0)
+        self.assertEqual([tuple(x) for x in db.execute("SELECT label, minute, min, avg, max FROM metrics")], [("CPU", 1, 10.0, 20.0, 30.0)])
+        r.flush(db, "h", 130.0)  # flushed minutes are forgotten
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM metrics").fetchone()[0], 1)
+        r.flush(db, "h", 185.0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM metrics").fetchone()[0], 2)
+
+    def test_prune_retention(self):
+        self.settings(days=1, metrics_days=1, events_keep=2)
+        db, now = self.db, time.time()
+        db.execute("INSERT INTO changes VALUES('h','j',?, 'added','a',NULL,'1')", (now-2*86400,))
+        db.execute("INSERT INTO history VALUES('h','j',?, 'x','[]',NULL)", (now-3*86400,))
+        db.execute("INSERT INTO history VALUES('h','j',?, 'y','[]',NULL)", (now-2*86400,))  # newest for (h, j): kept
+        db.execute("INSERT INTO metrics VALUES('h','cpu','CPU',?,1,1,1)", (int((now-2*86400)//60),))
+        db.execute("INSERT INTO metrics VALUES('h','cpu','CPU',?,1,1,1)", (int(now//60),))
+        for i in range(5):
+            db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (now, "t", "s", "{}"))
+        db.commit()
+        self.assertEqual(store.prune(db, now), {"history": 1, "changes": 1, "metrics": 1, "events": 3})
+        self.assertEqual(db.execute("SELECT hash FROM history").fetchall()[0][0], "y")
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM events").fetchone()[0], 2)
