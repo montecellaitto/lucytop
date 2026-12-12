@@ -246,5 +246,125 @@ class ConnectionTests(unittest.TestCase):
         self.assertTrue(all(a[1]<=b[0] for a,b in zip(spans,spans[1:])))
 
 
+class StoreBackedTests(unittest.TestCase):
+    """Task 10: connections is collected once by the collector; the pane and snapshots read the store."""
+    ROWS=[("Wi-Fi","en0","On","home · 10.0.0.5"),("Tailscale","  peer","Online","100.1.1.1"),("Outbound","app (9)","Open","1 peer")]
+
+    def setUp(self):
+        import os,tempfile
+        import lucy_store as store
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for p in (patch.dict(os.environ,HOME=tmp.name),patch.object(store,"local_host",lambda:"connhost")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_connections_job_rows_and_records(self):
+        import lucy_metrics,lucy_store as store
+        with patch.object(lc,"collect",return_value=list(self.ROWS)):
+            out=lc.connections()
+        self.assertIsInstance(out,store.Records)
+        self.assertEqual(list(out),[("Wi-Fi · en0","On"),("Tailscale · peer","Online"),("Outbound · app (9)","Open")])
+        self.assertEqual(out.records,[list(r) for r in self.ROWS])
+        self.assertEqual(lucy_metrics.JOBS[lc.connections],lc.CONF["refresh"]["interval"])
+        self.assertIn("connections",__import__("lucy_collector").default_jobs())
+        rows,extra=store.encode(out)
+        back=store.decode(rows,extra)
+        self.assertEqual([tuple(r) for r in back.records],self.ROWS)
+
+    def test_connections_job_keeps_rate_state(self):
+        counters=iter([{"9":(0,0)},{"9":(4096,0)}])
+        conns={"9":["app",[("1.2.3.4","443","TCP")]]}
+        lc._STATE.clear()
+        self.addCleanup(lc._STATE.clear)
+        with patch.object(lc,"read",return_value=""),patch.object(lc,"profile",return_value=[]),\
+             patch.object(lc,"tailscale_cli",return_value=None),patch("lucy_metrics.optional",return_value=""),\
+             patch.object(lc,"outbound",return_value=conns),patch.object(lc,"nettop_bytes",lambda text:next(counters)),\
+             patch.object(lc,"resolve",return_value={}),patch.object(lc,"sensors_probe",return_value=[]):
+            first=dict(lc.connections())
+            second=lc.connections()
+        self.assertEqual(first["Outbound · app (9)"],"Open")
+        self.assertEqual(dict(second)["Outbound · app (9)"],"Receiving")
+        self.assertIn("↓",next(r for r in second.records if r[0]=="Outbound")[3])
+
+    def test_tailscale_cli_mode_without_terminal(self):
+        # The macOS app binary acts as a CLI only when TERM is set; the login-service collector has none.
+        import os
+        seen=[]
+        def fake(*args,timeout=5,env=None,**kw):
+            seen.append(dict(os.environ,**(env or {})).get("TERM"))
+            return '{"BackendState":"Stopped"}'
+        env={k:v for k,v in os.environ.items() if k!="TERM"}
+        with patch.dict(os.environ,env,clear=True),patch("lucy_metrics.command",fake):
+            out=lc.tailscale_status("/x/Tailscale")
+        self.assertEqual(out["BackendState"],"Stopped")
+        self.assertTrue(seen and seen[0])
+
+    def _seed(self,rows=None):
+        import lucy_store as store
+        from lucy_store import Records
+        rows=rows or self.ROWS
+        with store.connect() as db:
+            store.write(db,"connhost","connections",Records([(f"{g} · {n.strip()}",s) for g,n,s,_ in rows],[list(r) for r in rows]),3,kind="state")
+
+    class Screen:
+        def __init__(s): s.text=[]
+        def erase(s): pass
+        def getmaxyx(s): return (30,100)
+        def addnstr(s,y,x,t,n,*a): s.text.append(t)
+        def chgat(s,*a): pass
+        def refresh(s): pass
+        def timeout(s,ms): pass
+        def keypad(s,on): pass
+
+    class Stop(Exception):
+        pass
+
+    def drive(self,until,keys=()):
+        import time,lucy_plane
+        screen=self.Screen()
+        queue=list(keys)
+        deadline=time.monotonic()+5
+        def read(scr):
+            if until(scr) or time.monotonic()>deadline:
+                if queue:
+                    return queue.pop(0)
+                raise self.Stop
+            time.sleep(.02)
+            return None
+        with patch.object(lc.curses,"has_colors",return_value=False),patch.object(lc.curses,"curs_set",create=True),\
+             patch.object(lc.os,"write"),patch.object(lucy_plane,"_spawn_check",return_value="spawned"):
+            with self.assertRaises(self.Stop):
+                lc.view(screen,read)
+        return screen
+
+    def test_view_reads_store_not_collect(self):
+        self._seed()
+        with patch.object(lc,"collect",side_effect=AssertionError("the view must not collect")):
+            screen=self.drive(lambda scr:any("en0" in t for t in scr.text))
+        self.assertTrue(any("en0" in t for t in screen.text))
+        self.assertFalse(any("Collection" in t and "Error" in t for t in screen.text))
+
+    def test_action_rechecks_live(self):
+        calls=[]
+        def fake_read(*args,**kw):
+            calls.append(args)
+            return {"networksetup":"Hardware Port: Wi-Fi\nDevice: en0\n"}.get(args[0],"")
+        def fake_optional(*args,**kw):
+            return "Wi-Fi Power (en0): Off" if "-getairportpower" in args else ""
+        row=("Wi-Fi","en0","On","home")
+        turn=next(run for key,_,run in lc.actions(row) if key=="w")
+        with patch.object(lc,"read",fake_read),patch("lucy_metrics.optional",fake_optional):
+            message=turn()
+        self.assertEqual(message,"Changed since last reading — refreshed")
+        self.assertFalse(any("-setairportpower" in a for a in calls))
+        # When the live state still matches, the action goes ahead.
+        def on(*args,**kw):
+            return "Wi-Fi Power (en0): On" if "-getairportpower" in args else ""
+        with patch.object(lc,"read",fake_read),patch("lucy_metrics.optional",on):
+            turn()
+        self.assertTrue(any("-setairportpower" in a for a in calls))
+
+
 if __name__ == "__main__":
     unittest.main()

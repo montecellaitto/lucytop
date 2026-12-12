@@ -128,6 +128,9 @@ def snapshot(section, fresh=False, out=None, collect=True):
     """Print the section from the collection plane. `out` receives each line (default print)."""
     import lucy_plane
     out = out or print
+    if section=="connections":
+        import lucy_connections
+        return lucy_connections.snapshot(100, fresh, out, collect)
     jobs = list(m.JOBS) if section=="all" else list(GROUPS[section])
     readings = lucy_plane.fetch(jobs, fresh=fresh, collect=collect)
     shown = [readings[j] for j in jobs if j in readings]

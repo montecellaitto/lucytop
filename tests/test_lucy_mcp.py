@@ -35,14 +35,10 @@ class McpReadTests(unittest.TestCase):
             self.assertTrue(lucy_mcp.snapshot("rm -rf").startswith("Error:"))
             run.assert_not_called()
 
-    def test_connections_snapshot_keeps_subprocess(self):
-        with mock.patch("subprocess.run", return_value=done("data")) as run:
-            self.assertEqual(lucy_mcp.snapshot("connections"), "data")
-        self.assertEqual(run.call_args.args[0], [lucy_mcp.sys.executable, str(lucy_mcp.LUCYTOP), "--snapshot", "connections"])
-
-    def test_snapshot_timeout_is_error_text(self):
+    def test_subprocess_timeout_is_error_text(self):
+        # snapshot("connections") reads the store now (McpPlaneTests); inspect still runs a bounded subprocess.
         with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("x", 1)):
-            self.assertTrue(lucy_mcp.snapshot("connections").startswith("Error:"))
+            self.assertTrue(lucy_mcp.inspect("pid:1").startswith("Error:"))
 
     def test_report_matches_title_case_insensitively(self):
         with mock.patch("lucytop.section", return_value=["a", "b"]) as sec:
@@ -367,6 +363,19 @@ class McpPlaneTests(unittest.TestCase):
             out = lucy_mcp.snapshot("resources")
         self.assertLess(time.time()-t, 2.0)
         self.assertTrue(out.startswith("Error:"))
+
+    def test_mcp_snapshot_connections_from_store(self):
+        from lucy_store import Records
+        with store.connect() as db:
+            store.write(db, "mcphost", "connections", Records([("Wi-Fi · en0", "Connected")], [["Wi-Fi", "en0", "Connected", "home"]]), 3, kind="state")
+        with mock.patch("subprocess.run") as run, mock.patch("subprocess.Popen") as popen, \
+                mock.patch.object(lucy_collector, "collect_once", side_effect=AssertionError("collected")):
+            out = lucy_mcp.snapshot("connections")
+        run.assert_not_called()
+        popen.assert_not_called()
+        self.assertTrue(out.startswith("As of"), out)
+        self.assertIn("en0", out)
+        self.assertIn("WI-FI", out)
 
     def test_report_has_live_header(self):
         with mock.patch("lucytop.section", return_value=["a", "b"]):

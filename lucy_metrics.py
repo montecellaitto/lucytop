@@ -630,3 +630,5 @@ for _name, _period in lucy_config.get("intervals.jobs").items():
         JOBS[lucy_config.resolve(_name)] = _period
     except ValueError as _exc:  # a bad personal override must not stop every pane from importing
         print(f"LucyTop: ignoring interval for {_exc}", file=sys.stderr)
+import lucy_connections  # noqa: E402  connections is a state job; its cadence is connections.yaml refresh.interval
+JOBS[lucy_connections.connections] = lucy_connections.CONF["refresh"]["interval"]

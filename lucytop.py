@@ -1356,7 +1356,7 @@ if __name__ == "__main__":
         raise SystemExit
     if args.snapshot=="connections":
         import lucy_connections
-        lucy_connections.snapshot()
+        lucy_connections.snapshot(fresh=args.fresh)
         raise SystemExit
     if args.resize_main:
         ensure_tmux_path()

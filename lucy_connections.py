@@ -26,9 +26,9 @@ GOOD, IDLE, BAD, QUIET = (set(CONF["states"][k]) for k in ("good","idle","bad","
 TAILSCALE_APP = CONF["tailscale_app"]
 
 
-def read(*args, timeout=5):
+def read(*args, timeout=5, env=None):
     from lucy_metrics import command
-    return command(*args, timeout=timeout)
+    return command(*args, timeout=timeout, env=env)
 
 
 def profile(kind):
@@ -105,6 +105,15 @@ def vpn_rows(nc_list, ifconfig):
 
 def tailscale_cli():
     return shutil.which("tailscale") or (TAILSCALE_APP if os.access(TAILSCALE_APP,os.X_OK) else None)
+
+
+def tailscale_env():
+    """The macOS app binary runs as a CLI only when TERM is set; the login-service collector has none."""
+    return {"TERM":os.environ.get("TERM") or "dumb"}
+
+
+def tailscale_status(cli):
+    return json.loads(read(cli,"status","--json",timeout=4,env=tailscale_env()))
 
 
 def tailscale_rows(status):
@@ -615,7 +624,7 @@ def collect(state=None, slow_every=CONF["refresh"]["slow_every"]):
         if not cli:
             return None
         try:
-            return json.loads(read(cli,"status","--json",timeout=4))
+            return tailscale_status(cli)
         except RuntimeError as exc:
             # Stopped or logged-out daemons may exit nonzero; still report them.
             return {"BackendState":"Stopped" if "stopped" in str(exc).lower() else "Unavailable"}
@@ -676,6 +685,17 @@ def collect(state=None, slow_every=CONF["refresh"]["slow_every"]):
         if refresh_slow:
             state["slow"],state["slow_at"]=slow,stamp
     return rows
+
+
+_STATE = {}  # outbound byte counters and the slow system_profiler cadence, kept across the collector's runs
+
+
+def connections():
+    """The collector's `connections` state job: one collect() with the module state, so outbound rates and the slow
+    groups' cadence persist inside the collector. Rows are ("group · name", state); `.records` keeps the full rows."""
+    from lucy_store import Records
+    found=collect(_STATE)
+    return Records([(f"{g} · {n.strip()}",s) for g,n,s,_ in found],[list(r) for r in found])
 
 
 def track(previous, rows, stamp):
@@ -907,9 +927,42 @@ def details(row):
     return found
 
 
+CHANGED = "Changed since last reading — refreshed"
+
+
+def live_state(row):
+    """The row's state read now with the same probes the collector uses; None when it is gone."""
+    group,name=row[0],row[1].strip()
+    if group=="Wi-Fi":
+        from lucy_metrics import optional
+        found=wifi_rows({name:"Wi-Fi"},optional("networksetup","-getairportpower",name),optional("ipconfig","getsummary",name))
+    elif group=="VPN":
+        found=vpn_rows(read("scutil","--nc","list"),read("ifconfig"))
+    elif group=="Tailscale":
+        cli=tailscale_cli()
+        try:
+            found=tailscale_rows(tailscale_status(cli)) if cli else []
+        except (RuntimeError,ValueError) as exc:
+            found=[("Tailscale",name,"Stopped" if "stopped" in str(exc).lower() else "Unavailable","")]
+    else:
+        return row[2]
+    return next((r[2] for r in found if r[1].strip()==name or group=="Tailscale" and not r[1].startswith("  ")),None)
+
+
+def rechecked(row, side, act):
+    """Wrap act so it first re-reads the live state: when it no longer matches the stored row on the side the action
+    depends on (side(state) is True for 'on'), it does nothing and says so."""
+    def run():
+        now=live_state(row)
+        if now is None or side(now)!=side(row[2]):
+            return CHANGED
+        return act()
+    return run
+
+
 def actions(row):
     """[(key, label, run)] for a row. run() performs the action and returns a message.
-    The pane asks y/n before running any of them."""
+    The pane asks y/n before running any of them. Toggles re-read the live state first (the row is a stored reading)."""
     group,name,state,_=row
     found=[]
     pid=row_pid(row)
@@ -917,22 +970,27 @@ def actions(row):
         def signal_(sig,word):
             def run():
                 import signal
+                from lucy_metrics import optional
+                if not optional("ps","-o","comm=","-p",str(pid)).strip():
+                    return CHANGED  # exited since the stored reading
                 os.kill(pid,getattr(signal,sig))
                 return f"Sent {sig} to {pid}: {word}"
             return run
         found+=[("t","Stop process",signal_("SIGTERM","asked to quit")),("k","Force kill",signal_("SIGKILL","killed"))]
     elif group=="Wi-Fi":
         turn="on" if state=="Off" else "off"
-        found.append(("w",f"Turn Wi-Fi {turn}",lambda:read("networksetup","-setairportpower",name.strip(),turn) or f"Wi-Fi turned {turn}"))
+        found.append(("w",f"Turn Wi-Fi {turn}",rechecked(row,lambda s:s!="Off",
+                      lambda:read("networksetup","-setairportpower",name.strip(),turn) or f"Wi-Fi turned {turn}")))
     elif group=="VPN" and not re.fullmatch(r"(utun|ipsec|ppp)\d+",name.strip()):
         verb="stop" if state=="Connected" else "start"
-        found.append(("v",("Disconnect" if verb=="stop" else "Connect")+" VPN",
-                      lambda:read("scutil","--nc",verb,name) or f"VPN {name}: {verb} requested"))
+        found.append(("v",("Disconnect" if verb=="stop" else "Connect")+" VPN",rechecked(row,lambda s:s=="Connected",
+                      lambda:read("scutil","--nc",verb,name) or f"VPN {name}: {verb} requested")))
     elif group=="Tailscale" and not name.startswith("  "):
         cli=tailscale_cli()
         verb="down" if state=="Running" else "up"
         if cli:
-            found.append(("u",f"Tailscale {verb}",lambda:read(cli,verb,timeout=20) or f"Tailscale {verb} done"))
+            found.append(("u",f"Tailscale {verb}",rechecked(row,lambda s:s=="Running",
+                          lambda:read(cli,verb,timeout=20,env=tailscale_env()) or f"Tailscale {verb} done")))
     def copy():
         text="\n".join(f"{k}: {v}" if k else v for k,v in details(row))
         subprocess.run(["pbcopy"],input=text,text=True,check=True)
@@ -941,9 +999,27 @@ def actions(row):
     return found
 
 
-def snapshot(width=100):
-    for kind,text in lines(collect(),[],width,True):
-        print(text)
+def stored(rows):
+    """The full (group, name, state, detail) rows behind a stored connections reading."""
+    return [tuple(r) for r in getattr(rows,"records",None) or []]
+
+
+def snapshot(width=100, fresh=False, out=None, collect=True):
+    """Print the stored connections reading with an "As of" line. Reads the store (lucy_plane.fetch), never probes
+    here beside a live collector."""
+    import lucy_plane
+    out=out or print
+    got=lucy_plane.fetch([connections],fresh=fresh,collect=collect).get(connections)
+    if got is None:
+        out("As of unknown · no readings")
+        return
+    out(f"As of {time.strftime('%H:%M:%S',time.localtime(got.collected_at))} · oldest reading {max(0,int(time.time()-got.collected_at))}s old")
+    rows=stored(got.rows)
+    if not rows:
+        out(f"Unavailable — {got.error or 'no rows'}")
+        return
+    for kind,text in lines(rows,[],width,True):
+        out(text)
 
 
 # Colour coding: (pattern, palette kind). Applied over already-drawn text, first match wins.
@@ -1003,7 +1079,13 @@ def bar(items, width):
     return text,spans
 
 
-def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval"]):
+def stale_note(samples):
+    """" · 40s old" when the stored reading is older than collector.stale_factor x its interval, else ""."""
+    age=samples.age(connections) if samples.stale(connections) else None
+    return "" if age is None else f" · {int(age)}s old" if age<60 else f" · {int(age//60)}m old"
+
+
+def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval"], samples=None):
     """Live pane. Esc/q/Backspace close the details panel, then hand focus back.
     Mouse: wheel scrolls the region under the pointer; click a row to open its
     details and actions, a heading to fold it, a summary item to jump to its group,
@@ -1056,14 +1138,13 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
         pass
     screen.keypad(False)
     screen.timeout(200)
-    pool=ThreadPoolExecutor(max_workers=1)
+    import lucy_plane
+    samples=lucy_plane.StoreSamples([connections],reader="connections") if samples is None else samples
     side=ThreadPoolExecutor(max_workers=2)  # details and actions, never blocking the sample loop
-    pending=None
-    state={}
+    seen=None              # the stored reading last shown (its rows object)
     rows,previous=[],None
     changes=deque(maxlen=40)
     stamp="sampling…"
-    due=0
     offset=0
     paused=show_all=False
     collapsed,expanded=set(),set()
@@ -1085,25 +1166,21 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
         # 1000 clicks, 1002 drags (some terminals only report wheel with it), 1006 SGR coordinates.
         os.write(1,b"\x1b[?1000h\x1b[?1002h\x1b[?1006h")
         while True:
-            now=time.monotonic()
-            if pending and pending.done():
-                try:
-                    rows=pending.result()
-                    stamp=time.strftime("%H:%M:%S")
-                    changes.extend(track(previous,rows,stamp))
-                    previous=rows
-                except Exception as exc:
-                    rows=[("Probe","Collection","Error",str(exc))]
-                pending=None
-                due=now+interval
+            samples.tick()
+            reading=samples.values.get(connections)
+            if reading is not None and reading is not seen and not paused:
+                seen=reading
+                rows=stored(reading) or [("Probe","Collection","Error","the stored reading has no rows")]
+                taken=samples.collected.get(connections)
+                stamp=time.strftime("%H:%M:%S",time.localtime(taken)) if taken else "?"
+                changes.extend(track(previous,rows,stamp))
+                previous=rows
                 if panel and not confirm and (fetch is None or fetch.done()):
                     current=next((r for r in rows if r[:2]==panel[:2]),None)
                     if current:
                         open_panel(current)
                     else:
                         message="No longer present in the latest sample"
-            if not pending and not paused and now>=due:
-                pending=pool.submit(collect,state)
             if fetch and fetch.done():
                 try:
                     found=fetch.result()
@@ -1112,14 +1189,15 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
                 fetch,fetched=None,time.strftime("%H:%M:%S")
             if job and job.done():
                 try:
-                    message="✓ "+str(job.result()).strip().splitlines()[0]
+                    said=str(job.result()).strip().splitlines()[0]
+                    message=said if said==CHANGED else "✓ "+said
                 except Exception as exc:
                     message="✗ "+(str(exc).splitlines()[0] if str(exc) else type(exc).__name__)
-                job,due=None,0
-                state["force"]=True
+                job=None
+                samples.due.clear()  # ask the collector for a new reading now
             height,width=screen.getmaxyx()
             body=(layout(rows,list(changes),width-1,show_all,collapsed,expanded) if rows
-                  else [("note","Sampling connections…",None)])
+                  else [("note",samples.rows(connections)[0][1].replace("Sampling…","Sampling connections…"),None)])
             # The details panel takes the lower part of the screen, or all of it when short.
             split=height-1
             if panel:
@@ -1147,11 +1225,12 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
                         pass
             def chip(kind):
                 return palette.get(kind,0)|curses.A_BOLD
-            live="PAUSED" if paused else ("SAMPLING" if pending else f"LIVE {interval}s")
+            live="PAUSED" if paused else ("SAMPLING" if reading is None else f"LIVE {interval}s")
             title=" ◆ CONNECTIONS "
             at(0,0,title,chip("heading"))
             x=len(title)+1
-            for text,style in ((f" {live} ",chip("idle" if paused else "good")),(f" {stamp} ",palette["gray"]),
+            old=stale_note(samples)
+            for text,style in ((f" {live} ",chip("idle" if paused else "good")),(f" {stamp}{old} ",chip("idle") if old else palette["gray"]),
                                (f" ↓{offset} " if offset else "",palette["gray"])):
                 if text:
                     at(0,x,text,style)
@@ -1307,11 +1386,11 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
                 return ""
             if key in ("a","A"):
                 show_all=not show_all
-            elif key in ("r","R"):
-                paused,due=False,0
-                state["force"]=True
+            elif key in ("r","R","f","F"):
+                paused=False
+                samples.due.clear()
             elif key==" ":
-                paused,due=not paused,0
+                paused=not paused
             elif key in ("e","E"):
                 everything={(r[0],r[1]) for r in rows}
                 expanded=set() if expanded>=everything else everything
@@ -1336,5 +1415,5 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
                 offset+={curses.KEY_PPAGE:-room,curses.KEY_NPAGE:room}.get(key,0)
     finally:
         os.write(1,b"\x1b[?1006l\x1b[?1002l\x1b[?1000l")
-        pool.shutdown(wait=False,cancel_futures=True)
+        samples.pool.shutdown(wait=False,cancel_futures=True)
         side.shutdown(wait=False,cancel_futures=True)

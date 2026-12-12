@@ -112,13 +112,10 @@ def snapshot(section: str, match: str = "", max_lines: int = 0, fresh: bool = Fa
     Reads the collection store (instant, with an "As of" age line); fresh=True re-collects (bounded wait)."""
     if section not in SECTIONS:
         return f"Error: section must be one of {', '.join(SECTIONS)}"
-    if section == "connections":
-        out = _run([sys.executable, str(LUCYTOP), "--snapshot", section], _t("snapshot"))
-    else:
-        try:
-            out = _stored_snapshot(section, fresh)
-        except Exception as exc:
-            return f"Error: {type(exc).__name__}: {exc}"
+    try:
+        out = _stored_snapshot(section, fresh)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
     return out if out.startswith("Error") else _trim(out, match, max_lines or None)
 
 

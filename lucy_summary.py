@@ -15,7 +15,7 @@ import lucy_store as store
 SPEC = lucy_config.ROOT/"config"/"summary_spec.yaml"
 TIERS = ("core", "section")
 SOURCES = ("changes", "journal")
-LATER_JOBS = ("connections", "exit_log")  # collected outside lucy_metrics.JOBS (exit_log) or from Task 10 (connections)
+LATER_JOBS = ("exit_log",)  # collected outside lucy_metrics.JOBS
 FIELDS = {"name", "tier", "priority", "jobs", "from", "since", "labels", "max_rows", "max_chars"}
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 KIND = "spec:summary"

@@ -43,7 +43,9 @@ Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives
 - Connections (T): Enter details of the selected row · Up/Down or j/k move · a show all rows (quiet ones
   are hidden) · e expand/collapse every row's details · r refresh · Space pause · g / G top / bottom · Escape back.
   In a row's details, letter keys run actions (t stop, k kill, w Wi-Fi, v VPN, u Tailscale, c copy);
-  every action asks y/n, and only dashboard_confirm can answer yes.
+  every action asks y/n, and only dashboard_confirm can answer yes. The pane shows the collector's stored reading
+  (r or f asks for a new one; "Ns old" in the title means it is stale); an action re-reads the live state first
+  and says "Changed since last reading — refreshed" without acting when the row no longer matches.
 - Logs: Tab focus Summary state / Live summary / Live stream · arrows move · Enter details · Left/Right pan · g / G top / bottom · Space hold/release the
   scroll position · q back.
 - Lucy Control (F8, three panes; q / Esc / F2 return to the Home window; confirmations are `⚠ …?`, only dashboard_confirm answers yes):

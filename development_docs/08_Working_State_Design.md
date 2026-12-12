@@ -479,6 +479,14 @@ Owner waived the stage-1 CPU gate (minimal difference); optimisation deferred to
 
 **Stage 2 (Dec 2026), summary core size (Task 4)**: scratch HOME, `python3 lucytop.py --collector once`, then `--summary build` and `python3 lucytop.py --summary core | wc -c` with the default spec (no label filters): **2894 bytes** (2839 characters with the separators between sections, ~709 tokens), within `summary.core_tokens` 1500 (6000 characters). The largest core sections are toolchains (698 of its 700 characters) and changes (797 of 800); on the first build every row is a new change.
 
+**Stage 2 (Dec 2026), Connections as a collector job (Task 10)**: scratch layout (`LUCYTOP_SOCKET=lt10conn`, scratch HOME, PATH without `claude`, test collector label, 268x52 pty client), F3 open so `connections` was watched at its 3 s cadence; after ~1.5 min warm-up, `python3 lucy_measure.py baseline --seconds 120 --socket lt10conn` (reads only `ps` and the scratch store's heartbeats). The collector was the hidden tmux `collector` window (scope `all`): the test login service had been booted out by then.
+
+```
+Dashboard+Rail CPU over 120s (socket lt10conn): 3.3%   Collector: 3.0%   Collector+Dashboard+Rail: 6.3%
+```
+
+Collector 3.0% with Connections collected inside it, against stage 1's 3.1% (B) without it; the F3 pane itself no longer probes (not counted here). The probes Connections starts (`lsof`, `nettop`, `system_profiler`, the sensor helper) are short-lived children, so they are mostly missing from this lower bound.
+
 Note: all figures are per-process `ps` CPU-time deltas. They leave out short-lived child processes that exit between the two samples (`ps`, `launchctl`, `system_profiler` and similar, started by jobs). The collector figure is therefore a lower bound, and so is stage 0's Home+Rail figure, which ran the same jobs in-process.
 
 ## 7. Constraints
