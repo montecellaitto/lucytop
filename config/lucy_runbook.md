@@ -136,7 +136,7 @@ start and on every resize, so this should be rare.
    (never in the repo's `config/`); `u` undoes the last change (refused if `settings.yaml` was edited by hand since),
    `r` returns one setting to its default. For many values or a `data/` table (service purposes, log extensions,
    Lazy's vocabulary): `F`, pick the file, `e`, edit in leaf (Ctrl-E) and save.
-2. Rows marked `[restart]` apply when the named pane restarts; the rest apply on the next read. Services & Tasks shows the
+2. Rows marked `[restart]` apply when the named process restarts (a pane, Lazy Terminal, Lucy Claude, or the collector for job intervals and most `collector.*` cadence); the rest apply on the next read. Services & Tasks shows the
    effective job cadence (watched = its interval; unwatched = max(interval, `collector.floor_seconds`)).
 3. For a prompt: Context & Prompts, pick it, `e` (a leaf pane opens; Ctrl-E there opens the editor), change the text keeping every `$placeholder` and save; `4` shows your diff against
    the repo text, `v` lists versions, `r` goes back to the repo text.

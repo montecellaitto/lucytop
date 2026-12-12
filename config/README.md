@@ -1,6 +1,6 @@
 # LucyTop configuration
 
-Edit these files to change how LucyTop behaves. Changes apply the next time a pane starts (restart LucyTop, or press the pane's restart).
+Edit these files to change how LucyTop behaves. Changes apply the next time a pane starts (restart LucyTop, or press the pane's restart). Personal overrides made in Lucy Control (F8) follow each key's `apply` flag in `schema.yaml`: `live` keys are picked up by running processes on their next read (settings.yaml is re-checked about once a second; layout shares at the next resize), `restart` keys when the process that reads them starts (the collector for `collector.*` cadence and `intervals.jobs.*`; Lazy Terminal, Lucy Claude or the Logs pane for most `limits.*`).
 
 | File | Controls |
 |---|---|

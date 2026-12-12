@@ -149,7 +149,7 @@ def test_entries_shape():
     row = rows["lucytop.yaml:collector.floor_seconds"]
     assert row["file"] == "lucytop.yaml" and row["path"] == "collector.floor_seconds"
     assert row["default"] == 300 and row["yours"] is None and row["effective"] == 300
-    assert row["editable"] and row["apply"] == "live" and row["desc"]
+    assert row["editable"] and row["apply"] == "restart" and row["desc"]  # the collector reads it at start
     assert not rows["lucytop.yaml:paths.data_dir"]["editable"]
     assert rows["lucytop.yaml:intervals.jobs.cpu"]["editable"]
     assert "data/connections.yaml" in {e["file"] for e in rows.values()}

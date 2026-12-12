@@ -76,7 +76,8 @@ def test_settings_lines_lock_uneditable():
     assert "🔒" in rows[0] and "locked" in rows[0]
     other = ctl.settings_lines(entries, 200, "paths.", 1)
     assert "🔒" in other[0] and "locked" not in other[0]
-    assert "[restart]" in ctl.settings_lines(entries, 200, "rail_min")[0]
+    assert "[restart]" in ctl.settings_lines(entries, 200, "read_pane_lines")[0]
+    assert "[restart]" not in ctl.settings_lines(entries, 200, "rail_min")[0]
 
 
 def test_services_lines_ages_and_watched():
@@ -135,14 +136,17 @@ def test_edit_flow_rejects_invalid_keeps_value():
 
 def test_restart_setting_says_so():
     c = pane("settings")
-    select(c, "ui.layout.rail_min")
+    select(c, "limits.log_lines_kept")
     c.key("e")
-    for _ in range(3):
+    for _ in range(9):
         c.key("\x7f")
-    type_in(c, "30")
+    type_in(c, "3000")
     c.key("\n")
     c.tick()
-    assert "restart the dashboard panes to apply" in c.message[0]
+    assert "restart the Logs pane to apply" in c.message[0]
+    assert ctl.restart_target({"file": "lucytop.yaml", "path": "intervals.jobs.cpu"}) == "the collector"
+    assert ctl.restart_target({"file": "lucytop.yaml", "path": "limits.read_pane_lines"}) == "Lucy Claude"
+    assert ctl.restart_target({"file": "data/connections.yaml", "path": "groups"}) == "the Connections pane"
 
 
 def test_reset_and_undo():
@@ -629,7 +633,7 @@ def test_headings_name_lucy_control():
     import lucy_control
     c = lucy_control.Control("services")
     assert c.render(10, 80)[0][0].startswith("Lucy Control · Services & Tasks")
-    assert lucy_control.restart_target({"path": "ui.control.refresh_seconds"}) == "Lucy Control"
+    assert lucy_control.restart_target({"path": "ui.control.prompts_share"}) == "Lucy Control"
     # tmux titles stay as they are, so a running Lucy Control window is found and kept on reattach
     assert lucy_control.TITLES["settings"] == "Settings     F8"
 

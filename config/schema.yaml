@@ -4,42 +4,45 @@
 # ui.panels, ui.groups, panes.*; in data/: lazy_route careful (destructive commands), connections telemetry, sharing_ports,
 # sensors and tailscale_app (privacy/safety judgements and a program path). Tools, MCP command, Claude flags, CHECKS and redaction live in code.
 # Types: strlist (list of text, replaced whole), strmap (mapping of text to text, replaced whole), regex (must compile).
-# Descriptions match config/README.md. apply: live = takes effect on the next read; restart = next pane start.
-"lucytop.yaml:collector.floor_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Cadence in seconds for unwatched state jobs", "apply": "live"}
+# Descriptions match config/README.md. apply: live = a running process picks it up on its next read (settings.yaml is
+# re-checked about once a second; layout shares at the next resize); restart = read once when the reading process starts
+# (collector.* and intervals.*: the collector; lazy.*/limits.*: Lazy Terminal, Lucy Claude or Logs; others: the panes).
+# tests/test_apply_flags.py pins representative keys to the code that reads them.
+"lucytop.yaml:collector.floor_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Cadence in seconds for unwatched state jobs", "apply": "restart"}
 "lucytop.yaml:collector.demand_ttl": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds a reader's demand for a job stays valid", "apply": "live"}
 "lucytop.yaml:collector.stale_factor": {"type": "float", "min": 1, "max": 100, "desc": "A reading older than this many times its interval counts as stale", "apply": "live"}
 "lucytop.yaml:collector.alive_age": {"type": "int", "min": 2, "max": 3600, "desc": "A collector heartbeat newer than this many seconds counts as alive", "apply": "live"}
-"lucytop.yaml:collector.beat_seconds": {"type": "int", "min": 1, "max": 60, "desc": "Seconds between collector heartbeats (keep well under alive_age)", "apply": "restart"}
+"lucytop.yaml:collector.beat_seconds": {"type": "int", "min": 1, "max": 60, "desc": "Seconds between collector heartbeats (keep well under alive_age)", "apply": "live"}
 "lucytop.yaml:collector.start_grace": {"type": "int", "min": 1, "max": 120, "desc": "Seconds a reader waits for a collector before starting one", "apply": "live"}
 "lucytop.yaml:collector.service_grace": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds readers wait on a login service that is loaded but not beating yet before starting their own collector", "apply": "live"}
 "lucytop.yaml:collector.fresh_wait": {"type": "int", "min": 1, "max": 120, "desc": "Seconds a fresh snapshot waits for a live collector's new readings before showing the stored ones", "apply": "live"}
 "lucytop.yaml:collector.idle_ttls": {"type": "int", "min": 2, "max": 100, "desc": "A non-service collector leaves after this many demand_ttl with no live viewer demand", "apply": "live"}
 "lucytop.yaml:collector.lock_retry": {"type": "int", "min": 1, "max": 300, "desc": "Seconds the waiting login service sleeps between tries for a lock", "apply": "live"}
 "lucytop.yaml:collector.call_timeout": {"type": "int", "min": 1, "max": 120, "desc": "Seconds allowed for each launchctl/systemctl call when ensuring the collector", "apply": "live"}
-"lucytop.yaml:collector.busy_timeout_ms": {"type": "int", "min": 100, "max": 60000, "desc": "Milliseconds the store waits on a locked database", "apply": "live"}
+"lucytop.yaml:collector.busy_timeout_ms": {"type": "int", "min": 100, "max": 60000, "desc": "Milliseconds the store waits on a locked database", "apply": "restart"}
 "lucytop.yaml:collector.event_bytes": {"type": "int", "min": 256, "max": 1048576, "desc": "Largest event payload kept in the events table, in bytes", "apply": "live"}
 "lucytop.yaml:collector.viewers": {"type": "choice", "choices": ["store", "local"], "desc": "Where panes read from: store (collector) or local (old per-pane sampling, rollback switch)", "apply": "restart"}
-"lucytop.yaml:intervals.default_refresh": {"type": "int", "min": 1, "max": 3600, "desc": "Default refresh interval in seconds", "apply": "restart"}
+"lucytop.yaml:intervals.default_refresh": {"type": "int", "min": 1, "max": 3600, "desc": "Default refresh interval in seconds (single-pane mode)", "apply": "restart"}
 "lucytop.yaml:intervals.jobs.*": {"type": "int", "min": 1, "max": 86400, "desc": "Refresh interval in seconds for this job", "apply": "restart"}
-"lucytop.yaml:ui.layout.rail_min": {"type": "int", "min": 10, "max": 80, "desc": "Minimum rail width in columns", "apply": "restart"}
-"lucytop.yaml:ui.layout.lazy_share": {"type": "float", "min": 0.05, "max": 0.9, "desc": "Share of the screen height given to Lazy Terminal", "apply": "restart"}
-"lucytop.yaml:ui.layout.logs_share": {"type": "float", "min": 0.02, "max": 0.5, "desc": "Share of the screen height given to the logs strip", "apply": "restart"}
+"lucytop.yaml:ui.layout.rail_min": {"type": "int", "min": 10, "max": 80, "desc": "Minimum rail width in columns (applies at the next resize)", "apply": "live"}
+"lucytop.yaml:ui.layout.lazy_share": {"type": "float", "min": 0.05, "max": 0.9, "desc": "Share of the screen width given to Lazy Terminal (applies at the next resize)", "apply": "live"}
+"lucytop.yaml:ui.layout.logs_share": {"type": "float", "min": 0.02, "max": 0.5, "desc": "Share of the screen width given to the Logs pane (applies at the next resize)", "apply": "live"}
 "lucytop.yaml:ui.control.prompts_share": {"type": "float", "min": 0.2, "max": 0.8, "desc": "Share of the Lucy Control window width given to Context & Prompts", "apply": "restart"}
-"lucytop.yaml:ui.control.refresh_seconds": {"type": "int", "min": 1, "max": 300, "desc": "Seconds between Services & Tasks refreshes", "apply": "restart"}
-"lucytop.yaml:ui.control.service_seconds": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds between Services & Tasks launchctl/systemctl checks (f and on/off check at once)", "apply": "restart"}
+"lucytop.yaml:ui.control.refresh_seconds": {"type": "int", "min": 1, "max": 300, "desc": "Seconds between Services & Tasks refreshes", "apply": "live"}
+"lucytop.yaml:ui.control.service_seconds": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds between Services & Tasks launchctl/systemctl checks (f and on/off check at once)", "apply": "live"}
 "lucytop.yaml:ui.control.editor": {"type": "choice", "choices": ["nano", "vim", "code", "subl", "emacs"], "desc": "Editor leaf opens with Ctrl-E when you press e on a prompt or a config file ($VISUAL/$EDITOR win when one of these)", "apply": "live"}
 "lucytop.yaml:ui.order": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "length": 7, "desc": "Order of the seven dashboard panels (each index 0-6 once)", "apply": "restart"}
 "lucytop.yaml:ui.rail": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "max_length": 7, "desc": "Panel indexes shown in the rail", "apply": "restart"}
 "lucytop.yaml:ui.center": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "max_length": 7, "desc": "Panel indexes shown in the center", "apply": "restart"}
 "lucytop.yaml:lazy.timeouts.*": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds Lazy allows for one Claude call or a whole request", "apply": "restart"}
-"lucytop.yaml:lazy.context.keep_hours": {"type": "int", "min": 1, "max": 168, "desc": "Hours Lazy keeps context", "apply": "restart"}
-"lucytop.yaml:lazy.context.question_minutes": {"type": "int", "min": 1, "max": 1440, "desc": "Minutes a pending question stays valid", "apply": "restart"}
-"lucytop.yaml:lazy.context.selection_minutes": {"type": "int", "min": 1, "max": 1440, "desc": "Minutes a selection stays valid", "apply": "restart"}
-"lucytop.yaml:lazy.models.*": {"type": "str", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,63}$", "desc": "Claude model name (alias or full id) for this Lazy role; letters, digits and . _ : [ ] - only, never starting with -", "apply": "restart"}
+"lucytop.yaml:lazy.context.keep_hours": {"type": "int", "min": 1, "max": 168, "desc": "Hours Lazy keeps context", "apply": "live"}
+"lucytop.yaml:lazy.context.question_minutes": {"type": "int", "min": 1, "max": 1440, "desc": "Minutes a pending question stays valid", "apply": "live"}
+"lucytop.yaml:lazy.context.selection_minutes": {"type": "int", "min": 1, "max": 1440, "desc": "Minutes a selection stays valid", "apply": "live"}
+"lucytop.yaml:lazy.models.*": {"type": "str", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,63}$", "desc": "Claude model name (alias or full id) for this Lazy role; letters, digits and . _ : [ ] - only, never starting with -", "apply": "live"}
 "lucytop.yaml:lazy.approve_delay": {"type": "float", "min": 0, "max": 5, "desc": "Seconds Lazy waits before an approval keypress counts", "apply": "restart"}
-"lucytop.yaml:limits.log_line": {"type": "int", "min": 100, "max": 100000, "desc": "Characters kept per Lazy Terminal log line", "apply": "restart"}
-"lucytop.yaml:limits.run_logs_kept": {"type": "int", "min": 1, "max": 1000, "desc": "Lazy Terminal command run logs kept (older ones are deleted)", "apply": "restart"}
-"lucytop.yaml:limits.sample": {"type": "int", "min": 100, "max": 100000, "desc": "Characters of command output or check results sent to the Lazy agent; catalog examples kept", "apply": "restart"}
+"lucytop.yaml:limits.log_line": {"type": "int", "min": 100, "max": 100000, "desc": "Characters kept per Lazy Terminal log line", "apply": "live"}
+"lucytop.yaml:limits.run_logs_kept": {"type": "int", "min": 1, "max": 1000, "desc": "Lazy Terminal command run logs kept (older ones are deleted)", "apply": "live"}
+"lucytop.yaml:limits.sample": {"type": "int", "min": 100, "max": 100000, "desc": "Characters of command output or check results sent to the Lazy agent; catalog examples kept", "apply": "live"}
 "lucytop.yaml:limits.feed_tail": {"type": "int", "min": 1, "max": 1000, "desc": "Lines of the activity log shown when the Lazy feed pane starts", "apply": "restart"}
 "lucytop.yaml:limits.lazy_context": {"type": "int", "min": 200, "max": 100000, "desc": "Characters of Lazy context handed to Lucy Claude and kept in the hand-off note", "apply": "restart"}
 "lucytop.yaml:limits.checks_per_round": {"type": "int", "min": 1, "max": 20, "desc": "Read-only checks the Lazy agent may ask for in one round", "apply": "restart"}
@@ -63,5 +66,5 @@
 "data/services.yaml:purposes": {"type": "strmap", "desc": "Service label to what it does", "apply": "restart"}
 "data/services.yaml:programs": {"type": "strmap", "desc": "Program name to what it does", "apply": "restart"}
 "data/system_logs.yaml:excluded": {"type": "strlist", "max_length": 500, "desc": "Log folder or file names the Logs pane skips", "apply": "restart"}
-"data/system_logs.yaml:excluded_prefixes": {"type": "strlist", "max_length": 500, "desc": "Name prefixes System Logs skips", "apply": "restart"}
+"data/system_logs.yaml:excluded_prefixes": {"type": "strlist", "max_length": 500, "desc": "Name prefixes the Logs pane skips", "apply": "restart"}
 "data/system_logs.yaml:extensions": {"type": "strlist", "max_length": 100, "desc": "File extensions the Logs pane reads", "apply": "restart"}

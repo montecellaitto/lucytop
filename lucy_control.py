@@ -65,9 +65,17 @@ def visible(entries,filter=""):
     return sorted(found,key=lambda e:not e["editable"])   # editable first, file order kept
 
 
+RESTART_TARGETS=[("lucytop.yaml","collector.","the collector"),("lucytop.yaml","intervals.jobs.","the collector"),
+                 ("lucytop.yaml","lazy.","Lazy Terminal"),("lucytop.yaml","ui.control","Lucy Control"),
+                 ("lucytop.yaml","limits.read_pane_lines","Lucy Claude"),("lucytop.yaml","limits.log_lines_kept","the Logs pane"),
+                 ("lucytop.yaml","limits.","Lazy Terminal"),("data/system_logs.yaml","","the Logs pane"),
+                 ("data/connections.yaml","","the Connections pane"),("data/lazy_route.yaml","","Lazy Terminal")]
+
+
 def restart_target(entry):
-    path=entry["path"]
-    return "Lazy Terminal" if path.startswith("lazy.") else "Lucy Control" if path.startswith("ui.control") else "the dashboard panes"
+    """Which process reads a restart setting once at its start (see config/schema.yaml)."""
+    path,name=entry["path"],entry.get("file") or entry.get("key","lucytop.yaml:").partition(":")[0] or "lucytop.yaml"
+    return next((what for file,prefix,what in RESTART_TARGETS if name==file and path.startswith(prefix)),"the dashboard panes")
 
 
 def settings_lines(entries,width,filter="",selected=0):
