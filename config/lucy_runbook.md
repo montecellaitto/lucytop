@@ -64,10 +64,14 @@ Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives
     (`<data folder>/config_edit/<file>`), F goes back to keys. Each save is checked as a batch (schema + locked keys): a locked change, a new key or a removed
     locked key refuses everything (red, copy kept); deleting an editable key resets it to default; lists and mappings
     are replaced whole. Locked in data/: lazy_route `careful`, connections `telemetry`, `sharing_ports`, `sensors`, `tailscale_app`.
-  - Services & Tasks: o collector on/off (off asks; shows "working…") · f refresh now.
+  - Services & Tasks: Up/Down select a row (Collector, Summary, Store, Claude Code access; past them the jobs scroll) · o on/off on Collector (off asks; shows "working…")
+    or on Claude Code access (asks `⚠ Turn on/off read-only LucyTop access for Claude Code?`) · b rebuild the summary now · p prune the store (asks `⚠ Prune history older than retention?`) · f refresh now.
+    Summary shows the core's size against `summary.core_tokens` and the age of the last build; Store the file size and the history/changes/metrics row counts.
   - Context & Prompts: Up/Down select prompt · Enter or 1 effective · 2 base · 3 yours · 4 diff (all in leaf, read-only) · e edit ·
     r reset yours (asks) · v versions (Enter views, r restores) · PgUp/PgDn scroll. A prompt must keep the same $placeholders.
     Prompts are `config/prompts/*.md` (optional front matter `description`, `meta: true`); yours are `<data folder>/prompts/<name>.md`.
+    `summary_spec` (after the prompts) is the state summary spec: base `config/summary_spec.yaml`, yours `<data folder>/knowledge/summary_spec.yaml`;
+    a save goes through `lucy_summary.save_spec` (an unknown job or a core over budget is refused in red and nothing is saved); v/r use its `spec:summary` versions; r resets to the repo default.
   - Meta Prompter (under Context & Prompts: Drafts, Meta prompts, Recent): Up/Down item · n ask Lucy Claude · Control (type the request, Enter sends, Esc cancels) ·
     Enter view (a draft's diff, in leaf) · a apply · x reject (both ask `⚠ …?`) · e edit the draft or a meta prompt. n types only into the pane titled `Lucy Claude · Control`, only when it is alive,
     started by its real launcher and not waiting on a question; otherwise "not open — reopening; press n again" (the request is kept) or "waiting for an answer". A draft whose target changed is refused at

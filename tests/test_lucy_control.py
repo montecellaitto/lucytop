@@ -1148,3 +1148,137 @@ def test_recent_age_counts_from_the_decision():
     rows = ctl.meta_lines(c.data, 140, -1, now=d.created+7200+120)
     row = next(t for t, s, i in rows if "old one" in t)
     assert row.rstrip().endswith("2m")
+
+
+# ---- Task 8: the summary spec, the store and Claude Code access
+import lucy_access
+import lucy_summary
+
+SPEC_DOC = "summary_spec"
+
+
+def spec_variant(rows):
+    text = lucy_summary.SPEC.read_text()
+    out = text.replace("max_rows: 8,  max_chars: 500}", f"max_rows: {rows},  max_chars: 500}}", 1)
+    assert out != text
+    return out
+
+
+def test_context_lists_summary_spec(leaf):
+    c = prompts_pane(SPEC_DOC)
+    assert c.names[-1] == SPEC_DOC and c.names[:-1] == sorted(c.names[:-1])
+    assert lucy_settings.doc_kind(SPEC_DOC) == "spec" and lucy_settings.doc_kind("lazy_agent") == "prompt"
+    assert c.layers[SPEC_DOC]["base"] == lucy_summary.SPEC.read_text() and c.layers[SPEC_DOC]["yours"] is None
+    c.key("\n")
+    c.run_leaf_job(Screen())
+    run, = leaf.runs()
+    assert run["mode"] == 0o400 and "```yaml" in run["text"] and "sections:" in run["text"]
+
+
+def test_spec_edit_saves_through_save_spec(leaf):
+    leaf.plan(writes=[spec_variant(7)])
+    c = prompts_pane(SPEC_DOC)
+    c.key("e")
+    c.run_leaf_job(Screen())
+    run, = leaf.runs()
+    assert run["argv"][-1].endswith(".yaml") and run["text"] == lucy_summary.SPEC.read_text()
+    assert lucy_summary.spec_path().read_text() == spec_variant(7)
+    assert c.message == (f"saved v1 · {SPEC_DOC}", False)
+
+
+def test_spec_save_invalid_keeps_file(leaf):
+    lucy_summary.save_spec(spec_variant(7))
+    bad = spec_variant(7).replace("jobs: [hardware]", "jobs: [nosuchjob]", 1)
+    leaf.plan(writes=[bad])
+    c = prompts_pane(SPEC_DOC)
+    c.key("e")
+    c.run_leaf_job(Screen())
+    assert "unknown job nosuchjob" in c.message[0] and c.message[1] and ctl.KEPT in c.message[0]
+    assert lucy_summary.spec_path().read_text() == spec_variant(7)
+    assert len(lucy_settings.doc_versions(SPEC_DOC)) == 1
+
+
+def test_spec_restore_version():
+    lucy_summary.save_spec(spec_variant(7))
+    lucy_summary.save_spec(spec_variant(6))
+    c = pane("prompts")
+    c.sel = c.names.index(SPEC_DOC)
+    c.tick(); c.tick()
+    c.key("v")
+    c.tick()
+    assert [v["active"] for v in c.versions] == [True, False]
+    c.key("j")
+    c.key("r")
+    c.tick()
+    assert lucy_summary.spec_path().read_text() == spec_variant(7)
+    c.layers.clear(); c.tick(); c.tick()
+    c.key("r")
+    assert lucy_mcp.CONFIRMING.search(c.confirm[0])
+    c.key("y")
+    c.tick()
+    assert not lucy_summary.spec_path().exists()
+    assert lucy_settings.doc_versions(SPEC_DOC)[-1]["text"] == ""
+
+
+def services_pane(monkeypatch, status=None):
+    monkeypatch.setattr(lucy_access, "status", lambda: status or {"cli": False, "server": False, "hook": False})
+    monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
+    return pane("services")
+
+
+def test_services_rows_summary_store_access(monkeypatch):
+    c = services_pane(monkeypatch)
+    text = "\n".join(t for t, s in c.render(30, 140))
+    assert "Summary" in text and "not built yet" in text
+    assert "Store" in text and "Claude Code access" in text and "off" in text
+    lucy_summary.build()
+    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": True, "server": True, "hook": True})
+    c.due = c.check_due = 0.0
+    c.tick(); c.tick()
+    text = "\n".join(t for t, s in c.render(30, 140))
+    assert "core" in text and "/1500 tokens" in text and "built" in text
+    assert "history 0" in text and "changes" in text and "metrics" in text
+    assert "Claude Code access  on" in text
+
+
+def test_access_toggle_confirms(monkeypatch):
+    calls = []
+    monkeypatch.setattr(lucy_access, "on", lambda: calls.append("on") or lucy_access.NOT_FOUND)
+    monkeypatch.setattr(lucy_access, "off", lambda: calls.append("off") or "off done")
+    c = services_pane(monkeypatch)
+    for _ in range(3):
+        c.key("j")
+    c.key("o")
+    assert c.confirm[0].startswith("⚠ Turn on read-only LucyTop access for Claude Code?")
+    assert lucy_mcp.CONFIRMING.search(c.confirm[0]) and calls == []
+    c.key("y")
+    c.tick()
+    assert calls == ["on"] and c.message[0] == lucy_access.NOT_FOUND
+    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": True, "server": True, "hook": True})
+    c.tick()   # results read before the patch swap in first
+    c.due = c.check_due = 0.0
+    c.tick(); c.tick()
+    c.key("o")
+    assert c.confirm[0].startswith("⚠ Turn off read-only LucyTop access for Claude Code?")
+    c.key("n")
+    assert calls == ["on"]
+
+
+def test_prune_confirms(monkeypatch):
+    calls = []
+    real = lucy_store.prune
+    monkeypatch.setattr(lucy_store, "prune", lambda db, now: calls.append(now) or real(db, now))
+    c = services_pane(monkeypatch)
+    c.key("p")
+    assert c.confirm[0].startswith("⚠ Prune history older than retention?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
+    assert calls == []
+    c.key("y")
+    c.tick()
+    assert len(calls) == 1 and "history 0" in c.message[0]
+
+
+def test_rebuild_summary_on_the_pool(monkeypatch):
+    c = services_pane(monkeypatch)
+    c.key("b")
+    c.tick()
+    assert lucy_summary.core() is not None and "rebuilt" in c.message[0]

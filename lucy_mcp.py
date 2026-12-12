@@ -614,7 +614,8 @@ def propose(kind: str, target: str, text: str, why: str):
     """Draft a change for the owner to review in the Meta Prompter; nothing changes until they apply it there.
     kind: "prompt" (target a prompt name, text the whole new body with the same $placeholders), "setting"
     (target "<file>:<dotted.path>" as setting() takes, text the value) or "file" (target a config file such as
-    "lucytop.yaml" or "data/services.yaml", text the whole effective YAML). why: one line on what it is for.
+    "lucytop.yaml" or "data/services.yaml", text the whole effective YAML) or "spec" (target "summary", text the whole
+    summary spec YAML, validated as lucytop.py --summary validate does). why: one line on what it is for.
     Checked now as an apply would be (schema, locked keys, placeholders, YAML). Returns the draft id or the reason."""
     import lucy_drafts
     try:
@@ -639,7 +640,8 @@ def drafts():
 def current(kind: str, target: str):
     """The current effective text of a draft target, read-only and masked: what propose() drafts against (your
     personal override wins over the repo base). kind and target as propose() takes them: "prompt" (a prompt name),
-    "setting" ("<file>:<dotted.path>", editable keys only) or "file" (e.g. "lucytop.yaml"). Read this, then propose()."""
+    "setting" ("<file>:<dotted.path>", editable keys only), "file" (e.g. "lucytop.yaml") or "spec" ("summary": the
+    summary spec in use). Read this, then propose()."""
     import lucy_drafts
     import lucy_settings
     import lucy_store

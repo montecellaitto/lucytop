@@ -369,9 +369,80 @@ def check_value(key, value):
     return validate(key, value)
 
 
+SPEC_DOC = "summary_spec"   # the summary spec's name in Context & Prompts (after the prompts)
+SPEC_TARGET = "summary"     # its draft target (kind "spec")
+
+
+def doc_kind(name):
+    """What a Context & Prompts entry is: "spec" (the summary spec, saved through lucy_summary) or "prompt"."""
+    return "spec" if name == SPEC_DOC else "prompt"
+
+
+def spec_layers():
+    """The summary spec as Context & Prompts shows it: base (config/summary_spec.yaml), yours (the personal copy in
+    <data folder>/knowledge/, or None) and effective (yours when it reads and passes the schema, as load_spec)."""
+    import lucy_summary
+    base = lucy_summary.SPEC.read_text(encoding="utf-8")
+    try:
+        yours = lucy_summary.spec_path().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        yours = None
+    effective = base
+    if yours is not None:
+        try:
+            effective = base if lucy_summary._schema(lucy_summary._parse(yours)) else yours
+        except (ValueError, yaml.YAMLError):
+            pass
+    return {"base": base, "yours": yours, "effective": effective}
+
+
+def spec_versions():
+    import lucy_summary
+    with lucy_store.connect() as db:
+        rows = db.execute("SELECT version, created, body, active, metrics FROM versions WHERE kind=? ORDER BY rowid", (lucy_summary.KIND,))
+        return [{"version": r["version"], "created": r["created"], "text": r["body"], "active": bool(r["active"]),
+                 "redacted": bool(json.loads(r["metrics"]).get("redacted")) if r["metrics"] else False} for r in rows]
+
+
+def check_spec(target, text):
+    """Raise ValueError unless text may replace the summary spec (parse + lucy_summary.validate_spec). Writes nothing."""
+    import lucy_summary
+    if target != SPEC_TARGET:
+        raise ValueError(f"unknown spec: {target!r} (the summary spec is target {SPEC_TARGET!r})")
+    lucy_summary._check_text(text)
+
+
+def doc_layers(name):
+    return spec_layers() if doc_kind(name) == "spec" else lucy_config.prompt_layers(name)
+
+
+def set_doc(name, text):
+    """Save a Context & Prompts entry: the summary spec through lucy_summary.save_spec (validated, versioned), a prompt
+    through set_prompt."""
+    if doc_kind(name) == "spec":
+        import lucy_summary
+        return lucy_summary.save_spec(text)
+    return set_prompt(name, text)
+
+
+def reset_doc(name):
+    if doc_kind(name) == "spec":
+        import lucy_summary
+        return lucy_summary.reset_spec()
+    return reset_prompt(name)
+
+
+def doc_versions(name):
+    return spec_versions() if doc_kind(name) == "spec" else prompt_versions(name)
+
+
 def target_text(kind, target):
     """The current effective text of a draft target: a prompt's body, a setting's value (text as-is, anything else
-    as JSON with sorted keys) or a config file's effective YAML (file_text)."""
+    as JSON with sorted keys), a config file's effective YAML (file_text) or the effective summary spec."""
+    if kind == "spec":
+        if target != SPEC_TARGET:
+            raise ValueError(f"unknown spec: {target!r} (the summary spec is target {SPEC_TARGET!r})")
+        return spec_layers()["effective"]
     if kind == "prompt":
         _check_prompt_name(target)
         return lucy_config.prompt_layers(target)["effective"]

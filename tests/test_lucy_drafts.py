@@ -284,3 +284,20 @@ def test_decided_reports_when_decided():
     (status, draft, when), = lucy_drafts.decided()
     assert status == "rejected" and draft.id == d.id
     assert when == os.stat(folder("rejected", f"{d.id}.md")).st_mtime
+
+
+def test_spec_draft_applies_through_save_spec():
+    import lucy_mcp
+    import lucy_summary
+    base = lucy_summary.SPEC.read_text()
+    mine = base.replace("max_rows: 8,  max_chars: 500}", "max_rows: 7,  max_chars: 500}", 1)
+    assert "spec" in lucy_drafts.KINDS
+    assert "sections:" in lucy_mcp.current("spec", "summary")
+    with pytest.raises(ValueError, match="unknown job"):
+        lucy_drafts.create("spec", "summary", base.replace("jobs: [hardware]", "jobs: [nosuchjob]", 1), "bad")
+    d = lucy_drafts.create("spec", "summary", mine, "fewer identity rows")
+    assert "max_rows: 7" in lucy_drafts.diff(d)
+    lucy_drafts.apply(d.id)
+    assert lucy_summary.spec_path().read_text() == mine
+    with lucy_store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM versions WHERE kind='spec:summary'").fetchone()[0] == 1

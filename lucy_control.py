@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+import lucy_access
 import lucy_config
 import lucy_drafts
 import lucy_layout
@@ -27,17 +28,18 @@ import lucy_secrets
 import lucy_service
 import lucy_settings
 import lucy_store
+import lucy_summary
 
 TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","meta":"Meta Prompter"}
 HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit · r reset · u undo · / filter · Esc clear · F files · q back",
        "files":"↑↓ file · Enter view · e edit the whole file · F keys · q back",
-       "services":"↑↓ scroll · o collector on/off · f refresh now · q back",
-       "prompts":"↑↓ prompt · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
+       "services":"↑↓ row · o on/off (Collector, Claude Code access) · b rebuild summary · p prune store · f refresh now · q back",
+       "prompts":"↑↓ prompt or spec · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
        "versions":"↑↓ version · Enter view · r restore · q back",
        "meta":"↑↓ item · n ask Lucy · Enter view in leaf · a apply · x reject · e edit draft · q back"}
 NO_LEAF={"settings":"↑↓ move · Enter/= quick edit · e edit file ($EDITOR) · r reset · u undo · / filter · Esc clear · F files · q back",
          "files":"↑↓ file · e edit the whole file ($EDITOR) · F keys · q back",
-         "prompts":"↑↓ prompt · 1 effective 2 base 3 yours 4 diff · e edit ($EDITOR) · r reset · v versions · q back",
+         "prompts":"↑↓ prompt or spec · 1 effective 2 base 3 yours 4 diff · e edit ($EDITOR) · r reset · v versions · q back",
          "versions":"↑↓ version · Enter/r restore · q back",
          "meta":"↑↓ item · n ask Lucy · Enter view ($EDITOR) · a apply · x reject · e edit draft ($EDITOR) · q back"}
 NOT_OPEN=f"{lucy_panes.CONTROL_NAME} is not open — reopening; press n again"
@@ -50,6 +52,7 @@ QUESTION=re.compile(r"Do you want to|❯\s*\d+\.")
 QUESTION_LINES=15   # last non-blank lines of the Lucy Claude · Control pane checked for one
 RECENT=10   # applied or rejected drafts listed under Recent
 UNSEEN=object()   # no event id read yet
+MANAGED=("collector","summary","store","access")   # the Services & Tasks rows ↑↓ selects (o acts on collector and access)
 EDITORS=("nano","vim","code","subl","emacs")   # what leaf --editor accepts
 KEPT="unsaved copy kept in"                   # in run_leaf's message whenever the working copy must stay
 
@@ -156,6 +159,44 @@ def services_lines(status,readings,watched,width,jobs=None,metric=(),floor=None,
         flags=("  ● watched" if name in watched else "")+("  ✗ error" if reading is not None and reading.error else "")
         out.append(lucy_layout.fit(f"  {name:<20} every {text:<13} last {last}{flags}",width))
     return [lucy_layout.fit(line,width) for line in out]
+
+
+def size_text(size):
+    for unit in ("B","KB","MB","GB"):
+        if size<1024 or unit=="GB":
+            return f"{size:.0f} {unit}" if unit=="B" else f"{size:.1f} {unit}"
+        size/=1024
+
+
+def access_state(status):
+    """on, off or partly on, from lucy_access.status(): on when the MCP server and the SessionStart hook are both there."""
+    if status is None:
+        return "checking…"
+    both,either=status.get("server") and status.get("hook"),status.get("server") or status.get("hook")
+    state="on" if both else "partly on ("+("MCP server" if status.get("server") else "SessionStart hook")+" only)" if either else "off"
+    return state+("" if status.get("cli") else " · Claude Code CLI not found")
+
+
+def manage_lines(extra,width,now=None):
+    """The Summary, Store and Claude Code access rows (extra: load_rows() results merged; a missing key is loading)."""
+    now=time.time() if now is None else now
+    s,st=extra.get("summary"),extra.get("store")
+    if s is None:
+        summary="checking…"
+    elif not s.get("built"):
+        summary="not built yet · b builds it"
+    else:
+        tokens=s["chars"]//4
+        summary=(f"core {s['chars']} chars ~{tokens}/{s['budget']} tokens"+(" · over budget" if tokens>s["budget"] else "")
+                 +f" · built {age_text(now-s['built'])} ago")
+    if st is None:
+        store="checking…"
+    elif not st.get("exists"):
+        store="not created yet"
+    else:
+        store=f"{size_text(st['size'])} · "+" · ".join(f"{t} {st['rows'].get(t,'?')}" for t in ("history","changes","metrics"))
+    return [lucy_layout.fit(line,width) for line in (f"Summary    {summary}",f"Store      {store}",
+                                                     f"Claude Code access  {access_state(extra.get('access'))}")]
 
 
 def prompt_lines(name,layers,mode,width):
@@ -279,6 +320,8 @@ def edit_copy_path(kind,name):
         if name not in lucy_settings.file_names():
             raise ValueError(f"unknown config file: {name}")
         return lucy_config.data_dir()/"config_edit"/name
+    if lucy_settings.doc_kind(name)=="spec":
+        return lucy_config.data_dir()/"config_edit"/f"{name}.yaml"
     return lucy_config.data_dir()/"prompts"/"edit"/f"{name}.md"
 
 
@@ -301,13 +344,13 @@ def save_text(kind,name,text):
         if not out["changed"]:
             return "no change"
         return f"saved v{out['version']} · {name}: "+", ".join(out["changed"][:4])+(" …" if len(out["changed"])>4 else "")
-    start=lucy_config.prompt_layers(name)["effective"]
+    start=lucy_settings.doc_layers(name)["effective"]
     if text.endswith("\n") and not start.endswith("\n"):
         text=text[:-1]
     if text==start:
         return "no change"
-    lucy_settings.set_prompt(name,text)
-    return f"saved v{len(lucy_settings.prompt_versions(name))} · {name}"
+    lucy_settings.set_doc(name,text)   # the summary spec through lucy_summary.save_spec, a prompt through set_prompt
+    return f"saved v{len(lucy_settings.doc_versions(name))} · {name}"
 
 
 SAVE_WAIT=5.0   # most seconds run_leaf waits, after leaf exits, for a save still running on the watcher
@@ -472,6 +515,8 @@ class Control:
         self.data=None          # Meta Prompter: {"drafts", "metas", "recent", "event"}
         self.seen=UNSEEN        # Meta Prompter, Context & Prompts: newest draft/settings event id shown (None: no events)
         self.request=None       # Meta Prompter: a request not yet typed into Lucy Claude · Control, kept for retry
+        self.extra={}           # Services & Tasks: the Summary, Store and Claude Code access rows (load_rows)
+        self.row=0              # Services & Tasks: the selected MANAGED row
 
     def close(self):
         self.pool.shutdown(wait=False,cancel_futures=True)
@@ -513,12 +558,14 @@ class Control:
                 self.due=float("inf")
                 if check:
                     self.check_due=now+float(lucy_config.get("ui.control.service_seconds"))
+                # ~/.claude.json can be several MB: access is read on the launchctl cadence only
+                self.submit("rows",lambda access=check:load_rows(access),self._rows)
         elif self.kind=="prompts":
-            if self.need and self.submit("load",prompt_names,self._names):
+            if self.need and self.submit("load",doc_names,self._names):
                 self.need=False
             name=self.name()
             if name and name not in self.layers and now>=self.retry.get(name,0.0):
-                self.submit("layers",lambda n=name:(n,lucy_config.prompt_layers(n)),self._layers)
+                self.submit("layers",lambda n=name:(n,lucy_settings.doc_layers(n)),self._layers)
             if now>=self.due and self.submit("events",change_event,self._prompt_events):
                 self.due=float("inf")
         elif self.kind=="meta":
@@ -542,6 +589,12 @@ class Control:
             self.message=(f"Unavailable: {error}",True)
         else:
             self.snap,self.loaded=result,result["status"].get("loaded")
+
+    def _rows(self,result,error):
+        if error:
+            self.message=(f"Unavailable: {error}",True)
+        else:
+            self.extra.update(result)
 
     def _meta(self,result,error):
         self.due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
@@ -742,9 +795,31 @@ class Control:
         self.submit("work",lambda:lucy_settings.set_value(entry["key"],text),done)
 
     def on_services(self,key):
-        if key in UP+DOWN+(curses.KEY_PPAGE,curses.KEY_NPAGE,curses.KEY_HOME):
+        if key in DOWN and self.row<len(MANAGED)-1:
+            self.row+=1
+        elif key in UP and self.scroll==0:
+            self.row=max(0,self.row-1)
+        elif key in UP+DOWN+(curses.KEY_PPAGE,curses.KEY_NPAGE,curses.KEY_HOME):   # past the rows: the job list scrolls
             step=1 if key in DOWN else -1 if key in UP else self.rows if key==curses.KEY_NPAGE else -self.rows
             self.scroll=0 if key==curses.KEY_HOME else max(0,self.scroll+step)
+            if key==curses.KEY_HOME:
+                self.row=0
+        elif key=="o" and MANAGED[self.row]=="access":
+            status=self.extra.get("access")
+            if status is None:
+                self.message=("still loading…",False)
+            else:
+                on=bool(status.get("server") and status.get("hook"))
+                fn,verb=(lucy_access.off,"off") if on else (lucy_access.on,"on")
+                self.confirm=(f"⚠ Turn {verb} read-only LucyTop access for Claude Code?  Y yes · any other key cancels",
+                              lambda:self.work(fn,self._finished(),f"working… (turning Claude Code access {verb})"))
+        elif key=="o" and MANAGED[self.row]!="collector":
+            self.message=("o acts on Collector and Claude Code access; b rebuilds the summary, p prunes the store",False)
+        elif key=="b":
+            self.work(_rebuild,self._finished(),"rebuilding the summary…")
+        elif key=="p":
+            self.confirm=("⚠ Prune history older than retention?  Y yes · any other key cancels",
+                          lambda:self.work(_prune,self._finished(),"pruning the store…"))
         elif key=="o":
             status=(self.snap or {}).get("status")
             if status is None:
@@ -776,14 +851,15 @@ class Control:
             self.start_edit("prompt",self.name())
         elif key=="r" and self.name():
             name=self.name()
+            what=f"{name} to the repo default" if lucy_settings.doc_kind(name)=="spec" else f"{name} prompt"
             if (self.layers.get(name) or {}).get("yours") is None:
                 self.message=(f"{name} has no personal override",False)
             else:
-                self.confirm=(f"⚠ Reset your {name} prompt?  Y yes · any other key cancels",
+                self.confirm=(f"⚠ Reset your {what}?  Y yes · any other key cancels",
                               lambda:self.work(lambda:_reset_prompt(name),self._prompt_done(name)))
         elif key=="v" and self.name():
             name=self.name()
-            self.submit("versions",lambda:lucy_settings.prompt_versions(name),self._versions)
+            self.submit("versions",lambda:lucy_settings.doc_versions(name),self._versions)
 
     def on_meta(self,key):
         target=self.move(key,len(self.items()))
@@ -927,7 +1003,8 @@ class Control:
         elif key in ENTER and count and self.leaf:
             version=self.versions[self.vsel]
             when=datetime.fromtimestamp(version["created"]).strftime("%m-%d %H:%M:%S")
-            self.leaf_view(f"{self.name()}.version",version["text"] or f"*{self.name()} was reset to base at {when}.*\n")
+            text=version["text"] and (fenced("yaml",version["text"]) if lucy_settings.doc_kind(self.name())=="spec" else version["text"])
+            self.leaf_view(f"{self.name()}.version",text or f"*{self.name()} was reset to base at {when}.*\n")
         elif key in ("r",*ENTER) and count:
             name,version=self.name(),self.versions[self.vsel]
             self.versions=None
@@ -950,6 +1027,8 @@ class Control:
                 self.message=(f"{name}: yours is identical to base",False)
             else:
                 self.leaf_view(f"{name}.diff",f"# {name} · base → yours\n\n"+fenced("diff","\n".join(diff)))
+        elif lucy_settings.doc_kind(name)=="spec":
+            self.leaf_view(f"{name}.{mode}",f"# {name} · {mode}\n\n"+fenced("yaml",layers[mode]))
         else:
             self.leaf_view(f"{name}.{mode}",layers[mode])
 
@@ -962,7 +1041,7 @@ class Control:
         if not self.leaf:
             self.external=(lambda:self.edit_prompt(name)) if kind=="prompt" else (lambda:self.edit_file(name))
             return
-        text=(lambda:lucy_settings.file_text(name)) if kind=="file" else (lambda:lucy_config.prompt_layers(name)["effective"])
+        text=(lambda:lucy_settings.file_text(name)) if kind=="file" else (lambda:lucy_settings.doc_layers(name)["effective"])
         self.leaf_job=lambda screen:self._leaf(screen,edit_copy_path(kind,name),text,lambda t:save_text(kind,name,t),(kind,name))
 
     def _leaf(self,screen,path,text,on_save,edit=None):
@@ -997,7 +1076,7 @@ class Control:
 
     def edit_prompt(self,name):
         """Runs with curses suspended (user-driven): edit a copy of your prompt in $EDITOR, then save through lucy_settings."""
-        layers=self.layers.get(name) or lucy_config.prompt_layers(name)
+        layers=self.layers.get(name) or lucy_settings.doc_layers(name)
         start=layers["yours"] if layers["yours"] is not None else layers["base"]
         lucy_config.data_dir().mkdir(mode=0o700,parents=True,exist_ok=True)
         folder=lucy_config.data_dir()/"edit"
@@ -1023,8 +1102,8 @@ class Control:
                 self.message=(f"{error}; your text is kept in {path}",True)
             else:
                 os.unlink(path)
-                self.message=(f"saved your {name} prompt",False)
-        self.work(lambda:lucy_settings.set_prompt(name,text) or "saved",done,"saving…")
+                self.message=(f"saved your {name}"+(" prompt" if lucy_settings.doc_kind(name)=="prompt" else ""),False)
+        self.work(lambda:lucy_settings.set_doc(name,text) or "saved",done,"saving…")
 
     def edit_file(self,name):
         """Fallback without leaf, curses suspended: edit the effective YAML in $EDITOR, then save it on the pool."""
@@ -1142,9 +1221,14 @@ class Control:
             return [("loading…","dim")]
         s=self.snap
         lines=services_lines(s["status"],s["readings"],s["watched"],width,s["jobs"],s["metric"],s["floor"])
+        # Collector, Service, then the Summary, Store and Claude Code access rows, then Jobs; ▶ marks the selected row
+        head=lines[:2]+manage_lines(self.extra,width)
+        at={"collector":0,"summary":2,"store":3,"access":4}[MANAGED[self.row]]
+        head=[lucy_layout.fit(("▶ " if i==at else "  ")+line,width) for i,line in enumerate(head)]+lines[2:3]
+        jobs=lines[3:]
         self.rows=room
-        self.scroll=max(0,min(self.scroll,max(0,len(lines)-room)))
-        return [(line,"norm") for line in lines[:3]+lines[3+self.scroll:]]
+        self.scroll=max(0,min(self.scroll,max(0,len(jobs)-max(1,room-len(head)))))
+        return [(line,"select" if i==at else "norm") for i,line in enumerate(head)]+[(line,"norm") for line in jobs[self.scroll:]]
 
     def body_prompts(self,room,width):
         if self.versions is not None:
@@ -1186,7 +1270,12 @@ def prompt_names():
     return sorted(p.stem for p in (lucy_config.ROOT/"config"/"prompts").glob("*.md"))
 
 
-CHANGE_EVENTS="SELECT max(id) FROM events WHERE topic LIKE 'draft.%' OR topic='settings.changed'"
+def doc_names():
+    """What Context & Prompts lists: the prompts, then the summary spec."""
+    return prompt_names()+[lucy_settings.SPEC_DOC]
+
+
+CHANGE_EVENTS="SELECT max(id) FROM events WHERE topic LIKE 'draft.%' OR topic IN ('settings.changed','summary.spec')"
 
 
 def change_event():
@@ -1296,6 +1385,38 @@ def load_services(loaded=None):
             "metric":set(lucy_config.get("collector.metric") or []),"floor":float(lucy_config.get("collector.floor_seconds"))}
 
 
+def load_rows(access=True):
+    """The Summary, Store and (with access) Claude Code access rows of Services & Tasks. Runs on the pool: the store
+    counts and ~/.claude.json (lucy_access.status, possibly several MB) are never read on the curses thread."""
+    out={}
+    budget=int(lucy_config.get("summary.core_tokens"))
+    path=lucy_store.path()
+    if not path.exists():   # never create the store just to show it
+        out["summary"],out["store"]={"built":None},{"exists":False}
+    else:
+        size=sum(os.path.getsize(f) for f in (path,Path(f"{path}-wal")) if os.path.exists(f))
+        with lucy_store.connect() as db:
+            core=db.execute("SELECT at, text FROM documents WHERE id=?",(f"summary:{lucy_store.local_host()}:core",)).fetchone()
+            rows={t:db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("history","changes","metrics")}
+        out["summary"]={"built":core["at"] if core else None,"chars":len(core["text"]) if core else 0,"budget":budget}
+        out["store"]={"exists":True,"size":size,"rows":rows}
+    if access:
+        out["access"]=lucy_access.status()
+    return out
+
+
+def _rebuild():
+    secs=lucy_summary.build()
+    core=lucy_summary.core()
+    return f"Summary rebuilt: {len(secs)} sections, core {core.chars if core else 0} chars"
+
+
+def _prune():
+    with lucy_store.connect() as db:
+        gone=lucy_store.prune(db,time.time())
+    return "Pruned "+" · ".join(f"{t} {n}" for t,n in gone.items())
+
+
 def _reset(entry):
     lucy_settings.reset(entry["key"])
     return f"{entry['path']} reset to default"+(f" · restart {restart_target(entry)} to apply" if entry.get("apply")=="restart" else "")
@@ -1327,7 +1448,7 @@ def _refresh_now():
 
 
 def _reset_prompt(name):
-    lucy_settings.reset_prompt(name)
+    lucy_settings.reset_doc(name)
     return f"{name} reset to base"
 
 
@@ -1336,9 +1457,9 @@ def _restore(name,version):
     if version.get("redacted"):
         raise ValueError("this version had secrets redacted when it was saved; restoring would write [redacted] into the prompt")
     if text:
-        lucy_settings.set_prompt(name,text)
+        lucy_settings.set_doc(name,text)   # the summary spec is validated again by save_spec
         return f"{name} restored"
-    lucy_settings.reset_prompt(name)
+    lucy_settings.reset_doc(name)
     return f"{name} reset to base"
 
 

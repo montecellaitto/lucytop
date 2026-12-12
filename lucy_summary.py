@@ -345,6 +345,15 @@ def save_spec(text):
                      lambda: lucy_config.write_private(spec_path(), text))
 
 
+def reset_spec():
+    """Remove the personal copy: the repo default is in use again, recorded as an active version with body "" (as a
+    rollback to the default is). None when there is no personal copy."""
+    if not spec_path().exists():
+        return None
+    return _activate("", "summary spec reset to the repo default", {"key": KIND, "reset": True},
+                     lambda: spec_path().unlink(missing_ok=True))
+
+
 def rollback():
     """Make the spec that was active just before the current one active again (the repo default when the current one
     is the first saved). Recorded as a new version, so a second rollback returns to where the first began. Returns it."""

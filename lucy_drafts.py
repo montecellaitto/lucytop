@@ -16,8 +16,9 @@ import yaml
 import lucy_config
 import lucy_settings
 import lucy_store
+import lucy_summary
 
-KINDS = ("prompt", "setting", "file")
+KINDS = ("prompt", "setting", "file", "spec")
 CHANGED = "Changed since this draft — ask Lucy again"
 _ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 
@@ -51,6 +52,8 @@ def _check(kind, target, text):
         lucy_settings.check_prompt(target, text)
     elif kind == "setting":
         lucy_settings.check_value(target, text)
+    elif kind == "spec":
+        lucy_settings.check_spec(target, text)
     else:
         lucy_settings.check_file(target, text)
 
@@ -180,6 +183,9 @@ def apply(draft_id):
             lucy_settings.set_value(draft.target, draft.text)
         elif draft.kind == "file":
             lucy_settings.set_file(draft.target, draft.text)
+        elif draft.kind == "spec":
+            lucy_settings.check_spec(draft.target, draft.text)
+            lucy_summary.save_spec(draft.text)
         else:
             raise ValueError(f"unknown kind: {draft.kind!r}")
     except BaseException:

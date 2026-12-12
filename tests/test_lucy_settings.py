@@ -453,3 +453,23 @@ def test_outbound_buckets_is_editable_int_list():
         with pytest.raises(ValueError):
             lucy_settings.validate(key, bad)
     assert lucy_settings.spec(key)["apply"] == "restart"
+
+
+def test_spec_doc_layers_versions_and_target_text():
+    import lucy_summary
+    base = lucy_summary.SPEC.read_text()
+    assert lucy_settings.doc_kind("summary_spec") == "spec" and lucy_settings.doc_kind("lazy_agent") == "prompt"
+    layers = lucy_settings.doc_layers("summary_spec")
+    assert layers == {"base": base, "yours": None, "effective": base}
+    assert lucy_settings.target_text("spec", "summary") == base
+    mine = base.replace("max_rows: 8,  max_chars: 500}", "max_rows: 7,  max_chars: 500}", 1)
+    lucy_settings.set_doc("summary_spec", mine)
+    assert lucy_settings.doc_layers("summary_spec")["yours"] == mine and lucy_settings.target_text("spec", "summary") == mine
+    lucy_settings.reset_doc("summary_spec")
+    assert not lucy_summary.spec_path().exists()
+    assert [v["text"] for v in lucy_settings.doc_versions("summary_spec")] == [mine, ""]
+    with pytest.raises(ValueError):
+        lucy_settings.target_text("spec", "other")
+    with pytest.raises(ValueError, match="unknown job"):
+        lucy_settings.check_spec("summary", base.replace("jobs: [hardware]", "jobs: [nosuchjob]", 1))
+    assert not lucy_summary.spec_path().exists()
