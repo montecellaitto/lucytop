@@ -1193,7 +1193,7 @@ class Waiting(Exception):
 
 def runs_claude(command):
     """pane_current_command of a live Lucy Claude · Control: Claude Code, or its launcher (lucy_panes.py --launch CC
-    runs claude as a child in its own process group, so tmux names the launcher's interpreter: "Python" on macOS)."""
+    runs claude as a child in the launcher's own process group, so tmux names the launcher's interpreter: "Python" on macOS)."""
     return command in ("claude","node") or command.lower().startswith("python")
 
 
