@@ -411,7 +411,7 @@ def pane_command(key):
 
 
 def control_titles():
-    """Lucy Control's panes by kind (@lucy_ctl_<kind>) and title: the three Control viewers and Lucy Claude (Control)."""
+    """Lucy Control's panes by kind (@lucy_ctl_<kind>) and title: the Control viewers and Lucy Claude (Control)."""
     import lucy_control
     return {**lucy_control.TITLES,"claude":lucy_panes.CONTROL_NAME}
 
@@ -451,9 +451,10 @@ def control_back():
 
 
 def control_page():
-    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (middle), Lucy Claude (Control)
-    (right column, ui.control.claude_share wide). Existing panes are kept (found by title); a missing column is added alone,
-    any other missing pane rebuilds the window.
+    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (middle top), Meta Prompter
+    (middle bottom, ui.control.meta_share of that column), Lucy Claude (Control) (right column, ui.control.claude_share
+    wide). Existing panes are kept (found by title); a missing Lucy Claude column and/or Meta Prompter is added alone,
+    a missing Settings, Services or Context & Prompts rebuilds the window.
     Serialized by a lock in the data folder, so F8 presses, start_control and a second client never make two windows."""
     import fcntl
     root=lucy_config.data_dir()
@@ -497,10 +498,13 @@ def _control_page():
         # Lucy Claude (Control) works in the repo, like F4: Claude Code scopes project, trust and --resume by cwd.
         return main_call("split-window","-d",*full,"-h","-l",f"{share('ui.control.claude_share',20,60,38)}%","-P","-F","#{pane_id}",
                          "-c",REPO,"-t",target,*control_command("claude"))
+    def meta_pane(prompts):
+        return main_call("split-window","-d","-v","-l",f"{share('ui.control.meta_share',20,80,40)}%","-P","-F","#{pane_id}",
+                         "-t",prompts,*control_command("meta"))
     def mark(kind,pane):
         main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
         main_call("set-option","-p","-t",pane,"@lucy_title",control_titles()[kind])
-    if all(kind in found for kind in lucy_control_kinds()):
+    if all(kind in found for kind in CONTROL_CORE):
         for kind,(pane,dead) in found.items():
             main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
             if dead=="1":
@@ -508,6 +512,9 @@ def _control_page():
         if "claude" not in found:
             # Only the column is missing (e.g. an older three-pane window): add it across the full height, keep the rest.
             mark("claude",claude_column(found["settings"][0],"-f"))
+        if "meta" not in found:
+            # Meta Prompter is missing (e.g. a window from before it): split it under Context & Prompts, keep the rest.
+            mark("meta",meta_pane(found["prompts"][0]))
         return
     if window:
         main_call("kill-window","-t",window)
@@ -516,14 +523,12 @@ def _control_page():
     panes={"settings":settings,"claude":claude_column(settings)}
     panes["prompts"]=main_call("split-window","-d","-h","-l",f"{share('ui.control.prompts_share',20,80,58)}%","-P","-F","#{pane_id}","-t",settings,*control_command("prompts"))
     panes["services"]=main_call("split-window","-d","-v","-l","40%","-P","-F","#{pane_id}","-t",settings,*control_command("services"))
+    panes["meta"]=meta_pane(panes["prompts"])
     for kind,pane in panes.items():
         mark(kind,pane)
 
 
-def lucy_control_kinds():
-    """The Control viewer panes (Settings, Services & Tasks, Context & Prompts), without Lucy Claude (Control)."""
-    import lucy_control
-    return tuple(lucy_control.TITLES)
+CONTROL_CORE=("settings","services","prompts")   # Control panes whose loss rebuilds the window; others are added alone
 
 
 def restore_main():
@@ -1313,7 +1318,7 @@ if __name__ == "__main__":
     parser.add_argument("--connections",action="store_true",help="Watch Wi-Fi, VPN, Tailscale, telemetry and attached devices")
     parser.add_argument("--control",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--select",action="store_true",help=argparse.SUPPRESS)
-    parser.add_argument("--control-pane",choices=("settings","services","prompts"),help=argparse.SUPPRESS)
+    parser.add_argument("--control-pane",choices=("settings","services","prompts","meta"),help=argparse.SUPPRESS)
     parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--main-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--workspace", action="store_true", help="Open the optional multi-window tmux workspace")

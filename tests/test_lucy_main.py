@@ -528,7 +528,8 @@ ORIG_GET=app.lucy_config.get
 
 
 class ControlWindowTests(unittest.TestCase):
-    TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","claude":"Lucy Claude · Control"}
+    TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","claude":"Lucy Claude · Control",
+            "meta":"Meta Prompter"}
 
     def run_page(self,listing=""):
         calls=[]
@@ -554,14 +555,19 @@ class ControlWindowTests(unittest.TestCase):
         self.assertIn("main:",new[0][new[0].index("-t")+1])
         self.assertIn("Control",new[0])
         self.assertEqual(new[0][-4:],tuple(app.control_command("settings")))
-        self.assertEqual(len(splits),3)
+        self.assertEqual(len(splits),4)
         self.assertEqual(splits[1][-4:],tuple(app.control_command("prompts")))
         self.assertIn("-h",splits[1])
         self.assertEqual(splits[1][splits[1].index("-l")+1],"58%")
         self.assertEqual(splits[2][-4:],tuple(app.control_command("services")))
         self.assertIn("-v",splits[2])
         self.assertEqual(splits[2][splits[2].index("-l")+1],"40%")
-        for kind,pane in (("settings","%20"),("claude","%21"),("prompts","%22"),("services","%23")):
+        # Meta Prompter under Context & Prompts, ui.control.meta_share of that column.
+        self.assertEqual(splits[3][-4:],tuple(app.control_command("meta")))
+        self.assertIn("-v",splits[3])
+        self.assertEqual(splits[3][splits[3].index("-t")+1],"%22")
+        self.assertEqual(splits[3][splits[3].index("-l")+1],"40%")
+        for kind,pane in (("settings","%20"),("claude","%21"),("prompts","%22"),("services","%23"),("meta","%24")):
             self.assertIn(("set-option","-t","main","@lucy_ctl_"+kind,pane),calls)
             self.assertIn(("set-option","-p","-t",pane,"@lucy_title",self.TITLES[kind]),calls)
         self.assertEqual(app.control_command("services")[-2:],["--control-pane","services"])
@@ -590,9 +596,10 @@ class ControlWindowTests(unittest.TestCase):
 
     def test_heal_recreates_cc_by_title(self):
         three="\n".join(f"%{30+i} 0 {t}" for i,t in enumerate(list(self.TITLES.values())[:3]))
-        # Only the column is missing (an older three-pane window): add it alone, keep the others (a leaf edit survives).
+        four=three+"\n%34 0 Meta Prompter"
+        # Only the column is missing: add it alone, keep the others (a leaf edit survives).
         with patch.object(app.lucy_config,"claude_cli",return_value="/x/claude"):
-            calls=self.run_page(three)
+            calls=self.run_page(four)
             command=app.control_command("claude")
         self.assertFalse(any(a[0] in ("new-window","kill-window","kill-pane","respawn-pane") for a in calls))
         splits=[a for a in calls if a[0]=="split-window"]
@@ -614,7 +621,7 @@ class ControlWindowTests(unittest.TestCase):
         self.assertEqual([a[0] for a in calls].count("new-window"),1)
         self.assertTrue(any(a[0]=="set-option" and a[-2:]==("@lucy_title","Lucy Claude · Control") for a in calls))
         # A dead column is respawned in place, in the repo.
-        dead=three+"\n%33 1 Lucy Claude · Control"
+        dead=four+"\n%33 1 Lucy Claude · Control"
         with patch.object(app.lucy_config,"claude_cli",return_value="/x/claude"):
             calls=self.run_page(dead)
         self.assertFalse(any(a[0] in ("new-window","split-window","kill-window") for a in calls))
@@ -742,7 +749,7 @@ class ControlWindowTests(unittest.TestCase):
         self.assertEqual(spawned[0][0][0][-1],"--control")
         self.assertTrue(spawned[0][1]["start_new_session"])
         calls=[]
-        ids=iter(["%20","%21","%22","%23"])
+        ids=iter(["%20","%21","%22","%23","%24"])
         def call(*args):
             calls.append(args)
             if args[0]=="list-panes":
@@ -764,6 +771,47 @@ class ControlWindowTests(unittest.TestCase):
             with patch.object(app,"main_call",call), patch.object(app.lucy_config,"get",lambda k,*a,v=value: v if k=="ui.control.prompts_share" else ORIG_GET(k,*a)):
                 app.control_page()
             split=next(a for a in calls if a[0]=="split-window" and a[-1]=="prompts")
+            self.assertEqual(split[split.index("-l")+1],expect)
+
+    def test_heal_adds_meta_alone(self):
+        three="\n".join(f"%{30+i} 0 {t}" for i,t in enumerate(list(self.TITLES.values())[:3]))
+        # Only Meta Prompter is missing (a window from before it): split it under Context & Prompts, nothing else.
+        calls=self.run_page(three+"\n%33 0 Lucy Claude · Control")
+        self.assertFalse(any(a[0] in ("new-window","kill-window","kill-pane","respawn-pane") for a in calls))
+        split,=[a for a in calls if a[0]=="split-window"]
+        self.assertEqual(split[-4:],tuple(app.control_command("meta")))
+        self.assertIn("-v",split)
+        self.assertNotIn("-f",split)
+        self.assertEqual(split[split.index("-t")+1],"%32")
+        self.assertEqual(split[split.index("-l")+1],"40%")
+        self.assertIn(("set-option","-t","main","@lucy_ctl_meta","%20"),calls)
+        self.assertIn(("set-option","-p","-t","%20","@lucy_title","Meta Prompter"),calls)
+        # Meta Prompter and the column both missing: both added, the column first, still no window kill.
+        with patch.object(app.lucy_config,"claude_cli",return_value="/x/claude"):
+            calls=self.run_page(three)
+            command=app.control_command("claude")
+        self.assertFalse(any(a[0] in ("new-window","kill-window","kill-pane","respawn-pane") for a in calls))
+        column,meta=[a for a in calls if a[0]=="split-window"]
+        self.assertEqual(column[-len(command):],tuple(command))
+        self.assertIn("-f",column)
+        self.assertEqual(meta[-4:],tuple(app.control_command("meta")))
+        self.assertEqual(meta[meta.index("-t")+1],"%32")
+        # A dead Meta Prompter is respawned in place.
+        calls=self.run_page(three+"\n%33 0 Lucy Claude · Control\n%34 1 Meta Prompter")
+        self.assertEqual([a for a in calls if a[0]=="respawn-pane"],[("respawn-pane","-t","%34",*app.control_command("meta"))])
+        self.assertEqual(app.control_command("meta")[-2:],["--control-pane","meta"])
+
+    def test_meta_share_is_clamped(self):
+        for value,expect in ((0.9,"80%"),(0.05,"20%"),("junk","40%"),(0.3,"30%")):
+            calls=[]
+            def call(*args):
+                calls.append(args)
+                if args[0]=="list-panes":
+                    return ""
+                return "%2" if args[0] in ("new-window","split-window") else ""
+            with patch.object(app,"main_call",call), patch.object(app.lucy_config,"get",lambda k,*a,v=value: v if k=="ui.control.meta_share" else ORIG_GET(k,*a)):
+                app.control_page()
+            split=next(a for a in calls if a[0]=="split-window" and a[-1]=="meta")
             self.assertEqual(split[split.index("-l")+1],expect)
 
     def test_control_back_never_raises(self):

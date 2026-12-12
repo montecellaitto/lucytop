@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import time
+from pathlib import Path
 from typing import NamedTuple
 
 import yaml
@@ -141,8 +142,9 @@ def diff(draft):
         current = lucy_settings.target_text(draft.kind, draft.target)
     except (OSError, ValueError):
         current = ""
-    return "".join(difflib.unified_diff(current.splitlines(keepends=True), draft.text.splitlines(keepends=True),
-                                        f"{draft.target} (current)", f"{draft.target} (draft {draft.id})"))
+    # Lines without their ends (lineterm=""), so a last line with no newline never runs into the next one.
+    return "\n".join(difflib.unified_diff(current.splitlines(), draft.text.splitlines(),
+                                         f"{draft.target} (current)", f"{draft.target} (draft {draft.id})", lineterm=""))
 
 
 def _move(path, sub):
@@ -188,3 +190,42 @@ def reject(draft_id):
     _journal(f"draft rejected {draft.kind} {draft.target}: {draft.why}", "draft.rejected",
              {"id": draft.id, "kind": draft.kind, "target": draft.target})
     return f"Rejected draft {draft.id}: {draft.kind} {draft.target}"
+
+
+def changed(draft):
+    """True when the draft's target no longer has the text the draft was made against (apply would refuse)."""
+    try:
+        return _hash(draft.kind, draft.target) != draft.base_hash
+    except (OSError, ValueError):
+        return True
+
+
+def decided(limit=10):
+    """The last applied or rejected drafts, newest decision first: [(status, Draft)]."""
+    found = []
+    for sub in ("applied", "rejected"):
+        for path in folder(sub).glob("*.md") if folder(sub).exists() else ():
+            try:
+                found.append((path.stat().st_mtime, sub, _read(path)))
+            except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError) as exc:
+                lucy_config.warn(f"ignoring draft {path}: {exc!r}"[:300])
+    found.sort(key=lambda f: (f[0], f[2].created), reverse=True)
+    return [(sub, draft) for _, sub, draft in found[:limit]]
+
+
+def revise(draft_id, text):
+    """The owner's edit of an open draft's proposed text: validated as create() does, written into the same draft
+    (same id, why and base hash, so apply still refuses a target that changed). Raises ValueError when refused."""
+    draft = load(draft_id)
+    if not isinstance(text, str) or "\x00" in text:
+        raise ValueError("text must be plain text")
+    most = int(lucy_config.get("meta.draft_bytes"))
+    if len(text.encode("utf-8")) > most:
+        raise ValueError(f"draft is larger than meta.draft_bytes ({most} bytes)")
+    _check(draft.kind, draft.target, text)
+    _no_new_secret(draft.kind, draft.target, text)
+    meta = lucy_config.read_prompt_file(draft.path)[0]
+    lucy_config.write_private(Path(draft.path), "---\n"+yaml.safe_dump(meta, allow_unicode=True, sort_keys=False)+"---\n"+text+"\n")
+    _journal(f"draft revised {draft.kind} {draft.target}: {draft.why}", "draft.revised",
+             {"id": draft.id, "kind": draft.kind, "target": draft.target})
+    return f"revised draft {draft.id}: {draft.kind} {draft.target}"

@@ -64,7 +64,7 @@ intervals:
     docker_usage: 120
 ui:
   layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667}
-  control: {prompts_share: 0.58, claude_share: 0.38, refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5}   # service_seconds: how often Services & Tasks asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: the editor leaf opens with Ctrl-E (nano|vim|code|subl|emacs); edit_watch: seconds between checks of the copy leaf is editing in a Control pane; claude_share: width of the Lucy Claude (Control) column on the right of Lucy Control (prompts_share is of the width left)
+  control: {prompts_share: 0.58, claude_share: 0.38, meta_share: 0.4, refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5}   # service_seconds: how often Services & Tasks asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: the editor leaf opens with Ctrl-E (nano|vim|code|subl|emacs); edit_watch: seconds between checks of the copy leaf is editing in a Control pane; claude_share: width of the Lucy Claude (Control) column on the right of Lucy Control (prompts_share is of the width left); meta_share: height share of the Meta Prompter under Context & Prompts
   logs: {source_width: 9, component_width: 18, state_width: 7}
   status_drop_narrow: [detach, Ctl, V, R, P, I, H, D]
   panels:

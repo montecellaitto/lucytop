@@ -1,4 +1,4 @@
-"""Lucy Control window panes (F8): Settings, Services & Tasks, Context & Prompts.
+"""Lucy Control window panes (F8): Settings, Services & Tasks, Context & Prompts, Meta Prompter.
 Render functions are pure (lines in, lines out). Every store, service, launchctl and settings call runs on a small
 pool, one pending job per kind, and its result is swapped in by tick() on the next loop: the curses thread never waits.
 Edits write only through lucy_settings (personal overrides in the data folder), never to the repo's config/."""
@@ -20,22 +20,29 @@ from datetime import datetime
 from pathlib import Path
 
 import lucy_config
+import lucy_drafts
 import lucy_layout
+import lucy_panes
 import lucy_secrets
 import lucy_service
 import lucy_settings
 import lucy_store
 
-TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts"}
+TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","meta":"Meta Prompter"}
 HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit · r reset · u undo · / filter · Esc clear · F files · q back",
        "files":"↑↓ file · Enter view · e edit the whole file · F keys · q back",
        "services":"↑↓ scroll · o collector on/off · f refresh now · q back",
        "prompts":"↑↓ prompt · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
-       "versions":"↑↓ version · Enter view · r restore · q back"}
+       "versions":"↑↓ version · Enter view · r restore · q back",
+       "meta":"↑↓ item · n ask Lucy · Enter view in leaf · a apply · x reject · e edit draft · q back"}
 NO_LEAF={"settings":"↑↓ move · Enter/= quick edit · e edit file ($EDITOR) · r reset · u undo · / filter · Esc clear · F files · q back",
          "files":"↑↓ file · e edit the whole file ($EDITOR) · F keys · q back",
          "prompts":"↑↓ prompt · 1 effective 2 base 3 yours 4 diff · e edit ($EDITOR) · r reset · v versions · q back",
-         "versions":"↑↓ version · Enter/r restore · q back"}
+         "versions":"↑↓ version · Enter/r restore · q back",
+         "meta":"↑↓ item · n ask Lucy · Enter view ($EDITOR) · a apply · x reject · e edit draft ($EDITOR) · q back"}
+NOT_OPEN=f"{lucy_panes.CONTROL_NAME} is not open — reopening; press n again"
+RECENT=10   # applied or rejected drafts listed under Recent
+UNSEEN=object()   # no event id read yet
 EDITORS=("nano","vim","code","subl","emacs")   # what leaf --editor accepts
 KEPT="unsaved copy kept in"                   # in run_leaf's message whenever the working copy must stay
 
@@ -179,6 +186,45 @@ def version_lines(versions,width,selected=0):
     return out
 
 
+def meta_items(data):
+    """What ↑↓ moves over in the Meta Prompter: ("draft", Draft, changed), ("meta", prompt name), ("recent", status, Draft)."""
+    data=data or {}
+    return ([("draft",d,changed) for d,changed in data.get("drafts",())]+[("meta",name) for name in data.get("metas",())]
+            +[("recent",status,d) for status,d in data.get("recent",())])
+
+
+def meta_lines(data,width,selected=0,now=None):
+    """[(text, style, item index or None)]: Drafts (kind, target, why, age; changed when the target moved),
+    Meta prompts (front matter meta: true), Recent (the last applied or rejected)."""
+    now=time.time() if now is None else now
+    items=meta_items(data)
+    def row(i,text,tail=""):
+        return (lucy_layout.fit(("▶ " if i==selected else "  ")+text,width-len(tail))+tail,"select" if i==selected else "norm",i)
+    out=[("Drafts","head",None)]
+    groups={"draft":[],"meta":[],"recent":[]}
+    for i,item in enumerate(items):
+        groups[item[0]].append((i,item))
+    for i,(_,d,changed) in groups["draft"]:
+        out.append(row(i,f"{d.kind:<7} {d.target}  {d.why}",f"  {age_text(now-d.created)}"+("  changed" if changed else "")))
+    if not groups["draft"]:
+        out.append(("  (no drafts; n asks Lucy for one)","dim",None))
+    out.append(("Meta prompts","head",None))
+    out.extend(row(i,name) for i,(_,name) in groups["meta"])
+    if not groups["meta"]:
+        out.append(("  (none)","dim",None))
+    out.append(("Recent","head",None))
+    for i,(_,status,d) in groups["recent"]:
+        out.append(row(i,f"{status:<8} {d.kind} {d.target}  {d.why}",f"  {age_text(now-d.created)}"))
+    if not groups["recent"]:
+        out.append(("  (none yet)","dim",None))
+    return out
+
+
+def request_line(text):
+    """The one-line request, with newlines and control characters gone (it is typed into a terminal)."""
+    return " ".join("".join(ch if ch.isprintable() else " " for ch in str(text)).split())
+
+
 def run_editor(path):
     """Fallback when leaf is not installed (or not in tmux): curses is suspended and $EDITOR (default nano) runs."""
     editor=shlex.split(os.environ.get("EDITOR") or "nano")
@@ -202,12 +248,12 @@ def editor_name(env=None):
     return chosen if chosen in EDITORS else "nano"
 
 
-def tmux_call(*args):
+def tmux_call(*args,timeout=3):
     """One bounded tmux call on LucyTop's own socket (LUCYTOP_SOCKET for a scratch copy). Runs on the pool only."""
     exe=shutil.which("tmux")
     if not exe:
         raise RuntimeError("tmux not found")
-    result=subprocess.run([exe,"-L",lucy_config.tmux_socket(),*args],capture_output=True,text=True,timeout=3)
+    result=subprocess.run([exe,"-L",lucy_config.tmux_socket(),*args],capture_output=True,text=True,timeout=timeout)
     if result.returncode:
         raise RuntimeError(f"tmux {args[0]}: {result.stderr.strip() or result.returncode}")
     return result.stdout.strip()
@@ -374,9 +420,9 @@ def run_leaf(screen,path,editor,on_save,watch,mouse=None):
 
 class Control:
     """State and key handling for one pane. tick() and key() never wait on I/O."""
-    def __init__(self,kind,pool=None,clock=time.monotonic,editor=run_editor,tmux=tmux_call,which=shutil.which):
+    def __init__(self,kind,pool=None,clock=time.monotonic,editor=run_editor,tmux=tmux_call,which=shutil.which,heal=None):
         self.kind,self.pool,self.clock,self.editor=kind,pool or ThreadPoolExecutor(max_workers=2),clock,editor
-        self.tmux,self.which=tmux,which
+        self.tmux,self.which,self.heal=tmux,which,heal or request_heal
         self.fileview=False     # Settings: F toggles keys / whole files
         self.leaf=which("leaf") # leaf renders and edits in this pane when found; refreshed on each key
         self.leaf_job=None      # a leaf run waiting for the curses loop: fn(screen)
@@ -388,6 +434,7 @@ class Control:
         self.confirm=None       # (text, action)
         self.external=None
         self.sel=self.offset=self.scroll=0
+        self.rowmap=[]          # Meta Prompter: item index per body row (None for a group heading)
         self.top,self.rows=1,1
         self.working=""
         self.dirty=True
@@ -404,6 +451,9 @@ class Control:
         self.pmode="effective"
         self.versions=None
         self.vsel=0
+        self.data=None          # Meta Prompter: {"drafts", "metas", "recent", "event"}
+        self.seen=UNSEEN        # Meta Prompter, Context & Prompts: newest draft/settings event id shown (None: no events)
+        self.request=None       # Meta Prompter: a request not yet typed into Lucy Claude · Control, kept for retry
 
     def close(self):
         self.pool.shutdown(wait=False,cancel_futures=True)
@@ -448,6 +498,13 @@ class Control:
             name=self.name()
             if name and name not in self.layers and now>=self.retry.get(name,0.0):
                 self.submit("layers",lambda n=name:(n,lucy_config.prompt_layers(n)),self._layers)
+            if now>=self.due and self.submit("events",change_event,self._prompt_events):
+                self.due=float("inf")
+        elif self.kind=="meta":
+            if self.need and self.submit("load",load_meta,self._meta):
+                self.need=False
+            elif now>=self.due and "load" not in self.pending and self.submit("events",change_event,self._events):
+                self.due=float("inf")
         dirty,self.dirty=self.dirty,False
         return dirty
 
@@ -464,6 +521,27 @@ class Control:
             self.message=(f"Unavailable: {error}",True)
         else:
             self.snap,self.loaded=result,result["status"].get("loaded")
+
+    def _meta(self,result,error):
+        self.due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
+        if error:
+            self.message=(f"Unavailable: {error}",True)
+            return
+        self.data,self.seen=result,result["event"]
+        self.sel=min(self.sel,max(0,len(self.items())-1))
+
+    def _events(self,result,error):
+        self.due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
+        if not error and result!=self.seen:
+            self.need=True
+
+    def _prompt_events(self,result,error):
+        """A prompt saved elsewhere (an applied draft, another pane): drop the cached layers so they load again."""
+        self.due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
+        if not error and result!=self.seen:
+            if self.seen is not UNSEEN:
+                self.layers.clear()
+            self.seen=result
 
     def _names(self,result,error):
         self.names=result if not error else []
@@ -492,6 +570,13 @@ class Control:
     # ---- keys
     def name(self):
         return self.names[self.sel] if self.names and 0<=self.sel<len(self.names) else None
+
+    def items(self):
+        return meta_items(self.data)
+
+    def item(self):
+        items=self.items()
+        return items[self.sel] if items and 0<=self.sel<len(items) else None
 
     def rows_now(self):
         return visible(self.entries,self.filter)
@@ -532,6 +617,12 @@ class Control:
         return None if step is None else max(0,min(max(0,count-1),self.sel+step))
 
     def typing(self,key):
+        if self.mode=="ask" and key=="\x1b":
+            self.mode=None
+            return True
+        if self.mode=="ask" and key in ENTER:
+            self.ask()
+            return True
         if key=="\x1b":
             if self.mode=="filter":
                 self.filter=""
@@ -662,6 +753,118 @@ class Control:
         elif key=="v" and self.name():
             name=self.name()
             self.submit("versions",lambda:lucy_settings.prompt_versions(name),self._versions)
+
+    def on_meta(self,key):
+        target=self.move(key,len(self.items()))
+        item=self.item()
+        if target is not None:
+            self.sel=target
+        elif key=="n":
+            self.mode,self.buf="ask",self.request or ""
+        elif item is None:
+            return
+        elif key in ENTER:
+            if item[0]=="draft":
+                d=item[1]
+                self.show_text(f"draft-{d.id}",lambda:f"# Draft · {d.kind} {d.target}\n\n{d.why}\n\n"
+                               +fenced("diff",lucy_drafts.diff(d) or "(no difference from the current text)"))
+            elif item[0]=="meta":
+                self.show_text(f"{item[1]}.effective",lambda n=item[1]:lucy_config.prompt_layers(n)["effective"])
+            else:
+                d=item[2]
+                self.show_text(f"draft-{d.id}.{item[1]}",lambda:f"# Draft {item[1]} · {d.kind} {d.target}\n\n{d.why}\n\n"+fenced("",d.text))
+        elif key=="e":
+            if item[0]=="draft":
+                self.edit_draft(item[1])
+            elif item[0]=="meta":
+                self.start_edit("prompt",item[1])
+            else:
+                self.message=(f"draft {item[2].id} was {item[1]}; n asks Lucy for a new one",False)
+        elif key in ("a","x"):
+            if item[0]!="draft":
+                self.message=("a and x act on an open draft",False)
+                return
+            d=item[1]
+            verb,fn=("Apply",lucy_drafts.apply) if key=="a" else ("Reject",lucy_drafts.reject)
+            self.confirm=(f"⚠ {verb} draft {d.kind} {d.target}?  Y yes · any other key cancels",
+                          lambda:self.work(lambda:fn(d.id),self._finished(),"applying…" if key=="a" else "rejecting…"))
+
+    def show_text(self,label,text):
+        """Enter in the Meta Prompter: in leaf, view-only; without leaf, $EDITOR on a read-only copy."""
+        if self.leaf:
+            self.leaf_view(label,text)
+            return
+        def run():
+            path=view_copy_path(label)
+            try:
+                lucy_config.write_private(path,text())
+                os.chmod(path,0o400)
+                self.editor(path)
+            except (OSError,ValueError) as exc:
+                self.message=(f"editor failed: {exc}",True)
+            finally:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        self.external=run
+
+    def edit_draft(self,draft):
+        """e on a draft: its proposed text in leaf; each save is re-validated into the same draft (lucy_drafts.revise)."""
+        path=lucy_config.data_dir()/"drafts"/"edit"/f"{draft.id}.md"
+        def done():
+            self.need=True
+        if self.leaf:
+            def job(screen):
+                try:
+                    self._leaf(screen,path,lambda:lucy_drafts.load(draft.id).text,lambda t:lucy_drafts.revise(draft.id,t))
+                finally:
+                    done()
+            self.leaf_job=job
+            return
+        def run():
+            try:
+                start=lucy_drafts.load(draft.id).text
+                lucy_config.write_private(path,start)
+                self.editor(path)
+                text=read_text(path)
+            except (OSError,ValueError) as exc:
+                self.message=(f"editor failed: {exc}; your copy is kept in {path}",True)
+                return
+            if text==start:
+                path.unlink(missing_ok=True)
+                self.message=("no change",False)
+                return
+            def saved(result,error):
+                self.working=""
+                done()
+                if error:
+                    self.message=(f"{error}; your text is kept in {path}",True)
+                else:
+                    path.unlink(missing_ok=True)
+                    self.message=(str(result),False)
+            self.work(lambda:lucy_drafts.revise(draft.id,text),saved,"saving…")
+        self.external=run
+
+    def ask(self):
+        """n, Enter: type the request into Lucy Claude · Control on the pool. It is kept until it was typed."""
+        text=request_line(self.buf)
+        self.mode=None
+        if not text:
+            self.message=("nothing to ask",True)
+            return
+        self.request=text
+        def done(result,error):
+            self.working=""
+            if error is None:
+                self.request=None
+                self.message=(f"asked {lucy_panes.CONTROL_NAME}: {text}",False)
+            elif isinstance(error,LookupError):
+                self.message=(NOT_OPEN,True)
+                self.submit("heal",self.heal,lambda result,error:None)
+            else:
+                self.message=(f"not sent: {error}",True)
+        self.work(lambda:send_request(self.tmux,text),done,"asking Lucy…")
 
     def _prompt_done(self,name):
         def done(result,error):
@@ -820,6 +1023,15 @@ class Control:
         _,button,x,y=key
         if self.confirm or self.mode:
             return False
+        if self.kind=="meta":
+            count=len(self.items())
+            if button in (64,65) and count:
+                self.sel=max(0,min(count-1,self.sel+(3 if button==65 else -3)))
+            elif button==0 and 0<=y-self.top<len(self.rowmap) and self.rowmap[y-self.top] is not None:
+                self.sel=self.rowmap[y-self.top]
+            else:
+                return False
+            return True
         count=(len(self.files()) if self.fileview else len(self.rows_now())) if self.kind=="settings" else len(self.names) if self.kind=="prompts" else 0
         if button in (64,65) and self.kind=="prompts" and self.versions is None and y>=self.top+len(self.names):
             self.scroll=max(0,self.scroll+(3 if button==65 else -3))
@@ -857,6 +1069,8 @@ class Control:
             last=(f"{self.target['path']} ▸ {self.buf}▏  Enter save · Esc cancel","norm")
         elif self.mode=="filter":
             last=(f"/ {self.buf}▏  Enter keep · Esc clear","norm")
+        elif self.mode=="ask":
+            last=(f"Ask Lucy ▸ {self.buf}▏  Enter send · Esc cancel","norm")
         else:
             hint="files" if self.fileview else "versions" if self.versions is not None else self.kind
             last=((HINTS if self.leaf else {**HINTS,**NO_LEAF})[hint]+(f"   filter: {self.filter}" if self.filter and not self.fileview else ""),"dim")
@@ -912,10 +1126,79 @@ class Control:
               for line in text[self.scroll:self.scroll+left]]
         return head+[("─"*width,"dim")]+body
 
+    def body_meta(self,room,width):
+        if self.data is None:
+            return [("loading…","dim")]
+        rows=meta_lines(self.data,width,self.sel)
+        at=next((r for r,line in enumerate(rows) if line[2]==self.sel),0)
+        if at<self.offset:
+            self.offset=max(0,at-1)   # keep a group heading in view where it fits
+        elif at>=self.offset+room:
+            self.offset=at-room+1
+        self.offset=max(0,min(self.offset,max(0,len(rows)-room)))
+        self.top,self.rows=1,room
+        shown=rows[self.offset:self.offset+room]
+        self.rowmap=[line[2] for line in shown]
+        return [(text,style) for text,style,_ in shown]
+
 
 # ---- background job bodies (run on the pool, never on the curses thread)
 def prompt_names():
     return sorted(p.stem for p in (lucy_config.ROOT/"config"/"prompts").glob("*.md"))
+
+
+CHANGE_EVENTS="SELECT max(id) FROM events WHERE topic LIKE 'draft.%' OR topic='settings.changed'"
+
+
+def change_event():
+    """The newest event that can change what the Meta Prompter or Context & Prompts shows: a draft made, revised,
+    applied or rejected, or a settings/prompt change (which can mark a draft changed)."""
+    with lucy_store.connect() as db:
+        return db.execute(CHANGE_EVENTS).fetchone()[0]
+
+
+def load_meta():
+    event=change_event()   # read first: an event after this one triggers another load
+    drafts=[(d,lucy_drafts.changed(d)) for d in lucy_drafts.list_drafts()]
+    metas=[]
+    for name in prompt_names():
+        try:
+            if lucy_config.prompt_meta(name).get("meta") is True:
+                metas.append(name)
+        except (OSError,ValueError):
+            pass
+    return {"drafts":drafts,"metas":metas,"recent":lucy_drafts.decided(RECENT),"event":event}
+
+
+def send_request(tmux,text):
+    """Type one request into Lucy Claude · Control, and only there: the pane id comes from @lucy_ctl_claude and its
+    @lucy_title is checked right before typing. Raises LookupError (nothing typed) when that pane is missing or is
+    another pane. send-keys -l types the text literally (never as key names); the fixed ending also keeps tmux from
+    reading a trailing ";" as a command separator. Each call is bounded by collector.call_timeout."""
+    wait=float(lucy_config.get("collector.call_timeout"))
+    pane=tmux("show-options","-qv","-t","main","@lucy_ctl_claude",timeout=wait).strip()
+    if not pane.startswith("%"):
+        raise LookupError(NOT_OPEN)
+    try:
+        title=tmux("display-message","-p","-t",pane,"#{@lucy_title}",timeout=wait).strip()
+    except RuntimeError:
+        raise LookupError(NOT_OPEN) from None
+    if title!=lucy_panes.CONTROL_NAME:
+        raise LookupError(NOT_OPEN)
+    tmux("send-keys","-t",pane,"-l",f"Meta-prompt request: {request_line(text)} — draft it with propose().",timeout=wait)
+    tmux("send-keys","-t",pane,"Enter",timeout=wait)
+    return "sent"
+
+
+def request_heal():
+    """Ask lucytop.py to heal main:Control (the path F8 and start_control use): a detached child, waited for on the
+    pool only, at most ui.control.lock_wait plus a margin."""
+    child=subprocess.Popen([sys.executable,str(lucy_config.ROOT/"lucytop.py"),"--control"],start_new_session=True,
+                           stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    try:
+        child.wait(timeout=float(lucy_config.get("ui.control.lock_wait"))+15)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def load_services(loaded=None):

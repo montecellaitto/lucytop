@@ -765,3 +765,241 @@ def test_turn_on_success_clears_the_marker(monkeypatch):
     monkeypatch.setattr(lucy_service, "install", lambda *a, **k: "Installed x")
     assert ctl._turn_on() == "Installed x"
     assert not lucy_service.disabled()
+
+
+# ---- Meta Prompter (drafts Lucy proposes, reviewed in leaf, applied or rejected here)
+import lucy_drafts
+
+
+def base_text(name="lazy_agent"):
+    return lucy_config.prompt_layers(name)["base"]
+
+
+class LucyTmux:
+    """A tmux with Lucy Claude · Control's pane: options and titles are dicts; display-message on a pane it does not
+    know raises, as tmux does; every call's timeout is recorded."""
+    def __init__(self, pane="%9", title="Lucy Claude · Control"):
+        self.options = {"@lucy_ctl_claude": pane} if pane else {}
+        self.titles = {pane: title} if pane else {}
+        self.calls, self.timeouts = [], []
+    def __call__(self, *args, timeout=None):
+        self.calls.append(args)
+        self.timeouts.append(timeout)
+        if args[0] == "show-options":
+            return self.options.get(args[-1], "")
+        if args[0] == "display-message":
+            target = args[args.index("-t")+1]
+            if target not in self.titles:
+                raise RuntimeError("tmux display-message: can't find pane")
+            return self.titles[target]
+        return ""
+    def sends(self):
+        return [a for a in self.calls if a[0] == "send-keys"]
+
+
+def meta_pane(tmux=None, leaf=False, **kw):
+    heals = []
+    c = ctl.Control("meta", pool=Inline(), tmux=tmux or LucyTmux(), which=(ctl.shutil.which if leaf else (lambda tool: None)),
+                    heal=lambda: heals.append(1), **kw)
+    c.heals = heals
+    for _ in range(3):
+        c.tick()
+    return c
+
+
+def shown(c, height=30, width=140):
+    return "\n".join(t for t, s in c.render(height, width))
+
+
+def pick(c, kind, match=lambda item: True):
+    c.sel = next(i for i, item in enumerate(c.items()) if item[0] == kind and match(item))
+
+
+def test_meta_lines_groups():
+    old = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nOLD.", "drop me")
+    lucy_drafts.reject(old.id)
+    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
+    c = meta_pane()
+    text = shown(c)
+    assert text.splitlines()[0].startswith("Lucy Control · Meta Prompter")
+    assert text.splitlines()[-1].startswith("↑↓ item · n ask Lucy · Enter view ($EDITOR)")   # no leaf here
+    assert ctl.HINTS["meta"] == "↑↓ item · n ask Lucy · Enter view in leaf · a apply · x reject · e edit draft · q back"
+    head = text.index("Drafts"); metas = text.index("Meta prompts"); recent = text.index("Recent")
+    assert head < metas < recent
+    drafts = text[head:metas]
+    assert "prompt" in drafts and "lazy_agent" in drafts and "say more" in drafts and "changed" not in drafts
+    listed = text[metas:recent]
+    assert all(n in listed for n in ("meta_prompter", "optimize_recipe", "optimize_sage")) and "lazy_agent" not in listed
+    assert "rejected" in text[recent:] and "drop me" in text[recent:]
+    # The target moved since the draft: the row says so.
+    lucy_settings.set_prompt("lazy_agent", base_text()+"\nMINE.")
+    c = meta_pane()
+    assert "changed" in shown(c)[shown(c).index("Drafts"):shown(c).index("Meta prompts")]
+    rows = ctl.meta_lines(c.data, 140, 0)
+    assert rows[0][0] == "Drafts" and any(r[2] == 0 and "lazy_agent" in r[0] and "say more" in r[0] for r in rows)
+
+
+def test_meta_recent_keeps_last_ten():
+    for i in range(12):
+        lucy_drafts.reject(lucy_drafts.create("prompt", "lazy_agent", base_text()+f"\nN{i}.", f"try {i}").id)
+    c = meta_pane()
+    assert len([i for i in c.items() if i[0] == "recent"]) == 10
+
+
+def test_request_only_to_titled_lucy_pane():
+    # Wrong title (the pane id now belongs to another pane): nothing is typed anywhere, the text is kept, a heal is asked.
+    tmux = LucyTmux(title="Lucy Claude     F4")
+    c = meta_pane(tmux)
+    c.key("n")
+    type_in(c, "tune lazy")
+    c.key("\n"); c.tick()
+    assert tmux.sends() == [] and c.heals == [1]
+    assert c.message == ("Lucy Claude · Control is not open — reopening; press n again", True)
+    c.key("n")
+    assert c.mode == "ask" and c.buf == "tune lazy"
+    c.key("\x1b")
+    # Missing pane: no option at all, or an option naming a pane that is gone.
+    for tmux in (LucyTmux(pane=None), LucyTmux()):
+        if tmux.options:
+            tmux.titles.clear()
+        c = meta_pane(tmux)
+        c.key("n"); type_in(c, "x"); c.key("\n"); c.tick()
+        assert tmux.sends() == [] and c.heals == [1] and c.request == "x"
+        assert "not open" in c.message[0]
+    # The titled pane: literal text, then Enter, each bounded by collector.call_timeout.
+    tmux = LucyTmux()
+    c = meta_pane(tmux)
+    c.key("n"); type_in(c, "tune lazy; C-c"); c.key("\n"); c.tick()
+    title = tmux.calls.index(next(a for a in tmux.calls if a[0] == "display-message"))
+    sends = tmux.sends()
+    assert sends == [("send-keys", "-t", "%9", "-l", "Meta-prompt request: tune lazy; C-c — draft it with propose()."),
+                     ("send-keys", "-t", "%9", "Enter")]
+    assert title < tmux.calls.index(sends[0])
+    timeout = float(lucy_config.get("collector.call_timeout"))
+    assert all(t == timeout for a, t in zip(tmux.calls, tmux.timeouts) if a[0] in ("send-keys", "display-message", "show-options"))
+    assert c.heals == [] and c.request is None and not c.message[1]
+    assert ctl.request_line("a\nb\x1b[2Jc\td  ") == "a b [2Jc d"
+    c.key("n"); c.key("\n"); c.tick()
+    assert len(tmux.sends()) == 2 and c.message[1]   # nothing to send
+
+
+def test_meta_refreshes_on_draft_events():
+    now = [100.0]
+    c = meta_pane(clock=lambda: now[0])
+    assert [i for i in c.items() if i[0] == "draft"] == []
+    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nNEW.", "new one")
+    c.tick(); c.tick()
+    assert [i for i in c.items() if i[0] == "draft"] == []   # not polled yet
+    now[0] += float(lucy_config.get("ui.control.refresh_seconds"))+1
+    for _ in range(3):
+        c.tick()
+    assert [i[1].id for i in c.items() if i[0] == "draft"] == [d.id]
+
+
+def test_enter_draft_opens_diff_in_leaf(leaf):
+    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
+    c = meta_pane(leaf=True)
+    pick(c, "draft")
+    c.key("\n")
+    c.run_leaf_job(Screen())
+    run, = leaf.runs()
+    assert run["mode"] == 0o400
+    assert "say more" in run["text"] and run["text"].count("```diff") == 1 and "+MORE." in run["text"]
+    last = base_text().splitlines()[-1]   # a last line with no newline keeps its own row in the diff
+    assert f"\n {last}\n+MORE." in run["text"]
+    assert not os.path.exists(run["argv"][-1])
+    pick(c, "meta", lambda item: item[1] == "meta_prompter")
+    c.key("\n")
+    c.run_leaf_job(Screen())
+    assert leaf.runs()[1]["mode"] == 0o400 and leaf.runs()[1]["text"] == lucy_config.prompt_layers("meta_prompter")["effective"]
+    assert lucy_drafts.load(d.id).text == d.text
+
+
+def test_apply_confirms_then_applies():
+    import lucy_mcp
+    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
+    c = meta_pane()
+    pick(c, "draft")
+    c.key("a")
+    assert c.confirm[0].startswith("⚠ Apply draft prompt lazy_agent?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
+    assert c.confirm[0] in shown(c)
+    c.key("n")
+    assert c.message == ("cancelled", False) and lucy_config.prompt_layers("lazy_agent")["yours"] is None
+    c.key("a"); c.key("y"); c.tick(); c.tick(); c.tick()
+    assert c.message == (f"Applied draft {d.id}: prompt lazy_agent", False)
+    assert lucy_config.prompt_layers("lazy_agent")["yours"] == base_text()+"\nMORE."
+    assert [i for i in c.items() if i[0] == "draft"] == [] and any(i[0] == "recent" and i[1] == "applied" for i in c.items())
+    # x rejects, after its own confirmation.
+    other = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nLESS.", "say less")
+    c.need = True; c.tick(); c.tick()
+    pick(c, "draft")
+    c.key("x")
+    assert c.confirm[0].startswith("⚠ Reject draft prompt lazy_agent?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
+    c.key("y"); c.tick(); c.tick()
+    assert c.message == (f"Rejected draft {other.id}: prompt lazy_agent", False)
+    assert lucy_drafts.list_drafts() == []
+
+
+def test_apply_refusal_shown():
+    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
+    lucy_settings.set_prompt("lazy_agent", base_text()+"\nMINE.")
+    c = meta_pane()
+    pick(c, "draft")
+    c.key("a"); c.key("y"); c.tick(); c.tick()
+    assert c.message == (lucy_drafts.CHANGED, True)
+    assert lucy_config.prompt_layers("lazy_agent")["yours"] == base_text()+"\nMINE."   # your edit wins
+    assert [x.id for x in lucy_drafts.list_drafts()] == [d.id]
+
+
+def test_edit_draft_revalidates(leaf):
+    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
+    leaf.plan(writes=["no placeholders here"])
+    c = meta_pane(leaf=True)
+    pick(c, "draft")
+    c.key("e")
+    c.run_leaf_job(Screen())
+    path = leaf.runs()[0]["argv"][-1]
+    assert leaf.runs()[0]["text"] == d.text and leaf.runs()[0]["mode"] == 0o600
+    assert c.message[1] and "placeholders" in c.message[0] and f"unsaved copy kept in {path}" in c.message[0]
+    assert lucy_drafts.load(d.id).text == d.text
+    leaf.plan(writes=[base_text()+"\nREVISED."])
+    c.key("e")
+    c.run_leaf_job(Screen())
+    again = lucy_drafts.load(d.id)
+    assert again.text == base_text()+"\nREVISED." and again.base_hash == d.base_hash and again.why == d.why
+    assert not c.message[1] and d.id in c.message[0]
+    # e on a meta prompt: Context & Prompts' edit path (saves through lucy_settings).
+    leaf.plan(writes=[lucy_config.prompt_layers("meta_prompter")["base"]+"\nTUNED."])
+    pick(c, "meta", lambda item: item[1] == "meta_prompter")
+    c.key("e")
+    c.run_leaf_job(Screen())
+    assert lucy_config.prompt_layers("meta_prompter")["yours"].endswith("TUNED.")
+
+
+def test_prompts_pane_shows_a_draft_applied_elsewhere():
+    now = [100.0]
+    c = ctl.Control("prompts", pool=Inline(), tmux=FakeTmux(), which=lambda tool: None, clock=lambda: now[0])
+    for _ in range(3):
+        c.tick()
+    c.sel = c.names.index("lazy_agent"); c.tick(); c.tick()
+    assert c.layers["lazy_agent"]["yours"] is None
+    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
+    lucy_drafts.apply(d.id)   # from the Meta Prompter, another process
+    now[0] += float(lucy_config.get("ui.control.refresh_seconds"))+1
+    for _ in range(3):
+        c.tick()
+    assert c.layers["lazy_agent"]["yours"] == base_text()+"\nMORE." and "✎ yours" in shown(c)
+
+
+def test_heal_request_is_detached_and_bounded(monkeypatch):
+    seen = {}
+    class Child:
+        def __init__(self, argv, **kw):
+            seen["argv"], seen["kw"] = argv, kw
+        def wait(self, timeout=None):
+            seen["timeout"] = timeout
+            raise ctl.subprocess.TimeoutExpired("lucytop", timeout)
+    monkeypatch.setattr(ctl.subprocess, "Popen", Child)
+    ctl.request_heal()   # a slow heal is left to finish on its own
+    assert seen["argv"][-2:] == [str(lucy_config.ROOT/"lucytop.py"), "--control"]
+    assert seen["kw"]["start_new_session"] and seen["timeout"] < 60
