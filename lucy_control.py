@@ -221,12 +221,12 @@ def mtime(path):
 
 
 def pane_state(tmux,pane):
-    """(dead, @lucy_edit) for a pane, or None when it is gone."""
+    """(dead, @lucy_edit) for a pane, or None when it is gone (tmux prints empty fields, exit 0, for a missing pane)."""
     try:
-        dead,_,what=tmux("display-message","-p","-t",pane,"#{pane_dead}\t#{@lucy_edit}").partition("\t")
+        found,dead,what=(tmux("display-message","-p","-t",pane,"#{pane_id}\t#{pane_dead}\t#{@lucy_edit}")+"\t\t").split("\t")[:3]
     except (RuntimeError,OSError,subprocess.SubprocessError):
         return None
-    return dead=="1",what
+    return (dead=="1",what) if found==pane else None
 
 
 def open_leaf(tmux,leaf,editor,here,kind,name):
@@ -709,8 +709,8 @@ class Control:
         elif self.mode=="filter":
             last=(f"/ {self.buf}▏  Enter keep · Esc clear","norm")
         else:
-            last=(HINTS[self.kind]+(f"   filter: {self.filter}" if self.filter else "")
-                  +(f"   ✎ leaf: {self.edit['name']} ({LEAF_KEY} edits)" if self.edit else ""),"dim")
+            last=((f"✎ leaf: {self.edit['name']} ({LEAF_KEY} edits) · " if self.edit else "")
+                  +HINTS[self.kind]+(f"   filter: {self.filter}" if self.filter else ""),"dim")
         out.append((lucy_layout.fit(last[0],width),last[1]))
         return out[:height]
 

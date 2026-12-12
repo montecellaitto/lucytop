@@ -397,7 +397,7 @@ def test_view_drives_edit_with_fake_read_key():
 
 # ---- leaf edit pane (prompts)
 class FakeTmux:
-    """Records tmux calls; split-window makes a live pane, display-message fails for a pane that is gone."""
+    """Records tmux calls; split-window makes a live pane; display-message prints empty fields for a pane that is gone."""
     def __init__(self):
         self.calls, self.panes, self.opts, self.n = [], {}, {}, 10
 
@@ -414,8 +414,8 @@ class FakeTmux:
         if cmd == "display-message":
             pane = args[args.index("-t")+1]
             if pane not in self.panes:
-                raise RuntimeError("can't find pane")
-            return "0\t"+self.panes[pane]
+                return "\t\t"                        # real tmux: empty fields, exit 0, for a pane that is gone
+            return f"{pane}\t0\t"+self.panes[pane]
         if cmd == "set-option":
             if "-p" in args:
                 if args[-2] == "@lucy_edit":
