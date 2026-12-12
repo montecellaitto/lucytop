@@ -79,12 +79,34 @@ class DockerTest(unittest.TestCase):
         from unittest.mock import patch
         with patch.object(m,"command",side_effect=["Docker version 29.1, build abc","5.0","29.2",
                 "abc  web:a  1GB\nabc  web:b  1GB","cache","bridge","[]"]):
-            rows=m.inventory()+docker.collect(sample)
+            import lucy_store
+            rows=lucy_store.joined([m.inventory(),docker.collect(sample)])  # a panel's jobs joined, records kept
         text="\n".join(v for _,v in docker.display(rows,45))
         self.assertIn("Docker 29.1   Compose 5.0",text)
         self.assertIn("Engine 29.2   Images 1",text)
         self.assertIn("demo / frontend",text)
         self.assertNotIn("worker",text)
+
+
+def test_display_rows_are_stable_facts_and_records_hold_the_detail():
+    """C1: history sees one stable row per container (keyed by name); the JSON and the volatile stats live in .records."""
+    import lucy_store
+    rows=docker.collect(sample)
+    assert isinstance(rows,lucy_store.Records)
+    shown=dict(rows)
+    assert shown["Container · web"]=="healthy · nginx:latest"
+    assert shown["Container · worker"]=="exited (1) · worker:1"
+    assert "CPUPerc" not in json.dumps(list(rows)) and "Up 2 hours" not in json.dumps(list(rows))
+    assert {r["name"] for r in rows.records}=={"web","worker"}
+    assert next(r for r in docker.records(rows) if r["name"]=="web")["stats"]["CPUPerc"]=="1%"
+    text="\n".join(v for _,v in docker.display(rows,80))
+    assert "CPU 1%" in text  # the Dashboard still shows stats, read from the records
+
+
+def test_rows_stored_before_records_still_read():
+    legacy=[("Context","desktop-linux"),("Containers","1"),
+            ("Container",json.dumps(dict(id=CID,name="web",image="nginx",state="running",status="Up",health="—",ports="")))]
+    assert [r["name"] for r in docker.records(legacy)]==["web"]
 
 
 def test_inspect_template_uses_field_expressions_not_names():

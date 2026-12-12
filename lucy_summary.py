@@ -114,6 +114,10 @@ def _schema(spec):
         for key, low in (("priority", 0), ("max_rows", 1), ("max_chars", 20)):
             if not _int(s.get(key), low):
                 errors.append(f"{where}: {key} must be a whole number of at least {low}")
+        for key in ("max_rows", "max_chars"):  # a ceiling: a personal or drafted spec cannot make an unbounded section
+            high = int(lucy_config.get(f"summary.section_{key}"))
+            if _int(s.get(key), 1) and s[key] > high:
+                errors.append(f"{where}: {key} must be at most {high} (summary.section_{key})")
         jobs, source = s.get("jobs"), s.get("from")
         if (jobs is None) == (source is None):
             errors.append(f"{where}: give either jobs or from")
@@ -183,9 +187,11 @@ def _job_lines(db, host, s):
 
 
 def _change(c, now):
-    detail = c["after"] if c["kind"] == "added" else c["before"] if c["kind"] == "removed" else \
-        " -> ".join(str(v) for v in (c["before"], c["after"]) if v is not None)
-    return f"{c['job']} {c['label']}: {c['kind']}{' '+str(detail) if detail else ''} ({_ago(c['at'], now)})"
+    import lucy_plane
+    detail = lucy_plane.change_detail(c)  # a changed row: only its changed fields
+    line = f"{c['job']} {c['label']}: {c['kind']}{' '+detail if detail else ''}"
+    width = int(lucy_config.get("summary.change_line_chars"))
+    return (line if len(line) <= width else line[:width-1]+"…")+f" ({_ago(c['at'], now)})"
 
 
 def _source_lines(db, host, s, now):

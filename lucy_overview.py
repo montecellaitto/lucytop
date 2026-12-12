@@ -42,6 +42,8 @@ def stale_note(samples, jobs, now=None):
 def panel_rows(samples, name, detail=False):
     jobs = PANELS[name][1]
     rows = samples.rows(*jobs)
+    if name=="access":
+        rows=services.launchd_rows(rows)
     if name=="info":
         rows=[r for r in rows if not r[0].startswith(("Hardware ","Adapter "))]
     if name in ("network","resources"):
@@ -152,12 +154,14 @@ def snapshot(section, fresh=False, out=None, collect=True):
         return _tuples(r.rows)
 
     if section in ("network","docker","storage"):
-        rows=[]
+        parts=[]
         for job in jobs:
             try:
-                rows.extend(result(job))
+                parts.append(result(job))
             except Exception as exc:
-                rows.append((job.__name__,str(exc)))
+                parts.append([(job.__name__,str(exc))])
+        import lucy_store
+        rows=lucy_store.joined(parts)  # docker's container records travel with the joined rows
         output=disks.display(rows,120) if section=="storage" else lucy_docker.display(rows,120,True,show_exited=True) if section=="docker" else lucy_network.display(tuple(rows),120)
         for key,value in output:
             out(key if key.startswith("── ") else value)
@@ -432,6 +436,7 @@ def grouped_details(name,rows):
 
 
 def pin_summary(root,rows,system=()):
+    system=services.launchd_rows(system)
     data=dict(rows)
     if not data.get("Processes","").isdigit():
         return set(),dict.fromkeys(("resources","access","network"),"Sample unavailable")

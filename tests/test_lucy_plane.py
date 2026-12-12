@@ -1,4 +1,6 @@
+import json
 import os
+import re
 import sqlite3
 from concurrent.futures import wait
 import threading
@@ -70,6 +72,18 @@ class PlaneTests(PlaneBase):
         self.assertEqual(s.rows(m.cpu), [("CPU", "5%")])
         self.assertEqual(s.rows(m.memory), [("memory", "Sampling…")])
         self.assertIsInstance(s.values[m.cpu][0], tuple)
+
+    def test_store_samples_rows_keep_records_of_joined_jobs(self):
+        with store.connect() as db:
+            store.write(db, HOST, "docker", store.Records([("Containers", "1")], [{"id": "c1", "name": "web"}]), 5)
+            store.write(db, HOST, "inventory", [("Engine", "29")], 60)
+        s = self.make((m.docker, m.inventory))
+        self.clock.t += 1
+        self.sync(s)
+        joined = s.rows(m.docker, m.inventory)
+        self.assertEqual(list(joined), [("Containers", "1"), ("Engine", "29")])
+        self.assertEqual(joined.records, [{"id": "c1", "name": "web"}])
+        self.assertFalse(hasattr(s.rows(m.inventory), "records"))
 
     def test_store_samples_registers_demand(self):
         s = self.make((m.cpu, m.memory))
@@ -429,6 +443,40 @@ class HistoryReadTests(PlaneBase):
         line = lucy_plane.format_changes([{"at": now-720, "job": "network", "kind": "added", "label": "Port 5432",
                                            "before": None, "after": "postgres"}], now)
         self.assertEqual(line, ["-12m  network  added  Port 5432  postgres"])
+
+    def test_changed_record_renders_changed_fields_only(self):
+        now = 10000.0
+        fields = {"at": now, "job": "projects", "kind": "changed", "label": "~/p",
+                  "before": "main · 2 changed · 3 commits", "after": "dev · 2 changed · 3 commits"}
+        record = {"at": now, "job": "docker", "kind": "changed", "label": "Container",
+                  "before": json.dumps({"name": "web", "state": "running", "stats": {"CPUPerc": "1%"}}),
+                  "after": json.dumps({"name": "web", "state": "exited", "stats": {"CPUPerc": "1%"}})}
+        lines = lucy_plane.format_changes([fields, record], now)
+        self.assertEqual(lines[0], "-0s  projects  changed  ~/p  main -> dev")
+        self.assertEqual(lines[1], "-0s  docker  changed  Container  state: running -> state: exited")
+
+    def test_format_changes_caps_each_line_and_the_total(self):
+        now = 10000.0
+        real = lucy_config.get
+        with patch.object(lucy_config, "get", lambda k, *a: 80 if k == "summary.change_line_chars" else real(k, *a)):
+            items = [{"at": now, "job": "j", "kind": "added", "label": f"r{i}", "before": None, "after": "x"*500} for i in range(50)]
+            lines = lucy_plane.format_changes(items, now)
+            self.assertEqual(len(lines), 50)
+            self.assertTrue(all(len(line) <= 80 and line.endswith("…") for line in lines))
+            capped = lucy_plane.format_changes(items, now, total=1000)
+        self.assertLessEqual(len("\n".join(capped)), 1000)
+        self.assertRegex(capped[-1], r"\(… \d+ more cut;")
+        self.assertEqual(len(capped)-1+int(re.search(r"(\d+) more", capped[-1])[1]), 50)
+
+    def test_cli_store_os_error_is_a_message(self):
+        import io
+        import contextlib
+        import lucytop
+        self.put("network", [["Port 1", "a"]])
+        out = io.StringIO()
+        with patch.object(lucy_plane, "changes", side_effect=PermissionError("denied")), contextlib.redirect_stdout(out):
+            self.assertEqual(lucytop.main(["--changes"]), 1)
+        self.assertIn("Cannot read the LucyTop store", out.getvalue())
 
     def test_cli_changes_prints_lines(self):
         import io

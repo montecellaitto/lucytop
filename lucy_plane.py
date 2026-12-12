@@ -1,4 +1,5 @@
 """Readers of the collection plane: the Dashboard and Rail panes read the store instead of collecting on their own."""
+import json
 import sqlite3
 import subprocess
 import sys
@@ -139,7 +140,7 @@ class StoreSamples:
         missing = "Sampling…"
         if self.error and self.clock()-self.opened >= float(lucy_config.get("collector.start_grace")):
             missing = f"Unavailable — store: {self.error}"
-        return [row for job in jobs for row in self.values.get(job, [(job.__name__, missing)])]
+        return store.joined([self.values.get(job, [(job.__name__, missing)]) for job in jobs])
 
     def age(self, job):
         at = self.collected.get(job)
@@ -211,9 +212,10 @@ def parse_since(text, now):
         raise ValueError(f"Cannot read {text!r}. {SINCE_USAGE}") from None
 
 
-def changes(job, since, host=None, limit=200):
-    """Row-level changes since a time, newest first; job None means every job."""
+def changes(job, since, host=None, limit=None):
+    """Row-level changes since a time, newest first; job None means every job. limit defaults to summary.changes_rows."""
     host = host or store.local_host()
+    limit = int(lucy_config.get("summary.changes_rows")) if limit is None else limit
     sql, args = "SELECT at, job, kind, label, before, after FROM changes WHERE host=? AND at>=?", [host, since]
     if job:
         sql, args = sql+" AND job=?", args+[job]
@@ -250,13 +252,56 @@ def _age(seconds):
     return f"-{seconds}s"
 
 
-def format_changes(items, now):
+def _fields(text):
+    """A value's fields: a JSON object's keys (named) or the " · " parts of a value (by position); None for one value."""
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        value = None
+    if isinstance(value, dict):
+        return {k: v if isinstance(v, str) else json.dumps(v, separators=(",", ":")) for k, v in value.items()}
+    parts = str(text).split(store.FIELD_SEP)
+    return dict(enumerate(parts)) if len(parts) > 1 else None
+
+
+def change_detail(c):
+    """The text after a change's label: the value added or removed, or for a changed row only the fields that changed
+    ("before -> after"), so a long record does not repeat what stayed the same."""
+    before, after = c.get("before"), c.get("after")
+    if c["kind"] in ("added", "removed") or before is None or after is None:
+        return str((before if c["kind"] == "removed" or after is None else after) or "")
+    old, new = _fields(before), _fields(after)
+    named = old is not None and new is not None and all(isinstance(k, str) for k in (*old, *new))
+    if named or old is not None and new is not None and len(old) == len(new):
+        keys = [k for k in dict.fromkeys([*old, *new]) if old.get(k) != new.get(k)]
+        side = lambda f: store.FIELD_SEP.join(f"{k}: {f.get(k, '—')}" if named else f[k] for k in keys)
+        if keys:
+            return f"{side(old)} -> {side(new)}"
+    return f"{before} -> {after}"
+
+
+def _cut(line, width):
+    return line if len(line) <= width else line[:max(1, width-1)]+"…"
+
+
+def format_changes(items, now, total=None):
+    """One line per change, each cut at summary.change_line_chars. total: the most characters of the joined lines; what
+    does not fit is counted on a last "(… N more cut; …)" line."""
+    width = int(lucy_config.get("summary.change_line_chars"))
     lines = []
     for c in items:
-        detail = c["after"] if c["kind"] == "added" else c["before"] if c["kind"] == "removed" else \
-            " -> ".join(str(v) for v in (c["before"], c["after"]) if v is not None)
-        lines.append("  ".join([_age(now-c["at"]), c["job"], c["kind"], str(c["label"])]+([str(detail)] if detail else [])))
-    return lines
+        detail = change_detail(c)
+        lines.append(_cut("  ".join([_age(now-c["at"]), c["job"], c["kind"], str(c["label"])]+([detail] if detail else [])), width))
+    if total is None:
+        return lines
+    note = lambda n: f"  (… {n} more cut; changes(job=, since=) to narrow)"
+    room, kept, used = int(total)-len(note(len(lines)))-1, [], 0
+    for line in lines:
+        if used+len(line)+(1 if kept else 0) > room:
+            break
+        used += len(line)+(1 if kept else 0)
+        kept.append(line)
+    return kept+[note(len(lines)-len(kept))] if len(kept) < len(lines) else lines
 
 
 def add_flags(parser):
@@ -304,7 +349,7 @@ def run_cli(args, out=None):
             lines = None
         if lines:
             say(f"{lines[0].capitalize()} since {time.strftime('%Y-%m-%d %H:%M', time.localtime(since))}.")
-    except sqlite3.Error as exc:
-        say(f"Cannot read the LucyTop store: {exc}")
+    except (sqlite3.Error, OSError) as exc:  # a locked, damaged or unreadable store is a message, never a traceback
+        say(f"Cannot read the LucyTop store: {store.mask(str(exc))}")
         return 1
     return 0

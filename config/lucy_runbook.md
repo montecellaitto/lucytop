@@ -197,12 +197,14 @@ sections); `changes(job, since)` for what moved (since: 30m, 6h, 2d or an ISO ti
 command for anything the summary answers.
 - `brief(client)` advances that client's cursor (the next brief shows only newer changes; Lucy Claude uses `lucy`,
   plain Claude Code a fixed `claude-code`); with no summary stored it builds one once, within `READ_WAIT`, else "No summary yet".
-- `summary("")` lists name, tier, size and age; an unknown name returns the list. `changes()` is capped at `MAX_LINES`;
-  "No changes in that window." means none, not an error. Reads are bounded: "Error: store read timed out" = retry later, never loop.
+- `summary("")` lists name, tier, size and age; an unknown name returns the list. `changes()` reads at most
+  `summary.changes_rows` rows (a last line says when more exist) and `summary.changes_chars` characters (a cut answer ends
+  `(… N more cut; …)`: narrow with job= or since=); each line is cut at `summary.change_line_chars`. A changed row shows
+  only its changed fields. "No changes in that window." means none, not an error. Reads are bounded: "Error: store read timed out" = retry later, never loop.
 - `current(kind, target)` is for prompts, settings and files (the effective text), not for machine state.
 
 ### What changed / history / trends (CLI, store reads, never collect)
-- `python3 lucytop.py --changes [JOB] --since 10m` lists added/removed/changed rows, newest first (`-15m  docker  changed  Container#13 ...`);
+- `python3 lucytop.py --changes [JOB] --since 10m` lists added/removed/changed rows, newest first (`-15m  system_jobs  changed  System · com.example.agent  PID 412 -> inactive`);
   `--history JOB --since 6h` the stored readings of a state job; `--metrics JOB [--label L] --since 1h` per-minute min/avg/max of a
   metric job (`history.rollup`: cpu, memory, gpu, activity; others say "No rollups since ..."). `--since` takes 30m, 6h, 2d or an ISO time (default 24h).
 - Only state jobs keep history and changes; metric jobs keep the latest plus rollups. A job that failed or returned its empty placeholder

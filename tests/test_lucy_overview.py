@@ -160,6 +160,19 @@ class SnapshotPlaneTests(unittest.TestCase):
         self.assertIn("stored-cpu", text)
         self.assertIn("stored-memory", text)
 
+    def test_docker_snapshot_shows_stats_from_stored_records(self):
+        """C1: the docker rows in the store are stable facts; the snapshot still shows the stats, from .records."""
+        record = dict(id="c"*64, name="web", image="nginx", state="running", status="Up", health="—", ports="",
+                      stats=dict(CPUPerc="7.5%", MemUsage="10MiB / 1GiB", PIDs="3", NetIO="1kB / 2kB", BlockIO="0B / 0B"))
+        with store.connect() as db:
+            store.write(db, "snaphost", "docker", store.Records([("Context", "default"), ("Containers", "1"), ("Container · web", "running · nginx")], [record]), 5, kind="state")
+            store.write(db, "snaphost", "inventory", [("Docker CLI", "29")], 60, kind="state")
+            store.write(db, "snaphost", "docker_usage", [("Docker storage", "No data")], 60, kind="state")
+        with patch.object(lucy_collector, "collect_once", side_effect=AssertionError("collected")):
+            text = ui.snapshot_text("docker", collect=False)
+        self.assertIn("7.5%", text)
+        self.assertIn("web", text)
+
     def test_snapshot_fresh_collects(self):
         def fake(names, host=None, source="reader"):
             with store.connect() as db:

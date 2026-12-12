@@ -1,4 +1,5 @@
 """The shared state store (state.sqlite3): latest readings, demand, heartbeats and the later-stage tables."""
+import fnmatch
 import hashlib
 import json
 import os
@@ -187,6 +188,9 @@ def decode(rows_json, extra_json):
     if not extra_json:
         return rows
     extra = json.loads(extra_json)
+    extra.pop("keys", None)  # a history row's key-scheme marker
+    if "cls" not in extra:
+        return rows
     cls = _classes()[extra.pop("cls")]
     out = cls() if cls.__name__ == "WorkloadRows" else cls(rows)
     if cls.__name__ == "WorkloadRows":
@@ -252,12 +256,61 @@ def row_value(row):
     return " · ".join(str(c) for c in rest)
 
 
-def _diff(before, after, cap):
-    """Row-level changes between two masked readings as (kind, label, before, after), capped with one summary row."""
-    old = dict(zip(row_keys(before), map(row_value, before)))
-    new = dict(zip(row_keys(after), map(row_value, after)))
-    out = [("added", k, None, v) if k not in old else ("changed", k, old[k], v) for k, v in new.items() if old.get(k) != v]
-    out += [("removed", k, v, None) for k, v in old.items() if k not in new]
+KEY_SCHEME = 2  # history rows keyed by identity (label · value for repeated labels, volatile values left out)
+FIELD_SEP = " · "
+
+
+def _rules(job):
+    """history.volatile for a job as (whole, fields): label patterns whose value is ignored, and (label, field) patterns
+    for " · " fields of a value."""
+    whole, fields = [], []
+    for rule in ((lucy_config.get("history.volatile") or {}).get(job) or []):
+        label, sep, field = str(rule).partition("|")
+        (fields.append((label.strip(), field.strip())) if sep else whole.append(label.strip()))
+    return whole, fields
+
+
+def stable_value(rules, label, value):
+    """The part of a row's value that counts for history: volatile values and fields left out."""
+    whole, fields = rules
+    if any(fnmatch.fnmatchcase(label, p) for p in whole):
+        return ""
+    drop = [f for p, f in fields if fnmatch.fnmatchcase(label, p)]
+    if not drop:
+        return value
+    return FIELD_SEP.join(part for part in value.split(FIELD_SEP) if not any(fnmatch.fnmatchcase(part, f) for f in drop))
+
+
+def _identity(readings, rules):
+    """{key: (stable value, value)} per reading. A label that repeats (in either reading) is keyed by label · value, so a
+    row inserted mid-list is one change, not a shift of every later #N; exact duplicates get #2, #3."""
+    counts = [{} for _ in readings]
+    for seen, rows in zip(counts, readings):
+        for row in rows:
+            seen[row_key(row)] = seen.get(row_key(row), 0)+1
+    repeated = {k for seen in counts for k, n in seen.items() if n > 1}
+    out = []
+    for rows in readings:
+        keyed = {}
+        for row in rows:
+            label, value = row_key(row), row_value(row)
+            stable = stable_value(rules, label, value)
+            key = f"{label}{FIELD_SEP}{stable}" if label in repeated else label
+            n, unique = 2, key
+            while unique in keyed:
+                unique, n = f"{key}#{n}", n+1
+            keyed[unique] = (stable, value)
+        out.append(keyed)
+    return out
+
+
+def _diff(before, after, cap, rules=((), ())):
+    """Row-level changes between two masked readings as (kind, label, before, after), capped with one summary row.
+    A changed row holds its stable values (volatile fields left out); added and removed rows hold the whole value."""
+    old, new = _identity([before, after], rules)
+    out = [("added", k, None, v[1]) if k not in old else ("changed", k, old[k][0], v[0]) for k, v in new.items()
+           if k not in old or old[k][0] != v[0]]
+    out += [("removed", k, v[1], None) for k, v in old.items() if k not in new]
     if len(out) > cap:
         out = out[:cap]+[("changed", "…", None, f"{len(out)-cap} more")]
     return out
@@ -265,15 +318,22 @@ def _diff(before, after, cap):
 
 def _history(db, host, job, now, rows, rows_json, extra_json, source):
     """Record a state reading in history and its row changes when it differs from the last one. Inside the caller's
-    transaction. Returns the number of change rows written."""
-    digest = hashlib.sha256(rows_json.encode()).hexdigest()
-    last = db.execute("SELECT hash, rowid FROM history WHERE host=? AND job=? ORDER BY at DESC, rowid DESC LIMIT 1",
+    transaction. Returns the number of change rows written. The hash covers the stable values only (history.volatile),
+    so a reading whose gauges alone moved writes nothing. A last row from an older key scheme (no "keys" marker:
+    ordinal #N keys, whole JSON values) is not diffed: this reading becomes a fresh baseline with no change rows."""
+    rules = _rules(job)
+    digest = hashlib.sha256(json.dumps([[row_key(r), stable_value(rules, row_key(r), row_value(r))] for r in rows]).encode()).hexdigest()
+    last = db.execute("SELECT hash, rowid, extra FROM history WHERE host=? AND job=? ORDER BY at DESC, rowid DESC LIMIT 1",
                       (host, job)).fetchone()
     if last is not None and last[0] == digest:
         return 0
+    extra = json.loads(extra_json) if extra_json else {}
+    db.execute("INSERT INTO history VALUES(?,?,?,?,?,?)", (host, job, now, digest, rows_json, json.dumps({**extra, "keys": KEY_SCHEME})))
+    if last is not None and json.loads(last[2] or "{}").get("keys") != KEY_SCHEME:
+        publish(db, f"state.changed.{job}", source, {"count": 0, "baseline": True}, commit=False)
+        return 0
     before = json.loads(db.execute("SELECT rows FROM history WHERE rowid=?", (last[1],)).fetchone()[0]) if last is not None else []
-    db.execute("INSERT INTO history VALUES(?,?,?,?,?,?)", (host, job, now, digest, rows_json, extra_json))
-    changes = _diff(before, rows, int(lucy_config.get("history.max_changes_per_write")))
+    changes = _diff(before, rows, int(lucy_config.get("history.max_changes_per_write")), rules)
     db.executemany("INSERT INTO changes VALUES(?,?,?,?,?,?,?)", [(host, job, now, *c) for c in changes])
     # Every history row gets an event, even when only the order changed (count 0).
     publish(db, f"state.changed.{job}", source, {"count": len(changes)}, commit=False)
@@ -297,6 +357,22 @@ def write(db, host, job, rows, interval, error=None, source="collector", kind=No
         if type(rows).__name__ == "Records":
             extra_json = json.dumps({"cls": "Records"})  # history keeps the display rows only; latest keeps the records
         return _history(db, host, job, now, masked, rows_json, extra_json, source)
+
+
+def joined(parts):
+    """Rows of several readings as one list (a panel's jobs). Their .records are kept on a Records: lists joined, dicts
+    merged. Without any records the result is a plain list."""
+    rows = [row for part in parts for row in part]
+    found = [p.records for p in parts if hasattr(p, "records")]
+    if not found:
+        return rows
+    if all(isinstance(r, dict) for r in found):
+        merged = {}
+        for r in found:
+            merged.update(r)
+    else:
+        merged = [x for r in found if isinstance(r, list) for x in r]
+    return Records(rows, merged)
 
 
 def prune(db, now):

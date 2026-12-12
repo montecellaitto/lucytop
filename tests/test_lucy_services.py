@@ -67,6 +67,13 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(groups["System daemons | loaded, no PID"][0][0],"example.idle")
         self.assertEqual(dict(groups["Activity"])["System without PID"],"1")
 
+    def test_system_jobs_rows_are_keyed_by_label(self):
+        """I1: one row per launchd label, valued by its PID or inactive; the tables read them as before."""
+        with patch.object(metrics,"command",return_value="services = {\n 42 - com.apple.sharingd\n 0 (pe) example.idle\n}"):
+            rows=metrics.system_jobs()
+        self.assertEqual(rows,[("System jobs","1"),("System · com.apple.sharingd","PID 42"),("System · example.idle","inactive")])
+        self.assertEqual(services.launchd_rows(rows),[("System jobs","1"),("System 42","com.apple.sharingd"),("System inactive","example.idle")])
+
     def test_cross_panel_program(self):
         rows=[("Program 42","/Applications/Example App.app/Contents/MacOS/helper"),
               ("User 42","example.helper"),("Top CPU","30% helper · alice · PID 42"),

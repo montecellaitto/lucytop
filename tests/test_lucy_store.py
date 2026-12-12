@@ -362,3 +362,98 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(store.prune(db, now), {"history": 1, "changes": 1, "metrics": 1, "events": 3})
         self.assertEqual(db.execute("SELECT hash FROM history").fetchall()[0][0], "y")
         self.assertEqual(db.execute("SELECT COUNT(*) FROM events").fetchone()[0], 2)
+
+    # --- identity keys, volatile values, key-scheme migration (final review C1, I1, I3) ---
+
+    def test_repeated_label_inserted_mid_list_is_one_change(self):
+        db = self.db
+        rows = [("Mount", f"/Volumes/v{i:02}") for i in range(0, 40, 2)]
+        store.write(db, "h", "j", rows, 15, kind="state")
+        first = db.execute("SELECT MAX(rowid) FROM changes").fetchone()[0]
+        grown = sorted(rows+[("Mount", "/Volumes/v05")], key=lambda r: r[1])
+        self.assertEqual(store.write(db, "h", "j", grown, 15, kind="state"), 1)
+        got = [tuple(r) for r in db.execute("SELECT kind, label, before, after FROM changes WHERE rowid>?", (first,))]
+        self.assertEqual(got, [("added", "Mount · /Volumes/v05", None, "/Volumes/v05")])
+
+    def test_one_service_going_inactive_is_one_change(self):
+        """The review's reproduction: 100 launchd services, one goes inactive -> one change, not ~50."""
+        import lucy_metrics
+        def listing(down=()):
+            lines = [f"\t{'-' if i % 2 or i in down else 500+i}\t0\tcom.a.{i:03}" for i in range(100)]
+            return "services = {\n"+"\n".join(lines)+"\n}\n"
+        db = self.db
+        with patch.object(lucy_metrics, "command", return_value=listing()):
+            store.write(db, "h", "system_jobs", lucy_metrics.system_jobs(), 30, kind="state")
+        first = db.execute("SELECT MAX(rowid) FROM changes").fetchone()[0]
+        with patch.object(lucy_metrics, "command", return_value=listing(down=(50,))):
+            self.assertEqual(store.write(db, "h", "system_jobs", lucy_metrics.system_jobs(), 30, kind="state"), 1)
+        got = [tuple(r) for r in db.execute("SELECT kind, label, before, after FROM changes WHERE rowid>?", (first,))]
+        self.assertEqual(got, [("changed", "System · com.a.050", "PID 550", "inactive")])
+
+    def test_volatile_labels_and_fields_are_not_changes(self):
+        self.settings(volatile={"j": ["Files", "* | * free"]})
+        db = self.db
+        store.write(db, "h", "j", [("Files", "1,000"), ("Data", "10 used · 90 free · 100 total"), ("Name", "x")], 15, kind="state")
+        first = db.execute("SELECT MAX(rowid) FROM changes").fetchone()[0]
+        # gauges move: no history row, no change, no event; latest still has the new values
+        self.assertEqual(store.write(db, "h", "j", [("Files", "1,007"), ("Data", "10 used · 89 free · 100 total"), ("Name", "x")], 15, kind="state"), 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM history WHERE job='j'").fetchone()[0], 1)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE topic='state.changed.j'").fetchone()[0], 1)
+        self.assertEqual(dict(map(tuple, store.read(db, "h", ["j"])["j"].rows))["Files"], "1,007")
+        # a stable field changes: one change, holding the stable fields only
+        self.assertEqual(store.write(db, "h", "j", [("Files", "1,009"), ("Data", "12 used · 88 free · 200 total"), ("Name", "x")], 15, kind="state"), 1)
+        got = [tuple(r) for r in db.execute("SELECT kind, label, before, after FROM changes WHERE rowid>?", (first,))]
+        self.assertEqual(got, [("changed", "Data", "10 used · 100 total", "12 used · 200 total")])
+        # a volatile row appearing or going is still a change
+        self.assertEqual(store.write(db, "h", "j", [("Data", "12 used · 1 free · 200 total"), ("Name", "x")], 15, kind="state"), 1)
+
+    def test_shipped_volatile_declarations(self):
+        import lucy_config
+        volatile = lucy_config.get("history.volatile")
+        self.assertTrue({"Files", "Available"} <= set(volatile["volumes"]))
+        self.assertIn("storage", volatile)
+        self.assertIn("System jobs", volatile["system_jobs"])
+
+    def test_old_key_scheme_reading_is_a_fresh_baseline(self):
+        """A store written before identity keys (ordinal #N keys, raw docker JSON) must not flood changes on upgrade."""
+        db = self.db
+        old = [["System jobs", "3"]]+[["System inactive", f"com.a.{i:03}"] for i in range(60)]
+        db.execute("INSERT INTO history VALUES('h','system_jobs',?,'oldhash',?,NULL)", (time.time()-60, json.dumps(old)))
+        db.execute("INSERT INTO history VALUES('h','docker',?,'oldhash',?,NULL)",
+                   (time.time()-60, json.dumps([["Containers", "1"], ["Container", json.dumps({"name": "web", "stats": {"CPUPerc": "1%"}})]])))
+        db.commit()
+        new = [("System jobs", "3")]+[(f"System · com.a.{i:03}", "inactive") for i in range(60)]
+        self.assertEqual(store.write(db, "h", "system_jobs", new, 30, kind="state"), 0)
+        self.assertEqual(store.write(db, "h", "docker", store.Records([("Containers", "1"), ("Container · web", "running · nginx")], [{"name": "web"}]), 5, kind="state"), 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM changes").fetchone()[0], 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 4)  # the baseline readings are kept
+        # from then on, changes are recorded as usual
+        new[5] = ("System · com.a.004", "PID 9")
+        self.assertEqual(store.write(db, "h", "system_jobs", new, 30, kind="state"), 1)
+        # history rows (and the marker) still decode as plain rows
+        self.assertEqual(store.decode(*db.execute("SELECT rows, extra FROM history WHERE job='system_jobs' ORDER BY rowid DESC").fetchone())[:1],
+                         [["System jobs", "3"]])
+
+    def test_docker_stats_only_difference_writes_nothing(self):
+        import lucy_docker
+        cid = "a"*64
+        def sample(cpu):
+            def command(*args, **kw):
+                action = args[1]
+                if action == "context":
+                    return "desktop-linux"
+                if action == "ps":
+                    return json.dumps(dict(ID=cid, Names="web", Image="nginx:latest", State="running", Status="Up 2 hours (healthy)"))
+                if action == "inspect":
+                    return "\t".join(json.dumps({"id": cid, "pid": 7}.get(k)) for k in lucy_docker.FIELDS)
+                if action == "stats":
+                    return json.dumps(dict(ID=cid, CPUPerc=cpu, MemUsage="32MiB / 8GiB", PIDs="2"))
+                raise AssertionError(args)
+            return command
+        db = self.db
+        store.write(db, "h", "docker", lucy_docker.collect(sample("1%")), 5, kind="state")
+        self.assertEqual(store.write(db, "h", "docker", lucy_docker.collect(sample("57%")), 5, kind="state"), 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM history WHERE job='docker'").fetchone()[0], 1)
+        rows, extra = db.execute("SELECT rows, extra FROM history WHERE job='docker'").fetchone()
+        self.assertNotIn("CPUPerc", rows+(extra or ""))
+        self.assertEqual(lucy_docker.records(store.read(db, "h", ["docker"])["docker"].rows)[0]["stats"]["CPUPerc"], "57%")

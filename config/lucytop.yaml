@@ -130,11 +130,22 @@ history:                      # what the collector keeps beyond the latest readi
   events_keep: 10000          # newest events kept in the events table
   prune_seconds: 3600         # seconds between the collector's retention passes
   rollup: [cpu, memory, gpu, activity]   # metric jobs rolled up per minute; per-process jobs (workloads) would grow a series per pid
+  volatile:                   # per state job: gauges whose value changes are not changes. "LABEL" (shell pattern) ignores the row's value; "LABEL | FIELD" ignores the " · " fields of the value that match FIELD. Left out of the history hash and the diff (no history row, no change, no summary rebuild); latest and the summary keep the current value, and a row appearing or going is still a change
+    storage: ["Disk used", "* | * used", "* | * free"]
+    volumes: [Files, Available]
+    system_jobs: ["System jobs"]   # the running count: each service's own row already records the transition
+    projects: ["* | last commit *", "… | * dirs not checked"]
 summary:                      # the state summary built from the store (spec: config/summary_spec.yaml; personal copy in <data folder>/knowledge/)
   core_tokens: 1500           # budget of the always-loaded core, in tokens (estimated as characters / 4)
   min_rebuild_seconds: 10     # least seconds between two rebuilds; the collector rebuilds only after state changes, never on a timer
   lazy_sections: 2            # most summary sections Lazy Terminal adds to its machine reference besides the core, picked by the words of the request
   machine_md_after: 86400     # Machine.md is rebuilt only while the summary core is missing or older than this many seconds
+  change_line_chars: 240      # longest change line given to an LLM or printed (brief, changes, --changes); longer ones are cut with …
+  changes_chars: 12000        # most characters of change lines in one brief() or changes() answer; the rest is one "(… N more cut; …)" line
+  changes_rows: 200           # most change rows brief() and changes() read; more are flagged as not shown
+  section_max_chars: 20000    # largest max_chars a summary spec section may ask for
+  section_max_rows: 500       # largest max_rows a summary spec section may ask for
+  journal_chars: 500          # most characters of one Claude Code request kept in the journal
 meta:                         # Meta Prompter drafts (<data folder>/drafts/): what Lucy proposes with propose(); nothing applies itself
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected

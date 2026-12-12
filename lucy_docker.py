@@ -60,7 +60,17 @@ def collect(command):
         except ERRORS as exc:
             rows.append(("Stats error",str(exc)))
     rows.append(("Containers",str(len(records))))
-    return rows+[("Container",json.dumps(r)) for r in records.values()]
+    # History sees stable facts, one row per container keyed by name; the full record (stats included) is .records.
+    from lucy_store import Records
+    shown=[("Container · "+r["name"],condition(r)+" · "+r["image"]) for r in sorted(records.values(),key=lambda r:r["name"])]
+    return Records(rows+shown,list(records.values()))
+
+
+def condition(r):
+    """Health when reported, else the state; an exited container with its exit code (stable, unlike Status)."""
+    if r["state"]=="exited":
+        return f"exited ({r['exit']})" if "exit" in r else "exited"
+    return r["health"] if r["health"]!="—" and r["state"]=="running" else r["state"]
 
 
 def attention(r):
@@ -69,8 +79,12 @@ def attention(r):
 
 
 def records(rows):
-    return sorted((json.loads(v) for k,v in rows if k=="Container"),
-                  key=lambda r:(not attention(r),r["state"]!="running",r["name"]))
+    """Container records: the reading's .records, or the JSON rows a store written before records held them."""
+    found=getattr(rows,"records",None)
+    items=[r for r in found if isinstance(r,dict) and "id" in r] if isinstance(found,list) else []
+    if not items:
+        items=[json.loads(v) for k,v in rows if k=="Container"]
+    return sorted(items,key=lambda r:(not attention(r),r["state"]!="running",r["name"]))
 
 
 def bindings(r):

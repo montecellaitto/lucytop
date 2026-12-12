@@ -87,6 +87,17 @@ def test_validate_rejects_unknown_job_and_dupes():
     assert any("duplicate" in e and "network" in e for e in errors)
 
 
+def test_validate_rejects_oversized_sections():
+    """A personal or drafted spec cannot make a section (or the machine card) arbitrarily large."""
+    spec = lucy_summary.load_spec()
+    big = next(s for s in spec["sections"] if s["tier"] == "section")
+    big["max_chars"] = lucy_config.get("summary.section_max_chars")+1
+    big["max_rows"] = lucy_config.get("summary.section_max_rows")+1
+    errors = lucy_summary.validate_spec(spec, render={})
+    assert any(big["name"] in e and "max_chars" in e and "at most" in e for e in errors)
+    assert any(big["name"] in e and "max_rows" in e and "at most" in e for e in errors)
+
+
 def test_validate_rejects_core_over_budget_and_bad_fields(settings):
     settings(core_tokens=100)
     spec = lucy_summary.load_spec()

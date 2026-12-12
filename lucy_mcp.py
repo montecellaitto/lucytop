@@ -217,14 +217,14 @@ def _brief(client):
         row = db.execute("SELECT last_change FROM cursors WHERE client=? AND host=?", (client, host)).fetchone()
     last = row["last_change"] if row else None
     since = last if last else lucy_plane.parse_since("", now)
-    limit = 200
+    limit = int(lucy_config.get("summary.changes_rows"))
     items = [c for c in lucy_plane.changes(None, since, host, limit=limit+1) if not last or c["at"] > last]
     hidden = len(items)-limit if len(items) > limit else 0
     items = items[:limit]
     with lucy_store.connect() as db:
         with db:
             db.execute("INSERT OR REPLACE INTO cursors(client,host,last_change) VALUES(?,?,?)", (client, host, now))
-    lines = lucy_plane.format_changes(items, now)
+    lines = lucy_plane.format_changes(items, now, total=int(lucy_config.get("summary.changes_chars")))
     if hidden:
         lines.append(f"  ({hidden} older changes not shown; changes(since=...) for all)")
     out = [sec.text, "", "Changes since your last brief" if last else "Changes in the last 24 h"]
@@ -274,10 +274,14 @@ def changes(job: str = "", since: str = "") -> str:
     import lucy_plane
 
     def run():
-        now = time.time()
-        found = lucy_plane.changes(str(job).strip() or None, lucy_plane.parse_since(str(since), now))
-        lines = lucy_plane.format_changes(found, now)
-        return "\n".join(lines[:MAX_LINES]) if lines else "No changes in that window."
+        now, limit = time.time(), int(lucy_config.get("summary.changes_rows"))
+        found = lucy_plane.changes(str(job).strip() or None, lucy_plane.parse_since(str(since), now), limit=limit+1)
+        if not found:
+            return "No changes in that window."
+        note = f"  (more changes not shown beyond {limit} rows; narrow with job= or since=)" if len(found) > limit else ""
+        total = int(lucy_config.get("summary.changes_chars"))
+        lines = lucy_plane.format_changes(found[:limit], now, total=total-len(note)-1 if note else total)
+        return "\n".join(lines+([note] if note else []))
     try:
         done, text = _bounded(run, READ_WAIT)
     except ValueError as exc:
@@ -679,13 +683,15 @@ TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, read_pane, 
          current, setting, run_tests)
 
 
-JOURNAL_CHARS = 500  # a journal row keeps at most this much of a request
+def journal_chars():
+    """The most of one request a journal row keeps (summary.journal_chars)."""
+    return int(lucy_config.get("summary.journal_chars"))
 
 
 def _journal(name, kwargs):
     """Record a plain Claude Code request (masked, capped); bounded, and a failure never blocks the tool."""
     import lucy_store
-    text = lucy_store.mask(f"{name} {json.dumps(kwargs, default=str, sort_keys=True)}")[:JOURNAL_CHARS]
+    text = lucy_store.mask(f"{name} {json.dumps(kwargs, default=str, sort_keys=True)}")[:journal_chars()]
 
     def write():
         with lucy_store.connect() as db:

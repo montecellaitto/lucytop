@@ -139,8 +139,21 @@ def track_exits(rows,previous,now):
     return seen
 
 
+def launchd_rows(rows):
+    """system_jobs stores one identity row per service ("System · <label>", "PID n" | "inactive"); the tables read the
+    older shape ("System <pid>", label) and ("System inactive", label). Other rows pass through."""
+    out=[]
+    for k,v in rows:
+        if k.startswith("System · "):
+            out.append(("System "+v[4:] if v.startswith("PID ") else "System inactive",k[9:]))
+        else:
+            out.append((k,v))
+    return out
+
+
 def tables(rows,events=(),seen=None):
     seen=seen or {}
+    rows=launchd_rows(rows)
     times={(label,code):stamp for key,item in events if key=="Exit event" for label,code,stamp in [item]}
     data=dict(rows)
     def associated(pid,label="",fallback=""):

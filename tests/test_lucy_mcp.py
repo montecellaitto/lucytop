@@ -532,5 +532,41 @@ class McpSummaryTests(unittest.TestCase):
         self.assertRegex(text, r"\(\d+ older changes not shown; changes\(since=")
 
 
+    def limits(self, **values):
+        real = lucy_config.get
+        p = mock.patch.object(lucy_config, "get", lambda k, *a: values[k[8:]] if k.startswith("summary.") and k[8:] in values else real(k, *a))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_changes_tool_caps_rows_and_says_so(self):
+        """I2: the row cap takes effect and is flagged; it comes from summary.changes_rows."""
+        self.limits(changes_rows=5)
+        self.seed([])
+        self.seed([(f"r{i}", "v") for i in range(12)])
+        out = lucy_mcp.changes("services", "1h").splitlines()
+        self.assertEqual(len(out), 6)
+        self.assertRegex(out[-1], r"more changes not shown")
+
+    def test_changes_and_brief_cap_characters(self):
+        """I2: long values are cut per line and the change text stops at summary.changes_chars, with a note."""
+        import lucy_summary
+        self.limits(change_line_chars=120, changes_chars=1500)
+        job = next(j for s in lucy_summary.load_spec()["sections"] for j in (s.get("jobs") or []))
+        self.seed([("seed", "0")], job)
+        lucy_summary.build()
+        self.seed([(f"big{i}", "y"*5000) for i in range(40)], job)
+        out = lucy_mcp.changes(job, "1h")
+        self.assertLessEqual(len(out), 1500)
+        self.assertTrue(all(len(line) <= 120 for line in out.splitlines()))
+        self.assertRegex(out, r"\(… \d+ more cut;")
+        text = lucy_mcp.brief()
+        part = text.split("Changes in the last 24 h")[1].split("Sections for summary")[0]
+        self.assertLessEqual(len(part), 1500+10)
+        self.assertRegex(part, r"\(… \d+ more cut;")
+
+    def test_journal_cap_comes_from_config(self):
+        self.assertEqual(lucy_mcp.journal_chars(), lucy_config.get("summary.journal_chars"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -382,7 +382,8 @@ class Samples:
                 self.pending[job] = self.pool.submit(job)
 
     def rows(self,*jobs):
-        return [row for job in jobs for row in self.values.get(job,[(job.__name__,"Sampling…")])]
+        import lucy_store
+        return lucy_store.joined([self.values.get(job,[(job.__name__,"Sampling…")]) for job in jobs])
 
 
 class WorkloadRows(list):
@@ -462,19 +463,22 @@ def workloads():
 
 
 def system_jobs():
-    """Only the launchd services block contains PID/status/label rows."""
+    """Only the launchd services block contains PID/status/label rows. One row per service, keyed by its label
+    ("System · <label>", "PID n" or "inactive"), so history records one change when one service starts or stops;
+    lucy_services.launchd_rows gives the tables their older shape."""
     output = command("launchctl","print","system")
     block = re.search(r"(?ms)^\s*services = \{\s*$(.*?)^\s*\}",output)
     if not block:
         return [("System jobs","Unavailable")]
-    active, inactive = [], []
+    jobs = []
     for line in block[1].splitlines():
         parts = line.split(None,2)
         if len(parts)==3 and parts[0].isdigit() and int(parts[0])>0:
-            active.append(("System "+parts[0],parts[2]))
+            jobs.append((parts[2],"PID "+parts[0]))
         elif len(parts)==3 and parts[0] in ("0","-"):
-            inactive.append(("System inactive",parts[2]))
-    return [("System jobs",str(len(active)))]+sorted(active+inactive,key=lambda r:r[1].lower())
+            jobs.append((parts[2],"inactive"))
+    active = sum(v!="inactive" for _,v in jobs)
+    return [("System jobs",str(active))]+[("System · "+label,v) for label,v in sorted(jobs,key=lambda r:r[0].lower())]
 
 
 def app_inventory():
