@@ -363,6 +363,13 @@ class EnsureCollectorTests(unittest.TestCase):
             self.assertEqual(app.ensure_collector(self.call),"service")
         install.assert_called_once()
 
+    def test_lucytop_import_skips_the_control_panes(self):
+        """--resize-main and every other start import lucytop; the Control panes (curses, settings, store) load lazily."""
+        import os, subprocess, sys
+        got=subprocess.run([sys.executable,"-c","import sys,lucytop;print('lucy_control' in sys.modules)"],cwd=app.REPO,
+                           capture_output=True,text=True,timeout=30,env=dict(os.environ))
+        self.assertEqual(got.stdout.strip(),"False",got.stderr)
+
     def test_timed_run_has_timeout(self):
         import subprocess
         seen={}

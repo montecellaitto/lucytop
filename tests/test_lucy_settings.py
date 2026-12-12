@@ -36,10 +36,25 @@ def test_override_merges_over_base():
     assert lucy_config.get("collector.demand_ttl") == 10
 
 
-def test_override_edit_applies_without_restart():
+def test_overrides_stat_is_throttled():
+    from unittest.mock import patch
+    write_overrides('{"lucytop.yaml": {collector: {floor_seconds: 120}}}')
+    lucy_config.get("collector.floor_seconds")
+    with patch.object(lucy_config.os, "stat", wraps=os.stat) as stat:
+        for _ in range(200):
+            lucy_config.get("collector.floor_seconds")
+    assert stat.call_count <= 1
+    assert lucy_config.overrides(fresh=True)["lucytop.yaml"]["collector"]["floor_seconds"] == 120
+
+
+def test_override_edit_applies_without_restart(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(lucy_config, "_clock", lambda: now[0])
     write_overrides('{"lucytop.yaml": {collector: {floor_seconds: 120}}}')
     assert lucy_config.get("collector.floor_seconds") == 120
     write_overrides('{"lucytop.yaml": {collector: {floor_seconds: 90}}}')
+    assert lucy_config.get("collector.floor_seconds") == 120  # the file is checked at most every STAT_EVERY
+    now[0] += lucy_config.STAT_EVERY
     assert lucy_config.get("collector.floor_seconds") == 90
 
 

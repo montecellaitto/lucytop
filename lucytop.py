@@ -8,7 +8,6 @@ if __name__ == "__main__":
 
 import argparse
 import lucy_config
-import lucy_control
 import lucy_panes
 import curses as c
 import os
@@ -369,7 +368,9 @@ def pane_command(key):
             "B":["/usr/bin/env","LUCY_DASHBOARD=1",sys.executable,here,"--lazy"]}[key]
 
 
-CONTROL_TITLES=lucy_control.TITLES
+def control_titles():
+    import lucy_control
+    return lucy_control.TITLES
 
 
 def control_command(kind):
@@ -437,7 +438,7 @@ def _control_page():
     for line in records.splitlines():
         fields=line.split(" ",2)
         if len(fields)==3 and fields[0].startswith("%"):
-            for kind,title in CONTROL_TITLES.items():
+            for kind,title in control_titles().items():
                 if fields[2]==title:
                     found[kind]=(fields[0],fields[1])
     if len(found)==3:
@@ -458,7 +459,7 @@ def _control_page():
     panes["services"]=main_call("split-window","-d","-v","-l","40%","-P","-F","#{pane_id}","-t",settings,*control_command("services"))
     for kind,pane in panes.items():
         main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
-        main_call("set-option","-p","-t",pane,"@lucy_title",CONTROL_TITLES[kind])
+        main_call("set-option","-p","-t",pane,"@lucy_title",control_titles()[kind])
 
 
 def restore_main():

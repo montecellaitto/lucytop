@@ -91,7 +91,7 @@ def _store(overrides):
 
 
 def _current():
-    mine = lucy_config.overrides()
+    mine = lucy_config.overrides(fresh=True)  # never build on a stale view of a hand-edited file
     return copy.deepcopy(mine)
 
 

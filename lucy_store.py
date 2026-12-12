@@ -270,6 +270,19 @@ def beat(db, host, pid, scope):
         db.execute("INSERT OR REPLACE INTO heartbeat VALUES(?,?,?,?)", (host, scope, pid, time.time()))
 
 
+def beat_and_refresh(db, host, pid, scope, beat=True):
+    """A collector step's bookkeeping in one transaction: the heartbeat when due, and a pending refresh taken (True).
+    Nothing is written when neither applies."""
+    pending = db.execute("SELECT 1 FROM demand WHERE host=? AND job='*' LIMIT 1", (host,)).fetchone() is not None
+    if beat or pending:
+        with db:
+            if beat:
+                db.execute("INSERT OR REPLACE INTO heartbeat VALUES(?,?,?,?)", (host, scope, pid, time.time()))
+            if pending:
+                db.execute("DELETE FROM demand WHERE host=? AND job='*'", (host,))
+    return pending
+
+
 def alive(db, host, max_age, scope="all"):
     """scope "all" means any scope's heartbeat; a name or a tuple of names narrows it."""
     sql, args = "SELECT 1 FROM heartbeat WHERE host=? AND at>=?", [host, time.time()-max_age]

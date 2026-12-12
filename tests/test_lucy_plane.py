@@ -175,6 +175,19 @@ class PlaneTests(unittest.TestCase):
             self.sync(s)
         self.assertEqual(s.rows(m.cpu), [("CPU", "5%")])
 
+    def test_store_errors_show_unavailable_after_grace(self):
+        s = self.make()
+        with patch.object(store, "read", side_effect=sqlite3.OperationalError("unable to open database file")):
+            self.sync(s)
+            self.assertEqual(s.rows(m.cpu), [("cpu", "Sampling…")])
+            self.clock.t += lucy_config.get("collector.start_grace") + 1
+            self.sync(s)
+        self.assertEqual(s.rows(m.cpu), [("cpu", "Unavailable — store: unable to open database file")])
+        self.seed()
+        self.clock.t += 1
+        self.sync(s)
+        self.assertEqual(s.rows(m.cpu), [("CPU", "5%")])
+
     def test_values_identity_stable_until_reading_changes(self):
         self.seed("docker", [("Context", "x")])
         s = self.make((m.docker,))

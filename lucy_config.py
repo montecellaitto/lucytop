@@ -6,6 +6,7 @@ import re
 import shutil
 import string
 import sys
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -136,21 +137,30 @@ def overrides_path():
 
 
 _overrides_cache = {}
+STAT_EVERY = 1.0  # seconds between stats of settings.yaml on the hot path (config can't configure its own reader)
+_clock = time.monotonic  # bound here so tests that mock time.monotonic don't drive the config cache
 
 
-def overrides():
-    """Personal overrides keyed by config relpath. Cached on the file's mtime; never raises."""
+def overrides(fresh=False):
+    """Personal overrides keyed by config relpath. Cached on the file's mtime, which is checked at most every
+    STAT_EVERY seconds unless fresh; never raises."""
     path = overrides_path()
+    hit = _overrides_cache.get(path)
+    if hit and not fresh and _clock()-hit[2] < STAT_EVERY:
+        return hit[1]
     try:
         st = os.stat(path)
         stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
     except FileNotFoundError:
-        return {}
+        stamp = None
     except OSError as exc:
         stamp = ("error", str(exc))
-    hit = _overrides_cache.get(path)
     if hit and hit[0] == stamp:
+        _overrides_cache[path] = (stamp, hit[1], _clock())
         return hit[1]
+    if stamp is None:
+        _overrides_cache[path] = (stamp, {}, _clock())
+        return _overrides_cache[path][1]
     data = {}
     try:
         if stamp[0] == "error":
@@ -162,7 +172,7 @@ def overrides():
     except (OSError, ValueError, yaml.YAMLError, UnicodeDecodeError) as exc:
         warn(f"ignoring {path}: {str(exc).splitlines()[0] if str(exc) else type(exc).__name__}")
         data = {}
-    _overrides_cache[path] = (stamp, data)
+    _overrides_cache[path] = (stamp, data, _clock())
     return data
 
 

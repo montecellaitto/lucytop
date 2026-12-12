@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import lucy_config
 import lucy_metrics as m
+import lucy_secrets
 import lucy_store as store
 
 READ_EVERY = .5       # seconds between store reads
@@ -64,7 +65,8 @@ class StoreSamples:
         self.pool = ThreadPoolExecutor(max_workers=2)
         self.values, self.due = {}, _Due(self)
         self.collected = {}
-        self.began = clock()
+        self.began = self.opened = clock()
+        self.error = None  # the last store failure, shown after start_grace instead of "Sampling…"
         self.last_read = self.last_want = self.last_spawn = float("-inf")
         self.alive = False
         self.pending = self.spawning = None
@@ -105,8 +107,9 @@ class StoreSamples:
             task, self.pending = self.pending, None
             try:
                 self._apply(*task.result())
-            except (sqlite3.Error, OSError):
-                pass  # keep the last values; try again next tick
+                self.error = None
+            except (sqlite3.Error, OSError) as exc:
+                self.error = lucy_secrets.clean(str(exc) or type(exc).__name__)  # keep the last values; try again next tick
         if self.pending is None and now >= self.last_read+READ_EVERY:
             self.last_read = now
             want = now >= self.last_want+float(lucy_config.get("collector.demand_ttl"))/2
@@ -132,7 +135,10 @@ class StoreSamples:
             self.spawning = self.pool.submit(_spawn_check, force)
 
     def rows(self, *jobs):
-        return [row for job in jobs for row in self.values.get(job, [(job.__name__, "Sampling…")])]
+        missing = "Sampling…"
+        if self.error and self.clock()-self.opened >= float(lucy_config.get("collector.start_grace")):
+            missing = f"Unavailable — store: {self.error}"
+        return [row for job in jobs for row in self.values.get(job, [(job.__name__, missing)])]
 
     def age(self, job):
         at = self.collected.get(job)

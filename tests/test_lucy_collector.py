@@ -244,6 +244,39 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(ran, ["service"])
         self.assertGreater(len(pauses), 0)
 
+    def test_idle_steps_do_not_write(self):
+        """Heartbeat every collector.beat_seconds and a refresh check in the same step; an idle step commits nothing."""
+        c = self.make({"storage": (lambda: [("s", "1")], 15)})
+        c.step()
+        before = c.db.total_changes
+        for t in (.5, 1, 1.5, 2):
+            self.clock.t = t
+            c.step()
+        self.assertEqual(c.db.total_changes, before)
+        self.clock.t = float(lucy_config.get("collector.beat_seconds"))+.1
+        c.step()
+        self.assertEqual(c.db.total_changes, before+1)
+        with store.connect() as db:
+            store.want_now(db, HOST)
+        self.clock.t += .5
+        self.assertEqual(c.step(), ["storage"])
+
+    def test_step_errors_are_masked_and_rate_limited(self):
+        import contextlib
+        import io
+        c = self.make({})
+        out = io.StringIO()
+        with contextlib.redirect_stderr(out):
+            for t in (0, 10, 59):
+                self.clock.t = t
+                c.report(RuntimeError("db failed token=hunter2hunter2"))
+            c.report(RuntimeError("another"))
+            self.clock.t = 61
+            c.report(RuntimeError("db failed token=hunter2hunter2"))
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertNotIn("hunter2", out.getvalue())
+
     def test_collect_once_writes_and_returns(self):
         jobs = {"storage": (lambda: [("s", "1")], 15)}
         with patch.object(collector, "default_jobs", lambda scope="all": jobs):

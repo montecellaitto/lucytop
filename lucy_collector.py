@@ -15,6 +15,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait
 
 import lucy_config
+import lucy_secrets
 import lucy_store as store
 
 SCOPES = ("all", "service", "interactive")
@@ -70,6 +71,8 @@ class Collector:
         self.restored = False
         self.db = self.ident = None
         self.demand_seen = clock()
+        self.last_beat = float("-inf")
+        self.reported = {}  # masked error text -> clock time last written to the log
 
     def _connect(self):
         """The collector keeps one connection: opening one (and the WAL checkpoint when the last one closes) every 0.5 s
@@ -140,12 +143,14 @@ class Collector:
     def _step(self, now, db):
         if not self.restored:
             self._restore(db)
-        store.beat(db, self.host, os.getpid(), self.scope)
+        beat = now >= self.last_beat+float(lucy_config.get("collector.beat_seconds"))
+        if beat:
+            self.last_beat = now
+        if store.beat_and_refresh(db, self.host, os.getpid(), self.scope, beat):
+            self.last.clear()
         watched = store.wanted(db, self.host, now)
         if watched:
             self.demand_seen = now
-        if store.take_refresh(db, self.host):
-            self.last.clear()
         results = self._harvest(now, watched)
         started = []
         for name, (fn, _) in self.jobs.items():
@@ -168,13 +173,23 @@ class Collector:
             written.append(name)
         return written
 
+    def report(self, exc):
+        """Log a step failure masked, once a minute per distinct error, so collector.log cannot grow twice a second."""
+        text, now = lucy_secrets.clean(str(exc) or type(exc).__name__), self.clock()
+        if now < self.reported.get(text, float("-inf"))+60:
+            return
+        if len(self.reported) > 256:
+            self.reported.clear()
+        self.reported[text] = now
+        print(f"collector step failed: {text}", file=sys.stderr, flush=True)
+
     def run(self, stop=None):
         stop = stop or threading.Event()
         while not stop.is_set():
             try:
                 self.step()
             except Exception as exc:
-                print(f"collector step failed: {exc}", file=sys.stderr)
+                self.report(exc)
             if self.idle():
                 print(f"collector ({self.scope}) leaving: no viewer demand", file=sys.stderr)
                 break

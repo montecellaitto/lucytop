@@ -105,6 +105,7 @@ collector:
   demand_ttl: 10              # seconds a reader's demand stays valid
   stale_factor: 2             # a reading older than stale_factor x interval is stale
   alive_age: 15               # a collector heartbeat newer than this many seconds counts as alive
+  beat_seconds: 3             # seconds between collector heartbeats (keep well under alive_age)
   start_grace: 5              # seconds a reader waits for a collector before starting one
   service_grace: 60           # seconds readers wait on a login service that is loaded but not beating yet before starting their own collector
   fresh_wait: 8               # seconds a fresh snapshot waits for a live collector's new readings before showing the stored ones
