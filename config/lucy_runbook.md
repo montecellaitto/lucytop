@@ -49,9 +49,16 @@ Pressing 1-7 in Home or Rail selects that panel even if it lives in the other pa
     r reset (asks) · u undo · / filter · Escape clears the filter. `[restart]` rows say "restart <pane> to apply" after a save;
     🔒 rows are not editable (the reason shows when selected).
   - Services & Tasks: o collector on/off (off asks; shows "working…") · f refresh now.
-  - Context & Prompts: Up/Down select prompt · 1 effective · 2 base · 3 yours · 4 diff · e edit yours in $EDITOR ·
-    r reset yours (asks) · v versions (Enter restores) · PgUp/PgDn scroll. A prompt must keep the same $placeholders;
-    a refused edit keeps your text in `<data folder>/edit/`.
+  - Context & Prompts: Up/Down select prompt · 1 effective · 2 base · 3 yours · 4 diff · e edit in leaf ·
+    r reset yours (asks) · v versions (Enter restores) · PgUp/PgDn scroll. A prompt must keep the same $placeholders.
+  - Editing in leaf (`e`): a leaf pane (`leaf --watch --editor <ui.control.editor>`) opens under the Control pane on the
+    working copy `<data folder>/prompts/edit/<name>.md`; the Control pane stays live. In leaf, Ctrl-E opens the editor
+    (nano: Ctrl-O Enter saves, Ctrl-X returns to leaf); q quits leaf and closes the pane. Every save is picked up within
+    `ui.control.edit_watch` seconds and saved through lucy_settings: green "saved vN", or the reason in red with the copy
+    kept so you can fix it in leaf. Only one leaf edit pane exists; `e` again focuses it. The copy is removed when leaf
+    closes after a successful save (or no change); after a failed save it stays, and the next `e` rewrites it from the
+    effective text. $VISUAL/$EDITOR win when they name nano, vim, code, subl or emacs. Without leaf (or outside tmux)
+    `e` suspends the pane and runs $EDITOR (default nano); a refused edit keeps your text in `<data folder>/edit/`.
 - Clicks: a panel title zooms it; a row selects or opens it; [x] labels are buttons. Wheel scrolls
   the region under the target.
 
@@ -123,7 +130,7 @@ start and on every resize, so this should be rare.
    `r` returns one setting to its default.
 2. Rows marked `[restart]` apply when the named pane restarts; the rest apply on the next read. Services & Tasks shows the
    effective job cadence (watched = its interval; unwatched = max(interval, `collector.floor_seconds`)).
-3. For a prompt: Context & Prompts, pick it, `e`, change the text keeping every `$placeholder`; `4` shows your diff against
+3. For a prompt: Context & Prompts, pick it, `e` (a leaf pane opens; Ctrl-E there opens the editor), change the text keeping every `$placeholder` and save; `4` shows your diff against
    the repo text, `v` lists versions, `r` goes back to the repo text.
 
 ### Run a scratch copy of LucyTop (testing)

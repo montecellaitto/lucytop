@@ -36,7 +36,7 @@ The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, s
   | B | F5 | Lazy Terminal (with `feed` and `header` companion panes) | `--lazy` |
   | Rail | F6 | Rail | `--rail` |
   | Logs | F7 | System Logs | `--system-log-pane` |
-  | Control | F8 | Second window `main:Control`: Settings (personal overrides via `lucy_settings`), Services & Tasks (collector state, job cadence, `o` on/off, `f` refresh), Context & Prompts (view, diff, edit in `$EDITOR`, versions) | `--control`, `--control-pane <kind>`; made at start, F8 heals it |
+  | Control | F8 | Second window `main:Control`: Settings (personal overrides via `lucy_settings`), Services & Tasks (collector state, job cadence, `o` on/off, `f` refresh), Context & Prompts (view, diff, `e` edits in a leaf pane split under Control (`leaf --watch --editor <ui.control.editor>`, Ctrl-E opens the editor; the pool watches the copy's mtime and saves through `lucy_settings.set_prompt`; one leaf pane at a time; without leaf, `$EDITOR`, default nano), versions) | `--control`, `--control-pane <kind>`; made at start, F8 heals it |
 
   - `main_page()` creates the layout. `restore_main()` repairs it on reattach: it finds panes by title and upgrades panes from older layouts once.
   - `reflow_main()`, `size_main()` and `resize_current()` lay the panes out. A tmux resize hook calls `--resize-main`. Lazy creates its own feed and banner panes, and `rejoin_companions()` keeps them in Lazy's column.

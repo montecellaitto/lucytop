@@ -393,3 +393,167 @@ def test_view_drives_edit_with_fake_read_key():
     c.pool.shutdown(wait=True)
     assert "whole number" in "\n".join(screen.text)
     assert overrides() is None
+
+
+# ---- leaf edit pane (prompts)
+class FakeTmux:
+    """Records tmux calls; split-window makes a live pane, display-message fails for a pane that is gone."""
+    def __init__(self):
+        self.calls, self.panes, self.opts, self.n = [], {}, {}, 10
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        cmd = args[0]
+        if cmd == "show-options":
+            return self.opts.get(args[-1], "")
+        if cmd == "split-window":
+            self.n += 1
+            pane = f"%{self.n}"
+            self.panes[pane] = ""
+            return pane
+        if cmd == "display-message":
+            pane = args[args.index("-t")+1]
+            if pane not in self.panes:
+                raise RuntimeError("can't find pane")
+            return "0\t"+self.panes[pane]
+        if cmd == "set-option":
+            if "-p" in args:
+                if args[-2] == "@lucy_edit":
+                    self.panes[args[args.index("-t")+1]] = args[-1]
+            else:
+                self.opts[args[-2]] = args[-1]
+        return ""
+
+    def named(self, cmd):
+        return [c for c in self.calls if c[0] == cmd]
+
+
+@pytest.fixture(autouse=True)
+def outside_tmux(monkeypatch):
+    monkeypatch.delenv("TMUX_PANE", raising=False)
+    monkeypatch.delenv("VISUAL", raising=False)
+    monkeypatch.delenv("EDITOR", raising=False)
+
+
+def leaf_pane(monkeypatch, kind="prompts"):
+    monkeypatch.setenv("TMUX_PANE", "%1")
+    tmux, now = FakeTmux(), [100.0]
+    c = ctl.Control(kind, pool=Inline(), clock=lambda: now[0], tmux=tmux,
+                    which=lambda tool: f"/found/{tool}" if tool == "leaf" else None)
+    for _ in range(4):
+        c.tick()
+    return c, tmux, now
+
+
+def open_prompt(monkeypatch, name="lazy_agent"):
+    c, tmux, now = leaf_pane(monkeypatch)
+    c.sel = c.names.index(name)
+    c.tick(); c.tick()
+    c.key("e")
+    c.tick()
+    return c, tmux, now
+
+
+def step(c, now, times=3):
+    for _ in range(times):
+        now[0] += 1
+        c.tick()
+
+
+def rewrite(path, text):
+    before = os.stat(path).st_mtime_ns
+    with open(path, "w") as f:
+        f.write(text)
+    os.utime(path, ns=(before+10**9, before+10**9))
+
+
+def test_leaf_edit_opens_a_pane_with_the_working_copy(monkeypatch):
+    c, tmux, now = open_prompt(monkeypatch)
+    assert c.external is None                      # curses is never suspended
+    splits = tmux.named("split-window")
+    assert len(splits) == 1
+    argv = splits[0]
+    path = lucy_config.data_dir()/"prompts"/"edit"/"lazy_agent.md"
+    assert argv[-5:] == ("/found/leaf", "--watch", "--editor", "nano", str(path))
+    assert argv[argv.index("-t")+1] == "%1"
+    assert path.read_text() == lucy_config.prompt_layers("lazy_agent")["effective"]
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
+    assert "Ctrl-E" in c.message[0] and not c.message[1]
+    assert any(cl[0] == "set-option" and "remain-on-exit" in cl for cl in tmux.calls)
+
+
+def test_leaf_edit_only_one_pane_e_again_focuses_it(monkeypatch):
+    c, tmux, now = open_prompt(monkeypatch)
+    c.key("e")
+    c.tick()
+    c.key("j")
+    c.key("e")
+    c.tick()
+    assert len(tmux.named("split-window")) == 1
+    assert tmux.named("select-pane") and tmux.named("select-pane")[-1][-1] == "%11"
+    assert "already open" in c.message[0]
+
+
+def test_leaf_edit_valid_save_then_close_removes_copy(monkeypatch):
+    c, tmux, now = open_prompt(monkeypatch)
+    path = c.edit["path"]
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    rewrite(path, base+"\nONE MORE LINE.")
+    step(c, now)
+    assert c.message == ("saved v1 · lazy_agent", False)
+    assert "ONE MORE LINE." in lucy_config.prompt_layers("lazy_agent")["yours"]
+    assert len(lucy_settings.prompt_versions("lazy_agent")) == 1
+    del tmux.panes["%11"]                            # the user quits leaf
+    step(c, now)
+    assert c.edit is None and not os.path.exists(path)
+    assert "watch" not in c.pending
+
+
+def test_leaf_edit_invalid_placeholder_is_red_and_copy_kept(monkeypatch):
+    c, tmux, now = open_prompt(monkeypatch)
+    path = c.edit["path"]
+    rewrite(path, "no placeholders here")
+    step(c, now)
+    assert c.message[1] and "placeholders must stay the same" in c.message[0] and "kept" in c.message[0]
+    assert open(path).read() == "no placeholders here"
+    assert not (lucy_config.data_dir()/"prompts"/"lazy_agent.yaml").exists()
+    del tmux.panes["%11"]
+    step(c, now)
+    assert c.edit is None and os.path.exists(path)
+
+
+def test_leaf_watch_is_throttled_and_never_piles_up(monkeypatch):
+    c, tmux, now = open_prompt(monkeypatch)
+    before = len(tmux.named("display-message"))
+    for _ in range(5):
+        c.tick()                                     # clock does not move: at most one check
+    assert len(tmux.named("display-message")) - before <= 1
+
+
+def test_leaf_missing_falls_back_to_editor_nano(monkeypatch):
+    monkeypatch.setenv("TMUX_PANE", "%1")
+    seen = []
+    monkeypatch.setattr(ctl.subprocess, "run", lambda argv, **k: seen.append(argv))
+    c = ctl.Control("prompts", pool=Inline(), which=lambda tool: None, tmux=FakeTmux())
+    for _ in range(4):
+        c.tick()
+    c.key("e")
+    assert c.external is not None
+    c.run_external()
+    assert seen and seen[0][0] == "nano"
+
+
+def test_editor_choice_env_wins_when_allowed(monkeypatch):
+    assert ctl.editor_name() == "nano"
+    monkeypatch.setenv("EDITOR", "vi")
+    assert ctl.editor_name() == "nano"
+    monkeypatch.setenv("EDITOR", "/usr/bin/vim")
+    assert ctl.editor_name() == "vim"
+    monkeypatch.setenv("VISUAL", "emacs")
+    assert ctl.editor_name() == "emacs"
+    monkeypatch.delenv("VISUAL"); monkeypatch.delenv("EDITOR")
+    lucy_settings.set_value("lucytop.yaml:ui.control.editor", "code")
+    assert ctl.editor_name() == "code"
+    with pytest.raises(ValueError):
+        lucy_settings.set_value("lucytop.yaml:ui.control.editor", "vi")

@@ -8,6 +8,7 @@ import fnmatch
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,9 @@ import lucy_store
 TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts"}
 HINTS={"settings":"↑↓ move · e edit · r reset · u undo · / filter · Esc clear · q back",
        "services":"↑↓ scroll · o collector on/off · f refresh now · q back",
-       "prompts":"↑↓ prompt · 1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back"}
+       "prompts":"↑↓ prompt · 1 effective 2 base 3 yours 4 diff · e edit (leaf) · r reset · v versions · q back"}
+EDITORS=("nano","vim","code","subl","emacs")   # what leaf --editor accepts
+LEAF_KEY="Ctrl-E"                             # leaf's key for "open in the external editor"
 PROMPT_MODES={"1":"effective","2":"base","3":"yours","4":"diff"}
 ENTER=("\n","\r",curses.KEY_ENTER)
 BACKSPACE=("\x7f","\b",curses.KEY_BACKSPACE)
@@ -155,14 +158,125 @@ def version_lines(versions,width,selected=0):
 
 
 def run_editor(path):
-    editor=shlex.split(os.environ.get("EDITOR") or "vi")
+    """Fallback when leaf is not installed (or not in tmux): curses is suspended and $EDITOR (default nano) runs."""
+    editor=shlex.split(os.environ.get("EDITOR") or "nano")
     subprocess.run([*editor,str(path)],check=False)
+
+
+def editor_name(env=None):
+    """leaf's --editor: $VISUAL then $EDITOR when it is a bare name leaf accepts, else ui.control.editor (default nano)."""
+    env=os.environ if env is None else env
+    for var in ("VISUAL","EDITOR"):
+        try:
+            words=shlex.split(env.get(var) or "")
+        except ValueError:
+            words=[]
+        if len(words)==1 and os.path.basename(words[0]) in EDITORS:
+            return os.path.basename(words[0])
+    try:
+        chosen=lucy_config.get("ui.control.editor")
+    except KeyError:
+        chosen="nano"
+    return chosen if chosen in EDITORS else "nano"
+
+
+def tmux_call(*args):
+    """One bounded tmux call on LucyTop's own socket (LUCYTOP_SOCKET for a scratch copy). Runs on the pool only."""
+    exe=shutil.which("tmux")
+    if not exe:
+        raise RuntimeError("tmux not found")
+    result=subprocess.run([exe,"-L",lucy_config.tmux_socket(),*args],capture_output=True,text=True,timeout=3)
+    if result.returncode:
+        raise RuntimeError(f"tmux {args[0]}: {result.stderr.strip() or result.returncode}")
+    return result.stdout.strip()
+
+
+def edit_copy_path(kind,name):
+    """The leaf working copy: <data>/prompts/edit/<name>.md for a prompt."""
+    return lucy_config.data_dir()/"prompts"/"edit"/f"{name}.md"
+
+
+def write_copy(path,text):
+    """Owner-only working copy (0600 in 0700 folders), replaced atomically."""
+    lucy_config.data_dir().mkdir(mode=0o700,parents=True,exist_ok=True)
+    for folder in reversed(path.relative_to(lucy_config.data_dir()).parents[:-1]):
+        (lucy_config.data_dir()/folder).mkdir(mode=0o700,exist_ok=True)
+        os.chmod(lucy_config.data_dir()/folder,0o700)
+    tmp=path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd=os.open(tmp,os.O_CREAT|os.O_WRONLY|os.O_TRUNC,0o600)
+    with os.fdopen(fd,"w",encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp,path)
+
+
+def copy_text(kind,name):
+    return lucy_config.prompt_layers(name)["effective"]
+
+
+def mtime(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
+def pane_state(tmux,pane):
+    """(dead, @lucy_edit) for a pane, or None when it is gone."""
+    try:
+        dead,_,what=tmux("display-message","-p","-t",pane,"#{pane_dead}\t#{@lucy_edit}").partition("\t")
+    except (RuntimeError,OSError,subprocess.SubprocessError):
+        return None
+    return dead=="1",what
+
+
+def open_leaf(tmux,leaf,editor,here,kind,name):
+    """Pool job: focus the one leaf edit pane if it is open, else write the working copy and split a leaf pane
+    under this Control pane. The pane id lives in the session option @lucy_ctl_leaf (shared by all Control panes)."""
+    pane=tmux("show-options","-qv","-t",here,"@lucy_ctl_leaf")
+    if pane:
+        state=pane_state(tmux,pane)
+        if state and not state[0]:
+            tmux("select-window","-t",pane)
+            tmux("select-pane","-t",pane)
+            what=state[1]
+            other_kind,_,other=what.partition(":")
+            path=edit_copy_path(other_kind,other) if other else None
+            return {"focused":pane,"what":what,"kind":other_kind,"name":other,"path":path,"mtime":mtime(path) if path else None}
+        if state:
+            tmux("kill-pane","-t",pane)   # a dead leftover
+    path=edit_copy_path(kind,name)
+    write_copy(path,copy_text(kind,name))
+    new=tmux("split-window","-v","-l","50%","-t",here,"-P","-F","#{pane_id}",leaf,"--watch","--editor",editor,str(path))
+    tmux("set-option","-p","-t",new,"remain-on-exit","off")
+    tmux("set-option","-p","-t",new,"@lucy_title","Edit")
+    tmux("set-option","-p","-t",new,"@lucy_edit",f"{kind}:{name}")
+    tmux("set-option","-t",here,"@lucy_ctl_leaf",new)
+    return {"opened":new,"kind":kind,"name":name,"path":path,"mtime":mtime(path)}
+
+
+def watch_copy(tmux,pane,path):
+    """Pool job: is the leaf pane still open, and the working copy's mtime."""
+    state=pane_state(tmux,pane)
+    return bool(state and not state[0]),mtime(path)
+
+
+def save_copy(kind,name,path):
+    """Pool job: save the working copy through lucy_settings (its validation and versioning)."""
+    with open(path,encoding="utf-8") as f:
+        text=f.read()
+    if text==lucy_config.prompt_layers(name)["effective"]:
+        return "no change"
+    lucy_settings.set_prompt(name,text)
+    return f"saved v{len(lucy_settings.prompt_versions(name))} · {name}"
 
 
 class Control:
     """State and key handling for one pane. tick() and key() never wait on I/O."""
-    def __init__(self,kind,pool=None,clock=time.monotonic,editor=run_editor):
+    def __init__(self,kind,pool=None,clock=time.monotonic,editor=run_editor,tmux=tmux_call,which=shutil.which):
         self.kind,self.pool,self.clock,self.editor=kind,pool or ThreadPoolExecutor(max_workers=2),clock,editor
+        self.tmux,self.which=tmux,which
+        self.edit=None          # the open leaf edit this pane watches: {kind, name, path, pane, mtime, opened, ok}
+        self.watch_due=0.0
         self.pending={}
         self.message=("",False)
         self.mode=None          # None, "edit" or "filter"
@@ -230,6 +344,14 @@ class Control:
             name=self.name()
             if name and name not in self.layers and now>=self.retry.get(name,0.0):
                 self.submit("layers",lambda n=name:(n,lucy_config.prompt_layers(n)),self._layers)
+        if self.edit and now>=self.watch_due and not {"watch","save"}&set(self.pending):
+            edit=self.edit
+            try:
+                every=float(lucy_config.get("ui.control.edit_watch"))
+            except (KeyError,TypeError,ValueError):
+                every=0.5
+            self.watch_due=now+every
+            self.submit("watch",lambda:watch_copy(self.tmux,edit["pane"],edit["path"]),self._watched)
         dirty,self.dirty=self.dirty,False
         return dirty
 
@@ -406,8 +528,7 @@ class Control:
         elif key==curses.KEY_PPAGE:
             self.scroll=max(0,self.scroll-max(1,self.rows-2))
         elif key=="e" and self.name():
-            name=self.name()
-            self.external=lambda:self.edit_prompt(name)
+            self.start_edit("prompt",self.name())
         elif key=="r" and self.name():
             name=self.name()
             if (self.layers.get(name) or {}).get("yours") is None:
@@ -442,6 +563,73 @@ class Control:
             name,version=self.name(),self.versions[self.vsel]
             self.versions=None
             self.work(lambda:_restore(name,version),self._prompt_done(name))
+
+    # ---- leaf edit pane
+    def start_edit(self,kind,name):
+        """e: open (or focus) the one leaf edit pane; the curses thread only submits the job. Without leaf or tmux,
+        the old flow: suspend curses and run $EDITOR."""
+        leaf,here=self.which("leaf"),os.environ.get("TMUX_PANE")
+        if not leaf or not here:
+            self.external=lambda:self.edit_prompt(name)
+            return
+        editor=editor_name()
+        if not self.submit("leaf",lambda:open_leaf(self.tmux,leaf,editor,here,kind,name),
+                           lambda result,error:self._leaf_opened(result,error,editor)):
+            self.message=("busy: opening leaf…",False)
+
+    def _leaf_opened(self,result,error,editor):
+        if error:
+            self.message=(f"leaf failed: {str(error) or type(error).__name__}",True)
+            return
+        if "focused" in result:
+            if self.edit is None and result["kind"]=="prompt" and result["path"]:   # adopt a pane this process lost
+                self.edit={"kind":result["kind"],"name":result["name"],"path":result["path"],"pane":result["focused"],
+                           "mtime":result["mtime"],"opened":result["mtime"],"ok":True}
+            self.message=(f"leaf edit pane already open ({result['what'] or 'another edit'}): {LEAF_KEY} opens the editor · q closes leaf",False)
+            return
+        self.edit={"kind":result["kind"],"name":result["name"],"path":result["path"],"pane":result["opened"],
+                   "mtime":result["mtime"],"opened":result["mtime"],"ok":True}
+        self.watch_due=0.0
+        self.message=(f"editing {result['name']} in leaf: {LEAF_KEY} opens {editor}; each save there is saved here · q closes leaf",False)
+
+    def _watched(self,result,error):
+        edit=self.edit
+        if edit is None:
+            return
+        if error:
+            self.message=(f"leaf watch: {error}",True)
+            return
+        alive,stamp=result
+        if stamp is not None and stamp!=edit["mtime"]:
+            edit["mtime"],edit["closing"]=stamp,not alive
+            self.working="saving…"
+            self.submit("save",lambda:save_copy(edit["kind"],edit["name"],edit["path"]),self._saved)
+        elif not alive:
+            self._close_edit()
+
+    def _saved(self,result,error):
+        edit=self.edit
+        self.working=""
+        if edit is None:
+            return
+        self.layers.pop(edit["name"],None)
+        if error:
+            edit["ok"]=False
+            self.message=(f"{str(error) or type(error).__name__} · not saved; your copy is kept in {edit['path']}",True)
+        else:
+            edit["ok"]=True
+            self.message=(str(result),False)
+        if edit.get("closing"):
+            self._close_edit()
+
+    def _close_edit(self):
+        """The leaf pane closed: stop watching. The copy is removed when its last save worked (or nothing changed);
+        after a failed save it is kept, and the next e overwrites it from the effective text."""
+        edit,self.edit=self.edit,None
+        if edit and edit["ok"]:
+            self.submit("cleanup",lambda:os.unlink(edit["path"]) if os.path.exists(edit["path"]) else None,lambda r,e:None)
+        elif edit:
+            self.message=(self.message[0] if self.message[1] else f"leaf closed; your unsaved copy is kept in {edit['path']}",True)
 
     def edit_prompt(self,name):
         """Runs with curses suspended (user-driven): edit a copy of your prompt in $EDITOR, then save through lucy_settings."""
@@ -521,7 +709,8 @@ class Control:
         elif self.mode=="filter":
             last=(f"/ {self.buf}▏  Enter keep · Esc clear","norm")
         else:
-            last=(HINTS[self.kind]+(f"   filter: {self.filter}" if self.filter else ""),"dim")
+            last=(HINTS[self.kind]+(f"   filter: {self.filter}" if self.filter else "")
+                  +(f"   ✎ leaf: {self.edit['name']} ({LEAF_KEY} edits)" if self.edit else ""),"dim")
         out.append((lucy_layout.fit(last[0],width),last[1]))
         return out[:height]
 
