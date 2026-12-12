@@ -28,7 +28,6 @@ def pytest_configure(config):
     # The whole session runs under a scratch HOME, so a per-test HOME restore (or a thread that outlives its test)
     # never lands back in the real one. REAL above was captured first.
     config._scratch_home = tempfile.mkdtemp(prefix="lucytop-tests-home-")
-    config._real_home = os.environ.get("HOME")
     os.environ["HOME"] = config._scratch_home
 
 
@@ -52,8 +51,8 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 def pytest_unconfigure(config):
-    if getattr(config, "_real_home", None) is not None:
-        os.environ["HOME"] = config._real_home
+    # HOME is never set back to the real one: a daemon thread still running after the guard (a collector left by a
+    # failing test) would then write the real data folder. The process is ending; the scratch HOME just goes away.
     shutil.rmtree(getattr(config, "_scratch_home", ""), ignore_errors=True)
 
 
