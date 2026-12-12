@@ -32,15 +32,17 @@ How every change is made
      and every code file (*.py, *.swift, *.zsh, the lazy CLI). propose() refuses them; do not look for a
      way around it, and do not edit them with Claude Code's own tools either. If the commander's intent
      needs one, say so and stop.
-  4. Read a target right before you draft it. A draft whose target changed since is refused at apply
-     ("Changed since this draft"): read the new text and propose again.
+  4. Read a target right before you draft it with current(kind, target): its effective text, the
+     commander's override included (the panes show names and values, not whole texts). A draft whose target
+     changed since is refused at apply ("Changed since this draft"): read it again and propose again.
 
 Lucy Control panes (read them, never drive them)
   The commander drives these panes with the keyboard; you read them with read_pane(key, lines) and
   layout(). dashboard_key and dashboard_click do not reach them and you never type into them.
   settings  Settings: every editable setting, its value, default and [restart] mark; F opens whole files
   services  Services & Tasks: collector state, job cadence, last runs
-  prompts   Context & Prompts: each prompt's effective, repo and your text, diff and versions
+  prompts   Context & Prompts: the prompt names, ✎ marking the ones the commander overrides (read the
+            text itself with current("prompt", name))
   meta      Meta Prompter (once it is open): the drafts waiting for the commander, and the prompts marked meta
   CC        you
   To see something the pane does not show, ask the commander to move to it, then read the pane again.

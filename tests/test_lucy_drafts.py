@@ -228,3 +228,59 @@ def test_read_skips_a_draft_whose_id_does_not_match_its_file():
     bad = folder("20261212-000000-zzzzzz.md")
     bad.write_text(path.read_text().replace(f"id: {d.id}", "id: 20261212-000000-zzzzzz"))
     assert [x.id for x in lucy_drafts.list_drafts()] == [d.id]
+
+
+# ---- current(): the effective text Lucy drafts against (read-only, masked, same targets as propose)
+def test_current_returns_the_override():
+    import lucy_mcp
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    out = lucy_mcp.current("prompt", "lazy_agent")
+    assert out.splitlines()[0] == "prompt lazy_agent (effective; your override wins)" and base in out
+    lucy_settings.set_prompt("lazy_agent", base + "\nMINE.")
+    out = lucy_mcp.current("prompt", "lazy_agent")
+    assert out == "prompt lazy_agent (effective; your override wins)\n" + base + "\nMINE."
+    key = "lucytop.yaml:ui.control.refresh_seconds"
+    lucy_settings.set_value(key, "7")
+    assert lucy_mcp.current("setting", key).splitlines()[1] == "7"
+    assert "refresh_seconds: 7" in lucy_mcp.current("file", "lucytop.yaml")
+
+
+def test_current_masks_a_secret():
+    import lucy_mcp
+    path = lucy_config.data_dir()/"prompts"/"lazy_agent.md"
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    lucy_config.write_private(path, lucy_config.prompt_file_text(base + f"\nkey {SECRET}"))
+    assert SECRET in lucy_config.prompt_layers("lazy_agent")["effective"]
+    out = lucy_mcp.current("prompt", "lazy_agent")
+    assert SECRET not in out and "key " in out
+
+
+def test_current_refuses_bad_targets():
+    import lucy_mcp
+    for kind, target in (("prompt", "../evil"), ("prompt", "no_such_prompt"), ("file", "../lucy_panes.py"),
+                         ("file", "schema.yaml"), ("file", "/etc/passwd"), ("setting", "nope.yaml:a"),
+                         ("setting", "lucytop.yaml:paths.data_dir"), ("setting", "../x:a"), ("spec", "x"), ("prompt", "")):
+        out = lucy_mcp.current(kind, target)
+        assert out.startswith("Error: "), (kind, target, out)
+
+
+def test_current_is_allowed():
+    import lucy_mcp
+    import lucy_panes
+    assert lucy_mcp.current in lucy_mcp.TOOLS and "mcp__lucytop__current" in lucy_panes.ALLOWED
+
+
+def test_revise_drops_the_newline_an_editor_adds():
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    d = lucy_drafts.create("prompt", "lazy_agent", base + "\nMORE.", "say more")
+    lucy_drafts.revise(d.id, base + "\nREVISED.\n")
+    assert lucy_drafts.load(d.id).text == base + "\nREVISED."
+
+
+def test_decided_reports_when_decided():
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    d = lucy_drafts.create("prompt", "lazy_agent", base + "\nX.", "x")
+    lucy_drafts.reject(d.id)
+    (status, draft, when), = lucy_drafts.decided()
+    assert status == "rejected" and draft.id == d.id
+    assert when == os.stat(folder("rejected", f"{d.id}.md")).st_mtime

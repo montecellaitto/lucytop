@@ -526,6 +526,28 @@ def drafts():
     return "\n".join(f"{d.id}  {d.kind} {d.target}  {d.why}" for d in rows) or "No open drafts"
 
 
+def current(kind: str, target: str):
+    """The current effective text of a draft target, read-only and masked: what propose() drafts against (your
+    personal override wins over the repo base). kind and target as propose() takes them: "prompt" (a prompt name),
+    "setting" ("<file>:<dotted.path>", editable keys only) or "file" (e.g. "lucytop.yaml"). Read this, then propose()."""
+    import lucy_drafts
+    import lucy_settings
+    import lucy_store
+    if kind not in lucy_drafts.KINDS:
+        return f"Error: kind must be one of {', '.join(lucy_drafts.KINDS)}"
+    if not isinstance(target, str) or not target:
+        return "Error: target is required"
+    try:
+        done, text = _bounded(lambda: lucy_settings.target_text(kind, target), READ_WAIT)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    if not done:
+        return "Error: read timed out"
+    return f"{kind} {target} (effective; your override wins)\n" + lucy_store.mask_text(text)[0]
+
+
 def run_tests(pattern=""):
     """Run the LucyTop test suite (optionally -k pattern) and return the last 60 lines."""
     argv = [sys.executable, "-m", "pytest", "-q", "tests"]
@@ -541,7 +563,8 @@ def run_tests(pattern=""):
 
 
 TOOLS = (snapshot, inspect, report, layout, read_pane, lazy_feed, focus, zoom, dashboard_key, dashboard_click,
-         dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts, setting, run_tests)
+         dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts, current,
+         setting, run_tests)
 
 
 def build():

@@ -210,7 +210,7 @@ def changed(draft):
 
 
 def decided(limit=10):
-    """The last applied or rejected drafts, newest decision first: [(status, Draft)]."""
+    """The last applied or rejected drafts, newest decision first: [(status, Draft, decided at)]."""
     found = []
     for sub in ("applied", "rejected"):
         for path in folder(sub).glob("*.md") if folder(sub).exists() else ():
@@ -219,7 +219,7 @@ def decided(limit=10):
             except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError) as exc:
                 lucy_config.warn(f"ignoring draft {path}: {exc!r}"[:300])
     found.sort(key=lambda f: (f[0], f[2].created), reverse=True)
-    return [(sub, draft) for _, sub, draft in found[:limit]]
+    return [(sub, draft, when) for when, sub, draft in found[:limit]]
 
 
 def revise(draft_id, text):
@@ -228,6 +228,8 @@ def revise(draft_id, text):
     draft = load(draft_id)
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError("text must be plain text")
+    if text.endswith("\n") and not draft.text.endswith("\n"):
+        text = text[:-1]  # the newline an editor adds on save
     most = int(lucy_config.get("meta.draft_bytes"))
     if len(text.encode("utf-8")) > most:
         raise ValueError(f"draft is larger than meta.draft_bytes ({most} bytes)")

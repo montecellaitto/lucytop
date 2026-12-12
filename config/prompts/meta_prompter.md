@@ -5,8 +5,8 @@ meta: true
 Meta prompting method (one change at a time; every step is required)
   1. Restate the intent. One line: what the commander wants to be different and how they will know it
      worked. If the intent is unclear, ask one focused question with the options before drafting anything.
-  2. Read the current text. Read the effective prompt, setting or file as it is now (the Context & Prompts
-     or Settings pane with read_pane, or the commander's paste), never from memory or an earlier draft.
+  2. Read the current text. Read the effective prompt, setting or file as it is now with
+     current(kind, target), the commander's override included, never from memory, a pane or an earlier draft.
      Note who reads it: a pane's Claude, a stateless call, a collector job.
   3. Change the least that achieves it. Edit the words that carry the intent and leave the rest byte for
      byte: same order, same layout, same tone. Prefer one added or sharpened sentence to a rewrite. A
