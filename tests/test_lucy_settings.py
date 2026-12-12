@@ -161,6 +161,20 @@ def test_set_undo_reset_cycle():
     assert lucy_settings.undo() is None
 
 
+def test_undo_refuses_to_overwrite_hand_edits():
+    """Hand-editing settings.yaml is a documented path: undo must not silently wipe it."""
+    key = "lucytop.yaml:collector.floor_seconds"
+    lucy_settings.set_value(key, 100)
+    lucy_settings.set_value(key, 200)
+    write_overrides('{"lucytop.yaml": {collector: {floor_seconds: 250, demand_ttl: 20}}}')
+    with pytest.raises(ValueError, match="edited by hand"):
+        lucy_settings.undo()
+    assert "250" in settings_file().read_text() and "demand_ttl" in settings_file().read_text()
+    assert len(versions()) == 2
+    lucy_config.reset()
+    assert lucy_config.get("collector.floor_seconds") == 250
+
+
 def test_set_records_journal_and_event():
     lucy_settings.set_value("lucytop.yaml:collector.floor_seconds", 100)
     with lucy_store.connect() as db:

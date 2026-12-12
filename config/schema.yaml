@@ -9,6 +9,7 @@
 "lucytop.yaml:collector.alive_age": {"type": "int", "min": 2, "max": 3600, "desc": "A collector heartbeat newer than this many seconds counts as alive", "apply": "live"}
 "lucytop.yaml:collector.start_grace": {"type": "int", "min": 1, "max": 120, "desc": "Seconds a reader waits for a collector before starting one", "apply": "live"}
 "lucytop.yaml:collector.service_grace": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds readers wait on a login service that is loaded but not beating yet before starting their own collector", "apply": "live"}
+"lucytop.yaml:collector.fresh_wait": {"type": "int", "min": 1, "max": 120, "desc": "Seconds a fresh snapshot waits for a live collector's new readings before showing the stored ones", "apply": "live"}
 "lucytop.yaml:collector.idle_ttls": {"type": "int", "min": 2, "max": 100, "desc": "A non-service collector leaves after this many demand_ttl with no live viewer demand", "apply": "live"}
 "lucytop.yaml:collector.lock_retry": {"type": "int", "min": 1, "max": 300, "desc": "Seconds the waiting login service sleeps between tries for a lock", "apply": "live"}
 "lucytop.yaml:collector.call_timeout": {"type": "int", "min": 1, "max": 120, "desc": "Seconds allowed for each launchctl/systemctl call when ensuring the collector", "apply": "live"}

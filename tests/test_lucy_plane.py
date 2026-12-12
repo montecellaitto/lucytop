@@ -241,6 +241,46 @@ class PlaneTests(unittest.TestCase):
             lucy_plane.fetch([m.cpu], fresh=True, host=HOST)
             once.assert_called_once()
 
+    def test_fetch_with_live_collector_asks_it_instead_of_collecting(self):
+        """fresh=True (or a missing reading) beside a live collector: ask it to rerun, wait bounded; never run jobs here."""
+        self.seed()
+        with store.connect() as db:
+            store.beat(db, HOST, 1, "service")
+        asked = []
+
+        def fake_collector():
+            for _ in range(250):
+                with store.connect() as db:
+                    if store.take_refresh(db, HOST):
+                        asked.append(sorted(store.wanted(db, HOST, time.time())))
+                        store.write(db, HOST, "cpu", [("CPU", "9%")], 2)
+                        store.write(db, HOST, "memory", [("Memory", "1G")], 2)
+                        return
+                time.sleep(.02)
+        runner = threading.Thread(target=fake_collector, daemon=True)
+        runner.start()
+        with patch("lucy_collector.collect_once") as once:
+            out = lucy_plane.fetch([m.cpu, m.memory], fresh=True, host=HOST)
+        runner.join(5)
+        once.assert_not_called()
+        self.assertEqual(asked, [["cpu", "memory"]])
+        self.assertEqual(out[m.cpu].rows, [["CPU", "9%"]])
+        self.assertEqual(out[m.cpu].source, "collector")
+        self.assertEqual(out[m.memory].rows, [["Memory", "1G"]])
+
+    def test_fetch_wait_on_a_live_collector_is_bounded(self):
+        self.seed()
+        with store.connect() as db:
+            store.beat(db, HOST, 1, "service")
+        get = lucy_config.get
+        with patch("lucy_collector.collect_once") as once, \
+             patch.object(lucy_config, "get", lambda k, *a: .3 if k == "collector.fresh_wait" else get(k, *a)):
+            began = time.monotonic()
+            out = lucy_plane.fetch([m.cpu], fresh=True, host=HOST)
+            self.assertLess(time.monotonic()-began, 2)
+        once.assert_not_called()
+        self.assertEqual(out[m.cpu].rows, [["CPU", "5%"]])  # the stored reading, still marked with its own age
+
     def test_fetch_collect_false_never_runs_jobs(self):
         with patch("lucy_collector.collect_once") as once, patch.object(store, "alive", return_value=False):
             self.assertEqual(lucy_plane.fetch([m.cpu], host=HOST, collect=False), {})

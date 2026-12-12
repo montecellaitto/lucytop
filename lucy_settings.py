@@ -166,11 +166,16 @@ def reset(key):
 
 
 def undo():
-    """Roll back to the previous settings version. None when there is nothing to undo."""
+    """Roll back to the previous settings version. None when there is nothing to undo. Refuses (ValueError) when
+    settings.yaml no longer matches the active recorded version, so a hand edit is never silently overwritten."""
     with lucy_store.connect() as db:
         rows = db.execute("SELECT rowid, body FROM versions WHERE kind='settings' ORDER BY rowid").fetchall()
         if not rows:
             return None
+        on_disk = json.loads(lucy_store.mask(json.dumps(lucy_store.mask(_current()))))  # masked as _record stores it
+        if on_disk != json.loads(rows[-1]["body"]):
+            raise ValueError("settings.yaml was edited by hand since the last change; undo would overwrite it. "
+                             "Edit it by hand, or reset single settings with r")
         restored = json.loads(rows[-2]["body"]) if len(rows) > 1 else {}
         _store(restored)
         with db:

@@ -143,18 +143,36 @@ class StoreSamples:
         return age is not None and age > float(lucy_config.get("collector.stale_factor"))*self.jobs[job]
 
 
+def _ask_collector(names, host, before):
+    """A collector is alive, so readers never run jobs beside it: ask it to rerun now, then wait (bounded by
+    collector.fresh_wait) for the readings to advance. Returns what the store holds then."""
+    with store.connect() as db:
+        store.want(db, "fetch", host, names, lucy_config.get("collector.demand_ttl"))
+        store.want_now(db, host)
+    deadline = time.monotonic()+float(lucy_config.get("collector.fresh_wait"))
+    while True:
+        with store.connect() as db:
+            got = store.read(db, host, names)
+        if time.monotonic() >= deadline or all(n in got and got[n].collected_at > before.get(n, float("-inf")) for n in names):
+            return got
+        time.sleep(READ_EVERY/5)
+
+
 def fetch(jobs, fresh=False, host=None, collect=True):
-    """Readings for jobs from the store; collect the missing (or all, if fresh, or stale with no collector) once. collect=False never runs jobs."""
+    """Readings for jobs from the store. The missing (or all, if fresh) are asked of a live collector, with a bounded
+    wait; with no collector they, and stale ones, are collected here once. collect=False never runs or asks for jobs."""
     import lucy_collector
     host = host or store.local_host()
     by_name = {j.__name__: j for j in jobs}
     with store.connect() as db:
         got = store.read(db, host, list(by_name))
-        alive = store.alive(db, host, lucy_config.get("collector.alive_age"))
+        alive = store.alive(db, host, lucy_config.get("collector.alive_age"), ("all", "service"))
     now = time.time()
     factor = float(lucy_config.get("collector.stale_factor"))
     redo = [n for n, j in by_name.items()
             if fresh or n not in got or (not alive and now-got[n].collected_at > factor*m.JOBS.get(j, 0))]
-    if redo and collect:
+    if redo and collect and alive:
+        got.update(_ask_collector(redo, host, {n: got[n].collected_at for n in redo if n in got}))
+    elif redo and collect:
         got.update(lucy_collector.collect_once(redo, host))
     return {by_name[n]: r for n, r in got.items() if n in by_name}
