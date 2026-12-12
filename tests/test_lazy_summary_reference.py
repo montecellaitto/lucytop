@@ -97,3 +97,27 @@ def test_schedule_does_not_create_store():
         lazy_machine.schedule("rm x")
         proc.assert_called_once()
     assert not store.path().exists()
+
+
+def test_matched_flag_guards_support():
+    seed(sections={"docker": "docker: 3 containers", "storage": "disk: 40%"})
+    assert lookup("is docker running")["matched"] is True
+    assert lookup("zzqx flurb")["matched"] is False
+
+
+def test_summary_read_uses_one_connection():
+    seed(sections={"docker": "docker: up", "network": "wifi: up"})
+    real = store.connect
+    with patch.object(store, "connect", side_effect=real) as c:
+        lookup("is docker running")
+    assert c.call_count == 1
+
+
+def test_schedule_survives_bad_meta():
+    seed()
+    with store.connect() as db:
+        with db:
+            db.execute("UPDATE documents SET meta='{bad'")
+    with patch.object(lazy_machine.subprocess, "Popen") as proc:
+        lazy_machine.schedule("rm x")
+        proc.assert_called_once()

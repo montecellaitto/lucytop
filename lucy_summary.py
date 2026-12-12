@@ -276,6 +276,7 @@ def section(name, host=None):
 
 
 def core(host=None):
+    """The joined core. Its as_of is the data age of its oldest section, not the build time."""
     return section("core", host)
 
 
@@ -283,8 +284,17 @@ def peek(call, *args, host=None):
     """call(*args, host=host) for a reader that must not create the store or wait on it: None when the store is missing, locked or unreadable."""
     try:
         return call(*args, host=host) if store.path().exists() else None
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError, ValueError):
         return None
+
+
+def everything(host=None):
+    """(core, sections with text) read over one store connection; (None, []) when nothing is stored."""
+    host = host or store.local_host()
+    with store.connect() as db:
+        rows = db.execute("SELECT ref, text, meta FROM documents WHERE kind='summary' AND host=?", (host,)).fetchall()
+    secs = [_section(r) for r in rows]
+    return next((s for s in secs if s.name == "core"), None), [s for s in secs if s.name != "core"]
 
 
 def index(host=None):

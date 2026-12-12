@@ -315,7 +315,8 @@ class Session:
         update,_,action=response.partition("\n")
         tag,_,summary=update.partition(" ")
         action=action.strip()
-        supported=bool(self.facts.get("machine_reference") or self.facts.get("reviewed_guidance"))
+        ref=self.facts.get("machine_reference")
+        supported=bool((ref and ref.get("matched",True)) or self.facts.get("reviewed_guidance"))
         handoff = ""
         if action.startswith("ASK {"):
             try:

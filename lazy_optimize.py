@@ -182,23 +182,24 @@ def terms(text):
 
 
 def summary_reference(keys):
-    """The stored state summary's core plus the sections that share a term with the request, or None."""
+    """The stored state summary's core plus the sections that share a term with the request, or None.
+    One store connection; any error means None. "matched" says whether the request found anything in it."""
     import lucy_summary
-    core=lucy_summary.peek(lucy_summary.core)
-    if not core or not core.text:
+    found=lucy_summary.peek(lucy_summary.everything)
+    if not found or not found[0] or not found[0].text:
         return None
+    core,secs=found
     scored=[]
-    for sec in lucy_summary.peek(lucy_summary.index) or []:
+    for sec in secs:
         labels=set()
-        body=lucy_summary.peek(lucy_summary.section,sec.name)
-        for line in (body.text if body else "").splitlines():
+        for line in sec.text.splitlines():
             if not line.startswith("## "):
                 labels|=terms(re.split(r"[:=]|\s{2,}",line,maxsplit=1)[0])
         score=len(keys & (terms(sec.name)|labels))
         if score:
-            scored.append((-score,sec.name,body.text))
+            scored.append((-score,sec.name,sec.text))
     limit=int(lucy_config.get("summary.lazy_sections"))
-    return {"source":"summary","as_of":core.as_of,"core":core.text,
+    return {"source":"summary","as_of":core.as_of,"core":core.text,"matched":bool(scored or keys & terms(core.text)),
             "sections":{name:text for _,name,text in sorted(scored)[:max(0,limit)]}}
 
 
