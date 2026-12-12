@@ -47,7 +47,9 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(lucy_config.data_dir(), Path(t)/"Library/Application Support/LucyTop/Lazy")
 
     def test_tmux_socket(self):
-        self.assertEqual(lucy_config.tmux_socket(), "lucytop-main")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("LUCYTOP_SOCKET", None)  # the test session sets a scratch socket
+            self.assertEqual(lucy_config.tmux_socket(), "lucytop-main")
 
 
 
