@@ -118,6 +118,7 @@ collector:
   event_bytes: 4096           # largest event payload kept in the events table
   viewers: store              # store | local  (local = old per-pane Samples, rollback switch)
   metric: [cpu, memory, gpu, activity, workloads]   # all other jobs are state jobs
+  on_demand: []               # jobs that run only while a viewer's demand names them (heavy ones), never on the unwatched floor cadence
   interactive: []             # jobs needing Terminal's privacy permissions; none differed between the login service and Terminal (checked Dec 2026)
 history:                      # what the collector keeps beyond the latest reading (state jobs: history and row changes; metric jobs: per-minute rollups)
   days: 30                    # days of history and changes kept

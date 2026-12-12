@@ -101,6 +101,7 @@ class Collector:
             import lucy_metrics
             self.jobs["exit_log"] = (lucy_metrics.exit_log, 300)
         self.metric = set(lucy_config.get("collector.metric") or [])
+        self.on_demand = set(lucy_config.get("collector.on_demand") or [])
         self.floor = float(lucy_config.get("collector.floor_seconds"))
         self.pool = ThreadPoolExecutor(max_workers=7)
         self.pending, self.last = {}, {}
@@ -146,6 +147,8 @@ class Collector:
         period = self.jobs[name][1]
         if name in watched:
             return period
+        if name in self.on_demand:
+            return None  # heavy jobs run only while a viewer asks, even under the login service
         return None if name in self.metric else max(period, self.floor)
 
     def _restore(self, db):

@@ -56,6 +56,16 @@ class ExitRows(list):
         self.exit_seen = {}
 
 
+class Records(list):
+    """Display rows ((label, value) tuples) plus structured `.records` (JSON: a list of lists or a dict of strings)
+    for readers that need the data behind them (process, socket and service tables). Stored in `latest.extra`,
+    masked like the rows. History and changes see only the rows: a reading whose records alone differ writes no
+    history row and no change rows."""
+    def __init__(self, rows=(), records=None):
+        super().__init__(rows)
+        self.records = [] if records is None else records
+
+
 class Reading(NamedTuple):
     job: str
     rows: list
@@ -139,10 +149,10 @@ def connect():
 def _classes():
     import lucy_apps
     import lucy_metrics
-    return {"WorkloadRows": lucy_metrics.WorkloadRows, "Inventory": lucy_apps.Inventory, "ExitRows": ExitRows}
+    return {"WorkloadRows": lucy_metrics.WorkloadRows, "Inventory": lucy_apps.Inventory, "ExitRows": ExitRows, "Records": Records}
 
 
-_ATTRS = ("usage", "apps", "partial", "procs", "exit_seen")
+_ATTRS = ("usage", "apps", "partial", "procs", "exit_seen", "records")
 
 
 def _pack_seen(seen):
@@ -164,7 +174,7 @@ def _unpack_seen(seen):
 def encode(rows):
     name = type(rows).__name__
     extra = None
-    if name in ("WorkloadRows", "Inventory", "ExitRows"):
+    if name in ("WorkloadRows", "Inventory", "ExitRows", "Records"):
         attrs = {a: getattr(rows, a) for a in _ATTRS if hasattr(rows, a)}
         if "exit_seen" in attrs:
             attrs["exit_seen"] = _pack_seen(attrs["exit_seen"])

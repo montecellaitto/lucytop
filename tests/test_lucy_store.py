@@ -219,6 +219,32 @@ class HistoryTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_records_round_trip_masked(self):
+        rows = store.Records([("proc", "curl")], [["1", "curl --header token=abc123secret"], ["2", "ok"]])
+        store.write(self.db, "h", "explorer", rows, 15, kind="state")
+        got = store.read(self.db, "h", ["explorer"])["explorer"].rows
+        self.assertIsInstance(got, store.Records)
+        self.assertEqual(list(got), [["proc", "curl"]])
+        self.assertNotIn("abc123secret", json.dumps(got.records))
+        self.assertEqual(got.records[1], ["2", "ok"])
+        dict_rows = store.Records([("a", "1")], {"k": "v"})
+        store.write(self.db, "h", "other", dict_rows, 15)
+        self.assertEqual(store.read(self.db, "h", ["other"])["other"].rows.records, {"k": "v"})
+
+    def test_plain_reading_decodes_without_records(self):
+        store.write(self.db, "h", "network", [("a", "1")], 15, kind="state")
+        got = store.read(self.db, "h", ["network"])["network"].rows
+        self.assertEqual(got, [["a", "1"]])
+        self.assertFalse(hasattr(got, "records"))
+
+    def test_records_only_difference_writes_no_changes(self):
+        db = self.db
+        self.assertEqual(store.write(db, "h", "explorer", store.Records([("a", "1")], [["x"]]), 15, kind="state"), 1)
+        self.assertEqual(store.write(db, "h", "explorer", store.Records([("a", "1")], [["y"]]), 15, kind="state"), 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 1)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM changes").fetchone()[0], 1)
+        self.assertEqual(store.read(db, "h", ["explorer"])["explorer"].rows.records, [["y"]])  # latest still has the new records
+
     def test_state_write_records_history_once(self):
         db, rows = self.db, [("Port 5432", "postgres"), ("Port 8080", "python")]
         self.assertEqual(store.write(db, "h", "network", rows, 15, kind="state"), 2)  # first reading: all added

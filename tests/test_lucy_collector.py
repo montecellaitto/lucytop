@@ -65,6 +65,26 @@ class CollectorTests(unittest.TestCase):
         with store.connect() as db:
             self.assertNotIn("cpu", store.read(db, HOST, ["cpu"]))
 
+    def test_on_demand_job_runs_only_when_watched(self):
+        real = lucy_config.get
+        with patch.object(lucy_config, "get", lambda k, *a: ["heavy"] if k == "collector.on_demand" else real(k, *a)):
+            for scope in ("all", "service"):
+                c = self.make({"heavy": (lambda: [("h", "1")], 2), "storage": (lambda: [("s", "1")], 15)}, scope)
+                self.clock.t = 0
+                self.assertEqual(c.step(), ["storage"])  # unwatched: the heavy job never runs, not even once
+                self.clock.t = 400
+                self.assertEqual(c.step(), ["storage"])
+                self.want("heavy")
+                self.clock.t = 401
+                self.assertEqual(c.step(), ["heavy"])
+                self.clock.t = 403
+                self.assertEqual(c.step(), ["heavy"])  # watched: its own interval
+                with store.connect() as db:
+                    db.execute("DELETE FROM demand")
+                    db.commit()
+                self.clock.t = 1000
+                self.assertEqual(c.step(), ["storage"])  # demand lapsed: back to never
+
     def test_refresh_forces_all_due(self):
         c = self.make({"storage": (lambda: [("s", "1")], 15)})
         self.assertEqual(c.step(), ["storage"])

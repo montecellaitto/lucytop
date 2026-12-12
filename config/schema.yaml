@@ -9,6 +9,7 @@
 # (collector.* and intervals.*: the collector; lazy.*/limits.*: Lazy Terminal, Lucy Claude or Logs; others: the panes).
 # tests/test_apply_flags.py pins representative keys to the code that reads them.
 "lucytop.yaml:collector.floor_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Cadence in seconds for unwatched state jobs", "apply": "restart"}
+"lucytop.yaml:collector.on_demand": {"type": "strlist", "max_length": 100, "desc": "Jobs that run only while a viewer asks for them (never on the unwatched floor cadence, even under the login service)", "apply": "restart"}
 "lucytop.yaml:collector.demand_ttl": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds a reader's demand for a job stays valid", "apply": "live"}
 "lucytop.yaml:collector.stale_factor": {"type": "float", "min": 1, "max": 100, "desc": "A reading older than this many times its interval counts as stale", "apply": "live"}
 "lucytop.yaml:collector.alive_age": {"type": "int", "min": 2, "max": 3600, "desc": "A collector heartbeat newer than this many seconds counts as alive", "apply": "live"}
