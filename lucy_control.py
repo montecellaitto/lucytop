@@ -7,14 +7,17 @@ import difflib
 import fnmatch
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from pathlib import Path
 
 import lucy_config
 import lucy_layout
@@ -24,12 +27,21 @@ import lucy_settings
 import lucy_store
 
 TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts"}
-HINTS={"settings":"↑↓ move · e edit · r reset · u undo · / filter · Esc clear · F files · q back",
-       "files":"↑↓ file · e edit the whole file in leaf · F keys · q back",
+HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit · r reset · u undo · / filter · Esc clear · F files · q back",
+       "files":"↑↓ file · Enter view · e edit the whole file · F keys · q back",
        "services":"↑↓ scroll · o collector on/off · f refresh now · q back",
-       "prompts":"↑↓ prompt · 1 effective 2 base 3 yours 4 diff · e edit (leaf) · r reset · v versions · q back"}
+       "prompts":"↑↓ prompt · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
+       "versions":"↑↓ version · Enter view · r restore · q back"}
+NO_LEAF={"settings":"↑↓ move · Enter/= quick edit · e edit file ($EDITOR) · r reset · u undo · / filter · Esc clear · F files · q back",
+         "files":"↑↓ file · e edit the whole file ($EDITOR) · F keys · q back",
+         "prompts":"↑↓ prompt · 1 effective 2 base 3 yours 4 diff · e edit ($EDITOR) · r reset · v versions · q back",
+         "versions":"↑↓ version · Enter/r restore · q back"}
 EDITORS=("nano","vim","code","subl","emacs")   # what leaf --editor accepts
-LEAF_KEY="Ctrl-E"                             # leaf's key for "open in the external editor"
+KEPT="unsaved copy kept in"                   # in run_leaf's message whenever the working copy must stay
+
+
+def leaf_hint(editor):
+    return f"leaf: Ctrl-E edits in {editor} · q returns"
 PROMPT_MODES={"1":"effective","2":"base","3":"yours","4":"diff"}
 ENTER=("\n","\r",curses.KEY_ENTER)
 BACKSPACE=("\x7f","\b",curses.KEY_BACKSPACE)
@@ -210,21 +222,15 @@ def edit_copy_path(kind,name):
     return lucy_config.data_dir()/"prompts"/"edit"/f"{name}.md"
 
 
-def write_copy(path,text):
-    """Owner-only working copy (0600 in 0700 folders), replaced atomically."""
-    lucy_config.data_dir().mkdir(mode=0o700,parents=True,exist_ok=True)
-    for folder in reversed(path.relative_to(lucy_config.data_dir()).parents[:-1]):
-        (lucy_config.data_dir()/folder).mkdir(mode=0o700,exist_ok=True)
-        os.chmod(lucy_config.data_dir()/folder,0o700)
-    tmp=path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    fd=os.open(tmp,os.O_CREAT|os.O_WRONLY|os.O_TRUNC,0o600)
-    with os.fdopen(fd,"w",encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp,path)
+def fenced(lang,text):
+    """A Markdown code block whose fence is longer than any backtick run inside (prompts are Markdown themselves)."""
+    fence="`"*max(3,1+max((len(run) for run in re.findall(r"`+",text)),default=0))
+    return f"{fence}{lang}\n{text.rstrip(chr(10))}\n{fence}\n"
 
 
-def copy_text(kind,name):
-    return lucy_settings.file_text(name) if kind=="file" else lucy_config.prompt_layers(name)["effective"]
+def view_copy_path(label):
+    """A view-only copy handed to leaf (0400 while leaf runs, removed after)."""
+    return lucy_config.data_dir()/"leaf"/f"{label}.md"
 
 
 def mtime(path):
@@ -234,50 +240,8 @@ def mtime(path):
         return None
 
 
-def pane_state(tmux,pane):
-    """(dead, @lucy_edit) for a pane, or None when it is gone (tmux prints empty fields, exit 0, for a missing pane)."""
-    try:
-        found,dead,what=(tmux("display-message","-p","-t",pane,"#{pane_id}\t#{pane_dead}\t#{@lucy_edit}")+"\t\t").split("\t")[:3]
-    except (RuntimeError,OSError,subprocess.SubprocessError):
-        return None
-    return (dead=="1",what) if found==pane else None
-
-
-def open_leaf(tmux,leaf,editor,here,kind,name):
-    """Pool job: focus the one leaf edit pane if it is open, else write the working copy and split a leaf pane
-    under this Control pane. The pane id lives in the session option @lucy_ctl_leaf (shared by all Control panes)."""
-    pane=tmux("show-options","-qv","-t",here,"@lucy_ctl_leaf")
-    if pane:
-        state=pane_state(tmux,pane)
-        if state and not state[0]:
-            tmux("select-window","-t",pane)
-            tmux("select-pane","-t",pane)
-            what=state[1]
-            other_kind,_,other=what.partition(":")
-            path=edit_copy_path(other_kind,other) if other else None
-            return {"focused":pane,"what":what,"kind":other_kind,"name":other,"path":path,"mtime":mtime(path) if path else None}
-        if state:
-            tmux("kill-pane","-t",pane)   # a dead leftover
-    path=edit_copy_path(kind,name)
-    write_copy(path,copy_text(kind,name))
-    new=tmux("split-window","-v","-l","50%","-t",here,"-P","-F","#{pane_id}",leaf,"--watch","--editor",editor,str(path))
-    tmux("set-option","-p","-t",new,"remain-on-exit","off")
-    tmux("set-option","-p","-t",new,"@lucy_title","Edit")
-    tmux("set-option","-p","-t",new,"@lucy_edit",f"{kind}:{name}")
-    tmux("set-option","-t",here,"@lucy_ctl_leaf",new)
-    return {"opened":new,"kind":kind,"name":name,"path":path,"mtime":mtime(path)}
-
-
-def watch_copy(tmux,pane,path):
-    """Pool job: is the leaf pane still open, and the working copy's mtime."""
-    state=pane_state(tmux,pane)
-    return bool(state and not state[0]),mtime(path)
-
-
-def save_copy(kind,name,path):
-    """Pool job: save the working copy through lucy_settings (its validation and versioning)."""
-    with open(path,encoding="utf-8") as f:
-        text=f.read()
+def save_text(kind,name,text):
+    """Save edited text through lucy_settings (its validation and versioning); raises ValueError when refused."""
     if kind=="file":
         out=lucy_settings.set_file(name,text)
         if not out["changed"]:
@@ -289,14 +253,84 @@ def save_copy(kind,name,path):
     return f"saved v{len(lucy_settings.prompt_versions(name))} · {name}"
 
 
+def run_leaf(screen,path,editor,on_save,watch):
+    """Hand this pane's terminal to leaf (curses suspended) until the user quits it. With on_save, a daemon thread
+    checks path's mtime every watch seconds and calls on_save(text) for each change; one last check runs after leaf
+    exits. Returns the last message: the save result, the error, and "unsaved copy kept in <path>" when the last save
+    failed or leaf did not exit cleanly. With on_save=None the copy is made 0400 (view-only). Called from the curses
+    thread on purpose: nothing else waits on it."""
+    path=Path(path)
+    leaf=shutil.which("leaf")
+    if not leaf:
+        return "leaf failed: leaf not found"+(f" · {KEPT} {path}" if on_save else "")
+    if on_save is None:
+        os.chmod(path,0o400)
+    results,lock,stop,seen=[],threading.Lock(),threading.Event(),[mtime(path)]
+    def check():
+        stamp=mtime(path)
+        if stamp is None or stamp==seen[0]:
+            return
+        seen[0]=stamp
+        try:
+            with open(path,encoding="utf-8") as f:
+                text=f.read()
+            results.append((str(on_save(text)),True))
+        except Exception as exc:
+            results.append((str(exc) or type(exc).__name__,False))
+    def loop():
+        while not stop.wait(watch):
+            with lock:
+                check()
+    tty=sys.stdout.isatty()
+    if tty:
+        mouse_mode(False)
+    curses.def_prog_mode()
+    curses.endwin()
+    code,failed,watcher=0,None,None
+    try:
+        if on_save:
+            watcher=threading.Thread(target=loop,name="leaf-watch",daemon=True)
+            watcher.start()
+        try:
+            code=subprocess.run([leaf,"--watch","--editor",editor,str(path)],check=False).returncode
+        except (OSError,subprocess.SubprocessError) as exc:
+            failed=str(exc) or type(exc).__name__
+        stop.set()
+        if on_save and lock.acquire(timeout=max(5.0,watch*10)):
+            try:
+                check()
+            finally:
+                lock.release()
+        if watcher:
+            watcher.join(timeout=1.0)
+    finally:
+        stop.set()
+        curses.reset_prog_mode()
+        screen.clear()
+        if tty:
+            mouse_mode(True)
+    trouble=f"leaf failed: {failed}" if failed else f"leaf exited {code}" if code else ""
+    if on_save is None:
+        return trouble
+    if not results and not trouble:
+        return "no change"
+    last,ok=results[-1] if results else ("",True)
+    if ok and not trouble:
+        return last
+    parts=[trouble] if trouble else []
+    if results:
+        parts.append(last if ok else last+" · not saved")
+    return " · ".join(parts+[f"{KEPT} {path}"])
+
+
 class Control:
     """State and key handling for one pane. tick() and key() never wait on I/O."""
     def __init__(self,kind,pool=None,clock=time.monotonic,editor=run_editor,tmux=tmux_call,which=shutil.which):
         self.kind,self.pool,self.clock,self.editor=kind,pool or ThreadPoolExecutor(max_workers=2),clock,editor
         self.tmux,self.which=tmux,which
         self.fileview=False     # Settings: F toggles keys / whole files
-        self.edit=None          # the open leaf edit this pane watches: {kind, name, path, pane, mtime, opened, ok}
-        self.watch_due=0.0
+        self.leaf=which("leaf") # leaf renders and edits in this pane when found; refreshed on each key
+        self.leaf_job=None      # a leaf run waiting for the curses loop: fn(screen)
         self.pending={}
         self.message=("",False)
         self.mode=None          # None, "edit" or "filter"
@@ -364,14 +398,6 @@ class Control:
             name=self.name()
             if name and name not in self.layers and now>=self.retry.get(name,0.0):
                 self.submit("layers",lambda n=name:(n,lucy_config.prompt_layers(n)),self._layers)
-        if self.edit and now>=self.watch_due and not {"watch","save"}&set(self.pending):
-            edit=self.edit
-            try:
-                every=float(lucy_config.get("ui.control.edit_watch"))
-            except (KeyError,TypeError,ValueError):
-                every=0.5
-            self.watch_due=now+every
-            self.submit("watch",lambda:watch_copy(self.tmux,edit["pane"],edit["path"]),self._watched)
         dirty,self.dirty=self.dirty,False
         return dirty
 
@@ -442,6 +468,7 @@ class Control:
         if self.mode:
             return self.typing(key)
         self.message=("",False)
+        self.leaf=self.which("leaf")
         if key in ("q","Q","\x1b") and not (key=="\x1b" and self.filter) and not (self.versions is not None):
             return "back"
         return getattr(self,"on_"+self.kind)(key) or True
@@ -483,6 +510,8 @@ class Control:
             self.sel=target
         elif key=="F":
             self.fileview,self.sel=False,0
+        elif key in ENTER and files and self.leaf:
+            self.view_file(files[min(self.sel,len(files)-1)])
         elif key in ("e",*ENTER) and files:
             self.start_edit("file",files[min(self.sel,len(files)-1)])
 
@@ -497,7 +526,11 @@ class Control:
             self.filter,self.sel="",0
         elif key=="/":
             self.mode,self.buf="filter",self.filter
-        elif key in ("e",*ENTER) and rows:
+        elif key in ENTER and rows and self.leaf:
+            self.view_file(rows[self.sel]["file"])
+        elif key=="e" and rows:
+            self.start_edit("file",rows[self.sel]["file"])
+        elif key in ("=",*ENTER) and rows:
             entry=rows[self.sel]
             if not entry["editable"]:
                 self.message=(lock_reason(entry["key"]),True)
@@ -558,6 +591,9 @@ class Control:
         target=self.move(key,len(self.names))
         if target is not None and key not in (curses.KEY_PPAGE,curses.KEY_NPAGE):
             self.sel,self.scroll=target,0
+        elif (key in PROMPT_MODES or key in ENTER) and self.leaf:
+            if self.name():
+                self.view_prompt(self.name(),"effective" if key in ENTER else PROMPT_MODES[key])
         elif key in PROMPT_MODES:
             self.pmode,self.scroll=PROMPT_MODES[key],0
         elif key==curses.KEY_NPAGE:
@@ -596,78 +632,76 @@ class Control:
             self.versions=None
         elif key in UP+DOWN:
             self.vsel=max(0,min(max(0,count-1),self.vsel+(-1 if key in UP else 1)))
-        elif key in ENTER and count:
+        elif key in ENTER and count and self.leaf:
+            version=self.versions[self.vsel]
+            when=datetime.fromtimestamp(version["created"]).strftime("%m-%d %H:%M:%S")
+            self.leaf_view(f"{self.name()}.version",version["text"] or f"*{self.name()} was reset to base at {when}.*\n")
+        elif key in ("r",*ENTER) and count:
             name,version=self.name(),self.versions[self.vsel]
             self.versions=None
             self.work(lambda:_restore(name,version),self._prompt_done(name))
 
-    # ---- leaf edit pane
+    # ---- leaf, in this pane's own terminal
+    def leaf_view(self,label,text):
+        """Enter: text in leaf, view-only; text may be a function, called when the job runs."""
+        self.leaf_job=lambda screen:self._leaf(screen,view_copy_path(label),text,None)
+
+    def view_prompt(self,name,mode):
+        layers=self.layers.get(name)
+        if layers is None:
+            self.message=("still loading…",False)
+        elif mode in ("yours","diff") and layers["yours"] is None:
+            self.message=(f"{name} has no personal override; e writes one",False)
+        elif mode=="diff":
+            diff=list(difflib.unified_diff(layers["base"].splitlines(),layers["yours"].splitlines(),"base","yours",lineterm=""))
+            if not diff:
+                self.message=(f"{name}: yours is identical to base",False)
+            else:
+                self.leaf_view(f"{name}.diff",f"# {name} · base → yours\n\n"+fenced("diff","\n".join(diff)))
+        else:
+            self.leaf_view(f"{name}.{mode}",layers[mode])
+
+    def view_file(self,name):
+        self.leaf_view(name.replace("/","_"),lambda:f"# {name}\n\nView only · q returns · e edits\n\n"+fenced("yaml",lucy_settings.file_text(name)))
+
     def start_edit(self,kind,name):
-        """e: open (or focus) the one leaf edit pane; the curses thread only submits the job. Without leaf or tmux,
-        the old flow: suspend curses and run $EDITOR."""
-        leaf,here=self.which("leaf"),os.environ.get("TMUX_PANE")
-        if not leaf or not here:
+        """e: edit in leaf in this pane, each save going through lucy_settings. Without leaf, curses is suspended
+        and $EDITOR runs."""
+        if not self.leaf:
             self.external=(lambda:self.edit_prompt(name)) if kind=="prompt" else (lambda:self.edit_file(name))
             return
-        editor=editor_name()
-        if not self.submit("leaf",lambda:open_leaf(self.tmux,leaf,editor,here,kind,name),
-                           lambda result,error:self._leaf_opened(result,error,editor)):
-            self.message=("busy: opening leaf…",False)
+        text=(lambda:lucy_settings.file_text(name)) if kind=="file" else (lambda:lucy_config.prompt_layers(name)["effective"])
+        self.leaf_job=lambda screen:self._leaf(screen,edit_copy_path(kind,name),text,lambda t:save_text(kind,name,t),(kind,name))
 
-    def _leaf_opened(self,result,error,editor):
-        if error:
-            self.message=(f"leaf failed: {str(error) or type(error).__name__}",True)
+    def _leaf(self,screen,path,text,on_save,edit=None):
+        try:
+            lucy_config.write_private(path,text() if callable(text) else text)
+        except (OSError,ValueError) as exc:
+            self.message=(f"leaf failed: {exc}",True)
             return
-        if "focused" in result:
-            if self.edit is None and result["kind"]==("file" if self.kind=="settings" else "prompt") and result["path"]:   # adopt a pane this process lost
-                self.edit={"kind":result["kind"],"name":result["name"],"path":result["path"],"pane":result["focused"],
-                           "mtime":result["mtime"],"opened":result["mtime"],"ok":True}
-            self.message=(f"leaf edit pane already open ({result['what'] or 'another edit'}): {LEAF_KEY} opens the editor · q closes leaf",False)
-            return
-        self.edit={"kind":result["kind"],"name":result["name"],"path":result["path"],"pane":result["opened"],
-                   "mtime":result["mtime"],"opened":result["mtime"],"ok":True}
-        self.watch_due=0.0
-        self.message=(f"editing {result['name']} in leaf: {LEAF_KEY} opens {editor}; each save there is saved here · q closes leaf",False)
+        try:
+            watch=float(lucy_config.get("ui.control.edit_watch"))
+        except (KeyError,TypeError,ValueError):
+            watch=0.5
+        try:
+            result=run_leaf(screen,path,editor_name(),on_save,watch)
+        finally:
+            if edit:
+                self.layers.pop(edit[1],None)
+                self.need=self.need or edit[0]=="file"
+        kept=KEPT in result
+        if not kept:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        self.message=(result,kept or result.startswith("leaf "))
 
-    def _watched(self,result,error):
-        edit=self.edit
-        if edit is None:
-            return
-        if error:
-            self.message=(f"leaf watch: {error}",True)
-            return
-        alive,stamp=result
-        if stamp is not None and stamp!=edit["mtime"]:
-            edit["mtime"],edit["closing"]=stamp,not alive
-            self.working="saving…"
-            self.submit("save",lambda:save_copy(edit["kind"],edit["name"],edit["path"]),self._saved)
-        elif not alive:
-            self._close_edit()
-
-    def _saved(self,result,error):
-        edit=self.edit
-        self.working=""
-        if edit is None:
-            return
-        self.layers.pop(edit["name"],None)
-        self.need=self.need or edit["kind"]=="file"
-        if error:
-            edit["ok"]=False
-            self.message=(f"{str(error) or type(error).__name__} · not saved; your copy is kept in {edit['path']}",True)
-        else:
-            edit["ok"]=True
-            self.message=(str(result),False)
-        if edit.get("closing"):
-            self._close_edit()
-
-    def _close_edit(self):
-        """The leaf pane closed: stop watching. The copy is removed when its last save worked (or nothing changed);
-        after a failed save it is kept, and the next e overwrites it from the effective text."""
-        edit,self.edit=self.edit,None
-        if edit and edit["ok"]:
-            self.submit("cleanup",lambda:os.unlink(edit["path"]) if os.path.exists(edit["path"]) else None,lambda r,e:None)
-        elif edit:
-            self.message=(self.message[0] if self.message[1] else f"leaf closed; your unsaved copy is kept in {edit['path']}",True)
+    def run_leaf_job(self,screen):
+        fn,self.leaf_job=self.leaf_job,None
+        if fn:
+            fn(screen)
+            self.dirty=True
 
     def edit_prompt(self,name):
         """Runs with curses suspended (user-driven): edit a copy of your prompt in $EDITOR, then save through lucy_settings."""
@@ -705,7 +739,7 @@ class Control:
         path=edit_copy_path("file",name)
         try:
             start=lucy_settings.file_text(name)
-            write_copy(path,start)
+            lucy_config.write_private(path,start)
             self.editor(path)
             with open(path,encoding="utf-8") as f:
                 text=f.read()
@@ -724,7 +758,7 @@ class Control:
             else:
                 os.unlink(path)
                 self.message=(str(result),False)
-        self.work(lambda:save_copy("file",name,path),done,"saving…")
+        self.work(lambda:save_text("file",name,text),done,"saving…")
 
     def run_external(self):
         fn,self.external=self.external,None
@@ -759,7 +793,8 @@ class Control:
         notes=[(line,style) for line in lucy_layout.wrap(shown,width,True)[:4]] if shown else []
         entry=(self.rows_now() or [None])[min(self.sel,max(0,len(self.rows_now())-1))] if self.kind=="settings" and not self.fileview else None
         if not notes:
-            notes=[(lucy_layout.fit(entry["desc"] if entry and entry["editable"] else "",width),"dim")]
+            note=entry["desc"] if entry and entry["editable"] else leaf_hint(editor_name()) if self.leaf and self.kind!="services" else ""
+            notes=[(lucy_layout.fit(note,width),"dim")]
         room=max(1,height-2-len(notes))
         self.top=1
         body=getattr(self,"body_"+self.kind)(room,width)
@@ -773,8 +808,8 @@ class Control:
         elif self.mode=="filter":
             last=(f"/ {self.buf}▏  Enter keep · Esc clear","norm")
         else:
-            last=((f"✎ leaf: {self.edit['name']} ({LEAF_KEY} edits) · " if self.edit else "")
-                  +HINTS["files" if self.fileview else self.kind]+(f"   filter: {self.filter}" if self.filter and not self.fileview else ""),"dim")
+            hint="files" if self.fileview else "versions" if self.versions is not None else self.kind
+            last=((HINTS if self.leaf else {**HINTS,**NO_LEAF})[hint]+(f"   filter: {self.filter}" if self.filter and not self.fileview else ""),"dim")
         out.append((lucy_layout.fit(last[0],width),last[1]))
         return out[:height]
 
@@ -796,7 +831,7 @@ class Control:
             lines=[lucy_layout.fit(("▶ " if i==self.sel else "  ")+f"{name}"+(f"  ✎ {yours[name]} yours" if yours.get(name) else ""),width)
                    for i,name in enumerate(self.files())]
             self.top=2
-            return [("Config files: e opens the effective YAML in leaf; saves become your overrides","dim")]+self.window(lines,self.sel,room-1)
+            return [("Config files: e edits the effective YAML; saves become your overrides","dim")]+self.window(lines,self.sel,room-1)
         return self.window(settings_lines(self.entries,width,self.filter,self.sel),self.sel,room)
 
     def body_services(self,room,width):
@@ -816,6 +851,8 @@ class Control:
         head=[(lucy_layout.fit(line,width),"select" if i==self.sel else "norm") for i,line in enumerate(names)]
         self.top,self.rows=1,room
         layers=self.layers.get(self.name() or "")
+        if self.leaf:
+            return head   # items open in leaf; no curses text view
         if layers is None:
             return head+[("loading…","dim")]
         text=prompt_lines(self.name(),layers,self.pmode,width)
@@ -968,6 +1005,11 @@ def view(screen,kind,read_key,back,ctl=None):
                     back()
                 except Exception:
                     pass
+            if ctl.leaf_job:
+                try:
+                    ctl.run_leaf_job(screen)
+                except Exception as exc:
+                    ctl.message=(f"{type(exc).__name__}: {exc}",True)
             if ctl.external:
                 if mouse:
                     mouse_mode(False)

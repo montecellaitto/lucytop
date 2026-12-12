@@ -40,7 +40,7 @@ class Inline:
 
 
 def pane(kind):
-    c = ctl.Control(kind, pool=Inline())
+    c = ctl.Control(kind, pool=Inline(), which=lambda tool: None)
     for _ in range(4):
         c.tick()
     return c
@@ -108,7 +108,7 @@ def test_prompt_lines_diff_mode():
 def test_edit_flow_rejects_invalid_keeps_value():
     c = pane("settings")
     select(c, "collector.floor_seconds")
-    c.key("e")
+    c.key("=")
     for _ in range(5):
         c.key("\x7f")
     type_in(c, "abc")
@@ -137,7 +137,7 @@ def test_edit_flow_rejects_invalid_keeps_value():
 def test_restart_setting_says_so():
     c = pane("settings")
     select(c, "limits.log_lines_kept")
-    c.key("e")
+    c.key("=")
     for _ in range(9):
         c.key("\x7f")
     type_in(c, "3000")
@@ -166,7 +166,7 @@ def test_reset_and_undo():
 def test_locked_row_edit_refused():
     c = pane("settings")
     select(c, "paths.data_dir")
-    c.key("e")
+    c.key("=")
     assert c.mode is None and c.message[1] and "locked" in c.message[0]
 
 
@@ -271,7 +271,7 @@ def fake_editor(text):
 
 
 def test_prompt_edit_refused_on_placeholder_mismatch_keeps_copy():
-    c = ctl.Control("prompts", pool=Inline(), editor=fake_editor("no placeholders here"))
+    c = ctl.Control("prompts", pool=Inline(), editor=fake_editor("no placeholders here"), which=lambda tool: None)
     c.tick(); c.tick()
     name = "lazy_agent"
     c.sel = c.names.index(name)
@@ -290,7 +290,7 @@ def test_prompt_edit_saves_and_diff_shows_change():
     name = "lazy_agent"
     base = lucy_config.prompt_layers(name)["base"]
     edited = base.replace(base.split("\n")[0], base.split("\n")[0]+" EXTRA SENTENCE.", 1)
-    c = ctl.Control("prompts", pool=Inline(), editor=fake_editor(edited))
+    c = ctl.Control("prompts", pool=Inline(), editor=fake_editor(edited), which=lambda tool: None)
     c.tick(); c.tick()
     c.sel = c.names.index(name)
     c.tick(); c.tick()
@@ -329,7 +329,7 @@ def test_prompt_reset_via_versions_restore_of_reset():
 
 def test_bad_editor_env_is_shown_not_fatal(monkeypatch):
     monkeypatch.setenv("EDITOR", "vi 'unclosed")
-    c = ctl.Control("prompts", pool=Inline())
+    c = ctl.Control("prompts", pool=Inline(), which=lambda tool: None)
     for _ in range(4):
         c.tick()
     c.key("e")
@@ -372,7 +372,7 @@ def test_view_drives_edit_with_fake_read_key():
     class Stop(Exception):
         pass
 
-    keys = iter([None, None, "/", *"floor_seconds", "\n", "e", *["\x7f"]*5, *"zz", "\n", None, None])
+    keys = iter([None, None, "/", *"floor_seconds", "\n", "=", *["\x7f"]*5, *"zz", "\n", None, None])
     screen = Screen()
 
     def read(scr):
@@ -399,37 +399,30 @@ def test_view_drives_edit_with_fake_read_key():
     assert overrides() is None
 
 
-# ---- leaf edit pane (prompts)
-class FakeTmux:
-    """Records tmux calls; split-window makes a live pane; display-message prints empty fields for a pane that is gone."""
-    def __init__(self):
-        self.calls, self.panes, self.opts, self.n = [], {}, {}, 10
+# ---- leaf in the pane (curses suspended; a fake leaf on a scratch PATH, never the real one)
+FAKE_LEAF = """#!{python}
+import json, os, sys, time
+plan = json.load(open(os.environ["FAKE_LEAF_PLAN"]))
+path = sys.argv[-1]
+with open(plan["log"], "a") as f:
+    f.write(json.dumps({{"argv": sys.argv[1:], "mode": os.stat(path).st_mode & 0o777, "text": open(path).read()}})+"\\n")
+for text in plan.get("writes", []):
+    time.sleep(plan.get("pause", .3))
+    with open(path, "w") as f:
+        f.write(text)
+time.sleep(plan.get("pause", .3))
+sys.exit(plan.get("code", 0))
+"""
 
-    def __call__(self, *args):
-        self.calls.append(args)
-        cmd = args[0]
-        if cmd == "show-options":
-            return self.opts.get(args[-1], "")
-        if cmd == "split-window":
-            self.n += 1
-            pane = f"%{self.n}"
-            self.panes[pane] = ""
-            return pane
-        if cmd == "display-message":
-            pane = args[args.index("-t")+1]
-            if pane not in self.panes:
-                return "\t\t"                        # real tmux: empty fields, exit 0, for a pane that is gone
-            return f"{pane}\t0\t"+self.panes[pane]
-        if cmd == "set-option":
-            if "-p" in args:
-                if args[-2] == "@lucy_edit":
-                    self.panes[args[args.index("-t")+1]] = args[-1]
-            else:
-                self.opts[args[-2]] = args[-1]
-        return ""
 
-    def named(self, cmd):
-        return [c for c in self.calls if c[0] == cmd]
+class Screen:
+    def __init__(s): s.text, s.cleared = [], 0
+    def erase(s): s.text = []
+    def clear(s): s.cleared += 1
+    def getmaxyx(s): return (12, 80)
+    def addnstr(s, y, x, t, n, *a): s.text.append(t)
+    def refresh(s): pass
+    def timeout(s, ms): pass
 
 
 @pytest.fixture(autouse=True)
@@ -439,113 +432,203 @@ def outside_tmux(monkeypatch):
     monkeypatch.delenv("EDITOR", raising=False)
 
 
-def leaf_pane(monkeypatch, kind="prompts"):
-    monkeypatch.setenv("TMUX_PANE", "%1")
-    tmux, now = FakeTmux(), [100.0]
-    c = ctl.Control(kind, pool=Inline(), clock=lambda: now[0], tmux=tmux,
-                    which=lambda tool: f"/found/{tool}" if tool == "leaf" else None)
-    for _ in range(4):
-        c.tick()
-    return c, tmux, now
+@pytest.fixture
+def leaf(monkeypatch, tmp_path):
+    """A fake leaf first on PATH; leaf.plan(...) sets what it does, leaf.runs() lists what it saw; curses calls are recorded."""
+    import json
+    import sys
+    folder = tmp_path/"bin"
+    folder.mkdir()
+    exe = folder/"leaf"
+    exe.write_text(FAKE_LEAF.format(python=sys.executable))
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    log, plan_file = tmp_path/"leaf.log", tmp_path/"plan.json"
+    curses_calls = []
+    for name in ("def_prog_mode", "endwin", "reset_prog_mode"):
+        monkeypatch.setattr(ctl.curses, name, lambda n=name: curses_calls.append(n), raising=False)
+    monkeypatch.setattr(lucy_config, "get", lambda key, _real=lucy_config.get: .05 if key == "ui.control.edit_watch" else _real(key))
+
+    class Leaf:
+        exe = str(folder/"leaf")
+        calls = curses_calls
+        def plan(self, writes=(), code=0, pause=.3):
+            plan_file.write_text(json.dumps({"log": str(log), "writes": list(writes), "code": code, "pause": pause}))
+        def runs(self):
+            return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    monkeypatch.setenv("FAKE_LEAF_PLAN", str(plan_file))
+    found = Leaf()
+    found.plan(pause=0)
+    return found
 
 
-def open_prompt(monkeypatch, name="lazy_agent"):
-    c, tmux, now = leaf_pane(monkeypatch)
+def prompts_pane(name="lazy_agent", **kw):
+    c = ctl.Control("prompts", pool=Inline(), tmux=FakeTmux(), **kw)
+    c.tick(); c.tick()
     c.sel = c.names.index(name)
     c.tick(); c.tick()
-    c.key("e")
-    c.tick()
-    return c, tmux, now
+    return c
 
 
-def step(c, now, times=3):
-    for _ in range(times):
-        now[0] += 1
-        c.tick()
+class FakeTmux:
+    def __init__(self):
+        self.calls = []
+    def __call__(self, *args):
+        self.calls.append(args)
+        return ""
 
 
-def rewrite(path, text):
-    before = os.stat(path).st_mtime_ns
-    with open(path, "w") as f:
-        f.write(text)
-    os.utime(path, ns=(before+10**9, before+10**9))
+def test_enter_opens_leaf_view_only(leaf):
+    c = prompts_pane()
+    screen = Screen()
+    c.key("\n")
+    assert c.leaf_job is not None
+    c.run_leaf_job(screen)
+    run, = leaf.runs()
+    assert run["argv"][:3] == ["--watch", "--editor", "nano"] and run["argv"][3].endswith(".md")
+    assert run["mode"] == 0o400
+    assert run["text"] == lucy_config.prompt_layers("lazy_agent")["effective"]
+    assert leaf.calls == ["def_prog_mode", "endwin", "reset_prog_mode"] and screen.cleared == 1
+    assert not os.path.exists(run["argv"][3]) and not c.message[1]
+    lucy_settings.set_prompt("lazy_agent", lucy_config.prompt_layers("lazy_agent")["base"]+"\nMORE.")
+    c.layers.clear(); c.tick(); c.tick()
+    for key in "234":
+        c.key(key)
+        c.run_leaf_job(screen)
+    base, yours, diff = [r["text"] for r in leaf.runs()[1:]]
+    assert base == lucy_config.prompt_layers("lazy_agent")["base"] and yours.endswith("MORE.")
+    assert diff.count("```diff") == 1 and "+MORE." in diff
+    assert ctl.fenced("diff", "+```x```") == "````diff\n+```x```\n````\n"
+    assert "Ctrl-E edits in nano · q returns" in "\n".join(t for t, s in c.render(30, 120))
 
 
-def test_leaf_edit_opens_a_pane_with_the_working_copy(monkeypatch):
-    c, tmux, now = open_prompt(monkeypatch)
-    assert c.external is None                      # curses is never suspended
-    splits = tmux.named("split-window")
-    assert len(splits) == 1
-    argv = splits[0]
-    path = lucy_config.data_dir()/"prompts"/"edit"/"lazy_agent.md"
-    assert argv[-5:] == ("/found/leaf", "--watch", "--editor", "nano", str(path))
-    assert argv[argv.index("-t")+1] == "%1"
-    assert path.read_text() == lucy_config.prompt_layers("lazy_agent")["effective"]
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
-    assert stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
-    assert "Ctrl-E" in c.message[0] and not c.message[1]
-    assert any(cl[0] == "set-option" and "remain-on-exit" in cl for cl in tmux.calls)
-
-
-def test_leaf_edit_only_one_pane_e_again_focuses_it(monkeypatch):
-    c, tmux, now = open_prompt(monkeypatch)
-    c.key("e")
-    c.tick()
-    c.key("j")
-    c.key("e")
-    c.tick()
-    assert len(tmux.named("split-window")) == 1
-    assert tmux.named("select-pane") and tmux.named("select-pane")[-1][-1] == "%11"
-    assert "already open" in c.message[0]
-
-
-def test_leaf_edit_valid_save_then_close_removes_copy(monkeypatch):
-    c, tmux, now = open_prompt(monkeypatch)
-    path = c.edit["path"]
+def test_edit_saves_on_each_write(leaf, monkeypatch):
     base = lucy_config.prompt_layers("lazy_agent")["base"]
-    rewrite(path, base+"\nONE MORE LINE.")
-    step(c, now)
-    assert c.message == ("saved v1 · lazy_agent", False)
-    assert "ONE MORE LINE." in lucy_config.prompt_layers("lazy_agent")["yours"]
-    assert len(lucy_settings.prompt_versions("lazy_agent")) == 1
-    del tmux.panes["%11"]                            # the user quits leaf
-    step(c, now)
-    assert c.edit is None and not os.path.exists(path)
-    assert "watch" not in c.pending
+    saved, real = [], lucy_settings.set_prompt
+    monkeypatch.setattr(lucy_settings, "set_prompt", lambda n, t: saved.append(t) or real(n, t))
+    leaf.plan(writes=[base+"\nONE.", base+"\nTWO."])
+    c = prompts_pane()
+    c.key("e")
+    c.run_leaf_job(Screen())
+    run, = leaf.runs()
+    assert run["mode"] == 0o600 and run["text"] == lucy_config.prompt_layers("lazy_agent")["base"]
+    assert saved == [base+"\nONE.", base+"\nTWO."]
+    assert c.message == ("saved v2 · lazy_agent", False)
+    assert lucy_config.prompt_layers("lazy_agent")["yours"] == base+"\nTWO."
+    assert not os.path.exists(run["argv"][-1])
+    assert "lazy_agent" not in c.layers
 
 
-def test_leaf_edit_invalid_placeholder_is_red_and_copy_kept(monkeypatch):
-    c, tmux, now = open_prompt(monkeypatch)
-    path = c.edit["path"]
-    rewrite(path, "no placeholders here")
-    step(c, now)
-    assert c.message[1] and "placeholders must stay the same" in c.message[0] and "kept" in c.message[0]
+def test_invalid_save_message_and_copy_kept(leaf):
+    leaf.plan(writes=["no placeholders here"])
+    c = prompts_pane()
+    c.key("e")
+    c.run_leaf_job(Screen())
+    path = leaf.runs()[0]["argv"][-1]
+    assert c.message[1] and "placeholders must stay the same" in c.message[0] and f"unsaved copy kept in {path}" in c.message[0]
     assert open(path).read() == "no placeholders here"
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert not (lucy_config.data_dir()/"prompts"/"lazy_agent.md").exists()
-    del tmux.panes["%11"]
-    step(c, now)
-    assert c.edit is None and os.path.exists(path)
 
 
-def test_leaf_watch_is_throttled_and_never_piles_up(monkeypatch):
-    c, tmux, now = open_prompt(monkeypatch)
-    before = len(tmux.named("display-message"))
-    for _ in range(5):
-        c.tick()                                     # clock does not move: at most one check
-    assert len(tmux.named("display-message")) - before <= 1
+def test_leaf_crash_restores_and_keeps_copy(leaf, tmp_path):
+    path = lucy_config.data_dir()/"crash.md"
+    lucy_config.write_private(path, "start")
+    leaf.plan(writes=["bad"], code=1, pause=.1)
+    def check(text):
+        raise ValueError("refused")
+    screen = Screen()
+    message = ctl.run_leaf(screen, path, "vim", check, .05)
+    assert leaf.calls == ["def_prog_mode", "endwin", "reset_prog_mode"] and screen.cleared == 1
+    assert "leaf exited 1" in message and "refused" in message and f"unsaved copy kept in {path}" in message
+    assert path.read_text() == "bad"
+    assert not [t for t in __import__("threading").enumerate() if t.name == "leaf-watch"]
 
 
-def test_leaf_missing_falls_back_to_editor_nano(monkeypatch):
-    monkeypatch.setenv("TMUX_PANE", "%1")
-    seen = []
-    monkeypatch.setattr(ctl.subprocess, "run", lambda argv, **k: seen.append(argv))
-    c = ctl.Control("prompts", pool=Inline(), which=lambda tool: None, tmux=FakeTmux())
+def test_settings_enter_opens_file_and_equals_inline(leaf):
+    c = ctl.Control("settings", pool=Inline(), tmux=FakeTmux())
     for _ in range(4):
         c.tick()
+    select(c, "collector.floor_seconds")
+    c.key("\n")
+    c.run_leaf_job(Screen())
+    run, = leaf.runs()
+    assert run["mode"] == 0o400 and "e edits" in run["text"] and "```yaml" in run["text"] and "floor_seconds: 300" in run["text"]
+    c.key("=")
+    assert c.mode == "edit" and c.target["path"] == "collector.floor_seconds"
+    c.key("\x1b")
+    text = lucy_settings.file_text("lucytop.yaml")
+    leaf.plan(writes=[text.replace("floor_seconds: 300", "floor_seconds: 120", 1)])
     c.key("e")
-    assert c.external is not None
+    c.run_leaf_job(Screen())
+    assert c.message[0].startswith("saved v1 · lucytop.yaml") and not c.message[1]
+    assert lucy_config.get("collector.floor_seconds") == 120
+    assert not (lucy_config.data_dir()/"config_edit"/"lucytop.yaml").exists()
+
+
+def test_file_view_bad_yaml_is_red_and_copy_kept(leaf):
+    c = ctl.Control("settings", pool=Inline(), tmux=FakeTmux())
+    for _ in range(4):
+        c.tick()
+    c.key("F")
+    c.sel = c.files().index("lucytop.yaml")
+    leaf.plan(writes=["intervals: [unclosed"])
+    c.key("e")
+    c.run_leaf_job(Screen())
+    path = lucy_config.data_dir()/"config_edit"/"lucytop.yaml"
+    assert c.message[1] and "YAML" in c.message[0] and f"unsaved copy kept in {path}" in c.message[0]
+    assert path.exists() and overrides() is None
+    leaf.plan(writes=[lucy_settings.file_text("lucytop.yaml").replace("tmux_socket:", "tmux_socket: evil #", 1)])
+    c.key("e")
+    c.run_leaf_job(Screen())
+    assert c.message[1] and "paths.tmux_socket" in c.message[0] and overrides() is None
+
+
+def test_versions_enter_views_in_leaf_r_restores(leaf):
+    name = "lazy_intent"
+    base = lucy_config.prompt_layers(name)["base"]
+    lucy_settings.set_prompt(name, base+" more")
+    lucy_settings.reset_prompt(name)
+    c = prompts_pane(name)
+    c.key("v")
+    c.tick()
+    c.key("j")
+    c.key("\n")
+    c.run_leaf_job(Screen())
+    assert leaf.runs()[0]["text"] == base+" more" and leaf.runs()[0]["mode"] == 0o400
+    assert c.versions is not None
+    c.key("r")
+    c.tick()
+    assert lucy_config.prompt_layers(name)["yours"] == base+" more"
+
+
+def test_no_leaf_falls_back_to_editor(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ctl.subprocess, "run", lambda argv, **k: seen.append(argv))
+    c = prompts_pane(which=lambda tool: None)
+    c.key("\n")
+    assert c.leaf_job is None
+    assert "lazy_agent · base" in "\n".join(t for t, s in c.render(60, 120))   # the curses text view
+    c.key("e")
+    assert c.external is not None and c.leaf_job is None
     c.run_external()
     assert seen and seen[0][0] == "nano"
+
+
+def test_no_split_window_called(leaf):
+    c = prompts_pane()
+    tmux = c.tmux
+    for key in ("\n", "e"):
+        c.key(key)
+        c.run_leaf_job(Screen())
+    s = ctl.Control("settings", pool=Inline(), tmux=tmux)
+    for _ in range(4):
+        s.tick()
+    for key in ("\n", "e"):
+        s.key(key)
+        s.run_leaf_job(Screen())
+    assert len(leaf.runs()) == 4 and tmux.calls == []
+    assert not hasattr(ctl, "open_leaf") and not hasattr(ctl, "pane_state")
 
 
 def test_editor_choice_env_wins_when_allowed(monkeypatch):
@@ -561,56 +644,6 @@ def test_editor_choice_env_wins_when_allowed(monkeypatch):
     assert ctl.editor_name() == "code"
     with pytest.raises(ValueError):
         lucy_settings.set_value("lucytop.yaml:ui.control.editor", "vi")
-
-
-# ---- leaf edit pane (config files, Settings file view)
-def open_file(monkeypatch, name="lucytop.yaml"):
-    c, tmux, now = leaf_pane(monkeypatch, "settings")
-    c.key("F")
-    c.tick()
-    c.sel = c.files().index(name)
-    c.key("e")
-    c.tick()
-    return c, tmux, now
-
-
-def test_file_view_opens_leaf_on_the_effective_yaml(monkeypatch):
-    c, tmux, now = open_file(monkeypatch)
-    path = lucy_config.data_dir()/"config_edit"/"lucytop.yaml"
-    assert tmux.named("split-window")[0][-1] == str(path)
-    assert yaml.safe_load(path.read_text())["intervals"]["jobs"]["cpu"] == 2
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 and stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
-    text = "\n".join(t for t, s in c.render(30, 120))
-    assert "lucytop.yaml" in text and "data/connections.yaml" in text
-
-
-def test_file_view_valid_save_shows_saved_version(monkeypatch):
-    c, tmux, now = open_file(monkeypatch)
-    path = c.edit["path"]
-    rewrite(path, path.read_text().replace("cpu: 2", "cpu: 9", 1))
-    step(c, now)
-    assert c.message[0].startswith("saved v1 · lucytop.yaml") and not c.message[1]
-    assert lucy_config.get("intervals.jobs.cpu") == 9
-
-
-def test_file_view_bad_yaml_is_red_and_copy_kept(monkeypatch):
-    c, tmux, now = open_file(monkeypatch)
-    path = c.edit["path"]
-    rewrite(path, "intervals: [unclosed")
-    step(c, now)
-    assert c.message[1] and "YAML" in c.message[0] and "kept" in c.message[0]
-    del tmux.panes["%11"]
-    step(c, now)
-    assert path.exists() and overrides() is None
-
-
-def test_file_view_locked_change_is_red_nothing_written(monkeypatch):
-    c, tmux, now = open_file(monkeypatch)
-    path = c.edit["path"]
-    rewrite(path, path.read_text().replace("tmux_socket:", "tmux_socket: evil #", 1))
-    step(c, now)
-    assert c.message[1] and "paths.tmux_socket" in c.message[0]
-    assert overrides() is None
 
 
 def test_file_view_without_leaf_uses_editor_and_saves(monkeypatch):
