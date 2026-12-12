@@ -23,6 +23,32 @@ class ServiceTests(unittest.TestCase):
         self.calls.append(list(cmd))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
+    def test_default_runner_is_bounded(self):
+        """status/install/remove never wait on a hung launchctl longer than collector.call_timeout."""
+        import subprocess
+        import time
+        import lucy_config
+        seen = []
+
+        def hung(cmd, **kw):
+            seen.append(kw.get("timeout"))
+            if kw.get("timeout") is None:
+                time.sleep(2)
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        with patch.object(service.subprocess, "run", hung):
+            began = time.monotonic()
+            self.assertFalse(service.status(platform="darwin")["loaded"])
+            self.assertTrue(service.install(platform="darwin").startswith("Failed"))
+            service.remove(platform="darwin")
+            self.assertLess(time.monotonic()-began, 1)
+        self.assertEqual(set(seen), {float(lucy_config.get("collector.call_timeout"))})
+
+    def test_status_can_reuse_a_known_loaded_state(self):
+        got = service.status(self.run_, "darwin", loaded=True)
+        self.assertTrue(got["loaded"])
+        self.assertEqual(self.calls, [])
+
     def test_label_env_override(self):
         self.assertEqual(service.label(), "io.lucytop.test")
 

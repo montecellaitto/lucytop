@@ -156,11 +156,9 @@ def main_call(*args):
 
 
 def timed_run(cmd,**kw):
-    """subprocess.run with collector.call_timeout; a hung launchctl reads as a failure instead of freezing LucyTop."""
-    try:
-        return subprocess.run(cmd,timeout=float(lucy_config.get("collector.call_timeout")),**kw)
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(cmd,124,"",f"{cmd[0]} timed out")
+    """subprocess.run with collector.call_timeout (lucy_service.timed_run)."""
+    import lucy_service
+    return lucy_service.timed_run(cmd,**kw)
 
 
 def collector_window(call,scope):
@@ -195,7 +193,8 @@ def ensure_collector(call=main_call):
         if served and interactive:
             collector_window(call,"interactive")
         return "running"
-    if service and (lucy_service.status(timed_run)["installed"] or not lucy_service.install(timed_run).startswith("Failed")):
+    # A plist on disk is not a working service: re-bootstrap one that is not loaded, else fall back to the window.
+    if service and (lucy_service.status(timed_run).get("loaded") or not lucy_service.install(timed_run).startswith("Failed")):
         if interactive:
             collector_window(call,"interactive")
         return "service"
@@ -406,9 +405,32 @@ def control_back():
 
 
 def control_page():
-    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (right). Existing panes are kept."""
+    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (right). Existing panes are kept.
+    Serialized by a lock in the data folder, so F8 presses, start_control and a second client never make two windows."""
+    import fcntl
+    root=lucy_config.data_dir()
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with open(root/"control.lock","a+") as handle:
+        deadline=time.monotonic()+float(lucy_config.get("ui.control.lock_wait"))
+        while True:
+            try:
+                fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic()>=deadline:
+                    raise RuntimeError("Control window: another start holds control.lock")
+                time.sleep(.05)
+        _control_page()
+
+
+def _control_page():
+    found_windows=[line.split(" ",1)[0] for line in main_call("list-windows","-t","main","-F","#{window_id} #{window_name}").splitlines()
+                   if line.split(" ",1)[1:]==["Control"]]
+    for extra in found_windows[1:]:
+        main_call("kill-window","-t",extra)
+    window=found_windows[0] if found_windows else None
     try:
-        records=main_call("list-panes","-t","main:Control","-F","#{pane_id} #{pane_dead} #{@lucy_title}")
+        records=main_call("list-panes","-t",window,"-F","#{pane_id} #{pane_dead} #{@lucy_title}") if window else ""
     except RuntimeError:
         records=""
     found={}
@@ -424,8 +446,8 @@ def control_page():
             if dead=="1":
                 main_call("respawn-pane","-t",pane,*control_command(kind))
         return
-    if records.strip():
-        main_call("kill-window","-t","main:Control")
+    if window:
+        main_call("kill-window","-t",window)
     settings=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n","Control",*control_command("settings"))
     try:
         share=max(20,min(80,round(float(lucy_config.get("ui.control.prompts_share"))*100)))

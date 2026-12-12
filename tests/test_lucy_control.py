@@ -230,6 +230,28 @@ def test_slow_status_does_not_block_tick(monkeypatch):
     c.pool.shutdown(wait=True)
 
 
+def test_services_pane_checks_launchctl_rarely(monkeypatch):
+    """Heartbeat and job ages every refresh_seconds; launchctl only every service_seconds, on f, or after on/off."""
+    prints, loads, now = [], [], [0.0]
+    monkeypatch.setattr(lucy_service, "_try", lambda run, cmd: prints.append(cmd) or None)
+    real = ctl.load_services
+    monkeypatch.setattr(ctl, "load_services", lambda *a: loads.append(a) or real(*a))
+    c = ctl.Control("services", pool=Inline(), clock=lambda: now[0])
+    every = float(lucy_config.get("ui.control.refresh_seconds"))
+    while now[0] < float(lucy_config.get("ui.control.service_seconds"))-every:
+        c.tick()
+        now[0] += every
+    assert len(loads) > 5 and len(prints) == 1
+    now[0] += 2*every
+    c.tick()
+    c.tick()
+    assert len(prints) == 2
+    c.key("f")
+    c.tick()
+    c.tick()
+    assert len(prints) == 3
+
+
 def test_services_pane_loads_cadence_from_settings():
     lucy_settings.set_value(FLOOR, 120)
     c = pane("services")

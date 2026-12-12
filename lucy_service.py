@@ -97,6 +97,14 @@ def _domain():
     return f"gui/{os.getuid()}"
 
 
+def timed_run(cmd, **kw):
+    """subprocess.run with collector.call_timeout; a hung launchctl reads as a failure instead of freezing LucyTop."""
+    try:
+        return subprocess.run(cmd, timeout=float(lucy_config.get("collector.call_timeout")), **kw)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", f"{cmd[0]} timed out")
+
+
 def _try(run, cmd):
     try:
         return run(cmd, capture_output=True, text=True)
@@ -118,7 +126,8 @@ def _write(path, data):
     private(path)
 
 
-def install(run=subprocess.run, platform=sys.platform):
+def install(run=None, platform=sys.platform):
+    run = run or timed_run
     lucy_config.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
     path, log = _file(platform), log_path()
     if _mac(platform):
@@ -134,7 +143,8 @@ def install(run=subprocess.run, platform=sys.platform):
     return f"Failed: wrote {path} but {bad}" if bad else f"Installed {path}"
 
 
-def remove(run=subprocess.run, platform=sys.platform):
+def remove(run=None, platform=sys.platform):
+    run = run or timed_run
     path = _file(platform)
     if _mac(platform):
         _try(run, ["launchctl", "bootout", f"{_domain()}/{label()}"])
@@ -149,15 +159,17 @@ def remove(run=subprocess.run, platform=sys.platform):
     return f"Removed {path}" if existed else "Nothing to remove"
 
 
-def status(run=subprocess.run, platform=sys.platform):
-    path = _file(platform)
-    if _mac(platform):
-        got = _try(run, ["launchctl", "print", f"{_domain()}/{label()}"])
-    elif platform.startswith("linux"):
-        got = _try(run, ["systemctl", "--user", "is-active", f"{label()}.service"])
-    else:
-        got = None
-    loaded = got is not None and got.returncode == 0
+def status(run=None, platform=sys.platform, loaded=None):
+    """loaded: a known loaded state to reuse instead of asking launchctl/systemctl again."""
+    run, path = run or timed_run, _file(platform)
+    if loaded is None:
+        if _mac(platform):
+            got = _try(run, ["launchctl", "print", f"{_domain()}/{label()}"])
+        elif platform.startswith("linux"):
+            got = _try(run, ["systemctl", "--user", "is-active", f"{label()}.service"])
+        else:
+            got = None
+        loaded = got is not None and got.returncode == 0
     beat_age, alive = None, False
     try:
         with store.connect() as db:

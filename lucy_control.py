@@ -178,7 +178,8 @@ class Control:
         self.filter=""
         self.target=None
         self.snap=None
-        self.due=0.0
+        self.due=self.check_due=0.0   # next store read; next launchctl/systemctl check
+        self.loaded=None
         self.names=[]
         self.layers={}
         self.retry={}           # prompt name -> clock time before which a failed layers load is not retried
@@ -217,8 +218,12 @@ class Control:
         now=self.clock()
         if self.kind=="settings" and self.need and self.submit("load",lucy_settings.entries,self._entries):
             self.need=False
-        elif self.kind=="services" and now>=self.due and self.submit("load",load_services,self._services):
-            self.due=float("inf")
+        elif self.kind=="services" and now>=self.due:
+            check=now>=self.check_due or self.loaded is None
+            if self.submit("load",lambda known=None if check else self.loaded:load_services(known),self._services):
+                self.due=float("inf")
+                if check:
+                    self.check_due=now+float(lucy_config.get("ui.control.service_seconds"))
         elif self.kind=="prompts":
             if self.need and self.submit("load",prompt_names,self._names):
                 self.need=False
@@ -240,7 +245,7 @@ class Control:
         if error:
             self.message=(f"Unavailable: {error}",True)
         else:
-            self.snap=result
+            self.snap,self.loaded=result,result["status"].get("loaded")
 
     def _names(self,result,error):
         self.names=result if not error else []
@@ -263,7 +268,7 @@ class Control:
                 self.message=(str(result),str(result).startswith("Failed"))
             if reload:
                 self.need=True
-                self.due=0.0
+                self.due=self.check_due=0.0
         return done
 
     # ---- keys
@@ -565,9 +570,10 @@ def prompt_names():
     return sorted(p.stem for p in (lucy_config.ROOT/"config"/"prompts").glob("*.yaml"))
 
 
-def load_services():
+def load_services(loaded=None):
+    """loaded: the last launchctl answer, reused between checks (ui.control.service_seconds); every call is bounded."""
     import lucy_collector
-    status=lucy_service.status()
+    status=lucy_service.status(loaded=loaded)
     jobs={name:period for name,(fn,period) in lucy_collector.default_jobs("all").items()}
     readings,watched=[{},set()]
     try:
