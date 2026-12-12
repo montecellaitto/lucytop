@@ -129,6 +129,8 @@ history:                      # what the collector keeps beyond the latest readi
 summary:                      # the state summary built from the store (spec: config/summary_spec.yaml; personal copy in <data folder>/knowledge/)
   core_tokens: 1500           # budget of the always-loaded core, in tokens (estimated as characters / 4)
   min_rebuild_seconds: 10     # least seconds between two rebuilds; the collector rebuilds only after state changes, never on a timer
+  lazy_sections: 2            # most summary sections Lazy Terminal adds to its machine reference besides the core, picked by the words of the request
+  machine_md_after: 86400     # Machine.md is rebuilt only while the summary core is missing or older than this many seconds
 panes:
   Home: {persistent: false}
   T: {persistent: false}   # F3 Connections

@@ -181,6 +181,27 @@ def terms(text):
         "my me show the list of and on to all what is are how do this that can please which".split())
 
 
+def summary_reference(keys):
+    """The stored state summary's core plus the sections that share a term with the request, or None."""
+    import lucy_summary
+    core=lucy_summary.peek(lucy_summary.core)
+    if not core or not core.text:
+        return None
+    scored=[]
+    for sec in lucy_summary.peek(lucy_summary.index) or []:
+        labels=set()
+        body=lucy_summary.peek(lucy_summary.section,sec.name)
+        for line in (body.text if body else "").splitlines():
+            if not line.startswith("## "):
+                labels|=terms(re.split(r"[:=]|\s{2,}",line,maxsplit=1)[0])
+        score=len(keys & (terms(sec.name)|labels))
+        if score:
+            scored.append((-score,sec.name,body.text))
+    limit=int(lucy_config.get("summary.lazy_sections"))
+    return {"source":"summary","as_of":core.as_of,"core":core.text,
+            "sections":{name:text for _,name,text in sorted(scored)[:max(0,limit)]}}
+
+
 def lookup(facts,trace):
     """Retrieve a bounded reference after session context has been assembled."""
     question=facts["request"]
@@ -212,6 +233,12 @@ def lookup(facts,trace):
         facts["reviewed_guidance"]=selected
         trace.versions=sorted({v[0] for v in selected.values()})
     trace.begin("machine")
+    if keys:
+        reference=summary_reference(keys)
+        if reference:
+            facts["machine_reference"]=reference
+            trace.end("hit")
+            return
     path=baseline.database().with_name("Machine.md")
     if not keys or not path.is_file():
         trace.end("miss")
@@ -235,6 +262,6 @@ def lookup(facts,trace):
                 score=len(common)+(2 if section.startswith("Commands in") and line.split()[0].lower() in keys else 0)
                 matches.append((score,section,catalog.sample(line.strip(),180)))
     if matches:
-        facts["machine_reference"]={"snapshot_epoch":path.stat().st_mtime,
+        facts["machine_reference"]={"source":"machine_md","snapshot_epoch":path.stat().st_mtime,
             "excerpts":[[s,l] for _,s,l in sorted(matches,key=lambda m:-m[0])[:7] if l!=catalog.OMIT]}
     trace.end("hit" if matches else "miss")

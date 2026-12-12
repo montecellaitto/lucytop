@@ -116,10 +116,20 @@ def snapshot():
     return "\n".join(lines)+"\n"
 
 
+def summary_fresh():
+    """True while the stored state summary's core is newer than summary.machine_md_after seconds."""
+    import lucy_config
+    import lucy_summary
+    core=lucy_summary.peek(lucy_summary.core)
+    return bool(core and core.as_of and time.time()-core.as_of<float(lucy_config.get("summary.machine_md_after")))
+
+
 def schedule(command=None):
     # Only bypass unambiguous, single read-only commands. Failed actions can
     # still change state. Unknown commands and compound expressions refresh.
     if command and re.fullmatch(r"(?:pwd|whoami|date|uname|ls|echo|ps|df|id|which|uptime|sw_vers)(?: [a-zA-Z0-9_./~ -]*)?",command):
+        return
+    if summary_fresh():
         return
     try:
         subprocess.Popen([sys.executable,str(Path(__file__).resolve()),"--background",str(time.time_ns())],

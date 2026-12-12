@@ -30,6 +30,8 @@
 "lucytop.yaml:history.prune_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Seconds between the collector's retention passes", "apply": "live"}
 "lucytop.yaml:summary.core_tokens": {"type": "int", "min": 100, "max": 100000, "desc": "Budget of the always-loaded summary core, in tokens (characters / 4)", "apply": "live"}
 "lucytop.yaml:summary.min_rebuild_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Least seconds between two summary rebuilds; the collector rebuilds only after state changes", "apply": "live"}
+"lucytop.yaml:summary.lazy_sections": {"type": "int", "min": 0, "max": 20, "desc": "Most summary sections Lazy Terminal adds to its machine reference besides the core", "apply": "live"}
+"lucytop.yaml:summary.machine_md_after": {"type": "int", "min": 60, "max": 31536000, "desc": "Seconds the summary core may age before Lazy rebuilds Machine.md again", "apply": "live"}
 "lucytop.yaml:intervals.default_refresh": {"type": "int", "min": 1, "max": 3600, "desc": "Default refresh interval in seconds (single-pane mode)", "apply": "restart"}
 "lucytop.yaml:intervals.jobs.*": {"type": "int", "min": 1, "max": 86400, "desc": "Refresh interval in seconds for this job", "apply": "restart"}
 "lucytop.yaml:ui.layout.rail_min": {"type": "int", "min": 10, "max": 80, "desc": "Minimum rail width in columns (applies at the next resize)", "apply": "live"}

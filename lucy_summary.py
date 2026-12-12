@@ -279,6 +279,14 @@ def core(host=None):
     return section("core", host)
 
 
+def peek(call, *args, host=None):
+    """call(*args, host=host) for a reader that must not create the store or wait on it: None when the store is missing, locked or unreadable."""
+    try:
+        return call(*args, host=host) if store.path().exists() else None
+    except (sqlite3.Error, OSError):
+        return None
+
+
 def index(host=None):
     """Every saved section (not the core), in priority order, text left empty."""
     host = host or store.local_host()

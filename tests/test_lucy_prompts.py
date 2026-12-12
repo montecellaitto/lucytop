@@ -12,7 +12,7 @@ import lucy_config
 import lucy_log_summary
 
 HASHES = {
-    "agent": "dd669cc37d0a1323a7fe9db30d8a4079ae15a66135485f96ad8cfa36fcad30da",
+    "agent": "ff680063df018c7666d8570b944d3e22b315fba90d2bcd39f93de7469678a77d",
     "intent": "9ab59c152bcfc34a82510ee20daea60b5924b6f45b4fdfbbc843764b6d4aba66",
     "recipe": "3a0894944deef81d8ae2259f0c96d9d460f70204f1becb3ad392871d681453bc",
     "sage": "2025267ed3c2675d81941df3298cf54acdb4afbbde247e7907c7c269f5a595b5",
