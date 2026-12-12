@@ -15,8 +15,9 @@ tools:
   - {name: brew, version_args: ["--version"]}
   - {name: uv, version_args: ["--version"]}
   - {name: pyenv, version_args: ["--version"]}
-  - {name: nvm, version_args: ["--version"]}
   - {name: conda, version_args: ["--version"]}
 projects:
   max: 12           # most projects listed
   max_dirs: 150     # most distinct working directories checked per run
+  budget_seconds: 10  # the whole scan stops after this long and says how many directories were left
+  lsof_timeout: 10    # seconds allowed for the working-directory listing

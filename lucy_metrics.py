@@ -13,17 +13,18 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 
-def command(*args, timeout=5):
+def command(*args, timeout=5, env=None, merge=False):
+    """merge: some tools (java -version) print to stderr; use it when stdout is empty."""
     p = subprocess.run(args, text=True, errors="replace", capture_output=True, timeout=timeout,
-                       env=dict(os.environ, LC_ALL="C"))
+                       env=dict(os.environ, LC_ALL="C", **(env or {})))
     if p.returncode:
         raise RuntimeError((p.stderr.strip() or f"{args[0]} exited {p.returncode}").splitlines()[0])
-    return p.stdout.strip()
+    return (p.stdout.strip() or p.stderr.strip()) if merge else p.stdout.strip()
 
 
-def optional(*args, timeout=5):
+def optional(*args, timeout=5, **kwargs):
     try:
-        return command(*args, timeout=timeout)
+        return command(*args, timeout=timeout, **kwargs)
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         return ""
 
@@ -272,7 +273,7 @@ def toolchains():
         path = shutil.which(name) if name else None
         if not path:
             continue
-        out = optional(path, *[str(a) for a in tool.get("version_args") or []], timeout=timeout)
+        out = optional(path, *[str(a) for a in tool.get("version_args") or []], timeout=timeout, merge=True)
         rows.append((name, f"{out.splitlines()[0].strip() if out else '(no version)'} · {path}"))
     dirs = list(dict.fromkeys(d for d in os.environ.get("PATH", "").split(os.pathsep) if d and os.path.isdir(d)))
     count = 0
@@ -295,30 +296,49 @@ def _age(seconds):
 
 
 def projects():
-    """Git work trees holding the working directory of any of the user's processes, newest commit first."""
+    """Git work trees holding the working directory of any of the user's processes, newest commit first.
+    The whole scan stops at projects.budget_seconds; a last row says how much was left unchecked."""
     data = _tool_data()
     timeout = (data.get("toolchains") or {}).get("timeout", 5)
     limits = data.get("projects") or {}
+    deadline = time.monotonic() + limits.get("budget_seconds", 10)
+    quiet = {"GIT_OPTIONAL_LOCKS": "0"}   # git status must not take index locks on live repos
+
+    def git(*args):
+        left = deadline - time.monotonic()
+        return optional("git", *args, timeout=max(0.5, min(timeout, left)), env=quiet) if left > 0 else ""
+
     cwds = []
-    for line in optional("lsof", "-a", "-u", str(os.getuid()), "-d", "cwd", "-Fn", timeout=timeout).splitlines():
+    out = optional("lsof", "-a", "-u", str(os.getuid()), "-d", "cwd", "-Fn", timeout=limits.get("lsof_timeout", 10))
+    for line in out.splitlines():
         if line.startswith("n/") and line[1:] not in cwds:
             cwds.append(line[1:])
+    skipped = 0
     roots = {}
-    for cwd in cwds[:limits.get("max_dirs", 40)]:
-        top = optional("git", "-C", cwd, "rev-parse", "--show-toplevel", timeout=timeout)
+    for i, cwd in enumerate(cwds[:limits.get("max_dirs", 150)]):
+        if time.monotonic() >= deadline:
+            skipped += len(cwds[:limits.get("max_dirs", 150)]) - i
+            break
+        top = git("-C", cwd, "rev-parse", "--show-toplevel")
         if top:
             roots[top] = None
     home = os.path.expanduser("~")
     found = []
-    for top in roots:
-        branch = optional("git", "-C", top, "rev-parse", "--abbrev-ref", "HEAD", timeout=timeout) or "(no branch)"
-        changed = len(optional("git", "-C", top, "status", "--porcelain", timeout=timeout).splitlines())
-        stamp = optional("git", "-C", top, "log", "-1", "--format=%ct", timeout=timeout)
+    for i, top in enumerate(roots):
+        if time.monotonic() >= deadline:
+            skipped += len(roots) - i
+            break
+        branch = git("-C", top, "rev-parse", "--abbrev-ref", "HEAD") or "(no branch)"
+        changed = len(git("-C", top, "status", "--porcelain").splitlines())
+        stamp = git("-C", top, "log", "-1", "--format=%ct")
         when = int(stamp) if stamp.isdigit() else 0
         shown = "~" + top[len(home):] if top == home or top.startswith(home + os.sep) else top
         found.append((when, shown, f"{branch} · {changed} changed · last commit {_age(time.time() - when) if when else 'none'}"))
     found.sort(key=lambda r: -r[0])
-    return [(path, text) for _, path, text in found[:limits.get("max", 12)]]
+    rows = [(path, text) for _, path, text in found[:limits.get("max", 12)]]
+    if skipped:
+        rows.append(("…", f"scan stopped after {limits.get('budget_seconds', 10)}s · {skipped} dirs not checked"))
+    return rows
 
 
 JOBS = {}
