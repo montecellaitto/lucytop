@@ -1278,8 +1278,18 @@ def monitor(screen, args):
         pool.shutdown(wait=False)
 
 
+def main(argv=None):
+    """Read-only history flags (--changes, --history, --metrics). Returns the exit code."""
+    import lucy_plane
+    parser = argparse.ArgumentParser(description=__doc__)
+    lucy_plane.add_flags(parser)
+    return lucy_plane.run_cli(parser.parse_args(argv))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    import lucy_plane
+    lucy_plane.add_flags(parser)
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
     parser.add_argument("--interval",type=int,default=lucy_config.get("intervals.default_refresh"),metavar="SECONDS")
@@ -1308,6 +1318,8 @@ if __name__ == "__main__":
     parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
     parser.add_argument("--scope",choices=("all","service","interactive"),default="all",help="Job scope for --collector run|once")
     args = parser.parse_args()
+    if lucy_plane.wanted(args):
+        raise SystemExit(lucy_plane.run_cli(args))
     if args.collector:
         if args.collector in ("run","once"):
             from lucy_collector import main as collector_main

@@ -24,7 +24,7 @@ class Clock:
         return self.t
 
 
-class PlaneTests(unittest.TestCase):
+class PlaneBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -59,6 +59,8 @@ class PlaneTests(unittest.TestCase):
         wait([f for f in (s.pending, s.spawning) if f is not None])
         s.tick()
 
+
+class PlaneTests(PlaneBase):
     def test_store_samples_rows_match_store(self):
         self.seed()
         s = self.make()
@@ -376,3 +378,84 @@ class PlaneTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HistoryReadTests(PlaneBase):
+    def put(self, job, rows):
+        with store.connect() as db:
+            store.write(db, HOST, job, rows, 2, kind="state")
+
+    def test_parse_since_forms(self):
+        self.assertEqual(lucy_plane.parse_since("30m", 10000), 10000-1800)
+        self.assertEqual(lucy_plane.parse_since("6h", 100000), 100000-6*3600)
+        self.assertEqual(lucy_plane.parse_since("2d", 1000000), 1000000-2*86400)
+        self.assertEqual(lucy_plane.parse_since("", 100000), 100000-86400)
+        iso = lucy_plane.parse_since("2026-01-02T03:04:05", 0)
+        self.assertEqual(time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(iso)), "2026-01-02T03:04:05")
+        with self.assertRaises(ValueError) as e:
+            lucy_plane.parse_since("x", 10)
+        self.assertIn("30m", str(e.exception))
+
+    def test_changes_newest_first_and_filtered(self):
+        self.put("network", [["Port 1", "a"]])
+        time.sleep(.01)
+        self.put("network", [["Port 1", "a"], ["Port 2", "b"]])
+        self.put("storage", [["Disk", "x"]])
+        got = lucy_plane.changes("network", 0)
+        self.assertEqual([(c["kind"], c["label"]) for c in got], [("added", "Port 2"), ("added", "Port 1")])
+        self.assertEqual(set(got[0]), {"at", "job", "kind", "label", "before", "after"})
+        self.assertEqual({c["job"] for c in lucy_plane.changes(None, 0)}, {"network", "storage"})
+        self.assertEqual(len(lucy_plane.changes(None, 0, limit=1)), 1)
+        self.assertEqual(lucy_plane.changes("network", time.time()+10), [])
+
+    def test_history_rows_decoded(self):
+        self.put("network", [["Port 1", "a"]])
+        self.put("network", [["Port 1", "b"]])
+        got = lucy_plane.history("network", 0)
+        self.assertEqual([h["rows"] for h in got], [[["Port 1", "b"]], [["Port 1", "a"]]])
+
+    def test_metrics_filter_label(self):
+        with store.connect() as db, db:
+            db.executemany("INSERT INTO metrics VALUES(?,?,?,?,?,?,?)",
+                           [(HOST, "cpu", "CPU", 100, 1, 2, 3), (HOST, "cpu", "GPU", 101, 4, 5, 6),
+                            (HOST, "mem", "RAM", 102, 7, 8, 9)])
+        got = lucy_plane.metrics("cpu", 0)
+        self.assertEqual([m_["label"] for m_ in got], ["CPU", "GPU"])
+        self.assertEqual(lucy_plane.metrics("cpu", 0, label="GPU"),
+                         [{"minute": 101, "label": "GPU", "min": 4, "avg": 5, "max": 6}])
+
+    def test_format_changes_line(self):
+        now = 10000.0
+        line = lucy_plane.format_changes([{"at": now-720, "job": "network", "kind": "added", "label": "Port 5432",
+                                           "before": None, "after": "postgres"}], now)
+        self.assertEqual(line, ["-12m  network  added  Port 5432  postgres"])
+
+    def test_cli_changes_prints_lines(self):
+        import io
+        import contextlib
+        import lucytop
+        self.put("network", [["Port 1", "a"]])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(lucytop.main(["--changes", "--since", "1h"]), 0)
+        self.assertIn("added", out.getvalue())
+
+    def test_cli_missing_store_message(self):
+        import io
+        import contextlib
+        import lucytop
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(lucytop.main(["--history", "network"]), 1)
+        self.assertIn("No LucyTop store", out.getvalue())
+        self.assertFalse(store.path().exists())
+
+    def test_cli_bad_since_message(self):
+        import io
+        import contextlib
+        import lucytop
+        self.put("network", [["Port 1", "a"]])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(lucytop.main(["--changes", "--since", "zz"]), 2)
+        self.assertIn("--since", out.getvalue())
