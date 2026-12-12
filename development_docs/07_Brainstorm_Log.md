@@ -317,3 +317,22 @@ The collector supplies the behaviour side: while a capture is active it runs a p
   - baseline timings.
 - Its outputs (recipes, intent-map entries, prompt overlays) are versioned with validation and rollback, the same as the summary-spec tuner (design 08 §5.10/§5.12).
 - **Ties to the brief:** add this to design 08's stage 4/5 scope when those plans are written.
+
+## Device and sensor awareness (logged Dec 11 2026; backlog, both required)
+**Owner:** "if I plug something in does that update the interface rate or the hardware… log it to the backlog… those are both needed… what about BT state or GPS or accelerometer usage and connections"
+- **Today:** nothing reacts to a plug-in; every job polls on its own timer.
+  - Drives show in 15–30 s (storage/volumes).
+  - Network adapters show in 15 s.
+  - Chargers show in 30 s.
+  - Monitors show only via the 10-min `hardware` job (SPDisplaysDataType).
+  - USB, Thunderbolt and Bluetooth devices, location and motion are not collected at all.
+- **Required (1), devices job:** a discovered device inventory job on about a 10–15 s interval.
+  - Sources: USB (`ioreg -p IOUSB` / SPUSBDataType), Thunderbolt, displays, Bluetooth (controller power and state, paired and connected devices: SPBluetoothDataType / IOBluetooth), audio in/out devices.
+  - Readings are diffed so the event outbox records "connected/disconnected X".
+  - Generic: whatever the OS reports, nothing hard-coded.
+- **Required (2), event-driven refresh:** the collector subscribes to OS attach and detach notifications (IOKit matching notifications, or polling `ioreg` as a fallback; udev on Linux). A plug-in triggers an immediate refresh of the affected jobs instead of waiting for the next interval. This fits the stage 2 event layer.
+- **Sensors and privacy-sensitive usage (proposal, Claude's call):**
+  - **Location (GPS):** Macs have no GPS. Report Location Services on/off and which apps are authorized or using location, plus a Wi-Fi positioning note. Sources are `locationd` state and TCC. Reading TCC needs Full Disk Access, so this runs in `collector.interactive` scope if required.
+  - **Motion/accelerometer:** Apple Silicon has an undocumented SPU accelerometer (AppleSPUHIDDevice), and Intel's Sudden Motion Sensor is gone. Report it as present/absent and whether any process has it open. Live readings are optional, and only if obtainable without root.
+  - **Camera and microphone in use, and by which process:** report this as well. It is the same "who is using a sensor" question.
+  - **Gates:** observation only; no app holding a sensor is ever controlled without the manage-apps gates. Device names and serials pass through `lucy_secrets` masking. Anything needing root or entitlements LucyTop lacks shows "unavailable — needs X" rather than prompting.
