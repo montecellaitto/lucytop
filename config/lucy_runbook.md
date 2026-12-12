@@ -137,7 +137,8 @@ start and on every resize, so this should be rare.
 2. The collector rebuilds it after state changes (at most every `summary.min_rebuild_seconds`); `--summary build`
    rebuilds now from what the store holds. A header saying `stale` or `as of —` / `no data` means the readings are old or missing.
 3. Sections come from `config/summary_spec.yaml`; a personal copy in `<data folder>/knowledge/` wins.
-   `--summary validate` checks it; every save is a version and `--summary rollback` reactivates the previous one.
+   `--summary validate` checks the personal copy itself (non-zero with the reason when it is invalid; the default is used meanwhile).
+   Every save is a version; `--summary rollback` brings back the spec active just before the current one (the repo default after the first save).
 
 ### Change a setting
 1. Control is the owner's window: tell them to press F8. In the Settings pane: `/` and part of

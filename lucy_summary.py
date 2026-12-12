@@ -19,6 +19,7 @@ LATER_JOBS = ("connections", "exit_log")  # collected outside lucy_metrics.JOBS 
 FIELDS = {"name", "tier", "priority", "jobs", "from", "since", "labels", "max_rows", "max_chars"}
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 KIND = "spec:summary"
+CORE_JOIN = "\n\n"  # between the core sections in summary:<host>:core
 
 
 class Section(NamedTuple):
@@ -175,23 +176,20 @@ def _source_lines(db, host, s, now):
 
 
 def _compose(header, lines, rows, chars, total=None):
-    """Text of a section with at most rows lines and chars characters (whole lines; a … line marks what was cut).
-    total: how many lines there are in all, when lines holds only the first of them."""
+    """Text of a section with at most rows lines and chars characters. What is left out is counted on a "… N more"
+    line; a row too long for the room left is cut (ending in …) rather than lost. total: how many lines there are in
+    all, when lines holds only the first of them."""
     shown, total = lines[:rows], max(len(lines), total or 0)
-    if total > rows:
-        shown = shown+[f"… {total-rows} more"]
-    text = "\n".join([header]+shown)
-    if len(text) <= chars:
-        return text
-    kept = header
-    for line in shown:
-        if len(kept)+len(line)+3 > chars:
-            room = chars-len(kept)-3
-            if room >= 20:  # a row longer than the section is cut, not lost
-                kept += "\n"+line[:room]
-            break
-        kept += "\n"+line
-    return (kept+"\n…") if len(kept)+2 <= chars else kept[:max(0, chars-1)]+"…"
+    more = lambda kept: f"\n… {total-kept} more" if total > kept else ""
+    for k in range(len(shown), -1, -1):  # the most whole rows that fit, each time trying to add the next one cut
+        base = "\n".join([header]+shown[:k])
+        if k < len(shown):
+            room = chars-len(base)-1-len(more(k+1))
+            if room >= 20:
+                return base+"\n"+shown[k][:room-1]+"…"+more(k+1)
+        if len(base)+len(more(k)) <= chars:
+            return base+more(k)
+    return header if len(header) <= chars else header[:max(0, chars-1)]+"…"[:chars]
 
 
 def _render_one(db, host, s, now):
@@ -221,26 +219,26 @@ def render(db, host, spec, now):
     text = lambda n: _compose(parts[n][0], parts[n][1], *limits[n], parts[n][3])
     texts = {n: text(n) for n in parts}
     core = [s["name"] for s in order if s["tier"] == "core"]
-    budget = int(lucy_config.get("summary.core_tokens"))*4
-    over = lambda: sum(len(texts[n]) for n in core) > budget
-    for n in reversed(core):  # rows first
-        while over() and limits[n][0] > 0:
+    budget = int(lucy_config.get("summary.core_tokens"))*4-len(CORE_JOIN)*max(0, len(core)-1)  # the joined core fits
+    excess = lambda: sum(len(texts[n]) for n in core)-budget
+    for n in reversed(core):  # rows first, down to one each
+        while excess() > 0 and limits[n][0] > 1:
             limits[n][0] -= 1
             texts[n] = text(n)
-    for n in reversed(core):  # then characters, down to the header
-        if over():
-            limits[n][1] = max(len(parts[n][0]), len(texts[n])-(sum(len(texts[m]) for m in core)-budget))
-            texts[n] = _compose(parts[n][0], [], 0, limits[n][1])
+    for n in reversed(core):  # then characters: the rows that still fit, cut, with "… N more"
+        if excess() > 0:
+            limits[n][1] = max(len(parts[n][0]), len(texts[n])-excess())
+            texts[n] = text(n)
     for n in reversed(core):  # a budget too small even for the headers
-        if over():
-            texts[n] = texts[n][:max(0, len(texts[n])-(sum(len(texts[m]) for m in core)-budget))]
+        if excess() > 0:
+            texts[n] = texts[n][:max(0, len(texts[n])-excess())]
     tier = {s["name"]: s["tier"] for s in order}
     return {n: Section(n, tier[n], texts[n], parts[n][2], len(texts[n])) for n in parts}
 
 
 def _join_core(secs):
     core = [s for s in secs.values() if s.tier == "core"]
-    text = "\n\n".join(s.text for s in core)
+    text = CORE_JOIN.join(s.text for s in core)
     ages = [s.as_of for s in core if s.as_of is not None]
     return Section("core", "core", text, min(ages) if ages else None, len(text))
 
@@ -290,23 +288,26 @@ def index(host=None):
     return [_section(r, text=False) for r in rows]
 
 
-def _record(db, body, text, payload):
-    """One versions row (the newest saved is active), one control journal row, one event; as lucy_settings records."""
-    now = time.time()
+def _activate(body, text, payload, apply):
+    """Record body as the active spec:summary version (body "" is the repo default) and apply it to the personal copy
+    inside the same transaction, so a failed write records nothing. One control journal row and one event, as
+    lucy_settings records a change. Every activation (a save or a rollback) is a row, so the rows are the history."""
     stored, redacted = store.mask_text(body)
-    version = str(time.time_ns())
-    with db:
-        db.execute("UPDATE versions SET active=0 WHERE kind=?", (KIND,))
-        db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,?)",
-                   (KIND, version, now, stored, json.dumps({"redacted": redacted})))
-        db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
-                   (now, store.local_host(), "control", "setting", store.mask(text)))
-    store.publish(db, "summary.spec", "control", payload)
+    version, now = str(time.time_ns()), time.time()
+    with store.connect() as db:
+        with db:
+            db.execute("UPDATE versions SET active=0 WHERE kind=?", (KIND,))
+            db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,?)",
+                       (KIND, version, now, stored, json.dumps({"redacted": redacted})))
+            db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
+                       (now, store.local_host(), "control", "setting", store.mask(text)))
+            apply()
+        store.publish(db, "summary.spec", "control", payload)
     return version
 
 
-def save_spec(text):
-    """Validate a spec text, write it as the personal copy (0600) and record it as the active version. Returns the version."""
+def _check_text(text):
+    """The spec a text holds, or ValueError with every problem."""
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError("the summary spec must be text")
     try:
@@ -316,32 +317,46 @@ def save_spec(text):
     errors = validate_spec(spec)
     if errors:
         raise ValueError("; ".join(errors))
-    lucy_config.write_private(spec_path(), text)
-    with store.connect() as db:
-        return _record(db, text, "summary spec changed", {"key": KIND, "chars": len(text)})
+    return spec
+
+
+def save_spec(text):
+    """Validate a spec text, make it the personal copy (0600) and the active version. Returns the version."""
+    _check_text(text)
+    return _activate(text, "summary spec changed", {"key": KIND, "chars": len(text)},
+                     lambda: lucy_config.write_private(spec_path(), text))
 
 
 def rollback():
-    """Reactivate the version before the active one and write it back as the personal copy. Returns its version."""
+    """Make the spec that was active just before the current one active again (the repo default when the current one
+    is the first saved). Recorded as a new version, so a second rollback returns to where the first began. Returns it."""
     with store.connect() as db:
-        rows = db.execute("SELECT rowid, version, body, active, metrics FROM versions WHERE kind=? ORDER BY rowid", (KIND,)).fetchall()
-        at = next((i for i, r in enumerate(rows) if r["active"]), len(rows)-1)
-        if at < 1:
-            raise ValueError("no earlier summary spec version")
-        prev = rows[at-1]
-        if json.loads(prev["metrics"] or "{}").get("redacted"):
-            raise ValueError("the earlier summary spec version was stored masked and cannot be restored")
-        errors = _schema(_parse(prev["body"]))
+        rows = db.execute("SELECT version, body, metrics FROM versions WHERE kind=? ORDER BY rowid", (KIND,)).fetchall()
+    if not rows:
+        raise ValueError("no earlier summary spec version")
+    prev = rows[-2] if len(rows) > 1 else {"version": "default", "body": "", "metrics": None}
+    if json.loads(prev["metrics"] or "{}").get("redacted"):
+        raise ValueError("the earlier summary spec version was stored masked and cannot be restored")
+    body = prev["body"]
+    if body:
+        errors = _schema(_parse(body))
         if errors:
             raise ValueError("; ".join(errors))
-        lucy_config.write_private(spec_path(), prev["body"])
-        with db:
-            db.execute("UPDATE versions SET active=0 WHERE kind=?", (KIND,))
-            db.execute("UPDATE versions SET active=1 WHERE rowid=?", (prev["rowid"],))
-            db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
-                       (time.time(), store.local_host(), "control", "setting", "summary spec rolled back"))
-        store.publish(db, "summary.spec", "control", {"key": KIND, "rollback": prev["version"]})
-        return prev["version"]
+    apply = (lambda: lucy_config.write_private(spec_path(), body)) if body else (lambda: spec_path().unlink(missing_ok=True))
+    return _activate(body, f"summary spec rolled back to {'the repo default' if not body else prev['version']}",
+                     {"key": KIND, "rollback": prev["version"]}, apply)
+
+
+def check():
+    """(source, errors) for the spec in use: the personal copy itself when one exists (never the silent fallback)."""
+    path = spec_path()
+    if not path.exists():
+        return str(SPEC), validate_spec(load_spec())
+    try:
+        _check_text(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return str(path), [str(exc)]
+    return str(path), []
 
 
 def add_flags(parser):
@@ -359,17 +374,17 @@ def run_cli(args, out=None):
         return 2
     try:
         if cmd == "validate":
-            errors = validate_spec(load_spec())
+            source, errors = check()
             for e in errors:
                 say(e)
-            say("summary spec valid" if not errors else f"{len(errors)} problem(s)")
+            say(f"summary spec valid: {source}" if not errors else f"{source} is not valid (the repo default is used meanwhile)")
             return 1 if errors else 0
         if cmd == "rollback":
-            say(f"summary spec rolled back to version {rollback()}")
+            say(f"summary spec rolled back (version {rollback()})")
             return 0
         if cmd == "build":
             secs = build()
-            size = sum(s.chars for s in secs.values() if s.tier == "core")
+            size = _join_core(secs).chars
             say(f"built {len(secs)} sections; core {size} characters (~{size//4} tokens)")
             return 0
         if not store.path().exists():

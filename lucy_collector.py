@@ -212,19 +212,16 @@ class Collector:
             wait(started, timeout=self.settle)
         results += self._harvest(now, watched)
         written = []
-        mark = db.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0] if results else None
         for name, rows, error in results:
             if name == "exit_log":
                 rows = store.ExitRows(rows)
                 rows.exit_seen = dict(self.exit_seen)
             kind = "metric" if name in self.metric else "state"
-            store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error, kind=kind)
+            if store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error, kind=kind):
+                self.dirty = True  # row changes, not a reorder (count 0): a job whose order flips must not rebuild like a timer
             if kind == "metric" and error is None and name in self.rolled:
                 self.rollup.add(name, rows, now)
             written.append(name)
-        if mark is not None and db.execute("SELECT 1 FROM events WHERE id>? AND topic LIKE 'state.changed.%' LIMIT 1",
-                                           (mark,)).fetchone() is not None:
-            self.dirty = True
         self._summary(now)
         self.rollup.flush(db, self.host, now)
         if now >= self.last_prune+float(lucy_config.get("history.prune_seconds")):

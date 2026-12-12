@@ -133,25 +133,68 @@ def test_build_saves_documents_and_core(seeded_db):
     assert seeded_db.execute("SELECT COUNT(*) FROM events WHERE topic='summary.built'").fetchone()[0] == 1
 
 
+def _spec_rows():
+    with store.connect() as db:
+        return [(r["body"], r["active"]) for r in db.execute("SELECT body, active FROM versions WHERE kind='spec:summary' ORDER BY rowid")]
+
+
+def _variant(text, rows):
+    out = text.replace("max_rows: 8,  max_chars: 500}", f"max_rows: {rows},  max_chars: 500}}", 1)
+    assert out != text
+    return out
+
+
 def test_save_spec_versions_and_rollback():
     a = lucy_summary.SPEC.read_text()
-    b = a.replace("max_rows: 8,  max_chars: 500}", "max_rows: 7,  max_chars: 500}", 1)
-    assert a != b
-    first = lucy_summary.save_spec(a)
-    lucy_summary.save_spec(b)
+    b, c = _variant(a, 7), _variant(a, 6)
     path = lucy_summary.spec_path()
+    lucy_summary.save_spec(a)
+    lucy_summary.save_spec(b)
     assert path.read_text() == b and path.stat().st_mode & 0o777 == 0o600
     assert lucy_summary.load_spec()["sections"][0]["max_rows"] == 7
-    assert lucy_summary.rollback() == first
-    assert path.read_text() == a
-    with store.connect() as db:
-        rows = db.execute("SELECT version, body, active FROM versions WHERE kind='spec:summary' ORDER BY rowid").fetchall()
-    assert [(r["body"], r["active"]) for r in rows] == [(a, 1), (b, 0)] and rows[0]["version"] == first
-    with pytest.raises(ValueError):
-        lucy_summary.rollback()
+    assert isinstance(lucy_summary.rollback(), str)
+    assert path.read_text() == a                     # save A, save B, rollback -> A
+    lucy_summary.save_spec(c)
+    lucy_summary.rollback()
+    assert path.read_text() == a                     # save C, rollback -> A (what was active just before C)
+    assert _spec_rows()[-1] == (a, 1) and sum(active for _, active in _spec_rows()) == 1
     with pytest.raises(ValueError):
         lucy_summary.save_spec("version: 1\nsections: [{name: x, tier: core, priority: 1, jobs: [nosuchjob], max_rows: 1, max_chars: 100}]\n")
     assert path.read_text() == a
+
+
+def test_rollback_from_first_save_restores_the_default():
+    a = _variant(lucy_summary.SPEC.read_text(), 7)
+    path = lucy_summary.spec_path()
+    with pytest.raises(ValueError):
+        lucy_summary.rollback()                      # nothing saved: nothing to roll back
+    lucy_summary.save_spec(a)
+    lucy_summary.rollback()
+    assert not path.exists() and lucy_summary.load_spec()["sections"][0]["max_rows"] == 8
+    assert _spec_rows() == [(a, 0), ("", 1)]         # the default is recorded as a version too
+    lucy_summary.rollback()
+    assert path.read_text() == a and _spec_rows()[-1] == (a, 1)
+
+
+def test_save_spec_records_nothing_when_the_file_cannot_be_written(monkeypatch):
+    def fail(path, text):
+        raise OSError("disk full")
+    monkeypatch.setattr(lucy_config, "write_private", fail)
+    with pytest.raises(OSError):
+        lucy_summary.save_spec(lucy_summary.SPEC.read_text())
+    assert _spec_rows() == [] and not lucy_summary.spec_path().exists()
+
+
+def test_stored_core_fits_budget_with_separators(seeded_db, settings):
+    settings(core_tokens=150)
+    lucy_summary.build("h", db=seeded_db)
+    assert lucy_summary.core("h").chars <= 150*4
+
+
+def test_tight_core_keeps_cut_rows(seeded_db, settings):
+    settings(core_tokens=60)
+    secs = lucy_summary.render(seeded_db, "h", lucy_summary.load_spec(), time.time())
+    assert "hardware item 0: xxx" in secs["identity"].text and "more" in secs["identity"].text
 
 
 def test_collector_rebuilds_on_change_not_timer(settings):
@@ -185,6 +228,27 @@ def test_collector_rebuilds_on_change_not_timer(settings):
             step(44)                     # the window passed: one build for both changes
             step(47)
             assert builds == [0, 33, 44]
+    finally:
+        c.pool.shutdown(wait=True)
+        c.close()
+
+
+def test_order_only_change_does_not_rebuild(settings):
+    settings(min_rebuild_seconds=1)
+    clock, flip, builds = [0.0], [False], []
+    rows = [("disk a", "1"), ("disk b", "2")]
+    c = lucy_collector.Collector("h", {"storage": (lambda: rows[::-1] if flip[0] else rows, 2)}, clock=lambda: clock[0])
+    c.settle = 2.0
+    with store.connect() as db:
+        store.want(db, "t", "h", ["storage"], 10**6)
+    try:
+        with patch.object(lucy_summary, "build", lambda host=None, db=None: builds.append(clock[0])):
+            for t in range(0, 30, 3):
+                clock[0], flip[0] = float(t), not flip[0]
+                c.step()
+                if c.building is not None:
+                    c.building.result(timeout=5)
+        assert builds == [0.0]  # only the first reading changed anything; the order flips every run
     finally:
         c.pool.shutdown(wait=True)
         c.close()
@@ -229,4 +293,17 @@ def test_cli_build_core_show_validate(seeded_db, capsys):
 def test_one_huge_row_is_cut_not_dropped(empty_db):
     store.write(empty_db, "h", "interface_details", [("ifconfig", "lo0: flags " + "y"*6000)], 15, kind="state")
     text = lucy_summary.render(empty_db, "h", lucy_summary.load_spec(), time.time())["interfaces"].text
-    assert "ifconfig: lo0: flags yyy" in text and len(text) <= 4000 and text.endswith("…")
+    assert "ifconfig: lo0: flags yyy" in text and len(text) <= 4000 and text.endswith("… 1 more")
+
+
+def test_cli_validate_checks_the_personal_copy(capsys):
+    import argparse
+    parser = argparse.ArgumentParser()
+    lucy_summary.add_flags(parser)
+    lucy_config.write_private(lucy_summary.spec_path(), lucy_summary.SPEC.read_text().replace("jobs: [hardware]", "jobs: [nosuchjob]"))
+    assert lucy_summary.run_cli(parser.parse_args(["--summary", "validate"])) == 1
+    out = capsys.readouterr().out
+    assert "nosuchjob" in out and str(lucy_summary.spec_path()) in out
+    lucy_config.write_private(lucy_summary.spec_path(), "sections: [unclosed\n")
+    assert lucy_summary.run_cli(parser.parse_args(["--summary", "validate"])) == 1
+    assert "YAML" in capsys.readouterr().out

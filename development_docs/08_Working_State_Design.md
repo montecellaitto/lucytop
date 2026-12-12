@@ -477,7 +477,7 @@ Task 8b then removed clear waste without changing what is collected or how often
 
 Owner waived the stage-1 CPU gate (minimal difference); optimisation deferred to the end; estimated gain from 8b waste removal ~1.5–2 points (collector 3.4→2.0% profiled alone; not re-measured).
 
-**Stage 2 (Dec 2026), summary core size (Task 4)**: scratch HOME, `python3 lucytop.py --collector once`, then `--summary build` and `python3 lucytop.py --summary core | wc -c` with the default spec (no label filters): **2892 bytes** (2831 characters, ~707 tokens), within `summary.core_tokens` 1500 (6000 characters). The largest core sections are toolchains (698 of its 700 characters) and changes (797 of 800); on the first build every row is a new change.
+**Stage 2 (Dec 2026), summary core size (Task 4)**: scratch HOME, `python3 lucytop.py --collector once`, then `--summary build` and `python3 lucytop.py --summary core | wc -c` with the default spec (no label filters): **2894 bytes** (2839 characters with the separators between sections, ~709 tokens), within `summary.core_tokens` 1500 (6000 characters). The largest core sections are toolchains (698 of its 700 characters) and changes (797 of 800); on the first build every row is a new change.
 
 Note: all figures are per-process `ps` CPU-time deltas. They leave out short-lived child processes that exit between the two samples (`ps`, `launchctl`, `system_profiler` and similar, started by jobs). The collector figure is therefore a lower bound, and so is stage 0's Home+Rail figure, which ran the same jobs in-process.
 
