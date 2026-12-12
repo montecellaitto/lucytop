@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """LucyTop MCP server (stdio) for Lucy Claude. No tool runs caller-supplied commands; the one tool that
 types text (lazy_request) only hands Lazy Terminal a request, and Lazy never runs a command without the user."""
+import functools
+import json
 import re
 import subprocess
 import sys
@@ -615,13 +617,61 @@ TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, read_pane, 
          dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, setting, run_tests)
 
 
-def build():
+JOURNAL_CHARS = 500  # a journal row keeps at most this much of a request
+
+
+def _journal(name, kwargs):
+    """Record a plain Claude Code request (masked, capped); bounded, and a failure never blocks the tool."""
+    import lucy_store
+    text = lucy_store.mask(f"{name} {json.dumps(kwargs, default=str, sort_keys=True)}")[:JOURNAL_CHARS]
+
+    def write():
+        with lucy_store.connect() as db:
+            with db:
+                db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
+                           (time.time(), lucy_store.local_host(), "claude-code", "request", text))
+    try:
+        _bounded(write, READ_WAIT)
+    except Exception:
+        pass
+
+
+def _journaled(fn):
+    @functools.wraps(fn)
+    def tool(**kwargs):
+        _journal(fn.__name__, kwargs)
+        return fn(**kwargs)
+    return tool
+
+
+def _native_brief(client: str = "claude-code") -> str:
+    return brief(client)
+
+
+_native_brief.__name__, _native_brief.__doc__ = "brief", brief.__doc__
+
+
+def native_tools():
+    """The read-only profile for plain Claude Code (--claude-access): no keys, clicks, tasks or Lazy requests."""
+    return tuple(_journaled(fn) for fn in (_native_brief, summary, changes))
+
+
+PROFILES = {"lucy": lambda: TOOLS, "native": native_tools}
+
+
+def build(profile="lucy"):
+    if profile not in PROFILES:
+        raise ValueError(f"unknown profile {profile!r}; one of {', '.join(PROFILES)}")
     from mcp.server.fastmcp import FastMCP
-    app = FastMCP("lucytop")
-    for fn in TOOLS:
+    app = FastMCP("lucytop" if profile == "lucy" else "lucytop-plane")
+    for fn in PROFILES[profile]():
         app.tool()(fn)
     return app
 
 
 if __name__ == "__main__":
-    build().run()
+    import argparse
+    parser = argparse.ArgumentParser(description="LucyTop MCP server (stdio)")
+    parser.add_argument("--profile", choices=tuple(PROFILES), default="lucy",
+                        help="lucy: Lucy Claude's tools; native: read-only brief, summary, changes")
+    build(parser.parse_args().profile).run()

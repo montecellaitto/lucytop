@@ -1317,8 +1317,12 @@ if __name__ == "__main__":
     parser.add_argument("--snapshot",choices=("all",*sections,"connections"),help="Print read-only status and exit")
     parser.add_argument("--lazy",action="store_true",help="Open Lazy Terminal and its live feed")
     parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
+    parser.add_argument("--claude-access",choices=("on","off","status"),help="Give plain Claude Code read-only access to LucyTop's state (MCP server plus a SessionStart hook)")
     parser.add_argument("--scope",choices=("all","service","interactive"),default="all",help="Job scope for --collector run|once")
     args = parser.parse_args()
+    if args.claude_access:
+        import lucy_access
+        raise SystemExit(lucy_access.run_cli(args.claude_access))
     if lucy_plane.wanted(args):
         raise SystemExit(lucy_plane.run_cli(args))
     if args.summary:

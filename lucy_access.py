@@ -1,0 +1,192 @@
+"""--claude-access on|off|status: opt-in read-only access to LucyTop's state for plain Claude Code sessions.
+
+`on` registers the read-only MCP profile (`lucy_mcp.py --profile native`: brief, summary, changes) as the user-scoped
+server `lucytop-plane`, and adds one SessionStart hook that prints the core summary. LucyTop's hook is recognised by
+its exact command (no extra keys: Claude Code validates settings.json). `off` removes only what `on` added.
+The settings path is resolved from HOME at call time; every `claude` call is bounded by collector.call_timeout."""
+import json
+import os
+import shlex
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+NAME = "lucytop-plane"
+REPO = Path(__file__).resolve().parent
+NOT_FOUND = "Claude Code CLI not found; nothing changed"
+
+
+def settings_path():
+    return Path.home()/".claude"/"settings.json"
+
+
+def hook_command():
+    return shlex.join([sys.executable, str(REPO/"lucytop.py"), "--summary", "core"])
+
+
+def server_argv():
+    return [sys.executable, str(REPO/"lucy_mcp.py"), "--profile", "native"]
+
+
+def _cli():
+    return shutil.which("claude")
+
+
+def _claude(cli, *args):
+    """(ok, text) of a bounded `claude` call; a timeout is (False, '... timed out ...')."""
+    import lucy_service
+    try:
+        got = lucy_service.timed_run([cli, *args], capture_output=True, text=True, errors="replace")
+    except OSError as exc:
+        return False, f"claude {' '.join(args[:2])} failed: {exc}"
+    if getattr(got, "timed_out", False):
+        return False, f"claude {' '.join(args[:2])} timed out; nothing more changed"
+    return got.returncode == 0, ((got.stderr or "") + (got.stdout or "")).strip()
+
+
+def _registered():
+    """True when ~/.claude.json lists our user-scoped server (read only; False if unreadable)."""
+    try:
+        data = json.loads((Path.home()/".claude.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and isinstance(data.get("mcpServers"), dict) and NAME in data["mcpServers"]
+
+
+def _load():
+    """(settings dict, existed) or raise ValueError naming the file when it cannot be used."""
+    path = settings_path()
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return {}, False
+    except OSError as exc:
+        raise ValueError(f"cannot read {path}: {exc}") from exc
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"{path} is not valid JSON ({exc}); left untouched") from exc
+    hooks = data.get("hooks", {}) if isinstance(data, dict) else None
+    if not isinstance(hooks, dict) or not isinstance(hooks.get("SessionStart", []), list):
+        raise ValueError(f"{path} has an unexpected shape (hooks or SessionStart); left untouched")
+    return data, True
+
+
+def _ours(entry):
+    return isinstance(entry, dict) and entry.get("type") == "command" and entry.get("command") == hook_command()
+
+
+def _has_hook(data):
+    return any(_ours(h) for g in data.get("hooks", {}).get("SessionStart", []) if isinstance(g, dict)
+               for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else []))
+
+
+def _save(data, existed):
+    """Back up once, then write atomically (temp file in the same folder, fsync, replace), keeping the file's mode."""
+    path = settings_path()
+    target = path.resolve() if path.is_symlink() else path
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mode = target.stat().st_mode & 0o777 if existed else 0o600
+    backup = target.with_name(target.name+".lucytop-bak")
+    if existed and not backup.exists():
+        shutil.copy2(target, backup)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(data, indent=2)+"\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def status():
+    """{"cli", "server", "hook"}; reads files only, runs nothing and writes nothing."""
+    try:
+        hook = _has_hook(_load()[0])
+    except ValueError:
+        hook = False
+    return {"cli": bool(_cli()), "server": _registered(), "hook": hook}
+
+
+def on():
+    cli = _cli()
+    if not cli:
+        return NOT_FOUND
+    try:
+        data, existed = _load()  # checked first: a bad settings file means nothing at all is changed
+    except ValueError as exc:
+        return f"Error: {exc}"
+    if _registered():
+        server = f"MCP server {NAME} already registered"
+    else:
+        ok, text = _claude(cli, "mcp", "add", "--scope", "user", NAME, "--", *server_argv())
+        if not ok and "already exists" not in text:
+            return f"Error: {text or 'claude mcp add failed'}"
+        server = f"MCP server {NAME} {'registered (user scope)' if ok else 'already registered'}"
+    if _has_hook(data):
+        return f"{server}; SessionStart hook already in {settings_path()}"
+    data.setdefault("hooks", {}).setdefault("SessionStart", []).append(
+        {"hooks": [{"type": "command", "command": hook_command()}]})
+    try:
+        _save(data, existed)
+    except OSError as exc:
+        return f"Error: {server}, but writing {settings_path()} failed: {exc}"
+    return f"{server}; SessionStart hook added to {settings_path()}"
+
+
+def off():
+    cli = _cli()
+    if not cli:
+        return NOT_FOUND
+    try:
+        data, existed = _load()
+    except ValueError as exc:
+        return f"Error: {exc}"
+    ok, text = _claude(cli, "mcp", "remove", "--scope", "user", NAME)
+    if ok:
+        server = f"MCP server {NAME} removed"
+    elif "timed out" in text:
+        return f"Error: {text}"
+    elif "no " in text.lower() and "found" in text.lower():
+        server = f"MCP server {NAME} was not registered"
+    else:
+        return f"Error: {text or 'claude mcp remove failed'}"
+    if not _has_hook(data):
+        return f"{server}; no LucyTop hook in {settings_path()}"
+    hooks = data["hooks"]
+    groups = []
+    for group in hooks["SessionStart"]:
+        inner = group.get("hooks") if isinstance(group, dict) else None
+        if isinstance(inner, list) and any(_ours(h) for h in inner):
+            inner = [h for h in inner if not _ours(h)]
+            if not inner:
+                continue  # empty only because of us
+            group = {**group, "hooks": inner}
+        groups.append(group)
+    if groups:
+        hooks["SessionStart"] = groups
+    else:
+        del hooks["SessionStart"]
+        if not hooks:
+            del data["hooks"]  # empty only because of us
+    try:
+        _save(data, existed)
+    except OSError as exc:
+        return f"Error: {server}, but writing {settings_path()} failed: {exc}"
+    return f"{server}; SessionStart hook removed from {settings_path()}"
+
+
+def run_cli(cmd, out=None):
+    out = out or sys.stdout
+    if cmd == "status":
+        for key, value in status().items():
+            print(f"{key}: {value}", file=out)
+        return 0
+    text = (on if cmd == "on" else off)()
+    print(text, file=out)
+    return 1 if text.startswith("Error") or text == NOT_FOUND else 0
