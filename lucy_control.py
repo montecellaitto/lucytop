@@ -233,13 +233,6 @@ def view_copy_path(label):
     return lucy_config.data_dir()/"leaf"/f"{label}.md"
 
 
-def mtime(path):
-    try:
-        return os.stat(path).st_mtime_ns
-    except FileNotFoundError:
-        return None
-
-
 def save_text(kind,name,text):
     """Save edited text through lucy_settings (its validation and versioning); raises ValueError when refused."""
     if kind=="file":
@@ -253,11 +246,31 @@ def save_text(kind,name,text):
     return f"saved v{len(lucy_settings.prompt_versions(name))} · {name}"
 
 
-def run_leaf(screen,path,editor,on_save,watch):
+SAVE_WAIT=5.0   # most seconds run_leaf waits, after leaf exits, for a save still running on the watcher
+VIEW_EDITED="view only — press e to edit; your changes were not saved"
+
+
+def stamp(path):
+    try:
+        st=os.stat(path)
+    except FileNotFoundError:
+        return None
+    return (st.st_mtime_ns,st.st_size)
+
+
+def read_text(path):
+    with open(path,encoding="utf-8",newline="") as f:
+        return f.read()
+
+
+def run_leaf(screen,path,editor,on_save,watch,mouse=None):
     """Hand this pane's terminal to leaf (curses suspended) until the user quits it. With on_save, a daemon thread
-    checks path's mtime every watch seconds and calls on_save(text) for each change; one last check runs after leaf
-    exits. Returns the last message: the save result, the error, and "unsaved copy kept in <path>" when the last save
-    failed or leaf did not exit cleanly. With on_save=None the copy is made 0400 (view-only). Called from the curses
+    polls path every watch seconds and calls on_save(text) once a change has settled: the same (mtime, size) on three
+    polls in a row, so an editor's in-place save (truncate, then write) is never read half done, and only when the
+    text differs from what on_save last got. After leaf exits, one final check compares the text itself.
+    Returns the last message: the save result, the error, and "unsaved copy kept in <path>" when the last save
+    failed, a save had not finished, or leaf did not exit cleanly. With on_save=None the copy is made 0400
+    (view-only). mouse: whether the pane had mouse reporting on (default: stdout is a tty). Called from the curses
     thread on purpose: nothing else waits on it."""
     path=Path(path)
     leaf=shutil.which("leaf")
@@ -265,28 +278,52 @@ def run_leaf(screen,path,editor,on_save,watch):
         return "leaf failed: leaf not found"+(f" · {KEPT} {path}" if on_save else "")
     if on_save is None:
         os.chmod(path,0o400)
-    results,lock,stop,seen=[],threading.Lock(),threading.Event(),[mtime(path)]
-    def check():
-        stamp=mtime(path)
-        if stamp is None or stamp==seen[0]:
+    try:
+        start=read_text(path)
+    except (OSError,ValueError):
+        start=None
+    results,lock,stop=[],threading.Lock(),threading.Event()
+    state={"text":start,"stamp":stamp(path),"seen":None,"count":0}
+    def save(text):
+        if text==state["text"]:
             return
-        seen[0]=stamp
+        state["text"]=text
         try:
-            with open(path,encoding="utf-8") as f:
-                text=f.read()
             results.append((str(on_save(text)),True))
         except Exception as exc:
             results.append((str(exc) or type(exc).__name__,False))
+    def poll():
+        now=stamp(path)
+        if now is None or now==state["stamp"]:
+            state["seen"],state["count"]=None,0
+            return
+        if now!=state["seen"]:
+            state["seen"],state["count"]=now,1
+            return
+        state["count"]+=1
+        if state["count"]<3:
+            return
+        state["stamp"],state["seen"],state["count"]=now,None,0
+        try:
+            text=read_text(path)
+        except (OSError,ValueError) as exc:
+            results.append((str(exc) or type(exc).__name__,False))
+            return
+        if stamp(path)==now:   # unchanged while it was read
+            save(text)
+        else:
+            state["stamp"]=None
     def loop():
         while not stop.wait(watch):
             with lock:
-                check()
-    tty=sys.stdout.isatty()
-    if tty:
+                if not stop.is_set():
+                    poll()
+    mouse=sys.stdout.isatty() if mouse is None else mouse
+    if mouse:
         mouse_mode(False)
     curses.def_prog_mode()
     curses.endwin()
-    code,failed,watcher=0,None,None
+    code,failed,watcher,unsettled=0,None,None,False
     try:
         if on_save:
             watcher=threading.Thread(target=loop,name="leaf-watch",daemon=True)
@@ -296,22 +333,34 @@ def run_leaf(screen,path,editor,on_save,watch):
         except (OSError,subprocess.SubprocessError) as exc:
             failed=str(exc) or type(exc).__name__
         stop.set()
-        if on_save and lock.acquire(timeout=max(5.0,watch*10)):
-            try:
-                check()
-            finally:
-                lock.release()
-        if watcher:
+        if on_save:
+            if lock.acquire(timeout=SAVE_WAIT):
+                try:
+                    try:
+                        save(read_text(path))
+                    except (OSError,ValueError) as exc:
+                        results.append((str(exc) or type(exc).__name__,False))
+                finally:
+                    lock.release()
+            else:
+                unsettled=True
             watcher.join(timeout=1.0)
+            unsettled=unsettled or watcher.is_alive()
     finally:
         stop.set()
         curses.reset_prog_mode()
         screen.clear()
-        if tty:
+        if mouse:
             mouse_mode(True)
     trouble=f"leaf failed: {failed}" if failed else f"leaf exited {code}" if code else ""
     if on_save is None:
-        return trouble
+        try:
+            edited=start is not None and read_text(path)!=start
+        except (OSError,ValueError):
+            edited=False
+        return " · ".join(p for p in (trouble,VIEW_EDITED if edited else "") if p)
+    if unsettled:
+        trouble=" · ".join(p for p in (trouble,"a save was still running") if p)
     if not results and not trouble:
         return "no change"
     last,ok=results[-1] if results else ("",True)
@@ -331,6 +380,7 @@ class Control:
         self.fileview=False     # Settings: F toggles keys / whole files
         self.leaf=which("leaf") # leaf renders and edits in this pane when found; refreshed on each key
         self.leaf_job=None      # a leaf run waiting for the curses loop: fn(screen)
+        self.mouse=None         # view() sets whether mouse reporting is on; run_leaf turns it off and back on
         self.pending={}
         self.message=("",False)
         self.mode=None          # None, "edit" or "filter"
@@ -684,7 +734,7 @@ class Control:
         except (KeyError,TypeError,ValueError):
             watch=0.5
         try:
-            result=run_leaf(screen,path,editor_name(),on_save,watch)
+            result=run_leaf(screen,path,editor_name(),on_save,watch,self.mouse)
         finally:
             if edit:
                 self.layers.pop(edit[1],None)
@@ -695,7 +745,7 @@ class Control:
                 path.unlink(missing_ok=True)
             except OSError:
                 pass
-        self.message=(result,kept or result.startswith("leaf "))
+        self.message=(result,kept or result.startswith(("leaf ",VIEW_EDITED)))
 
     def run_leaf_job(self,screen):
         fn,self.leaf_job=self.leaf_job,None
@@ -988,6 +1038,7 @@ def view(screen,kind,read_key,back,ctl=None):
     if sys.stdout.isatty():
         mouse=True
         mouse_mode(True)
+    ctl.mouse=mouse
     ctl.tick()
     draw(screen,ctl,styles)
     try:

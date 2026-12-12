@@ -410,6 +410,12 @@ for text in plan.get("writes", []):
     time.sleep(plan.get("pause", .3))
     with open(path, "w") as f:
         f.write(text)
+for kind, value in plan.get("steps", []):   # in-place saves as editors do them: truncate, then write
+    if kind == "sleep":
+        time.sleep(value)
+    else:
+        with open(path, "w" if kind == "write" else "a") as f:
+            f.write(value)
 time.sleep(plan.get("pause", .3))
 sys.exit(plan.get("code", 0))
 """
@@ -452,8 +458,9 @@ def leaf(monkeypatch, tmp_path):
     class Leaf:
         exe = str(folder/"leaf")
         calls = curses_calls
-        def plan(self, writes=(), code=0, pause=.3):
-            plan_file.write_text(json.dumps({"log": str(log), "writes": list(writes), "code": code, "pause": pause}))
+        def plan(self, writes=(), code=0, pause=.3, steps=()):
+            plan_file.write_text(json.dumps({"log": str(log), "writes": list(writes), "code": code, "pause": pause,
+                                             "steps": [list(x) for x in steps]}))
         def runs(self):
             return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     monkeypatch.setenv("FAKE_LEAF_PLAN", str(plan_file))
@@ -543,6 +550,66 @@ def test_leaf_crash_restores_and_keeps_copy(leaf, tmp_path):
     assert "leaf exited 1" in message and "refused" in message and f"unsaved copy kept in {path}" in message
     assert path.read_text() == "bad"
     assert not [t for t in __import__("threading").enumerate() if t.name == "leaf-watch"]
+
+
+@pytest.mark.parametrize("first", ["", "half of the"])
+def test_watcher_never_saves_a_write_in_progress(leaf, first):
+    """An in-place save truncates (and may write part) before the rest lands; a gap of 1.5 x watch is not settled."""
+    path = lucy_config.data_dir()/"inplace.md"
+    lucy_config.write_private(path, "start")
+    full = "half of the new text"
+    leaf.plan(steps=[("sleep", .2), ("write", first), ("sleep", .075), ("append", full[len(first):]), ("sleep", .3)], pause=0)
+    got = []
+    message = ctl.run_leaf(Screen(), path, "nano", lambda text: got.append(text) or "saved", .05)
+    assert got == [full] and message == "saved"
+
+
+def test_final_check_compares_text_not_mtime(leaf):
+    path = lucy_config.data_dir()/"same.md"
+    lucy_config.write_private(path, "start")
+    leaf.plan(steps=[("write", "start")], pause=0)              # touched, same text: nothing to save
+    got = []
+    assert ctl.run_leaf(Screen(), path, "nano", got.append, .05) == "no change" and got == []
+    leaf.plan(steps=[("write", "after")], pause=0)              # written just before exit: the final check saves it
+    assert ctl.run_leaf(Screen(), path, "nano", lambda t: got.append(t) or "saved", 10) == "saved" and got == ["after"]
+
+
+def test_view_only_copy_edited_anyway_says_not_saved(leaf):
+    path = lucy_config.data_dir()/"view.md"
+    lucy_config.write_private(path, "start")
+    leaf.plan(steps=[("sleep", .05)], pause=0)
+    assert ctl.run_leaf(Screen(), path, "vim", None, .05) == ""
+    os.chmod(path, 0o600)
+    real_chmod = os.chmod
+    def keep_writable(p, mode, *a, **k):                       # vim :w! writes a 0400 file anyway
+        return real_chmod(p, 0o600 if mode == 0o400 else mode, *a, **k)
+    leaf.plan(steps=[("write", "changed")], pause=0)
+    import unittest.mock
+    with unittest.mock.patch.object(ctl.os, "chmod", keep_writable):
+        message = ctl.run_leaf(Screen(), path, "vim", None, .05)
+    assert message == "view only — press e to edit; your changes were not saved"
+
+
+def test_unsettled_save_keeps_the_copy(leaf, monkeypatch):
+    """A save still running when leaf exits (lock not free in time) must not let the caller delete the copy."""
+    path = lucy_config.data_dir()/"slow.md"
+    lucy_config.write_private(path, "start")
+    gate = threading.Event()
+    leaf.plan(steps=[("write", "new"), ("sleep", .3)], pause=0)
+    monkeypatch.setattr(ctl, "SAVE_WAIT", .2)
+    message = ctl.run_leaf(Screen(), path, "nano", lambda t: gate.wait(3) and "saved", .05)
+    gate.set()
+    assert f"unsaved copy kept in {path}" in message
+
+
+def test_mouse_flag_is_passed_not_guessed(leaf, monkeypatch):
+    seen = []
+    monkeypatch.setattr(ctl, "mouse_mode", seen.append)
+    path = lucy_config.data_dir()/"m.md"
+    lucy_config.write_private(path, "x")
+    ctl.run_leaf(Screen(), path, "nano", None, .05, mouse=True)
+    ctl.run_leaf(Screen(), path, "nano", None, .05, mouse=False)
+    assert seen == [False, True]
 
 
 def test_settings_enter_opens_file_and_equals_inline(leaf):
