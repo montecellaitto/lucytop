@@ -632,3 +632,32 @@ def test_headings_name_lucy_control():
     assert lucy_control.restart_target({"path": "ui.control.refresh_seconds"}) == "Lucy Control"
     # tmux titles stay as they are, so a running Lucy Control window is found and kept on reattach
     assert lucy_control.TITLES["settings"] == "Settings     F8"
+
+
+@pytest.mark.parametrize("failure", ["Failed: wrote x but launchctl bootstrap failed", OSError("read-only file system")])
+def test_turn_on_restores_the_off_marker_when_install_fails(monkeypatch, failure):
+    import lucy_service
+    lucy_service.set_disabled(True)
+    def install(*a, **k):
+        assert not lucy_service.disabled()  # cleared before install, as before
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+    monkeypatch.setattr(lucy_service, "install", install)
+    c = pane("services")
+    done = c._finished()
+    try:
+        result, error = ctl._turn_on(), None
+    except Exception as exc:
+        result, error = None, exc
+    done(result, error)
+    assert lucy_service.disabled()
+    assert c.message[1] is True and c.message[0].startswith("Failed")
+
+
+def test_turn_on_success_clears_the_marker(monkeypatch):
+    import lucy_service
+    lucy_service.set_disabled(True)
+    monkeypatch.setattr(lucy_service, "install", lambda *a, **k: "Installed x")
+    assert ctl._turn_on() == "Installed x"
+    assert not lucy_service.disabled()

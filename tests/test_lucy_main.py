@@ -371,6 +371,38 @@ class EnsureCollectorTests(unittest.TestCase):
         self.assertEqual([a for a in self.calls if a[0]=="new-window"],
                          [("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector",*lucy_service.argv("all"))])
 
+    def test_timed_out_launchctl_is_unknown_never_a_reinstall(self):
+        """A hung launchctl print is not "not loaded": reinstalling would restart a working service."""
+        import lucy_service
+        unknown={"installed":True,"loaded":False,"unknown":True}
+        with patch.object(lucy_service,"install") as install, patch.object(lucy_service,"status",return_value=unknown):
+            self.assertEqual(app.ensure_collector(self.call),"window")   # nobody beats: the window keeps one alive
+        install.assert_not_called()
+        self.assertEqual([a for a in self.calls if a[0]=="new-window"],
+                         [("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector",*lucy_service.argv("all"))])
+        self.calls.clear()
+        def beating(*a,**k):
+            self.beat("service")   # the service came up while launchctl hung
+            return unknown
+        with patch.object(lucy_service,"install") as install, patch.object(lucy_service,"status",beating):
+            self.assertEqual(app.ensure_collector(self.call),"unknown")
+        install.assert_not_called()
+        self.assertFalse(any(a[0] in ("new-window","respawn-window") for a in self.calls))
+
+    def test_status_marks_a_timed_out_call_unknown(self):
+        import subprocess, lucy_service
+        def hang(cmd,**kw):
+            raise subprocess.TimeoutExpired(cmd,kw.get("timeout"))
+        with patch.object(lucy_service.subprocess,"run",hang):
+            got=lucy_service.timed_run(["launchctl","print","x"],capture_output=True,text=True)
+        self.assertTrue(getattr(got,"timed_out",False))
+        st=lucy_service.status(lambda *a,**k: got,platform="darwin")
+        self.assertTrue(st["unknown"])
+        self.assertFalse(st["loaded"])
+        ok=lucy_service.status(lambda *a,**k: subprocess.CompletedProcess(a,0,"",""),platform="darwin")
+        self.assertFalse(ok["unknown"])
+        self.assertTrue(ok["loaded"])
+
     def test_failed_install_falls_back_to_window(self):
         import lucy_service
         with patch.object(lucy_service,"install",return_value="Failed: wrote x but launchctl bootstrap failed") as install, \

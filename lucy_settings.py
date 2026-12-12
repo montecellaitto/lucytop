@@ -123,14 +123,15 @@ def _drop_leaf(tree, dotted):
     return True
 
 
-def _record(db, kind, body, text, topic, payload):
-    """One versions row (the newest is the active one), one control journal row, one event."""
+def _record(db, kind, body, text, topic, payload, keys=None):
+    """One versions row (the newest is the active one), one control journal row, one event.
+    keys: for settings, the "<file>:<dotted>" keys this change touched, so undo reverts only those."""
     now = time.time()
     if kind.startswith("prompt:"):  # prompts keep their line breaks; a version that hit redaction is flagged and cannot be restored
         stored, redacted = lucy_store.mask_text(body)
         meta = json.dumps({"redacted": redacted})
     else:
-        stored, meta = lucy_store.mask(body), None
+        stored, meta = lucy_store.mask(body), (json.dumps({"keys": list(keys)}) if keys is not None else None)
     with db:
         db.execute("UPDATE versions SET active=0 WHERE kind=?", (kind,))
         db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,?)",
@@ -152,7 +153,7 @@ def set_value(key, value):
     _set_leaf(current.setdefault(relpath, {}), dotted, value)
     _store(current)
     with lucy_store.connect() as db:
-        _record(db, "settings", json.dumps(lucy_store.mask(current)), f"{key} = {value}", "settings.changed", {"key": key, "value": value})
+        _record(db, "settings", json.dumps(lucy_store.mask(current)), f"{key} = {value}", "settings.changed", {"key": key, "value": value}, [key])
     return {"key": key, "value": value, "effective": _effective(key)}
 
 
@@ -166,22 +167,62 @@ def reset(key):
             del current[relpath]
         _store(current)
         with lucy_store.connect() as db:
-            _record(db, "settings", json.dumps(lucy_store.mask(current)), f"{key} reset to default", "settings.changed", {"key": key, "value": None})
+            _record(db, "settings", json.dumps(lucy_store.mask(current)), f"{key} reset to default", "settings.changed", {"key": key, "value": None}, [key])
     return {"key": key, "effective": _effective(key)}
 
 
+_MISSING = object()
+
+
+def _leaf(tree, key):
+    """The value at "<file>:<dotted>" in an overrides tree, or _MISSING."""
+    relpath, dotted = _split(key)
+    node = tree.get(relpath, _MISSING) if isinstance(tree, dict) else _MISSING
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return _MISSING
+        node = node[part]
+    return node
+
+
+def _changed_keys(before, after):
+    """Keys that differ between two recorded versions: for versions recorded without their keys."""
+    out = []
+    for name in set(before) | set(after):
+        stop = lucy_config.whole(name)
+        a = dict(lucy_config.leaves(before.get(name) or {}, stop=stop)) if before.get(name) else {}
+        b = dict(lucy_config.leaves(after.get(name) or {}, stop=stop)) if after.get(name) else {}
+        out += [f"{name}:{k}" for k in set(a) | set(b) if a.get(k, _MISSING) != b.get(k, _MISSING)]
+    return out
+
+
 def undo():
-    """Roll back to the previous settings version. None when there is nothing to undo. Refuses (ValueError) when
-    settings.yaml no longer matches the active recorded version, so a hand edit is never silently overwritten."""
+    """Revert the last recorded settings change: only its key(s) go back to their previous values, applied to the
+    current settings.yaml, so other hand edits stay on disk. None when there is nothing to undo. Refuses (ValueError)
+    when one of those keys was edited by hand since the change, so a hand edit is never silently overwritten."""
     with lucy_store.connect() as db:
-        rows = db.execute("SELECT rowid, body FROM versions WHERE kind='settings' ORDER BY rowid").fetchall()
+        rows = db.execute("SELECT rowid, body, metrics FROM versions WHERE kind='settings' ORDER BY rowid").fetchall()
         if not rows:
             return None
-        on_disk = json.loads(lucy_store.mask(json.dumps(lucy_store.mask(_current()))))  # masked as _record stores it
-        if on_disk != json.loads(rows[-1]["body"]):
+        last = json.loads(rows[-1]["body"])
+        previous = json.loads(rows[-2]["body"]) if len(rows) > 1 else {}
+        try:
+            keys = json.loads(rows[-1]["metrics"] or "null")["keys"]
+        except (TypeError, ValueError, KeyError):
+            keys = _changed_keys(previous, last)
+        restored = _current()
+        on_disk = json.loads(lucy_store.mask(json.dumps(lucy_store.mask(restored))))  # masked as _record stores it
+        if any(_leaf(on_disk, k) != _leaf(last, k) for k in keys):
             raise ValueError("settings.yaml was edited by hand since the last change; undo would overwrite it. "
                              "Edit it by hand, or reset single settings with r")
-        restored = json.loads(rows[-2]["body"]) if len(rows) > 1 else {}
+        for key in keys:
+            relpath, dotted = _split(key)
+            value = _leaf(previous, key)
+            if value is _MISSING:
+                if relpath in restored and _drop_leaf(restored[relpath], dotted) and not restored[relpath]:
+                    del restored[relpath]
+            else:
+                _set_leaf(restored.setdefault(relpath, {}), dotted, copy.deepcopy(value))
         _store(restored)
         with db:
             db.execute("DELETE FROM versions WHERE rowid=?", (rows[-1]["rowid"],))
@@ -264,7 +305,7 @@ def set_file(name, text):
     _store(current)
     with lucy_store.connect() as db:
         _record(db, "settings", json.dumps(lucy_store.mask(current)), f"{name} edited: {', '.join(changed)[:300]}",
-                "settings.changed", {"key": f"file:{name}", "changed": changed[:50]})
+                "settings.changed", {"key": f"file:{name}", "changed": changed[:50]}, [f"{name}:{k}" for k in changed])
         count = db.execute("SELECT COUNT(*) FROM versions WHERE kind='settings'").fetchone()[0]
     return {"file": name, "changed": changed, "version": count}
 

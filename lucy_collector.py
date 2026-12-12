@@ -70,7 +70,9 @@ class Collector:
         self.exit_seen = {}
         self.restored = False
         self.db = self.ident = None
-        self.demand_seen = clock()
+        # Demand freshness, apart from step success: quiet time counts only between successful demand reads, so a
+        # failing store never reads as "no viewer" (which made viewer collectors leave and respawn every 30 s).
+        self.quiet_for, self.checked = 0.0, clock()
         self.last_beat = float("-inf")
         self.reported = {}  # masked error text -> clock time last written to the log
 
@@ -97,7 +99,7 @@ class Collector:
     def idle(self):
         """A viewer's collector (any scope but the login service) lives only while some viewer's demand does."""
         quiet = float(lucy_config.get("collector.idle_ttls"))*float(lucy_config.get("collector.demand_ttl"))
-        return self.scope != "service" and self.clock()-self.demand_seen > quiet
+        return self.scope != "service" and self.quiet_for > quiet
 
     def _interval(self, name, watched):
         period = self.jobs[name][1]
@@ -137,6 +139,7 @@ class Collector:
         try:
             return self._step(now, self._connect())
         except BaseException:
+            self.checked = None  # the gap until the next successful demand read is not quiet time
             self.close()
             raise
 
@@ -150,7 +153,10 @@ class Collector:
             self.last.clear()
         watched = store.wanted(db, self.host, now)
         if watched:
-            self.demand_seen = now
+            self.quiet_for = 0.0
+        elif self.checked is not None:
+            self.quiet_for += max(0.0, now-self.checked)
+        self.checked = now
         results = self._harvest(now, watched)
         started = []
         for name, (fn, _) in self.jobs.items():

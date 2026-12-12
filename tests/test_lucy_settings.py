@@ -419,3 +419,28 @@ def test_data_tables_replace_lists_and_maps_whole():
         lucy_settings.set_value("data/lazy_route.yaml:write", "(unclosed")
     rows = {e["key"] for e in lucy_settings.entries()}
     assert "data/services.yaml:purposes" in rows and not any(k.startswith("data/services.yaml:purposes.") for k in rows)
+
+
+def test_undo_keeps_a_hand_edit_made_before_the_last_change():
+    """hand edit → dashboard change → u: only the dashboard change's key is reverted; the hand edit stays on disk."""
+    key = "lucytop.yaml:collector.floor_seconds"
+    lucy_settings.set_value(key, 100)
+    write_overrides('{"lucytop.yaml": {collector: {floor_seconds: 100, demand_ttl: 20}}}')
+    lucy_config.reset()
+    lucy_settings.set_value(key, 200)
+    assert lucy_settings.undo() is not None
+    lucy_config.reset()
+    assert lucy_config.get("collector.floor_seconds") == 100
+    assert lucy_config.get("collector.demand_ttl") == 20
+    assert "demand_ttl" in settings_file().read_text()
+
+
+def test_undo_of_a_first_change_keeps_other_hand_edits():
+    lucy_config.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
+    write_overrides('{"lucytop.yaml": {collector: {demand_ttl: 20}}}')
+    lucy_config.reset()
+    lucy_settings.set_value("lucytop.yaml:collector.floor_seconds", 120)
+    assert lucy_settings.undo() is not None
+    lucy_config.reset()
+    assert lucy_config.get("collector.floor_seconds") == 300
+    assert lucy_config.get("collector.demand_ttl") == 20

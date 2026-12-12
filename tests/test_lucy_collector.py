@@ -201,6 +201,37 @@ class CollectorTests(unittest.TestCase):
             c.step()
             self.assertEqual(c.idle(), scope != "service", scope)
 
+    def test_failing_store_does_not_make_a_viewer_collector_leave(self):
+        """Demand freshness is tracked apart from step success: time the store could not be read is not quiet time,
+        so a store that keeps failing never makes a viewer collector leave and respawn every 30 s."""
+        import contextlib, io, sqlite3
+        ttl = float(lucy_config.get("collector.demand_ttl"))
+        quiet = float(lucy_config.get("collector.idle_ttls"))*ttl
+        self.clock.t = time.time()
+        c = self.make({"storage": (lambda: [("s", "1")], 15)})
+        with store.connect() as db:
+            store.want(db, "home", HOST, ["storage"], ttl)
+        c.step()
+        def broken(*a, **k):
+            raise sqlite3.OperationalError("disk I/O error")
+        err = io.StringIO()
+        with patch.object(store, "beat_and_refresh", broken), contextlib.redirect_stderr(err):
+            for _ in range(int(10*quiet)):
+                self.clock.t += 1
+                try:
+                    c.step()
+                except sqlite3.Error as exc:
+                    c.report(exc)
+                self.assertFalse(c.idle())
+        self.assertEqual(len(err.getvalue().splitlines()), 1+int(10*quiet)//61)  # still masked and rate-limited
+        # The store is back and no viewer wants anything: only quiet time observed from now on counts.
+        self.clock.t += 1
+        c.step()
+        self.assertFalse(c.idle())
+        self.clock.t += quiet+1
+        c.step()
+        self.assertTrue(c.idle())
+
     def test_idle_viewer_collector_run_returns(self):
         c = self.make({"storage": (lambda: [("s", "1")], 15)})
         self.clock.t += 3*float(lucy_config.get("collector.demand_ttl"))+1

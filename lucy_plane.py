@@ -179,6 +179,14 @@ def fetch(jobs, fresh=False, host=None, collect=True):
             if fresh or n not in got or (not alive and now-got[n].collected_at > factor*m.JOBS.get(j, 0))]
     if redo and collect and alive:
         got.update(_ask_collector(redo, host, {n: got[n].collected_at for n in redo if n in got}))
+        missing = [n for n in redo if n not in got]
+        if missing:
+            # A collector that just exited still beats for up to alive_age: once the bounded wait is over, a dead
+            # one means nobody will answer, so collect only what is still missing here.
+            with store.connect() as db:
+                alive = store.alive(db, host, lucy_config.get("collector.alive_age"), ("all", "service"))
+            if not alive:
+                got.update(lucy_collector.collect_once(missing, host))
     elif redo and collect:
         got.update(lucy_collector.collect_once(redo, host))
     return {by_name[n]: r for n, r in got.items() if n in by_name}

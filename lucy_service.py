@@ -102,7 +102,9 @@ def timed_run(cmd, **kw):
     try:
         return subprocess.run(cmd, timeout=float(lucy_config.get("collector.call_timeout")), **kw)
     except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(cmd, 124, "", f"{cmd[0]} timed out")
+        got = subprocess.CompletedProcess(cmd, 124, "", f"{cmd[0]} timed out")
+        got.timed_out = True  # status() reads this as "unknown", never as "not loaded"
+        return got
 
 
 def _try(run, cmd):
@@ -160,8 +162,10 @@ def remove(run=None, platform=sys.platform):
 
 
 def status(run=None, platform=sys.platform, loaded=None):
-    """loaded: a known loaded state to reuse instead of asking launchctl/systemctl again."""
+    """loaded: a known loaded state to reuse instead of asking launchctl/systemctl again.
+    unknown: the launchctl/systemctl call timed out, so loaded (False) is not known."""
     run, path = run or timed_run, _file(platform)
+    unknown = False
     if loaded is None:
         if _mac(platform):
             got = _try(run, ["launchctl", "print", f"{_domain()}/{label()}"])
@@ -170,6 +174,7 @@ def status(run=None, platform=sys.platform, loaded=None):
         else:
             got = None
         loaded = got is not None and got.returncode == 0
+        unknown = bool(getattr(got, "timed_out", False))
     beat_age, alive = None, False
     try:
         with store.connect() as db:
@@ -181,7 +186,7 @@ def status(run=None, platform=sys.platform, loaded=None):
             alive = store.alive(db, host, float(lucy_config.get("collector.alive_age")))
     except (OSError, sqlite3.Error):
         pass
-    return {"installed": path.exists(), "loaded": loaded, "alive": alive, "beat_age": beat_age, "disabled": disabled()}
+    return {"installed": path.exists(), "loaded": loaded, "alive": alive, "beat_age": beat_age, "disabled": disabled(), "unknown": unknown}
 
 
 def command(name):

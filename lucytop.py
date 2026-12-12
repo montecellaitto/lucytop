@@ -218,7 +218,19 @@ def ensure_collector(call=main_call):
             collector_window(call,"interactive")
         return "running"
     # A plist on disk is not a working service: re-bootstrap one that is not loaded, else fall back to the window.
-    if service and (lucy_service.status(timed_run).get("loaded") or not lucy_service.install(timed_run).startswith("Failed")):
+    # A launchctl call that timed out is unknown, not "not loaded": never reinstall (that restarts a working service);
+    # keep the window fallback only while no collector is alive.
+    state=lucy_service.status(timed_run) if service else {}
+    if state.get("unknown"):
+        try:
+            with store.connect() as db:
+                if store.alive(db,store.local_host(),float(lucy_config.get("collector.alive_age")),("all","service")):
+                    return "unknown"
+        except (OSError,sqlite3.Error):
+            pass
+        collector_window(call,"all")
+        return "window"
+    if service and (state.get("loaded") or not lucy_service.install(timed_run).startswith("Failed")):
         if interactive:
             collector_window(call,"interactive")
         return "service"

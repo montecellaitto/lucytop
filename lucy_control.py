@@ -18,6 +18,7 @@ from datetime import datetime
 
 import lucy_config
 import lucy_layout
+import lucy_secrets
 import lucy_service
 import lucy_settings
 import lucy_store
@@ -851,8 +852,16 @@ def _turn_off():
 
 
 def _turn_on():
+    """Clear the collector.off marker, then install; if install fails, the marker is put back (off stays off)."""
+    was_off=lucy_service.disabled()
     lucy_service.set_disabled(False)
-    return lucy_service.install()
+    try:
+        result=lucy_service.install()
+    except Exception as exc:
+        result="Failed: "+lucy_secrets.clean(str(exc) or type(exc).__name__)
+    if result.startswith("Failed") and was_off:
+        lucy_service.set_disabled(True)
+    return result
 
 
 def _refresh_now():

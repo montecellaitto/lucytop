@@ -294,6 +294,31 @@ class PlaneTests(unittest.TestCase):
         once.assert_not_called()
         self.assertEqual(out[m.cpu].rows, [["CPU", "5%"]])  # the stored reading, still marked with its own age
 
+    def test_fetch_collects_what_is_still_missing_when_the_collector_just_exited(self):
+        """A collector that just exited still counts as alive through its heartbeat for up to alive_age. After the
+        bounded wait, alive is checked again; if it is gone, only the names still missing are collected here."""
+        self.seed()  # cpu has a reading; memory has none
+        get = lucy_config.get
+        verdicts = iter([True, False])
+        got = {"memory": store.Reading("memory", [("Memory", "1G")], 1, 2, None, "reader")}
+        with patch("lucy_collector.collect_once", return_value=got) as once, \
+             patch.object(store, "alive", lambda *a, **k: next(verdicts)), \
+             patch.object(lucy_config, "get", lambda k, *a: .2 if k == "collector.fresh_wait" else get(k, *a)):
+            began = time.monotonic()
+            out = lucy_plane.fetch([m.cpu, m.memory], host=HOST)
+            self.assertLess(time.monotonic()-began, 2)
+        once.assert_called_once()
+        self.assertEqual(once.call_args[0][0], ["memory"])
+        self.assertEqual(out[m.memory].rows, [("Memory", "1G")])
+        self.assertEqual(out[m.cpu].rows, [["CPU", "5%"]])
+
+    def test_fetch_still_alive_after_the_wait_never_collects(self):
+        get = lucy_config.get
+        with patch("lucy_collector.collect_once") as once, patch.object(store, "alive", return_value=True), \
+             patch.object(lucy_config, "get", lambda k, *a: .2 if k == "collector.fresh_wait" else get(k, *a)):
+            lucy_plane.fetch([m.cpu], host=HOST)
+        once.assert_not_called()
+
     def test_fetch_collect_false_never_runs_jobs(self):
         with patch("lucy_collector.collect_once") as once, patch.object(store, "alive", return_value=False):
             self.assertEqual(lucy_plane.fetch([m.cpu], host=HOST, collect=False), {})
