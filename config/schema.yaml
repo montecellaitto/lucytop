@@ -26,6 +26,7 @@
 "lucytop.yaml:history.metrics_days": {"type": "int", "min": 1, "max": 365, "desc": "Days of per-minute metric rollups (min/avg/max) kept", "apply": "live"}
 "lucytop.yaml:history.max_changes_per_write": {"type": "int", "min": 1, "max": 10000, "desc": "Most change rows one reading records; the rest become one N more row", "apply": "live"}
 "lucytop.yaml:history.events_keep": {"type": "int", "min": 100, "max": 10000000, "desc": "Newest events kept in the events table", "apply": "live"}
+"lucytop.yaml:history.rollup": {"type": "strlist", "max_length": 100, "desc": "Metric jobs whose rows are rolled up per minute (min/avg/max); per-process jobs would grow a series per pid", "apply": "restart"}
 "lucytop.yaml:history.prune_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Seconds between the collector's retention passes", "apply": "live"}
 "lucytop.yaml:intervals.default_refresh": {"type": "int", "min": 1, "max": 3600, "desc": "Default refresh interval in seconds (single-pane mode)", "apply": "restart"}
 "lucytop.yaml:intervals.jobs.*": {"type": "int", "min": 1, "max": 86400, "desc": "Refresh interval in seconds for this job", "apply": "restart"}

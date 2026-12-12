@@ -332,6 +332,21 @@ class CollectorTests(unittest.TestCase):
             self.assertEqual([tuple(r) for r in db.execute("SELECT job, label, minute, avg FROM metrics")], [("cpu", "CPU", 0, 12.0)])
             self.assertEqual(db.execute("SELECT COUNT(*) FROM history WHERE job='storage'").fetchone()[0], 1)
 
+    def test_rollup_skips_jobs_not_listed(self):
+        """workloads is a metric job (no history) but its per-process rows are not rolled up."""
+        self.assertNotIn("workloads", lucy_config.get("history.rollup"))
+        rows = [("Program 4242", "/usr/bin/python3.11"), ("Program 4243", "/usr/bin/node 22")]
+        c = self.make({"workloads": (lambda: rows, 2)})
+        c.metric = {"workloads"}
+        self.want("workloads")
+        self.assertEqual(c.step(), ["workloads"])
+        self.clock.t = 120.0
+        c.step()
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM metrics").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 0)
+            self.assertIn("workloads", store.read(db, HOST, ["workloads"]))
+
     def test_collector_prunes_on_its_cadence(self):
         c = self.make({})
         with patch.object(store, "prune", return_value={}) as prune:

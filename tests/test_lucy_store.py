@@ -215,7 +215,7 @@ class HistoryTests(unittest.TestCase):
         """Override history.* keys for one test."""
         import lucy_config
         real = lucy_config.get
-        p = patch.object(lucy_config, "get", lambda k: values[k[8:]] if k.startswith("history.") and k[8:] in values else real(k))
+        p = patch.object(lucy_config, "get", lambda k, *a: values[k[8:]] if k.startswith("history.") and k[8:] in values else real(k, *a))
         p.start()
         self.addCleanup(p.stop)
 
@@ -230,10 +230,9 @@ class HistoryTests(unittest.TestCase):
     def test_changes_diff_add_remove_change(self):
         db = self.db
         store.write(db, "h", "j", [("a", "1"), ("b", "2")], 15, kind="state")
-        time.sleep(.01)
+        first = db.execute("SELECT MAX(rowid) FROM changes").fetchone()[0]
         self.assertEqual(store.write(db, "h", "j", [("a", "9"), ("c", "3")], 15, kind="state"), 3)
-        got = {(r["kind"], r["label"], r["before"], r["after"])
-               for r in db.execute("SELECT * FROM changes WHERE at>(SELECT MIN(at) FROM changes)")}
+        got = {(r["kind"], r["label"], r["before"], r["after"]) for r in db.execute("SELECT * FROM changes WHERE rowid>?", (first,))}
         self.assertEqual(got, {("changed", "a", "1", "9"), ("removed", "b", "2", None), ("added", "c", None, "3")})
         payload = db.execute("SELECT payload FROM events ORDER BY id DESC LIMIT 1").fetchone()[0]
         self.assertEqual(json.loads(payload), {"count": 3})
@@ -251,6 +250,14 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 1)
         self.assertEqual(db.execute("SELECT COUNT(*) FROM changes WHERE kind='removed'").fetchone()[0], 0)
         self.assertEqual(store.read(db, "h", ["j"])["j"].rows, [["j", "No visible entries"]])  # latest still updated
+
+    def test_reordered_reading_keeps_history_and_publishes_zero(self):
+        db = self.db
+        store.write(db, "h", "j", [("a", "1"), ("b", "2")], 15, kind="state")
+        self.assertEqual(store.write(db, "h", "j", [("b", "2"), ("a", "1")], 15, kind="state"), 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 2)
+        payloads = [json.loads(r[0]) for r in db.execute("SELECT payload FROM events WHERE topic='state.changed.j' ORDER BY id")]
+        self.assertEqual(payloads, [{"count": 2}, {"count": 0}])
 
     def test_changes_capped_per_write(self):
         self.settings(max_changes_per_write=3)

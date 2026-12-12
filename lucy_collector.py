@@ -113,6 +113,7 @@ class Collector:
         self.last_beat = float("-inf")
         self.reported = {}  # masked error text -> clock time last written to the log
         self.rollup = Rollup()
+        self.rolled = set(lucy_config.get("history.rollup") or [])  # metric jobs whose rows become per-minute series
         self.last_prune = float("-inf")
 
     def _connect(self):
@@ -216,7 +217,7 @@ class Collector:
                 rows.exit_seen = dict(self.exit_seen)
             kind = "metric" if name in self.metric else "state"
             store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error, kind=kind)
-            if kind == "metric" and error is None:
+            if kind == "metric" and error is None and name in self.rolled:
                 self.rollup.add(name, rows, now)
             written.append(name)
         self.rollup.flush(db, self.host, now)

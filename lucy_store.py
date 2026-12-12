@@ -257,15 +257,16 @@ def _history(db, host, job, now, rows, rows_json, extra_json, source):
     """Record a state reading in history and its row changes when it differs from the last one. Inside the caller's
     transaction. Returns the number of change rows written."""
     digest = hashlib.sha256(rows_json.encode()).hexdigest()
-    last = db.execute("SELECT hash, rows FROM history WHERE host=? AND job=? ORDER BY at DESC, rowid DESC LIMIT 1",
+    last = db.execute("SELECT hash, rowid FROM history WHERE host=? AND job=? ORDER BY at DESC, rowid DESC LIMIT 1",
                       (host, job)).fetchone()
     if last is not None and last[0] == digest:
         return 0
+    before = json.loads(db.execute("SELECT rows FROM history WHERE rowid=?", (last[1],)).fetchone()[0]) if last is not None else []
     db.execute("INSERT INTO history VALUES(?,?,?,?,?,?)", (host, job, now, digest, rows_json, extra_json))
-    changes = _diff(json.loads(last[1]) if last is not None else [], rows, int(lucy_config.get("history.max_changes_per_write")))
+    changes = _diff(before, rows, int(lucy_config.get("history.max_changes_per_write")))
     db.executemany("INSERT INTO changes VALUES(?,?,?,?,?,?,?)", [(host, job, now, *c) for c in changes])
-    if changes:
-        publish(db, f"state.changed.{job}", source, {"count": len(changes)}, commit=False)
+    # Every history row gets an event, even when only the order changed (count 0).
+    publish(db, f"state.changed.{job}", source, {"count": len(changes)}, commit=False)
     return len(changes)
 
 
