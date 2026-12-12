@@ -644,8 +644,8 @@ def _journaled(fn):
     return tool
 
 
-def _native_brief(client: str = "claude-code") -> str:
-    return brief(client)
+def _native_brief() -> str:
+    return brief("claude-code")  # fixed: plain Claude Code never moves another client's cursor
 
 
 _native_brief.__name__, _native_brief.__doc__ = "brief", brief.__doc__

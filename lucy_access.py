@@ -22,7 +22,7 @@ def settings_path():
 
 
 def hook_command():
-    return shlex.join([sys.executable, str(REPO/"lucytop.py"), "--summary", "core"])
+    return shlex.join([sys.executable, str(REPO/"lucytop.py"), "--summary", "core", "--quiet"])
 
 
 def server_argv():
@@ -45,13 +45,24 @@ def _claude(cli, *args):
     return got.returncode == 0, ((got.stderr or "") + (got.stdout or "")).strip()
 
 
-def _registered():
-    """True when ~/.claude.json lists our user-scoped server (read only; False if unreadable)."""
+def _server():
+    """Our user-scoped server entry from ~/.claude.json (read only), or None if absent or unreadable."""
     try:
         data = json.loads((Path.home()/".claude.json").read_text())
     except (OSError, ValueError):
-        return False
-    return isinstance(data, dict) and isinstance(data.get("mcpServers"), dict) and NAME in data["mcpServers"]
+        return None
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    entry = servers.get(NAME) if isinstance(servers, dict) else None
+    return entry if isinstance(entry, dict) else ({} if entry is not None else None)
+
+
+def _registered():
+    return _server() is not None
+
+
+def _same_command(entry):
+    args = entry.get("args") if isinstance(entry.get("args"), list) else []
+    return [entry.get("command"), *args] == server_argv()
 
 
 def _load():
@@ -84,8 +95,7 @@ def _has_hook(data):
 
 def _save(data, existed):
     """Back up once, then write atomically (temp file in the same folder, fsync, replace), keeping the file's mode."""
-    path = settings_path()
-    target = path.resolve() if path.is_symlink() else path
+    target = _target()
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode = target.stat().st_mode & 0o777 if existed else 0o600
     backup = target.with_name(target.name+".lucytop-bak")
@@ -102,6 +112,15 @@ def _save(data, existed):
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def _target():
+    """The file to write: settings.json, or its symlink's target. A loop or unreadable link raises OSError."""
+    path = settings_path()
+    try:
+        return path.resolve(strict=False) if path.is_symlink() else path
+    except RuntimeError as exc:  # older Pythons report a symlink loop this way
+        raise OSError(f"cannot resolve {path}: {exc}") from exc
 
 
 def status():
@@ -121,13 +140,24 @@ def on():
         data, existed = _load()  # checked first: a bad settings file means nothing at all is changed
     except ValueError as exc:
         return f"Error: {exc}"
-    if _registered():
+    try:
+        _target()
+    except OSError as exc:
+        return f"Error: {exc}; nothing changed"
+    entry = _server()
+    if entry is not None:
         server = f"MCP server {NAME} already registered"
+        if not _same_command(entry):
+            server += " (run --claude-access off, then on, to re-register at this path)"
     else:
         ok, text = _claude(cli, "mcp", "add", "--scope", "user", NAME, "--", *server_argv())
         if not ok and "already exists" not in text:
             return f"Error: {text or 'claude mcp add failed'}"
         server = f"MCP server {NAME} {'registered (user scope)' if ok else 'already registered'}"
+    try:
+        data, existed = _load()  # again: settings.json may have changed during the claude call
+    except ValueError as exc:
+        return f"Error: {server}, but {exc}"
     if _has_hook(data):
         return f"{server}; SessionStart hook already in {settings_path()}"
     data.setdefault("hooks", {}).setdefault("SessionStart", []).append(
@@ -147,6 +177,10 @@ def off():
         data, existed = _load()
     except ValueError as exc:
         return f"Error: {exc}"
+    try:
+        _target()
+    except OSError as exc:
+        return f"Error: {exc}; nothing changed"
     ok, text = _claude(cli, "mcp", "remove", "--scope", "user", NAME)
     if ok:
         server = f"MCP server {NAME} removed"
@@ -156,6 +190,10 @@ def off():
         server = f"MCP server {NAME} was not registered"
     else:
         return f"Error: {text or 'claude mcp remove failed'}"
+    try:
+        data, existed = _load()  # again: settings.json may have changed during the claude call
+    except ValueError as exc:
+        return f"Error: {server}, but {exc}"
     if not _has_hook(data):
         return f"{server}; no LucyTop hook in {settings_path()}"
     hooks = data["hooks"]

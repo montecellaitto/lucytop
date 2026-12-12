@@ -55,7 +55,7 @@ class AccessTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         self.settings = self.home/".claude"/"settings.json"
-        self.ours = shlex.join([sys.executable, str(REPO/"lucytop.py"), "--summary", "core"])
+        self.ours = shlex.join([sys.executable, str(REPO/"lucytop.py"), "--summary", "core", "--quiet"])
 
     def fake_claude(self):
         claude = self.bin/"claude"
@@ -194,6 +194,58 @@ class AccessTests(unittest.TestCase):
         self.assertIn("timed out", out)
         self.assertFalse(self.settings.exists())
 
+    def test_access_on_reports_registered_elsewhere(self):
+        self.fake_claude()
+        (self.home/".claude.json").write_text(json.dumps({"mcpServers": {"lucytop-plane": {
+            "type": "stdio", "command": sys.executable, "args": ["/old/place/lucy_mcp.py", "--profile", "native"]}}}))
+        out = lucy_access.on()
+        self.assertIn("already registered", out)
+        self.assertIn("(run --claude-access off, then on, to re-register at this path)", out)
+        self.assertEqual(self.calls(), [])
+        lucy_access.off()
+        self.fake_claude()
+        lucy_access.on()
+        self.assertNotIn("re-register", lucy_access.on())
+
+    def test_access_on_keeps_a_concurrent_settings_change(self):
+        """settings.json is read again after the (slow) claude call, so an edit made meanwhile is kept."""
+        self.fake_claude()
+        self.settings.parent.mkdir()
+        self.settings.write_text("{}")
+        real = lucy_access._claude
+
+        def claude(*a):
+            got = real(*a)
+            self.settings.write_text(json.dumps({"model": "edited meanwhile"}))
+            return got
+        with mock.patch.object(lucy_access, "_claude", claude):
+            self.assertNotIn("Error", lucy_access.on())
+        data = json.loads(self.settings.read_text())
+        self.assertEqual(data["model"], "edited meanwhile")
+        self.assertEqual(self.ours_count(), 1)
+
+    def test_access_on_settings_broken_during_cli_call(self):
+        self.fake_claude()
+        real = lucy_access._claude
+
+        def claude(*a):
+            got = real(*a)
+            self.settings.parent.mkdir(exist_ok=True)
+            self.settings.write_text("{broken")
+            return got
+        with mock.patch.object(lucy_access, "_claude", claude):
+            self.assertTrue(lucy_access.on().startswith("Error"))
+        self.assertEqual(self.settings.read_text(), "{broken")
+
+    def test_access_symlink_loop_is_an_error(self):
+        self.fake_claude()
+        self.settings.parent.mkdir()
+        os.symlink(self.settings.name, self.settings)  # points at itself
+        for fn in (lucy_access.on, lucy_access.off):
+            self.assertTrue(fn().startswith("Error"))
+        self.assertTrue(self.settings.is_symlink())
+        self.assertEqual(sorted(p.name for p in self.settings.parent.iterdir()), ["settings.json"])
+
     def test_settings_path_follows_home_at_call_time(self):
         self.assertEqual(lucy_access.settings_path(), self.home/".claude"/"settings.json")
 
@@ -244,6 +296,18 @@ class NativeProfileTests(unittest.TestCase):
         self.assertLessEqual(len(rows[1][3]), 500)
         self.assertTrue(rows[2][3].startswith("brief"))
         self.assertNotIn("lucy", cursors)  # plain Claude Code keeps its own brief cursor
+
+    def test_native_brief_takes_no_client(self):
+        app = lucy_mcp.build(profile="native")
+        tool = next(t for t in asyncio.run(app.list_tools()) if t.name == "brief")
+        self.assertEqual(tool.inputSchema.get("properties", {}), {})
+        with store.connect() as db:
+            with db:
+                db.execute("INSERT INTO cursors(client,host,last_change) VALUES('lucy','nhost',123.0)")
+        asyncio.run(app.call_tool("brief", {}))
+        asyncio.run(app.call_tool("brief", {"client": "lucy"}))  # an extra argument never reaches brief
+        with store.connect() as db:
+            self.assertEqual([tuple(r) for r in db.execute("SELECT last_change FROM cursors WHERE client='lucy'")], [(123.0,)])
 
     def test_unknown_profile_rejected(self):
         with self.assertRaises(ValueError):

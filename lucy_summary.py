@@ -362,6 +362,21 @@ def check():
 def add_flags(parser):
     parser.add_argument("--summary", nargs="+", metavar="CMD",
                         help="State summary: show [SECTION] | core | build | validate | rollback")
+    parser.add_argument("--quiet", action="store_true",
+                        help="With --summary core: print nothing and exit 0 when there is no summary (hook use)")
+
+
+def _quiet_core(say):
+    """The SessionStart hook form: the core summary, or nothing at all (exit 0, no folders created)."""
+    try:
+        if not store.path().exists():
+            return 0
+        found = core()
+    except (ValueError, sqlite3.Error, OSError):
+        return 0
+    if found is not None and found.text:
+        say(found.text)
+    return 0
 
 
 def run_cli(args, out=None):
@@ -372,6 +387,8 @@ def run_cli(args, out=None):
     if cmd not in ("show", "core", "build", "validate", "rollback") or (rest and cmd != "show") or len(rest) > 1:
         say("Usage: --summary show [SECTION] | core | build | validate | rollback")
         return 2
+    if cmd == "core" and getattr(args, "quiet", False):
+        return _quiet_core(say)
     try:
         if cmd == "validate":
             source, errors = check()

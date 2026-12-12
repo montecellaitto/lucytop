@@ -307,3 +307,38 @@ def test_cli_validate_checks_the_personal_copy(capsys):
     lucy_config.write_private(lucy_summary.spec_path(), "sections: [unclosed\n")
     assert lucy_summary.run_cli(parser.parse_args(["--summary", "validate"])) == 1
     assert "YAML" in capsys.readouterr().out
+
+
+def test_cli_core_quiet_is_silent_and_creates_nothing(tmp_path, capsys):
+    """The SessionStart hook form: no store or no summary means no output, exit 0 and no folders created."""
+    import argparse
+    import subprocess
+    import sys
+    parser = argparse.ArgumentParser()
+    lucy_summary.add_flags(parser)
+    home = tmp_path/"quiet-home"
+    home.mkdir()
+    with patch.dict(os.environ, HOME=str(home)):
+        assert lucy_summary.run_cli(parser.parse_args(["--summary", "core", "--quiet"])) == 0
+        assert capsys.readouterr().out == "" and list(home.iterdir()) == []
+        lucytop = os.path.join(os.path.dirname(lucy_summary.__file__), "lucytop.py")
+        got = subprocess.run([sys.executable, lucytop, "--summary", "core", "--quiet"], capture_output=True, text=True,
+                             timeout=60, env={**os.environ, "HOME": str(home)})
+        assert (got.returncode, got.stdout, got.stderr) == (0, "", "") and list(home.iterdir()) == []
+
+
+def test_cli_core_quiet_with_store_but_no_summary(empty_db, capsys):
+    import argparse
+    parser = argparse.ArgumentParser()
+    lucy_summary.add_flags(parser)
+    assert lucy_summary.run_cli(parser.parse_args(["--summary", "core", "--quiet"])) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_cli_core_quiet_prints_the_summary(seeded_db, capsys):
+    import argparse
+    parser = argparse.ArgumentParser()
+    lucy_summary.add_flags(parser)
+    lucy_summary.build()
+    assert lucy_summary.run_cli(parser.parse_args(["--summary", "core", "--quiet"])) == 0
+    assert capsys.readouterr().out.startswith("## identity (as of ")
