@@ -301,6 +301,37 @@ def test_prompt_reset_via_versions_restore_of_reset():
     assert " ".join(lucy_config.prompt_layers(name)["yours"].split()) == " ".join((base+" more").split())
 
 
+def test_bad_editor_env_is_shown_not_fatal(monkeypatch):
+    monkeypatch.setenv("EDITOR", "vi 'unclosed")
+    c = ctl.Control("prompts", pool=Inline())
+    for _ in range(4):
+        c.tick()
+    c.key("e")
+    c.run_external()
+    assert c.message[1] and "editor failed" in c.message[0] and "kept in" in c.message[0]
+
+
+def test_failed_layers_load_backs_off(monkeypatch):
+    now = [100.0]
+    calls = []
+    def boom(name):
+        calls.append(name)
+        raise OSError("gone")
+    monkeypatch.setattr(lucy_config, "prompt_layers", boom)
+    c = ctl.Control("prompts", pool=Inline(), clock=lambda: now[0])
+    for _ in range(6):
+        c.tick()
+    assert len(calls) == 1
+    now[0] += 6
+    c.tick(); c.tick()
+    assert len(calls) == 2
+
+
+def test_restore_refuses_redacted_version():
+    with pytest.raises(ValueError, match="redacted"):
+        ctl._restore("lazy_agent", {"text": "x [redacted]", "redacted": True})
+
+
 def test_view_drives_edit_with_fake_read_key():
     import curses
 

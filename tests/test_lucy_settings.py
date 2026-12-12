@@ -278,3 +278,27 @@ def test_store_bodies_are_masked():
     with lucy_store.connect() as db:
         rows = db.execute("SELECT body FROM versions").fetchall()
     assert rows and all(secret not in r["body"] for r in rows)
+
+
+def test_prompt_version_keeps_line_breaks_and_restores_byte_identical():
+    base = lucy_config.prompt_layers("lazy_intent")["base"]
+    text = "First line.\n\nSecond\tline with a tab.\n" + base.strip() + "\nLast line.\n"
+    lucy_settings.set_prompt("lazy_intent", text)
+    version = lucy_settings.prompt_versions("lazy_intent")[-1]
+    assert version["text"].count("\n") == text.count("\n") and not version["redacted"]
+    lucy_settings.reset_prompt("lazy_intent")
+    import lucy_control
+    lucy_control._restore("lazy_intent", version)
+    assert lucy_config.prompt_layers("lazy_intent")["yours"] == text
+
+
+def test_prompt_version_with_secret_is_masked_flagged_and_not_restorable():
+    base = lucy_config.prompt_layers("lazy_intent")["base"]
+    secret = "sk-ant-api03-ABCDEFGHIJKLMNOP1234"
+    lucy_settings.set_prompt("lazy_intent", base + "\nkey " + secret + "\n")
+    version = lucy_settings.prompt_versions("lazy_intent")[-1]
+    assert secret not in version["text"] and "[redacted]" in version["text"] and version["redacted"]
+    import lucy_control
+    with pytest.raises(ValueError, match="redacted"):
+        lucy_control._restore("lazy_intent", version)
+    assert secret in lucy_config.prompt_layers("lazy_intent")["yours"]  # the live text is untouched

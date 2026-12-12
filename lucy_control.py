@@ -149,7 +149,7 @@ def version_lines(versions,width,selected=0):
     out=[]
     for i,v in enumerate(versions):
         when=datetime.fromtimestamp(v["created"]).strftime("%m-%d %H:%M:%S")
-        what="reset to base" if not v["text"] else f"{len(v['text'])} chars"
+        what="reset to base" if not v["text"] else f"{len(v['text'])} chars"+("  (redacted, can't restore)" if v.get("redacted") else "")
         out.append(lucy_layout.fit(("▶ " if i==selected else "  ")+f"{when}  {what}"+("  ● active" if v["active"] else ""),width))
     return out
 
@@ -181,6 +181,7 @@ class Control:
         self.due=0.0
         self.names=[]
         self.layers={}
+        self.retry={}           # prompt name -> clock time before which a failed layers load is not retried
         self.pmode="effective"
         self.versions=None
         self.vsel=0
@@ -222,7 +223,7 @@ class Control:
             if self.need and self.submit("load",prompt_names,self._names):
                 self.need=False
             name=self.name()
-            if name and name not in self.layers:
+            if name and name not in self.layers and now>=self.retry.get(name,0.0):
                 self.submit("layers",lambda n=name:(n,lucy_config.prompt_layers(n)),self._layers)
         dirty,self.dirty=self.dirty,False
         return dirty
@@ -248,6 +249,7 @@ class Control:
 
     def _layers(self,result,error):
         if error:
+            self.retry[self.name() or ""]=self.clock()+5.0
             self.message=(f"Unavailable: {error}",True)
         else:
             self.layers[result[0]]=result[1]
@@ -434,7 +436,7 @@ class Control:
         elif key in ENTER and count:
             name,version=self.name(),self.versions[self.vsel]
             self.versions=None
-            self.work(lambda:_restore(name,version["text"]),self._prompt_done(name))
+            self.work(lambda:_restore(name,version),self._prompt_done(name))
 
     def edit_prompt(self,name):
         """Runs with curses suspended (user-driven): edit a copy of your prompt in $EDITOR, then save through lucy_settings."""
@@ -450,8 +452,8 @@ class Control:
             self.editor(path)
             with open(path,encoding="utf-8") as f:
                 text=f.read()
-        except (OSError,UnicodeDecodeError) as exc:
-            self.message=(f"editor failed: {exc}",True)
+        except (OSError,ValueError) as exc:   # ValueError covers a bad $EDITOR (shlex) and undecodable text
+            self.message=(f"editor failed: {exc}; your copy is kept in {path}",True)
             return
         if text==start:
             os.unlink(path)
@@ -606,10 +608,13 @@ def _reset_prompt(name):
     return f"{name} reset to base"
 
 
-def _restore(name,text):
+def _restore(name,version):
+    text=version["text"]
+    if version.get("redacted"):
+        raise ValueError("this version had secrets redacted when it was saved; restoring would write [redacted] into the prompt")
     if text:
         lucy_settings.set_prompt(name,text)
-        return f"{name} restored (the saved copy has its line breaks flattened)"
+        return f"{name} restored"
     lucy_settings.reset_prompt(name)
     return f"{name} reset to base"
 
@@ -646,6 +651,17 @@ def draw(screen,ctl,styles):
     screen.refresh()
 
 
+MOUSE_ON=b"\x1b[?1000h\x1b[?1002h\x1b[?1006h"
+MOUSE_OFF=b"\x1b[?1006l\x1b[?1002l\x1b[?1000l"
+
+
+def mouse_mode(on):
+    try:
+        os.write(1,MOUSE_ON if on else MOUSE_OFF)
+    except OSError:
+        pass
+
+
 def view(screen,kind,read_key,back,ctl=None):
     """q/Esc/F2 call back() and keep running (the pane process never exits). The loop redraws on a key, a resize
     or a finished background job; ctl is injectable for tests."""
@@ -657,12 +673,9 @@ def view(screen,kind,read_key,back,ctl=None):
     ctl=ctl or Control(kind)
     styles=palette()
     mouse=False
-    try:
-        if sys.stdout.isatty():
-            os.write(1,b"\x1b[?1000h\x1b[?1002h\x1b[?1006h")
-            mouse=True
-    except OSError:
-        pass
+    if sys.stdout.isatty():
+        mouse=True
+        mouse_mode(True)
     ctl.tick()
     draw(screen,ctl,styles)
     try:
@@ -681,19 +694,22 @@ def view(screen,kind,read_key,back,ctl=None):
                 except Exception:
                     pass
             if ctl.external:
+                if mouse:
+                    mouse_mode(False)
                 curses.def_prog_mode()
                 curses.endwin()
                 try:
                     ctl.run_external()
+                except Exception as exc:
+                    ctl.message=(f"{type(exc).__name__}: {exc}",True)
                 finally:
                     curses.reset_prog_mode()
                     screen.refresh()
+                    if mouse:
+                        mouse_mode(True)
             if got or key is not None:
                 draw(screen,ctl,styles)
     finally:
         if mouse:
-            try:
-                os.write(1,b"\x1b[?1006l\x1b[?1002l\x1b[?1000l")
-            except OSError:
-                pass
+            mouse_mode(False)
         ctl.close()

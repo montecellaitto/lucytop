@@ -202,6 +202,21 @@ def mask(value):
     return value
 
 
+def mask_text(text):
+    """Mask multi-line text line by line, keeping its line breaks. Returns (masked, redacted): redacted is True
+    when a secret rule changed something (a tab or control character turning into a space does not count)."""
+    out, hit = [], False
+    for line in text.split("\n"):
+        pieces = []
+        for piece in line.split("\t"):  # tabs are kept too
+            plain = "".join(ch if ch.isprintable() else " " for ch in piece)
+            clean = _clean(piece)
+            hit = hit or clean != plain
+            pieces.append(clean)
+        out.append("\t".join(pieces))
+    return "\n".join(out), hit
+
+
 def write(db, host, job, rows, interval, error=None, source="collector"):
     rows_json, extra_json = encode(rows)
     rows_json = json.dumps(mask(json.loads(rows_json)))

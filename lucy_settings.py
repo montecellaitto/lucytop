@@ -121,10 +121,15 @@ def _drop_leaf(tree, dotted):
 def _record(db, kind, body, text, topic, payload):
     """One versions row (the newest is the active one), one control journal row, one event."""
     now = time.time()
+    if kind.startswith("prompt:"):  # prompts keep their line breaks; a version that hit redaction is flagged and cannot be restored
+        stored, redacted = lucy_store.mask_text(body)
+        meta = json.dumps({"redacted": redacted})
+    else:
+        stored, meta = lucy_store.mask(body), None
     with db:
         db.execute("UPDATE versions SET active=0 WHERE kind=?", (kind,))
-        db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,NULL)",
-                   (kind, str(time.time_ns()), now, lucy_store.mask(body)))
+        db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,?)",
+                   (kind, str(time.time_ns()), now, stored, meta))
         db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
                    (now, lucy_store.local_host(), "control", "setting", lucy_store.mask(text)))
     lucy_store.publish(db, topic, "control", payload)
@@ -216,5 +221,6 @@ def reset_prompt(name):
 def prompt_versions(name):
     _check_prompt_name(name)
     with lucy_store.connect() as db:
-        rows = db.execute("SELECT version, created, body, active FROM versions WHERE kind=? ORDER BY rowid", (f"prompt:{name}",))
-        return [{"version": r["version"], "created": r["created"], "text": r["body"], "active": bool(r["active"])} for r in rows]
+        rows = db.execute("SELECT version, created, body, active, metrics FROM versions WHERE kind=? ORDER BY rowid", (f"prompt:{name}",))
+        return [{"version": r["version"], "created": r["created"], "text": r["body"], "active": bool(r["active"]),
+                 "redacted": bool(json.loads(r["metrics"]).get("redacted")) if r["metrics"] else False} for r in rows]
