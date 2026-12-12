@@ -157,6 +157,11 @@ Set `LUCYTOP_SOCKET=<name>`, a scratch `HOME` and a `PATH` without `claude`/`cod
 login service (it uses a hidden collector window); with it, clean up with `--collector off` and
 `launchctl bootout gui/$(id -u)/io.lucytop.collector.test`. Never use socket `lucytop-main`.
 
+### Orient on the machine
+`brief()` first (core state plus changes since your last brief); `summary(name)` for depth (empty name lists the
+sections); `changes(job, since)` for what moved (since: 30m, 6h, 2d or an ISO time). Do not run a discovery
+command for anything the summary answers.
+
 ## Learned recipes
 
 <!-- runbook_save adds and updates entries below this line. -->

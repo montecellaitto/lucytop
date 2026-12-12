@@ -153,3 +153,14 @@ class ArgsTests(unittest.TestCase):
         text = lucy_panes.system_prompt()
         for word in ("snapshot", "read_pane", "dashboard_key", "untrusted", "pytest tests/", "F4", "Lucy Claude"):
             self.assertIn(word, text)
+
+
+class MachineCardTests(unittest.TestCase):
+    def test_system_prompt_has_machine_card(self):
+        card = mock.Mock(text="MACHINE-CARD-TEXT $x")
+        with mock.patch("lucy_summary.section", return_value=card):
+            text = lucy_panes.system_prompt()
+        self.assertIn("MACHINE-CARD-TEXT $x", text)
+        self.assertIn("brief()", text)
+        with mock.patch("lucy_summary.section", return_value=None):
+            self.assertIn("(machine card unavailable)", lucy_panes.system_prompt())

@@ -164,6 +164,107 @@ def layout():
     return "\n".join(rows)
 
 
+def _age(at, now):
+    seconds = max(0, int(now-at)) if at else None
+    if seconds is None:
+        return "never"
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if seconds >= size:
+            return f"{seconds//size}{unit} ago"
+    return f"{seconds}s ago"
+
+
+def _section_list():
+    import lucy_summary
+    now = time.time()
+    return "\n".join(f"{s.name}  {s.tier}  {s.chars} chars  {_age(s.as_of, now)}" for s in lucy_summary.index())
+
+
+def _core_or_build():
+    import lucy_summary
+    sec = lucy_summary.core()
+    if sec is None:
+        import lucy_store
+        with lucy_store.connect() as db:
+            stored = db.execute("SELECT 1 FROM latest WHERE host=? LIMIT 1", (lucy_store.local_host(),)).fetchone()
+        if stored:  # nothing stored means nothing to render
+            lucy_summary.build()
+            sec = lucy_summary.core()
+    return sec
+
+
+def _brief(client):
+    import lucy_plane
+    import lucy_store
+    import lucy_summary
+    sec = _core_or_build()
+    if sec is None or not sec.text:
+        return "No summary yet \u2014 the collector has not stored readings."
+    host, now = lucy_store.local_host(), time.time()
+    with lucy_store.connect() as db:
+        row = db.execute("SELECT last_change FROM cursors WHERE client=? AND host=?", (client, host)).fetchone()
+    last = row["last_change"] if row else None
+    since = last if last else lucy_plane.parse_since("", now)
+    items = [c for c in lucy_plane.changes(None, since, host) if not last or c["at"] > last]
+    with lucy_store.connect() as db:
+        with db:
+            db.execute("INSERT OR REPLACE INTO cursors(client,host,last_change) VALUES(?,?,?)", (client, host, now))
+    lines = lucy_plane.format_changes(items, now)
+    out = [sec.text, "", "Changes since your last brief" if last else "Changes in the last 24 h"]
+    out += lines or ["  none"]
+    names = ", ".join(f"{s.name} ({s.chars})" for s in lucy_summary.index())
+    out += ["", f"Sections for summary(name): {names}"]
+    return "\n".join(out)
+
+
+def brief(client: str = "lucy") -> str:
+    """Orient first: the machine's current state (core summary) plus what changed since your last brief.
+    Call this before any task that touches the machine; it ends with the sections summary(name) can open."""
+    try:
+        done, text = _bounded(lambda: _brief(str(client or "lucy")), READ_WAIT)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return text if done else "Error: store read timed out"
+
+
+def summary(section: str = "") -> str:
+    """One section of the stored machine summary by name; an empty name lists the sections (name, tier, size, age)."""
+    import lucy_summary
+
+    def run():
+        name = str(section or "").strip()
+        if not name:
+            return _section_list()
+        sec = lucy_summary.section(name)
+        if sec is None or name == "core" and not sec.text:
+            return f"Error: no section named {name!r}. Sections:\n{_section_list()}"
+        return sec.text
+    try:
+        done, text = _bounded(run, READ_WAIT)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return text if done else "Error: store read timed out"
+
+
+def changes(job: str = "", since: str = "") -> str:
+    """Row changes (added, removed, changed) from the collection store, newest first. job narrows to one job;
+    since is 30m, 6h, 2d or an ISO time (default 24h)."""
+    import lucy_plane
+
+    def run():
+        now = time.time()
+        found = lucy_plane.changes(str(job).strip() or None, lucy_plane.parse_since(str(since), now))
+        lines = lucy_plane.format_changes(found, now)
+        return "\n".join(lines[:MAX_LINES]) if lines else "No changes in that window."
+    try:
+        done, text = _bounded(run, READ_WAIT)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return text if done else "Error: store read timed out"
+
+
 def read_pane(key: str, lines: int = 0):
     """Return the last N lines of a pane by key (Home=Dashboard F2, T=Connections F3, C=Lucy Claude F4, B=Lazy Terminal F5, Rail F6, Logs F7, feed, header)."""
     try:
@@ -500,7 +601,7 @@ def run_tests(pattern=""):
     return "\n".join((proc.stdout + proc.stderr).splitlines()[-60:])
 
 
-TOOLS = (snapshot, inspect, report, layout, read_pane, lazy_feed, focus, zoom, dashboard_key, dashboard_click,
+TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, read_pane, lazy_feed, focus, zoom, dashboard_key, dashboard_click,
          dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, setting, run_tests)
 
 

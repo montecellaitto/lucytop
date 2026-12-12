@@ -377,3 +377,87 @@ class McpPlaneTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class McpSummaryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for p in (mock.patch.dict(os.environ, HOME=tmp.name), mock.patch.object(store, "local_host", lambda: "sumhost")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def seed(self, rows=(("a", "1"),), job="services"):
+        with store.connect() as db:
+            store.write(db, "sumhost", job, list(rows), 30, kind="state")
+
+    def test_brief_without_store_says_so(self):
+        self.assertTrue(lucy_mcp.brief().startswith("No summary yet"))
+
+    def test_brief_builds_when_missing(self):
+        import lucy_summary
+        job = next(j for s in lucy_summary.load_spec()["sections"] for j in (s.get("jobs") or []))
+        self.seed([("row-one", "value-one")], job)
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM documents").fetchone()[0], 0)
+        text = lucy_mcp.brief()
+        self.assertIn("row-one", text)
+        self.assertIn("Sections for summary(name)", text)
+
+    def test_brief_advances_cursor(self):
+        import lucy_summary
+        job = next(j for s in lucy_summary.load_spec()["sections"] for j in (s.get("jobs") or []))
+        self.seed([("first-row", "1")], job)
+        first = lucy_mcp.brief()
+        self.assertIn("first-row", first)
+        self.assertIn("Changes in the last 24 h", first)
+        time.sleep(0.02)
+        self.seed([("first-row", "1"), ("second-row", "2")], job)
+        second = lucy_mcp.brief()
+        self.assertIn("Changes since your last brief", second)
+        tail = second.split("Changes since your last brief")[1]
+        self.assertIn("second-row", tail)
+        self.assertNotIn("first-row", tail.split("Sections for")[0].replace("second-row", ""))
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM cursors WHERE client='lucy'").fetchone()[0], 1)
+        third = lucy_mcp.brief().split("Changes since your last brief")[1]
+        self.assertIn("none", third)
+
+    def test_brief_under_200ms(self):
+        import lucy_summary
+        for s in lucy_summary.load_spec()["sections"]:
+            for job in s.get("jobs") or []:
+                self.seed([(f"{job} {i}", "x"*40) for i in range(30)], job)
+        lucy_summary.build()
+        start = time.perf_counter()
+        text = lucy_mcp.brief()
+        self.assertLess(time.perf_counter()-start, 0.2)
+        self.assertNotIn("No summary yet", text)
+
+    def test_summary_lists_and_unknown(self):
+        import lucy_summary
+        job = next(j for s in lucy_summary.load_spec()["sections"] for j in (s.get("jobs") or []))
+        self.seed([("r", "v")], job)
+        lucy_summary.build()
+        listing = lucy_mcp.summary()
+        name = listing.splitlines()[0].split()[0]
+        self.assertIn("chars", listing)
+        self.assertTrue(lucy_mcp.summary(name))
+        bad = lucy_mcp.summary("nope")
+        self.assertTrue(bad.startswith("Error:"))
+        self.assertIn(name, bad)
+
+    def test_changes_tool_since(self):
+        self.seed([("one", "1")])
+        time.sleep(0.02)
+        self.seed([("one", "2")])
+        out = lucy_mcp.changes("services", "1h")
+        self.assertIn("one", out)
+        self.assertEqual(lucy_mcp.changes("nojob", "1h"), "No changes in that window.")
+        self.assertTrue(lucy_mcp.changes("", "bogus").startswith("Error:"))
+
+    def test_new_tools_allowed(self):
+        import lucy_panes
+        for name in ("brief", "summary", "changes"):
+            self.assertIn("mcp__lucytop__"+name, lucy_panes.ALLOWED)
+            self.assertIn(name, [t.__name__ for t in lucy_mcp.TOOLS])
