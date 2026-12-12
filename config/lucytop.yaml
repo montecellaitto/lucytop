@@ -106,6 +106,8 @@ collector:
   stale_factor: 2             # a reading older than stale_factor x interval is stale
   alive_age: 15               # a collector heartbeat newer than this many seconds counts as alive
   start_grace: 5              # seconds a reader waits for a collector before starting one
+  service_grace: 60           # seconds readers wait on a login service that is loaded but not beating yet before starting their own collector
+  idle_ttls: 3                # a non-service collector leaves after this many demand_ttl with no live viewer demand
   lock_retry: 5               # seconds the login service waits between tries for a lock another collector holds
   call_timeout: 5             # seconds LucyTop allows each launchctl/systemctl call when it ensures the collector
   busy_timeout_ms: 2000

@@ -1,10 +1,13 @@
 import os
 import tempfile
 import threading
+import time
+import types
 import unittest
 from unittest.mock import patch
 
 import lucy_collector as collector
+import lucy_config
 import lucy_store as store
 
 HOST = "testhost"
@@ -180,6 +183,66 @@ class CollectorTests(unittest.TestCase):
         with patch.object(collector, "Collector", Fake):
             self.assertEqual(collector.main(["run", "--scope", "service"], sleep=lambda s: held.close(), tries=3), 0)
         self.assertEqual(ran, ["service"])
+
+    def test_viewer_collector_lives_only_while_demand_does(self):
+        """Off with LucyTop open, then LucyTop exits: the viewers' demand expires and a non-service collector leaves."""
+        ttl = float(lucy_config.get("collector.demand_ttl"))
+        for scope in ("all", "interactive", "service"):
+            self.clock.t = time.time()
+            c = self.make({"storage": (lambda: [("s", "1")], 15)}, scope)
+            with store.connect() as db:
+                store.want(db, "home", HOST, ["storage"], ttl)
+            c.step()
+            self.assertFalse(c.idle(), scope)
+            self.clock.t += 3*ttl-1  # demand expired at +ttl; still inside 3 x demand_ttl of the last live demand
+            c.step()
+            self.assertFalse(c.idle(), scope)
+            self.clock.t += 2
+            c.step()
+            self.assertEqual(c.idle(), scope != "service", scope)
+
+    def test_idle_viewer_collector_run_returns(self):
+        c = self.make({"storage": (lambda: [("s", "1")], 15)})
+        self.clock.t += 3*float(lucy_config.get("collector.demand_ttl"))+1
+        stop = threading.Event()
+        self.addCleanup(stop.set)
+        runner = threading.Thread(target=c.run, args=(stop,), daemon=True)
+        runner.start()
+        runner.join(3)
+        self.assertFalse(runner.is_alive())
+
+    def test_spawned_collector_yields_to_waiting_service(self):
+        """A viewer-spawned `all` collector wins the lock, the viewers stop, and the waiting service takes over."""
+        get, real, ran = lucy_config.get, collector.Collector, []
+
+        def short(key, *a):
+            return .2 if key == "collector.demand_ttl" else get(key, *a)
+
+        def factory(host, jobs, scope):
+            if scope == "service":
+                ran.append("service")
+                return types.SimpleNamespace(run=lambda stop: None)
+            return real(host, jobs, scope)
+        jobs = {"storage": (lambda: [("s", "1")], 15)}
+        with patch.object(lucy_config, "get", short), patch.object(collector, "Collector", factory), \
+             patch.object(collector, "default_jobs", lambda scope="all": jobs):
+            viewer = threading.Thread(target=collector.main, args=(["run", "--scope", "all"],), daemon=True)
+            viewer.start()
+            for _ in range(60):
+                with store.connect() as db:
+                    if store.alive(db, store.local_host(), 60, "all"):
+                        break
+                time.sleep(.05)
+            pauses = []
+            service = threading.Thread(target=collector.main, args=(["run", "--scope", "service"],),
+                                       kwargs={"sleep": lambda s: pauses.append(s) or time.sleep(.1), "tries": 100}, daemon=True)
+            service.start()
+            viewer.join(5)
+            service.join(5)
+        self.assertFalse(viewer.is_alive())
+        self.assertFalse(service.is_alive())
+        self.assertEqual(ran, ["service"])
+        self.assertGreater(len(pauses), 0)
 
     def test_collect_once_writes_and_returns(self):
         jobs = {"storage": (lambda: [("s", "1")], 15)}

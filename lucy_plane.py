@@ -14,10 +14,27 @@ RESPAWN_EVERY = 30    # seconds between collector start attempts
 
 
 def spawn_collector(scope="all"):
-    """Start a detached collector; it outlives this reader."""
+    """Start the viewers' collector in LucyTop's hidden tmux `collector` window (the ensure_collector path, so it ends
+    with LucyTop); with no LucyTop session, a detached one. Either way it leaves once no viewer's demand is live."""
     import lucy_service
+    try:
+        import lucytop
+        lucytop.collector_window(lucytop.main_call, scope)
+        return
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        pass
     subprocess.Popen(lucy_service.argv(scope), start_new_session=True, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _spawn_check(force):
+    """On the pool: wait for a login service that is loaded but not beating yet (a cold start); else start one."""
+    import lucy_service
+    status = lucy_service.status()  # launchctl bounded by collector.call_timeout
+    if not force and status.get("loaded") and not status.get("disabled") and not status.get("alive"):
+        return "waiting"
+    spawn_collector()
+    return "spawned"
 
 
 class _Due:
@@ -50,7 +67,8 @@ class StoreSamples:
         self.began = clock()
         self.last_read = self.last_want = self.last_spawn = float("-inf")
         self.alive = False
-        self.pending = None
+        self.pending = self.spawning = None
+        self.service_wait = None  # clock time the viewers began waiting on a loaded login service
 
     def refresh(self):
         self.pool.submit(self._refresh)
@@ -95,14 +113,23 @@ class StoreSamples:
             if want:
                 self.last_want = now
             self.pending = self.pool.submit(self._cycle, want, {j.__name__: at for j, at in self.collected.items()})
-        if self.alive:
-            self.began = now
-        elif now-self.began >= float(lucy_config.get("collector.start_grace")) and now >= self.last_spawn+RESPAWN_EVERY:
-            self.last_spawn = now
+        if self.spawning is not None and self.spawning.done():
+            task, self.spawning = self.spawning, None
             try:
-                spawn_collector()
-            except OSError:
-                pass
+                verdict = task.result()
+            except Exception:
+                verdict = None
+            if verdict == "waiting":
+                self.service_wait = self.last_spawn if self.service_wait is None else self.service_wait
+            else:
+                self.service_wait = None
+        if self.alive:
+            self.began, self.service_wait = now, None
+        elif (self.spawning is None and now-self.began >= float(lucy_config.get("collector.start_grace"))
+              and now >= self.last_spawn+RESPAWN_EVERY):
+            self.last_spawn = now
+            force = self.service_wait is not None and now-self.service_wait >= float(lucy_config.get("collector.service_grace"))
+            self.spawning = self.pool.submit(_spawn_check, force)
 
     def rows(self, *jobs):
         return [row for job in jobs for row in self.values.get(job, [(job.__name__, "Sampling…")])]

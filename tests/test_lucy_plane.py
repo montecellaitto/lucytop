@@ -37,6 +37,11 @@ class PlaneTests(unittest.TestCase):
         self.spawn = patch.object(lucy_plane, "spawn_collector")
         self.spawned = self.spawn.start()
         self.addCleanup(self.spawn.stop)
+        import lucy_service
+        self.service = {"installed": False, "loaded": False, "alive": False, "beat_age": None, "disabled": False}
+        p = patch.object(lucy_service, "status", lambda *a, **k: dict(self.service))
+        p.start()
+        self.addCleanup(p.stop)
         self.clock = Clock()
 
     def seed(self, name="cpu", rows=(("CPU", "5%"),), interval=2):
@@ -51,8 +56,7 @@ class PlaneTests(unittest.TestCase):
     def sync(self, s):
         """Tick, let the pooled store cycle finish, tick again to swap its result in."""
         s.tick()
-        if s.pending is not None:
-            wait([s.pending])
+        wait([f for f in (s.pending, s.spawning) if f is not None])
         s.tick()
 
     def test_store_samples_rows_match_store(self):
@@ -91,6 +95,65 @@ class PlaneTests(unittest.TestCase):
         self.clock.t += 30
         self.sync(s)
         self.assertEqual(self.spawned.call_count, 2)
+
+    def test_no_spawn_while_service_loaded_but_not_yet_alive(self):
+        """A cold-starting login service (loaded, no heartbeat yet) is waited for, not raced by a viewer's collector."""
+        self.service.update(installed=True, loaded=True)
+        get = lucy_config.get
+        with patch.object(lucy_config, "get", lambda k, *a: 1000 if k == "collector.service_grace" else get(k, *a)):
+            s = self.make()
+            self.sync(s)
+            for _ in range(3):
+                self.clock.t += lucy_config.get("collector.start_grace") + 31
+                self.sync(s)
+            self.spawned.assert_not_called()
+            self.service["disabled"] = True  # turned off: the viewers start their own collector
+            self.clock.t += 31
+            self.sync(s)
+        self.assertEqual(self.spawned.call_count, 1)
+
+    def test_service_that_never_beats_is_waited_for_only_so_long(self):
+        self.service.update(installed=True, loaded=True)
+        s = self.make()
+        self.sync(s)
+        self.clock.t += lucy_config.get("collector.start_grace") + 1
+        self.sync(s)
+        self.spawned.assert_not_called()
+        self.clock.t += lucy_config.get("collector.service_grace") + 31
+        self.sync(s)
+        self.assertEqual(self.spawned.call_count, 1)
+
+    def test_spawn_check_runs_off_the_curses_thread(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        import lucy_service
+        s = self.make()
+        self.sync(s)
+        self.clock.t += lucy_config.get("collector.start_grace") + 1
+        with patch.object(lucy_service, "status", lambda *a, **k: gate.wait(5) and dict(self.service)):
+            t0 = time.monotonic()
+            for _ in range(3):
+                s.tick()
+                self.clock.t += 31
+            self.assertLess(time.monotonic()-t0, .1)
+            gate.set()
+            wait([s.spawning])
+        self.assertEqual(self.spawned.call_count, 1)  # one check in flight at a time: no pile-up
+
+    def test_spawn_collector_uses_the_tmux_collector_window(self):
+        self.spawn.stop()
+        import lucytop
+        calls = []
+        with patch.object(lucytop, "collector_window", lambda call, scope: calls.append((call, scope))), \
+             patch.object(lucy_plane.subprocess, "Popen") as popen:
+            lucy_plane.spawn_collector()
+        self.assertEqual(calls, [(lucytop.main_call, "all")])
+        popen.assert_not_called()
+        with patch.object(lucytop, "collector_window", side_effect=RuntimeError("tmux list-windows — no server")), \
+             patch.object(lucy_plane.subprocess, "Popen") as popen:
+            lucy_plane.spawn_collector()  # no LucyTop session (a standalone viewer): a detached collector that leaves with its demand
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        self.spawn.start()
 
     def test_no_spawn_when_alive(self):
         with store.connect() as db:

@@ -69,6 +69,7 @@ class Collector:
         self.exit_seen = {}
         self.restored = False
         self.db = self.ident = None
+        self.demand_seen = clock()
 
     def _connect(self):
         """The collector keeps one connection: opening one (and the WAL checkpoint when the last one closes) every 0.5 s
@@ -89,6 +90,11 @@ class Collector:
         if self.db is not None:
             self.db, db = None, self.db
             db.close()
+
+    def idle(self):
+        """A viewer's collector (any scope but the login service) lives only while some viewer's demand does."""
+        quiet = float(lucy_config.get("collector.idle_ttls"))*float(lucy_config.get("collector.demand_ttl"))
+        return self.scope != "service" and self.clock()-self.demand_seen > quiet
 
     def _interval(self, name, watched):
         period = self.jobs[name][1]
@@ -136,6 +142,8 @@ class Collector:
             self._restore(db)
         store.beat(db, self.host, os.getpid(), self.scope)
         watched = store.wanted(db, self.host, now)
+        if watched:
+            self.demand_seen = now
         if store.take_refresh(db, self.host):
             self.last.clear()
         results = self._harvest(now, watched)
@@ -167,6 +175,9 @@ class Collector:
                 self.step()
             except Exception as exc:
                 print(f"collector step failed: {exc}", file=sys.stderr)
+            if self.idle():
+                print(f"collector ({self.scope}) leaving: no viewer demand", file=sys.stderr)
+                break
             stop.wait(.5)
         self.close()
         self.pool.shutdown(wait=False, cancel_futures=True)
