@@ -231,12 +231,11 @@ def test_broken_prompt_override_falls_back():
     base = lucy_config.prompt_layers("lazy_agent")["base"]
     path = lucy_config.data_dir()/"prompts"/"lazy_agent.md"
     path.parent.mkdir(parents=True)
-    path.write_text("::bad")
-    values = dict(checks="C", checks_per_round=1, rounds=2, checks_total=3, lazy_context=4)
+    path.write_text("---\nbad: [\n---\nx")
     with redirect_stderr(io.StringIO()) as err:
-        assert lucy_config.prompt("lazy_agent", **values) == lucy_config.prompt("lazy_agent", **values)
+        assert lucy_config.prompt_layers("lazy_agent")["effective"] == base
         assert "lazy_agent" in err.getvalue()
-    path.write_text("text: 'no placeholders'\n")
+    path.write_text("no placeholders\n")
     with redirect_stderr(io.StringIO()):
         assert lucy_config.prompt_layers("lazy_agent")["effective"] == base
 

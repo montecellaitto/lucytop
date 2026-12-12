@@ -70,7 +70,40 @@ def test_set_prompt_writes_md():
     base = lucy_config.prompt_layers("lazy_intent")["base"]
     lucy_settings.set_prompt("lazy_intent", base+"\nextra")
     path = lucy_config.data_dir()/"prompts"/"lazy_intent.md"
-    assert path.read_text(encoding="utf-8") == base+"\nextra\n"
+    assert path.read_text(encoding="utf-8") == "---\n---\n"+base+"\nextra\n"
+    assert (path.stat().st_mode & 0o777) == 0o600
     assert lucy_config.prompt_layers("lazy_intent")["yours"] == base+"\nextra"
     lucy_settings.reset_prompt("lazy_intent")
     assert not path.exists()
+
+
+def test_override_starting_with_rule_round_trips():
+    # lazy_intent has no placeholders, so any text is allowed
+    text = "---\nA\n---\nB"
+    lucy_settings.set_prompt("lazy_intent", text)
+    assert lucy_config.prompt_layers("lazy_intent")["yours"] == text
+    lucy_settings.set_prompt("lazy_intent", "---\nunclosed")
+    assert lucy_config.prompt_layers("lazy_intent")["yours"] == "---\nunclosed"
+
+
+def test_override_crlf_round_trips():
+    text = "one\r\ntwo\r\n"
+    lucy_settings.set_prompt("lazy_intent", text)
+    assert lucy_config.prompt_layers("lazy_intent")["effective"] == text
+
+
+def test_failed_migration_leaves_no_md(monkeypatch):
+    folder = lucy_config.data_dir()/"prompts"
+    folder.mkdir(parents=True)
+    (folder/"lazy_intent.yaml").write_text(yaml.safe_dump({"text": "mine"}), encoding="utf-8")
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+    base = lucy_config.read_prompt_file(lucy_config.ROOT/"config"/"prompts"/"lazy_intent.md")[1]
+    with monkeypatch.context() as m:
+        m.setattr(lucy_config.os, "replace", boom)
+        assert lucy_config.prompt_layers("lazy_intent")["effective"] == base
+    assert not (folder/"lazy_intent.md").exists()
+    assert (folder/"lazy_intent.yaml").exists()
+    assert not [p for p in folder.iterdir() if p.name.endswith(".tmp")]
+    assert lucy_config.prompt_layers("lazy_intent")["effective"] == "mine"

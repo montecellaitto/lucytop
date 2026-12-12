@@ -6,6 +6,7 @@ import re
 import shutil
 import string
 import sys
+import threading
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -326,7 +327,7 @@ def tmux_socket():
 def read_prompt_file(path):
     """(front matter dict, body) of a prompt .md file. The front matter between leading --- lines is optional;
     the body is the rest with one trailing newline removed. Raises ValueError on bad front matter."""
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", newline="") as f:  # byte-exact: no newline translation
         raw = f.read()
     meta = {}
     if raw.startswith("---\n"):
@@ -345,8 +346,32 @@ def read_prompt_file(path):
     return meta, raw[:-1] if raw.endswith("\n") else raw
 
 
-def _migrate_prompt_yaml(folder, name):
+def write_private(path, text):
+    """Atomic, owner-only write (0600 file in a 0700 data folder); text is written byte-exact."""
+    from lazy_baseline import private
+    data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)  # the store insists on a private folder
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    private(path)
+
+
+def prompt_file_text(body):
+    """An override file: an empty front matter block, then the body, so any body round-trips exactly."""
+    return "---\n---\n"+body+"\n"
+
+
+def migrate_prompt_override(name):
     """A <name>.yaml override with no .md beside it becomes <name>.md; the old file is kept as .yaml.migrated."""
+    folder = data_dir()/"prompts"
     old, new = folder/f"{name}.yaml", folder/f"{name}.md"
     if not old.exists() or new.exists():
         return
@@ -355,8 +380,7 @@ def _migrate_prompt_yaml(folder, name):
             text = (yaml.safe_load(f) or {})["text"]
         if not isinstance(text, str):
             raise ValueError("text must be a string")
-        new.write_text(text+"\n", encoding="utf-8")
-        os.chmod(new, 0o600)
+        write_private(new, prompt_file_text(text))
         os.replace(old, folder/f"{name}.yaml.migrated")
     except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError, UnicodeDecodeError) as exc:
         warn(f"ignoring prompt override {old}: {exc!r}"[:300])
@@ -376,7 +400,7 @@ def prompt_layers(name):
     text = read_prompt_file(ROOT/"config"/"prompts"/f"{name}.md")[1]
     yours = None
     folder = data_dir()/"prompts"
-    _migrate_prompt_yaml(folder, name)
+    migrate_prompt_override(name)
     path = folder/f"{name}.md"
     if path.exists():
         try:

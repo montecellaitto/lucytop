@@ -4,7 +4,6 @@ to the repo's config/. Prompt text is data: it is only ever substituted into a t
 import copy
 import json
 import os
-import threading
 import string
 import time
 
@@ -12,7 +11,6 @@ import yaml
 
 import lucy_config
 import lucy_store
-from lazy_baseline import private
 
 MAX_PROMPT_CHARS = 20000
 
@@ -75,19 +73,7 @@ def validate(key, value):
 
 def _write(path, text):
     """Atomic, owner-only."""
-    lucy_config.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)  # the store insists on a private folder
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
-    private(path)
+    lucy_config.write_private(path, text)
 
 
 def _store(overrides):
@@ -330,14 +316,14 @@ def set_prompt(name, text):
         missing, extra = sorted(set(want)-set(got)), sorted(set(got)-set(want))
         raise ValueError("placeholders must stay the same"+(f"; missing: {', '.join('$'+m for m in missing)}" if missing else "")
                          + (f"; unknown: {', '.join('$'+m for m in extra)}" if extra else ""))
-    _write(lucy_config.data_dir()/"prompts"/f"{name}.md", text+"\n")
+    _write(lucy_config.data_dir()/"prompts"/f"{name}.md", lucy_config.prompt_file_text(text))
     with lucy_store.connect() as db:
         _record(db, f"prompt:{name}", text, f"prompt {name} changed", "settings.changed", {"key": f"prompt:{name}", "chars": len(text)})
 
 
 def reset_prompt(name):
     _check_prompt_name(name)
-    lucy_config._migrate_prompt_yaml(lucy_config.data_dir()/"prompts", name)
+    lucy_config.migrate_prompt_override(name)
     path = lucy_config.data_dir()/"prompts"/f"{name}.md"
     if not path.exists():
         return
