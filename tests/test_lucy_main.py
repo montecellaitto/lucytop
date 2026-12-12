@@ -1,3 +1,4 @@
+import time
 import unittest
 import pytest
 from unittest.mock import patch
@@ -313,7 +314,7 @@ class EnsureCollectorTests(unittest.TestCase):
              patch.object(lucy_service,"status",return_value=down):
             self.assertEqual(app.ensure_collector(self.call),"window")
         self.assertEqual([a for a in self.calls if a[0]=="new-window"],
-                         [("new-window","-d","-t","main:","-n","collector",*lucy_service.argv("all"))])
+                         [("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector",*lucy_service.argv("all"))])
 
     def test_failed_install_falls_back_to_window(self):
         import lucy_service
@@ -322,7 +323,7 @@ class EnsureCollectorTests(unittest.TestCase):
             self.assertEqual(app.ensure_collector(self.call),"window")
         install.assert_called_once()
         made=[a for a in self.calls if a[0]=="new-window"]
-        self.assertEqual(made,[("new-window","-d","-t","main:","-n","collector",*lucy_service.argv("all"))])
+        self.assertEqual(made,[("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector",*lucy_service.argv("all"))])
 
     def test_ensure_collector_window_when_disabled(self):
         import lucy_service
@@ -330,14 +331,14 @@ class EnsureCollectorTests(unittest.TestCase):
         with patch.object(lucy_service,"install") as install:
             self.assertEqual(app.ensure_collector(self.call),"window")
             made=[a for a in self.calls if a[0]=="new-window"]
-            self.assertEqual(made,[("new-window","-d","-t","main:","-n","collector",*lucy_service.argv("all"))])
-            self.windows="LucyTop 0\ncollector 0"
+            self.assertEqual(made,[("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector",*lucy_service.argv("all"))])
+            self.windows="@1 LucyTop 0\n@2 collector 0"
             self.calls.clear()
             self.assertEqual(app.ensure_collector(self.call),"window")
             self.assertFalse(any(a[0] in ("new-window","respawn-window") for a in self.calls))
-            self.windows="LucyTop 0\ncollector 1"
+            self.windows="@1 LucyTop 0\n@2 collector 1"
             self.assertEqual(app.ensure_collector(self.call),"window")
-            self.assertIn(("respawn-window","-t","main:collector"),self.calls)
+            self.assertIn(("respawn-window","-t","@2"),self.calls)
         install.assert_not_called()
 
     def test_interactive_window_with_service(self):
@@ -346,7 +347,7 @@ class EnsureCollectorTests(unittest.TestCase):
              patch.object(lucy_service,"status",return_value={"installed":True,"loaded":True}):
             self.assertEqual(app.ensure_collector(self.call),"service")
         made=[a for a in self.calls if a[0]=="new-window"]
-        self.assertEqual(made,[("new-window","-d","-t","main:","-n","collector-interactive",*lucy_service.argv("interactive"))])
+        self.assertEqual(made,[("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector-interactive",*lucy_service.argv("interactive"))])
 
     def test_scratch_socket_without_test_label_never_installs(self):
         import os, lucy_service
@@ -356,7 +357,7 @@ class EnsureCollectorTests(unittest.TestCase):
             self.assertEqual(app.ensure_collector(self.call),"window")
         install.assert_not_called()
         self.assertEqual([a for a in self.calls if a[0]=="new-window"],
-                         [("new-window","-d","-t","main:","-n","collector",*lucy_service.argv("all"))])
+                         [("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector",*lucy_service.argv("all"))])
         with patch.dict(os.environ,LUCYTOP_SOCKET="lucyscratch",LUCYTOP_COLLECTOR_LABEL="io.lucytop.collector.test"), \
              patch.object(lucy_service,"install",return_value="Installed x") as install, \
              patch.object(lucy_service,"status",return_value={"installed":False}):
@@ -506,6 +507,33 @@ class ControlWindowTests(unittest.TestCase):
             for t in runs:
                 t.join(10)
         self.assertEqual([n for _,n in windows].count("Control"),1)
+
+    def test_concurrent_collector_window_makes_one_window(self):
+        import threading
+        windows=[("@1","LucyTop","0")]
+        calls=[]
+        def call(*args):
+            calls.append(args)
+            if args[0]=="list-windows":
+                time.sleep(.05)
+                return "\n".join(" ".join(w) for w in windows)
+            if args[0]=="new-window":
+                time.sleep(.05)
+                windows.append((f"@{len(windows)+1}",args[args.index("-n")+1],"0"))
+                return windows[-1][0]
+            if args[0]=="kill-window":
+                windows[:]=[w for w in windows if w[0]!=args[-1]]
+            return ""
+        runs=[threading.Thread(target=app.collector_window,args=(call,"all")) for _ in range(3)]
+        for t in runs:
+            t.start()
+        for t in runs:
+            t.join(10)
+        self.assertEqual([n for _,n,_ in windows].count("collector"),1)
+        windows.append(("@9","collector","1"))
+        app.collector_window(call,"all")
+        self.assertEqual([n for _,n,_ in windows].count("collector"),1)
+        self.assertIn(("kill-window","-t","@9"),calls)
 
     def test_extra_control_windows_are_killed_by_id(self):
         windows=[("@1","LucyTop"),("@5","Control"),("@6","Control")]

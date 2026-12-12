@@ -161,15 +161,40 @@ def timed_run(cmd,**kw):
 
 
 def collector_window(call,scope):
+    """One tmux window per collector scope. Home and Rail can both call this at once, so a lock in the data folder
+    (bounded by ui.control.lock_wait) serializes list/new; the window is targeted and extras are killed by #{window_id}."""
+    import fcntl
+    root=lucy_config.data_dir()
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with open(root/"collector-window.lock","a+") as handle:
+        deadline=time.monotonic()+float(lucy_config.get("ui.control.lock_wait"))
+        while True:
+            try:
+                fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic()>=deadline:
+                    raise RuntimeError("collector window: another start holds collector-window.lock")
+                time.sleep(.05)
+        _collector_window(call,scope)
+
+
+def _collector_window(call,scope):
     import lucy_service
     name="collector" if scope=="all" else "collector-"+scope
-    for line in call("list-windows","-t","main","-F","#{window_name} #{pane_dead}").splitlines():
-        got,_,dead=line.rpartition(" ")
+    found=[]
+    for line in call("list-windows","-t","main","-F","#{window_id} #{window_name} #{pane_dead}").splitlines():
+        ident,_,rest=line.partition(" ")
+        got,_,dead=rest.rpartition(" ")
         if got==name:
-            if dead=="1":
-                call("respawn-window","-t","main:"+name)
-            return
-    call("new-window","-d","-t","main:","-n",name,*lucy_service.argv(scope))
+            found.append((ident,dead))
+    for extra,_ in found[1:]:
+        call("kill-window","-t",extra)
+    if found:
+        if found[0][1]=="1":
+            call("respawn-window","-t",found[0][0])
+        return
+    call("new-window","-d","-P","-F","#{window_id}","-t","main:","-n",name,*lucy_service.argv(scope))
 
 
 def ensure_collector(call=main_call):
