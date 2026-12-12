@@ -6,6 +6,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -95,15 +96,24 @@ def runbook_text():
         return "(The operating book is missing. Work carefully and save what you learn with runbook_save.)"
 
 
+CARD_WAIT = 1.0  # seconds the store may take to give the machine card before the prompt goes without it
+
+
 def machine_card():
-    try:
+    def read():
         import lucy_summary
         card = lucy_summary.section("identity")
-        if card and card.text.strip():
-            return card.text.strip()
-    except Exception:
-        pass
-    return "(machine card unavailable)"
+        return card.text.strip() if card and card.text.strip() else None
+    box = []
+    def work():
+        try:
+            box.append(read())
+        except Exception:
+            box.append(None)
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(CARD_WAIT)
+    return box[0] if box and box[0] else "(machine card unavailable)"
 
 
 def system_prompt():

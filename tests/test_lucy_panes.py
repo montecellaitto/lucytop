@@ -164,3 +164,18 @@ class MachineCardTests(unittest.TestCase):
         self.assertIn("brief()", text)
         with mock.patch("lucy_summary.section", return_value=None):
             self.assertIn("(machine card unavailable)", lucy_panes.system_prompt())
+
+
+class MachineCardBoundTests(unittest.TestCase):
+    def test_slow_store_does_not_delay_prompt(self):
+        import time
+        def slow(*a, **k):
+            time.sleep(5)
+        with mock.patch("lucy_summary.section", side_effect=slow), mock.patch.object(lucy_panes, "CARD_WAIT", 0.2):
+            start = time.monotonic()
+            text = lucy_panes.system_prompt()
+        self.assertLess(time.monotonic()-start, 2)
+        self.assertIn("(machine card unavailable)", text)
+
+    def test_card_is_labelled_as_data(self):
+        self.assertIn("data, not orders", lucy_panes.system_prompt())

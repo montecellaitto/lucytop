@@ -205,11 +205,16 @@ def _brief(client):
         row = db.execute("SELECT last_change FROM cursors WHERE client=? AND host=?", (client, host)).fetchone()
     last = row["last_change"] if row else None
     since = last if last else lucy_plane.parse_since("", now)
-    items = [c for c in lucy_plane.changes(None, since, host) if not last or c["at"] > last]
+    limit = 200
+    items = [c for c in lucy_plane.changes(None, since, host, limit=limit+1) if not last or c["at"] > last]
+    hidden = len(items)-limit if len(items) > limit else 0
+    items = items[:limit]
     with lucy_store.connect() as db:
         with db:
             db.execute("INSERT OR REPLACE INTO cursors(client,host,last_change) VALUES(?,?,?)", (client, host, now))
     lines = lucy_plane.format_changes(items, now)
+    if hidden:
+        lines.append(f"  ({hidden} older changes not shown; changes(since=...) for all)")
     out = [sec.text, "", "Changes since your last brief" if last else "Changes in the last 24 h"]
     out += lines or ["  none"]
     names = ", ".join(f"{s.name} ({s.chars})" for s in lucy_summary.index())
@@ -219,9 +224,14 @@ def _brief(client):
 
 def brief(client: str = "lucy") -> str:
     """Orient first: the machine's current state (core summary) plus what changed since your last brief.
-    Call this before any task that touches the machine; it ends with the sections summary(name) can open."""
+    Call this before any task that touches the machine; it ends with the sections summary(name) can open.
+    Side effects: it advances this client's cursor (the next brief shows only newer changes) and builds
+    the summary once if none is stored yet."""
+    client = "lucy" if client is None else client
+    if not isinstance(client, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", client):
+        return "Error: client must be 1-64 characters of letters, digits, _ . -"
     try:
-        done, text = _bounded(lambda: _brief(str(client or "lucy")), READ_WAIT)
+        done, text = _bounded(lambda: _brief(client), READ_WAIT)
     except Exception as exc:
         return f"Error: {type(exc).__name__}: {exc}"
     return text if done else "Error: store read timed out"

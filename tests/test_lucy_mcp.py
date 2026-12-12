@@ -375,10 +375,6 @@ class McpPlaneTests(unittest.TestCase):
         self.assertTrue(out.endswith("a\nb"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class McpSummaryTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -421,7 +417,7 @@ class McpSummaryTests(unittest.TestCase):
         with store.connect() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM cursors WHERE client='lucy'").fetchone()[0], 1)
         third = lucy_mcp.brief().split("Changes since your last brief")[1]
-        self.assertIn("none", third)
+        self.assertIn("\n  none\n", third)
 
     def test_brief_under_200ms(self):
         import lucy_summary
@@ -429,6 +425,7 @@ class McpSummaryTests(unittest.TestCase):
             for job in s.get("jobs") or []:
                 self.seed([(f"{job} {i}", "x"*40) for i in range(30)], job)
         lucy_summary.build()
+        lucy_mcp.brief()  # warm-up: imports and first connection
         start = time.perf_counter()
         text = lucy_mcp.brief()
         self.assertLess(time.perf_counter()-start, 0.2)
@@ -461,3 +458,29 @@ class McpSummaryTests(unittest.TestCase):
         for name in ("brief", "summary", "changes"):
             self.assertIn("mcp__lucytop__"+name, lucy_panes.ALLOWED)
             self.assertIn(name, [t.__name__ for t in lucy_mcp.TOOLS])
+
+    def test_brief_rejects_bad_client_and_writes_nothing(self):
+        self.seed()
+        lucy_mcp.brief()
+        def count():
+            with store.connect() as db:
+                return db.execute("SELECT count(*) FROM cursors").fetchone()[0]
+        before = count()
+        for bad in ("x"*10000, "a/b", "has space", "", "a"*65):
+            self.assertTrue(lucy_mcp.brief(bad).startswith("Error:"), bad[:20])
+        self.assertEqual(count(), before)
+        self.assertFalse(lucy_mcp.brief("ok-client_1.x").startswith("Error:"))
+
+    def test_brief_says_when_changes_were_truncated(self):
+        import lucy_summary
+        job = next(j for s in lucy_summary.load_spec()["sections"] for j in (s.get("jobs") or []))
+        self.seed([("seed", "0")], job)
+        lucy_summary.build()
+        for n in range(6):  # each write is capped, so several writes make >200 changes
+            self.seed([(f"row{n}-{i}", "v") for i in range(45)], job)
+        text = lucy_mcp.brief()
+        self.assertRegex(text, r"\(\d+ older changes not shown; changes\(since=")
+
+
+if __name__ == "__main__":
+    unittest.main()
