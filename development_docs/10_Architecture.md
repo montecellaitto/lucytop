@@ -123,10 +123,10 @@ brief() ─▶ summary core + changes since its cursor + relevant memories
 | Path | What |
 |---|---|
 | `config/lucytop.yaml`, `config/data/*.yaml` | Tunables: intervals, cadence, budgets, profiles, providers |
-| `config/prompts/*.yaml` | Base prompts (provider-neutral) |
+| `config/prompts/*.md` | Base prompts (provider-neutral) |
 | `config/lucy_runbook.md` | Operating book for the operator role |
 | `<data_dir>/state.sqlite3` | State, activity, memories, versions, usage |
-| `<data_dir>/knowledge/` | `context/*.md`, `recipes/*.yaml`, `prompts/*.yaml` overlays, `summary_spec.yaml` |
+| `<data_dir>/knowledge/` | `context/*.md`, `recipes/*.yaml`, `prompts/*.md` overlays, `summary_spec.yaml` |
 | `development_docs/` | PRD-derived docs, design 08, this file, the agent framework, plans |
 
 ## 8. Build order

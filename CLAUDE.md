@@ -52,7 +52,7 @@ The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, s
   - `lucy_panes.py` launches Claude Code with three things:
     - the `lucy_mcp.py` MCP server;
     - branding from `claude.lucy`;
-    - a system prompt built from `config/prompts/lucytop_claude.yaml` with `config/lucy_runbook.md` (the operating book) appended.
+    - a system prompt built from `config/prompts/lucytop_claude.md` with `config/lucy_runbook.md` (the operating book) appended.
   - `ALLOWED` lists the tools that need no approval. `dashboard_confirm`, `lazy_request` and `run_tests` always ask the user.
   - MCP tools never run arbitrary commands. While a y/n confirmation is on screen, `dashboard_key` and `dashboard_click` refuse `y` and clicks, and `Q` (quit) is never sent.
 - **Collection plane** (`lucy_collector.py`, `lucy_store.py`, `lucy_service.py`, `lucy_plane.py`): one collector per host runs every dashboard job and writes `<data_dir>/state.sqlite3`; viewers, `--snapshot` and MCP read the store.
@@ -71,7 +71,7 @@ The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, s
 
 ## Conventions
 
-- **Settings live in `config/`, not code.** This covers `config/lucytop.yaml`, `config/data/*.yaml` and `config/prompts/*.yaml`, all read through `lucy_config` (`get("a.b")`, `load()`, `prompt(name, **values)`, which is a `string.Template`, so a literal `$` must be written `$$`). Add any new tunable value there and list it in `config/README.md`.
+- **Settings live in `config/`, not code.** This covers `config/lucytop.yaml`, `config/data/*.yaml` and `config/prompts/*.md`, all read through `lucy_config` (`get("a.b")`, `load()`, `prompt(name, **values)`, which is a `string.Template`, so a literal `$` must be written `$$`). Add any new tunable value there and list it in `config/README.md`.
 - **Security boundaries stay in code:**
   - Lazy's `CHECKS` allowlist, the `claude_args` sandbox flags and the `SENSITIVE`/secret redaction;
   - the MCP server command and Lucy Claude's `ALLOWED` list;

@@ -314,7 +314,7 @@ def _check_prompt_name(name):
     if not isinstance(name, str) or not lucy_config._NAME.fullmatch(name):
         raise ValueError(f"bad prompt name: {name!r}")
     try:
-        return lucy_config.base(f"config/prompts/{name}.yaml")["text"]
+        return lucy_config.read_prompt_file(lucy_config.ROOT/"config"/"prompts"/f"{name}.md")[1]
     except (OSError, KeyError):
         raise ValueError(f"unknown prompt: {name}") from None
 
@@ -330,14 +330,15 @@ def set_prompt(name, text):
         missing, extra = sorted(set(want)-set(got)), sorted(set(got)-set(want))
         raise ValueError("placeholders must stay the same"+(f"; missing: {', '.join('$'+m for m in missing)}" if missing else "")
                          + (f"; unknown: {', '.join('$'+m for m in extra)}" if extra else ""))
-    _write(lucy_config.data_dir()/"prompts"/f"{name}.yaml", yaml.safe_dump({"text": text}, allow_unicode=True))
+    _write(lucy_config.data_dir()/"prompts"/f"{name}.md", text+"\n")
     with lucy_store.connect() as db:
         _record(db, f"prompt:{name}", text, f"prompt {name} changed", "settings.changed", {"key": f"prompt:{name}", "chars": len(text)})
 
 
 def reset_prompt(name):
     _check_prompt_name(name)
-    path = lucy_config.data_dir()/"prompts"/f"{name}.yaml"
+    lucy_config._migrate_prompt_yaml(lucy_config.data_dir()/"prompts", name)
+    path = lucy_config.data_dir()/"prompts"/f"{name}.md"
     if not path.exists():
         return
     path.unlink(missing_ok=True)

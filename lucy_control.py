@@ -828,7 +828,7 @@ class Control:
 
 # ---- background job bodies (run on the pool, never on the curses thread)
 def prompt_names():
-    return sorted(p.stem for p in (lucy_config.ROOT/"config"/"prompts").glob("*.yaml"))
+    return sorted(p.stem for p in (lucy_config.ROOT/"config"/"prompts").glob("*.md"))
 
 
 def load_services(loaded=None):

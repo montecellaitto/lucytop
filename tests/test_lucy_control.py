@@ -283,7 +283,7 @@ def test_prompt_edit_refused_on_placeholder_mismatch_keeps_copy():
     path = c.message[0].rsplit("kept in ", 1)[1]
     assert open(path).read() == "no placeholders here"
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
-    assert not (lucy_config.data_dir()/"prompts"/f"{name}.yaml").exists()
+    assert not (lucy_config.data_dir()/"prompts"/f"{name}.md").exists()
 
 
 def test_prompt_edit_saves_and_diff_shows_change():
@@ -307,7 +307,7 @@ def test_prompt_edit_saves_and_diff_shows_change():
     assert c.versions and c.versions[0]["active"]
     c.key("\n")
     c.tick()
-    assert (lucy_config.data_dir()/"prompts"/f"{name}.yaml").exists()
+    assert (lucy_config.data_dir()/"prompts"/f"{name}.md").exists()
 
 
 def test_prompt_reset_via_versions_restore_of_reset():
@@ -521,7 +521,7 @@ def test_leaf_edit_invalid_placeholder_is_red_and_copy_kept(monkeypatch):
     step(c, now)
     assert c.message[1] and "placeholders must stay the same" in c.message[0] and "kept" in c.message[0]
     assert open(path).read() == "no placeholders here"
-    assert not (lucy_config.data_dir()/"prompts"/"lazy_agent.yaml").exists()
+    assert not (lucy_config.data_dir()/"prompts"/"lazy_agent.md").exists()
     del tmux.panes["%11"]
     step(c, now)
     assert c.edit is None and os.path.exists(path)

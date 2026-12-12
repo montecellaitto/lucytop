@@ -323,25 +323,70 @@ def tmux_socket():
     return os.environ.get("LUCYTOP_SOCKET") or str(base(MAIN)["paths"]["tmux_socket"])
 
 
+def read_prompt_file(path):
+    """(front matter dict, body) of a prompt .md file. The front matter between leading --- lines is optional;
+    the body is the rest with one trailing newline removed. Raises ValueError on bad front matter."""
+    with open(path, encoding="utf-8") as f:
+        raw = f.read()
+    meta = {}
+    if raw.startswith("---\n"):
+        end = raw.find("\n---\n", 3)
+        if end < 0 and raw.endswith("\n---"):
+            end = len(raw)-4
+        if end < 0:
+            raise ValueError(f"{path}: front matter is not closed with ---")
+        try:
+            meta = yaml.safe_load(raw[4:end]) or {}
+        except yaml.YAMLError as exc:
+            raise ValueError(f"{path}: bad front matter: {exc}") from None
+        if not isinstance(meta, dict):
+            raise ValueError(f"{path}: front matter must be a mapping")
+        raw = raw[end+5:]
+    return meta, raw[:-1] if raw.endswith("\n") else raw
+
+
+def _migrate_prompt_yaml(folder, name):
+    """A <name>.yaml override with no .md beside it becomes <name>.md; the old file is kept as .yaml.migrated."""
+    old, new = folder/f"{name}.yaml", folder/f"{name}.md"
+    if not old.exists() or new.exists():
+        return
+    try:
+        with open(old, encoding="utf-8") as f:
+            text = (yaml.safe_load(f) or {})["text"]
+        if not isinstance(text, str):
+            raise ValueError("text must be a string")
+        new.write_text(text+"\n", encoding="utf-8")
+        os.chmod(new, 0o600)
+        os.replace(old, folder/f"{name}.yaml.migrated")
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError, UnicodeDecodeError) as exc:
+        warn(f"ignoring prompt override {old}: {exc!r}"[:300])
+
+
+def prompt_meta(name):
+    """The repo prompt's front matter (description, meta)."""
+    if not _NAME.fullmatch(name):
+        raise ValueError(f"bad prompt name: {name}")
+    return read_prompt_file(ROOT/"config"/"prompts"/f"{name}.md")[0]
+
+
 def prompt_layers(name):
     """{"base": repo text, "yours": your override text or None, "effective": what prompt() uses}."""
     if not _NAME.fullmatch(name):
         raise ValueError(f"bad prompt name: {name}")
-    text = base(f"config/prompts/{name}.yaml")["text"]
+    text = read_prompt_file(ROOT/"config"/"prompts"/f"{name}.md")[1]
     yours = None
-    path = data_dir()/"prompts"/f"{name}.yaml"
+    folder = data_dir()/"prompts"
+    _migrate_prompt_yaml(folder, name)
+    path = folder/f"{name}.md"
     if path.exists():
         try:
-            with open(path, encoding="utf-8") as f:
-                candidate = (yaml.safe_load(f) or {})["text"]
-            if not isinstance(candidate, str):
-                raise ValueError("text must be a string")
+            candidate = read_prompt_file(path)[1]
             if not string.Template(candidate).is_valid():
                 raise ValueError("invalid $ placeholder")
             if set(string.Template(candidate).get_identifiers()) != set(string.Template(text).get_identifiers()):
                 raise ValueError("placeholders differ from the repo prompt")
             yours = candidate
-        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError, UnicodeDecodeError) as exc:
+        except (OSError, ValueError, UnicodeDecodeError) as exc:
             warn(f"ignoring prompt override {path}: {exc!r}"[:300])
     return {"base": text, "yours": yours, "effective": yours if yours is not None else text}
 

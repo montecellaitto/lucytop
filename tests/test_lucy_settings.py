@@ -229,7 +229,7 @@ def test_prompt_override_requires_same_placeholders():
 
 def test_broken_prompt_override_falls_back():
     base = lucy_config.prompt_layers("lazy_agent")["base"]
-    path = lucy_config.data_dir()/"prompts"/"lazy_agent.yaml"
+    path = lucy_config.data_dir()/"prompts"/"lazy_agent.md"
     path.parent.mkdir(parents=True)
     path.write_text("::bad")
     values = dict(checks="C", checks_per_round=1, rounds=2, checks_total=3, lazy_context=4)
