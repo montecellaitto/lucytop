@@ -29,8 +29,8 @@
 "lucytop.yaml:ui.layout.logs_share": {"type": "float", "min": 0.02, "max": 0.5, "desc": "Share of the screen width given to the Logs pane (applies at the next resize)", "apply": "live"}
 "lucytop.yaml:ui.control.prompts_share": {"type": "float", "min": 0.2, "max": 0.8, "desc": "Share of the Lucy Control width left of the Lucy Claude (Control) column given to Context & Prompts", "apply": "restart"}
 "lucytop.yaml:ui.control.claude_share": {"type": "float", "min": 0.2, "max": 0.6, "desc": "Share of the Lucy Control window width given to the Lucy Claude (Control) column on the right", "apply": "restart"}
-"lucytop.yaml:ui.control.meta_share": {"type": "float", "min": 0.2, "max": 0.8, "desc": "Share of the Context & Prompts column height given to the Meta Prompter below it", "apply": "restart"}
-"lucytop.yaml:ui.control.refresh_seconds": {"type": "int", "min": 1, "max": 300, "desc": "Seconds between Services & Tasks refreshes, and between the Meta Prompter's checks for new draft events", "apply": "live"}
+"lucytop.yaml:ui.control.meta_share": {"type": "float", "min": 0.2, "max": 0.8, "desc": "The Meta Prompter's share of the Context & Prompts column height (it sits below Context & Prompts)", "apply": "restart"}
+"lucytop.yaml:ui.control.refresh_seconds": {"type": "int", "min": 1, "max": 300, "desc": "Seconds between Services & Tasks refreshes, and between the Meta Prompter, Context & Prompts and Settings checks for draft and settings changes", "apply": "live"}
 "lucytop.yaml:ui.control.service_seconds": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds between Services & Tasks launchctl/systemctl checks (f and on/off check at once)", "apply": "live"}
 "lucytop.yaml:ui.control.editor": {"type": "choice", "choices": ["nano", "vim", "code", "subl", "emacs"], "desc": "Editor leaf opens with Ctrl-E while it shows a prompt or config file in a Lucy Control pane ($VISUAL/$EDITOR win when one of these)", "apply": "live"}
 "lucytop.yaml:meta.draft_bytes": {"type": "int", "min": 1024, "max": 1048576, "desc": "Largest draft text Lucy may propose, in bytes", "apply": "live"}

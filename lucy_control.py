@@ -41,6 +41,8 @@ NO_LEAF={"settings":"↑↓ move · Enter/= quick edit · e edit file ($EDITOR) 
          "versions":"↑↓ version · Enter/r restore · q back",
          "meta":"↑↓ item · n ask Lucy · Enter view ($EDITOR) · a apply · x reject · e edit draft ($EDITOR) · q back"}
 NOT_OPEN=f"{lucy_panes.CONTROL_NAME} is not open — reopening; press n again"
+NO_CLAUDE=f"Claude Code is not running in {lucy_panes.CONTROL_NAME}"
+MAYBE_TYPED=f"may have been typed into {lucy_panes.CONTROL_NAME} — check there before pressing n again"
 WAITING=f"{lucy_panes.CONTROL_NAME} is waiting for an answer — answer it there first"
 TYPED=f"typed into {lucy_panes.CONTROL_NAME}; Enter not sent — press Enter there"
 # Claude Code showing a question or permission dialog: typed text and Enter could answer it.
@@ -192,10 +194,10 @@ def version_lines(versions,width,selected=0):
 
 
 def meta_items(data):
-    """What ↑↓ moves over in the Meta Prompter: ("draft", Draft, changed), ("meta", prompt name), ("recent", status, Draft)."""
+    """What ↑↓ moves over in the Meta Prompter: ("draft", Draft, changed), ("meta", prompt name), ("recent", status, Draft, decided at)."""
     data=data or {}
     return ([("draft",d,changed) for d,changed in data.get("drafts",())]+[("meta",name) for name in data.get("metas",())]
-            +[("recent",status,d) for status,d in data.get("recent",())])
+            +[("recent",status,d,when) for status,d,when in data.get("recent",())])
 
 
 def meta_lines(data,width,selected=0,now=None):
@@ -218,8 +220,8 @@ def meta_lines(data,width,selected=0,now=None):
     if not groups["meta"]:
         out.append(("  (none)","dim",None))
     out.append(("Recent","head",None))
-    for i,(_,status,d) in groups["recent"]:
-        out.append(row(i,f"{status:<8} {d.kind} {d.target}  {d.why}",f"  {age_text(now-d.created)}"))
+    for i,(_,status,d,when) in groups["recent"]:
+        out.append(row(i,f"{status:<8} {d.kind} {d.target}  {d.why}",f"  {age_text(now-when)}"))
     if not groups["recent"]:
         out.append(("  (none yet)","dim",None))
     return out
@@ -292,13 +294,17 @@ def view_copy_path(label):
 
 
 def save_text(kind,name,text):
-    """Save edited text through lucy_settings (its validation and versioning); raises ValueError when refused."""
+    """Save edited text through lucy_settings (its validation and versioning); raises ValueError when refused.
+    The one trailing newline an editor adds on save is dropped when the text it started from had none."""
     if kind=="file":
         out=lucy_settings.set_file(name,text)
         if not out["changed"]:
             return "no change"
         return f"saved v{out['version']} · {name}: "+", ".join(out["changed"][:4])+(" …" if len(out["changed"])>4 else "")
-    if text==lucy_config.prompt_layers(name)["effective"]:
+    start=lucy_config.prompt_layers(name)["effective"]
+    if text.endswith("\n") and not start.endswith("\n"):
+        text=text[:-1]
+    if text==start:
         return "no change"
     lucy_settings.set_prompt(name,text)
     return f"saved v{len(lucy_settings.prompt_versions(name))} · {name}"
@@ -496,8 +502,11 @@ class Control:
                 done(result,error)
                 self.dirty=True
         now=self.clock()
-        if self.kind=="settings" and self.need and self.submit("load",lucy_settings.entries,self._entries):
-            self.need=False
+        if self.kind=="settings":
+            if self.need and self.submit("load",lucy_settings.entries,self._entries):
+                self.need=False
+            if now>=self.due and self.submit("events",change_event,self._settings_events):
+                self.due=float("inf")
         elif self.kind=="services" and now>=self.due:
             check=now>=self.check_due or self.loaded is None
             if self.submit("load",lambda known=None if check else self.loaded:load_services(known),self._services):
@@ -555,6 +564,14 @@ class Control:
         if not error and result!=self.seen:
             if self.seen is not UNSEEN:
                 self.layers.clear()
+            self.seen=result
+
+    def _settings_events(self,result,error):
+        """A setting changed elsewhere (an applied draft, Lucy's setting(), another pane): load the entries again."""
+        self.due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
+        if not error and result!=self.seen:
+            if self.seen is not UNSEEN:
+                self.need=True
             self.seen=result
 
     def _names(self,result,error):
@@ -876,6 +893,11 @@ class Control:
                 self.message=(TYPED,True) if result=="typed" else (f"asked {lucy_panes.CONTROL_NAME}: {text}",False)
             elif isinstance(error,Waiting):
                 self.message=(WAITING,True)
+            elif isinstance(error,NotClaude):
+                self.message=(NO_CLAUDE,True)
+            elif isinstance(error,MaybeTyped):
+                self.request=None
+                self.message=(MAYBE_TYPED,True)
             elif isinstance(error,LookupError):
                 self.message=(NOT_OPEN,True)
                 self.submit("heal",self.heal,lambda result,error:None)
@@ -1191,6 +1213,15 @@ class Waiting(Exception):
     """Lucy Claude · Control shows a question; nothing was typed."""
 
 
+class NotClaude(Exception):
+    """Lucy Claude · Control is open and alive but runs something else (the no-Claude zsh); nothing was typed, and a
+    heal would not change it."""
+
+
+class MaybeTyped(Exception):
+    """Typing the request timed out: some or all of it may be in Lucy Claude · Control; it must not be typed again."""
+
+
 def runs_claude(command):
     """pane_current_command of a live Lucy Claude · Control: Claude Code, or its launcher (lucy_panes.py --launch CC
     runs claude as a child in the launcher's own process group, so tmux names the launcher's interpreter: "Python" on macOS)."""
@@ -1200,11 +1231,13 @@ def runs_claude(command):
 def send_request(tmux,text):
     """Type one request into Lucy Claude · Control, and only there. The pane id comes from @lucy_ctl_claude; right
     before typing, one display-message reads its title, whether it is dead, its current command and how it was started,
-    and LookupError (nothing typed) is raised unless it is the titled, live Claude Code pane started by
-    `lucy_panes.py --launch CC` (not a dead pane kept by remain-on-exit, not the no-Claude zsh fallback). Waiting is
-    raised when its last lines show a question. send-keys -l types the text literally (never as key names); the fixed
-    ending also keeps tmux from reading a trailing ";" as a command separator. Each call is bounded by
-    collector.call_timeout. Returns "sent", or "typed" when the text went in but Enter failed (not to be retyped)."""
+    and nothing is typed unless it is the titled, live Claude Code pane started by `lucy_panes.py --launch CC`:
+    LookupError when it is missing, retitled or dead (remain-on-exit; a heal reopens it), NotClaude when it is open and
+    alive but runs something else (the no-Claude zsh fallback; a heal would not change it). Waiting is raised when its
+    last lines show a question. send-keys -l types the text literally (never as key names); the fixed ending also keeps
+    tmux from reading a trailing ";" as a command separator. Each call is bounded by collector.call_timeout; when the
+    typing itself times out, MaybeTyped (part of it may be there: never retyped). Returns "sent", or "typed" when the
+    text went in but Enter failed (not to be retyped)."""
     wait=float(lucy_config.get("collector.call_timeout"))
     pane=tmux("show-options","-qv","-t","main","@lucy_ctl_claude",timeout=wait).strip()
     if not pane.startswith("%"):
@@ -1217,12 +1250,17 @@ def send_request(tmux,text):
     if len(info)!=4:
         raise LookupError(NOT_OPEN)
     dead,command,start,title=(field.strip() for field in info)
-    if title!=lucy_panes.CONTROL_NAME or dead!="0" or not runs_claude(command) or f"--launch {lucy_panes.CONTROL}" not in start:
+    if title!=lucy_panes.CONTROL_NAME or dead!="0":
         raise LookupError(NOT_OPEN)
+    if not runs_claude(command) or f"--launch {lucy_panes.CONTROL}" not in start:
+        raise NotClaude(NO_CLAUDE)
     screen=[line for line in tmux("capture-pane","-p","-J","-t",pane,timeout=wait).splitlines() if line.strip()]
     if any(QUESTION.search(line) for line in screen[-QUESTION_LINES:]):
         raise Waiting(WAITING)
-    tmux("send-keys","-t",pane,"-l",f"Meta-prompt request: {request_line(text)} — draft it with propose().",timeout=wait)
+    try:
+        tmux("send-keys","-t",pane,"-l",f"Meta-prompt request: {request_line(text)} — draft it with propose().",timeout=wait)
+    except subprocess.TimeoutExpired:
+        raise MaybeTyped(MAYBE_TYPED) from None
     try:
         tmux("send-keys","-t",pane,"Enter",timeout=wait)
     except (RuntimeError,OSError,subprocess.SubprocessError):

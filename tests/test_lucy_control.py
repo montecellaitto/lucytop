@@ -1019,8 +1019,9 @@ def test_heal_request_is_detached_and_bounded(monkeypatch):
 
 def test_request_refuses_dead_or_shell_pane():
     # remain-on-exit keeps a dead pane's title; the NO_CLAUDE fallback zsh has the same title.
-    for tmux in (LucyTmux(dead="1"), LucyTmux(command="zsh", start="/bin/zsh -c 'exec /bin/zsh -l'"),
-                 LucyTmux(command="zsh"), LucyTmux(start="/bin/zsh -l")):
+    # A dead pane is reopened; a live one without Claude is covered by
+    # test_request_to_a_live_pane_without_claude_does_not_promise_a_reopen.
+    for tmux in (LucyTmux(dead="1"),):
         c = meta_pane(tmux)
         c.key("n"); type_in(c, "tune lazy"); c.key("\n"); c.tick()
         assert tmux.sends() == [] and c.heals == [1] and c.request == "tune lazy"
@@ -1082,3 +1083,68 @@ def test_selection_follows_the_draft_not_the_row():
     long.data = {"drafts": [(lucy_drafts.Draft(b.id, "prompt", "lazy_agent", "w"*300, "", 0.0, "", ""), False)]}
     long.key("a")
     assert len(long.confirm[0]) < 160 and long.confirm[0].endswith("?  Y yes · any other key cancels")
+
+
+def test_settings_pane_shows_a_draft_applied_elsewhere():
+    now = [100.0]
+    c = ctl.Control("settings", pool=Inline(), tmux=FakeTmux(), which=lambda tool: None, clock=lambda: now[0])
+    for _ in range(4):
+        c.tick()
+    key = "lucytop.yaml:collector.floor_seconds"
+    entry = lambda: next(e for e in c.entries if e["key"] == key)
+    assert entry()["yours"] is None
+    d = lucy_drafts.create("setting", key, "47", "slower floor")
+    lucy_drafts.apply(d.id)   # from the Meta Prompter, another pane
+    c.tick(); c.tick()
+    assert entry()["yours"] is None   # not polled yet
+    now[0] += float(lucy_config.get("ui.control.refresh_seconds"))+1
+    for _ in range(4):
+        c.tick()
+    select(c, "collector.floor_seconds")
+    assert entry()["yours"] == 47 and "yours→ 47" in shown(c)
+
+
+def test_save_text_drops_the_newline_an_editor_adds():
+    base = base_text()
+    ctl.save_text("prompt", "lazy_agent", base+"\nMINE.\n")
+    assert lucy_config.prompt_layers("lazy_agent")["yours"] == base+"\nMINE."
+    assert ctl.save_text("prompt", "lazy_agent", base+"\nMINE.\n") == "no change"
+    # A text that started with a trailing newline keeps it.
+    lucy_settings.set_prompt("lazy_agent", base+"\nENDS.\n")
+    ctl.save_text("prompt", "lazy_agent", base+"\nENDS2.\n")
+    assert lucy_config.prompt_layers("lazy_agent")["yours"] == base+"\nENDS2.\n"
+
+
+def test_request_to_a_live_pane_without_claude_does_not_promise_a_reopen():
+    for tmux in (LucyTmux(command="zsh", start="/bin/zsh -c 'exec /bin/zsh -l'"), LucyTmux(command="zsh"), LucyTmux(start="/bin/zsh -l")):
+        c = meta_pane(tmux)
+        c.key("n"); type_in(c, "tune lazy"); c.key("\n"); c.tick()
+        assert tmux.sends() == [] and c.heals == [] and c.request == "tune lazy"
+        assert c.message == ("Claude Code is not running in Lucy Claude · Control", True)
+
+
+def test_request_typing_timeout_is_not_retyped():
+    class Slow(LucyTmux):
+        def __call__(self, *args, timeout=None):
+            if args[0] == "send-keys" and "-l" in args:
+                self.calls.append(args)
+                raise ctl.subprocess.TimeoutExpired("tmux", timeout)
+            return super().__call__(*args, timeout=timeout)
+    tmux = Slow()
+    c = meta_pane(tmux)
+    c.key("n"); type_in(c, "tune lazy"); c.key("\n"); c.tick()
+    assert c.message == ("may have been typed into Lucy Claude · Control — check there before pressing n again", True)
+    assert c.request is None and c.heals == [] and len(tmux.sends()) == 1
+    c.key("n")
+    assert c.buf == ""   # nothing kept to retype
+
+
+def test_recent_age_counts_from_the_decision():
+    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nX.", "old one")
+    lucy_drafts.reject(d.id)
+    path = lucy_config.data_dir()/"drafts"/"rejected"/f"{d.id}.md"
+    os.utime(path, (d.created+7200, d.created+7200))   # decided two hours after it was made
+    c = meta_pane()
+    rows = ctl.meta_lines(c.data, 140, -1, now=d.created+7200+120)
+    row = next(t for t, s, i in rows if "old one" in t)
+    assert row.rstrip().endswith("2m")

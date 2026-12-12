@@ -148,15 +148,16 @@ start and on every resize, so this should be rare.
    whose target changed since is refused at apply ("Changed since this draft"): propose again from the new text.
 
 ### Tune a prompt or setting from Lucy Control (Lucy Claude · Control, key CC)
-1. read_pane("prompts", 80) or read_pane("settings", 60) for the current text; if the item is not on screen,
-   ask the commander to select it (Lucy Control panes take no dashboard_key).
+1. current("prompt", name), current("setting", "<file>:<dotted.path>") or current("file", "lucytop.yaml") for the
+   effective text, the commander's override included (read-only, masked). read_pane("prompts")/("settings") show
+   names and values only.
 2. Follow the meta prompting method: intent, current text, least change, keep safety text and placeholders,
    what to watch. drafts() first to avoid a duplicate.
 3. propose(kind, target, text, why) with a one-line why; tell the commander the draft id and that it waits in
    the Meta Prompter. setting() only when the commander says "apply it now".
 
 ### Tune a prompt with Lucy
-1. F8, then `n` in the Meta Prompter, type what should change ("make Lazy's answers shorter"), Enter. Lucy Claude · Control reads the prompt and drafts it with propose().
+1. F8, then `n` in the Meta Prompter, type what should change ("make Lazy's answers shorter"), Enter. Lucy Claude · Control reads the prompt's effective text with current("prompt", name) (your override wins) and drafts it with propose(). If it says "Claude Code is not running in Lucy Claude · Control", start Claude there; if "may have been typed into …", check that pane before pressing `n` again.
 2. A draft row appears (the pane refreshes every `ui.control.refresh_seconds`). Enter shows its diff in leaf; check the placeholders and safety text stayed.
 3. `a`, then Y to apply (or `x` to reject, `e` to adjust the draft first). Watch the effect; Context & Prompts `v` then `r` restores an earlier version.
 

@@ -301,7 +301,7 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
 - **What gets tuned and saved:**
   - **Prompt overlays.**
     - The base prompts in `config/prompts` stay as written and keep their safety text.
-    - Tuned additions go in `knowledge/prompts/<name>.yaml` as versioned overlays, which `lucy_config.prompt()` merges in.
+    - Tuned additions go in `knowledge/prompts/<name>.md` as versioned overlays, which `lucy_config.prompt()` merges in.
     - An overlay may add guidance and examples. It may not remove or contradict base text, and validation checks this.
   - **Context recipes.** These set what goes into each profile's context package (§5.9) and in what order and size. They are tuned like the summary spec.
   - **Intent map.** This connects the user's own phrasings, shorthand and frequent typos to what they mean and to the direction to take: which pane, recipe, check or command.
