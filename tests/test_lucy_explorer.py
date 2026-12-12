@@ -192,6 +192,39 @@ class StoreBackedTests(unittest.TestCase):
         self.assertTrue(any("My App" in t or "5432" in t for t in drawn))
         self.assertTrue(any("old" in t for t in drawn))  # the reading's age is in the header
 
+    def test_explore_survives_build_failure(self):
+        # Anything from the fetch (e.g. the collect_once fallback) becomes a visible gap; the view stays up.
+        from unittest.mock import Mock,patch
+        import lucy_explorer as ex,lucy_plane
+        drawn=[]
+        screen=Mock()
+        screen.getmaxyx.return_value=(30,100)
+        screen.addnstr.side_effect=lambda y,x,text,*a:drawn.append(text)
+        keys=iter(["x"]*20+["!","x","\x1b"])
+        with patch.object(lucy_plane,"fetch",side_effect=RuntimeError("fallback exploded")):
+            ex.explore(screen,lambda _:next(keys),"port:5432")
+            idx=ex.build()
+        self.assertTrue(any("fallback exploded" in t for t in drawn))
+        self.assertTrue(any("fallback exploded" in g for g in idx.gaps))
+
+    def test_bad_app_line_is_skipped(self):
+        import json
+        import lucy_explorer as ex
+        raw={"apps":["{not json",json.dumps(self.APPS[0])]}
+        idx=ex.build_from(raw)
+        self.assertIn(("app","/Applications/My App.app"),idx.nodes)
+        self.assertFalse(any(g.startswith("apps: Expecting") for g in idx.gaps))
+
+    def test_build_registers_no_extra_demand(self):
+        # A fresh enough stored reading is read as is: no demand row asks the collector for unread 2 MB runs.
+        import lucy_explorer as ex,lucy_store as store
+        self.seed()
+        a,b=self.raising()
+        with a,b:
+            ex.build()
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM demand WHERE job='explorer_index'").fetchone()[0],0)
+
     def test_inspect_fetches_fresh(self):
         import io,contextlib
         from unittest.mock import patch

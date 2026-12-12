@@ -131,7 +131,9 @@ def snapshot(section, fresh=False, out=None, collect=True):
     if section=="connections":
         import lucy_connections
         return lucy_connections.snapshot(100, fresh, out, collect)
-    jobs = list(m.JOBS) if section=="all" else list(GROUPS[section])
+    # On-demand jobs (the explorer's raw index) are not status: "all" neither shows nor asks for them.
+    on_demand = set(lucy_config.get("collector.on_demand") or [])
+    jobs = [j for j in m.JOBS if j.__name__ not in on_demand] if section=="all" else list(GROUPS[section])
     readings = lucy_plane.fetch(jobs, fresh=fresh, collect=collect)
     shown = [readings[j] for j in jobs if j in readings]
     if shown:

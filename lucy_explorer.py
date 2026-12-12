@@ -276,7 +276,15 @@ def build_from(raw,status=None):
             if value is None:
                 raise RuntimeError(str(status.get(name) or "no reading").removeprefix("Error: "))
             if name=="apps":
-                value=[json.loads(line) for line in value]
+                apps=[]
+                for line in value:
+                    try:
+                        apps.append(json.loads(line))
+                    except ValueError:
+                        pass  # one unreadable app (e.g. masked mid-JSON) costs that app only
+                if len(apps)<len(value):
+                    idx.gaps.append(f"apps: skipped {len(value)-len(apps)} unreadable")
+                value=apps
             elif isinstance(value,list):
                 value="\n".join(value)
             if name=="system jobs":
@@ -298,20 +306,18 @@ def build_from(raw,status=None):
 
 
 def build(fresh=False):
-    """The index from the store: demand for explorer_index, then lucy_plane.fetch (a live collector is asked, bounded
+    """The index from the store through lucy_plane.fetch (a live collector is asked, bounded
     by collector.fresh_wait; with none it is collected here once). A stale reading counts as fresh=True."""
-    import sqlite3
-    import lucy_config,lucy_plane,lucy_store as store
+    import lucy_config,lucy_plane
     try:
-        with store.connect() as db:
-            store.want(db,"explorer",store.local_host(),["explorer_index"],lucy_config.get("collector.demand_ttl"))
+        # No demand row of its own: a usable reading is read as is, and fetch's ask registers demand when one is needed.
         got=lucy_plane.fetch([explorer_index],fresh).get(explorer_index)
         limit=float(lucy_config.get("collector.stale_factor"))*m.JOBS.get(explorer_index,0)
         if not fresh and got is not None and time.time()-got.collected_at>limit:
             got=lucy_plane.fetch([explorer_index],True).get(explorer_index) or got
-    except (sqlite3.Error,OSError) as exc:
-        idx=build_from({},{name:"Error: store unavailable" for name in (*SOURCES,"apps")})
-        idx.gaps.append(f"store: {exc}")
+    except Exception as exc:  # the store, or the collect_once fallback: a visible gap, never a crashed view
+        idx=build_from({},{name:"Error: index unavailable" for name in (*SOURCES,"apps")})
+        idx.gaps.append(f"explorer index: {type(exc).__name__}: {exc}")
         return idx
     if got is None:
         return build_from({})
@@ -574,6 +580,10 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
                 return task.result(timeout=.1)
             except TimeoutError:
                 pass
+            except Exception as exc:  # build() turns failures into gaps; this is the last guard for the curses view
+                idx=Index()
+                idx.gaps.append(f"explorer index: {type(exc).__name__}: {exc}")
+                return idx
             screen.erase()
             screen.addnstr(0,0,"Reading visible applications, processes and sockets…   Esc back",max(1,screen.getmaxyx()[1]-1))
             screen.refresh()

@@ -377,6 +377,21 @@ class McpPlaneTests(unittest.TestCase):
         self.assertIn("en0", out)
         self.assertIn("WI-FI", out)
 
+    def test_mcp_snapshot_all_leaves_out_on_demand_jobs(self):
+        # explorer_index rows are raw index sizes, not status: "all" never shows (or asks for) on-demand jobs.
+        from lucy_store import Records
+        with store.connect() as db:
+            store.write(db, "mcphost", "explorer_index", Records([("processes", "12 lines")], {"processes": ["1 0 x"]}), 5, kind="metric")
+        with mock.patch.object(lucy_collector, "collect_once", side_effect=AssertionError("collected")):
+            out = lucy_mcp.snapshot("all")
+            import io, contextlib
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                lucy_overview.snapshot("all", collect=False)
+        for text in (out, buf.getvalue()):
+            self.assertNotIn("EXPLORER_INDEX", text)
+            self.assertNotIn("12 lines", text)
+
     def test_report_has_live_header(self):
         with mock.patch("lucytop.section", return_value=["a", "b"]):
             out = lucy_mcp.report("udp PORTS")
