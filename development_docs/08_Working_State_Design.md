@@ -494,6 +494,25 @@ Dashboard+Rail CPU over 120s (socket lt10conn): 3.3%   Collector: 3.0%   Collect
 
 Collector 3.0% with Connections collected inside it, against stage 1's 3.1% (B) without it; the F3 pane itself no longer probes (not counted here). The probes Connections starts (`lsof`, `nettop`, `system_profiler`, the sensor helper) are short-lived children, so they are mostly missing from this lower bound.
 
+**Stage 2 (Dec 2026), live verification (Task 12)**: scratch layout (`LUCYTOP_SOCKET=lt12verify`, scratch HOME, PATH without `claude`/`codex`/`gemini`, test collector label, 268x52 pty client; test login service as the collector, heartbeat checked until it had run 10+ minutes) on the branch (be7a099). Full suite 632 passed.
+
+| Check | Result |
+|---|---|
+| `--summary core` size | 2309 bytes (2281 characters, ~570 tokens) against `summary.core_tokens` 1500 (6000 characters) |
+| `--changes --since 10m` | 200 lines (the 200-line cap) from docker, system_jobs, volumes, storage, connections, inventory, projects |
+| `brief()` (in-process, scratch HOME, 5 calls, new client each) | median 1.9 ms (first call 25.5 ms); `summary("")` 0.3 ms; `changes("", "10m")` 0.7 ms; all under the 200 ms budget |
+| Home, Rail, F3, F8 | render as before; Services & Tasks shows the Summary (`core 2279 chars ~569/1500 tokens · built 11s ago`), Store (`8.9 MB · history 220 · changes 1098 · metrics 540`) and Claude Code access (`off · Claude Code CLI not found`) rows; Context & Prompts lists `summary_spec` after the prompts |
+
+Known issue found: `brief()` for a client with no cursor returned 148,664 characters and `changes()` 146,065, because the docker job's `Container#13` row (a `Records` value) "changes" about every 15 s (its `stats.CPUPerc` is volatile) and each change line carries the whole record (~3.4 KB). The core's `changes` section is full of those rows. Not fixed here (docs-only task): compare Records by their display rows or leave volatile stats out of the compared value, and render a record change as its changed fields.
+
+**Stage 2 done-right check, workbench questions (ruled)**: the three questions need a live model (`claude -p`), which the scratch PATH must not have, so the CHECK counts are deferred to the two-week effect check. Local routing and answerability from the stored summary instead (`./lazy route` and `lazy_optimize.summary_reference`, which is what Lazy adds to its reference):
+
+| Question | Lazy routes it | In the summary without a CHECK? |
+|---|---|---|
+| which python versions do I have | `ask` (goes to Lazy as a request) | yes, partly: core `toolchains` has `python3: Python 3.13.5 · <path>` (the one on PATH; not other installed versions) |
+| what repos am I working in | `ask` | no: `projects` says `scan stopped after 10s · 84 dirs not checked` on the scratch HOME (no repos to find); needs a CHECK or a real HOME |
+| is anything listening on 5432 | `ask` | no: the `connections` section lists `Listening · rapportd: Open` and `Listening · Spotify: Open` by app, with no ports; the default spec has no listening-ports job, so Lazy would still run a CHECK |
+
 Note: all figures are per-process `ps` CPU-time deltas. They leave out short-lived child processes that exit between the two samples (`ps`, `launchctl`, `system_profiler` and similar, started by jobs). The collector figure is therefore a lower bound, and so is stage 0's Home+Rail figure, which ran the same jobs in-process.
 
 ## 7. Constraints

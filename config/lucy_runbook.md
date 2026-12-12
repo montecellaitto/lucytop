@@ -195,6 +195,36 @@ login service (it uses a hidden collector window); with it, clean up with `--col
 `brief()` first (core state plus changes since your last brief); `summary(name)` for depth (empty name lists the
 sections); `changes(job, since)` for what moved (since: 30m, 6h, 2d or an ISO time). Do not run a discovery
 command for anything the summary answers.
+- `brief(client)` advances that client's cursor (the next brief shows only newer changes; Lucy Claude uses `lucy`,
+  plain Claude Code a fixed `claude-code`); with no summary stored it builds one once, within `READ_WAIT`, else "No summary yet".
+- `summary("")` lists name, tier, size and age; an unknown name returns the list. `changes()` is capped at `MAX_LINES`;
+  "No changes in that window." means none, not an error. Reads are bounded: "Error: store read timed out" = retry later, never loop.
+- `current(kind, target)` is for prompts, settings and files (the effective text), not for machine state.
+
+### What changed / history / trends (CLI, store reads, never collect)
+- `python3 lucytop.py --changes [JOB] --since 10m` lists added/removed/changed rows, newest first (`-15m  docker  changed  Container#13 ...`);
+  `--history JOB --since 6h` the stored readings of a state job; `--metrics JOB [--label L] --since 1h` per-minute min/avg/max of a
+  metric job (`history.rollup`: cpu, memory, gpu, activity; others say "No rollups since ..."). `--since` takes 30m, 6h, 2d or an ISO time (default 24h).
+- Only state jobs keep history and changes; metric jobs keep the latest plus rollups. A job that failed or returned its empty placeholder
+  records no "removed" changes. A flapping row is capped at `history.max_changes_per_write` (the rest become one "N more" row).
+  Retention: `history.days`, `history.metrics_days`; Control Store `p` prunes now.
+
+### Summary: rebuild, check, roll back
+- `--summary build` rebuilds from the store ("built N sections; core C characters (~T tokens)"); `--summary validate` checks the
+  personal spec (exit 1 with the reason, the repo default is used meanwhile); `--summary rollback` ("summary spec rolled back (version N)")
+  undoes the last save; `--summary core --quiet` prints nothing and exits 0 when there is no summary (hook use).
+  A spec save that makes the core exceed `summary.core_tokens` or names an unknown job is refused.
+  Change the spec from F8 Context & Prompts (`summary_spec`), not by hand.
+- Heavy jobs such as `explorer_index` run only while a viewer's demand names them (`collector.on_demand`), so a store with no
+  Inspector open may show an old or no index; Connections and the explorer index are collector jobs, the panes only read them.
+
+### Give plain Claude Code read-only access (owner-run)
+- `python3 lucytop.py --claude-access status` prints `cli`, `server`, `hook` (True/False; reads files only). `on` registers the
+  read-only MCP server `lucytop-plane` (brief, summary, changes; no keys, clicks, tasks or Lazy) at user scope through the `claude` CLI and adds one
+  SessionStart hook (`lucytop.py --summary core --quiet`) to `~/.claude/settings.json`; `off` removes only what `on` added and keeps the
+  user's other hooks and servers. Without the `claude` CLI: "Claude Code CLI not found; nothing changed". Already registered at another path:
+  run `off` then `on`. Control Services & Tasks "Claude Code access" does the same (`o`, asks `⚠`). It changes the owner's real
+  Claude Code settings: only the owner turns it on or off; in a scratch layout never run it against the real HOME.
 
 ## Learned recipes
 

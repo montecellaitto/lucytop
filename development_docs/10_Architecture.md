@@ -99,6 +99,8 @@ brief() ─▶ summary core + changes since its cursor + relevant memories
 | Task sessions | Task runner inside the collector | One task |
 | Native assistants (opt-in) | The user's own Claude Code / Codex / Gemini, with the read-only plane server registered by `--claude-access on` | The user's session |
 
+Modules added in stage 2: `lucy_summary.py` builds the state summary (spec, core and sections, rebuilt by the collector after state changes) and serves `--summary`; `lucy_access.py` implements `--claude-access on|off|status` (the read-only `lucy_mcp.py --profile native` server and a SessionStart hook for the user's Claude Code); `lucy_plane.py` gained the history readers behind `--changes`, `--history` and `--metrics`. The collector writes `history`, `changes` and `metrics`; Control (F8) manages the summary spec, the store and the access.
+
 ## 5. Interaction roles (LLM-agnostic)
 
 | Role | Conversation | Plane access | Default provider |
