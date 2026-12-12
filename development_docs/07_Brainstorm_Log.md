@@ -336,3 +336,20 @@ The collector supplies the behaviour side: while a capture is active it runs a p
   - **Motion/accelerometer:** Apple Silicon has an undocumented SPU accelerometer (AppleSPUHIDDevice), and Intel's Sudden Motion Sensor is gone. Report it as present/absent and whether any process has it open. Live readings are optional, and only if obtainable without root.
   - **Camera and microphone in use, and by which process:** report this as well. It is the same "who is using a sensor" question.
   - **Gates:** observation only; no app holding a sensor is ever controlled without the manage-apps gates. Device names and serials pass through `lucy_secrets` masking. Anything needing root or entitlements LucyTop lacks shows "unavailable — needs X" rather than prompting.
+
+## Control is the master control pane (Dec 11 2026)
+**Owner:** "this is the master control pane, everything should be manageable here", referring to the F8 Control window.
+- **Principle:** every capability LucyTop has gets a manage surface in Control. Today Control has three panes: Settings, Services & Tasks, and Context & Prompts.
+- **Future capabilities that need one:**
+  - per-job collection: on/off, interval, run now, last error;
+  - the device and sensor jobs and their event triggers;
+  - captures, pads and render surfaces;
+  - attached apps and their control adapters (start, stop, signal, type, via the gates);
+  - LLM gateway routing and budgets;
+  - recipes, memories and the optimizer's proposals (approve or roll back);
+  - the journal.
+- **Boundaries stay:**
+  - The `DENIED` keys, security rules and code are not editable from Control.
+  - LLM-initiated actions go through the confirmation guard.
+  - Destructive actions always confirm.
+- **Design consequence (Claude's call):** Control grows as a navigator of manage surfaces (a list of areas, each opening its own pane) rather than more fixed panes. Every manage action keeps to the never-freeze rule: background work, bounded waits.
