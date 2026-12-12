@@ -126,6 +126,9 @@ history:                      # what the collector keeps beyond the latest readi
   events_keep: 10000          # newest events kept in the events table
   prune_seconds: 3600         # seconds between the collector's retention passes
   rollup: [cpu, memory, gpu, activity]   # metric jobs rolled up per minute; per-process jobs (workloads) would grow a series per pid
+summary:                      # the state summary built from the store (spec: config/summary_spec.yaml; personal copy in <data folder>/knowledge/)
+  core_tokens: 1500           # budget of the always-loaded core, in tokens (estimated as characters / 4)
+  min_rebuild_seconds: 10     # least seconds between two rebuilds; the collector rebuilds only after state changes, never on a timer
 panes:
   Home: {persistent: false}
   T: {persistent: false}   # F3 Connections

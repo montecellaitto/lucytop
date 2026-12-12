@@ -1,0 +1,232 @@
+import json
+import os
+import time
+from unittest.mock import patch
+
+import pytest
+
+import lucy_collector
+import lucy_config
+import lucy_store as store
+import lucy_summary
+
+SECRET = "token=ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+@pytest.fixture
+def settings(monkeypatch):
+    """settings(core_tokens=300) overrides summary.* keys for one test."""
+    values = {}
+    real = lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda k, *a: values[k[8:]] if k.startswith("summary.") and k[8:] in values else real(k, *a))
+    return lambda **kw: values.update(kw)
+
+
+@pytest.fixture
+def empty_db():
+    db = store.open_db()
+    yield db
+    db.close()
+
+
+@pytest.fixture
+def seeded_db(empty_db, monkeypatch):
+    """Every spec job populated with many long rows; a secret inside a services row."""
+    monkeypatch.setattr(store, "local_host", lambda: "h")
+    for s in lucy_summary.load_spec()["sections"]:
+        for job in s.get("jobs") or []:
+            rows = [(f"{job} item {i}", "x"*70+f" value {i}") for i in range(40)]
+            if job == "system_jobs":
+                rows.insert(0, ("runner", f"/usr/bin/agent --config a {SECRET}"))
+            store.write(empty_db, "h", job, rows, 600 if job == "hardware" else 30, kind="state")
+    return empty_db
+
+
+def test_core_within_budget(seeded_db, settings):
+    settings(core_tokens=300)
+    secs = lucy_summary.render(seeded_db, "h", lucy_summary.load_spec(), time.time())
+    assert sum(s.chars for s in secs.values() if s.tier == "core") // 4 <= 300
+    assert all(s.text.startswith(f"## {s.name} (as of ") for s in secs.values())
+    assert secs["changes"].tier == "core" and secs["apps"].tier == "section"
+
+
+def test_core_trims_lowest_priority_first(seeded_db, settings):
+    spec, now = lucy_summary.load_spec(), time.time()
+    full = lucy_summary.render(seeded_db, "h", spec, now)
+    settings(core_tokens=600)
+    secs = lucy_summary.render(seeded_db, "h", spec, now)
+    assert sum(s.chars for s in secs.values() if s.tier == "core") // 4 <= 600
+    assert secs["identity"].text == full["identity"].text and secs["changes"].chars < full["changes"].chars
+    assert secs["apps"].text == full["apps"].text
+
+
+def test_section_shows_age_and_stale(seeded_db):
+    spec, now = lucy_summary.load_spec(), time.time()
+    fresh = lucy_summary.render(seeded_db, "h", spec, now+60)["identity"]
+    assert fresh.text.startswith("## identity (as of 1m ago)\n") and "stale" not in fresh.text.split("\n")[0]
+    old = lucy_summary.render(seeded_db, "h", spec, now+3*600)["identity"]
+    assert old.text.startswith("## identity (as of 30m ago, stale)\n")
+    assert "hardware item 0: " in old.text and abs(old.as_of-now) < 5
+
+
+def test_missing_job_says_no_data(empty_db):
+    secs = lucy_summary.render(empty_db, "h", lucy_summary.load_spec(), time.time())
+    assert secs["docker"].text == "## docker (as of —)\nno data"
+    assert secs["docker"].as_of is None and secs["docker"].chars == len(secs["docker"].text)
+    assert secs["connections"].text == "## connections (as of —)\nno data"
+
+
+def test_validate_rejects_unknown_job_and_dupes():
+    spec = lucy_summary.load_spec()
+    assert lucy_summary.validate_spec(spec) == []
+    spec["sections"][1]["jobs"] = ["storage", "nosuchjob"]
+    spec["sections"].append(dict(spec["sections"][2]))
+    errors = lucy_summary.validate_spec(spec)
+    assert any("nosuchjob" in e and "storage" in e for e in errors)
+    assert any("duplicate" in e and "network" in e for e in errors)
+
+
+def test_validate_rejects_core_over_budget_and_bad_fields(settings):
+    settings(core_tokens=100)
+    spec = lucy_summary.load_spec()
+    assert any("core" in e and "100" in e for e in lucy_summary.validate_spec(spec))
+    settings(core_tokens=1500)
+    spec["sections"][0]["tier"] = "always"
+    spec["sections"][1]["from"] = "nowhere"
+    errors = lucy_summary.validate_spec(spec)
+    assert any("identity" in e and "tier" in e for e in errors) and any("storage" in e for e in errors)
+
+
+def test_validate_rejects_a_render_still_holding_a_secret():
+    spec = lucy_summary.load_spec()
+    leaked = {"services": lucy_summary.Section("services", "section", f"## services (as of —)\nrunner: {SECRET}", None, 60)}
+    assert any("services" in e and "secret" in e for e in lucy_summary.validate_spec(spec, render=leaked))
+
+
+def test_render_masks_secrets(seeded_db):
+    text = lucy_summary.render(seeded_db, "h", lucy_summary.load_spec(), time.time())["services"].text
+    assert "ghp_" not in text and "runner: " in text
+
+
+def test_changes_section_lists_recent_changes(seeded_db):
+    store.write(seeded_db, "h", "network", [("network item 0", "moved")]+[(f"network item {i}", "x"*70+f" value {i}") for i in range(1, 40)],
+                30, kind="state")
+    text = lucy_summary.render(seeded_db, "h", lucy_summary.load_spec(), time.time())["changes"].text
+    assert text.split("\n")[1].startswith("network network item 0: changed xxx") and "-> moved (0s ago)" in text
+    assert text.endswith("…") or "more" in text
+
+
+def test_build_saves_documents_and_core(seeded_db):
+    secs = lucy_summary.build("h", db=seeded_db)
+    ids = {r[0] for r in seeded_db.execute("SELECT id FROM documents WHERE kind='summary'")}
+    assert {"summary:h:core", "summary:h:identity", "summary:h:activity"} <= ids
+    core = lucy_summary.core("h")
+    names = [s["name"] for s in lucy_summary.load_spec()["sections"] if s["tier"] == "core"]
+    assert core.text == "\n\n".join(secs[n].text for n in names) and core.chars == len(core.text)
+    assert lucy_summary.section("identity", "h").text == secs["identity"].text
+    assert lucy_summary.section("nope", "h") is None
+    listed = lucy_summary.index("h")
+    assert [s.name for s in listed][:2] == ["identity", "storage"] and all(s.text == "" for s in listed)
+    assert "core" not in [s.name for s in listed] and listed[0].chars == secs["identity"].chars
+    meta = json.loads(seeded_db.execute("SELECT meta FROM documents WHERE id='summary:h:identity'").fetchone()[0])
+    assert meta["tier"] == "core" and meta["chars"] == secs["identity"].chars
+    assert seeded_db.execute("SELECT COUNT(*) FROM events WHERE topic='summary.built'").fetchone()[0] == 1
+
+
+def test_save_spec_versions_and_rollback():
+    a = lucy_summary.SPEC.read_text()
+    b = a.replace("max_rows: 8,  max_chars: 500}", "max_rows: 7,  max_chars: 500}", 1)
+    assert a != b
+    first = lucy_summary.save_spec(a)
+    lucy_summary.save_spec(b)
+    path = lucy_summary.spec_path()
+    assert path.read_text() == b and path.stat().st_mode & 0o777 == 0o600
+    assert lucy_summary.load_spec()["sections"][0]["max_rows"] == 7
+    assert lucy_summary.rollback() == first
+    assert path.read_text() == a
+    with store.connect() as db:
+        rows = db.execute("SELECT version, body, active FROM versions WHERE kind='spec:summary' ORDER BY rowid").fetchall()
+    assert [(r["body"], r["active"]) for r in rows] == [(a, 1), (b, 0)] and rows[0]["version"] == first
+    with pytest.raises(ValueError):
+        lucy_summary.rollback()
+    with pytest.raises(ValueError):
+        lucy_summary.save_spec("version: 1\nsections: [{name: x, tier: core, priority: 1, jobs: [nosuchjob], max_rows: 1, max_chars: 100}]\n")
+    assert path.read_text() == a
+
+
+def test_collector_rebuilds_on_change_not_timer(settings):
+    settings(min_rebuild_seconds=10)
+    clock, value, builds = [0.0], ["a"], []
+    c = lucy_collector.Collector("h", {"storage": (lambda: [("disk", value[0])], 2)}, clock=lambda: clock[0])
+    c.settle = 2.0
+    with store.connect() as db:
+        store.want(db, "t", "h", ["storage"], 10**6)
+
+    def step(t):
+        clock[0] = t
+        c.step()
+        if c.building is not None:
+            c.building.result(timeout=5)
+
+    try:
+        with patch.object(lucy_summary, "build", lambda host=None, db=None: builds.append(clock[0])):
+            step(0)                      # first reading: rows added -> one build
+            for t in (3, 6, 9, 12, 30):  # same rows every run: nothing changed -> no build
+                step(t)
+            assert builds == [0]
+            value[0] = "b"
+            step(33)                     # a change -> one build
+            assert builds == [0, 33]
+            value[0] = "c"
+            step(36)                     # inside min_rebuild_seconds: coalesced, not built yet
+            value[0] = "d"
+            step(39)
+            assert builds == [0, 33]
+            step(44)                     # the window passed: one build for both changes
+            step(47)
+            assert builds == [0, 33, 44]
+    finally:
+        c.pool.shutdown(wait=True)
+        c.close()
+
+
+def test_collector_logs_build_failure_masked(settings, capsys):
+    settings(min_rebuild_seconds=0)
+    c = lucy_collector.Collector("h", {"storage": (lambda: [("disk", "1")], 2)}, clock=lambda: 0.0)
+    c.settle = 2.0
+
+    def boom(host=None, db=None):
+        raise RuntimeError(f"bad {SECRET}")
+    try:
+        with patch.object(lucy_summary, "build", boom):
+            with store.connect() as db:
+                store.want(db, "t", "h", ["storage"], 10**6)
+            c.step()
+            c.building.exception(timeout=5)
+            c.step()
+        err = capsys.readouterr().err
+        assert "summary build failed" in err and "ghp_" not in err
+    finally:
+        c.pool.shutdown(wait=True)
+        c.close()
+
+
+def test_cli_build_core_show_validate(seeded_db, capsys):
+    import argparse
+    parser = argparse.ArgumentParser()
+    lucy_summary.add_flags(parser)
+    run = lambda *a: lucy_summary.run_cli(parser.parse_args(["--summary", *a]))
+    assert run("core") == 1 and "No summary yet" in capsys.readouterr().out
+    assert run("build") == 0 and "core" in capsys.readouterr().out
+    assert run("core") == 0 and capsys.readouterr().out.startswith("## identity (as of ")
+    assert run("show") == 0 and "services" in capsys.readouterr().out
+    assert run("show", "docker") == 0 and capsys.readouterr().out.startswith("## docker")
+    assert run("validate") == 0 and "valid" in capsys.readouterr().out
+    assert run("rollback") == 1 and "no earlier" in capsys.readouterr().out
+    assert run("bogus") == 2
+
+
+def test_one_huge_row_is_cut_not_dropped(empty_db):
+    store.write(empty_db, "h", "interface_details", [("ifconfig", "lo0: flags " + "y"*6000)], 15, kind="state")
+    text = lucy_summary.render(empty_db, "h", lucy_summary.load_spec(), time.time())["interfaces"].text
+    assert "ifconfig: lo0: flags yyy" in text and len(text) <= 4000 and text.endswith("…")

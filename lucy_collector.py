@@ -115,6 +115,7 @@ class Collector:
         self.rollup = Rollup()
         self.rolled = set(lucy_config.get("history.rollup") or [])  # metric jobs whose rows become per-minute series
         self.last_prune = float("-inf")
+        self.dirty, self.building, self.last_build = False, None, float("-inf")  # summary rebuilds, after state changes only
 
     def _connect(self):
         """The collector keeps one connection: opening one (and the WAL checkpoint when the last one closes) every 0.5 s
@@ -211,6 +212,7 @@ class Collector:
             wait(started, timeout=self.settle)
         results += self._harvest(now, watched)
         written = []
+        mark = db.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0] if results else None
         for name, rows, error in results:
             if name == "exit_log":
                 rows = store.ExitRows(rows)
@@ -220,21 +222,37 @@ class Collector:
             if kind == "metric" and error is None and name in self.rolled:
                 self.rollup.add(name, rows, now)
             written.append(name)
+        if mark is not None and db.execute("SELECT 1 FROM events WHERE id>? AND topic LIKE 'state.changed.%' LIMIT 1",
+                                           (mark,)).fetchone() is not None:
+            self.dirty = True
+        self._summary(now)
         self.rollup.flush(db, self.host, now)
         if now >= self.last_prune+float(lucy_config.get("history.prune_seconds")):
             self.last_prune = now
             store.prune(db, now)
         return written
 
-    def report(self, exc):
-        """Log a step failure masked, once a minute per distinct error, so collector.log cannot grow twice a second."""
+    def _summary(self, now):
+        """Rebuild the state summary on the pool after state changed: at most one build pending, none sooner than
+        summary.min_rebuild_seconds after the last; changes arriving meanwhile coalesce into the next. Never on a timer alone."""
+        if self.building is not None and self.building.done():
+            task, self.building = self.building, None
+            if task.exception() is not None:
+                self.report(task.exception(), "summary build")
+        if self.dirty and self.building is None and now >= self.last_build+float(lucy_config.get("summary.min_rebuild_seconds")):
+            import lucy_summary
+            self.dirty, self.last_build = False, now
+            self.building = self.pool.submit(lambda: lucy_summary.build(self.host))
+
+    def report(self, exc, what="step"):
+        """Log a failure masked, once a minute per distinct error, so collector.log cannot grow twice a second."""
         text, now = lucy_secrets.clean(str(exc) or type(exc).__name__), self.clock()
-        if now < self.reported.get(text, float("-inf"))+60:
+        if now < self.reported.get((what, text), float("-inf"))+60:
             return
         if len(self.reported) > 256:
             self.reported.clear()
-        self.reported[text] = now
-        print(f"collector step failed: {text}", file=sys.stderr, flush=True)
+        self.reported[what, text] = now
+        print(f"collector {what} failed: {text}", file=sys.stderr, flush=True)
 
     def run(self, stop=None):
         stop = stop or threading.Event()

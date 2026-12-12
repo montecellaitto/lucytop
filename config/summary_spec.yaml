@@ -1,0 +1,20 @@
+# The state summary spec (design 08 §5.6): which store readings make each summary section, its tier, priority and size.
+# tier core: always loaded, trimmed (lowest priority first, rows then characters) to fit summary.core_tokens.
+# tier section: fetched on demand by name. A section reads jobs (latest readings) or one source: from changes | journal,
+# with since (30m, 6h, 2d). Optional labels: [...] keeps only rows whose label contains one of them.
+# A personal copy at <data folder>/knowledge/summary_spec.yaml wins; `lucytop.py --summary validate` checks it.
+version: 1
+sections:
+  - {name: identity,  tier: core,    priority: 1, jobs: [hardware],                  max_rows: 8,  max_chars: 500}
+  - {name: storage,   tier: core,    priority: 2, jobs: [storage, volumes],          max_rows: 8,  max_chars: 500}
+  - {name: network,   tier: core,    priority: 3, jobs: [network],                   max_rows: 6,  max_chars: 400}
+  - {name: toolchains,tier: core,    priority: 4, jobs: [toolchains],                max_rows: 14, max_chars: 700}
+  - {name: projects,  tier: core,    priority: 5, jobs: [projects],                  max_rows: 8,  max_chars: 600}
+  - {name: changes,   tier: core,    priority: 6, from: changes, since: 24h,         max_rows: 10, max_chars: 800}
+  - {name: services,  tier: section, priority: 7, jobs: [system_jobs, exit_log],     max_rows: 40, max_chars: 4000}
+  - {name: docker,    tier: section, priority: 8, jobs: [docker, docker_usage],      max_rows: 40, max_chars: 4000}
+  - {name: apps,      tier: section, priority: 9, jobs: [applications, inventory],   max_rows: 60, max_chars: 5000}
+  - {name: interfaces,tier: section, priority: 10, jobs: [interface_details, firewall], max_rows: 40, max_chars: 4000}
+  - {name: power,     tier: section, priority: 11, jobs: [power, health],            max_rows: 20, max_chars: 2000}
+  - {name: connections, tier: section, priority: 12, jobs: [connections],            max_rows: 60, max_chars: 5000}
+  - {name: activity,  tier: section, priority: 13, from: journal, since: 24h,        max_rows: 20, max_chars: 2000}

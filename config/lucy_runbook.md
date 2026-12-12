@@ -130,6 +130,15 @@ start and on every resize, so this should be rare.
    data folder (the lock decides), and the service waits for it and takes over when a viewer's collector leaves.
 4. snapshot answers from the store even with no collector (the first line says how old it is).
 
+### State summary: what this machine is, in one read
+1. `python3 lucytop.py --summary core` prints the always-loaded core (identity, storage, network, toolchains, projects,
+   recent changes) within `summary.core_tokens`; `--summary show` lists every section with its size and age,
+   `--summary show <name>` prints one. All are store reads (cost: cheap); they never collect.
+2. The collector rebuilds it after state changes (at most every `summary.min_rebuild_seconds`); `--summary build`
+   rebuilds now from what the store holds. A header saying `stale` or `as of —` / `no data` means the readings are old or missing.
+3. Sections come from `config/summary_spec.yaml`; a personal copy in `<data folder>/knowledge/` wins.
+   `--summary validate` checks it; every save is a version and `--summary rollback` reactivates the previous one.
+
 ### Change a setting
 1. Control is the owner's window: tell them to press F8. In the Settings pane: `/` and part of
    the name (for example `floor`), Enter to edit, type the value, Enter to save. Overrides land in `<data folder>/settings.yaml`

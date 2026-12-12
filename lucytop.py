@@ -1288,8 +1288,9 @@ def main(argv=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    import lucy_plane
+    import lucy_plane, lucy_summary
     lucy_plane.add_flags(parser)
+    lucy_summary.add_flags(parser)
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
     parser.add_argument("--interval",type=int,default=lucy_config.get("intervals.default_refresh"),metavar="SECONDS")
@@ -1320,6 +1321,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if lucy_plane.wanted(args):
         raise SystemExit(lucy_plane.run_cli(args))
+    if args.summary:
+        raise SystemExit(lucy_summary.run_cli(args))
     if args.collector:
         if args.collector in ("run","once"):
             from lucy_collector import main as collector_main

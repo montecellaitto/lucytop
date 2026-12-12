@@ -29,6 +29,11 @@ class CollectorTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         self.clock = Clock()
+        # A summary rebuild runs on the pool and could outlive the test (and its HOME); tests/test_lucy_summary.py covers it.
+        import lucy_summary
+        p = patch.object(lucy_summary, "build", lambda *a, **k: None)
+        p.start()
+        self.addCleanup(p.stop)
 
     def make(self, jobs, scope="all"):
         c = collector.Collector(HOST, jobs, scope, clock=self.clock)
