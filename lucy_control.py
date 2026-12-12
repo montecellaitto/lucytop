@@ -41,6 +41,11 @@ NO_LEAF={"settings":"↑↓ move · Enter/= quick edit · e edit file ($EDITOR) 
          "versions":"↑↓ version · Enter/r restore · q back",
          "meta":"↑↓ item · n ask Lucy · Enter view ($EDITOR) · a apply · x reject · e edit draft ($EDITOR) · q back"}
 NOT_OPEN=f"{lucy_panes.CONTROL_NAME} is not open — reopening; press n again"
+WAITING=f"{lucy_panes.CONTROL_NAME} is waiting for an answer — answer it there first"
+TYPED=f"typed into {lucy_panes.CONTROL_NAME}; Enter not sent — press Enter there"
+# Claude Code showing a question or permission dialog: typed text and Enter could answer it.
+QUESTION=re.compile(r"Do you want to|❯\s*\d+\.")
+QUESTION_LINES=15   # last non-blank lines of the Lucy Claude · Control pane checked for one
 RECENT=10   # applied or rejected drafts listed under Recent
 UNSEEN=object()   # no event id read yet
 EDITORS=("nano","vim","code","subl","emacs")   # what leaf --editor accepts
@@ -218,6 +223,13 @@ def meta_lines(data,width,selected=0,now=None):
     if not groups["recent"]:
         out.append(("  (none yet)","dim",None))
     return out
+
+
+def item_key(item):
+    """A Meta Prompter item's identity across reloads: a draft by its id, a prompt by its name."""
+    if item is None:
+        return None
+    return (item[0],item[1]) if item[0]=="meta" else (item[0],(item[2] if item[0]=="recent" else item[1]).id)
 
 
 def request_line(text):
@@ -527,8 +539,10 @@ class Control:
         if error:
             self.message=(f"Unavailable: {error}",True)
             return
+        was=item_key(self.item())   # the selection follows its draft (or prompt), not its row
         self.data,self.seen=result,result["event"]
-        self.sel=min(self.sel,max(0,len(self.items())-1))
+        keys=[item_key(item) for item in self.items()]
+        self.sel=keys.index(was) if was in keys else min(self.sel,max(0,len(keys)-1))
 
     def _events(self,result,error):
         self.due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
@@ -786,7 +800,8 @@ class Control:
                 return
             d=item[1]
             verb,fn=("Apply",lucy_drafts.apply) if key=="a" else ("Reject",lucy_drafts.reject)
-            self.confirm=(f"⚠ {verb} draft {d.kind} {d.target}?  Y yes · any other key cancels",
+            why=d.why if len(d.why)<=40 else d.why[:39]+"…"
+            self.confirm=(f"⚠ {verb} draft {d.kind} {d.target} ({d.id[-6:]}: {why})?  Y yes · any other key cancels",
                           lambda:self.work(lambda:fn(d.id),self._finished(),"applying…" if key=="a" else "rejecting…"))
 
     def show_text(self,label,text):
@@ -858,7 +873,9 @@ class Control:
             self.working=""
             if error is None:
                 self.request=None
-                self.message=(f"asked {lucy_panes.CONTROL_NAME}: {text}",False)
+                self.message=(TYPED,True) if result=="typed" else (f"asked {lucy_panes.CONTROL_NAME}: {text}",False)
+            elif isinstance(error,Waiting):
+                self.message=(WAITING,True)
             elif isinstance(error,LookupError):
                 self.message=(NOT_OPEN,True)
                 self.submit("heal",self.heal,lambda result,error:None)
@@ -1170,23 +1187,46 @@ def load_meta():
     return {"drafts":drafts,"metas":metas,"recent":lucy_drafts.decided(RECENT),"event":event}
 
 
+class Waiting(Exception):
+    """Lucy Claude · Control shows a question; nothing was typed."""
+
+
+def runs_claude(command):
+    """pane_current_command of a live Lucy Claude · Control: Claude Code, or its launcher (lucy_panes.py --launch CC
+    runs claude as a child in its own process group, so tmux names the launcher's interpreter: "Python" on macOS)."""
+    return command in ("claude","node") or command.lower().startswith("python")
+
+
 def send_request(tmux,text):
-    """Type one request into Lucy Claude · Control, and only there: the pane id comes from @lucy_ctl_claude and its
-    @lucy_title is checked right before typing. Raises LookupError (nothing typed) when that pane is missing or is
-    another pane. send-keys -l types the text literally (never as key names); the fixed ending also keeps tmux from
-    reading a trailing ";" as a command separator. Each call is bounded by collector.call_timeout."""
+    """Type one request into Lucy Claude · Control, and only there. The pane id comes from @lucy_ctl_claude; right
+    before typing, one display-message reads its title, whether it is dead, its current command and how it was started,
+    and LookupError (nothing typed) is raised unless it is the titled, live Claude Code pane started by
+    `lucy_panes.py --launch CC` (not a dead pane kept by remain-on-exit, not the no-Claude zsh fallback). Waiting is
+    raised when its last lines show a question. send-keys -l types the text literally (never as key names); the fixed
+    ending also keeps tmux from reading a trailing ";" as a command separator. Each call is bounded by
+    collector.call_timeout. Returns "sent", or "typed" when the text went in but Enter failed (not to be retyped)."""
     wait=float(lucy_config.get("collector.call_timeout"))
     pane=tmux("show-options","-qv","-t","main","@lucy_ctl_claude",timeout=wait).strip()
     if not pane.startswith("%"):
         raise LookupError(NOT_OPEN)
     try:
-        title=tmux("display-message","-p","-t",pane,"#{@lucy_title}",timeout=wait).strip()
+        info=tmux("display-message","-p","-t",pane,"#{pane_dead}\t#{pane_current_command}\t#{pane_start_command}\t#{@lucy_title}",
+                  timeout=wait).split("\t",3)
     except RuntimeError:
         raise LookupError(NOT_OPEN) from None
-    if title!=lucy_panes.CONTROL_NAME:
+    if len(info)!=4:
         raise LookupError(NOT_OPEN)
+    dead,command,start,title=(field.strip() for field in info)
+    if title!=lucy_panes.CONTROL_NAME or dead!="0" or not runs_claude(command) or f"--launch {lucy_panes.CONTROL}" not in start:
+        raise LookupError(NOT_OPEN)
+    screen=[line for line in tmux("capture-pane","-p","-J","-t",pane,timeout=wait).splitlines() if line.strip()]
+    if any(QUESTION.search(line) for line in screen[-QUESTION_LINES:]):
+        raise Waiting(WAITING)
     tmux("send-keys","-t",pane,"-l",f"Meta-prompt request: {request_line(text)} — draft it with propose().",timeout=wait)
-    tmux("send-keys","-t",pane,"Enter",timeout=wait)
+    try:
+        tmux("send-keys","-t",pane,"Enter",timeout=wait)
+    except (RuntimeError,OSError,subprocess.SubprocessError):
+        return "typed"
     return "sent"
 
 

@@ -109,6 +109,8 @@ def create(kind, target, text, why, source="lucy-control"):
 
 def _read(path):
     meta, text = lucy_config.read_prompt_file(path)
+    if not _ID.fullmatch(str(meta["id"])) or str(meta["id"]) != os.path.basename(str(path))[:-3]:
+        raise ValueError(f"draft id {meta['id']!r} does not match its file {os.path.basename(str(path))}")
     return Draft(str(meta["id"]), str(meta["kind"]), str(meta["target"]), str(meta.get("why") or ""), str(meta["base_hash"]),
                  float(meta["created"]), text, str(path))
 
@@ -136,15 +138,22 @@ def load(draft_id):
         raise ValueError(f"draft {draft_id} is unreadable: {exc!r}") from None
 
 
+NO_NEWLINE = "\\ No newline at end of file"
+
+
 def diff(draft):
     """Unified diff of the target's current effective text against the draft."""
     try:
         current = lucy_settings.target_text(draft.kind, draft.target)
     except (OSError, ValueError):
         current = ""
-    # Lines without their ends (lineterm=""), so a last line with no newline never runs into the next one.
-    return "\n".join(difflib.unified_diff(current.splitlines(), draft.text.splitlines(),
-                                         f"{draft.target} (current)", f"{draft.target} (draft {draft.id})", lineterm=""))
+    # As diff -u does: a last line with no newline gets its own note, so it never runs into the next line and a
+    # change of the final newline alone still shows.
+    out = []
+    for line in difflib.unified_diff(current.splitlines(keepends=True), draft.text.splitlines(keepends=True),
+                                     f"{draft.target} (current)", f"{draft.target} (draft {draft.id})"):
+        out.append(line if line.endswith("\n") else f"{line}\n{NO_NEWLINE}\n")
+    return "".join(out).rstrip("\n")
 
 
 def _move(path, sub):
@@ -222,9 +231,11 @@ def revise(draft_id, text):
     most = int(lucy_config.get("meta.draft_bytes"))
     if len(text.encode("utf-8")) > most:
         raise ValueError(f"draft is larger than meta.draft_bytes ({most} bytes)")
+    meta = lucy_config.read_prompt_file(draft.path)[0]
     _check(draft.kind, draft.target, text)
     _no_new_secret(draft.kind, draft.target, text)
-    meta = lucy_config.read_prompt_file(draft.path)[0]
+    if not os.path.exists(draft.path):  # applied or rejected while this edit was checked
+        raise ValueError(f"no open draft {draft_id}")
     lucy_config.write_private(Path(draft.path), "---\n"+yaml.safe_dump(meta, allow_unicode=True, sort_keys=False)+"---\n"+text+"\n")
     _journal(f"draft revised {draft.kind} {draft.target}: {draft.why}", "draft.revised",
              {"id": draft.id, "kind": draft.kind, "target": draft.target})

@@ -778,9 +778,12 @@ def base_text(name="lazy_agent"):
 class LucyTmux:
     """A tmux with Lucy Claude · Control's pane: options and titles are dicts; display-message on a pane it does not
     know raises, as tmux does; every call's timeout is recorded."""
-    def __init__(self, pane="%9", title="Lucy Claude · Control"):
+    def __init__(self, pane="%9", title="Lucy Claude · Control", dead="0", command="Python",
+                 start="/usr/bin/python3 /repo/lucy_panes.py --launch CC", screen="╭─\n│ > \n╰─\n  ? for shortcuts", enter_fails=False):
         self.options = {"@lucy_ctl_claude": pane} if pane else {}
         self.titles = {pane: title} if pane else {}
+        self.state = {"dead": dead, "command": command, "start": start}
+        self.screen, self.enter_fails = screen, enter_fails
         self.calls, self.timeouts = [], []
     def __call__(self, *args, timeout=None):
         self.calls.append(args)
@@ -791,7 +794,16 @@ class LucyTmux:
             target = args[args.index("-t")+1]
             if target not in self.titles:
                 raise RuntimeError("tmux display-message: can't find pane")
-            return self.titles[target]
+            fmt = args[-1]   # answers whichever of these fields the format asks for, in its order
+            fields = {"#{pane_dead}": self.state["dead"], "#{pane_current_command}": self.state["command"],
+                      "#{pane_start_command}": self.state["start"], "#{@lucy_title}": self.titles[target]}
+            for name, value in fields.items():
+                fmt = fmt.replace(name, value)
+            return fmt
+        if args[0] == "capture-pane":
+            return self.screen
+        if args[0] == "send-keys" and args[-1] == "Enter" and self.enter_fails:
+            raise RuntimeError("tmux send-keys: timed out")
         return ""
     def sends(self):
         return [a for a in self.calls if a[0] == "send-keys"]
@@ -906,7 +918,7 @@ def test_enter_draft_opens_diff_in_leaf(leaf):
     assert run["mode"] == 0o400
     assert "say more" in run["text"] and run["text"].count("```diff") == 1 and "+MORE." in run["text"]
     last = base_text().splitlines()[-1]   # a last line with no newline keeps its own row in the diff
-    assert f"\n {last}\n+MORE." in run["text"]
+    assert f"\n-{last}\n\\ No newline at end of file\n+{last}\n+MORE.\n\\ No newline at end of file\n" in run["text"]
     assert not os.path.exists(run["argv"][-1])
     pick(c, "meta", lambda item: item[1] == "meta_prompter")
     c.key("\n")
@@ -921,7 +933,7 @@ def test_apply_confirms_then_applies():
     c = meta_pane()
     pick(c, "draft")
     c.key("a")
-    assert c.confirm[0].startswith("⚠ Apply draft prompt lazy_agent?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
+    assert c.confirm[0].startswith(f"⚠ Apply draft prompt lazy_agent ({d.id[-6:]}: say more)?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
     assert c.confirm[0] in shown(c)
     c.key("n")
     assert c.message == ("cancelled", False) and lucy_config.prompt_layers("lazy_agent")["yours"] is None
@@ -934,7 +946,7 @@ def test_apply_confirms_then_applies():
     c.need = True; c.tick(); c.tick()
     pick(c, "draft")
     c.key("x")
-    assert c.confirm[0].startswith("⚠ Reject draft prompt lazy_agent?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
+    assert c.confirm[0].startswith(f"⚠ Reject draft prompt lazy_agent ({other.id[-6:]}: say less)?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
     c.key("y"); c.tick(); c.tick()
     assert c.message == (f"Rejected draft {other.id}: prompt lazy_agent", False)
     assert lucy_drafts.list_drafts() == []
@@ -1003,3 +1015,70 @@ def test_heal_request_is_detached_and_bounded(monkeypatch):
     ctl.request_heal()   # a slow heal is left to finish on its own
     assert seen["argv"][-2:] == [str(lucy_config.ROOT/"lucytop.py"), "--control"]
     assert seen["kw"]["start_new_session"] and seen["timeout"] < 60
+
+
+def test_request_refuses_dead_or_shell_pane():
+    # remain-on-exit keeps a dead pane's title; the NO_CLAUDE fallback zsh has the same title.
+    for tmux in (LucyTmux(dead="1"), LucyTmux(command="zsh", start="/bin/zsh -c 'exec /bin/zsh -l'"),
+                 LucyTmux(command="zsh"), LucyTmux(start="/bin/zsh -l")):
+        c = meta_pane(tmux)
+        c.key("n"); type_in(c, "tune lazy"); c.key("\n"); c.tick()
+        assert tmux.sends() == [] and c.heals == [1] and c.request == "tune lazy"
+        assert c.message == ("Lucy Claude · Control is not open — reopening; press n again", True)
+    # Claude Code itself, or its launcher (claude runs as the launcher's child, in its process group).
+    for command in ("claude", "Python", "python3.13"):
+        tmux = LucyTmux(command=command)
+        c = meta_pane(tmux)
+        c.key("n"); type_in(c, "x"); c.key("\n"); c.tick()
+        assert len(tmux.sends()) == 2, command
+
+
+def test_request_refused_while_lucy_asks_a_question():
+    for screen in ("Do you want to make this edit to lucy_runbook.md?\n❯ 1. Yes\n  2. No", "Pick one\n❯ 1. propose\n  2. skip"):
+        tmux = LucyTmux(screen="history\n"*40+screen+"\n\n")
+        c = meta_pane(tmux)
+        c.key("n"); type_in(c, "tune lazy"); c.key("\n"); c.tick()
+        assert tmux.sends() == [] and c.heals == [] and c.request == "tune lazy"
+        assert c.message == ("Lucy Claude · Control is waiting for an answer — answer it there first", True)
+        capture = next(a for a in tmux.calls if a[0] == "capture-pane")
+        assert capture[capture.index("-t")+1] == "%9"
+    # An old question scrolled far above the prompt does not block.
+    tmux = LucyTmux(screen="Do you want to make this edit?\n"+"done\n"*30+"> ")
+    c = meta_pane(tmux)
+    c.key("n"); type_in(c, "go"); c.key("\n"); c.tick()
+    assert len(tmux.sends()) == 2
+
+
+def test_enter_not_sent_is_not_retyped():
+    tmux = LucyTmux(enter_fails=True)
+    c = meta_pane(tmux)
+    c.key("n"); type_in(c, "tune lazy"); c.key("\n"); c.tick()
+    assert [a[3] for a in tmux.sends()][:1] == ["-l"] and c.request is None
+    assert c.message == ("typed into Lucy Claude · Control; Enter not sent — press Enter there", True)
+    c.key("n")
+    assert c.buf == ""
+
+
+def test_selection_follows_the_draft_not_the_row():
+    a = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nAAA.", "first idea")
+    c = meta_pane()
+    pick(c, "draft", lambda item: item[1].id == a.id)
+    time.sleep(1.05)   # ids and created order by the second
+    b = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nBBB.", "second idea")
+    c.need = True; c.tick(); c.tick()
+    assert [i[1].id for i in c.items() if i[0] == "draft"] == [b.id, a.id]   # B is now first
+    assert c.item()[1].id == a.id
+    c.key("a")
+    assert c.confirm[0].startswith("⚠ Apply draft prompt lazy_agent") and a.id[-6:] in c.confirm[0] and "first idea" in c.confirm[0]
+    import lucy_mcp
+    assert lucy_mcp.CONFIRMING.search(c.confirm[0]) and b.id[-6:] not in c.confirm[0]
+    c.key("y"); c.tick(); c.tick()
+    assert c.message[0] == f"Applied draft {a.id}: prompt lazy_agent"
+    assert lucy_config.prompt_layers("lazy_agent")["yours"].endswith("AAA.")
+    pick(c, "draft")
+    c.key("x")
+    assert "second idea" in c.confirm[0] and b.id[-6:] in c.confirm[0]
+    long = ctl.Control("meta", pool=Inline(), tmux=LucyTmux(), which=lambda tool: None)
+    long.data = {"drafts": [(lucy_drafts.Draft(b.id, "prompt", "lazy_agent", "w"*300, "", 0.0, "", ""), False)]}
+    long.key("a")
+    assert len(long.confirm[0]) < 160 and long.confirm[0].endswith("?  Y yes · any other key cancels")

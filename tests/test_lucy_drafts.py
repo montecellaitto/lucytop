@@ -187,3 +187,44 @@ def test_apply_refuses_secret_in_edited_draft():
         lucy_drafts.apply(d.id)
     assert lucy_config.prompt_layers("lazy_agent")["yours"] is None
     assert files() == [f"{d.id}.md"]
+
+
+def test_diff_shows_a_newline_only_change():
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    assert not base.endswith("\n")
+    d = lucy_drafts.create("prompt", "lazy_agent", base+"\n", "end with a newline")
+    out = lucy_drafts.diff(d)
+    assert out and "\\ No newline at end of file" in out
+    more = lucy_drafts.create("prompt", "lazy_agent", base+"\nMORE.", "more")
+    lines = lucy_drafts.diff(more).splitlines()
+    last = base.splitlines()[-1]
+    assert lines.count("\\ No newline at end of file") == 2
+    assert lines[lines.index("-"+last)+1] == "\\ No newline at end of file" and lines[-2:] == ["+MORE.", "\\ No newline at end of file"]
+
+
+def test_revise_refuses_a_draft_decided_meanwhile(monkeypatch):
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    d = lucy_drafts.create("prompt", "lazy_agent", base+"\nA.", "a")
+    real = lucy_drafts._check
+    def check(*args):   # the draft is rejected elsewhere while the edit is validated
+        real(*args)
+        lucy_drafts.reject(d.id)
+    monkeypatch.setattr(lucy_drafts, "_check", check)
+    with pytest.raises(ValueError, match=f"no open draft {d.id}"):
+        lucy_drafts.revise(d.id, base+"\nB.")
+    assert files() == [] and files("rejected") == [f"{d.id}.md"]
+    assert "\nA." in folder("rejected", f"{d.id}.md").read_text()
+
+
+def test_read_skips_a_draft_whose_id_does_not_match_its_file():
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    d = lucy_drafts.create("prompt", "lazy_agent", base+"\nA.", "a")
+    other = lucy_drafts.create("prompt", "lazy_agent", base+"\nB.", "b")
+    path = folder(f"{other.id}.md")
+    path.write_text(path.read_text().replace(f"id: {other.id}", f"id: {d.id}"))
+    assert [x.id for x in lucy_drafts.list_drafts()] == [d.id]
+    with pytest.raises(ValueError):
+        lucy_drafts.load(other.id)
+    bad = folder("20261212-000000-zzzzzz.md")
+    bad.write_text(path.read_text().replace(f"id: {d.id}", "id: 20261212-000000-zzzzzz"))
+    assert [x.id for x in lucy_drafts.list_drafts()] == [d.id]
