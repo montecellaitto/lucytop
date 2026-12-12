@@ -545,12 +545,11 @@ class ControlViewTests(unittest.TestCase):
                 lucy_control.view(screen,"settings",read,back)
         return screen
 
-    def test_stub_view_draws_title_and_keeps_running_on_back(self):
+    def test_view_draws_title_and_keeps_running_on_back(self):
         import lucy_control
         back=[]
         screen=self.drive([lucy_control.curses.KEY_RESIZE,"x","q","\x1b",lucy_control.curses.KEY_F2],lambda:back.append(1))
         self.assertTrue(any("Settings" in t for t in screen.text))
-        self.assertTrue(any("next update" in t for t in screen.text))
         # The pane process stays alive after each back key (the loop kept reading until the sentinel).
         self.assertEqual(back,[1,1,1])
 
@@ -558,6 +557,9 @@ class ControlViewTests(unittest.TestCase):
         import lucy_control
         import curses
         screen=self.drive([curses.error(),None,curses.error(),"x"],None) if False else None
+        class Quiet(lucy_control.Control):
+            def __init__(me): super().__init__("services")
+            def tick(me): return False
         it=iter([None,"x"])
         def read(scr):
             try:
@@ -570,7 +572,7 @@ class ControlViewTests(unittest.TestCase):
         screen=self.Screen()
         with patch.object(lucy_control.curses,"curs_set",create=True):
             with self.assertRaises(self.Stop):
-                lucy_control.view(screen,"services",read,None)
+                lucy_control.view(screen,"services",read,None,Quiet())
         self.assertEqual(screen.draws,2)
 
     def test_back_errors_are_swallowed(self):

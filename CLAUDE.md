@@ -36,10 +36,11 @@ The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, s
   | B | F5 | Lazy Terminal (with `feed` and `header` companion panes) | `--lazy` |
   | Rail | F6 | Rail | `--rail` |
   | Logs | F7 | System Logs | `--system-log-pane` |
-  | Control | F8 | Second window `main:Control`: Settings, Services & Tasks, Context & Prompts (stubs for now) | `--control`, `--control-pane <kind>`; made at start, F8 heals it |
+  | Control | F8 | Second window `main:Control`: Settings (personal overrides via `lucy_settings`), Services & Tasks (collector state, job cadence, `o` on/off, `f` refresh), Context & Prompts (view, diff, edit in `$EDITOR`, versions) | `--control`, `--control-pane <kind>`; made at start, F8 heals it |
 
   - `main_page()` creates the layout. `restore_main()` repairs it on reattach: it finds panes by title and upgrades panes from older layouts once.
   - `reflow_main()`, `size_main()` and `resize_current()` lay the panes out. A tmux resize hook calls `--resize-main`. Lazy creates its own feed and banner panes, and `rejoin_companions()` keeps them in Lazy's column.
+  - Control panes (`lucy_control.py`) keep all store/service/settings I/O on a small pool and swap results in on the next tick; edits write only through `lucy_settings` (never the repo's `config/`).
   - The dashboard panes are curses viewers. They decode SGR mouse sequences themselves in `read_key`.
 - **Dashboard** (`lucy_overview.py`): panels are defined in `config/lucytop.yaml` (`ui.panels`, `order`, `rail`, `center`). Their jobs resolve to functions in `lucy_metrics.py` and `lucy_storage.py` through `lucy_config.resolve`. Detail views live in `lucy_explorer.py`, `lucy_services.py`, `lucy_network.py` and `lucy_docker.py`. `lucy_layout.py` holds the text helpers (`fit`, `wrap`, `columns`). `@lucy_busy` marks an open sub-view, so keys forwarded from the rail aren't typed into it.
 - **Lazy Terminal** (`lazy_terminal.py`, `lazy_terminal.zsh`, `lazy_route.py`, `lazy` CLI):

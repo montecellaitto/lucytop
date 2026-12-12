@@ -27,7 +27,7 @@ have to work it out again.
 | C | F4 | Lucy Claude (you) | never send keys here |
 | B | F5 | Lazy Terminal | the commander's shell; only lazy_request |
 | Logs | F7 | System Logs | boxes: current state, Claude summaries, live feed |
-| Control | F8 | Control window (`main:Control`) | Settings, Services & Tasks, Context & Prompts; stubs for now, a separate window, not in layout() |
+| Control | F8 | Control window (`main:Control`) | Settings, Services & Tasks, Context & Prompts; a separate window, not in layout() |
 
 Pressing 1-7 in Home or Rail selects that panel even if it lives in the other pane.
 
@@ -44,6 +44,14 @@ Pressing 1-7 in Home or Rail selects that panel even if it lives in the other pa
   every action asks y/n, and only dashboard_confirm can answer yes.
 - Logs: arrows move · Enter details · Left/Right pan · g / G top / bottom · Space hold/release the
   scroll position · q back.
+- Control (F8, three panes; q / Esc / F2 return to the dashboard; confirmations are `⚠ …?`, only dashboard_confirm answers yes):
+  - Settings: Up/Down move · e or Enter edit (a bad value shows the reason in red and is kept, nothing is written) ·
+    r reset (asks) · u undo · / filter · Escape clears the filter. `[restart]` rows say "restart <pane> to apply" after a save;
+    🔒 rows are not editable (the reason shows when selected).
+  - Services & Tasks: o collector on/off (off asks; shows "working…") · f refresh now.
+  - Context & Prompts: Up/Down select prompt · 1 effective · 2 base · 3 yours · 4 diff · e edit yours in $EDITOR ·
+    r reset yours (asks) · v versions (Enter restores) · PgUp/PgDn scroll. A prompt must keep the same $placeholders;
+    a refused edit keeps your text in `<data folder>/edit/`.
 - Clicks: a panel title zooms it; a row selects or opens it; [x] labels are buttons. Wheel scrolls
   the region under the target.
 
@@ -104,6 +112,15 @@ start and on every resize, so this should be rare.
 3. alive False with the service loaded: read `collector.log` in the data folder. Never start a second
    collector by hand; only one runs per data folder (the lock decides), and the service waits for it.
 4. snapshot answers from the store even with no collector (the first line says how old it is).
+
+### Change a setting
+1. Control is the owner's window: tell them to press F8. In the Settings pane: `/` and part of
+   the name (for example `floor`), Enter to edit, type the value, Enter to save. Overrides land in `<data folder>/settings.yaml`
+   (never in the repo's `config/`); `u` undoes the last change, `r` returns one setting to its default.
+2. Rows marked `[restart]` apply when the named pane restarts; the rest apply on the next read. Services & Tasks shows the
+   effective job cadence (watched = its interval; unwatched = max(interval, `collector.floor_seconds`)).
+3. For a prompt: Context & Prompts, pick it, `e`, change the text keeping every `$placeholder`; `4` shows your diff against
+   the repo text, `v` lists versions, `r` goes back to the repo text.
 
 ### Run a scratch copy of LucyTop (testing)
 Set `LUCYTOP_SOCKET=<name>`, a scratch `HOME` and a `PATH` without `claude`/`codex`/`gemini`, and

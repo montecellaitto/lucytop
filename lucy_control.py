@@ -1,41 +1,699 @@
-"""LucyTop Control window panes (F8). Stub views; the real viewers arrive in the next update.
-Never blocks: reads keys with the shared read_key (100 ms timeout) and redraws on resize."""
+"""LucyTop Control window panes (F8): Settings, Services & Tasks, Context & Prompts.
+Render functions are pure (lines in, lines out). Every store, service, launchctl and settings call runs on a small
+pool, one pending job per kind, and its result is swapped in by tick() on the next loop: the curses thread never waits.
+Edits write only through lucy_settings (personal overrides in the data folder), never to the repo's config/."""
 import curses
+import difflib
+import fnmatch
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+
+import lucy_config
+import lucy_layout
+import lucy_service
+import lucy_settings
+import lucy_store
 
 TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts"}
-NOTE="coming in the next update"
+HINTS={"settings":"↑↓ move · e edit · r reset · u undo · / filter · Esc clear · q back",
+       "services":"↑↓ scroll · o collector on/off · f refresh now · q back",
+       "prompts":"↑↓ prompt · 1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back"}
+PROMPT_MODES={"1":"effective","2":"base","3":"yours","4":"diff"}
+ENTER=("\n","\r",curses.KEY_ENTER)
+BACKSPACE=("\x7f","\b",curses.KEY_BACKSPACE)
+UP=("k",curses.KEY_UP)
+DOWN=("j",curses.KEY_DOWN)
 
 
-def draw(screen,kind):
+def lock_reason(key):
+    """Why a setting is not editable: the code-level deny list, or simply absent from config/schema.yaml."""
+    if any(fnmatch.fnmatchcase(key,pattern) for pattern in lucy_config.DENIED):
+        return "locked: security boundary, never editable"
+    return "not in the settings schema; edit config/ by hand"
+
+
+def show(value):
+    if isinstance(value,bool):
+        return "true" if value else "false"
+    if isinstance(value,(list,dict)):
+        return json.dumps(value)
+    return "-" if value is None else str(value)
+
+
+def age_text(seconds):
+    if seconds is None:
+        return "never"
+    seconds=max(0,int(seconds))
+    return f"{seconds}s" if seconds<60 else f"{seconds//60}m" if seconds<3600 else f"{seconds//3600}h"
+
+
+def visible(entries,filter=""):
+    needle=filter.strip().lower()
+    found=[e for e in entries if not needle or needle in e["key"].lower() or needle in (e.get("desc") or "").lower()]
+    return sorted(found,key=lambda e:not e["editable"])   # editable first, file order kept
+
+
+def restart_target(entry):
+    path=entry["path"]
+    return "Lazy Terminal" if path.startswith("lazy.") else "Control" if path.startswith("ui.control") else "the dashboard panes"
+
+
+def settings_lines(entries,width,filter="",selected=0):
+    """One row per setting: path  yours→ value / default value  [restart]. A locked row shows 🔒 (and why, when selected)."""
+    rows=visible(entries,filter)
+    if not rows:
+        return [lucy_layout.fit("No settings match"+(f" “{filter}”" if filter else ""),width)]
+    out=[]
+    for i,e in enumerate(rows):
+        mark="▶ " if i==selected else "  "
+        tail="  [restart]" if e.get("apply")=="restart" else ""
+        if not e["editable"]:
+            head=f"{e['path']}  🔒 {show(e['default'])}"+(f"  {lock_reason(e['key'])}" if i==selected else "")
+            tail=""
+        elif e["yours"] is not None:
+            head=f"{e['path']}  yours→ {show(e['yours'])} / default {show(e['default'])}"
+        else:
+            head=f"{e['path']}  default {show(e['default'])}"
+        out.append(lucy_layout.fit(mark+head,width-len(tail))+tail)
+    return out
+
+
+def cadence(name,period,watched,metric,floor):
+    """What the collector actually does for a job: watched jobs run at their interval, unwatched state jobs at
+    max(interval, floor), unwatched metric jobs not at all (lucy_collector.Collector._interval)."""
+    if name in watched:
+        return period
+    return None if name in metric else max(period,floor)
+
+
+def services_lines(status,readings,watched,width,jobs=None,metric=(),floor=None,now=None):
+    """Collector state and heartbeat age, then each job: cadence, last-collected age, watched mark."""
+    now=time.time() if now is None else now
+    beat=status.get("beat_age")
+    state="running" if status.get("alive") else "not running"
+    out=[f"Collector  {state} · "+("no heartbeat" if beat is None else f"heartbeat {age_text(beat)} ago"),
+         "Service    "+(("installed" if status.get("installed") else "not installed")+(" · loaded" if status.get("loaded") else "")
+                       +(" · turned off by you" if status.get("disabled") else "")),
+         "Jobs"]
+    names=sorted(set(jobs or {})|set(readings))
+    for name in names:
+        reading=readings.get(name)
+        period=(jobs or {}).get(name)
+        if period is not None and floor is not None:
+            every=cadence(name,period,watched,set(metric),float(floor))
+        elif reading is not None:
+            every=max(0,reading.expires_at-reading.collected_at)
+        else:
+            every=period
+        text="idle (metric)" if every is None and period is not None else "-" if every is None else age_text(every)
+        last="never" if reading is None else age_text(now-reading.collected_at)+" ago"
+        flags=("  ● watched" if name in watched else "")+("  ✗ error" if reading is not None and reading.error else "")
+        out.append(lucy_layout.fit(f"  {name:<20} every {text:<13} last {last}{flags}",width))
+    return [lucy_layout.fit(line,width) for line in out]
+
+
+def prompt_lines(name,layers,mode,width):
+    """The prompt text in one layer, or a unified diff of base against yours."""
+    yours,base=layers.get("yours"),layers.get("base","")
+    note=("yours" if yours is not None else "base, no override") if mode=="effective" else mode
+    out=[lucy_layout.fit(f"{name} · {note}",width)]
+    if mode=="diff":
+        if yours is None:
+            return out+["(no personal override to compare)"]
+        diff=list(difflib.unified_diff(base.splitlines(),yours.splitlines(),"base","yours",lineterm="",n=1))
+        if not diff:
+            return out+["(identical to base)"]
+        for line in diff:
+            if line[:1] in "+- " and not line.startswith(("---","+++")):
+                out.extend(line[0]+piece for piece in lucy_layout.wrap(line[1:],max(1,width-1),True))
+            else:
+                out.append(lucy_layout.fit(line,width))
+        return out
+    text={"effective":layers.get("effective",""),"base":base,"yours":yours}[mode]
+    if text is None:
+        return out+["(no personal override; press e to write one)"]
+    return out+lucy_layout.wrap(text,width,True)
+
+
+def version_lines(versions,width,selected=0):
+    """Saved versions of a prompt, newest first; Enter restores the selected one."""
+    if not versions:
+        return ["No saved versions"]
+    out=[]
+    for i,v in enumerate(versions):
+        when=datetime.fromtimestamp(v["created"]).strftime("%m-%d %H:%M:%S")
+        what="reset to base" if not v["text"] else f"{len(v['text'])} chars"
+        out.append(lucy_layout.fit(("▶ " if i==selected else "  ")+f"{when}  {what}"+("  ● active" if v["active"] else ""),width))
+    return out
+
+
+def run_editor(path):
+    editor=shlex.split(os.environ.get("EDITOR") or "vi")
+    subprocess.run([*editor,str(path)],check=False)
+
+
+class Control:
+    """State and key handling for one pane. tick() and key() never wait on I/O."""
+    def __init__(self,kind,pool=None,clock=time.monotonic,editor=run_editor):
+        self.kind,self.pool,self.clock,self.editor=kind,pool or ThreadPoolExecutor(max_workers=2),clock,editor
+        self.pending={}
+        self.message=("",False)
+        self.mode=None          # None, "edit" or "filter"
+        self.buf=self.err=""
+        self.confirm=None       # (text, action)
+        self.external=None
+        self.sel=self.offset=self.scroll=0
+        self.top,self.rows=1,1
+        self.working=""
+        self.dirty=True
+        self.need=True          # (re)load the pane's data
+        self.entries=[]
+        self.filter=""
+        self.target=None
+        self.snap=None
+        self.due=0.0
+        self.names=[]
+        self.layers={}
+        self.pmode="effective"
+        self.versions=None
+        self.vsel=0
+
+    def close(self):
+        self.pool.shutdown(wait=False,cancel_futures=True)
+
+    # ---- background work
+    def submit(self,slot,fn,done):
+        if slot in self.pending:
+            return False
+        self.pending[slot]=(self.pool.submit(fn),done)
+        return True
+
+    def work(self,fn,done,label="working…"):
+        if "work" in self.pending:
+            self.message=("busy: "+(self.working or "working…"),True)
+            return
+        self.working=label
+        self.submit("work",fn,done)
+
+    def tick(self):
+        """Swap in finished results and start due jobs; returns True when the screen should redraw."""
+        for slot,(future,done) in list(self.pending.items()):
+            if future.done():
+                del self.pending[slot]
+                try:
+                    result,error=future.result(),None
+                except Exception as exc:
+                    result,error=None,exc
+                done(result,error)
+                self.dirty=True
+        now=self.clock()
+        if self.kind=="settings" and self.need and self.submit("load",lucy_settings.entries,self._entries):
+            self.need=False
+        elif self.kind=="services" and now>=self.due and self.submit("load",load_services,self._services):
+            self.due=float("inf")
+        elif self.kind=="prompts":
+            if self.need and self.submit("load",prompt_names,self._names):
+                self.need=False
+            name=self.name()
+            if name and name not in self.layers:
+                self.submit("layers",lambda n=name:(n,lucy_config.prompt_layers(n)),self._layers)
+        dirty,self.dirty=self.dirty,False
+        return dirty
+
+    def _entries(self,result,error):
+        if error:
+            self.message=(f"Unavailable: {error}",True)
+        else:
+            self.entries=result
+            self.sel=min(self.sel,max(0,len(visible(result,self.filter))-1))
+
+    def _services(self,result,error):
+        self.due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
+        if error:
+            self.message=(f"Unavailable: {error}",True)
+        else:
+            self.snap=result
+
+    def _names(self,result,error):
+        self.names=result if not error else []
+        if error:
+            self.message=(f"Unavailable: {error}",True)
+
+    def _layers(self,result,error):
+        if error:
+            self.message=(f"Unavailable: {error}",True)
+        else:
+            self.layers[result[0]]=result[1]
+
+    def _finished(self,reload=True):
+        def done(result,error):
+            self.working=""
+            if error:
+                self.message=(str(error) or type(error).__name__,True)
+            else:
+                self.message=(str(result),str(result).startswith("Failed"))
+            if reload:
+                self.need=True
+                self.due=0.0
+        return done
+
+    # ---- keys
+    def name(self):
+        return self.names[self.sel] if self.names and 0<=self.sel<len(self.names) else None
+
+    def rows_now(self):
+        return visible(self.entries,self.filter)
+
+    def key(self,key):
+        """Returns "back", True (redraw) or False."""
+        if key is None:
+            return False
+        if key==curses.KEY_F2:
+            return "back"
+        if key==curses.KEY_RESIZE:
+            return True
+        if isinstance(key,tuple):
+            return self.mouse(key)
+        self.dirty=True
+        if self.confirm:
+            text,action=self.confirm
+            self.confirm=None
+            if key in ("y","Y"):
+                action()
+            else:
+                self.message=("cancelled",False)
+            return True
+        if self.mode:
+            return self.typing(key)
+        self.message=("",False)
+        if key in ("q","Q","\x1b") and not (key=="\x1b" and self.filter) and not (self.versions is not None):
+            return "back"
+        return getattr(self,"on_"+self.kind)(key) or True
+
+    def move(self,key,count,lines=1):
+        step=-1 if key in UP else 1 if key in DOWN else -self.rows if key==curses.KEY_PPAGE else self.rows if key==curses.KEY_NPAGE else None
+        if key in (curses.KEY_HOME,):
+            return 0
+        if key==curses.KEY_END:
+            return max(0,count-1)
+        return None if step is None else max(0,min(max(0,count-1),self.sel+step))
+
+    def typing(self,key):
+        if key=="\x1b":
+            if self.mode=="filter":
+                self.filter=""
+            self.mode,self.err=None,""
+            self.sel=0
+        elif key in ENTER:
+            if self.mode=="filter":
+                self.mode=None
+            else:
+                self.save()
+        elif key in BACKSPACE:
+            self.buf=self.buf[:-1]
+        elif isinstance(key,str) and key.isprintable() and len(self.buf)<500:
+            self.buf+=key
+        if self.mode=="filter":
+            self.filter,self.sel=self.buf,0
+        return True
+
+    def on_settings(self,key):
+        rows=self.rows_now()
+        target=self.move(key,len(rows))
+        if target is not None:
+            self.sel=target
+        elif key=="\x1b":
+            self.filter,self.sel="",0
+        elif key=="/":
+            self.mode,self.buf="filter",self.filter
+        elif key in ("e",*ENTER) and rows:
+            entry=rows[self.sel]
+            if not entry["editable"]:
+                self.message=(lock_reason(entry["key"]),True)
+            else:
+                self.mode,self.buf,self.err,self.target="edit",show(entry["effective"]),"",entry
+        elif key=="r" and rows:
+            entry=rows[self.sel]
+            if not entry["editable"]:
+                self.message=(lock_reason(entry["key"]),True)
+            elif entry["yours"] is None:
+                self.message=(f"{entry['path']} is already the default",False)
+            else:
+                self.confirm=(f"⚠ Reset {entry['path']}?  Y yes · any other key cancels",
+                              lambda:self.work(lambda:_reset(entry),self._finished()))
+        elif key=="u":
+            self.work(lambda:"Undone" if lucy_settings.undo() is not None else "Nothing to undo",self._finished())
+
+    def save(self):
+        entry,text=self.target,self.buf
+        if "work" in self.pending:
+            self.err="busy: "+(self.working or "working…")
+            return
+        def done(result,error):
+            self.working=""
+            if error:
+                self.err=str(error) or type(error).__name__   # the typed value stays
+                return
+            self.mode,self.err=None,""
+            note=f"saved {entry['path']} = {show(result['value'])}"
+            if entry.get("apply")=="restart":
+                note+=f" · restart {restart_target(entry)} to apply"
+            self.message=(note,False)
+            self.need=True
+        self.working="saving…"
+        self.submit("work",lambda:lucy_settings.set_value(entry["key"],text),done)
+
+    def on_services(self,key):
+        if key in UP+DOWN+(curses.KEY_PPAGE,curses.KEY_NPAGE,curses.KEY_HOME):
+            step=1 if key in DOWN else -1 if key in UP else self.rows if key==curses.KEY_NPAGE else -self.rows
+            self.scroll=0 if key==curses.KEY_HOME else max(0,self.scroll+step)
+        elif key=="o":
+            status=(self.snap or {}).get("status")
+            if status is None:
+                self.message=("still loading…",False)
+            elif status.get("installed") and not status.get("disabled"):
+                self.confirm=("⚠ Turn collector off?  Y yes · any other key cancels",
+                              lambda:self.work(_turn_off,self._finished(),"working… (removing the collector service)"))
+            else:
+                self.work(_turn_on,self._finished(),"working… (installing the collector service)")
+        elif key=="f":
+            self.work(_refresh_now,self._finished(),"requesting refresh…")
+
+    def on_prompts(self,key):
+        if self.versions is not None:
+            return self.on_versions(key)
+        target=self.move(key,len(self.names))
+        if target is not None and key not in (curses.KEY_PPAGE,curses.KEY_NPAGE):
+            self.sel,self.scroll=target,0
+        elif key in PROMPT_MODES:
+            self.pmode,self.scroll=PROMPT_MODES[key],0
+        elif key==curses.KEY_NPAGE:
+            self.scroll+=max(1,self.rows-2)
+        elif key==curses.KEY_PPAGE:
+            self.scroll=max(0,self.scroll-max(1,self.rows-2))
+        elif key=="e" and self.name():
+            name=self.name()
+            self.external=lambda:self.edit_prompt(name)
+        elif key=="r" and self.name():
+            name=self.name()
+            if (self.layers.get(name) or {}).get("yours") is None:
+                self.message=(f"{name} has no personal override",False)
+            else:
+                self.confirm=(f"⚠ Reset your {name} prompt?  Y yes · any other key cancels",
+                              lambda:self.work(lambda:_reset_prompt(name),self._prompt_done(name)))
+        elif key=="v" and self.name():
+            name=self.name()
+            self.submit("versions",lambda:lucy_settings.prompt_versions(name),self._versions)
+
+    def _prompt_done(self,name):
+        def done(result,error):
+            self.working=""
+            self.message=((str(error) or type(error).__name__),True) if error else (str(result),False)
+            self.layers.pop(name,None)
+        return done
+
+    def _versions(self,result,error):
+        if error:
+            self.message=(f"Unavailable: {error}",True)
+        else:
+            self.versions,self.vsel=list(reversed(result)),0
+
+    def on_versions(self,key):
+        count=len(self.versions)
+        if key in ("\x1b","q","Q","v"):
+            self.versions=None
+        elif key in UP+DOWN:
+            self.vsel=max(0,min(max(0,count-1),self.vsel+(-1 if key in UP else 1)))
+        elif key in ENTER and count:
+            name,version=self.name(),self.versions[self.vsel]
+            self.versions=None
+            self.work(lambda:_restore(name,version["text"]),self._prompt_done(name))
+
+    def edit_prompt(self,name):
+        """Runs with curses suspended (user-driven): edit a copy of your prompt in $EDITOR, then save through lucy_settings."""
+        layers=self.layers.get(name) or lucy_config.prompt_layers(name)
+        start=layers["yours"] if layers["yours"] is not None else layers["base"]
+        lucy_config.data_dir().mkdir(mode=0o700,parents=True,exist_ok=True)
+        folder=lucy_config.data_dir()/"edit"
+        folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+        fd,path=tempfile.mkstemp(prefix=f"{name}-",suffix=".txt",dir=folder)   # mode 0600
+        with os.fdopen(fd,"w",encoding="utf-8") as f:
+            f.write(start)
+        try:
+            self.editor(path)
+            with open(path,encoding="utf-8") as f:
+                text=f.read()
+        except (OSError,UnicodeDecodeError) as exc:
+            self.message=(f"editor failed: {exc}",True)
+            return
+        if text==start:
+            os.unlink(path)
+            self.message=("no change",False)
+            return
+        def done(result,error):
+            self.working=""
+            self.layers.pop(name,None)
+            if error:
+                self.message=(f"{error}; your text is kept in {path}",True)
+            else:
+                os.unlink(path)
+                self.message=(f"saved your {name} prompt",False)
+        self.work(lambda:lucy_settings.set_prompt(name,text) or "saved",done,"saving…")
+
+    def run_external(self):
+        fn,self.external=self.external,None
+        if fn:
+            fn()
+            self.dirty=True
+
+    def mouse(self,key):
+        _,button,x,y=key
+        if self.confirm or self.mode:
+            return False
+        count=len(self.rows_now()) if self.kind=="settings" else len(self.names) if self.kind=="prompts" else 0
+        if button in (64,65) and self.kind=="prompts" and self.versions is None and y>=self.top+len(self.names):
+            self.scroll=max(0,self.scroll+(3 if button==65 else -3))
+        elif button in (64,65) and count:
+            self.sel=max(0,min(count-1,self.sel+(3 if button==65 else -3)))
+        elif button==0 and count and self.top<=y<self.top+self.rows:
+            self.sel=max(0,min(count-1,self.offset+y-self.top)) if self.kind=="settings" else min(count-1,y-self.top)
+        else:
+            return False
+        return True
+
+    # ---- rendering
+    def render(self,height,width):
+        """[(text, style)] for the screen: title, body, message line, input/confirm/hint line."""
+        out=[(lucy_layout.fit(TITLES[self.kind]+(f"   {self.working}" if self.working else ""),width),"head")]
+        shown,style="",None
+        if self.mode=="edit" and self.err:
+            shown,style=self.err,"bad"
+        elif self.message[0]:
+            shown,style=self.message[0],"bad" if self.message[1] else "good"
+        notes=[(line,style) for line in lucy_layout.wrap(shown,width,True)[:4]] if shown else []
+        entry=(self.rows_now() or [None])[min(self.sel,max(0,len(self.rows_now())-1))] if self.kind=="settings" else None
+        if not notes:
+            notes=[(lucy_layout.fit(entry["desc"] if entry and entry["editable"] else "",width),"dim")]
+        room=max(1,height-2-len(notes))
+        self.top=1
+        body=getattr(self,"body_"+self.kind)(room,width)
+        out.extend(body[:room])
+        out.extend([("","norm")]*(room-len(body)))
+        out.extend(notes)
+        if self.confirm:
+            last=(self.confirm[0],"bad")
+        elif self.mode=="edit":
+            last=(f"{self.target['path']} ▸ {self.buf}▏  Enter save · Esc cancel","norm")
+        elif self.mode=="filter":
+            last=(f"/ {self.buf}▏  Enter keep · Esc clear","norm")
+        else:
+            last=(HINTS[self.kind]+(f"   filter: {self.filter}" if self.filter else ""),"dim")
+        out.append((lucy_layout.fit(last[0],width),last[1]))
+        return out[:height]
+
+    def window(self,lines,selected,room):
+        self.rows=room
+        if selected<self.offset:
+            self.offset=selected
+        elif selected>=self.offset+room:
+            self.offset=selected-room+1
+        return [(line,"select" if self.offset+i==selected else "norm") for i,line in enumerate(lines[self.offset:self.offset+room])]
+
+    def body_settings(self,room,width):
+        if not self.entries and "load" in self.pending:
+            return [("loading…","dim")]
+        return self.window(settings_lines(self.entries,width,self.filter,self.sel),self.sel,room)
+
+    def body_services(self,room,width):
+        if self.snap is None:
+            return [("loading…","dim")]
+        s=self.snap
+        lines=services_lines(s["status"],s["readings"],s["watched"],width,s["jobs"],s["metric"],s["floor"])
+        self.rows=room
+        self.scroll=max(0,min(self.scroll,max(0,len(lines)-room)))
+        return [(line,"norm") for line in lines[:3]+lines[3+self.scroll:]]
+
+    def body_prompts(self,room,width):
+        if self.versions is not None:
+            return [(line,"select" if i==self.vsel else "norm") for i,line in enumerate(version_lines(self.versions,width,self.vsel))]
+        names=[("▶ " if i==self.sel else "  ")+n+("  ✎ yours" if (self.layers.get(n) or {}).get("yours") is not None else "")
+               for i,n in enumerate(self.names)]
+        head=[(lucy_layout.fit(line,width),"select" if i==self.sel else "norm") for i,line in enumerate(names)]
+        self.top,self.rows=1,room
+        layers=self.layers.get(self.name() or "")
+        if layers is None:
+            return head+[("loading…","dim")]
+        text=prompt_lines(self.name(),layers,self.pmode,width)
+        left=max(1,room-len(head)-1)
+        self.scroll=max(0,min(self.scroll,max(0,len(text)-left)))
+        body=[(line,"add" if self.pmode=="diff" and line.startswith("+") else "del" if self.pmode=="diff" and line.startswith("-") else "norm")
+              for line in text[self.scroll:self.scroll+left]]
+        return head+[("─"*width,"dim")]+body
+
+
+# ---- background job bodies (run on the pool, never on the curses thread)
+def prompt_names():
+    return sorted(p.stem for p in (lucy_config.ROOT/"config"/"prompts").glob("*.yaml"))
+
+
+def load_services():
+    import lucy_collector
+    status=lucy_service.status()
+    jobs={name:period for name,(fn,period) in lucy_collector.default_jobs("all").items()}
+    readings,watched=[{},set()]
+    try:
+        with lucy_store.connect() as db:
+            host=lucy_store.local_host()
+            readings=lucy_store.read(db,host,list(jobs))
+            watched=lucy_store.wanted(db,host,time.time())
+    except Exception:
+        pass
+    return {"status":status,"readings":readings,"watched":watched,"jobs":jobs,
+            "metric":set(lucy_config.get("collector.metric") or []),"floor":float(lucy_config.get("collector.floor_seconds"))}
+
+
+def _reset(entry):
+    lucy_settings.reset(entry["key"])
+    return f"{entry['path']} reset to default"+(f" · restart {restart_target(entry)} to apply" if entry.get("apply")=="restart" else "")
+
+
+def _turn_off():
+    message=lucy_service.remove()
+    lucy_service.set_disabled(True)
+    return message
+
+
+def _turn_on():
+    lucy_service.set_disabled(False)
+    return lucy_service.install()
+
+
+def _refresh_now():
+    with lucy_store.connect() as db:
+        lucy_store.want_now(db,lucy_store.local_host())
+    return "Refresh requested"
+
+
+def _reset_prompt(name):
+    lucy_settings.reset_prompt(name)
+    return f"{name} reset to base"
+
+
+def _restore(name,text):
+    if text:
+        lucy_settings.set_prompt(name,text)
+        return f"{name} restored (the saved copy has its line breaks flattened)"
+    lucy_settings.reset_prompt(name)
+    return f"{name} reset to base"
+
+
+# ---- curses
+def palette():
+    styles={"norm":0,"head":curses.A_BOLD,"dim":curses.A_DIM,"select":curses.A_BOLD|curses.A_UNDERLINE,
+            "bad":curses.A_BOLD,"good":curses.A_BOLD,"add":curses.A_BOLD,"del":curses.A_BOLD}
+    try:
+        if curses.has_colors() and "NO_COLOR" not in os.environ:
+            try:
+                curses.use_default_colors()
+                background=-1
+            except curses.error:
+                background=curses.COLOR_BLACK
+            for pair,(style,color) in enumerate((("bad",curses.COLOR_RED),("good",curses.COLOR_GREEN),
+                                                 ("add",curses.COLOR_GREEN),("del",curses.COLOR_RED)),61):
+                curses.init_pair(pair,color,background)
+                styles[style]=curses.color_pair(pair)|curses.A_BOLD
+    except curses.error:
+        pass
+    return styles
+
+
+def draw(screen,ctl,styles):
     screen.erase()
     height,width=screen.getmaxyx()
-    for row,text in ((0,TITLES.get(kind,kind)),(2,NOTE)):
+    for row,(text,style) in enumerate(ctl.render(height,width)):
         if row<height and width>1:
             try:
-                screen.addnstr(row,0,text,width-1)
+                screen.addnstr(row,0,text,width-1,styles.get(style,0))
             except curses.error:
                 pass
     screen.refresh()
 
 
-def view(screen,kind,read_key,back):
-    """Draw the pane title and a note. q/Esc/F2 call back() and keep running (the pane process never exits);
-    the screen redraws on a key or resize only."""
+def view(screen,kind,read_key,back,ctl=None):
+    """q/Esc/F2 call back() and keep running (the pane process never exits). The loop redraws on a key, a resize
+    or a finished background job; ctl is injectable for tests."""
     try:
         curses.curs_set(0)
     except curses.error:
         pass
     screen.timeout(100)
-    draw(screen,kind)
-    while True:
-        try:
-            key=read_key(screen)
-        except curses.error:
-            continue
-        if key in ("q","Q","\x1b",curses.KEY_F2) and back:
+    ctl=ctl or Control(kind)
+    styles=palette()
+    mouse=False
+    try:
+        if sys.stdout.isatty():
+            os.write(1,b"\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+            mouse=True
+    except OSError:
+        pass
+    ctl.tick()
+    draw(screen,ctl,styles)
+    try:
+        while True:
+            redraw=ctl.tick()
+            if redraw:
+                draw(screen,ctl,styles)
             try:
-                back()
-            except Exception:
+                key=read_key(screen)
+            except curses.error:
+                continue
+            got=ctl.key(key)
+            if got=="back" and back:
+                try:
+                    back()
+                except Exception:
+                    pass
+            if ctl.external:
+                curses.def_prog_mode()
+                curses.endwin()
+                try:
+                    ctl.run_external()
+                finally:
+                    curses.reset_prog_mode()
+                    screen.refresh()
+            if got or key is not None:
+                draw(screen,ctl,styles)
+    finally:
+        if mouse:
+            try:
+                os.write(1,b"\x1b[?1006l\x1b[?1002l\x1b[?1000l")
+            except OSError:
                 pass
-        if key is not None:
-            draw(screen,kind)
+        ctl.close()

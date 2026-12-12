@@ -1,0 +1,341 @@
+import os
+import stat
+import threading
+import time
+from concurrent.futures import Future
+
+import pytest
+import yaml
+
+import lucy_config
+import lucy_control as ctl
+import lucy_mcp
+import lucy_service
+import lucy_settings
+import lucy_store
+
+FLOOR = "lucytop.yaml:collector.floor_seconds"
+RESTART = "lucytop.yaml:ui.layout.rail_min"
+
+
+@pytest.fixture(autouse=True)
+def fresh():
+    lucy_config.reset()
+    yield
+    lucy_config.reset()
+
+
+class Inline:
+    """Runs jobs at once so a test can step the pane without threads."""
+    def submit(self, fn, *a):
+        f = Future()
+        try:
+            f.set_result(fn(*a))
+        except Exception as exc:
+            f.set_exception(exc)
+        return f
+
+    def shutdown(self, **kw):
+        pass
+
+
+def pane(kind):
+    c = ctl.Control(kind, pool=Inline())
+    for _ in range(4):
+        c.tick()
+    return c
+
+
+def type_in(c, text):
+    for ch in text:
+        c.key(ch)
+    c.tick()
+
+
+def select(c, path):
+    c.key("/")
+    type_in(c, path)
+    c.key("\n")
+    c.tick()
+
+
+def overrides():
+    p = lucy_config.data_dir()/"settings.yaml"
+    return yaml.safe_load(p.read_text()) if p.exists() else None
+
+
+def test_settings_lines_show_default_and_yours():
+    lucy_settings.set_value(FLOOR, 120)
+    rows = ctl.settings_lines(lucy_settings.entries(), 200, "floor_seconds")
+    assert len(rows) == 1 and "120" in rows[0] and "default 300" in rows[0]
+
+
+def test_settings_lines_lock_uneditable():
+    entries = lucy_settings.entries()
+    rows = ctl.settings_lines(entries, 200, "paths.data_dir", 0)
+    assert "🔒" in rows[0] and "locked" in rows[0]
+    other = ctl.settings_lines(entries, 200, "paths.", 1)
+    assert "🔒" in other[0] and "locked" not in other[0]
+    assert "[restart]" in ctl.settings_lines(entries, 200, "rail_min")[0]
+
+
+def test_services_lines_ages_and_watched():
+    now = 1000.0
+    reading = lucy_store.Reading("workloads", [], now-30, now-30+60, None, "collector")
+    quiet = lucy_store.Reading("system_jobs", [], now-400, now-100, "boom", "collector")
+    status = {"installed": True, "loaded": True, "alive": True, "beat_age": 3.0, "disabled": False}
+    lines = ctl.services_lines(status, {"workloads": reading, "system_jobs": quiet}, {"workloads"}, 100,
+                               {"workloads": 5, "system_jobs": 60, "gpu": 10}, {"gpu"}, 120, now)
+    text = "\n".join(lines)
+    assert "running" in text and "heartbeat 3s ago" in text
+    work = next(l for l in lines if "workloads" in l)
+    assert "every 5s" in work and "last 30s ago" in work and "watched" in work
+    sysj = next(l for l in lines if "system_jobs" in l)
+    assert "every 2m" in sysj and "last 6m ago" in sysj and "watched" not in sysj and "error" in sysj
+    assert "idle" in next(l for l in lines if "gpu" in l) and "never" in next(l for l in lines if "gpu" in l)
+
+
+def test_prompt_lines_diff_mode():
+    layers = {"base": "One.\nTwo.\n", "yours": "One.\nTwo changed.\n", "effective": "One.\nTwo changed.\n"}
+    lines = ctl.prompt_lines("p", layers, "diff", 40)
+    assert "-Two." in lines and "+Two changed." in lines
+    assert any("One." in l for l in lines)
+    assert "(no personal override" in ctl.prompt_lines("p", {"base": "x", "yours": None, "effective": "x"}, "diff", 40)[1]
+    assert ctl.prompt_lines("p", layers, "base", 40)[1] == "One."
+
+
+def test_edit_flow_rejects_invalid_keeps_value():
+    c = pane("settings")
+    select(c, "collector.floor_seconds")
+    c.key("e")
+    for _ in range(5):
+        c.key("\x7f")
+    type_in(c, "abc")
+    c.key("\n")
+    c.tick()
+    assert c.mode == "edit" and c.buf == "abc"
+    assert "whole number" in c.err
+    assert overrides() is None
+    text = "\n".join(t for t, s in c.render(10, 80))
+    assert "whole number" in text
+    assert [s for t, s in c.render(10, 80) if "whole number" in t][0] == "bad"
+    for _ in range(3):
+        c.key("\x7f")
+    type_in(c, "5")
+    c.key("\n")
+    c.tick()
+    assert c.mode == "edit" and "at least 10" in c.err and c.buf == "5" and overrides() is None
+    for _ in range(1):
+        c.key("\x7f")
+    type_in(c, "120")
+    c.key("\n")
+    c.tick()
+    assert overrides() == {"lucytop.yaml": {"collector": {"floor_seconds": 120}}}
+
+
+def test_restart_setting_says_so():
+    c = pane("settings")
+    select(c, "ui.layout.rail_min")
+    c.key("e")
+    for _ in range(3):
+        c.key("\x7f")
+    type_in(c, "30")
+    c.key("\n")
+    c.tick()
+    assert "restart the dashboard panes to apply" in c.message[0]
+
+
+def test_reset_and_undo():
+    lucy_settings.set_value(FLOOR, 120)
+    c = pane("settings")
+    select(c, "collector.floor_seconds")
+    c.key("r")
+    assert c.confirm and lucy_mcp.CONFIRMING.search(c.confirm[0])
+    c.key("y")
+    c.tick()
+    assert overrides() in (None, {})
+    c.key("u")
+    c.tick()
+    assert overrides() == {"lucytop.yaml": {"collector": {"floor_seconds": 120}}}
+
+
+def test_locked_row_edit_refused():
+    c = pane("settings")
+    select(c, "paths.data_dir")
+    c.key("e")
+    assert c.mode is None and c.message[1] and "locked" in c.message[0]
+
+
+def test_confirm_prompts_use_warning_form(monkeypatch):
+    s = pane("settings")
+    lucy_settings.set_value(FLOOR, 120)
+    s.need = True
+    s.tick()
+    select(s, "floor_seconds")
+    s.key("r")
+    assert lucy_mcp.CONFIRMING.search(s.confirm[0])
+    sv = pane("services")
+    sv.snap = {"status": {"installed": True, "disabled": False}, "readings": {}, "watched": set(), "jobs": {}, "metric": set(), "floor": 1}
+    sv.key("o")
+    assert sv.confirm[0].startswith("⚠ Turn collector off?") and lucy_mcp.CONFIRMING.search(sv.confirm[0])
+    p = pane("prompts")
+    p.layers[p.name()]["yours"] = "x"
+    p.key("r")
+    assert lucy_mcp.CONFIRMING.search(p.confirm[0])
+    p.key("n")
+    assert p.confirm is None
+
+
+def test_collector_off_runs_in_background_and_shows_working(monkeypatch):
+    gate = threading.Event()
+    calls = []
+    monkeypatch.setattr(lucy_service, "remove", lambda: gate.wait(5) and calls.append("rm") or "Removed x")
+    monkeypatch.setattr(lucy_service, "set_disabled", lambda f: calls.append(("off", f)))
+    monkeypatch.setattr(ctl, "load_services", lambda: None)
+    c = ctl.Control("services")
+    c.snap = {"status": {"installed": True, "disabled": False}, "readings": {}, "watched": set(), "jobs": {}, "metric": set(), "floor": 1}
+    c.due = float("inf")
+    c.key("o")
+    started = time.monotonic()
+    c.key("y")
+    assert time.monotonic()-started < .1
+    assert "working" in c.render(10, 80)[0][0]
+    gate.set()
+    for _ in range(100):
+        c.tick()
+        if not c.working:
+            break
+        time.sleep(.02)
+    assert calls == ["rm", ("off", True)] and c.message[0] == "Removed x"
+    c.pool.shutdown(wait=True)
+
+
+def test_slow_status_does_not_block_tick(monkeypatch):
+    gate = threading.Event()
+    monkeypatch.setattr(lucy_service, "status", lambda *a, **k: gate.wait(5) and {"alive": False})
+    c = ctl.Control("services")
+    started = time.monotonic()
+    c.tick()
+    c.render(10, 80)
+    c.tick()
+    assert time.monotonic()-started < .1
+    assert c.snap is None and "loading" in c.render(10, 80)[1][0]
+    gate.set()
+    for _ in range(100):
+        c.tick()
+        if c.snap is not None:
+            break
+        time.sleep(.02)
+    assert c.snap["status"] == {"alive": False}
+    c.pool.shutdown(wait=True)
+
+
+def test_services_pane_loads_cadence_from_settings():
+    lucy_settings.set_value(FLOOR, 120)
+    c = pane("services")
+    text = "\n".join(t for t, s in c.render(60, 100))
+    assert "Collector" in text and "every 2m" in text
+
+
+def fake_editor(text):
+    def run(path):
+        with open(path, "w") as f:
+            f.write(text)
+    return run
+
+
+def test_prompt_edit_refused_on_placeholder_mismatch_keeps_copy():
+    c = ctl.Control("prompts", pool=Inline(), editor=fake_editor("no placeholders here"))
+    c.tick(); c.tick()
+    name = "lazy_agent"
+    c.sel = c.names.index(name)
+    c.tick(); c.tick()
+    c.key("e")
+    c.run_external()
+    c.tick()
+    assert "placeholders must stay the same" in c.message[0] and c.message[1]
+    path = c.message[0].rsplit("kept in ", 1)[1]
+    assert open(path).read() == "no placeholders here"
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert not (lucy_config.data_dir()/"prompts"/f"{name}.yaml").exists()
+
+
+def test_prompt_edit_saves_and_diff_shows_change():
+    name = "lazy_agent"
+    base = lucy_config.prompt_layers(name)["base"]
+    edited = base.replace(base.split("\n")[0], base.split("\n")[0]+" EXTRA SENTENCE.", 1)
+    c = ctl.Control("prompts", pool=Inline(), editor=fake_editor(edited))
+    c.tick(); c.tick()
+    c.sel = c.names.index(name)
+    c.tick(); c.tick()
+    c.key("e")
+    c.run_external()
+    c.tick(); c.tick()
+    assert c.message == (f"saved your {name} prompt", False)
+    c.key("4")
+    text = "\n".join(t for t, s in c.render(80, 100))
+    assert "EXTRA SENTENCE" in text
+    assert any(t.startswith("+") and s == "add" for t, s in c.render(80, 100))
+    c.key("v")
+    c.tick()
+    assert c.versions and c.versions[0]["active"]
+    c.key("\n")
+    c.tick()
+    assert (lucy_config.data_dir()/"prompts"/f"{name}.yaml").exists()
+
+
+def test_prompt_reset_via_versions_restore_of_reset():
+    name = "lazy_intent"
+    base = lucy_config.prompt_layers(name)["base"]
+    lucy_settings.set_prompt(name, base+" more")
+    lucy_settings.reset_prompt(name)
+    c = pane("prompts")
+    c.sel = c.names.index(name)
+    c.tick(); c.tick()
+    c.key("v")
+    c.tick()
+    assert [v["text"] == "" for v in c.versions] == [True, False]
+    c.key("j")
+    c.key("\n")
+    c.tick()
+    assert " ".join(lucy_config.prompt_layers(name)["yours"].split()) == " ".join((base+" more").split())
+
+
+def test_view_drives_edit_with_fake_read_key():
+    import curses
+
+    class Screen:
+        def __init__(s): s.text = []
+        def erase(s): s.text = []
+        def getmaxyx(s): return (12, 80)
+        def addnstr(s, y, x, t, n, *a): s.text.append(t)
+        def refresh(s): pass
+        def timeout(s, ms): pass
+
+    class Stop(Exception):
+        pass
+
+    keys = iter([None, None, "/", *"floor_seconds", "\n", "e", *["\x7f"]*5, *"zz", "\n", None, None])
+    screen = Screen()
+
+    def read(scr):
+        try:
+            key = next(keys)
+        except StopIteration:
+            time.sleep(.05)
+            if getattr(read, "n", 0) > 20:
+                raise Stop
+            read.n = getattr(read, "n", 0)+1
+            raise curses.error()
+        if key is None:
+            time.sleep(.2)
+            raise curses.error()
+        return key
+
+    from unittest.mock import patch
+    with patch.object(ctl.curses, "curs_set", create=True):
+        c = ctl.Control("settings")
+        with pytest.raises(Stop):
+            ctl.view(screen, "settings", read, None, c)
+    assert "whole number" in "\n".join(screen.text)
+    assert overrides() is None
