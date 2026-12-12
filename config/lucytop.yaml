@@ -15,6 +15,8 @@ claude:
       \033[38;5;245m    sees the dashboard: snapshot · inspect · report · layout · panes · Lazy feed\033[0m
     announcement: "◆ Lucy Claude: Claude Code with LucyTop's dashboard tools. Ask about this Mac, the dashboard or the LucyTop code."
     status_line: "◆ Lucy Claude · LucyTop tools"
+    # Lucy Claude (Control), key CC, in Lucy Control (F8): same branding under the name "Lucy Claude · Control", this announcement.
+    control_announcement: "◆ Lucy Claude · Control: tunes LucyTop's settings, prompts and context by meta prompting. Every change is a draft you review and apply in the Meta Prompter."
     # Operating book Lucy Claude reads at startup and extends with runbook_save (path from the repo folder).
     runbook: config/lucy_runbook.md
     runbook_limits: {recipe_chars: 1500, book_kb: 64}
@@ -65,7 +67,7 @@ intervals:
     explorer_index: 5
 ui:
   layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667}
-  control: {prompts_share: 0.45, refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5}   # service_seconds: how often Services & Tasks asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: leaf's external editor (nano|vim|code|subl|emacs); edit_watch: seconds between checks of an open leaf edit
+  control: {prompts_share: 0.58, claude_share: 0.38, meta_share: 0.4, refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5}   # service_seconds: how often Services & Tasks asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: the editor leaf opens with Ctrl-E (nano|vim|code|subl|emacs); edit_watch: seconds between checks of the copy leaf is editing in a Control pane; claude_share: width of the Lucy Claude (Control) column on the right of Lucy Control (prompts_share is of the width left); meta_share: the Meta Prompter's share of the Context & Prompts column height (it sits under Context & Prompts)
   logs: {source_width: 9, component_width: 18, state_width: 7}
   status_drop_narrow: [detach, Ctl, V, R, P, I, H, D]
   panels:
@@ -133,10 +135,15 @@ summary:                      # the state summary built from the store (spec: co
   min_rebuild_seconds: 10     # least seconds between two rebuilds; the collector rebuilds only after state changes, never on a timer
   lazy_sections: 2            # most summary sections Lazy Terminal adds to its machine reference besides the core, picked by the words of the request
   machine_md_after: 86400     # Machine.md is rebuilt only while the summary core is missing or older than this many seconds
+meta:                         # Meta Prompter drafts (<data folder>/drafts/): what Lucy proposes with propose(); nothing applies itself
+  draft_bytes: 65536          # largest draft text in bytes
+  max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected
+  keep_days: 30               # applied and rejected drafts are deleted after this many days
 panes:
   Home: {persistent: false}
   T: {persistent: false}   # F3 Connections
   C: {persistent: true}    # F4 Lucy Claude: its conversation resumes after a restart
+  CC: {persistent: true}   # Lucy Claude (Control), F8: its own conversation, never F4's
   Rail: {persistent: false}
   Logs: {persistent: false}
   B: {persistent: false}

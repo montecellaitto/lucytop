@@ -301,7 +301,7 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
 - **What gets tuned and saved:**
   - **Prompt overlays.**
     - The base prompts in `config/prompts` stay as written and keep their safety text.
-    - Tuned additions go in `knowledge/prompts/<name>.yaml` as versioned overlays, which `lucy_config.prompt()` merges in.
+    - Tuned additions go in `knowledge/prompts/<name>.md` as versioned overlays, which `lucy_config.prompt()` merges in.
     - An overlay may add guidance and examples. It may not remove or contradict base text, and validation checks this.
   - **Context recipes.** These set what goes into each profile's context package (§5.9) and in what order and size. They are tuned like the summary spec.
   - **Intent map.** This connects the user's own phrasings, shorthand and frequent typos to what they mean and to the direction to take: which pane, recipe, check or command.
@@ -359,6 +359,7 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
   |---|---|---|---|
   | Settings | Every setting from `config/` with its description, default and personal value | Edit with validation, reset to default | Stage 1 |
   | Services & tasks | Collector status, heartbeat, watched jobs and cadence; task queue and budgets | Collector on/off, refresh, run or cancel a task | Stage 1 (collector) · 3 (tasks) |
+| Meta Prompter | Lucy's drafts (`propose()`), the prompts marked `meta: true`, recent decisions | Ask Lucy (`n`), view a draft's diff in leaf, edit, apply or reject (`a`/`x`, with a `⚠` confirmation) | Plan 14 |
   | AI wiring | Roles → profiles → provider and model, fallbacks, live availability, capabilities, usage per provider | Switch a role's provider or model, test a provider | Stage 3 |
   | Data & knowledge | Store size and tables, retention, journal, memories (strength, pin), recipes, summary-spec and overlay versions, context docs | Pin, forget, roll back a version, open a context doc in `$EDITOR` | Grows from stage 2 |
 
@@ -394,6 +395,12 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
     - stage 1: prompt library with personal overrides and the effective view for today's prompts;
     - stage 3: context recipes, preview and test bench, with the gateway;
     - stage 5: meta-prompt controls, with the learning loops.
+  - **Meta Prompter (arrives with plan 14):** the pane under Context & Prompts, beside the Lucy Claude (Control) column (key `CC`, the second Claude Code session, same tools, its own conversation).
+    - Lucy proposes and never applies. `propose(kind, target, text, why)` only writes a validated draft to `<data folder>/drafts/`; applying is the owner's key (`a`, after a `⚠` confirmation), through `lucy_settings` (versioned, undoable). `setting()` stays unapproved, used only when the commander says "apply it now".
+    - A draft whose target changed since is refused ("Changed since this draft — ask Lucy again"); security keys, code files and new secrets are refused when proposed.
+    - It follows the meta prompting method (`config/prompts/meta_prompter.md`, `meta: true`): intent, current text, least change, keep placeholders and safety text, what to watch.
+    - Auto-apply stays off until stage 5's validated loops (the 20% rollback rule and thresholds above); until then every change passes through the owner.
+  - **Prompts are Markdown** (`config/prompts/*.md`, optional front matter `description` and `meta`); personal overrides live in `<data folder>/prompts/<name>.md`. Output is byte-identical to the former YAML prompts.
 - **Every edit is validated, takes effect live or says "restart needed", and is undoable.** There's an edit history with undo, and reset to default.
 - **Edits are recorded in the journal** as source `control`.
 - **Personal overrides** (owner decision): edits go to `<data_dir>/settings.yaml`, never to the repo.

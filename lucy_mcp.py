@@ -15,6 +15,8 @@ import lucy_config
 LUCYTOP = Path(__file__).resolve().with_name("lucytop.py")
 SECTIONS = ("all", "resources", "info", "docker", "access", "network", "storage", "apps", "connections")
 PANE_KEYS = ("Home", "T", "C", "B", "Rail", "Logs", "feed", "header")
+# Lucy Control (F8) panes, read-only for Lucy: the commander drives them. Key -> session option @lucy_ctl_<kind>.
+CONTROL_KEYS = {"settings": "settings", "services": "services", "prompts": "prompts", "meta": "meta", "CC": "claude"}
 MAX_LINES = lucy_config.get("limits.read_pane_lines")
 
 
@@ -150,12 +152,23 @@ def _pane(key):
     return pane
 
 
+def _any_pane(key):
+    """A Home pane by key, or a Lucy Control pane (settings, services, prompts, meta, CC) for reading only."""
+    if key not in CONTROL_KEYS:
+        return _pane(key)
+    pane = tmux("show-options", "-qv", "-t", "main", f"@lucy_ctl_{CONTROL_KEYS[key]}").strip()
+    if not pane:
+        raise LookupError(f"pane {key} not open")
+    return pane
+
+
 def layout():
-    """List the panes of the Home window: key, tmux pane id and title (key Home is the Dashboard pane)."""
+    """List the panes: key, tmux pane id and title. Home window first (key Home is the Dashboard pane), then
+    Lucy Control (F8): settings, services, prompts, meta (Meta Prompter) and CC (Lucy Claude · Control)."""
     rows = []
-    for key in PANE_KEYS:
+    for key in (*PANE_KEYS, *CONTROL_KEYS):
         try:
-            pane = _pane(key)
+            pane = _any_pane(key)
             title = tmux("display-message", "-p", "-t", pane, "#{@lucy_title}").strip()
             rows.append(f"{key}: {pane} {title}".rstrip())
         except (LookupError, OSError, subprocess.SubprocessError):
@@ -275,10 +288,11 @@ def changes(job: str = "", since: str = "") -> str:
 
 
 def read_pane(key: str, lines: int = 0):
-    """Return the last N lines of a pane by key (Home=Dashboard F2, T=Connections F3, C=Lucy Claude F4, B=Lazy Terminal F5, Rail F6, Logs F7, feed, header)."""
+    """Return the last N lines of a pane by key (Home=Dashboard F2, T=Connections F3, C=Lucy Claude F4, B=Lazy Terminal F5, Rail F6, Logs F7, feed, header;
+    Lucy Control F8: settings, services, prompts, meta, CC). Lucy Control panes are the commander's: read them, then propose()."""
     try:
         n = _count(lines or None, lucy_config.get("claude.lucytop.tail_lines"))
-        return tmux("capture-pane", "-p", "-J", "-t", _pane(key), "-S", f"-{n}")
+        return tmux("capture-pane", "-p", "-J", "-t", _any_pane(key), "-S", f"-{n}")
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return f"Error: {exc}"
 
@@ -596,6 +610,54 @@ def setting(key: str, value: str):
     return f"OK: {out['key']} = {out['effective']!r} (applies on {lucy_settings.spec(key)['apply']})"
 
 
+def propose(kind: str, target: str, text: str, why: str):
+    """Draft a change for the owner to review in the Meta Prompter; nothing changes until they apply it there.
+    kind: "prompt" (target a prompt name, text the whole new body with the same $placeholders), "setting"
+    (target "<file>:<dotted.path>" as setting() takes, text the value) or "file" (target a config file such as
+    "lucytop.yaml" or "data/services.yaml", text the whole effective YAML). why: one line on what it is for.
+    Checked now as an apply would be (schema, locked keys, placeholders, YAML). Returns the draft id or the reason."""
+    import lucy_drafts
+    try:
+        draft = lucy_drafts.create(kind, target, text, why)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return f"Draft {draft.id} ready in the Meta Prompter"
+
+
+def drafts():
+    """The open drafts waiting for the owner in the Meta Prompter, newest first: id, kind, target and why."""
+    import lucy_drafts
+    try:
+        rows = lucy_drafts.list_drafts()
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return "\n".join(f"{d.id}  {d.kind} {d.target}  {d.why}" for d in rows) or "No open drafts"
+
+
+def current(kind: str, target: str):
+    """The current effective text of a draft target, read-only and masked: what propose() drafts against (your
+    personal override wins over the repo base). kind and target as propose() takes them: "prompt" (a prompt name),
+    "setting" ("<file>:<dotted.path>", editable keys only) or "file" (e.g. "lucytop.yaml"). Read this, then propose()."""
+    import lucy_drafts
+    import lucy_settings
+    import lucy_store
+    if kind not in lucy_drafts.KINDS:
+        return f"Error: kind must be one of {', '.join(lucy_drafts.KINDS)}"
+    if not isinstance(target, str) or not target:
+        return "Error: target is required"
+    try:
+        done, text = _bounded(lambda: lucy_settings.target_text(kind, target), READ_WAIT)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    if not done:
+        return "Error: read timed out"
+    return f"{kind} {target} (effective; your override wins)\n" + lucy_store.mask_text(text)[0]
+
+
 def run_tests(pattern=""):
     """Run the LucyTop test suite (optionally -k pattern) and return the last 60 lines."""
     argv = [sys.executable, "-m", "pytest", "-q", "tests"]
@@ -610,8 +672,9 @@ def run_tests(pattern=""):
     return "\n".join((proc.stdout + proc.stderr).splitlines()[-60:])
 
 
-TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, read_pane, lazy_feed, focus, zoom, dashboard_key, dashboard_click,
-         dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, setting, run_tests)
+TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, read_pane, lazy_feed, focus, zoom, dashboard_key,
+         dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
+         current, setting, run_tests)
 
 
 JOURNAL_CHARS = 500  # a journal row keeps at most this much of a request

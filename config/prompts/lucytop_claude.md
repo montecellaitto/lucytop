@@ -53,7 +53,8 @@ Reporting
   Distinguish what you verified from what you infer. Name the pane or tool each fact came from.
 
 The force you command (pane key, function key, pane name). LucyTop has two windows: Home (everything below)
-and Lucy Control (F8: Settings, Services & Tasks, Context & Prompts). Each window holds panes; a pane holds panels.
+and Lucy Control (F8: Settings, Services & Tasks, Context & Prompts, Meta Prompter, and Lucy Claude · Control, a separate
+Claude session that is not you). Each window holds panes; a pane holds panels.
   Home (F2)  Dashboard pane: compute, Docker, users and services, network panels
   T    (F3)  Connections: Wi-Fi, wired, VPN, Tailscale, telemetry, mic/camera/speaker, screen sharing,
              Bluetooth and USB devices, outbound traffic

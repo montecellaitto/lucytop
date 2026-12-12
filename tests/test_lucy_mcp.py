@@ -74,6 +74,32 @@ class McpReadTests(unittest.TestCase):
             out = lucy_mcp.layout()
         self.assertIn("Logs: %7 Logs title", out)
 
+    def test_read_pane_control_keys(self):
+        options = {"@lucy_ctl_settings": "%41", "@lucy_ctl_services": "%42", "@lucy_ctl_prompts": "%43", "@lucy_ctl_claude": "%44"}
+        calls = []
+        def fake(*a):
+            calls.append(a)
+            if a[0] == "show-options":
+                return options.get(a[-1], "") + "\n"
+            if a[0] == "display-message":
+                return "title of " + a[a.index("-t")+1] + "\n"
+            return "screen of " + a[a.index("-t")+1]
+        with mock.patch("lucy_mcp.tmux", side_effect=fake):
+            for key, pane in (("settings", "%41"), ("services", "%42"), ("prompts", "%43"), ("CC", "%44")):
+                self.assertEqual(lucy_mcp.read_pane(key, 5), "screen of " + pane)
+            self.assertTrue(lucy_mcp.read_pane("meta").startswith("Error:"))
+            self.assertIn(("show-options", "-qv", "-t", "main", "@lucy_ctl_meta"), calls)
+            out = lucy_mcp.layout()
+            for key in ("settings", "services", "prompts", "CC"):
+                self.assertIn(f"{key}: {options['@lucy_ctl_'+('claude' if key == 'CC' else key)]} title of", out)
+            self.assertIn("meta: (not open)", out)
+            self.assertIn("Home: (not open)", out)
+            calls.clear()
+            for key in ("settings", "services", "prompts", "meta", "CC"):
+                self.assertTrue(lucy_mcp.dashboard_key(key, ["1"]).startswith("Error:"), key)
+                self.assertTrue(lucy_mcp.dashboard_click(key, "x").startswith("Error:"), key)
+            self.assertEqual(calls, [])
+
     def test_lazy_feed_missing_session(self):
         with mock.patch("lucy_mcp.tmux", return_value="\n"):
             self.assertEqual(lucy_mcp.lazy_feed(), "Error: Lazy Terminal session not found")

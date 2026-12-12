@@ -122,9 +122,14 @@ def _record(db, kind, body, text, topic, payload, keys=None):
         db.execute("UPDATE versions SET active=0 WHERE kind=?", (kind,))
         db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,?)",
                    (kind, str(time.time_ns()), now, stored, meta))
-        db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
-                   (now, lucy_store.local_host(), "control", "setting", lucy_store.mask(text)))
+        journal(db, text, at=now)
     lucy_store.publish(db, topic, "control", payload)
+
+
+def journal(db, text, kind="setting", at=None):
+    """One masked control journal row (source "control"); the caller holds the transaction."""
+    db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
+               (time.time() if at is None else at, lucy_store.local_host(), "control", kind, lucy_store.mask(text)))
 
 
 def _effective(key):
@@ -214,8 +219,7 @@ def undo():
             db.execute("DELETE FROM versions WHERE rowid=?", (rows[-1]["rowid"],))
             if len(rows) > 1:
                 db.execute("UPDATE versions SET active=1 WHERE rowid=?", (rows[-2]["rowid"],))
-            db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
-                       (time.time(), lucy_store.local_host(), "control", "setting", "settings undone"))
+            journal(db, "settings undone")
         lucy_store.publish(db, "settings.changed", "control", {"key": "undo", "value": None})
     return {"overrides": restored}
 
@@ -237,10 +241,9 @@ def _why_locked(key):
     return "locked (not in config/schema.yaml)"
 
 
-def set_file(name, text):
-    """Save a whole edited config file as personal overrides, all or nothing: every leaf that differs from the repo
-    goes through the schema and DENIED; a locked change, a new key or a locked key removed refuses the whole file.
-    An editable key that was deleted goes back to its default. One settings version is recorded (undo works)."""
+def check_file(name, text):
+    """The overrides tree a whole edited config file stands for, validated all or nothing (schema, DENIED, YAML);
+    raises ValueError with every reason. Writes nothing."""
     if name not in file_names():
         raise ValueError(f"unknown config file: {name}")
     if not isinstance(text, str) or len(text) > 1_000_000:
@@ -277,6 +280,15 @@ def set_file(name, text):
             _set_leaf(mine, dotted, value)
     if errors:
         raise ValueError("nothing saved: " + "; ".join(errors[:6]) + (f" (+{len(errors)-6} more)" if len(errors) > 6 else ""))
+    return mine
+
+
+def set_file(name, text):
+    """Save a whole edited config file as personal overrides, all or nothing: every leaf that differs from the repo
+    goes through the schema and DENIED; a locked change, a new key or a locked key removed refuses the whole file.
+    An editable key that was deleted goes back to its default. One settings version is recorded (undo works)."""
+    mine = check_file(name, text)
+    stop = lucy_config.whole(name)
     current = _current()
     before = current.get(name) or {}
     old = dict(lucy_config.leaves(before, stop=stop)) if before else {}
@@ -305,7 +317,8 @@ def _check_prompt_name(name):
         raise ValueError(f"unknown prompt: {name}") from None
 
 
-def set_prompt(name, text):
+def check_prompt(name, text):
+    """Raise ValueError unless text may replace prompt name (known name, size, same $ placeholders). Writes nothing."""
     base = _check_prompt_name(name)
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_PROMPT_CHARS or "\x00" in text:
         raise ValueError(f"prompt must be 1-{MAX_PROMPT_CHARS} characters of text")
@@ -316,6 +329,10 @@ def set_prompt(name, text):
         missing, extra = sorted(set(want)-set(got)), sorted(set(got)-set(want))
         raise ValueError("placeholders must stay the same"+(f"; missing: {', '.join('$'+m for m in missing)}" if missing else "")
                          + (f"; unknown: {', '.join('$'+m for m in extra)}" if extra else ""))
+
+
+def set_prompt(name, text):
+    check_prompt(name, text)
     _write(lucy_config.data_dir()/"prompts"/f"{name}.md", lucy_config.prompt_file_text(text))
     with lucy_store.connect() as db:
         _record(db, f"prompt:{name}", text, f"prompt {name} changed", "settings.changed", {"key": f"prompt:{name}", "chars": len(text)})
@@ -338,3 +355,31 @@ def prompt_versions(name):
         rows = db.execute("SELECT version, created, body, active, metrics FROM versions WHERE kind=? ORDER BY rowid", (f"prompt:{name}",))
         return [{"version": r["version"], "created": r["created"], "text": r["body"], "active": bool(r["active"]),
                  "redacted": bool(json.loads(r["metrics"]).get("redacted")) if r["metrics"] else False} for r in rows]
+
+
+def check_value(key, value):
+    """validate() with the reason a key is not editable: unknown, or locked (and why)."""
+    if not isinstance(key, str) or ":" not in key or _split(key)[0] not in file_names():
+        raise ValueError(f"unknown setting: {key!r}")
+    if spec(key) is None:
+        relpath, dotted = _split(key)
+        if _lookup(lucy_config.base(f"config/{relpath}"), dotted) is None:
+            raise ValueError(f"unknown setting: {key}")
+        raise ValueError(f"{key}: {_why_locked(key)}")
+    return validate(key, value)
+
+
+def target_text(kind, target):
+    """The current effective text of a draft target: a prompt's body, a setting's value (text as-is, anything else
+    as JSON with sorted keys) or a config file's effective YAML (file_text)."""
+    if kind == "prompt":
+        _check_prompt_name(target)
+        return lucy_config.prompt_layers(target)["effective"]
+    if kind == "setting":
+        if spec(target) is None:
+            check_value(target, None)  # raises with the reason
+        value = _effective(target)
+        return value if isinstance(value, str) else json.dumps(value, sort_keys=True, ensure_ascii=False)
+    if kind == "file":
+        return file_text(target)
+    raise ValueError(f"unknown kind: {kind!r}")

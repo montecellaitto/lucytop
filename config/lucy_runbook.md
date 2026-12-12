@@ -26,10 +26,15 @@ Two windows: Home (all the panes below) and Lucy Control (F8). Window → pane �
 | Home | F2 | Dashboard (centre) | panels 3 Compute & processes, 4 Docker, 5 Users & services, 6 Network |
 | Rail | F6 | Rail (machine column) | panels 1 Machine & versions, 2 Storage, 7 Apps |
 | T | F3 | Connections | Wi-Fi, wired, VPN, Tailscale, telemetry, mic/camera/speaker, screen, devices, outbound |
-| C | F4 | Lucy Claude (you) | never send keys here |
+| C | F4 | Lucy Claude (F4) | the F4 session; if you are Lucy Claude (Control), it is the other Lucy: never send keys here |
 | B | F5 | Lazy Terminal | the commander's shell; only lazy_request |
 | Logs | F7 | Logs | panels: Summary state, Live summary, Live stream |
-| Control | F8 | Lucy Control window (`main:Control`) | Settings, Services & Tasks, Context & Prompts; a separate window, not in layout() |
+| Control | F8 | Lucy Control window (`main:Control`) | a separate window; read-only keys below, listed by layout() after the Home panes |
+| settings | F8 | Settings (Lucy Control) | read_pane only; the commander drives it |
+| services | F8 | Services & Tasks (Lucy Control) | read_pane only |
+| prompts | F8 | Context & Prompts (Lucy Control) | read_pane only |
+| meta | F8 | Meta Prompter (Lucy Control) | read_pane only; "not open" until the pane exists |
+| CC | F8 | Lucy Claude · Control (F8) | right column of Lucy Control, its own conversation; if you are Lucy Claude (F4), it is the other Lucy: never send keys here (the commander's `n` in the Meta Prompter types into it) |
 
 Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives in the other pane.
 
@@ -51,26 +56,22 @@ Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives
   and says "Changed since last reading — refreshed" without acting when the row no longer matches.
 - Logs: Tab focus Summary state / Live summary / Live stream · arrows move · Enter details · Left/Right pan · g / G top / bottom · Space hold/release the
   scroll position · q back.
-- Lucy Control (F8, three panes; q / Esc / F2 return to the Home window; confirmations are `⚠ …?`, only dashboard_confirm answers yes):
-  - Settings: Up/Down move · e or Enter edit (a bad value shows the reason in red and is kept, nothing is written) ·
-    r reset (asks) · u undo · / filter · Escape clears the filter. `[restart]` rows say "restart <pane> to apply" after a save;
-    🔒 rows are not editable (the reason shows when selected). F switches to the file view: `lucytop.yaml` and each
-    `data/*.yaml`; e opens that file's effective YAML in leaf (`<data folder>/config_edit/<file>`), same pane and keys as
-    prompts below. Each save is checked as a batch (schema + locked keys): a locked change, a new key or a removed
+- Lucy Control (F8: Settings, Services & Tasks, Context & Prompts, and Lucy Claude · Control in the right column; q / Esc / F2 return to the Home window; confirmations are `⚠ …?`, only dashboard_confirm answers yes):
+  - Leaf in Control: leaf is not a split pane; it renders inside the Control pane itself (curses suspended; `q` returns). Enter shows an item read-only (a 0400 copy); `e` edits it; in leaf Ctrl-E opens the editor (`ui.control.editor`; nano: Ctrl-O Enter saves, Ctrl-X returns to leaf). Saves happen when the file is stable (`ui.control.edit_watch`), through `lucy_settings`: green "saved vN", or the reason in red with the copy kept and named ("unsaved copy kept in …"). Without leaf, Enter/`e` use `$EDITOR` (default nano) and a refused edit keeps your text in `<data folder>/edit/`.
+  - Settings: Up/Down move · `=` quick edit of the one value (a bad value shows the reason in red and is kept, nothing is written) ·
+    Enter views the setting's whole file · e edits it · r reset (asks) · u undo · / filter · Escape clears the filter. `[restart]` rows say "restart <pane> to apply" after a save;
+    🔒 rows are not editable (the reason shows when selected). F switches to the file view (`lucytop.yaml` and each `data/*.yaml`): Enter views, e edits the effective YAML
+    (`<data folder>/config_edit/<file>`), F goes back to keys. Each save is checked as a batch (schema + locked keys): a locked change, a new key or a removed
     locked key refuses everything (red, copy kept); deleting an editable key resets it to default; lists and mappings
-    are replaced whole. Locked in data/: lazy_route `careful`, connections `telemetry`, `sharing_ports`, `sensors`,
-    `tailscale_app`. F goes back to keys.
+    are replaced whole. Locked in data/: lazy_route `careful`, connections `telemetry`, `sharing_ports`, `sensors`, `tailscale_app`.
   - Services & Tasks: o collector on/off (off asks; shows "working…") · f refresh now.
-  - Context & Prompts: Up/Down select prompt · 1 effective · 2 base · 3 yours · 4 diff · e edit in leaf ·
-    r reset yours (asks) · v versions (Enter restores) · PgUp/PgDn scroll. A prompt must keep the same $placeholders.
-  - Editing in leaf (`e`): a leaf pane (`leaf --watch --editor <ui.control.editor>`) opens under the Control pane on the
-    working copy `<data folder>/prompts/edit/<name>.md`; the Control pane stays live. In leaf, Ctrl-E opens the editor
-    (nano: Ctrl-O Enter saves, Ctrl-X returns to leaf); q quits leaf and closes the pane. Every save is picked up within
-    `ui.control.edit_watch` seconds and saved through lucy_settings: green "saved vN", or the reason in red with the copy
-    kept so you can fix it in leaf. Only one leaf edit pane exists; `e` again focuses it. The copy is removed when leaf
-    closes after a successful save (or no change); after a failed save it stays, and the next `e` rewrites it from the
-    effective text. $VISUAL/$EDITOR win when they name nano, vim, code, subl or emacs. Without leaf (or outside tmux)
-    `e` suspends the pane and runs $EDITOR (default nano); a refused edit keeps your text in `<data folder>/edit/`.
+  - Context & Prompts: Up/Down select prompt · Enter or 1 effective · 2 base · 3 yours · 4 diff (all in leaf, read-only) · e edit ·
+    r reset yours (asks) · v versions (Enter views, r restores) · PgUp/PgDn scroll. A prompt must keep the same $placeholders.
+    Prompts are `config/prompts/*.md` (optional front matter `description`, `meta: true`); yours are `<data folder>/prompts/<name>.md`.
+  - Meta Prompter (under Context & Prompts: Drafts, Meta prompts, Recent): Up/Down item · n ask Lucy Claude · Control (type the request, Enter sends, Esc cancels) ·
+    Enter view (a draft's diff, in leaf) · a apply · x reject (both ask `⚠ …?`) · e edit the draft or a meta prompt. n types only into the pane titled `Lucy Claude · Control`, only when it is alive,
+    started by its real launcher and not waiting on a question; otherwise "not open — reopening; press n again" (the request is kept) or "waiting for an answer". A draft whose target changed is refused at
+    apply: "Changed since this draft — ask Lucy again". A draft that brings in a secret is refused.
 - Clicks: a panel title zooms it; a row selects or opens it; [x] labels are buttons. Wheel scrolls
   the region under the target.
 
@@ -153,8 +154,32 @@ start and on every resize, so this should be rare.
    Lazy's vocabulary): `F`, pick the file, `e`, edit in leaf (Ctrl-E) and save.
 2. Rows marked `[restart]` apply when the named process restarts (a pane, Lazy Terminal, Lucy Claude, or the collector for job intervals and most `collector.*` cadence); the rest apply on the next read. Services & Tasks shows the
    effective job cadence (watched = its interval; unwatched = max(interval, `collector.floor_seconds`)).
-3. For a prompt: Context & Prompts, pick it, `e` (a leaf pane opens; Ctrl-E there opens the editor), change the text keeping every `$placeholder` and save; `4` shows your diff against
-   the repo text, `v` lists versions, `r` goes back to the repo text.
+3. For a prompt: Context & Prompts, pick it, `e` (leaf opens in the pane; Ctrl-E there opens the editor), change the text keeping every `$placeholder` and save; `4` shows your diff against
+   the repo text, `v` lists versions (Enter views, `r` restores one), `r` goes back to the repo text.
+4. To suggest a change yourself, call `propose(kind, target, text, why)` (no approval needed; nothing changes):
+   kind `prompt` (whole new body, same `$placeholders`), `setting` (`"<file>:<dotted.path>"`, the value as text) or
+   `file` (`lucytop.yaml` or `data/<name>.yaml`, the whole effective YAML). It is checked as an apply would be and
+   saved as a draft; the owner applies or rejects it in the Meta Prompter. `drafts()` lists the open ones. A draft
+   whose target changed since is refused at apply ("Changed since this draft"): propose again from the new text.
+
+### Tune a prompt or setting from Lucy Control (Lucy Claude · Control, key CC)
+1. current("prompt", name), current("setting", "<file>:<dotted.path>") or current("file", "lucytop.yaml") for the
+   effective text, the commander's override included (read-only, masked). read_pane("prompts")/("settings") show
+   names and values only.
+2. Follow the meta prompting method: intent, current text, least change, keep safety text and placeholders,
+   what to watch. drafts() first to avoid a duplicate.
+3. propose(kind, target, text, why) with a one-line why; tell the commander the draft id and that it waits in
+   the Meta Prompter. setting() only when the commander says "apply it now".
+
+### Tune a prompt with Lucy
+1. F8, then `n` in the Meta Prompter, type what should change ("make Lazy's answers shorter"), Enter. Lucy Claude · Control reads the prompt's effective text with current("prompt", name) (your override wins) and drafts it with propose(). If it says "Claude Code is not running in Lucy Claude · Control", start Claude there; if "may have been typed into …", check that pane before pressing `n` again.
+2. A draft row appears (the pane refreshes every `ui.control.refresh_seconds`). Enter shows its diff in leaf; check the placeholders and safety text stayed.
+3. `a`, then Y to apply (or `x` to reject, `e` to adjust the draft first). Watch the effect; Context & Prompts `v` then `r` restores an earlier version.
+
+### Review and apply a draft
+1. Meta Prompter: Up/Down to the draft, Enter (diff in leaf, `q` returns); a "changed" tag means the target moved.
+2. `a` and Y applies through lucy_settings (versioned); `x` and Y rejects. "Changed since this draft — ask Lucy again": press `n` and ask again.
+3. Applied and rejected drafts show under Recent; settings undo with `u`, prompts with `v`/`r`.
 
 ### Run a scratch copy of LucyTop (testing)
 Set `LUCYTOP_SOCKET=<name>`, a scratch `HOME` and a `PATH` without `claude`/`codex`/`gemini`, and

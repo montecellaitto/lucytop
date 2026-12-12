@@ -87,6 +87,17 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(log.read_text().splitlines(), [f"--resume {old}"])
         self.assertEqual(self.saved()["C"], old)
 
+    def test_cc_has_own_session(self):
+        log = self.fake_claude(0)
+        self.assertEqual(lucy_panes.launch("C"), 0)
+        self.assertEqual(lucy_panes.launch("CC"), 0)
+        saved = self.saved()
+        self.assertNotEqual(saved["CC"], saved["C"])
+        self.assertEqual(log.read_text().splitlines(), ["--session-id "+saved["C"], "--session-id "+saved["CC"]])
+        self.assertEqual(lucy_panes.launch("CC"), 0)
+        self.assertEqual(log.read_text().splitlines()[-1], "--resume "+saved["CC"])
+        self.assertEqual(self.saved(), saved)
+
     def test_nonpersistent_pane_starts_fresh(self):
         log = self.fake_claude(0)
         with mock.patch.object(lucy_panes, "persistent", return_value=False):
@@ -118,6 +129,34 @@ class ArgsTests(unittest.TestCase):
         self.assertIn("runbook_save", prompt)
         self.assertNotIn("$runbook", prompt)
         self.assertEqual(lucy_panes.claude_args_for("T"), [])
+
+    def test_cc_prompt_includes_meta_prompter(self):
+        args = lucy_panes.claude_args_for("CC")
+        c_args = lucy_panes.claude_args_for("C")
+        self.assertEqual(args[args.index("--allowedTools")+1], c_args[c_args.index("--allowedTools")+1])
+        self.assertNotIn("mcp__lucytop__setting", args[args.index("--allowedTools")+1].split(","))
+        if "--mcp-config" in c_args:
+            self.assertEqual(args[args.index("--mcp-config")+1], c_args[c_args.index("--mcp-config")+1])
+        self.assertEqual(args[args.index("--name")+1], "Lucy Claude · Control")
+        self.assertIn("Lucy Claude · Control", json.loads(args[args.index("--settings")+1])["statusLine"]["command"])
+        announcement = json.loads(args[args.index("--settings")+1])["companyAnnouncements"]
+        self.assertEqual(announcement, [lucy_config.get("claude.lucy.control_announcement")])
+        self.assertIn("draft", announcement[0])
+        self.assertNotIn("code", announcement[0])
+        prompt = args[args.index("--append-system-prompt")+1]
+        self.assertEqual(prompt, lucy_panes.system_prompt("CC"))
+        self.assertNotEqual(prompt, lucy_panes.system_prompt())
+        self.assertIn(lucy_config.prompt("meta_prompter"), prompt)
+        self.assertIn("## Recipes", prompt)
+        for word in ("propose(", "read_pane", "apply it now", "data", "DENIED", "Do not focus or zoom Home panes"):
+            self.assertIn(word, prompt)
+        self.assertNotIn("$meta_prompter", prompt)
+        self.assertNotIn("$runbook", prompt)
+        self.assertIs(lucy_config.prompt_meta("meta_prompter")["meta"], True)
+        self.assertIs(lucy_config.prompt_meta("lucy_control_claude")["meta"], False)
+        self.assertTrue(lucy_panes.persistent("CC"))
+        with mock.patch.object(lucy_config, "claude_cli", return_value="/x/claude"):
+            self.assertEqual(lucy_panes.claude_argv("CC")[-2:], ["--launch", "CC"])
 
     def test_lucy_claude_is_branded(self):
         lucy = lucy_config.get("claude.lucy")
