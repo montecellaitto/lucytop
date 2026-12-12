@@ -85,3 +85,10 @@ class DockerTest(unittest.TestCase):
         self.assertIn("Engine 29.2   Images 1",text)
         self.assertIn("demo / frontend",text)
         self.assertNotIn("worker",text)
+
+
+def test_inspect_template_uses_field_expressions_not_names():
+    """docker inspect gets the Go template expressions (.Id, .State.Pid…), never the dict keys (id, pid…)."""
+    for name, expr in docker.FIELDS.items():
+        assert "{{json (" + expr + ")}}" in docker.TEMPLATE
+    assert "{{json (id)}}" not in docker.TEMPLATE
