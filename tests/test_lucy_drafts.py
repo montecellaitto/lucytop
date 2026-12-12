@@ -163,3 +163,27 @@ def test_propose_allowed_setting_not():
     assert "mcp__lucytop__propose" in lucy_panes.ALLOWED and "mcp__lucytop__drafts" in lucy_panes.ALLOWED
     assert "mcp__lucytop__setting" not in lucy_panes.ALLOWED
     assert lucy_mcp.propose in lucy_mcp.TOOLS and lucy_mcp.drafts in lucy_mcp.TOOLS
+
+
+SECRET = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd"
+
+
+def test_propose_refuses_secret():
+    import lucy_mcp
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    out = lucy_mcp.propose("prompt", "lazy_agent", base + f"\nUse key {SECRET}", "add key")
+    assert out.startswith("Error") and "secret" in out
+    out = lucy_mcp.propose("setting", "data/services.yaml:programs", f"{{tool: {SECRET}}}", "add key")
+    assert out.startswith("Error") and "secret" in out
+    assert files() == [] and not folder().exists()
+
+
+def test_apply_refuses_secret_in_edited_draft():
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    d = lucy_drafts.create("prompt", "lazy_agent", "MINE " + base, "be mine")
+    path = folder(f"{d.id}.md")
+    path.write_text(path.read_text().replace("MINE ", f"MINE {SECRET} "))
+    with pytest.raises(ValueError, match="secret"):
+        lucy_drafts.apply(d.id)
+    assert lucy_config.prompt_layers("lazy_agent")["yours"] is None
+    assert files() == [f"{d.id}.md"]

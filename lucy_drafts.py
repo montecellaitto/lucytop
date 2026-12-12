@@ -54,6 +54,16 @@ def _check(kind, target, text):
         lucy_settings.check_file(target, text)
 
 
+def _no_new_secret(kind, target, text):
+    """Refuse text that brings in what looks like a secret the target's current text does not already hold."""
+    if lucy_store.mask_text(text)[1] and not lucy_store.mask_text(lucy_settings.target_text(kind, target))[1]:
+        raise ValueError("draft contains what looks like a secret; propose it without the secret")
+
+
+def _open_count():
+    return sum(1 for _ in folder().glob("*.md")) if folder().exists() else 0
+
+
 def _prune():
     cutoff = time.time() - float(lucy_config.get("meta.keep_days"))*86400
     for sub in ("applied", "rejected"):
@@ -82,8 +92,9 @@ def create(kind, target, text, why, source="lucy-control"):
     if not why:
         raise ValueError("why is required: one line on what the change is for")
     _check(kind, target, text)
+    _no_new_secret(kind, target, text)
     _prune()
-    if len(list_drafts()) >= int(lucy_config.get("meta.max_open")):
+    if _open_count() >= int(lucy_config.get("meta.max_open")):
         raise ValueError(f"too many open drafts (meta.max_open {lucy_config.get('meta.max_open')}); apply or reject some first")
     now = time.time()
     draft_id = f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}-{secrets.token_hex(3)}"
@@ -146,6 +157,7 @@ def apply(draft_id):
     draft = load(draft_id)
     if _hash(draft.kind, draft.target) != draft.base_hash:
         raise ValueError(CHANGED)
+    _no_new_secret(draft.kind, draft.target, draft.text)  # the draft file may have been edited since
     try:
         claimed = _move(draft.path, "applied")  # one apply only, even if two race
     except FileNotFoundError:
