@@ -1,4 +1,4 @@
-"""Serial Claude summaries of the events received by the F7 log viewer."""
+"""Serial Claude summaries (the Live summary panel) of the events received by the F7 Logs pane."""
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field as datafield
 import json

@@ -1,4 +1,4 @@
-"""Readers of the collection plane: the Home and Rail panes read the store instead of collecting on their own."""
+"""Readers of the collection plane: the Dashboard and Rail panes read the store instead of collecting on their own."""
 import sqlite3
 import subprocess
 import sys

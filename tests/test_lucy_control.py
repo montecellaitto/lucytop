@@ -623,3 +623,12 @@ def test_file_view_without_leaf_uses_editor_and_saves(monkeypatch):
     c.run_external()
     c.tick()
     assert c.message[0].startswith("saved v1 · lucytop.yaml") and lucy_config.get("intervals.jobs.cpu") == 11
+
+
+def test_headings_name_lucy_control():
+    import lucy_control
+    c = lucy_control.Control("services")
+    assert c.render(10, 80)[0][0].startswith("Lucy Control · Services & Tasks")
+    assert lucy_control.restart_target({"path": "ui.control.refresh_seconds"}) == "Lucy Control"
+    # tmux titles stay as they are, so a running Lucy Control window is found and kept on reattach
+    assert lucy_control.TITLES["settings"] == "Settings     F8"

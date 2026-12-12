@@ -101,3 +101,13 @@ class SummaryLayoutTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OwnerNamesTests(unittest.TestCase):
+    def test_logs_pane_and_panel_names(self):
+        import inspect
+        import lucy_system_log as log
+        self.assertEqual(log.PANEL_TITLES, {"State": "Summary state", "Summary": "Live summary", "Raw": "Live stream"})
+        source = inspect.getsource(log.view)
+        for old in ("CURRENT STATE", "CLAUDE SUMMARIES", "LIVE FEED", "SYSTEM LOGS", "Claude summaries are off", "Log feed"):
+            self.assertNotIn(old, source)

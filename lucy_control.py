@@ -1,4 +1,4 @@
-"""LucyTop Control window panes (F8): Settings, Services & Tasks, Context & Prompts.
+"""Lucy Control window panes (F8): Settings, Services & Tasks, Context & Prompts.
 Render functions are pure (lines in, lines out). Every store, service, launchctl and settings call runs on a small
 pool, one pending job per kind, and its result is swapped in by tick() on the next loop: the curses thread never waits.
 Edits write only through lucy_settings (personal overrides in the data folder), never to the repo's config/."""
@@ -66,7 +66,7 @@ def visible(entries,filter=""):
 
 def restart_target(entry):
     path=entry["path"]
-    return "Lazy Terminal" if path.startswith("lazy.") else "Control" if path.startswith("ui.control") else "the dashboard panes"
+    return "Lazy Terminal" if path.startswith("lazy.") else "Lucy Control" if path.startswith("ui.control") else "the dashboard panes"
 
 
 def settings_lines(entries,width,filter="",selected=0):
@@ -741,7 +741,7 @@ class Control:
     # ---- rendering
     def render(self,height,width):
         """[(text, style)] for the screen: title, body, message line, input/confirm/hint line."""
-        out=[(lucy_layout.fit(TITLES[self.kind]+(f"   {self.working}" if self.working else ""),width),"head")]
+        out=[(lucy_layout.fit("Lucy Control · "+TITLES[self.kind]+(f"   {self.working}" if self.working else ""),width),"head")]
         shown,style="",None
         if self.mode=="edit" and self.err:
             shown,style=self.err,"bad"

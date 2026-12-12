@@ -211,12 +211,15 @@ def detail_lines(item, raw, width):
 
 
 from collections import namedtuple
+# The Logs pane (F7) panels, by focus name: owner names (development_docs/12_Nomenclature.md).
+PANEL_TITLES = {"State": "Summary state", "Summary": "Live summary", "Raw": "Live stream"}
+
 Boxes = namedtuple("Boxes","state_top list_top summary_end raw_top raw_end")
 
 
 def boxes(height):
     """Rows for the three boxed sections between the sources bar (row 0) and the
-    button bar (last row): Current state ~20%, Claude summaries ~30%, Live feed ~40%.
+    button bar (last row): Summary state ~20%, Live summary ~30%, Live stream ~40%.
     Each box has a top and bottom border. Content rows are:
       state    state_top+1 .. list_top-2
       summary  list_top+1  .. summary_end
@@ -467,7 +470,7 @@ def view(screen, read_key, return_focus=None, summarize=False):
                     putx(state_top+1+n, 2, text, styles.get(kind, 0), width-5)
             elif layout:
                 busy = summaries.status.startswith("Summarizing")
-                box(state_top, list_top-1, "State", "CURRENT STATE",
+                box(state_top, list_top-1, "State", PANEL_TITLES["State"].upper(),
                     [(f"⚠ {len(active)} need attention", chip_for(curses.COLOR_RED)) if active else ("✓ nominal", chip_for(curses.COLOR_GREEN)),
                      ("Claude off", chip_for(curses.COLOR_RED)) if not summaries.enabled else ("", 0)],
                     f"{overview_offset+1}–{min(len(overview_lines),overview_offset+ov_rows)}/{len(overview_lines)}" if overview_max else "")
@@ -496,7 +499,7 @@ def view(screen, read_key, return_focus=None, summarize=False):
                 reveal = False
                 summary_offset = min(summary_max, max(0, summary_offset))
                 begin = summary_max-summary_offset
-                box(list_top, summary_end+1, "Summary", "CLAUDE SUMMARIES",
+                box(list_top, summary_end+1, "Summary", PANEL_TITLES["Summary"].upper(),
                     [(summaries.status, chip_for(curses.COLOR_YELLOW) if busy else
                       chip_for(curses.COLOR_RED) if "retry" in summaries.status or "unavailable" in summaries.status else gray),
                      (f"{summaries.pending} pending" if summaries.pending else "", gray),
@@ -515,10 +518,10 @@ def view(screen, read_key, return_focus=None, summarize=False):
                     if not chosen:
                         paint(y, 2, 8, gray)
                 if not items:
-                    putx(list_top+1, 3, "No summaries yet." if summaries.enabled else "Claude summaries are off. C turns them on.", curses.A_DIM, width-6)
+                    putx(list_top+1, 3, "No summaries yet." if summaries.enabled else "Live summary is off. C turns it on.", curses.A_DIM, width-6)
             if layout:
                 live = "PAUSED" if first is not None else "STREAM ENDED" if ended and files is None else "LIVE"
-                box(raw_top, raw_end, "Raw", "LIVE FEED",
+                box(raw_top, raw_end, "Raw", PANEL_TITLES["Raw"].upper(),
                     [(live, chip_for(curses.COLOR_YELLOW if live=="PAUSED" else curses.COLOR_GREEN)),
                      (f"{len(files.files)} files" if files is not None else "", gray),
                      (f"last {files.last_event}" if files is not None and files.last_event else "", gray)],
@@ -536,7 +539,7 @@ def view(screen, read_key, return_focus=None, summarize=False):
                 if not rows:
                     putx(raw_top+1, 3, "No events received." if ended else "Waiting for system events…", curses.A_DIM, width-6)
             else:
-                put(raw_top, f"Log feed   {state}"+(f"   →+{horizontal}" if horizontal else ""),
+                put(raw_top, f"{PANEL_TITLES['Raw']}   {state}"+(f"   →+{horizontal}" if horizontal else ""),
                     curses.A_BOLD | (curses.A_BOLD if summaries and focus=="Raw" else 0))
                 for i, line in enumerate(list(rows)[start-oldest:start-oldest+count]):
                     put(raw_top+i+1, line[horizontal:], curses.A_DIM if summaries and focus!="Raw" else 0)
@@ -555,14 +558,14 @@ def view(screen, read_key, return_focus=None, summarize=False):
             if summaries:
                 bar_spans = draw_chips(at, height-1, [
                     ("C", "Claude off" if summaries.enabled else "Claude on", "c"),
-                    ("Tab", "focus "+focus.lower(), "\t"), ("Enter", "details", "\r"),
+                    ("Tab", "focus "+PANEL_TITLES.get(focus, focus).lower(), "\t"), ("Enter", "details", "\r"),
                     ("↑↓", "move", None), ("←→", "pan", None), ("Space", "pause", " "), ("Esc", "back", "\x1b")],
                     width-1, keys_style, gray_, 0)
             else:
                 bar_spans = draw_chips(at, height-1, [("↑↓", "scroll", None), ("←→", "pan", None),
                     ("Space", "pause/live", " "), ("G", "live", "G"), ("Esc", "back", "\x1b")], width-1, keys_style, gray_, 0)
             if summaries:
-                title = " ◆ SYSTEM LOGS "
+                title = " ◆ LOGS "
                 at(0, 0, title, palette.get(curses.COLOR_GREEN, 0) | curses.A_BOLD)
                 draw_chips(at, 0, [("S", f"sources · {len(files.files)} files", "s")],
                            width-1, keys_style, gray_, len(title)+1)

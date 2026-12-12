@@ -6,7 +6,7 @@ have to work it out again.
 
 ## Cost rules
 
-- Pane text is the cheapest view of anything already on screen: Home ~1.5K chars, Rail ~2.5K,
+- Pane text is the cheapest view of anything already on screen: Dashboard (key Home) ~1.5K chars, Rail ~2.5K,
   Logs ~2.5K, Connections ~0.8K. Read it before calling a snapshot.
 - snapshot is store-backed, ~instant (first line "As of ..."); fresh=True re-collects (bounded wait).
 - Snapshot costs (chars): apps 0.6K, resources 1.2K, info 1.9K, connections 8.5K, storage 10K,
@@ -19,21 +19,23 @@ have to work it out again.
 
 ## Panes and panel numbers
 
+Two windows: Home (all the panes below) and Lucy Control (F8). Window → pane → panel. Tools take the key.
+
 | Key | F-key | Pane | Notes |
 |---|---|---|---|
-| Home | F2 | Dashboard centre | panels 3 Compute & processes, 4 Docker, 5 Users & services, 6 Network |
-| Rail | F6 | Machine column | panels 1 Machine & versions, 2 Storage, 7 Apps |
+| Home | F2 | Dashboard (centre) | panels 3 Compute & processes, 4 Docker, 5 Users & services, 6 Network |
+| Rail | F6 | Rail (machine column) | panels 1 Machine & versions, 2 Storage, 7 Apps |
 | T | F3 | Connections | Wi-Fi, wired, VPN, Tailscale, telemetry, mic/camera/speaker, screen, devices, outbound |
 | C | F4 | Lucy Claude (you) | never send keys here |
 | B | F5 | Lazy Terminal | the commander's shell; only lazy_request |
-| Logs | F7 | System Logs | boxes: current state, Claude summaries, live feed |
-| Control | F8 | Control window (`main:Control`) | Settings, Services & Tasks, Context & Prompts; a separate window, not in layout() |
+| Logs | F7 | Logs | panels: Summary state, Live summary, Live stream |
+| Control | F8 | Lucy Control window (`main:Control`) | Settings, Services & Tasks, Context & Prompts; a separate window, not in layout() |
 
-Pressing 1-7 in Home or Rail selects that panel even if it lives in the other pane.
+Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives in the other pane.
 
 ## Keys
 
-- Home / Rail: 1-7 select panel · Enter or Z zoom/restore · Escape or q back one level · arrows scroll ·
+- Dashboard (Home) / Rail: 1-7 select panel · Enter or Z zoom/restore · Escape or q back one level · arrows scroll ·
   Tab next panel · I inspect · / search · H process tree · [ ] jump groups · V summary/verbose ·
   P pause · R refresh · L system log view · M raw monitor · D diagnostic report · N connections view ·
   ? help. Never Q.
@@ -42,9 +44,9 @@ Pressing 1-7 in Home or Rail selects that panel even if it lives in the other pa
   are hidden) · e expand/collapse every row's details · r refresh · Space pause · g / G top / bottom · Escape back.
   In a row's details, letter keys run actions (t stop, k kill, w Wi-Fi, v VPN, u Tailscale, c copy);
   every action asks y/n, and only dashboard_confirm can answer yes.
-- Logs: arrows move · Enter details · Left/Right pan · g / G top / bottom · Space hold/release the
+- Logs: Tab focus Summary state / Live summary / Live stream · arrows move · Enter details · Left/Right pan · g / G top / bottom · Space hold/release the
   scroll position · q back.
-- Control (F8, three panes; q / Esc / F2 return to the dashboard; confirmations are `⚠ …?`, only dashboard_confirm answers yes):
+- Lucy Control (F8, three panes; q / Esc / F2 return to the Home window; confirmations are `⚠ …?`, only dashboard_confirm answers yes):
   - Settings: Up/Down move · e or Enter edit (a bad value shows the reason in red and is kept, nothing is written) ·
     r reset (asks) · u undo · / filter · Escape clears the filter. `[restart]` rows say "restart <pane> to apply" after a save;
     🔒 rows are not editable (the reason shows when selected). F switches to the file view: `lucytop.yaml` and each
@@ -71,7 +73,7 @@ Pressing 1-7 in Home or Rail selects that panel even if it lives in the other pa
 
 ### Brief: what's going on
 1. read_pane("Rail", 60) and read_pane("Home", 40): machine, storage, compute, Docker at a glance.
-2. read_pane("Logs", 20): the current-state box lists FAIL/anomaly items.
+2. read_pane("Logs", 20): the Summary state panel lists FAIL/anomaly items.
 3. snapshot("connections", max_lines=3): the one-line status summary.
 4. Report bottom line first; focus the pane holding the worst item.
 
@@ -101,7 +103,7 @@ match="<interface or word>") for addresses and routes; report("Listening TCP por
 3. Tell the commander what will happen; dashboard_confirm("T") only with their go. Otherwise "n".
 
 ### Recent problems in the system log
-read_pane("Logs", 30): current state and summaries. For one item: focus("Logs"), move to it,
+read_pane("Logs", 30): the Summary state and Live summary panels. For one item: focus("Logs"), move to it,
 dashboard_key("Logs", "Enter"), read_pane("Logs").
 
 ### Hand a shell task to Lazy
@@ -119,7 +121,7 @@ start and on every resize, so this should be rare.
 ### Data looks stale ("stale 3m", "oldest reading ...") or the collector seems down
 1. The commander runs `python3 lucytop.py --collector status`: installed / loaded / alive / beat_age / disabled.
 2. alive False and disabled True: the service was turned off, and LucyTop isn't open or its hidden
-   `collector` window has died. While LucyTop is open, Home and Rail start the collector in that window
+   `collector` window has died. While LucyTop is open, the Dashboard and Rail panes start the collector in that window
    (after `collector.start_grace`; reopening LucyTop also does). A collector that isn't the login service lives
    only while some viewer's demand does: it leaves `collector.idle_ttls` x `collector.demand_ttl` after the last
    viewer goes, so nothing is left behind. `--collector on` brings the login service back.

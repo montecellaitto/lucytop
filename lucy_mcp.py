@@ -152,7 +152,7 @@ def _pane(key):
 
 
 def layout():
-    """List the dashboard panes: key, tmux pane id and title."""
+    """List the panes of the Home window: key, tmux pane id and title (key Home is the Dashboard pane)."""
     rows = []
     for key in PANE_KEYS:
         try:
@@ -165,7 +165,7 @@ def layout():
 
 
 def read_pane(key: str, lines: int = 0):
-    """Return the last N lines of a dashboard pane (Home,T,C,B,Rail,Logs,feed,header)."""
+    """Return the last N lines of a pane by key (Home=Dashboard F2, T=Connections F3, C=Lucy Claude F4, B=Lazy Terminal F5, Rail F6, Logs F7, feed, header)."""
     try:
         n = _count(lines or None, lucy_config.get("claude.lucytop.tail_lines"))
         return tmux("capture-pane", "-p", "-J", "-t", _pane(key), "-S", f"-{n}")
@@ -201,12 +201,12 @@ def _view(key, *cmds):
 
 
 def focus(key):
-    """Select a dashboard pane (Home,T,C,B,Rail,Logs,feed,header) so the user sees it focused."""
+    """Select a pane by key (Home=Dashboard F2, T=Connections F3, C=Lucy Claude F4, B=Lazy Terminal F5, Rail F6, Logs F7, feed, header) so the user sees it focused."""
     return _view(key, ("select-pane",))
 
 
 def zoom(key):
-    """Select a dashboard pane and toggle tmux zoom on it."""
+    """Select a pane by key and toggle tmux zoom on it."""
     return _view(key, ("select-pane",), ("resize-pane", "-Z"))
 
 
@@ -256,7 +256,7 @@ def _tokens(keys):
 
 
 def dashboard_key(key: str, keys: list[str] | str):
-    """Press keys in a dashboard viewer: Home (F2), Rail (F6), Logs (F7) or T (F3 Connections).
+    """Press keys in a viewer pane, by key: Home (F2 Dashboard), Rail (F6), Logs (F7) or T (F3 Connections).
     keys is a list or a space-separated string. Each item is a named key (Up Down Left Right Enter Escape
     Tab BTab BSpace Space PageUp PageDown Home End C-v), one character (any panel key such as 4, Z, e, /,
     [, a), or a word typed literally (e.g. after / to search). Q is refused. While a y/n confirmation is
@@ -291,7 +291,7 @@ def _find(lines, text, occurrence):
 
 
 def dashboard_click(key: str, target: str, button: str = "left", occurrence: int = 1):
-    """Click in a dashboard viewer (Home, Rail, Logs or T Connections) the way the commander would with
+    """Click in a viewer pane (key Home = Dashboard, Rail, Logs or T = Connections) the way the commander would with
     the mouse. target is visible text to click (e.g. a panel title, a row, a [button] label; the
     occurrence-th match, counting top to bottom) or "x,y" pane coordinates from 0. button: left, middle,
     right, wheel_up or wheel_down (scrolls the region under the target). Read the pane first to see what
@@ -344,7 +344,7 @@ RESTART = {"Home": [sys.executable, str(LUCYTOP), "--overview", "--main-pane"],
 
 
 def restart_pane(key):
-    """Respawn a dead Home, Rail, Logs or Connections (T) pane with its usual command. Live panes are left alone."""
+    """Respawn a dead Dashboard (key Home), Rail, Logs or Connections (key T) pane with its usual command. Live panes are left alone."""
     if key not in RESTART:
         return "Error: pane must be one of " + ", ".join(RESTART)
     try:

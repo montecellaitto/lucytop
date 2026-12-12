@@ -161,7 +161,7 @@ def timed_run(cmd,**kw):
 
 
 def collector_window(call,scope):
-    """One tmux window per collector scope. Home and Rail can both call this at once, so a lock in the data folder
+    """One tmux window per collector scope. Dashboard and Rail can both call this at once, so a lock in the data folder
     (bounded by ui.control.lock_wait) serializes list/new; the window is targeted and extras are killed by #{window_id}."""
     import fcntl
     root=lucy_config.data_dir()
@@ -310,7 +310,7 @@ def bottom_bar(compact):
         return
     buttons = [("quit","Q Quit","Quit","confirm-before -p 'Close LucyTop, Lucy Claude and Lazy Terminal? (y/n)' 'kill-session -t main'")]
     lucy_long,lucy_short=lucy_config.get("claude.lucy.button")
-    for key,label,short in [("Home","F2 Dashboard","F2 Home"),("T","F3 Connections","F3 Conn"),("Logs","F7 System Logs","F7 Logs"),
+    for key,label,short in [("Home","F2 Dashboard","F2 Dash"),("T","F3 Connections","F3 Conn"),("Logs","F7 Logs","F7 Logs"),
                             ("C",lucy_long,lucy_short),("B","F5 Lazy","F5 Lazy"),("Rail","F6 Machine","F6 Rail")]:
         target=panes[key]
         if not target.startswith("%"):
@@ -323,7 +323,7 @@ def bottom_bar(compact):
         action=(f"select-window -t main:LucyTop ; select-pane -t {home} ; "
                 +shlex.join(["if-shell","-F","-t",home,"#{!=:#{@lucy_busy},1}",typed]))
         buttons.append(("help" if key=="?" else key,key+" "+label,key+" "+short,action))
-    buttons.append(("Ctl","F8 Control","F8 Ctl",control_action()))
+    buttons.append(("Ctl","F8 Lucy Control","F8 Ctl",control_action()))
     buttons.append(("zoom","Zoom","Zoom","resize-pane -Z"))
     buttons.append(("detach","Detach","Detach","detach-client"))
     tiers=status_tiers(buttons)
@@ -367,6 +367,10 @@ def status_format(tiers):
 
 
 CONNECTIONS_TITLE = "Connections     F3"
+DASHBOARD_TITLE = "Dashboard     F2"
+LOGS_TITLE = "Logs     F7"
+# Titles of older layouts that are only renamed: restore_main retitles them in place, nothing restarts for it.
+RENAMED = {"Home":("LucyTop     F2",),"Logs":("System Logs     F7",)}
 
 
 def lucy_title():
@@ -418,7 +422,7 @@ def start_control():
         _spawn([sys.executable,os.path.abspath(__file__),"--control"],start_new_session=True,
                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     except OSError as exc:
-        print(f"Control window skipped: {exc}",file=sys.stderr)
+        print(f"Lucy Control skipped: {exc}",file=sys.stderr)
 
 
 def control_back():
@@ -444,7 +448,7 @@ def control_page():
                 break
             except OSError:
                 if time.monotonic()>=deadline:
-                    raise RuntimeError("Control window: another start holds control.lock")
+                    raise RuntimeError("Lucy Control: another start holds control.lock")
                 time.sleep(.05)
         _control_page()
 
@@ -507,7 +511,7 @@ def restore_main():
     found={}
     for key,shortcut in (("Home","F2"),("T","F3"),("Logs","F7"),("C","F4"),("B","F5"),("Rail","F6"),("feed","Activity Feed"),("header","·   F5")):
         saved=option(key)
-        current=saved if saved in panes and not (key=="T" and "System Logs" in panes[saved][1]) else next((p for p,(_,title) in panes.items()
+        current=saved if saved in panes and not (key=="T" and "F7" in panes[saved][1]) else next((p for p,(_,title) in panes.items()
             if shortcut in title and (key=="header" or "·" not in title)),"")
         if current!=saved:
             main_call("set-option","-t","main","@lucy_"+key,current)
@@ -520,13 +524,16 @@ def restore_main():
             else:
                 main_call("kill-pane","-t",panel)
                 main_call("set-option","-u","-t","main","@lucy_"+part)
-    labels={"Home":"LucyTop     F2","T":CONNECTIONS_TITLE,"C":claude_command()[1]}
+    labels={"Home":DASHBOARD_TITLE,"T":CONNECTIONS_TITLE,"C":claude_command()[1],"Logs":LOGS_TITLE}
     for key in ("Home","T","C","Rail","Logs","B"):
         pane=found[key]
         if not pane:
             continue
         dead,title=panes[pane]
         where=["-c",REPO] if key=="C" else []
+        if title in RENAMED.get(key,()):
+            main_call("set-option","-p","-t",pane,"@lucy_title",labels[key])
+            title=labels[key]
         if key in labels and title!=labels[key]:
             # An older layout (F3 Zsh or Claude, F4 plain Claude): replace it once.
             # A saved F4 conversation resumes, so nothing typed there is lost.
@@ -730,7 +737,7 @@ def main_page():
             connections = split(root,"-v",str(bottom),*connections_command())
             command,claude_title=claude_command()
             claude = split(connections,"-h","50%",*command,cwd=REPO)
-            for key,pane,title in [("Home",root,"LucyTop     F2"),("T",connections,CONNECTIONS_TITLE),
+            for key,pane,title in [("Home",root,DASHBOARD_TITLE),("T",connections,CONNECTIONS_TITLE),
                                    ("C",claude,claude_title)]:
                 main_call("set-option","-t","main","@lucy_"+key,pane)
                 main_call("set-option","-p","-t",pane,"@lucy_title",title)
@@ -762,7 +769,7 @@ def main_page():
             main_call("move-pane","-d","-h","-l","50%","-s",logs,"-t",rail)
         if main_call("display-message","-p","-t",logs,"#{pane_dead}")=="1":
             main_call("respawn-pane","-t",logs,*log_cmd)
-    main_call("set-option","-p","-t",logs,"@lucy_title","System Logs     F7")
+    main_call("set-option","-p","-t",logs,"@lucy_title",LOGS_TITLE)
     main_call("set-option","-t","main","@lucy_compact","1" if compact else "0")
     already=main_call("show-options","-qv","-t","main","@lucy_B")
     live=bool(already) and main_call("display-message","-p","-t",already,"#{pane_dead}")!="1"

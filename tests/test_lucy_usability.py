@@ -13,7 +13,7 @@ def button(key, label, short):
 
 class StatusBarTests(unittest.TestCase):
     def test_threshold_is_rendered_width_and_numeric(self):
-        buttons = [button("quit","Q Quit","Quit"), button("Home","F2 Dashboard","F2 Home"),
+        buttons = [button("quit","Q Quit","Quit"), button("Home","F2 Dashboard","F2 Dash"),
                    button("L","L Logs","L Logs"), button("detach","Detach","Detach")]
         tiers = app.status_tiers(buttons)
         visible = re.sub(r"#\[[^]]*\]", "", tiers["long"][1])

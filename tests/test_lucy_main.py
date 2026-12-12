@@ -112,7 +112,7 @@ class MainPageTests(unittest.TestCase):
         self.assertEqual(len(respawns),len([a for a in calls if a[0]=="respawn-pane"]))
         return home,calls,respawns
 
-    HOME="%1 0 LucyTop     F2"
+    HOME="%1 0 Dashboard     F2"
     CONN="Connections     F3"
     LUCY="Lucy Claude     F4"
 
@@ -172,6 +172,61 @@ class MainPageTests(unittest.TestCase):
         with patch.object(app.lucy_panes,"persistent",return_value=True):
             _,_,respawns=self.restore(f"{self.HOME}\n%2 0 {self.CONN}",{"@lucy_Home":"%1","@lucy_T":"%2"})
         self.assertEqual(respawns,{})
+
+    def test_restore_retitles_old_dashboard_and_logs(self):
+        # The owner's live layout (2ff139b) titles F2 "LucyTop     F2" and F7 "System Logs     F7".
+        old=f"%1 0 LucyTop     F2\n%2 0 {self.CONN}\n%3 0 {self.LUCY}\n%7 0 System Logs     F7\n%5 0 System   F6"
+        ids={"@lucy_Home":"%1","@lucy_T":"%2","@lucy_C":"%3","@lucy_Logs":"%7","@lucy_Rail":"%5"}
+        home,calls,respawns=self.restore(old,ids)
+        self.assertEqual(home,"%1")
+        self.assertIn(("set-option","-p","-t","%1","@lucy_title",app.DASHBOARD_TITLE),calls)
+        self.assertIn(("set-option","-p","-t","%7","@lucy_title",app.LOGS_TITLE),calls)
+        self.assertEqual(app.DASHBOARD_TITLE,"Dashboard     F2")
+        self.assertEqual(app.LOGS_TITLE,"Logs     F7")
+        # Same panes, one respawn each at most (what restore already does for non-persistent ones), nothing new.
+        self.assertEqual(sorted(respawns),["%1","%2","%5","%7"])
+        self.assertFalse(any(a[0] in ("split-window","kill-pane","new-window") for a in calls))
+        self.assertFalse(any(a[:2]==("set-option","-t") and a[3] in ids and a[4]!=ids[a[3]] for a in calls if len(a)>4))
+
+    def test_restore_old_titles_found_without_saved_ids(self):
+        old=f"%1 0 LucyTop     F2\n%2 0 {self.CONN}\n%3 0 {self.LUCY}\n%7 0 System Logs     F7"
+        _,calls,_=self.restore(old)
+        for key,pane in (("Home","%1"),("T","%2"),("C","%3"),("Logs","%7")):
+            self.assertIn(("set-option","-t","main","@lucy_"+key,pane),calls)
+
+    def test_restore_retitle_does_not_restart_persistent_panes(self):
+        # A Dashboard or Logs made persistent in personal settings is only retitled, never restarted for the rename.
+        old=f"%1 0 LucyTop     F2\n%2 0 {self.CONN}\n%3 0 {self.LUCY}\n%7 0 System Logs     F7"
+        with patch.object(app.lucy_panes,"persistent",return_value=True):
+            _,calls,respawns=self.restore(old,{"@lucy_Home":"%1","@lucy_T":"%2","@lucy_C":"%3","@lucy_Logs":"%7"})
+        self.assertEqual(respawns,{})
+        self.assertIn(("set-option","-p","-t","%1","@lucy_title",app.DASHBOARD_TITLE),calls)
+        self.assertIn(("set-option","-p","-t","%7","@lucy_title",app.LOGS_TITLE),calls)
+
+    def test_restore_new_titles_are_stable(self):
+        new=f"%1 0 Dashboard     F2\n%2 0 {self.CONN}\n%3 0 {self.LUCY}\n%7 0 Logs     F7"
+        with patch.object(app.lucy_panes,"persistent",return_value=True):
+            _,calls,respawns=self.restore(new,{"@lucy_Home":"%1","@lucy_T":"%2","@lucy_C":"%3","@lucy_Logs":"%7"})
+        self.assertEqual(respawns,{})
+        self.assertFalse(any(a[0]=="set-option" and "@lucy_title" in a for a in calls))
+
+    def test_restore_t_never_adopts_a_logs_pane(self):
+        for title in ("System Logs     F7","Logs     F7"):
+            _,calls,_=self.restore(f"%1 0 Dashboard     F2\n%2 0 {self.CONN}\n%7 0 {title}",{"@lucy_T":"%7"})
+            self.assertIn(("set-option","-t","main","@lucy_T","%2"),calls)
+
+    def test_status_bar_uses_owner_names(self):
+        calls=[]
+        def call(*args):
+            calls.append(args)
+            return "%1" if args[0]=="show-options" else ""
+        with patch.object(app,"main_call",call):
+            app.bottom_bar(False)
+        bars=" ".join(a[-1] for a in calls if a[:3]==("set-option","-t","main") and a[3].startswith("@bar_"))
+        for text in ("F2 Dashboard","F2 Dash","F7 Logs","F8 Lucy Control","F8 Ctl"):
+            self.assertIn(" "+text+" ",bars)
+        self.assertNotIn("System Logs",bars)
+        self.assertNotIn("F2 Home",bars)
 
     def test_reflow_leaves_fresh_lazy_companions_alone(self):
         ids={"@lucy_Home":"%1","@lucy_Rail":"%2","@lucy_B":"%3","@lucy_T":"%4"}
@@ -556,7 +611,7 @@ class ControlWindowTests(unittest.TestCase):
         self.assertIn("--control --select",bind)
         with patch.object(app,"main_call",lambda *a:calls.append(a) or "%1"):
             app.bottom_bar(True)
-        self.assertTrue(any(a[0]=="set-option" and "F8 Control" in a[-1] for a in calls))
+        self.assertTrue(any(a[0]=="set-option" and "F8 Lucy Control" in a[-1] for a in calls))
         mouse=next(a for a in calls if a[:3]==("bind-key","-n","MouseDown1Status"))[-1]
         self.assertIn("main:Control",mouse)
         self.assertEqual(mouse.count("--control --select"),1)

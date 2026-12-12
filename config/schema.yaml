@@ -24,7 +24,7 @@
 "lucytop.yaml:ui.layout.rail_min": {"type": "int", "min": 10, "max": 80, "desc": "Minimum rail width in columns", "apply": "restart"}
 "lucytop.yaml:ui.layout.lazy_share": {"type": "float", "min": 0.05, "max": 0.9, "desc": "Share of the screen height given to Lazy Terminal", "apply": "restart"}
 "lucytop.yaml:ui.layout.logs_share": {"type": "float", "min": 0.02, "max": 0.5, "desc": "Share of the screen height given to the logs strip", "apply": "restart"}
-"lucytop.yaml:ui.control.prompts_share": {"type": "float", "min": 0.2, "max": 0.8, "desc": "Share of the Control window width given to Context & Prompts", "apply": "restart"}
+"lucytop.yaml:ui.control.prompts_share": {"type": "float", "min": 0.2, "max": 0.8, "desc": "Share of the Lucy Control window width given to Context & Prompts", "apply": "restart"}
 "lucytop.yaml:ui.control.refresh_seconds": {"type": "int", "min": 1, "max": 300, "desc": "Seconds between Services & Tasks refreshes", "apply": "restart"}
 "lucytop.yaml:ui.control.service_seconds": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds between Services & Tasks launchctl/systemctl checks (f and on/off check at once)", "apply": "restart"}
 "lucytop.yaml:ui.control.editor": {"type": "choice", "choices": ["nano", "vim", "code", "subl", "emacs"], "desc": "Editor leaf opens with Ctrl-E when you press e on a prompt or a config file ($VISUAL/$EDITOR win when one of these)", "apply": "live"}
@@ -47,7 +47,7 @@
 "lucytop.yaml:limits.checks_total": {"type": "int", "min": 1, "max": 100, "desc": "Read-only checks the Lazy agent may run per request", "apply": "restart"}
 "lucytop.yaml:limits.terminal_capture_kb": {"type": "int", "min": 16, "max": 65536, "desc": "KB of terminal output Lazy Terminal keeps for context", "apply": "restart"}
 "lucytop.yaml:limits.read_pane_lines": {"type": "int", "min": 100, "max": 100000, "desc": "Most lines the MCP read_pane tool returns", "apply": "restart"}
-"lucytop.yaml:limits.log_lines_kept": {"type": "int", "min": 100, "max": 1000000, "desc": "Raw System Logs lines kept in memory for summaries", "apply": "restart"}
+"lucytop.yaml:limits.log_lines_kept": {"type": "int", "min": 100, "max": 1000000, "desc": "Raw Logs (F7) lines kept in memory for summaries", "apply": "restart"}
 "data/connections.yaml:groups": {"type": "strlist", "max_length": 100, "desc": "Display order of Connections groups (others follow)", "apply": "restart"}
 "data/connections.yaml:slow": {"type": "strlist", "max_length": 100, "desc": "Connections groups refreshed only every refresh.slow_every seconds", "apply": "restart"}
 "data/connections.yaml:refresh.interval": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds between Connections view refreshes", "apply": "restart"}
@@ -62,6 +62,6 @@
 "data/network.yaml:roles": {"type": "strmap", "desc": "Interface name prefix to its role", "apply": "restart"}
 "data/services.yaml:purposes": {"type": "strmap", "desc": "Service label to what it does", "apply": "restart"}
 "data/services.yaml:programs": {"type": "strmap", "desc": "Program name to what it does", "apply": "restart"}
-"data/system_logs.yaml:excluded": {"type": "strlist", "max_length": 500, "desc": "Log folder or file names System Logs skips", "apply": "restart"}
+"data/system_logs.yaml:excluded": {"type": "strlist", "max_length": 500, "desc": "Log folder or file names the Logs pane skips", "apply": "restart"}
 "data/system_logs.yaml:excluded_prefixes": {"type": "strlist", "max_length": 500, "desc": "Name prefixes System Logs skips", "apply": "restart"}
-"data/system_logs.yaml:extensions": {"type": "strlist", "max_length": 100, "desc": "File extensions System Logs reads", "apply": "restart"}
+"data/system_logs.yaml:extensions": {"type": "strlist", "max_length": 100, "desc": "File extensions the Logs pane reads", "apply": "restart"}

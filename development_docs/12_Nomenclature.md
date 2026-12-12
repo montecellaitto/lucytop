@@ -1,6 +1,6 @@
-# LucyTop Nomenclature (DRAFT, needs owner correction)
+# LucyTop Nomenclature
 
-**Status:** draft, written by Claude on Dec 11 2026 from the words already used in the code, docs and conversations.
+**Status:** Approved by owner Dec 11 2026 (Screen, Logs); other sections draft
 **Rule once approved:** code, docs, UI text and agent prompts use these words with these meanings. A word marked *avoid* is not used for that meaning.
 **Owner:** correct anything. Your word wins, and the code and docs get renamed to match.
 
@@ -19,9 +19,28 @@ Hierarchy: **Window → Pane → Panel**.
 | **Pane** | One tmux pane: a group of panels, or a terminal (Lucy Claude, Lazy). The Rail is a pane. | `@lucy_<key>` | "view", "tab", "panel" |
 | **Panel** | One titled box inside a pane, for example "Compute & processes", built from jobs. | `ui.panels` | "widget", "card", "section" |
 | **Rail** | The pane on Home holding a specific group of panels: Machine, Storage, Apps. | `ui.rail` | "sidebar" |
-| **Dashboard** *(owner confirmed)* | Home's large center pane with the Compute, Docker, Users and Network panels. It was called "Home" before; F2 focuses it. | `ui.center`, `@lucy_Home` | "Home" for this pane |
-| **Logs** | The pane (F7) holding three panels (owner, Dec 11): **Live stream** (the live macOS log feed, today titled "Live feed"), **Live summary** (rolling LLM summaries, today "Claude summaries"), **Summary state** (the current-state summary, today "Current state"). | `lucy_system_log.py`, `lucy_log_summary.py` | "System Logs" as the pane name |
+| **Dashboard** *(owner confirmed)* | Home's large center pane with the Compute, Docker, Users and Network panels. It was called "Home" before; F2 focuses it. Title "Dashboard     F2"; status bar "F2 Dashboard" / "F2 Dash". | `ui.center`, `@lucy_Home` | "Home" for this pane |
+| **Logs** | The pane (F7) holding three panels (owner, Dec 11): **Summary state** (the current-state summary; was "Current state"), **Live summary** (rolling LLM summaries; was "Claude summaries"), **Live stream** (the live macOS log feed; was "Live feed"). Title "Logs     F7"; status bar "F7 Logs". | `lucy_system_log.py`, `lucy_log_summary.py` | "System Logs" as the pane name |
 | **Status bar** | The bottom line with key hints, including `Ctl`. | | |
+
+### Internal keys (never renamed)
+
+The owner's live session finds its panes through these identifiers, so code keeps them while UI text uses the names above.
+
+| Name | Internal key / identifier | Pane title (`@lucy_title`) | Old titles upgraded on reattach |
+|---|---|---|---|
+| Home (window) | tmux window `main:LucyTop` | | |
+| Lucy Control (window) | tmux window `main:Control`, `--control`, `@lucy_ctl_<kind>` | `Settings     F8`, `Services & Tasks`, `Context & Prompts` (headings say "Lucy Control · …") | |
+| Dashboard | key `Home` (`@lucy_Home`, MCP `read_pane("Home")`) | `Dashboard     F2` | `LucyTop     F2` |
+| Connections | key `T` | `Connections     F3` | `Terminal     F3`, `LucyTop Claude     F3` (restarted once) |
+| Lucy Claude | key `C` | `claude.lucy.title` | `Claude Code     F4` (restarted once) |
+| Lazy Terminal | key `B`, companions `feed`, `header` | `Lazy Terminal     F5` | |
+| Rail | key `Rail` | `System   F6` | |
+| Logs | key `Logs`, `--system-log-pane`, `lucy_system_log.py` | `Logs     F7` | `System Logs     F7` |
+| Logs panels | focus names `State`, `Summary`, `Raw` (`lucy_system_log.PANEL_TITLES`) | Summary state, Live summary, Live stream (drawn by the pane, not stored) | |
+| Status bar | button keys `Home`, `T`, `Logs`, `C`, `B`, `Rail`, `Ctl` | | |
+
+`restore_main()` retitles a pane whose title is in `lucytop.RENAMED` without restarting it; restarts happen only where restore already did them (non-persistent panes, and panes whose program changed).
 
 ## Assistants
 
@@ -76,6 +95,6 @@ Hierarchy: **Window → Pane → Panel**.
 
 ## Open questions for the owner
 1. Is **thing** the right word, or do you prefer entity, item, resource or object?
-2. Should **Home** be called **Dashboard**? CLAUDE.md uses both.
+2. ~~Should **Home** be called **Dashboard**?~~ Answered: Home is the window, Dashboard the center pane.
 3. **Reading** versus **sample**: the code still says `Samples`/`StoreSamples`. Rename the code to match?
 4. Any words you already use in your head that are missing here?
