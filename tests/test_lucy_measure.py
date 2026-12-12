@@ -82,7 +82,7 @@ class MeasureTests(unittest.TestCase):
                 return type("R", (), {"stdout": "70\n", "returncode": 0})()
             return type("R", (), {"stdout": next(outs), "returncode": 0})()
         got = lucy_measure.socket_cpu("lucytest", "--overview --main-pane", 10, [90], run=run, sleep=lambda s: None)
-        self.assertEqual(got, {"Home+Rail": 20.0, "Collector": 40.0, "Collector+Home+Rail": 60.0})
+        self.assertEqual(got, {"Dashboard+Rail": 20.0, "Collector": 40.0, "Collector+Dashboard+Rail": 60.0})
 
     def test_cpu_time_parsing(self):
         self.assertEqual(lucy_measure.cpu_seconds("1:02:03.50"), 3723.5)

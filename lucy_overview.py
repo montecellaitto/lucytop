@@ -474,6 +474,11 @@ HELP = [("LucyTop","? or Esc to close"),("Q","Quit LucyTop"),("1–7 / Tab","Sel
         ("F  U","Pin in inspector  ·  clear pin"),("▸ › ▾","Expand  ·  open link  ·  collapse")]
 
 
+def header_name(main_page):
+    """The name in the header line: the Dashboard pane inside LucyTop's tmux layout, else the whole app."""
+    return "Dashboard" if main_page else "LucyTop"
+
+
 def help_lines(h,width):
     """Aligned help rows; when the pane is too short, the last row says more is hidden."""
     stop=max(len(k) for k,_ in HELP)+2
@@ -556,7 +561,7 @@ def overview(screen,args,read_key,open_view=None):
             compact = w<65
             status = "PAUSED" if paused else "LIVE"
             clock = "   "+time.strftime('%H:%M:%S')
-            head = f" LucyTop   {'Verbose' if verbose else 'Summary'}   {status}"+clock
+            head = f" {header_name(main_page)}   {'Verbose' if verbose else 'Summary'}   {status}"+clock
             if rail:
                 head = (" Verbose " if verbose else " Summary ")+status
             hint = notice or ("▸ expand   › inspect   H tree   / find" if not zoom else "Esc back   ↑↓ scroll   [ ] groups")

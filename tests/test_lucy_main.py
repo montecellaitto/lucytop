@@ -188,6 +188,18 @@ class MainPageTests(unittest.TestCase):
         self.assertFalse(any(a[0] in ("split-window","kill-pane","new-window") for a in calls))
         self.assertFalse(any(a[:2]==("set-option","-t") and a[3] in ids and a[4]!=ids[a[3]] for a in calls if len(a)>4))
 
+    def test_restore_retitles_old_rail_in_place(self):
+        old=f"%1 0 Dashboard     F2\n%2 0 {self.CONN}\n%3 0 {self.LUCY}\n%5 0 System   F6"
+        ids={"@lucy_Home":"%1","@lucy_T":"%2","@lucy_C":"%3","@lucy_Rail":"%5"}
+        with patch.object(app.lucy_panes,"persistent",return_value=True):
+            _,calls,respawns=self.restore(old,ids)
+        self.assertEqual(app.RAIL_TITLE,"Rail     F6")
+        self.assertIn(("set-option","-p","-t","%5","@lucy_title","Rail     F6"),calls)
+        self.assertEqual(respawns,{})
+        self.assertFalse(any(a[0] in ("split-window","kill-pane") for a in calls))
+        _,calls,_=self.restore(old.replace("System   F6","Rail     F6"),ids)
+        self.assertFalse(any(a[0]=="set-option" and "@lucy_title" in a and "%5" in a for a in calls))
+
     def test_restore_old_titles_found_without_saved_ids(self):
         old=f"%1 0 LucyTop     F2\n%2 0 {self.CONN}\n%3 0 {self.LUCY}\n%7 0 System Logs     F7"
         _,calls,_=self.restore(old)
@@ -223,10 +235,11 @@ class MainPageTests(unittest.TestCase):
         with patch.object(app,"main_call",call):
             app.bottom_bar(False)
         bars=" ".join(a[-1] for a in calls if a[:3]==("set-option","-t","main") and a[3].startswith("@bar_"))
-        for text in ("F2 Dashboard","F2 Dash","F7 Logs","F8 Lucy Control","F8 Ctl"):
+        for text in ("F2 Dashboard","F2 Dash","F7 Logs","F8 Lucy Control","F8 Ctl","F6 Rail"):
             self.assertIn(" "+text+" ",bars)
         self.assertNotIn("System Logs",bars)
         self.assertNotIn("F2 Home",bars)
+        self.assertNotIn("F6 Machine",bars)
 
     def test_reflow_leaves_fresh_lazy_companions_alone(self):
         ids={"@lucy_Home":"%1","@lucy_Rail":"%2","@lucy_B":"%3","@lucy_T":"%4"}

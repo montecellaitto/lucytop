@@ -148,7 +148,7 @@ def socket_cpu(socket, pattern, seconds, collectors, run=subprocess.run, sleep=t
     def pct(pids):
         return round(100*sum(max(0.0, second[p][1] - first[p][1]) for p in pids if p in second)/wall, 1)
     home, coll = pct(panes), pct(mine)
-    return {"Home+Rail": home, "Collector": coll, "Collector+Home+Rail": round(home + coll, 1)}
+    return {"Dashboard+Rail": home, "Collector": coll, "Collector+Dashboard+Rail": round(home + coll, 1)}
 
 
 def heartbeat_pids():
@@ -202,7 +202,7 @@ def baseline(seconds=60, transcript=None, socket=None):
         for name, value in socket_cpu(socket, "--overview --main-pane", seconds, heartbeat_pids()).items():
             lines.append(f"{name} CPU over {seconds:g}s (socket {socket}): {value}%")
     else:
-        lines.append(f"Home+Rail CPU over {seconds:g}s: {cpu_percent('--overview --main-pane', seconds)}%")
+        lines.append(f"Dashboard+Rail CPU over {seconds:g}s: {cpu_percent('--overview --main-pane', seconds)}%")
     try:
         lines.append(f"Machine.md size: {(data/'Machine.md').stat().st_size} B")
     except OSError:

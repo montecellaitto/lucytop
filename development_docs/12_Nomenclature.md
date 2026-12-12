@@ -35,7 +35,7 @@ The owner's live session finds its panes through these identifiers, so code keep
 | Connections | key `T` | `Connections     F3` | `Terminal     F3`, `LucyTop Claude     F3` (restarted once) |
 | Lucy Claude | key `C` | `claude.lucy.title` | `Claude Code     F4` (restarted once) |
 | Lazy Terminal | key `B`, companions `feed`, `header` | `Lazy Terminal     F5` | |
-| Rail | key `Rail` | `System   F6` | |
+| Rail | key `Rail` | `Rail     F6`; status bar "F6 Rail" | `System   F6` |
 | Logs | key `Logs`, `--system-log-pane`, `lucy_system_log.py` | `Logs     F7` | `System Logs     F7` |
 | Logs panels | focus names `State`, `Summary`, `Raw` (`lucy_system_log.PANEL_TITLES`) | Summary state, Live summary, Live stream (drawn by the pane, not stored) | |
 | Status bar | button keys `Home`, `T`, `Logs`, `C`, `B`, `Rail`, `Ctl` | | |

@@ -71,3 +71,11 @@ class WrapTests(unittest.TestCase):
         self.assertEqual(fit("abc\tdef", 10), "abc def")
         self.assertEqual(fit("abcdef", 4), "abc…")
         self.assertEqual(fit("abc", 0), "")
+
+
+class HeaderNameTests(unittest.TestCase):
+    def test_dashboard_pane_header_uses_owner_name(self):
+        self.assertEqual(ui.header_name(True), "Dashboard")
+        self.assertEqual(ui.header_name(False), "LucyTop")   # single-pane mode outside tmux is the whole app
+        import inspect
+        self.assertNotIn('f" LucyTop   {', inspect.getsource(ui.overview))

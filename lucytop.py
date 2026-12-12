@@ -323,7 +323,7 @@ def bottom_bar(compact):
     buttons = [("quit","Q Quit","Quit","confirm-before -p 'Close LucyTop, Lucy Claude and Lazy Terminal? (y/n)' 'kill-session -t main'")]
     lucy_long,lucy_short=lucy_config.get("claude.lucy.button")
     for key,label,short in [("Home","F2 Dashboard","F2 Dash"),("T","F3 Connections","F3 Conn"),("Logs","F7 Logs","F7 Logs"),
-                            ("C",lucy_long,lucy_short),("B","F5 Lazy","F5 Lazy"),("Rail","F6 Machine","F6 Rail")]:
+                            ("C",lucy_long,lucy_short),("B","F5 Lazy","F5 Lazy"),("Rail","F6 Rail","F6 Rail")]:
         target=panes[key]
         if not target.startswith("%"):
             continue
@@ -381,8 +381,9 @@ def status_format(tiers):
 CONNECTIONS_TITLE = "Connections     F3"
 DASHBOARD_TITLE = "Dashboard     F2"
 LOGS_TITLE = "Logs     F7"
+RAIL_TITLE = "Rail     F6"
 # Titles of older layouts that are only renamed: restore_main retitles them in place, nothing restarts for it.
-RENAMED = {"Home":("LucyTop     F2",),"Logs":("System Logs     F7",)}
+RENAMED = {"Home":("LucyTop     F2",),"Logs":("System Logs     F7",),"Rail":("System   F6",)}
 
 
 def lucy_title():
@@ -536,7 +537,7 @@ def restore_main():
             else:
                 main_call("kill-pane","-t",panel)
                 main_call("set-option","-u","-t","main","@lucy_"+part)
-    labels={"Home":DASHBOARD_TITLE,"T":CONNECTIONS_TITLE,"C":claude_command()[1],"Logs":LOGS_TITLE}
+    labels={"Home":DASHBOARD_TITLE,"T":CONNECTIONS_TITLE,"C":claude_command()[1],"Logs":LOGS_TITLE,"Rail":RAIL_TITLE}
     for key in ("Home","T","C","Rail","Logs","B"):
         pane=found[key]
         if not pane:
@@ -767,7 +768,7 @@ def main_page():
         rail = main_call("split-window","-d","-f","-b","-h","-l",rail_size,
                          "-P","-F","#{pane_id}","-t",root,*pane_command("Rail"))
         main_call("set-option","-t","main","@lucy_Rail",rail)
-        main_call("set-option","-p","-t",rail,"@lucy_title","System   F6")
+        main_call("set-option","-p","-t",rail,"@lucy_title",RAIL_TITLE)
     elif main_call("display-message","-p","-t",rail,"#{pane_dead}")=="1":
         main_call("respawn-pane","-t",rail)
     logs = main_call("show-options","-qv","-t","main","@lucy_Logs")
