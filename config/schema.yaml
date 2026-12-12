@@ -64,6 +64,9 @@
 "data/connections.yaml:states.*": {"type": "strlist", "max_length": 200, "desc": "Row states coloured good / idle / bad, or hidden until A (quiet); display only", "apply": "restart"}
 "data/connections.yaml:group_kind": {"type": "strmap", "choices": ["net", "telemetry", "traffic", "device", "up", "down"], "desc": "Colour family per Connections group", "apply": "restart"}
 "data/connections.yaml:input_kinds": {"type": "strmap", "desc": "HID usage page/usage to input device kind", "apply": "restart"}
+"data/toolchains.yaml:toolchains.timeout": {"type": "int", "min": 1, "max": 60, "desc": "Seconds allowed for each tool version probe and git call in the toolchains and projects jobs", "apply": "restart"}
+"data/toolchains.yaml:projects.max": {"type": "int", "min": 1, "max": 100, "desc": "Most active projects listed", "apply": "restart"}
+"data/toolchains.yaml:projects.max_dirs": {"type": "int", "min": 1, "max": 500, "desc": "Most distinct process working directories checked per run", "apply": "restart"}
 "data/lazy_route.yaml:prose": {"type": "str", "pattern": "^[A-Za-z' \\n-]{1,4000}$", "desc": "Filler words (space separated): two or more make a line a request, not a command", "apply": "restart"}
 "data/lazy_route.yaml:question": {"type": "str", "pattern": "^[A-Za-z' \\n-]{1,4000}$", "desc": "Words (space separated) that begin a question or request", "apply": "restart"}
 "data/lazy_route.yaml:continuation": {"type": "regex", "desc": "Short reply phrases to a pending conversation (case-insensitive regex)", "apply": "restart"}

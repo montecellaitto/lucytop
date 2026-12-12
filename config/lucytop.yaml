@@ -60,6 +60,8 @@ intervals:
     health: 120
     bundle_sizes: 900
     docker_usage: 120
+    toolchains: 3600
+    projects: 300
 ui:
   layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667}
   control: {prompts_share: 0.45, refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5}   # service_seconds: how often Services & Tasks asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: leaf's external editor (nano|vim|code|subl|emacs); edit_watch: seconds between checks of an open leaf edit

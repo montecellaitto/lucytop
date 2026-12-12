@@ -98,7 +98,7 @@ class UiConfigTests(unittest.TestCase):
     def test_jobs_from_yaml(self):
         import lucy_metrics as m
         self.assertTrue(m.JOBS[m.cpu] == 2 and m.JOBS[m.hardware] == 600)
-        self.assertEqual(len(m.JOBS), 20)
+        self.assertEqual(len(m.JOBS), 22)
 
     def test_action_colors(self):
         import curses
