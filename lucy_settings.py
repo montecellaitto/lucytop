@@ -379,29 +379,14 @@ def doc_kind(name):
 
 
 def spec_layers():
-    """The summary spec as Context & Prompts shows it: base (config/summary_spec.yaml), yours (the personal copy in
-    <data folder>/knowledge/, or None) and effective (yours when it reads and passes the schema, as load_spec)."""
+    """The summary spec as Context & Prompts shows it: lucy_summary.layers() (base, yours, effective by its one rule)."""
     import lucy_summary
-    base = lucy_summary.SPEC.read_text(encoding="utf-8")
-    try:
-        yours = lucy_summary.spec_path().read_text(encoding="utf-8")
-    except FileNotFoundError:
-        yours = None
-    effective = base
-    if yours is not None:
-        try:
-            effective = base if lucy_summary._schema(lucy_summary._parse(yours)) else yours
-        except (ValueError, yaml.YAMLError):
-            pass
-    return {"base": base, "yours": yours, "effective": effective}
+    return lucy_summary.layers()
 
 
 def spec_versions():
     import lucy_summary
-    with lucy_store.connect() as db:
-        rows = db.execute("SELECT version, created, body, active, metrics FROM versions WHERE kind=? ORDER BY rowid", (lucy_summary.KIND,))
-        return [{"version": r["version"], "created": r["created"], "text": r["body"], "active": bool(r["active"]),
-                 "redacted": bool(json.loads(r["metrics"]).get("redacted")) if r["metrics"] else False} for r in rows]
+    return lucy_summary.versions()
 
 
 def check_spec(target, text):
@@ -409,7 +394,7 @@ def check_spec(target, text):
     import lucy_summary
     if target != SPEC_TARGET:
         raise ValueError(f"unknown spec: {target!r} (the summary spec is target {SPEC_TARGET!r})")
-    lucy_summary._check_text(text)
+    lucy_summary.check_text(text)
 
 
 def doc_layers(name):

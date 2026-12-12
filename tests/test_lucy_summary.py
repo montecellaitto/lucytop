@@ -4,6 +4,7 @@ import time
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 import lucy_collector
 import lucy_config
@@ -342,3 +343,31 @@ def test_cli_core_quiet_prints_the_summary(seeded_db, capsys):
     lucy_summary.build()
     assert lucy_summary.run_cli(parser.parse_args(["--summary", "core", "--quiet"])) == 0
     assert capsys.readouterr().out.startswith("## identity (as of ")
+
+
+def test_layers_and_load_spec_share_one_rule(capsys):
+    base = lucy_summary.SPEC.read_text()
+    assert lucy_summary.layers() == {"base": base, "yours": None, "effective": base}
+    broken = base.replace("tier: core,    priority: 1", "tier: nope,    priority: 1", 1)
+    assert broken != base and not lucy_summary.usable(broken) and lucy_summary.usable(base)
+    assert not lucy_summary.usable("version: [")
+    path = lucy_summary.spec_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(broken)
+    assert lucy_summary.layers()["effective"] == base and lucy_summary.layers()["yours"] == broken
+    assert lucy_summary.load_spec() == yaml.safe_load(base)
+    mine = _variant(base, 7)
+    path.write_text(mine)
+    assert lucy_summary.layers()["effective"] == mine and lucy_summary.load_spec() == yaml.safe_load(mine)
+    with pytest.raises(ValueError, match="unknown job"):
+        lucy_summary.check_text(base.replace("jobs: [hardware]", "jobs: [nosuchjob]", 1))
+
+
+def test_versions_reader_shape():
+    a = lucy_summary.SPEC.read_text()
+    lucy_summary.save_spec(_variant(a, 7))
+    lucy_summary.reset_spec()
+    got = lucy_summary.versions()
+    assert [set(v) for v in got] == [{"version", "created", "text", "active", "redacted"}]*2
+    assert [v["text"] == "" for v in got] == [False, True] and [v["active"] for v in got] == [False, True]
+    assert not any(v["redacted"] for v in got)

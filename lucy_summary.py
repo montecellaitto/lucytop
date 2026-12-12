@@ -41,19 +41,45 @@ def _parse(text):
     return spec
 
 
-def load_spec():
-    """The personal copy when it reads and passes the schema checks, else the repo default."""
-    path = spec_path()
-    if path.exists():
-        try:
-            spec = _parse(path.read_text(encoding="utf-8"))
-            errors = _schema(spec)
-        except (OSError, ValueError, yaml.YAMLError) as exc:
-            errors = [str(exc)]
+def schema_errors(text):
+    """Why a spec text cannot be used at all (YAML, shape, fields, known jobs); empty when it can. No budget or
+    test-render checks: those are check_text's, for a save."""
+    try:
+        return _schema(_parse(text))
+    except (ValueError, yaml.YAMLError) as exc:
+        return [" ".join(str(exc).split())]
+
+
+def usable(text):
+    """The one "effective spec" rule: a personal copy is used when it reads and passes the schema checks."""
+    return not schema_errors(text)
+
+
+def layers(warn=False):
+    """{"base": the repo spec text, "yours": the personal copy's text or None, "effective": yours when usable(), else
+    base}. load_spec, lucy_settings and Context & Prompts all read the spec in use through this."""
+    base, path = SPEC.read_text(encoding="utf-8"), spec_path()
+    try:
+        yours = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        yours = None
+    except (OSError, ValueError) as exc:  # unreadable: the default is used, as for an unusable copy
+        yours = None
+        if warn:
+            lucy_config.warn(f"ignoring {path}: {exc}"[:300])
+    effective = base
+    if yours is not None:
+        errors = schema_errors(yours)
         if not errors:
-            return spec
-        lucy_config.warn(f"ignoring {path}: {'; '.join(errors)[:300]}")
-    return _parse(SPEC.read_text(encoding="utf-8"))
+            effective = yours
+        elif warn:
+            lucy_config.warn(f"ignoring {path}: {'; '.join(errors)[:300]}")
+    return {"base": base, "yours": yours, "effective": effective}
+
+
+def load_spec():
+    """The personal copy when it reads and passes the schema checks (usable), else the repo default."""
+    return _parse(layers(warn=True)["effective"])
 
 
 def _known_jobs():
@@ -324,7 +350,7 @@ def _activate(body, text, payload, apply):
     return version
 
 
-def _check_text(text):
+def check_text(text):
     """The spec a text holds, or ValueError with every problem."""
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError("the summary spec must be text")
@@ -340,7 +366,7 @@ def _check_text(text):
 
 def save_spec(text):
     """Validate a spec text, make it the personal copy (0600) and the active version. Returns the version."""
-    _check_text(text)
+    check_text(text)
     return _activate(text, "summary spec changed", {"key": KIND, "chars": len(text)},
                      lambda: lucy_config.write_private(spec_path(), text))
 
@@ -352,6 +378,15 @@ def reset_spec():
         return None
     return _activate("", "summary spec reset to the repo default", {"key": KIND, "reset": True},
                      lambda: spec_path().unlink(missing_ok=True))
+
+
+def versions():
+    """Every spec:summary version, oldest first, in the shape lucy_settings.prompt_versions uses:
+    {version, created, text ("" is the repo default), active, redacted}."""
+    with store.connect() as db:
+        rows = db.execute("SELECT version, created, body, active, metrics FROM versions WHERE kind=? ORDER BY rowid", (KIND,)).fetchall()
+    return [{"version": r["version"], "created": r["created"], "text": r["body"], "active": bool(r["active"]),
+             "redacted": bool(json.loads(r["metrics"] or "{}").get("redacted"))} for r in rows]
 
 
 def rollback():
@@ -366,7 +401,7 @@ def rollback():
         raise ValueError("the earlier summary spec version was stored masked and cannot be restored")
     body = prev["body"]
     if body:
-        errors = _schema(_parse(body))
+        errors = schema_errors(body)
         if errors:
             raise ValueError("; ".join(errors))
     apply = (lambda: lucy_config.write_private(spec_path(), body)) if body else (lambda: spec_path().unlink(missing_ok=True))
@@ -380,7 +415,7 @@ def check():
     if not path.exists():
         return str(SPEC), validate_spec(load_spec())
     try:
-        _check_text(path.read_text(encoding="utf-8"))
+        check_text(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return str(path), [str(exc)]
     return str(path), []

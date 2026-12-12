@@ -180,23 +180,31 @@ def access_state(status):
 def manage_lines(extra,width,now=None):
     """The Summary, Store and Claude Code access rows (extra: load_rows() results merged; a missing key is loading)."""
     now=time.time() if now is None else now
-    s,st=extra.get("summary"),extra.get("store")
+    s,size,counts=extra.get("summary"),extra.get("size",UNSEEN),extra.get("counts")
+    def bad(value):
+        return isinstance(value,dict) and "error" in value
     if s is None:
         summary="checking…"
+    elif bad(s):
+        summary=f"unavailable: {s['error']}"
     elif not s.get("built"):
         summary="not built yet · b builds it"
     else:
         tokens=s["chars"]//4
         summary=(f"core {s['chars']} chars ~{tokens}/{s['budget']} tokens"+(" · over budget" if tokens>s["budget"] else "")
                  +f" · built {age_text(now-s['built'])} ago")
-    if st is None:
+    if size is UNSEEN:
         store="checking…"
-    elif not st.get("exists"):
+    elif bad(size):
+        store=f"unavailable: {size['error']}"
+    elif size is None:
         store="not created yet"
     else:
-        store=f"{size_text(st['size'])} · "+" · ".join(f"{t} {st['rows'].get(t,'?')}" for t in ("history","changes","metrics"))
-    return [lucy_layout.fit(line,width) for line in (f"Summary    {summary}",f"Store      {store}",
-                                                     f"Claude Code access  {access_state(extra.get('access'))}")]
+        store=size_text(size)+" · "+(f"rows unavailable: {counts['error']}" if bad(counts) else "counting rows…" if counts is None
+                                     else " · ".join(f"{t} {counts.get(t,'?')}" for t in ("history","changes","metrics")))
+    access=extra.get("access")
+    access=f"unavailable: {access['error']}" if bad(access) else access_state(access)
+    return [lucy_layout.fit(line,width) for line in (f"Summary    {summary}",f"Store      {store}",f"Claude Code access  {access}")]
 
 
 def prompt_lines(name,layers,mode,width):
@@ -553,13 +561,14 @@ class Control:
             if now>=self.due and self.submit("events",change_event,self._settings_events):
                 self.due=float("inf")
         elif self.kind=="services" and now>=self.due:
-            check=now>=self.check_due or self.loaded is None
+            timed=now>=self.check_due   # the service_seconds cadence (reset to 0 by f and by every action)
+            check=timed or self.loaded is None
             if self.submit("load",lambda known=None if check else self.loaded:load_services(known),self._services):
                 self.due=float("inf")
-                if check:
+                if timed:   # an unknown launchctl answer (loaded None) asks again each load without re-arming the timer
                     self.check_due=now+float(lucy_config.get("ui.control.service_seconds"))
-                # ~/.claude.json can be several MB: access is read on the launchctl cadence only
-                self.submit("rows",lambda access=check:load_rows(access),self._rows)
+                # the store's row counts (full scans) and ~/.claude.json (several MB) only on the launchctl cadence
+                self.submit("rows",lambda full=timed:load_rows(full),self._rows)
         elif self.kind=="prompts":
             if self.need and self.submit("load",doc_names,self._names):
                 self.need=False
@@ -591,9 +600,9 @@ class Control:
             self.snap,self.loaded=result,result["status"].get("loaded")
 
     def _rows(self,result,error):
-        if error:
-            self.message=(f"Unavailable: {error}",True)
-        else:
+        """A periodic refresh: never sets the message line (it may hold an action's result); a failed read shows on
+        its own row, and the rows it did not read keep their last values."""
+        if not error:
             self.extra.update(result)
 
     def _meta(self,result,error):
@@ -1385,23 +1394,43 @@ def load_services(loaded=None):
             "metric":set(lucy_config.get("collector.metric") or []),"floor":float(lucy_config.get("collector.floor_seconds"))}
 
 
-def load_rows(access=True):
-    """The Summary, Store and (with access) Claude Code access rows of Services & Tasks. Runs on the pool: the store
-    counts and ~/.claude.json (lucy_access.status, possibly several MB) are never read on the curses thread."""
-    out={}
+def summary_row():
+    """The Summary row: when the core was built, its size and the budget; built None when there is none (or no store)."""
     budget=int(lucy_config.get("summary.core_tokens"))
+    if not lucy_store.path().exists():   # never create the store just to show it
+        return {"built":None,"chars":0,"budget":budget}
+    with lucy_store.connect() as db:
+        core=db.execute("SELECT at, text FROM documents WHERE id=?",(f"summary:{lucy_store.local_host()}:core",)).fetchone()
+    return {"built":core["at"] if core else None,"chars":len(core["text"]) if core else 0,"budget":budget}
+
+
+def store_size():
+    """The store's bytes on disk (file and WAL), or None when there is no store yet. A stat, no query."""
     path=lucy_store.path()
-    if not path.exists():   # never create the store just to show it
-        out["summary"],out["store"]={"built":None},{"exists":False}
-    else:
-        size=sum(os.path.getsize(f) for f in (path,Path(f"{path}-wal")) if os.path.exists(f))
-        with lucy_store.connect() as db:
-            core=db.execute("SELECT at, text FROM documents WHERE id=?",(f"summary:{lucy_store.local_host()}:core",)).fetchone()
-            rows={t:db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("history","changes","metrics")}
-        out["summary"]={"built":core["at"] if core else None,"chars":len(core["text"]) if core else 0,"budget":budget}
-        out["store"]={"exists":True,"size":size,"rows":rows}
-    if access:
-        out["access"]=lucy_access.status()
+    if not path.exists():
+        return None
+    return sum(os.path.getsize(f) for f in (path,Path(f"{path}-wal")) if os.path.exists(f))
+
+
+def store_counts():
+    """Row counts of history, changes and metrics: full scans, so only on the service_seconds cadence and after p."""
+    if not lucy_store.path().exists():
+        return None
+    with lucy_store.connect() as db:
+        return {t:db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("history","changes","metrics")}
+
+
+def load_rows(check=True):
+    """The Summary, Store and Claude Code access rows of Services & Tasks, on the pool. Each read fails alone (its row
+    shows "unavailable: …"). With check (the service_seconds cadence, or right after an action) the store's row counts
+    and ~/.claude.json (lucy_access.status, possibly several MB) are read too; otherwise the last ones stay."""
+    reads=[("summary",summary_row),("size",store_size)]+([("counts",store_counts),("access",lucy_access.status)] if check else [])
+    out={}
+    for key,fn in reads:
+        try:
+            out[key]=fn()
+        except Exception as exc:
+            out[key]={"error":lucy_secrets.clean(str(exc) or type(exc).__name__)}
     return out
 
 

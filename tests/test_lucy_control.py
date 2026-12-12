@@ -1282,3 +1282,49 @@ def test_rebuild_summary_on_the_pool(monkeypatch):
     c.key("b")
     c.tick()
     assert lucy_summary.core() is not None and "rebuilt" in c.message[0]
+
+
+def test_store_counts_only_on_the_check_cadence(monkeypatch):
+    """File size and the summary row every refresh_seconds; the COUNT(*) scans only every service_seconds and after p."""
+    counts, sizes, now = [], [], [0.0]
+    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": False, "server": False, "hook": False})
+    monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
+    real_counts, real_size = ctl.store_counts, ctl.store_size
+    monkeypatch.setattr(ctl, "store_counts", lambda: counts.append(1) or real_counts())
+    monkeypatch.setattr(ctl, "store_size", lambda: sizes.append(1) or real_size())
+    with lucy_store.connect():
+        pass
+    c = ctl.Control("services", pool=Inline(), clock=lambda: now[0])
+    every = float(lucy_config.get("ui.control.refresh_seconds"))
+    while now[0] < float(lucy_config.get("ui.control.service_seconds"))-every:
+        c.tick()
+        now[0] += every
+    assert len(counts) == 1 and len(sizes) > 5
+    now[0] += 2*every
+    c.tick(); c.tick()
+    assert len(counts) == 2
+    c.key("p"); c.key("y")
+    c.tick(); c.tick(); c.tick()
+    assert len(counts) == 3 and "Pruned" in c.message[0]
+
+
+def test_rows_fail_alone_and_keep_the_message(monkeypatch):
+    import re
+    import sqlite3
+    monkeypatch.setattr(lucy_access, "status", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
+    monkeypatch.setattr(ctl, "store_counts", lambda: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked")))
+    with lucy_store.connect():
+        pass
+    c = pane("services")
+    text = "\n".join(t for t, s in c.render(30, 160))
+    assert "Summary    not built yet" in text
+    assert re.search(r"Store      [\d.]+ (B|KB|MB) · rows unavailable: database is locked", text)
+    assert "Claude Code access  unavailable: boom" in text
+    assert not c.message[0]
+    c.message = ("Pruned history 3", False)
+    monkeypatch.setattr(ctl, "load_rows", lambda *a: (_ for _ in ()).throw(RuntimeError("whole load failed")))
+    c.due = c.check_due = 0.0
+    c.tick(); c.tick()
+    assert c.message == ("Pruned history 3", False)
+    assert "Claude Code access  unavailable: boom" in "\n".join(t for t, s in c.render(30, 160))
