@@ -72,3 +72,19 @@ def no_real_collector(request, monkeypatch):
     monkeypatch.setattr(lucytop, "_spawn", lambda *a, **k: None)
     if not request.node.get_closest_marker("real_start_collector"):
         monkeypatch.setattr(lucytop, "start_collector", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def no_real_service_changes(monkeypatch):
+    """No test may load, unload or enable a real LaunchAgent/systemd unit (a default argument once bound the real
+    subprocess.run past a test's patch). Read-only queries (launchctl print, systemctl is-active) still pass through."""
+    import subprocess
+    real = subprocess.run
+
+    def guarded(cmd, *a, **k):
+        words = [str(w) for w in (cmd if isinstance(cmd, (list, tuple)) else [cmd])]
+        if words and os.path.basename(words[0]) in ("launchctl", "systemctl") and \
+                any(w in ("bootstrap", "bootout", "load", "unload", "enable", "disable", "kickstart", "daemon-reload") for w in words[1:]):
+            raise AssertionError(f"test tried to change a real login service: {words}")
+        return real(cmd, *a, **k)
+    monkeypatch.setattr(subprocess, "run", guarded)

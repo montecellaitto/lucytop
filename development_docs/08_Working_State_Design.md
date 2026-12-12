@@ -475,7 +475,7 @@ B  (ed48f49)   Home+Rail CPU over 300s (socket lucyB): 4.1%   Collector: 3.1%   
 
 Task 8b then removed clear waste without changing what is collected or how often: viewers decode only readings whose `collected_at` changed; the collector keeps one store connection instead of opening (and WAL-checkpointing on close) twice per 0.5 s step; `store.mask` masks each distinct string once. In an in-process profile of the collector alone (all jobs watched, 60 s after 20 s warm-up) its CPU fell from 3.4% to 2.0%.
 
-Owner waived the stage-1 CPU gate (minimal difference); optimisation deferred to the end; estimated gain from 8b waste removal ~2–3 points (not re-measured).
+Owner waived the stage-1 CPU gate (minimal difference); optimisation deferred to the end; estimated gain from 8b waste removal ~1.5–2 points (collector 3.4→2.0% profiled alone; not re-measured).
 
 Note: all figures are per-process `ps` CPU-time deltas. They leave out short-lived child processes that exit between the two samples (`ps`, `launchctl`, `system_profiler` and similar, started by jobs). The collector figure is therefore a lower bound, and so is stage 0's Home+Rail figure, which ran the same jobs in-process.
 

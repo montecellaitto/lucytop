@@ -107,16 +107,20 @@ start and on every resize, so this should be rare.
 ### Data looks stale ("stale 3m", "oldest reading ...") or the collector seems down
 1. The commander runs `python3 lucytop.py --collector status`: installed / loaded / alive / beat_age / disabled.
 2. alive False and disabled True: the service was turned off, and LucyTop isn't open or its hidden
-   `collector` window has died (while LucyTop is open it runs the collector in that window; reopening
-   LucyTop restarts it). `--collector on` brings the login service back.
-3. alive False with the service loaded: read `collector.log` in the data folder. Never start a second
-   collector by hand; only one runs per data folder (the lock decides), and the service waits for it.
+   `collector` window has died. While LucyTop is open, Home and Rail start the collector in that window
+   (after `collector.start_grace`; reopening LucyTop also does). A collector that isn't the login service lives
+   only while some viewer's demand does: it leaves `collector.idle_ttls` x `collector.demand_ttl` after the last
+   viewer goes, so nothing is left behind. `--collector on` brings the login service back.
+3. alive False with the service loaded: viewers wait for it (up to `collector.service_grace`) instead of starting
+   their own; read `collector.log` in the data folder. Never start a second collector by hand; only one runs per
+   data folder (the lock decides), and the service waits for it and takes over when a viewer's collector leaves.
 4. snapshot answers from the store even with no collector (the first line says how old it is).
 
 ### Change a setting
 1. Control is the owner's window: tell them to press F8. In the Settings pane: `/` and part of
    the name (for example `floor`), Enter to edit, type the value, Enter to save. Overrides land in `<data folder>/settings.yaml`
-   (never in the repo's `config/`); `u` undoes the last change, `r` returns one setting to its default.
+   (never in the repo's `config/`); `u` undoes the last change (refused if `settings.yaml` was edited by hand since),
+   `r` returns one setting to its default.
 2. Rows marked `[restart]` apply when the named pane restarts; the rest apply on the next read. Services & Tasks shows the
    effective job cadence (watched = its interval; unwatched = max(interval, `collector.floor_seconds`)).
 3. For a prompt: Context & Prompts, pick it, `e`, change the text keeping every `$placeholder`; `4` shows your diff against
