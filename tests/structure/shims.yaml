@@ -1,6 +1,8 @@
 # Old root paths kept as shims for one release: live tmux panes, Lazy shells (LUCY_HELPER and the copied .zshrc)
 # and ~/.claude.json can still name them. Each forwards argv to its new file. Remove in Stage 3, once a reattach
 # has upgraded every pane (lucytop.cli.MOVED and upgrade_command go with them).
+# Also open from Task 14 (owner to acknowledge): src/lucytop/layout/ was not split out of cli.py (tests patch
+# lucytop.cli.main_call and friends; a split is more than a move), and the entry function is cli_main, not main.
 lucy_panes.py: {new: src/lucytop/lucy/panes.py, named_by: "F4/F8 Lucy Claude pane start commands (persistent panes)", remove: Stage 3}
 lucy_mcp.py: {new: src/lucytop/lucy/mcp.py, named_by: "running Lucy Claude --mcp-config; ~/.claude.json lucytop-plane (--claude-access on)", remove: Stage 3}
 lazy_terminal.py: {new: src/lucytop/lazy/terminal.py, named_by: "LUCY_HELPER in live Lazy shells; standalone lazy tmux sessions", remove: Stage 3}

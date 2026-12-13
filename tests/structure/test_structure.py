@@ -151,12 +151,14 @@ def test_pane_commands_point_at_existing_files():
 
 
 def test_old_pane_commands_upgrade_to_the_new_ones():
+    """upgrade_command's mapping (restore_main applies it to a dead header; F4/CC respawn with pane_command)."""
     now = builders()
     for name, old in FIXTURE["pane_commands.json"].items():
         old = filled(old)
         if h.MOVED:
             upgraded = h.load("lucytop.py").upgrade_command(old) or shlex.split(old)
             assert upgraded == now[name], name
+            assert h.load("lucytop.py").upgrade_command(old.replace(str(h.REPO), "/other/checkout")) is None, name
         else:
             assert old == shlex.join(now[name]), f"the fixture is today's {name} command"
 
@@ -279,3 +281,22 @@ def test_restore_main_respawns_an_old_header_at_its_new_path():
         cli.restore_main()
     respawn = [a for a in calls if a[:3] == ("respawn-pane", "-t", "%6")]
     assert respawn == [("respawn-pane", "-t", "%6", *builders()["header"])]
+
+
+def test_app_inventory_makes_a_private_bin_folder(monkeypatch):
+    moved_only()
+    cfg, metrics = h.load("lucy_config.py"), h.load("lucy_metrics.py")
+    assert not cfg.bin_dir().exists()   # a fresh scratch HOME per test
+
+    def fake(*argv, **_):
+        raise OSError("no swiftc in the guard")
+    monkeypatch.setattr(metrics, "command", fake)
+    monkeypatch.setattr(metrics, "optional", lambda *a, **k: "")
+    saved = metrics.app_inventory.__dict__.pop("binary", None)
+    try:
+        metrics.app_inventory()
+    finally:
+        metrics.app_inventory.__dict__.pop("binary", None)
+        if saved is not None:
+            metrics.app_inventory.binary = saved
+    assert cfg.bin_dir().is_dir() and cfg.bin_dir().stat().st_mode & 0o777 == 0o700

@@ -895,6 +895,16 @@ def test_request_only_to_titled_lucy_pane():
     assert len(tmux.sends()) == 2 and c.message[1]   # nothing to send
 
 
+@pytest.mark.parametrize("start", ["/usr/bin/python3 /repo/lucy_panes.py --launch CC",                 # before the src move (shim)
+                                   "/usr/bin/python3 /repo/src/lucytop/lucy/panes.py --launch CC"])  # after it
+def test_meta_types_into_cc_started_from_old_or_new_path(start):
+    tmux = LucyTmux(start=start)
+    assert ctl.send_request(tmux, "tune lazy") == "sent"
+    assert "tune lazy" in tmux.sends()[0][-1] and tmux.sends()[1][-1] == "Enter"
+    with pytest.raises(ctl.NotClaude):
+        ctl.send_request(LucyTmux(start=start.replace("CC", "C")), "x")
+
+
 def test_meta_refreshes_on_draft_events():
     now = [100.0]
     c = meta_pane(clock=lambda: now[0])

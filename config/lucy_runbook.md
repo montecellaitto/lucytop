@@ -195,6 +195,14 @@ scratch bin. To exercise F4/CC without the real Claude, put a fake `claude` (pri
 `HOME`'s `~/.local/bin` (`claude.search_paths`). The code is in `src/lucytop/`; panes still start through the root
 `lucytop.py`, and the root `lucy_panes.py`/`lucy_mcp.py`/`lazy_*.py` files are shims for panes started before the move.
 
+### After the src-layout move reaches a running checkout (merge day, once)
+Processes started from the old flat files keep running old code and fail on their deferred imports once those
+files are gone (the root shims only cover new starts). In order: in F4 and Lucy Claude · Control run `/mcp` and
+reconnect `lucytop` (or restart the pane; the conversation resumes); restart, or `/mcp` reconnect, every Claude
+Code session that uses `lucytop-plane`; `launchctl kickstart -k gui/$UID/io.lucytop.collector`; then reattach
+LucyTop once (`lucytop.py`) so non-persistent panes respawn on the new paths. `--claude-access status` shows
+`server_path: old` if the plane server still points at `lucy_mcp.py`; `--claude-access on` moves it.
+
 ### Orient on the machine
 `brief()` first (core state plus changes since your last brief); `summary(name)` for depth (empty name lists the
 sections); `changes(job, since)` for what moved (since: 30m, 6h, 2d or an ISO time). Do not run a discovery

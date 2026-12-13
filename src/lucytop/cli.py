@@ -389,13 +389,14 @@ MOVED = {"lucy_panes.py":"src/lucytop/lucy/panes.py","lucy_mcp.py":"src/lucytop/
 
 
 def upgrade_command(start):
-    """A pane start command (#{pane_start_command}) with moved scripts at their package paths, as argv; None if
-    it names none of them."""
+    """A pane start command (#{pane_start_command}) with this checkout's moved scripts at their package paths, as
+    argv; None if it names none of them."""
     try:
         words=shlex.split(start)
     except ValueError:
         return None
-    new=[os.path.join(REPO,MOVED[os.path.basename(w)]) if os.path.basename(w) in MOVED else w for w in words]
+    new=[os.path.join(REPO,MOVED[os.path.basename(w)]) if os.path.basename(w) in MOVED and os.path.dirname(w)==REPO else w
+         for w in words]
     return new if new!=words else None
 
 

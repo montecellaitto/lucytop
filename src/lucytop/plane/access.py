@@ -167,7 +167,8 @@ def on():
     else:
         ok, text = _claude(cli, "mcp", "add", "--scope", "user", NAME, "--", *server_argv())
         if not ok and "already exists" not in text:
-            return f"Error: {text or 'claude mcp add failed'}"
+            gone = f"; the old registration at {OLD_SERVER} was removed, run on again" if moved else ""
+            return f"Error: {text or 'claude mcp add failed'}{gone}"
         server = f"MCP server {NAME} {'registered (user scope)' if ok else 'already registered'}{moved}"
     try:
         data, existed = _load()  # again: settings.json may have changed during the claude call
