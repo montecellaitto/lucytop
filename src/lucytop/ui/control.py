@@ -1572,8 +1572,10 @@ def _reset(entry):
 
 
 def _turn_off():
+    """Remove the service, then set collector.off; a refused remove (lucy_service.refusal) changes nothing and says why."""
     message=lucy_service.remove()
-    lucy_service.set_disabled(True)
+    if not message.startswith("Failed"):
+        lucy_service.set_disabled(True)
     return message
 
 

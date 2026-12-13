@@ -269,6 +269,8 @@ command for anything the summary answers.
 - launchd and systemd user services are per uid, not per HOME: a scratch HOME alone does not isolate the collector service.
   The default label is refused from any HOME but the login one ("refusing to change the default collector service from a
   non-login HOME"); always set `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` when trying install or `--collector on`.
+- With HOME set to anything but the login home, the default collector service is refused (install, on/off, restart) and
+  LucyTop falls back to the tmux `collector` window.
 
 ## Learned recipes
 

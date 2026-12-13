@@ -84,3 +84,24 @@ def test_collector_running_reads_a_bounded_launchctl_list():
     def hang(argv, **kw):
         raise subprocess.TimeoutExpired(argv, 2)
     assert not conftest.collector_running("x", hang)
+
+
+def test_a_tmux_collector_counts_as_live_too():
+    """The owner's collector may run as a tmux window (service unloaded): a bounded pgrep finds it."""
+    def fake(listed, found, boom=None):
+        def run(argv, **kw):
+            assert kw["timeout"] <= 2
+            if argv[0] == "launchctl":
+                return subprocess.CompletedProcess(argv, 0 if listed else 113, '\t"PID" = 1;\n' if listed else "", "")
+            assert argv == ["pgrep", "-f", "lucytop.py --collector run"]
+            if boom:
+                raise boom
+            return subprocess.CompletedProcess(argv, 0 if found else 1, "4242\n" if found else "", "")
+        return run
+    assert conftest.collector_process(fake(False, True))
+    assert not conftest.collector_process(fake(False, False))
+    assert not conftest.collector_process(fake(False, True, subprocess.TimeoutExpired("pgrep", 2)))
+    assert not conftest.collector_process(fake(False, True, OSError("no pgrep")))
+    assert conftest.owner_collector_live("x", fake(True, False))
+    assert conftest.owner_collector_live("x", fake(False, True))
+    assert not conftest.owner_collector_live("x", fake(False, False))

@@ -1456,3 +1456,19 @@ def test_rows_fail_alone_and_keep_the_message(monkeypatch):
     c.tick(); c.tick()
     assert c.message == ("Pruned history 3", False)
     assert "Claude Code access  unavailable: boom" in "\n".join(t for t, s in c.render(30, 160))
+
+
+def test_turn_off_refused_keeps_the_service_on_and_shows_why(monkeypatch):
+    import lucytop.plane.service as lucy_service
+    refused = "Failed: refusing to change the default collector service from a non-login HOME"
+    monkeypatch.setattr(lucy_service, "remove", lambda *a, **k: refused)
+    c = pane("services")
+    c._finished()(ctl._turn_off(), None)
+    assert not lucy_service.disabled()
+    assert c.message == (refused, True)
+
+
+def test_turn_off_sets_the_marker_when_removed(monkeypatch):
+    import lucytop.plane.service as lucy_service
+    monkeypatch.setattr(lucy_service, "remove", lambda *a, **k: "Removed x")
+    assert ctl._turn_off() == "Removed x" and lucy_service.disabled()

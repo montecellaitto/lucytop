@@ -97,6 +97,21 @@ def collector_running(label, run=subprocess.run):
     return got.returncode == 0 and any(line.strip().startswith('"PID" =') for line in got.stdout.splitlines())
 
 
+def collector_process(run=subprocess.run):
+    """True when a bounded `pgrep -f` finds a collector process (the owner's tmux collector window while the login
+    service is unloaded). Read-only; never opens the real store."""
+    try:
+        got = run(["pgrep", "-f", "lucytop.py --collector run"], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return got.returncode == 0 and bool(got.stdout.strip())
+
+
+def owner_collector_live(label, run=subprocess.run):
+    """The owner's collector runs at session start: its login service (launchctl list) or a collector process."""
+    return collector_running(label, run) or collector_process(run)
+
+
 def explained(before, after, live):
     """(ignored, changed): store files that only changed in place while the owner's collector runs, and the rest."""
     changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
@@ -107,7 +122,7 @@ def explained(before, after, live):
 def pytest_sessionstart(session):
     session.config._real_before = listing(REAL)
     import lucytop.core.config as lucy_config
-    session.config._collector_live = collector_running(str(lucy_config.get("collector.label")))
+    session.config._collector_live = owner_collector_live(str(lucy_config.get("collector.label")))
 
 
 def pytest_sessionfinish(session, exitstatus):
