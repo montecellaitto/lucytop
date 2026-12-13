@@ -1,5 +1,7 @@
 # From LucyTop to the Universal Meta-Controller: Paths and Recommendation
 
+> **Dec 13:** the decision log is `23_Direction_Decisions.md` (no `decisions/` ADR folder). The governed-command spine (Phases 1–3) returns as the one action lifecycle behind Decisions (23).
+
 **Date:** December 10, 2026 · **Status:** Recommendation for discussion. The decision stays with the owner.
 **Reads with:** [01_LucyTop_Current_State.md](01_LucyTop_Current_State.md) · [03_Open_Questions_for_TRD.md](03_Open_Questions_for_TRD.md) · [PRD](Universal_Meta_Controller_PRD.md) · [Resources](Universal_Meta_Controller_Resources.md)
 

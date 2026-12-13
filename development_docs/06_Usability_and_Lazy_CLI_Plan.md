@@ -1,5 +1,7 @@
 # LucyTop — Usability Pass and Standalone Lazy CLI
 
+> **Historical (Dec 13):** an earlier plan. Decisions: `23_Direction_Decisions.md`.
+
 **Date:** December 10, 2026 · **Branch:** `feature/usability-lazy-cli` (from `main` at db9e81a)
 **Reads with:** [05_Code_Assessment.md](05_Code_Assessment.md)
 

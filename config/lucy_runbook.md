@@ -175,3 +175,10 @@ login service (it uses a hidden collector window); with it, clean up with `--col
 ## Learned recipes
 
 <!-- runbook_save adds and updates entries below this line. -->
+
+### Open a terminal the commander can drive from F4
+Order: "open a new terminal / shell I can control from here". No LucyTop tool does this; use Bash + osascript (Terminal.app):
+1. Open: osascript -e 'tell application "Terminal"' -e 'activate' -e 'set t to do script ""' -e 'set custom title of t to "Lucy shell"' -e 'return id of window 1' -e 'end tell'  -> window id.
+2. Send: osascript -e 'tell application "Terminal" to do script "<cmd>" in window id <ID>'
+3. Read: osascript -e 'tell application "Terminal" to get contents of tab 1 of window id <ID>'
+Trap: "history of tab" came back empty; use "contents". Do not pipe a send and a read through one Bash call; read in a separate call.

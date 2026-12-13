@@ -1,5 +1,7 @@
 # LucyTop — Code Health and Risk Assessment
 
+> **Historical (Dec 13):** findings from an earlier codebase; many are fixed. Decisions: `23_Direction_Decisions.md`.
+
 **Date:** December 10, 2026 · **Status:** Review of `main` at 81ceedd
 **Reads with:** [01_LucyTop_Current_State.md](01_LucyTop_Current_State.md) · [02_Paths_to_End_State.md](02_Paths_to_End_State.md)
 

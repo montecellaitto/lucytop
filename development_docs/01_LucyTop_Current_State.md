@@ -1,5 +1,7 @@
 # LucyTop — Where We Are Now
 
+> **Historical (Dec 13):** a snapshot of an earlier state. Current state: `15_LucyTop_Overview.md`; decisions: `23_Direction_Decisions.md`.
+
 **Date:** December 10, 2026 · **Status:** Working draft for TRD preparation
 **Reads with:** [Universal_Meta_Controller_PRD.md](Universal_Meta_Controller_PRD.md) · [Universal_Meta_Controller_Resources.md](Universal_Meta_Controller_Resources.md) · [02_Paths_to_End_State.md](02_Paths_to_End_State.md) · [03_Open_Questions_for_TRD.md](03_Open_Questions_for_TRD.md) · [04_Brainstorm_Discussion_Guide.md](04_Brainstorm_Discussion_Guide.md)
 

@@ -1,5 +1,7 @@
 # LucyTop brainstorm and decision log
 
+> **Dec 13:** later decisions are in `23_Direction_Decisions.md`. Q1 (governed spine vs collection plane) is closed there: one action lifecycle behind Decisions plus the F12 pause; Q4 (provider order) and Q5 (Linux) are answered; "look exactly like the old LucyTop" is superseded (nothing is fixed because it exists).
+
 **Started:** December 11, 2026 · **Status:** living document, updated every session.
 **Builds on:** [01 Current state](01_LucyTop_Current_State.md) · [02 Paths](02_Paths_to_End_State.md) · [03 Open questions](03_Open_Questions_for_TRD.md) · [04 Discussion guide](04_Brainstorm_Discussion_Guide.md) · [PRD](Universal_Meta_Controller_PRD.md)
 

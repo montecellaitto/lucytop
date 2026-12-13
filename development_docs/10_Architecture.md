@@ -3,6 +3,8 @@
 Status: target architecture, from the approved design `08_Working_State_Design.md` · Dec 11 2026
 Companion: `11_Agent_Development_Framework.md` (rules for agents building it)
 
+> **Updated by `23_Direction_Decisions.md` (Dec 13); where they conflict, 23 wins.** Lines changed for 23 are marked **(23)**. The diagram in §1 predates: Lucy Control (F8) as the master control plane (one view with sections: Decisions, Running, Activity, AI, Models·GPU, Context, Knowledge, Settings, Plans; a live leaf pane), Home's tile grid, Lucy (acts) and Luke (advises) in the AI column, the F12 global pause, the Decisions list over one action lifecycle, and opencode as a provider.
+
 LucyTop is a **universal control plane** that lays over whatever computer it is installed on. It collects machine state, activity and experience **once**, into a single **collection plane**. Every interface reads from that plane: the dashboard, the CLI, Lazy, and any LLM of any provider. Most interaction is not through an LLM, so the plane works fully without one.
 
 ## 1. System diagram
@@ -57,7 +59,8 @@ LucyTop is a **universal control plane** that lays over whatever computer it is 
 | Collection plane | The single source of truth: state, activity, experience, standing context | Run models; run arbitrary commands |
 | Collector | Scheduling jobs; writing state; heartbeat; demand | Serve UI; call an LLM |
 | Platform layer | OS-specific collection, behind one row contract | Know about panels or models |
-| Task runner | Unattended, bounded LLM tasks with validated output | Use a shell; exceed its budget |
+| Task runner **(23: own process, `--collector run --scope tasks`)** | Unattended, bounded LLM tasks with validated output; tool requests and commands become Decisions | Use a shell (a needed command goes to Lazy via Decisions); exceed its budget; run while paused (F12) |
+| Lucy Control (F8) **(23)** | The master control plane: every background process visible and manageable; Decisions; AI wiring; live views | Apply anything an LLM wrote without the owner |
 | LLM gateway | Provider-neutral calls, profiles, capabilities, usage accounting | Decide what is safe (LucyTop's code does) |
 
 ## 3. Data flow
@@ -96,14 +99,17 @@ brief() ─▶ summary core + changes since its cursor + relevant memories
 | Dashboard viewers (Home, Rail, Connections, Logs) | `main_page()` / `restore_main()` | tmux session |
 | Lazy relay + zsh + helper | `--lazy` | tmux session or standalone `lazy` |
 | Lucy operator agent + `lucy_mcp` (stdio) | `lucy_panes.py --launch C` | tmux session; its conversation is resumed |
-| Task sessions | Task runner inside the collector | One task |
+| Task runner **(23)** | `lucytop.py --collector run --scope tasks` (same lifecycle machinery as the collector, its own lock and heartbeat) | While the collector runs |
+| Task sessions | The task runner | One task |
+| Luke **(23)** (advises) | `lucy_panes` launcher, its own saved conversation | tmux session |
 | Native assistants (opt-in) | The user's own Claude Code / Codex / Gemini, with the read-only plane server registered by `--claude-access on` | The user's session |
 
 ## 5. Interaction roles (LLM-agnostic)
 
 | Role | Conversation | Plane access | Default provider |
 |---|---|---|---|
-| Lucy (operator) | Persistent | Full allowed MCP profile | claude (Claude Code) |
+| Lucy (operator) | Persistent | Full allowed MCP profile; native shell/file tools ask per call **(23)** | claude (Claude Code) |
+| Luke (advisor/planner) **(23)** | Persistent | Read-only plane tools; no action tools; hands execution to Lucy over the bus (`plan.handoff`) | claude (Claude Code) |
 | Stateless (Lazy) | None, with full context per call | Context package from the gateway | claude `-p` (haiku for classify) |
 | Task | For the task only | Read-only tools, inputs named by the task | config per task |
 | Native assistant | The assistant's own | Read-only: brief, summary, changes, recall (opt-in) | whatever the user runs |
@@ -115,8 +121,12 @@ brief() ─▶ summary core + changes since its cursor + relevant memories
 3. Lazy executes only after the user's Enter; it runs only allowlisted read-only checks.
 4. The confirmation guard: no `y`, clicks or `Q` while a confirmation is on screen.
 5. Actions re-check their target live before acting.
-6. Tuning (summary spec, prompt overlays, context recipes, intent map) edits data only, is validated, versioned and auto-rolled back; it never edits code or these rules.
+6. Tuning (summary spec, prompt overlays, context recipes, intent map) edits data only, is validated and versioned, ~~and auto-rolled back~~ **(23) and is only ever a draft the owner applies; a measured regression produces a rollback draft;** it never edits code or these rules.
 7. The SSH probe is read-only, uses key authentication only, and runs only for a host with an active pane.
+8. **(23)** One tool catalog in code (grades read / light / heavy / command) is the source of every role's allowed tools; background calls hold catalog tools only, their CLI built-in tools proven off by a no-tools canary; a tool beyond the grant is requested from the owner as a Decision.
+9. **(23)** Every consequential action is one action record (proposed → approved → running → done/failed/unknown), tied to its exact arguments, re-checked before it runs, expiring; the Decisions section is its view.
+10. **(23)** The F12 global pause stops the task queue, in-flight model calls, model loads and approved-but-unstarted actions, from any pane, with no model involved.
+11. **(23)** No fallback moves to a metered or API-key provider unless the profile names it explicitly.
 
 ## 7. Where things live
 
@@ -136,9 +146,12 @@ brief() ─▶ summary core + changes since its cursor + relevant memories
 | 0 | Baseline measurement |
 | 1 | Collection plane |
 | 2 | Summary and history, plus opt-in native access |
-| 3 | Journal and LLM gateway (all providers) |
+| 3 | Journal, bus and LLM gateway (plan 19); tasks, Decisions, F12 pause, tool catalog, claude + ollama + openai-compatible (plan 20) **(23)** |
+| 3a **(23)** | Platform layer for local Linux |
+| 3b **(23)** | Home and Lucy Control rebuilt |
+| 3c **(23)** | Model servers & GPU |
 | 4 | Knowledge library |
 | 5 | Learning and tuning loops |
-| 6 | Platform layer and remote hosts |
+| 6 | Remote hosts **(23: local Linux moved to 3a)**; codex, gemini and opencode as plugins once a working Claude version exists |
 
 Details are in `08_Working_State_Design.md` §6.

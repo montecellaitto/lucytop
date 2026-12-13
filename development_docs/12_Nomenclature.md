@@ -1,6 +1,6 @@
 # LucyTop Nomenclature
 
-**Status:** Approved by owner Dec 11 2026 (Screen, Logs); other sections draft
+**Status:** Approved by owner Dec 11 2026 (Screen, Logs); other sections draft · **Updated Dec 13 for `23_Direction_Decisions.md`** (rows marked **(23)**; the section "Added Dec 13" holds the new words). Screen rows describe today's layout; Home and Lucy Control are being rebuilt (23).
 **Rule once approved:** code, docs, UI text and agent prompts use these words with these meanings. A word marked *avoid* is not used for that meaning.
 **Owner:** correct anything. Your word wins, and the code and docs get renamed to match.
 
@@ -47,15 +47,15 @@ The owner's live session finds its panes through these identifiers, so code keep
 
 | Term | Meaning | Avoid |
 |---|---|---|
-| **Lucy Claude** | The interactive Claude Code session in F4. It uses LucyTop's MCP tools. | "the agent", "Lucy" (Lucy alone is the separate Shiny app) |
-| **Lucy Claude (Control)** | The second Claude Code session, in Lucy Control's right column: same MCP tools and `ALLOWED`, its own conversation (key `CC`) and standing orders (`lucy_control_claude.md`). It tunes settings, prompts and context by meta prompting (`meta_prompter.md`) and changes nothing itself: every change is a `propose()` draft. | "Lucy Claude" alone (that is F4), "Control Claude" |
-| **Meta Prompter** | The pane under Context & Prompts. It lists Lucy's drafts, the prompts marked `meta: true` and the last decisions. `n` types a request into Lucy Claude (Control); `a` applies and `x` rejects a draft after a `⚠` confirmation; Enter shows its diff in leaf; `e` edits it. Nothing Lucy writes applies itself. | "prompt manager" |
+| **Lucy** **(23)** | The operator AI: **execution and control.** One conversation, shown in the AI column of both Home (default there) and Lucy Control; F4 shows it. Uses LucyTop's MCP tools freely; its native shell/file tools ask per call. Played by Claude Code by default ("Lucy Claude" is that pairing). | "the agent". *(Before Dec 13: avoid "Lucy" alone, the Shiny app; the owner now names the operator Lucy.)* |
+| **Luke** **(23)** | The advisor AI: **management, advice and planning.** Long conversations, research, questions; never executes. Read-only plane tools; hands execution to Lucy over the bus (`plan.handoff`). Default in the AI column of Lucy Control; F9 shows it. Replaces Lucy Claude (Control) (`CC`), whose slot and session machinery it reuses. | "Control Claude", "Lucy Claude (Control)" |
+| **Meta Prompter** | *(Being folded into **Decisions** and `?` (23).)* The pane under Context & Prompts. It lists Lucy's drafts, the prompts marked `meta: true` and the last decisions. `n` types a request into Lucy Claude (Control); `a` applies and `x` rejects a draft after a `⚠` confirmation; Enter shows its diff in leaf; `e` edits it. Nothing Lucy writes applies itself. | "prompt manager" |
 | **Draft** | A change Lucy proposed with `propose()` (kind prompt, setting or file), kept in `<data folder>/drafts/` until the commander applies or rejects it. Refused at apply if its target changed since (base hash). | "patch", "suggestion" |
-| **leaf (in Control)** | The Markdown viewer/editor `leaf`, run inside the Control pane itself (curses suspended, `q` returns): Enter views an item read-only (0400 copy), `e` or Ctrl-E edits it, each stable save goes through `lucy_settings`. It is not a split pane. | "leaf pane" |
+| **leaf (in Control)** | The Markdown viewer/editor `leaf`. **(23)** In the rebuilt Lucy Control it is an **always-visible pane** under the section list showing the selected item live (`--watch`), editable in place; `w` opens the item in a new terminal window. Saves of settings, prompts and configs go through `lucy_settings`. *(Today, until the rebuild: run inside the Control pane with curses suspended.)* | |
 | **Markdown prompt** | A prompt in `config/prompts/<name>.md` with optional front matter (`description`, `meta`); personal override in `<data folder>/prompts/<name>.md`. | "prompt YAML" |
 | **Lazy Terminal / Lazy** | The AI shell in F5. Also runs standalone as the `lazy` CLI. | |
-| **Stateless LLM call** | A sandboxed `claude -p` call with no tools and no session. Used by F7 summaries, Lazy, the classifier and `lazy_optimize`. | "Lucy Claude" for these |
-| **LLM gateway** *(stage 3)* | The single router that every stateless LLM call will go through. | |
+| **Stateless LLM call** | A call with **no tools and no session, on any provider (23)** (claude `-p` by default; ollama or an openai-compatible server over HTTP). Used by Lazy, the classifier and tasks. | "Lucy" for these |
+| **LLM gateway** *(stage 3)* | The single router every stateless and task LLM call goes through: profiles, providers, fallbacks, usage. | |
 
 ## Data (the backend: "the plane")
 
@@ -95,12 +95,32 @@ The owner's live session finds its panes through these identifiers, so code keep
 | **Adapter** | A way to control a kind of thing: tty, signals, GUI, service manager, docker, bluetooth… A thing's actions come from its adapters. |
 | **Attach** | Connect to a running app or process so it can be captured and controlled. |
 | **Capture** | A live record of a process's output plus its behaviour. Can be typed into (gated). |
-| **Pad** | A render surface for markdown and live Mermaid (notes, plans, decision trees, relationships). Shown in a tmux pane and in a browser. |
-| **Recipe / memory** | A reusable procedure or learned fact, proposed by the optimizer and approved by you. |
+| **Pad** | A render surface for markdown and live Mermaid (notes, plans, decision trees, relationships). Shown in a tmux pane and in a browser. **(23)** Arrives as the **live views** in Lucy Control's leaf pane. |
+| **Recipe / memory** | A reusable procedure or learned fact. **(23)** A memory is a *record*: kept automatically when semantically novel, or explicitly ("remember this"). A recipe or memory becoming a **shortcut** is a Decision you approve. |
 | **Device job** | The planned job for USB, Thunderbolt, displays, Bluetooth and audio, plus instant refresh on plug-in. |
+
+## Added Dec 13 (23)
+
+| Term | Meaning | Avoid |
+|---|---|---|
+| **Decisions** (title **Command & Decisions**) | Lucy Control's first section: everything waiting on the owner (drafts, tool requests, model actions, commands for Lazy, rollbacks, shortcut promotions, optimizer proposals), each with a kind icon, a risk word and colour, and a state marker. Home's status line shows its count `⚖ n`. | "Inbox", "approvals queue" |
+| **Action** | One record of something consequential: proposed → approved / rejected / expired → running → done / failed / unknown, tied to its exact arguments and re-checked before it runs. Decisions is its view. | "job" (a job is a collector function) |
+| **Global pause** | F12, from any pane: stops the task queue, in-flight model calls, model loads and approved-but-unstarted actions. Shows `⏸ PAUSED`. | "kill switch" |
+| **Task runner** | The process (`--collector run --scope tasks`) that runs background LLM **tasks** one at a time, with triggers, budgets and validated output. | "agent", "daemon" |
+| **Task** | One defined background LLM job (prompt, profile, trigger, tools, output, destination, budget), e.g. the log summary. | "job" |
+| **Profile** | A named set in config picking provider, model, fallbacks, needed capabilities, timeout and caps for one use (e.g. `lazy_answer`). Shown in the AI section as a role row. | |
+| **Provider** | A way to reach a model: `claude`, `ollama`, `openai-compatible` now; `codex`, `gemini`, `opencode` later as **plugins**. | "backend" |
+| **Tool catalog** | The list in code of every tool LucyTop can hand a model, graded read / light / heavy / command, with the roles that may hold each. | |
+| **Elevation** | A background call asking the owner for a tool beyond its grant; it appears as a ⚙ Decision. | "escalation" |
+| **Handoff** | Luke passing a plan step to Lucy over the bus (`plan.handoff`); Lucy reports back with `plan.result`. | |
+| **Model server** | A local server that hosts models (Ollama, LM Studio, llama.cpp, vLLM…), managed in the Models·GPU section. | |
+| **Live view** | A generated Markdown document (often with Mermaid) that LucyTop rewrites when its state changes, shown in the leaf pane. | |
+| **Tile** | One live section in Home's grid (Compute, Network, Logs, Docker, Connections, Storage/Apps); Enter zooms it. | "widget", "card" |
+| **Section** | One part of Lucy Control's single view (Decisions, Running, Activity, AI, Models·GPU, Context, Knowledge, Settings, Plans). | "tab", "pane" |
 
 ## Open questions for the owner
 1. Is **thing** the right word, or do you prefer entity, item, resource or object?
 2. ~~Should **Home** be called **Dashboard**?~~ Answered: Home is the window, Dashboard the center pane.
 3. **Reading** versus **sample**: the code still says `Samples`/`StoreSamples`. Rename the code to match?
 4. Any words you already use in your head that are missing here?
+5. **(23)** "Lucy" was avoided alone because of the separate Shiny app named Lucy. The operator is now Lucy (and the advisor Luke). Is the Shiny app clash a concern, or is it fine?
