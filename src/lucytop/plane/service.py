@@ -152,6 +152,43 @@ def install(run=None, platform=sys.platform, python=None):
     return f"Failed: wrote {path} but {bad}" if bad else f"Installed {path}"
 
 
+def restart(run=None, platform=sys.platform, python=None, sleep=None):
+    """Restart the installed collector service on new code (upgrade). macOS: `launchctl kickstart -k` when the plist
+    is unchanged; a changed plist is booted out, waited for (bounded by collector.call_timeout) and bootstrapped.
+    Linux: rewrite the unit when it changed, daemon-reload, enable, `systemctl --user restart`. Every call bounded."""
+    import time
+    run, sleep = run or timed_run, sleep or time.sleep
+    path, log = _file(platform), log_path()
+    if _mac(platform):
+        target = f"{_domain()}/{label()}"
+        data = launch_agent(label(), argv("service", python), log)
+        if path.exists() and path.read_bytes() == data:
+            if not _failure(_try(run, ["launchctl", "kickstart", "-k", target]), "launchctl kickstart"):
+                return f"Restarted {label()}"
+        _try(run, ["launchctl", "bootout", target])
+        deadline = time.monotonic()+float(lucy_config.get("collector.call_timeout"))
+        while time.monotonic() < deadline:   # bootout returns before the job is gone; bootstrap too soon fails
+            got = _try(run, ["launchctl", "print", target])
+            if got is None or got.returncode != 0:
+                break
+            sleep(0.2)
+        private(log)
+        _write(path, data)
+        bad = _failure(_try(run, ["launchctl", "bootstrap", _domain(), str(path)]), "launchctl bootstrap")
+        return f"Failed: wrote {path} but {bad}" if bad else f"Restarted {label()} ({path} updated)"
+    if platform.startswith("linux"):
+        unit = f"{label()}.service"
+        data = systemd_unit(argv("service", python), log).encode()
+        if not path.exists() or path.read_bytes() != data:
+            private(log)
+            _write(path, data)
+        bad = (_failure(_try(run, ["systemctl", "--user", "daemon-reload"]), "systemctl daemon-reload")
+               or _failure(_try(run, ["systemctl", "--user", "enable", unit]), "systemctl enable")
+               or _failure(_try(run, ["systemctl", "--user", "restart", unit]), "systemctl restart"))
+        return f"Failed: {bad}" if bad else f"Restarted {unit}"
+    return f"Failed: collector service is not supported on {platform}"
+
+
 def remove(run=None, platform=sys.platform):
     run = run or timed_run
     path = _file(platform)

@@ -170,26 +170,43 @@ def system_line(manager, tools):
     return entry["install"].format(packages=" ".join(entry["packages"][t] for t in tools))
 
 
-def toolchain_url(platform=None, machine=None):
-    """The micromamba download for this machine (install.toolchain.url and .platforms), or None when there is none."""
+def toolchain_name(platform=None, machine=None):
+    """micromamba's platform name for this machine (install.toolchain.platforms), or None."""
     plat = lucy_config_platform(platform)
     machine = (machine or _platform.machine()).lower()
     machine = {"amd64": "x86_64", "aarch64" if plat == "darwin" else "arm64": "arm64" if plat == "darwin" else "aarch64"}.get(machine, machine)
-    name = setting("toolchain.platforms").get(f"{plat}-{machine}")
-    return setting("toolchain.url").format(platform=name) if name else None
+    return setting("toolchain.platforms").get(f"{plat}-{machine}")
+
+
+def toolchain_url(platform=None, machine=None):
+    """The pinned micromamba download for this machine (install.toolchain.url, .version, .platforms), or None."""
+    name = toolchain_name(platform, machine)
+    return setting("toolchain.url").format(platform=name, version=setting("toolchain.version")) if name else None
+
+
+def toolchain_sha256(platform=None, machine=None):
+    """The pinned sha256 of that download (install.toolchain.sha256), "" when none is pinned."""
+    name = toolchain_name(platform, machine)
+    return str((setting("toolchain.sha256") or {}).get(name) or "") if name else ""
 
 
 def user_tools(ctx, tools):
-    """The user-space toolchain (no root): install.sh --user-tools downloads micromamba (checksum verified) into
-    <data folder>/tools and puts the packages from conda-forge into tools/env. Returns the env's bin folder or None."""
-    url = toolchain_url(ctx.platform)
+    """The user-space toolchain (no root): install.sh --user-tools downloads the pinned micromamba over HTTPS, checks it
+    against the sha256 pinned in config, and puts the pinned packages from conda-forge into <data folder>/tools/env;
+    every step bounded. Returns the env's bin folder or None."""
+    url, digest = toolchain_url(ctx.platform), toolchain_sha256(ctx.platform)
     if not url:
         ctx.line(FAILED, f"no user-space toolchain for this machine ({ctx.platform} {_platform.machine()})")
         return None
+    if not digest:
+        ctx.line(FAILED, f"no sha256 pinned for {url} in install.toolchain.sha256 (config/lucytop.yaml); not downloaded")
+        return None
     folder = lucy_config.tools_dir()
-    env = {**os.environ, "LUCYTOP_TOOLS_DIR": str(folder), "LUCYTOP_MICROMAMBA_URL": url,
-           "LUCYTOP_TOOL_PACKAGES": " ".join(setting("toolchain.packages")), "LUCYTOP_CHANNEL": str(setting("toolchain.channel"))}
-    got = ctx.run(["bash", INSTALL_SH, "--user-tools", "--yes"], timeout=float(setting("tool_timeout")), env=env)
+    env = {**os.environ, "LUCYTOP_TOOLS_DIR": str(folder), "LUCYTOP_MICROMAMBA_URL": url, "LUCYTOP_MICROMAMBA_SHA256": digest,
+           "LUCYTOP_TOOL_PACKAGES": " ".join(setting("toolchain.packages")), "LUCYTOP_CHANNEL": str(setting("toolchain.channel")),
+           "LUCYTOP_TOOL_TIMEOUT": str(int(setting("tool_timeout"))), "LUCYTOP_CONNECT_TIMEOUT": str(int(setting("download_connect_timeout"))),
+           "LUCYTOP_DOWNLOAD_TIMEOUT": str(int(setting("download_timeout")))}
+    got = ctx.run(["bash", INSTALL_SH, "--user-tools", "--yes"], timeout=float(setting("tool_timeout"))+float(setting("download_timeout"))+30, env=env)
     if got.returncode != 0:
         ctx.line(FAILED, "user-space toolchain failed", *(got.stderr or got.stdout or "").strip().splitlines()[-3:])
         return None
@@ -241,11 +258,14 @@ def step_tools(ctx, rec):
             rec.setdefault("installed", {})["brew"] = sorted({*rec.get("installed", {}).get("brew", []), "tmux"})
             return True
         ctx.line(FAILED, "brew install tmux failed", *(got.stderr or "").strip().splitlines()[-2:])
-    url = toolchain_url(ctx.platform)
-    if url and ctx.ask(f"Download micromamba ({url}, checksum verified) into {lucy_config.tools_dir()} "
-                       f"and install {', '.join(setting('toolchain.packages'))} from {setting('toolchain.channel')} there (no root)?", True):
+    url, tools = toolchain_url(ctx.platform), lucy_config.tools_dir()
+    if url and ctx.ask(f"Download micromamba {setting('toolchain.version')} ({url}; checked against the sha256 pinned in "
+                       f"config/lucytop.yaml) into {tools} and install {', '.join(setting('toolchain.packages'))} from "
+                       f"{setting('toolchain.channel')} there (no root)?", True):
+        ours = tools if not tools.exists() else tools/"env" if not (tools/"env").exists() else None   # never adopt what was there
         if user_tools(ctx, ["tmux"]) and have_tmux():
-            rec["tools"] = {"dir": str(lucy_config.tools_dir()), "tmux": lucy_config.tmux()}
+            if ours:
+                rec["tools"] = {"dir": str(ours), "tmux": lucy_config.tmux()}
             ctx.line(CHANGED, f"user-space toolchain in {lucy_config.tools_dir()}: tmux {lucy_config.tmux()}")
             return True
     printed = [system_line(m, ["tmux"]) for m in mgrs if table()["managers"][m]["sudo"]]
@@ -313,8 +333,7 @@ def step_venv(ctx, rec):
     if got.returncode != 0 or not venv_ok(ctx, python):
         ctx.line(FAILED, f"installing {', '.join(dependencies())} into {venv} failed", *(got.stderr or "").strip().splitlines()[-3:])
         return False
-    rec.setdefault("venv", str(venv))
-    rec["deps"] = deps_hash()
+    rec["deps"] = deps_hash()   # rec["venv"] only when this install created it: uninstall removes only that
     ctx.line(CHANGED, f"private environment {venv} ({', '.join(dependencies())})")
     return True
 
@@ -332,28 +351,55 @@ def _points_at(link, target):
     return link.is_symlink() and os.path.realpath(link) == os.path.realpath(target)
 
 
-def step_commands(ctx, rec):
-    made = []
+def owned_links(rec):
+    """{link: {"previous": old link target} | {"backup": moved file} | {}} for links the installer made."""
+    got = rec.get("links") or {}
+    return {p: {} for p in got} if isinstance(got, list) else dict(got)
+
+
+def step_commands(ctx, rec, upgrade=False):
+    """Link the front doors. A link already pointing here is kept as the owner's (never removed by uninstall); anything
+    else in the way is replaced only on an explicit yes (default no, so never under --yes), and what was there is
+    recorded so uninstall puts it back. Upgrade only re-creates links the installer made that have gone missing."""
     for link, target in links().items():
+        owned, key = owned_links(rec), str(link)
+        present = link.exists() or link.is_symlink()
         if _points_at(link, target):
-            ctx.line(OK, f"command {link} -> {target}")
-        elif ctx.check:
-            ctx.line(CHANGED, f"would link {link} -> {target}" + (f" (replacing {os.path.realpath(link)})" if link.exists() or link.is_symlink() else ""))
-        else:
-            if link.exists() or link.is_symlink():
-                if link.is_dir() and not link.is_symlink():
-                    ctx.line(FAILED, f"{link} is a folder; not replaced")
-                    continue
-                if not ctx.ask(f"Replace {link} (now {os.path.realpath(link)}) with a link to {target}?", True):
-                    ctx.line(OK, f"kept {link} (your choice)")
-                    continue
+            if key not in owned and key not in rec.get("links_kept", []) and not ctx.check:
+                rec["links_kept"] = sorted({*rec.get("links_kept", []), key})
+                ctx.line(OK, f"command {link} -> {target} (already there: kept as yours, never removed by --uninstall)")
+            else:
+                ctx.line(OK, f"command {link} -> {target}")
+            continue
+        if upgrade and (key not in owned or present):
+            if key in owned:
+                ctx.line(OK, f"left {link} (now {os.path.realpath(link)}; changed since install)")
+            continue
+        what = f"a link to {os.readlink(link)}" if link.is_symlink() else "a file" if present else ""
+        if ctx.check:
+            ctx.line(CHANGED, f"would link {link} -> {target}" + (f" (it is {what}: asks first, default no)" if what else ""))
+            continue
+        entry = {}
+        if present:
+            if link.is_dir() and not link.is_symlink():
+                ctx.line(FAILED, f"{link} is a folder; not replaced")
+                continue
+            if not ctx.ask(f"{link} is {what}. Replace it with a link to {target}? (--uninstall puts it back)", False):
+                ctx.line(OK, f"kept {link} ({what}{'; --yes never replaces it' if ctx.yes else ''}); "
+                         f"run {target} directly, or rerun ./install.sh and answer yes")
+                continue
+            if link.is_symlink():
+                entry = {"previous": os.readlink(link)}
                 link.unlink()
-            link.parent.mkdir(parents=True, exist_ok=True)
-            link.symlink_to(target)
-            made.append(str(link))
-            ctx.line(CHANGED, f"command {link} -> {target}")
-    if made:
-        rec["links"] = sorted({*rec.get("links", []), *made})
+            else:
+                backup = link.with_name(link.name+".before-lucytop")
+                os.replace(link, backup)
+                entry = {"backup": str(backup)}
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
+        owned[key] = entry
+        rec["links"] = owned
+        ctx.line(CHANGED, f"command {link} -> {target}" + (f" (was {what}; recorded)" if what else ""))
     if str(bin_dir()) not in os.environ.get("PATH", "").split(os.pathsep):
         ctx.out(f"    {bin_dir()} is not on PATH; add this line to your shell profile: "
                 + table()["path_line"].format(bin_dir=str(bin_dir()).replace(os.path.expanduser("~"), "$HOME", 1)))
@@ -363,6 +409,17 @@ def step_commands(ctx, rec):
 def sensor_target():
     import lucytop.jobs.connections as lucy_connections
     return lucy_connections.sensor_target()
+
+
+def prune_helpers(ctx):
+    """Old LucySensors builds in <data folder>/bin (one per source change); the current one stays."""
+    current, gone = sensor_target(), []
+    for old in sorted(lucy_config.bin_dir().glob("lucy-sensors-*")):
+        if old != current and old.is_file():
+            old.unlink()
+            gone.append(old.name)
+    if gone:
+        ctx.line(CHANGED, f"removed {len(gone)} old Swift helper build(s): {', '.join(gone)}")
 
 
 def step_swift(ctx, rec):
@@ -411,6 +468,14 @@ def venv_or_current():
     return python if os.path.exists(python) else sys.executable
 
 
+def stable_python():
+    """The interpreter written into commands that outlive this run (login service, Claude Code hook and MCP server):
+    the one lucy_python.ensure() settles on (the private environment when there is one), never install.sh's
+    temporary PyYAML environment."""
+    import lucytop.core.python as lucy_python
+    return lucy_python.chosen() or venv_or_current()
+
+
 def step_service(ctx, rec):
     import lucytop.plane.service as lucy_service
     path = lucy_service.unit_path(ctx.platform)
@@ -423,12 +488,14 @@ def step_service(ctx, rec):
     if not ctx.ask("Turn on the collector login service (one collector keeps the readings while you are logged in)?", True):
         ctx.line(OK, "collector service left off (your choice; lucytop.py --collector on turns it on)")
         return True
+    existed = path.exists()
     lucy_service.set_disabled(False)
-    message = lucy_service.install(run=ctx.run, platform=ctx.platform, python=venv_or_current())
+    message = lucy_service.install(run=ctx.run, platform=ctx.platform, python=stable_python())
     if message.startswith("Failed"):
         ctx.line(FAILED, message)
         return False
-    rec["service"] = {"label": lucy_service.label(), "file": str(path)}
+    if not existed:   # a service that was there before install stays the owner's: uninstall never removes it
+        rec["service"] = {"label": lucy_service.label(), "file": str(path)}
     ctx.line(CHANGED, f"collector service: {message}")
     return True
 
@@ -457,7 +524,7 @@ def step_access(ctx, rec):
     if not ctx.ask("Give plain Claude Code read-only access to LucyTop's state (edits ~/.claude/settings.json and ~/.claude.json)?", False):
         ctx.line(OK, "Claude Code access left off (your choice; lucytop.py --claude-access on)")
         return True
-    message = lucy_access.on()
+    message = lucy_access.on(python=stable_python())
     if message.startswith("Error") or message == lucy_access.NOT_FOUND:
         ctx.line(FAILED, f"Claude Code access: {message}")
         return False
@@ -468,10 +535,15 @@ def step_access(ctx, rec):
 
 # LLM providers -------------------------------------------------------------------------------------------------------
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None   # a redirect is an error: the GET never leaves the configured local address
+
+
 def probe(url, count, timeout):
     """One read-only GET (no prompt, no credentials, no body): the number of models listed, or None if unreachable."""
     request = urllib.request.Request(url, method="GET", headers={"Accept": "application/json"})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # straight to the local server, never via a proxy
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)   # never via a proxy, never elsewhere
     try:
         with opener.open(request, timeout=timeout) as reply:   # noqa: S310 (a configured local URL)
             data = json.loads(reply.read(65536) or b"{}")
@@ -605,16 +677,18 @@ def upgrade(ctx):
     ctx.out(f"Upgrading LucyTop {before.get('version', '?')} -> {checkout_version(ctx.run)}")
     lucy_config.use_tmux()
     step_venv(ctx, rec)
-    step_commands(ctx, rec)
+    step_commands(ctx, rec, upgrade=True)
     step_swift(ctx, rec)
+    if ctx.mac and not ctx.check:
+        prune_helpers(ctx)
     if rec.get("service"):
         import lucytop.plane.service as lucy_service
         with _label(rec["service"].get("label")):
             if lucy_service.disabled():
                 ctx.line(OK, "collector service is off (lucytop.py --collector on turns it on)")
             else:
-                message = lucy_service.install(run=ctx.run, platform=ctx.platform, python=venv_or_current())   # re-install = restart
-                ctx.line(FAILED if message.startswith("Failed") else CHANGED, f"collector service restarted: {message}")
+                message = lucy_service.restart(run=ctx.run, platform=ctx.platform, python=stable_python())
+                ctx.line(FAILED if message.startswith("Failed") else CHANGED, f"collector service: {message}")
     rec.update(version=checkout_version(ctx.run), python=venv_or_current())
     if rec != before:
         lucy_config.write_private(record_path(), json.dumps(rec, indent=1, sort_keys=True)+"\n")
@@ -625,7 +699,7 @@ def upgrade(ctx):
 class _label:
     """Act on the recorded service label, whatever LUCYTOP_COLLECTOR_LABEL says now (never the owner's other one)."""
 
-    def __init__(self, value):
+    def __init__(self, value):   # note: sets os.environ for the duration (also from Control's pool, during u)
         self.value, self.saved = value, None
 
     def __enter__(self):
@@ -640,16 +714,61 @@ class _label:
             os.environ["LUCYTOP_COLLECTOR_LABEL"] = self.saved
 
 
+def purge_refusal(folder, rec):
+    """Why --purge must not delete folder, or None: only a real (not symlinked) LucyTop data folder, never HOME or above."""
+    home = Path(os.path.expanduser("~")).resolve()
+    if folder.is_symlink():
+        return f"{folder} is a symlink"
+    real = folder.resolve()
+    if real == Path(real.anchor) or real == home or home.is_relative_to(real):
+        return f"{folder} is your home folder or one of its parents"
+    if rec.get("data_dir") and Path(rec["data_dir"]) != folder:
+        return f"install.json names another data folder ({rec['data_dir']})"
+    if not ((folder/"install.json").exists() or (folder/"state.sqlite3").exists()):
+        return f"{folder} does not look like a LucyTop data folder (no install.json or state.sqlite3)"
+    return None
+
+
+def _uses(python_path, venv):
+    return bool(python_path) and (str(python_path)+os.sep).startswith(str(venv)+os.sep)
+
+
+def venv_warnings(ctx, rec, venv):
+    """Commands LucyTop did not record that still run the environment about to be removed: warn, never touch."""
+    import lucytop.plane.access as lucy_access
+    import lucytop.plane.service as lucy_service
+    unit = lucy_service.unit_path(ctx.platform)
+    try:
+        text = unit.read_text(errors="replace") if unit.exists() and not rec.get("service") else ""
+    except OSError:
+        text = ""
+    if str(venv) in text:
+        ctx.line(OK, f"warning: {unit} runs {venv}; run lucytop.py --collector on to point it at another Python")
+    if not rec.get("access"):
+        for what, python in lucy_access.interpreters().items():
+            if _uses(python, venv):
+                ctx.line(OK, f"warning: Claude Code access ({what}) runs {python}; run lucytop.py --claude-access off, then on")
+
+
 def uninstall(ctx, purge=False, typed=None):
-    """Reverse what install.json lists: collector service, Claude Code access (only if install turned it on), links,
-    private environment, user-space toolchain. The data folder stays unless purge and the owner types `delete`."""
+    """Reverse what install.json lists: collector service, Claude Code access (only if install turned it on), links
+    (putting back what they replaced), the private environment and user-space toolchain it created. The data folder
+    stays unless purge, a LucyTop data folder, and the owner types `delete`."""
     rec = read_record()
     folder = lucy_config.data_dir()
     if purge:
-        typed = typed or _input
-        if (typed(f"  Type delete to remove {folder} and everything in it: ") or "").strip() != "delete":
-            ctx.line(FAILED, "purge needs the typed word delete; nothing changed")
-            return 1
+        if not folder.exists():
+            ctx.line(OK, f"no data folder at {folder}; nothing to purge")
+            purge = False
+        else:
+            why = purge_refusal(folder, rec)
+            if why:
+                ctx.line(FAILED, f"--purge refused: {why}; nothing changed")
+                return 1
+            typed = typed or _input
+            if (typed(f"  Type delete to remove {folder} and everything in it: ") or "").strip() != "delete":
+                ctx.line(FAILED, "purge needs the typed word delete; nothing changed")
+                return 1
     if not rec:
         ctx.line(OK, "nothing recorded as installed (no install.json)")
     if rec.get("service"):
@@ -663,23 +782,38 @@ def uninstall(ctx, purge=False, typed=None):
         import lucytop.plane.access as lucy_access
         message = lucy_access.off()
         ctx.line(FAILED if message.startswith("Error") else CHANGED, f"Claude Code access: {message}")
-    for link in rec.get("links", []):
-        link = Path(link)
-        target = next((t for l, t in links().items() if l == link), None)
-        if link.is_symlink() and (target is None or _points_at(link, target)) and os.path.realpath(link).startswith(str(REPO)):
+    for key, entry in owned_links(rec).items():
+        link = Path(key)
+        if link.is_symlink() and Path(os.path.realpath(link)).is_relative_to(REPO.resolve()):
             link.unlink()
-            ctx.line(CHANGED, f"removed {link}")
+            if entry.get("previous"):
+                link.symlink_to(entry["previous"])
+                ctx.line(CHANGED, f"put back {link} -> {entry['previous']}")
+            elif entry.get("backup") and Path(entry["backup"]).exists():
+                os.replace(entry["backup"], link)
+                ctx.line(CHANGED, f"put back {link} (the file it replaced)")
+            else:
+                ctx.line(CHANGED, f"removed {link}")
         else:
             ctx.line(OK, f"left {link} (no longer this checkout's link)")
+    for key in rec.get("links_kept", []):
+        ctx.line(OK, f"left {key} (it was there before install)")
     for key, label in (("venv", "private environment"), ("tools", "user-space toolchain")):
         where = rec.get(key)
         where = where.get("dir") if isinstance(where, dict) else where
         if where and Path(where).is_dir() and Path(where).resolve().is_relative_to(folder.resolve()):
+            if key == "venv":
+                venv_warnings(ctx, rec, Path(where))
             shutil.rmtree(where)
             ctx.line(CHANGED, f"removed the {label} {where}")
     if purge:
-        shutil.rmtree(folder, ignore_errors=True)
-        ctx.line(CHANGED, f"deleted the data folder {folder}")
+        try:
+            shutil.rmtree(folder)
+        except OSError as exc:
+            ctx.line(FAILED, f"could not delete {folder}: {exc}")
+        else:
+            ctx.line(CHANGED if not folder.exists() else FAILED, f"deleted the data folder {folder}" if not folder.exists()
+                     else f"{folder} is still there")
     else:
         record_path().unlink(missing_ok=True)
         ctx.line(OK, f"kept your data in {folder} (--uninstall --purge deletes it)")

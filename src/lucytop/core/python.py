@@ -61,8 +61,26 @@ def find():
 
 
 def setting(dotted, path=None):
-    """One block-style value of config/lucytop.yaml read as text (keys nested by two spaces, one per line; a trailing
-    comment and surrounding quotes removed), or None. install.sh reads the same lines the same way."""
+    """One value of config/lucytop.yaml, or None: parsed with PyYAML when it is importable, else read as text (block
+    keys nested by two spaces, one per line; a trailing comment and surrounding quotes removed)."""
+    try:
+        import yaml
+    except ImportError:
+        yaml = None
+    if yaml is not None:
+        try:
+            with open(path or CONFIG, encoding="utf-8") as f:
+                node = yaml.safe_load(f)
+        except (OSError, yaml.YAMLError):
+            node = None
+        if node is not None:
+            for part in dotted.split("."):
+                node = node.get(part) if isinstance(node, dict) else None
+            return node
+    return _text_setting(dotted, path)
+
+
+def _text_setting(dotted, path=None):
     want, keys = dotted.split("."), []
     try:
         with open(path or CONFIG, encoding="utf-8") as f:
@@ -119,14 +137,39 @@ def in_venv(venv):
     return os.path.realpath(sys.prefix) == os.path.realpath(venv)
 
 
-def ensure(script=None):
-    """Re-run the current program under Python 3.11+ with PyYAML, or exit with a clear message.
-    The installer's private environment is preferred when present and usable; without one nothing changes."""
+def temporary():
+    """True when running in install.sh's throwaway PyYAML environment (LUCYTOP_BOOT_ENV), which is deleted after."""
+    boot = os.environ.get("LUCYTOP_BOOT_ENV")
+    return bool(boot) and (os.path.realpath(sys.prefix)+os.sep).startswith(os.path.realpath(boot)+os.sep)
+
+
+def chosen():
+    """The interpreter ensure() settles on, for commands that outlive this process (login service, Claude Code hook,
+    MCP server): LUCY_PYTHON, else the private environment when usable, else this one, else find(); never the
+    temporary bootstrap environment. None when there is none."""
+    preferred = os.environ.get("LUCY_PYTHON")
+    if preferred and shutil.which(preferred) and usable(probe(shutil.which(preferred))):
+        return shutil.which(preferred)
     try:
         venv = venv_dir()
     except (OSError, ValueError):
         venv = None
-    if venv and not os.environ.get(GUARD) and not in_venv(venv) and os.path.exists(venv_python(venv)) \
+    if venv and os.path.exists(venv_python(venv)) and usable(probe(venv_python(venv))):
+        return venv_python(venv)
+    if not temporary() and sys.version_info[:2] >= MINIMUM and has_modules():
+        return sys.executable
+    return find()
+
+
+def ensure(script=None):
+    """Re-run the current program under Python 3.11+ with PyYAML, or exit with a clear message.
+    The installer's private environment is preferred when present and usable (LUCY_PYTHON still wins); without one
+    nothing changes."""
+    try:
+        venv = venv_dir()
+    except (OSError, ValueError):
+        venv = None
+    if venv and not os.environ.get(GUARD) and not os.environ.get("LUCY_PYTHON") and not in_venv(venv) and os.path.exists(venv_python(venv)) \
             and usable(probe(venv_python(venv))):
         os.environ[GUARD] = "1"
         target = os.path.realpath(script or sys.argv[0])

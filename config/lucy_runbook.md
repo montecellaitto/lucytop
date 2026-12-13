@@ -259,6 +259,10 @@ command for anything the summary answers.
   version). Reattach afterwards. `--uninstall` reverses install.json and keeps the data folder; `--uninstall --purge` deletes it after the
   typed word `delete`. On someone's real machine only the owner runs these; to try them use a scratch `HOME` and
   `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` (uninstall always acts on the label install.json recorded).
+- Ownership: install.json lists only what the install created (venv, tools env, links with what they replaced, service);
+  uninstall removes only those and warns about unrecorded entries still running the venv. A `lazy`/`lucytop` command
+  pointing elsewhere is kept unless the owner answers yes (never with `--yes`). The user-space toolchain needs
+  `install.toolchain.sha256` pinned for the platform (empty = refused).
 
 ## Learned recipes
 

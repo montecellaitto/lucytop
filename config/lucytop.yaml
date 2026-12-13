@@ -191,11 +191,15 @@ install:                      # lucytop.py --install | --upgrade | --uninstall a
   offer_linger: true          # Linux: print the `loginctl enable-linger` line (never run) so the collector runs while logged out
   min_columns: 100            # terminal columns the preflight asks for
   min_rows: 30                # terminal rows the preflight asks for
-  toolchain:                  # the user-space toolchain (no root): micromamba, then python and tmux from conda-forge into <data folder>/tools/env
-    url: "https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-{platform}"   # + ".sha256" is the checksum
+  download_connect_timeout: 20 # seconds install.sh allows curl to connect for the micromamba download
+  download_timeout: 300       # seconds install.sh allows for the whole micromamba download
+  toolchain:                  # the user-space toolchain (no root): pinned micromamba, then pinned python and tmux from conda-forge into <data folder>/tools/env
+    version: "2.0.5-0"        # micromamba release; change it together with sha256 below
+    url: "https://github.com/mamba-org/micromamba-releases/releases/download/{version}/micromamba-{platform}"   # HTTPS only
     platforms: {darwin-arm64: osx-arm64, darwin-x86_64: osx-64, linux-x86_64: linux-64, linux-aarch64: linux-aarch64}
+    sha256: {osx-arm64: "", osx-64: "", linux-64: "", linux-aarch64: ""}   # pinned per platform from the release page; empty = never downloaded
     channel: conda-forge
-    packages: ["python>=3.11", tmux, pyyaml]
+    packages: ["python=3.12", "tmux=3.5", "pyyaml=6"]   # pinned conda-forge versions
   providers:                  # LLM providers detected (config/data/llm_providers.yaml); read-only probes, never a prompt or a credential
     timeout: 1                # seconds for each HTTP probe
     total_seconds: 4          # seconds for all of them together

@@ -22,12 +22,25 @@ def settings_path():
     return Path.home()/".claude"/"settings.json"
 
 
-def hook_command():
-    return shlex.join([sys.executable, str(REPO/"lucytop.py"), "--summary", "core", "--quiet"])
+def hook_command(python=None):
+    """python: the interpreter the hook runs (the installer passes a stable one, never a temporary environment)."""
+    return shlex.join([python or sys.executable, str(REPO/"lucytop.py"), "--summary", "core", "--quiet"])
 
 
-def server_argv():
-    return [sys.executable, str(REPO/"src"/"lucytop"/"lucy"/"mcp.py"), "--profile", "native"]
+def server_argv(python=None):
+    return [python or sys.executable, str(REPO/"src"/"lucytop"/"lucy"/"mcp.py"), "--profile", "native"]
+
+
+def interpreters():
+    """{"server": python, "hook": python} that LucyTop's registered entries run (None when absent); read only."""
+    entry, hook = _server(), None
+    try:
+        data = _load()[0]
+        hook = next((shlex.split(h["command"])[0] for g in data.get("hooks", {}).get("SessionStart", []) if isinstance(g, dict)
+                     for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else []) if _ours(h)), None)
+    except (ValueError, IndexError):
+        pass
+    return {"server": entry.get("command") if entry else None, "hook": hook}
 
 
 def _cli():
@@ -69,7 +82,7 @@ def _registered():
 
 def _same_command(entry):
     args = entry.get("args") if isinstance(entry.get("args"), list) else []
-    return [entry.get("command"), *args] == server_argv()
+    return args == server_argv()[1:]   # any interpreter: the script and its arguments name LucyTop's server
 
 
 def _load():
@@ -92,7 +105,12 @@ def _load():
 
 
 def _ours(entry):
-    return isinstance(entry, dict) and entry.get("type") == "command" and entry.get("command") == hook_command()
+    if not (isinstance(entry, dict) and entry.get("type") == "command" and isinstance(entry.get("command"), str)):
+        return False
+    try:
+        return shlex.split(entry["command"])[1:] == shlex.split(hook_command())[1:]   # recognised whatever python runs it
+    except ValueError:
+        return False
 
 
 def _has_hook(data):
@@ -141,7 +159,8 @@ def status():
     return {"cli": bool(_cli()), "server": entry is not None, "hook": hook, **old}
 
 
-def on():
+def on(python=None):
+    """python: the interpreter the MCP server and the hook run (default: this one)."""
     cli = _cli()
     if not cli:
         return NOT_FOUND
@@ -165,7 +184,7 @@ def on():
         if not _same_command(entry):
             server += " (run --claude-access off, then on, to re-register at this path)"
     else:
-        ok, text = _claude(cli, "mcp", "add", "--scope", "user", NAME, "--", *server_argv())
+        ok, text = _claude(cli, "mcp", "add", "--scope", "user", NAME, "--", *server_argv(python))
         if not ok and "already exists" not in text:
             gone = f"; the old registration at {OLD_SERVER} was removed, run on again" if moved else ""
             return f"Error: {text or 'claude mcp add failed'}{gone}"
@@ -177,7 +196,7 @@ def on():
     if _has_hook(data):
         return f"{server}; SessionStart hook already in {settings_path()}"
     data.setdefault("hooks", {}).setdefault("SessionStart", []).append(
-        {"hooks": [{"type": "command", "command": hook_command()}]})
+        {"hooks": [{"type": "command", "command": hook_command(python)}]})
     try:
         _save(data, existed)
     except OSError as exc:

@@ -15,7 +15,7 @@ LucyTop works without any model: the Dashboard, Connections, Rail, Logs (raw str
 | Lucy Claude panes (F4, F8 right column) | interactive Claude Code with LucyTop's MCP tools | Claude Code | stays Claude Code in plan 19; a provider switch for this role comes with plan 20 |
 | Plain Claude Code access (`--claude-access on`) | your own Claude Code sessions read LucyTop's state (brief, summary, changes) | Claude Code | unchanged |
 
-Masked text only ever leaves the machine: secrets are redacted (`lucy_secrets`) before any text is sent, and the gateway will cap each payload by its profile's byte limits.
+Lazy Terminal and the log summary send masked text: secrets are redacted (`lucy_secrets`) before it is sent, and the gateway will cap each payload by its profile's byte limits. The Lucy Claude panes are interactive Claude Code sessions: what Claude Code reads there (files, command output) goes to Anthropic as Claude Code sends it, unmasked by LucyTop.
 
 ## What the installer detects
 
@@ -84,5 +84,5 @@ When a provider is missing or lacks a capability a profile needs, the gateway tr
 ## Privacy
 
 - **Local models keep the data on this machine** (Ollama, LM Studio, llama.cpp, vLLM on `127.0.0.1`).
-- **Cloud providers** (Claude, Codex, Gemini) receive only masked text: LucyTop redacts secrets before sending, and the model never runs anything itself (Lazy's checks are an allowlist in code; commands run only when you press Enter).
+- **Cloud providers** (Claude, Codex, Gemini): Lazy's and the log summary's requests are masked (LucyTop redacts secrets before sending) and the model never runs anything itself (Lazy's checks are an allowlist in code; commands run only when you press Enter). The Lucy Claude panes are Claude Code itself and are not masked by LucyTop.
 - Credentials stay with each provider's own CLI or your environment; LucyTop never reads, stores or sends them, and the installer's detection sends none.
