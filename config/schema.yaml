@@ -42,6 +42,10 @@
 "lucytop.yaml:store.pass_seconds": {"type": "int", "min": 1, "max": 600, "desc": "Most seconds one retention pass works; the rest waits for the next pass", "apply": "live"}
 "lucytop.yaml:store.check_seconds": {"type": "int", "min": 5, "max": 86400, "desc": "Seconds between the collector's size checks; over max_mb starts a pass early", "apply": "live"}
 "lucytop.yaml:store.checkpoint_ms": {"type": "int", "min": 10, "max": 60000, "desc": "Most milliseconds the WAL checkpoint after an eviction waits on readers", "apply": "live"}
+"lucytop.yaml:store.lazy_days": {"type": "int", "min": 1, "max": 36500, "desc": "Days Lazy's baseline requests and catalog examples are kept (the newest lazy_keep always stay)", "apply": "live"}
+"lucytop.yaml:store.lazy_keep": {"type": "int", "min": 1000, "max": 10000000, "desc": "Newest Lazy requests and examples never pruned (Lazy's optimizer reads the newest 1000)", "apply": "live"}
+"lucytop.yaml:store.lazy_max_mb": {"type": "int", "min": 16, "max": 1048576, "desc": "Cap on each Lazy database's used size in MB; over it the oldest go, unreferenced first", "apply": "live"}
+"lucytop.yaml:store.data_max_mb": {"type": "int", "min": 64, "max": 1048576, "desc": "Display ceiling for the whole data folder in MB: Control warns over it, nothing is deleted for it", "apply": "live"}
 "lucytop.yaml:history.max_changes_per_write": {"type": "int", "min": 1, "max": 10000, "desc": "Most change rows one reading records; the rest become one N more row", "apply": "live"}
 "lucytop.yaml:history.events_keep": {"type": "int", "min": 100, "max": 10000000, "desc": "Newest events kept in the events table", "apply": "live"}
 "lucytop.yaml:history.rollup": {"type": "strlist", "max_length": 100, "desc": "Metric jobs whose rows are rolled up per minute (min/avg/max); per-process jobs would grow a series per pid", "apply": "restart"}

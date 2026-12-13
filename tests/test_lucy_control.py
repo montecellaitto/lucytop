@@ -1283,13 +1283,52 @@ def test_store_row_shows_budget():
              "budget": {"used": 256*mb, "max": 2048*mb, "full": False, "last": {"at": 700.0},
                         "evicted": {"at": 820.0, "rows": {"history": 120, "events": 4}},
                         "top": [("history", 200*mb), ("metrics", 30*mb), ("changes", 5*mb)]}}
-    line = ctl.manage_lines(extra, 400, now=1000.0)[1]
+    line = " ".join(ctl.manage_lines(extra, 400, now=1000.0)[1:-1])
     assert line.startswith("Store      300.0 MB file · used 256/2048 MB")
     assert "history 200 MB · metrics 30 MB · changes 5.0 MB" in line
     assert "pass 5m ago" in line and "evicted 3m ago: history 120 · events 4" in line
     extra["budget"].update(full=True, top=None, counts={"history": 3, "changes": 4, "metrics": 5})
-    line = ctl.manage_lines(extra, 400, now=1000.0)[1]
-    assert "FULL: history and rollups paused" in line and "history 3 rows · changes 4 rows · metrics 5 rows" in line
+    line = " ".join(ctl.manage_lines(extra, 400, now=1000.0)[1:-1])
+    assert "FULL" in line and "history 3 rows · changes 4 rows · metrics 5 rows" in line
+
+
+def test_store_rows_fit_the_real_pane_width():
+    """The Services pane is 69 columns in the default layout: used/max, FULL, the biggest tables, the pass age, the last
+    eviction and the data folder total all stay visible (the Store row wraps onto its own lines)."""
+    mb = 1024*1024
+    extra = {"summary": {"built": None, "chars": 0, "budget": 1500}, "size": 2048*mb, "access": {"cli": True},
+             "budget": {"used": 2048*mb, "max": 2048*mb, "full": True, "last": {"at": 700.0},
+                        "evicted": {"at": 820.0, "rows": {"history": 120, "events": 4}},
+                        "top": [("history", 1900*mb), ("metrics", 80*mb), ("changes", 30*mb)],
+                        "data": {"total": 2200*mb, "max": 3072*mb, "baseline": 12*mb, "catalog": 3*mb}}}
+    lines = ctl.manage_lines(extra, 67, now=1000.0)   # the pane's 69 columns less the "▶ " marker
+    text = "\n".join(lines)
+    assert all(len(l) <= 67 for l in lines)
+    for part in ("used 2048/2048 MB", "FULL", "history 1.9 GB", "metrics 80 MB", "changes 30 MB", "pass 5m ago",
+                 "evicted 3m ago: history 120 · events 4", "data 2.1/3.0 GB", "baseline 12 MB", "catalog 3.0 MB"):
+        assert part in text, part
+    assert "…" not in text
+    assert lines[0].startswith("Summary") and lines[-1].startswith("Claude Code access")
+    extra["budget"]["data"]["total"] = 3500*mb
+    assert "over store.data_max_mb" in "\n".join(ctl.manage_lines(extra, 67, now=1000.0))
+
+
+def test_services_selection_marks_each_row(monkeypatch):
+    c = services_pane(monkeypatch)
+    for row, label in enumerate(ctl.MANAGED):
+        c.row = row
+        marked = [t for t, s in c.render(40, 69) if t.startswith("▶ ")]
+        assert len(marked) == 1
+        assert marked[0][2:].startswith({"collector": "Collector", "summary": "Summary", "store": "Store", "access": "Claude Code access"}[label])
+
+
+def test_data_folder_total(monkeypatch):
+    with lucy_store.connect():
+        pass
+    (lucy_config.data_dir()/"other.txt").write_text("x"*5000)
+    got = ctl.store_budget()["data"]
+    assert got["total"] >= lucy_store.path().stat().st_size+5000
+    assert got["max"] == 3072*1024*1024
 
 
 def test_compact_confirms(monkeypatch):

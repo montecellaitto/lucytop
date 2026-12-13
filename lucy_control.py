@@ -170,25 +170,47 @@ def size_text(size):
 
 def mb_text(size):
     v=size/1048576
-    return size_text(size) if v<1 else f"{v:.0f} MB" if v>=10 else f"{v:.1f} MB"
+    return size_text(size) if v<1 or v>=1024 else f"{v:.0f} MB" if v>=10 else f"{v:.1f} MB"
 
 
-def budget_text(b,now):
-    """The Store row past the file size: used/max, FULL, the biggest tables (row counts without dbstat), the last
-    retention pass and the last eviction."""
+def budget_groups(size,b,now):
+    """The Store row's parts in groups, each group starting its own line: the file and used/max (FULL), the biggest tables
+    (row counts without dbstat), the last pass and eviction, and the data folder total against store.data_max_mb."""
     num=lambda v:f"{v:.0f}" if v>=10 else f"{v:.1f}"
-    parts=[f"used {num(b['used']/1048576)}/{num(b['max']/1048576)} MB"]
-    if b.get("full"):
-        parts.append("FULL: history and rollups paused")
+    groups=[[f"{size_text(size)} file",f"used {num(b['used']/1048576)}/{num(b['max']/1048576)} MB"]+(["FULL: latest only"] if b.get("full") else [])]
     if b.get("top"):
-        parts.append(" · ".join(f"{t} {mb_text(n)}" for t,n in b["top"]))
+        groups.append([f"{t} {mb_text(n)}" for t,n in b["top"]])
     elif b.get("counts"):
-        parts.append(" · ".join(f"{t} {n} rows" for t,n in b["counts"].items()))
+        groups.append([f"{t} {n} rows" for t,n in b["counts"].items()])
     last,ev=b.get("last") or {},b.get("evicted") or {}
-    parts.append(f"pass {age_text(now-last['at']) if last.get('at') is not None else 'never'}"+(" ago" if last.get("at") is not None else ""))
+    timing=[f"pass {age_text(now-last['at'])} ago" if last.get("at") is not None else "pass never"]
     if ev.get("rows"):
-        parts.append(f"evicted {age_text(now-ev['at'])} ago: "+" · ".join(f"{t} {n}" for t,n in ev["rows"].items()))
-    return " · ".join(parts)
+        rows=[f"{t} {n}" for t,n in ev["rows"].items()]
+        timing+=[f"evicted {age_text(now-ev['at'])} ago: {rows[0]}"]+rows[1:]
+    groups.append(timing)
+    d=b.get("data")
+    if d:
+        unit,div=("GB",1073741824) if d["max"]>=1073741824 else ("MB",1048576)
+        groups.append([f"data {num(d['total']/div)}/{num(d['max']/div)} {unit}"]+[f"{k} {mb_text(d[k])}" for k in ("baseline","catalog") if d.get(k)]
+                      +(["over store.data_max_mb"] if d["total"]>d["max"] else []))
+    return groups
+
+
+def wrap_parts(label,groups,width):
+    """Pack " · "-joined parts into lines of width: the first line starts with label, the rest are indented to it; each
+    group starts a new line, and a part that does not fit moves to the next one."""
+    pad=" "*len(label)
+    out=[]
+    for group in groups:
+        line=""
+        for part in group:
+            if line and len((pad if out or line else label)+line+" · "+part)>width:
+                out.append(line)
+                line=part
+            else:
+                line=f"{line} · {part}" if line else part
+        out.append(line)
+    return [lucy_layout.fit((label if i==0 else pad)+line,width) for i,line in enumerate(out)]
 
 
 def access_state(status):
@@ -217,17 +239,19 @@ def manage_lines(extra,width,now=None):
         summary=(f"core {s['chars']} chars ~{tokens}/{s['budget']} tokens"+(" · over budget" if tokens>s["budget"] else "")
                  +f" · built {age_text(now-s['built'])} ago")
     if size is UNSEEN:
-        store="checking…"
+        store=[["checking…"]]
     elif bad(size):
-        store=f"unavailable: {size['error']}"
+        store=[[f"unavailable: {size['error']}"]]
     elif size is None:
-        store="not created yet"
+        store=[["not created yet"]]
+    elif bad(b) or b is None:
+        store=[[size_text(size),f"budget unavailable: {b['error']}" if b else "checking the budget…"]]
     else:
-        store=size_text(size)+(f" · budget unavailable: {b['error']}" if bad(b) else " · checking the budget…" if b is None
-                               else " file · "+budget_text(b,now))
+        store=budget_groups(size,b,now)
     access=extra.get("access")
     access=f"unavailable: {access['error']}" if bad(access) else access_state(access)
-    return [lucy_layout.fit(line,width) for line in (f"Summary    {summary}",f"Store      {store}",f"Claude Code access  {access}")]
+    return ([lucy_layout.fit(f"Summary    {summary}",width)]+wrap_parts("Store      ",store,width)
+            +[lucy_layout.fit(f"Claude Code access  {access}",width)])
 
 
 def prompt_lines(name,layers,mode,width):
@@ -1257,8 +1281,9 @@ class Control:
         s=self.snap
         lines=services_lines(s["status"],s["readings"],s["watched"],width,s["jobs"],s["metric"],s["floor"])
         # Collector, Service, then the Summary, Store and Claude Code access rows, then Jobs; ▶ marks the selected row
-        head=lines[:2]+manage_lines(self.extra,width)
-        at={"collector":0,"summary":2,"store":3,"access":4}[MANAGED[self.row]]
+        head=lines[:2]+manage_lines(self.extra,width-2)   # the Store row may take several lines; ▶ marks its first
+        label={"collector":"Collector","summary":"Summary","store":"Store","access":"Claude Code access"}[MANAGED[self.row]]
+        at=next((i for i,line in enumerate(head) if line.startswith(label)),0)
         head=[lucy_layout.fit(("▶ " if i==at else "  ")+line,width) for i,line in enumerate(head)]+lines[2:3]
         jobs=lines[3:]
         self.rows=room
@@ -1451,7 +1476,27 @@ def store_budget():
             out["top"]=sorted(tables.items(),key=lambda kv:-kv[1])[:3]
         else:
             out["counts"]={t:db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("history","changes","metrics")}
+    out["data"]=data_total()
     return out
+
+
+def data_total():
+    """The data folder's bytes on disk (state, Lazy's baseline and catalog databases with their WAL, logs, conversations,
+    every other file; links not followed) against store.data_max_mb, a display ceiling only: nothing is deleted for it."""
+    folder=lucy_config.data_dir()
+    total,lazy=0,{}
+    for root,dirs,files in os.walk(folder):
+        for name in files:
+            try:
+                size=os.lstat(os.path.join(root,name)).st_size
+            except OSError:
+                continue
+            total+=size
+            if root==str(folder):
+                for db in ("baseline","catalog"):
+                    if name.startswith(f"{db}.sqlite3"):
+                        lazy[db]=lazy.get(db,0)+size
+    return {"total":total,"max":int(float(lucy_config.get("store.data_max_mb"))*1048576),**lazy}
 
 
 def load_rows(check=True):
@@ -1476,11 +1521,16 @@ def _rebuild():
 
 def _prune():
     """The collector's retention + budget pass, run now on the pool."""
+    import lazy_baseline
+    now=time.time()
     with lucy_store.connect() as db:
-        gone=lucy_store.prune(db,time.time(),source="control")
+        gone=lucy_store.prune(db,now,source="control")
+    lazy=lazy_baseline.prune(now)   # Lazy's baseline and catalog databases, as the collector's pass does
     text="Pruned "+" · ".join(f"{t} {n}" for t,n in gone.items() if isinstance(n,int) and not isinstance(n,bool) and t!="used")
     if gone.get("evicted"):
         text+=" · evicted "+" · ".join(f"{t} {n}" for t,n in gone["evicted"].items())
+    for name,got in lazy.items():
+        text+=f" · lazy {name} {got['deleted']+got['evicted']}"
     return text+(" · store full: history and rollups paused" if gone.get("full") else "")
 
 

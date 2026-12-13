@@ -153,6 +153,10 @@ store:                        # global size budget of state.sqlite3 (used pages,
   pass_seconds: 10            # most seconds one retention pass works; the rest waits for the next pass
   check_seconds: 60           # seconds between the collector's cheap size checks; over max_mb starts a pass early
   checkpoint_ms: 500          # most milliseconds the WAL checkpoint after an eviction waits on readers
+  lazy_days: 180              # Lazy's baseline.sqlite3 requests (with stages, comments) and catalog.sqlite3 examples (with advice) older than this go; the newest lazy_keep always stay
+  lazy_keep: 1000             # newest Lazy requests and examples never pruned (Lazy's optimizer reads the newest 1000)
+  lazy_max_mb: 256            # cap on each Lazy database's used size; over it the oldest go to target_pct, unreferenced ones (no comment or advice) first
+  data_max_mb: 3072           # display ceiling for the whole data folder (state, Lazy databases, logs, conversations): Control warns over it, nothing is deleted for it
 summary:                      # the state summary built from the store (spec: config/summary_spec.yaml; personal copy in <data folder>/knowledge/)
   core_tokens: 1500           # budget of the always-loaded core, in tokens (estimated as characters / 4)
   min_rebuild_seconds: 10     # least seconds between two rebuilds; the collector rebuilds only after state changes, never on a timer

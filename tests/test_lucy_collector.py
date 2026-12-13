@@ -412,6 +412,70 @@ class CollectorTests(unittest.TestCase):
         lines = [l for l in err.getvalue().splitlines() if "evicted" in l]
         self.assertEqual(lines, ["collector: store over its size budget, evicted history 7 · events 2"])
 
+    def full_collector(self, cap):
+        """A collector whose first pass found the store over cap (a big latest row, nothing evictable)."""
+        c = self.make({"storage": (lambda: [("Disk", str(self.clock.t))], 2)})
+        self.want("storage")
+        with store.connect() as db:
+            db.execute("INSERT INTO latest VALUES(?, 'big', 0, 0, ?, NULL, NULL, 'collector')", (HOST, "y"*400000))
+            db.commit()
+        c.step()
+        c.pruning.result(timeout=10)
+        self.clock.t = 1
+        c.step()
+        self.assertTrue(c.full)
+        return c
+
+    def history_rows(self):
+        with store.connect() as db:
+            return db.execute("SELECT COUNT(*) FROM history WHERE job='storage'").fetchone()[0]
+
+    def test_raising_max_mb_clears_full_within_one_check(self):
+        import contextlib
+        import io
+        real, cap = lucy_config.get, {"store.max_mb": 0.05}
+        with patch.object(lucy_config, "get", lambda k, *a: cap[k] if k in cap else real(k, *a)), contextlib.redirect_stderr(io.StringIO()):
+            c = self.full_collector(cap)
+            cap["store.max_mb"] = 64
+            self.clock.t = float(lucy_config.get("store.check_seconds"))+2
+            before = self.history_rows()
+            c.step()
+            self.assertFalse(c.full)
+            if c.pruning is not None:
+                c.pruning.result(timeout=10)
+            self.clock.t += 3
+            c.step()
+            self.assertGreater(self.history_rows(), before)
+            with store.connect() as db:
+                self.assertFalse(store.paused(db))  # the pass started by the check refreshed the flag Control shows
+
+    def test_control_prune_that_frees_space_resumes_within_one_check(self):
+        import contextlib
+        import io
+        real, cap = lucy_config.get, {"store.max_mb": 0.3}   # above an empty store, below one with the big row
+        with patch.object(lucy_config, "get", lambda k, *a: cap[k] if k in cap else real(k, *a)), contextlib.redirect_stderr(io.StringIO()):
+            c = self.full_collector(cap)
+            with store.connect() as db:  # the owner makes room, then Control p runs the pass
+                db.execute("DELETE FROM latest WHERE job='big'")
+                db.commit()
+                self.assertFalse(store.prune(db, self.clock.t, source="control")["full"])
+            self.clock.t = float(lucy_config.get("store.check_seconds"))+2
+            before = self.history_rows()
+            c.step()
+            self.assertFalse(c.full)
+            self.clock.t += 3
+            c.step()
+            self.assertGreater(self.history_rows(), before)
+
+    def test_pass_prunes_lazy_databases(self):
+        import lazy_baseline
+        c = self.make({})
+        with patch.object(lazy_baseline, "prune", return_value={"catalog": {"deleted": 0, "evicted": 4, "used": 1}}) as lazy:
+            c.step()
+            got = c.pruning.result(timeout=10)
+        self.assertEqual(lazy.call_count, 1)
+        self.assertEqual(got["lazy"]["catalog"]["evicted"], 4)
+
     def test_budget_stops_history_when_nothing_evictable(self):
         """Over store.max_mb with nothing left to evict: latest is still written, history and rollups are not."""
         import contextlib

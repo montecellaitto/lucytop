@@ -243,18 +243,27 @@ class Collector:
         due = now >= self.last_prune+float(lucy_config.get("history.prune_seconds"))
         if not due and now >= self.last_check+float(lucy_config.get("store.check_seconds")):
             self.last_check = now
-            due = store.used_bytes(db) > float(lucy_config.get("store.max_mb"))*store.MB
+            over = store.used_bytes(db) > float(lucy_config.get("store.max_mb"))*store.MB
+            if self.full and (not over or not store.paused(db)):
+                # store.max_mb raised, or a Control pass made room: resume now; the pass started here refreshes the flag
+                self.full = False
+                print("collector: store back under its size budget, history and rollups resume", file=sys.stderr, flush=True)
+                due = True
+            due = due or over
         if due:
             self.last_prune = self.last_check = now
             self.pruning = self.pool.submit(self._pass, now, store.path())
 
     @staticmethod
     def _pass(now, file):
-        """file is fixed when the pass is started (HOME may change meanwhile); a store that is gone is not recreated."""
+        """file is fixed when the pass is started (HOME may change meanwhile); a store that is gone is not recreated.
+        Lazy's baseline and catalog databases in the same folder are pruned after it (lazy_baseline.prune)."""
         if not file.exists():
             return {}
         with closing(store.open_db(file)) as db:
-            return store.prune(db, now)
+            got = store.prune(db, now)
+        import lazy_baseline
+        return {**got, "lazy": lazy_baseline.prune(now, file.parent)}
 
     def _pass_done(self):
         """Take a finished pass: one collector.log line when it evicted (or the store became full), and the full flag."""
@@ -267,8 +276,9 @@ class Collector:
         got, was = task.result() or {}, self.full
         self.full = bool(got.get("full"))
         paused = "nothing left to evict: history and rollups paused"
-        if got.get("evicted"):
-            print("collector: store over its size budget, evicted "+" · ".join(f"{t} {n}" for t, n in got["evicted"].items())
+        evicted = {**got.get("evicted", {}), **{f"lazy {k}": v["evicted"] for k, v in (got.get("lazy") or {}).items() if v.get("evicted")}}
+        if evicted:
+            print("collector: store over its size budget, evicted "+" · ".join(f"{t} {n}" for t, n in evicted.items())
                   + (f"; {paused}" if self.full else ""), file=sys.stderr, flush=True)
         elif self.full and not was:
             print(f"collector: store over store.max_mb, {paused}", file=sys.stderr, flush=True)

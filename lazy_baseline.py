@@ -180,3 +180,77 @@ def report(session,action,comment=""):
         lines.append(f"Claude calls {r['calls']}  Retries {r['retries']}  Bytes in/out {r['input_bytes']}/{r['output_bytes']}")
         lines.extend("Comment  "+c[0] for c in db.execute("SELECT comment FROM comments WHERE request_id=?",(r['id'],)))
         return "\n".join(lines)
+
+
+# Retention for Lazy's two databases, run by the collector's retention pass (and Control's Store p), never by Lazy.
+# (parent table, its time column and format, child tables keyed by the parent id, the child that marks a row as referenced)
+LAZY_DBS={"baseline":("requests","started","iso",(("stages","request_id"),("comments","request_id")),"comments"),
+          "catalog":("examples","created","sql",(("advice","id"),),"advice")}
+
+
+def _stamp(t,kind):
+    return datetime.fromtimestamp(t,timezone.utc).isoformat(timespec="milliseconds") if kind=="iso" \
+        else time.strftime("%Y-%m-%d %H:%M:%S",time.gmtime(t))
+
+
+def _used(db):
+    return (db.execute("PRAGMA page_count").fetchone()[0]-db.execute("PRAGMA freelist_count").fetchone()[0])*db.execute("PRAGMA page_size").fetchone()[0]
+
+
+def _drop(db,parent,children,where,args,batch):
+    """Delete one batch (oldest first) of parent rows matching where, with their child rows, in one short transaction."""
+    with db:
+        ids=[r[0] for r in db.execute(f"SELECT id FROM {parent} WHERE {where} ORDER BY rowid LIMIT ?",(*args,batch))]
+        if ids:
+            marks=",".join("?"*len(ids))
+            for table,key in children:
+                db.execute(f"DELETE FROM {table} WHERE {key} IN ({marks})",ids)
+            db.execute(f"DELETE FROM {parent} WHERE id IN ({marks})",ids)
+    return len(ids)
+
+
+def prune(now,folder=None,deadline=None):
+    """Age and size retention for baseline.sqlite3 and catalog.sqlite3 (only files that exist; never created here).
+    Rows older than store.lazy_days go with their stages/comments/advice; over store.lazy_max_mb (used pages) the oldest
+    go down to store.target_pct, unreferenced ones (no comment, no advice) before referenced ones. The newest
+    store.lazy_keep requests and examples always stay (lazy_optimize reads the newest 1000), and so does every other
+    table (optimization guidance, matches). Bounded batches of store.evict_batch, each its own short transaction, until
+    deadline (time.monotonic). Returns {name: {deleted, evicted, used}}."""
+    folder=Path(folder) if folder else database().parent
+    days,keep=float(lucy_config.get("store.lazy_days")),int(lucy_config.get("store.lazy_keep"))
+    cap=float(lucy_config.get("store.lazy_max_mb"))*1024*1024
+    target=cap*float(lucy_config.get("store.target_pct"))/100
+    batch=max(1,int(lucy_config.get("store.evict_batch")))
+    deadline=time.monotonic()+float(lucy_config.get("store.pass_seconds")) if deadline is None else deadline
+    out={}
+    for name,(parent,column,kind,children,ref) in LAZY_DBS.items():
+        path=folder/f"{name}.sqlite3"
+        if not path.exists() or path.is_symlink():
+            continue
+        with closing(sqlite3.connect(path,timeout=float(lucy_config.get("collector.busy_timeout_ms"))/1000)) as db:
+            if db.execute("SELECT COUNT(*) FROM sqlite_master WHERE name=?",(parent,)).fetchone()[0]==0:
+                continue
+            young=f"rowid IN (SELECT rowid FROM {parent} ORDER BY rowid DESC LIMIT ?)"   # the newest lazy_keep: never removed
+            deleted=evicted=0
+            while True:
+                n=_drop(db,parent,children,f"{column}<? AND NOT {young}",(_stamp(now-days*86400,kind),keep),batch)
+                deleted+=n
+                if n<batch or time.monotonic()>=deadline:
+                    break
+            with db:   # child rows whose parent is gone (stages and comments always have one; advice older than the cut)
+                for table,key in children:
+                    extra=" AND created<?" if table=="advice" else ""
+                    db.execute(f"DELETE FROM {table} WHERE {key} NOT IN (SELECT id FROM {parent}){extra}",
+                               (_stamp(now-days*86400,kind),) if extra else ())
+            if _used(db)>cap:   # over the cap: down to the target, unreferenced rows first
+                for referenced in (False,True):
+                    mark=f"id {'IN' if referenced else 'NOT IN'} (SELECT {dict(children)[ref]} FROM {ref})"
+                    while _used(db)>target:
+                        n=_drop(db,parent,children,f"{mark} AND NOT {young}",(keep,),batch)
+                        evicted+=n
+                        if n<batch or time.monotonic()>=deadline:
+                            break
+                    if _used(db)<=target or time.monotonic()>=deadline:
+                        break
+            out[name]={"deleted":deleted,"evicted":evicted,"used":_used(db)}
+    return out

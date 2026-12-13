@@ -214,7 +214,9 @@ command for anything the summary answers.
   minute rows fold to hourly after `metrics_minute_days`, to daily after `metrics_hourly_days` (`--metrics` then shows one row per
   hour or day). Size cap: `store.max_mb` (2048) of used pages; over it the collector evicts `store.evict_order` down to
   `target_pct`, logs one "store over its size budget, evicted …" line and one `store.evicted` event. FULL in the Store row means
-  nothing was left to evict: latest only until room is found (raise `store.max_mb` or prune). Control Services & Tasks, Store row:
+  nothing was left to evict: latest only until room is found; raise `store.max_mb` or make room and press `p`, and the
+  collector resumes within `store.check_seconds`. The same pass prunes Lazy's baseline and catalog databases (`store.lazy_*`);
+  the Store row's `data` line totals the whole data folder against `store.data_max_mb` (a warning only). Control Services & Tasks, Store row:
   `p` runs the retention pass now, `v` compacts the file (VACUUM; both confirm with `⚠`).
 
 ### Summary: rebuild, check, roll back
