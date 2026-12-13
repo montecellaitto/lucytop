@@ -23,8 +23,9 @@ def label():
     return value
 
 
-def argv(scope="service"):
-    return [sys.executable, str(REPO/"lucytop.py"), "--collector", "run", "--scope", scope]
+def argv(scope="service", python=None):
+    """python: the interpreter the service runs (the installer passes its private environment's)."""
+    return [python or sys.executable, str(REPO/"lucytop.py"), "--collector", "run", "--scope", scope]
 
 
 def _home():
@@ -93,6 +94,11 @@ def _file(platform):
     return _home()/".config/systemd/user"/f"{label()}.service"
 
 
+def unit_path(platform=sys.platform):
+    """The LaunchAgent plist or systemd user unit file for the current label."""
+    return _file(platform)
+
+
 def _domain():
     return f"gui/{os.getuid()}"
 
@@ -128,16 +134,17 @@ def _write(path, data):
     private(path)
 
 
-def install(run=None, platform=sys.platform):
+def install(run=None, platform=sys.platform, python=None):
     run = run or timed_run
     lucy_config.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
     path, log = _file(platform), log_path()
+    private(log)   # launchd/systemd append to it; created here it stays 0600 (they would create it 0644)
     if _mac(platform):
         _try(run, ["launchctl", "bootout", f"{_domain()}/{label()}"])  # re-install replaces a loaded copy
-        _write(path, launch_agent(label(), argv("service"), log))
+        _write(path, launch_agent(label(), argv("service", python), log))
         bad = _failure(_try(run, ["launchctl", "bootstrap", _domain(), str(path)]), "launchctl bootstrap")
     elif platform.startswith("linux"):
-        _write(path, systemd_unit(argv("service"), log).encode())
+        _write(path, systemd_unit(argv("service", python), log).encode())
         bad = (_failure(_try(run, ["systemctl", "--user", "daemon-reload"]), "systemctl daemon-reload")
                or _failure(_try(run, ["systemctl", "--user", "enable", "--now", f"{label()}.service"]), "systemctl enable"))
     else:

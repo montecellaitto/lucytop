@@ -249,13 +249,21 @@ def thunderbolt_rows(data):
     return rows
 
 
+def sensor_target():
+    """Where the compiled LucySensors.swift helper lives (named by its source's mtime: a changed source builds anew);
+    None without the source. The installer builds the same file ahead of the first launch."""
+    import lucytop.core.config as lucy_config
+    source=lucy_config.NATIVE/"LucySensors.swift"
+    return lucy_config.bin_dir()/f"lucy-sensors-{int(source.stat().st_mtime)}" if source.exists() else None
+
+
 def sensor_helper():
     """Path of the compiled LucySensors.swift helper (macOS), built once per source change; None if unavailable."""
     import lucytop.core.config as lucy_config
     if not hasattr(sensor_helper,"path"):
         source=lucy_config.NATIVE/"LucySensors.swift"
         cache=lucy_config.bin_dir()
-        target=cache/f"lucy-sensors-{int(source.stat().st_mtime)}" if source.exists() else None
+        target=sensor_target()
         sensor_helper.path=None
         if target and target.exists():
             sensor_helper.path=str(target)

@@ -1,0 +1,728 @@
+"""lucytop.py --install | --upgrade | --uninstall: put LucyTop in place for this user, keep it current, take it away.
+
+Every step is idempotent and prints one line: ✓ nothing to change, → changed (with --check: would change), ✗ failed.
+Nothing here ever runs sudo: everything written lives in the user's home (data folder, private environment,
+~/.local/bin links, LaunchAgent or systemd user unit). A package manager, a download, launchctl/systemctl or
+--claude-access on run only after the owner's yes (--yes accepts the defaults, and the default for Claude Code access
+is no). System package lines (apt, dnf, pacman, zypper) and `loginctl enable-linger` are printed, never run.
+What install did is recorded in <data folder>/install.json, so --upgrade and --uninstall undo exactly that.
+See docs/design/22_Proposal_Install.md."""
+import concurrent.futures
+import hashlib
+import json
+import os
+import platform as _platform
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+import urllib.request
+from contextlib import closing
+from pathlib import Path
+
+import lucytop.core.config as lucy_config
+
+REPO = lucy_config.ROOT
+INSTALL_SH = REPO/"install.sh"
+OK, CHANGED, FAILED = "✓", "→", "✗"
+SWIFT = ("LucySensors.swift", "LucyApps.swift")
+DATA = "config/data/install.yaml"
+PROVIDERS = "config/data/llm_providers.yaml"
+
+
+def setting(key):
+    return lucy_config.get("install."+key)
+
+
+def record_path():
+    return lucy_config.data_dir()/"install.json"
+
+
+def read_record():
+    try:
+        data = json.loads(record_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _bounded(argv, timeout=None, env=None, **_):
+    """subprocess.run that never raises: 127 when the program is missing, 124 when it ran past timeout."""
+    try:
+        return subprocess.run([str(a) for a in argv], capture_output=True, text=True, errors="replace",
+                              timeout=timeout or float(setting("verify_timeout")), env=env, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        got = subprocess.CompletedProcess(argv, 124, "", f"{Path(str(argv[0])).name} timed out")
+        got.timed_out = True
+        return got
+    except OSError as exc:
+        return subprocess.CompletedProcess(argv, 127, "", str(exc))
+
+
+TERMINAL = object()   # Ctx(answer=TERMINAL): ask on the terminal when there is one
+
+
+class Ctx:
+    """One installer run: platform, answers, output and the command runner (tests pass fakes)."""
+
+    def __init__(self, yes=False, check=False, platform=None, run=None, out=None, answer=TERMINAL, wait=None):
+        """answer: how to ask the owner (TERMINAL: input() when stdin is a terminal; None: nobody to ask)."""
+        self.yes, self.check = yes, check
+        self.platform = lucy_config_platform(platform)
+        self.run = run or _bounded
+        self.out = out or (lambda line: print(line, flush=True))
+        self.answer = (_input if sys.stdin and sys.stdin.isatty() else None) if answer is TERMINAL else answer
+        self.wait = float(setting("heartbeat_wait")) if wait is None else wait
+        self.failed = False
+
+    @property
+    def mac(self):
+        return self.platform == "darwin"
+
+    def ask(self, question, default):
+        """The owner's yes or no. --check never acts; --yes takes the default; no terminal and no --yes is no."""
+        if self.check:
+            return False
+        if self.yes:
+            return default
+        if self.answer is None:
+            return False
+        reply = (self.answer(f"  {question} [{'Y/n' if default else 'y/N'}] ") or "").strip().lower()
+        return default if not reply else reply in ("y", "yes")
+
+    def line(self, mark, text, *more):
+        self.failed = self.failed or mark == FAILED
+        self.out(f"{mark} {text}")
+        for extra in more:
+            self.out(f"    {extra}")
+
+
+def lucy_config_platform(platform):
+    import lucytop.core.python as lucy_python
+    return lucy_python.platform_key(platform or sys.platform)
+
+
+def _input(prompt):
+    try:
+        return input(prompt)
+    except EOFError:
+        return ""
+
+
+def table():
+    return lucy_config.load(DATA)
+
+
+# Versions ------------------------------------------------------------------------------------------------------------
+
+def package_version():
+    try:
+        return tomllib.loads((REPO/"pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    except (OSError, KeyError, ValueError):
+        return "?"
+
+
+def dependencies():
+    try:
+        return list(tomllib.loads((REPO/"pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"])
+    except (OSError, KeyError, ValueError):
+        return []
+
+
+def deps_hash():
+    return hashlib.sha256(json.dumps(sorted(dependencies())).encode()).hexdigest()[:16]
+
+
+def commit(run=None):
+    got = (run or _bounded)(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], timeout=float(setting("git_timeout")))
+    return got.stdout.strip() if got.returncode == 0 and got.stdout.strip() else None
+
+
+def checkout_version(run=None):
+    sha = commit(run)
+    return f"{package_version()} ({sha})" if sha else package_version()
+
+
+def source_hash(name):
+    try:
+        return hashlib.sha256((lucy_config.NATIVE/name).read_bytes()).hexdigest()[:16]
+    except OSError:
+        return None
+
+
+# Tools ---------------------------------------------------------------------------------------------------------------
+
+def managers(platform):
+    """Package managers found on PATH, in the configured order for this platform."""
+    data = table()
+    return [name for name in data["order"].get(platform, []) if shutil.which(name)]
+
+
+def brew_writable(ctx):
+    got = ctx.run(["brew", "--prefix"], timeout=float(setting("git_timeout")))
+    prefix = got.stdout.strip() if got.returncode == 0 else ""
+    return bool(prefix) and os.access(prefix, os.W_OK)
+
+
+def system_line(manager, tools):
+    entry = table()["managers"][manager]
+    return entry["install"].format(packages=" ".join(entry["packages"][t] for t in tools))
+
+
+def toolchain_url(platform=None, machine=None):
+    """The micromamba download for this machine (install.toolchain.url and .platforms), or None when there is none."""
+    plat = lucy_config_platform(platform)
+    machine = (machine or _platform.machine()).lower()
+    machine = {"amd64": "x86_64", "aarch64" if plat == "darwin" else "arm64": "arm64" if plat == "darwin" else "aarch64"}.get(machine, machine)
+    name = setting("toolchain.platforms").get(f"{plat}-{machine}")
+    return setting("toolchain.url").format(platform=name) if name else None
+
+
+def user_tools(ctx, tools):
+    """The user-space toolchain (no root): install.sh --user-tools downloads micromamba (checksum verified) into
+    <data folder>/tools and puts the packages from conda-forge into tools/env. Returns the env's bin folder or None."""
+    url = toolchain_url(ctx.platform)
+    if not url:
+        ctx.line(FAILED, f"no user-space toolchain for this machine ({ctx.platform} {_platform.machine()})")
+        return None
+    folder = lucy_config.tools_dir()
+    env = {**os.environ, "LUCYTOP_TOOLS_DIR": str(folder), "LUCYTOP_MICROMAMBA_URL": url,
+           "LUCYTOP_TOOL_PACKAGES": " ".join(setting("toolchain.packages")), "LUCYTOP_CHANNEL": str(setting("toolchain.channel"))}
+    got = ctx.run(["bash", INSTALL_SH, "--user-tools", "--yes"], timeout=float(setting("tool_timeout")), env=env)
+    if got.returncode != 0:
+        ctx.line(FAILED, "user-space toolchain failed", *(got.stderr or got.stdout or "").strip().splitlines()[-3:])
+        return None
+    return folder/"env"/"bin"
+
+
+def have_tmux():
+    return lucy_config.tmux() != "tmux" or bool(shutil.which("tmux"))
+
+
+# Steps ---------------------------------------------------------------------------------------------------------------
+
+def step_preflight(ctx, rec):
+    if ctx.platform not in ("darwin", "linux"):
+        ctx.line(FAILED, f"LucyTop runs on macOS and Linux, not {ctx.platform}")
+        return False
+    system = f"macOS {_platform.mac_ver()[0] or '?'}" if ctx.mac else f"Linux {_platform.release()}"
+    py = ".".join(map(str, sys.version_info[:3]))
+    found = {name: shutil.which(name) for name in ("swiftc", "claude")}
+    cols, rows = shutil.get_terminal_size((0, 0))
+    want = (int(setting("min_columns")), int(setting("min_rows")))
+    notes = [f"Python {py} ({sys.executable})", f"tmux: {lucy_config.tmux() if have_tmux() else 'missing'}"]
+    if ctx.mac:
+        notes.append("swiftc: " + (found["swiftc"] or "missing (sensors and the app list are reduced)"))
+    else:
+        notes += ["Swift helpers: skipped on Linux; reduced:"] + [f"  {r}" for r in table()["linux"]["reduced"]] + table()["linux"]["notes"]
+    notes.append("claude: " + (found["claude"] or "missing (Lazy's AI and Lucy Claude need it; see docs/llm-providers.md)"))
+    if cols and rows and (cols < want[0] or rows < want[1]):
+        notes.append(f"terminal {cols}x{rows}: LucyTop wants at least {want[0]}x{want[1]}")
+    mgrs = managers(ctx.platform)
+    notes.append("package managers: " + (", ".join(mgrs) if mgrs else "none found"))
+    ctx.line(OK, f"preflight: {system}", *notes)
+    return True
+
+
+def step_tools(ctx, rec):
+    """tmux: present, else brew (user-writable prefix), else the user-space toolchain, else the printed system line."""
+    if have_tmux():
+        ctx.line(OK, f"tmux {lucy_config.tmux()}")
+        return True
+    mgrs = managers(ctx.platform)
+    if ctx.check:
+        ctx.line(CHANGED, "would install tmux (Homebrew if writable, else the user-space toolchain; never sudo)")
+        return True
+    if "brew" in mgrs and brew_writable(ctx) and ctx.ask("Install tmux with Homebrew (brew install tmux)?", True):
+        got = ctx.run(["brew", "install", table()["managers"]["brew"]["packages"]["tmux"]], timeout=float(setting("tool_timeout")))
+        if got.returncode == 0 and have_tmux():
+            ctx.line(CHANGED, f"installed tmux with Homebrew: {lucy_config.tmux()}")
+            rec.setdefault("installed", {})["brew"] = sorted({*rec.get("installed", {}).get("brew", []), "tmux"})
+            return True
+        ctx.line(FAILED, "brew install tmux failed", *(got.stderr or "").strip().splitlines()[-2:])
+    url = toolchain_url(ctx.platform)
+    if url and ctx.ask(f"Download micromamba ({url}, checksum verified) into {lucy_config.tools_dir()} "
+                       f"and install {', '.join(setting('toolchain.packages'))} from {setting('toolchain.channel')} there (no root)?", True):
+        if user_tools(ctx, ["tmux"]) and have_tmux():
+            rec["tools"] = {"dir": str(lucy_config.tools_dir()), "tmux": lucy_config.tmux()}
+            ctx.line(CHANGED, f"user-space toolchain in {lucy_config.tools_dir()}: tmux {lucy_config.tmux()}")
+            return True
+    printed = [system_line(m, ["tmux"]) for m in mgrs if table()["managers"][m]["sudo"]]
+    ctx.line(FAILED, "tmux is required and was not installed; nothing else was changed",
+             *([f"run it yourself (the installer never uses sudo): {line}" for line in printed]
+               or ["install tmux, or rerun ./install.sh and accept the user-space toolchain"]))
+    return False
+
+
+def step_data(ctx, rec):
+    folder = lucy_config.data_dir()
+    loose = [p for p in (folder.iterdir() if folder.is_dir() else []) if p.is_file() and not p.is_symlink() and p.stat().st_mode & 0o077]
+    fine = folder.is_dir() and not folder.stat().st_mode & 0o077 and not loose
+    if fine:
+        ctx.line(OK, f"data folder {folder}")
+    elif ctx.check:
+        ctx.line(CHANGED, f"would create or tighten {folder} (0700, files 0600)")
+    else:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(folder, 0o700)
+        for p in loose:
+            os.chmod(p, 0o600)
+        ctx.line(CHANGED, f"data folder {folder} (0700, files 0600)")
+    return True
+
+
+def base_python():
+    """The interpreter a new private environment is built on: the user-space toolchain's when the installer put one
+    in place, else the base of the running one (never a temporary bootstrap environment)."""
+    local = lucy_config.tools_dir()/"env"/"bin"/"python3"
+    if os.access(local, os.X_OK):
+        return str(local)
+    return getattr(sys, "_base_executable", None) or sys.executable
+
+
+def venv_ok(ctx, python):
+    got = ctx.run([python, "-c", "import " + ", ".join(setting("modules"))], timeout=float(setting("verify_timeout")))
+    return got.returncode == 0
+
+
+def pip_install(ctx, python):
+    return ctx.run([python, "-m", "pip", "install", "--disable-pip-version-check", "-q", *dependencies()],
+                   timeout=float(setting("pip_timeout")))
+
+
+def step_venv(ctx, rec):
+    venv = lucy_config.venv_dir()
+    import lucytop.core.python as lucy_python
+    python = lucy_python.venv_python(str(venv))
+    exists = os.path.exists(python)
+    current = exists and rec.get("deps") == deps_hash() and venv_ok(ctx, python)
+    if current:
+        ctx.line(OK, f"private environment {venv}")
+        return True
+    if ctx.check:
+        ctx.line(CHANGED, f"would {'refresh' if exists else 'create'} the private environment {venv} ({', '.join(dependencies())})")
+        return True
+    if not exists:
+        got = ctx.run([base_python(), "-m", "venv", venv], timeout=float(setting("venv_timeout")))
+        if got.returncode != 0 or not os.path.exists(python):
+            ctx.line(FAILED, f"could not create {venv}", *(got.stderr or "").strip().splitlines()[-2:])
+            return False
+        rec["venv"] = str(venv)
+    got = pip_install(ctx, python)
+    if got.returncode != 0 or not venv_ok(ctx, python):
+        ctx.line(FAILED, f"installing {', '.join(dependencies())} into {venv} failed", *(got.stderr or "").strip().splitlines()[-3:])
+        return False
+    rec.setdefault("venv", str(venv))
+    rec["deps"] = deps_hash()
+    ctx.line(CHANGED, f"private environment {venv} ({', '.join(dependencies())})")
+    return True
+
+
+def bin_dir():
+    return Path(os.path.expanduser(str(setting("bin_dir"))))
+
+
+def links():
+    """{link path: checkout front door} for install.commands."""
+    return {bin_dir()/name: REPO/target for name, target in setting("commands").items()}
+
+
+def _points_at(link, target):
+    return link.is_symlink() and os.path.realpath(link) == os.path.realpath(target)
+
+
+def step_commands(ctx, rec):
+    made = []
+    for link, target in links().items():
+        if _points_at(link, target):
+            ctx.line(OK, f"command {link} -> {target}")
+        elif ctx.check:
+            ctx.line(CHANGED, f"would link {link} -> {target}" + (f" (replacing {os.path.realpath(link)})" if link.exists() or link.is_symlink() else ""))
+        else:
+            if link.exists() or link.is_symlink():
+                if link.is_dir() and not link.is_symlink():
+                    ctx.line(FAILED, f"{link} is a folder; not replaced")
+                    continue
+                if not ctx.ask(f"Replace {link} (now {os.path.realpath(link)}) with a link to {target}?", True):
+                    ctx.line(OK, f"kept {link} (your choice)")
+                    continue
+                link.unlink()
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(target)
+            made.append(str(link))
+            ctx.line(CHANGED, f"command {link} -> {target}")
+    if made:
+        rec["links"] = sorted({*rec.get("links", []), *made})
+    if str(bin_dir()) not in os.environ.get("PATH", "").split(os.pathsep):
+        ctx.out(f"    {bin_dir()} is not on PATH; add this line to your shell profile: "
+                + table()["path_line"].format(bin_dir=str(bin_dir()).replace(os.path.expanduser("~"), "$HOME", 1)))
+    return True
+
+
+def sensor_target():
+    import lucytop.jobs.connections as lucy_connections
+    return lucy_connections.sensor_target()
+
+
+def step_swift(ctx, rec):
+    if not ctx.mac:
+        ctx.line(OK, "Swift helpers: not used on Linux")
+        return True
+    if not shutil.which("swiftc"):
+        ctx.line(OK, "Swift helpers: swiftc not found, skipped (sensors and the app list are reduced; xcode-select --install adds it)")
+        return True
+    built, cache, done = rec.get("swift", {}), lucy_config.bin_dir(), []
+    wanted = {"LucySensors.swift": sensor_target(), "LucyApps.swift": cache/"lucy-apps-warm"}
+    todo = [n for n in SWIFT if not (built.get(n) == source_hash(n) and (n != "LucySensors.swift" or wanted[n].exists()))]
+    if not todo:
+        ctx.line(OK, f"Swift helpers built in {cache}")
+        return True
+    if ctx.check:
+        ctx.line(CHANGED, f"would compile {', '.join(todo)} into {cache}")
+        return True
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name in todo:
+        got = ctx.run(["swiftc", "-module-cache-path", cache/"swift-modules", lucy_config.NATIVE/name, "-o", wanted[name]],
+                      timeout=float(setting("swift_timeout")))
+        if got.returncode != 0:
+            ctx.line(FAILED, f"compiling {name} failed (LucyTop still runs; it retries on demand)",
+                     *(got.stderr or "").strip().splitlines()[-2:])
+            continue
+        built[name] = source_hash(name)
+        done.append(name)
+    if done:
+        rec["swift"] = dict(built)
+        ctx.line(CHANGED, f"compiled {', '.join(done)} into {cache}")
+    return True
+
+
+def service_loaded(ctx):
+    import lucytop.plane.service as lucy_service
+    label = lucy_service.label()
+    argv = (["launchctl", "print", f"gui/{os.getuid()}/{label}"] if ctx.mac
+            else ["systemctl", "--user", "is-active", f"{label}.service"])
+    return ctx.run(argv, timeout=float(lucy_config.get("collector.call_timeout"))).returncode == 0
+
+
+def venv_or_current():
+    import lucytop.core.python as lucy_python
+    python = lucy_python.venv_python(str(lucy_config.venv_dir()))
+    return python if os.path.exists(python) else sys.executable
+
+
+def step_service(ctx, rec):
+    import lucytop.plane.service as lucy_service
+    path = lucy_service.unit_path(ctx.platform)
+    if path.exists() and not lucy_service.disabled() and service_loaded(ctx):
+        ctx.line(OK, f"collector service {lucy_service.label()} ({path})")
+        return True
+    if ctx.check:
+        ctx.line(CHANGED, f"would offer the collector login service {lucy_service.label()} ({path})")
+        return True
+    if not ctx.ask("Turn on the collector login service (one collector keeps the readings while you are logged in)?", True):
+        ctx.line(OK, "collector service left off (your choice; lucytop.py --collector on turns it on)")
+        return True
+    lucy_service.set_disabled(False)
+    message = lucy_service.install(run=ctx.run, platform=ctx.platform, python=venv_or_current())
+    if message.startswith("Failed"):
+        ctx.line(FAILED, message)
+        return False
+    rec["service"] = {"label": lucy_service.label(), "file": str(path)}
+    ctx.line(CHANGED, f"collector service: {message}")
+    return True
+
+
+def step_linger(ctx, rec):
+    if ctx.mac or not setting("offer_linger"):
+        return True
+    user = os.environ.get("USER") or os.environ.get("LOGNAME") or "$USER"
+    ctx.line(OK, "collector while logged out: optional; run it yourself if you want it (may need admin rights; never run here):",
+             table()["linux"]["linger"].format(user=user))
+    return True
+
+
+def step_access(ctx, rec):
+    import lucytop.plane.access as lucy_access
+    state = lucy_access.status()
+    if state.get("server") and state.get("hook"):
+        ctx.line(OK, "Claude Code access on")
+        return True
+    if not state.get("cli"):
+        ctx.line(OK, "Claude Code access: off (no claude CLI; see docs/llm-providers.md)")
+        return True
+    if ctx.check or ctx.yes:
+        ctx.line(OK, "Claude Code access: off (offered only; it edits Claude Code's own settings: lucytop.py --claude-access on)")
+        return True
+    if not ctx.ask("Give plain Claude Code read-only access to LucyTop's state (edits ~/.claude/settings.json and ~/.claude.json)?", False):
+        ctx.line(OK, "Claude Code access left off (your choice; lucytop.py --claude-access on)")
+        return True
+    message = lucy_access.on()
+    if message.startswith("Error") or message == lucy_access.NOT_FOUND:
+        ctx.line(FAILED, f"Claude Code access: {message}")
+        return False
+    rec["access"] = True
+    ctx.line(CHANGED, f"Claude Code access: {message}")
+    return True
+
+
+# LLM providers -------------------------------------------------------------------------------------------------------
+
+def probe(url, count, timeout):
+    """One read-only GET (no prompt, no credentials, no body): the number of models listed, or None if unreachable."""
+    request = urllib.request.Request(url, method="GET", headers={"Accept": "application/json"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # straight to the local server, never via a proxy
+    try:
+        with opener.open(request, timeout=timeout) as reply:   # noqa: S310 (a configured local URL)
+            data = json.loads(reply.read(65536) or b"{}")
+    except (OSError, ValueError):
+        return None
+    items = data.get(count) if isinstance(data, dict) else None
+    return len(items) if isinstance(items, list) else 0
+
+
+def detect_providers(entries=None, timeout=None, total=None):
+    """[{name, found, how, now, later}] from llm_providers.yaml: CLIs looked up on PATH (never run), HTTP probes in
+    parallel, each bounded by timeout and all of them by total seconds."""
+    entries = lucy_config.load(PROVIDERS)["providers"] if entries is None else entries
+    timeout = float(setting("providers.timeout")) if timeout is None else timeout
+    total = float(setting("providers.total_seconds")) if total is None else total
+    found = []
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, sum(1 for e in entries if e.get("probe"))))
+    try:
+        futures = {i: pool.submit(probe, e["probe"], e.get("count", "data"), timeout) for i, e in enumerate(entries) if e.get("probe")}
+        deadline = time.monotonic()+total
+        for i, entry in enumerate(entries):
+            how = []
+            cli = shutil.which(entry["cli"]) if entry.get("cli") else None
+            if cli:
+                how.append(f"{entry['cli']} CLI ({cli})")
+            if i in futures:
+                try:
+                    models = futures[i].result(timeout=max(0.0, deadline-time.monotonic()))
+                except concurrent.futures.TimeoutError:
+                    models = None
+                if models is not None:
+                    how.append(f"server {entry['probe'].split('/')[2]} ({models} models)")
+            found.append({"name": entry["name"], "found": bool(how), "how": " · ".join(how),
+                          "now": entry.get("now", ""), "later": entry.get("later", "")})
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return found
+
+
+def step_providers(ctx, rec):
+    providers = detect_providers()
+    seen = [p for p in providers if p["found"]]
+    rec["providers"] = {p["name"]: p["how"] for p in seen}
+    ctx.line(OK, "LLM providers: " + (", ".join(p["name"] for p in seen) if seen else "none found"),
+             *[f"{p['name']}: {p['how']}; now: {p['now']}; after Stage 3: {p['later']}" for p in seen],
+             "docs/llm-providers.md: what each provider does in LucyTop and how to set it up")
+    return True
+
+
+# Verify and record ---------------------------------------------------------------------------------------------------
+
+def heartbeat(wait):
+    """True once a collector heartbeat is alive (read-only; never creates the store), within wait seconds."""
+    import sqlite3
+    import lucytop.plane.store as lucy_store
+    deadline = time.monotonic()+wait
+    while True:
+        db = lucy_store.path()
+        if db.exists():
+            try:
+                with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)) as conn:
+                    if lucy_store.alive(conn, lucy_store.local_host(), float(lucy_config.get("collector.alive_age"))):
+                        return True
+            except sqlite3.Error:
+                pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(min(2.0, max(0.1, deadline-time.monotonic())))
+
+
+def step_verify(ctx, rec):
+    if ctx.check:
+        return True
+    python, problems = venv_or_current(), []
+    for argv in ([python, REPO/"lazy", "doctor"], [python, REPO/"lucytop.py", "--snapshot", "info"]):
+        got = ctx.run(argv, timeout=float(setting("verify_timeout")))
+        if got.returncode not in (0, 1) or (argv[-1] == "info" and got.returncode != 0):
+            problems.append(f"{' '.join(str(a) for a in argv[1:])} exited {got.returncode}: {(got.stderr or '').strip()[-200:]}")
+    beat = heartbeat(ctx.wait) if rec.get("service") else None
+    notes = [{True: "collector heartbeat seen", False: f"no collector heartbeat within {ctx.wait:g}s (LucyTop starts one on launch)",
+              None: "collector service not installed (LucyTop starts a collector on launch)"}[beat],
+             "start LucyTop with: lucytop"]
+    if problems:
+        ctx.line(FAILED, "verify", *problems, *notes)
+        return False
+    ctx.line(OK, "verify: lazy doctor and --snapshot info ran", *notes)
+    return True
+
+
+def step_record(ctx, rec, before):
+    rec.update(version=checkout_version(ctx.run), checkout=str(REPO), data_dir=str(lucy_config.data_dir()),
+               platform=ctx.platform, python=venv_or_current())
+    rec.setdefault("installed_at", int(time.time()))
+    if rec == before:
+        ctx.line(OK, f"recorded in {record_path()}")
+    elif ctx.check:
+        ctx.line(CHANGED, f"would record what was installed in {record_path()}")
+    else:
+        lucy_config.write_private(record_path(), json.dumps(rec, indent=1, sort_keys=True)+"\n")
+        ctx.line(CHANGED, f"recorded in {record_path()}")
+    return True
+
+
+def install(ctx):
+    """The whole install, step by step. 0 done, 1 a step failed, 2 blocked before anything was written."""
+    lucy_config.use_tmux()
+    before = read_record()
+    rec = json.loads(json.dumps(before))
+    ctx.out(f"LucyTop {checkout_version(ctx.run)} from {REPO}" + ("  (check only: nothing is changed)" if ctx.check else ""))
+    if not step_preflight(ctx, rec) or not step_tools(ctx, rec):
+        return 2
+    lucy_config.use_tmux()
+    for step in (step_data, step_venv, step_commands, step_swift, step_service, step_linger, step_access, step_providers):
+        step(ctx, rec)
+    if not ctx.failed:
+        step_verify(ctx, rec)
+    step_record(ctx, rec, before)
+    return 1 if ctx.failed else 0
+
+
+# Upgrade and uninstall -----------------------------------------------------------------------------------------------
+
+def upgrade(ctx):
+    """After git pull: refresh the private environment when the dependencies changed, rebuild changed Swift helpers,
+    restart the collector service, record the new version."""
+    before = read_record()
+    if not before:
+        ctx.line(FAILED, "LucyTop is not installed here (no install.json); run ./install.sh")
+        return 1
+    rec = json.loads(json.dumps(before))
+    ctx.out(f"Upgrading LucyTop {before.get('version', '?')} -> {checkout_version(ctx.run)}")
+    lucy_config.use_tmux()
+    step_venv(ctx, rec)
+    step_commands(ctx, rec)
+    step_swift(ctx, rec)
+    if rec.get("service"):
+        import lucytop.plane.service as lucy_service
+        with _label(rec["service"].get("label")):
+            if lucy_service.disabled():
+                ctx.line(OK, "collector service is off (lucytop.py --collector on turns it on)")
+            else:
+                message = lucy_service.install(run=ctx.run, platform=ctx.platform, python=venv_or_current())   # re-install = restart
+                ctx.line(FAILED if message.startswith("Failed") else CHANGED, f"collector service restarted: {message}")
+    rec.update(version=checkout_version(ctx.run), python=venv_or_current())
+    if rec != before:
+        lucy_config.write_private(record_path(), json.dumps(rec, indent=1, sort_keys=True)+"\n")
+    ctx.out("Reattach to pick up the new code: quit LucyTop's panes (or tmux detach) and run lucytop")
+    return 1 if ctx.failed else 0
+
+
+class _label:
+    """Act on the recorded service label, whatever LUCYTOP_COLLECTOR_LABEL says now (never the owner's other one)."""
+
+    def __init__(self, value):
+        self.value, self.saved = value, None
+
+    def __enter__(self):
+        self.saved = os.environ.get("LUCYTOP_COLLECTOR_LABEL")
+        if self.value:
+            os.environ["LUCYTOP_COLLECTOR_LABEL"] = self.value
+
+    def __exit__(self, *exc):
+        if self.saved is None:
+            os.environ.pop("LUCYTOP_COLLECTOR_LABEL", None)
+        else:
+            os.environ["LUCYTOP_COLLECTOR_LABEL"] = self.saved
+
+
+def uninstall(ctx, purge=False, typed=None):
+    """Reverse what install.json lists: collector service, Claude Code access (only if install turned it on), links,
+    private environment, user-space toolchain. The data folder stays unless purge and the owner types `delete`."""
+    rec = read_record()
+    folder = lucy_config.data_dir()
+    if purge:
+        typed = typed or _input
+        if (typed(f"  Type delete to remove {folder} and everything in it: ") or "").strip() != "delete":
+            ctx.line(FAILED, "purge needs the typed word delete; nothing changed")
+            return 1
+    if not rec:
+        ctx.line(OK, "nothing recorded as installed (no install.json)")
+    if rec.get("service"):
+        import lucytop.plane.service as lucy_service
+        with _label(rec["service"].get("label")):
+            message = lucy_service.remove(run=ctx.run, platform=ctx.platform)
+            if not purge:
+                lucy_service.set_disabled(True)   # LucyTop will not put the login service back on its next launch
+        ctx.line(CHANGED, f"collector service: {message}")
+    if rec.get("access"):
+        import lucytop.plane.access as lucy_access
+        message = lucy_access.off()
+        ctx.line(FAILED if message.startswith("Error") else CHANGED, f"Claude Code access: {message}")
+    for link in rec.get("links", []):
+        link = Path(link)
+        target = next((t for l, t in links().items() if l == link), None)
+        if link.is_symlink() and (target is None or _points_at(link, target)) and os.path.realpath(link).startswith(str(REPO)):
+            link.unlink()
+            ctx.line(CHANGED, f"removed {link}")
+        else:
+            ctx.line(OK, f"left {link} (no longer this checkout's link)")
+    for key, label in (("venv", "private environment"), ("tools", "user-space toolchain")):
+        where = rec.get(key)
+        where = where.get("dir") if isinstance(where, dict) else where
+        if where and Path(where).is_dir() and Path(where).resolve().is_relative_to(folder.resolve()):
+            shutil.rmtree(where)
+            ctx.line(CHANGED, f"removed the {label} {where}")
+    if purge:
+        shutil.rmtree(folder, ignore_errors=True)
+        ctx.line(CHANGED, f"deleted the data folder {folder}")
+    else:
+        record_path().unlink(missing_ok=True)
+        ctx.line(OK, f"kept your data in {folder} (--uninstall --purge deletes it)")
+    if rec.get("installed", {}).get("brew"):
+        ctx.out(f"    Homebrew packages it installed stay (shared): brew uninstall {' '.join(rec['installed']['brew'])}")
+    return 1 if ctx.failed else 0
+
+
+# Control (F8) and the command line -----------------------------------------------------------------------------------
+
+def status(run=None):
+    """For Lucy Control's Install row (on its pool): installed version, checkout version, whether they differ."""
+    rec = read_record()
+    now = checkout_version(run)
+    return {"installed": bool(rec), "version": rec.get("version"), "checkout": now,
+            "behind": bool(rec) and rec.get("version") != now}
+
+
+def quiet_upgrade():
+    """--upgrade from Lucy Control: no questions, output collected into one message."""
+    lines = []
+    code = upgrade(Ctx(yes=True, out=lines.append, answer=None))
+    tail = [l for l in lines if l.startswith((CHANGED, FAILED))]
+    return ("Upgraded" if code == 0 else "Upgrade had problems") + (": " + " · ".join(l[2:] for l in tail[:3]) if tail else "")
+
+
+def add_flags(parser):
+    parser.add_argument("--install", action="store_true", help="Install LucyTop for this user (never sudo); with --check only report, with --yes accept the defaults")
+    parser.add_argument("--check", action="store_true", help="With --install: report what would change and change nothing")
+    parser.add_argument("--yes", action="store_true", help="With --install/--upgrade: accept the defaults (Claude Code access stays off)")
+    parser.add_argument("--upgrade", action="store_true", help="After git pull: refresh the environment, rebuild Swift if changed, restart the collector")
+    parser.add_argument("--uninstall", action="store_true", help="Remove what --install put in place; your data folder stays")
+    parser.add_argument("--purge", action="store_true", help="With --uninstall: also delete the data folder (asks you to type delete)")
+
+
+def wanted(args):
+    return args.install or args.upgrade or args.uninstall
+
+
+def run_cli(args):
+    ctx = Ctx(yes=args.yes, check=args.check)
+    if args.install:
+        return install(ctx)
+    if args.upgrade:
+        return upgrade(ctx)
+    return uninstall(ctx, purge=args.purge)

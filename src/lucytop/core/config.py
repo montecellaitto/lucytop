@@ -315,9 +315,46 @@ def claude_cli():
     return (shutil.which("claude", path=os.pathsep.join(dirs)) if dirs else None) or shutil.which("claude")
 
 
-def data_dir():
-    # From the base file: paths are not overridable, and reading overrides needs the data folder.
-    return Path(os.path.expanduser(str(base(MAIN)["paths"]["data_dir"])))
+def data_dir(platform=None):
+    """paths.data_dir when set, else the platform default (macOS ~/Library/Application Support/LucyTop/Lazy, Linux
+    $XDG_DATA_HOME/lucytop). From the base file: paths are not overridable, and reading overrides needs the data folder."""
+    from lucytop.core.python import resolve_data_dir
+    paths = base(MAIN)["paths"]
+    return Path(resolve_data_dir(paths.get("data_dir"), paths.get("data_dir_default"), platform or sys.platform))
+
+
+def venv_dir():
+    """The installer's private Python environment (paths.venv, relative to the data folder)."""
+    return data_dir()/os.path.expanduser(str(base(MAIN)["paths"]["venv"]))
+
+
+def tools_dir():
+    """The user-space toolchain the installer may put in place (micromamba and its env/), never root."""
+    return data_dir()/"tools"
+
+
+def tmux():
+    """The tmux LucyTop runs: paths.tmux when set; else tmux on PATH; else the installer's user-space tmux; else "tmux"."""
+    explicit = str(base(MAIN)["paths"].get("tmux") or "")
+    if explicit:
+        return os.path.expanduser(explicit)
+    found = shutil.which("tmux")
+    if found:
+        return found
+    local = tools_dir()/"env"/"bin"/"tmux"
+    return str(local) if os.access(local, os.X_OK) else "tmux"
+
+
+def use_tmux():
+    """Put the chosen tmux's folder first on PATH, so every `tmux` LucyTop and its panes run is that one."""
+    chosen = tmux()
+    found = shutil.which("tmux")
+    if os.path.isabs(chosen) and not (found and os.path.realpath(found) == os.path.realpath(chosen)):
+        folder = os.path.dirname(chosen)
+        parts = os.environ.get("PATH", os.defpath).split(os.pathsep)
+        if parts[:1] != [folder]:
+            os.environ["PATH"] = os.pathsep.join([folder, *[p for p in parts if p != folder]])
+    return chosen
 
 
 def bin_dir():

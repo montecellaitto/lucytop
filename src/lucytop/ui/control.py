@@ -21,6 +21,7 @@ from pathlib import Path
 
 import lucytop.plane.access as lucy_access
 import lucytop.core.config as lucy_config
+import lucytop.core.install as lucy_install
 import lucytop.lucy.drafts as lucy_drafts
 import lucytop.core.text as lucy_layout
 import lucytop.lucy.panes as lucy_panes
@@ -33,7 +34,7 @@ import lucytop.plane.summary as lucy_summary
 TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","meta":"Meta Prompter"}
 HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit · r reset · u undo · / filter · Esc clear · F files · q back",
        "files":"↑↓ file · Enter view · e edit the whole file · F keys · q back",
-       "services":"↑↓ row · o on/off (Collector, Claude Code access) · b rebuild summary · p prune store · v compact store · f refresh now · q back",
+       "services":"↑↓ row · o on/off (Collector, Claude Code access) · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
        "prompts":"↑↓ prompt or spec · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
        "versions":"↑↓ version · Enter view · r restore · q back",
        "meta":"↑↓ item · n ask Lucy · Enter view in leaf · a apply · x reject · e edit draft · q back"}
@@ -52,7 +53,7 @@ QUESTION=re.compile(r"Do you want to|❯\s*\d+\.")
 QUESTION_LINES=15   # last non-blank lines of the Lucy Claude · Control pane checked for one
 RECENT=10   # applied or rejected drafts listed under Recent
 UNSEEN=object()   # no event id read yet
-MANAGED=("collector","summary","store","access")   # the Services & Tasks rows ↑↓ selects (o acts on collector and access)
+MANAGED=("collector","summary","store","access","install")   # the Services & Tasks rows ↑↓ selects (o acts on collector and access, u on install)
 EDITORS=("nano","vim","code","subl","emacs")   # what leaf --editor accepts
 KEPT="unsaved copy kept in"                   # in run_leaf's message whenever the working copy must stay
 
@@ -252,6 +253,20 @@ def manage_lines(extra,width,now=None):
     access=f"unavailable: {access['error']}" if bad(access) else access_state(access)
     return ([lucy_layout.fit(f"Summary    {summary}",width)]+wrap_parts("Store      ",store,width)
             +[lucy_layout.fit(f"Claude Code access  {access}",width)])
+
+
+def install_line(extra,width):
+    """The Install row: the installed version (install.json) against the checkout's, and whether u has work to do."""
+    got=extra.get("install")
+    if got is None:
+        text="checking…"
+    elif "error" in got:
+        text=f"unavailable: {got['error']}"
+    elif not got.get("installed"):
+        text=f"not installed (checkout {got['checkout']}) · ./install.sh installs it"
+    else:
+        text=f"installed {got['version']} · checkout {got['checkout']}"+(" · u upgrades" if got.get("behind") else " · current")
+    return lucy_layout.fit(f"Install    {text}",width)
 
 
 def prompt_lines(name,layers,mode,width):
@@ -870,7 +885,16 @@ class Control:
                 self.confirm=(f"⚠ Turn {verb} read-only LucyTop access for Claude Code?  Y yes · any other key cancels",
                               lambda:self.work(fn,self._finished(),f"working… (turning Claude Code access {verb})"))
         elif key=="o" and MANAGED[self.row]!="collector":
-            self.message=("o acts on Collector and Claude Code access; b rebuilds the summary, p prunes the store, v compacts it",False)
+            self.message=("o acts on Collector and Claude Code access; b rebuilds the summary, p prunes the store, v compacts it, u upgrades",False)
+        elif key=="u":
+            got=self.extra.get("install")
+            if got is None:
+                self.message=("still loading…",False)
+            elif not got.get("installed"):
+                self.message=("LucyTop is not installed from this checkout: run ./install.sh",False)
+            else:
+                self.confirm=("⚠ Upgrade LucyTop now? (refresh the environment, rebuild changed Swift helpers, restart the collector)  Y yes · any other key cancels",
+                              lambda:self.work(lucy_install.quiet_upgrade,self._finished(),"upgrading LucyTop…"))
         elif key=="b":
             self.work(_rebuild,self._finished(),"rebuilding the summary…")
         elif key=="p":
@@ -1281,8 +1305,8 @@ class Control:
         s=self.snap
         lines=services_lines(s["status"],s["readings"],s["watched"],width,s["jobs"],s["metric"],s["floor"])
         # Collector, Service, then the Summary, Store and Claude Code access rows, then Jobs; ▶ marks the selected row
-        head=lines[:2]+manage_lines(self.extra,width-2)   # the Store row may take several lines; ▶ marks its first
-        label={"collector":"Collector","summary":"Summary","store":"Store","access":"Claude Code access"}[MANAGED[self.row]]
+        head=lines[:2]+manage_lines(self.extra,width-2)+[install_line(self.extra,width-2)]   # the Store row may take several lines; ▶ marks its first
+        label={"collector":"Collector","summary":"Summary","store":"Store","access":"Claude Code access","install":"Install"}[MANAGED[self.row]]
         at=next((i for i,line in enumerate(head) if line.startswith(label)),0)
         head=[lucy_layout.fit(("▶ " if i==at else "  ")+line,width) for i,line in enumerate(head)]+lines[2:3]
         jobs=lines[3:]
@@ -1501,10 +1525,10 @@ def data_total():
 
 
 def load_rows(check=True):
-    """The Summary, Store and Claude Code access rows of Services & Tasks, on the pool. Each read fails alone (its row
+    """The Summary, Store, Claude Code access and Install rows of Services & Tasks, on the pool. Each read fails alone (its row
     shows "unavailable: …"). With check (the service_seconds cadence, or right after an action) the store budget
     and ~/.claude.json (lucy_access.status, possibly several MB) are read too; otherwise the last ones stay."""
-    reads=[("summary",summary_row),("size",store_size)]+([("budget",store_budget),("access",lucy_access.status)] if check else [])
+    reads=[("summary",summary_row),("size",store_size)]+([("budget",store_budget),("access",lucy_access.status),("install",lucy_install.status)] if check else [])
     out={}
     for key,fn in reads:
         try:

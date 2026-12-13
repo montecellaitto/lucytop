@@ -8,6 +8,7 @@ lucy_python.py: src/lucytop/core/python.py
 lucy_secrets.py: src/lucytop/core/secrets.py
 lucy_layout.py: src/lucytop/core/text.py
 lucy_measure.py: src/lucytop/core/measure.py
+lucy_install.py: src/lucytop/core/install.py   # new in Task 15 (no flat-layout file): --install, --upgrade, --uninstall
 # collection plane
 lucy_store.py: src/lucytop/plane/store.py
 lucy_collector.py: src/lucytop/plane/collector.py

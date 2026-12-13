@@ -24,6 +24,7 @@ VERSION = "0.2.0"
 import lucytop.core.config as lucy_config  # noqa: E402
 
 DATA = lucy_config.data_dir()
+lucy_config.use_tmux()   # paths.tmux, or the installer's user-space tmux when none is on PATH
 
 
 def start(args):
@@ -88,7 +89,7 @@ def doctor(_args):
     claude = shutil.which("claude") or shutil.which("claude", path=str(Path.home() / ".local/bin"))
     rows.append(("Claude CLI", claude or "MISSING: requests cannot be answered"))
     ok &= bool(claude)
-    tmux = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin")
+    tmux = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin")   # use_tmux() put a chosen one first
     rows.append(("tmux", tmux or "missing (lazy runs without a header pane)"))
     if DATA.exists():
         mode = DATA.stat().st_mode & 0o777

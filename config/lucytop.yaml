@@ -1,5 +1,10 @@
-paths:
-  data_dir: "~/Library/Application Support/LucyTop/Lazy"
+paths:                        # not editable from Control (lucy_config.DENIED); install.sh and core/python.py read these lines as text: keep one key per line
+  data_dir: ""                # empty: the platform default below; a path here wins on every platform
+  data_dir_default:
+    darwin: "~/Library/Application Support/LucyTop/Lazy"
+    linux: "$XDG_DATA_HOME/lucytop"   # $XDG_DATA_HOME unset or empty: ~/.local/share
+  venv: venv                  # the private Python environment, relative to the data folder (lucy_python.ensure prefers it)
+  tmux: ""                    # empty: tmux on PATH, else the installer's user-space tmux (<data folder>/tools/env/bin/tmux); a path here wins
   tmux_socket: lucytop-main
 claude:
   search_paths: ["~/.local/bin"]
@@ -172,6 +177,28 @@ meta:                         # Meta Prompter drafts (<data folder>/drafts/): wh
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected
   keep_days: 30               # applied and rejected drafts are deleted after this many days
+install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
+  bin_dir: "~/.local/bin"     # where the command links go
+  commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at
+  modules: [yaml, mcp]        # modules the private environment must import (from pyproject.toml's dependencies)
+  venv_timeout: 120           # seconds allowed to create the private environment
+  pip_timeout: 600            # seconds allowed for one pip install into it
+  tool_timeout: 900           # seconds allowed for one brew install or the user-space toolchain
+  swift_timeout: 300          # seconds allowed for compiling one Swift helper
+  verify_timeout: 120         # seconds allowed for each verify command (lazy doctor, --snapshot info)
+  heartbeat_wait: 60          # seconds the verify step waits for a collector heartbeat
+  git_timeout: 5              # seconds allowed for reading the checkout's git commit
+  offer_linger: true          # Linux: print the `loginctl enable-linger` line (never run) so the collector runs while logged out
+  min_columns: 100            # terminal columns the preflight asks for
+  min_rows: 30                # terminal rows the preflight asks for
+  toolchain:                  # the user-space toolchain (no root): micromamba, then python and tmux from conda-forge into <data folder>/tools/env
+    url: "https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-{platform}"   # + ".sha256" is the checksum
+    platforms: {darwin-arm64: osx-arm64, darwin-x86_64: osx-64, linux-x86_64: linux-64, linux-aarch64: linux-aarch64}
+    channel: conda-forge
+    packages: ["python>=3.11", tmux, pyyaml]
+  providers:                  # LLM providers detected (config/data/llm_providers.yaml); read-only probes, never a prompt or a credential
+    timeout: 1                # seconds for each HTTP probe
+    total_seconds: 4          # seconds for all of them together
 panes:
   Home: {persistent: false}
   T: {persistent: false}   # F3 Connections

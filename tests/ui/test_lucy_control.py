@@ -1319,7 +1319,47 @@ def test_services_selection_marks_each_row(monkeypatch):
         c.row = row
         marked = [t for t, s in c.render(40, 69) if t.startswith("▶ ")]
         assert len(marked) == 1
-        assert marked[0][2:].startswith({"collector": "Collector", "summary": "Summary", "store": "Store", "access": "Claude Code access"}[label])
+        assert marked[0][2:].startswith({"collector": "Collector", "summary": "Summary", "store": "Store", "access": "Claude Code access",
+                                         "install": "Install"}[label])
+
+
+def test_install_row_shows_versions(monkeypatch):
+    import lucytop.core.install as lucy_install
+    state = {"installed": False, "version": None, "checkout": "0.2.0 (abc1234)", "behind": False}
+    monkeypatch.setattr(lucy_install, "status", lambda: dict(state))
+    c = services_pane(monkeypatch)
+    text = "\n".join(t for t, s in c.render(40, 140))
+    assert "Install    not installed (checkout 0.2.0 (abc1234)) · ./install.sh installs it" in text
+    state.update(installed=True, version="0.2.0 (0000000)", behind=True)
+    c.due = c.check_due = 0.0
+    c.tick(); c.tick()
+    text = "\n".join(t for t, s in c.render(40, 140))
+    assert "Install    installed 0.2.0 (0000000) · checkout 0.2.0 (abc1234) · u upgrades" in text
+    assert ctl.install_line({"install": {"error": "boom"}}, 80) == "Install    unavailable: boom"
+    assert ctl.install_line({}, 80) == "Install    checking…"
+
+
+def test_install_u_upgrades_after_a_confirmation(monkeypatch):
+    import lucytop.core.install as lucy_install
+    calls = []
+    monkeypatch.setattr(lucy_install, "status", lambda: {"installed": False, "version": None, "checkout": "x", "behind": False})
+    monkeypatch.setattr(lucy_install, "quiet_upgrade", lambda: calls.append("up") or "Upgraded")
+    c = services_pane(monkeypatch)
+    c.row = ctl.MANAGED.index("install")
+    c.key("u")
+    assert c.confirm is None and "./install.sh" in c.message[0] and calls == []
+    monkeypatch.setattr(lucy_install, "status", lambda: {"installed": True, "version": "a", "checkout": "b", "behind": True})
+    c.tick()
+    c.due = c.check_due = 0.0
+    c.tick(); c.tick()
+    c.key("u")
+    assert c.confirm[0].startswith("⚠ Upgrade LucyTop now?") and lucy_mcp.CONFIRMING.search(c.confirm[0]) and calls == []
+    c.key("n")
+    assert calls == []
+    c.key("u")
+    c.key("y")
+    c.tick()
+    assert calls == ["up"] and c.message[0] == "Upgraded"
 
 
 def test_data_folder_total(monkeypatch):

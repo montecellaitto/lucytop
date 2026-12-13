@@ -130,6 +130,7 @@ def collect(view):
 
 
 def ensure_tmux_path():
+    lucy_config.use_tmux()   # paths.tmux, or the installer's user-space tmux when none is on PATH
     # A non-login Zsh may skip Homebrew's .zprofile initialization.
     if not shutil.which("tmux"):
         for directory in ("/opt/homebrew/bin", "/usr/local/bin"):
@@ -1329,7 +1330,8 @@ def main(argv=None):
 def cli_main():
     """The command line (the root lucytop.py launcher calls this after lucy_python.ensure)."""
     parser = argparse.ArgumentParser(description=__doc__)
-    import lucytop.plane.readers as lucy_plane, lucytop.plane.summary as lucy_summary
+    import lucytop.plane.readers as lucy_plane, lucytop.plane.summary as lucy_summary, lucytop.core.install as lucy_install
+    lucy_config.use_tmux()
     lucy_plane.add_flags(parser)
     lucy_summary.add_flags(parser)
     parser.add_argument("--view",choices=VIEWS)
@@ -1360,7 +1362,12 @@ def cli_main():
     parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
     parser.add_argument("--claude-access",choices=("on","off","status"),help="Give plain Claude Code read-only access to LucyTop's state (MCP server plus a SessionStart hook)")
     parser.add_argument("--scope",choices=("all","service","interactive"),default="all",help="Job scope for --collector run|once")
+    lucy_install.add_flags(parser)
     args = parser.parse_args()
+    if lucy_install.wanted(args):
+        raise SystemExit(lucy_install.run_cli(args))
+    if args.purge or args.check or args.yes:
+        parser.error("--check and --yes go with --install (or --upgrade), --purge with --uninstall")
     if args.claude_access:
         import lucytop.plane.access as lucy_access
         raise SystemExit(lucy_access.run_cli(args.claude_access))

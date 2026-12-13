@@ -240,6 +240,18 @@ command for anything the summary answers.
   run `off` then `on`. Control Services & Tasks "Claude Code access" does the same (`o`, asks `⚠`). It changes the owner's real
   Claude Code settings: only the owner turns it on or off; in a scratch layout never run it against the real HOME.
 
+### Install, upgrade or uninstall LucyTop (owner-run; never sudo)
+- Install from a checkout: `./install.sh` (finds Python 3.11+ and runs `lucytop.py --install`); `--check` reports and changes nothing,
+  `--yes` takes the defaults (Claude Code access stays off). Steps print `✓` (nothing to change), `→` (changed), `✗` (failed); a rerun is
+  all `✓`. It puts the private environment in `<data folder>/venv`, links `~/.local/bin/lucytop` and `lazy`, builds the Swift helpers,
+  offers the collector login service and Claude Code access (default no), detects LLM providers (`docs/llm-providers.md`) and records
+  everything in `<data folder>/install.json`. Missing tmux or Python: Homebrew when its prefix is user-writable, else the user-space
+  toolchain (micromamba + conda-forge into `<data folder>/tools/`); system package lines (`sudo apt ...`) are printed, never run.
+- After `git pull`: `python3 lucytop.py --upgrade`, or Control Services & Tasks row Install, `u` (asks `⚠`; shows installed vs checkout
+  version). Reattach afterwards. `--uninstall` reverses install.json and keeps the data folder; `--uninstall --purge` deletes it after the
+  typed word `delete`. On someone's real machine only the owner runs these; to try them use a scratch `HOME` and
+  `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` (uninstall always acts on the label install.json recorded).
+
 ## Learned recipes
 
 <!-- runbook_save adds and updates entries below this line. -->

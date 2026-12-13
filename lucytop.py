@@ -5,7 +5,7 @@ Launcher: the code lives in src/lucytop (lucytop.cli). Panes, the login service 
 import os
 import sys
 
-SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src")
+SRC = os.path.join(os.path.dirname(os.path.realpath(__file__)), "src")   # realpath: ~/.local/bin/lucytop is a link
 if __name__ != "__main__":
     # `import lucytop` with the checkout on sys.path (e.g. `python3 -c` from here) still means the package in src/.
     __path__ = [os.path.join(SRC, "lucytop")]

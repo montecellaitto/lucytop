@@ -1,5 +1,6 @@
 # Which settings the owner may change from the dashboard or Lucy Claude (personal overrides in <data folder>/settings.yaml).
-# Only keys listed here are editable. Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
+# Only keys listed here are editable. Not listed (repo file only): install.bin_dir, install.commands, install.modules and
+# install.toolchain.* (where links go, what they point at, what is downloaded). Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
 # timeouts, Lucy Claude name/banner/runbook), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
 # ui.panels, ui.groups, panes.*; in data/: lazy_route careful (destructive commands), connections telemetry, sharing_ports,
 # sensors and tailscale_app (privacy/safety judgements and a program path). Tools, MCP command, Claude flags, CHECKS and redaction live in code.
@@ -95,6 +96,18 @@
 "lucytop.yaml:limits.terminal_capture_kb": {"type": "int", "min": 16, "max": 65536, "desc": "KB of terminal output Lazy Terminal keeps for context", "apply": "restart"}
 "lucytop.yaml:limits.read_pane_lines": {"type": "int", "min": 100, "max": 100000, "desc": "Most lines the MCP read_pane tool returns", "apply": "restart"}
 "lucytop.yaml:limits.log_lines_kept": {"type": "int", "min": 100, "max": 1000000, "desc": "Raw Logs (F7) lines kept in memory for summaries", "apply": "restart"}
+"lucytop.yaml:install.venv_timeout": {"type": "int", "min": 10, "max": 3600, "desc": "Seconds the installer allows for creating the private Python environment", "apply": "restart"}
+"lucytop.yaml:install.pip_timeout": {"type": "int", "min": 30, "max": 7200, "desc": "Seconds the installer allows for one pip install into the private environment", "apply": "restart"}
+"lucytop.yaml:install.tool_timeout": {"type": "int", "min": 30, "max": 7200, "desc": "Seconds the installer allows for one brew install or the user-space toolchain", "apply": "restart"}
+"lucytop.yaml:install.swift_timeout": {"type": "int", "min": 10, "max": 3600, "desc": "Seconds the installer allows for compiling one Swift helper", "apply": "restart"}
+"lucytop.yaml:install.verify_timeout": {"type": "int", "min": 5, "max": 600, "desc": "Seconds the installer allows for each verify command (lazy doctor, --snapshot info)", "apply": "restart"}
+"lucytop.yaml:install.heartbeat_wait": {"type": "int", "min": 0, "max": 600, "desc": "Seconds the installer's verify step waits for a collector heartbeat", "apply": "restart"}
+"lucytop.yaml:install.git_timeout": {"type": "int", "min": 1, "max": 60, "desc": "Seconds allowed for reading the checkout's git commit (installer, Control's Install row)", "apply": "restart"}
+"lucytop.yaml:install.offer_linger": {"type": "bool", "desc": "Linux: print the loginctl enable-linger line (never run) so the collector runs while logged out", "apply": "restart"}
+"lucytop.yaml:install.min_columns": {"type": "int", "min": 20, "max": 1000, "desc": "Terminal columns the installer's preflight asks for", "apply": "restart"}
+"lucytop.yaml:install.min_rows": {"type": "int", "min": 10, "max": 1000, "desc": "Terminal rows the installer's preflight asks for", "apply": "restart"}
+"lucytop.yaml:install.providers.timeout": {"type": "float", "min": 0.1, "max": 10, "desc": "Seconds for each read-only LLM provider probe (one GET, no prompt, no credentials)", "apply": "restart"}
+"lucytop.yaml:install.providers.total_seconds": {"type": "float", "min": 0.5, "max": 60, "desc": "Seconds for all LLM provider probes together", "apply": "restart"}
 "data/connections.yaml:groups": {"type": "strlist", "max_length": 100, "desc": "Display order of Connections groups (others follow)", "apply": "restart"}
 "data/connections.yaml:slow": {"type": "strlist", "max_length": 100, "desc": "Connections groups refreshed only every refresh.slow_every seconds", "apply": "restart"}
 "data/connections.yaml:refresh.interval": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds between Connections view refreshes", "apply": "restart"}
