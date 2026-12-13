@@ -205,6 +205,14 @@ def test_set_records_journal_and_event():
     assert len(ev) == 1 and 'floor_seconds' in ev[0]["payload"] and "100" in ev[0]["payload"]
 
 
+def test_control_journal_goes_through_the_journal():
+    lucy_settings.set_value("lucytop.yaml:collector.floor_seconds", 100)
+    with lucy_store.connect() as db:
+        row = db.execute("SELECT episode FROM journal WHERE source='control'").fetchone()
+        ev = db.execute("SELECT * FROM events WHERE topic='journal.control'").fetchall()
+    assert row["episode"].startswith("control||") and len(ev) == 1
+
+
 def test_prompt_override_requires_same_placeholders():
     base = lucy_config.prompt_layers("lazy_agent")["base"]
     assert "$checks" in base

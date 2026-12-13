@@ -123,7 +123,7 @@ class Collector:
         self.reported = {}  # masked error text -> clock time last written to the log
         self.rollup = Rollup()
         self.rolled = set(lucy_config.get("history.rollup") or [])  # metric jobs whose rows become per-minute series
-        self.last_prune = self.last_check = float("-inf")
+        self.last_prune = self.last_check = self.last_sweep = float("-inf")
         self.pruning = None   # the retention + budget pass running on the pool (its own connection), at most one
         self.full = False     # the last pass found the store over store.max_mb with nothing left to evict: latest only
         self.dirty, self.building, self.last_build = False, None, float("-inf")  # summary rebuilds, after state changes only
@@ -239,7 +239,16 @@ class Collector:
         self._summary(now)
         self.rollup.flush(db, self.host, now)
         self._retention(now, db)
+        self._sweep(now, db)
         return written
+
+    def _sweep(self, now, db):
+        """End quiet journal episodes every journal.sweep_seconds (one query on the collector's connection)."""
+        if now < self.last_sweep+float(lucy_config.get("journal.sweep_seconds")):
+            return
+        self.last_sweep = now
+        import lucytop.plane.journal as lucy_journal
+        lucy_journal.sweep(db, now)
 
     def _retention(self, now, db):
         """Start the retention + budget pass (lucy_store.prune) on the pool every history.prune_seconds, or early when a

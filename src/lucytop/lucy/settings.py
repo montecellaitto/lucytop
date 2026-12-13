@@ -127,9 +127,9 @@ def _record(db, kind, body, text, topic, payload, keys=None):
 
 
 def journal(db, text, kind="setting", at=None):
-    """One masked control journal row (source "control"); the caller holds the transaction."""
-    db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
-               (time.time() if at is None else at, lucy_store.local_host(), "control", kind, lucy_store.mask(text)))
+    """One masked control journal row (source "control", never switched off); the caller holds the transaction."""
+    import lucytop.plane.journal as lucy_journal
+    lucy_journal.record_now(db, "control", kind, text, at=at)
 
 
 def _effective(key):

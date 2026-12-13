@@ -389,7 +389,7 @@ def joined(parts):
 MB = 1024*1024
 NEWEST = "SELECT MAX(rowid) FROM history GROUP BY host, job"   # each job's diff baseline: never thinned or evicted
 TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest first. Never latest, heartbeat, demand,
-            # cursors, an active version or a job's newest history row.
+            # cursors, an active version, an open episode or a job's newest history row.
     "history": ("history", f"rowid NOT IN ({NEWEST})", "at, rowid"),
     "metrics.minute": ("metrics", "minute>=?", "minute, rowid"),   # by the fold cuts (_cuts): minute, then hourly rows
     "metrics.hourly": ("metrics", "minute<? AND minute>=?", "minute, rowid"),
@@ -397,6 +397,8 @@ TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest f
     "events": ("events", "1", "id"),
     "changes": ("changes", "1", "at, rowid"),
     "versions": ("versions", "COALESCE(active,0)=0", "rowid"),
+    "journal": ("journal", "1", "id"),
+    "episodes": ("episodes", "ended IS NOT NULL", "ended, rowid"),
 }
 
 
@@ -526,9 +528,10 @@ def _cuts(now):
 
 def _retain(p, now):
     """Time-based retention: thin and drop history, fold and drop metrics, drop old changes, events, expired demand and
-    heartbeat rows, and versions past versions_keep per kind (never the active one)."""
+    heartbeat rows, versions past versions_keep per kind (never the active one), journal entries and ended episodes
+    older than journal.days, and llm_calls older than llm.usage_days (skipped while that key is missing)."""
     full, hour, day, m_minute, m_hourly, m_day = _cuts(now)
-    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired"), 0)
+    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired", "journal", "episodes", "llm_calls"), 0)
     gone["history"] += _thin(p, hour, full, 3600)
     gone["history"] += _thin(p, day, hour, 86400)
     gone["history"] += p.delete("history", f"at<? AND rowid NOT IN ({NEWEST})", (day,), "at, rowid")[0]
@@ -542,6 +545,15 @@ def _retain(p, now):
     gone["expired"] += p.delete("demand", "until<?", (expired,))[0]+p.delete("heartbeat", "at<?", (expired,))[0]
     keep = "SELECT rowid FROM versions v WHERE v.kind=versions.kind ORDER BY rowid DESC LIMIT ?"
     gone["versions"] += p.delete("versions", f"COALESCE(active,0)=0 AND rowid NOT IN ({keep})", (int(_num("history.versions_keep")),))[0]
+    cut = now-_num("journal.days")*86400
+    gone["journal"] += p.delete("journal", "at<?", (cut,), "id")[0]
+    gone["episodes"] += p.delete("episodes", "ended IS NOT NULL AND ended<?", (cut,), "ended, rowid")[0]
+    try:
+        usage = _num("llm.usage_days")
+    except KeyError:
+        usage = None
+    if usage is not None:
+        gone["llm_calls"] += p.delete("llm_calls", "at<?", (now-usage*86400,), "id")[0]
     return gone
 
 

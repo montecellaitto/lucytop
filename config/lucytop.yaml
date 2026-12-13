@@ -153,8 +153,8 @@ store:                        # global size budget of state.sqlite3 (used pages,
   max_mb: 2048                # hard ceiling in MB; over it the collector evicts down to target_pct, lowest priority first
   target_pct: 80              # eviction stops at this percent of max_mb (and of a table's table_max_mb)
   evict_batch: 2000           # rows deleted per batch; each batch is its own short transaction
-  evict_order: [history, metrics.minute, events, changes, metrics.hourly, metrics.daily, versions]   # lowest priority first, oldest rows first within each; latest, heartbeat, demand, cursors, active versions and each job's newest history row are never evicted
-  table_max_mb: {history: 0, changes: 0, metrics: 0, events: 0, versions: 0}   # per-table soft maxes in MB (the table and its indexes; 0 = none), evicted the same way
+  evict_order: [history, metrics.minute, events, changes, metrics.hourly, metrics.daily, journal, episodes, versions]   # lowest priority first, oldest rows first within each; latest, heartbeat, demand, cursors, active versions, open episodes and each job's newest history row are never evicted
+  table_max_mb: {history: 0, changes: 0, metrics: 0, events: 0, versions: 0, journal: 0, episodes: 0}   # per-table soft maxes in MB (the table and its indexes; 0 = none), evicted the same way
   pass_seconds: 10            # most seconds one retention pass works; the rest waits for the next pass
   check_seconds: 60           # seconds between the collector's cheap size checks; over max_mb starts a pass early
   checkpoint_ms: 500          # most milliseconds the WAL checkpoint after an eviction waits on readers
@@ -173,6 +173,17 @@ summary:                      # the state summary built from the store (spec: co
   section_max_chars: 20000    # largest max_chars a summary spec section may ask for
   section_max_rows: 500       # largest max_rows a summary spec section may ask for
   journal_chars: 500          # most characters of one Claude Code request kept in the journal
+journal:                      # the activity journal (journal and episodes tables): what the dashboard, Lazy, Lucy Claude and the collector did; lucytop.py --journal
+  enabled: true               # off: nothing is recorded except Control's edit history (source control is always on)
+  sources: {dashboard: true, lazy: true, lucy-claude: true, collector: true, claude-code: true, user: true}   # per-source switches
+  entry_chars: 2000           # longest entry text kept (masked first); longer ones are cut with …
+  episode_gap_seconds: 120    # an entry with no request key joins its source's open episode when that episode's newest entry is this recent; the collector ends quieter episodes
+  dedupe_seconds: 5           # a queued entry repeating its source's previous one (same kind and text) within this many seconds is dropped
+  days: 30                    # entries older than this, and episodes ended before it, are pruned
+  queue_max: 1000             # entries waiting for the background writer at most; the oldest go first, then one "journal: N entries dropped" row
+  flush_wait: 1.0             # seconds a process waits at exit for its queued entries to be written
+  sweep_seconds: 30           # seconds between the collector's checks that end quiet episodes
+  view_rows: 500              # most entries a timeline (--journal) shows, the newest ones
 meta:                         # Meta Prompter drafts (<data folder>/drafts/): what Lucy proposes with propose(); nothing applies itself
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected

@@ -269,6 +269,21 @@
   "settings_path",
   "status"
  ],
+ "lucy_journal.py": [
+  "KINDS",
+  "SOURCES",
+  "add_flags",
+  "flush",
+  "format_timeline",
+  "later",
+  "record",
+  "record_now",
+  "reset",
+  "run_cli",
+  "sweep",
+  "timeline",
+  "wanted"
+ ],
  "lucy_metrics.py": [
   "JOBS",
   "Samples",

@@ -181,3 +181,23 @@ def no_real_service_changes(monkeypatch):
             raise AssertionError(f"test tried to change a real login service: {words}")
         return real(cmd, *a, **k)
     monkeypatch.setattr(subprocess, "run", guarded)
+
+
+@pytest.fixture
+def settings(monkeypatch):
+    """settings(**{"journal.entry_chars": 40}) (or journal__entry_chars=40) overrides dotted lucy_config keys for one test."""
+    import lucytop.core.config as lucy_config
+    values, real = {}, lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda k, *a: values[k] if k in values else real(k, *a))
+    return lambda **kw: values.update({k.replace("__", "."): v for k, v in kw.items()})
+
+
+@pytest.fixture(autouse=True)
+def journal_drained():
+    """Journal entries queued by a test are written (or given up on) before its HOME goes."""
+    yield
+    import sys
+    journal = sys.modules.get("lucytop.plane.journal")
+    if journal is not None:
+        journal.flush(2)
+        journal.reset()

@@ -696,17 +696,14 @@ def journal_chars():
 
 
 def _journal(name, kwargs):
-    """Record a plain Claude Code request (masked, capped); bounded, and a failure never blocks the tool."""
+    """Record a plain Claude Code request (masked, capped by summary.journal_chars) on the journal's queue, then wait
+    at most READ_WAIT for it to be written; a failure never blocks the tool."""
+    import lucytop.plane.journal as lucy_journal
     import lucytop.plane.store as lucy_store
-    text = lucy_store.mask(f"{name} {json.dumps(kwargs, default=str, sort_keys=True)}")[:journal_chars()]
-
-    def write():
-        with lucy_store.connect() as db:
-            with db:
-                db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
-                           (time.time(), lucy_store.local_host(), "claude-code", "request", text))
     try:
-        _bounded(write, READ_WAIT)
+        lucy_journal.record("claude-code", "request",
+                            lucy_store.mask(f"{name} {json.dumps(kwargs, default=str, sort_keys=True)}")[:journal_chars()])
+        lucy_journal.flush(READ_WAIT)
     except Exception:
         pass
 

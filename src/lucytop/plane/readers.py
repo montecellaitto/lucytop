@@ -308,7 +308,7 @@ def add_flags(parser):
     parser.add_argument("--changes", nargs="?", const="", metavar="JOB", help="Print row changes (all jobs, or one) and exit")
     parser.add_argument("--history", metavar="JOB", help="Print stored readings of a job and exit")
     parser.add_argument("--metrics", metavar="JOB", help="Print per-minute min/avg/max of a job and exit")
-    parser.add_argument("--since", default="", metavar="S", help="With --changes/--history/--metrics: 30m, 6h, 2d or an ISO time (default 24h)")
+    parser.add_argument("--since", default="", metavar="S", help="With --changes/--history/--metrics/--journal: 30m, 6h, 2d or an ISO time (default 24h)")
     parser.add_argument("--label", help="With --metrics: only this label")
 
 

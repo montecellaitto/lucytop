@@ -342,6 +342,7 @@ def _activate(body, text, payload, apply):
     """Record body as the active spec:summary version (body "" is the repo default) and apply it to the personal copy
     inside the same transaction, so a failed write records nothing. One control journal row and one event, as
     lucy_settings records a change. Every activation (a save or a rollback) is a row, so the rows are the history."""
+    import lucytop.plane.journal as lucy_journal
     stored, redacted = store.mask_text(body)
     version, now = str(time.time_ns()), time.time()
     with store.connect() as db:
@@ -349,8 +350,7 @@ def _activate(body, text, payload, apply):
             db.execute("UPDATE versions SET active=0 WHERE kind=?", (KIND,))
             db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,?)",
                        (KIND, version, now, stored, json.dumps({"redacted": redacted})))
-            db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
-                       (now, store.local_host(), "control", "setting", store.mask(text)))
+            lucy_journal.record_now(db, "control", "setting", text, at=now)
             apply()
         store.publish(db, "summary.spec", "control", payload)
     return version

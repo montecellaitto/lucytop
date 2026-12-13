@@ -16,6 +16,7 @@ lucy_service.py: src/lucytop/plane/service.py
 lucy_plane.py: src/lucytop/plane/readers.py
 lucy_summary.py: src/lucytop/plane/summary.py
 lucy_access.py: src/lucytop/plane/access.py
+lucy_journal.py: src/lucytop/plane/journal.py   # new in plan 19 Task 1 (no flat-layout file): the activity journal and episodes
 # collector jobs
 lucy_metrics.py: src/lucytop/jobs/metrics.py
 lucy_storage.py: src/lucytop/jobs/storage.py
