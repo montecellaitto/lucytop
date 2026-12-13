@@ -1,5 +1,10 @@
-paths:
-  data_dir: "~/Library/Application Support/LucyTop/Lazy"
+paths:                        # not editable from Control (lucy_config.DENIED); install.sh and core/python.py read these lines as text: keep one key per line
+  data_dir: ""                # empty: the platform default below; a path here wins on every platform
+  data_dir_default:
+    darwin: "~/Library/Application Support/LucyTop/Lazy"
+    linux: "$XDG_DATA_HOME/lucytop"   # $XDG_DATA_HOME unset or empty: ~/.local/share
+  venv: venv                  # the private Python environment, relative to the data folder (lucy_python.ensure prefers it)
+  tmux: ""                    # empty: tmux on PATH, else the installer's user-space tmux (<data folder>/tools/env/bin/tmux); a path here wins
   tmux_socket: lucytop-main
 claude:
   search_paths: ["~/.local/bin"]
@@ -62,6 +67,9 @@ intervals:
     health: 120
     bundle_sizes: 900
     docker_usage: 120
+    toolchains: 3600
+    projects: 300
+    explorer_index: 5
 ui:
   layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667}
   control: {prompts_share: 0.58, claude_share: 0.38, meta_share: 0.4, refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5}   # service_seconds: how often Services & Tasks asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: the editor leaf opens with Ctrl-E (nano|vim|code|subl|emacs); edit_watch: seconds between checks of the copy leaf is editing in a Control pane; claude_share: width of the Lucy Claude (Control) column on the right of Lucy Control (prompts_share is of the width left); meta_share: the Meta Prompter's share of the Context & Prompts column height (it sits under Context & Prompts)
@@ -117,12 +125,85 @@ collector:
   busy_timeout_ms: 2000
   event_bytes: 4096           # largest event payload kept in the events table
   viewers: store              # store | local  (local = old per-pane Samples, rollback switch)
-  metric: [cpu, memory, gpu, activity, workloads]   # all other jobs are state jobs
+  metric: [cpu, memory, gpu, activity, workloads, explorer_index]   # latest only (+ per-minute rollups for history.rollup); all other jobs are state jobs
+  on_demand: [explorer_index] # jobs that run only while a viewer's demand names them (heavy ones), never on the unwatched floor cadence
   interactive: []             # jobs needing Terminal's privacy permissions; none differed between the login service and Terminal (checked Dec 2026)
+history:                      # what the collector keeps beyond the latest reading (state jobs: history and row changes; metric jobs: per-minute rollups)
+  full_hours: 24              # hours every changed reading of a state job is kept whole; older ones are thinned
+  hourly_days: 7              # days history keeps at most one reading per job per hour (the hour's newest); older: one per day
+  days: 30                    # days of history kept (one reading per job per day past hourly_days); each job's newest row is always kept
+  latest_only: [system_jobs, interface_details]   # state jobs whose history keeps only the newest reading (the diff baseline); their changes keep the whole timeline
+  changes_days: 90            # days of row changes kept
+  metrics_minute_days: 2      # days per-minute metric rollups (min/avg/max) are kept; then folded into hourly rows
+  metrics_hourly_days: 30     # days hourly rollups are kept; then folded into daily rows (min of mins, max of maxes, plain mean of avgs)
+  metrics_daily_days: 365     # days daily rollups are kept
+  events_days: 2              # days of events kept
+  events_keep: 10000          # newest events kept in the events table, at most
+  expired_hours: 24           # demand and heartbeat rows expired longer than this are removed
+  versions_keep: 50           # newest versions kept per kind (settings, each prompt, spec:summary), besides the active one
+  max_changes_per_write: 50   # most change rows one reading records; the rest become one "N more" row
+  prune_seconds: 3600         # seconds between the collector's retention passes (retention plus the store budget)
+  rollup: [cpu, memory, gpu, activity]   # metric jobs rolled up per minute; per-process jobs (workloads) would grow a series per pid
+  volatile:                   # per state job: gauges whose value changes are not changes. "LABEL" (shell pattern) ignores the row's value; "LABEL | FIELD" ignores the " · " fields of the value that match FIELD. Left out of the history hash and the diff (no history row, no change, no summary rebuild); latest and the summary keep the current value, and a row appearing or going is still a change
+    storage: ["Disk used", "* | * used", "* | * free"]
+    volumes: [Files, Available]
+    system_jobs: ["System jobs"]   # the running count: each service's own row already records the transition
+    projects: ["* | last commit *", "… | * dirs not checked"]
+store:                        # global size budget of state.sqlite3 (used pages, so freed space that SQLite reuses does not count)
+  max_mb: 2048                # hard ceiling in MB; over it the collector evicts down to target_pct, lowest priority first
+  target_pct: 80              # eviction stops at this percent of max_mb (and of a table's table_max_mb)
+  evict_batch: 2000           # rows deleted per batch; each batch is its own short transaction
+  evict_order: [history, metrics.minute, events, changes, metrics.hourly, metrics.daily, versions]   # lowest priority first, oldest rows first within each; latest, heartbeat, demand, cursors, active versions and each job's newest history row are never evicted
+  table_max_mb: {history: 0, changes: 0, metrics: 0, events: 0, versions: 0}   # per-table soft maxes in MB (the table and its indexes; 0 = none), evicted the same way
+  pass_seconds: 10            # most seconds one retention pass works; the rest waits for the next pass
+  check_seconds: 60           # seconds between the collector's cheap size checks; over max_mb starts a pass early
+  checkpoint_ms: 500          # most milliseconds the WAL checkpoint after an eviction waits on readers
+  lazy_days: 180              # Lazy's baseline.sqlite3 requests (with stages, comments) and catalog.sqlite3 examples (with advice) older than this go; the newest lazy_keep always stay
+  lazy_keep: 1000             # newest Lazy requests and examples never pruned (Lazy's optimizer reads the newest 1000)
+  lazy_max_mb: 256            # cap on each Lazy database's used size; over it the oldest go to target_pct, unreferenced ones (no comment or advice) first
+  data_max_mb: 3072           # display ceiling for the whole data folder (state, Lazy databases, logs, conversations): Control warns over it, nothing is deleted for it
+summary:                      # the state summary built from the store (spec: config/summary_spec.yaml; personal copy in <data folder>/knowledge/)
+  core_tokens: 1500           # budget of the always-loaded core, in tokens (estimated as characters / 4)
+  min_rebuild_seconds: 10     # least seconds between two rebuilds; the collector rebuilds only after state changes, never on a timer
+  lazy_sections: 2            # most summary sections Lazy Terminal adds to its machine reference besides the core, picked by the words of the request
+  machine_md_after: 86400     # Machine.md is rebuilt only while the summary core is missing or older than this many seconds
+  change_line_chars: 240      # longest change line given to an LLM or printed (brief, changes, --changes); longer ones are cut with …
+  changes_chars: 12000        # most characters of change lines in one brief() or changes() answer; the rest is one "(… N more cut; …)" line
+  changes_rows: 200           # most change rows brief() and changes() read; more are flagged as not shown
+  section_max_chars: 20000    # largest max_chars a summary spec section may ask for
+  section_max_rows: 500       # largest max_rows a summary spec section may ask for
+  journal_chars: 500          # most characters of one Claude Code request kept in the journal
 meta:                         # Meta Prompter drafts (<data folder>/drafts/): what Lucy proposes with propose(); nothing applies itself
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected
   keep_days: 30               # applied and rejected drafts are deleted after this many days
+install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
+  bin_dir: "~/.local/bin"     # where the command links go
+  commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at
+  modules: [yaml, mcp]        # modules the private environment must import (from pyproject.toml's dependencies)
+  venv_timeout: 120           # seconds allowed to create the private environment
+  pip_timeout: 600            # seconds allowed for one pip install into it
+  tool_timeout: 900           # seconds allowed for one brew install or the user-space toolchain
+  swift_timeout: 300          # seconds allowed for compiling one Swift helper
+  verify_timeout: 120         # seconds allowed for each verify command (lazy doctor, --snapshot info)
+  heartbeat_wait: 60          # seconds the verify step waits for a collector heartbeat
+  git_timeout: 5              # seconds allowed for reading the checkout's git commit
+  offer_linger: true          # Linux: print the `loginctl enable-linger` line (never run) so the collector runs while logged out
+  min_columns: 100            # terminal columns the preflight asks for
+  min_rows: 30                # terminal rows the preflight asks for
+  download_connect_timeout: 20 # seconds install.sh allows curl to connect for the micromamba download
+  download_timeout: 300       # seconds install.sh allows for the whole micromamba download
+  toolchain:                  # the user-space toolchain (no root): pinned micromamba, then pinned python and tmux from conda-forge into <data folder>/tools/env
+    version: "2.10.0-0"       # micromamba release; change it together with sha256 below
+    url: "https://github.com/mamba-org/micromamba-releases/releases/download/{version}/micromamba-{platform}"   # HTTPS only
+    platforms: {darwin-arm64: osx-arm64, darwin-x86_64: osx-64, linux-x86_64: linux-64, linux-aarch64: linux-aarch64}
+    # sha256 per platform, equal to the release's published .sha256 files; empty = never downloaded. One line: install.sh reads it as text
+    sha256: {osx-arm64: "c547639f5caf742236641c362746abb4a3505774753ecd08fe341643670c4c01", osx-64: "8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172", linux-64: "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd", linux-aarch64: "3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c"}
+    channel: conda-forge
+    packages: ["python=3.12", "tmux=3.5", "pyyaml=6"]   # pinned conda-forge versions
+  providers:                  # LLM providers detected (config/data/llm_providers.yaml); read-only probes, never a prompt or a credential
+    timeout: 1                # seconds for each HTTP probe
+    total_seconds: 4          # seconds for all of them together
 panes:
   Home: {persistent: false}
   T: {persistent: false}   # F3 Connections

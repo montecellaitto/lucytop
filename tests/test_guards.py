@@ -58,3 +58,50 @@ def test_shim_refuses_mutations_in_children(monkeypatch):
         err = child.communicate(timeout=10)[1]
         assert child.returncode == 1 and "refus" in err
     assert os.system(f"launchctl bootout gui/1/{NEVER} 2>/dev/null") != 0
+
+
+def test_store_writes_by_a_live_collector_are_only_noted():
+    """Only the store files, changed in place, and only while the owner's collector has a PID, are ignored."""
+    db, wal, other = conftest.STORE_FILES[0], conftest.STORE_FILES[1], str(conftest.REAL/"Lazy"/"drafts"/"x.json")
+    before = {db: (1, 10), wal: (1, 0), other: (1, 5)}
+    assert conftest.explained(before, {db: (2, 10), wal: (2, 4096), other: (1, 5)}, True) == ([db, wal], [])
+    assert conftest.explained(before, {db: (2, 10), wal: (2, 4096), other: (1, 5)}, False) == ([], [db, wal])
+    assert conftest.explained(before, {db: (2, 10), wal: (1, 0), other: (2, 5)}, True) == ([db], [other])
+    assert conftest.explained({db: (1, 10)}, {db: (1, 10), wal: (1, 0)}, True) == ([], [wal])   # created: never ignored
+    assert conftest.explained({db: (1, 10), wal: (1, 0)}, {db: (1, 10)}, True) == ([], [wal])   # deleted: never ignored
+
+
+def test_collector_running_reads_a_bounded_launchctl_list():
+    def fake(out, code=0):
+        def run(argv, **kw):
+            assert argv[:2] == ["launchctl", "list"] and kw["timeout"] <= 2
+            return subprocess.CompletedProcess(argv, code, out, "")
+        return run
+    assert conftest.collector_running("x", fake('{\n\t"Label" = "x";\n\t"PID" = 93711;\n};\n'))
+    assert not conftest.collector_running("x", fake('{\n\t"Label" = "x";\n\t"LastExitStatus" = 0;\n};\n'))
+    assert not conftest.collector_running("x", fake("", 113))
+
+    def hang(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 2)
+    assert not conftest.collector_running("x", hang)
+
+
+def test_a_tmux_collector_counts_as_live_too():
+    """The owner's collector may run as a tmux window (service unloaded): a bounded pgrep finds it."""
+    def fake(listed, found, boom=None):
+        def run(argv, **kw):
+            assert kw["timeout"] <= 2
+            if argv[0] == "launchctl":
+                return subprocess.CompletedProcess(argv, 0 if listed else 113, '\t"PID" = 1;\n' if listed else "", "")
+            assert argv == ["pgrep", "-f", "lucytop.py --collector run"]
+            if boom:
+                raise boom
+            return subprocess.CompletedProcess(argv, 0 if found else 1, "4242\n" if found else "", "")
+        return run
+    assert conftest.collector_process(fake(False, True))
+    assert not conftest.collector_process(fake(False, False))
+    assert not conftest.collector_process(fake(False, True, subprocess.TimeoutExpired("pgrep", 2)))
+    assert not conftest.collector_process(fake(False, True, OSError("no pgrep")))
+    assert conftest.owner_collector_live("x", fake(True, False))
+    assert conftest.owner_collector_live("x", fake(False, True))
+    assert not conftest.owner_collector_live("x", fake(False, False))

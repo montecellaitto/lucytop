@@ -1,0 +1,156 @@
+"""Shared by the structure guards and record.py: the module map, public surface, security lists and entry points,
+read from whichever layout the checkout has (flat before Task 14, src/lucytop after)."""
+import ast
+import importlib
+import json
+import os
+import re
+import select
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+MAP = yaml.safe_load((HERE/"module_map.yaml").read_text(encoding="utf-8"))
+MOVED = (REPO/"src"/"lucytop"/"__init__.py").exists()
+PY = [old for old in MAP if old.endswith(".py")]
+
+
+def dotted(new):
+    """src/lucytop/core/config.py -> lucytop.core.config"""
+    return ".".join(Path(new).with_suffix("").parts[1:])
+
+
+def modname(old):
+    return dotted(MAP[old]) if MOVED else Path(old).stem
+
+
+def load(old):
+    return importlib.import_module(modname(old))
+
+
+def path(old):
+    return REPO/(MAP[old] if MOVED else old)
+
+
+def surface(file):
+    """Public names defined at a module's top level: functions, classes and UPPERCASE constants."""
+    names = set()
+    for node in ast.parse(Path(file).read_text(encoding="utf-8")).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                for name in ast.walk(target):
+                    if isinstance(name, ast.Name) and name.id.isupper():
+                        names.add(name.id)
+    return sorted(n for n in names if not n.startswith("_"))
+
+
+def security():
+    """The security boundaries as data, so a move can be proven to change none of them."""
+    term, panes, mcp, cfg, secrets = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
+                                                         "lucy_config.py", "lucy_secrets.py"))
+    tools = sorted(fn.__name__ for fn in mcp.TOOLS)
+    return {"CHECKS": {k: list(v) for k, v in term.CHECKS.items()},
+            "claude_args": term.claude_args("CLI", "PROMPT"),
+            "ALLOWED": list(panes.ALLOWED),
+            "DENIED": list(cfg.DENIED),
+            "always_ask": [n for n in tools if "mcp__lucytop__"+n not in panes.ALLOWED],
+            "tools": tools,
+            "native_tools": sorted(fn.__name__ for fn in mcp.native_tools()),
+            "BLOCKED_KEYS": sorted(mcp.BLOCKED_KEYS), "NAMED_KEYS": sorted(mcp.NAMED_KEYS),
+            "CONFIRMING": mcp.CONFIRMING.pattern,
+            "SECRET_RULES": [p.pattern for p, _ in secrets.SECRET_RULES]}
+
+
+def scratch_env(home):
+    """Scratch HOME, PATH without claude, a test collector label, no COLUMNS/LINES (argparse width pinned)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("COLUMNS", "LINES")}
+    keep = [d for d in env.get("PATH", os.defpath).split(os.pathsep) if d and not os.path.exists(os.path.join(d, "claude"))]
+    tmux = shutil.which("tmux")
+    env.update(HOME=str(home), PATH=os.pathsep.join(keep), LUCYTOP_COLLECTOR_LABEL="io.lucytop.collector.test",
+               LUCYTOP_SOCKET=env.get("LUCYTOP_SOCKET") or f"lucytest-structure-{os.getpid()}")
+    if tmux and not shutil.which("tmux", path=env["PATH"]):   # tmux's folder may hold claude too: link tmux alone
+        tools = Path(home)/".scratch-bin"
+        tools.mkdir(exist_ok=True)
+        if not (tools/"tmux").exists():
+            (tools/"tmux").symlink_to(tmux)
+        env["PATH"] = str(tools)+os.pathsep+env["PATH"]
+    env.pop("TMUX", None)
+    env.pop("TMUX_PANE", None)
+    return env
+
+
+def run(argv, home, timeout=60, columns=None):
+    env = scratch_env(home)
+    if columns:
+        env["COLUMNS"] = str(columns)
+    return subprocess.run(argv, cwd=REPO, env=env, capture_output=True, text=True, timeout=timeout,
+                          stdin=subprocess.DEVNULL)
+
+
+def collected(timeout=180):
+    """Collected test node ids, the file part normalised to its module name (tests/x/test_a.py -> test_a)."""
+    got = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "tests"],
+                         cwd=REPO, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    ids = set()
+    for line in got.stdout.splitlines():
+        if "::" in line and line.startswith("tests/"):
+            file, _, rest = line.partition("::")
+            ids.add(Path(file).stem+"::"+rest)
+    if not ids:
+        raise RuntimeError("pytest collected nothing:\n"+got.stdout[-2000:]+got.stderr[-2000:])
+    return ids
+
+
+def mcp_tools(script, profile, home, timeout=30):
+    """Tool names a stdio MCP server reports (initialize, initialized, tools/list), bounded by timeout."""
+    proc = subprocess.Popen([sys.executable, str(script), "--profile", profile], cwd=REPO, env=scratch_env(home),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        def send(obj):
+            proc.stdin.write(json.dumps(obj)+"\n")
+            proc.stdin.flush()
+        deadline = time.monotonic()+timeout
+
+        def reply(want):
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([proc.stdout], [], [], max(0.0, deadline-time.monotonic()))
+                if not ready:
+                    break
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                msg = json.loads(line)
+                if msg.get("id") == want:
+                    return msg
+            raise TimeoutError(f"no MCP reply {want}: {proc.stderr.read() if proc.poll() is not None else ''}")
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "structure-guard", "version": "1"}}})
+        reply(1)
+        send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        return sorted(t["name"] for t in reply(2)["result"]["tools"])
+    finally:
+        proc.kill()
+        proc.wait(timeout=5)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            stream.close()
+
+
+def entry_outputs(home):
+    """Deterministic entry-point outputs recorded before the move and compared after it."""
+    lucytop, lazy = str(REPO/"lucytop.py"), str(REPO/"lazy")
+    help_text = run([sys.executable, lucytop, "--help"], home, columns=100).stdout
+    route = run([sys.executable, lazy, "route", "ls"], home).stdout
+    return {"help": help_text, "route_ls": route}
+
+
+def normalise(text):
+    return re.sub(r"[ \t]+\n", "\n", text)

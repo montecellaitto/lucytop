@@ -44,11 +44,16 @@ Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives
   Tab next panel · I inspect · / search · H process tree · [ ] jump groups · V summary/verbose ·
   P pause · R refresh · L system log view · M raw monitor · D diagnostic report · N connections view ·
   ? help. Never Q.
+- Inspector / process tree (I, /, H): reads the stored explorer index (collected on demand; the header shows its
+  age) · r/R asks the collector for a new one (bounded by collector.fresh_wait) · Esc while reading backs out.
 - Docker panel zoomed (4 then Enter): e show/hide exited containers · n / b next / previous container.
 - Connections (T): Enter details of the selected row · Up/Down or j/k move · a show all rows (quiet ones
   are hidden) · e expand/collapse every row's details · r refresh · Space pause · g / G top / bottom · Escape back.
   In a row's details, letter keys run actions (t stop, k kill, w Wi-Fi, v VPN, u Tailscale, c copy);
-  every action asks y/n, and only dashboard_confirm can answer yes.
+  every action asks y/n, and only dashboard_confirm can answer yes. The pane shows the collector's stored reading
+  (r or f asks the collector for a new one now; the slow system_profiler groups (Bluetooth, Displays, Audio, USB,
+  Thunderbolt) still refresh only every 15 s; "Ns old" in the title means it is stale); an action re-reads the live state first
+  and says "Changed since last reading — refreshed" without acting when the row no longer matches.
 - Logs: Tab focus Summary state / Live summary / Live stream · arrows move · Enter details · Left/Right pan · g / G top / bottom · Space hold/release the
   scroll position · q back.
 - Lucy Control (F8: Settings, Services & Tasks, Context & Prompts, and Lucy Claude · Control in the right column; q / Esc / F2 return to the Home window; confirmations are `⚠ …?`, only dashboard_confirm answers yes):
@@ -59,10 +64,14 @@ Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives
     (`<data folder>/config_edit/<file>`), F goes back to keys. Each save is checked as a batch (schema + locked keys): a locked change, a new key or a removed
     locked key refuses everything (red, copy kept); deleting an editable key resets it to default; lists and mappings
     are replaced whole. Locked in data/: lazy_route `careful`, connections `telemetry`, `sharing_ports`, `sensors`, `tailscale_app`.
-  - Services & Tasks: o collector on/off (off asks; shows "working…") · f refresh now.
+  - Services & Tasks: Up/Down select a row (Collector, Summary, Store, Claude Code access; past them the jobs scroll) · o on/off on Collector (off asks; shows "working…")
+    or on Claude Code access (asks `⚠ Turn on/off read-only LucyTop access for Claude Code?`) · b rebuild the summary now · p prune the store (asks `⚠ Prune history older than retention?`) · f refresh now.
+    Summary shows the core's size against `summary.core_tokens` and the age of the last build; Store the file size and the history/changes/metrics row counts.
   - Context & Prompts: Up/Down select prompt · Enter or 1 effective · 2 base · 3 yours · 4 diff (all in leaf, read-only) · e edit ·
     r reset yours (asks) · v versions (Enter views, r restores) · PgUp/PgDn scroll. A prompt must keep the same $placeholders.
     Prompts are `config/prompts/*.md` (optional front matter `description`, `meta: true`); yours are `<data folder>/prompts/<name>.md`.
+    `summary_spec` (after the prompts) is the state summary spec: base `config/summary_spec.yaml`, yours `<data folder>/knowledge/summary_spec.yaml`;
+    a save goes through `lucy_summary.save_spec` (an unknown job or a core over budget is refused in red and nothing is saved); v/r use its `spec:summary` versions; r resets to the repo default.
   - Meta Prompter (under Context & Prompts: Drafts, Meta prompts, Recent): Up/Down item · n ask Lucy Claude · Control (type the request, Enter sends, Esc cancels) ·
     Enter view (a draft's diff, in leaf) · a apply · x reject (both ask `⚠ …?`) · e edit the draft or a meta prompt. n types only into the pane titled `Lucy Claude · Control`, only when it is alive,
     started by its real launcher and not waiting on a question; otherwise "not open — reopening; press n again" (the request is kept) or "waiting for an answer". A draft whose target changed is refused at
@@ -85,7 +94,7 @@ Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives
    (145K chars).
 
 ### Who owns port N / what is process N
-inspect("port:N") or inspect("pid:N"). One call.
+inspect("port:N") or inspect("pid:N"). One call. It asks for a fresh stored index (first line: its age).
 
 ### Open, zoom or show a panel
 dashboard_key("Home", "N Enter") (N from the panel table), then focus("Home"). Escape restores.
@@ -131,6 +140,16 @@ start and on every resize, so this should be rare.
    data folder (the lock decides), and the service waits for it and takes over when a viewer's collector leaves.
 4. snapshot answers from the store even with no collector (the first line says how old it is).
 
+### State summary: what this machine is, in one read
+1. `python3 lucytop.py --summary core` prints the always-loaded core (identity, storage, network, toolchains, projects,
+   recent changes) within `summary.core_tokens`; `--summary show` lists every section with its size and age,
+   `--summary show <name>` prints one. All are store reads (cost: cheap); they never collect.
+2. The collector rebuilds it after state changes (at most every `summary.min_rebuild_seconds`); `--summary build`
+   rebuilds now from what the store holds. A header saying `stale` or `as of —` / `no data` means the readings are old or missing.
+3. Sections come from `config/summary_spec.yaml`; a personal copy in `<data folder>/knowledge/` wins.
+   `--summary validate` checks the personal copy itself (non-zero with the reason when it is invalid; the default is used meanwhile).
+   Every save is a version; `--summary rollback` brings back the spec active just before the current one (the repo default after the first save).
+
 ### Change a setting
 1. Control is the owner's window: tell them to press F8. In the Settings pane: `/` and part of
    the name (for example `floor`), Enter to edit, type the value, Enter to save. Overrides land in `<data folder>/settings.yaml`
@@ -171,6 +190,87 @@ Set `LUCYTOP_SOCKET=<name>`, a scratch `HOME` and a `PATH` without `claude`/`cod
 `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test`. Without a test label a scratch copy never installs the
 login service (it uses a hidden collector window); with it, clean up with `--collector off` and
 `launchctl bootout gui/$(id -u)/io.lucytop.collector.test`. Never use socket `lucytop-main`.
+tmux and claude can share a folder (Homebrew's bin): drop that folder from `PATH` and link `tmux` alone into a
+scratch bin. To exercise F4/CC without the real Claude, put a fake `claude` (prints, then sleeps) in the scratch
+`HOME`'s `~/.local/bin` (`claude.search_paths`). The code is in `src/lucytop/`; panes still start through the root
+`lucytop.py`, and the root `lucy_panes.py`/`lucy_mcp.py`/`lazy_*.py` files are shims for panes started before the move.
+
+### After the src-layout move reaches a running checkout (merge day, once)
+Processes started from the old flat files keep running old code and fail on their deferred imports once those
+files are gone (the root shims only cover new starts). In order: in F4 and Lucy Claude · Control run `/mcp` and
+reconnect `lucytop` (or restart the pane; the conversation resumes); restart, or `/mcp` reconnect, every Claude
+Code session that uses `lucytop-plane`; `launchctl kickstart -k gui/$UID/io.lucytop.collector`; then reattach
+LucyTop once (`lucytop.py`) so non-persistent panes respawn on the new paths. `--claude-access status` shows
+`server_path: old` if the plane server still points at `lucy_mcp.py`; `--claude-access on` moves it.
+
+### Orient on the machine
+`brief()` first (core state plus changes since your last brief); `summary(name)` for depth (empty name lists the
+sections); `changes(job, since)` for what moved (since: 30m, 6h, 2d or an ISO time). Do not run a discovery
+command for anything the summary answers.
+- `brief(client)` advances that client's cursor (the next brief shows only newer changes; Lucy Claude uses `lucy`,
+  plain Claude Code a fixed `claude-code`); with no summary stored it builds one once, within `READ_WAIT`, else "No summary yet".
+- `summary("")` lists name, tier, size and age; an unknown name returns the list. `changes()` reads at most
+  `summary.changes_rows` rows (a last line says when more exist) and `summary.changes_chars` characters (a cut answer ends
+  `(… N more cut; …)`: narrow with job= or since=); each line is cut at `summary.change_line_chars`. A changed row shows
+  only its changed fields. "No changes in that window." means none, not an error. Reads are bounded: "Error: store read timed out" = retry later, never loop.
+- `current(kind, target)` is for prompts, settings and files (the effective text), not for machine state.
+
+### What changed / history / trends (CLI, store reads, never collect)
+- `python3 lucytop.py --changes [JOB] --since 10m` lists added/removed/changed rows, newest first (`-15m  system_jobs  changed  System · com.example.agent  PID 412 -> inactive`);
+  `--history JOB --since 6h` the stored readings of a state job; `--metrics JOB [--label L] --since 1h` per-minute min/avg/max of a
+  metric job (`history.rollup`: cpu, memory, gpu, activity; others say "No rollups since ..."). `--since` takes 30m, 6h, 2d or an ISO time (default 24h).
+- Only state jobs keep history and changes; metric jobs keep the latest plus rollups. A job that failed or returned its empty placeholder
+  records no "removed" changes. A flapping row is capped at `history.max_changes_per_write` (the rest become one "N more" row).
+  Retention thins over time: history whole for `history.full_hours`, hourly to `hourly_days`, daily to `days` (each job's newest
+  reading always kept; `history.latest_only` jobs such as system_jobs keep only that one, `--changes` has their timeline); metrics
+  minute rows fold to hourly after `metrics_minute_days`, to daily after `metrics_hourly_days` (`--metrics` then shows one row per
+  hour or day). Size cap: `store.max_mb` (2048) of used pages; over it the collector evicts `store.evict_order` down to
+  `target_pct`, logs one "store over its size budget, evicted …" line and one `store.evicted` event. FULL in the Store row means
+  nothing was left to evict: latest only until room is found; raise `store.max_mb` or make room and press `p`, and the
+  collector resumes within `store.check_seconds`. The same pass prunes Lazy's baseline and catalog databases (`store.lazy_*`);
+  the Store row's `data` line totals the whole data folder against `store.data_max_mb` (a warning only). Control Services & Tasks, Store row:
+  `p` runs the retention pass now, `v` compacts the file (VACUUM; both confirm with `⚠`).
+
+### Summary: rebuild, check, roll back
+- `--summary build` rebuilds from the store ("built N sections; core C characters (~T tokens)"); `--summary validate` checks the
+  personal spec (exit 1 with the reason, the repo default is used meanwhile); `--summary rollback` ("summary spec rolled back (version N)")
+  undoes the last save; `--summary core --quiet` prints nothing and exits 0 when there is no summary (hook use).
+  A spec save that makes the core exceed `summary.core_tokens` or names an unknown job is refused.
+  Change the spec from F8 Context & Prompts (`summary_spec`), not by hand.
+- Heavy jobs such as `explorer_index` run only while a viewer's demand names them (`collector.on_demand`), so a store with no
+  Inspector open may show an old or no index; Connections and the explorer index are collector jobs, the panes only read them.
+
+### Give plain Claude Code read-only access (owner-run)
+- `python3 lucytop.py --claude-access status` prints `cli`, `server`, `hook` (True/False; reads files only). `on` registers the
+  read-only MCP server `lucytop-plane` (brief, summary, changes; no keys, clicks, tasks or Lazy) at user scope through the `claude` CLI and adds one
+  SessionStart hook (`lucytop.py --summary core --quiet`) to `~/.claude/settings.json`; `off` removes only what `on` added and keeps the
+  user's other hooks and servers. Without the `claude` CLI: "Claude Code CLI not found; nothing changed". Already registered at another path:
+  run `off` then `on`. Control Services & Tasks "Claude Code access" does the same (`o`, asks `⚠`). It changes the owner's real
+  Claude Code settings: only the owner turns it on or off; in a scratch layout never run it against the real HOME.
+
+### Install, upgrade or uninstall LucyTop (owner-run; never sudo)
+- Install from a checkout: `./install.sh` (finds Python 3.11+ and runs `lucytop.py --install`); `--check` reports and changes nothing,
+  `--yes` takes the defaults (Claude Code access stays off). Steps print `✓` (nothing to change), `→` (changed), `✗` (failed); a rerun is
+  all `✓`. It puts the private environment in `<data folder>/venv`, links `~/.local/bin/lucytop` and `lazy`, builds the Swift helpers,
+  offers the collector login service and Claude Code access (default no), detects LLM providers (`docs/llm-providers.md`) and records
+  everything in `<data folder>/install.json`. Missing tmux or Python: Homebrew when its prefix is user-writable, else the user-space
+  toolchain (micromamba + conda-forge into `<data folder>/tools/`); system package lines (`sudo apt ...`) are printed, never run.
+- After `git pull`: `python3 lucytop.py --upgrade`, or Control Services & Tasks row Install, `u` (asks `⚠`; shows installed vs checkout
+  version). Reattach afterwards. `--uninstall` reverses install.json and keeps the data folder; `--uninstall --purge` deletes it after the
+  typed word `delete`. On someone's real machine only the owner runs these; to try them use a scratch `HOME` and
+  `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` (uninstall always acts on the label install.json recorded).
+- Ownership: install.json lists only what the install created (venv, tools env, links with what they replaced, service);
+  uninstall removes only those and warns about unrecorded entries still running the venv. A `lazy`/`lucytop` command
+  pointing elsewhere is kept unless the owner answers yes (never with `--yes`); a file in the way goes to `<name>.before-lucytop`
+  (`.1`, `.2`, … if that exists) and the first recorded target is the one put back. A collector service that was there before
+  install is the owner's: its command is recorded (`service_previous`) before it is pointed at the stable Python, and uninstall
+  puts that command back (its interpreter gone: the system Python), never removing it. The user-space toolchain is micromamba
+  `install.toolchain.version` (2.10.0-0) with `install.toolchain.sha256` pinned per platform (empty = refused before asking).
+- launchd and systemd user services are per uid, not per HOME: a scratch HOME alone does not isolate the collector service.
+  The default label is refused from any HOME but the login one ("refusing to change the default collector service from a
+  non-login HOME"); always set `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` when trying install or `--collector on`.
+- With HOME set to anything but the login home, the default collector service is refused (install, on/off, restart) and
+  LucyTop falls back to the tmux `collector` window.
 
 ## Learned recipes
 

@@ -19,7 +19,8 @@ def listing(root):
         for name in dirs + files:
             path = os.path.join(folder, name)
             try:
-                found[path] = os.lstat(path).st_mtime_ns
+                st = os.lstat(path)
+                found[path] = (st.st_mtime_ns, st.st_size)
             except OSError:
                 pass
     return found
@@ -83,8 +84,45 @@ def pytest_configure(config):
     os.environ["HOME"] = config._scratch_home
 
 
+# The owner's live collector writes its store all the time; only these files may change, and only in place.
+STORE_FILES = tuple(str(REAL/"Lazy"/name) for name in ("state.sqlite3", "state.sqlite3-wal", "state.sqlite3-shm"))
+
+
+def collector_running(label, run=subprocess.run):
+    """True when `launchctl list <label>` (bounded, read-only) shows a live PID for the owner's collector."""
+    try:
+        got = run(["launchctl", "list", label], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return got.returncode == 0 and any(line.strip().startswith('"PID" =') for line in got.stdout.splitlines())
+
+
+def collector_process(run=subprocess.run):
+    """True when a bounded `pgrep -f` finds a collector process (the owner's tmux collector window while the login
+    service is unloaded). Read-only; never opens the real store."""
+    try:
+        got = run(["pgrep", "-f", "lucytop.py --collector run"], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return got.returncode == 0 and bool(got.stdout.strip())
+
+
+def owner_collector_live(label, run=subprocess.run):
+    """The owner's collector runs at session start: its login service (launchctl list) or a collector process."""
+    return collector_running(label, run) or collector_process(run)
+
+
+def explained(before, after, live):
+    """(ignored, changed): store files that only changed in place while the owner's collector runs, and the rest."""
+    changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+    ignored = [p for p in changed if live and p in STORE_FILES and p in before and p in after]
+    return ignored, [p for p in changed if p not in ignored]
+
+
 def pytest_sessionstart(session):
     session.config._real_before = listing(REAL)
+    import lucytop.core.config as lucy_config
+    session.config._collector_live = owner_collector_live(str(lucy_config.get("collector.label")))
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -92,10 +130,12 @@ def pytest_sessionfinish(session, exitstatus):
     for thread in threading.enumerate():
         if thread is not threading.current_thread() and not thread.daemon:
             thread.join(max(0.0, deadline-time.monotonic()))
-    before, after = session.config._real_before, listing(REAL)
-    changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+    ignored, changed = explained(session.config._real_before, listing(REAL), session.config._collector_live)
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if ignored and reporter:
+        reporter.write_line("Note: the owner's live collector wrote its store during the run (not a test): "
+                            + ", ".join(os.path.basename(p) for p in ignored), yellow=True)
     if changed:
-        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
         lines = [f"The real data folder {REAL} changed during the test session:"] + [f"  {p}" for p in changed]
         if reporter:
             reporter.write_line("\n".join(lines), red=True)
@@ -121,7 +161,7 @@ def scratch_home(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def no_real_collector(request, monkeypatch):
     """main_page()/restore_main() start ensure_collector in a detached child; never let a test spawn one."""
-    import lucytop
+    import lucytop.cli as lucytop
     monkeypatch.setattr(lucytop, "_spawn", lambda *a, **k: None)
     if not request.node.get_closest_marker("real_start_collector"):
         monkeypatch.setattr(lucytop, "start_collector", lambda: None)

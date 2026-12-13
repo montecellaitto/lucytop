@@ -1,0 +1,752 @@
+#!/usr/bin/env python3
+"""LucyTop MCP server (stdio) for Lucy Claude. No tool runs caller-supplied commands; the one tool that
+types text (lazy_request) only hands Lazy Terminal a request, and Lazy never runs a command without the user."""
+if __name__ == "__main__" and not __package__:
+    # Run by path (a pane, a shim or a self-spawn): put src/ on sys.path in place of this folder, whose
+    # module names would shadow others (lucy/mcp.py would hide the mcp SDK).
+    import os as _os, sys as _sys
+    _here = _os.path.dirname(_os.path.realpath(__file__))
+    _sys.path[:] = [_p for _p in _sys.path if _os.path.realpath(_p or ".") != _here]
+    _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
+import functools
+import json
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import lucytop.core.config as lucy_config
+
+LUCYTOP = Path(__file__).resolve().parents[3]/"lucytop.py"   # the root launcher
+SECTIONS = ("all", "resources", "info", "docker", "access", "network", "storage", "apps", "connections")
+PANE_KEYS = ("Home", "T", "C", "B", "Rail", "Logs", "feed", "header")
+# Lucy Control (F8) panes, read-only for Lucy: the commander drives them. Key -> session option @lucy_ctl_<kind>.
+CONTROL_KEYS = {"settings": "settings", "services": "services", "prompts": "prompts", "meta": "meta", "CC": "claude"}
+MAX_LINES = lucy_config.get("limits.read_pane_lines")
+
+
+def _t(name):
+    return lucy_config.get(f"claude.lucytop.timeouts.{name}")
+
+
+def _run(argv, timeout):
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return proc.stdout if proc.returncode == 0 else f"Error: exit {proc.returncode}: {(proc.stderr or proc.stdout).strip()[:500]}"
+
+
+class TmuxError(subprocess.SubprocessError):
+    pass
+
+
+def tmux(*args):
+    proc = subprocess.run(["tmux", "-L", lucy_config.tmux_socket(), *args], capture_output=True, text=True,
+                          errors="replace", timeout=_t("tmux"))
+    if proc.returncode:
+        raise TmuxError(f"tmux {args[0]} failed: {(proc.stderr or proc.stdout).strip()[:300] or proc.returncode}")
+    return proc.stdout
+
+
+def _count(lines, default):
+    try:
+        return max(1, min(int(lines), MAX_LINES))
+    except (TypeError, ValueError):
+        return default
+
+
+def _trim(text, match="", max_lines=None):
+    """Keep lines containing `match` (case-insensitive; headings are kept for context) and cap the count."""
+    limit = _count(max_lines, lucy_config.get("claude.lucytop.result_lines"))
+    lines = text.splitlines()
+    if match:
+        want = str(match).lower()
+        lines = [l for l in lines if want in l.lower() or l.isupper() or l.startswith(("=====", "──", "── "))]
+    if len(lines) <= limit:
+        return "\n".join(lines)
+    return "\n".join(lines[:limit]) + f"\n… {len(lines)-limit} more lines. Narrow with match= or raise max_lines."
+
+
+FRESH_WAIT = 1.5  # seconds a fresh=True collect may take before stored data is returned
+READ_WAIT = 2.0   # seconds a store read may take before giving up
+
+
+def _bounded(fn, wait):
+    """Run fn in a daemon thread; (True, value) or (False, None) if it did not finish (or raised) in `wait` seconds."""
+    box = []
+    def work():
+        try:
+            box.append(("ok", fn()))
+        except Exception as exc:
+            box.append(("err", exc))
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(wait)
+    if not box:
+        return False, None
+    if box[0][0] == "err":
+        raise box[0][1]
+    return True, box[0][1]
+
+
+_COLLECTING = threading.Lock()  # held while any collect started by snapshot is running (single flight)
+
+
+def _stored_snapshot(section, fresh):
+    import lucytop.ui.overview as lucy_overview
+    note = ""
+    if _COLLECTING.acquire(blocking=False):
+        def run():
+            try:
+                return lucy_overview.snapshot_text(section, fresh, True)
+            finally:
+                _COLLECTING.release()
+        done, text = _bounded(run, FRESH_WAIT if fresh else READ_WAIT)
+        if done:
+            return text
+    note = "\n(refresh still running)"
+    done, text = _bounded(lambda: lucy_overview.snapshot_text(section, False, False), READ_WAIT)
+    if not done:
+        return "Error: store read timed out"
+    return text + note
+
+
+def snapshot(section: str, match: str = "", max_lines: int = 0, fresh: bool = False):
+    """Read-only status snapshot: all|resources|info|docker|access|network|storage|apps|connections
+    (connections: Wi-Fi, wired, VPN, Tailscale, telemetry, mic/camera/speaker, screen sharing, devices, outbound).
+    match keeps only lines containing that text (headings stay); max_lines caps the result (default from config).
+    Reads the collection store (instant, with an "As of" age line); fresh=True re-collects (bounded wait)."""
+    if section not in SECTIONS:
+        return f"Error: section must be one of {', '.join(SECTIONS)}"
+    try:
+        out = _stored_snapshot(section, fresh)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return out if out.startswith("Error") else _trim(out, match, max_lines or None)
+
+
+def inspect(query):
+    """Show linked records for port:N or pid:N."""
+    if not isinstance(query, str) or not re.fullmatch(r"(port|pid):\d{1,7}", query):
+        return "Error: query must look like port:5432 or pid:123"
+    return _run([sys.executable, str(LUCYTOP), "--inspect", query], _t("inspect"))
+
+
+def report(section: str, match: str = "", max_lines: int = 0):
+    """Run one diagnostic report section by title (case-insensitive), e.g. 'Listening TCP ports' or
+    'Running processes'. match keeps only lines containing that text; max_lines caps the result."""
+    want = str(section).strip().lower()
+    try:
+        import lucytop.cli as lucytop
+        for item in lucytop.SECTIONS:
+            if item[0].lower() == want:
+                body = "\n".join(lucytop.section(item))
+                return _trim(f"Live · collected {time.strftime('%H:%M:%S')}\n"+body, match, max_lines or None)
+        return "Error: unknown section; choose one of " + ", ".join(t for t, _ in lucytop.SECTIONS)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+
+
+def _pane(key):
+    if key not in PANE_KEYS:
+        raise ValueError("pane key must be one of " + ", ".join(PANE_KEYS))
+    pane = tmux("show-options", "-qv", "-t", "main", f"@lucy_{key}").strip()
+    if not pane:
+        raise LookupError(f"pane {key} not found")
+    return pane
+
+
+def _any_pane(key):
+    """A Home pane by key, or a Lucy Control pane (settings, services, prompts, meta, CC) for reading only."""
+    if key not in CONTROL_KEYS:
+        return _pane(key)
+    pane = tmux("show-options", "-qv", "-t", "main", f"@lucy_ctl_{CONTROL_KEYS[key]}").strip()
+    if not pane:
+        raise LookupError(f"pane {key} not open")
+    return pane
+
+
+def layout():
+    """List the panes: key, tmux pane id and title. Home window first (key Home is the Dashboard pane), then
+    Lucy Control (F8): settings, services, prompts, meta (Meta Prompter) and CC (Lucy Claude · Control)."""
+    rows = []
+    for key in (*PANE_KEYS, *CONTROL_KEYS):
+        try:
+            pane = _any_pane(key)
+            title = tmux("display-message", "-p", "-t", pane, "#{@lucy_title}").strip()
+            rows.append(f"{key}: {pane} {title}".rstrip())
+        except (LookupError, OSError, subprocess.SubprocessError):
+            rows.append(f"{key}: (not open)")
+    return "\n".join(rows)
+
+
+def _age(at, now):
+    seconds = max(0, int(now-at)) if at else None
+    if seconds is None:
+        return "never"
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if seconds >= size:
+            return f"{seconds//size}{unit} ago"
+    return f"{seconds}s ago"
+
+
+def _section_list():
+    import lucytop.plane.summary as lucy_summary
+    now = time.time()
+    return "\n".join(f"{s.name}  {s.tier}  {s.chars} chars  {_age(s.as_of, now)}" for s in lucy_summary.index())
+
+
+def _core_or_build():
+    import lucytop.plane.summary as lucy_summary
+    sec = lucy_summary.core()
+    if sec is None:
+        import lucytop.plane.store as lucy_store
+        with lucy_store.connect() as db:
+            stored = db.execute("SELECT 1 FROM latest WHERE host=? LIMIT 1", (lucy_store.local_host(),)).fetchone()
+        if stored:  # nothing stored means nothing to render
+            lucy_summary.build()
+            sec = lucy_summary.core()
+    return sec
+
+
+def _brief(client):
+    import lucytop.plane.readers as lucy_plane
+    import lucytop.plane.store as lucy_store
+    import lucytop.plane.summary as lucy_summary
+    sec = _core_or_build()
+    if sec is None or not sec.text:
+        return "No summary yet \u2014 the collector has not stored readings."
+    host, now = lucy_store.local_host(), time.time()
+    with lucy_store.connect() as db:
+        row = db.execute("SELECT last_change FROM cursors WHERE client=? AND host=?", (client, host)).fetchone()
+    last = row["last_change"] if row else None
+    since = last if last else lucy_plane.parse_since("", now)
+    limit = int(lucy_config.get("summary.changes_rows"))
+    items = [c for c in lucy_plane.changes(None, since, host, limit=limit+1) if not last or c["at"] > last]
+    hidden = len(items)-limit if len(items) > limit else 0
+    items = items[:limit]
+    with lucy_store.connect() as db:
+        with db:
+            db.execute("INSERT OR REPLACE INTO cursors(client,host,last_change) VALUES(?,?,?)", (client, host, now))
+    lines = lucy_plane.format_changes(items, now, total=int(lucy_config.get("summary.changes_chars")))
+    if hidden:
+        lines.append(f"  ({hidden} older changes not shown; changes(since=...) for all)")
+    out = [sec.text, "", "Changes since your last brief" if last else "Changes in the last 24 h"]
+    out += lines or ["  none"]
+    names = ", ".join(f"{s.name} ({s.chars})" for s in lucy_summary.index())
+    out += ["", f"Sections for summary(name): {names}"]
+    return "\n".join(out)
+
+
+def brief(client: str = "lucy") -> str:
+    """Orient first: the machine's current state (core summary) plus what changed since your last brief.
+    Call this before any task that touches the machine; it ends with the sections summary(name) can open.
+    Side effects: it advances this client's cursor (the next brief shows only newer changes) and builds
+    the summary once if none is stored yet."""
+    client = "lucy" if client is None else client
+    if not isinstance(client, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", client):
+        return "Error: client must be 1-64 characters of letters, digits, _ . -"
+    try:
+        done, text = _bounded(lambda: _brief(client), READ_WAIT)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return text if done else "Error: store read timed out"
+
+
+def summary(section: str = "") -> str:
+    """One section of the stored machine summary by name; an empty name lists the sections (name, tier, size, age)."""
+    import lucytop.plane.summary as lucy_summary
+
+    def run():
+        name = str(section or "").strip()
+        if not name:
+            return _section_list()
+        sec = lucy_summary.section(name)
+        if sec is None or name == "core" and not sec.text:
+            return f"Error: no section named {name!r}. Sections:\n{_section_list()}"
+        return sec.text
+    try:
+        done, text = _bounded(run, READ_WAIT)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return text if done else "Error: store read timed out"
+
+
+def changes(job: str = "", since: str = "") -> str:
+    """Row changes (added, removed, changed) from the collection store, newest first. job narrows to one job;
+    since is 30m, 6h, 2d or an ISO time (default 24h)."""
+    import lucytop.plane.readers as lucy_plane
+
+    def run():
+        now, limit = time.time(), int(lucy_config.get("summary.changes_rows"))
+        found = lucy_plane.changes(str(job).strip() or None, lucy_plane.parse_since(str(since), now), limit=limit+1)
+        if not found:
+            return "No changes in that window."
+        note = f"  (more changes not shown beyond {limit} rows; narrow with job= or since=)" if len(found) > limit else ""
+        total = int(lucy_config.get("summary.changes_chars"))
+        lines = lucy_plane.format_changes(found[:limit], now, total=total-len(note)-1 if note else total)
+        return "\n".join(lines+([note] if note else []))
+    try:
+        done, text = _bounded(run, READ_WAIT)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return text if done else "Error: store read timed out"
+
+
+def read_pane(key: str, lines: int = 0):
+    """Return the last N lines of a pane by key (Home=Dashboard F2, T=Connections F3, C=Lucy Claude F4, B=Lazy Terminal F5, Rail F6, Logs F7, feed, header;
+    Lucy Control F8: settings, services, prompts, meta, CC). Lucy Control panes are the commander's: read them, then propose()."""
+    try:
+        n = _count(lines or None, lucy_config.get("claude.lucytop.tail_lines"))
+        return tmux("capture-pane", "-p", "-J", "-t", _any_pane(key), "-S", f"-{n}")
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+
+
+def lazy_feed(lines: int = 50):
+    """Return the last N lines of the Lazy Terminal activity log."""
+    try:
+        pane = _pane("B")
+        folder = tmux("show-options", "-pqv", "-t", pane, "@lucy_session_dir").strip()
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError):
+        return "Error: Lazy Terminal session not found"
+    if not folder:
+        return "Error: Lazy Terminal session not found"
+    try:
+        text = (Path(folder)/"activity.log").read_text(errors="replace")
+    except OSError as exc:
+        return f"Error: {exc}"
+    return "\n".join(text.splitlines()[-_count(lines, 50):])
+
+
+def _view(key, *cmds):
+    try:
+        pane = _pane(key)
+        tmux("select-window", "-t", "main:LucyTop")
+        for cmd in cmds:
+            tmux(*cmd, "-t", pane)
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return f"OK: {key}"
+
+
+def focus(key):
+    """Select a pane by key (Home=Dashboard F2, T=Connections F3, C=Lucy Claude F4, B=Lazy Terminal F5, Rail F6, Logs F7, feed, header) so the user sees it focused."""
+    return _view(key, ("select-pane",))
+
+
+def zoom(key):
+    """Select a pane by key and toggle tmux zoom on it."""
+    return _view(key, ("select-pane",), ("resize-pane", "-Z"))
+
+
+DASHBOARD_PANES = ("Home", "Rail", "Logs", "T")
+NAMED_KEYS = frozenset({"Space", "Up", "Down", "Left", "Right", "Enter", "Escape", "Tab", "BTab", "BSpace",
+                        "PageUp", "PageDown", "Home", "End", "C-v"})
+# Q quits LucyTop. Other keys are safe in these viewers except y/Y, which answers a confirmation.
+BLOCKED_KEYS = frozenset({"Q"})
+# A y/n question is on screen: Connections actions (stop/kill a process, Wi-Fi, VPN, Tailscale) and quit.
+CONFIRMING = re.compile(r"⚠ .*\?|\bY\s+(yes|Close all)")
+BUTTONS = {"left": 0, "middle": 1, "right": 2, "wheel_up": 64, "wheel_down": 65}
+
+
+def _viewer(key):
+    """The tmux pane of a dashboard viewer, or raise. F3 must really be the Connections viewer."""
+    if key not in DASHBOARD_PANES:
+        raise ValueError("pane must be one of " + ", ".join(DASHBOARD_PANES))
+    pane = _pane(key)
+    if key == "T" and not tmux("display-message", "-p", "-t", pane, "#{@lucy_title}").startswith("Connections"):
+        raise LookupError("F3 is not the Connections viewer yet; restart LucyTop to upgrade the layout")
+    return pane
+
+
+def _screen(pane):
+    return tmux("capture-pane", "-p", "-t", pane).splitlines()
+
+
+def _confirming(pane, settle=0.25):
+    import time
+    time.sleep(settle)  # let the viewer redraw after the previous key
+    return next((line.strip() for line in _screen(pane) if CONFIRMING.search(line)), "")
+
+
+def _tokens(keys):
+    if isinstance(keys, str):
+        keys = keys.split() if keys.strip() else [keys]
+    if not isinstance(keys, (list, tuple)) or not 1 <= len(keys) <= 40:
+        raise ValueError("keys must be 1-40 items")
+    out = []
+    for k in keys:
+        if not isinstance(k, str) or not k or any(ord(ch) < 32 or ord(ch) == 127 for ch in k) or len(k) > 60:
+            raise ValueError(f"not a key or plain text: {k!r}")
+        if k in BLOCKED_KEYS:
+            raise ValueError("Q would quit LucyTop; ask the commander to quit it")
+        out.append(k)
+    return out
+
+
+def dashboard_key(key: str, keys: list[str] | str):
+    """Press keys in a viewer pane, by key: Home (F2 Dashboard), Rail (F6), Logs (F7) or T (F3 Connections).
+    keys is a list or a space-separated string. Each item is a named key (Up Down Left Right Enter Escape
+    Tab BTab BSpace Space PageUp PageDown Home End C-v), one character (any panel key such as 4, Z, e, /,
+    [, a), or a word typed literally (e.g. after / to search). Q is refused. While a y/n confirmation is
+    on screen, y is refused: use dashboard_confirm, which asks the commander."""
+    try:
+        items = _tokens(keys)
+        pane = _viewer(key)
+        for k in items:
+            if "y" in k.lower() and k not in NAMED_KEYS:
+                question = _confirming(pane)
+                if question:
+                    return f"Error: a confirmation is on screen ({question}). Use dashboard_confirm, or press n / Escape to cancel."
+            if k in NAMED_KEYS:
+                tmux("send-keys", "-t", pane, k)
+            else:
+                tmux("send-keys", "-t", pane, "-l", k)
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return f"OK: sent {len(items)} key(s) to {key}"
+
+
+def _find(lines, text, occurrence):
+    seen = 0
+    for y, line in enumerate(lines):
+        x = line.find(text)
+        while x >= 0:
+            seen += 1
+            if seen == occurrence:
+                return x + len(text)//2, y
+            x = line.find(text, x+1)
+    return None
+
+
+def dashboard_click(key: str, target: str, button: str = "left", occurrence: int = 1):
+    """Click in a viewer pane (key Home = Dashboard, Rail, Logs or T = Connections) the way the commander would with
+    the mouse. target is visible text to click (e.g. a panel title, a row, a [button] label; the
+    occurrence-th match, counting top to bottom) or "x,y" pane coordinates from 0. button: left, middle,
+    right, wheel_up or wheel_down (scrolls the region under the target). Read the pane first to see what
+    is clickable. Clicks are refused while a y/n confirmation is on screen: use dashboard_confirm."""
+    if button not in BUTTONS:
+        return "Error: button must be one of " + ", ".join(BUTTONS)
+    if not isinstance(target, str) or not target or len(target) > 120:
+        return "Error: target must be visible text or x,y"
+    try:
+        pane = _viewer(key)
+        question = _confirming(pane, settle=0)
+        if question:
+            return f"Error: a confirmation is on screen ({question}). Use dashboard_confirm, or press n / Escape to cancel."
+        lines = _screen(pane)
+        spot = re.fullmatch(r"\s*(\d{1,4})\s*,\s*(\d{1,4})\s*", target)
+        if spot:
+            x, y = int(spot[1]), int(spot[2])
+        else:
+            found = _find(lines, target, _count(occurrence, 1))
+            if not found:
+                return f"Error: {target!r} is not on the {key} pane now; read_pane({key!r}) to see it"
+            x, y = found
+        code = BUTTONS[button]
+        events = [f"\x1b[<{code};{x+1};{y+1}M"] + ([] if code >= 64 else [f"\x1b[<{code};{x+1};{y+1}m"])
+        for event in events:
+            tmux("send-keys", "-t", pane, "-H", *(f"{b:02x}" for b in event.encode()))
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return f"OK: {button} click at {x},{y} on {key}"
+
+
+def dashboard_confirm(key: str):
+    """Answer yes to the y/n confirmation on a dashboard viewer (stop or kill a process, Wi-Fi, VPN or
+    Tailscale on/off, quit). Always asks the commander first. Returns what was confirmed."""
+    try:
+        pane = _viewer(key)
+        question = _confirming(pane, settle=0)
+        if not question:
+            return f"Error: no confirmation is on the {key} pane"
+        tmux("send-keys", "-t", pane, "-l", "y")
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return f"OK: confirmed: {question}"
+
+
+RESTART = {"Home": [sys.executable, str(LUCYTOP), "--overview", "--main-pane"],
+           "Rail": [sys.executable, str(LUCYTOP), "--overview", "--main-pane", "--rail"],
+           "Logs": [sys.executable, str(LUCYTOP), "--system-log-pane"],
+           "T": [sys.executable, str(LUCYTOP), "--connections-pane"]}
+
+
+def restart_pane(key):
+    """Respawn a dead Dashboard (key Home), Rail, Logs or Connections (key T) pane with its usual command. Live panes are left alone."""
+    if key not in RESTART:
+        return "Error: pane must be one of " + ", ".join(RESTART)
+    try:
+        pane = _pane(key)
+        if tmux("display-message", "-p", "-t", pane, "#{pane_dead}").strip() != "1":
+            return f"Error: {key} is still running; nothing restarted"
+        tmux("respawn-pane", "-t", pane, *RESTART[key])
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return f"OK: restarted {key}"
+
+
+def _shell_idle(pane_pid):
+    """True when the shell under a pane (Lazy runs zsh beneath a relay) is at its prompt:
+    no program holds the terminal's foreground."""
+    try:
+        table = subprocess.run(["/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,tpgid=,comm="], capture_output=True,
+                               text=True, errors="replace", timeout=_t("tmux")).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    procs = {}
+    for row in table.splitlines():
+        parts = row.split(None, 4)
+        if len(parts) == 5 and parts[0].isdigit():
+            procs[parts[0]] = parts
+    family, todo = set(), [str(pane_pid)]
+    while todo:
+        pid = todo.pop()
+        family.add(pid)
+        todo += [p for p, row in procs.items() if row[1] == pid and p not in family]
+    shells = [procs[p] for p in family if p in procs and procs[p][4].rsplit("/", 1)[-1].lstrip("-") in ("zsh", "bash", "sh")]
+    return bool(shells) and all(row[2] == row[3] for row in shells)
+
+
+REQUEST = re.compile(r"[^\x00-\x1f\x7f]{1,500}")
+
+
+def lazy_request(request: str, write_command: bool = False):
+    """Hand Lazy Terminal (F5) a request, as if the user typed '? request' (or '?? request' to draft a
+    command). Lazy investigates with its read-only checks and answers or drafts; it never runs a drafted
+    command until the user presses Enter on it. Refused while the user is typing in Lazy or Lazy is waiting
+    for the user. Read the outcome with lazy_feed or read_pane('B')."""
+    if not isinstance(request, str) or not REQUEST.fullmatch(request.strip()) or request.strip().startswith("?"):
+        return "Error: request must be one line of plain text (1-500 characters, no leading ?)"
+    try:
+        pane = _pane("B")
+        state = tmux("display-message", "-p", "-t", pane, "#{pane_pid} #{cursor_x} #{cursor_y}").split()
+        if len(state) != 3 or not _shell_idle(state[0]):
+            return "Error: Lazy Terminal is busy running a program; try again when it is back at its prompt"
+        x, y = int(state[1]), int(state[2])
+        line = tmux("capture-pane", "-p", "-t", pane, "-S", str(y), "-E", str(y)).rstrip("\n")
+        before, after = line[:x].rstrip(), line[x:].strip()
+        if "Review" in before or "Reply" in before:
+            return "Error: Lazy is waiting for the user (a drafted command or a question); read_pane('B') and tell the user"
+        if after or not before.endswith(("%", "#", "$")):
+            return "Error: Lazy Terminal is working or the user is typing there; not interrupting. Try again shortly."
+        tmux("send-keys", "-t", pane, "-l", ("?? " if write_command else "? ") + request.strip())
+        tmux("send-keys", "-t", pane, "Enter")
+    except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {exc}"
+    return "OK: Lazy has the request; read lazy_feed for its plan, findings and answer"
+
+
+def fix_layout():
+    """Put every pane back in its place and size for the current window (as a window resize would):
+    Lazy's banner and feed back in Lazy's column, rail, logs and centre panes resized. Moves panes only;
+    nothing inside them restarts."""
+    out = _run(["/usr/bin/env", "LUCYTOP_SOCKET="+lucy_config.tmux_socket(), sys.executable, str(LUCYTOP), "--resize-main"],
+               _t("snapshot"))
+    return out if out.startswith("Error") else layout()
+
+
+def runbook(match: str = ""):
+    """Look up your operating book (config/lucy_runbook.md): recipes whose title or steps contain match,
+    or the list of recipe titles when match is empty. Your instructions hold the book as it was at start;
+    use this for recipes saved since, or after a long conversation."""
+    try:
+        text = (lucy_config.ROOT/lucy_config.get("claude.lucy.runbook")).read_text(encoding="utf-8")
+    except OSError as exc:
+        return f"Error: {exc}"
+    recipes = [r for r in re.split(r"(?m)^(?=### )", text) if r.startswith("### ")]
+    if not match:
+        return "\n".join(r.split("\n", 1)[0][4:] for r in recipes) or "No recipes yet"
+    want = str(match).lower()
+    hits = [r.strip() for r in recipes if want in r.lower()]
+    return "\n\n".join(hits) if hits else f"No recipe mentions {match!r}; work it out, then runbook_save it"
+
+
+TITLE = re.compile(r"[^\x00-\x1f\x7f#]{3,80}")
+
+
+def runbook_save(title: str, steps: str):
+    """Add or replace a recipe in your operating book (config/lucy_runbook.md, "Learned recipes"), so the
+    next time you skip working it out. title: the order it answers, e.g. "Find what holds a file open".
+    steps: the shortest working tool sequence with exact arguments, plus any trap you hit. Same title
+    replaces the old entry. Saved recipes load into your instructions at the next start."""
+    limits = lucy_config.get("claude.lucy.runbook_limits")
+    title = title.strip() if isinstance(title, str) else ""
+    steps = steps.strip() if isinstance(steps, str) else ""
+    if not TITLE.fullmatch(title):
+        return "Error: title must be one line of 3-80 characters without #"
+    if not steps or len(steps) > limits["recipe_chars"] or any(ord(ch) < 32 and ch != "\n" for ch in steps):
+        return f"Error: steps must be 1-{limits['recipe_chars']} characters of plain text"
+    steps = "\n".join(line.rstrip() for line in steps.splitlines() if not line.lstrip().startswith("#"))
+    path = lucy_config.ROOT/lucy_config.get("claude.lucy.runbook")
+    marker = "## Learned recipes"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return f"Error: {exc}"
+    head, found, learned = text.partition(marker)
+    if not found:
+        head, learned = text.rstrip()+"\n\n", ""
+    entries = re.split(r"(?m)^(?=### )", learned)
+    intro, entries = entries[0], [e for e in entries[1:] if e.split("\n", 1)[0][4:].strip().lower() != title.lower()]
+    replaced = len(re.split(r"(?m)^(?=### )", learned)) - 1 != len(entries)
+    entries.append(f"### {title}\n{steps}\n\n")
+    out = head + marker + intro.rstrip("\n") + "\n\n" + "".join(e.rstrip("\n")+"\n\n" for e in entries)
+    if len(out.encode()) > limits["book_kb"]*1024:
+        return "Error: the operating book is full; ask the commander to prune Learned recipes"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(out.rstrip("\n")+"\n", encoding="utf-8")
+    tmp.replace(path)
+    return f"OK: {'updated' if replaced else 'saved'} recipe: {title}"
+
+
+def setting(key: str, value: str):
+    """Change one personal setting (saved in your data folder, never in the repo). key is
+    "<file>:<dotted.path>", e.g. "lucytop.yaml:collector.floor_seconds"; value is text (lists as [1, 2]).
+    Only keys in config/schema.yaml are editable. The user is asked to approve every call. Returns the new
+    effective value, or the reason it was refused."""
+    import lucytop.lucy.settings as lucy_settings
+    try:
+        out = lucy_settings.set_value(key, value)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return f"OK: {out['key']} = {out['effective']!r} (applies on {lucy_settings.spec(key)['apply']})"
+
+
+def propose(kind: str, target: str, text: str, why: str):
+    """Draft a change for the owner to review in the Meta Prompter; nothing changes until they apply it there.
+    kind: "prompt" (target a prompt name, text the whole new body with the same $placeholders), "setting"
+    (target "<file>:<dotted.path>" as setting() takes, text the value) or "file" (target a config file such as
+    "lucytop.yaml" or "data/services.yaml", text the whole effective YAML) or "spec" (target "summary", text the whole
+    summary spec YAML, validated as lucytop.py --summary validate does). why: one line on what it is for.
+    Checked now as an apply would be (schema, locked keys, placeholders, YAML). Returns the draft id or the reason."""
+    import lucytop.lucy.drafts as lucy_drafts
+    try:
+        draft = lucy_drafts.create(kind, target, text, why)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return f"Draft {draft.id} ready in the Meta Prompter"
+
+
+def drafts():
+    """The open drafts waiting for the owner in the Meta Prompter, newest first: id, kind, target and why."""
+    import lucytop.lucy.drafts as lucy_drafts
+    try:
+        rows = lucy_drafts.list_drafts()
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return "\n".join(f"{d.id}  {d.kind} {d.target}  {d.why}" for d in rows) or "No open drafts"
+
+
+def current(kind: str, target: str):
+    """The current effective text of a draft target, read-only and masked: what propose() drafts against (your
+    personal override wins over the repo base). kind and target as propose() takes them: "prompt" (a prompt name),
+    "setting" ("<file>:<dotted.path>", editable keys only), "file" (e.g. "lucytop.yaml") or "spec" ("summary": the
+    summary spec in use). Read this, then propose()."""
+    import lucytop.lucy.drafts as lucy_drafts
+    import lucytop.lucy.settings as lucy_settings
+    import lucytop.plane.store as lucy_store
+    if kind not in lucy_drafts.KINDS:
+        return f"Error: kind must be one of {', '.join(lucy_drafts.KINDS)}"
+    if not isinstance(target, str) or not target:
+        return "Error: target is required"
+    try:
+        done, text = _bounded(lambda: lucy_settings.target_text(kind, target), READ_WAIT)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    if not done:
+        return "Error: read timed out"
+    return f"{kind} {target} (effective; your override wins)\n" + lucy_store.mask_text(text)[0]
+
+
+def run_tests(pattern=""):
+    """Run the LucyTop test suite (optionally -k pattern) and return the last 60 lines."""
+    argv = [sys.executable, "-m", "pytest", "-q", "tests"]
+    if pattern:
+        if not isinstance(pattern, str) or len(pattern) > 100 or pattern.startswith("-") or not re.fullmatch(r"[\w .:\[\]-]+", pattern):
+            return "Error: pattern must be a plain test-name expression"
+        argv += ["-k", pattern]
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=300, cwd=LUCYTOP.parent)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return "\n".join((proc.stdout + proc.stderr).splitlines()[-60:])
+
+
+TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, read_pane, lazy_feed, focus, zoom, dashboard_key,
+         dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
+         current, setting, run_tests)
+
+
+def journal_chars():
+    """The most of one request a journal row keeps (summary.journal_chars)."""
+    return int(lucy_config.get("summary.journal_chars"))
+
+
+def _journal(name, kwargs):
+    """Record a plain Claude Code request (masked, capped); bounded, and a failure never blocks the tool."""
+    import lucytop.plane.store as lucy_store
+    text = lucy_store.mask(f"{name} {json.dumps(kwargs, default=str, sort_keys=True)}")[:journal_chars()]
+
+    def write():
+        with lucy_store.connect() as db:
+            with db:
+                db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
+                           (time.time(), lucy_store.local_host(), "claude-code", "request", text))
+    try:
+        _bounded(write, READ_WAIT)
+    except Exception:
+        pass
+
+
+def _journaled(fn):
+    @functools.wraps(fn)
+    def tool(**kwargs):
+        _journal(fn.__name__, kwargs)
+        return fn(**kwargs)
+    return tool
+
+
+def _native_brief() -> str:
+    return brief("claude-code")  # fixed: plain Claude Code never moves another client's cursor
+
+
+_native_brief.__name__, _native_brief.__doc__ = "brief", brief.__doc__
+
+
+def native_tools():
+    """The read-only profile for plain Claude Code (--claude-access): no keys, clicks, tasks or Lazy requests."""
+    return tuple(_journaled(fn) for fn in (_native_brief, summary, changes))
+
+
+PROFILES = {"lucy": lambda: TOOLS, "native": native_tools}
+
+
+def build(profile="lucy"):
+    if profile not in PROFILES:
+        raise ValueError(f"unknown profile {profile!r}; one of {', '.join(PROFILES)}")
+    from mcp.server.fastmcp import FastMCP
+    app = FastMCP("lucytop" if profile == "lucy" else "lucytop-plane")
+    for fn in PROFILES[profile]():
+        app.tool()(fn)
+    return app
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="LucyTop MCP server (stdio)")
+    parser.add_argument("--profile", choices=tuple(PROFILES), default="lucy",
+                        help="lucy: Lucy Claude's tools; native: read-only brief, summary, changes")
+    build(parser.parse_args().profile).run()

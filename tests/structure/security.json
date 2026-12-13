@@ -1,0 +1,195 @@
+{
+ "CHECKS": {
+  "network": [
+   "/sbin/ifconfig",
+   "-a"
+  ],
+  "route": [
+   "/sbin/route",
+   "-n",
+   "get",
+   "default"
+  ],
+  "routes": [
+   "/usr/sbin/netstat",
+   "-rn",
+   "-f",
+   "inet"
+  ],
+  "adapters": [
+   "/usr/sbin/networksetup",
+   "-listallhardwareports"
+  ],
+  "dns": [
+   "/usr/sbin/scutil",
+   "--dns"
+  ],
+  "listeners": [
+   "/usr/sbin/lsof",
+   "-nP",
+   "-iTCP",
+   "-sTCP:LISTEN"
+  ],
+  "processes": [
+   "/bin/ps",
+   "-axo",
+   "pid=,ppid=,%cpu=,%mem=,state=,comm="
+  ],
+  "services": [
+   "/bin/launchctl",
+   "list"
+  ],
+  "disks": [
+   "/bin/df",
+   "-h",
+   "-l"
+  ],
+  "memory": [
+   "/usr/bin/vm_stat"
+  ],
+  "system": [
+   "/usr/bin/sw_vers"
+  ],
+  "files": [
+   "/bin/ls",
+   "-1A",
+   "."
+  ],
+  "containers": [
+   "docker",
+   "ps",
+   "-a",
+   "--format",
+   "{{.Names}}  {{.Image}}  {{.Status}}  {{.Ports}}"
+  ],
+  "projects": [
+   "docker",
+   "compose",
+   "ls"
+  ]
+ },
+ "claude_args": [
+  "CLI",
+  "-p",
+  "--tools",
+  "",
+  "--strict-mcp-config",
+  "--disable-slash-commands",
+  "--no-session-persistence",
+  "--setting-sources",
+  "",
+  "--system-prompt",
+  "PROMPT"
+ ],
+ "ALLOWED": [
+  "mcp__lucytop__snapshot",
+  "mcp__lucytop__inspect",
+  "mcp__lucytop__report",
+  "mcp__lucytop__layout",
+  "mcp__lucytop__brief",
+  "mcp__lucytop__summary",
+  "mcp__lucytop__changes",
+  "mcp__lucytop__read_pane",
+  "mcp__lucytop__lazy_feed",
+  "mcp__lucytop__focus",
+  "mcp__lucytop__zoom",
+  "mcp__lucytop__dashboard_key",
+  "mcp__lucytop__dashboard_click",
+  "mcp__lucytop__restart_pane",
+  "mcp__lucytop__fix_layout",
+  "mcp__lucytop__runbook",
+  "mcp__lucytop__runbook_save",
+  "mcp__lucytop__propose",
+  "mcp__lucytop__drafts",
+  "mcp__lucytop__current"
+ ],
+ "DENIED": [
+  "lucytop.yaml:paths.*",
+  "lucytop.yaml:claude.*",
+  "lucytop.yaml:collector.label",
+  "lucytop.yaml:collector.background",
+  "lucytop.yaml:collector.metric",
+  "lucytop.yaml:collector.interactive",
+  "lucytop.yaml:ui.commands.*",
+  "lucytop.yaml:ui.panels.*",
+  "lucytop.yaml:ui.groups.*",
+  "lucytop.yaml:panes.*",
+  "data/lazy_route.yaml:careful",
+  "data/lazy_route.yaml:careful.*",
+  "data/connections.yaml:telemetry",
+  "data/connections.yaml:telemetry.*",
+  "data/connections.yaml:sharing_ports",
+  "data/connections.yaml:sharing_ports.*",
+  "data/connections.yaml:sensors",
+  "data/connections.yaml:sensors.*",
+  "data/connections.yaml:tailscale_app"
+ ],
+ "always_ask": [
+  "dashboard_confirm",
+  "lazy_request",
+  "run_tests",
+  "setting"
+ ],
+ "tools": [
+  "brief",
+  "changes",
+  "current",
+  "dashboard_click",
+  "dashboard_confirm",
+  "dashboard_key",
+  "drafts",
+  "fix_layout",
+  "focus",
+  "inspect",
+  "layout",
+  "lazy_feed",
+  "lazy_request",
+  "propose",
+  "read_pane",
+  "report",
+  "restart_pane",
+  "run_tests",
+  "runbook",
+  "runbook_save",
+  "setting",
+  "snapshot",
+  "summary",
+  "zoom"
+ ],
+ "native_tools": [
+  "brief",
+  "changes",
+  "summary"
+ ],
+ "BLOCKED_KEYS": [
+  "Q"
+ ],
+ "NAMED_KEYS": [
+  "BSpace",
+  "BTab",
+  "C-v",
+  "Down",
+  "End",
+  "Enter",
+  "Escape",
+  "Home",
+  "Left",
+  "PageDown",
+  "PageUp",
+  "Right",
+  "Space",
+  "Tab",
+  "Up"
+ ],
+ "CONFIRMING": "⚠ .*\\?|\\bY\\s+(yes|Close all)",
+ "SECRET_RULES": [
+  "(?i)(authorization[\\\"']?\\s*[:=]\\s*[\\\"']?(?>(?:(?:bearer|basic|digest|token)\\s+)?))(?!\\[redacted\\])[^\\s\\\"',;}]+",
+  "(?i)\\b(bearer\\s+)(?!\\[redacted\\])[\\w.~+/=-]+",
+  "(?i)(?<![\\w.-])([\\w.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)[\\w.-]*[\\\"']?\\s*[:=]\\s*)(?!\\d+(?:[\\s,;}\\\"']|$))(\\\"[^\\\"\\n]*\\\"|'[^'\\n]*'|[^\\s\\\"',;}]+)",
+  "(?i)\\b(password|passwd|passphrase)(\\s+)(?!\\[redacted\\])\\S+",
+  "(?i)((?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^\\s/:@]+:)[^\\s/@]+@",
+  "\\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-)[\\w-]{8,}",
+  "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b",
+  "\\beyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+"
+ ]
+}

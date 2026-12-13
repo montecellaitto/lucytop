@@ -1,5 +1,6 @@
 # Which settings the owner may change from the dashboard or Lucy Claude (personal overrides in <data folder>/settings.yaml).
-# Only keys listed here are editable. Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
+# Only keys listed here are editable. Not listed (repo file only): install.bin_dir, install.commands, install.modules and
+# install.toolchain.* (where links go, what they point at, what is downloaded). Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
 # timeouts, Lucy Claude name/banner/runbook), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
 # ui.panels, ui.groups, panes.*; in data/: lazy_route careful (destructive commands), connections telemetry, sharing_ports,
 # sensors and tailscale_app (privacy/safety judgements and a program path). Tools, MCP command, Claude flags, CHECKS and redaction live in code.
@@ -7,8 +8,9 @@
 # Descriptions match config/README.md. apply: live = a running process picks it up on its next read (settings.yaml is
 # re-checked about once a second; layout shares at the next resize); restart = read once when the reading process starts
 # (collector.* and intervals.*: the collector; lazy.*/limits.*: Lazy Terminal, Lucy Claude or Logs; others: the panes).
-# tests/test_apply_flags.py pins representative keys to the code that reads them.
+# tests/core/test_apply_flags.py pins representative keys to the code that reads them.
 "lucytop.yaml:collector.floor_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Cadence in seconds for unwatched state jobs", "apply": "restart"}
+"lucytop.yaml:collector.on_demand": {"type": "strlist", "max_length": 100, "desc": "Jobs that run only while a viewer asks for them (never on the unwatched floor cadence, even under the login service)", "apply": "restart"}
 "lucytop.yaml:collector.demand_ttl": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds a reader's demand for a job stays valid", "apply": "live"}
 "lucytop.yaml:collector.stale_factor": {"type": "float", "min": 1, "max": 100, "desc": "A reading older than this many times its interval counts as stale", "apply": "live"}
 "lucytop.yaml:collector.alive_age": {"type": "int", "min": 2, "max": 3600, "desc": "A collector heartbeat newer than this many seconds counts as alive", "apply": "live"}
@@ -22,6 +24,44 @@
 "lucytop.yaml:collector.busy_timeout_ms": {"type": "int", "min": 100, "max": 60000, "desc": "Milliseconds the store waits on a locked database", "apply": "restart"}
 "lucytop.yaml:collector.event_bytes": {"type": "int", "min": 256, "max": 1048576, "desc": "Largest event payload kept in the events table, in bytes", "apply": "live"}
 "lucytop.yaml:collector.viewers": {"type": "choice", "choices": ["store", "local"], "desc": "Where panes read from: store (collector) or local (old per-pane sampling, rollback switch)", "apply": "restart"}
+"lucytop.yaml:history.days": {"type": "int", "min": 1, "max": 3650, "desc": "Days of state history and row changes kept", "apply": "live"}
+"lucytop.yaml:history.full_hours": {"type": "int", "min": 1, "max": 8760, "desc": "Hours every changed reading of a state job is kept whole; older ones are thinned", "apply": "live"}
+"lucytop.yaml:history.hourly_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days history keeps at most one reading per job per hour; older ones one per day", "apply": "live"}
+"lucytop.yaml:history.latest_only": {"type": "strlist", "max_length": 100, "desc": "State jobs whose history keeps only the newest reading; their changes keep the whole timeline", "apply": "live"}
+"lucytop.yaml:history.changes_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days of row changes kept", "apply": "live"}
+"lucytop.yaml:history.metrics_minute_days": {"type": "int", "min": 1, "max": 365, "desc": "Days per-minute metric rollups are kept before folding into hourly rows", "apply": "live"}
+"lucytop.yaml:history.metrics_hourly_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days hourly metric rollups are kept before folding into daily rows", "apply": "live"}
+"lucytop.yaml:history.metrics_daily_days": {"type": "int", "min": 1, "max": 36500, "desc": "Days daily metric rollups are kept", "apply": "live"}
+"lucytop.yaml:history.events_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days of events kept", "apply": "live"}
+"lucytop.yaml:history.expired_hours": {"type": "int", "min": 1, "max": 8760, "desc": "Demand and heartbeat rows expired longer than this many hours are removed", "apply": "live"}
+"lucytop.yaml:history.versions_keep": {"type": "int", "min": 1, "max": 100000, "desc": "Newest versions kept per kind besides the active one", "apply": "live"}
+"lucytop.yaml:store.max_mb": {"type": "int", "min": 64, "max": 1048576, "desc": "Hard ceiling of the store's used size in MB; over it the collector evicts lowest priority first", "apply": "live"}
+"lucytop.yaml:store.target_pct": {"type": "int", "min": 10, "max": 100, "desc": "Eviction stops at this percent of max_mb (and of a table's table_max_mb)", "apply": "live"}
+"lucytop.yaml:store.evict_batch": {"type": "int", "min": 10, "max": 1000000, "desc": "Rows deleted per eviction or retention batch, each its own short transaction", "apply": "live"}
+"lucytop.yaml:store.evict_order": {"type": "strlist", "max_length": 20, "desc": "Eviction order, lowest priority first: history, metrics.minute, events, changes, metrics.hourly, metrics.daily, versions", "apply": "live"}
+"lucytop.yaml:store.table_max_mb.*": {"type": "int", "min": 0, "max": 1048576, "desc": "Soft max of this table (with its indexes) in MB, evicted the same way; 0 = none", "apply": "live"}
+"lucytop.yaml:store.pass_seconds": {"type": "int", "min": 1, "max": 600, "desc": "Most seconds one retention pass works; the rest waits for the next pass", "apply": "live"}
+"lucytop.yaml:store.check_seconds": {"type": "int", "min": 5, "max": 86400, "desc": "Seconds between the collector's size checks; over max_mb starts a pass early", "apply": "live"}
+"lucytop.yaml:store.checkpoint_ms": {"type": "int", "min": 10, "max": 60000, "desc": "Most milliseconds the WAL checkpoint after an eviction waits on readers", "apply": "live"}
+"lucytop.yaml:store.lazy_days": {"type": "int", "min": 1, "max": 36500, "desc": "Days Lazy's baseline requests and catalog examples are kept (the newest lazy_keep always stay)", "apply": "live"}
+"lucytop.yaml:store.lazy_keep": {"type": "int", "min": 1000, "max": 10000000, "desc": "Newest Lazy requests and examples never pruned (Lazy's optimizer reads the newest 1000)", "apply": "live"}
+"lucytop.yaml:store.lazy_max_mb": {"type": "int", "min": 16, "max": 1048576, "desc": "Cap on each Lazy database's used size in MB; over it the oldest go, unreferenced first", "apply": "live"}
+"lucytop.yaml:store.data_max_mb": {"type": "int", "min": 64, "max": 1048576, "desc": "Display ceiling for the whole data folder in MB: Control warns over it, nothing is deleted for it", "apply": "live"}
+"lucytop.yaml:history.max_changes_per_write": {"type": "int", "min": 1, "max": 10000, "desc": "Most change rows one reading records; the rest become one N more row", "apply": "live"}
+"lucytop.yaml:history.events_keep": {"type": "int", "min": 100, "max": 10000000, "desc": "Newest events kept in the events table", "apply": "live"}
+"lucytop.yaml:history.rollup": {"type": "strlist", "max_length": 100, "desc": "Metric jobs whose rows are rolled up per minute (min/avg/max); per-process jobs would grow a series per pid", "apply": "restart"}
+"lucytop.yaml:history.prune_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Seconds between the collector's retention passes (retention plus the store budget)", "apply": "live"}
+"lucytop.yaml:history.volatile.*": {"type": "strlist", "max_length": 100, "desc": "Labels (LABEL, or LABEL | FIELD for some of the value's · fields) of this state job whose value changes are not recorded as changes", "apply": "live"}
+"lucytop.yaml:summary.core_tokens": {"type": "int", "min": 100, "max": 100000, "desc": "Budget of the always-loaded summary core, in tokens (characters / 4)", "apply": "live"}
+"lucytop.yaml:summary.min_rebuild_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Least seconds between two summary rebuilds; the collector rebuilds only after state changes", "apply": "live"}
+"lucytop.yaml:summary.lazy_sections": {"type": "int", "min": 0, "max": 20, "desc": "Most summary sections Lazy Terminal adds to its machine reference besides the core", "apply": "live"}
+"lucytop.yaml:summary.machine_md_after": {"type": "int", "min": 60, "max": 31536000, "desc": "Seconds the summary core may age before Lazy rebuilds Machine.md again", "apply": "live"}
+"lucytop.yaml:summary.change_line_chars": {"type": "int", "min": 40, "max": 10000, "desc": "Longest change line given to an LLM or printed; longer ones are cut with …", "apply": "live"}
+"lucytop.yaml:summary.changes_chars": {"type": "int", "min": 500, "max": 200000, "desc": "Most characters of change lines in one brief() or changes() answer", "apply": "live"}
+"lucytop.yaml:summary.changes_rows": {"type": "int", "min": 1, "max": 5000, "desc": "Most change rows brief() and changes() read; more are flagged as not shown", "apply": "live"}
+"lucytop.yaml:summary.section_max_chars": {"type": "int", "min": 100, "max": 200000, "desc": "Largest max_chars a summary spec section may ask for", "apply": "live"}
+"lucytop.yaml:summary.section_max_rows": {"type": "int", "min": 1, "max": 5000, "desc": "Largest max_rows a summary spec section may ask for", "apply": "live"}
+"lucytop.yaml:summary.journal_chars": {"type": "int", "min": 100, "max": 10000, "desc": "Most characters of one Claude Code request kept in the journal", "apply": "live"}
 "lucytop.yaml:intervals.default_refresh": {"type": "int", "min": 1, "max": 3600, "desc": "Default refresh interval in seconds (single-pane mode)", "apply": "restart"}
 "lucytop.yaml:intervals.jobs.*": {"type": "int", "min": 1, "max": 86400, "desc": "Refresh interval in seconds for this job", "apply": "restart"}
 "lucytop.yaml:ui.layout.rail_min": {"type": "int", "min": 10, "max": 80, "desc": "Minimum rail width in columns (applies at the next resize)", "apply": "live"}
@@ -56,13 +96,33 @@
 "lucytop.yaml:limits.terminal_capture_kb": {"type": "int", "min": 16, "max": 65536, "desc": "KB of terminal output Lazy Terminal keeps for context", "apply": "restart"}
 "lucytop.yaml:limits.read_pane_lines": {"type": "int", "min": 100, "max": 100000, "desc": "Most lines the MCP read_pane tool returns", "apply": "restart"}
 "lucytop.yaml:limits.log_lines_kept": {"type": "int", "min": 100, "max": 1000000, "desc": "Raw Logs (F7) lines kept in memory for summaries", "apply": "restart"}
+"lucytop.yaml:install.venv_timeout": {"type": "int", "min": 10, "max": 3600, "desc": "Seconds the installer allows for creating the private Python environment", "apply": "restart"}
+"lucytop.yaml:install.pip_timeout": {"type": "int", "min": 30, "max": 7200, "desc": "Seconds the installer allows for one pip install into the private environment", "apply": "restart"}
+"lucytop.yaml:install.tool_timeout": {"type": "int", "min": 30, "max": 7200, "desc": "Seconds the installer allows for one brew install or the user-space toolchain", "apply": "restart"}
+"lucytop.yaml:install.swift_timeout": {"type": "int", "min": 10, "max": 3600, "desc": "Seconds the installer allows for compiling one Swift helper", "apply": "restart"}
+"lucytop.yaml:install.verify_timeout": {"type": "int", "min": 5, "max": 600, "desc": "Seconds the installer allows for each verify command (lazy doctor, --snapshot info)", "apply": "restart"}
+"lucytop.yaml:install.heartbeat_wait": {"type": "int", "min": 0, "max": 600, "desc": "Seconds the installer's verify step waits for a collector heartbeat", "apply": "restart"}
+"lucytop.yaml:install.git_timeout": {"type": "int", "min": 1, "max": 60, "desc": "Seconds allowed for reading the checkout's git commit (installer, Control's Install row)", "apply": "restart"}
+"lucytop.yaml:install.offer_linger": {"type": "bool", "desc": "Linux: print the loginctl enable-linger line (never run) so the collector runs while logged out", "apply": "restart"}
+"lucytop.yaml:install.min_columns": {"type": "int", "min": 20, "max": 1000, "desc": "Terminal columns the installer's preflight asks for", "apply": "restart"}
+"lucytop.yaml:install.min_rows": {"type": "int", "min": 10, "max": 1000, "desc": "Terminal rows the installer's preflight asks for", "apply": "restart"}
+"lucytop.yaml:install.download_connect_timeout": {"type": "int", "min": 1, "max": 300, "desc": "Seconds install.sh allows curl to connect for the micromamba download", "apply": "restart"}
+"lucytop.yaml:install.download_timeout": {"type": "int", "min": 10, "max": 7200, "desc": "Seconds install.sh allows for the whole micromamba download", "apply": "restart"}
+"lucytop.yaml:install.providers.timeout": {"type": "float", "min": 0.1, "max": 10, "desc": "Seconds for each read-only LLM provider probe (one GET, no prompt, no credentials)", "apply": "restart"}
+"lucytop.yaml:install.providers.total_seconds": {"type": "float", "min": 0.5, "max": 60, "desc": "Seconds for all LLM provider probes together", "apply": "restart"}
 "data/connections.yaml:groups": {"type": "strlist", "max_length": 100, "desc": "Display order of Connections groups (others follow)", "apply": "restart"}
 "data/connections.yaml:slow": {"type": "strlist", "max_length": 100, "desc": "Connections groups refreshed only every refresh.slow_every seconds", "apply": "restart"}
 "data/connections.yaml:refresh.interval": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds between Connections view refreshes", "apply": "restart"}
+"data/connections.yaml:outbound_buckets": {"type": "list", "item_min": 2, "item_max": 100000, "unique": true, "max_length": 20, "desc": "App-count steps of the stored Outbound summary row (history and changes see only a step change)", "apply": "restart"}
 "data/connections.yaml:refresh.slow_every": {"type": "int", "min": 1, "max": 86400, "desc": "Seconds between refreshes of the slow Connections groups", "apply": "restart"}
 "data/connections.yaml:states.*": {"type": "strlist", "max_length": 200, "desc": "Row states coloured good / idle / bad, or hidden until A (quiet); display only", "apply": "restart"}
 "data/connections.yaml:group_kind": {"type": "strmap", "choices": ["net", "telemetry", "traffic", "device", "up", "down"], "desc": "Colour family per Connections group", "apply": "restart"}
 "data/connections.yaml:input_kinds": {"type": "strmap", "desc": "HID usage page/usage to input device kind", "apply": "restart"}
+"data/toolchains.yaml:toolchains.timeout": {"type": "int", "min": 1, "max": 60, "desc": "Seconds allowed for each tool version probe and git call in the toolchains and projects jobs", "apply": "restart"}
+"data/toolchains.yaml:projects.max": {"type": "int", "min": 1, "max": 100, "desc": "Most active projects listed", "apply": "restart"}
+"data/toolchains.yaml:projects.budget_seconds": {"type": "int", "min": 1, "max": 300, "desc": "Seconds after which the active-projects scan stops and reports what it left unchecked", "apply": "restart"}
+"data/toolchains.yaml:projects.lsof_timeout": {"type": "int", "min": 1, "max": 120, "desc": "Seconds allowed for listing process working directories", "apply": "restart"}
+"data/toolchains.yaml:projects.max_dirs": {"type": "int", "min": 1, "max": 500, "desc": "Most distinct process working directories checked per run", "apply": "restart"}
 "data/lazy_route.yaml:prose": {"type": "str", "pattern": "^[A-Za-z' \\n-]{1,4000}$", "desc": "Filler words (space separated): two or more make a line a request, not a command", "apply": "restart"}
 "data/lazy_route.yaml:question": {"type": "str", "pattern": "^[A-Za-z' \\n-]{1,4000}$", "desc": "Words (space separated) that begin a question or request", "apply": "restart"}
 "data/lazy_route.yaml:continuation": {"type": "regex", "desc": "Short reply phrases to a pending conversation (case-insensitive regex)", "apply": "restart"}

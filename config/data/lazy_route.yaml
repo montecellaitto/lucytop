@@ -1,4 +1,4 @@
-# Vocabulary the local router uses to tell a shell command from a request (lazy_route.py).
+# Vocabulary the local router uses to tell a shell command from a request (src/lucytop/lazy/route.py).
 # English filler words: two or more in a line make it a request, not a command.
 prose: >-
   a an the my me i we you your our is are was were be been am it its it's this that these those

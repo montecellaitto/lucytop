@@ -1,0 +1,21 @@
+# What the installer (lucytop.py --install, install.sh) needs to know about package managers and platforms.
+# The installer never runs sudo: a manager with sudo: true is only printed for the owner to run. brew runs as the user
+# (offered per tool, only when its prefix is writable by the user).
+managers:
+  brew:    {sudo: false, install: "brew install {packages}", packages: {tmux: tmux, python: python@3.12}}
+  apt:     {sudo: true, install: "sudo apt install {packages}", packages: {tmux: tmux, python: python3 python3-venv}}
+  dnf:     {sudo: true, install: "sudo dnf install {packages}", packages: {tmux: tmux, python: python3}}
+  pacman:  {sudo: true, install: "sudo pacman -S {packages}", packages: {tmux: tmux, python: python}}
+  zypper:  {sudo: true, install: "sudo zypper install {packages}", packages: {tmux: tmux, python: python3}}
+order:                        # detection order per platform (the first found is offered or printed)
+  darwin: [brew]
+  linux: [brew, apt, dnf, pacman, zypper]
+linux:
+  reduced:                    # what the preflight lists as reduced on Linux (no Swift helpers)
+    - "Sensors (microphone, camera, speaker): /proc/asound only"
+    - "Apps: running processes only, no window or front-app state"
+    - "Storage, network and services: what /proc, /sys, lsblk, ss and ip give"
+  notes:
+    - "Opening files and links uses xdg-open; copying needs wl-copy or xclip"
+  linger: "loginctl enable-linger {user}"   # printed only (may need admin rights); never run by the installer
+path_line: 'export PATH="{bin_dir}:$PATH"'  # printed when the command folder is not on PATH

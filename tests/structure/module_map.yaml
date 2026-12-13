@@ -1,0 +1,50 @@
+# Every module of the flat layout (before Task 14) -> its home in the src layout, repo-relative.
+# A guard fails if a repo module is missing here, or a mapped file is missing at its new path.
+lucytop.py: src/lucytop/cli.py          # root lucytop.py stays as the thin launcher
+lazy: lazy                              # front door, symlinked from ~/.local/bin/lazy
+# core
+lucy_config.py: src/lucytop/core/config.py
+lucy_python.py: src/lucytop/core/python.py
+lucy_secrets.py: src/lucytop/core/secrets.py
+lucy_layout.py: src/lucytop/core/text.py
+lucy_measure.py: src/lucytop/core/measure.py
+lucy_install.py: src/lucytop/core/install.py   # new in Task 15 (no flat-layout file): --install, --upgrade, --uninstall
+# collection plane
+lucy_store.py: src/lucytop/plane/store.py
+lucy_collector.py: src/lucytop/plane/collector.py
+lucy_service.py: src/lucytop/plane/service.py
+lucy_plane.py: src/lucytop/plane/readers.py
+lucy_summary.py: src/lucytop/plane/summary.py
+lucy_access.py: src/lucytop/plane/access.py
+# collector jobs
+lucy_metrics.py: src/lucytop/jobs/metrics.py
+lucy_storage.py: src/lucytop/jobs/storage.py
+lucy_connections.py: src/lucytop/jobs/connections.py
+lucy_apps.py: src/lucytop/jobs/apps.py
+lucy_account.py: src/lucytop/jobs/account.py
+# curses panes
+lucy_overview.py: src/lucytop/ui/overview.py
+lucy_explorer.py: src/lucytop/ui/explorer.py
+lucy_services.py: src/lucytop/ui/services.py
+lucy_network.py: src/lucytop/ui/network.py
+lucy_docker.py: src/lucytop/ui/docker.py
+lucy_system_log.py: src/lucytop/ui/system_log.py
+lucy_control.py: src/lucytop/ui/control.py
+# Lucy Claude
+lucy_panes.py: src/lucytop/lucy/panes.py
+lucy_mcp.py: src/lucytop/lucy/mcp.py
+lucy_drafts.py: src/lucytop/lucy/drafts.py
+lucy_settings.py: src/lucytop/lucy/settings.py
+lucy_log_summary.py: src/lucytop/lucy/log_summary.py
+# Lazy Terminal
+lazy_terminal.py: src/lucytop/lazy/terminal.py
+lazy_terminal.zsh: src/lucytop/lazy/terminal.zsh
+lazy_route.py: src/lucytop/lazy/route.py
+lazy_baseline.py: src/lucytop/lazy/baseline.py
+lazy_catalog.py: src/lucytop/lazy/catalog.py
+lazy_header.py: src/lucytop/lazy/header.py
+lazy_machine.py: src/lucytop/lazy/machine.py
+lazy_optimize.py: src/lucytop/lazy/optimize.py
+# Swift helpers
+LucySensors.swift: src/lucytop/native/LucySensors.swift
+LucyApps.swift: src/lucytop/native/LucyApps.swift

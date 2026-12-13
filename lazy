@@ -10,9 +10,9 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE/"src"))   # the lucytop package
 
-from lucy_python import ensure  # noqa: E402  (must run before 3.11-only modules load)
+from lucytop.core.python import ensure  # noqa: E402  (must run before 3.11-only modules load)
 
 ensure(__file__)
 
@@ -21,9 +21,10 @@ import shutil  # noqa: E402
 import subprocess  # noqa: E402
 
 VERSION = "0.2.0"
-import lucy_config  # noqa: E402
+import lucytop.core.config as lucy_config  # noqa: E402
 
 DATA = lucy_config.data_dir()
+lucy_config.use_tmux()   # paths.tmux, or the installer's user-space tmux when none is on PATH
 
 
 def start(args):
@@ -41,9 +42,9 @@ def start(args):
         os.environ.pop(key, None)
     if args.no_tmux:
         os.environ["LUCY_STANDALONE"] = "1"
-    from lucy_account import use_invoking_account
+    from lucytop.jobs.account import use_invoking_account
     use_invoking_account()
-    import lazy_terminal
+    import lucytop.lazy.terminal as lazy_terminal
     return lazy_terminal.main()
 
 
@@ -66,7 +67,7 @@ def first_word_kind(line):
 
 
 def route(args):
-    from lazy_route import decide
+    from lucytop.lazy.route import decide
     line = " ".join(args.line)
     if not line.strip():
         print("Usage: lazy route <line>", file=sys.stderr)
@@ -88,7 +89,7 @@ def doctor(_args):
     claude = shutil.which("claude") or shutil.which("claude", path=str(Path.home() / ".local/bin"))
     rows.append(("Claude CLI", claude or "MISSING: requests cannot be answered"))
     ok &= bool(claude)
-    tmux = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin")
+    tmux = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin")   # use_tmux() put a chosen one first
     rows.append(("tmux", tmux or "missing (lazy runs without a header pane)"))
     if DATA.exists():
         mode = DATA.stat().st_mode & 0o777
@@ -124,14 +125,14 @@ def machine(args):
     if action != "refresh":
         print("Usage: lazy machine [refresh | show]", file=sys.stderr)
         return 2
-    import lazy_machine
+    import lucytop.lazy.machine as lazy_machine
     print("Machine reference saved to", lazy_machine.build())
     return 0
 
 
 def catalog(args):
-    import lazy_baseline
-    import lazy_catalog
+    import lucytop.lazy.baseline as lazy_baseline
+    import lucytop.lazy.catalog as lazy_catalog
     try:
         print(lazy_catalog.report(args.rest))
     except (OSError, lazy_baseline.sqlite3.Error) as exc:
@@ -141,7 +142,7 @@ def catalog(args):
 
 
 def timings(args):
-    import lazy_baseline
+    import lucytop.lazy.baseline as lazy_baseline
     action = "summary" if args.rest[:1] == ["summary"] else "latest"
     try:
         print(lazy_baseline.report("", action))

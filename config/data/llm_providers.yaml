@@ -1,0 +1,38 @@
+# LLM providers the installer detects (lucytop.py --install, recorded in <data folder>/install.json) and docs/llm-providers.md describes.
+# Detection is read-only: `cli` is looked up on PATH (never run); `probe` is one GET with install.providers.timeout, no prompt, no
+# credentials, no request body. Today every model call goes through the `claude` CLI; the others are usable once the Stage 3
+# gateway ships (roles -> profiles -> provider/model in F8 AI Wiring).
+providers:
+  - name: Claude Code
+    cli: claude
+    now: "Lazy Terminal, Lucy Claude (F4, F8), the log summary"
+    later: "the claude adapter: any role, through a profile"
+  - name: Codex CLI
+    cli: codex
+    now: "nothing yet (Stage 3 gateway)"
+    later: "the codex adapter: any role, through a profile"
+  - name: Gemini CLI
+    cli: gemini
+    now: "nothing yet (Stage 3 gateway)"
+    later: "the gemini adapter: any role, through a profile"
+  - name: Ollama
+    cli: ollama
+    probe: "http://127.0.0.1:11434/api/tags"
+    count: models             # JSON list key counted as models
+    now: "nothing yet (Stage 3 gateway)"
+    later: "the ollama adapter: local models, data stays on this machine"
+  - name: LM Studio server
+    probe: "http://127.0.0.1:1234/v1/models"
+    count: data
+    now: "nothing yet (Stage 3 gateway)"
+    later: "the OpenAI-compatible adapter: local models"
+  - name: llama.cpp server
+    probe: "http://127.0.0.1:8080/v1/models"
+    count: data
+    now: "nothing yet (Stage 3 gateway)"
+    later: "the OpenAI-compatible adapter: local models"
+  - name: vLLM
+    probe: "http://127.0.0.1:8000/v1/models"
+    count: data
+    now: "nothing yet (Stage 3 gateway)"
+    later: "the OpenAI-compatible adapter: local or LAN models"
