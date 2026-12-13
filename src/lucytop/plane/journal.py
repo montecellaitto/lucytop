@@ -26,6 +26,7 @@ _last = {}            # (store file, source) -> (kind, text, time) of the newest
 _writer = None
 _indexed = set()
 _atexit = []
+_reported = set()   # error texts already logged
 
 
 def _num(key):
@@ -163,12 +164,39 @@ def _enqueue(file, write, source):
         _cv.notify_all()
 
 
+def _busy(exc):
+    return isinstance(exc, sqlite3.OperationalError) and ("locked" in str(exc) or "busy" in str(exc))
+
+
+def _lost(file, source, exc):
+    """Count one item that cannot be written (it lands in the next "N entries dropped" row); each error logged once."""
+    with _cv:
+        _drop(file, source)
+    text = lucy_store.mask(str(exc) or type(exc).__name__)
+    if text not in _reported:
+        _reported.add(text)
+        print(f"journal: an entry could not be written and was dropped: {text}", file=sys.stderr)
+
+
 def _batch(db, items):
-    """The items in one transaction, then one "N entries dropped" row for this store when any were dropped (filed under
-    the newest dropped entry's source); a failed drop row keeps its count for the next batch."""
-    with db:
+    """The items in one transaction; when one fails for any reason but a busy store, each item in its own transaction
+    instead, so the failing one is dropped (counted) and the rest are written. Then one "N entries dropped" row for this
+    store when any were dropped (filed under the newest dropped entry's source); a failed drop row keeps its count."""
+    try:
+        with db:
+            for item in items:
+                item[2](db)
+    except Exception as exc:
+        if _busy(exc):
+            raise
         for item in items:
-            item[2](db)
+            try:
+                with db:
+                    item[2](db)
+            except Exception as one:
+                if _busy(one):
+                    raise
+                _lost(item[0], item[3], one)
     with _cv:
         n, source = _dropped.pop(items[0][0], [0, None])
     if n:
@@ -182,8 +210,9 @@ def _batch(db, items):
 
 
 def _run():
-    """The writer: takes the queued items for one store file, writes them in one transaction on its own connection;
-    a locked store keeps the batch and retries after collector.busy_timeout_ms."""
+    """The writer: takes the queued items for one store file, writes them in one transaction on its own connection.
+    Only a locked or busy store keeps the batch and retries after collector.busy_timeout_ms (each try is bounded by the
+    store's busy timeout); a store that cannot be opened for another reason drops the batch, counted."""
     global _inflight
     while True:
         with _cv:
@@ -201,10 +230,12 @@ def _run():
                 with closing(lucy_store.open_db(file)) as db:
                     _batch(db, items)
                 break
-            except sqlite3.OperationalError:
-                time.sleep(_num("collector.busy_timeout_ms")/1000)
             except Exception as exc:
-                print(f"journal: {len(items)} entries lost: {lucy_store.mask(str(exc) or type(exc).__name__)}", file=sys.stderr)
+                if _busy(exc):
+                    time.sleep(_num("collector.busy_timeout_ms")/1000)
+                    continue
+                for item in items:
+                    _lost(item[0], item[3], exc)
                 break
         with _cv:
             _inflight = 0

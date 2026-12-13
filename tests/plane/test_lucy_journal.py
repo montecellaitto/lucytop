@@ -187,3 +187,28 @@ def test_cli_journal_prints_timeline(capsys):
     assert lucytop.main(["--journal", "--since", "1h", "--source", "lazy"]) == 0
     out = capsys.readouterr().out
     assert "── episode lazy|r9|" in out and "is docker running" in out
+
+
+def test_bad_writes_dropped_and_writer_keeps_going(capsys):
+    lucy_journal.record("dashboard", "action", "before")
+    lucy_journal.later(lambda db: db.execute("INSERT INTO nope VALUES(1)"))          # missing table
+    lucy_journal.later(lambda db: db.execute("INSERT INTO llm_calls VALUES(,"))      # malformed SQL
+    lucy_journal.record("dashboard", "action", "after")
+    assert lucy_journal.flush(5) == 0
+    lucy_journal.record("lazy", "request", "later still")
+    assert lucy_journal.flush(5) == 0
+    texts = col("SELECT text FROM journal ORDER BY id")
+    assert texts[:2] == ["before", "after"] and "journal: 2 entries dropped" in texts and texts[-1] == "later still"
+    err = capsys.readouterr().err
+    assert "no such table" in err and err.count("no such table") == 1
+
+
+def test_evict_llm_calls_tier(settings):
+    now = time.time()
+    with lucy_store.connect() as db:
+        with db:
+            db.executemany("INSERT INTO llm_calls(at,role,provider,model,outcome,task) VALUES(?,'task','claude',?,'ok',NULL)",
+                           [(now-i, "m"*2000) for i in range(200)])
+        settings(store__max_mb=0.01, store__target_pct=50, store__evict_batch=20, store__evict_order=["llm_calls"])
+        got = lucy_store.prune(db, now)
+    assert list(got["evicted"]) == ["llm_calls"] and got["llm_calls"] == 200

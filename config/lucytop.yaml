@@ -153,8 +153,8 @@ store:                        # global size budget of state.sqlite3 (used pages,
   max_mb: 2048                # hard ceiling in MB; over it the collector evicts down to target_pct, lowest priority first
   target_pct: 80              # eviction stops at this percent of max_mb (and of a table's table_max_mb)
   evict_batch: 2000           # rows deleted per batch; each batch is its own short transaction
-  evict_order: [history, metrics.minute, events, changes, metrics.hourly, metrics.daily, journal, episodes, versions]   # lowest priority first, oldest rows first within each; latest, heartbeat, demand, cursors, active versions, open episodes and each job's newest history row are never evicted
-  table_max_mb: {history: 0, changes: 0, metrics: 0, events: 0, versions: 0, journal: 0, episodes: 0}   # per-table soft maxes in MB (the table and its indexes; 0 = none), evicted the same way
+  evict_order: [history, metrics.minute, events, changes, metrics.hourly, metrics.daily, llm_calls, journal, episodes, versions]   # lowest priority first, oldest rows first within each; latest, heartbeat, demand, cursors, active versions, open episodes and each job's newest history row are never evicted
+  table_max_mb: {history: 0, changes: 0, metrics: 0, events: 0, versions: 0, journal: 0, episodes: 0, llm_calls: 0}   # per-table soft maxes in MB (the table and its indexes; 0 = none), evicted the same way
   pass_seconds: 10            # most seconds one retention pass works; the rest waits for the next pass
   check_seconds: 60           # seconds between the collector's cheap size checks; over max_mb starts a pass early
   checkpoint_ms: 500          # most milliseconds the WAL checkpoint after an eviction waits on readers

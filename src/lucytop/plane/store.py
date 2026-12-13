@@ -399,6 +399,7 @@ TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest f
     "versions": ("versions", "COALESCE(active,0)=0", "rowid"),
     "journal": ("journal", "1", "id"),
     "episodes": ("episodes", "ended IS NOT NULL", "ended, rowid"),
+    "llm_calls": ("llm_calls", "1", "id"),
 }
 
 
