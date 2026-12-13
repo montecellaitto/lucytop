@@ -76,8 +76,12 @@ def scratch_env(home):
     tmux = shutil.which("tmux")
     env.update(HOME=str(home), PATH=os.pathsep.join(keep), LUCYTOP_COLLECTOR_LABEL="io.lucytop.collector.test",
                LUCYTOP_SOCKET=env.get("LUCYTOP_SOCKET") or f"lucytest-structure-{os.getpid()}")
-    if tmux and not shutil.which("tmux", path=env["PATH"]):
-        env["PATH"] += os.pathsep+os.path.dirname(tmux)
+    if tmux and not shutil.which("tmux", path=env["PATH"]):   # tmux's folder may hold claude too: link tmux alone
+        tools = Path(home)/".scratch-bin"
+        tools.mkdir(exist_ok=True)
+        if not (tools/"tmux").exists():
+            (tools/"tmux").symlink_to(tmux)
+        env["PATH"] = str(tools)+os.pathsep+env["PATH"]
     env.pop("TMUX", None)
     env.pop("TMUX_PANE", None)
     return env

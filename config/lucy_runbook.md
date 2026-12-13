@@ -190,6 +190,10 @@ Set `LUCYTOP_SOCKET=<name>`, a scratch `HOME` and a `PATH` without `claude`/`cod
 `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test`. Without a test label a scratch copy never installs the
 login service (it uses a hidden collector window); with it, clean up with `--collector off` and
 `launchctl bootout gui/$(id -u)/io.lucytop.collector.test`. Never use socket `lucytop-main`.
+tmux and claude can share a folder (Homebrew's bin): drop that folder from `PATH` and link `tmux` alone into a
+scratch bin. To exercise F4/CC without the real Claude, put a fake `claude` (prints, then sleeps) in the scratch
+`HOME`'s `~/.local/bin` (`claude.search_paths`). The code is in `src/lucytop/`; panes still start through the root
+`lucytop.py`, and the root `lucy_panes.py`/`lucy_mcp.py`/`lazy_*.py` files are shims for panes started before the move.
 
 ### Orient on the machine
 `brief()` first (core state plus changes since your last brief); `summary(name)` for depth (empty name lists the

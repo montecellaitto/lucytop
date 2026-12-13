@@ -35,13 +35,13 @@ def test_every_repo_module_is_mapped():
     assert all(h.path(old).is_file() for old in h.MAP), [old for old in h.MAP if not h.path(old).is_file()]
 
 
-def test_import_lucytop_means_the_package():
+def test_import_lucytop_means_the_package(tmp_path):
     import lucytop
     if h.MOVED:
         assert Path(lucytop.__file__).resolve() == h.REPO/"src"/"lucytop"/"__init__.py"
         # From the checkout itself (cwd on sys.path, as `python3 -c` from the repo): still the package's modules.
         got = h.run([sys.executable, "-c", "import lucytop.cli,lucytop.plane.store as s;print(lucytop.cli.__file__,s.__file__)"],
-                    h.REPO, timeout=60)
+                    tmp_path, timeout=60)
         assert got.returncode == 0, got.stderr
         assert all(Path(p).resolve().is_relative_to(h.REPO/"src"/"lucytop") for p in got.stdout.split())
     else:
@@ -246,9 +246,9 @@ def test_shims_listed_forward_to_their_new_files():
 
 
 @pytest.mark.parametrize("old", sorted(SHIMS))
-def test_shim_refuses_to_be_imported(old):
+def test_shim_refuses_to_be_imported(old, tmp_path):
     moved_only()
-    got = h.run([sys.executable, "-c", f"import {Path(old).stem}"], h.REPO, timeout=30)
+    got = h.run([sys.executable, "-c", f"import {Path(old).stem}"], tmp_path, timeout=30)
     assert got.returncode != 0 and "moved to src/lucytop" in got.stderr
 
 
