@@ -316,7 +316,7 @@ class StoreBackedTests(unittest.TestCase):
                     store.write(db,"connhost","connections",lc.connections(),3,kind="state")
             self.assertEqual(db.execute("SELECT COUNT(*) FROM history WHERE job='connections'").fetchone()[0],1)
             first=db.execute("SELECT COUNT(*) FROM changes WHERE job='connections'").fetchone()[0]
-        self.assertEqual(first,len(lc.summary_rows(one)))
+        self.assertEqual(first,0)  # the first reading is a silent baseline, the churn adds nothing
         labels=[l for l,_ in lc.summary_rows(two)]
         self.assertFalse(any(re.search(r"\(\d+\)",l) for l in labels),labels)
         self.assertIn("Telemetry · agent → metrics.example.com",labels)

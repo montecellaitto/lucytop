@@ -319,8 +319,9 @@ def _diff(before, after, cap, rules=((), ())):
 def _history(db, host, job, now, rows, rows_json, extra_json, source):
     """Record a state reading in history and its row changes when it differs from the last one. Inside the caller's
     transaction. Returns the number of change rows written. The hash covers the stable values only (history.volatile),
-    so a reading whose gauges alone moved writes nothing. A last row from an older key scheme (no "keys" marker:
-    ordinal #N keys, whole JSON values) is not diffed: this reading becomes a fresh baseline with no change rows."""
+    so a reading whose gauges alone moved writes nothing. A job's first reading (no history row yet) and a last row
+    from an older key scheme (no "keys" marker: ordinal #N keys, whole JSON values) are not diffed: this reading
+    becomes a silent baseline with no change rows."""
     rules = _rules(job)
     digest = hashlib.sha256(json.dumps([[row_key(r), stable_value(rules, row_key(r), row_value(r))] for r in rows]).encode()).hexdigest()
     last = db.execute("SELECT hash, rowid, extra FROM history WHERE host=? AND job=? ORDER BY at DESC, rowid DESC LIMIT 1",
@@ -330,11 +331,11 @@ def _history(db, host, job, now, rows, rows_json, extra_json, source):
     extra = json.loads(extra_json) if extra_json else {}
     newest = db.execute("INSERT INTO history VALUES(?,?,?,?,?,?)",
                         (host, job, now, digest, rows_json, json.dumps({**extra, "keys": KEY_SCHEME}))).lastrowid
-    if last is not None and json.loads(last[2] or "{}").get("keys") != KEY_SCHEME:
+    if last is None or json.loads(last[2] or "{}").get("keys") != KEY_SCHEME:
         _latest_only(db, host, job, newest)
         publish(db, f"state.changed.{job}", source, {"count": 0, "baseline": True}, commit=False)
         return 0
-    before = json.loads(db.execute("SELECT rows FROM history WHERE rowid=?", (last[1],)).fetchone()[0]) if last is not None else []
+    before = json.loads(db.execute("SELECT rows FROM history WHERE rowid=?", (last[1],)).fetchone()[0])
     changes = _diff(before, rows, int(lucy_config.get("history.max_changes_per_write")), rules)
     _latest_only(db, host, job, newest)
     db.executemany("INSERT INTO changes VALUES(?,?,?,?,?,?,?)", [(host, job, now, *c) for c in changes])

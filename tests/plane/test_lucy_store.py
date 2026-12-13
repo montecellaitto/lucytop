@@ -255,15 +255,26 @@ class HistoryTests(unittest.TestCase):
 
     def test_records_only_difference_writes_no_changes(self):
         db = self.db
-        self.assertEqual(store.write(db, "h", "explorer", store.Records([("a", "1")], [["x"]]), 15, kind="state"), 1)
+        self.assertEqual(store.write(db, "h", "explorer", store.Records([("a", "1")], [["x"]]), 15, kind="state"), 0)  # baseline
         self.assertEqual(store.write(db, "h", "explorer", store.Records([("a", "1")], [["y"]]), 15, kind="state"), 0)
         self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 1)
-        self.assertEqual(db.execute("SELECT COUNT(*) FROM changes").fetchone()[0], 1)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM changes").fetchone()[0], 0)
         self.assertEqual(store.read(db, "h", ["explorer"])["explorer"].rows.records, [["y"]])  # latest still has the new records
+
+    def test_first_reading_of_a_job_is_a_silent_baseline(self):
+        db = self.db
+        self.assertEqual(store.write(db, "h", "network", [("a", "1"), ("b", "2")], 15, kind="state"), 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM changes").fetchone()[0], 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 1)
+        self.assertEqual(json.loads(db.execute("SELECT extra FROM history").fetchone()[0])["keys"], store.KEY_SCHEME)
+        payload = db.execute("SELECT payload FROM events WHERE topic='state.changed.network'").fetchone()[0]
+        self.assertEqual(json.loads(payload), {"count": 0, "baseline": True})
+        self.assertEqual(store.write(db, "h", "network", [("a", "1"), ("b", "3")], 15, kind="state"), 1)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM changes").fetchone()[0], 1)
 
     def test_state_write_records_history_once(self):
         db, rows = self.db, [("Port 5432", "postgres"), ("Port 8080", "python")]
-        self.assertEqual(store.write(db, "h", "network", rows, 15, kind="state"), 2)  # first reading: all added
+        self.assertEqual(store.write(db, "h", "network", rows, 15, kind="state"), 0)  # first reading: silent baseline
         self.assertEqual(store.write(db, "h", "network", rows, 15, kind="state"), 0)
         self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 1)
         topics = [r[0] for r in db.execute("SELECT topic FROM events")]
@@ -272,7 +283,7 @@ class HistoryTests(unittest.TestCase):
     def test_changes_diff_add_remove_change(self):
         db = self.db
         store.write(db, "h", "j", [("a", "1"), ("b", "2")], 15, kind="state")
-        first = db.execute("SELECT MAX(rowid) FROM changes").fetchone()[0]
+        first = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM changes").fetchone()[0]
         self.assertEqual(store.write(db, "h", "j", [("a", "9"), ("c", "3")], 15, kind="state"), 3)
         got = {(r["kind"], r["label"], r["before"], r["after"]) for r in db.execute("SELECT * FROM changes WHERE rowid>?", (first,))}
         self.assertEqual(got, {("changed", "a", "1", "9"), ("removed", "b", "2", None), ("added", "c", None, "3")})
@@ -299,7 +310,7 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(store.write(db, "h", "j", [("b", "2"), ("a", "1")], 15, kind="state"), 0)
         self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 2)
         payloads = [json.loads(r[0]) for r in db.execute("SELECT payload FROM events WHERE topic='state.changed.j' ORDER BY id")]
-        self.assertEqual(payloads, [{"count": 2}, {"count": 0}])
+        self.assertEqual(payloads, [{"count": 0, "baseline": True}, {"count": 0}])
 
     def test_changes_capped_per_write(self):
         self.settings(max_changes_per_write=3)
@@ -331,7 +342,7 @@ class HistoryTests(unittest.TestCase):
         other = sqlite3.connect(store.path())
         try:
             self.assertEqual([other.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("latest", "history", "changes", "events")],
-                             [1, 1, 1, 1])
+                             [1, 1, 0, 1])
         finally:
             other.close()
 
@@ -370,7 +381,7 @@ class HistoryTests(unittest.TestCase):
         db = self.db
         rows = [("Mount", f"/Volumes/v{i:02}") for i in range(0, 40, 2)]
         store.write(db, "h", "j", rows, 15, kind="state")
-        first = db.execute("SELECT MAX(rowid) FROM changes").fetchone()[0]
+        first = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM changes").fetchone()[0]
         grown = sorted(rows+[("Mount", "/Volumes/v05")], key=lambda r: r[1])
         self.assertEqual(store.write(db, "h", "j", grown, 15, kind="state"), 1)
         got = [tuple(r) for r in db.execute("SELECT kind, label, before, after FROM changes WHERE rowid>?", (first,))]
@@ -385,7 +396,7 @@ class HistoryTests(unittest.TestCase):
         db = self.db
         with patch.object(lucy_metrics, "command", return_value=listing()):
             store.write(db, "h", "system_jobs", lucy_metrics.system_jobs(), 30, kind="state")
-        first = db.execute("SELECT MAX(rowid) FROM changes").fetchone()[0]
+        first = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM changes").fetchone()[0]
         with patch.object(lucy_metrics, "command", return_value=listing(down=(50,))):
             self.assertEqual(store.write(db, "h", "system_jobs", lucy_metrics.system_jobs(), 30, kind="state"), 1)
         got = [tuple(r) for r in db.execute("SELECT kind, label, before, after FROM changes WHERE rowid>?", (first,))]
@@ -395,7 +406,7 @@ class HistoryTests(unittest.TestCase):
         self.settings(volatile={"j": ["Files", "* | * free"]})
         db = self.db
         store.write(db, "h", "j", [("Files", "1,000"), ("Data", "10 used · 90 free · 100 total"), ("Name", "x")], 15, kind="state")
-        first = db.execute("SELECT MAX(rowid) FROM changes").fetchone()[0]
+        first = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM changes").fetchone()[0]
         # gauges move: no history row, no change, no event; latest still has the new values
         self.assertEqual(store.write(db, "h", "j", [("Files", "1,007"), ("Data", "10 used · 89 free · 100 total"), ("Name", "x")], 15, kind="state"), 0)
         self.assertEqual(db.execute("SELECT COUNT(*) FROM history WHERE job='j'").fetchone()[0], 1)
@@ -492,7 +503,7 @@ class RetentionBudgetTests(unittest.TestCase):
             store.write(self.db, "h", "jj", [("A", str(i)), ("B", "x")], 30, kind="state")
             store.write(self.db, "h", "other", [("A", str(i))], 30, kind="state")
         self.assertEqual(self.count("SELECT COUNT(*) FROM history WHERE job='jj'"), 1)
-        self.assertEqual(self.count("SELECT COUNT(*) FROM changes WHERE job='jj'"), 7)  # 2 added, then 5 changed
+        self.assertEqual(self.count("SELECT COUNT(*) FROM changes WHERE job='jj'"), 5)  # the first reading is a silent baseline, then 5 changed
         self.assertEqual(self.count("SELECT COUNT(*) FROM history WHERE job='other'"), 6)
         rows, extra = self.db.execute("SELECT rows, extra FROM history WHERE job='jj'").fetchone()
         self.assertEqual(json.loads(rows), [["A", "5"], ["B", "x"]])

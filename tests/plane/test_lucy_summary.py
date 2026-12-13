@@ -39,6 +39,7 @@ def seeded_db(empty_db, monkeypatch):
             rows = [(f"{job} item {i}", "x"*70+f" value {i}") for i in range(40)]
             if job == "system_jobs":
                 rows.insert(0, ("runner", f"/usr/bin/agent --config a {SECRET}"))
+            store.write(empty_db, "h", job, [], 600 if job == "hardware" else 30, kind="state")  # baseline, so the rows below are changes
             store.write(empty_db, "h", job, rows, 600 if job == "hardware" else 30, kind="state")
     return empty_db
 
@@ -225,21 +226,21 @@ def test_collector_rebuilds_on_change_not_timer(settings):
 
     try:
         with patch.object(lucy_summary, "build", lambda host=None, db=None: builds.append(clock[0])):
-            step(0)                      # first reading: rows added -> one build
+            step(0)                      # first reading: a silent baseline -> no build
             for t in (3, 6, 9, 12, 30):  # same rows every run: nothing changed -> no build
                 step(t)
-            assert builds == [0]
+            assert builds == []
             value[0] = "b"
             step(33)                     # a change -> one build
-            assert builds == [0, 33]
+            assert builds == [33]
             value[0] = "c"
             step(36)                     # inside min_rebuild_seconds: coalesced, not built yet
             value[0] = "d"
             step(39)
-            assert builds == [0, 33]
+            assert builds == [33]
             step(44)                     # the window passed: one build for both changes
             step(47)
-            assert builds == [0, 33, 44]
+            assert builds == [33, 44]
     finally:
         c.pool.shutdown(wait=True)
         c.close()
@@ -260,7 +261,7 @@ def test_order_only_change_does_not_rebuild(settings):
                 c.step()
                 if c.building is not None:
                     c.building.result(timeout=5)
-        assert builds == [0.0]  # only the first reading changed anything; the order flips every run
+        assert builds == []  # the first reading is a baseline; the order flips every run, changing nothing
     finally:
         c.pool.shutdown(wait=True)
         c.close()
@@ -268,7 +269,8 @@ def test_order_only_change_does_not_rebuild(settings):
 
 def test_collector_logs_build_failure_masked(settings, capsys):
     settings(min_rebuild_seconds=0)
-    c = lucy_collector.Collector("h", {"storage": (lambda: [("disk", "1")], 2)}, clock=lambda: 0.0)
+    clock, value = [0.0], ["1"]
+    c = lucy_collector.Collector("h", {"storage": (lambda: [("disk", value[0])], 2)}, clock=lambda: clock[0])
     c.settle = 2.0
 
     def boom(host=None, db=None):
@@ -277,7 +279,9 @@ def test_collector_logs_build_failure_masked(settings, capsys):
         with patch.object(lucy_summary, "build", boom):
             with store.connect() as db:
                 store.want(db, "t", "h", ["storage"], 10**6)
-            c.step()
+            c.step()                     # baseline: no build
+            value[0], clock[0] = "2", 3.0
+            c.step()                     # a change: the build fails
             c.building.exception(timeout=5)
             c.step()
         err = capsys.readouterr().err

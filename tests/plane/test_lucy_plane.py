@@ -411,9 +411,11 @@ class HistoryReadTests(PlaneBase):
         self.assertIn("30m", str(e.exception))
 
     def test_changes_newest_first_and_filtered(self):
+        self.put("network", [])  # baseline
         self.put("network", [["Port 1", "a"]])
         time.sleep(.01)
         self.put("network", [["Port 1", "a"], ["Port 2", "b"]])
+        self.put("storage", [])  # baseline
         self.put("storage", [["Disk", "x"]])
         got = lucy_plane.changes("network", 0)
         self.assertEqual([(c["kind"], c["label"]) for c in got], [("added", "Port 2"), ("added", "Port 1")])
@@ -482,6 +484,7 @@ class HistoryReadTests(PlaneBase):
         import io
         import contextlib
         import lucytop.cli as lucytop
+        self.put("network", [])  # baseline
         self.put("network", [["Port 1", "a"]])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
