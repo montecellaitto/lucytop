@@ -500,6 +500,10 @@ def step_service(ctx, rec):
     """Offer the login service. One that was there before install stays the owner's: its command is recorded
     (service_previous) before it is pointed at the stable Python, and uninstall puts that command back."""
     import lucytop.plane.service as lucy_service
+    if lucy_service.refusal():   # never boots out or replaces the owner's service from a scratch HOME
+        ctx.line(FAILED, f"collector service {lucy_service.label()}: {lucy_service.refusal()[len('Failed: '):]} "
+                 "(set LUCYTOP_COLLECTOR_LABEL to a test label)")
+        return False
     path, python = lucy_service.unit_path(ctx.platform), stable_python()
     command, loaded = lucy_service.program(ctx.platform), path.exists() and service_loaded(ctx)
     ours = rec.get("service") or (rec.get("service_previous") or {}).get("label") == lucy_service.label()
@@ -837,9 +841,9 @@ def uninstall(ctx, purge=False, typed=None):
         import lucytop.plane.service as lucy_service
         with _label(rec["service"].get("label")):
             message = lucy_service.remove(run=ctx.run, platform=ctx.platform)
-            if not purge:
+            if not purge and not message.startswith("Failed"):
                 lucy_service.set_disabled(True)   # LucyTop will not put the login service back on its next launch
-        ctx.line(CHANGED, f"collector service: {message}")
+        ctx.line(FAILED if message.startswith("Failed") else CHANGED, f"collector service: {message}")
     elif rec.get("service_previous"):
         restore_service(ctx, rec)
     if rec.get("access"):

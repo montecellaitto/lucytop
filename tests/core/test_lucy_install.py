@@ -1165,3 +1165,20 @@ def test_install_sh_reads_the_pinned_checksum_from_config(shbox):
         got = shbox.run("--yes")
         out = got.stdout+got.stderr
         assert got.returncode != 0 and f"expected {PINS[name]}" in out, out   # the fake download does not match the pin
+
+
+# Review round 3: the default label is never changed from a HOME that is not the login one -------------------------
+
+def test_default_label_from_a_scratch_home_never_reaches_launchctl(box, monkeypatch):
+    monkeypatch.delenv("LUCYTOP_COLLECTOR_LABEL")   # e.g. a handed-over installer that lost the test label
+    asked = []
+    inst.install(box.ctx(yes=True, answer=lambda q: asked.append(q) or "y"))
+    changes = [c for c in box.run.calls if c[:1] == ["launchctl"] and c[1:2] != ["print"]]
+    assert changes == [] and not [q for q in asked if "collector" in q]
+    assert any("refusing to change the default collector service" in l for l in box.lines)
+    assert not (box.home/"Library/LaunchAgents").exists()
+    rec = json.loads(inst.record_path().read_text())
+    rec["service"] = {"label": lucy_config.get("collector.label"), "file": "x"}
+    lucy_config.write_private(inst.record_path(), json.dumps(rec))
+    assert inst.uninstall(box.ctx()) == 1
+    assert [c for c in box.run.calls if c[:1] == ["launchctl"] and c[1:2] != ["print"]] == []

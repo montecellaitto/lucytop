@@ -3,6 +3,7 @@
 Runs as the user, never root. Nothing secret is written: the definition holds the command, HOME and PATH."""
 import os
 import plistlib
+import pwd
 import re
 import shlex
 import sqlite3
@@ -129,6 +130,21 @@ def _failure(got, what):
     return f"{what} failed: {detail}".rstrip(": ")
 
 
+def refusal():
+    """None, or why launchctl/systemctl changes are refused: launchd's gui/<uid> domain and the systemd user manager are
+    per uid, not per HOME, so the default (non-test) label is only changed from the login HOME. A scratch HOME without
+    LUCYTOP_COLLECTOR_LABEL would otherwise boot out or replace the owner's real service."""
+    if label() != str(lucy_config.get("collector.label")):
+        return None
+    try:
+        login = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        login = ""
+    if login and os.path.realpath(_home()) == os.path.realpath(login):
+        return None
+    return "Failed: refusing to change the default collector service from a non-login HOME"
+
+
 def _write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
@@ -152,12 +168,15 @@ def program(platform=sys.platform):
 
 def install(run=None, platform=sys.platform, python=None, command=None):
     """command: the whole argv to run instead of argv("service", python) (uninstall restoring the owner's own)."""
+    if refusal():
+        return refusal()
     run = run or timed_run
     lucy_config.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
     path, log = _file(platform), log_path()
     private(log)   # launchd/systemd append to it; created here it stays 0600 (they would create it 0644)
     if _mac(platform):
-        _try(run, ["launchctl", "bootout", f"{_domain()}/{label()}"])  # re-install replaces a loaded copy
+        if path.exists():   # re-install replaces a loaded copy; a fresh install never boots out anything
+            _try(run, ["launchctl", "bootout", f"{_domain()}/{label()}"])
         _write(path, launch_agent(label(), command or argv("service", python), log))
         bad = _failure(_try(run, ["launchctl", "bootstrap", _domain(), str(path)]), "launchctl bootstrap")
     elif platform.startswith("linux"):
@@ -174,6 +193,8 @@ def restart(run=None, platform=sys.platform, python=None, sleep=None):
     is unchanged; a changed plist is booted out, waited for (bounded by collector.call_timeout) and bootstrapped.
     Linux: rewrite the unit when it changed, daemon-reload, enable, `systemctl --user restart`. Every call bounded."""
     import time
+    if refusal():
+        return refusal()
     run, sleep = run or timed_run, sleep or time.sleep
     path, log = _file(platform), log_path()
     if _mac(platform):
@@ -182,7 +203,8 @@ def restart(run=None, platform=sys.platform, python=None, sleep=None):
         if path.exists() and path.read_bytes() == data:
             if not _failure(_try(run, ["launchctl", "kickstart", "-k", target]), "launchctl kickstart"):
                 return f"Restarted {label()}"
-        _try(run, ["launchctl", "bootout", target])
+        if path.exists():
+            _try(run, ["launchctl", "bootout", target])
         deadline = time.monotonic()+float(lucy_config.get("collector.call_timeout"))
         while time.monotonic() < deadline:   # bootout returns before the job is gone; bootstrap too soon fails
             got = _try(run, ["launchctl", "print", target])
@@ -207,6 +229,8 @@ def restart(run=None, platform=sys.platform, python=None, sleep=None):
 
 
 def remove(run=None, platform=sys.platform):
+    if refusal():
+        return refusal()
     run = run or timed_run
     path = _file(platform)
     if _mac(platform):

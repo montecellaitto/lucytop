@@ -159,6 +159,51 @@ class ServiceTests(unittest.TestCase):
         self.assertLess(st["beat_age"], 5)
         self.assertFalse(st["disabled"])
 
+    # launchd's gui/<uid> domain (and the systemd user manager) is per uid, not per HOME ---------------------------
+
+    def default_label(self):
+        import lucytop.core.config as lucy_config
+        return patch.dict(os.environ, LUCYTOP_COLLECTOR_LABEL=str(lucy_config.get("collector.label")))
+
+    def login_home(self, home):
+        return patch.object(service.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_dir=home))
+
+    def test_fresh_install_boots_nothing_out(self):
+        for platform in ("darwin", "linux"):
+            self.calls.clear()
+            self.assertFalse(service.install(self.run_, platform).startswith("Failed"))
+            self.assertFalse([c for c in self.calls if "bootout" in c or "disable" in c], platform)
+
+    def test_reinstall_boots_out_only_its_own_existing_label(self):
+        service.install(self.run_, "darwin")
+        self.calls.clear()
+        service.install(self.run_, "darwin")
+        self.assertEqual([c for c in self.calls if "bootout" in c], [["launchctl", "bootout", f"gui/{os.getuid()}/io.lucytop.test"]])
+
+    def test_default_label_under_a_scratch_home_is_refused(self):
+        with self.default_label(), self.login_home("/Users/somebody-else"):
+            for platform in ("darwin", "linux"):
+                for call in (lambda: service.install(self.run_, platform), lambda: service.remove(self.run_, platform),
+                             lambda: service.restart(self.run_, platform, sleep=lambda s: None)):
+                    self.assertEqual(call(), "Failed: refusing to change the default collector service from a non-login HOME")
+            self.assertEqual(self.calls, [])
+            self.assertFalse(Path(self.tmp.name, "Library/LaunchAgents").exists())
+            self.assertIsNotNone(service.refusal())
+
+    def test_test_label_under_a_scratch_home_still_works(self):
+        with self.login_home("/Users/somebody-else"):
+            self.assertIsNone(service.refusal())
+            self.assertFalse(service.install(self.run_, "darwin").startswith("Failed"))
+            self.assertIn("bootstrap", [c[1] for c in self.calls])
+
+    def test_default_label_at_the_login_home_still_works(self):
+        with self.default_label(), self.login_home(self.tmp.name):
+            self.assertIsNone(service.refusal())
+            self.assertFalse(service.install(self.run_, "darwin").startswith("Failed"))
+            self.assertFalse(service.restart(self.run_, "darwin", sleep=lambda s: None).startswith("Failed"))
+            self.assertFalse(service.remove(self.run_, "darwin").startswith("Failed"))
+            self.assertIn("bootstrap", [c[1] for c in self.calls])
+
 
 if __name__ == "__main__":
     unittest.main()

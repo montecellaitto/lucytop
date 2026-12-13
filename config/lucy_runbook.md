@@ -266,6 +266,9 @@ command for anything the summary answers.
   install is the owner's: its command is recorded (`service_previous`) before it is pointed at the stable Python, and uninstall
   puts that command back (its interpreter gone: the system Python), never removing it. The user-space toolchain is micromamba
   `install.toolchain.version` (2.10.0-0) with `install.toolchain.sha256` pinned per platform (empty = refused before asking).
+- launchd and systemd user services are per uid, not per HOME: a scratch HOME alone does not isolate the collector service.
+  The default label is refused from any HOME but the login one ("refusing to change the default collector service from a
+  non-login HOME"); always set `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` when trying install or `--collector on`.
 
 ## Learned recipes
 
