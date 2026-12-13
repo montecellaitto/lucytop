@@ -636,7 +636,12 @@ def shbox(tmp_path):
     marker = tmp_path/"SUDO-WAS-CALLED"
     script(bin_dir, "sudo", f'echo "$@" > "{marker}"\nexit 1\n')
     script(bin_dir, "python3", FAKE_PY.format(ok=1)[len(SH):])   # an old python3 (< 3.11)
-    env = {"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "LUCYTOP_PY_DIRS": "", "TMPDIR": str(tmp_path)}
+    script(bin_dir, "curl", f'echo "$*" >> "{tmp_path}/REAL-CURL-BLOCKED"\nexit 7\n')   # never the network; fake_toolchain replaces it
+    services = tmp_path/"SERVICE-MANAGER-CALLED"   # this PATH bypasses conftest's shims: launchctl/systemctl never real
+    for tool in ("launchctl", "systemctl"):
+        script(bin_dir, tool, f'echo "{tool} $*" >> "{services}"\nexit 1\n')
+    env = {"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "LUCYTOP_PY_DIRS": "", "TMPDIR": str(tmp_path),
+           "LUCYTOP_COLLECTOR_LABEL": LABEL}
 
     class S:
         pass
@@ -649,6 +654,7 @@ def shbox(tmp_path):
     s.run = run
     yield s
     assert not marker.exists(), "install.sh called sudo"
+    assert not services.exists(), "install.sh reached launchctl/systemctl: " + (services.read_text() if services.exists() else "")
 
 
 def fake_toolchain(s, good_sum=True):
@@ -1021,16 +1027,18 @@ def test_install_sh_brew_prefix_not_writable_is_not_offered(shbox):
     prefix.mkdir()
     prefix.chmod(0o555)
     script(shbox.bin, "brew", f'echo "$*" >> "{shbox.tmp}/BREW"\ncase "$1" in --prefix) echo "{prefix}";; esac\n')
+    shbox.env["LUCYTOP_MICROMAMBA_SHA256"] = ""   # no pin: this test is about brew only
     try:
         got = shbox.run("--yes")
     finally:
         prefix.chmod(0o755)
     assert got.returncode == 2 and "install" not in (shbox.tmp/"BREW").read_text()
+    assert not (shbox.tmp/"REAL-CURL-BLOCKED").exists()
 
 
 def test_install_sh_refuses_without_a_pinned_checksum(shbox):
     fake_toolchain(shbox)
-    shbox.env.pop("LUCYTOP_MICROMAMBA_SHA256")   # config ships no pin for this test's platform
+    shbox.env["LUCYTOP_MICROMAMBA_SHA256"] = ""   # set but empty: no pin
     got = shbox.run("--yes")
     assert got.returncode == 2 and "no sha256 pinned" in got.stdout+got.stderr
     assert not (shbox.tmp/"CURL-URLS").exists()
@@ -1054,3 +1062,106 @@ def test_install_sh_bounds_micromamba(shbox):
     assert got.returncode == 2 and time.monotonic()-start < 15
     assert "stopped" in got.stdout+got.stderr
     assert not (shbox.home/"Library/Application Support/LucyTop/Lazy/tools/env").exists()
+
+
+# Review round 2 ----------------------------------------------------------------------------------------------------
+
+PINS = {"osx-arm64": "c547639f5caf742236641c362746abb4a3505774753ecd08fe341643670c4c01",
+        "osx-64": "8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172",
+        "linux-64": "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd",
+        "linux-aarch64": "3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c"}
+
+
+def test_micromamba_is_pinned_with_checksums():
+    lucy_config.reset()
+    chain = lucy_config.base(lucy_config.MAIN)["install"]["toolchain"]
+    assert chain["version"] == "2.10.0-0" and chain["sha256"] == PINS
+    assert set(chain["platforms"].values()) == set(PINS)
+    assert inst.toolchain_url("darwin", "arm64") == \
+        "https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-osx-arm64"
+
+
+def test_empty_pin_refused_before_asking(box, monkeypatch):
+    pin(monkeypatch, "")
+    (box.bin/"tmux").unlink()
+    asked = []
+    assert inst.install(box.ctx(answer=lambda q: asked.append(q) or "")) == 2
+    assert not [q for q in asked if "micromamba" in q] and any("no sha256 pinned" in l for l in box.lines)
+
+
+def old_service(box, python):
+    """A collector service the owner had before install (loaded), running python."""
+    plist = box.home/"Library/LaunchAgents"/f"{LABEL}.plist"
+    plist.parent.mkdir(parents=True)
+    argv = [str(python), "/owner/checkout/lucytop.py", "--collector", "run", "--scope", "service"]
+    plist.write_bytes(lucy_service.launch_agent(LABEL, argv, box.home/"old.log"))
+    box.run.loaded.add(LABEL)
+    return plist, argv
+
+
+def program(plist):
+    import plistlib
+    return plistlib.loads(plist.read_bytes())["ProgramArguments"]
+
+
+def test_pre_existing_service_is_recorded_repointed_and_restored(box, tmp_path):
+    old = tmp_path/"old-python3"
+    old.write_text("")
+    plist, argv = old_service(box, old)
+    assert inst.install(box.ctx(yes=True)) == 0, box.lines
+    rec = json.loads(inst.record_path().read_text())
+    assert "service" not in rec and rec["service_previous"] == {"label": LABEL, "file": str(plist), "argv": argv}
+    assert program(plist)[0] == str(venv_py())
+    assert inst.install(box.ctx(yes=True)) == 0   # second run: kept, nothing rewritten, first record kept
+    assert json.loads(inst.record_path().read_text())["service_previous"]["argv"] == argv
+    first = len(box.run.calls)
+    assert inst.uninstall(box.ctx()) == 0, box.lines
+    assert plist.exists() and program(plist) == argv and LABEL in box.run.loaded
+    assert box.run.ran("launchctl", "bootstrap")[-1] in box.run.calls[first:]
+    assert not lucy_service.disabled()   # the owner's service keeps running
+
+
+def test_pre_existing_service_with_a_gone_interpreter_gets_the_system_python(box, tmp_path):
+    plist, argv = old_service(box, tmp_path/"deleted-python3")
+    assert inst.install(box.ctx(yes=True)) == 0
+    assert inst.uninstall(box.ctx()) == 0
+    got = program(plist)
+    assert got[1:] == argv[1:] and got[0] != str(venv_py()) and os.path.exists(got[0])
+    assert not got[0].startswith(str(lucy_config.venv_dir()))
+
+
+def test_backup_never_overwrites_an_earlier_one(box):
+    bin_dir = box.home/".local/bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir/"lucytop").write_text("mine\n")
+    (bin_dir/"lucytop.before-lucytop").write_text("older backup\n")
+    yes = box.ctx(answer=lambda q: "y" if "Replace" in q else "")
+    assert inst.install(yes) == 0
+    assert (bin_dir/"lucytop.before-lucytop").read_text() == "older backup\n"
+    assert (bin_dir/"lucytop.before-lucytop.1").read_text() == "mine\n"
+    assert inst.uninstall(box.ctx()) == 0
+    assert (bin_dir/"lucytop").read_text() == "mine\n" and (bin_dir/"lucytop.before-lucytop").read_text() == "older backup\n"
+
+
+def test_first_previous_link_target_is_kept(box):
+    bin_dir = box.home/".local/bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir/"lazy").symlink_to(OTHER)
+    yes = lambda: box.ctx(answer=lambda q: "y" if "Replace" in q else "")
+    assert inst.install(yes()) == 0
+    (bin_dir/"lazy").unlink()
+    (bin_dir/"lazy").symlink_to("/second/elsewhere/lazy")
+    assert inst.install(yes()) == 0
+    assert json.loads(inst.record_path().read_text())["links"][str(bin_dir/"lazy")] == {"previous": OTHER}
+    assert inst.uninstall(box.ctx()) == 0
+    assert os.readlink(bin_dir/"lazy") == OTHER
+
+
+def test_install_sh_reads_the_pinned_checksum_from_config(shbox):
+    fake_toolchain(shbox)
+    shbox.env.pop("LUCYTOP_MICROMAMBA_SHA256")   # install.sh must read config/lucytop.yaml's pin itself
+    for uname_m, name in (("arm64", "osx-arm64"), ("x86_64", "osx-64")):
+        shbox.env.update(LUCYTOP_UNAME_S="Darwin", LUCYTOP_UNAME_M=uname_m)
+        got = shbox.run("--yes")
+        out = got.stdout+got.stderr
+        assert got.returncode != 0 and f"expected {PINS[name]}" in out, out   # the fake download does not match the pin

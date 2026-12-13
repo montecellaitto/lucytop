@@ -194,10 +194,11 @@ install:                      # lucytop.py --install | --upgrade | --uninstall a
   download_connect_timeout: 20 # seconds install.sh allows curl to connect for the micromamba download
   download_timeout: 300       # seconds install.sh allows for the whole micromamba download
   toolchain:                  # the user-space toolchain (no root): pinned micromamba, then pinned python and tmux from conda-forge into <data folder>/tools/env
-    version: "2.0.5-0"        # micromamba release; change it together with sha256 below
+    version: "2.10.0-0"       # micromamba release; change it together with sha256 below
     url: "https://github.com/mamba-org/micromamba-releases/releases/download/{version}/micromamba-{platform}"   # HTTPS only
     platforms: {darwin-arm64: osx-arm64, darwin-x86_64: osx-64, linux-x86_64: linux-64, linux-aarch64: linux-aarch64}
-    sha256: {osx-arm64: "", osx-64: "", linux-64: "", linux-aarch64: ""}   # pinned per platform from the release page; empty = never downloaded
+    # sha256 per platform, equal to the release's published .sha256 files; empty = never downloaded. One line: install.sh reads it as text
+    sha256: {osx-arm64: "c547639f5caf742236641c362746abb4a3505774753ecd08fe341643670c4c01", osx-64: "8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172", linux-64: "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd", linux-aarch64: "3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c"}
     channel: conda-forge
     packages: ["python=3.12", "tmux=3.5", "pyyaml=6"]   # pinned conda-forge versions
   providers:                  # LLM providers detected (config/data/llm_providers.yaml); read-only probes, never a prompt or a credential

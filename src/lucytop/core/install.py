@@ -259,7 +259,9 @@ def step_tools(ctx, rec):
             return True
         ctx.line(FAILED, "brew install tmux failed", *(got.stderr or "").strip().splitlines()[-2:])
     url, tools = toolchain_url(ctx.platform), lucy_config.tools_dir()
-    if url and ctx.ask(f"Download micromamba {setting('toolchain.version')} ({url}; checked against the sha256 pinned in "
+    if url and not toolchain_sha256(ctx.platform):   # refused before asking: nothing to agree to
+        ctx.line(FAILED, f"no sha256 pinned for {url} in install.toolchain.sha256 (config/lucytop.yaml); not offered")
+    elif url and ctx.ask(f"Download micromamba {setting('toolchain.version')} ({url}; checked against the sha256 pinned in "
                        f"config/lucytop.yaml) into {tools} and install {', '.join(setting('toolchain.packages'))} from "
                        f"{setting('toolchain.channel')} there (no root)?", True):
         ours = tools if not tools.exists() else tools/"env" if not (tools/"env").exists() else None   # never adopt what was there
@@ -357,6 +359,15 @@ def owned_links(rec):
     return {p: {} for p in got} if isinstance(got, list) else dict(got)
 
 
+def free_backup(link):
+    """<name>.before-lucytop, or .before-lucytop.1, .2, … : never an earlier backup."""
+    backup, n = link.with_name(link.name+".before-lucytop"), 0
+    while backup.exists() or backup.is_symlink():
+        n += 1
+        backup = link.with_name(f"{link.name}.before-lucytop.{n}")
+    return backup
+
+
 def step_commands(ctx, rec, upgrade=False):
     """Link the front doors. A link already pointing here is kept as the owner's (never removed by uninstall); anything
     else in the way is replaced only on an explicit yes (default no, so never under --yes), and what was there is
@@ -392,9 +403,12 @@ def step_commands(ctx, rec, upgrade=False):
                 entry = {"previous": os.readlink(link)}
                 link.unlink()
             else:
-                backup = link.with_name(link.name+".before-lucytop")
+                backup = free_backup(link)
                 os.replace(link, backup)
                 entry = {"backup": str(backup)}
+            if owned.get(key):   # replaced before: uninstall puts back what was there before the first install
+                ctx.out(f"    kept the first record for {link}" + (f"; the file is in {entry['backup']}" if entry.get("backup") else ""))
+                entry = owned[key]
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(target)
         owned[key] = entry
@@ -476,21 +490,37 @@ def stable_python():
     return lucy_python.chosen() or venv_or_current()
 
 
+def service_record(rec):
+    """The service install manages: {"label", "file"} when it created it, else the owner's pre-existing one it
+    repointed ({"label", "file", "argv": its command before}), else None."""
+    return rec.get("service") or rec.get("service_previous")
+
+
 def step_service(ctx, rec):
+    """Offer the login service. One that was there before install stays the owner's: its command is recorded
+    (service_previous) before it is pointed at the stable Python, and uninstall puts that command back."""
     import lucytop.plane.service as lucy_service
-    path = lucy_service.unit_path(ctx.platform)
-    if path.exists() and not lucy_service.disabled() and service_loaded(ctx):
+    path, python = lucy_service.unit_path(ctx.platform), stable_python()
+    command, loaded = lucy_service.program(ctx.platform), path.exists() and service_loaded(ctx)
+    ours = rec.get("service") or (rec.get("service_previous") or {}).get("label") == lucy_service.label()
+    if path.exists() and not lucy_service.disabled() and loaded and command and command[0] == python:
         ctx.line(OK, f"collector service {lucy_service.label()} ({path})")
         return True
+    before = path.exists() and not ours and not lucy_service.disabled() and loaded
     if ctx.check:
-        ctx.line(CHANGED, f"would offer the collector login service {lucy_service.label()} ({path})")
+        ctx.line(CHANGED, f"would point the collector service {lucy_service.label()} at {python} ({path}; --uninstall puts "
+                 "its command back)" if before else f"would offer the collector login service {lucy_service.label()} ({path})")
         return True
-    if not ctx.ask("Turn on the collector login service (one collector keeps the readings while you are logged in)?", True):
-        ctx.line(OK, "collector service left off (your choice; lucytop.py --collector on turns it on)")
+    question = (f"Point your collector service {lucy_service.label()} at {python} (--uninstall puts its command back)?"
+                if before else "Turn on the collector login service (one collector keeps the readings while you are logged in)?")
+    if not ctx.ask(question, True):
+        ctx.line(OK, f"collector service {'left as it is' if before else 'left off'} (your choice; lucytop.py --collector on turns it on)")
         return True
     existed = path.exists()
+    if existed and not ours and command and "service_previous" not in rec:   # recorded before it is rewritten
+        rec["service_previous"] = {"label": lucy_service.label(), "file": str(path), "argv": command}
     lucy_service.set_disabled(False)
-    message = lucy_service.install(run=ctx.run, platform=ctx.platform, python=stable_python())
+    message = lucy_service.install(run=ctx.run, platform=ctx.platform, python=python)
     if message.startswith("Failed"):
         ctx.line(FAILED, message)
         return False
@@ -622,7 +652,7 @@ def step_verify(ctx, rec):
         got = ctx.run(argv, timeout=float(setting("verify_timeout")))
         if got.returncode not in (0, 1) or (argv[-1] == "info" and got.returncode != 0):
             problems.append(f"{' '.join(str(a) for a in argv[1:])} exited {got.returncode}: {(got.stderr or '').strip()[-200:]}")
-    beat = heartbeat(ctx.wait) if rec.get("service") else None
+    beat = heartbeat(ctx.wait) if service_record(rec) else None
     notes = [{True: "collector heartbeat seen", False: f"no collector heartbeat within {ctx.wait:g}s (LucyTop starts one on launch)",
               None: "collector service not installed (LucyTop starts a collector on launch)"}[beat],
              "start LucyTop with: lucytop"]
@@ -681,9 +711,9 @@ def upgrade(ctx):
     step_swift(ctx, rec)
     if ctx.mac and not ctx.check:
         prune_helpers(ctx)
-    if rec.get("service"):
+    if service_record(rec):
         import lucytop.plane.service as lucy_service
-        with _label(rec["service"].get("label")):
+        with _label(service_record(rec).get("label")):
             if lucy_service.disabled():
                 ctx.line(OK, "collector service is off (lucytop.py --collector on turns it on)")
             else:
@@ -739,7 +769,7 @@ def venv_warnings(ctx, rec, venv):
     import lucytop.plane.service as lucy_service
     unit = lucy_service.unit_path(ctx.platform)
     try:
-        text = unit.read_text(errors="replace") if unit.exists() and not rec.get("service") else ""
+        text = unit.read_text(errors="replace") if unit.exists() and not service_record(rec) else ""
     except OSError:
         text = ""
     if str(venv) in text:
@@ -748,6 +778,38 @@ def venv_warnings(ctx, rec, venv):
         for what, python in lucy_access.interpreters().items():
             if _uses(python, venv):
                 ctx.line(OK, f"warning: Claude Code access ({what}) runs {python}; run lucytop.py --claude-access off, then on")
+
+
+def system_python(avoid):
+    """What ensure() settles on once the folder avoid (the private environment) is gone: LUCY_PYTHON, else the first
+    usable python3 on PATH, else this interpreter (unless it runs from avoid or install.sh's temporary one)."""
+    import lucytop.core.python as lucy_python
+    preferred = os.environ.get("LUCY_PYTHON")
+    for path in ([shutil.which(preferred)] if preferred else []) + [lucy_python.find()]:
+        if path and not _uses(os.path.realpath(path), os.path.realpath(avoid)):
+            return path
+    base = getattr(sys, "_base_executable", None) or sys.executable
+    return base if os.path.exists(base) and not lucy_python.temporary() else sys.executable
+
+
+def restore_service(ctx, rec):
+    """Put the owner's pre-existing service back on the command it had before install; when that interpreter is gone,
+    on the system Python instead of the private environment about to be deleted. The service is never removed."""
+    import lucytop.plane.service as lucy_service
+    prev = rec["service_previous"]
+    command = [str(a) for a in prev.get("argv") or []]
+    with _label(prev.get("label")):
+        if not command or not lucy_service.unit_path(ctx.platform).exists():
+            ctx.line(OK, f"left the collector service {prev.get('label')} (its file is gone or nothing was recorded)")
+            return
+        if not os.path.exists(command[0]):
+            command[0] = system_python(lucy_config.venv_dir())
+            ctx.out(f"    {prev['argv'][0]} no longer exists; the service runs {command[0]} instead")
+        if lucy_service.program(ctx.platform) == command:
+            ctx.line(OK, f"collector service {prev.get('label')} already runs {command[0]}")
+            return
+        message = lucy_service.install(run=ctx.run, platform=ctx.platform, command=command)
+    ctx.line(FAILED if message.startswith("Failed") else CHANGED, f"collector service put back on {command[0]}: {message}")
 
 
 def uninstall(ctx, purge=False, typed=None):
@@ -778,6 +840,8 @@ def uninstall(ctx, purge=False, typed=None):
             if not purge:
                 lucy_service.set_disabled(True)   # LucyTop will not put the login service back on its next launch
         ctx.line(CHANGED, f"collector service: {message}")
+    elif rec.get("service_previous"):
+        restore_service(ctx, rec)
     if rec.get("access"):
         import lucytop.plane.access as lucy_access
         message = lucy_access.off()

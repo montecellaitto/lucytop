@@ -4,6 +4,7 @@ Runs as the user, never root. Nothing secret is written: the definition holds th
 import os
 import plistlib
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -134,17 +135,33 @@ def _write(path, data):
     private(path)
 
 
-def install(run=None, platform=sys.platform, python=None):
+def program(platform=sys.platform):
+    """The command (argv list) the service file on disk runs, or None when there is none or it cannot be read."""
+    path = _file(platform)
+    try:
+        if _mac(platform):
+            got = plistlib.loads(path.read_bytes()).get("ProgramArguments")
+            return [str(a) for a in got] if isinstance(got, list) and got else None
+        for line in path.read_text(errors="replace").splitlines():
+            if line.startswith("ExecStart="):
+                return shlex.split(line[len("ExecStart="):]) or None
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
+    return None
+
+
+def install(run=None, platform=sys.platform, python=None, command=None):
+    """command: the whole argv to run instead of argv("service", python) (uninstall restoring the owner's own)."""
     run = run or timed_run
     lucy_config.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
     path, log = _file(platform), log_path()
     private(log)   # launchd/systemd append to it; created here it stays 0600 (they would create it 0644)
     if _mac(platform):
         _try(run, ["launchctl", "bootout", f"{_domain()}/{label()}"])  # re-install replaces a loaded copy
-        _write(path, launch_agent(label(), argv("service", python), log))
+        _write(path, launch_agent(label(), command or argv("service", python), log))
         bad = _failure(_try(run, ["launchctl", "bootstrap", _domain(), str(path)]), "launchctl bootstrap")
     elif platform.startswith("linux"):
-        _write(path, systemd_unit(argv("service", python), log).encode())
+        _write(path, systemd_unit(command or argv("service", python), log).encode())
         bad = (_failure(_try(run, ["systemctl", "--user", "daemon-reload"]), "systemctl daemon-reload")
                or _failure(_try(run, ["systemctl", "--user", "enable", "--now", f"{label()}.service"]), "systemctl enable"))
     else:

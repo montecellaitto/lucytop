@@ -95,7 +95,8 @@ mamba_url() {
   cfg install.toolchain.url | sed -e "s/{platform}/$name/" -e "s/{version}/$(cfg install.toolchain.version)/"
 }
 mamba_sha256() {  # pinned in config, never fetched from the download server
-  if [ -n "${LUCYTOP_MICROMAMBA_SHA256:-}" ]; then printf '%s\n' "$LUCYTOP_MICROMAMBA_SHA256"; return; fi
+  if [ -n "${LUCYTOP_MICROMAMBA_SHA256+set}" ]; then   # set, even empty, wins (empty = no pin)
+    printf '%s\n' "$LUCYTOP_MICROMAMBA_SHA256"; return; fi
   flow "$(mamba_name)" "$(cfg install.toolchain.sha256)"
 }
 

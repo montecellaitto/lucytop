@@ -261,8 +261,11 @@ command for anything the summary answers.
   `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` (uninstall always acts on the label install.json recorded).
 - Ownership: install.json lists only what the install created (venv, tools env, links with what they replaced, service);
   uninstall removes only those and warns about unrecorded entries still running the venv. A `lazy`/`lucytop` command
-  pointing elsewhere is kept unless the owner answers yes (never with `--yes`). The user-space toolchain needs
-  `install.toolchain.sha256` pinned for the platform (empty = refused).
+  pointing elsewhere is kept unless the owner answers yes (never with `--yes`); a file in the way goes to `<name>.before-lucytop`
+  (`.1`, `.2`, … if that exists) and the first recorded target is the one put back. A collector service that was there before
+  install is the owner's: its command is recorded (`service_previous`) before it is pointed at the stable Python, and uninstall
+  puts that command back (its interpreter gone: the system Python), never removing it. The user-space toolchain is micromamba
+  `install.toolchain.version` (2.10.0-0) with `install.toolchain.sha256` pinned per platform (empty = refused before asking).
 
 ## Learned recipes
 
