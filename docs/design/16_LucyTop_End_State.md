@@ -1,0 +1,327 @@
+# LucyTop: today and the end state
+
+Purpose: check that the work in progress is heading to the right end state. Source of truth: design `08_Working_State_Design.md` (stages 0–6), architecture `10_Architecture.md`, plans 13 and 14.
+
+**Legend (colours in the HTML view; shapes in both):**
+
+| Colour | Meaning | Shape | Meaning |
+|---|---|---|---|
+| 🟩 green | built | `[( )]` cylinder | data store |
+| 🟨 amber | being built now (plans 13, 14) | `([ ])` stadium | running process or service |
+| 🟦 blue | planned (stages 3–6) | `{{ }}` hexagon | LLM / model |
+| 🟥 red | security boundary (code, never a setting) | `[/ /]` parallelogram | input from you or the machine |
+| 🟪 purple | the user | `{ }` diamond | decision / router |
+
+---
+
+## 1. End state: the whole system
+
+```mermaid
+flowchart TB
+  classDef built fill:#14532d,stroke:#4ade80,color:#f0fdf4
+  classDef now fill:#713f12,stroke:#facc15,color:#fefce8
+  classDef plan fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+  classDef guard fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+  classDef user fill:#581c87,stroke:#c084fc,color:#faf5ff
+
+  YOU[/"You: keys, mouse, CLI, Lazy, chat"/]:::user
+
+  subgraph HOSTS["Hosts"]
+    MAC[/"This Mac: darwin tools, Swift helpers"/]:::built
+    LIN[/"Any OS: psutil adapter"/]:::plan
+    REM[/"Remote host over SSH: lucy_probe"/]:::plan
+  end
+
+  subgraph PLANE["Collection plane"]
+    ADP[["Platform adapters per job"]]:::plan
+    COL(["Collector login service"]):::built
+    BUS(["Event bus: outbox + bus.sock"]):::now
+    SUMB(["Summary builder"]):::now
+    RUN(["Task runner"]):::plan
+  end
+
+  subgraph STORE["state.sqlite3 + knowledge/"]
+    ST[("State: latest, history, changes, metrics")]:::now
+    ACT[("Activity: journal, episodes")]:::plan
+    EXP[("Experience: memories, recipes, vectors, FTS")]:::plan
+    STD[("Standing: prompts, context docs, summary")]:::now
+  end
+
+  subgraph AI["LLM layer"]
+    GW{{"lucy_llm gateway: profiles"}}:::plan
+    PROV{{"claude, codex, gemini, ollama, openai-compatible"}}:::plan
+  end
+
+  subgraph ROLES["Roles"]
+    LUCY(["Lucy operator F4"]):::built
+    LCC(["Lucy · Control"]):::now
+    LAZY(["Lazy, stateless"]):::built
+    TASK(["Task sessions"]):::plan
+    NAT(["Plain Claude Code, read-only"]):::now
+  end
+
+  subgraph UI["Windows"]
+    HOME["Home: Dashboard, Connections, Rail, Logs"]:::built
+    CTRL["Lucy Control: master control"]:::now
+  end
+
+  GUARD["Guards: CHECKS, ALLOWED, confirm guard, masking"]:::guard
+
+  MAC --> ADP
+  LIN --> ADP
+  REM --> ADP
+  ADP --> COL
+  COL --> ST
+  ST --> BUS
+  BUS --> SUMB
+  SUMB --> STD
+  BUS --> RUN
+  RUN --> TASK
+  ST --> HOME
+  STD --> LUCY
+  STD --> LAZY
+  STD --> NAT
+  EXP --> LAZY
+  EXP --> LUCY
+  LUCY --> GW
+  LAZY --> GW
+  TASK --> GW
+  LCC --> GW
+  GW --> PROV
+  HOME --> ACT
+  LAZY --> ACT
+  LUCY --> ACT
+  ACT --> RUN
+  RUN --> EXP
+  YOU --> HOME
+  YOU --> CTRL
+  YOU --> LAZY
+  YOU --> LUCY
+  CTRL --> STD
+  CTRL --> EXP
+  GUARD -.- LAZY
+  GUARD -.- LUCY
+  GUARD -.- ST
+```
+
+**In one sentence:** one collector per host writes everything the machine is doing into one store; a summary, history, a journal of what you and the AIs did, and a library of learned experience all live beside it; every view and every model reads from it; every AI change goes through a gateway, the guards, and your approval.
+
+---
+
+## 2. Today vs end state
+
+```mermaid
+flowchart LR
+  classDef built fill:#14532d,stroke:#4ade80,color:#f0fdf4
+  classDef now fill:#713f12,stroke:#facc15,color:#fefce8
+  classDef plan fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+
+  subgraph TODAY["Today"]
+    T1["One collector, store of latest readings"]:::built
+    T2["Home + Lucy Control F8"]:::built
+    T3["Lucy Claude with MCP tools"]:::built
+    T4["Lazy with Machine.md"]:::built
+    T5["Settings + prompt overrides, versions"]:::built
+  end
+
+  subgraph NOW["Being built"]
+    N1["History, changes, metrics"]:::now
+    N2["State summary, brief, summary, changes"]:::now
+    N3["Lazy reads the summary"]:::now
+    N4["leaf in-pane, Markdown prompts"]:::now
+    N5["Lucy · Control + Meta Prompter, drafts"]:::now
+    N6["Connections, explorer on the store"]:::now
+  end
+
+  subgraph END["End state"]
+    E1["Journal: one timeline of everything"]:::plan
+    E2["LLM gateway, any provider"]:::plan
+    E3["Memories that fade and strengthen"]:::plan
+    E4["Shortcuts with no model call"]:::plan
+    E5["Self-tuning summary and prompts"]:::plan
+    E6["Any OS, remote hosts"]:::plan
+  end
+
+  T1 --> N1 --> E1
+  T1 --> N2 --> E5
+  T4 --> N3 --> E4
+  T5 --> N4 --> E5
+  T3 --> N5 --> E2
+  T2 --> N6 --> E6
+  E1 --> E3 --> E4
+```
+
+| Capability | Today | Plans 13–14 | End state |
+|---|---|---|---|
+| Machine state | Latest readings, one collector | + history, changes, per-minute metrics | + any OS, remote hosts |
+| Orientation for AI | Machine.md excerpts (910 KB) | Summary core ~1.5K tokens + sections; `brief()` | Self-tuned summary; context packages per role |
+| What happened | Control edits only | Control + Claude Code reads | One journal: dashboard, Lazy, Lucy, tasks |
+| Experience | Runbook, Lazy guidance | Unchanged | Memories, recipes, retrieval, shortcuts |
+| Models | Claude only, called ad hoc | Unchanged | Gateway with profiles; any provider |
+| Control | Settings, Services, Context & Prompts | + leaf in-pane, Lucy · Control, Meta Prompter | + AI wiring, Data & knowledge, tasks, meta-prompt schedules |
+
+---
+
+## 3. End state: Lucy Control (the master control window)
+
+```mermaid
+flowchart TB
+  classDef built fill:#14532d,stroke:#4ade80,color:#f0fdf4
+  classDef now fill:#713f12,stroke:#facc15,color:#fefce8
+  classDef plan fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+  classDef guard fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+
+  F8(["F8 Lucy Control"]):::built
+  F8 --> SET["Settings: every setting, schema-checked"]:::built
+  F8 --> SVC["Services & Tasks: collector, store, access, task queue"]:::now
+  F8 --> CTX["Context & Prompts: layers, diff, versions, summary spec"]:::now
+  F8 --> MP["Meta Prompter: ask, review diff, apply"]:::now
+  F8 --> LCC(["Lucy · Control: drafts changes"]):::now
+  F8 --> AIW["AI wiring: roles, providers, fallbacks, usage"]:::plan
+  F8 --> DK["Data & knowledge: memories, recipes, retention"]:::plan
+
+  SET --> LEAF[/"Opens in leaf inside the pane"/]:::now
+  CTX --> LEAF
+  MP --> LEAF
+  LCC -- "propose" --> DRAFT[("drafts")]:::now
+  DRAFT --> MP
+  MP -- "apply after confirm" --> SAVE["Validated, versioned, undoable save"]:::built
+  SAVE --> DEN["DENIED keys and code: never editable"]:::guard
+```
+
+Rule: anything LucyTop manages has a manage surface here; LLM changes are drafts you apply; your edits always win over automatic tuning.
+
+---
+
+## 4. End state: how one request is handled
+
+```mermaid
+flowchart TB
+  classDef built fill:#14532d,stroke:#4ade80,color:#f0fdf4
+  classDef now fill:#713f12,stroke:#facc15,color:#fefce8
+  classDef plan fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+  classDef guard fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+  classDef user fill:#581c87,stroke:#c084fc,color:#faf5ff
+
+  Q[/"You ask or type a line"/]:::user
+  Q --> T0{"Tier 0: fixed rules"}:::built
+  T0 -- "a command" --> RUNN(["Run natively"]):::built
+  T0 -- "a request" --> T1{"Tier 1: learned shortcut?"}:::plan
+  T1 -- "established memory or recipe" --> DRAFTC["Draft the known command"]:::plan
+  T1 -- "no match" --> PKG["Context package: summary core, memories, recipes, journal slice"]:::now
+  PKG --> T2{{"Tier 2: model via gateway"}}:::plan
+  T2 --> PLAN["PLAN, CHECK, FINDING"]:::built
+  PLAN --> CHK["CHECK allowlist only"]:::guard
+  PLAN --> ANS["NOTE, COMMAND or ASK"]:::built
+  DRAFTC --> APPROVE{"You approve with Enter"}:::user
+  ANS --> APPROVE
+  APPROVE --> EXEC(["Command runs"]):::built
+  EXEC --> J[("Journal entry")]:::plan
+  J --> EP["Episode ends"]:::plan
+  EP --> MEM["Memory proposed, effect checked against changes"]:::plan
+  MEM --> STR{"Repeated and confirmed?"}:::plan
+  STR -- "yes" --> SC["Becomes a tier 1 shortcut"]:::plan
+  SC -.-> T1
+```
+
+Today the path is tier 0 then the model with Machine.md; tier 1 and the learning tail arrive in stages 3–5.
+
+---
+
+## 5. Data lifecycle
+
+```mermaid
+flowchart LR
+  classDef built fill:#14532d,stroke:#4ade80,color:#f0fdf4
+  classDef now fill:#713f12,stroke:#facc15,color:#fefce8
+  classDef plan fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+  classDef guard fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+
+  JOB(["Job runs"]):::built --> MASK["Mask secrets"]:::guard
+  MASK --> LAT[("latest")]:::built
+  LAT --> KIND{"state or metric?"}:::now
+  KIND -- "state" --> HIS[("history + changes")]:::now
+  KIND -- "metric" --> MET[("per-minute rollup")]:::now
+  HIS --> EVT(["state.changed event"]):::now
+  EVT --> SUM["Rebuild summary"]:::now
+  SUM --> DOC[("core + sections")]:::now
+  DOC --> READ["brief, Lazy, Claude Code"]:::now
+  HIS --> RET["Retention prune"]:::now
+  MET --> RET
+```
+
+---
+
+## 6. End state: models are plug-in
+
+```mermaid
+flowchart TB
+  classDef built fill:#14532d,stroke:#4ade80,color:#f0fdf4
+  classDef now fill:#713f12,stroke:#facc15,color:#fefce8
+  classDef plan fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+
+  subgraph R["Roles"]
+    RL(["Lucy operator"]):::built
+    RS(["Stateless: Lazy"]):::built
+    RT(["Task"]):::plan
+    RN(["Native assistant"]):::now
+  end
+  R --> GW{{"Gateway: profile picks provider, model, tools, budget"}}:::plan
+  GW --> C{{"claude"}}:::built
+  GW --> X{{"codex"}}:::plan
+  GW --> G{{"gemini"}}:::plan
+  GW --> O{{"ollama, local"}}:::plan
+  GW --> A{{"openai-compatible"}}:::plan
+  GW --> LOG[("llm_calls: usage per provider")]:::plan
+```
+
+---
+
+## 7. End state: learning and self-tuning
+
+```mermaid
+flowchart LR
+  classDef now fill:#713f12,stroke:#facc15,color:#fefce8
+  classDef plan fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+  classDef guard fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+
+  USE["Usage: sections read, discovery commands"]:::plan --> TUNE{{"Tuner prompt, scheduled"}}:::plan
+  TUNE --> PROP["Proposed spec, overlay or intent map"]:::plan
+  PROP --> VAL{"Valid? budget, sources, no secrets"}:::guard
+  VAL -- "no" --> DROP["Discarded"]:::plan
+  VAL -- "yes" --> VER[("New version")]:::now
+  VER --> MEAS{"Worse after 30 requests?"}:::plan
+  MEAS -- "20 percent worse" --> RB["Roll back"]:::plan
+  MEAS -- "no" --> KEEP["Keep"]:::plan
+  FRZ["Your edits and frozen layers"]:::guard -.-> TUNE
+```
+
+---
+
+## 8. Roadmap
+
+```mermaid
+flowchart TB
+  classDef built fill:#14532d,stroke:#4ade80,color:#f0fdf4
+  classDef now fill:#713f12,stroke:#facc15,color:#fefce8
+  classDef plan fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+
+  S0(["0 Baseline"]):::built --> S1(["1 Collection plane"]):::built
+  S1 --> P14(["Plan 14: Control, leaf, Meta Prompter"]):::now
+  S1 --> S2(["2 Summary and history"]):::now
+  P14 --> S2
+  S2 --> S3(["3 Journal, gateway, bus"]):::plan
+  S3 --> S4(["4 Knowledge library"]):::plan
+  S4 --> S5(["5 Learning loops"]):::plan
+  S5 --> S6(["6 Any computer, remotes"]):::plan
+```
+
+---
+
+## 9. Questions to confirm direction
+
+1. **Single store, single collector** per host, with remote hosts read over SSH and nothing installed — still the shape you want?
+2. **LLM changes are always drafts** you apply (stage 5 adds validated auto-apply for the summary spec and overlays, with rollback). Keep auto-apply in stage 5, or drafts only forever?
+3. **Lucy Control is the master control pane** — AI wiring and Data & knowledge panes arrive in stages 3–4. Anything else that must be manageable there?
+4. **Models are plug-in** through one gateway; Claude stays the default. Right priority order of providers: codex, gemini, ollama?
+5. **Most use is not through an LLM**: learned shortcuts must run with no model call. Agreed as a hard goal?

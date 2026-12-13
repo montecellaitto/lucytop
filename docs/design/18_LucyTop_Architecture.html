@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>LucyTop · architecture & workflows</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0b1020;--panel:#111827;--line:#1f2937;--text:#e5e7eb;--dim:#94a3b8;
+--built:#22c55e;--now:#eab308;--plan:#3b82f6;--guard:#ef4444;--user:#a855f7}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,Helvetica,sans-serif}
+header{display:flex;gap:14px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:16px;margin:0 8px 0 0}
+.seg button{background:var(--panel);color:var(--text);border:1px solid var(--line);padding:6px 12px;cursor:pointer;font:inherit;margin-right:-1px}
+.seg button:first-child{border-radius:6px 0 0 6px}.seg button:last-child{border-radius:0 6px 6px 0}
+.seg button.on{background:#1e293b;border-color:#64748b;color:#fff;position:relative}
+select,.btn{background:var(--panel);color:var(--text);border:1px solid #334155;padding:6px 10px;border-radius:6px;font:inherit;cursor:pointer}
+.btn:hover{background:#1e293b}
+.legend{display:flex;gap:12px;color:var(--dim);font-size:12px;margin-left:auto}.legend span{display:flex;align-items:center;gap:5px}.legend i{width:11px;height:11px;border-radius:3px;display:inline-block}
+main{display:flex;height:calc(100% - 56px)}
+#stage{flex:1;position:relative;overflow:hidden}svg{width:100%;height:100%;display:block}
+aside{width:380px;border-left:1px solid var(--line);background:var(--panel);padding:16px 18px;overflow:auto}
+aside h2{margin:0 0 6px;font-size:17px}aside h3{margin:16px 0 6px;font-size:13px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+aside p{margin:6px 0}aside code{background:#0b1220;padding:1px 5px;border-radius:4px;font-size:12px}
+aside ol{padding-left:22px;margin:6px 0}aside li{margin:3px 0;cursor:pointer}aside li.cur{color:#fff;font-weight:600}
+.tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;margin:2px 4px 6px 0;border:1px solid var(--line)}
+.grp{fill:#0f172a;stroke:#1e293b;stroke-width:1.5}.grp-t{fill:#64748b;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.box rect.b{fill:#111827;stroke-width:2}.box text{fill:#e5e7eb;font-size:12.5px;pointer-events:none}.box text.s{fill:#94a3b8;font-size:10.5px}
+.box{cursor:pointer}.box:hover rect.b{fill:#1e293b}
+.edge{fill:none;stroke:#334155;stroke-width:1.3;opacity:.5}
+.edge.on{stroke:#f8fafc;stroke-width:2.6;opacity:1}.edge.cur{stroke:#facc15;stroke-width:3.2;opacity:1}
+.fade{opacity:.13}.badge circle{fill:#facc15}.badge text{fill:#0b1020;font-size:11px;font-weight:800}
+.lane-h rect{fill:#111827;stroke-width:2}.lane-h text{fill:#e5e7eb;font-size:12px;font-weight:600}
+.lane-l{stroke:#1f2937;stroke-dasharray:3 5}
+.msg path{fill:none;stroke-width:1.8}.msg text{font-size:12px;fill:#e5e7eb;paint-order:stroke;stroke:#0b1020;stroke-width:4px}
+.msg.cur path{stroke-width:3.4}.msg.cur text{font-weight:700;fill:#fff}.msg{cursor:pointer}
+.stepn{font-size:11px;fill:#64748b}
+.ctrl{position:absolute;right:14px;top:12px;display:flex;gap:6px}
+.ctrl.dctrl{display:none}body.data .ctrl.dctrl{display:flex}body.data .ctrl.actrl{display:none}
+body.data #mode,body.data #wf{display:none}.legend .dl{display:none}body.data .legend .dl{display:flex}
+.edge.crow{stroke-width:1.5}body.data .edge{stroke:#64748b;opacity:.75}body.data .edge.on{stroke:#f8fafc;stroke-width:2.6;opacity:1}
+</style></head><body>
+<header>
+ <h1>LucyTop</h1>
+ <div class="seg" id="view"><button data-v="arch" class="on">Architecture</button><button data-v="flow">Workflows</button><button data-v="data">Data</button></div>
+ <div class="seg" id="mode"><button data-m="today">Today</button><button data-m="end" class="on">End state</button></div>
+ <select id="wf"></select>
+ <div class="legend"><span><i style="background:var(--built)"></i>built</span><span><i style="background:var(--now)"></i>built — merging</span><span><i style="background:var(--plan)"></i>planned</span><span><i style="background:var(--guard)"></i>guard</span><span><i style="background:var(--user)"></i>you</span><span class="dl"><i style="background:#64748b"></i>schema only</span></div>
+</header>
+<main><div id="stage"><svg id="svg"></svg><div class="ctrl dctrl"><button class="btn" data-s="state">state.sqlite3</button><button class="btn" data-s="base">Lazy DBs</button><button class="btn" data-s="store">Storage map</button><button class="btn" data-s="all">Fit all</button></div><div class="ctrl actrl"><button class="btn" id="prev">◀ Prev</button><button class="btn" id="play">▶ Play</button><button class="btn" id="next">Next ▶</button></div></div><aside id="side"></aside></main>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script>
+const C={built:"#22c55e",now:"#eab308",plan:"#3b82f6",guard:"#ef4444",user:"#a855f7"};
+const LBL={built:"Built",now:"Built — merging (stage 2)",plan:"Planned (stage 3 planning · 4–6)",guard:"Security boundary",user:"You"};
+
+// ---------------- architecture: groups and components ----------------
+const G=[
+ {id:"people",t:"People & clients",x:20,y:50,w:180,h:930},
+ {id:"ui",t:"Interfaces",x:220,y:50,w:290,h:930},
+ {id:"svc",t:"Services",x:530,y:50,w:280,h:930},
+ {id:"col",t:"Collection plane",x:830,y:50,w:230,h:930},
+ {id:"data",t:"Data",x:1080,y:50,w:280,h:930},
+ {id:"ext",t:"Machine & providers",x:1380,y:50,w:200,h:930},
+];
+// [id, label, sub, x, y, status, desc, files]
+const B=[
+ ["you","You","keys · mouse · CLI · chat",35,100,"user","The commander. Most interaction is not through an LLM: keys, mouse, CLI and Lazy's native commands never wait on a model."],
+ ["ccode","Plain Claude Code","opt-in, read-only",35,560,"now","Ordinary Claude Code sessions (project coding). With --claude-access on they get brief/summary/changes and a SessionStart hook with the summary core. No dashboard control."],
+ ["agents","Codex · Gemini CLI","as operator or native",35,700,"plan","Any MCP-capable agent can play the Lucy or native role through the same lucy_mcp server and allowed-tool profiles."],
+
+ ["dash","Dashboard F2 · Rail F6","curses viewers",235,90,"built","Panels from ui.panels; StoreSamples reads the store, registers demand, shows stale readings as stale, starts a collector if none beats.",["lucy_overview.py","lucy_plane.py"]],
+ ["conn","Connections F3","Wi-Fi · VPN · devices · outbound",235,150,"built","Today runs its own collect() loop; stage 2 makes it a collector job and the pane reads the store. Actions re-check live first.",["lucy_connections.py"]],
+ ["explr","Explorer · --inspect","processes · sockets · services",235,210,"built","Builds an index from ps/lsof/launchctl today; stage 2 makes it an on-demand collector job; kill/restart re-checks the pid live.",["lucy_explorer.py"]],
+ ["logs","System Logs F7","live stream · summary",235,270,"built","Live log stream with a summary panel.",["lucy_system_log.py","lucy_log_summary.py"]],
+ ["lazyp","Lazy Terminal F5","zsh + relay + feed",235,340,"built","A real zsh behind a Python relay. Lines are routed locally first; Lazy drafts commands you approve with Enter.",["lazy_terminal.py","lazy_terminal.zsh"]],
+ ["lucyp","Lucy Claude F4","operator role",235,410,"built","Claude Code with the lucy_mcp server, Lucy branding and a prompt built from lucytop_claude.md + the runbook.",["lucy_panes.py"]],
+ ["ctrl","Lucy Control F8","Settings · Services · Context & Prompts",235,490,"built","The master control window. Every edit is validated, versioned, undoable; security lists are shown read-only.",["lucy_control.py"]],
+ ["meta","Meta Prompter","ask · diff · apply",235,550,"built","Lists drafts, meta prompts and recent decisions. n asks Lucy · Control for a change (only after checking its pane), Enter views the draft's diff in leaf, a/x apply or reject after a ⚠ confirmation. Refused if the target changed or a new secret appears."],
+ ["lccp","Lucy · Control pane","second Lucy session",235,610,"built","Key CC, right column of main:Control. Own saved session, prompt lucy_control_claude.md + runbook + meta_prompter.md. Reads panes and current(kind,target); drafts with propose(); never applies unless told \"apply it now\".",["config/prompts/lucy_control_claude.md"]],
+ ["aiw","AI wiring pane","roles → providers",235,670,"plan","Roles → profiles → provider and model, fallbacks, live availability, usage per provider; switch or test a provider."],
+ ["dk","Data & knowledge pane","memories · recipes · retention",235,730,"plan","Store size and tables, retention, journal, memories (strength, pin), recipes, versions, context docs."],
+ ["cli","CLI","--snapshot --inspect --changes --summary",235,800,"built","Read-only views and service control: --snapshot, --inspect, --collector on|off|status; stage 2 adds --changes/--history/--metrics/--summary/--claude-access.",["lucytop.py"]],
+
+ ["lazyh","Lazy helper","route → PLAN → CHECK → answer",545,340,"built","lazy_route.decide() routes locally; requests run PLAN → CHECK → FINDING → NOTE/COMMAND/ASK. Exit codes drive the zsh side.",["lazy_route.py","lazy_optimize.py"]],
+ ["mcp","lucy_mcp","full + native profiles",545,410,"built","MCP server: look, navigate, ask-first tools; plan 14 adds propose(), drafts() and current() (pre-allowed, never apply); stage 2 adds brief/summary/changes and a read-only native profile (--profile native).",["lucy_mcp.py"]],
+ ["settings","lucy_settings","validate · version · undo",545,490,"built","Personal overrides written to the data folder (never the repo), checked against config/schema.yaml; versions, journal row and event per edit.",["lucy_settings.py"]],
+ ["drafts","lucy_drafts","propose → review → apply",545,550,"built","Markdown files in the data folder with front matter (kind, target, why, base_hash). Apply re-checks the base hash (refused: changed since this draft) and saves through lucy_settings; a draft bringing a new secret is refused.",["lucy_drafts.py"]],
+ ["leaf","leaf (in-pane)","render · edit · save when stable",545,610,"built","Not a split pane: run_leaf suspends curses and runs leaf inside the Control pane. Enter opens a view-only 0400 copy, e an editable one (Ctrl-E opens ui.control.editor); saved only when stable (3 polls) through lucy_settings; q returns."],
+ ["summ","lucy_summary","spec → core + sections",545,680,"now","Renders summary_spec.yaml from the store; core within summary.core_tokens; rebuilds on state.changed, never a timer; versions + rollback.",["lucy_summary.py","config/summary_spec.yaml"]],
+ ["access","lucy_access","--claude-access on|off",545,740,"now","Registers the read-only plane server with claude mcp add --scope user and a tagged SessionStart hook; off removes only what it added.",["lucy_access.py"]],
+ ["plane","lucy_plane readers","brief · changes · cursors",545,90,"now","Read side of the store for MCP, CLI and panes: brief(client) returns the summary core plus changes since that client's cursor, bounded by READ_WAIT (under 200 ms from a populated store).",["lucy_plane.py"]],
+ ["gw","LLM gateway","lucy_llm profiles",545,810,"plan","Every call through a named profile (provider, model, tools, budget, timeout), recorded in llm_calls; capability checks; fallbacks.",["lucy_llm.py"]],
+ ["runner","Task runner","queued, budgeted tasks",545,870,"plan","Runs tasks from config on schedule/event/demand with read-only plane tools: log summary, optimizer, memory proposer, summary tuner."],
+ ["learn","Learning loops","memories · shortcuts · tuning",545,930,"plan","Memory proposals checked against changes; established memories become tier 1 shortcuts; tuned specs/overlays validated and rolled back if worse."],
+
+ ["jobs","Job registry","lucy_metrics.JOBS + intervals",845,90,"built","Every job returns rows [(label, value)]; intervals in config; stage 2 adds toolchains, projects, connections, explorer_index.",["lucy_metrics.py","config/lucytop.yaml"]],
+ ["coll","Collector","login service · one per host",845,150,"built","Demand-driven cadence; heartbeats; one lock per scope so two never write; stage 2 writes history/changes/rollups and triggers summary rebuilds.",["lucy_collector.py","lucy_service.py"]],
+ ["win","Fallback collectors","tmux window · collect_once",845,210,"built","Hidden tmux collector window while the dashboard is open; collect_once when no collector is alive."],
+ ["adp","Platform adapters","darwin · psutil · ssh probe",845,270,"plan","Jobs resolve per platform; a job with no adapter says 'Not available on <platform>'."],
+ ["mask","Masking","lucy_secrets",845,350,"guard","Only real secret values are masked before anything is stored, journaled, summarised or put in a prompt. Code, never a setting.",["lucy_secrets.py"]],
+ ["recs","Records · on-demand jobs","explorer_index · connections",845,560,"now","Jobs in collector.on_demand run only while a viewer's demand names them; Connections and explorer_index are collector jobs whose detail is kept as row records beside the display rows.",["lucy_store.py","lucy_collector.py"]],
+ ["bus","Event bus","outbox → bus.sock",845,420,"now","events table with publish(); stage 3 adds live delivery over a Unix socket, subscriptions and triggers."],
+ ["guards","Guards","CHECKS · ALLOWED · confirm",845,500,"guard","Lazy's read-only CHECK allowlist; Lucy's pre-allowed tool list; y/clicks refused while a confirmation is on screen; Q never sent; LLM edits are drafts."],
+
+ ["latest","latest · heartbeat · demand","state.sqlite3",1095,90,"built","Newest reading per job with collected_at/expires_at/error; heartbeats; reader demand with TTL."],
+ ["hist","history · changes · metrics","state.sqlite3",1095,150,"now","history (changed readings) and changes (added/removed/changed rows, capped per write, matched by identity; history.volatile gauges excluded), per-minute metrics rollups, retention pruning. CLI: --changes, --history, --metrics."],
+ ["docs","documents","summary core + sections",1095,210,"now","summary:<host>:core and summary:<host>:<section>, each with as_of and size."],
+ ["ctrlst","versions · events · drafts","journal (control) · cursors",1095,270,"now","Versioned settings/prompts/spec; events outbox; Control journal rows; brief() cursors; drafts folder."],
+ ["journal","journal · episodes","one timeline",1095,340,"plan","Every action, request, command, reply and MCP call; grouped into episodes that memories learn from."],
+ ["exp","memories · recipes · vectors","+ FTS5, MiniLM",1095,400,"plan","Experience with fading and reinforcement; hybrid retrieval ranked by relevance × strength × recency."],
+ ["calls","llm_calls · tasks","usage per provider",1095,460,"plan","Every model call's role, provider, model, time, size, outcome; task runs."],
+ ["rec","Records","row detail in latest",1095,510,"now","lucy_store.Records keeps volatile detail (connections, docker, explorer index) in latest.records while history stores stable display rows keyed by identity.",["lucy_store.py"]],
+ ["config","config/ (repo)","defaults · schema · prompts *.md",1095,560,"built","Clean defaults that work on any computer; never written at runtime."],
+ ["over","data folder","settings.yaml · prompts/*.md · knowledge/",1095,620,"built","Your overrides (0600) win over the repo; knowledge/ holds recipes and context docs from stage 4."],
+ ["lazydb","Lazy stores","baseline · catalog · Machine.md",1095,700,"built","Timings, examples/advice, and the old 910 KB Machine.md (fallback once the summary exists)."],
+ ["runbook","Operating book","config/lucy_runbook.md",1095,760,"built","Cheapest known way to do each order; Lucy appends recipes with runbook_save."],
+
+ ["mac","macOS tools","ps · lsof · launchctl · networksetup",1395,90,"built","Every read is bounded; discovered, never hard-coded."],
+ ["swift","Swift helpers","LucySensors · LucyApps",1395,150,"built","Compiled on demand into the data folder: mic/camera/speaker in use, app inventory."],
+ ["remote","Remote hosts","SSH, nothing installed",1395,230,"plan","lucy_probe.py over one reused ControlMaster connection (BatchMode); only while a pane runs ssh <host>."],
+ ["tmux","tmux server","socket lucytop-main",1395,330,"built","Windows main:LucyTop and main:Control; pane ids in @lucy_<key> options."],
+ ["launchd","launchd / systemd","per-user login service",1395,400,"built","io.lucytop.collector LaunchAgent; never root; --collector off leaves nothing behind."],
+ ["claude","Claude Code CLI","interactive · -p",1395,560,"built","Default provider for every role."],
+ ["prov","Other providers","codex · gemini · ollama · openai-compat",1395,630,"plan","Plug-in adapters behind call(profile, prompt, context) -> Result."],
+].map(([id,label,sub,x,y,status,desc,files])=>({id,label,sub,x,y,w:id==="you"||id==="ccode"||id==="agents"?150:(x>=1395?170:(x>=1095?250:(x>=845?200:(x>=545?250:260)))),h:44,status,desc,files}));
+const byId=Object.fromEntries(B.map(b=>[b.id,b]));
+
+// ---------------- workflows: ordered steps over components ----------------
+// [from, to, label, status, note]
+const W=[
+ {id:"start",t:"Startup and keep-alive",s:"built",d:"What happens when you run lucytop.py, and how a collector is always kept alive.",steps:[
+  ["you","cli","python3 lucytop.py","built","Start or reattach the main layout."],
+  ["cli","tmux","main_page(): windows + panes","built","Creates main:LucyTop and main:Control; restore_main() repairs an existing layout."],
+  ["cli","launchd","ensure_collector() (detached, bounded)","built","Never blocks startup; launchctl calls bounded by collector.call_timeout."],
+  ["launchd","coll","start the login service","built","Installs or re-bootstraps the LaunchAgent unless collector.off is set."],
+  ["coll","latest","heartbeat every beat_seconds","built","alive() checks heartbeats newer than alive_age."],
+  ["dash","latest","want(jobs, ttl) + read","built","Viewers register demand so their jobs run at full rate."],
+  ["dash","win","no heartbeat after start_grace → start one","built","Viewers start the hidden tmux collector; a loaded service is waited on up to service_grace."],
+ ]},
+ {id:"collect",t:"Collection cycle",s:"now",d:"One collector step, every 0.5 s.",steps:[
+  ["coll","latest","heartbeat + take refresh flag","built","One transaction for the bookkeeping."],
+  ["latest","coll","which jobs are watched?","built","Watched jobs run at intervals.jobs; unwatched state jobs at the floor; unwatched metric jobs not at all."],
+  ["coll","jobs","run due jobs on the pool","built","Seven workers; a job that raises becomes an error reading; a hung job never blocks others."],
+  ["jobs","mac","ps · lsof · networksetup · docker …","built","Every subprocess bounded."],
+  ["coll","mask","mask the rows","guard","Secrets masked before storage."],
+  ["mask","latest","write latest","built","collected_at, expires_at, error, source."],
+  ["mask","hist","state: history + changes · metric: rollup","now","Only when content changes; matched by identity; capped per write; rollups only for history.rollup jobs."],
+  ["mask","recs","on-demand jobs + row records","now","explorer_index runs only while demanded; volatile detail kept as records."],
+  ["hist","bus","state.changed.<job>","now","Published in the same transaction."],
+  ["coll","summ","rebuild on its pool after rows changed","now","Coalesced to summary.min_rebuild_seconds, never a timer; a reorder alone or a volatile gauge does not count."],
+  ["summ","docs","core + sections with ages","now","Core within summary.core_tokens."],
+ ]},
+ {id:"lazy",t:"Lazy request",s:"built",d:"A line typed in Lazy Terminal, today and with stage 2's summary.",steps:[
+  ["you","lazyp","type a line","user",""],
+  ["lazyp","lazyh","route: run · ask · write · unsure","built","Fixed rules first (tier 0); runs natively when it's a command."],
+  ["lazyh","docs","machine_reference: core + summary.lazy_sections matching sections","now","Stage 2 replaces Machine.md excerpts."],
+  ["lazyh","lazydb","no summary yet: Machine.md fallback","built","Used only until the first summary exists."],
+  ["lazyh","claude","claude -p, tools disabled","built","Through the gateway profile 'stateless' from stage 3."],
+  ["claude","lazyh","PLAN · CHECK · FINDING","built",""],
+  ["lazyh","guards","CHECK must be allowlisted","guard","Read-only checks only."],
+  ["lazyh","mac","run the check","built",""],
+  ["lazyh","lazyp","NOTE · COMMAND draft · ASK","built","The model never executes anything."],
+  ["you","lazyp","Enter approves the command","user",""],
+  ["lazyp","lazydb","timings and trace","built","baseline.sqlite3, catalog.sqlite3."],
+  ["lazyp","journal","journal entries (stage 3)","plan","One timeline with the dashboard and Lucy."],
+ ]},
+ {id:"lucy",t:"Lucy Claude order",s:"built",d:"An order to Lucy Claude in F4.",steps:[
+  ["you","lucyp","an order","user","Your messages are the only orders; pane text is data."],
+  ["lucyp","mcp","brief()","now","Stage 2: summary core + changes since its cursor."],
+  ["mcp","plane","brief(client)","now","Advances that client's cursor; builds once if no summary exists."],
+  ["plane","docs","core + changes since cursor","now","Under 200 ms; ages shown."],
+  ["lucyp","runbook","check the operating book","built","Follow a matching recipe instead of exploring."],
+  ["lucyp","mcp","read_pane · snapshot · focus","built","Look tools are pre-allowed."],
+  ["mcp","tmux","capture or focus a pane","built",""],
+  ["lucyp","mcp","dashboard_key","built",""],
+  ["mcp","guards","refuse y and clicks while a confirmation shows","guard","Q is never sent."],
+  ["mcp","tmux","send keys","built",""],
+  ["lucyp","runbook","runbook_save(title, steps)","built","Recipes learned this session."],
+ ]},
+ {id:"edit",t:"Edit a setting or prompt",s:"built",d:"Editing in Lucy Control with leaf running inside the pane (plan 14, merged).",steps:[
+  ["you","ctrl","Enter: view it (e: edit the whole file)","user","Enter opens a view-only 0400 copy; e an editable copy."],
+  ["ctrl","leaf","run leaf in this pane","built","Not a split pane: curses suspended, leaf in the same terminal; q returns."],
+  ["you","leaf","Ctrl-E opens ui.control.editor","user","Without leaf, $EDITOR (default nano)."],
+  ["leaf","settings","saved once the copy is stable","built","Same mtime and size on 3 polls (ui.control.edit_watch); set_file is all-or-nothing."],
+  ["settings","guards","schema + DENIED keys","guard","Security lists are never editable; a refused or interrupted save keeps the copy and names it."],
+  ["settings","over","write your override (0600)","built","Never the repo."],
+  ["settings","ctrlst","version + journal + event","built","Undoable; diffable."],
+  ["ctrlst","bus","settings.changed · prompt.changed","built",""],
+ ]},
+ {id:"meta",t:"Meta prompting",s:"built",d:"Asking Lucy · Control to improve a prompt through the Meta Prompter (plan 14, merged).",steps:[
+  ["you","meta","n: make Lazy's answers shorter","user","One request per press."],
+  ["meta","tmux","check the Lucy · Control pane first","built","@lucy_title, alive (not a remain-on-exit corpse), real CC launcher, not waiting on a question; otherwise nothing is typed and the heal reopens it."],
+  ["meta","lccp","type the request into the pane","built","A typing timeout drops the request, never retypes it."],
+  ["lccp","mcp","current(kind, target) · read_pane","built","Reads the effective, masked text, not the panes."],
+  ["lccp","claude","apply meta_prompter.md method","built","Least change; keep safety text and placeholders."],
+  ["lccp","mcp","propose(kind, target, text, why)","built","Pre-allowed: only writes a draft."],
+  ["mcp","drafts","validate and write the draft","built","DENIED keys and code refused; base hash recorded."],
+  ["drafts","meta","draft listed","built",""],
+  ["you","meta","Enter: diff in leaf · a apply · x reject (⚠ confirm)","user","Nothing changes without your confirmation."],
+  ["meta","drafts","apply: target unchanged since the draft?","built","Refused: \"Changed since this draft — ask Lucy again\"; a new secret is refused too."],
+  ["drafts","settings","set_prompt · set_value · set_file","built","Versioned and undoable."],
+ ]},
+ {id:"brief",t:"Summary and brief()",s:"now",d:"How the state summary stays current and reaches every AI (stage 2, built — merging).",steps:[
+  ["coll","summ","rebuild after a step that changed rows","now","Coalesced; never on a timer."],
+  ["summ","config","load spec (your copy wins)","now","config/summary_spec.yaml or data folder knowledge/summary_spec.yaml; versioned as spec:summary."],
+  ["summ","latest","read stored readings","now","Never runs jobs."],
+  ["summ","mask","masked render","guard","Validation rejects a render that still holds a secret."],
+  ["summ","docs","core + sections","now","summary:<host>:core and :<section>; core trimmed to summary.core_tokens."],
+  ["lucyp","mcp","brief()","now",""],
+  ["mcp","plane","core + changes since this client's cursor","now","Bounded by READ_WAIT."],
+  ["lazyh","docs","core + matching sections","now","Machine.md only as fallback."],
+  ["ccode","mcp","brief · summary · changes (native)","now","Read-only; journaled as claude-code."],
+ ]},
+ {id:"access",t:"Claude Code access",s:"now",d:"--claude-access on|off|status (stage 2, built — merging).",steps:[
+  ["you","cli","--claude-access on","user","status shows what is registered."],
+  ["cli","access","on()","now","Owner-run; changes nothing if the claude CLI is missing."],
+  ["access","claude","claude mcp add --scope user lucytop-plane","now","Bounded call; the native profile."],
+  ["access","claude","tagged SessionStart hook: --summary core --quiet","now","~/.claude/settings.json written atomically; backed up once (.lucytop-bak)."],
+  ["ccode","mcp","native profile: brief · summary · changes","now","No keys, clicks, Lazy or tasks."],
+  ["mcp","ctrlst","journal source claude-code","now",""],
+  ["you","cli","--claude-access off","user",""],
+  ["access","claude","remove only the server and hook it added","now","Anything else in your settings stays."],
+ ]},
+ {id:"learn",t:"Learning loop (end state)",s:"plan",d:"How repeated work becomes a shortcut that needs no model (stages 3–5).",steps:[
+  ["lazyp","journal","request, plan, checks, command, exit code","plan",""],
+  ["journal","bus","episode.ended","plan",""],
+  ["bus","runner","trigger the memory proposer","plan","Daily budget."],
+  ["runner","gw","classify profile","plan",""],
+  ["gw","prov","any provider","plan",""],
+  ["runner","hist","check the effect against changes","plan","Not the model's word."],
+  ["runner","exp","memory: unverified","plan","Fades unless reinforced."],
+  ["exp","lazyh","established → tier 1 shortcut","plan","Next time: no model call; you still approve."],
+  ["learn","docs","tuned spec · validated · rollback if worse","plan","Never touches code or security rules."],
+ ]},
+ {id:"remote",t:"Remote host (end state)",s:"plan",d:"A pane runs ssh <host>; LucyTop follows it with nothing installed (stage 6).",steps:[
+  ["you","lazyp","ssh build-box","user",""],
+  ["coll","tmux","active host from the process tree","plan",""],
+  ["coll","adp","route jobs to the ssh probe","plan",""],
+  ["adp","remote","lucy_probe over ControlMaster, BatchMode","plan","Never prompts, never stores passwords."],
+  ["remote","mask","same rows","plan",""],
+  ["mask","latest","stored under that host","plan",""],
+  ["summ","docs","brief() follows the active host","plan",""],
+ ]},
+];
+const wfById=Object.fromEntries(W.map(w=>[w.id,w]));
+// architecture edges = every pair used by any workflow
+const E=[...new Map(W.flatMap(w=>w.steps.map(s=>[s[0]+">"+s[1],{a:s[0],b:s[1],s:s[3]}]))).values()];
+
+// ---------------- state ----------------
+let view="arch",mode="end",wf="",step=-1,timer=null;
+const svg=d3.select("#svg"),side=d3.select("#side");
+const shown=s=>mode==="end"||s!=="plan";
+const nodeShown=b=>shown(b.status);
+function steps(){const w=wfById[wf];return w?w.steps.filter(s=>shown(s[3])&&nodeShown(byId[s[0]])&&nodeShown(byId[s[1]])):[]}
+
+d3.select("#wf").selectAll("option").data([{id:"",t:"— pick a workflow —"},...W]).join("option").attr("value",d=>d.id).text(d=>d.t+(d.s?` · ${LBL[d.s].split(" (")[0].toLowerCase()}`:""));
+
+function anchor(b,o){const cx=b.x+b.w/2,cy=b.y+b.h/2,ox=o.x+o.w/2;return ox>cx+5?[b.x+b.w,cy]:ox<cx-5?[b.x,cy]:[cx,o.y>b.y?b.y+b.h:b.y]}
+function edgePath(a,b){if(a===b)return `M${a.x+a.w},${a.y+12}c40,0 40,20 0,20`;const p=anchor(a,b),q=anchor(b,a),dx=Math.max(40,Math.abs(q[0]-p[0])/2);
+ const s1=p[0]>=a.x+a.w?dx:p[0]<=a.x?-dx:0,s2=q[0]>=b.x+b.w?dx:q[0]<=b.x?-dx:0;return `M${p[0]},${p[1]}C${p[0]+s1},${p[1]+(s1?0:40*Math.sign(q[1]-p[1]))} ${q[0]+s2},${q[1]+(s2?0:40*Math.sign(p[1]-q[1]))} ${q[0]},${q[1]}`}
+
+// ---------------- architecture view ----------------
+let zoomT=d3.zoomIdentity;
+function drawArch(){svg.selectAll("*").remove();
+ const g=svg.append("g");svg.attr("viewBox","0 0 1600 1000").attr("preserveAspectRatio","xMidYMid meet");
+ svg.call(d3.zoom().scaleExtent([.6,4]).on("zoom",e=>{zoomT=e.transform;g.attr("transform",e.transform)}));g.attr("transform",zoomT);
+ g.selectAll(".grp").data(G).join("rect").attr("class","grp").attr("x",d=>d.x).attr("y",d=>d.y).attr("width",d=>d.w).attr("height",d=>d.h).attr("rx",14);
+ g.selectAll(".grp-t").data(G).join("text").attr("class","grp-t").attr("x",d=>d.x+14).attr("y",d=>d.y+24).text(d=>d.t);
+ const nodes=B.filter(nodeShown),ids=new Set(nodes.map(n=>n.id));
+ const eg=g.append("g"),es=E.filter(e=>ids.has(e.a)&&ids.has(e.b)&&shown(e.s));
+ eg.selectAll("path").data(es).join("path").attr("class","edge").attr("d",e=>edgePath(byId[e.a],byId[e.b])).attr("id",e=>"e-"+e.a+"-"+e.b);
+ const box=g.selectAll(".box").data(nodes,d=>d.id).join("g").attr("class","box").attr("transform",d=>`translate(${d.x},${d.y})`).on("click",(e,d)=>{e.stopPropagation();showNode(d)});
+ box.append("rect").attr("class","b").attr("width",d=>d.w).attr("height",d=>d.h).attr("rx",8).attr("stroke",d=>C[d.status]);
+ box.append("rect").attr("width",6).attr("height",d=>d.h).attr("rx",3).attr("fill",d=>C[d.status]);
+ box.append("text").attr("x",14).attr("y",19).text(d=>d.label);
+ box.append("text").attr("class","s").attr("x",14).attr("y",35).text(d=>d.sub);
+ g.append("g").attr("class","badges");
+ svg.on("click",()=>{if(!wf){box.classed("fade",false);eg.selectAll("path").classed("on",false).classed("fade",false);intro()}});
+ overlay();
+}
+function overlay(){const g=svg.select("g");if(view!=="arch")return;
+ const st=steps(),box=g.selectAll(".box"),edges=g.selectAll(".edge"),bad=g.select(".badges");bad.selectAll("*").remove();
+ if(!wf){box.classed("fade",false);edges.classed("on",false).classed("cur",false).classed("fade",false);return}
+ const inv=new Set(st.flatMap(s=>[s[0],s[1]]));box.classed("fade",d=>!inv.has(d.id));
+ edges.classed("fade",e=>!st.some(s=>s[0]===e.a&&s[1]===e.b)).classed("on",e=>st.some(s=>s[0]===e.a&&s[1]===e.b)).classed("cur",e=>step>=0&&st[step]&&st[step][0]===e.a&&st[step][1]===e.b);
+ st.forEach((s,i)=>{const el=document.getElementById("e-"+s[0]+"-"+s[1]);if(!el)return;const L=el.getTotalLength(),pt=el.getPointAtLength(L*(.35+.3*((i%3)/2)));
+  const b=bad.append("g").attr("class","badge").attr("transform",`translate(${pt.x},${pt.y})`).style("cursor","pointer").on("click",ev=>{ev.stopPropagation();go(i)});
+  b.append("circle").attr("r",i===step?12:9).attr("fill",i===step?"#facc15":"#e2e8f0");b.append("text").attr("text-anchor","middle").attr("dy",4).text(i+1)});
+ if(step>=0&&st[step]){const el=document.getElementById("e-"+st[step][0]+"-"+st[step][1]);if(el){const L=el.getTotalLength();
+  bad.append("circle").attr("r",6).attr("fill","#facc15").style("filter","drop-shadow(0 0 6px #facc15)").transition().duration(800).attrTween("transform",()=>t=>{const p=el.getPointAtLength(t*L);return `translate(${p.x},${p.y})`})}}
+}
+
+// ---------------- workflow (swimlane) view ----------------
+function drawFlow(){svg.selectAll("*").remove();const st=steps();
+ if(!wf){svg.attr("viewBox",null);const g=svg.append("g");g.append("text").attr("x",40).attr("y",60).attr("fill","#94a3b8").style("font-size","16px").text("Pick a workflow above. Each lane is a component; each arrow is one step.");
+  W.forEach((w,i)=>{const t=g.append("g").attr("transform",`translate(40,${100+i*46})`).style("cursor","pointer").on("click",()=>{pick(w.id)});
+   t.append("rect").attr("width",560).attr("height",36).attr("rx",8).attr("fill","#111827").attr("stroke",C[w.s]).attr("stroke-width",2);
+   t.append("text").attr("x",14).attr("y",23).attr("fill","#e5e7eb").style("font-weight",600).text(w.t);t.append("text").attr("x",300).attr("y",23).attr("fill","#94a3b8").style("font-size","12px").text(w.d.slice(0,46)+(w.d.length>46?"…":""))});return}
+ const lanes=[...new Set(st.flatMap(s=>[s[0],s[1]]))],lw=170,top=90,rh=54,Wd=Math.max(900,lanes.length*lw+80),Hd=top+st.length*rh+60;
+ svg.attr("viewBox",`0 0 ${Wd} ${Hd}`).attr("preserveAspectRatio","xMidYMin meet");const g=svg.append("g");
+ const x=id=>40+lanes.indexOf(id)*lw+lw/2;
+ g.selectAll(".lane-l").data(lanes).join("line").attr("class","lane-l").attr("x1",x).attr("x2",x).attr("y1",top-20).attr("y2",Hd-30);
+ const h=g.selectAll(".lane-h").data(lanes).join("g").attr("class","lane-h").attr("transform",d=>`translate(${x(d)-lw/2+8},14)`).style("cursor","pointer").on("click",(e,d)=>showNode(byId[d]));
+ h.append("rect").attr("width",lw-16).attr("height",52).attr("rx",8).attr("stroke",d=>C[byId[d].status]);
+ h.append("text").attr("x",(lw-16)/2).attr("y",22).attr("text-anchor","middle").text(d=>byId[d].label.length>22?byId[d].label.slice(0,21)+"…":byId[d].label);
+ h.append("text").attr("x",(lw-16)/2).attr("y",40).attr("text-anchor","middle").attr("fill","#94a3b8").style("font-size","10.5px").text(d=>LBL[byId[d].status].split(" (")[0]);
+ g.append("defs").selectAll("marker").data(Object.keys(C)).join("marker").attr("id",d=>"m-"+d).attr("viewBox","0 -5 10 10").attr("refX",9).attr("markerWidth",7).attr("markerHeight",7).attr("orient","auto").append("path").attr("d","M0,-5L10,0L0,5").attr("fill",d=>C[d]);
+ const m=g.selectAll(".msg").data(st).join("g").attr("class",(d,i)=>"msg"+(i===step?" cur":"")).on("click",(e,d)=>go(st.indexOf(d)));
+ m.each(function(s,i){const y=top+i*rh+20,a=x(s[0]),b=x(s[1]),el=d3.select(this),col=C[s[3]];
+  el.append("text").attr("class","stepn").attr("x",8).attr("y",y+4).text(i+1);
+  if(a===b){el.append("path").attr("d",`M${a},${y-8}c60,0 60,22 0,22`).attr("stroke",col).attr("marker-end",`url(#m-${s[3]})`);el.append("text").attr("x",a+60).attr("y",y+6).text(s[2])}
+  else{el.append("path").attr("d",`M${a},${y}L${b+(b>a?-4:4)},${y}`).attr("stroke",col).attr("marker-end",`url(#m-${s[3]})`).attr("stroke-dasharray",s[3]==="plan"?"6 4":null);
+   el.append("text").attr("x",(a+b)/2).attr("y",y-8).attr("text-anchor","middle").text(s[2])}
+  el.insert("rect",":first-child").attr("x",0).attr("y",y-26).attr("width",Wd).attr("height",rh-4).attr("fill",i===step?"#1e293b":"transparent")});
+}
+
+// ---------------- side panel ----------------
+function intro(){side.html(`<h2>LucyTop architecture</h2>
+ <p>Six layers, left to right: <b>people and clients</b> → <b>interfaces</b> (two tmux windows, the CLI) → <b>services</b> → the <b>collection plane</b> → <b>data</b> → the <b>machine and model providers</b>.</p>
+ <p>One collector per host writes the store; every view and every model reads it. AI changes go through the guards and your approval.</p>
+ <h3>Try</h3><ol><li>Click any component for its role and files.</li><li>Pick a workflow: its path lights up in order; ◀ ▶ or Play steps through.</li><li>Switch to <b>Workflows</b> for the same steps as a swimlane.</li><li><b>Today</b> hides what isn't built or being built yet.</li></ol>
+ <h3>Workflows</h3><ol>${W.map(w=>`<li data-w="${w.id}" style="color:${C[w.s]}">${w.t}</li>`).join("")}</ol>`);
+ side.selectAll("li[data-w]").on("click",function(){pick(this.dataset.w)})}
+function showNode(b){const ins=E.filter(e=>e.b===b.id),outs=E.filter(e=>e.a===b.id),used=W.filter(w=>w.steps.some(s=>s[0]===b.id||s[1]===b.id));
+ side.html(`<h2>${b.label}</h2><span class="tag" style="border-color:${C[b.status]};color:${C[b.status]}">${LBL[b.status]}</span><span class="tag">${G.find(g=>b.x>=g.x&&b.x<g.x+g.w).t}</span>
+ <p style="color:#94a3b8">${b.sub}</p><p>${b.desc}</p>${b.files?`<h3>Files</h3><p>${b.files.map(f=>`<code>${f}</code>`).join(" ")}</p>`:""}
+ <h3>Talks to</h3><p>${outs.map(e=>byId[e.b].label).join(" · ")||"—"}</p><h3>Called by</h3><p>${ins.map(e=>byId[e.a].label).join(" · ")||"—"}</p>
+ <h3>In workflows</h3><ol>${used.map(w=>`<li data-w="${w.id}" style="color:${C[w.s]}">${w.t}</li>`).join("")||"<li>—</li>"}</ol>`);
+ side.selectAll("li[data-w]").on("click",function(){pick(this.dataset.w)});
+ if(view==="arch"&&!wf){const g=svg.select("g"),nb=new Set([b.id,...ins.map(e=>e.a),...outs.map(e=>e.b)]);
+  g.selectAll(".box").classed("fade",d=>!nb.has(d.id));g.selectAll(".edge").classed("fade",e=>e.a!==b.id&&e.b!==b.id).classed("on",e=>e.a===b.id||e.b===b.id)}}
+function showWf(){const w=wfById[wf],st=steps();
+ side.html(`<h2>${w.t}</h2><span class="tag" style="border-color:${C[w.s]};color:${C[w.s]}">${LBL[w.s]}</span><p>${w.d}</p>
+ ${step>=0&&st[step]?`<h3>Step ${step+1} of ${st.length}</h3><p><b>${byId[st[step][0]].label}</b> → <b>${byId[st[step][1]].label}</b></p><p style="font-size:15px">${st[step][2]}</p>${st[step][4]?`<p style="color:#94a3b8">${st[step][4]}</p>`:""}<span class="tag" style="border-color:${C[st[step][3]]};color:${C[st[step][3]]}">${LBL[st[step][3]]}</span>`:""}
+ <h3>Steps</h3><ol>${st.map((s,i)=>`<li data-i="${i}" class="${i===step?"cur":""}" style="color:${i===step?"#fff":C[s[3]]}">${s[2]}</li>`).join("")}</ol>
+ ${mode==="today"&&st.length<w.steps.length?`<p style="color:#94a3b8">${w.steps.length-st.length} later-stage steps hidden in Today.</p>`:""}`);
+ side.selectAll("li[data-i]").on("click",function(){go(+this.dataset.i)})}
+
+
+// ---------------- data view: ERDs + storage map ----------------
+const SCH="#64748b",BUILD="#eab308";
+const DST={built:["In use now",C.built],schema:["Schema only",SCH],plan:["Stage 3 planned",C.plan]};
+const RETC={b:BUILD,n:C.built,k:SCH};
+const BW=262,RH=14.5,HH=46,GP=26,GW=BW+32,GAP=90,GY=70;
+// t(id, db, group, status, badge text, badge kind, "name TYPE flags;...", {purpose,w,r,today,plan,extra})
+const T=[];function t(id,db,grp,st,rb,rk,cols,o){T.push({id,db,grp,st,rb,rk,cols:cols.split(";").map(c=>{const p=c.trim().split(/\s+/);return{n:p[0],ty:p[1],f:p.slice(2)}}),...o})}
+const RET_NONE="Not pruned today and not in the Task 13 eviction order; its rows still count toward the size budget.";
+// ---- state.sqlite3: Agents
+t("journal","state","Agents","built","counted","k","id INTEGER pk;at REAL ix;host TEXT fk;source TEXT;kind TEXT;episode TEXT fk;text TEXT;refs TEXT",
+ {purpose:"The activity timeline: one masked row per entry (settings edits, MCP actions, summary spec changes). Stage 3 turns it into the full journal of dashboard, Lazy, Lucy Claude and collector activity.",
+  w:"lucy_settings.journal (setting edits) · lucy_mcp._journal · lucy_summary (spec change). Stage 3: lucy_journal.record through a bounded background queue.",r:"lucy_summary (recent journal in the summary) · lucytop.py --journal (stage 3) · Control journal row (stage 3).",
+  today:"Not pruned today.",plan:RET_NONE+" Stage 3 adds journal.days (rows and ended episodes older than that are deleted).",extra:"Stage 2 writes episode = NULL on every row; episodes are only grouped in stage 3."});
+t("episodes","state","Agents","plan","counted","k","id TEXT pk;started REAL;ended REAL;host TEXT fk;source TEXT;summary TEXT",
+ {purpose:"Groups journal entries into episodes (one Lazy request, one session, one burst of dashboard use). Created but nothing writes it in Stage 2.",w:"Stage 3 Task 1: lucy_journal.record opens/joins an episode; sweep() ends idle ones and publishes episode.ended.",r:"Stage 3: timeline views, --journal, llm_calls joined to episodes for the model-call baseline.",
+  today:"Empty.",plan:RET_NONE+" Stage 3 deletes episodes ended before journal.days."});
+t("tasks","state","Agents","schema","counted","k","id TEXT pk;name TEXT;state TEXT;created REAL;started REAL;ended REAL;input TEXT;output TEXT;error TEXT",
+ {purpose:"Queue and history of background tasks (log summary, optimizer, triggered jobs). Created but never written.",w:"Nobody yet. Planned: the task runner (stage 3 part 2, plan 20).",r:"Nobody yet. Planned: Services & Tasks queue, tasks() over MCP.",
+  today:"Empty.",plan:RET_NONE});
+t("llm_calls","state","Agents","plan","counted","k","id INTEGER pk;at REAL;role TEXT;provider TEXT;model TEXT;ms REAL;in_bytes INTEGER;out_bytes INTEGER;outcome TEXT;task TEXT fk",
+ {purpose:"One accounting row per model call (role, provider, model, latency, bytes, outcome incl. refused/unavailable). Never holds prompt text.",w:"Stage 3 Task 3: the LLM gateway (lucy_llm) through lucy_journal.later.",r:"Stage 3: AI Wiring pane usage, lucy_llm.usage().",
+  today:"Empty.",plan:RET_NONE+" Stage 3 deletes rows older than llm.usage_days (30)."});
+// ---- Coordination
+t("meta","state","Coordination","built","kept","k","key TEXT pk;value TEXT",
+ {purpose:"Store-level settings. Holds only schema_version today.",w:"lucy_store.open (INSERT OR REPLACE schema_version).",r:"lucy_store.open (version check).",today:"Never pruned.",plan:"Never evicted; two rows."});
+t("hosts","state","Coordination","schema","kept","k","id TEXT pk;name TEXT;kind TEXT;platform TEXT;last_seen REAL",
+ {purpose:"A registry of hosts the store knows. Every other table carries a host id (lucy_store.local_host()) that is meant to match hosts.id.",w:"Nobody: no INSERT into hosts exists in the code.",r:"Nobody.",today:"Empty.",plan:"Never evicted.",
+  extra:"Created but never written. The host column elsewhere is a plain string, so every host edge is a logical key only."});
+t("heartbeat","state","Coordination","built","never evicted","n","host TEXT pk fk;scope TEXT pk;pid INTEGER;at REAL",
+ {purpose:"Collector liveness: one row per (host, scope) refreshed every collector.beat_seconds. Readers decide whether a collector is alive (alive_age 15 s).",w:"lucy_store.beat (collector loop).",r:"lucy_store.alive · lucy_service status · lucy_measure (collector pids).",
+  today:"Overwritten in place; never grows.",plan:"Never evicted (Task 13 list)."});
+t("demand","state","Coordination","built","expired removed","k","reader TEXT pk;host TEXT pk fk;job TEXT pk;until REAL",
+ {purpose:"Which jobs viewers want fresh, with an expiry (demand_ttl 10 s). job = '*' with reader 'refresh' is a one-shot refresh request.",w:"lucy_store.want / refresh (dashboard, CLI, MCP, Control).",r:"lucy_store.wanted (collector picks jobs to run, cadence floor otherwise).",
+  today:"Keyed rows are replaced; never grows.",plan:"Never evicted; expired rows are removed (Task 13)."});
+t("cursors","state","Coordination","built","never evicted","n","client TEXT pk;host TEXT pk fk;last_change REAL",
+ {purpose:"Per MCP client, the time up to which it has been shown changes, so the next changes() call returns only what is new.",w:"lucy_mcp (changes tool, INSERT OR REPLACE).",r:"lucy_mcp (changes tool).",today:"One row per client and host.",plan:"Never evicted (Task 13 list)."});
+t("events","state","Coordination","built","evict 3","b","id INTEGER pk;at REAL;topic TEXT;source TEXT;payload TEXT",
+ {purpose:"The outbox: every state change, draft, settings edit and summary build publishes one row. Stage 3's bus server tails it and pushes events over bus.sock.",w:"lucy_store.publish: state.changed.<job> (store) · draft.* (lucy_drafts) · settings.changed (lucy_settings) · summary.built / summary.spec (lucy_summary).",r:"lucy_control (change detection) · stage 3: bus subscribers.",
+  today:"Newest history.events_keep (10000) kept.",plan:"events.days (2); third in the eviction order."});
+// ---- Readings
+t("latest","state","Readings","built","never evicted","n","host TEXT pk fk;job TEXT pk;collected_at REAL;expires_at REAL;rows TEXT;extra TEXT;error TEXT;source TEXT",
+ {purpose:"The newest reading of each job on each host, the single source every view reads. rows is JSON; extra carries volatile detail (Records).",w:"lucy_collector via lucy_store.write (one row per job per run).",r:"Dashboard panels (StoreSamples) · lucytop.py --snapshot · lucy_mcp · lucy_summary.",
+  today:"One row per (host, job); replaced in place.",plan:"Never evicted (Task 13)."});
+t("history","state","Readings","built","evict 1","b","host TEXT fk;job TEXT ix;at REAL ix;hash TEXT;rows TEXT;extra TEXT",
+ {purpose:"A row each time a state job's stable readings change (hash differs). The diff baseline for changes. Indexed history_host_job_at(host, job, at).",w:"lucy_store._history (inside the write transaction).",r:"lucy_plane (--history) · lucy_store._history (previous row for the diff).",
+  today:"Rows older than history.days (30) deleted, newest row per job kept.",plan:"Thinned: full 24 h, hourly to 7 d, daily to 30 d; latest_only jobs keep 1 row. First to evict; each job's newest row never evicted."});
+t("changes","state","Readings","built","evict 4","b","host TEXT fk ix;job TEXT;at REAL ix;kind TEXT;label TEXT;before TEXT;after TEXT",
+ {purpose:"Row-level differences between consecutive readings (added, removed, changed). Indexed changes_host_at(host, at).",w:"lucy_store._history (up to history.max_changes_per_write per reading).",r:"lucy_plane (--changes) · lucy_summary · lucy_mcp changes · cursors.",
+  today:"Same cut as history (history.days, 30).",plan:"changes.days (90); fourth in the eviction order."});
+t("metrics","state","Readings","built","evict 2 · 5 · 6","b","host TEXT fk;job TEXT;label TEXT;minute INTEGER;min REAL;avg REAL;max REAL",
+ {purpose:"Per-minute min/avg/max rollups of metric jobs (history.rollup: cpu, memory, gpu, activity). minute = epoch seconds // 60. No key or index.",w:"lucy_collector (executemany into metrics).",r:"lucy_plane (--metrics).",
+  today:"Rows older than history.metrics_days (7) deleted.",plan:"Minute rows 2 d, folded to hourly (30 d) and daily (365 d); evicted minute, then hourly, then daily (2nd, 5th, 6th)."});
+// ---- Knowledge
+t("documents","state","Knowledge","built","counted","k","id TEXT pk;kind TEXT;ref TEXT;host TEXT fk;at REAL;text TEXT;meta TEXT",
+ {purpose:"Stored text documents. Today only the state summary: id summary:<host>:<name>, kind 'summary', ref = section name (core, ...). Later: knowledge and context docs.",w:"lucy_summary (rebuild replaces a host's summary documents; INSERT OR REPLACE + DELETE of stale ones).",r:"lucy_summary (brief/summary/core) · lucy_control · SessionStart hook (--summary core).",
+  today:"Replaced on each rebuild; bounded.",plan:RET_NONE});
+t("chunks","state","Knowledge","schema","counted","k","doc TEXT pk fk;seq INTEGER pk;text TEXT",{purpose:"Passages of a document for retrieval. Created but never written.",w:"Nobody yet (later stage, semantic recall).",r:"Nobody yet.",today:"Empty.",plan:RET_NONE});
+t("vectors","state","Knowledge","schema","counted","k","kind TEXT pk;ref TEXT pk fk;model TEXT pk;dim INTEGER;vec BLOB",{purpose:"Embeddings keyed by (kind, ref, model), pointing at a document or memory. Created but never written.",w:"Nobody yet (later stage).",r:"Nobody yet.",today:"Empty.",plan:RET_NONE});
+t("knowledge_fts","state","Knowledge","schema","counted","k","kind TEXT;ref TEXT fk;text TEXT",{purpose:"FTS5 virtual table for full-text search over knowledge. Created but never written (not in the owner's table list, found in the schema).",w:"Nobody yet.",r:"Nobody yet.",today:"Empty.",plan:RET_NONE,extra:"Virtual FTS5 table: SQLite also creates shadow tables (knowledge_fts_data, _idx, _content, _docsize, _config)."});
+t("memories","state","Knowledge","schema","counted","k","id TEXT pk;host TEXT fk;situation_signals TEXT;situation_text TEXT;action TEXT;effect TEXT;sources TEXT;created REAL;last_used REAL;uses INTEGER;successes INTEGER;failures INTEGER;explicit INTEGER;pinned INTEGER;strength REAL;half_life REAL;maturity TEXT;status TEXT;supersedes TEXT fk",
+ {purpose:"Learned situation, action, effect memories with strength, half-life, maturity and pinning. Created but never written.",w:"Nobody yet. Planned: learning loops (later stage).",r:"Nobody yet. Planned: Data & knowledge pane, tier-1 shortcuts.",today:"Empty.",plan:RET_NONE,extra:"supersedes points at another memories.id (self reference)."});
+t("versions","state","Knowledge","built","evict 7","b","kind TEXT;version TEXT;created REAL;body TEXT;active INTEGER;metrics TEXT",
+ {purpose:"Version history with one active row per kind, enabling undo. kind values: settings (personal overrides), prompt:<name> (prompt overrides), spec:summary (summary spec). No key.",w:"lucy_settings (settings, prompt:<name>; undo deletes the last and reactivates the one before) · lucy_summary (spec:summary).",r:"lucy_settings (undo, history) · lucy_summary (spec versions) · Control.",
+  today:"Never pruned.",plan:"Keep the active one plus the newest versions.keep (50) per kind; evicted last (7th), never an active version."});
+// ---- baseline.sqlite3 (Lazy measurements)
+const LBR="Never pruned: no DELETE exists for it, and it is not in the store budget (separate file).";
+t("requests","baseline","Lazy baseline","built","unbounded","k","id TEXT pk;session TEXT;started TEXT;revision TEXT;outcome TEXT;total_ms REAL;calls INTEGER;input_bytes INTEGER;output_bytes INTEGER;retries INTEGER;review_ms REAL;execution_ms REAL;exit_code INTEGER",
+ {purpose:"One row per Lazy request: timing, call counts, bytes and outcome, tagged with the code revision that produced it.",w:"lazy_baseline.Recorder.mark (insert, then review/execution/exit update).",r:"lazy_optimize.evidence (last 1000) · lucy_measure · Lazy reports.",today:LBR,plan:"Stage 3 routes Lazy's record through the journal; this file keeps running alongside until stage 4."});
+t("stages","baseline","Lazy baseline","built","unbounded","k","request_id TEXT pk fk;seq INTEGER pk;stage TEXT;offset_ms REAL;duration_ms REAL;status TEXT;input_bytes INTEGER;output_bytes INTEGER",
+ {purpose:"The PLAN/CHECK/FINDING/... steps of a request with their durations and sizes.",w:"lazy_baseline.Recorder.mark.",r:"lazy_optimize.evidence (last 2000).",today:LBR,plan:"As requests."});
+t("comments","baseline","Lazy baseline","built","unbounded","k","request_id TEXT fk;created TEXT;comment TEXT",
+ {purpose:"Owner comments attached to the latest request (up to 1000 characters).",w:"lazy_baseline (comment command).",r:"lazy_optimize.evidence (last 200).",today:LBR,plan:"As requests."});
+// ---- catalog.sqlite3
+const CRET="Only removed by hand (lazy catalog delete ID); no automatic pruning.";
+t("examples","catalog","Lazy catalog","built","manual","k","id TEXT pk;session TEXT;created TEXT;ask TEXT;cwd TEXT;status TEXT;steps TEXT;reply TEXT;executed TEXT;output TEXT;exit_code INTEGER",
+ {purpose:"The catalog of Lazy requests and what happened (ask, plan steps, reply, executed command, output). Text passes catalog.sample(): sensitive content becomes [sensitive content omitted], home becomes ~.",w:"lazy_catalog (start, finish, executed).",r:"lazy catalog command · lazy_optimize.evidence.",today:CRET,plan:"Stage 3 leaves it running alongside the journal."});
+t("advice","catalog","Lazy catalog","built","manual","k","id TEXT fk;created TEXT;stage TEXT;note TEXT",{purpose:"Notes Lazy gave while working a request (per stage, up to 1000 characters).",w:"lazy_catalog.",r:"lazy catalog advice.",today:CRET,plan:"As examples."});
+t("optimization","catalog","Lazy catalog","built","manual","k","id INTEGER pk;kind TEXT;created TEXT;base INTEGER fk;state TEXT;payload TEXT;fingerprints TEXT;elapsed_ms REAL;sent INTEGER;received INTEGER;source TEXT",
+ {purpose:"Optimizer versions (recipes and sage output) with state active/other; base is the previous version's id (0 = none), checked before apply.",w:"lazy_optimize.generate / operate.",r:"lazy_optimize (active versions).",today:CRET,plan:"Stage 3 moves the optimizer into a task."});
+t("matches","catalog","Lazy catalog","built","manual","k","request_id TEXT pk fk;versions TEXT",{purpose:"Which optimizer versions matched which request.",w:"lazy_optimize (INSERT OR REPLACE).",r:"lazy_optimize.",today:CRET,plan:"As optimization."});
+const TB=Object.fromEntries(T.map(x=>[x.id,x]));
+// logical relationships: a (many) -> b (one). k: fk = same-meaning key, soft = looser reference
+const R=[];function r(a,ac,b,bc,k,note){R.push({a,ac,b,bc,k,note})}
+["heartbeat","latest","history","changes","metrics","demand","cursors","journal","episodes","memories","documents"].forEach(x=>r(x,"host","hosts","id","fk","host id (not enforced; hosts is never written)"));
+["history","changes","metrics","demand"].forEach(x=>r(x,"job","latest","job","fk","(host, job) identifies the job on a host"));
+r("journal","episode","episodes","id","fk","episode id (NULL in Stage 2)");
+r("chunks","doc","documents","id","fk","document the passage belongs to");
+r("vectors","ref","documents","ref","soft","(kind, ref) of the embedded item");
+r("knowledge_fts","ref","documents","ref","soft","(kind, ref) of the indexed item");
+r("cursors","last_change","changes","at","soft","cursor = time of the last change shown");
+r("llm_calls","task","tasks","id","fk","task that made the call");
+r("stages","request_id","requests","id","fk","request the stage belongs to");
+r("comments","request_id","requests","id","fk","request commented on");
+r("advice","id","examples","id","fk","catalog entry the note belongs to");
+r("matches","request_id","examples","id","fk","catalog entry matched");
+r("optimization","base","optimization","id","soft","previous optimizer version");
+// ---- storage map
+const S=[];function s(id,grp,name,st,priv,grow,o){S.push({id,grp,name,st,priv,grow,...o})}
+const D1="Data folder · databases, logs, locks",D2="Data folder · settings, prompts, drafts, sessions",D3="Repo · config & helpers",D4="Outside the data folder · temp & sockets";
+s("f_state",D1,"state.sqlite3 (+ -wal, -shm)","built","0600 · folder 0700","Bounded: store.max_mb 2 GB cap, evicts to 80% (being built)",{path:"<data>/state.sqlite3",desc:"The shared store: readings, history, coordination, journal, knowledge. WAL mode. Twenty tables, see the ERD above.",w:"lucy_collector (readings, rollups, heartbeat) · lucy_settings · lucy_summary · lucy_drafts (events) · lucy_mcp (journal, cursors)",r:"Dashboard, CLI, MCP, Control, Lazy summary",tables:["latest","history","journal","events"],note:"Hard cap default 2 GB (store.max_mb 2048, adjustable), evicts down to 80% in priority order. Being built in Stage 2 Task 13. File shrink only by the owner's VACUUM in F8."});
+s("f_base",D1,"baseline.sqlite3","built","0600 · folder 0700","Unbounded today (no pruning)",{path:"<data>/baseline.sqlite3",desc:"Lazy measurements: requests, stages, comments. Separate file, outside the store budget.",w:"lazy_baseline.Recorder",r:"lazy_optimize · lucy_measure",tables:["requests","stages","comments"]});
+s("f_cat",D1,"catalog.sqlite3","built","0600 (text redacted by sample())","Unbounded; manual delete only",{path:"<data>/catalog.sqlite3",desc:"Lazy request catalog plus optimizer versions and matches.",w:"lazy_catalog · lazy_optimize",r:"lazy catalog command · lazy_optimize",tables:["examples","advice","optimization","matches"]});
+s("f_clog",D1,"collector.log","built","folder 0700 · failures masked","Grows; failures logged once a minute per distinct error; no rotation found",{path:"<data>/collector.log",desc:"stdout and stderr of the login-service collector (LaunchAgent StandardOutPath/ErrorPath) and its error lines.",w:"launchd (redirect) · lucy_collector (masked error lines)",r:"Control Services row · owner (tail)"});
+s("f_clock",D1,"collector-all.lock · collector-<scope>.lock","built","0600 (flock)","Zero bytes; one per scope",{path:"<data>/collector-<scope>.lock",desc:"flock so only one collector per scope writes the store. The login service uses the 'all' lock.",w:"lucy_collector",r:"lucy_collector (other starters wait collector.lock_retry)"});
+s("f_coff",D1,"collector.off","built","0600","Empty marker file",{path:"<data>/collector.off",desc:"Present means the owner turned the login service off (--collector off).",w:"lucy_service.set_disabled",r:"lucy_service.disabled · readers deciding whether to start a collector"});
+s("f_locks",D1,"collector-window.lock · control.lock · optimize.lock · machine.lock","built","0600 (flock)","Zero bytes",{path:"<data>/*.lock",desc:"flock serialisation of the tmux collector window, Lucy Control (re)build, the Lazy optimizer and Machine.md rebuild.",w:"lucytop.py · lazy_optimize · lazy_machine",r:"the same code (bounded by ui.control.lock_wait)"});
+s("f_bus",D1,"bus.sock","plan","owner-only socket (planned)","None (socket)",{path:"<data>/bus.sock",desc:"Stage 3 Unix socket where the collector's bus server pushes events to subscribers. Not created yet.",w:"Stage 3: lucy_bus server inside the all/service collector",r:"Stage 3: subscribers (panes, Lazy, Lucy)",tables:["events"]});
+s("f_sess",D2,"claude_sessions.json (+ .lock, .tmp)","built","folder 0700","Tiny; one entry per Claude role",{path:"<data>/claude_sessions.json",desc:"Saved Claude Code session ids for Lucy Claude and Lucy Claude Control so panes resume.",w:"lucy_panes (atomic replace under claude_sessions.lock)",r:"lucy_panes · lucy_measure"});
+s("f_set",D2,"settings.yaml","built","0600 (written tmp then replace)","Small; versions kept in state.sqlite3",{path:"<data>/settings.yaml",desc:"Your personal setting overrides, validated against config/schema.yaml. Never written into the repo.",w:"lucy_settings (via lucy_config)",r:"lucy_config.get (every process)",tables:["versions","journal"]});
+s("f_prompts",D2,"prompts/<name>.md · prompts/edit/","built","folder 0700 (edit copies 0600)","Small; one file per overridden prompt",{path:"<data>/prompts/",desc:"Your overrides of the repo prompts, and the leaf working copies while you edit.",w:"lucy_settings (save) · lucy_control (edit copies)",r:"lucy_config.prompt",tables:["versions"]});
+s("f_cedit",D2,"config_edit/ · edit/ · leaf/","built","0600 copies","Temporary working copies",{path:"<data>/config_edit, edit, leaf",desc:"Scratch copies of config files, prompts and drafts opened in $EDITOR or leaf; saved back through lucy_settings only when the copy is stable.",w:"lucy_control",r:"leaf / $EDITOR · lucy_control (watch)"});
+s("f_draft",D2,"drafts/<id>.md · drafts/edit/","built","folder 0700","One file per open draft; max open meta.max_open; decided drafts move aside",{path:"<data>/drafts/",desc:"Meta Prompter drafts: front matter (kind, target, why, base_hash) plus the proposed text. Apply re-checks the base hash.",w:"lucy_drafts (propose) · lucy_control",r:"lucy_drafts · Meta Prompter · lucy_mcp drafts()",tables:["events"]});
+s("f_know",D2,"knowledge/summary_spec.yaml","built","folder 0700","Small",{path:"<data>/knowledge/summary_spec.yaml",desc:"Your personal copy of the summary spec; the shipped one is config/summary_spec.yaml. Versions go to state.sqlite3 (spec:summary).",w:"lucy_summary",r:"lucy_summary",tables:["versions","documents"]});
+s("f_conv",D2,"conversations/<slot>.json","built","folder 0700","One file per slot (lucytop, standalone), rewritten",{path:"<data>/conversations/",desc:"Lazy conversation kept across pane restarts.",w:"lazy_terminal.save_history (tmp then replace)",r:"lazy_terminal"});
+s("f_mach",D2,"Machine.md","built","folder 0700 · built under machine.lock","One file, rebuilt",{path:"<data>/Machine.md",desc:"Lazy's description of this Mac (hardware, tools, config files) used as context.",w:"lazy_machine.build",r:"lazy_optimize · lazy_terminal"});
+s("c_cfg",D3,"config/ (lucytop.yaml, schema.yaml, prompts/, summary_spec.yaml)","built","tracked in git","Static between releases",{path:"<repo>/config/",desc:"Shipped defaults, schema and prompts. Read-only at runtime: personal changes go to the data folder.",w:"You / git only",r:"lucy_config · lucy_settings · every process"});
+s("c_run",D3,"config/lucy_runbook.md","built","tracked in git","Bounded: claude.lucy.runbook_limits (64 KB book, 1500 chars per recipe)",{path:"<repo>/config/lucy_runbook.md",desc:"The operating book Lucy Claude reads at start and extends with runbook_save.",w:"lucy_mcp.runbook_save (tmp then replace)",r:"Lucy Claude prompt build",note:"The one runtime write into the repo's config/ folder, by design (owner's operating book)."});
+s("c_swift",D3,"__pycache__/lucy-sensors-<mtime> · swift-modules/","built","repo-local, untracked","One binary per LucySensors.swift version (old ones are not removed)",{path:"<repo>/__pycache__/",desc:"Compiled Swift sensor helper and module cache, built on first use with swiftc.",w:"lucy_connections.sensor_helper · lucy_metrics (module cache)",r:"lucy_connections · lucy_metrics",note:"Not in the data folder: it lives in the repo's __pycache__."});
+s("o_plist",D4,"~/Library/LaunchAgents/io.lucytop.collector.plist","built","owner-readable plist","One file",{path:"~/Library/LaunchAgents/<collector.label>.plist",desc:"The login service that runs the collector (--collector on). Label from collector.label or LUCYTOP_COLLECTOR_LABEL (tests).",w:"lucy_service.install / uninstall (launchctl bootstrap/bootout)",r:"launchd · lucy_service status"});
+s("o_claude",D4,"~/.claude/settings.json (+ .lucytop-bak)","built","backup copy2; atomic replace","One hook entry; backup made once",{path:"~/.claude/settings.json",desc:"Touched only by --claude-access on/off: adds one SessionStart hook (--summary core --quiet); off removes only that entry. A .lucytop-bak copy is made first.",w:"lucy_access (on/off only)",r:"Claude Code",tables:["documents"]});
+s("o_cjson",D4,"~/.claude.json (user-scope MCP server)","built","owned by Claude Code","One server entry lucytop-plane",{path:"~/.claude.json",desc:"LucyTop never writes it: --claude-access runs `claude mcp add/remove --scope user lucytop-plane`; LucyTop only reads it to see if the server is registered.",w:"The claude CLI (on LucyTop's request)",r:"lucy_access (read only) · Claude Code"});
+s("o_sess",D4,"$TMPDIR/lucytop-<uid>/session-*/","built","owner-only session folder","Removed when the Lazy session ends; run-N.log kept limits.run_logs_kept (21)",{path:"$TMPDIR/lucytop-<uid>/session-*/",desc:"Per Lazy session: activity.log (+previous.log), run-N.log, selection.json, recent.json, running.json, metrics.json, conversation.json, advice.pipe, owner.",w:"lazy_terminal · lazy_baseline.Recorder",r:"lazy_terminal · lazy_baseline · lucy_mcp (activity.log tail) · tail -F feed"});
+s("o_tmp",D4,"temp: lucytop-log-summary-*/pending.db · lucy-apps-*/apps","built","private temp dirs","Deleted on exit",{path:"$TMPDIR/",desc:"A scratch SQLite database for the log summary and the compiled LucyApps helper binary (rebuilt each process).",w:"lucy_log_summary · lucy_metrics.app_inventory",r:"the same processes"});
+s("o_tmux",D4,"tmux socket (paths.tmux_socket: lucytop-main)","built","tmux default socket dir (0700)","None",{path:"tmux socket lucytop-main",desc:"The tmux server that holds the LucyTop windows. Name only comes from config.",w:"tmux",r:"lucytop.py · lucy_panes · lucy_control"});
+const SECT={state:{},base:{},store:{}};
+// ---- layout (pure data; no DOM)
+const GROUPS=[];
+function layoutData(){
+ const mk=(id,t_,x,y,w)=>{const g={id,t:t_,x,y,w,h:0};GROUPS.push(g);return g};
+ const place=(g,items,hh,ih)=>{let y=g.y+44;items.forEach(o=>{o.x=g.x+16;o.y=y;o.w=BW;o.h=hh(o);y+=o.h+GP});g.h=y-GP+16-g.y};
+ const th=o=>HH+o.cols.length*RH+8;
+ const sg=["Agents","Coordination","Readings","Knowledge"];let i=0;
+ sg.forEach(n=>{const g=mk("state:"+n,n,20+i*(GW+GAP),GY,GW);place(g,T.filter(x=>x.db==="state"&&x.grp===n),th);i++});
+ const bx=20+4*(GW+GAP)+60;
+ ["Lazy baseline","Lazy catalog"].forEach((n,k)=>{const g=mk("lazy:"+n,n+" · "+(k?"catalog.sqlite3":"baseline.sqlite3"),bx+k*(GW+GAP),GY,GW);place(g,T.filter(x=>x.grp===n),th)});
+ const cx=bx+2*(GW+GAP)+60,CW=290;
+ [D1,D2,D3,D4].forEach((n,k)=>{const g=mk("store:"+n,n,cx+k*(CW+40),GY,CW+32);place(g,S.filter(x=>x.grp===n),()=>60);S.filter(x=>x.grp===n).forEach(o=>o.w=CW)});
+ const bound=pre=>{const gs=GROUPS.filter(g=>g.id.startsWith(pre));const x=Math.min(...gs.map(g=>g.x))-20,y=GY-60,x2=Math.max(...gs.map(g=>g.x+g.w))+20,y2=Math.max(...gs.map(g=>g.y+g.h))+20;return{x,y,w:x2-x,h:y2-y}};
+ SECT.state=bound("state:");SECT.base=bound("lazy:");SECT.store=bound("store:");
+ SECT.all={x:0,y:GY-60,w:SECT.store.x+SECT.store.w+20,h:Math.max(SECT.state.h,SECT.base.h,SECT.store.h)};
+}
+layoutData();
+const DBY=(o,col)=>o.y+HH+Math.max(0,o.cols.findIndex(c=>c.n===col))*RH+RH/2;
+function relPath(e){const A=TB[e.a],B=TB[e.b],y1=DBY(A,e.ac),y2=DBY(B,e.bc);
+ if(Math.abs(A.x-B.x)<5){const x=A.x+A.w,o=36+((e.i||0)%4)*8;return{d:`M${x},${y1}C${x+o},${y1} ${x+o},${y2} ${x},${y2}`,x1:x,y1,s1:1,x2:x,y2,s2:1,mx:x+o*.75,my:(y1+y2)/2}}
+ const right=B.x>A.x,x1=right?A.x+A.w:A.x,x2=right?B.x:B.x+B.w,dx=Math.max(40,Math.abs(x2-x1)/2),sg=right?1:-1;
+ return{d:`M${x1},${y1}C${x1+sg*dx},${y1} ${x2-sg*dx},${y2} ${x2},${y2}`,x1,y1,s1:sg,x2,y2,s2:-sg,mx:(x1+x2)/2,my:(y1+y2)/2}}
+R.forEach((e,i)=>e.i=i);
+let dataT=null,dz=null,dsel=null;
+const trunc=(s,n)=>s.length>n?s.slice(0,n-1)+"…":s;
+function drawData(){svg.selectAll("*").remove();svg.attr("viewBox",null);
+ const g=svg.append("g");dz=d3.zoom().scaleExtent([.08,3]).on("zoom",e=>{dataT=e.transform;g.attr("transform",e.transform)});svg.call(dz);
+ [["state","state.sqlite3 · the shared store (20 tables, logical keys only)",SECT.state],["base","Lazy databases · baseline.sqlite3 and catalog.sqlite3",SECT.base],["store","Storage map · every other location",SECT.store]].forEach(([k,txt,b])=>
+  g.append("text").attr("class","grp-t").attr("x",b.x+20).attr("y",GY-24).style("font-size","17px").attr("fill","#94a3b8").text(txt));
+ g.selectAll(".grp").data(GROUPS).join("rect").attr("class","grp").attr("x",d=>d.x).attr("y",d=>d.y).attr("width",d=>d.w).attr("height",d=>d.h).attr("rx",14);
+ g.selectAll(".grp-t.g").data(GROUPS).join("text").attr("class","grp-t g").attr("x",d=>d.x+14).attr("y",d=>d.y+24).text(d=>trunc(d.t,d.w>300?40:34));
+ const eg=g.append("g");
+ const es=eg.selectAll("g.rel").data(R).join("g").attr("class","rel");
+ es.each(function(e){const p=relPath(e),el=d3.select(this),col=e.k==="fk"?"#64748b":"#475569";
+  el.append("path").attr("class","edge").attr("d",p.d).attr("stroke-dasharray",e.k==="fk"?null:"5 4").style("opacity",.75);
+  const f=(x,y,sg)=>`M${x+sg*11},${y}L${x},${y-5}M${x+sg*11},${y}L${x},${y}M${x+sg*11},${y}L${x},${y+5}`;
+  el.append("path").attr("class","edge crow").attr("d",f(p.x1,p.y1,p.s1)).style("opacity",.9);
+  el.append("path").attr("class","edge crow").attr("d",`M${p.x2+p.s2*9},${p.y2-5}L${p.x2+p.s2*9},${p.y2+5}M${p.x2+p.s2*3},${p.y2}L${p.x2},${p.y2}`).style("opacity",.9)});
+ const box=g.selectAll(".box").data([...T,...S],d=>d.id).join("g").attr("class","box").attr("transform",d=>`translate(${d.x},${d.y})`).on("click",(ev,d)=>{ev.stopPropagation();showData(d.id)});
+ box.append("rect").attr("class","b").attr("width",d=>d.w).attr("height",d=>d.h).attr("rx",8).attr("stroke",d=>(DST[d.st]||[0,C[d.st]])[1]);
+ box.append("rect").attr("width",6).attr("height",d=>d.h).attr("rx",3).attr("fill",d=>(DST[d.st]||[0,C[d.st]])[1]);
+ const tb=box.filter(d=>d.cols),sb=box.filter(d=>!d.cols);
+ tb.append("text").attr("x",14).attr("y",19).style("font-weight",700).text(d=>d.id);
+ tb.append("text").attr("class","s").attr("x",14).attr("y",36).text(d=>DST[d.st][0]);
+ tb.each(function(d){const w=d.rb.length*5.6+14,el=d3.select(this),c=RETC[d.rk];
+  el.append("rect").attr("x",d.w-w-8).attr("y",24).attr("width",w).attr("height",16).attr("rx",8).attr("fill","none").attr("stroke",c).attr("stroke-width",1.2);
+  el.append("text").attr("class","s").attr("x",d.w-w/2-8).attr("y",35.5).attr("text-anchor","middle").attr("fill",c).text(d.rb);
+  el.append("line").attr("x1",8).attr("x2",d.w-8).attr("y1",HH-2).attr("y2",HH-2).attr("stroke","#1f2937");
+  d.cols.forEach((c2,i)=>{const y=HH+i*RH+RH-3,k=c2.f.includes("pk")?"PK":c2.f.includes("fk")?"FK":c2.f.includes("ix")?"IX":"";
+   el.append("text").attr("class","s").attr("x",12).attr("y",y).attr("fill",k==="PK"?"#facc15":k==="FK"?"#60a5fa":"#a78bfa").style("font-weight",700).text(k);
+   if(c2.f.includes("pk")&&c2.f.includes("fk"))el.append("text").attr("class","s").attr("x",12).attr("y",y).attr("dx",14).attr("fill","#60a5fa").style("font-weight",700).text("FK");
+   el.append("text").attr("x",46).attr("y",y).style("font-size","11px").text(c2.n);
+   el.append("text").attr("class","s").attr("x",d.w-10).attr("y",y).attr("text-anchor","end").text(c2.ty)})});
+ sb.append("text").attr("x",14).attr("y",19).style("font-weight",600).text(d=>trunc(d.name,44));
+ sb.append("text").attr("class","s").attr("x",14).attr("y",34).text(d=>trunc("writer: "+d.w,50));
+ sb.append("text").attr("class","s").attr("x",14).attr("y",48).text(d=>trunc(d.priv+" · "+d.grow,52));
+ g.selectAll(".box").raise();
+ svg.on("click",()=>{dsel=null;resetSel();dataIntro()});
+ if(dataT)svg.call(dz.transform,dataT);else fit("all",false);
+ if(dsel)hilite(dsel);
+}
+function fit(sec,anim){const b=SECT[sec],st=d3.select("#stage").node(),W=st.clientWidth,H=st.clientHeight,k=Math.min(W/b.w,H/b.h,1.1)*.96;
+ const tr=d3.zoomIdentity.translate((W-b.w*k)/2-b.x*k,(H-b.h*k)/2-b.y*k).scale(k);(anim?svg.transition().duration(500):svg).call(dz.transform,tr)}
+function resetSel(){const g=svg.select("g");g.selectAll(".box").classed("fade",false);g.selectAll(".rel").classed("fade",false).selectAll(".edge").classed("on",false)}
+function hilite(id){const g=svg.select("g"),nb=new Set([id]);R.forEach(e=>{if(e.a===id)nb.add(e.b);if(e.b===id)nb.add(e.a)});
+ g.selectAll(".box").classed("fade",d=>!nb.has(d.id));
+ g.selectAll(".rel").classed("fade",e=>e.a!==id&&e.b!==id).each(function(e){const on=e.a===id||e.b===id;d3.select(this).selectAll(".edge").classed("on",on);if(on)this.parentNode.appendChild(this)})}
+function showData(id){dsel=id;const o=TB[id]||S.find(x=>x.id===id);
+ if(TB[id]){const st=DST[o.st],rel=R.filter(e=>e.a===id||e.b===id),rc=RETC[o.rk];
+  side.html(`<h2>${o.id}</h2><span class="tag" style="border-color:${st[1]};color:${st[1]}">${st[0]}</span><span class="tag">${o.db}.sqlite3</span><span class="tag">${o.grp}</span><span class="tag" style="border-color:${rc};color:${rc}">${o.rb}${o.rk==="b"?" · being built":""}</span>
+  <p>${o.purpose}</p>${o.extra?`<p style="color:#facc15">${o.extra}</p>`:""}
+  <h3>Columns</h3><p>${o.cols.map(c=>`<code>${c.n}</code> ${c.ty}${c.f.length?" <span style='color:#94a3b8'>"+c.f.join(",")+"</span>":""}`).join("<br>")}</p>
+  <h3>Written by</h3><p>${o.w}</p><h3>Read by</h3><p>${o.r}</p>
+  <h3>Retention today</h3><p>${o.today}</p><h3>Retention · Task 13 <span style="color:${BUILD}">(being built)</span></h3><p>${o.plan}</p>
+  <h3>Relationships (logical)</h3><ol>${rel.map(e=>`<li data-d="${e.a===id?e.b:e.a}">${e.a}.${e.ac} → ${e.b}.${e.bc} <span style="color:#94a3b8">${e.a===id?"many→one":"one←many"} · ${e.note}</span></li>`).join("")||"<li>none</li>"}</ol>
+  ${S.filter(x=>(x.tables||[]).includes(id)).length?`<h3>Storage locations</h3><ol>${S.filter(x=>(x.tables||[]).includes(id)).map(x=>`<li data-d="${x.id}">${x.name}</li>`).join("")}</ol>`:""}`)}
+ else{const st=DST[o.st]?DST[o.st]:[LBL[o.st],C[o.st]];
+  side.html(`<h2>${o.name}</h2><span class="tag" style="border-color:${st[1]};color:${st[1]}">${o.st==="plan"?"Planned (stage 3)":"In use now"}</span><span class="tag">${o.grp}</span>
+  <p><code>${o.path}</code></p><p>${o.desc}</p>${o.note?`<p style="color:#facc15">${o.note}</p>`:""}
+  <h3>Written by</h3><p>${o.w}</p><h3>Read by</h3><p>${o.r}</p><h3>Privacy</h3><p>${o.priv}</p><h3>Growth and retention</h3><p>${o.grow}</p>
+  ${o.tables?`<h3>Tables</h3><ol>${o.tables.map(x=>`<li data-d="${x}">${x}</li>`).join("")}</ol>`:""}`)}
+ side.selectAll("li[data-d]").on("click",function(){showData(this.dataset.d)});
+ if(view==="data"&&svg.select("g").size())hilite(id)}
+function dataIntro(){const nt=T.filter(x=>x.db==="state").length;
+ side.html(`<h2>LucyTop data</h2>
+ <p>Where LucyTop keeps things: the <b>ERD of state.sqlite3</b> (${nt} tables), the two <b>Lazy databases</b> (${T.length-nt} tables) and a <b>storage map</b> of the other ${S.length} locations. Click any table or location for its purpose, writers, readers and retention; pan and zoom with the mouse, or use the buttons.</p>
+ <h3>Reading the ERD</h3><ol style="list-style:none;padding-left:0"><li style="cursor:default"><b style="color:#facc15">PK</b> primary key · <b style="color:#60a5fa">FK</b> logical foreign key · <b style="color:#a78bfa">IX</b> indexed column</li>
+ <li style="cursor:default">Lines run many (crow's foot) to one (bar). Dashed lines are looser references. No foreign key is declared in SQL; every relationship is a convention in the code.</li></ol>
+ <h3>Status</h3><p><span class="tag" style="border-color:${C.built};color:${C.built}">in use now</span><span class="tag" style="border-color:${SCH};color:${SCH}">schema only: created, never written</span><span class="tag" style="border-color:${C.plan};color:${C.plan}">stage 3 planned</span></p>
+ <h3>Retention badge</h3><p>Shows the eviction rank in the owner's budget: the store has a hard cap of <b>2 GB</b> (<code>store.max_mb</code> 2048, adjustable) and evicts down to 80% in priority order. Yellow badges are <span style="color:${BUILD}">being built</span> (Stage 2 Task 13); green ones are never evicted.</p>
+ <h3>Jump to</h3><ol><li data-s="state">state.sqlite3 ERD</li><li data-s="base">baseline and catalog ERDs</li><li data-s="store">storage map</li></ol>`);
+ side.selectAll("li[data-s]").on("click",function(){fit(this.dataset.s,true)})}
+function sideFor(){view==="data"?dataIntro():(wf?showWf():intro())}
+
+// ---------------- controls ----------------
+function go(i){const st=steps();if(!st.length)return;step=Math.max(0,Math.min(st.length-1,i));render(true);showWf()}
+function pick(id){wf=id;step=id?0:-1;stop();d3.select("#wf").property("value",id);render();id?showWf():intro()}
+function stop(){clearInterval(timer);timer=null;d3.select("#play").text("▶ Play")}
+function render(keep){view==="data"?drawData():view==="arch"?(keep&&svg.select(".grp").size()?overlay():drawArch()):drawFlow()}
+d3.select("#wf").on("change",function(){pick(this.value)});
+d3.select("#next").on("click",()=>{if(!wf)pick(W[0].id);else go(step+1)});
+d3.select("#prev").on("click",()=>go(step-1));
+d3.select("#play").on("click",()=>{if(timer){stop();return}if(!wf)pick(W[0].id);if(step>=steps().length-1)step=-1;d3.select("#play").text("❚❚ Pause");
+ timer=setInterval(()=>{if(step>=steps().length-1){stop();return}go(step+1)},1500)});
+d3.selectAll("#view button").on("click",function(){view=this.dataset.v;d3.selectAll("#view button").classed("on",function(){return this.dataset.v===view});document.body.classList.toggle("data",view==="data");if(view!=="data")svg.property("__zoom",zoomT);stop();render();sideFor()});
+d3.selectAll(".dctrl button").on("click",function(){fit(this.dataset.s,true)});
+d3.selectAll("#mode button").on("click",function(){mode=this.dataset.m;d3.selectAll("#mode button").classed("on",function(){return this.dataset.m===mode});step=wf?0:-1;render();wf?showWf():intro()});
+document.addEventListener("keydown",e=>{if(view==="data")return;if(e.key==="ArrowRight")d3.select("#next").dispatch("click");if(e.key==="ArrowLeft")go(step-1);if(e.key===" "){e.preventDefault();d3.select("#play").dispatch("click")}});
+intro();render();
+</script></body></html>

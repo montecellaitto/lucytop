@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>LucyTop · interactive map</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0b1020;--panel:#111827;--line:#1f2937;--text:#e5e7eb;--dim:#9ca3af;
+--built:#22c55e;--now:#eab308;--plan:#3b82f6;--guard:#ef4444;--user:#a855f7}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,Helvetica,sans-serif}
+header{display:flex;gap:16px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:16px;margin:0 12px 0 0}
+.tabs button,.seg button{background:var(--panel);color:var(--text);border:1px solid var(--line);padding:6px 12px;cursor:pointer;font:inherit}
+.tabs button:first-child,.seg button:first-child{border-radius:6px 0 0 6px}.tabs button:last-child,.seg button:last-child{border-radius:0 6px 6px 0}
+.tabs button.on,.seg button.on{background:#1e293b;border-color:#475569;color:#fff}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{display:flex;align-items:center;gap:6px;padding:3px 10px;border:1px solid var(--line);border-radius:999px;cursor:pointer;user-select:none;color:var(--dim)}
+.chip.on{color:var(--text);border-color:#475569}.chip i{width:10px;height:10px;border-radius:50%;display:inline-block}
+input[type=search]{background:var(--panel);border:1px solid var(--line);color:var(--text);padding:6px 10px;border-radius:6px;width:180px}
+main{display:flex;height:calc(100% - 58px)}
+#stage{flex:1;position:relative;overflow:hidden}
+svg{width:100%;height:100%;display:block}
+aside{width:360px;border-left:1px solid var(--line);background:var(--panel);padding:16px;overflow:auto}
+aside h2{margin:0 0 4px;font-size:17px}aside .tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;margin:2px 4px 8px 0;border:1px solid var(--line)}
+aside ul{padding-left:18px;margin:6px 0}aside li{margin:2px 0}aside code{background:#0b1220;padding:1px 5px;border-radius:4px;font-size:12px}
+aside .sec{color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin-top:14px}
+aside a{color:#93c5fd;cursor:pointer}
+.tip{position:absolute;pointer-events:none;background:#0f172a;border:1px solid #334155;padding:6px 9px;border-radius:6px;font-size:12px;max-width:280px;opacity:0;transition:opacity .1s}
+.node text{font-size:11.5px;fill:#e5e7eb;pointer-events:none;paint-order:stroke;stroke:#0b1020;stroke-width:3px}
+.link{stroke:#475569;stroke-opacity:.55;fill:none}.link.guard{stroke:var(--guard);stroke-dasharray:4 4}
+.link.hi{stroke:#e2e8f0;stroke-opacity:1;stroke-width:2}
+.dim{opacity:.12}.lane{fill:#0f172a;stroke:#1f2937}.lane-label{fill:#64748b;font-size:12px;text-transform:uppercase;letter-spacing:.08em}
+.legend{position:absolute;left:12px;bottom:10px;color:var(--dim);font-size:12px;background:#0b1020cc;padding:6px 10px;border-radius:6px}
+.btn{background:#1e293b;border:1px solid #475569;color:#fff;padding:6px 12px;border-radius:6px;cursor:pointer;font:inherit}
+</style></head><body>
+<header>
+  <h1>LucyTop</h1>
+  <div class="tabs" id="tabs"><button data-v="map" class="on">System map</button><button data-v="flow">Request flow</button><button data-v="data">Data lifecycle</button><button data-v="road">Roadmap</button></div>
+  <div class="seg" id="mode"><button data-m="today">Today</button><button data-m="end" class="on">End state</button><button data-m="delta">What changes</button></div>
+  <div class="chips" id="chips"></div>
+  <input type="search" id="q" placeholder="Search… (/)">
+</header>
+<main><div id="stage"><svg id="svg"></svg><div class="tip" id="tip"></div><div class="legend" id="legend"></div></div>
+<aside id="side"></aside></main>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script>
+const STATUS={built:{c:"var(--built)",l:"Built"},now:{c:"var(--now)",l:"Built — merging (stage 2)"},plan:{c:"var(--plan)",l:"Planned (stage 3 planning · 4–6)"},guard:{c:"var(--guard)",l:"Security boundary"},user:{c:"var(--user)",l:"You"}};
+const LAYERS=["You","Hosts","Collection","Store","Builders","Models","Roles","Windows"];
+const SHAPE={store:d3.symbolSquare,process:d3.symbolCircle,model:d3.symbolDiamond,ui:d3.symbolSquare,input:d3.symbolTriangle,guard:d3.symbolCross,user:d3.symbolStar,adapter:d3.symbolWye};
+
+// ---- the model -------------------------------------------------------------
+const N=[
+ {id:"you",label:"You",layer:"You",status:"user",kind:"user",desc:"Keys, mouse, CLI, Lazy lines, chat with Lucy. Most interaction is not through an LLM.",stage:"—"},
+ {id:"mac",label:"This Mac (darwin)",layer:"Hosts",status:"built",kind:"input",desc:"macOS tools: ps, lsof, launchctl, networksetup, system_profiler, docker, tailscale; Swift helpers LucySensors and LucyApps compiled on demand.",files:["lucy_metrics.py","lucy_connections.py","LucySensors.swift","LucyApps.swift"],stage:"1"},
+ {id:"psutil",label:"Any OS (psutil)",layer:"Hosts",status:"plan",kind:"input",desc:"lucy_psutil.py covers the common jobs on Linux and others; a job with no adapter says 'Not available on <platform>'.",files:["lucy_psutil.py"],stage:"6"},
+ {id:"remote",label:"Remote host (SSH)",layer:"Hosts",status:"plan",kind:"input",desc:"Stdlib-only lucy_probe.py piped over one reused ControlMaster connection with BatchMode=yes. Nothing installed. Only probed while a pane runs ssh <host>.",files:["lucy_probe.py"],stage:"6"},
+ {id:"adapters",label:"Platform adapters",layer:"Collection",status:"plan",kind:"adapter",desc:"Jobs resolve per platform through config, e.g. cpu: {darwin: lucy_metrics.cpu, any: lucy_psutil.cpu}.",stage:"6"},
+ {id:"jobs",label:"Job registry",layer:"Collection",status:"built",kind:"process",desc:"Every dashboard job returns rows [(label, value)]. Intervals in config/lucytop.yaml intervals.jobs. Stage 2 adds toolchains and projects (discovered), connections and explorer_index (on demand).",files:["lucy_metrics.py","lucy_storage.py","config/lucytop.yaml"],stage:"1–2"},
+ {id:"collector",label:"Collector",layer:"Collection",status:"built",kind:"process",desc:"One per host. Login service (launchd) or hidden tmux window. Demand-driven cadence: watched jobs at full rate, unwatched state jobs at the 300 s floor, unwatched metric jobs not at all. Stage 2: writes history, changes and per-minute rollups; prunes by retention.",files:["lucy_collector.py","lucy_service.py"],stage:"1–2"},
+ {id:"mask",label:"Masking",layer:"Collection",status:"guard",kind:"guard",desc:"Only actual secret values are masked before anything is stored, journaled, put in a summary or a prompt. Lives in code (lucy_secrets), never a setting.",files:["lucy_secrets.py"],stage:"1"},
+ {id:"latest",label:"latest + heartbeat + demand",layer:"Store",status:"built",kind:"store",desc:"Newest reading per job with collected_at, expires_at, error, source. Heartbeats prove a collector is alive; readers register demand with a TTL.",files:["lucy_store.py"],stage:"1"},
+ {id:"history",label:"history · changes · metrics",layer:"Store",status:"now",kind:"store",desc:"State jobs record a history row when content changes and a row-level diff (added/removed/changed, capped per write). Metric jobs in history.rollup feed per-minute min/avg/max. Retention in config.",files:["lucy_store.py"],stage:"2"},
+ {id:"journal",label:"journal · episodes",layer:"Store",status:"plan",kind:"store",desc:"One timeline: dashboard actions, Lazy requests/plans/checks/commands, Lucy prompts and replies (hooks), MCP calls, Control edits. Episodes group entries; memories learn from episodes.",stage:"3"},
+ {id:"experience",label:"memories · recipes · vectors · FTS",layer:"Store",status:"plan",kind:"store",desc:"Memories with half-life fading and reinforcement, maturity unverified→repeated→established. Recipes in knowledge/recipes. Hybrid retrieval: MiniLM vectors + FTS5 + structured matching, ranked by relevance × strength × recency.",stage:"4"},
+ {id:"standing",label:"prompts · context docs · summary",layer:"Store",status:"now",kind:"store",desc:"Prompts are Markdown (config/prompts/*.md, personal overrides in the data folder). Summary core (~1.5K tokens) + sections in documents (built, merging). Context docs in knowledge/context arrive in stage 4.",files:["config/prompts/","lucy_summary.py"],stage:"2–4"},
+ {id:"versions",label:"versions · events · drafts",layer:"Store",status:"now",kind:"store",desc:"Every settings/prompt/spec edit is versioned and undoable; events outbox (settings.changed, state.changed.<job>, draft.*); drafts proposed by Lucy · Control wait for you.",files:["lucy_settings.py","lucy_drafts.py"],stage:"1–2"},
+ {id:"summary",label:"Summary builder",layer:"Builders",status:"now",kind:"process",desc:"Renders summary_spec.yaml from the store into a core within budget and named sections. Rebuilds on state.changed, never on a timer. Versioned; --summary rollback.",files:["lucy_summary.py","config/summary_spec.yaml"],stage:"2"},
+ {id:"bus",label:"Event bus",layer:"Builders",status:"now",kind:"process",desc:"Outbox table today; stage 3 adds live delivery over a Unix socket served by the collector, subscriptions and triggers (e.g. on episode.ended run the memory proposer).",stage:"1–3"},
+ {id:"runner",label:"Task runner",layer:"Builders",status:"plan",kind:"process",desc:"Tasks defined in config: prompt, trigger, inputs, output schema, validation, budget. Read-only plane tools, never a shell. First: log summary, Lazy optimizer, memory proposer, summary tuner.",stage:"3"},
+ {id:"tuner",label:"Learning & tuning loops",layer:"Builders",status:"plan",kind:"process",desc:"Automatic memory proposals, tier 1 shortcuts, summary spec / prompt overlays / context recipes / intent map tuned with validation, versions and automatic rollback if measured worse.",stage:"5"},
+ {id:"gateway",label:"LLM gateway",layer:"Models",status:"plan",kind:"model",desc:"lucy_llm.py: every call runs through a named profile (provider, model, tools, MCP, timeout, budget) and is recorded in llm_calls. Capability checks per adapter; fallbacks per profile.",files:["lucy_llm.py"],stage:"3"},
+ {id:"claude",label:"claude",layer:"Models",status:"built",kind:"model",desc:"Claude Code CLI, interactive or -p. Default provider for every role.",stage:"1"},
+ {id:"others",label:"codex · gemini · ollama · openai-compatible",layer:"Models",status:"plan",kind:"model",desc:"Plug-in providers behind the same contract call(profile, prompt, context) -> Result(text, usage, provider, model, ms).",stage:"3"},
+ {id:"lucy",label:"Lucy Claude (F4)",layer:"Roles",status:"built",kind:"process",desc:"Operator role. Launch prompt + runbook; MCP tools to look, navigate and (with your approval) act. Stage 2 (merging) adds brief(), summary(), changes() and the standing order to call brief() first.",files:["lucy_panes.py","lucy_mcp.py","config/prompts/lucytop_claude.md"],stage:"1–2"},
+ {id:"lcc",label:"Lucy · Control",layer:"Roles",status:"built",kind:"process",desc:"Second Lucy session inside Lucy Control. Reads the Control panes and drafts changes to settings, prompts and the summary spec with propose() and reads current(kind, target); never applies them itself.",files:["config/prompts/lucy_control_claude.md","config/prompts/meta_prompter.md"],stage:"14"},
+ {id:"lazy",label:"Lazy (stateless)",layer:"Roles",status:"built",kind:"process",desc:"Every call carries its full context. Route → PLAN → CHECK → FINDING → NOTE/COMMAND/ASK. Stage 2: machine_reference = summary core + matching sections (Machine.md as fallback).",files:["lazy_terminal.py","lazy_route.py","lazy_optimize.py"],stage:"1–2"},
+ {id:"task",label:"Task sessions",layer:"Roles",status:"plan",kind:"process",desc:"Unattended, bounded sessions started by the task runner, with read-only plane tools.",stage:"3"},
+ {id:"native",label:"Plain Claude Code (read-only)",layer:"Roles",status:"now",kind:"process",desc:"Opt-in with --claude-access on: a reduced lucy_mcp profile exposing brief, summary, changes (recall in stage 4) plus a SessionStart hook with the summary core. off removes only what it added.",files:["lucy_access.py"],stage:"2"},
+ {id:"guards",label:"CHECKS · ALLOWED · confirm guard",layer:"Roles",status:"guard",kind:"guard",desc:"Lazy runs only allowlisted read-only checks; Lucy's pre-allowed tools are listed in code; y and clicks are refused while a confirmation is on screen; Q is never sent; LLM changes are drafts you apply.",stage:"1"},
+ {id:"home",label:"Home window F2–F7",layer:"Windows",status:"built",kind:"ui",desc:"Dashboard, Connections, Lucy Claude, Lazy Terminal, Rail, System Logs. Curses viewers read the store; stage 2 moves Connections and the explorer index onto the store too.",files:["lucytop.py","lucy_overview.py"],stage:"1–2"},
+ {id:"control",label:"Lucy Control F8",layer:"Windows",status:"now",kind:"ui",desc:"The master control window. Settings, Services & Tasks, Context & Prompts; leaf runs inside the pane, with the Meta Prompter and the Lucy · Control pane (plan 14, merged); stage 2 adds the Summary, Store and Claude Code access rows and summary_spec in Context & Prompts; stages 3–4 add AI wiring and Data & knowledge.",files:["lucy_control.py"],stage:"1–4"},
+ {id:"meta",label:"Meta Prompter",layer:"Windows",status:"built",kind:"ui",desc:"Ask Lucy for a change (n, after checking the pane), view the draft's diff rendered by leaf (Enter), apply (a) or reject (x) after a ⚠ confirmation; refused if the target changed or a new secret appears.",stage:"14"},
+ {id:"cli",label:"CLI + MCP",layer:"Windows",status:"built",kind:"ui",desc:"--snapshot, --inspect, --collector, stage 2 --changes/--history/--metrics/--summary/--claude-access. No read waits on a model.",stage:"1–2"},
+];
+const L=[
+ ["mac","jobs","runs"],["psutil","adapters","runs"],["remote","adapters","probe"],["adapters","jobs","resolve"],
+ ["jobs","collector","schedule"],["collector","mask","before storing"],["mask","latest","write"],["mask","history","diff + rollup"],
+ ["history","bus","state.changed"],["bus","summary","rebuild"],["summary","standing","core + sections"],["bus","runner","triggers"],
+ ["runner","task","starts"],["runner","tuner","schedules"],["journal","tuner","episodes"],["tuner","experience","memories, shortcuts"],["tuner","standing","tuned spec/overlays"],
+ ["latest","home","read"],["latest","cli","read"],["standing","lucy","brief()"],["standing","lazy","machine_reference"],["standing","native","brief, summary"],
+ ["experience","lazy","recall"],["experience","lucy","recall"],
+ ["lucy","gateway","calls"],["lazy","gateway","calls"],["task","gateway","calls"],["lcc","gateway","calls"],["gateway","claude","profile"],["gateway","others","profile"],
+ ["lazy","claude","today: claude -p"],["lucy","claude","today: session"],
+ ["home","journal","actions"],["lazy","journal","requests, commands"],["lucy","journal","hooks"],
+ ["you","home","keys, mouse"],["you","control","edits"],["you","lazy","lines"],["you","lucy","orders"],["you","cli","commands"],["you","meta","asks, applies"],
+ ["control","versions","validated save"],["meta","lcc","request"],["lcc","versions","propose() → draft"],["versions","meta","drafts"],["control","standing","prompts, spec"],
+ ["guards","lazy","CHECKS",1],["guards","lucy","ALLOWED",1],["guards","lcc","drafts only",1],["mask","journal","masked",1],
+];
+const byId=Object.fromEntries(N.map(n=>[n.id,n]));
+const links=L.map(([s,t,label,g])=>({source:s,target:t,label,guard:!!g}));
+N.forEach(n=>{n.out=links.filter(l=>l.source===n.id);n.in=links.filter(l=>l.target===n.id)});
+
+// ---- state -----------------------------------------------------------------
+let view="map",mode="end",query="",focus=null;
+const on=new Set(Object.keys(STATUS));
+const svg=d3.select("#svg"),tip=d3.select("#tip"),side=d3.select("#side");
+const visible=n=>on.has(n.status)&&(mode!=="today"||["built","guard","user"].includes(n.status)||(n.id==="standing"||n.id==="versions"||n.id==="control"))&&(!query||(n.label+" "+n.desc+" "+(n.files||[]).join(" ")).toLowerCase().includes(query));
+
+function chips(){const c=d3.select("#chips").selectAll(".chip").data(Object.entries(STATUS)).join("div").attr("class",d=>"chip"+(on.has(d[0])?" on":""))
+ .html(d=>`<i style="background:${d[1].c}"></i>${d[1].l.split(" (")[0]}`).on("click",(e,d)=>{on.has(d[0])?on.delete(d[0]):on.add(d[0]);chips();render()})}
+function legend(){d3.select("#legend").html(view==="map"?"● process ■ store / window ◆ model ▲ input ✚ guard ★ you · drag nodes · scroll to zoom · click for details":view==="flow"?"Press Play to walk a request. Today skips the dashed steps.":view==="data"?"Click a stage to see what happens to a reading there.":"Click a stage for deliverables and its done-right check.")}
+
+function detail(n){focus=n;
+ const ln=(arr,dir)=>arr.map(l=>{const o=byId[dir==="out"?l.target:l.source];return `<li>${dir==="out"?"→":"←"} <a data-id="${o.id}">${o.label}</a> <span style="color:var(--dim)">${l.label}</span></li>`}).join("");
+ side.html(`<h2>${n.label}</h2><span class="tag" style="border-color:${STATUS[n.status].c};color:${STATUS[n.status].c}">${STATUS[n.status].l}</span><span class="tag">${n.layer}</span><span class="tag">stage ${n.stage}</span>
+ <p>${n.desc}</p>${n.files?`<div class="sec">Files</div><ul>${n.files.map(f=>`<li><code>${f}</code></li>`).join("")}</ul>`:""}
+ <div class="sec">Feeds</div><ul>${ln(n.out,"out")||"<li style='color:var(--dim)'>—</li>"}</ul><div class="sec">Fed by</div><ul>${ln(n.in,"in")||"<li style='color:var(--dim)'>—</li>"}</ul>`);
+ side.selectAll("a").on("click",function(){detail(byId[this.dataset.id]);highlight(byId[this.dataset.id])});}
+function intro(){side.html(`<h2>LucyTop control plane</h2><p>One collector per host writes everything the machine is doing into one store. A summary, history, a journal of what you and the AIs did, and a library of learned experience live beside it. Every view and every model reads from it; every AI change goes through the gateway, the guards and your approval.</p>
+ <div class="sec">How to use</div><ul><li><b>Today / End state / What changes</b> switch the system map.</li><li>Colour chips filter by status; search filters by name, description or file.</li><li>Click a node for its role, files and connections.</li><li>Other tabs: a request step by step, a reading's life, the roadmap.</li></ul>
+ <div class="sec">Progress right now</div><ul id="prog"></ul>`);progress(d3.select("#prog"))}
+let highlight=()=>{};
+
+// ---- system map --------------------------------------------------------------
+function drawMap(){
+ const W=svg.node().clientWidth,H=svg.node().clientHeight;svg.selectAll("*").remove();
+ const g=svg.append("g");svg.call(d3.zoom().scaleExtent([.3,3]).on("zoom",e=>g.attr("transform",e.transform)));
+ const nodes=N.filter(visible),ids=new Set(nodes.map(n=>n.id));
+ const ls=links.filter(l=>ids.has(l.source.id||l.source)&&ids.has(l.target.id||l.target)).map(l=>({...l,source:l.source.id||l.source,target:l.target.id||l.target}));
+ const col=d3.scalePoint(LAYERS,[90,W-90]);
+ g.selectAll(".lane").data(LAYERS).join("rect").attr("class","lane").attr("x",d=>col(d)-70).attr("y",30).attr("width",140).attr("height",H-60).attr("rx",10);
+ g.selectAll(".lane-label").data(LAYERS).join("text").attr("class","lane-label").attr("x",d=>col(d)).attr("y",22).attr("text-anchor","middle").text(d=>d);
+ g.append("defs").append("marker").attr("id","arr").attr("viewBox","0 -4 8 8").attr("refX",16).attr("markerWidth",7).attr("markerHeight",7).attr("orient","auto").append("path").attr("d","M0,-4L8,0L0,4").attr("fill","#64748b");
+ const link=g.selectAll(".link").data(ls).join("path").attr("class",d=>"link"+(d.guard?" guard":"")).attr("marker-end","url(#arr)");
+ const node=g.selectAll(".node").data(nodes,d=>d.id).join("g").attr("class","node").style("cursor","pointer");
+ node.append("path").attr("d",d=>d3.symbol(SHAPE[d.kind],d.kind==="store"||d.kind==="ui"?420:340)())
+  .attr("fill",d=>mode==="delta"&&d.status==="built"?"#1f2937":STATUS[d.status].c).attr("stroke","#0b1020").attr("stroke-width",2);
+ node.append("text").attr("dy",24).attr("text-anchor","middle").text(d=>d.label);
+ node.on("mouseover",(e,d)=>{tip.style("opacity",1).html(`<b>${d.label}</b><br>${STATUS[d.status].l} · stage ${d.stage}`)})
+  .on("mousemove",e=>tip.style("left",(e.offsetX+14)+"px").style("top",(e.offsetY+10)+"px")).on("mouseout",()=>tip.style("opacity",0))
+  .on("click",(e,d)=>{detail(d);highlight(d)});
+ link.append("title").text(d=>`${byId[d.source.id||d.source].label} → ${byId[d.target.id||d.target].label}: ${d.label}`);
+ const sim=d3.forceSimulation(nodes).force("link",d3.forceLink(ls).id(d=>d.id).distance(90).strength(.15))
+  .force("x",d3.forceX(d=>col(d.layer)).strength(1)).force("y",d3.forceY(H/2).strength(.04)).force("charge",d3.forceManyBody().strength(-260)).force("collide",d3.forceCollide(34));
+ node.call(d3.drag().on("start",(e,d)=>{if(!e.active)sim.alphaTarget(.2).restart();d.fx=d.x;d.fy=d.y}).on("drag",(e,d)=>{d.fx=e.x;d.fy=e.y}).on("end",(e,d)=>{if(!e.active)sim.alphaTarget(0)}));
+ sim.on("tick",()=>{nodes.forEach(n=>n.y=Math.max(50,Math.min(H-40,n.y)));
+  link.attr("d",d=>`M${d.source.x},${d.source.y}C${(d.source.x+d.target.x)/2},${d.source.y} ${(d.source.x+d.target.x)/2},${d.target.y} ${d.target.x},${d.target.y}`);
+  node.attr("transform",d=>`translate(${d.x},${d.y})`)});
+ highlight=d=>{if(!d){node.classed("dim",false);link.classed("dim",false).classed("hi",false);return}
+  const nb=new Set([d.id]);ls.forEach(l=>{if(l.source.id===d.id)nb.add(l.target.id);if(l.target.id===d.id)nb.add(l.source.id)});
+  node.classed("dim",n=>!nb.has(n.id));link.classed("dim",l=>l.source.id!==d.id&&l.target.id!==d.id).classed("hi",l=>l.source.id===d.id||l.target.id===d.id)};
+ svg.on("click",e=>{if(e.target===svg.node()){highlight(null);intro()}});
+ if(focus&&ids.has(focus.id))highlight(focus);
+}
+
+// ---- request flow ------------------------------------------------------------
+const STEPS=[
+ {id:"in",t:"You type or ask",s:"user",d:"A line in Lazy, a key in a pane, or a chat message to Lucy."},
+ {id:"t0",t:"Tier 0: fixed rules",s:"built",d:"lazy_route.decide(): run natively, ask Lazy, write a command, or ask the classifier when unsure."},
+ {id:"t1",t:"Tier 1: learned shortcut?",s:"plan",d:"An established, strong memory or recipe matches the request or current state: take the known path with no model call.",end:1},
+ {id:"pkg",t:"Context package",s:"now",d:"Summary core + matching sections today (stage 2); + retrieved memories, recipes and a journal slice (stages 3–4). Cached until the next state change."},
+ {id:"t2",t:"Tier 2: model via gateway",s:"plan",d:"Today Lazy calls claude -p directly; from stage 3 every call goes through a gateway profile (any provider)."},
+ {id:"plan",t:"PLAN → CHECK → FINDING",s:"built",d:"CHECK runs only allowlisted read-only checks (CHECKS, in code)."},
+ {id:"ans",t:"NOTE · COMMAND · ASK",s:"built",d:"The model never executes anything."},
+ {id:"ok",t:"You approve with Enter",s:"user",d:"Drafted commands run only after your approval. Same for shortcut drafts."},
+ {id:"run",t:"Command runs",s:"built",d:"Exit code and output excerpt go back into the conversation."},
+ {id:"jr",t:"Journal entry → episode",s:"plan",d:"Every step is recorded on one timeline; related entries become an episode.",end:1},
+ {id:"mem",t:"Memory proposed, effect checked",s:"plan",d:"A cheap classify-model call proposes a memory; the effect is checked against changes, not the model's word. Daily budget.",end:1},
+ {id:"sc",t:"Becomes a shortcut",s:"plan",d:"Repeated and confirmed memories mature into tier 1 shortcuts — next time, no model call.",end:1},
+];
+function drawFlow(){
+ const W=svg.node().clientWidth,H=svg.node().clientHeight;svg.selectAll("*").remove();const g=svg.append("g");
+ const steps=STEPS.filter(s=>mode!=="today"||!s.end);const cols=4,cw=Math.min(260,(W-80)/cols),rh=130;
+ const pos=(i)=>{const r=Math.floor(i/cols),c=r%2?cols-1-(i%cols):i%cols;return [40+c*cw+cw/2,70+r*rh]};
+ steps.forEach((s,i)=>{s.x=pos(i)[0];s.y=pos(i)[1]});
+ g.selectAll("path.f").data(steps.slice(1)).join("path").attr("class","link").attr("d",(s,i)=>{const a=steps[i];return `M${a.x},${a.y}L${s.x},${s.y}`}).attr("stroke-width",2).attr("stroke-dasharray",s=>s.end?"5 5":null);
+ if(mode!=="today"){const a=steps.find(s=>s.id==="sc"),b=steps.find(s=>s.id==="t1");g.append("path").attr("class","link").attr("stroke-dasharray","5 5").attr("d",`M${a.x},${a.y}C${a.x-180},${a.y-200} ${b.x+180},${b.y+120} ${b.x},${b.y}`)}
+ const card=g.selectAll("g.c").data(steps).join("g").attr("transform",s=>`translate(${s.x-cw/2+10},${s.y-34})`).style("cursor","pointer").on("click",(e,s)=>sideStep(s));
+ card.append("rect").attr("width",cw-20).attr("height",68).attr("rx",10).attr("fill","#111827").attr("stroke",s=>STATUS[s.s].c).attr("stroke-width",2).attr("stroke-dasharray",s=>s.end?"6 4":null);
+ card.append("text").attr("x",12).attr("y",26).attr("fill","#e5e7eb").style("font-weight",600).text((s,i)=>`${i+1}. ${s.t}`);
+ card.append("text").attr("x",12).attr("y",48).attr("fill",s=>STATUS[s.s].c).style("font-size","12px").text(s=>STATUS[s.s].l);
+ const dot=g.append("circle").attr("r",9).attr("fill","#fff").attr("cx",steps[0].x).attr("cy",steps[0].y).style("filter","drop-shadow(0 0 6px #fff)");
+ const play=d3.select("#stage").selectAll("button.play").data([0]).join("button").attr("class","btn play").style("position","absolute").style("right","14px").style("top","12px").text("▶ Play");
+ play.on("click",()=>{let t=dot.transition();steps.forEach((s,i)=>{t=t.transition().duration(i?650:0).attr("cx",s.x).attr("cy",s.y).on("start",()=>{sideStep(s);card.select("rect").attr("fill",c=>c===s?"#1e293b":"#111827")})})});
+}
+function sideStep(s){side.html(`<h2>${s.t}</h2><span class="tag" style="border-color:${STATUS[s.s].c};color:${STATUS[s.s].c}">${STATUS[s.s].l}</span><p>${s.d}</p>`)}
+
+// ---- data lifecycle --------------------------------------------------------------
+const LIFE=[
+ {t:"Job runs",s:"built",d:"On the collector's pool, bounded; an exception becomes an error reading.",x:0,y:1},
+ {t:"Mask secrets",s:"guard",d:"lucy_secrets: only real secret values; paths and ids stay readable.",x:1,y:1},
+ {t:"latest",s:"built",d:"Newest reading with its age; readers show stale data as stale.",x:2,y:1},
+ {t:"state or metric?",s:"now",d:"Tagged in config: collector.metric lists metric jobs.",x:3,y:1},
+ {t:"history + changes",s:"now",d:"Written only when content changes; row-level diff keyed by label; capped per write.",x:4,y:0},
+ {t:"per-minute rollup",s:"now",d:"min/avg/max for jobs in history.rollup (cpu, memory, gpu, activity).",x:4,y:2},
+ {t:"state.changed event",s:"now",d:"Published in the same transaction; drives the summary rebuild.",x:5,y:0},
+ {t:"Summary rebuild",s:"now",d:"Coalesced, at most every summary.min_rebuild_seconds; never on a timer.",x:6,y:0},
+ {t:"core + sections",s:"now",d:"Stored in documents; core within summary.core_tokens.",x:7,y:0},
+ {t:"brief · Lazy · Claude Code",s:"now",d:"Read with ages; changes since each client's cursor.",x:8,y:0},
+ {t:"Retention prune",s:"now",d:"history.days, history.metrics_days, events_keep; newest history row per job kept.",x:6,y:2},
+];
+const LIFE_L=[[0,1],[1,2],[2,3],[3,4],[3,5],[4,6],[6,7],[7,8],[8,9],[4,10],[5,10]];
+function drawData(){const W=svg.node().clientWidth,H=svg.node().clientHeight;svg.selectAll("*").remove();const g=svg.append("g");
+ const x=d3.scaleLinear([0,8],[90,W-110]),y=d3.scaleLinear([0,2],[H*.25,H*.75]);
+ g.selectAll("path").data(LIFE_L).join("path").attr("class","link").attr("stroke-width",2).attr("d",([a,b])=>`M${x(LIFE[a].x)},${y(LIFE[a].y)}C${x((LIFE[a].x+LIFE[b].x)/2)},${y(LIFE[a].y)} ${x((LIFE[a].x+LIFE[b].x)/2)},${y(LIFE[b].y)} ${x(LIFE[b].x)},${y(LIFE[b].y)}`);
+ const n=g.selectAll("g.n").data(LIFE).join("g").attr("transform",d=>`translate(${x(d.x)},${y(d.y)})`).style("cursor","pointer").on("click",(e,d)=>sideStep(d));
+ n.append("circle").attr("r",16).attr("fill",d=>STATUS[d.s].c).attr("stroke","#0b1020").attr("stroke-width",3);
+ n.append("text").attr("y",36).attr("text-anchor","middle").attr("fill","#e5e7eb").style("font-size","12px").text(d=>d.t);
+ const pulse=()=>{g.selectAll("circle.p").data(LIFE_L).join("circle").attr("class","p").attr("r",4).attr("fill","#fff").attr("cx",([a])=>x(LIFE[a].x)).attr("cy",([a])=>y(LIFE[a].y))
+   .transition().delay(([a])=>LIFE[a].x*350).duration(700).attr("cx",([,b])=>x(LIFE[b].x)).attr("cy",([,b])=>y(LIFE[b].y)).transition().attr("r",0)};
+ pulse();clearInterval(window._pl);window._pl=setInterval(()=>{if(view==="data")pulse()},4200)}
+
+// ---- roadmap --------------------------------------------------------------
+const ROAD=[
+ {t:"0 Baseline",s:"built",d:"Discovery commands per request measured from transcripts; Lazy checks; CPU of Home and Rail; Machine.md size (910 KB).",check:"Numbers recorded in design 08 §6."},
+ {t:"1 Collection plane",s:"built",d:"One collector, store with all tables, login service, StoreSamples for Home and Rail, Lucy Control (Settings, Services, Context & Prompts), personal overrides.",check:"Each job collected by one process; Home and Rail look the same; MCP snapshot < 200 ms; works with the collector off."},
+ {t:"Plan 14 Control",s:"built",d:"Markdown prompts; leaf renders and edits inside each Control pane; drafts + propose(); Lucy · Control pane; Meta Prompter.",check:"Prompt text byte-identical after migration; no LLM change applies itself.",tasks:[["Markdown prompts","built"],["leaf in-pane","built"],["Drafts + propose()","built"],["Lucy · Control pane","built"],["Meta Prompter","built"],["Docs + live check","built"]]},
+ {t:"2 Summary + history (built — merging)",s:"now",d:"history/changes/metrics; summary spec, core and sections; brief/summary/changes; --claude-access; Lazy on the summary; Connections, explorer and --inspect on the store. Built on feature/stage2-summary; in its final review fix pass, not merged yet.",check:"Summary core within budget; Lazy and Lucy answer workbench questions without discovery commands.",tasks:[["History in store","built"],["CLI readers","built"],["Toolchains + projects jobs","built"],["Summary spec + renderer","built"],["brief/summary/changes","built"],["--claude-access","built"],["Lazy on summary","built"],["Control rows","built"],["On-demand jobs + Records","built"],["Connections on store","built"],["Explorer on store","built"],["Final review fixes","now"],["Merge","plan"]]},
+ {t:"3 Journal + gateway (planning)",s:"plan",d:"Journal and episodes from every source; lucy_llm.py profiles and provider adapters; task runner; event bus socket. The plan is being written.",check:"One timeline shows a mixed session correctly."},
+ {t:"4 Knowledge",s:"plan",d:"knowledge/ files, recipes, memories with fading and reinforcement, MiniLM + FTS hybrid retrieval, recall/remember/pin/forget.",check:"An explicit memory is recalled in a later, unrelated session."},
+ {t:"5 Learning",s:"plan",d:"Automatic memory proposals, tier 1 shortcuts, tuned summary spec/overlays/context recipes/intent map with validation and rollback.",check:"A repeated situation takes the shortcut with no model call; a tuning change applies and rolls back cleanly."},
+ {t:"6 Any computer",s:"plan",d:"Platform routing, lucy_psutil, lucy_probe, active-host discovery.",check:"Common jobs run on psutil alone; a remote host appears with no install."},
+];
+function progress(ul){ROAD.filter(r=>r.tasks).forEach(r=>{const done=r.tasks.filter(t=>t[1]==="built").length;ul.append("li").html(`${r.t}: <b>${done}/${r.tasks.length}</b> tasks done`)})}
+function drawRoad(){const W=svg.node().clientWidth,H=svg.node().clientHeight;svg.selectAll("*").remove();const g=svg.append("g");
+ const x=d3.scalePoint(d3.range(ROAD.length),[90,W-90]),y=H*.38;
+ g.append("line").attr("x1",x(0)).attr("x2",x(ROAD.length-1)).attr("y1",y).attr("y2",y).attr("stroke","#334155").attr("stroke-width",4);
+ const n=g.selectAll("g.r").data(ROAD).join("g").attr("transform",(d,i)=>`translate(${x(i)},${y})`).style("cursor","pointer").on("click",(e,d)=>sideRoad(d));
+ n.append("circle").attr("r",22).attr("fill",d=>STATUS[d.s].c).attr("stroke","#0b1020").attr("stroke-width",4);
+ n.append("text").attr("y",-34).attr("text-anchor","middle").attr("fill","#e5e7eb").style("font-weight",600).text(d=>d.t);
+ n.filter(d=>d.tasks).each(function(d){const gg=d3.select(this);d.tasks.forEach((t,i)=>{gg.append("rect").attr("x",-60).attr("y",40+i*18).attr("width",120).attr("height",14).attr("rx",3).attr("fill",STATUS[t[1]].c).attr("opacity",.85);
+   gg.append("text").attr("x",0).attr("y",51+i*18).attr("text-anchor","middle").attr("fill","#0b1020").style("font-size","10px").style("font-weight",600).text(t[0])})})}
+function sideRoad(d){side.html(`<h2>${d.t}</h2><span class="tag" style="border-color:${STATUS[d.s].c};color:${STATUS[d.s].c}">${STATUS[d.s].l}</span><p>${d.d}</p><div class="sec">Done right when</div><p>${d.check}</p>${d.tasks?`<div class="sec">Tasks</div><ul>${d.tasks.map(t=>`<li style="color:${STATUS[t[1]].c}">${t[0]}</li>`).join("")}</ul>`:""}`)}
+
+// ---- wiring --------------------------------------------------------------
+function render(){legend();d3.select("#stage").selectAll("button.play").remove();({map:drawMap,flow:drawFlow,data:drawData,road:drawRoad})[view]()}
+d3.selectAll("#tabs button").on("click",function(){view=this.dataset.v;d3.selectAll("#tabs button").classed("on",function(){return this.dataset.v===view});intro();render()});
+d3.selectAll("#mode button").on("click",function(){mode=this.dataset.m;d3.selectAll("#mode button").classed("on",function(){return this.dataset.m===mode});render()});
+d3.select("#q").on("input",function(){query=this.value.toLowerCase();render()});
+document.addEventListener("keydown",e=>{if(e.key==="/"&&document.activeElement.id!=="q"){e.preventDefault();document.getElementById("q").focus()}});
+window.addEventListener("resize",()=>render());
+chips();intro();render();
+</script></body></html>
