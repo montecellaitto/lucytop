@@ -1,0 +1,11 @@
+[project]
+name = "lucytop"
+version = "0.2.0"
+description = "macOS terminal dashboard (curses + tmux) with Lazy Terminal and Lucy Claude"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["PyYAML", "mcp"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]

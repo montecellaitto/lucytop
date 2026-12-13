@@ -5,10 +5,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-import lucy_config
-import lucy_settings
+import lucytop.core.config as lucy_config
+import lucytop.lucy.settings as lucy_settings
 
-GOLDEN = json.loads((Path(__file__).parent/"fixtures"/"prompt_golden.json").read_text(encoding="utf-8"))
+GOLDEN = json.loads((Path(__file__).parents[1]/"fixtures"/"prompt_golden.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(autouse=True)

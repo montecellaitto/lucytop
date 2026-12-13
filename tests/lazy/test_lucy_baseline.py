@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import lazy_baseline as metrics
+import lucytop.lazy.baseline as metrics
 
 
 class BaselineTests(unittest.TestCase):
@@ -55,7 +55,7 @@ class LazyRetentionTests(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def cfg(self, **values):
-        import lucy_config
+        import lucytop.core.config as lucy_config
         values = {k.replace("__", "."): v for k, v in values.items()}
         real = lucy_config.get
         p = patch.object(lucy_config, "get", lambda k, *a: values[k] if k in values else real(k, *a))

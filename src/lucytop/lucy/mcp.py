@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """LucyTop MCP server (stdio) for Lucy Claude. No tool runs caller-supplied commands; the one tool that
 types text (lazy_request) only hands Lazy Terminal a request, and Lazy never runs a command without the user."""
+if __name__ == "__main__" and not __package__:
+    # Run by path (a pane, a shim or a self-spawn): put src/ on sys.path in place of this folder, whose
+    # module names would shadow others (lucy/mcp.py would hide the mcp SDK).
+    import os as _os, sys as _sys
+    _here = _os.path.dirname(_os.path.realpath(__file__))
+    _sys.path[:] = [_p for _p in _sys.path if _os.path.realpath(_p or ".") != _here]
+    _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
 import functools
 import json
 import re
@@ -10,9 +17,9 @@ import threading
 import time
 from pathlib import Path
 
-import lucy_config
+import lucytop.core.config as lucy_config
 
-LUCYTOP = Path(__file__).resolve().with_name("lucytop.py")
+LUCYTOP = Path(__file__).resolve().parents[3]/"lucytop.py"   # the root launcher
 SECTIONS = ("all", "resources", "info", "docker", "access", "network", "storage", "apps", "connections")
 PANE_KEYS = ("Home", "T", "C", "B", "Rail", "Logs", "feed", "header")
 # Lucy Control (F8) panes, read-only for Lucy: the commander drives them. Key -> session option @lucy_ctl_<kind>.
@@ -89,7 +96,7 @@ _COLLECTING = threading.Lock()  # held while any collect started by snapshot is 
 
 
 def _stored_snapshot(section, fresh):
-    import lucy_overview
+    import lucytop.ui.overview as lucy_overview
     note = ""
     if _COLLECTING.acquire(blocking=False):
         def run():
@@ -133,7 +140,7 @@ def report(section: str, match: str = "", max_lines: int = 0):
     'Running processes'. match keeps only lines containing that text; max_lines caps the result."""
     want = str(section).strip().lower()
     try:
-        import lucytop
+        import lucytop.cli as lucytop
         for item in lucytop.SECTIONS:
             if item[0].lower() == want:
                 body = "\n".join(lucytop.section(item))
@@ -187,16 +194,16 @@ def _age(at, now):
 
 
 def _section_list():
-    import lucy_summary
+    import lucytop.plane.summary as lucy_summary
     now = time.time()
     return "\n".join(f"{s.name}  {s.tier}  {s.chars} chars  {_age(s.as_of, now)}" for s in lucy_summary.index())
 
 
 def _core_or_build():
-    import lucy_summary
+    import lucytop.plane.summary as lucy_summary
     sec = lucy_summary.core()
     if sec is None:
-        import lucy_store
+        import lucytop.plane.store as lucy_store
         with lucy_store.connect() as db:
             stored = db.execute("SELECT 1 FROM latest WHERE host=? LIMIT 1", (lucy_store.local_host(),)).fetchone()
         if stored:  # nothing stored means nothing to render
@@ -206,9 +213,9 @@ def _core_or_build():
 
 
 def _brief(client):
-    import lucy_plane
-    import lucy_store
-    import lucy_summary
+    import lucytop.plane.readers as lucy_plane
+    import lucytop.plane.store as lucy_store
+    import lucytop.plane.summary as lucy_summary
     sec = _core_or_build()
     if sec is None or not sec.text:
         return "No summary yet \u2014 the collector has not stored readings."
@@ -251,7 +258,7 @@ def brief(client: str = "lucy") -> str:
 
 def summary(section: str = "") -> str:
     """One section of the stored machine summary by name; an empty name lists the sections (name, tier, size, age)."""
-    import lucy_summary
+    import lucytop.plane.summary as lucy_summary
 
     def run():
         name = str(section or "").strip()
@@ -271,7 +278,7 @@ def summary(section: str = "") -> str:
 def changes(job: str = "", since: str = "") -> str:
     """Row changes (added, removed, changed) from the collection store, newest first. job narrows to one job;
     since is 30m, 6h, 2d or an ISO time (default 24h)."""
-    import lucy_plane
+    import lucytop.plane.readers as lucy_plane
 
     def run():
         now, limit = time.time(), int(lucy_config.get("summary.changes_rows"))
@@ -604,7 +611,7 @@ def setting(key: str, value: str):
     "<file>:<dotted.path>", e.g. "lucytop.yaml:collector.floor_seconds"; value is text (lists as [1, 2]).
     Only keys in config/schema.yaml are editable. The user is asked to approve every call. Returns the new
     effective value, or the reason it was refused."""
-    import lucy_settings
+    import lucytop.lucy.settings as lucy_settings
     try:
         out = lucy_settings.set_value(key, value)
     except ValueError as exc:
@@ -621,7 +628,7 @@ def propose(kind: str, target: str, text: str, why: str):
     "lucytop.yaml" or "data/services.yaml", text the whole effective YAML) or "spec" (target "summary", text the whole
     summary spec YAML, validated as lucytop.py --summary validate does). why: one line on what it is for.
     Checked now as an apply would be (schema, locked keys, placeholders, YAML). Returns the draft id or the reason."""
-    import lucy_drafts
+    import lucytop.lucy.drafts as lucy_drafts
     try:
         draft = lucy_drafts.create(kind, target, text, why)
     except ValueError as exc:
@@ -633,7 +640,7 @@ def propose(kind: str, target: str, text: str, why: str):
 
 def drafts():
     """The open drafts waiting for the owner in the Meta Prompter, newest first: id, kind, target and why."""
-    import lucy_drafts
+    import lucytop.lucy.drafts as lucy_drafts
     try:
         rows = lucy_drafts.list_drafts()
     except Exception as exc:
@@ -646,9 +653,9 @@ def current(kind: str, target: str):
     personal override wins over the repo base). kind and target as propose() takes them: "prompt" (a prompt name),
     "setting" ("<file>:<dotted.path>", editable keys only), "file" (e.g. "lucytop.yaml") or "spec" ("summary": the
     summary spec in use). Read this, then propose()."""
-    import lucy_drafts
-    import lucy_settings
-    import lucy_store
+    import lucytop.lucy.drafts as lucy_drafts
+    import lucytop.lucy.settings as lucy_settings
+    import lucytop.plane.store as lucy_store
     if kind not in lucy_drafts.KINDS:
         return f"Error: kind must be one of {', '.join(lucy_drafts.KINDS)}"
     if not isinstance(target, str) or not target:
@@ -690,7 +697,7 @@ def journal_chars():
 
 def _journal(name, kwargs):
     """Record a plain Claude Code request (masked, capped); bounded, and a failure never blocks the tool."""
-    import lucy_store
+    import lucytop.plane.store as lucy_store
     text = lucy_store.mask(f"{name} {json.dumps(kwargs, default=str, sort_keys=True)}")[:journal_chars()]
 
     def write():

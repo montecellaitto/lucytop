@@ -6,10 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import lazy_optimize
-import lazy_terminal as lazy
-import lucy_config
-import lucy_log_summary
+import lucytop.lazy.optimize as lazy_optimize
+import lucytop.lazy.terminal as lazy
+import lucytop.core.config as lucy_config
+import lucytop.lucy.log_summary as lucy_log_summary
 
 HASHES = {
     "agent": "ff680063df018c7666d8570b944d3e22b315fba90d2bcd39f93de7469678a77d",
@@ -43,7 +43,7 @@ class PromptTests(unittest.TestCase):
     def test_limits_drive_round_check(self):
         cfg = copy.deepcopy(lucy_config.config())
         cfg["limits"]["rounds"] = 1
-        with tempfile.TemporaryDirectory() as temp, patch("lazy_terminal.context", return_value={}), \
+        with tempfile.TemporaryDirectory() as temp, patch("lucytop.lazy.terminal.context", return_value={}), \
                 patch.object(lucy_config, "config", return_value=cfg):
             folder = Path(temp)
             cli = folder/"fake"

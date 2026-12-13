@@ -4,11 +4,11 @@ import sqlite3
 import time
 from unittest.mock import patch
 
-import lazy_baseline as baseline
-import lazy_machine
-import lazy_optimize as opt
-import lucy_config
-import lucy_store as store
+import lucytop.lazy.baseline as baseline
+import lucytop.lazy.machine as lazy_machine
+import lucytop.lazy.optimize as opt
+import lucytop.core.config as lucy_config
+import lucytop.plane.store as store
 
 
 def seed(core_age=0, sections=None):

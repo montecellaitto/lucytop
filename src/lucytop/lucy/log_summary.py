@@ -8,9 +8,9 @@ import subprocess
 import tempfile
 import time
 
-import lucy_config
-from lazy_catalog import sample
-from lazy_terminal import claude_args
+import lucytop.core.config as lucy_config
+from lucytop.lazy.catalog import sample
+from lucytop.lazy.terminal import claude_args
 
 PROMPT = lucy_config.prompt("log_summary")
 

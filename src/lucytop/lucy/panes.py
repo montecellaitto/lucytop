@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
 """Claude pane launcher: per-pane persistence with saved conversation ids (--launch C|CC)."""
+if __name__ == "__main__" and not __package__:
+    # Run by path (a pane, a shim or a self-spawn): put src/ on sys.path in place of this folder, whose
+    # module names would shadow others (lucy/mcp.py would hide the mcp SDK).
+    import os as _os, sys as _sys
+    _here = _os.path.dirname(_os.path.realpath(__file__))
+    _sys.path[:] = [_p for _p in _sys.path if _os.path.realpath(_p or ".") != _here]
+    _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
 import fcntl
 import json
 import shlex
@@ -11,7 +18,7 @@ import time
 import uuid
 from pathlib import Path
 
-import lucy_config
+import lucytop.core.config as lucy_config
 
 HERE = Path(__file__).resolve()
 # Fixed in code: the MCP server name, its command and the tools Lucy Claude may use without a prompt.
@@ -19,7 +26,7 @@ ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "read_pane", "lazy_feed",
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
     "propose", "drafts", "current"))
-MCP_JSON = json.dumps({"mcpServers": {"lucytop": {"command": sys.executable, "args": [str(HERE.with_name("lucy_mcp.py"))]}}})
+MCP_JSON = json.dumps({"mcpServers": {"lucytop": {"command": sys.executable, "args": [str(HERE.with_name("mcp.py"))]}}})
 # A resume that fails this quickly means the saved Claude session is gone; start a new one.
 RESUME_WINDOW = lucy_config.get("claude.resume_window")
 
@@ -108,7 +115,7 @@ CARD_WAIT = 1.0  # seconds the store may take to give the machine card before th
 
 def machine_card():
     def read():
-        import lucy_summary
+        import lucytop.plane.summary as lucy_summary
         card = lucy_summary.section("identity")
         return card.text.strip() if card and card.text.strip() else None
     box = []
@@ -165,5 +172,5 @@ def launch(key):
 
 if __name__ == "__main__":
     if len(sys.argv) != 3 or sys.argv[1] != "--launch" or sys.argv[2] not in PROMPTS:
-        sys.exit(f"usage: lucy_panes.py --launch {'|'.join(PROMPTS)}")
+        sys.exit(f"usage: panes.py --launch {'|'.join(PROMPTS)}")
     sys.exit(launch(sys.argv[2]))

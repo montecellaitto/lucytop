@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 from unittest.mock import patch
-import lazy_machine
+import lucytop.lazy.machine as lazy_machine
 
 
 class MachineTests(unittest.TestCase):

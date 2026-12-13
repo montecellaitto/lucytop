@@ -7,10 +7,10 @@ import time
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 
-import lucy_config
-import lucy_metrics as m
-import lucy_secrets
-import lucy_store as store
+import lucytop.core.config as lucy_config
+import lucytop.jobs.metrics as m
+import lucytop.core.secrets as lucy_secrets
+import lucytop.plane.store as store
 
 READ_EVERY = .5       # seconds between store reads
 RESPAWN_EVERY = 30    # seconds between collector start attempts
@@ -19,9 +19,9 @@ RESPAWN_EVERY = 30    # seconds between collector start attempts
 def spawn_collector(scope="all"):
     """Start the viewers' collector in LucyTop's hidden tmux `collector` window (the ensure_collector path, so it ends
     with LucyTop); with no LucyTop session, a detached one. Either way it leaves once no viewer's demand is live."""
-    import lucy_service
+    import lucytop.plane.service as lucy_service
     try:
-        import lucytop
+        import lucytop.cli as lucytop
         lucytop.collector_window(lucytop.main_call, scope)
         return
     except (RuntimeError, OSError, subprocess.SubprocessError):
@@ -32,7 +32,7 @@ def spawn_collector(scope="all"):
 
 def _spawn_check(force):
     """On the pool: wait for a login service that is loaded but not beating yet (a cold start); else start one."""
-    import lucy_service
+    import lucytop.plane.service as lucy_service
     status = lucy_service.status()  # launchctl bounded by collector.call_timeout
     if not force and status.get("loaded") and not status.get("disabled") and not status.get("alive"):
         return "waiting"
@@ -169,7 +169,7 @@ def _ask_collector(names, host, before):
 def fetch(jobs, fresh=False, host=None, collect=True):
     """Readings for jobs from the store. The missing (or all, if fresh) are asked of a live collector, with a bounded
     wait; with no collector they, and stale ones, are collected here once. collect=False never runs or asks for jobs."""
-    import lucy_collector
+    import lucytop.plane.collector as lucy_collector
     host = host or store.local_host()
     by_name = {j.__name__: j for j in jobs}
     with store.connect() as db:

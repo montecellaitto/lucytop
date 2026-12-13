@@ -1,4 +1,11 @@
 """Fixed Lazy Terminal header. The shell keeps its own scrollback."""
+if __name__ == "__main__" and not __package__:
+    # Run by path (a pane, a shim or a self-spawn): put src/ on sys.path in place of this folder, whose
+    # module names would shadow others (lucy/mcp.py would hide the mcp SDK).
+    import os as _os, sys as _sys
+    _here = _os.path.dirname(_os.path.realpath(__file__))
+    _sys.path[:] = [_p for _p in _sys.path if _os.path.realpath(_p or ".") != _here]
+    _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
 import os
 from pathlib import Path
 import subprocess as sp

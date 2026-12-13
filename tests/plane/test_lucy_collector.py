@@ -6,9 +6,9 @@ import types
 import unittest
 from unittest.mock import patch
 
-import lucy_collector as collector
-import lucy_config
-import lucy_store as store
+import lucytop.plane.collector as collector
+import lucytop.core.config as lucy_config
+import lucytop.plane.store as store
 from concurrent.futures import wait
 
 HOST = "testhost"
@@ -31,7 +31,7 @@ class CollectorTests(unittest.TestCase):
         self.addCleanup(p.stop)
         self.clock = Clock()
         # A summary rebuild runs on the pool and could outlive the test (and its HOME); tests/test_lucy_summary.py covers it.
-        import lucy_summary
+        import lucytop.plane.summary as lucy_summary
         p = patch.object(lucy_summary, "build", lambda *a, **k: None)
         p.start()
         self.addCleanup(p.stop)
@@ -142,7 +142,7 @@ class CollectorTests(unittest.TestCase):
         self.assertNotIn("a", written)
 
     def test_exit_log_follows_workloads(self):
-        import lucy_metrics
+        import lucytop.jobs.metrics as lucy_metrics
         seen = {}
 
         def system_jobs():
@@ -164,7 +164,7 @@ class CollectorTests(unittest.TestCase):
                 r = store.read(db, HOST, ["exit_log"])["exit_log"]
             self.assertIsInstance(r.rows, store.ExitRows)
             self.assertEqual(list(r.rows.exit_seen), [("svc", 3)])
-            import lucy_services
+            import lucytop.ui.services as lucy_services
             tables = list(lucy_services.tables([("Last exit 3", "svc")], seen=r.rows.exit_seen))
             flat = str(tables)
             self.assertIn("First seen", flat)
@@ -468,7 +468,7 @@ class CollectorTests(unittest.TestCase):
             self.assertGreater(self.history_rows(), before)
 
     def test_pass_prunes_lazy_databases(self):
-        import lazy_baseline
+        import lucytop.lazy.baseline as lazy_baseline
         c = self.make({})
         with patch.object(lazy_baseline, "prune", return_value={"catalog": {"deleted": 0, "evicted": 4, "used": 1}}) as lazy:
             c.step()
@@ -513,7 +513,7 @@ class CollectorTests(unittest.TestCase):
                          {n: "metric" if n in metric else "state" for n in jobs})
 
     def test_default_jobs_scope(self):
-        import lucy_metrics
+        import lucytop.jobs.metrics as lucy_metrics
         names = {fn.__name__ for fn in lucy_metrics.JOBS}
         self.assertEqual(set(collector.default_jobs("all")), names)
         with patch.object(collector.lucy_config, "get", lambda key, *a: ["workloads"] if key == "collector.interactive" else None):

@@ -8,7 +8,7 @@ import re
 import time
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
-from lucy_layout import fit, pair_lines, wrap
+from lucytop.core.text import fit, pair_lines, wrap
 
 
 def process_state(code):
@@ -251,7 +251,7 @@ def explorer_index():
     """On-demand collector job: the raw text of every source the explorer links. Rows are (source, "<n> lines") or
     (source, "Error: …"); .records keeps {source: [lines]} (apps one JSON object per line). Lines, not one text:
     masking turns control characters (newlines) into spaces, line by line keeps the structure."""
-    from lucy_store import Records
+    from lucytop.plane.store import Records
     rows,raw=[],{}
     with ThreadPoolExecutor(max_workers=6) as pool:
         tasks={k:pool.submit(m.command,*v,timeout=10) for k,v in SOURCES.items()}
@@ -308,7 +308,7 @@ def build_from(raw,status=None):
 def build(fresh=False):
     """The index from the store through lucy_plane.fetch (a live collector is asked, bounded
     by collector.fresh_wait; with none it is collected here once). A stale reading counts as fresh=True."""
-    import lucy_config,lucy_plane
+    import lucytop.core.config as lucy_config,lucytop.plane.readers as lucy_plane
     try:
         # No demand row of its own: a usable reading is read as is, and fetch's ask registers demand when one is needed.
         got=lucy_plane.fetch([explorer_index],fresh).get(explorer_index)
@@ -494,7 +494,7 @@ def detail_groups(idx,node):
 
 def program_view(idx,program):
     """Collect direct program relationships without following shared ports or libraries."""
-    from lucy_services import job_metadata
+    from lucytop.ui.services import job_metadata
     path=program.path
     def identity(value):
         return value.split(".app/",1)[0]+".app" if ".app/" in value else value
@@ -550,7 +550,7 @@ def workload_view(idx,selection,snapshot):
 
 
 def pin_path(idx,node):
-    from lucy_services import program_root
+    from lucytop.ui.services import program_root
     if not node or node[0] not in ("app","program","pid"):
         return None
     details=idx.nodes[node]
@@ -626,7 +626,7 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
         stamp="   "+idx.stamp+(" · "+age(idx) if age(idx) else "")+("   !" if idx.gaps else "")
         if node is not None:
             if published!=node and os.getenv("TMUX"):
-                import lazy_terminal
+                import lucytop.lazy.terminal as lazy_terminal
                 fields=idx.nodes[node]
                 facts={k:fields[k] for k in ("Name","PID","Executable","Working directory","Domain","Location","Protocol","Local","Port","State") if k in fields}
                 lazy_terminal.publish(node[0],**facts)
@@ -775,7 +775,7 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
                 continue
             idx=fresh
             if workload is not None:
-                from lucy_apps import display
+                from lucytop.jobs.apps import display
                 fresh=m.applications()
                 name=workload[0][0]
                 ids=()
@@ -814,4 +814,4 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
 
 
 # Last: lucy_metrics registers explorer_index (intervals.jobs) while importing, which may import this module first.
-import lucy_metrics as m  # noqa: E402
+import lucytop.jobs.metrics as m  # noqa: E402

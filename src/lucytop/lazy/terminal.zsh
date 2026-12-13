@@ -81,7 +81,7 @@ Ctrl-R  Search history%f'
         return
     fi
     case "$*" in
-        machine|'machine refresh') "$LUCY_PYTHON" "${LUCY_HELPER:h}/lazy_machine.py"; return ;;
+        machine|'machine refresh') "$LUCY_PYTHON" "${LUCY_HELPER:h}/machine.py"; return ;;
         'machine show') command less "$LUCY_DATA_DIR/Machine.md"; return ;;
         timings) "$LUCY_PYTHON" "$LUCY_HELPER" --baseline latest; return ;;
         'timings summary') "$LUCY_PYTHON" "$LUCY_HELPER" --baseline summary; return ;;
@@ -92,7 +92,7 @@ Ctrl-R  Search history%f'
         on|activate) _lazy_mode=on ;;
         off|deactivate) _lazy_mode=off ;;
         status|'') print -r -- "Lazy is $_lazy_mode"; "$LUCY_PYTHON" "$LUCY_HELPER" --status; return ;;
-        route\ *|doctor|--version|--help) "$LUCY_PYTHON" "${LUCY_HELPER:h}/lazy" "$@"; return ;;
+        route\ *|doctor|--version|--help) "$LUCY_PYTHON" "${LUCY_HELPER:h:h:h:h}/lazy" "$@"; return ;;
         *) print 'Usage: lazy on | off | status | optimize | machine [refresh|show] | timings [summary] | catalog | comment <text>'; return 2 ;;
     esac
     print -r -- "$_lazy_mode" >| "$LUCY_SESSION/mode"
@@ -264,5 +264,5 @@ _lazy_highlight() {
 autoload -Uz add-zle-hook-widget
 add-zle-hook-widget line-pre-redraw _lazy_highlight
 if [[ -z $LUCY_HEADER ]]; then
-    "$LUCY_PYTHON" "${LUCY_HELPER:h}/lazy_header.py" --once
+    "$LUCY_PYTHON" "${LUCY_HELPER:h}/header.py" --once
 fi

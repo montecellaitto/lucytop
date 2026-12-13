@@ -203,7 +203,7 @@ cosmetic). Only report what you reproduced. Under 900 words.
 ### 7.2 Critical review of this plan
 
 ```text
-Read development_docs/06_Usability_and_Lazy_CLI_Plan.md and the code it names. Assume
+Read docs/design/06_Usability_and_Lazy_CLI_Plan.md and the code it names. Assume
 the plan will fail. Name (1) the most likely way it is misread or goes wrong and (2) the
 most dangerous one, each with the concrete consequence and a one-line mitigation. Then
 list anything the plan says that the code contradicts. Under 400 words. Do not edit files.

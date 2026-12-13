@@ -111,7 +111,7 @@ The questions are ordered by how much each answer changes the TRD. For each one:
 | Language | Stay on Python 3.13 until a measured bottleneck says otherwise |
 | Config format | YAML (already being adopted), loaded safely |
 | Test framework | Keep unittest/pytest, and add property tests for the plan and approval state machine |
-| Decision log | Add `development_docs/decisions/` with one short record per decision (ADR style) |
+| Decision log | Add `docs/design/decisions/` with one short record per decision (ADR style) |
 | Branching | Risky work in worktrees, as for the YAML and F3 change |
 
 ## E. What would change these questions

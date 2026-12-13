@@ -1,6 +1,6 @@
 # State Summary and History (Stage 2) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every agent also follows `development_docs/11_Agent_Development_Framework.md`.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every agent also follows `docs/design/11_Agent_Development_Framework.md`.
 
 **Goal:** Lazy and Lucy Claude start every request already oriented: the store keeps history, a compact summary of the machine is built from it, and every reader (Connections, the explorer, `--inspect`) reads the store instead of collecting on its own.
 
@@ -12,7 +12,7 @@
 
 **Tech Stack:** Python 3.11+ stdlib (sqlite3, json, re, shutil, subprocess, concurrent.futures), PyYAML, tmux. No new dependencies.
 
-**Spec:** `development_docs/08_Working_State_Design.md` §5.3, §5.6–5.7, §5.9 (plain Claude Code access), §5.13 (Control), §6 stage 2, §8.11. Read with `10_Architecture.md`, `11_Agent_Development_Framework.md` and `12_Nomenclature.md`.
+**Spec:** `docs/design/08_Working_State_Design.md` §5.3, §5.6–5.7, §5.9 (plain Claude Code access), §5.13 (Control), §6 stage 2, §8.11. Read with `10_Architecture.md`, `11_Agent_Development_Framework.md` and `12_Nomenclature.md`.
 
 **Base:** start from `main` after `feature/rename-pass` is merged (it holds stage 1 review fixes and the owner's names for panes) and after plan 14 (`14_Plan_Control_Leaf_Meta_Prompter.md`: leaf in-pane, Markdown prompts, drafts, Meta Prompter). Branch `feature/stage2-summary`.
 
@@ -405,7 +405,7 @@ def test_collector_rebuilds_on_change_not_timer(): ...     # a fake clock: no ch
 ### Task 12: Verify stage 2 and record it
 
 **Files:**
-- Modify: `development_docs/08_Working_State_Design.md` §6, `config/lucy_runbook.md`, `CLAUDE.md` (Architecture: history, summary, access, on-demand jobs), `development_docs/10_Architecture.md` if a module was added
+- Modify: `docs/design/08_Working_State_Design.md` §6, `config/lucy_runbook.md`, `CLAUDE.md` (Architecture: history, summary, access, on-demand jobs), `docs/design/10_Architecture.md` if a module was added
 
 - [ ] **Step 1:** Run `timeout 100 python3 -m pytest -q`. Expected: all pass.
 - [ ] **Step 2:** Start a scratch layout (CLAUDE.md "Never touch the live session"). Let it run 10 minutes, then check:

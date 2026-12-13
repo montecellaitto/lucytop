@@ -6,10 +6,10 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-import lucy_collector
-import lucy_config
-import lucy_store as store
-import lucy_summary
+import lucytop.plane.collector as lucy_collector
+import lucytop.core.config as lucy_config
+import lucytop.plane.store as store
+import lucytop.plane.summary as lucy_summary
 
 SECRET = "token=ghp_abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -333,7 +333,7 @@ def test_cli_core_quiet_is_silent_and_creates_nothing(tmp_path, capsys):
     with patch.dict(os.environ, HOME=str(home)):
         assert lucy_summary.run_cli(parser.parse_args(["--summary", "core", "--quiet"])) == 0
         assert capsys.readouterr().out == "" and list(home.iterdir()) == []
-        lucytop = os.path.join(os.path.dirname(lucy_summary.__file__), "lucytop.py")
+        lucytop = os.path.join(os.path.dirname(lucy_summary.__file__), "..", "..", "..", "lucytop.py")
         got = subprocess.run([sys.executable, lucytop, "--summary", "core", "--quiet"], capture_output=True, text=True,
                              timeout=60, env={**os.environ, "HOME": str(home)})
         assert (got.returncode, got.stdout, got.stderr) == (0, "", "") and list(home.iterdir()) == []

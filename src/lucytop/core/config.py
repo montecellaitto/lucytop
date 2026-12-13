@@ -16,7 +16,8 @@ try:
 except ImportError:
     sys.exit("LucyTop needs PyYAML: pip install pyyaml")
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[3]   # the checkout (src/lucytop/core/config.py): config/ and lucytop.py live here
+NATIVE = Path(__file__).resolve().parents[1]/"native"   # the Swift helpers' sources
 MAIN = "config/lucytop.yaml"
 
 
@@ -319,6 +320,11 @@ def data_dir():
     return Path(os.path.expanduser(str(base(MAIN)["paths"]["data_dir"])))
 
 
+def bin_dir():
+    """Where the Swift helpers are compiled (built on demand, never in the checkout)."""
+    return data_dir()/"bin"
+
+
 def tmux_socket():
     # LUCYTOP_SOCKET overrides the config so tests and a second copy can run beside the live one.
     return os.environ.get("LUCYTOP_SOCKET") or str(base(MAIN)["paths"]["tmux_socket"])
@@ -348,7 +354,7 @@ def read_prompt_file(path):
 
 def write_private(path, text):
     """Atomic, owner-only write (0600 file in a 0700 data folder); text is written byte-exact."""
-    from lazy_baseline import private
+    from lucytop.lazy.baseline import private
     data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)  # the store insists on a private folder
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
@@ -421,7 +427,7 @@ def prompt(name, **values):
 
 def resolve(name):
     import inspect
-    import lucy_metrics, lucy_storage, lucy_explorer
+    import lucytop.jobs.metrics as lucy_metrics, lucytop.jobs.storage as lucy_storage, lucytop.ui.explorer as lucy_explorer
     for module in (lucy_metrics, lucy_storage, lucy_explorer):
         fn = vars(module).get(name)
         if inspect.isfunction(fn) and fn.__module__ == module.__name__ and not name.startswith("_"):

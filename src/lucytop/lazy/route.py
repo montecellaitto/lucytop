@@ -18,7 +18,7 @@ import re
 import shlex
 import subprocess as sp
 
-import lucy_config
+import lucytop.core.config as lucy_config
 
 WORDS = lucy_config.load("config/data/lazy_route.yaml")
 PROSE = frozenset(WORDS["prose"].split())

@@ -7,11 +7,11 @@ import time
 import unittest
 from unittest.mock import patch
 
-import lazy_baseline as baseline
-import lazy_catalog as catalog
-import lazy_machine as machine
-import lazy_optimize as opt
-import lazy_terminal as terminal
+import lucytop.lazy.baseline as baseline
+import lucytop.lazy.catalog as catalog
+import lucytop.lazy.machine as machine
+import lucytop.lazy.optimize as opt
+import lucytop.lazy.terminal as terminal
 
 
 class OptimizationTests(unittest.TestCase):

@@ -121,7 +121,7 @@ def scratch_home(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def no_real_collector(request, monkeypatch):
     """main_page()/restore_main() start ensure_collector in a detached child; never let a test spawn one."""
-    import lucytop
+    import lucytop.cli as lucytop
     monkeypatch.setattr(lucytop, "_spawn", lambda *a, **k: None)
     if not request.node.get_closest_marker("real_start_collector"):
         monkeypatch.setattr(lucytop, "start_collector", lambda: None)

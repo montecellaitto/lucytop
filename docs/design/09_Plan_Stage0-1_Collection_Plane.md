@@ -1,6 +1,6 @@
 # Collection Plane (Stages 0–1) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every agent also follows `development_docs/11_Agent_Development_Framework.md`.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every agent also follows `docs/design/11_Agent_Development_Framework.md`.
 
 **Goal:** Measure today's orientation cost, then:
 - replace per-pane collection with one collector writing a shared SQLite store that Home, Rail, `--snapshot` and Lucy's MCP tools read;
@@ -13,7 +13,7 @@
 
 **Tech Stack:** Python 3.11+ stdlib (sqlite3, plistlib, fcntl, concurrent.futures), PyYAML, tmux, launchd / systemd user units. No new dependencies.
 
-**Spec:** `development_docs/08_Working_State_Design.md` (approved). Read with `10_Architecture.md` and `11_Agent_Development_Framework.md`.
+**Spec:** `docs/design/08_Working_State_Design.md` (approved). Read with `10_Architecture.md` and `11_Agent_Development_Framework.md`.
 
 ## Global Constraints
 - **Python 3.11+.** Entry points call `lucy_python.ensure()` first.
@@ -45,7 +45,7 @@
 **Files:**
 - Create: `lucy_measure.py`
 - Test: `tests/test_lucy_measure.py`
-- Modify: `development_docs/08_Working_State_Design.md` §6 (record the numbers)
+- Modify: `docs/design/08_Working_State_Design.md` §6 (record the numbers)
 
 **Interfaces:**
 - Produces:

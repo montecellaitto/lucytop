@@ -4,15 +4,15 @@ import os
 import re
 import time
 import textwrap
-import lucy_config
-import lucy_metrics as m
-import lucy_services as services
-import lucy_network
-import lucy_docker
-import lucy_apps
-import lazy_terminal
-import lucy_storage as disks
-from lucy_layout import columns, fit, wrap
+import lucytop.core.config as lucy_config
+import lucytop.jobs.metrics as m
+import lucytop.ui.services as services
+import lucytop.ui.network as lucy_network
+import lucytop.ui.docker as lucy_docker
+import lucytop.jobs.apps as lucy_apps
+import lucytop.lazy.terminal as lazy_terminal
+import lucytop.jobs.storage as disks
+from lucytop.core.text import columns, fit, wrap
 
 UI = lucy_config.get("ui")
 PANELS = {name:(p["title"],tuple(lucy_config.resolve(j) for j in p["jobs"])) for name,p in UI["panels"].items()}
@@ -24,7 +24,7 @@ SHORT = [p["short"] for p in UI["panels"].values()]
 def samples_class(viewers):
     """The store-backed reader unless collector.viewers is local (the rollback switch)."""
     if viewers == "store":
-        import lucy_plane
+        import lucytop.plane.readers as lucy_plane
         return lucy_plane.StoreSamples
     return m.Samples
 
@@ -128,10 +128,10 @@ def _tuples(rows):
 
 def snapshot(section, fresh=False, out=None, collect=True):
     """Print the section from the collection plane. `out` receives each line (default print)."""
-    import lucy_plane
+    import lucytop.plane.readers as lucy_plane
     out = out or print
     if section=="connections":
-        import lucy_connections
+        import lucytop.jobs.connections as lucy_connections
         return lucy_connections.snapshot(100, fresh, out, collect)
     # On-demand jobs (the explorer's raw index) are not status: "all" neither shows nor asks for them.
     on_demand = set(lucy_config.get("collector.on_demand") or [])
@@ -160,7 +160,7 @@ def snapshot(section, fresh=False, out=None, collect=True):
                 parts.append(result(job))
             except Exception as exc:
                 parts.append([(job.__name__,str(exc))])
-        import lucy_store
+        import lucytop.plane.store as lucy_store
         rows=lucy_store.joined(parts)  # docker's container records travel with the joined rows
         output=disks.display(rows,120) if section=="storage" else lucy_docker.display(rows,120,True,show_exited=True) if section=="docker" else lucy_network.display(tuple(rows),120)
         for key,value in output:
@@ -943,7 +943,7 @@ def overview(screen,args,read_key,open_view=None):
                     offsets[focus]=next((n for n in reversed(points) if n<offsets[focus]),points[-1])
                 continue
             if key in ("I","i","/","H","h"):
-                import lucy_explorer
+                import lucytop.ui.explorer as lucy_explorer
                 query={0:"pid:",1:"app:",2:"port:",3:"service:",4:"port:",5:"dep:",6:"app:"}[focus]
                 if direct and direct.startswith("pid:"):
                     query,direct=direct,None

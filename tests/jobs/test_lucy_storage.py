@@ -1,15 +1,15 @@
 import time
 import unittest
 from unittest.mock import patch
-import lucy_storage as disks
-import lucy_overview as ui
-import lucy_store
+import lucytop.jobs.storage as disks
+import lucytop.ui.overview as ui
+import lucytop.plane.store as lucy_store
 
 class StorageTests(unittest.TestCase):
     def test_disk_rates_and_reset(self):
         values={("disk0","a"):(0,0,0,0,0,0),("disk4","b"):(10,0,0,0,0,0)}
         after={("disk0","a"):(2**20,2**21,3,2,1,0),("disk4","b"):(0,0,0,0,0,0)}
-        with patch("lucy_metrics.optional",return_value=""),patch.object(disks,"counters",side_effect=[values,after]),patch("time.sleep"),patch("time.monotonic",side_effect=[10,11]):
+        with patch("lucytop.jobs.metrics.optional",return_value=""),patch.object(disks,"counters",side_effect=[values,after]),patch("time.sleep"),patch("time.monotonic",side_effect=[10,11]):
             self.assertEqual(disks.activity(),[("I/O disk0","1.00 · 2.00 · 5 · 1")])
 
     def test_storage_views(self):
@@ -27,6 +27,6 @@ class StorageTests(unittest.TestCase):
             self.assertIn("Example"," ".join(v for _,v in lines))
         job=lambda:rows
         reading=lucy_store.Reading("job",list(rows),time.time(),time.time()+9,None,"collector")
-        with patch.dict(ui.GROUPS,{"storage":(job,)}),patch("lucy_plane.fetch",return_value={job:reading}),patch("builtins.print") as output:
+        with patch.dict(ui.GROUPS,{"storage":(job,)}),patch("lucytop.plane.readers.fetch",return_value={job:reading}),patch("builtins.print") as output:
             ui.snapshot("storage")
             self.assertIn("CAPACITY",str(output.call_args_list))

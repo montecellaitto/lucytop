@@ -9,8 +9,8 @@ import re
 import signal
 from functools import lru_cache
 from pathlib import Path
-from lucy_config import load
-from lucy_layout import wrap
+from lucytop.core.config import load
+from lucytop.core.text import wrap
 
 PURPOSES = load("config/data/services.yaml")["purposes"]
 PROGRAMS = load("config/data/services.yaml")["programs"]

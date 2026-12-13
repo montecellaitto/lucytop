@@ -3,10 +3,10 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
-import lucy_metrics as m
-import lucy_overview as ui
-import lucy_collector
-import lucy_store as store
+import lucytop.jobs.metrics as m
+import lucytop.ui.overview as ui
+import lucytop.plane.collector as lucy_collector
+import lucytop.plane.store as store
 
 
 class OverviewTests(unittest.TestCase):
@@ -186,7 +186,7 @@ class SnapshotPlaneTests(unittest.TestCase):
         self.assertNotIn("stored-cpu", text)
 
     def test_report_has_live_header(self):
-        import lucytop
+        import lucytop.cli as lucytop
         with patch.object(lucytop, "section", return_value=["x"]):
             lines = lucytop.report()
         self.assertRegex(lines[0], r"^Live \u00b7 collected \d\d:\d\d:\d\d$")

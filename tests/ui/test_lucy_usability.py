@@ -2,9 +2,9 @@ import re
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-import lucytop as app
-import lucy_overview as ui
-from lucy_layout import fit, wrap
+import lucytop.cli as app
+import lucytop.ui.overview as ui
+from lucytop.core.text import fit, wrap
 
 
 def button(key, label, short):

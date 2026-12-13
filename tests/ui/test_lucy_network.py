@@ -1,5 +1,5 @@
 import unittest
-import lucy_network as net
+import lucytop.ui.network as net
 
 RAW="""lo0: flags=8049<UP,LOOPBACK> mtu 16384
     inet 127.0.0.1 netmask 0xff000000
@@ -73,7 +73,7 @@ class NetworkTests(unittest.TestCase):
             self.assertTrue(all(len(v)<=width for k,v in lines))
 
     def test_default_mac_and_interface_macs(self):
-        import lucy_metrics as m
+        import lucytop.jobs.metrics as m
         from unittest.mock import patch
         raw=RAW.replace("    inet 192", "    ether aa:bb:cc:dd:ee:11\n    inet 192")
         raw+="\nen7: flags=8863<UP> mtu 1500\n    ether aa:bb:cc:dd:ee:22\n    inet 10.1.2.3\n    status: active"

@@ -10,12 +10,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import lucy_access
-import lucy_config
-import lucy_mcp
-import lucy_store as store
+import lucytop.plane.access as lucy_access
+import lucytop.core.config as lucy_config
+import lucytop.lucy.mcp as lucy_mcp
+import lucytop.plane.store as store
 
-REPO = Path(lucy_access.__file__).resolve().parent
+REPO = Path(lucy_access.__file__).resolve().parents[3]
 
 FAKE = r'''#!{python}
 import json, os, sys, time
@@ -80,7 +80,7 @@ class AccessTests(unittest.TestCase):
         out = lucy_access.on()
         self.assertNotIn("Error", out)
         self.assertEqual(self.calls(), [["mcp", "add", "--scope", "user", "lucytop-plane", "--",
-                                         sys.executable, str(REPO/"lucy_mcp.py"), "--profile", "native"]])
+                                         sys.executable, str(REPO/"src"/"lucytop"/"lucy"/"mcp.py"), "--profile", "native"]])
         data = json.loads(self.settings.read_text())
         self.assertEqual(data["theme"], "dark")
         self.assertEqual(data["permissions"], {"allow": ["Bash(ls)"]})
@@ -206,6 +206,22 @@ class AccessTests(unittest.TestCase):
         self.fake_claude()
         lucy_access.on()
         self.assertNotIn("re-register", lucy_access.on())
+
+    def test_access_status_reports_the_old_path_and_on_moves_it(self):
+        """Registered before the src layout (the lucy_mcp.py shim): status says so, on re-registers at the new path."""
+        self.fake_claude()
+        (self.home/".claude.json").write_text(json.dumps({"mcpServers": {"lucytop-plane": {
+            "type": "stdio", "command": sys.executable, "args": [str(REPO/"lucy_mcp.py"), "--profile", "native"]}}}))
+        status = lucy_access.status()
+        self.assertTrue(status["server"])
+        self.assertIn(str(REPO/"lucy_mcp.py"), status["server_path"])
+        out = lucy_access.on()
+        self.assertIn("registered (user scope) at its new path", out)
+        self.assertEqual(self.calls(), [["mcp", "remove", "--scope", "user", "lucytop-plane"],
+                                        ["mcp", "add", "--scope", "user", "lucytop-plane", "--", *lucy_access.server_argv()]])
+        server = json.loads((self.home/".claude.json").read_text())["mcpServers"]["lucytop-plane"]
+        self.assertEqual(server["args"], [str(REPO/"src"/"lucytop"/"lucy"/"mcp.py"), "--profile", "native"])
+        self.assertNotIn("server_path", lucy_access.status())
 
     def test_access_on_keeps_a_concurrent_settings_change(self):
         """settings.json is read again after the (slow) claude call, so an edit made meanwhile is kept."""

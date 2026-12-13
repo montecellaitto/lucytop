@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 from unittest.mock import patch
-import lazy_catalog as catalog
+import lucytop.lazy.catalog as catalog
 
 
 class CatalogTests(unittest.TestCase):

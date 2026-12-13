@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 from xml.parsers.expat import ExpatError
-from lucy_services import render_tables
+from lucytop.ui.services import render_tables
 
 
 def counters(raw):
@@ -26,7 +26,7 @@ def counters(raw):
 
 
 def activity():
-    from lucy_metrics import optional
+    from lucytop.jobs.metrics import optional
     def sample():
         return counters(optional("ioreg","-r","-c","IOBlockStorageDriver","-l","-d","2"))
     before=sample()
@@ -45,7 +45,7 @@ def activity():
 
 
 def health():
-    from lucy_metrics import optional
+    from lucytop.jobs.metrics import optional
     rows=[]
     for target in ["/System/Volumes/Data","/"]+[str(p) for p in Path("/Volumes").glob("*") if os.path.ismount(p) and not p.is_symlink()]:
         raw=optional("diskutil","info","-plist",target)
@@ -92,7 +92,7 @@ def bundle_sizes():
 
 
 def docker_usage():
-    from lucy_metrics import command
+    from lucytop.jobs.metrics import command
     try:
         raw=command("docker","system","df","--format","{{json .}}",timeout=12)
         rows=[]

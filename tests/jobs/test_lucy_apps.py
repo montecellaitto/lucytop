@@ -1,6 +1,6 @@
 import unittest
-import lucy_apps as apps
-from lucy_metrics import python_task
+import lucytop.jobs.apps as apps
+from lucytop.jobs.metrics import python_task
 
 class AppFamilies(unittest.TestCase):
     def test_lineage(self):
@@ -34,7 +34,7 @@ class AppFamilies(unittest.TestCase):
         self.assertEqual(targets[lines.index(("Runnable","Python http.server"))],("pid","15"))
 
     def test_workloads(self):
-        from lucy_explorer import Index,workload_view
+        from lucytop.ui.explorer import Index,workload_view
         sample=apps.Inventory()
         sample.apps=[dict(name="ChatGPT",pid="1",state="Front")]
         sample.procs={str(i):dict(task="terminal_bridge.py" if i<5 else "lucytop.py",

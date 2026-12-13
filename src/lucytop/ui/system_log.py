@@ -9,11 +9,11 @@ from pathlib import Path
 import stat
 import time
 import textwrap
-import lucy_config
-from lucy_config import load
+import lucytop.core.config as lucy_config
+from lucytop.core.config import load
 
 LOGS = load("config/data/system_logs.yaml")
-from lucy_layout import fit
+from lucytop.core.text import fit
 
 
 def log_roots():
@@ -192,7 +192,7 @@ def detail_lines(item, raw, width):
     seen = f"{item.times} times, first {item.first_time}, last {entry.time}" if item.times>1 else f"at {entry.time}"
     block("Seen", f"{seen} · {item.records} log record{'s' if item.records!=1 else ''}")
     if item.refs:
-        from lucy_log_summary import evidence_label
+        from lucytop.lucy.log_summary import evidence_label
         block("Evidence", evidence_label(item.refs))
         out.append(("label", "Log lines"))
         refs = sorted(item.refs)
@@ -211,7 +211,7 @@ def detail_lines(item, raw, width):
 
 
 from collections import namedtuple
-# The Logs pane (F7) panels, by focus name: owner names (development_docs/12_Nomenclature.md).
+# The Logs pane (F7) panels, by focus name: owner names (docs/design/12_Nomenclature.md).
 PANEL_TITLES = {"State": "Summary state", "Summary": "Live summary", "Raw": "Live stream"}
 
 Boxes = namedtuple("Boxes","state_top list_top summary_end raw_top raw_end")
@@ -312,7 +312,7 @@ def view(screen, read_key, return_focus=None, summarize=False):
     files = FileStream()
     summaries = None
     if summarize:
-        from lucy_log_summary import Summaries
+        from lucytop.lucy.log_summary import Summaries
         summaries = Summaries()
     palette = log_palette() if summaries else {}
     yellow = palette.get(curses.COLOR_YELLOW, 0)
@@ -376,7 +376,7 @@ def view(screen, read_key, return_focus=None, summarize=False):
             items = []
             layout = boxes(height) if summaries else None
             if layout:
-                from lucy_log_summary import attention, fold
+                from lucytop.lucy.log_summary import attention, fold
                 state_top, list_top, summary_end, raw_top, raw_end = layout
                 state_rows = list_top-state_top-2
                 active = attention(summaries.history)
@@ -545,7 +545,7 @@ def view(screen, read_key, return_focus=None, summarize=False):
                     put(raw_top+i+1, line[horizontal:], curses.A_DIM if summaries and focus!="Raw" else 0)
                 if not rows:
                     put(raw_top+1, "No events received." if ended else "Waiting for system events…")
-            from lucy_layout import draw_chips
+            from lucytop.core.text import draw_chips
             gray_ = palette.get("gray", curses.A_DIM)
             def at(y, x, text, style):
                 if 0 <= y < height and 0 <= x < width-1:

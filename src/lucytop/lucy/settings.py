@@ -9,8 +9,8 @@ import time
 
 import yaml
 
-import lucy_config
-import lucy_store
+import lucytop.core.config as lucy_config
+import lucytop.plane.store as lucy_store
 
 MAX_PROMPT_CHARS = 20000
 
@@ -380,18 +380,18 @@ def doc_kind(name):
 
 def spec_layers():
     """The summary spec as Context & Prompts shows it: lucy_summary.layers() (base, yours, effective by its one rule)."""
-    import lucy_summary
+    import lucytop.plane.summary as lucy_summary
     return lucy_summary.layers()
 
 
 def spec_versions():
-    import lucy_summary
+    import lucytop.plane.summary as lucy_summary
     return lucy_summary.versions()
 
 
 def check_spec(target, text):
     """Raise ValueError unless text may replace the summary spec (parse + lucy_summary.validate_spec). Writes nothing."""
-    import lucy_summary
+    import lucytop.plane.summary as lucy_summary
     if target != SPEC_TARGET:
         raise ValueError(f"unknown spec: {target!r} (the summary spec is target {SPEC_TARGET!r})")
     lucy_summary.check_text(text)
@@ -405,14 +405,14 @@ def set_doc(name, text):
     """Save a Context & Prompts entry: the summary spec through lucy_summary.save_spec (validated, versioned), a prompt
     through set_prompt."""
     if doc_kind(name) == "spec":
-        import lucy_summary
+        import lucytop.plane.summary as lucy_summary
         return lucy_summary.save_spec(text)
     return set_prompt(name, text)
 
 
 def reset_doc(name):
     if doc_kind(name) == "spec":
-        import lucy_summary
+        import lucytop.plane.summary as lucy_summary
         return lucy_summary.reset_spec()
     return reset_prompt(name)
 

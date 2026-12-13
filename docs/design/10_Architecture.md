@@ -129,7 +129,7 @@ Modules added in stage 2: `lucy_summary.py` builds the state summary (spec, core
 | `config/lucy_runbook.md` | Operating book for the operator role |
 | `<data_dir>/state.sqlite3` | State, activity, memories, versions, usage |
 | `<data_dir>/knowledge/` | `context/*.md`, `recipes/*.yaml`, `prompts/*.md` overlays, `summary_spec.yaml` |
-| `development_docs/` | PRD-derived docs, design 08, this file, the agent framework, plans |
+| `docs/design/` | PRD-derived docs, design 08, this file, the agent framework, plans |
 
 ## 8. Build order
 

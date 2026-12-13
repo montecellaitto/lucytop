@@ -3,10 +3,10 @@ import time
 
 import pytest
 
-import lucy_config
-import lucy_drafts
-import lucy_settings
-import lucy_store
+import lucytop.core.config as lucy_config
+import lucytop.lucy.drafts as lucy_drafts
+import lucytop.lucy.settings as lucy_settings
+import lucytop.plane.store as lucy_store
 
 
 @pytest.fixture(autouse=True)
@@ -49,7 +49,7 @@ def test_create_prompt_draft_validates_placeholders():
 
 
 def test_propose_refuses_denied():
-    import lucy_mcp
+    import lucytop.lucy.mcp as lucy_mcp
     out = lucy_mcp.propose("setting", "lucytop.yaml:paths.data_dir", "/tmp/x", "move data")
     assert out.startswith("Error") and "security" in out
     text = lucy_settings.file_text("lucytop.yaml").replace("label: io.lucytop.collector", "label: evil")
@@ -62,7 +62,7 @@ def test_propose_refuses_denied():
 
 
 def test_propose_refuses_unknown_target():
-    import lucy_mcp
+    import lucytop.lucy.mcp as lucy_mcp
     for kind, target, text in (("prompt", "no_such_prompt", "x"), ("prompt", "../evil", "x"),
                                ("setting", "lucytop.yaml:collector.no_such", "1"), ("setting", "nope.yaml:a", "1"),
                                ("file", "nope.yaml", "a: 1"), ("spec", "x", "y")):
@@ -158,8 +158,8 @@ def test_draft_caps():
 
 
 def test_propose_allowed_setting_not():
-    import lucy_mcp
-    import lucy_panes
+    import lucytop.lucy.mcp as lucy_mcp
+    import lucytop.lucy.panes as lucy_panes
     assert "mcp__lucytop__propose" in lucy_panes.ALLOWED and "mcp__lucytop__drafts" in lucy_panes.ALLOWED
     assert "mcp__lucytop__setting" not in lucy_panes.ALLOWED
     assert lucy_mcp.propose in lucy_mcp.TOOLS and lucy_mcp.drafts in lucy_mcp.TOOLS
@@ -169,7 +169,7 @@ SECRET = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd"
 
 
 def test_propose_refuses_secret():
-    import lucy_mcp
+    import lucytop.lucy.mcp as lucy_mcp
     base = lucy_config.prompt_layers("lazy_agent")["base"]
     out = lucy_mcp.propose("prompt", "lazy_agent", base + f"\nUse key {SECRET}", "add key")
     assert out.startswith("Error") and "secret" in out
@@ -232,7 +232,7 @@ def test_read_skips_a_draft_whose_id_does_not_match_its_file():
 
 # ---- current(): the effective text Lucy drafts against (read-only, masked, same targets as propose)
 def test_current_returns_the_override():
-    import lucy_mcp
+    import lucytop.lucy.mcp as lucy_mcp
     base = lucy_config.prompt_layers("lazy_agent")["base"]
     out = lucy_mcp.current("prompt", "lazy_agent")
     assert out.splitlines()[0] == "prompt lazy_agent (effective; your override wins)" and base in out
@@ -246,7 +246,7 @@ def test_current_returns_the_override():
 
 
 def test_current_masks_a_secret():
-    import lucy_mcp
+    import lucytop.lucy.mcp as lucy_mcp
     path = lucy_config.data_dir()/"prompts"/"lazy_agent.md"
     base = lucy_config.prompt_layers("lazy_agent")["base"]
     lucy_config.write_private(path, lucy_config.prompt_file_text(base + f"\nkey {SECRET}"))
@@ -256,7 +256,7 @@ def test_current_masks_a_secret():
 
 
 def test_current_refuses_bad_targets():
-    import lucy_mcp
+    import lucytop.lucy.mcp as lucy_mcp
     for kind, target in (("prompt", "../evil"), ("prompt", "no_such_prompt"), ("file", "../lucy_panes.py"),
                          ("file", "schema.yaml"), ("file", "/etc/passwd"), ("setting", "nope.yaml:a"),
                          ("setting", "lucytop.yaml:paths.data_dir"), ("setting", "../x:a"), ("spec", "x"), ("prompt", "")):
@@ -265,8 +265,8 @@ def test_current_refuses_bad_targets():
 
 
 def test_current_is_allowed():
-    import lucy_mcp
-    import lucy_panes
+    import lucytop.lucy.mcp as lucy_mcp
+    import lucytop.lucy.panes as lucy_panes
     assert lucy_mcp.current in lucy_mcp.TOOLS and "mcp__lucytop__current" in lucy_panes.ALLOWED
 
 
@@ -287,8 +287,8 @@ def test_decided_reports_when_decided():
 
 
 def test_spec_draft_applies_through_save_spec():
-    import lucy_mcp
-    import lucy_summary
+    import lucytop.lucy.mcp as lucy_mcp
+    import lucytop.plane.summary as lucy_summary
     base = lucy_summary.SPEC.read_text()
     mine = base.replace("max_rows: 8,  max_chars: 500}", "max_rows: 7,  max_chars: 500}", 1)
     assert "spec" in lucy_drafts.KINDS

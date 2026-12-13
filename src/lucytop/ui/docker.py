@@ -3,8 +3,8 @@ import json
 import re
 import subprocess
 from collections import Counter
-from lucy_services import render_tables, LinkedLine
-from lucy_layout import wrap
+from lucytop.ui.services import render_tables, LinkedLine
+from lucytop.core.text import wrap
 
 ERRORS=(OSError,RuntimeError,subprocess.TimeoutExpired,ValueError,KeyError,TypeError)
 # Only request the fields displayed. Never collect environment variables or health logs.
@@ -61,7 +61,7 @@ def collect(command):
             rows.append(("Stats error",str(exc)))
     rows.append(("Containers",str(len(records))))
     # History sees stable facts, one row per container keyed by name; the full record (stats included) is .records.
-    from lucy_store import Records
+    from lucytop.plane.store import Records
     shown=[("Container · "+r["name"],condition(r)+" · "+r["image"]) for r in sorted(records.values(),key=lambda r:r["name"])]
     return Records(rows+shown,list(records.values()))
 

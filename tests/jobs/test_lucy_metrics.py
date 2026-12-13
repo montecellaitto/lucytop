@@ -2,7 +2,7 @@ import subprocess
 import time
 from unittest.mock import patch
 
-import lucy_metrics as m
+import lucytop.jobs.metrics as m
 
 
 def fake_config(tools=None):
@@ -12,8 +12,8 @@ def fake_config(tools=None):
 
 def test_toolchains_reports_found_tools_only():
     which = lambda n: "/usr/bin/python3" if n == "python3" else None
-    with patch("lucy_metrics._tool_data", return_value=fake_config()), patch("shutil.which", side_effect=which), \
-            patch("lucy_metrics.command", return_value="Python 3.12.1") as cmd:
+    with patch("lucytop.jobs.metrics._tool_data", return_value=fake_config()), patch("shutil.which", side_effect=which), \
+            patch("lucytop.jobs.metrics.command", return_value="Python 3.12.1") as cmd:
         rows = m.toolchains()
     assert rows[0] == ("python3", "Python 3.12.1 · /usr/bin/python3")
     assert [r[0] for r in rows] == ["python3", "PATH"]
@@ -24,8 +24,8 @@ def test_toolchains_reports_found_tools_only():
 def test_toolchains_bounded():
     def hang(*a, **k):
         raise subprocess.TimeoutExpired(a, 1)
-    with patch("lucy_metrics._tool_data", return_value=fake_config()), patch("shutil.which", return_value="/x/python3"), \
-            patch("lucy_metrics.command", side_effect=hang):
+    with patch("lucytop.jobs.metrics._tool_data", return_value=fake_config()), patch("shutil.which", return_value="/x/python3"), \
+            patch("lucytop.jobs.metrics.command", side_effect=hang):
         assert m.toolchains()[0] == ("python3", "(no version) · /x/python3")
 
 
@@ -44,13 +44,13 @@ def test_projects_dedupes_worktrees(tmp_path):
         if "status" in a:
             return " M a\n?? b"
         return str(now - 7200)
-    with patch("lucy_metrics._tool_data", return_value=fake_config()), patch("lucy_metrics.optional", side_effect=fake), \
+    with patch("lucytop.jobs.metrics._tool_data", return_value=fake_config()), patch("lucytop.jobs.metrics.optional", side_effect=fake), \
             patch("os.path.expanduser", return_value=home):
         assert m.projects() == [("~/repo", "main · 2 changed · last commit 2h ago")]
 
 
 def test_jobs_registered_as_state_jobs():
-    import lucy_config
+    import lucytop.core.config as lucy_config
     assert m.JOBS[m.toolchains] == 3600 and m.JOBS[m.projects] == 300
     metric = lucy_config.get("collector.metric") or []
     assert "toolchains" not in metric and "projects" not in metric
@@ -58,7 +58,7 @@ def test_jobs_registered_as_state_jobs():
 
 
 def test_toolchains_falls_back_to_stderr_and_drops_nvm():
-    import lucy_config
+    import lucytop.core.config as lucy_config
     names = [t["name"] for t in lucy_config.load("config/data/toolchains.yaml")["tools"]]
     assert "nvm" not in names
     err = subprocess.CompletedProcess(["java"], 0, stdout="", stderr='openjdk version "21"\nmore\n')
@@ -79,7 +79,7 @@ def test_projects_scan_stops_at_budget(tmp_path):
         time.sleep(0.3)
         return ""
     start = time.monotonic()
-    with patch("lucy_metrics._tool_data", return_value=data), patch("lucy_metrics.optional", side_effect=slow):
+    with patch("lucytop.jobs.metrics._tool_data", return_value=data), patch("lucytop.jobs.metrics.optional", side_effect=slow):
         rows = m.projects()
     assert time.monotonic() - start < 3
     assert rows[-1][0] == "…" and "scan stopped after 1s" in rows[-1][1] and "dirs not checked" in rows[-1][1]

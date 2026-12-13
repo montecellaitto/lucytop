@@ -1,7 +1,7 @@
 import re
 import unittest
 from unittest.mock import patch
-import lazy_header
+import lucytop.lazy.header as lazy_header
 
 
 class HeaderTests(unittest.TestCase):

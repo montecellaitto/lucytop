@@ -5,9 +5,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-import lucy_apps
-import lucy_metrics
-import lucy_store as store
+import lucytop.jobs.apps as lucy_apps
+import lucytop.jobs.metrics as lucy_metrics
+import lucytop.plane.store as store
 
 
 TABLES = """meta hosts latest history changes metrics demand heartbeat cursors journal episodes memories
@@ -159,7 +159,7 @@ class StoreTests(unittest.TestCase):
                 other.close()
 
     def test_every_connection_wal_and_busy_timeout(self):
-        import lucy_config
+        import lucytop.core.config as lucy_config
         with store.connect():
             pass
         with store.connect() as db:
@@ -168,7 +168,7 @@ class StoreTests(unittest.TestCase):
 
     def test_locked_db_not_renamed(self):
         import sqlite3
-        import lucy_config
+        import lucytop.core.config as lucy_config
         store.path().parent.mkdir(mode=0o700, parents=True)  # a store not yet initialised, so opening must write
         real = lucy_config.get
         holder = sqlite3.connect(store.path(), isolation_level=None)
@@ -213,7 +213,7 @@ class HistoryTests(unittest.TestCase):
 
     def settings(self, **values):
         """Override history.* keys for one test."""
-        import lucy_config
+        import lucytop.core.config as lucy_config
         real = lucy_config.get
         p = patch.object(lucy_config, "get", lambda k, *a: values[k[8:]] if k.startswith("history.") and k[8:] in values else real(k, *a))
         p.start()
@@ -336,7 +336,7 @@ class HistoryTests(unittest.TestCase):
             other.close()
 
     def test_rollup_flushes_closed_minutes(self):
-        from lucy_collector import Rollup
+        from lucytop.plane.collector import Rollup
         db, r = self.db, Rollup()
         r.add("cpu", [("CPU", "10%")], 60.0)
         r.add("cpu", [("CPU", "30%"), ("Load", "n/a")], 90.0)
@@ -378,7 +378,7 @@ class HistoryTests(unittest.TestCase):
 
     def test_one_service_going_inactive_is_one_change(self):
         """The review's reproduction: 100 launchd services, one goes inactive -> one change, not ~50."""
-        import lucy_metrics
+        import lucytop.jobs.metrics as lucy_metrics
         def listing(down=()):
             lines = [f"\t{'-' if i % 2 or i in down else 500+i}\t0\tcom.a.{i:03}" for i in range(100)]
             return "services = {\n"+"\n".join(lines)+"\n}\n"
@@ -409,7 +409,7 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(store.write(db, "h", "j", [("Data", "12 used · 1 free · 200 total"), ("Name", "x")], 15, kind="state"), 1)
 
     def test_shipped_volatile_declarations(self):
-        import lucy_config
+        import lucytop.core.config as lucy_config
         volatile = lucy_config.get("history.volatile")
         self.assertTrue({"Files", "Available"} <= set(volatile["volumes"]))
         self.assertIn("storage", volatile)
@@ -437,7 +437,7 @@ class HistoryTests(unittest.TestCase):
                          [["System jobs", "3"]])
 
     def test_docker_stats_only_difference_writes_nothing(self):
-        import lucy_docker
+        import lucytop.ui.docker as lucy_docker
         cid = "a"*64
         def sample(cpu):
             def command(*args, **kw):
@@ -476,7 +476,7 @@ class RetentionBudgetTests(unittest.TestCase):
 
     def cfg(self, **values):
         """Override dotted keys (history__full_hours -> history.full_hours) for one test."""
-        import lucy_config
+        import lucytop.core.config as lucy_config
         values = {k.replace("__", "."): v for k, v in values.items()}
         real = lucy_config.get
         p = patch.object(lucy_config, "get", lambda k, *a: values[k] if k in values else real(k, *a))
@@ -500,7 +500,7 @@ class RetentionBudgetTests(unittest.TestCase):
         self.assertEqual(store.write(self.db, "h", "jj", [("A", "6"), ("B", "x")], 30, kind="state"), 1)
 
     def test_latest_only_ships_for_system_jobs_and_interface_details(self):
-        import lucy_config
+        import lucytop.core.config as lucy_config
         self.assertEqual(set(lucy_config.get("history.latest_only")), {"system_jobs", "interface_details"})
 
     def test_history_thinning_tiers(self):
@@ -527,7 +527,7 @@ class RetentionBudgetTests(unittest.TestCase):
         self.assertEqual(self.count("SELECT COUNT(*) FROM history"), before)
 
     def test_metrics_fold_minute_to_hourly_to_daily(self):
-        import lucy_plane
+        import lucytop.plane.readers as lucy_plane
         self.cfg(history__metrics_minute_days=2, history__metrics_hourly_days=30, history__metrics_daily_days=365)
         now, host = self.NOW, store.local_host()
         m = int(now//60)

@@ -9,11 +9,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-import lucy_config
-import lucy_store as store
-from lazy_baseline import private
+import lucytop.core.config as lucy_config
+import lucytop.plane.store as store
+from lucytop.lazy.baseline import private
 
-REPO = Path(__file__).resolve().parent
+REPO = Path(__file__).resolve().parents[3]   # the checkout: the plist runs its root lucytop.py
 
 
 def label():

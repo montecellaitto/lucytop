@@ -16,8 +16,8 @@ import sys
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-import lucy_config
-from lucy_layout import fit, wrap
+import lucytop.core.config as lucy_config
+from lucytop.core.text import fit, wrap
 
 CONF = lucy_config.load("config/data/connections.yaml")
 GROUPS = tuple(CONF["groups"])
@@ -27,7 +27,7 @@ TAILSCALE_APP = CONF["tailscale_app"]
 
 
 def read(*args, timeout=5, env=None):
-    from lucy_metrics import command
+    from lucytop.jobs.metrics import command
     return command(*args, timeout=timeout, env=env)
 
 
@@ -70,7 +70,7 @@ def wifi_rows(ports, power, summary):
 
 def wired_rows(ports, ifconfig):
     """Ethernet, Thunderbolt and USB network adapters. Wi-Fi has its own group."""
-    from lucy_network import interfaces
+    from lucytop.ui.network import interfaces
     devices,addresses,_=interfaces(ifconfig,"".join(f"Hardware Port: {t}\nDevice: {d}\n" for d,t in ports.items()),"")
     ips={}
     for name,family,ip,prefix,*_ in addresses:
@@ -251,17 +251,17 @@ def thunderbolt_rows(data):
 
 def sensor_helper():
     """Path of the compiled LucySensors.swift helper (macOS), built once per source change; None if unavailable."""
-    from pathlib import Path
+    import lucytop.core.config as lucy_config
     if not hasattr(sensor_helper,"path"):
-        source=Path(__file__).with_name("LucySensors.swift")
-        cache=Path(__file__).parent/"__pycache__"
+        source=lucy_config.NATIVE/"LucySensors.swift"
+        cache=lucy_config.bin_dir()
         target=cache/f"lucy-sensors-{int(source.stat().st_mtime)}" if source.exists() else None
         sensor_helper.path=None
         if target and target.exists():
             sensor_helper.path=str(target)
         elif target and shutil.which("swiftc"):
             try:
-                cache.mkdir(exist_ok=True)
+                cache.mkdir(mode=0o700,parents=True,exist_ok=True)
                 read("swiftc","-module-cache-path",str(cache/"swift-modules"),str(source),"-o",str(target),timeout=90)
                 sensor_helper.path=str(target)
             except (RuntimeError,OSError,subprocess.TimeoutExpired):
@@ -369,7 +369,7 @@ def sensor_rows(data, names):
 
 def sensors_probe(platform=None):
     """Rows for the sensor groups, or None when this system offers no way to read them (Audio then stays)."""
-    from lucy_metrics import optional
+    from lucytop.jobs.metrics import optional
     platform=platform or sys.platform
     if platform=="darwin":
         helper=sensor_helper()
@@ -592,7 +592,7 @@ def program(command, path):
 def traffic(state):
     """Collect outbound sockets and byte counters; `state` keeps the previous counters."""
     conns=outbound(read("lsof","-nP","-iTCP","-sTCP:ESTABLISHED","-iUDP","-FpcnP"))
-    from lucy_metrics import optional
+    from lucytop.jobs.metrics import optional
     counters=nettop_bytes(optional("nettop","-P","-L","1","-n","-x","-J","bytes_in,bytes_out"))
     if any(re.fullmatch(r"\d+(\.\d+)+",cmd) for cmd,_ in conns.values()):
         paths=dict(line.strip().split(None,1) for line in optional("ps","-axo","pid=,comm=").splitlines() if len(line.split(None,1))==2)
@@ -650,7 +650,7 @@ def collect(state=None, slow_every=CONF["refresh"]["slow_every"]):
             raw,names=base["ifconfig"].result(),base["ports"].result()
             if kind=="Wi-Fi":
                 device=next((d for d,t in names.items() if t in ("Wi-Fi","AirPort")),"en0")
-                from lucy_metrics import optional
+                from lucytop.jobs.metrics import optional
                 return wifi_rows(names,optional("networksetup","-getairportpower",device),optional("ipconfig","getsummary",device))
             if kind=="Wired":
                 return wired_rows(names,raw)
@@ -724,7 +724,7 @@ def summary_rows(found):
 def connections():
     """The collector's `connections` state job: one collect() with the module state, so outbound rates and the slow
     groups' cadence persist inside the collector. Rows are summary_rows(); `.records` keeps the full rows."""
-    from lucy_store import Records
+    from lucytop.plane.store import Records
     found=collect(_STATE)
     return Records(summary_rows(found),[list(r) for r in found])
 
@@ -914,7 +914,7 @@ def sockets(lsof):
 
 
 def process_details(pid):
-    from lucy_metrics import optional
+    from lucytop.jobs.metrics import optional
     info=optional("ps","-o","ppid=,user=,etime=,%cpu=,rss=,comm=","-p",str(pid)).split(None,5)
     if len(info)<6:
         return [("Process",f"{pid} has exited")]
@@ -936,7 +936,7 @@ def process_details(pid):
 
 def details(row):
     """[(label, value)] for the details panel, read fresh from the system."""
-    from lucy_metrics import optional
+    from lucytop.jobs.metrics import optional
     group,name,state,detail=row
     found=[("Group",group),("Name",name.strip()),("State",state)]
     found+=[("",part) for part in detail.split(" · ") if part]
@@ -965,7 +965,7 @@ def live_state(row):
     """The row's state read now with the same probes the collector uses; None when it is gone."""
     group,name=row[0],row[1].strip()
     if group=="Wi-Fi":
-        from lucy_metrics import optional
+        from lucytop.jobs.metrics import optional
         power=optional("networksetup","-getairportpower",name)
         if not re.search(r":\s*(On|Off)\b",power):
             return None  # the probe failed: unknown counts as changed
@@ -1004,7 +1004,7 @@ def actions(row):
         def signal_(sig,word):
             def run():
                 import signal
-                from lucy_metrics import optional
+                from lucytop.jobs.metrics import optional
                 base=optional("ps","-o","comm=","-p",str(pid)).strip().rsplit("/",1)[-1].lower()
                 shown=PID.sub("",name).strip().lower()
                 first=(shown.split() or [""])[0]
@@ -1046,7 +1046,7 @@ def stored(rows):
 def snapshot(width=100, fresh=False, out=None, collect=True):
     """Print the stored connections reading with an "As of" line. Reads the store (lucy_plane.fetch), never probes
     here beside a live collector."""
-    import lucy_plane
+    import lucytop.plane.readers as lucy_plane
     out=out or print
     got=lucy_plane.fetch([connections],fresh=fresh,collect=collect).get(connections)
     if got is None:
@@ -1181,7 +1181,7 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
         pass
     screen.keypad(False)
     screen.timeout(200)
-    import lucy_plane
+    import lucytop.plane.readers as lucy_plane
     samples=lucy_plane.StoreSamples([connections],reader="connections") if samples is None else samples
     side=ThreadPoolExecutor(max_workers=2)  # details and actions, never blocking the sample loop
     seen=None              # the stored reading last shown (its rows object)
@@ -1347,7 +1347,7 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
                         paint(split+1+i,x,n,palette.get(accent,0))
                 if message:
                     put(height-2,message,palette.get("bad" if message.startswith("✗") else "good",0)|curses.A_BOLD)
-            from lucy_layout import draw_chips
+            from lucytop.core.text import draw_chips
             danger={"t","k"}
             def key_style(action):
                 return chip("bad" if action in danger or action=="y" else "idle" if action in ("w","v","u") else "heading")

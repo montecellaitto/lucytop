@@ -3,7 +3,7 @@ import unittest
 import pytest
 from unittest.mock import patch
 from subprocess import CompletedProcess
-import lucytop as app
+import lucytop.cli as app
 
 
 class MainPageTests(unittest.TestCase):
@@ -125,7 +125,7 @@ class MainPageTests(unittest.TestCase):
         self.assertEqual(respawns["%1"][-2:],("--overview","--main-pane"))
         self.assertEqual(respawns["%5"][-1],"--rail")
         self.assertEqual(respawns["%4"][-7:],("-t","%4","/usr/bin/env","LUCY_DASHBOARD=1",app.sys.executable,
-                                               app.os.path.abspath(app.__file__),"--lazy"))
+                                               app.LAUNCHER,"--lazy"))
         self.assertEqual(respawns["%2"][-1],"--connections-pane")
         self.assertIn(("set-option","-t","main","@lucy_C","%6"),calls)
         split=next(a for a in calls if a[0]=="split-window")
@@ -340,12 +340,12 @@ class EnsureCollectorTests(unittest.TestCase):
         return self.windows if args[0]=="list-windows" else ""
 
     def beat(self,scope):
-        import lucy_store as store
+        import lucytop.plane.store as store
         with store.connect() as db:
             store.beat(db,store.local_host(),1,scope)
 
     def test_ensure_collector_prefers_running(self):
-        import lucy_service
+        import lucytop.plane.service as lucy_service
         self.beat("service")
         with patch.object(lucy_service,"install") as install:
             self.assertEqual(app.ensure_collector(self.call),"running")
@@ -353,13 +353,13 @@ class EnsureCollectorTests(unittest.TestCase):
         self.assertFalse(any(a[0]=="new-window" for a in self.calls))
 
     def test_interactive_heartbeat_alone_is_not_running(self):
-        import lucy_service
+        import lucytop.plane.service as lucy_service
         lucy_service.set_disabled(True)
         self.beat("interactive")
         self.assertEqual(app.ensure_collector(self.call),"window")
 
     def test_ensure_collector_installs_service(self):
-        import lucy_service
+        import lucytop.plane.service as lucy_service
         with patch.object(lucy_service,"install",return_value="Installed x") as install, \
              patch.object(lucy_service,"status",return_value={"installed":False}):
             self.assertEqual(app.ensure_collector(self.call),"service")
@@ -372,7 +372,7 @@ class EnsureCollectorTests(unittest.TestCase):
 
     def test_installed_but_not_loaded_service_is_reinstalled(self):
         """A plist on disk is not a working service: after a failed bootstrap or a manual bootout it is bootstrapped again."""
-        import lucy_service
+        import lucytop.plane.service as lucy_service
         down={"installed":True,"loaded":False}
         with patch.object(lucy_service,"install",return_value="Installed x") as install, \
              patch.object(lucy_service,"status",return_value=down):
@@ -386,7 +386,7 @@ class EnsureCollectorTests(unittest.TestCase):
 
     def test_timed_out_launchctl_is_unknown_never_a_reinstall(self):
         """A hung launchctl print is not "not loaded": reinstalling would restart a working service."""
-        import lucy_service
+        import lucytop.plane.service as lucy_service
         unknown={"installed":True,"loaded":False,"unknown":True}
         with patch.object(lucy_service,"install") as install, patch.object(lucy_service,"status",return_value=unknown):
             self.assertEqual(app.ensure_collector(self.call),"window")   # nobody beats: the window keeps one alive
@@ -403,7 +403,7 @@ class EnsureCollectorTests(unittest.TestCase):
         self.assertFalse(any(a[0] in ("new-window","respawn-window") for a in self.calls))
 
     def test_status_marks_a_timed_out_call_unknown(self):
-        import subprocess, lucy_service
+        import subprocess, lucytop.plane.service as lucy_service
         def hang(cmd,**kw):
             raise subprocess.TimeoutExpired(cmd,kw.get("timeout"))
         with patch.object(lucy_service.subprocess,"run",hang):
@@ -417,7 +417,7 @@ class EnsureCollectorTests(unittest.TestCase):
         self.assertTrue(ok["loaded"])
 
     def test_failed_install_falls_back_to_window(self):
-        import lucy_service
+        import lucytop.plane.service as lucy_service
         with patch.object(lucy_service,"install",return_value="Failed: wrote x but launchctl bootstrap failed") as install, \
              patch.object(lucy_service,"status",return_value={"installed":False}):
             self.assertEqual(app.ensure_collector(self.call),"window")
@@ -426,7 +426,7 @@ class EnsureCollectorTests(unittest.TestCase):
         self.assertEqual(made,[("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector",*lucy_service.argv("all"))])
 
     def test_ensure_collector_window_when_disabled(self):
-        import lucy_service
+        import lucytop.plane.service as lucy_service
         lucy_service.set_disabled(True)
         with patch.object(lucy_service,"install") as install:
             self.assertEqual(app.ensure_collector(self.call),"window")
@@ -442,7 +442,7 @@ class EnsureCollectorTests(unittest.TestCase):
         install.assert_not_called()
 
     def test_interactive_window_with_service(self):
-        import lucy_service
+        import lucytop.plane.service as lucy_service
         with patch.object(app.lucy_config,"get",lambda key,*a: ["workloads"] if key=="collector.interactive" else ORIG_GET(key,*a)), \
              patch.object(lucy_service,"status",return_value={"installed":True,"loaded":True}):
             self.assertEqual(app.ensure_collector(self.call),"service")
@@ -450,7 +450,7 @@ class EnsureCollectorTests(unittest.TestCase):
         self.assertEqual(made,[("new-window","-d","-P","-F","#{window_id}","-t","main:","-n","collector-interactive",*lucy_service.argv("interactive"))])
 
     def test_scratch_socket_without_test_label_never_installs(self):
-        import os, lucy_service
+        import os, lucytop.plane.service as lucy_service
         os.environ.pop("LUCYTOP_COLLECTOR_LABEL",None)
         with patch.dict(os.environ,LUCYTOP_SOCKET="lucyscratch"), patch.object(lucy_service,"install") as install, \
              patch.object(lucy_service,"status",return_value={"installed":False}):
@@ -467,7 +467,7 @@ class EnsureCollectorTests(unittest.TestCase):
     def test_lucytop_import_skips_the_control_panes(self):
         """--resize-main and every other start import lucytop; the Control panes (curses, settings, store) load lazily."""
         import os, subprocess, sys
-        got=subprocess.run([sys.executable,"-c","import sys,lucytop;print('lucy_control' in sys.modules)"],cwd=app.REPO,
+        got=subprocess.run([sys.executable,"-c","import sys,lucytop.cli;print('lucytop.ui.control' in sys.modules)"],cwd=app.REPO,
                            capture_output=True,text=True,timeout=30,env=dict(os.environ))
         self.assertEqual(got.stdout.strip(),"False",got.stderr)
 
@@ -832,7 +832,7 @@ class ControlViewTests(unittest.TestCase):
         pass
 
     def drive(self,keys,back):
-        import lucy_control
+        import lucytop.ui.control as lucy_control
         it=iter(keys)
         def read(screen):
             try:
@@ -846,7 +846,7 @@ class ControlViewTests(unittest.TestCase):
         return screen
 
     def test_view_draws_title_and_keeps_running_on_back(self):
-        import lucy_control
+        import lucytop.ui.control as lucy_control
         back=[]
         screen=self.drive([lucy_control.curses.KEY_RESIZE,"x","q","\x1b",lucy_control.curses.KEY_F2],lambda:back.append(1))
         self.assertTrue(any("Settings" in t for t in screen.text))
@@ -854,7 +854,7 @@ class ControlViewTests(unittest.TestCase):
         self.assertEqual(back,[1,1,1])
 
     def test_view_redraws_only_on_key_or_resize(self):
-        import lucy_control
+        import lucytop.ui.control as lucy_control
         import curses
         screen=self.drive([curses.error(),None,curses.error(),"x"],None) if False else None
         class Quiet(lucy_control.Control):

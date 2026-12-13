@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from lazy_route import decide
+from lucytop.lazy.route import decide
 
 
 class RouteTests(unittest.TestCase):

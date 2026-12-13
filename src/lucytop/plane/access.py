@@ -1,6 +1,6 @@
 """--claude-access on|off|status: opt-in read-only access to LucyTop's state for plain Claude Code sessions.
 
-`on` registers the read-only MCP profile (`lucy_mcp.py --profile native`: brief, summary, changes) as the user-scoped
+`on` registers the read-only MCP profile (`src/lucytop/lucy/mcp.py --profile native`: brief, summary, changes) as the user-scoped
 server `lucytop-plane`, and adds one SessionStart hook that prints the core summary. LucyTop's hook is recognised by
 its exact command (no extra keys: Claude Code validates settings.json). `off` removes only what `on` added.
 The settings path is resolved from HOME at call time; every `claude` call is bounded by collector.call_timeout."""
@@ -13,7 +13,8 @@ import tempfile
 from pathlib import Path
 
 NAME = "lucytop-plane"
-REPO = Path(__file__).resolve().parent
+REPO = Path(__file__).resolve().parents[3]   # the checkout (src/lucytop/plane/access.py)
+OLD_SERVER = REPO/"lucy_mcp.py"   # the pre-src path, a shim until Stage 3: `status` reports it, `on` re-registers
 NOT_FOUND = "Claude Code CLI not found; nothing changed"
 
 
@@ -26,7 +27,7 @@ def hook_command():
 
 
 def server_argv():
-    return [sys.executable, str(REPO/"lucy_mcp.py"), "--profile", "native"]
+    return [sys.executable, str(REPO/"src"/"lucytop"/"lucy"/"mcp.py"), "--profile", "native"]
 
 
 def _cli():
@@ -35,7 +36,7 @@ def _cli():
 
 def _claude(cli, *args):
     """(ok, text) of a bounded `claude` call; a timeout is (False, '... timed out ...')."""
-    import lucy_service
+    import lucytop.plane.service as lucy_service
     try:
         got = lucy_service.timed_run([cli, *args], capture_output=True, text=True, errors="replace")
     except OSError as exc:
@@ -54,6 +55,12 @@ def _server():
     servers = data.get("mcpServers") if isinstance(data, dict) else None
     entry = servers.get(NAME) if isinstance(servers, dict) else None
     return entry if isinstance(entry, dict) else ({} if entry is not None else None)
+
+
+def _old_path(entry):
+    """Our server registered at this checkout's pre-src path (the lucy_mcp.py shim)."""
+    args = entry.get("args") if isinstance(entry.get("args"), list) else []
+    return bool(args) and args[0] == str(OLD_SERVER)
 
 
 def _registered():
@@ -129,7 +136,9 @@ def status():
         hook = _has_hook(_load()[0])
     except ValueError:
         hook = False
-    return {"cli": bool(_cli()), "server": _registered(), "hook": hook}
+    entry = _server()
+    old = {"server_path": f"old ({OLD_SERVER}); run --claude-access on to move it"} if entry and _old_path(entry) else {}
+    return {"cli": bool(_cli()), "server": entry is not None, "hook": hook, **old}
 
 
 def on():
@@ -145,6 +154,12 @@ def on():
     except OSError as exc:
         return f"Error: {exc}; nothing changed"
     entry = _server()
+    moved = ""
+    if entry and _old_path(entry):
+        ok, text = _claude(cli, "mcp", "remove", "--scope", "user", NAME)
+        if not ok:
+            return f"Error: {text or 'claude mcp remove failed'}"
+        entry, moved = None, " at its new path"
     if entry is not None:
         server = f"MCP server {NAME} already registered"
         if not _same_command(entry):
@@ -153,7 +168,7 @@ def on():
         ok, text = _claude(cli, "mcp", "add", "--scope", "user", NAME, "--", *server_argv())
         if not ok and "already exists" not in text:
             return f"Error: {text or 'claude mcp add failed'}"
-        server = f"MCP server {NAME} {'registered (user scope)' if ok else 'already registered'}"
+        server = f"MCP server {NAME} {'registered (user scope)' if ok else 'already registered'}{moved}"
     try:
         data, existed = _load()  # again: settings.json may have changed during the claude call
     except ValueError as exc:

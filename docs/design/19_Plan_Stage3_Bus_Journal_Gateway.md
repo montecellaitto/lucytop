@@ -1,6 +1,6 @@
 # Event Bus, Activity Journal and LLM Gateway (Stage 3, part 1) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every agent also follows `development_docs/11_Agent_Development_Framework.md`.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every agent also follows `docs/design/11_Agent_Development_Framework.md`.
 
 **Goal:** One timeline records what the dashboard, Lazy, Lucy Claude and the collector did, grouped into episodes. A local event bus delivers every event live, without polling. Every LLM call goes through one gateway (`lucy_llm.py`) that picks the provider and model from a profile, falls back when a provider is unavailable, and records usage. Lucy Control shows and manages all three.
 
@@ -19,23 +19,23 @@
 
 **Architecture:**
 - **Journal** (`lucy_journal.py`): one masked, size-capped row per entry in the existing `journal` table, grouped into `episodes`. UI processes write through a bounded background queue, so recording never blocks a pane or the Lazy relay. An episode is keyed by a request id (Lazy's `trace.rid`, a Lucy pane's turn) or, with no key, by a time gap. Ending an episode publishes `episode.ended`.
-- **Event bus** (`lucy_bus.py`): the `events` outbox stays the record. Any process may still `lucy_store.publish`. The collector's bus server tails the outbox and pushes matching events to subscribers over `<data_dir>/bus.sock`. With no server, a subscriber polls the outbox instead, and it resumes by event id with no loss and no duplicates. A subscription is read-only.
+- **Event bus** (`lucy_bus.py`): the `events` outbox stays the record. Any process may still `lucytop.plane.store.publish`. The collector's bus server tails the outbox and pushes matching events to subscribers over `<data_dir>/bus.sock`. With no server, a subscriber polls the outbox instead, and it resumes by event id with no loss and no duplicates. A subscription is read-only.
 - **Gateway** (`lucy_llm.py`): profiles in `config/lucytop.yaml` (`llm.profiles`) name a role, provider, model, fallbacks, required capabilities, timeout and byte caps. Adapters declare capabilities and build their own argv; the sandbox flags stay in code. Every call is masked and capped before it is sent, and accounted in `llm_calls`, in the journal and as an `llm.call` event. `start()` returns a pollable handle, so Lazy's relay and the Logs pane never block.
 - **Control:** Services & Tasks gains Journal and Event bus rows. A new **AI Wiring** pane (under Services & Tasks) shows roles → profiles → provider and model, availability, capabilities and usage. It edits a profile's provider, model and fallbacks, and tests a provider after a `⚠` confirmation.
 
 **Tech Stack:** Python 3.11+ stdlib (sqlite3, socket, selectors, threading, subprocess, json, fnmatch), PyYAML, tmux. No new dependencies.
 
-**Spec:** `development_docs/08_Working_State_Design.md` §5.4 (journal), §5.9 (gateway, profiles), §5.11 (non-LLM interaction first-class), §5.12 (adapters, capabilities, fallbacks, measurement), §5.13 (AI wiring row; "everything modifiable"), §5.14 (bus), §6 stage 3, §8.5, §8.14–8.15. Read it with `10_Architecture.md`, `11_Agent_Development_Framework.md` and `12_Nomenclature.md`.
+**Spec:** `docs/design/08_Working_State_Design.md` §5.4 (journal), §5.9 (gateway, profiles), §5.11 (non-LLM interaction first-class), §5.12 (adapters, capabilities, fallbacks, measurement), §5.13 (AI wiring row; "everything modifiable"), §5.14 (bus), §6 stage 3, §8.5, §8.14–8.15. Read it with `10_Architecture.md`, `11_Agent_Development_Framework.md` and `12_Nomenclature.md`.
 
-**Base:** `feature/stage2-summary` after its fix pass is merged (identity-keyed history rows, `history.volatile`, capped change text). Use only the public functions of `lucy_store`, `lucy_plane`, `lucy_summary`, `lucy_settings`, `lucy_drafts` and `lucy_control` named below. Branch: `feature/stage3-bus-journal-gateway`.
+**Base:** `feature/stage2-summary` after its fix pass is merged (identity-keyed history rows, `history.volatile`, capped change text). Use only the public functions of `lucytop.plane.store`, `lucytop.plane.readers`, `lucytop.plane.summary`, `lucytop.lucy.settings`, `lucytop.lucy.drafts` and `lucytop.ui.control` named below. Branch: `feature/stage3-bus-journal-gateway`.
 
 ## Global Constraints
-- **Python 3.11+.** Entry points call `lucy_python.ensure()` first. No new third-party dependencies.
+- **Python 3.11+.** Entry points call `lucytop.core.python.ensure()` first. No new third-party dependencies.
 - **Never touch the live session.** Live checks use `LUCYTOP_SOCKET=<scratch>`, a scratch `HOME`, a `PATH` without the real `claude`/`codex`/`gemini` (a fake `claude` script is fine), `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test`, and cleanup afterwards (`--collector off`, `launchctl bootout gui/$(id -u)/io.lucytop.collector.test`, kill the scratch tmux server). Never touch tmux socket `lucytop-main`, the real data folder or the real `~/.claude`/`~/.claude.json`. Tests patch `HOME`.
-- **Security lists stay in code:** `CHECKS`, `ALLOWED`, the confirmation guard, masking, `lucy_config.DENIED`, and the provider argv and sandbox flags (now `lucy_llm.ClaudeCLI.argv`). This plan widens `ALLOWED` by exactly one read-only tool, `events` (design 08 §5.14), and adds `llm.profiles.*.role` and `llm.profiles.*.needs` to `DENIED`.
-- **Mask secrets before storing or sending anything:** journal text, refs, event payloads, `llm_calls`, hook input, and every prompt and payload before a provider sees it (`lucy_store.mask` / `mask_text`).
+- **Security lists stay in code:** `CHECKS`, `ALLOWED`, the confirmation guard, masking, `lucytop.core.config.DENIED`, and the provider argv and sandbox flags (now `lucy_llm.ClaudeCLI.argv`). This plan widens `ALLOWED` by exactly one read-only tool, `events` (design 08 §5.14), and adds `llm.profiles.*.role` and `llm.profiles.*.needs` to `DENIED`.
+- **Mask secrets before storing or sending anything:** journal text, refs, event payloads, `llm_calls`, hook input, and every prompt and payload before a provider sees it (`lucytop.plane.store.mask` / `mask_text`).
 - **Every LLM-bound text is masked and size-capped** by its profile's `max_in_bytes`. A payload over the cap is refused, never silently cut, because cutting would break JSON.
-- **No LLM call outside the gateway.** After Task 4, no module other than `lucy_llm.py` builds a provider argv or calls a provider CLI. Lucy Claude's interactive panes (`lucy_panes`) and `lucy_access` are not stateless calls and stay as they are. A guard test enforces this.
+- **No LLM call outside the gateway.** After Task 4, no module other than `lucy_llm.py` builds a provider argv or calls a provider CLI. Lucy Claude's interactive panes (`lucytop.lucy.panes`) and `lucytop.plane.access` are not stateless calls and stay as they are. A guard test enforces this.
 - **Nothing an LLM writes applies itself.** `setting()` stays outside `ALLOWED`. Destructive actions and spending actions (toggle recording, test a provider) confirm with `⚠ …?`.
 - **Discover, don't hard-code:** provider availability is discovered (the CLI on `claude.search_paths`), and job names come from the collector's registry. No host, path or model is a literal in code beyond the existing `claude_cli()` search.
 - **Never freeze:** curses panes and the Lazy relay never wait on SQLite, the socket or a provider. Journal writes go through the queue, bus I/O is non-blocking (`selectors`), and gateway calls run on threads with bounded waits. MCP tools use `_bounded(…, READ_WAIT)`.
@@ -62,7 +62,7 @@
 | Event bus: socket and subscriptions | 2 | 19 |
 | `events(topic, since)` for Lucy | 2 | 19 |
 | `lucy_llm.py` profiles, the adapter contract, the `claude` adapter, fallbacks, availability, capabilities, usage | 3 | 19 |
-| Lazy, `lucy_log_summary` and `lazy_optimize` on the gateway | 4 | 19 |
+| Lazy, `lucytop.lucy.log_summary` and `lucytop.lazy.optimize` on the gateway | 4 | 19 |
 | F8 AI Wiring: roles → profiles → provider and model, fallbacks, availability, capabilities, usage, switch, test | 9 | 19 |
 | Control manages the journal and the bus | 8 | 19 |
 | Done right: "One timeline shows a mixed session correctly" | 10 | 19 |
@@ -76,10 +76,10 @@
 
 **Files:**
 - Create: `lucy_journal.py`, `tests/test_lucy_journal.py`
-- Modify: `lucy_store.py` (`prune` gains `journal`, `episodes`, `llm_calls`), `lucy_collector.py` (`sweep` on its cadence), `lucytop.py` (`--journal`), `lucy_settings.py` (`journal()` delegates to `lucy_journal.record_now`), `lucy_mcp.py` (`_journal` uses `lucy_journal.record`), `config/lucytop.yaml`, `config/schema.yaml`, `config/README.md`
+- Modify: `src/lucytop/plane/store.py` (`prune` gains `journal`, `episodes`, `llm_calls`), `src/lucytop/plane/collector.py` (`sweep` on its cadence), `lucytop.py` (`--journal`), `src/lucytop/lucy/settings.py` (`journal()` delegates to `lucy_journal.record_now`), `src/lucytop/lucy/mcp.py` (`_journal` uses `lucy_journal.record`), `config/lucytop.yaml`, `config/schema.yaml`, `config/README.md`
 
 **Interfaces:**
-- Consumes: `lucy_store.connect/open_db/mask/mask_text/publish/local_host`, `lucy_plane.parse_since`.
+- Consumes: `lucytop.plane.store.connect/open_db/mask/mask_text/publish/local_host`, `lucytop.plane.readers.parse_since`.
 - Produces:
   - `SOURCES = ("dashboard", "lazy", "lucy-claude", "collector", "user", "control", "claude-code")`; `KINDS = ("action", "command", "output", "request", "reply", "finding", "approval", "error")`. An unknown source or kind raises `ValueError`, because it is a programming error.
   - `record(source, kind, text, *, key=None, end=False, refs=None, host=None, at=None) -> None` is non-blocking:
@@ -89,7 +89,7 @@
     - it enqueues the entry for a daemon writer thread. The queue holds at most `journal.queue_max`; when full, the oldest entry goes and a counter grows, and the writer later adds one `error` row, `journal: N entries dropped`.
   - `later(write: Callable[[sqlite3.Connection], None]) -> None` puts any small write on the same queue (Task 3 uses it for `llm_calls`).
   - `flush(wait: float) -> int`: waits up to `wait` seconds for the queue to empty and returns what's left. It is registered with `atexit` using `journal.flush_wait`.
-  - `record_now(db, source, kind, text, **same) -> int | None` writes synchronously inside the caller's connection (for the collector, hooks, `lucy_settings`) and returns the id, or `None` when switched off.
+  - `record_now(db, source, kind, text, **same) -> int | None` writes synchronously inside the caller's connection (for the collector, hooks, `lucytop.lucy.settings`) and returns the id, or `None` when switched off.
   - **Episodes** (`episodes(id, started, ended, host, source, summary)`; no schema change):
     - With `key`, the entry joins the open episode (`ended IS NULL`) whose id starts with `f"{source}|{key}|"`. Otherwise it starts one with id `f"{source}|{key}|{at:.3f}"`.
     - Without `key`, it joins the newest open episode of the same source and host whose newest entry is within `journal.episode_gap_seconds`. Otherwise it starts `f"{source}||{at:.3f}"`.
@@ -99,7 +99,7 @@
   - `timeline(since, until=None, source=None, episode=None, host=None, limit=None) -> list[dict]` returns `{id, at, source, kind, episode, text, refs}`, oldest first; `limit` defaults to `journal.view_rows`.
   - `format_timeline(items, now) -> list[str]`: one line each, `"14:02:11  lazy         request   is docker running"`, with a blank line and `── episode <id> ──` before each new episode.
   - CLI: `lucytop.py --journal [--since S] [--source X] [--episode ID]` is read-only.
-  - `lucy_store.prune` also deletes `journal` rows older than `journal.days`, episodes ended before that, and `llm_calls` older than `llm.usage_days` (that key arrives in Task 3; until then `prune` skips it when the key is missing).
+  - `lucytop.plane.store.prune` also deletes `journal` rows older than `journal.days`, episodes ended before that, and `llm_calls` older than `llm.usage_days` (that key arrives in Task 3; until then `prune` skips it when the key is missing).
 - Settings (new `journal:` block): `enabled: true`, `sources: {dashboard: true, lazy: true, lucy-claude: true, collector: true, claude-code: true, user: true}`, `entry_chars: 2000`, `episode_gap_seconds: 120`, `dedupe_seconds: 5`, `days: 30`, `queue_max: 1000`, `flush_wait: 1.0`, `sweep_seconds: 30`, `view_rows: 500`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -120,12 +120,12 @@ def test_gap_groups_unkeyed_and_sweep_ends(tmp_home, settings):      # episode_g
     for at in (0, 30, 200): lucy_journal.record("dashboard", "action", f"x{at}", at=1000+at)
     lucy_journal.flush(2)
     assert len(set(col("SELECT episode FROM journal"))) == 2
-    with lucy_store.connect() as db: assert lucy_journal.sweep(db, 1000+400) == 2
+    with lucytop.plane.store.connect() as db: assert lucy_journal.sweep(db, 1000+400) == 2
     assert one("SELECT COUNT(*) AS n FROM episodes WHERE ended IS NULL")["n"] == 0
 def test_switches_off_drop(tmp_home, settings): ...                   # journal.sources.lazy = false -> no row; control always kept
 def test_dedupe_within_window(tmp_home): ...                          # same (source, kind, text) twice within 5 s -> one row
 def test_record_never_blocks_on_locked_store(tmp_home, settings):     # queue_max = 3
-    hold = lucy_store.open_db(); hold.execute("BEGIN EXCLUSIVE")
+    hold = lucytop.plane.store.open_db(); hold.execute("BEGIN EXCLUSIVE")
     t = time.perf_counter(); [lucy_journal.record("dashboard", "action", f"a{i}") for i in range(5)]
     assert time.perf_counter() - t < 0.05
     hold.rollback(); hold.close(); lucy_journal.flush(5)
@@ -137,7 +137,7 @@ def test_cli_journal_prints_timeline(tmp_home, capsys): ...           # lucytop.
 A new unkeyed episode starts without ending the previous one; `sweep` ends both, since their newest entries (+30, +200) are more than 60 s before +400. `one`/`col` are small query helpers in the test file; `fake_cli`/`slow_cli`/`no_cli` (Task 3) put a scratch `claude` script, or none, on a scratch `PATH`.
 
 - [ ] **Step 2: Run them and see them fail.** Run: `python3 -m pytest -q tests/test_lucy_journal.py`. Expected: FAIL (`No module named 'lucy_journal'`).
-- [ ] **Step 3: Implement.** The writer thread opens its own connection per batch (`lucy_store.connect()`) and writes each batch in one transaction. On `sqlite3.OperationalError` it keeps the batch and retries after `collector.busy_timeout_ms`. `lucy_settings.journal(db, text, kind, at)` keeps its signature and calls `record_now(db, "control", …)`. `lucy_mcp._journal` calls `record("claude-code", "request", …)`, still capped by `summary.journal_chars`.
+- [ ] **Step 3: Implement.** The writer thread opens its own connection per batch (`lucytop.plane.store.connect()`) and writes each batch in one transaction. On `sqlite3.OperationalError` it keeps the batch and retries after `collector.busy_timeout_ms`. `lucytop.lucy.settings.journal(db, text, kind, at)` keeps its signature and calls `record_now(db, "control", …)`. `lucytop.lucy.mcp._journal` calls `record("claude-code", "request", …)`, still capped by `summary.journal_chars`.
 - [ ] **Step 4: Run the full suite.** Expected: all pass; the existing control-journal and native-journal tests still pass unchanged.
 - [ ] **Step 5: Commit** `feat(journal): masked, capped journal with episodes, queue writer and retention`
 
@@ -147,10 +147,10 @@ A new unkeyed episode starts without ending the previous one; `sweep` ends both,
 
 **Files:**
 - Create: `lucy_bus.py`, `tests/test_lucy_bus.py`
-- Modify: `lucy_collector.py` (`run` starts and stops the server for scopes `all`/`service`), `lucy_mcp.py` (`events` tool), `lucy_panes.py` (`ALLOWED` + `events`), `lucy_control.py` (the pollers behind `_events`, `_prompt_events` and `_settings_events` read a `Follower`), `lucytop.py` (`--bus status|tail`), `config/lucytop.yaml`, `config/schema.yaml`, `config/README.md`, `config/lucy_runbook.md`
+- Modify: `src/lucytop/plane/collector.py` (`run` starts and stops the server for scopes `all`/`service`), `src/lucytop/lucy/mcp.py` (`events` tool), `src/lucytop/lucy/panes.py` (`ALLOWED` + `events`), `src/lucytop/ui/control.py` (the pollers behind `_events`, `_prompt_events` and `_settings_events` read a `Follower`), `lucytop.py` (`--bus status|tail`), `config/lucytop.yaml`, `config/schema.yaml`, `config/README.md`, `config/lucy_runbook.md`
 
 **Interfaces:**
-- Consumes: the `events` outbox and `lucy_store.publish` (unchanged).
+- Consumes: the `events` outbox and `lucytop.plane.store.publish` (unchanged).
 - Produces:
   - `socket_path() -> Path`: `<data_dir>/bus.sock`.
   - `matches(topic, patterns) -> bool`: `fnmatch` on dotted names (`"task.*"`, `"state.changed.*"`, `"*"`).
@@ -193,18 +193,18 @@ A new unkeyed episode starts without ending the previous one; `sweep` ends both,
 
 **Files:**
 - Create: `lucy_llm.py`, `tests/test_lucy_llm.py`
-- Modify: `lucy_config.py` (`DENIED` + `lucytop.yaml:llm.profiles.*.role`, `lucytop.yaml:llm.profiles.*.needs`), `lucy_settings.py` (`move_key`), `config/lucytop.yaml` (new `llm:` block; `lazy.models` and `claude.timeouts.{classify,optimize}` removed), `config/schema.yaml`, `config/README.md`
+- Modify: `src/lucytop/core/config.py` (`DENIED` + `lucytop.yaml:llm.profiles.*.role`, `lucytop.yaml:llm.profiles.*.needs`), `src/lucytop/lucy/settings.py` (`move_key`), `config/lucytop.yaml` (new `llm:` block; `lazy.models` and `claude.timeouts.{classify,optimize}` removed), `config/schema.yaml`, `config/README.md`
 
 **Interfaces:**
-- Consumes: `lucy_journal.record/later` (Task 1), `lucy_store.mask_text/publish`, `lucy_config.claude_cli`.
+- Consumes: `lucy_journal.record/later` (Task 1), `lucytop.plane.store.mask_text/publish`, `lucytop.core.config.claude_cli`.
 - Produces:
   - `Result(text, usage, provider, model, ms, outcome, error)` (NamedTuple). `outcome` is one of `ok`, `failed`, `timeout`, `cancelled`, `refused`, `unavailable`; `usage = {"in_bytes", "out_bytes", "truncated"}`; the property `ok` means `outcome == "ok"`.
   - `class Adapter`: `name: str`, `caps: frozenset[str]` (vocabulary: `sessions`, `tools`, `mcp`, `json`, `stream`, `local`), `available() -> tuple[bool, str]`, `argv(prompt: str, model: str | None) -> list[str]`.
-  - `ClaudeCLI(Adapter)`: name `claude`, caps `{sessions, tools, mcp, json, stream}`. `available()` is `lucy_config.claude_cli()` found, else `(False, "claude CLI not found")`. `argv` returns exactly today's `lazy_terminal.claude_args(cli, prompt, model)` list (this is the security list, kept in code).
+  - `ClaudeCLI(Adapter)`: name `claude`, caps `{sessions, tools, mcp, json, stream}`. `available()` is `lucytop.core.config.claude_cli()` found, else `(False, "claude CLI not found")`. `argv` returns exactly today's `lucytop.lazy.terminal.claude_args(cli, prompt, model)` list (this is the security list, kept in code).
   - `ADAPTERS = {"claude": ClaudeCLI()}`.
   - `profile(name) -> dict` reads `llm.profiles.<name>`; an unknown name raises `ValueError`. On first use in a process, it calls `migrate()` once.
-  - `migrate() -> list[str]` runs `lucy_settings.move_key("lucytop.yaml:lazy.models.answer", "lucytop.yaml:llm.profiles.lazy_answer.model")` and the same for `classify` → `lazy_classify`. It returns what moved.
-  - `lucy_settings.move_key(old, new) -> bool` moves a personal override as one version (journaled, undoable). It returns `False` when there is nothing to move.
+  - `migrate() -> list[str]` runs `lucytop.lucy.settings.move_key("lucytop.yaml:lazy.models.answer", "lucytop.yaml:llm.profiles.lazy_answer.model")` and the same for `classify` → `lazy_classify`. It returns what moved.
+  - `lucytop.lucy.settings.move_key(old, new) -> bool` moves a personal override as one version (journaled, undoable). It returns `False` when there is nothing to move.
   - `route(name, model=None) -> list[tuple[str, str | None]]`: the primary (provider, model), then each `fallbacks` entry (`"provider"` or `"provider:model"`). A `model` argument overrides the primary's model only.
   - `check(name) -> list[str]`: problems per route, e.g. `"claude: claude CLI not found"`, `"claude lacks json (needed by <name>)"`, `"unknown provider x"`. Empty means ready.
   - `start(name, prompt, payload, *, model=None, cwd=None, source, task=None) -> Call`:
@@ -260,11 +260,11 @@ def test_cancel(slow_cli): ...                                 # cancel() -> can
 def test_output_capped(fake_cli, settings): ...                # max_out_bytes = 10 -> 10 bytes, usage["truncated"] is True
 def test_usage_groups_by_provider_model(): ...
 def test_migrate_moves_legacy_model_override(tmp_home): ...    # personal lazy.models.answer: sonnet -> profile model sonnet; old key gone; one version row
-def test_role_and_needs_locked(): ...                          # lucy_settings.set_value on .role / .needs -> refused as locked
+def test_role_and_needs_locked(): ...                          # lucytop.lucy.settings.set_value on .role / .needs -> refused as locked
 ```
 
 - [ ] **Step 2: Run them and see them fail.** Run: `python3 -m pytest -q tests/test_lucy_llm.py`. Expected: FAIL (`No module named 'lucy_llm'`).
-- [ ] **Step 3: Implement.** `lucy_llm` imports nothing from Lazy. `lazy_terminal.claude_args` stays until Task 4 removes it.
+- [ ] **Step 3: Implement.** `lucy_llm` imports nothing from Lazy. `lucytop.lazy.terminal.claude_args` stays until Task 4 removes it.
 - [ ] **Step 4: Run the full suite.** Expected: all pass, except tests that read `lazy.models` or `claude.timeouts.*` directly; update those to the profile keys in this commit.
 - [ ] **Step 5: Commit** `feat(llm): gateway with profiles, claude adapter, fallbacks, capability checks and usage`
 
@@ -273,7 +273,7 @@ def test_role_and_needs_locked(): ...                          # lucy_settings.s
 ### Task 4: Every LLM caller goes through the gateway
 
 **Files:**
-- Modify: `lazy_terminal.py` (`Session.generate`/`review`/`cancel`, `classify`; `claude_args` removed), `lucy_log_summary.py` (child start, poll and stop), `lazy_optimize.py` (`generate`), `lazy_terminal.py` helper (`--optimize` error handling)
+- Modify: `src/lucytop/lazy/terminal.py` (`Session.generate`/`review`/`cancel`, `classify`; `claude_args` removed), `src/lucytop/lucy/log_summary.py` (child start, poll and stop), `src/lucytop/lazy/optimize.py` (`generate`), `src/lucytop/lazy/terminal.py` helper (`--optimize` error handling)
 - Test: `tests/test_lucy_lazy.py`, `tests/test_lucy_log_summary.py`, `tests/test_lucy_optimize.py`, `tests/test_guards.py`
 
 **Interfaces:**
@@ -281,9 +281,9 @@ def test_role_and_needs_locked(): ...                          # lucy_settings.s
 - Produces:
   - **Lazy answers:** `Session.generate` runs `self.child = lucy_llm.start("lazy_answer", PROMPT, self.payload, model=os.getenv("LAZY_MODEL") or None, cwd=self.folder, source="lazy", task=self.trace.rid)`. `review()` keeps its retry and timeout logic (`CALL_LIMIT`, `TOTAL_LIMIT`) but polls `self.child.poll()`. A non-ok `Result` logs `("Claude", result.error or result.outcome)` and returns `""`, as today's nonzero exit does. `cancel()` calls `self.child.cancel()`. `trace.begin/end` and the catalog stay as they are.
   - **Classify:** `classify()` uses `lucy_llm.call("lazy_classify", INTENT, encoded, model=os.getenv("LAZY_CLASSIFY_MODEL") or None, cwd=folder, source="lazy")`. A non-ok result raises `subprocess.CalledProcessError` (outcome `failed`) or `subprocess.TimeoutExpired` (outcome `timeout`), or `OSError` (`unavailable`/`refused`), so the router's existing handling is unchanged.
-  - **Logs pane:** `lucy_log_summary` starts `lucy_llm.start("log_summary", PROMPT, json.dumps(records), source="dashboard")`. Its loop polls the `Call` and keeps its retry message on a non-ok result (`"Claude unavailable"` becomes `f"Summary unavailable — {result.error or result.outcome}"`). `stop_child` calls `cancel()`.
-  - **Optimizer:** `lazy_optimize.generate` uses `lucy_llm.call("optimize", prompt, encoded, cwd=folder, source="lazy")`. A non-ok result raises `ValueError(f"Optimization unavailable: {result.error or result.outcome}")`, which `helper --optimize` already prints.
-  - **Guard:** `test_no_provider_calls_outside_gateway` scans every `*.py` in the repo except `lucy_llm.py`, `lucy_panes.py`, `lucy_access.py` and `lucytop.py` for `claude_cli(`, `"--system-prompt"` and `claude_args`, and fails with the file and line.
+  - **Logs pane:** `lucytop.lucy.log_summary` starts `lucy_llm.start("log_summary", PROMPT, json.dumps(records), source="dashboard")`. Its loop polls the `Call` and keeps its retry message on a non-ok result (`"Claude unavailable"` becomes `f"Summary unavailable — {result.error or result.outcome}"`). `stop_child` calls `cancel()`.
+  - **Optimizer:** `lucytop.lazy.optimize.generate` uses `lucy_llm.call("optimize", prompt, encoded, cwd=folder, source="lazy")`. A non-ok result raises `ValueError(f"Optimization unavailable: {result.error or result.outcome}")`, which `helper --optimize` already prints.
+  - **Guard:** `test_no_provider_calls_outside_gateway` scans every `*.py` in the repo except `lucy_llm.py`, `src/lucytop/lucy/panes.py`, `src/lucytop/plane/access.py` and `lucytop.py` for `claude_cli(`, `"--system-prompt"` and `claude_args`, and fails with the file and line.
 
 - [ ] **Step 1: Write failing tests:**
   - `test_lazy_answer_via_gateway` (patch `lucy_llm.start` to return a fake `Call` → the PLAN line is parsed as before);
@@ -294,7 +294,7 @@ def test_role_and_needs_locked(): ...                          # lucy_settings.s
   - `test_optimize_via_gateway_error`;
   - `test_no_provider_calls_outside_gateway`.
 - [ ] **Step 2: Run them and see them fail.**
-- [ ] **Step 3: Implement.** Remove `lazy_terminal.claude_args` and update its importers; existing tests that built the argv now assert on `lucy_llm.ClaudeCLI().argv`.
+- [ ] **Step 3: Implement.** Remove `lucytop.lazy.terminal.claude_args` and update its importers; existing tests that built the argv now assert on `lucy_llm.ClaudeCLI().argv`.
 - [ ] **Step 4: Run the full suite**, including the Lazy shell tests (rerun once if the known timing test flakes). Expected: all pass.
 - [ ] **Step 5: Commit** `refactor(llm): Lazy, Logs summaries and the optimizer call models only through lucy_llm`
 
@@ -303,7 +303,7 @@ def test_role_and_needs_locked(): ...                          # lucy_settings.s
 ### Task 5: Lazy writes the journal (the record), beside the catalog trace
 
 **Files:**
-- Modify: `lazy_terminal.py` (`helper`/`process`: request, reply and flush; `Session.log`: kind map), `lazy_baseline.py` (`Recorder.mark`: approval, command, output, end), `lazy_catalog.py` (unchanged; it keeps running alongside until stage 4)
+- Modify: `src/lucytop/lazy/terminal.py` (`helper`/`process`: request, reply and flush; `Session.log`: kind map), `src/lucytop/lazy/baseline.py` (`Recorder.mark`: approval, command, output, end), `src/lucytop/lazy/catalog.py` (unchanged; it keeps running alongside until stage 4)
 - Test: `tests/test_lucy_lazy.py`, `tests/test_lucy_baseline.py`
 
 **Interfaces:**
@@ -332,7 +332,7 @@ def test_role_and_needs_locked(): ...                          # lucy_settings.s
 ### Task 6: Lucy Claude's prompts, replies and tool calls in the journal
 
 **Files:**
-- Modify: `lucy_panes.py` (`branding` adds hooks; `MCP_JSON` becomes `mcp_json(key)` with `"env": {"LUCY_PANE": key}`), `lucytop.py` (`--journal-hook`), `lucy_mcp.py` (the `lucy` profile's tools are journaled)
+- Modify: `src/lucytop/lucy/panes.py` (`branding` adds hooks; `MCP_JSON` becomes `mcp_json(key)` with `"env": {"LUCY_PANE": key}`), `lucytop.py` (`--journal-hook`), `src/lucytop/lucy/mcp.py` (the `lucy` profile's tools are journaled)
 - Test: `tests/test_lucy_panes.py`, `tests/test_lucy_mcp.py`, `tests/test_lucy_journal.py`
 
 **Interfaces:**
@@ -365,14 +365,14 @@ def test_role_and_needs_locked(): ...                          # lucy_settings.s
 ### Task 7: Dashboard actions and collector changes in the journal
 
 **Files:**
-- Modify: `lucy_journal.py` (`action`), `lazy_terminal.py` (`publish`: selection), `lucy_overview.py` (sub-view opened, where `@lucy_busy` is set), every viewer that runs a y-confirmed action (`lucy_overview.py`, `lucy_explorer.py`, `lucy_connections.py`, `lucy_docker.py`, `lucy_services.py`, `lucy_network.py`; find them with `grep -n "⚠\|confirm" <file>`), `lucy_collector.py` (`_step`: one change reference per step)
+- Modify: `lucy_journal.py` (`action`), `src/lucytop/lazy/terminal.py` (`publish`: selection), `src/lucytop/ui/overview.py` (sub-view opened, where `@lucy_busy` is set), every viewer that runs a y-confirmed action (`src/lucytop/ui/overview.py`, `src/lucytop/ui/explorer.py`, `src/lucytop/jobs/connections.py`, `src/lucytop/ui/docker.py`, `src/lucytop/ui/services.py`, `src/lucytop/ui/network.py`; find them with `grep -n "⚠\|confirm" <file>`), `src/lucytop/plane/collector.py` (`_step`: one change reference per step)
 - Test: `tests/test_lucy_journal.py`, `tests/test_lucy_overview.py`, `tests/test_lucy_connections.py`, `tests/test_lucy_explorer.py`, `tests/test_lucy_collector.py`
 
 **Interfaces:**
-- Consumes: `lucy_journal.record/record_now` (Task 1); the counts `lucy_store.write` returns.
+- Consumes: `lucy_journal.record/record_now` (Task 1); the counts `lucytop.plane.store.write` returns.
 - Produces:
   - `lucy_journal.action(view: str, text: str, target: dict | None = None, ok: bool = True) -> None` calls `record("dashboard", "action" if ok else "error", f"{view}: {text}", refs={"target": target} if target else None)`.
-  - **Selection:** `lazy_terminal.publish(panel, **fields)` also calls `action(panel, "selected " + identity or name)`. Dedupe (Task 1) keeps a held key from flooding the journal.
+  - **Selection:** `lucytop.lazy.terminal.publish(panel, **fields)` also calls `action(panel, "selected " + identity or name)`. Dedupe (Task 1) keeps a held key from flooding the journal.
   - **Views:** opening a detail view (the code path that sets `@lucy_busy`) calls `action(<view title>, "opened")`.
   - **Confirmed actions:** after each y-confirmed action runs, `action(view, f"{label} → {result message}", target, ok)`. A cancelled confirmation is `action(view, f"{label} cancelled")`.
   - **Collector:** after a step whose writes recorded change rows, one `record_now(db, "collector", "finding", "changes: network 2 · docker 1", refs={"since": <previous step time>, "until": now, "jobs": {job: count}})`. These are references, never copies of the rows. Jobs with zero changes are left out, and a step with none writes nothing.
@@ -395,15 +395,15 @@ def test_role_and_needs_locked(): ...                          # lucy_settings.s
 ### Task 8: Control manages the journal and the bus (Services & Tasks)
 
 **Files:**
-- Modify: `lucy_control.py` (`load_rows`, `manage_lines`, `on_services`, hints)
+- Modify: `src/lucytop/ui/control.py` (`load_rows`, `manage_lines`, `on_services`, hints)
 - Test: `tests/test_lucy_control.py`
 
 **Interfaces:**
-- Consumes: `lucy_journal.timeline/format_timeline` (Task 1), `lucy_bus.status/events_since` (Task 2), `lucy_settings.set_value`.
+- Consumes: `lucy_journal.timeline/format_timeline` (Task 1), `lucy_bus.status/events_since` (Task 2), `lucytop.lucy.settings.set_value`.
 - Produces, in Services & Tasks' existing look, below the Claude Code access row:
   - **`Journal`:** `on`/`off`, entries in the last 24 h by source (`lazy 41 · dashboard 12 · lucy-claude 9 …`), open episodes, age of the last entry.
     - Enter opens the timeline (last `journal.view_rows`, `format_timeline`) in leaf inside the pane, view-only (plan 14's `_leaf`).
-    - `o` toggles `journal.enabled` after `⚠ Stop recording the journal?` / `⚠ Start recording the journal?`, through `lucy_settings.set_value` (versioned, undoable).
+    - `o` toggles `journal.enabled` after `⚠ Stop recording the journal?` / `⚠ Start recording the journal?`, through `lucytop.lucy.settings.set_value` (versioned, undoable).
   - **`Event bus`:** `up · pid <n> · <clients> subscribers · last #<id> <age>` or `down — <reason> (subscribers poll the store)`. Enter opens the last 200 events (`#id time topic source payload`) in leaf, view-only.
   - `load_rows` adds `("journal", journal_row)` and `("bus", bus_row)`. Each fails alone (`unavailable: …`). The journal counts read on the `check` cadence only; `lucy_bus.status` is bounded by `bus.hello_seconds`.
   - `journal_row() -> dict`: `{"enabled", "counts": {source: n}, "open": n, "last": at | None}`. `bus_row() -> dict` is `lucy_bus.status()`.
@@ -425,11 +425,11 @@ def test_role_and_needs_locked(): ...                          # lucy_settings.s
 ### Task 9: The AI Wiring pane in Lucy Control
 
 **Files:**
-- Modify: `lucy_control.py` (kind `ai`: `TITLES`, `HINTS`, lines, keys, pool jobs), `lucytop.py` (`--control-pane ai`; `_control_page` adds it under Services & Tasks, alone if missing, like the Meta Prompter), `lucy_mcp.py` (`CONTROL_KEYS` + `"ai": "ai"`), `config/lucytop.yaml` (`ui.control.ai_share: 0.5`), `config/schema.yaml`, `config/README.md`, `development_docs/12_Nomenclature.md` (AI Wiring pane), `config/lucy_runbook.md`
+- Modify: `src/lucytop/ui/control.py` (kind `ai`: `TITLES`, `HINTS`, lines, keys, pool jobs), `lucytop.py` (`--control-pane ai`; `_control_page` adds it under Services & Tasks, alone if missing, like the Meta Prompter), `src/lucytop/lucy/mcp.py` (`CONTROL_KEYS` + `"ai": "ai"`), `config/lucytop.yaml` (`ui.control.ai_share: 0.5`), `config/schema.yaml`, `config/README.md`, `docs/design/12_Nomenclature.md` (AI Wiring pane), `config/lucy_runbook.md`
 - Test: `tests/test_lucy_control.py`, `tests/test_lucy_main.py` (or wherever the Control layout tests live)
 
 **Interfaces:**
-- Consumes: `lucy_llm.profile/route/check/available/usage/test/ADAPTERS` (Task 3), `lucy_access.status`, `lucy_settings.set_value`, `lucy_bus.Follower` (Task 2).
+- Consumes: `lucy_llm.profile/route/check/available/usage/test/ADAPTERS` (Task 3), `lucytop.plane.access.status`, `lucytop.lucy.settings.set_value`, `lucy_bus.Follower` (Task 2).
 - Produces:
   - Pane title `AI Wiring`; heading `Lucy Control · AI Wiring`; session option `@lucy_ctl_ai`. It is split under Services & Tasks, `ui.control.ai_share` of that pane's height. A missing pane is added alone; it never rebuilds the window (`CONTROL_CORE` is unchanged).
   - **Groups:**
@@ -441,7 +441,7 @@ def test_role_and_needs_locked(): ...                          # lucy_settings.s
     - **`p`** cycles the provider among `ADAPTERS` and saves the same way.
     - **`f`** edits fallbacks as a comma list.
     - **`t`** on a profile or provider shows `⚠ Test <provider> with one short call (uses your quota)?`; `y` runs `lucy_llm.test` on the pool and shows `ok 1.2s` or the error.
-    - Edits are versioned and undoable through `lucy_settings`. Lucy changes wiring only by `propose(kind="setting", …)`, through the existing Meta Prompter path.
+    - Edits are versioned and undoable through `lucytop.lucy.settings`. Lucy changes wiring only by `propose(kind="setting", …)`, through the existing Meta Prompter path.
   - The pane refreshes on `settings.changed` and `llm.call` through a `Follower`, and re-reads availability every `llm.availability_seconds`. All reads run on the pool.
 
 - [ ] **Step 1: Write failing tests:**
@@ -465,7 +465,7 @@ def test_role_and_needs_locked(): ...                          # lucy_settings.s
 ### Task 10: Verify stage 3 (part 1) and record it
 
 **Files:**
-- Modify: `development_docs/08_Working_State_Design.md` §6 (a "Stage 3, part 1" note), `development_docs/10_Architecture.md` (process model: the bus server in the collector; `lucy_llm`, `lucy_journal`, `lucy_bus`), `CLAUDE.md` (Architecture: journal, bus, gateway, AI Wiring; Lazy's stateless calls now go through `lucy_llm`), `config/lucy_runbook.md`, `development_docs/16_LucyTop_End_State.md` (journal, bus and gateway are built; the remaining stage 3 parts are planned in 20)
+- Modify: `docs/design/08_Working_State_Design.md` §6 (a "Stage 3, part 1" note), `docs/design/10_Architecture.md` (process model: the bus server in the collector; `lucy_llm`, `lucy_journal`, `lucy_bus`), `CLAUDE.md` (Architecture: journal, bus, gateway, AI Wiring; Lazy's stateless calls now go through `lucy_llm`), `config/lucy_runbook.md`, `docs/design/16_LucyTop_End_State.md` (journal, bus and gateway are built; the remaining stage 3 parts are planned in 20)
 
 - [ ] **Step 1:** Run `timeout 100 python3 -m pytest -q`. Expected: all pass.
 - [ ] **Step 2: Mixed-session check (the done-right test from 08 §6).** Start a scratch layout:
@@ -476,7 +476,7 @@ def test_role_and_needs_locked(): ...                          # lucy_settings.s
   Within five minutes:
   1. In the Dashboard, open a detail view and select a row.
   2. In Lazy, run `ls` natively, then ask `? what is listening on 5432`.
-  3. Simulate one Lucy turn: pipe a `UserPromptSubmit` and then a `Stop` JSON (with a scratch transcript) into `lucytop.py --journal-hook C`, and call one MCP tool through `lucy_mcp` directly with `LUCY_PANE=C`.
+  3. Simulate one Lucy turn: pipe a `UserPromptSubmit` and then a `Stop` JSON (with a scratch transcript) into `lucytop.py --journal-hook C`, and call one MCP tool through `lucytop.lucy.mcp` directly with `LUCY_PANE=C`.
   4. Change one setting in F8.
 
   Then run `python3 lucytop.py --journal --since 10m`. Expected:
@@ -495,5 +495,5 @@ def test_role_and_needs_locked(): ...                          # lucy_settings.s
 
 ## Effect check (two weeks after this plan; recorded in design 08 §6)
 - `lucy_llm.usage(since=14 days)` per provider and model, plus model calls per Lazy request (`llm_calls` joined to journal episodes). This is the baseline that stage 5's "model calls per task fall as shortcuts mature" is measured against.
-- `python3 lucy_measure.py baseline`: collector CPU stays at or below the stage 2 figure with the bus server running, and Lazy's input bytes per call are unchanged by the gateway (median within 5% of stage 2's).
+- `python3 src/lucytop/core/measure.py baseline`: collector CPU stays at or below the stage 2 figure with the bus server running, and Lazy's input bytes per call are unchanged by the gateway (median within 5% of stage 2's).
 - Journal size: rows per day and the `state.sqlite3` growth stay inside `journal.days` retention (anti-goal: nothing grows without bound).

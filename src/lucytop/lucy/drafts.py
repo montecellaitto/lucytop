@@ -13,10 +13,10 @@ from typing import NamedTuple
 
 import yaml
 
-import lucy_config
-import lucy_settings
-import lucy_store
-import lucy_summary
+import lucytop.core.config as lucy_config
+import lucytop.lucy.settings as lucy_settings
+import lucytop.plane.store as lucy_store
+import lucytop.plane.summary as lucy_summary
 
 KINDS = ("prompt", "setting", "file", "spec")
 CHANGED = "Changed since this draft — ask Lucy again"

@@ -1,5 +1,5 @@
 import unittest
-from lucy_layout import columns, pair_lines, wrap
+from lucytop.core.text import columns, pair_lines, wrap
 
 class LayoutTests(unittest.TestCase):
     def test_column_stops(self):

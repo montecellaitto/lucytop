@@ -77,7 +77,7 @@ def network():
                 primary=candidates[0]
                 break
     rows = [("Interface",route.get("interface","Unavailable")),("Gateway",route.get("gateway","Unavailable"))]
-    from lucy_network import hardware_rows
+    from lucytop.ui.network import hardware_rows
     registry=optional("/usr/sbin/ioreg","-r","-c","IOEthernetController","-l","-d","2")
     ports=optional("/usr/sbin/networksetup","-listallhardwareports")
     if "Hardware Port:" not in ports:
@@ -106,7 +106,7 @@ def network():
 
 
 def firewall():
-    from lucy_network import firewall_rows
+    from lucytop.ui.network import firewall_rows
     def read_pf(*args):
         try:
             return command(*args)
@@ -233,7 +233,7 @@ def accounts():
 def docker():
     if not shutil.which("docker"):
         return [("Docker","CLI unavailable")]
-    from lucy_docker import collect
+    from lucytop.ui.docker import collect
     return collect(command)
 
 
@@ -345,7 +345,7 @@ JOBS = {}
 
 
 def exit_log():
-    from lucy_services import exit_events
+    from lucytop.ui.services import exit_events
     return exit_events(command)
 
 
@@ -370,7 +370,7 @@ class Samples:
                 del self.pending[job]
                 self.due[job] = now+period
                 if job is workloads and "Nonzero exits" in dict(self.values[job]):
-                    from lucy_services import track_exits
+                    from lucytop.ui.services import track_exits
                     seen = track_exits(self.values[job],self.exit_seen,time.strftime("%m-%d %H:%M:%S"))
                     if seen.keys() != self.exit_seen.keys():
                         self.values.pop(exit_log,None)
@@ -382,7 +382,7 @@ class Samples:
                 self.pending[job] = self.pool.submit(job)
 
     def rows(self,*jobs):
-        import lucy_store
+        import lucytop.plane.store as lucy_store
         return lucy_store.joined([self.values.get(job,[(job.__name__,"Sampling…")]) for job in jobs])
 
 
@@ -485,11 +485,11 @@ def app_inventory():
     """Read the Cocoa application list without Accessibility or window automation."""
     import tempfile, plistlib
     from pathlib import Path
-    source = Path(__file__).with_name("LucyApps.swift")
+    source = lucy_config.NATIVE/"LucyApps.swift"
     if not hasattr(app_inventory,"binary"):
         app_inventory.tmp = tempfile.TemporaryDirectory(prefix="lucy-apps-")
         target = Path(app_inventory.tmp.name)/"apps"
-        cache = Path(__file__).parent/"__pycache__"/"swift-modules"
+        cache = lucy_config.bin_dir()/"swift-modules"
         try:
             command("swiftc","-module-cache-path",str(cache),str(source),"-o",str(target),timeout=90)
             app_inventory.binary = str(target)
@@ -598,7 +598,7 @@ def applications():
     rows=app_labels(apps)
     if rows and rows[0][1]=="Running*":
         rows.append(("* Partial list","Process paths only"))
-    import lucy_apps
+    import lucytop.jobs.apps as lucy_apps
     return lucy_apps.collect(apps,rows or [("App list","Unavailable")],optional,python_argv,python_task)
 
 
@@ -627,12 +627,12 @@ def volumes():
 
 
 
-import lucy_storage
-import lucy_config
+import lucytop.jobs.storage as lucy_storage
+import lucytop.core.config as lucy_config
 for _name, _period in lucy_config.get("intervals.jobs").items():
     try:
         JOBS[lucy_config.resolve(_name)] = _period
     except ValueError as _exc:  # a bad personal override must not stop every pane from importing
         print(f"LucyTop: ignoring interval for {_exc}", file=sys.stderr)
-import lucy_connections  # noqa: E402  connections is a state job; its cadence is connections.yaml refresh.interval
+import lucytop.jobs.connections as lucy_connections  # noqa: E402  connections is a state job; its cadence is connections.yaml refresh.interval
 JOBS[lucy_connections.connections] = lucy_connections.CONF["refresh"]["interval"]

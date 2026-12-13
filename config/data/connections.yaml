@@ -1,4 +1,4 @@
-# Connections view (lucy_connections.py). Edit to change what is shown and how it is judged.
+# Connections view (src/lucytop/jobs/connections.py). Edit to change what is shown and how it is judged.
 
 # Display order of groups. Anything collected that is not listed is shown after these.
 groups: [Wi-Fi, Wired, VPN, Tailscale, Telemetry, Microphone, Camera, Speaker, Screen,

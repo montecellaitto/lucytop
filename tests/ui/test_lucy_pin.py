@@ -1,9 +1,9 @@
 import unittest
 from unittest.mock import Mock,patch
 
-import lucy_explorer as explorer
-import lucy_metrics as metrics
-import lucy_overview as ui
+import lucytop.ui.explorer as explorer
+import lucytop.jobs.metrics as metrics
+import lucytop.ui.overview as ui
 
 
 class ProgramPins(unittest.TestCase):

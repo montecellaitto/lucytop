@@ -4,7 +4,7 @@ import json
 import math
 import os
 from pathlib import Path
-import lucy_config
+import lucytop.core.config as lucy_config
 import secrets
 import sqlite3
 import statistics
@@ -103,7 +103,7 @@ class Recorder:
         self.session=root.name
         self.active=None
         self.revision=hashlib.sha256(b"".join(Path(__file__).with_name(f).read_bytes()
-            for f in ("lazy_terminal.py","lazy_terminal.zsh","lazy_baseline.py","lazy_optimize.py","lazy_machine.py"))).hexdigest()[:12]
+            for f in ("terminal.py","terminal.zsh","baseline.py","optimize.py","machine.py"))).hexdigest()[:12]
 
     def mark(self,marker,now=None,excerpt=None):
         now=time.monotonic() if now is None else now
@@ -143,7 +143,7 @@ class Recorder:
                            (wait,(now-self.run)*1000,code,rid))
             del self.run
             if self.command:
-                import lazy_catalog
+                import lucytop.lazy.catalog as lazy_catalog
                 lazy_catalog.executed(rid,self.command,excerpt if excerpt is not None else "[interactive output unavailable]",code)
 
 

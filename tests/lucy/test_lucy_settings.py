@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-import lucy_config
-import lucy_settings
-import lucy_store
+import lucytop.core.config as lucy_config
+import lucytop.lucy.settings as lucy_settings
+import lucytop.plane.store as lucy_store
 
 
 @pytest.fixture(autouse=True)
@@ -241,8 +241,8 @@ def test_broken_prompt_override_falls_back():
 
 
 def test_mcp_setting_not_preallowed():
-    import lucy_mcp
-    import lucy_panes
+    import lucytop.lucy.mcp as lucy_mcp
+    import lucytop.lucy.panes as lucy_panes
     assert "mcp__lucytop__setting" not in lucy_panes.ALLOWED
     assert lucy_mcp.setting in lucy_mcp.TOOLS
     assert lucy_mcp.setting("lucytop.yaml:collector.floor_seconds", "150").startswith("OK")
@@ -279,7 +279,7 @@ def test_hand_edited_unknown_job_dropped_and_metrics_imports():
     with redirect_stderr(err):
         jobs = lucy_config.get("intervals.jobs")
     assert "typo" not in jobs and jobs["cpu"] == 3 and "typo" in err.getvalue()
-    out = subprocess.run([sys.executable, "-c", "import lucy_metrics"], cwd=lucy_config.ROOT, capture_output=True, text=True,
+    out = subprocess.run([sys.executable, "-c", "import lucytop.jobs.metrics"], cwd=lucy_config.ROOT, capture_output=True, text=True,
                          env={**os.environ, "HOME": str(lucy_config.data_dir().parents[3])})
     assert out.returncode == 0, out.stderr
 
@@ -321,7 +321,7 @@ def test_prompt_version_keeps_line_breaks_and_restores_byte_identical():
     version = lucy_settings.prompt_versions("lazy_intent")[-1]
     assert version["text"].count("\n") == text.count("\n") and not version["redacted"]
     lucy_settings.reset_prompt("lazy_intent")
-    import lucy_control
+    import lucytop.ui.control as lucy_control
     lucy_control._restore("lazy_intent", version)
     assert lucy_config.prompt_layers("lazy_intent")["yours"] == text
 
@@ -332,7 +332,7 @@ def test_prompt_version_with_secret_is_masked_flagged_and_not_restorable():
     lucy_settings.set_prompt("lazy_intent", base + "\nkey " + secret + "\n")
     version = lucy_settings.prompt_versions("lazy_intent")[-1]
     assert secret not in version["text"] and "[redacted]" in version["text"] and version["redacted"]
-    import lucy_control
+    import lucytop.ui.control as lucy_control
     with pytest.raises(ValueError, match="redacted"):
         lucy_control._restore("lazy_intent", version)
     assert secret in lucy_config.prompt_layers("lazy_intent")["yours"]  # the live text is untouched
@@ -456,7 +456,7 @@ def test_outbound_buckets_is_editable_int_list():
 
 
 def test_spec_doc_layers_versions_and_target_text():
-    import lucy_summary
+    import lucytop.plane.summary as lucy_summary
     base = lucy_summary.SPEC.read_text()
     assert lucy_settings.doc_kind("summary_spec") == "spec" and lucy_settings.doc_kind("lazy_agent") == "prompt"
     layers = lucy_settings.doc_layers("summary_spec")

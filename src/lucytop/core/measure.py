@@ -1,4 +1,11 @@
 """Stage 0 baseline: read-only measurements of today's discovery cost, Lazy checks and CPU."""
+if __name__ == "__main__" and not __package__:
+    # Run by path (a pane, a shim or a self-spawn): put src/ on sys.path in place of this folder, whose
+    # module names would shadow others (lucy/mcp.py would hide the mcp SDK).
+    import os as _os, sys as _sys
+    _here = _os.path.dirname(_os.path.realpath(__file__))
+    _sys.path[:] = [_p for _p in _sys.path if _os.path.realpath(_p or ".") != _here]
+    _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
 import argparse
 import json
 import re
@@ -9,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-import lucy_config
+import lucytop.core.config as lucy_config
 
 LOOK = {"snapshot", "inspect", "report", "layout", "read_pane", "lazy_feed"}
 CHANGE = {"Edit", "Write", "MultiEdit", "NotebookEdit", "focus", "zoom", "dashboard_key", "dashboard_click",
@@ -152,7 +159,7 @@ def socket_cpu(socket, pattern, seconds, collectors, run=subprocess.run, sleep=t
 
 
 def heartbeat_pids():
-    import lucy_store as store
+    import lucytop.plane.store as store
     try:
         with store.connect() as db:
             return [pid for (pid,) in db.execute("SELECT pid FROM heartbeat WHERE host=?", (store.local_host(),))]
@@ -161,7 +168,7 @@ def heartbeat_pids():
 
 
 def find_transcript(session):
-    here = str(Path(__file__).resolve().parent).replace("/", "-")
+    here = str(Path(__file__).resolve().parents[3]).replace("/", "-")   # the checkout: Claude names its project by it
     home = Path.home()/".claude/projects"
     own = home/here/f"{session}.jsonl"
     if own.exists():
@@ -173,7 +180,7 @@ def project_of(path):
     for e in entries(path):
         if e.get("cwd"):
             return str(e["cwd"])
-    return str(Path(__file__).resolve().parent)
+    return str(Path(__file__).resolve().parents[3])
 
 
 def stat(label, values, unit=""):
@@ -211,7 +218,7 @@ def baseline(seconds=60, transcript=None, socket=None):
 
 
 def main(argv=None):
-    import lucy_python
+    import lucytop.core.python as lucy_python
     lucy_python.ensure()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("command", choices=["baseline"])

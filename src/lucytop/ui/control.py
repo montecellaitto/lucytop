@@ -19,16 +19,16 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-import lucy_access
-import lucy_config
-import lucy_drafts
-import lucy_layout
-import lucy_panes
-import lucy_secrets
-import lucy_service
-import lucy_settings
-import lucy_store
-import lucy_summary
+import lucytop.plane.access as lucy_access
+import lucytop.core.config as lucy_config
+import lucytop.lucy.drafts as lucy_drafts
+import lucytop.core.text as lucy_layout
+import lucytop.lucy.panes as lucy_panes
+import lucytop.core.secrets as lucy_secrets
+import lucytop.plane.service as lucy_service
+import lucytop.lucy.settings as lucy_settings
+import lucytop.plane.store as lucy_store
+import lucytop.plane.summary as lucy_summary
 
 TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","meta":"Meta Prompter"}
 HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit · r reset · u undo · / filter · Esc clear · F files · q back",
@@ -1372,15 +1372,16 @@ class MaybeTyped(Exception):
 
 
 def runs_claude(command):
-    """pane_current_command of a live Lucy Claude · Control: Claude Code, or its launcher (lucy_panes.py --launch CC
-    runs claude as a child in the launcher's own process group, so tmux names the launcher's interpreter: "Python" on macOS)."""
+    """pane_current_command of a live Lucy Claude · Control: Claude Code, or its launcher (lucy/panes.py --launch CC, or
+    the old lucy_panes.py shim, runs claude as a child in the launcher's own process group, so tmux names the launcher's
+    interpreter: "Python" on macOS)."""
     return command in ("claude","node") or command.lower().startswith("python")
 
 
 def send_request(tmux,text):
     """Type one request into Lucy Claude · Control, and only there. The pane id comes from @lucy_ctl_claude; right
     before typing, one display-message reads its title, whether it is dead, its current command and how it was started,
-    and nothing is typed unless it is the titled, live Claude Code pane started by `lucy_panes.py --launch CC`:
+    and nothing is typed unless it is the titled, live Claude Code pane started by `--launch CC` (lucy/panes.py, or the old lucy_panes.py shim):
     LookupError when it is missing, retitled or dead (remain-on-exit; a heal reopens it), NotClaude when it is open and
     alive but runs something else (the no-Claude zsh fallback; a heal would not change it). Waiting is raised when its
     last lines show a question. send-keys -l types the text literally (never as key names); the fixed ending also keeps
@@ -1430,7 +1431,7 @@ def request_heal():
 
 def load_services(loaded=None):
     """loaded: the last launchctl answer, reused between checks (ui.control.service_seconds); every call is bounded."""
-    import lucy_collector
+    import lucytop.plane.collector as lucy_collector
     status=lucy_service.status(loaded=loaded)
     jobs={name:period for name,(fn,period) in lucy_collector.default_jobs("all").items()}
     readings,watched=[{},set()]
@@ -1521,7 +1522,7 @@ def _rebuild():
 
 def _prune():
     """The collector's retention + budget pass, run now on the pool."""
-    import lazy_baseline
+    import lucytop.lazy.baseline as lazy_baseline
     now=time.time()
     with lucy_store.connect() as db:
         gone=lucy_store.prune(db,now,source="control")

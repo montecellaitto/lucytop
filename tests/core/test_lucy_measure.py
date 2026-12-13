@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import lucy_measure
+import lucytop.core.measure as lucy_measure
 
 
 def entry(kind, content, **extra):

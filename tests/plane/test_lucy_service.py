@@ -6,8 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import lucy_service as service
-import lucy_store as store
+import lucytop.plane.service as service
+import lucytop.plane.store as store
 
 
 class ServiceTests(unittest.TestCase):
@@ -27,7 +27,7 @@ class ServiceTests(unittest.TestCase):
         """status/install/remove never wait on a hung launchctl longer than collector.call_timeout."""
         import subprocess
         import time
-        import lucy_config
+        import lucytop.core.config as lucy_config
         seen = []
 
         def hung(cmd, **kw):

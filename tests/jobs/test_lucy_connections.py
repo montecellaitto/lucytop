@@ -1,7 +1,7 @@
 import re
 import unittest
 from unittest.mock import patch
-import lucy_connections as lc
+import lucytop.jobs.connections as lc
 
 PORTS = {"en0":"Wi-Fi","en4":"Ethernet Adapter (en4)","en1":"Thunderbolt 1"}
 IFCONFIG = """en0: flags=8863<UP,RUNNING> mtu 1500
@@ -141,7 +141,7 @@ class ConnectionTests(unittest.TestCase):
     def test_collect_reports_failing_probe(self):
         def broken(*args,**kw):
             raise RuntimeError("Permission denied")
-        with patch.object(lc,"read",broken),patch.object(lc,"tailscale_cli",return_value=None),patch("lucy_metrics.optional",return_value=""):
+        with patch.object(lc,"read",broken),patch.object(lc,"tailscale_cli",return_value=None),patch("lucytop.jobs.metrics.optional",return_value=""):
             rows=lc.collect({})
         errors={r[0] for r in rows if r[2]=="Error"}
         self.assertTrue({"Wi-Fi","Outbound","Bluetooth","Input"}<=errors)
@@ -181,7 +181,7 @@ class ConnectionTests(unittest.TestCase):
             calls.append(kind)
             return []
         with patch.object(lc,"read",return_value=""),patch.object(lc,"profile",profile),\
-             patch.object(lc,"tailscale_cli",return_value=None),patch("lucy_metrics.optional",return_value=""):
+             patch.object(lc,"tailscale_cli",return_value=None),patch("lucytop.jobs.metrics.optional",return_value=""):
             state={}
             lc.collect(state)
             count=len(calls)
@@ -223,7 +223,7 @@ class ConnectionTests(unittest.TestCase):
         self.assertIsNone(lc.row_pid(("Wi-Fi","en0","Connected","")))
         def fake(*args):
             return {"ps":"1 me 01:00 0.5 2048 /Applications/App","lsof":lsof}.get(args[0],"")
-        with patch("lucy_metrics.optional",fake):
+        with patch("lucytop.jobs.metrics.optional",fake):
             found=dict(lc.details(app))
         self.assertEqual(found["Executable"],"/Applications/App")
         self.assertEqual(found["Sockets"],"2")
@@ -253,7 +253,7 @@ class StoreBackedTests(unittest.TestCase):
 
     def setUp(self):
         import os,tempfile
-        import lucy_store as store
+        import lucytop.plane.store as store
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         for p in (patch.dict(os.environ,HOME=tmp.name),patch.object(store,"local_host",lambda:"connhost")):
@@ -261,14 +261,14 @@ class StoreBackedTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def test_connections_job_rows_and_records(self):
-        import lucy_metrics,lucy_store as store
+        import lucytop.jobs.metrics as lucy_metrics,lucytop.plane.store as store
         with patch.object(lc,"collect",return_value=list(self.ROWS)):
             out=lc.connections()
         self.assertIsInstance(out,store.Records)
         self.assertEqual(list(out),[("Wi-Fi · en0","On"),("Tailscale · peer","Online"),("Outbound · apps","1-4 apps")])
         self.assertEqual(out.records,[list(r) for r in self.ROWS])
         self.assertEqual(lucy_metrics.JOBS[lc.connections],lc.CONF["refresh"]["interval"])
-        self.assertIn("connections",__import__("lucy_collector").default_jobs())
+        self.assertIn("connections",__import__("lucytop.plane.collector",fromlist=["_"]).default_jobs())
         rows,extra=store.encode(out)
         back=store.decode(rows,extra)
         self.assertEqual([tuple(r) for r in back.records],self.ROWS)
@@ -279,7 +279,7 @@ class StoreBackedTests(unittest.TestCase):
         lc._STATE.clear()
         self.addCleanup(lc._STATE.clear)
         with patch.object(lc,"read",return_value=""),patch.object(lc,"profile",return_value=[]),\
-             patch.object(lc,"tailscale_cli",return_value=None),patch("lucy_metrics.optional",return_value=""),\
+             patch.object(lc,"tailscale_cli",return_value=None),patch("lucytop.jobs.metrics.optional",return_value=""),\
              patch.object(lc,"outbound",return_value=conns),patch.object(lc,"nettop_bytes",lambda text:next(counters)),\
              patch.object(lc,"resolve",return_value={}),patch.object(lc,"sensors_probe",return_value=[]):
             first=dict(lc.connections())
@@ -296,14 +296,14 @@ class StoreBackedTests(unittest.TestCase):
             seen.append(dict(os.environ,**(env or {})).get("TERM"))
             return '{"BackendState":"Stopped"}'
         env={k:v for k,v in os.environ.items() if k!="TERM"}
-        with patch.dict(os.environ,env,clear=True),patch("lucy_metrics.command",fake):
+        with patch.dict(os.environ,env,clear=True),patch("lucytop.jobs.metrics.command",fake):
             out=lc.tailscale_status("/x/Tailscale")
         self.assertEqual(out["BackendState"],"Stopped")
         self.assertTrue(seen and seen[0])
 
     def test_churn_writes_no_history(self):
         # Two readings differing only in outbound rates, states and pids: no new history or change rows.
-        import lucy_store as store
+        import lucytop.plane.store as store
         base=[("Wi-Fi","en0","Connected","home"),("Listening","rapportd (2138)","Open","port 1"),
               ("Telemetry","agent (40) → metrics.example.com","Open","TCP 443"),("Microphone","  zoom (77)","In use","")]
         one=base+[("Outbound","app (9)","Open","1 peer"),("Outbound","claude 2.1 (10)","Sending","↑ 2 KB/s")]
@@ -336,31 +336,31 @@ class StoreBackedTests(unittest.TestCase):
             calls.append(args)
             return ""
         turn=next(run for key,_,run in lc.actions(("Wi-Fi","en0","Connected","home")) if key=="w")
-        with patch.object(lc,"read",fake_read),patch("lucy_metrics.optional",return_value=""):
+        with patch.object(lc,"read",fake_read),patch("lucytop.jobs.metrics.optional",return_value=""):
             self.assertEqual(turn(),lc.CHANGED)
         self.assertFalse(any("-setairportpower" in a for a in calls))
 
     def test_kill_rechecks_command(self):
         killed=[]
         stop=next(run for key,_,run in lc.actions(("Outbound","claude 2.1 (4242)","Open","")) if key=="t")
-        with patch("lucy_metrics.optional",return_value="/usr/sbin/sshd"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
+        with patch("lucytop.jobs.metrics.optional",return_value="/usr/sbin/sshd"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
             self.assertEqual(stop(),lc.CHANGED)   # pid reused by another program
-        with patch("lucy_metrics.optional",return_value="/Users/x/.local/share/claude/versions/2.1"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
+        with patch("lucytop.jobs.metrics.optional",return_value="/Users/x/.local/share/claude/versions/2.1"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
             self.assertEqual(stop(),"Sent SIGTERM to 4242: asked to quit")
         self.assertEqual(len(killed),1)
         # The word must match the program's basename, not a parent folder ("app" vs /Applications/...).
         stop=next(run for key,_,run in lc.actions(("Listening","app (4243)","Open","")) if key=="k")
-        with patch("lucy_metrics.optional",return_value="/Applications/Other.app/Contents/MacOS/Other"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
+        with patch("lucytop.jobs.metrics.optional",return_value="/Applications/Other.app/Contents/MacOS/Other"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
             self.assertEqual(stop(),lc.CHANGED)
         # lsof truncates command names: a prefix of the basename still matches.
         stop=next(run for key,_,run in lc.actions(("Outbound","Google (4244)","Open","")) if key=="k")
-        with patch("lucy_metrics.optional",return_value="/Applications/G.app/Contents/MacOS/Google Chrome Helper"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
+        with patch("lucytop.jobs.metrics.optional",return_value="/Applications/G.app/Contents/MacOS/Google Chrome Helper"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
             self.assertEqual(stop(),"Sent SIGKILL to 4244: killed")
         self.assertEqual(len(killed),2)
 
     def _seed(self,rows=None):
-        import lucy_store as store
-        from lucy_store import Records
+        import lucytop.plane.store as store
+        from lucytop.plane.store import Records
         rows=rows or self.ROWS
         with store.connect() as db:
             store.write(db,"connhost","connections",Records([(f"{g} · {n.strip()}",s) for g,n,s,_ in rows],[list(r) for r in rows]),3,kind="state")
@@ -379,7 +379,7 @@ class StoreBackedTests(unittest.TestCase):
         pass
 
     def drive(self,until,keys=()):
-        import time,lucy_plane
+        import time,lucytop.plane.readers as lucy_plane
         screen=self.Screen()
         queue=list(keys)
         deadline=time.monotonic()+5
@@ -412,14 +412,14 @@ class StoreBackedTests(unittest.TestCase):
             return "Wi-Fi Power (en0): Off" if "-getairportpower" in args else ""
         row=("Wi-Fi","en0","On","home")
         turn=next(run for key,_,run in lc.actions(row) if key=="w")
-        with patch.object(lc,"read",fake_read),patch("lucy_metrics.optional",fake_optional):
+        with patch.object(lc,"read",fake_read),patch("lucytop.jobs.metrics.optional",fake_optional):
             message=turn()
         self.assertEqual(message,"Changed since last reading — refreshed")
         self.assertFalse(any("-setairportpower" in a for a in calls))
         # When the live state still matches, the action goes ahead.
         def on(*args,**kw):
             return "Wi-Fi Power (en0): On" if "-getairportpower" in args else ""
-        with patch.object(lc,"read",fake_read),patch("lucy_metrics.optional",on):
+        with patch.object(lc,"read",fake_read),patch("lucytop.jobs.metrics.optional",on):
             turn()
         self.assertTrue(any("-setairportpower" in a for a in calls))
 

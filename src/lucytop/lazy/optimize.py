@@ -7,9 +7,9 @@ import subprocess
 import time
 from pathlib import Path
 
-import lucy_config
-import lazy_baseline as baseline
-import lazy_catalog as catalog
+import lucytop.core.config as lucy_config
+import lucytop.lazy.baseline as baseline
+import lucytop.lazy.catalog as catalog
 
 
 RECIPE=lucy_config.prompt("optimize_recipe")
@@ -93,7 +93,7 @@ def validate(kind,result,ids):
 
 
 def generate(kind,folder):
-    from lazy_terminal import claude_args, PROMPT, INTENT
+    from lucytop.lazy.terminal import claude_args, PROMPT, INTENT
     with catalog.store() as db:
         setup(db)
         previous=active(db)
@@ -184,7 +184,7 @@ def terms(text):
 def summary_reference(keys):
     """The stored state summary's core plus the sections that share a term with the request, or None.
     One store connection; any error means None. "matched" says whether the request found anything in it."""
-    import lucy_summary
+    import lucytop.plane.summary as lucy_summary
     found=lucy_summary.peek(lucy_summary.everything)
     if not found or not found[0] or not found[0].text:
         return None

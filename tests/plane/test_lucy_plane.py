@@ -9,11 +9,11 @@ import time
 import unittest
 from unittest.mock import patch
 
-import lucy_config
-import lucy_metrics as m
-import lucy_overview
-import lucy_plane
-import lucy_store as store
+import lucytop.core.config as lucy_config
+import lucytop.jobs.metrics as m
+import lucytop.ui.overview as lucy_overview
+import lucytop.plane.readers as lucy_plane
+import lucytop.plane.store as store
 
 HOST = "testhost"
 
@@ -39,7 +39,7 @@ class PlaneBase(unittest.TestCase):
         self.spawn = patch.object(lucy_plane, "spawn_collector")
         self.spawned = self.spawn.start()
         self.addCleanup(self.spawn.stop)
-        import lucy_service
+        import lucytop.plane.service as lucy_service
         self.service = {"installed": False, "loaded": False, "alive": False, "beat_age": None, "disabled": False}
         p = patch.object(lucy_service, "status", lambda *a, **k: dict(self.service))
         p.start()
@@ -142,7 +142,7 @@ class PlaneTests(PlaneBase):
     def test_spawn_check_runs_off_the_curses_thread(self):
         gate = threading.Event()
         self.addCleanup(gate.set)
-        import lucy_service
+        import lucytop.plane.service as lucy_service
         s = self.make()
         self.sync(s)
         self.clock.t += lucy_config.get("collector.start_grace") + 1
@@ -158,7 +158,7 @@ class PlaneTests(PlaneBase):
 
     def test_spawn_collector_uses_the_tmux_collector_window(self):
         self.spawn.stop()
-        import lucytop
+        import lucytop.cli as lucytop
         calls = []
         with patch.object(lucytop, "collector_window", lambda call, scope: calls.append((call, scope))), \
              patch.object(lucy_plane.subprocess, "Popen") as popen:
@@ -256,14 +256,14 @@ class PlaneTests(PlaneBase):
 
     def test_fetch_collects_missing_once(self):
         got = {"cpu": store.Reading("cpu", [("CPU", "1%")], 1, 2, None, "reader")}
-        with patch("lucy_collector.collect_once", return_value=got) as once, \
+        with patch("lucytop.plane.collector.collect_once", return_value=got) as once, \
              patch.object(store, "alive", return_value=False):
             out = lucy_plane.fetch([m.cpu], host=HOST)
             once.assert_called_once()
             self.assertEqual(once.call_args[0][0], ["cpu"])
         self.assertIn(m.cpu, out)
         self.seed()
-        with patch("lucy_collector.collect_once") as once:
+        with patch("lucytop.plane.collector.collect_once") as once:
             out = lucy_plane.fetch([m.cpu], host=HOST)
             once.assert_not_called()
             self.assertEqual(out[m.cpu].rows, [["CPU", "5%"]])
@@ -288,7 +288,7 @@ class PlaneTests(PlaneBase):
                 time.sleep(.02)
         runner = threading.Thread(target=fake_collector, daemon=True)
         runner.start()
-        with patch("lucy_collector.collect_once") as once:
+        with patch("lucytop.plane.collector.collect_once") as once:
             out = lucy_plane.fetch([m.cpu, m.memory], fresh=True, host=HOST)
         runner.join(5)
         once.assert_not_called()
@@ -302,7 +302,7 @@ class PlaneTests(PlaneBase):
         with store.connect() as db:
             store.beat(db, HOST, 1, "service")
         get = lucy_config.get
-        with patch("lucy_collector.collect_once") as once, \
+        with patch("lucytop.plane.collector.collect_once") as once, \
              patch.object(lucy_config, "get", lambda k, *a: .3 if k == "collector.fresh_wait" else get(k, *a)):
             began = time.monotonic()
             out = lucy_plane.fetch([m.cpu], fresh=True, host=HOST)
@@ -317,7 +317,7 @@ class PlaneTests(PlaneBase):
         get = lucy_config.get
         verdicts = iter([True, False])
         got = {"memory": store.Reading("memory", [("Memory", "1G")], 1, 2, None, "reader")}
-        with patch("lucy_collector.collect_once", return_value=got) as once, \
+        with patch("lucytop.plane.collector.collect_once", return_value=got) as once, \
              patch.object(store, "alive", lambda *a, **k: next(verdicts)), \
              patch.object(lucy_config, "get", lambda k, *a: .2 if k == "collector.fresh_wait" else get(k, *a)):
             began = time.monotonic()
@@ -330,13 +330,13 @@ class PlaneTests(PlaneBase):
 
     def test_fetch_still_alive_after_the_wait_never_collects(self):
         get = lucy_config.get
-        with patch("lucy_collector.collect_once") as once, patch.object(store, "alive", return_value=True), \
+        with patch("lucytop.plane.collector.collect_once") as once, patch.object(store, "alive", return_value=True), \
              patch.object(lucy_config, "get", lambda k, *a: .2 if k == "collector.fresh_wait" else get(k, *a)):
             lucy_plane.fetch([m.cpu], host=HOST)
         once.assert_not_called()
 
     def test_fetch_collect_false_never_runs_jobs(self):
-        with patch("lucy_collector.collect_once") as once, patch.object(store, "alive", return_value=False):
+        with patch("lucytop.plane.collector.collect_once") as once, patch.object(store, "alive", return_value=False):
             self.assertEqual(lucy_plane.fetch([m.cpu], host=HOST, collect=False), {})
             self.seed()
             out = lucy_plane.fetch([m.cpu], fresh=True, host=HOST, collect=False)
@@ -471,7 +471,7 @@ class HistoryReadTests(PlaneBase):
     def test_cli_store_os_error_is_a_message(self):
         import io
         import contextlib
-        import lucytop
+        import lucytop.cli as lucytop
         self.put("network", [["Port 1", "a"]])
         out = io.StringIO()
         with patch.object(lucy_plane, "changes", side_effect=PermissionError("denied")), contextlib.redirect_stdout(out):
@@ -481,7 +481,7 @@ class HistoryReadTests(PlaneBase):
     def test_cli_changes_prints_lines(self):
         import io
         import contextlib
-        import lucytop
+        import lucytop.cli as lucytop
         self.put("network", [["Port 1", "a"]])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -491,7 +491,7 @@ class HistoryReadTests(PlaneBase):
     def test_cli_missing_store_message(self):
         import io
         import contextlib
-        import lucytop
+        import lucytop.cli as lucytop
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(lucytop.main(["--history", "network"]), 1)
@@ -501,7 +501,7 @@ class HistoryReadTests(PlaneBase):
     def test_cli_bad_since_message(self):
         import io
         import contextlib
-        import lucytop
+        import lucytop.cli as lucytop
         self.put("network", [["Port 1", "a"]])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

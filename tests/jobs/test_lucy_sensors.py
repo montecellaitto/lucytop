@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from unittest.mock import patch
-import lucy_connections as lc
+import lucytop.jobs.connections as lc
 
 MAC = {"devices":[
     {"kind":"microphone","id":7,"name":"Built-in Mic","running":True,"default":True},

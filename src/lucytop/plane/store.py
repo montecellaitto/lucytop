@@ -11,9 +11,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-import lucy_config
-import lucy_secrets
-from lazy_baseline import private
+import lucytop.core.config as lucy_config
+import lucytop.core.secrets as lucy_secrets
+from lucytop.lazy.baseline import private
 
 SCHEMA_VERSION = 1
 
@@ -148,8 +148,8 @@ def connect():
 
 
 def _classes():
-    import lucy_apps
-    import lucy_metrics
+    import lucytop.jobs.apps as lucy_apps
+    import lucytop.jobs.metrics as lucy_metrics
     return {"WorkloadRows": lucy_metrics.WorkloadRows, "Inventory": lucy_apps.Inventory, "ExitRows": ExitRows, "Records": Records}
 
 

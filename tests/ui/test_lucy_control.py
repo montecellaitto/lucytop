@@ -7,12 +7,12 @@ from concurrent.futures import Future
 import pytest
 import yaml
 
-import lucy_config
-import lucy_control as ctl
-import lucy_mcp
-import lucy_service
-import lucy_settings
-import lucy_store
+import lucytop.core.config as lucy_config
+import lucytop.ui.control as ctl
+import lucytop.lucy.mcp as lucy_mcp
+import lucytop.plane.service as lucy_service
+import lucytop.lucy.settings as lucy_settings
+import lucytop.plane.store as lucy_store
 
 FLOOR = "lucytop.yaml:collector.floor_seconds"
 RESTART = "lucytop.yaml:ui.layout.rail_min"
@@ -730,7 +730,7 @@ def test_file_view_without_leaf_uses_editor_and_saves(monkeypatch):
 
 
 def test_headings_name_lucy_control():
-    import lucy_control
+    import lucytop.ui.control as lucy_control
     c = lucy_control.Control("services")
     assert c.render(10, 80)[0][0].startswith("Lucy Control · Services & Tasks")
     assert lucy_control.restart_target({"path": "ui.control.prompts_share"}) == "Lucy Control"
@@ -740,7 +740,7 @@ def test_headings_name_lucy_control():
 
 @pytest.mark.parametrize("failure", ["Failed: wrote x but launchctl bootstrap failed", OSError("read-only file system")])
 def test_turn_on_restores_the_off_marker_when_install_fails(monkeypatch, failure):
-    import lucy_service
+    import lucytop.plane.service as lucy_service
     lucy_service.set_disabled(True)
     def install(*a, **k):
         assert not lucy_service.disabled()  # cleared before install, as before
@@ -760,7 +760,7 @@ def test_turn_on_restores_the_off_marker_when_install_fails(monkeypatch, failure
 
 
 def test_turn_on_success_clears_the_marker(monkeypatch):
-    import lucy_service
+    import lucytop.plane.service as lucy_service
     lucy_service.set_disabled(True)
     monkeypatch.setattr(lucy_service, "install", lambda *a, **k: "Installed x")
     assert ctl._turn_on() == "Installed x"
@@ -768,7 +768,7 @@ def test_turn_on_success_clears_the_marker(monkeypatch):
 
 
 # ---- Meta Prompter (drafts Lucy proposes, reviewed in leaf, applied or rejected here)
-import lucy_drafts
+import lucytop.lucy.drafts as lucy_drafts
 
 
 def base_text(name="lazy_agent"):
@@ -928,7 +928,7 @@ def test_enter_draft_opens_diff_in_leaf(leaf):
 
 
 def test_apply_confirms_then_applies():
-    import lucy_mcp
+    import lucytop.lucy.mcp as lucy_mcp
     d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
     c = meta_pane()
     pick(c, "draft")
@@ -1071,7 +1071,7 @@ def test_selection_follows_the_draft_not_the_row():
     assert c.item()[1].id == a.id
     c.key("a")
     assert c.confirm[0].startswith("⚠ Apply draft prompt lazy_agent") and a.id[-6:] in c.confirm[0] and "first idea" in c.confirm[0]
-    import lucy_mcp
+    import lucytop.lucy.mcp as lucy_mcp
     assert lucy_mcp.CONFIRMING.search(c.confirm[0]) and b.id[-6:] not in c.confirm[0]
     c.key("y"); c.tick(); c.tick()
     assert c.message[0] == f"Applied draft {a.id}: prompt lazy_agent"
@@ -1151,8 +1151,8 @@ def test_recent_age_counts_from_the_decision():
 
 
 # ---- Task 8: the summary spec, the store and Claude Code access
-import lucy_access
-import lucy_summary
+import lucytop.plane.access as lucy_access
+import lucytop.plane.summary as lucy_summary
 
 SPEC_DOC = "summary_spec"
 

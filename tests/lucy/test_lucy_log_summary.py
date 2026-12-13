@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from lucy_log_summary import Entry, Summaries, attention, fold
+from lucytop.lucy.log_summary import Entry, Summaries, attention, fold
 
 
 class BatchTests(unittest.TestCase):
@@ -83,7 +83,7 @@ class StructureTests(unittest.TestCase):
         self.assertEqual([e.component for e in attention(history)],["disk"])
 
     def test_raw_map_is_bounded(self):
-        import lucy_log_summary
+        import lucytop.lucy.log_summary as lucy_log_summary
         queue=Summaries()
         self.addCleanup(queue.close)
         with patch.object(lucy_log_summary,"RAW_KEEP",3):

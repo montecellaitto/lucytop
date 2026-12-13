@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-import lucy_config
-import lucy_settings
+import lucytop.core.config as lucy_config
+import lucytop.lucy.settings as lucy_settings
 
 
 @pytest.fixture(autouse=True)
@@ -27,7 +27,7 @@ def change(key, value):
 
 
 def test_collector_beat_seconds_is_live():
-    import lucy_collector
+    import lucytop.plane.collector as lucy_collector
     now = [100.0]
     c = lucy_collector.Collector("testhost", {}, "all", clock=lambda: now[0])
     try:
@@ -44,7 +44,7 @@ def test_collector_beat_seconds_is_live():
 
 
 def test_collector_floor_seconds_is_read_when_the_collector_starts():
-    import lucy_collector
+    import lucytop.plane.collector as lucy_collector
     c = lucy_collector.Collector("testhost", {}, "all")
     try:
         change("lucytop.yaml:collector.floor_seconds", 900)
@@ -55,8 +55,8 @@ def test_collector_floor_seconds_is_read_when_the_collector_starts():
 
 
 def test_job_intervals_are_read_when_a_process_starts():
-    import lucy_collector
-    import lucy_metrics as m
+    import lucytop.plane.collector as lucy_collector
+    import lucytop.jobs.metrics as m
     before = m.JOBS[m.cpu]
     change("lucytop.yaml:intervals.jobs.cpu", before+7)
     assert lucy_config.get("intervals.jobs.cpu") == before+7      # the config says so at once...
@@ -65,7 +65,7 @@ def test_job_intervals_are_read_when_a_process_starts():
 
 
 def test_control_refresh_seconds_is_live():
-    import lucy_control as ctl
+    import lucytop.ui.control as ctl
     c = ctl.Control("services", clock=lambda: 1000.0)
     change("lucytop.yaml:ui.control.refresh_seconds", 77)
     c._services({"status": {}}, None)
@@ -75,7 +75,7 @@ def test_control_refresh_seconds_is_live():
 
 def test_layout_shares_are_read_at_each_resize():
     import unittest.mock as mock
-    import lucytop
+    import lucytop.cli as lucytop
     calls = []
     change("lucytop.yaml:ui.layout.rail_min", 40)
     seen = {}
@@ -91,7 +91,7 @@ def test_layout_shares_are_read_at_each_resize():
 
 def test_lazy_models_are_read_per_request_and_limits_at_start():
     import inspect
-    import lazy_terminal
+    import lucytop.lazy.terminal as lazy_terminal
     # read inside Session (per request), not into a module constant
     assert 'setting("LAZY_MODEL","lazy.models.answer")' in inspect.getsource(lazy_terminal.Session)
     assert "lucy_config.get(\"lazy.context.selection_minutes\")" in inspect.getsource(lazy_terminal.Session)
@@ -102,8 +102,8 @@ def test_lazy_models_are_read_per_request_and_limits_at_start():
 
 
 def test_module_constants_are_restart():
-    import lucy_mcp
-    import lucy_system_log
+    import lucytop.lucy.mcp as lucy_mcp
+    import lucytop.ui.system_log as lucy_system_log
     lines = lucy_mcp.MAX_LINES
     change("lucytop.yaml:limits.read_pane_lines", lines+1)
     assert lucy_mcp.MAX_LINES == lines

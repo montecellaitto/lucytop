@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import lucy_config
+import lucytop.core.config as lucy_config
 
 
 def fake_claude(folder):
@@ -71,7 +71,7 @@ class LookupTableTests(unittest.TestCase):
         self.assertEqual(logs["extensions"], [".log", ".out", ".err", ".jsonl", ".ndjson", ".txt", ".ips", ".crash", ".panic", ".diag", ".spin"])
 
     def test_modules_use_yaml_tables(self):
-        import lucy_network, lucy_services, lucy_system_log
+        import lucytop.ui.network as lucy_network, lucytop.ui.services as lucy_services, lucytop.ui.system_log as lucy_system_log
         self.assertEqual(lucy_services.PURPOSES, lucy_config.load("config/data/services.yaml")["purposes"])
         self.assertEqual(lucy_services.PROGRAMS, lucy_config.load("config/data/services.yaml")["programs"])
         self.assertEqual(lucy_network.ROLES, lucy_config.load("config/data/network.yaml")["roles"])
@@ -91,22 +91,22 @@ class UiConfigTests(unittest.TestCase):
                 lucy_config.resolve(name)
 
     def test_resolve_finds_metrics_then_storage(self):
-        import lucy_metrics, lucy_storage
+        import lucytop.jobs.metrics as lucy_metrics, lucytop.jobs.storage as lucy_storage
         self.assertIs(lucy_config.resolve("cpu"), lucy_metrics.cpu)
         self.assertIs(lucy_config.resolve("health"), lucy_storage.health)
 
     def test_jobs_from_yaml(self):
-        import lucy_metrics as m
+        import lucytop.jobs.metrics as m
         self.assertTrue(m.JOBS[m.cpu] == 2 and m.JOBS[m.hardware] == 600)
         self.assertEqual(len(m.JOBS), 23+1)  # intervals.jobs (with explorer_index) plus connections (cadence from connections.yaml)
 
     def test_action_colors(self):
         import curses
-        import lucy_system_log
+        import lucytop.ui.system_log as lucy_system_log
         self.assertEqual(lucy_system_log.ACTION_COLORS["FAIL"], curses.COLOR_RED)
 
     def test_layout_shapes(self):
-        import lucy_overview as o
+        import lucytop.ui.overview as o
         self.assertEqual(len(o.PANELS), 7)
         self.assertEqual(list(o.GROUPS), list(o.PANELS))
         self.assertEqual((o.ORDER, o.RAIL, o.CENTER), ((1,5,0,2,3,4,6), (1,5,6), (0,2,3,4)))

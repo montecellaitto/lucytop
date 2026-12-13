@@ -1,12 +1,19 @@
 """LucyTop F5. Proposal generation and shell execution are separate states."""
+if __name__ == "__main__" and not __package__:
+    # Run by path (a pane, a shim or a self-spawn): put src/ on sys.path in place of this folder, whose
+    # module names would shadow others (lucy/mcp.py would hide the mcp SDK).
+    import os as _os, sys as _sys
+    _here = _os.path.dirname(_os.path.realpath(__file__))
+    _sys.path[:] = [_p for _p in _sys.path if _os.path.realpath(_p or ".") != _here]
+    _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
 if __name__ == "__main__":
-    from lucy_python import ensure
+    from lucytop.core.python import ensure
     ensure(__file__)
-    from lucy_account import use_invoking_account
+    from lucytop.jobs.account import use_invoking_account
     use_invoking_account()
 
 import collections
-import lucy_config
+import lucytop.core.config as lucy_config
 import curses as c
 import json
 import os
@@ -21,8 +28,8 @@ import tempfile
 import textwrap
 import time
 import threading
-import lazy_baseline as baseline
-import lazy_catalog as catalog
+import lucytop.lazy.baseline as baseline
+import lucytop.lazy.catalog as catalog
 
 CHECKS={
     "network":("/sbin/ifconfig","-a"),
@@ -70,7 +77,7 @@ def recent_log(folder):
 
 def inspect_local(name,cwd):
     if name=="hardware_mac":
-        import lucy_metrics
+        import lucytop.jobs.metrics as lucy_metrics
         return "\n".join(f"{k} {v}" for k,v in lucy_metrics.network()
                          if k.startswith(("Hardware en","Adapter en")) or k.endswith("HW MAC"))
     args=CHECKS.get(name)
@@ -102,7 +109,7 @@ def setting(env,path):
 
 CALL_LIMIT=int(setting("LAZY_CALL_TIMEOUT","lazy.timeouts.call"))
 TOTAL_LIMIT=int(setting("LAZY_TIMEOUT","lazy.timeouts.total"))
-from lucy_secrets import SECRET_RULES, clean  # noqa: F401  (masking lives in lucy_secrets)
+from lucytop.core.secrets import SECRET_RULES, clean  # noqa: F401  (masking lives in lucy_secrets)
 
 
 def identity(data):
@@ -251,7 +258,7 @@ class Session:
             self.log("Context","Using recent entries "+" ".join(str(x["entry"]) for x in facts["recent"]))
         self.log("Context",f"Reviewed {len(entries)} recent activity entries")
         if getattr(self,"use_reference",False):
-            import lazy_optimize
+            import lucytop.lazy.optimize as lazy_optimize
             try:
                 lazy_optimize.lookup(facts,self.trace)
             except (OSError,ValueError,baseline.sqlite3.Error):
@@ -637,7 +644,7 @@ class BusyLine:
 def helper(args):
     folder=Path(os.environ["LUCY_SESSION"])
     if args[0]=="--optimize":
-        import lazy_optimize
+        import lucytop.lazy.optimize as lazy_optimize
         try:
             print(lazy_optimize.operate(args[1:],folder))
         except BlockingIOError:
@@ -762,7 +769,7 @@ def process(args,trace):
             tmp=recent.with_suffix(".tmp")
             tmp.write_text(json.dumps(runs[-5:]+[info]))
             tmp.replace(recent)
-            from lazy_machine import schedule
+            from lucytop.lazy.machine import schedule
             schedule(None if info["entry"]=="Approved" else info["command"])
             pending.unlink()
             output.unlink(missing_ok=True)
@@ -801,7 +808,7 @@ def process(args,trace):
                 return 1
             verdict="NO"
         else:
-            from lazy_route import decide
+            from lucytop.lazy.route import decide
             recent_turn=bool(turns) and time.time()-turns[-1].get("time",0)<900
             route,why=decide(request,os.getenv("LUCY_FIRST_KIND",""),os.getcwd(),recent_turn)
             trace.begin("route")
@@ -1036,7 +1043,7 @@ def native(folder):
             sp.run(["tmux","set-option","-p","-t",feed,"@lucy_title","Activity Feed"],capture_output=True)
         except (OSError,sp.SubprocessError):
             feed=None
-    import lazy_header
+    import lucytop.lazy.header as lazy_header
     header=lazy_header.pin(pane,root) if pane else None
     if header:
         env["LUCY_HEADER"]=header
@@ -1066,7 +1073,7 @@ def main():
         if not rc:
             return 0
     if not os.getenv("LUCY_DASHBOARD"):
-        from lazy_machine import schedule
+        from lucytop.lazy.machine import schedule
         schedule()
     def stop(*_):
         raise SystemExit

@@ -1,6 +1,6 @@
 # Lucy Control: leaf in-pane, Markdown prompts, Lucy Claude and the Meta Prompter — Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every agent also follows `development_docs/11_Agent_Development_Framework.md`.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every agent also follows `docs/design/11_Agent_Development_Framework.md`.
 
 **Goal:** Every editable thing in Lucy Control opens rendered by leaf inside its own pane, and prompts are Markdown. A Lucy Claude pane in Lucy Control drafts changes to settings and prompts by meta prompting. A Meta Prompter pane is where you ask for a change, review the diff in leaf, and apply or reject it.
 
@@ -59,7 +59,7 @@
 **Files:**
 - Create: `config/prompts/*.md` (the six prompts, converted), `tests/test_prompts_markdown.py`
 - Delete: `config/prompts/*.yaml`
-- Modify: `lucy_config.py` (`prompt_layers`, `prompt`, a new `read_prompt_file`), `lucy_settings.py` (`set_prompt`, `reset_prompt`, `_check_prompt_name`), `lucy_control.py` (`prompt_names`, `edit_copy_path`), `config/README.md`, `CLAUDE.md`, `development_docs/08_Working_State_Design.md` and `10_Architecture.md` (`config/prompts/*.yaml` → `*.md`), `development_docs/13_Plan_Stage2_Summary_History.md` (prompt file names)
+- Modify: `lucy_config.py` (`prompt_layers`, `prompt`, a new `read_prompt_file`), `lucy_settings.py` (`set_prompt`, `reset_prompt`, `_check_prompt_name`), `lucy_control.py` (`prompt_names`, `edit_copy_path`), `config/README.md`, `CLAUDE.md`, `docs/design/08_Working_State_Design.md` and `10_Architecture.md` (`config/prompts/*.yaml` → `*.md`), `docs/design/13_Plan_Stage2_Summary_History.md` (prompt file names)
 
 **Interfaces:**
 - Produces:
@@ -164,7 +164,7 @@
 
 **Files:**
 - Create: `config/prompts/lucy_control_claude.md`, `config/prompts/meta_prompter.md` (`meta: true`)
-- Modify: `lucy_panes.py` (launch key `CC`: its own session id, its own prompt), `lucytop.py` (the Lucy Control layout and heal: `CC` pane), `lucy_mcp.py` (`PANE_KEYS`/`read_pane`/`layout` cover the Lucy Control panes), `config/lucytop.yaml` (`ui.control.claude_share: 0.38`), `development_docs/12_Nomenclature.md`, `config/lucy_runbook.md`
+- Modify: `lucy_panes.py` (launch key `CC`: its own session id, its own prompt), `lucytop.py` (the Lucy Control layout and heal: `CC` pane), `lucy_mcp.py` (`PANE_KEYS`/`read_pane`/`layout` cover the Lucy Control panes), `config/lucytop.yaml` (`ui.control.claude_share: 0.38`), `docs/design/12_Nomenclature.md`, `config/lucy_runbook.md`
 - Test: `tests/test_lucy_panes.py`, `tests/test_lucytop_layout.py` (or wherever the Control layout tests live)
 
 **Interfaces:**
@@ -236,7 +236,7 @@
 ### Task 6: Docs, runbook and a live check
 
 **Files:**
-- Modify: `CLAUDE.md` (the Lucy Control row: leaf in-pane, `CC`, Meta Prompter, Markdown prompts), `config/lucy_runbook.md` (recipes: "Tune a prompt with Lucy", "Review and apply a draft"), `development_docs/12_Nomenclature.md` (Lucy Control's panes are now Settings, Services & Tasks, Context & Prompts, Meta Prompter and Lucy Claude · Control), `development_docs/08_Working_State_Design.md` §5.13 (Meta Prompter arrives now; Lucy proposes, never auto-applies, until stage 5's validated loops)
+- Modify: `CLAUDE.md` (the Lucy Control row: leaf in-pane, `CC`, Meta Prompter, Markdown prompts), `config/lucy_runbook.md` (recipes: "Tune a prompt with Lucy", "Review and apply a draft"), `docs/design/12_Nomenclature.md` (Lucy Control's panes are now Settings, Services & Tasks, Context & Prompts, Meta Prompter and Lucy Claude · Control), `docs/design/08_Working_State_Design.md` §5.13 (Meta Prompter arrives now; Lucy proposes, never auto-applies, until stage 5's validated loops)
 
 - [ ] **Step 1:** Run `timeout 100 python3 -m pytest -q`. Expected: all pass.
 - [ ] **Step 2:** In a scratch layout whose HOME has its own Claude login (the owner provides it, or skip this step and say so), ask Lucy Claude · Control: "make Lazy's answers shorter". Check:

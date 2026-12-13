@@ -1,9 +1,9 @@
 """Network detail tables from macOS ifconfig and LucyTop socket samples."""
 import re
 from functools import lru_cache
-from lucy_services import tables, render_tables, program_name
-from lucy_config import load
-from lucy_layout import wrap
+from lucytop.ui.services import tables, render_tables, program_name
+from lucytop.core.config import load
+from lucytop.core.text import wrap
 
 ROLES = load("config/data/network.yaml")["roles"]
 
@@ -154,7 +154,7 @@ def overview(raw,hardware,default):
 @lru_cache(maxsize=4)
 def dashboard(rows,width):
     """Keep the route and totals visible before the scrollable lists."""
-    from lucy_services import format_table
+    from lucytop.ui.services import format_table
     from ipaddress import ip_address
     data=dict(rows)
     devices=overview(data.get("ifconfig",""),data.get("Hardware ports",""),data.get("Interface"))

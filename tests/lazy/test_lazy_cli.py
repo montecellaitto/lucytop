@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 LAZY = ROOT / "lazy"
 
 
@@ -68,7 +68,7 @@ class PythonGateTests(unittest.TestCase):
             self.assertIn("needs Python 3.11", result.stderr)
 
     def test_guard_prevents_loops(self):
-        import lucy_python
+        import lucytop.core.python as lucy_python
         with patch.object(lucy_python.sys, "version_info", (3, 9, 6)), \
              patch.dict(os.environ, {lucy_python.GUARD: "1"}):
             with self.assertRaises(SystemExit) as stop:
@@ -84,7 +84,7 @@ class ContextTests(unittest.TestCase):
         patch.dict(os.environ, {"HOME": str(self.home)}).start()
         os.environ.pop("LUCY_DASHBOARD", None)
         self.addCleanup(patch.stopall)
-        import lazy_terminal
+        import lucytop.lazy.terminal as lazy_terminal
         self.lazy = lazy_terminal
         self.folder = self.home / "session"
         self.folder.mkdir()
@@ -132,7 +132,7 @@ class ContextTests(unittest.TestCase):
 
 class ModelFlagTests(unittest.TestCase):
     def test_tools_stay_disabled_with_a_model(self):
-        import lazy_terminal
+        import lucytop.lazy.terminal as lazy_terminal
         args = lazy_terminal.claude_args("claude", "P", "haiku")
         for flag in ("--tools", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"):
             self.assertIn(flag, args)

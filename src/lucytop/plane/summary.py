@@ -9,8 +9,8 @@ from typing import NamedTuple
 
 import yaml
 
-import lucy_config
-import lucy_store as store
+import lucytop.core.config as lucy_config
+import lucytop.plane.store as store
 
 SPEC = lucy_config.ROOT/"config"/"summary_spec.yaml"
 TIERS = ("core", "section")
@@ -83,7 +83,7 @@ def load_spec():
 
 
 def _known_jobs():
-    import lucy_metrics
+    import lucytop.jobs.metrics as lucy_metrics
     return {fn.__name__ for fn in lucy_metrics.JOBS} | set(LATER_JOBS)
 
 
@@ -124,7 +124,7 @@ def _schema(spec):
         elif source is not None:
             if source not in SOURCES:
                 errors.append(f"{where}: from must be one of {', '.join(SOURCES)}")
-            import lucy_plane
+            import lucytop.plane.readers as lucy_plane
             try:
                 lucy_plane.parse_since(str(s.get("since", "")), time.time())
             except ValueError as exc:
@@ -187,7 +187,7 @@ def _job_lines(db, host, s):
 
 
 def _change(c, now):
-    import lucy_plane
+    import lucytop.plane.readers as lucy_plane
     detail = lucy_plane.change_detail(c)  # a changed row: only its changed fields
     line = f"{c['job']} {c['label']}: {c['kind']}{' '+detail if detail else ''}"
     width = int(lucy_config.get("summary.change_line_chars"))
@@ -195,7 +195,7 @@ def _change(c, now):
 
 
 def _source_lines(db, host, s, now):
-    import lucy_plane
+    import lucytop.plane.readers as lucy_plane
     """(lines, total): the newest max_rows items of a source and how many there are since the spec's since."""
     since, limit = lucy_plane.parse_since(str(s.get("since", "")), now), s["max_rows"]
     if s["from"] == "changes":

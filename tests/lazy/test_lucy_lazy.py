@@ -3,7 +3,7 @@ from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import time
-import lazy_terminal as lazy
+import lucytop.lazy.terminal as lazy
 
 
 class LazyTests(unittest.TestCase):
@@ -13,7 +13,7 @@ class LazyTests(unittest.TestCase):
         self.s=lazy.Session(temp.name)
         self.addCleanup(temp.cleanup)
         self.addCleanup(self.s.close)
-        self.context=patch("lazy_terminal.context",return_value={}).start()
+        self.context=patch("lucytop.lazy.terminal.context",return_value={}).start()
         self.addCleanup(patch.stopall)
 
     def wait(self):
@@ -150,7 +150,7 @@ class NativeTerminalTests(unittest.TestCase):
         zsh=shutil.which("zsh")
         if not zsh:
             self.skipTest("Requires zsh")
-        source=Path(lazy.__file__).with_name("lazy_terminal.zsh").read_text()
+        source=Path(lazy.__file__).with_name("terminal.zsh").read_text()
         func=source[source.index("_lazy_complete() {"):source.index("_lazy_accept() {")]
         for command,complete in [('cd "/tmp/x"',True),('cd "/tmp/x',False),("echo $(date",False),
                                  ("if true; then echo hi",False),("ls -la ~",True)]:
@@ -360,7 +360,7 @@ else:
 
 class DiagnosticTests(unittest.TestCase):
     def test_log_first_then_local_check(self):
-        with tempfile.TemporaryDirectory() as temp,patch("lazy_terminal.context",return_value={}):
+        with tempfile.TemporaryDirectory() as temp,patch("lucytop.lazy.terminal.context",return_value={}):
             folder=Path(temp)
             lazy.event(folder,"Local","private-local-argument")
             lazy.event(folder,"Exit","1  0s")

@@ -1,8 +1,15 @@
 """The single collector: runs jobs on a demand-driven cadence and writes them to the store."""
+if __name__ == "__main__" and not __package__:
+    # Run by path (a pane, a shim or a self-spawn): put src/ on sys.path in place of this folder, whose
+    # module names would shadow others (lucy/mcp.py would hide the mcp SDK).
+    import os as _os, sys as _sys
+    _here = _os.path.dirname(_os.path.realpath(__file__))
+    _sys.path[:] = [_p for _p in _sys.path if _os.path.realpath(_p or ".") != _here]
+    _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
 import sys
 
 if __name__ == "__main__":
-    import lucy_python
+    import lucytop.core.python as lucy_python
     lucy_python.ensure()
 
 import argparse
@@ -16,16 +23,16 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 
-import lucy_config
-import lucy_secrets
-import lucy_store as store
+import lucytop.core.config as lucy_config
+import lucytop.core.secrets as lucy_secrets
+import lucytop.plane.store as store
 
 SCOPES = ("all", "service", "interactive")
 
 
 def default_jobs(scope="all"):
     """Every dashboard job as {name: (function, interval)}, narrowed by scope."""
-    import lucy_metrics
+    import lucytop.jobs.metrics as lucy_metrics
     interactive = set(lucy_config.get("collector.interactive") or [])
     jobs = {fn.__name__: (fn, period) for fn, period in lucy_metrics.JOBS.items()}
     if scope == "service":
@@ -99,7 +106,7 @@ class Collector:
         self.host, self.scope, self.clock = host, scope, clock
         self.jobs = dict(jobs)
         if "system_jobs" in self.jobs and "workloads" in self.jobs:
-            import lucy_metrics
+            import lucytop.jobs.metrics as lucy_metrics
             self.jobs["exit_log"] = (lucy_metrics.exit_log, 300)
         self.metric = set(lucy_config.get("collector.metric") or [])
         self.on_demand = set(lucy_config.get("collector.on_demand") or [])
@@ -161,7 +168,7 @@ class Collector:
             self.exit_seen = dict(getattr(got.rows, "exit_seen", {}))
 
     def _track(self, rows):
-        from lucy_services import track_exits
+        from lucytop.ui.services import track_exits
         if "Nonzero exits" not in dict(rows):
             return
         seen = track_exits(rows, self.exit_seen, time.strftime("%m-%d %H:%M:%S"))
@@ -262,7 +269,7 @@ class Collector:
             return {}
         with closing(store.open_db(file)) as db:
             got = store.prune(db, now)
-        import lazy_baseline
+        import lucytop.lazy.baseline as lazy_baseline
         return {**got, "lazy": lazy_baseline.prune(now, file.parent)}
 
     def _pass_done(self):
@@ -293,7 +300,7 @@ class Collector:
             if task.exception() is not None:
                 self.report(task.exception(), "summary build")
         if self.dirty and self.building is None and now >= self.last_build+float(lucy_config.get("summary.min_rebuild_seconds")):
-            import lucy_summary
+            import lucytop.plane.summary as lucy_summary
             self.dirty, self.last_build = False, now
             self.building = self.pool.submit(lambda: lucy_summary.build(self.host))
 

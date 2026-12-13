@@ -7,9 +7,9 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-import lucy_config
-import lucy_mcp
-import lucy_panes
+import lucytop.core.config as lucy_config
+import lucytop.lucy.mcp as lucy_mcp
+import lucytop.lucy.panes as lucy_panes
 
 
 class SessionTests(unittest.TestCase):
@@ -197,11 +197,11 @@ class ArgsTests(unittest.TestCase):
 class MachineCardTests(unittest.TestCase):
     def test_system_prompt_has_machine_card(self):
         card = mock.Mock(text="MACHINE-CARD-TEXT $x")
-        with mock.patch("lucy_summary.section", return_value=card):
+        with mock.patch("lucytop.plane.summary.section", return_value=card):
             text = lucy_panes.system_prompt()
         self.assertIn("MACHINE-CARD-TEXT $x", text)
         self.assertIn("brief()", text)
-        with mock.patch("lucy_summary.section", return_value=None):
+        with mock.patch("lucytop.plane.summary.section", return_value=None):
             self.assertIn("(machine card unavailable)", lucy_panes.system_prompt())
 
 
@@ -210,7 +210,7 @@ class MachineCardBoundTests(unittest.TestCase):
         import time
         def slow(*a, **k):
             time.sleep(5)
-        with mock.patch("lucy_summary.section", side_effect=slow), mock.patch.object(lucy_panes, "CARD_WAIT", 0.2):
+        with mock.patch("lucytop.plane.summary.section", side_effect=slow), mock.patch.object(lucy_panes, "CARD_WAIT", 0.2):
             start = time.monotonic()
             text = lucy_panes.system_prompt()
         self.assertLess(time.monotonic()-start, 2)

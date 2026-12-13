@@ -1,6 +1,13 @@
 """Build the local LucyTop machine reference on launch, command completion or explicit request."""
+if __name__ == "__main__" and not __package__:
+    # Run by path (a pane, a shim or a self-spawn): put src/ on sys.path in place of this folder, whose
+    # module names would shadow others (lucy/mcp.py would hide the mcp SDK).
+    import os as _os, sys as _sys
+    _here = _os.path.dirname(_os.path.realpath(__file__))
+    _sys.path[:] = [_p for _p in _sys.path if _os.path.realpath(_p or ".") != _here]
+    _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
 if __name__ == "__main__":
-    from lucy_account import use_invoking_account
+    from lucytop.jobs.account import use_invoking_account
     use_invoking_account()
 
 import fcntl
@@ -14,7 +21,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from lazy_baseline import database
+from lucytop.lazy.baseline import database
 
 
 def query(*args):
@@ -118,8 +125,8 @@ def snapshot():
 
 def summary_fresh():
     """True while the stored state summary's core is newer than summary.machine_md_after seconds."""
-    import lucy_config
-    import lucy_summary
+    import lucytop.core.config as lucy_config
+    import lucytop.plane.summary as lucy_summary
     core=lucy_summary.peek(lucy_summary.core)
     return bool(core and core.as_of and time.time()-core.as_of<float(lucy_config.get("summary.machine_md_after")))
 
@@ -145,7 +152,7 @@ def build(requested=None):
     root.mkdir(parents=True,mode=0o700,exist_ok=True)
     if root.is_symlink() or root.stat().st_uid!=os.getuid() or root.stat().st_mode & 0o077:
         raise PermissionError("Expected private Lazy directory")
-    from lazy_baseline import private
+    from lucytop.lazy.baseline import private
     with private(root/"machine.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         stamp=root/"machine.started"

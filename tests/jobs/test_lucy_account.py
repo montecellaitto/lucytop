@@ -1,7 +1,7 @@
 import os
 import unittest
 from unittest.mock import patch
-import lucy_account
+import lucytop.jobs.account as lucy_account
 
 
 class AccountTests(unittest.TestCase):

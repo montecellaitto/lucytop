@@ -38,7 +38,7 @@ Each phase ends with something you can use. Each has two kinds of checks:
 ### Phase 0: Baseline (about 1–2 days)
 - Merge the YAML/MCP branch. **Decision needed:** whether its dashboard-control tools ship pre-allowed (see §4, risk 3).
 - Measure the real footprint: 5 minutes with panels visible and 5 minutes with them hidden, on a recorded reference Mac.
-- Start a decision log (`development_docs/decisions/`). Record: Claude first behind a thin adapter, macOS first, SQLite canonical for runtime records, a library and not a daemon. Record each PRD deviation with your sign-off.
+- Start a decision log (`docs/design/decisions/`). Record: Claude first behind a thin adapter, macOS first, SQLite canonical for runtime records, a library and not a daemon. Record each PRD deviation with your sign-off.
 - **Done right:** the branch is merged with tests green, the measurement is written down, and the decision log has its first entries.
 - **The right thing:** we know whether performance is a real problem before designing around it.
 

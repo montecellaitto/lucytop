@@ -21,4 +21,4 @@ Change a setting or prompt for yourself without editing these files: `<data fold
 
 Environment variables override a few settings for one run: `LUCYTOP_SOCKET`, `LUCYTOP_COLLECTOR_LABEL` (test service label), `LAZY_MODEL`, `LAZY_CLASSIFY_MODEL`, `LAZY_CALL_TIMEOUT`, `LAZY_TIMEOUT`, `LUCY_PYTHON`.
 
-Kept in code on purpose: Lazy's allowlist of read-only checks (`CHECKS` in `lazy_terminal.py`) and its secret-redaction rules. They are safety boundaries; a config edit should not be able to widen what Claude may run or what gets stored.
+Kept in code on purpose: Lazy's allowlist of read-only checks (`CHECKS` in `src/lucytop/lazy/terminal.py`) and its secret-redaction rules. They are safety boundaries; a config edit should not be able to widen what Claude may run or what gets stored.

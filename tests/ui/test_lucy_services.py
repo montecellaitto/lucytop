@@ -2,8 +2,8 @@ import json
 import os
 import unittest
 from unittest.mock import patch
-import lucy_metrics as metrics
-import lucy_services as services
+import lucytop.jobs.metrics as metrics
+import lucytop.ui.services as services
 
 
 class ServiceTests(unittest.TestCase):
@@ -85,7 +85,7 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(records[0][headers.index("Program")],"Example App")
 
     def test_program_click(self):
-        from lucy_explorer import Index,program_view,detail_groups
+        from lucytop.ui.explorer import Index,program_view,detail_groups
         idx=Index()
         app="/Applications/Example App.app/Contents/MacOS/"
         idx.processes(f"42 1 a S 1 2 00:03 {app}main\n43 42 a S 0 1 00:01 {app}helper\n44 1 a S 0 1 00:01 /Other/Example App.app/Contents/MacOS/main")

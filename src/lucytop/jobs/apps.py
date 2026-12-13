@@ -2,8 +2,8 @@
 import os
 import re
 from collections import defaultdict
-import lucy_config
-from lucy_layout import wrap
+import lucytop.core.config as lucy_config
+from lucytop.core.text import wrap
 
 
 
@@ -115,7 +115,7 @@ def display(snapshot,width):
     if not hasattr(snapshot,"apps"):
         add("Reading applications…" if not snapshot else snapshot[0][1],"",None)
         return lines,targets
-    from lucy_explorer import process_state
+    from lucytop.ui.explorer import process_state
     groups=defaultdict(list)
     for app in snapshot.apps:
         if not (python(app["name"]) or python(os.path.basename(app.get("exe","")))):

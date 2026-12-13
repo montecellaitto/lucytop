@@ -1,6 +1,6 @@
 import json
 import unittest
-import lucy_docker as docker
+import lucytop.ui.docker as docker
 
 CID="a"*64
 OTHER="b"*64
@@ -75,11 +75,11 @@ class DockerTest(unittest.TestCase):
         self.assertIn("127.0.0.1:8080 → web:80/tcp",lines[-1][1])
 
     def test_dashboard_inventory(self):
-        import lucy_metrics as m
+        import lucytop.jobs.metrics as m
         from unittest.mock import patch
         with patch.object(m,"command",side_effect=["Docker version 29.1, build abc","5.0","29.2",
                 "abc  web:a  1GB\nabc  web:b  1GB","cache","bridge","[]"]):
-            import lucy_store
+            import lucytop.plane.store as lucy_store
             rows=lucy_store.joined([m.inventory(),docker.collect(sample)])  # a panel's jobs joined, records kept
         text="\n".join(v for _,v in docker.display(rows,45))
         self.assertIn("Docker 29.1   Compose 5.0",text)
@@ -90,7 +90,7 @@ class DockerTest(unittest.TestCase):
 
 def test_display_rows_are_stable_facts_and_records_hold_the_detail():
     """C1: history sees one stable row per container (keyed by name); the JSON and the volatile stats live in .records."""
-    import lucy_store
+    import lucytop.plane.store as lucy_store
     rows=docker.collect(sample)
     assert isinstance(rows,lucy_store.Records)
     shown=dict(rows)

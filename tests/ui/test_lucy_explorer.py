@@ -1,6 +1,6 @@
 import unittest
-from lucy_explorer import Index
-import lucy_overview as ui
+from lucytop.ui.explorer import Index
+import lucytop.ui.overview as ui
 
 
 class GraphTests(unittest.TestCase):
@@ -31,7 +31,7 @@ class GraphTests(unittest.TestCase):
 
 class LineageTests(unittest.TestCase):
     def test_branch_and_sections(self):
-        from lucy_explorer import family,ancestors,detail_groups
+        from lucytop.ui.explorer import family,ancestors,detail_groups
         idx=Index()
         idx.processes("1 0 root S 0 0 1 launchd\n10 1 alice S 1 2 1 /Applications/X.app/Contents/MacOS/X\n11 10 alice R 2 3 1 worker\n12 11 alice S 1 1 1 leaf")
         idx.sockets("p11\nf8\nPTCP\nn*:8080\nTST=LISTEN")
@@ -47,7 +47,7 @@ class LineageTests(unittest.TestCase):
         self.assertTrue(all(v for v in groups.values()))
 
     def test_cyclic_or_partial_data(self):
-        from lucy_explorer import family,ancestors
+        from lucytop.ui.explorer import family,ancestors
         idx=Index()
         idx.processes("1 2 root S 0 0 1 a\n2 1 root S 0 0 1 b")
         root=("pid","1")
@@ -61,14 +61,14 @@ class LineageTests(unittest.TestCase):
 
 class StateTests(unittest.TestCase):
     def test_summary_fits_without_partial_numbers(self):
-        from lucy_explorer import status_line
+        from lucytop.ui.explorer import status_line
         idx=Index()
         idx.processes("42 1 alice S+ 2.1 3.0 01:20 worker")
         self.assertEqual(status_line(idx,("pid","42"),15),"Sleeping")
         self.assertEqual(status_line(idx,("pid","42"),52),"Sleeping   CPU 2.1%   RAM 3.0%   up 01:20   alice")
 
     def test_binding_and_past_exit(self):
-        from lucy_explorer import status_line
+        from lucytop.ui.explorer import status_line
         idx=Index()
         idx.sockets("p42\nf3\nPTCP\nn127.0.0.1:5432\nTST=LISTEN")
         self.assertEqual(status_line(idx,("port","TCP/5432"),80),"Listening   1 process   1 socket   Loopback only")
@@ -88,7 +88,7 @@ class StoreBackedTests(unittest.TestCase):
     def setUp(self):
         import os,tempfile
         from unittest.mock import patch
-        import lucy_store as store
+        import lucytop.plane.store as store
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         for p in (patch.dict(os.environ,HOME=tmp.name),patch.object(store,"local_host",lambda:"exphost")):
@@ -101,19 +101,19 @@ class StoreBackedTests(unittest.TestCase):
 
     def commands(self):
         from unittest.mock import patch
-        import lucy_metrics as m
+        import lucytop.jobs.metrics as m
         return patch.object(m,"command",self.fake),patch.object(m,"app_inventory",lambda:list(self.APPS))
 
     def raising(self):
         from unittest.mock import patch
-        import lucy_metrics as m
+        import lucytop.jobs.metrics as m
         def boom(*a,**k):
             raise AssertionError("the explorer ran a command itself")
         return patch.object(m,"command",boom),patch.object(m,"app_inventory",boom)
 
     def seed(self,at=None):
         import time
-        import lucy_explorer as ex,lucy_store as store
+        import lucytop.ui.explorer as ex,lucytop.plane.store as store
         a,b=self.commands()
         with a,b:
             rows=ex.explorer_index()
@@ -125,7 +125,7 @@ class StoreBackedTests(unittest.TestCase):
         return rows
 
     def test_index_job_records_raw(self):
-        import lucy_explorer as ex,lucy_metrics as m,lucy_store as store,lucy_config,lucy_collector
+        import lucytop.ui.explorer as ex,lucytop.jobs.metrics as m,lucytop.plane.store as store,lucytop.core.config as lucy_config,lucytop.plane.collector as lucy_collector
         a,b=self.commands()
         with a,b:
             out=ex.explorer_index()
@@ -154,7 +154,7 @@ class StoreBackedTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE topic LIKE 'state.changed.explorer_index%'").fetchone()[0],0)
 
     def test_build_from_matches_build(self):
-        import lucy_explorer as ex,lucy_store as store
+        import lucytop.ui.explorer as ex,lucytop.plane.store as store
         old=Index()  # today's parser, fed the same text the commands print
         old.processes(self.PS)
         old.sockets(self.SOCKETS)
@@ -175,7 +175,7 @@ class StoreBackedTests(unittest.TestCase):
     def test_explore_reads_store(self):
         import time
         from unittest.mock import Mock
-        import lucy_explorer as ex
+        import lucytop.ui.explorer as ex
         self.seed(time.time()-1)
         drawn=[]
         screen=Mock()
@@ -195,7 +195,7 @@ class StoreBackedTests(unittest.TestCase):
     def test_explore_survives_build_failure(self):
         # Anything from the fetch (e.g. the collect_once fallback) becomes a visible gap; the view stays up.
         from unittest.mock import Mock,patch
-        import lucy_explorer as ex,lucy_plane
+        import lucytop.ui.explorer as ex,lucytop.plane.readers as lucy_plane
         drawn=[]
         screen=Mock()
         screen.getmaxyx.return_value=(30,100)
@@ -209,7 +209,7 @@ class StoreBackedTests(unittest.TestCase):
 
     def test_bad_app_line_is_skipped(self):
         import json
-        import lucy_explorer as ex
+        import lucytop.ui.explorer as ex
         raw={"apps":["{not json",json.dumps(self.APPS[0])]}
         idx=ex.build_from(raw)
         self.assertIn(("app","/Applications/My App.app"),idx.nodes)
@@ -217,7 +217,7 @@ class StoreBackedTests(unittest.TestCase):
 
     def test_build_registers_no_extra_demand(self):
         # A fresh enough stored reading is read as is: no demand row asks the collector for unread 2 MB runs.
-        import lucy_explorer as ex,lucy_store as store
+        import lucytop.ui.explorer as ex,lucytop.plane.store as store
         self.seed()
         a,b=self.raising()
         with a,b:
@@ -228,7 +228,7 @@ class StoreBackedTests(unittest.TestCase):
     def test_inspect_fetches_fresh(self):
         import io,contextlib
         from unittest.mock import patch
-        import lucy_explorer as ex,lucy_plane
+        import lucytop.ui.explorer as ex,lucytop.plane.readers as lucy_plane
         self.seed()
         real=lucy_plane.fetch
         seen=[]
@@ -246,15 +246,15 @@ class StoreBackedTests(unittest.TestCase):
 
     def test_action_rechecks_pid(self):
         from unittest.mock import patch
-        import lucy_explorer as ex
+        import lucytop.ui.explorer as ex
         killed=[]
-        with patch("lucy_metrics.optional",return_value="/usr/bin/other"),patch.object(ex.os,"kill",lambda *a:killed.append(a)):
+        with patch("lucytop.jobs.metrics.optional",return_value="/usr/bin/other"),patch.object(ex.os,"kill",lambda *a:killed.append(a)):
             self.assertFalse(ex.still_same("42","worker"))
             self.assertEqual(ex.signal_process("42","worker","SIGTERM"),"Process changed since last reading — refreshed")
         self.assertEqual(killed,[])
-        with patch("lucy_metrics.optional",return_value=""):
+        with patch("lucytop.jobs.metrics.optional",return_value=""):
             self.assertFalse(ex.still_same("42","worker"))  # exited
-        with patch("lucy_metrics.optional",return_value="/Applications/G.app/Contents/MacOS/Google Chrome Helper"),\
+        with patch("lucytop.jobs.metrics.optional",return_value="/Applications/G.app/Contents/MacOS/Google Chrome Helper"),\
              patch.object(ex.os,"kill",lambda *a:killed.append(a)):
             self.assertTrue(ex.still_same("42","google chrome"))
             self.assertTrue(ex.still_same("42","Google Chrome H"))  # lsof truncates names: prefix
@@ -266,7 +266,7 @@ class StoreBackedTests(unittest.TestCase):
 
 def patch_command_error():
     from unittest.mock import patch
-    import lucy_metrics as m
+    import lucytop.jobs.metrics as m
     def fake(*args,**kw):
         if args[0]=="ps":
             raise RuntimeError("ps: denied")
