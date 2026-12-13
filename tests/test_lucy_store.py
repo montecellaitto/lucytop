@@ -349,7 +349,7 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(db.execute("SELECT COUNT(*) FROM metrics").fetchone()[0], 2)
 
     def test_prune_retention(self):
-        self.settings(days=1, metrics_days=1, events_keep=2)
+        self.settings(days=1, changes_days=1, metrics_minute_days=1, metrics_hourly_days=1, metrics_daily_days=1, events_keep=2)
         db, now = self.db, time.time()
         db.execute("INSERT INTO changes VALUES('h','j',?, 'added','a',NULL,'1')", (now-2*86400,))
         db.execute("INSERT INTO history VALUES('h','j',?, 'x','[]',NULL)", (now-3*86400,))
@@ -359,7 +359,8 @@ class HistoryTests(unittest.TestCase):
         for i in range(5):
             db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (now, "t", "s", "{}"))
         db.commit()
-        self.assertEqual(store.prune(db, now), {"history": 1, "changes": 1, "metrics": 1, "events": 3})
+        got = store.prune(db, now)
+        self.assertEqual({k: got[k] for k in ("history", "changes", "metrics", "events")}, {"history": 1, "changes": 1, "metrics": 1, "events": 3})
         self.assertEqual(db.execute("SELECT hash FROM history").fetchall()[0][0], "y")
         self.assertEqual(db.execute("SELECT COUNT(*) FROM events").fetchone()[0], 2)
 
@@ -426,7 +427,8 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(store.write(db, "h", "system_jobs", new, 30, kind="state"), 0)
         self.assertEqual(store.write(db, "h", "docker", store.Records([("Containers", "1"), ("Container · web", "running · nginx")], [{"name": "web"}]), 5, kind="state"), 0)
         self.assertEqual(db.execute("SELECT COUNT(*) FROM changes").fetchone()[0], 0)
-        self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 4)  # the baseline readings are kept
+        # the baseline readings are kept; system_jobs is history.latest_only, so its old-scheme row goes
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 3)
         # from then on, changes are recorded as usual
         new[5] = ("System · com.a.004", "PID 9")
         self.assertEqual(store.write(db, "h", "system_jobs", new, 30, kind="state"), 1)
@@ -457,3 +459,210 @@ class HistoryTests(unittest.TestCase):
         rows, extra = db.execute("SELECT rows, extra FROM history WHERE job='docker'").fetchone()
         self.assertNotIn("CPUPerc", rows+(extra or ""))
         self.assertEqual(lucy_docker.records(store.read(db, "h", ["docker"])["docker"].rows)[0]["stats"]["CPUPerc"], "57%")
+
+
+class RetentionBudgetTests(unittest.TestCase):
+    """Task 13: tiered thinning over time, metric folding, latest-only history and the global size budget."""
+    NOW = 20000*86400.0  # a day boundary (UTC), so hour and day buckets are easy to count
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p = patch.dict(os.environ, HOME=self.tmp.name)
+        p.start()
+        self.addCleanup(p.stop)
+        self.db = store.open_db()
+        self.addCleanup(self.db.close)
+
+    def cfg(self, **values):
+        """Override dotted keys (history__full_hours -> history.full_hours) for one test."""
+        import lucy_config
+        values = {k.replace("__", "."): v for k, v in values.items()}
+        real = lucy_config.get
+        p = patch.object(lucy_config, "get", lambda k, *a: values[k] if k in values else real(k, *a))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def count(self, sql, *args):
+        return self.db.execute(sql, args).fetchone()[0]
+
+    def test_latest_only_keeps_one_history_row(self):
+        self.cfg(history__latest_only=["jj"])
+        for i in range(6):
+            store.write(self.db, "h", "jj", [("A", str(i)), ("B", "x")], 30, kind="state")
+            store.write(self.db, "h", "other", [("A", str(i))], 30, kind="state")
+        self.assertEqual(self.count("SELECT COUNT(*) FROM history WHERE job='jj'"), 1)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM changes WHERE job='jj'"), 7)  # 2 added, then 5 changed
+        self.assertEqual(self.count("SELECT COUNT(*) FROM history WHERE job='other'"), 6)
+        rows, extra = self.db.execute("SELECT rows, extra FROM history WHERE job='jj'").fetchone()
+        self.assertEqual(json.loads(rows), [["A", "5"], ["B", "x"]])
+        self.assertEqual(json.loads(extra)["keys"], store.KEY_SCHEME)  # the diff baseline keeps its marker
+        self.assertEqual(store.write(self.db, "h", "jj", [("A", "6"), ("B", "x")], 30, kind="state"), 1)
+
+    def test_latest_only_ships_for_system_jobs_and_interface_details(self):
+        import lucy_config
+        self.assertEqual(set(lucy_config.get("history.latest_only")), {"system_jobs", "interface_details"})
+
+    def test_history_thinning_tiers(self):
+        self.cfg(history__full_hours=24, history__hourly_days=7, history__days=30)
+        now = self.NOW
+        ages = [k*1800+60 for k in range(1920)]  # every 30 min over 40 days
+        self.db.executemany("INSERT INTO history VALUES('h','j',?,?,'[]',NULL)", [(now-a, str(a)) for a in reversed(ages)])
+        self.db.execute("INSERT INTO history VALUES('h','gone',?,'x','[]',NULL)", (now-40*86400,))  # its newest row: kept
+        self.db.commit()
+        store.prune(self.db, now)
+        def tier(lo, hi):
+            return self.count("SELECT COUNT(*) FROM history WHERE job='j' AND at<=? AND at>?", now-lo, now-hi)
+        self.assertEqual(tier(0, 86400), 48)                 # full readings, every one
+        self.assertEqual(tier(86400, 7*86400), 144)          # one per hour
+        self.assertEqual(tier(7*86400, 30*86400), 23)        # one per day
+        self.assertEqual(tier(30*86400, 99*86400), 0)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM history WHERE job='gone'"), 1)
+        # the kept row of each hour is its newest
+        kept = {r[0] for r in self.db.execute("SELECT hash FROM history WHERE job='j'")}
+        self.assertIn(str(48*1800+60), kept)
+        self.assertNotIn(str(49*1800+60), kept)
+        before = self.count("SELECT COUNT(*) FROM history")
+        store.prune(self.db, now)  # a second pass changes nothing
+        self.assertEqual(self.count("SELECT COUNT(*) FROM history"), before)
+
+    def test_metrics_fold_minute_to_hourly_to_daily(self):
+        import lucy_plane
+        self.cfg(history__metrics_minute_days=2, history__metrics_hourly_days=30, history__metrics_daily_days=365)
+        now, host = self.NOW, store.local_host()
+        m = int(now//60)
+        h3 = m-3*1440  # an hour 3 days ago: folds to one hourly row
+        rows = [(h3+i, i, 10+i, 100+i) for i in range(60)]
+        rows += [(m-60+i, 5, 5, 5) for i in range(5)]  # an hour ago: minute rows kept
+        d40 = m-40*1440  # a day 40 days ago: hours fold to one daily row
+        rows += [(d40+i, i+1, i+1, i+1) for i in range(60)]  # hour A: avg 30.5
+        rows += [(d40+60, 100, 100, 100), (d40+61, 200, 200, 300)]  # hour B: avg 150, max 300
+        rows += [(m-400*1440, 1, 1, 1)]  # older than metrics_daily_days: deleted
+        self.db.executemany("INSERT INTO metrics VALUES(?,'cpu','CPU',?,?,?,?)", [(host, *r) for r in rows])
+        self.db.commit()
+        store.prune(self.db, now)
+        got = [tuple(r) for r in self.db.execute("SELECT minute, min, avg, max FROM metrics ORDER BY minute")]
+        self.assertEqual(got[0], (d40, 1.0, (30.5+150)/2, 300.0))  # plain avg of the hourly avgs
+        self.assertEqual(got[1], (h3, 0.0, 39.5, 159.0))
+        self.assertEqual(got[2:], [(m-60+i, 5.0, 5.0, 5.0) for i in range(5)])
+        store.prune(self.db, now)
+        self.assertEqual([tuple(r) for r in self.db.execute("SELECT minute, min, avg, max FROM metrics ORDER BY minute")], got)
+        found = lucy_plane.metrics("cpu", now-60*86400)
+        self.assertEqual([r["minute"] for r in found], [d40, h3]+[m-60+i for i in range(5)])
+
+    def test_changes_events_expired_rows(self):
+        self.cfg(history__changes_days=90, history__events_days=2, history__expired_hours=24)
+        now = self.NOW
+        for age in (10*86400, 100*86400):
+            self.db.execute("INSERT INTO changes VALUES('h','j',?,'added','a',NULL,'1')", (now-age,))
+            self.db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,'t','s','{}')", (now-age/10,))
+        self.db.execute("INSERT INTO demand VALUES('r','h','cpu',?)", (now-2*86400,))
+        self.db.execute("INSERT INTO demand VALUES('r','h','mem',?)", (now+60,))
+        self.db.execute("INSERT INTO heartbeat VALUES('h','old',1,?)", (now-2*86400,))
+        self.db.execute("INSERT INTO heartbeat VALUES('h','all',1,?)", (now,))
+        self.db.commit()
+        store.prune(self.db, now)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM changes"), 1)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM events WHERE topic='t'"), 1)
+        self.assertEqual([r[0] for r in self.db.execute("SELECT job FROM demand")], ["mem"])
+        self.assertEqual([r[0] for r in self.db.execute("SELECT scope FROM heartbeat")], ["all"])
+
+    def test_versions_keep_active(self):
+        self.cfg(history__versions_keep=3)
+        for i in range(10):
+            self.db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES('k',?,?,'',?,NULL)",
+                            (str(i), float(i), 1 if i == 0 else 0))
+        self.db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES('other','x',1,'',0,NULL)")
+        self.db.commit()
+        store.prune(self.db, self.NOW)
+        self.assertEqual(sorted(r[0] for r in self.db.execute("SELECT version FROM versions WHERE kind='k'")), ["0", "7", "8", "9"])
+        self.assertEqual(self.count("SELECT COUNT(*) FROM versions WHERE kind='other'"), 1)
+
+    def fill(self, now, history=200, blob=10000):
+        """history rows of ~blob bytes (recent, so retention keeps them), plus small metrics, events, changes, an
+        active and inactive versions, latest, heartbeat."""
+        db, pad = self.db, "x"*blob
+        db.executemany("INSERT INTO history VALUES('h','j',?,?,?,NULL)", [(now-history+i, str(i), json.dumps([[str(i), pad]])) for i in range(history)])
+        db.executemany("INSERT INTO metrics VALUES('h','cpu','CPU',?,1,1,1)", [(int(now//60)-i,) for i in range(300)])
+        db.executemany("INSERT INTO events(at,topic,source,payload) VALUES(?,'t','s','{}')", [(now-i,) for i in range(300)])
+        db.executemany("INSERT INTO changes VALUES('h','j',?,'added','a',NULL,'1')", [(now-i,) for i in range(300)])
+        db.executemany("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES('k',?,?,?,?,NULL)",
+                       [(str(i), float(i), "v"*2000, 1 if i == 0 else 0) for i in range(5)])
+        db.execute("INSERT INTO latest VALUES('h','j',?,?,?,NULL,NULL,'collector')", (now, now+30, json.dumps([["a", "y"*20000]])))
+        db.execute("INSERT INTO heartbeat VALUES('h','all',1,?)", (now,))
+        db.commit()
+
+    def test_budget_evicts_in_priority_order(self):
+        now = self.NOW
+        self.fill(now)
+        self.cfg(store__max_mb=1, store__target_pct=50, store__evict_batch=20)
+        others = {t: self.count(f"SELECT COUNT(*) FROM {t}") for t in ("metrics", "events", "changes", "versions")}
+        got = store.prune(self.db, now)
+        self.assertEqual(list(got["evicted"]), ["history"])
+        self.assertLessEqual(store.used_bytes(self.db), 0.5*1024*1024)
+        left = [int(r[0]) for r in self.db.execute("SELECT hash FROM history ORDER BY at")]
+        self.assertTrue(left and left == list(range(200-len(left), 200)))  # oldest went first; the newest is kept
+        self.assertEqual({t: self.count(f"SELECT COUNT(*) FROM {t}") for t in others}, {**others, "events": others["events"]+1})
+        # a cap nothing fits under: every tier in order, never latest, heartbeat, the newest history row or the active version
+        self.cfg(store__max_mb=0.01, store__target_pct=50, store__evict_batch=20)
+        got = store.prune(self.db, now)
+        self.assertEqual(list(got["evicted"]), ["history", "metrics.minute", "events", "changes", "versions"])
+        self.assertTrue(got["full"])
+        self.assertEqual(self.count("SELECT COUNT(*) FROM history"), 1)
+        self.assertEqual(self.count("SELECT hash FROM history"), "199")
+        self.assertEqual(self.count("SELECT COUNT(*) FROM latest"), 1)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM heartbeat"), 1)
+        self.assertEqual([tuple(r) for r in self.db.execute("SELECT version, active FROM versions")], [("0", 1)])
+
+    def test_budget_stops_history_when_nothing_evictable(self):
+        now = self.NOW
+        self.db.execute("INSERT INTO latest VALUES('h','j',?,?,?,NULL,NULL,'collector')", (now, now+30, json.dumps([["a", "y"*300000]])))
+        self.db.commit()
+        self.cfg(store__max_mb=0.1)
+        self.assertFalse(store.paused(self.db))
+        got = store.prune(self.db, now)
+        self.assertTrue(got["full"] and store.paused(self.db))
+        self.assertEqual(store.budget(self.db)["full"], True)
+        self.cfg(store__max_mb=64)
+        self.assertFalse(store.prune(self.db, now)["full"] or store.paused(self.db))
+
+    def test_eviction_records_one_event(self):
+        now = self.NOW
+        self.fill(now)
+        self.cfg(store__max_mb=1, store__target_pct=50, store__evict_batch=5)
+        store.prune(self.db, now)
+        found = self.db.execute("SELECT payload FROM events WHERE topic='store.evicted'").fetchall()
+        self.assertEqual(len(found), 1)
+        self.assertGreater(json.loads(found[0][0])["rows"]["history"], 100)
+        self.assertIn("history", store.budget(self.db)["evicted"]["rows"])
+        store.prune(self.db, now)  # under the target now: no eviction, no event
+        self.assertEqual(self.count("SELECT COUNT(*) FROM events WHERE topic='store.evicted'"), 1)
+        self.assertIsNotNone(store.budget(self.db)["last"])
+
+    def test_table_soft_max(self):
+        now = self.NOW
+        self.fill(now)
+        self.cfg(store__table_max_mb={"history": 1, "changes": 0}, store__target_pct=50, store__evict_batch=10)
+        got = store.prune(self.db, now)
+        self.assertEqual(list(got["evicted"]), ["history"])
+        self.assertLessEqual(store.table_sizes(self.db)["history"], 0.5*1024*1024)
+
+    def test_retention_pass_is_bounded_and_batched(self):
+        self.cfg(history__days=1, store__evict_batch=1000, store__pass_seconds=0)
+        now = self.NOW
+        self.db.executemany("INSERT INTO history VALUES('h','j',?,'x','[]',NULL)", [(now-5*86400+i,) for i in range(30000)])
+        self.db.commit()
+        got = store.prune(self.db, now)
+        self.assertEqual(got["history"], 1000)  # out of time: one batch, the rest next pass
+        passes = 1
+        while self.count("SELECT COUNT(*) FROM history") > 1:
+            self.assertLessEqual(store.prune(self.db, now)["history"], 1000)
+            passes += 1
+        self.assertEqual(passes, 30)
+        self.db.executemany("INSERT INTO history VALUES('h','j',?,'x','[]',NULL)", [(now-5*86400+i,) for i in range(30000)])
+        self.db.commit()
+        self.cfg(history__days=1, store__evict_batch=1000, store__pass_seconds=10)
+        t = time.monotonic()
+        store.prune(self.db, now)
+        self.assertLess(time.monotonic()-t, 5)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM history"), 1)

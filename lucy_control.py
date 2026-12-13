@@ -33,7 +33,7 @@ import lucy_summary
 TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","meta":"Meta Prompter"}
 HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit · r reset · u undo · / filter · Esc clear · F files · q back",
        "files":"↑↓ file · Enter view · e edit the whole file · F keys · q back",
-       "services":"↑↓ row · o on/off (Collector, Claude Code access) · b rebuild summary · p prune store · f refresh now · q back",
+       "services":"↑↓ row · o on/off (Collector, Claude Code access) · b rebuild summary · p prune store · v compact store · f refresh now · q back",
        "prompts":"↑↓ prompt or spec · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
        "versions":"↑↓ version · Enter view · r restore · q back",
        "meta":"↑↓ item · n ask Lucy · Enter view in leaf · a apply · x reject · e edit draft · q back"}
@@ -168,6 +168,29 @@ def size_text(size):
         size/=1024
 
 
+def mb_text(size):
+    v=size/1048576
+    return size_text(size) if v<1 else f"{v:.0f} MB" if v>=10 else f"{v:.1f} MB"
+
+
+def budget_text(b,now):
+    """The Store row past the file size: used/max, FULL, the biggest tables (row counts without dbstat), the last
+    retention pass and the last eviction."""
+    num=lambda v:f"{v:.0f}" if v>=10 else f"{v:.1f}"
+    parts=[f"used {num(b['used']/1048576)}/{num(b['max']/1048576)} MB"]
+    if b.get("full"):
+        parts.append("FULL: history and rollups paused")
+    if b.get("top"):
+        parts.append(" · ".join(f"{t} {mb_text(n)}" for t,n in b["top"]))
+    elif b.get("counts"):
+        parts.append(" · ".join(f"{t} {n} rows" for t,n in b["counts"].items()))
+    last,ev=b.get("last") or {},b.get("evicted") or {}
+    parts.append(f"pass {age_text(now-last['at']) if last.get('at') is not None else 'never'}"+(" ago" if last.get("at") is not None else ""))
+    if ev.get("rows"):
+        parts.append(f"evicted {age_text(now-ev['at'])} ago: "+" · ".join(f"{t} {n}" for t,n in ev["rows"].items()))
+    return " · ".join(parts)
+
+
 def access_state(status):
     """on, off or partly on, from lucy_access.status(): on when the MCP server and the SessionStart hook are both there."""
     if status is None:
@@ -180,7 +203,7 @@ def access_state(status):
 def manage_lines(extra,width,now=None):
     """The Summary, Store and Claude Code access rows (extra: load_rows() results merged; a missing key is loading)."""
     now=time.time() if now is None else now
-    s,size,counts=extra.get("summary"),extra.get("size",UNSEEN),extra.get("counts")
+    s,size,b=extra.get("summary"),extra.get("size",UNSEEN),extra.get("budget")
     def bad(value):
         return isinstance(value,dict) and "error" in value
     if s is None:
@@ -200,8 +223,8 @@ def manage_lines(extra,width,now=None):
     elif size is None:
         store="not created yet"
     else:
-        store=size_text(size)+" · "+(f"rows unavailable: {counts['error']}" if bad(counts) else "counting rows…" if counts is None
-                                     else " · ".join(f"{t} {counts.get(t,'?')}" for t in ("history","changes","metrics")))
+        store=size_text(size)+(f" · budget unavailable: {b['error']}" if bad(b) else " · checking the budget…" if b is None
+                               else " file · "+budget_text(b,now))
     access=extra.get("access")
     access=f"unavailable: {access['error']}" if bad(access) else access_state(access)
     return [lucy_layout.fit(line,width) for line in (f"Summary    {summary}",f"Store      {store}",f"Claude Code access  {access}")]
@@ -567,7 +590,7 @@ class Control:
                 self.due=float("inf")
                 if timed:   # an unknown launchctl answer (loaded None) asks again each load without re-arming the timer
                     self.check_due=now+float(lucy_config.get("ui.control.service_seconds"))
-                # the store's row counts (full scans) and ~/.claude.json (several MB) only on the launchctl cadence
+                # the store budget (row counts before a first pass) and ~/.claude.json (several MB) only on the launchctl cadence
                 self.submit("rows",lambda full=timed:load_rows(full),self._rows)
         elif self.kind=="prompts":
             if self.need and self.submit("load",doc_names,self._names):
@@ -823,12 +846,15 @@ class Control:
                 self.confirm=(f"⚠ Turn {verb} read-only LucyTop access for Claude Code?  Y yes · any other key cancels",
                               lambda:self.work(fn,self._finished(),f"working… (turning Claude Code access {verb})"))
         elif key=="o" and MANAGED[self.row]!="collector":
-            self.message=("o acts on Collector and Claude Code access; b rebuilds the summary, p prunes the store",False)
+            self.message=("o acts on Collector and Claude Code access; b rebuilds the summary, p prunes the store, v compacts it",False)
         elif key=="b":
             self.work(_rebuild,self._finished(),"rebuilding the summary…")
         elif key=="p":
-            self.confirm=("⚠ Prune history older than retention?  Y yes · any other key cancels",
+            self.confirm=("⚠ Run the retention pass now? (thin old history, fold metrics, evict over the size budget)  Y yes · any other key cancels",
                           lambda:self.work(_prune,self._finished(),"pruning the store…"))
+        elif key=="v":
+            self.confirm=("⚠ Compact the store now? (VACUUM, may take a while)  Y yes · any other key cancels",
+                          lambda:self.work(_compact,self._finished(),"compacting the store (VACUUM)…"))
         elif key=="o":
             status=(self.snap or {}).get("status")
             if status is None:
@@ -1412,19 +1438,27 @@ def store_size():
     return sum(os.path.getsize(f) for f in (path,Path(f"{path}-wal")) if os.path.exists(f))
 
 
-def store_counts():
-    """Row counts of history, changes and metrics: full scans, so only on the service_seconds cadence and after p."""
+def store_budget():
+    """The store budget (lucy_store.budget: used/max, full, last pass and eviction) and its biggest tables: the top 3 by
+    size from the last retention pass (dbstat), else row counts of history, changes and metrics (full scans). Only on
+    the service_seconds cadence and after an action."""
     if not lucy_store.path().exists():
         return None
     with lucy_store.connect() as db:
-        return {t:db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("history","changes","metrics")}
+        out=lucy_store.budget(db)
+        tables=(out["last"] or {}).get("tables")
+        if tables:
+            out["top"]=sorted(tables.items(),key=lambda kv:-kv[1])[:3]
+        else:
+            out["counts"]={t:db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("history","changes","metrics")}
+    return out
 
 
 def load_rows(check=True):
     """The Summary, Store and Claude Code access rows of Services & Tasks, on the pool. Each read fails alone (its row
-    shows "unavailable: …"). With check (the service_seconds cadence, or right after an action) the store's row counts
+    shows "unavailable: …"). With check (the service_seconds cadence, or right after an action) the store budget
     and ~/.claude.json (lucy_access.status, possibly several MB) are read too; otherwise the last ones stay."""
-    reads=[("summary",summary_row),("size",store_size)]+([("counts",store_counts),("access",lucy_access.status)] if check else [])
+    reads=[("summary",summary_row),("size",store_size)]+([("budget",store_budget),("access",lucy_access.status)] if check else [])
     out={}
     for key,fn in reads:
         try:
@@ -1441,9 +1475,20 @@ def _rebuild():
 
 
 def _prune():
+    """The collector's retention + budget pass, run now on the pool."""
     with lucy_store.connect() as db:
-        gone=lucy_store.prune(db,time.time())
-    return "Pruned "+" · ".join(f"{t} {n}" for t,n in gone.items())
+        gone=lucy_store.prune(db,time.time(),source="control")
+    text="Pruned "+" · ".join(f"{t} {n}" for t,n in gone.items() if isinstance(n,int) and not isinstance(n,bool) and t!="used")
+    if gone.get("evicted"):
+        text+=" · evicted "+" · ".join(f"{t} {n}" for t,n in gone["evicted"].items())
+    return text+(" · store full: history and rollups paused" if gone.get("full") else "")
+
+
+def _compact():
+    """VACUUM, owner action only (Store v, after a ⚠ confirmation); never automatic."""
+    with lucy_store.connect() as db:
+        before,after=lucy_store.compact(db)
+    return f"Compacted the store: {size_text(before)} → {size_text(after)}"
 
 
 def _reset(entry):

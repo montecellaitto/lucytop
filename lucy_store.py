@@ -328,16 +328,26 @@ def _history(db, host, job, now, rows, rows_json, extra_json, source):
     if last is not None and last[0] == digest:
         return 0
     extra = json.loads(extra_json) if extra_json else {}
-    db.execute("INSERT INTO history VALUES(?,?,?,?,?,?)", (host, job, now, digest, rows_json, json.dumps({**extra, "keys": KEY_SCHEME})))
+    newest = db.execute("INSERT INTO history VALUES(?,?,?,?,?,?)",
+                        (host, job, now, digest, rows_json, json.dumps({**extra, "keys": KEY_SCHEME}))).lastrowid
     if last is not None and json.loads(last[2] or "{}").get("keys") != KEY_SCHEME:
+        _latest_only(db, host, job, newest)
         publish(db, f"state.changed.{job}", source, {"count": 0, "baseline": True}, commit=False)
         return 0
     before = json.loads(db.execute("SELECT rows FROM history WHERE rowid=?", (last[1],)).fetchone()[0]) if last is not None else []
     changes = _diff(before, rows, int(lucy_config.get("history.max_changes_per_write")), rules)
+    _latest_only(db, host, job, newest)
     db.executemany("INSERT INTO changes VALUES(?,?,?,?,?,?,?)", [(host, job, now, *c) for c in changes])
     # Every history row gets an event, even when only the order changed (count 0).
     publish(db, f"state.changed.{job}", source, {"count": len(changes)}, commit=False)
     return len(changes)
+
+
+def _latest_only(db, host, job, newest):
+    """history.latest_only jobs keep only their newest history row (the next diff's baseline, with its key-scheme
+    marker); their changes rows keep the timeline. Runs after the diff, in the same transaction."""
+    if job in (lucy_config.get("history.latest_only") or []):
+        db.execute("DELETE FROM history WHERE host=? AND job=? AND rowid<>?", (host, job, newest))
 
 
 def write(db, host, job, rows, interval, error=None, source="collector", kind=None):
@@ -375,21 +385,239 @@ def joined(parts):
     return Records(rows, merged)
 
 
-def prune(db, now):
-    """Retention: history and changes older than history.days (the newest history row per job is kept, so the next
-    reading still diffs against it), metrics older than history.metrics_days, events beyond history.events_keep."""
-    cut = now-float(lucy_config.get("history.days"))*86400
-    minute = int((now-float(lucy_config.get("history.metrics_days"))*86400)//60)
-    keep = int(lucy_config.get("history.events_keep"))
+MB = 1024*1024
+NEWEST = "SELECT MAX(rowid) FROM history GROUP BY host, job"   # each job's diff baseline: never thinned or evicted
+TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest first. Never latest, heartbeat, demand,
+            # cursors, an active version or a job's newest history row.
+    "history": ("history", f"rowid NOT IN ({NEWEST})", "at, rowid"),
+    "metrics.minute": ("metrics", "minute>=?", "minute, rowid"),   # by the fold cuts (_cuts): minute, then hourly rows
+    "metrics.hourly": ("metrics", "minute<? AND minute>=?", "minute, rowid"),
+    "metrics.daily": ("metrics", "minute<?", "minute, rowid"),
+    "events": ("events", "1", "id"),
+    "changes": ("changes", "1", "at, rowid"),
+    "versions": ("versions", "COALESCE(active,0)=0", "rowid"),
+}
+
+
+def _num(key):
+    return float(lucy_config.get(key))
+
+
+def _get_meta(db, key):
+    row = db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    try:
+        return json.loads(row[0]) if row else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _set_meta(db, key, value):
     with db:
-        return {
-            "history": db.execute("DELETE FROM history WHERE at<? AND rowid NOT IN (SELECT MAX(rowid) FROM history GROUP BY host, job)",
-                                  (cut,)).rowcount,
-            "changes": db.execute("DELETE FROM changes WHERE at<?", (cut,)).rowcount,
-            "metrics": db.execute("DELETE FROM metrics WHERE minute<?", (minute,)).rowcount,
-            "events": db.execute("DELETE FROM events WHERE id<=(SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?)",
-                                 (keep,)).rowcount,
-        }
+        db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (key, json.dumps(value)))
+
+
+def used_bytes(db):
+    """The store's used size: (page_count - freelist_count) * page_size. Freed pages are reused, so this, not the file
+    size, is what the budget holds under max_mb. Three pragmas: cheap enough for the collector's step."""
+    return (db.execute("PRAGMA page_count").fetchone()[0]-db.execute("PRAGMA freelist_count").fetchone()[0]) \
+        * db.execute("PRAGMA page_size").fetchone()[0]
+
+
+def table_sizes(db, names=None):
+    """{table: bytes} of each table with its indexes, through the dbstat virtual table (a walk of those b-trees); None
+    when this SQLite has no dbstat (then per-table soft maxes are not checked and Control shows row counts)."""
+    owner = {r[0]: r[1] for r in db.execute("SELECT name, tbl_name FROM sqlite_master WHERE type IN ('table','index')")}
+    trees = [n for n, t in owner.items() if names is None or t in names]
+    if not trees:
+        return {}
+    try:
+        found = db.execute(f"SELECT name, SUM(pgsize) FROM dbstat WHERE name IN ({','.join('?'*len(trees))}) GROUP BY name",
+                           trees).fetchall()
+    except sqlite3.OperationalError:
+        return None
+    out = {}
+    for name, size in found:
+        out[owner[name]] = out.get(owner[name], 0)+size
+    return out
+
+
+def paused(db):
+    """True while the store is over max_mb with nothing left to evict: the collector writes latest only."""
+    return bool(_get_meta(db, "store.full"))
+
+
+def budget(db):
+    """The budget as Control shows it: used and max bytes, full, the last pass and the last eviction (meta)."""
+    return {"used": used_bytes(db), "max": int(_num("store.max_mb")*MB), "full": paused(db),
+            "last": _get_meta(db, "store.pass"), "evicted": _get_meta(db, "store.evicted")}
+
+
+class _Pass:
+    """One retention pass: bounded batches, each its own transaction, until store.pass_seconds is spent. Every step runs
+    at least one batch, so each pass makes progress on every step even when an earlier one used the time."""
+    def __init__(self, db):
+        self.db, self.batch = db, max(1, int(_num("store.evict_batch")))
+        self.deadline = time.monotonic()+_num("store.pass_seconds")
+
+    def late(self):
+        return time.monotonic() >= self.deadline
+
+    def delete(self, table, where, args=(), order="rowid", stop=None):
+        """Delete rows of table matching where, oldest (order) first, one batch per transaction, until none are left,
+        the pass is out of time, or stop(rows deleted so far) says enough. Returns (rows deleted, True when none are left)."""
+        total = 0
+        while True:
+            with self.db:
+                n = self.db.execute(f"DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} WHERE {where} ORDER BY {order} "
+                                    "LIMIT ?)", (*args, self.batch)).rowcount
+            total += n
+            if n < self.batch:
+                return total, True
+            if self.late() or (stop is not None and stop(total)):
+                return total, False
+
+
+def _thin(p, lo, hi, bucket):
+    """History rows with lo <= at < hi keep one per job per bucket seconds (the bucket's newest) and each job's newest."""
+    if hi <= lo:
+        return 0
+    keep = "SELECT MAX(rowid) FROM history WHERE at>=? AND at<? GROUP BY host, job, CAST(at/? AS INTEGER)"
+    return p.delete("history", f"at>=? AND at<? AND rowid NOT IN ({keep}) AND rowid NOT IN ({NEWEST})", (lo, hi, lo, hi, bucket))[0]
+
+
+def _fold(p, lo, hi, size, window):
+    """Fold metrics rows with lo <= minute < hi into one row per (host, job, label, size-minute bucket): min of mins,
+    max of maxes, plain mean of the avgs (the table has no sample count, so each folded row weighs the same). Starts at
+    the oldest unfolded row (a minute not on a bucket boundary, or two rows in one bucket); one window per transaction.
+    A lone row on a boundary is already its bucket's fold, so a second pass rewrites nothing. Returns rows removed."""
+    total = 0
+    while True:
+        first = p.db.execute(f"SELECT MIN(minute) FROM metrics WHERE minute>=? AND minute<? AND minute%{size}<>0", (lo, hi)).fetchone()[0]
+        if first is None:
+            first = p.db.execute(f"SELECT MIN(b) FROM (SELECT minute/{size} AS b FROM metrics WHERE minute>=? AND minute<? "
+                                 f"GROUP BY host, job, label, b HAVING COUNT(*)>1)", (lo, hi)).fetchone()[0]
+            if first is None:
+                return total
+            first *= size
+        start = first//size*size
+        end = min(hi, start+window)
+        with p.db:
+            top = p.db.execute("SELECT COALESCE(MAX(rowid),0) FROM metrics").fetchone()[0]
+            p.db.execute(f"INSERT INTO metrics SELECT host, job, label, minute/{size}*{size}, MIN(min), AVG(avg), MAX(max) FROM metrics "
+                         f"WHERE minute>=? AND minute<? GROUP BY host, job, label, minute/{size}", (start, end))
+            added = p.db.execute("SELECT COUNT(*) FROM metrics WHERE rowid>?", (top,)).fetchone()[0]
+            total += p.db.execute("DELETE FROM metrics WHERE minute>=? AND minute<? AND rowid<=?", (start, end, top)).rowcount-added
+        if end >= hi or p.late():
+            return total
+
+
+def _cuts(now):
+    full = now-_num("history.full_hours")*3600
+    day = now-_num("history.days")*86400
+    hour = max(day, min(full, now-_num("history.hourly_days")*86400))
+    full = max(full, hour)
+    m_day = int(now//60)-int(_num("history.metrics_daily_days")*1440)
+    m_hourly = int((now-_num("history.metrics_hourly_days")*86400)//86400)*1440   # whole days fold
+    m_minute = int((now-_num("history.metrics_minute_days")*86400)//3600)*60       # whole hours fold
+    m_minute = max(m_minute, m_hourly)
+    return full, hour, day, m_minute, m_hourly, m_day
+
+
+def _retain(p, now):
+    """Time-based retention: thin and drop history, fold and drop metrics, drop old changes, events, expired demand and
+    heartbeat rows, and versions past versions_keep per kind (never the active one)."""
+    full, hour, day, m_minute, m_hourly, m_day = _cuts(now)
+    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired"), 0)
+    gone["history"] += _thin(p, hour, full, 3600)
+    gone["history"] += _thin(p, day, hour, 86400)
+    gone["history"] += p.delete("history", f"at<? AND rowid NOT IN ({NEWEST})", (day,), "at, rowid")[0]
+    gone["changes"] += p.delete("changes", "at<?", (now-_num("history.changes_days")*86400,), "at, rowid")[0]
+    gone["metrics"] += _fold(p, m_day, m_minute, 60, 1440)
+    gone["metrics"] += _fold(p, m_day, m_hourly, 1440, 30*1440)
+    gone["metrics"] += p.delete("metrics", "minute<?", (m_day,), "minute, rowid")[0]
+    gone["events"] += p.delete("events", "at<?", (now-_num("history.events_days")*86400,), "id")[0]
+    gone["events"] += p.delete("events", "id<=(SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?)", (int(_num("history.events_keep")),), "id")[0]
+    expired = now-_num("history.expired_hours")*3600
+    gone["expired"] += p.delete("demand", "until<?", (expired,))[0]+p.delete("heartbeat", "at<?", (expired,))[0]
+    keep = "SELECT rowid FROM versions v WHERE v.kind=versions.kind ORDER BY rowid DESC LIMIT ?"
+    gone["versions"] += p.delete("versions", f"COALESCE(active,0)=0 AND rowid NOT IN ({keep})", (int(_num("history.versions_keep")),))[0]
+    return gone
+
+
+def _evict(p, now, tiers, size, target, evicted):
+    """Evict tiers in order (lowest priority first, oldest rows first) until size(rows evicted so far) <= target or the
+    pass is out of time. Returns True when it got under the target."""
+    _, _, _, m_minute, m_hourly, _ = _cuts(now)
+    done = 0
+    for name in tiers:
+        if size(done) <= target:
+            return True
+        table, where, order = TIERS[name]
+        cuts = {"metrics.minute": (m_minute,), "metrics.hourly": (m_minute, m_hourly), "metrics.daily": (m_hourly,)}.get(name, ())
+        n, _ = p.delete(table, where, cuts, order, stop=lambda k: size(done+k) <= target)
+        done += n
+        if n:
+            evicted[name] = evicted.get(name, 0)+n
+        if p.late():
+            break
+    return size(done) <= target
+
+
+def prune(db, now, source="collector"):
+    """One retention pass: time-based retention (_retain), then the size budget: per-table soft maxes
+    (store.table_max_mb) and the global store.max_mb, evicting store.evict_order down to store.target_pct, in bounded
+    batches. Records the pass in meta (store.pass), an eviction as one store.evicted event and meta row, and
+    store.full when the store stays over max_mb with nothing left to evict (the collector then writes latest only).
+    After an eviction the WAL is checkpointed (TRUNCATE) with a short busy timeout. Returns deleted rows per table
+    plus "evicted" ({tier: rows}), "full" and "used" (bytes)."""
+    p = _Pass(db)
+    gone = _retain(p, now)
+    order = [t for t in (lucy_config.get("store.evict_order") or []) if t in TIERS]
+    pct, evicted = _num("store.target_pct")/100, {}
+    for table, most in sorted(((lucy_config.get("store.table_max_mb") or {})).items()):
+        try:
+            most = float(most)*MB
+        except (TypeError, ValueError):
+            continue
+        tiers = [t for t in order if TIERS[t][0] == table]
+        if most <= 0 or not tiers or p.late():
+            continue
+        # measured once (a dbstat walk of the table), then estimated per batch from the share of rows gone
+        found = (table_sizes(db, [table]) or {}).get(table, 0)
+        if found > most:
+            count = db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] or 1
+            _evict(p, now, tiers, lambda n, found=found, count=count: found*max(0, count-n)/count, most*pct, evicted)
+    most = _num("store.max_mb")*MB
+    full = False
+    if used_bytes(db) > most:
+        under = _evict(p, now, order, lambda n: used_bytes(db), most*pct, evicted)
+        full = not under and not p.late() and used_bytes(db) > most
+    for name, n in evicted.items():
+        gone[TIERS[name][0]] += n
+    used = used_bytes(db)
+    if evicted:
+        publish(db, "store.evicted", source, {"rows": evicted, "used_mb": round(used/MB, 1), "full": full})
+        _set_meta(db, "store.evicted", {"at": now, "rows": evicted, "used": used})
+        try:
+            db.execute(f"PRAGMA busy_timeout={int(_num('store.checkpoint_ms'))}")
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        except sqlite3.OperationalError:
+            pass   # busy: the next checkpoint gets it
+        finally:
+            db.execute(f"PRAGMA busy_timeout={int(lucy_config.get('collector.busy_timeout_ms'))}")
+    _set_meta(db, "store.full", full)
+    _set_meta(db, "store.pass", {"at": now, "used": used, "full": full, "deleted": gone, "evicted": evicted,
+                                 "tables": table_sizes(db)})   # for Control's biggest tables (None without dbstat)
+    return {**gone, "evicted": evicted, "full": full, "used": used}
+
+
+def compact(db):
+    """VACUUM (owner action only, never automatic): rewrites the file without its free pages. Returns (before, after) bytes."""
+    file = Path(db.execute("PRAGMA database_list").fetchone()[2])
+    before = file.stat().st_size
+    db.execute("VACUUM")
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+    return before, file.stat().st_size
 
 
 def read(db, host, jobs, since=None):

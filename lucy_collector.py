@@ -14,6 +14,7 @@ import signal
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import closing
 
 import lucy_config
 import lucy_secrets
@@ -115,7 +116,9 @@ class Collector:
         self.reported = {}  # masked error text -> clock time last written to the log
         self.rollup = Rollup()
         self.rolled = set(lucy_config.get("history.rollup") or [])  # metric jobs whose rows become per-minute series
-        self.last_prune = float("-inf")
+        self.last_prune = self.last_check = float("-inf")
+        self.pruning = None   # the retention + budget pass running on the pool (its own connection), at most one
+        self.full = False     # the last pass found the store over store.max_mb with nothing left to evict: latest only
         self.dirty, self.building, self.last_build = False, None, float("-inf")  # summary rebuilds, after state changes only
 
     def _connect(self):
@@ -214,23 +217,63 @@ class Collector:
         if started:
             wait(started, timeout=self.settle)
         results += self._harvest(now, watched)
+        self._pass_done()
         written = []
         for name, rows, error in results:
             if name == "exit_log":
                 rows = store.ExitRows(rows)
                 rows.exit_seen = dict(self.exit_seen)
-            kind = "metric" if name in self.metric else "state"
+            kind = "metric" if name in self.metric else None if self.full else "state"
             if store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error, kind=kind):
                 self.dirty = True  # row changes, not a reorder (count 0): a job whose order flips must not rebuild like a timer
-            if kind == "metric" and error is None and name in self.rolled:
+            if kind == "metric" and error is None and name in self.rolled and not self.full:
                 self.rollup.add(name, rows, now)
             written.append(name)
         self._summary(now)
         self.rollup.flush(db, self.host, now)
-        if now >= self.last_prune+float(lucy_config.get("history.prune_seconds")):
-            self.last_prune = now
-            store.prune(db, now)
+        self._retention(now, db)
         return written
+
+    def _retention(self, now, db):
+        """Start the retention + budget pass (lucy_store.prune) on the pool every history.prune_seconds, or early when a
+        size check (every store.check_seconds: three pragmas) finds the store over store.max_mb. The pass uses its own
+        connection, bounded batches and short transactions, so the loop never waits on it."""
+        if self.pruning is not None:
+            return
+        due = now >= self.last_prune+float(lucy_config.get("history.prune_seconds"))
+        if not due and now >= self.last_check+float(lucy_config.get("store.check_seconds")):
+            self.last_check = now
+            due = store.used_bytes(db) > float(lucy_config.get("store.max_mb"))*store.MB
+        if due:
+            self.last_prune = self.last_check = now
+            self.pruning = self.pool.submit(self._pass, now, store.path())
+
+    @staticmethod
+    def _pass(now, file):
+        """file is fixed when the pass is started (HOME may change meanwhile); a store that is gone is not recreated."""
+        if not file.exists():
+            return {}
+        with closing(store.open_db(file)) as db:
+            return store.prune(db, now)
+
+    def _pass_done(self):
+        """Take a finished pass: one collector.log line when it evicted (or the store became full), and the full flag."""
+        if self.pruning is None or not self.pruning.done():
+            return
+        task, self.pruning = self.pruning, None
+        if task.exception() is not None:
+            self.report(task.exception(), "retention pass")
+            return
+        got, was = task.result() or {}, self.full
+        self.full = bool(got.get("full"))
+        paused = "nothing left to evict: history and rollups paused"
+        if got.get("evicted"):
+            print("collector: store over its size budget, evicted "+" · ".join(f"{t} {n}" for t, n in got["evicted"].items())
+                  + (f"; {paused}" if self.full else ""), file=sys.stderr, flush=True)
+        elif self.full and not was:
+            print(f"collector: store over store.max_mb, {paused}", file=sys.stderr, flush=True)
+        if self.full:
+            self.rollup.buckets.clear()
 
     def _summary(self, now):
         """Rebuild the state summary on the pool after state changed: at most one build pending, none sooner than
@@ -266,6 +309,8 @@ class Collector:
                 break
             stop.wait(.5)
         self.close()
+        if self.pruning is not None:   # a retention pass in flight finishes its batch (bounded by store.pass_seconds)
+            wait([self.pruning], timeout=float(lucy_config.get("store.pass_seconds"))+1)
         self.pool.shutdown(wait=False, cancel_futures=True)
 
 
@@ -279,8 +324,10 @@ def collect_once(names, host=None, source="reader"):
         done = {n: f.result() for n, f in futures.items()}
     metric = set(lucy_config.get("collector.metric") or [])
     with store.connect() as db:
+        full = store.paused(db)   # over store.max_mb with nothing to evict: latest only, like the collector
         for n, (rows, error) in done.items():
-            store.write(db, host, n, rows, wanted_jobs[n][1], error, source=source, kind="metric" if n in metric else "state")
+            store.write(db, host, n, rows, wanted_jobs[n][1], error, source=source,
+                        kind="metric" if n in metric else None if full else "state")
         return store.read(db, host, list(done))
 
 

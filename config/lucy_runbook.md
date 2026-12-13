@@ -209,7 +209,13 @@ command for anything the summary answers.
   metric job (`history.rollup`: cpu, memory, gpu, activity; others say "No rollups since ..."). `--since` takes 30m, 6h, 2d or an ISO time (default 24h).
 - Only state jobs keep history and changes; metric jobs keep the latest plus rollups. A job that failed or returned its empty placeholder
   records no "removed" changes. A flapping row is capped at `history.max_changes_per_write` (the rest become one "N more" row).
-  Retention: `history.days`, `history.metrics_days`; Control Store `p` prunes now.
+  Retention thins over time: history whole for `history.full_hours`, hourly to `hourly_days`, daily to `days` (each job's newest
+  reading always kept; `history.latest_only` jobs such as system_jobs keep only that one, `--changes` has their timeline); metrics
+  minute rows fold to hourly after `metrics_minute_days`, to daily after `metrics_hourly_days` (`--metrics` then shows one row per
+  hour or day). Size cap: `store.max_mb` (2048) of used pages; over it the collector evicts `store.evict_order` down to
+  `target_pct`, logs one "store over its size budget, evicted …" line and one `store.evicted` event. FULL in the Store row means
+  nothing was left to evict: latest only until room is found (raise `store.max_mb` or prune). Control Services & Tasks, Store row:
+  `p` runs the retention pass now, `v` compacts the file (VACUUM; both confirm with `⚠`).
 
 ### Summary: rebuild, check, roll back
 - `--summary build` rebuilds from the store ("built N sections; core C characters (~T tokens)"); `--summary validate` checks the

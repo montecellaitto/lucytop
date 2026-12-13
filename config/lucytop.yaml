@@ -124,17 +124,35 @@ collector:
   on_demand: [explorer_index] # jobs that run only while a viewer's demand names them (heavy ones), never on the unwatched floor cadence
   interactive: []             # jobs needing Terminal's privacy permissions; none differed between the login service and Terminal (checked Dec 2026)
 history:                      # what the collector keeps beyond the latest reading (state jobs: history and row changes; metric jobs: per-minute rollups)
-  days: 30                    # days of history and changes kept
-  metrics_days: 7             # days of per-minute metric rollups (min/avg/max) kept
+  full_hours: 24              # hours every changed reading of a state job is kept whole; older ones are thinned
+  hourly_days: 7              # days history keeps at most one reading per job per hour (the hour's newest); older: one per day
+  days: 30                    # days of history kept (one reading per job per day past hourly_days); each job's newest row is always kept
+  latest_only: [system_jobs, interface_details]   # state jobs whose history keeps only the newest reading (the diff baseline); their changes keep the whole timeline
+  changes_days: 90            # days of row changes kept
+  metrics_minute_days: 2      # days per-minute metric rollups (min/avg/max) are kept; then folded into hourly rows
+  metrics_hourly_days: 30     # days hourly rollups are kept; then folded into daily rows (min of mins, max of maxes, plain mean of avgs)
+  metrics_daily_days: 365     # days daily rollups are kept
+  events_days: 2              # days of events kept
+  events_keep: 10000          # newest events kept in the events table, at most
+  expired_hours: 24           # demand and heartbeat rows expired longer than this are removed
+  versions_keep: 50           # newest versions kept per kind (settings, each prompt, spec:summary), besides the active one
   max_changes_per_write: 50   # most change rows one reading records; the rest become one "N more" row
-  events_keep: 10000          # newest events kept in the events table
-  prune_seconds: 3600         # seconds between the collector's retention passes
+  prune_seconds: 3600         # seconds between the collector's retention passes (retention plus the store budget)
   rollup: [cpu, memory, gpu, activity]   # metric jobs rolled up per minute; per-process jobs (workloads) would grow a series per pid
   volatile:                   # per state job: gauges whose value changes are not changes. "LABEL" (shell pattern) ignores the row's value; "LABEL | FIELD" ignores the " · " fields of the value that match FIELD. Left out of the history hash and the diff (no history row, no change, no summary rebuild); latest and the summary keep the current value, and a row appearing or going is still a change
     storage: ["Disk used", "* | * used", "* | * free"]
     volumes: [Files, Available]
     system_jobs: ["System jobs"]   # the running count: each service's own row already records the transition
     projects: ["* | last commit *", "… | * dirs not checked"]
+store:                        # global size budget of state.sqlite3 (used pages, so freed space that SQLite reuses does not count)
+  max_mb: 2048                # hard ceiling in MB; over it the collector evicts down to target_pct, lowest priority first
+  target_pct: 80              # eviction stops at this percent of max_mb (and of a table's table_max_mb)
+  evict_batch: 2000           # rows deleted per batch; each batch is its own short transaction
+  evict_order: [history, metrics.minute, events, changes, metrics.hourly, metrics.daily, versions]   # lowest priority first, oldest rows first within each; latest, heartbeat, demand, cursors, active versions and each job's newest history row are never evicted
+  table_max_mb: {history: 0, changes: 0, metrics: 0, events: 0, versions: 0}   # per-table soft maxes in MB (the table and its indexes; 0 = none), evicted the same way
+  pass_seconds: 10            # most seconds one retention pass works; the rest waits for the next pass
+  check_seconds: 60           # seconds between the collector's cheap size checks; over max_mb starts a pass early
+  checkpoint_ms: 500          # most milliseconds the WAL checkpoint after an eviction waits on readers
 summary:                      # the state summary built from the store (spec: config/summary_spec.yaml; personal copy in <data folder>/knowledge/)
   core_tokens: 1500           # budget of the always-loaded core, in tokens (estimated as characters / 4)
   min_rebuild_seconds: 10     # least seconds between two rebuilds; the collector rebuilds only after state changes, never on a timer

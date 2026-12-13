@@ -1237,7 +1237,7 @@ def test_services_rows_summary_store_access(monkeypatch):
     c.tick(); c.tick()
     text = "\n".join(t for t, s in c.render(30, 140))
     assert "core" in text and "/1500 tokens" in text and "built" in text
-    assert "history 0" in text and "changes" in text and "metrics" in text
+    assert "used " in text and "/2048 MB" in text and "pass never" in text
     assert "Claude Code access  on" in text
 
 
@@ -1267,14 +1267,53 @@ def test_access_toggle_confirms(monkeypatch):
 def test_prune_confirms(monkeypatch):
     calls = []
     real = lucy_store.prune
-    monkeypatch.setattr(lucy_store, "prune", lambda db, now: calls.append(now) or real(db, now))
+    monkeypatch.setattr(lucy_store, "prune", lambda db, now, **k: calls.append(now) or real(db, now, **k))
     c = services_pane(monkeypatch)
     c.key("p")
-    assert c.confirm[0].startswith("⚠ Prune history older than retention?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
+    assert c.confirm[0].startswith("⚠ Run the retention pass now?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
     assert calls == []
     c.key("y")
     c.tick()
     assert len(calls) == 1 and "history 0" in c.message[0]
+
+
+def test_store_row_shows_budget():
+    mb = 1024*1024
+    extra = {"summary": {"built": None, "chars": 0, "budget": 1500}, "size": 300*mb, "access": {"cli": True},
+             "budget": {"used": 256*mb, "max": 2048*mb, "full": False, "last": {"at": 700.0},
+                        "evicted": {"at": 820.0, "rows": {"history": 120, "events": 4}},
+                        "top": [("history", 200*mb), ("metrics", 30*mb), ("changes", 5*mb)]}}
+    line = ctl.manage_lines(extra, 400, now=1000.0)[1]
+    assert line.startswith("Store      300.0 MB file · used 256/2048 MB")
+    assert "history 200 MB · metrics 30 MB · changes 5.0 MB" in line
+    assert "pass 5m ago" in line and "evicted 3m ago: history 120 · events 4" in line
+    extra["budget"].update(full=True, top=None, counts={"history": 3, "changes": 4, "metrics": 5})
+    line = ctl.manage_lines(extra, 400, now=1000.0)[1]
+    assert "FULL: history and rollups paused" in line and "history 3 rows · changes 4 rows · metrics 5 rows" in line
+
+
+def test_compact_confirms(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ctl, "_compact", lambda: calls.append(1) or "Compacted the store: 2.0 MB → 1.0 MB")
+    c = services_pane(monkeypatch)
+    c.key("v")
+    assert c.confirm[0].startswith("⚠ Compact the store now? (VACUUM, may take a while)") and lucy_mcp.CONFIRMING.search(c.confirm[0])
+    c.key("n")
+    assert calls == []
+    c.key("v"); c.key("y")
+    c.tick()
+    assert calls == [1] and "Compacted" in c.message[0]
+
+
+def test_compact_runs_vacuum(monkeypatch):
+    with lucy_store.connect() as db:
+        db.executemany("INSERT INTO events(at,topic,source,payload) VALUES(0,'t','s',?)", [("x"*4000,)]*200)
+        db.commit()
+        db.execute("DELETE FROM events")
+        db.commit()
+    before = lucy_store.path().stat().st_size
+    assert "Compacted" in ctl._compact()
+    assert lucy_store.path().stat().st_size < before
 
 
 def test_rebuild_summary_on_the_pool(monkeypatch):
@@ -1289,8 +1328,8 @@ def test_store_counts_only_on_the_check_cadence(monkeypatch):
     counts, sizes, now = [], [], [0.0]
     monkeypatch.setattr(lucy_access, "status", lambda: {"cli": False, "server": False, "hook": False})
     monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
-    real_counts, real_size = ctl.store_counts, ctl.store_size
-    monkeypatch.setattr(ctl, "store_counts", lambda: counts.append(1) or real_counts())
+    real_counts, real_size = ctl.store_budget, ctl.store_size
+    monkeypatch.setattr(ctl, "store_budget", lambda: counts.append(1) or real_counts())
     monkeypatch.setattr(ctl, "store_size", lambda: sizes.append(1) or real_size())
     with lucy_store.connect():
         pass
@@ -1313,13 +1352,13 @@ def test_rows_fail_alone_and_keep_the_message(monkeypatch):
     import sqlite3
     monkeypatch.setattr(lucy_access, "status", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
     monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
-    monkeypatch.setattr(ctl, "store_counts", lambda: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked")))
+    monkeypatch.setattr(ctl, "store_budget", lambda: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked")))
     with lucy_store.connect():
         pass
     c = pane("services")
     text = "\n".join(t for t, s in c.render(30, 160))
     assert "Summary    not built yet" in text
-    assert re.search(r"Store      [\d.]+ (B|KB|MB) · rows unavailable: database is locked", text)
+    assert re.search(r"Store      [\d.]+ (B|KB|MB) · budget unavailable: database is locked", text)
     assert "Claude Code access  unavailable: boom" in text
     assert not c.message[0]
     c.message = ("Pruned history 3", False)

@@ -9,6 +9,7 @@ from unittest.mock import patch
 import lucy_collector as collector
 import lucy_config
 import lucy_store as store
+from concurrent.futures import wait
 
 HOST = "testhost"
 
@@ -40,6 +41,7 @@ class CollectorTests(unittest.TestCase):
         c.settle = 2.0
         self.addCleanup(c.pool.shutdown, wait=False, cancel_futures=True)
         self.addCleanup(c.close)
+        self.addCleanup(lambda: c.pruning is not None and wait([c.pruning], timeout=10))  # the pass on the pool, before HOME goes
         return c
 
     def want(self, *names):
@@ -98,6 +100,7 @@ class CollectorTests(unittest.TestCase):
     def test_steps_reuse_one_connection(self):
         c = self.make({"cpu": (lambda: [("cpu", "1")], 2), "storage": (lambda: [("s", "1")], 15)})
         self.want("cpu")
+        c.last_prune = c.last_check = float("inf")  # the retention pass opens its own connection on the pool (tested apart)
         with patch.object(store, "open_db", wraps=store.open_db) as opened:
             self.assertEqual(sorted(c.step()), ["cpu", "storage"])
             for t in (1, 2.1, 3):
@@ -373,12 +376,68 @@ class CollectorTests(unittest.TestCase):
             self.assertIn("workloads", store.read(db, HOST, ["workloads"]))
 
     def test_collector_prunes_on_its_cadence(self):
+        """The retention + budget pass runs on the pool with its own connection, every prune_seconds, one at a time."""
         c = self.make({})
-        with patch.object(store, "prune", return_value={}) as prune:
+        with patch.object(store, "prune", return_value={"full": False, "evicted": {}}) as prune:
             for t in (0, 10, float(lucy_config.get("history.prune_seconds"))+1):
                 self.clock.t = t
                 c.step()
+                if c.pruning is not None:
+                    c.pruning.result(timeout=10)
         self.assertEqual(prune.call_count, 2)
+
+    def test_collector_passes_early_when_over_the_cap(self):
+        c = self.make({})
+        with patch.object(store, "prune", return_value={"full": False, "evicted": {}}) as prune, \
+             patch.object(store, "used_bytes", return_value=10**12):
+            for t in (0, float(lucy_config.get("store.check_seconds"))+1):
+                self.clock.t = t
+                c.step()
+                c.pruning.result(timeout=10)
+        self.assertEqual(prune.call_count, 2)
+
+    def test_eviction_logs_one_line(self):
+        import contextlib
+        import io
+        c = self.make({})
+        err = io.StringIO()
+        with patch.object(store, "prune", return_value={"full": False, "evicted": {"history": 7, "events": 2}}), \
+             contextlib.redirect_stderr(err):
+            c.step()
+            c.pruning.result(timeout=10)
+            self.clock.t = 1
+            c.step()
+            self.clock.t = 2
+            c.step()
+        lines = [l for l in err.getvalue().splitlines() if "evicted" in l]
+        self.assertEqual(lines, ["collector: store over its size budget, evicted history 7 · events 2"])
+
+    def test_budget_stops_history_when_nothing_evictable(self):
+        """Over store.max_mb with nothing left to evict: latest is still written, history and rollups are not."""
+        import contextlib
+        import io
+        real = lucy_config.get
+        cap = {"store.max_mb": 0.05}
+        value = ["1"]
+        c = self.make({"storage": (lambda: [("Disk", value[0])], 2), "cpu": (lambda: [("CPU", value[0]+"%")], 2)})
+        c.metric, c.rolled = {"cpu"}, {"cpu"}
+        self.want("storage", "cpu")
+        with store.connect() as db:
+            db.execute("INSERT INTO latest VALUES(?, 'big', 0, 0, ?, NULL, NULL, 'collector')", (HOST, "y"*200000))
+            db.commit()
+        err = io.StringIO()
+        with patch.object(lucy_config, "get", lambda k, *a: cap[k] if k in cap else real(k, *a)), contextlib.redirect_stderr(err):
+            c.step()
+            c.pruning.result(timeout=10)
+            self.clock.t = 3
+            value[0] = "2"
+            c.step()
+        self.assertTrue(c.full)
+        self.assertIn("history and rollups paused", err.getvalue())
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history WHERE job='storage'").fetchone()[0], 1)  # the first, before the pass
+            self.assertEqual(store.read(db, HOST, ["storage"])["storage"].rows, [["Disk", "2"]])
+        self.assertEqual(c.rollup.buckets, {})  # open minutes dropped, the new reading not added
 
     def test_collect_once_passes_kinds(self):
         jobs = {"storage": (lambda: [("s", "1")], 15), "cpu": (lambda: [("CPU", "1%")], 2)}

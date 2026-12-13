@@ -24,11 +24,28 @@
 "lucytop.yaml:collector.event_bytes": {"type": "int", "min": 256, "max": 1048576, "desc": "Largest event payload kept in the events table, in bytes", "apply": "live"}
 "lucytop.yaml:collector.viewers": {"type": "choice", "choices": ["store", "local"], "desc": "Where panes read from: store (collector) or local (old per-pane sampling, rollback switch)", "apply": "restart"}
 "lucytop.yaml:history.days": {"type": "int", "min": 1, "max": 3650, "desc": "Days of state history and row changes kept", "apply": "live"}
-"lucytop.yaml:history.metrics_days": {"type": "int", "min": 1, "max": 365, "desc": "Days of per-minute metric rollups (min/avg/max) kept", "apply": "live"}
+"lucytop.yaml:history.full_hours": {"type": "int", "min": 1, "max": 8760, "desc": "Hours every changed reading of a state job is kept whole; older ones are thinned", "apply": "live"}
+"lucytop.yaml:history.hourly_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days history keeps at most one reading per job per hour; older ones one per day", "apply": "live"}
+"lucytop.yaml:history.latest_only": {"type": "strlist", "max_length": 100, "desc": "State jobs whose history keeps only the newest reading; their changes keep the whole timeline", "apply": "live"}
+"lucytop.yaml:history.changes_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days of row changes kept", "apply": "live"}
+"lucytop.yaml:history.metrics_minute_days": {"type": "int", "min": 1, "max": 365, "desc": "Days per-minute metric rollups are kept before folding into hourly rows", "apply": "live"}
+"lucytop.yaml:history.metrics_hourly_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days hourly metric rollups are kept before folding into daily rows", "apply": "live"}
+"lucytop.yaml:history.metrics_daily_days": {"type": "int", "min": 1, "max": 36500, "desc": "Days daily metric rollups are kept", "apply": "live"}
+"lucytop.yaml:history.events_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days of events kept", "apply": "live"}
+"lucytop.yaml:history.expired_hours": {"type": "int", "min": 1, "max": 8760, "desc": "Demand and heartbeat rows expired longer than this many hours are removed", "apply": "live"}
+"lucytop.yaml:history.versions_keep": {"type": "int", "min": 1, "max": 100000, "desc": "Newest versions kept per kind besides the active one", "apply": "live"}
+"lucytop.yaml:store.max_mb": {"type": "int", "min": 64, "max": 1048576, "desc": "Hard ceiling of the store's used size in MB; over it the collector evicts lowest priority first", "apply": "live"}
+"lucytop.yaml:store.target_pct": {"type": "int", "min": 10, "max": 100, "desc": "Eviction stops at this percent of max_mb (and of a table's table_max_mb)", "apply": "live"}
+"lucytop.yaml:store.evict_batch": {"type": "int", "min": 10, "max": 1000000, "desc": "Rows deleted per eviction or retention batch, each its own short transaction", "apply": "live"}
+"lucytop.yaml:store.evict_order": {"type": "strlist", "max_length": 20, "desc": "Eviction order, lowest priority first: history, metrics.minute, events, changes, metrics.hourly, metrics.daily, versions", "apply": "live"}
+"lucytop.yaml:store.table_max_mb.*": {"type": "int", "min": 0, "max": 1048576, "desc": "Soft max of this table (with its indexes) in MB, evicted the same way; 0 = none", "apply": "live"}
+"lucytop.yaml:store.pass_seconds": {"type": "int", "min": 1, "max": 600, "desc": "Most seconds one retention pass works; the rest waits for the next pass", "apply": "live"}
+"lucytop.yaml:store.check_seconds": {"type": "int", "min": 5, "max": 86400, "desc": "Seconds between the collector's size checks; over max_mb starts a pass early", "apply": "live"}
+"lucytop.yaml:store.checkpoint_ms": {"type": "int", "min": 10, "max": 60000, "desc": "Most milliseconds the WAL checkpoint after an eviction waits on readers", "apply": "live"}
 "lucytop.yaml:history.max_changes_per_write": {"type": "int", "min": 1, "max": 10000, "desc": "Most change rows one reading records; the rest become one N more row", "apply": "live"}
 "lucytop.yaml:history.events_keep": {"type": "int", "min": 100, "max": 10000000, "desc": "Newest events kept in the events table", "apply": "live"}
 "lucytop.yaml:history.rollup": {"type": "strlist", "max_length": 100, "desc": "Metric jobs whose rows are rolled up per minute (min/avg/max); per-process jobs would grow a series per pid", "apply": "restart"}
-"lucytop.yaml:history.prune_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Seconds between the collector's retention passes", "apply": "live"}
+"lucytop.yaml:history.prune_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Seconds between the collector's retention passes (retention plus the store budget)", "apply": "live"}
 "lucytop.yaml:history.volatile.*": {"type": "strlist", "max_length": 100, "desc": "Labels (LABEL, or LABEL | FIELD for some of the value's · fields) of this state job whose value changes are not recorded as changes", "apply": "live"}
 "lucytop.yaml:summary.core_tokens": {"type": "int", "min": 100, "max": 100000, "desc": "Budget of the always-loaded summary core, in tokens (characters / 4)", "apply": "live"}
 "lucytop.yaml:summary.min_rebuild_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Least seconds between two summary rebuilds; the collector rebuilds only after state changes", "apply": "live"}
