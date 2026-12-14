@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+import lucytop.core.config as lucy_config
 import lucytop.llm.gateway as lucy_llm
 import lucytop.plane.actions as actions
 import lucytop.plane.bus as lucy_bus
@@ -122,7 +123,8 @@ def test_shipped_definitions_valid():
     assert json.loads((tasks.SCHEMAS/"log_summary.json").read_text())["type"] == "object"
 
 
-def test_event_trigger_queues_and_coalesces(setup, db):
+def test_event_trigger_queues_and_coalesces(setup, db, settings):
+    settings(tasks__log_summary__min_interval_seconds=0)   # the interval is tested on its own
     r, gw = setup({"log_summary": base()}, [None])
     lucy_store.publish(db, "logs.batch", "control", {"lines": []})
     lucy_store.publish(db, "logs.batch", "control", {"lines": []})
@@ -133,6 +135,32 @@ def test_event_trigger_queues_and_coalesces(setup, db):
     step(r, db)
     assert sorted(x["state"] for x in tasks.runs(db)) == ["queued", "running"]
     assert tasks.queue(db, "log_summary", "demand") is None
+
+
+def test_log_summary_budget_lasts_the_day(setup, db):
+    """Batches every 10 s for an hour make at most one run per tasks.log_summary.min_interval_seconds (300), an
+    unchanged batch makes none, and the held batches run once the interval is over."""
+    r, gw = setup({"log_summary": base()}, [SUMMARY]*40)
+    assert lucy_config.get("tasks.log_summary.min_interval_seconds") == 300
+    for i in range(360):
+        lucy_store.publish(db, "logs.batch", "control", {"lines": [i]})
+        step(r, db)
+        r.now[0] += 10
+    assert 10 <= len(tasks.runs(db, "log_summary")) <= 13
+    for run in tasks.runs(db, "log_summary"):
+        assert state(db, run["id"]) in ("done", "running", "queued")
+    r.now[0] += 400
+    step(r, db, 3)   # the held batches run once, then finish
+    before = len(tasks.runs(db, "log_summary"))
+    r.now[0] += 400
+    lucy_store.publish(db, "logs.batch", "control", {"lines": [359]})   # an older batch than the last one: held or run...
+    step(r, db)
+    after = len(tasks.runs(db, "log_summary"))
+    assert after <= before+1
+    r.now[0] += 400
+    lucy_store.publish(db, "logs.batch", "control", {"lines": [359]})   # ...but the same batch again changed nothing
+    step(r, db, 2)
+    assert len(tasks.runs(db, "log_summary")) == after
 
 
 def test_event_task_not_queued_on_demand(setup, db):
