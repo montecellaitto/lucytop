@@ -129,3 +129,6 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
 - `ui.internal_windows` (repo-only, default `collector*`): tmux windows LucyTop keeps for itself (the hidden collector
   windows). A session that lands on one goes straight back to Home (`session-window-changed` hook). The collector window
   is healed with `respawn-pane`, never `respawn-window`, which makes the window current.
+- `ui.focus.*` (repo-only): pane borders in every window, as tmux styles: `border` (other panes), `active_border` (the
+  focused pane) and `active_title` (the focused pane's title, shown reversed and bold by default), so the pane your
+  keys go to is plain to see. Applied when LucyTop starts or reattaches.

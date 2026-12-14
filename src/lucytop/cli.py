@@ -836,7 +836,16 @@ def _window_size(window):
         return size.columns,size.lines
 
 
-BORDER_FORMAT=" #{?#{@lucy_column_title},#{@lucy_column_title},#{@lucy_title}} "   # ui/column.TITLE on a shown voice
+BORDER_FORMAT="#{?#{@lucy_column_title},#{@lucy_column_title},#{@lucy_title}}"   # ui/column.TITLE on a shown voice
+
+
+def border_options():
+    """The pane borders of every window (ui.focus, owner beta B28): the focused pane's border in active_border and its
+    title in active_title (commas become spaces: a comma would end the #{?} branch), the others plain."""
+    focus=lucy_config.get("ui.focus")
+    title=str(focus["active_title"]).replace(","," ")
+    return {"pane-border-style":str(focus["border"]),"pane-active-border-style":str(focus["active_border"]),
+            "pane-border-format":f"#{{?pane_active,#[{title}] {BORDER_FORMAT} #[default], {BORDER_FORMAT} }}"}
 
 
 def restore_main():
@@ -854,7 +863,8 @@ def restore_main():
     if not panes:
         return option("Home")
     first=next(iter(panes))
-    main_call("set-option","-g","pane-border-format",BORDER_FORMAT)   # an older layout's static title shows the column's too
+    for name,value in border_options().items():   # an older layout's static title shows the column's too; the focus mark
+        main_call("set-option","-g",name,value)
     if main_call("display-message","-p","-t",first,"#{window_zoomed_flag}")=="1":
         main_call("resize-pane","-Z","-t",first)
     found={}
@@ -1071,9 +1081,7 @@ def build_main(width,height):
     try:
         for name,value in {
             "mouse":"on","status":"off","automatic-rename":"off",
-            "pane-border-status":"top","pane-border-style":"fg=colour245",
-            "pane-active-border-style":"fg=colour81,bold",
-            "pane-border-format":BORDER_FORMAT,
+            "pane-border-status":"top",**border_options(),
             "remain-on-exit":"on",
         }.items():
             main_call("set-option","-g",name,value)
