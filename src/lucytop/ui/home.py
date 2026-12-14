@@ -162,7 +162,8 @@ def zoom_lines(name, samples, w, specs=None):
         rows = overview.panel_rows(samples, panel, True)
         if panel == "resources":
             got = overview.resource_grid(samples.rows(m.cpu, m.memory, m.gpu), w, 40, True)
-            got = [(k, t) for k, t in got] + list(services.render_tables(services.process_table(samples.rows(m.workloads)), w))
+            tables = list(services.render_tables(services.process_table(samples.rows(m.workloads)), w))
+            got = tables+[("", "")]+got if lucy_config.get("ui.home.zoom_leaders_first") and tables else got+tables   # B24
         elif panel == "network":
             got = lucy_network.display(tuple(rows), w)
         elif panel == "docker":
@@ -208,7 +209,9 @@ def panel_zoom(panel):
     Connections, M/D the monitor and report, L logs, I / H the Inspector, Enter on a row, clicks on its links); C (a
     second Claude in this pane) is refused: F4 shows Lucy. Leaving the zoom (Esc, q, a click on its title) returns."""
     def run(screen, read_key):
-        return overview.overview(screen, _stage1_args(panel=panel, modal=True), read_key, _open_view)
+        return overview.overview(screen, _stage1_args(panel=panel, modal=True,
+                                                      leaders_first=bool(lucy_config.get("ui.home.zoom_leaders_first"))),
+                                 read_key, _open_view)
     run.panel = panel
     run.label = f"the {overview.PANELS[panel][0]} zoom"
     return run

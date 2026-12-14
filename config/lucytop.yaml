@@ -170,6 +170,7 @@ ui:
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F10: mind, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key; F10 the Mind window (keys.free_fkeys() lists what is left: F11)
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
     min_tile_w: 24            # narrowest tile in columns; fewer columns below that, then one line per tile
+    zoom_leaders_first: true  # B24: the Compute zoom (Enter on its tile) shows Top CPU / Top RAM first, then the rest; the tile keeps the original card
     tiles:                    # reading order, laid out in a square-ish grid (9 tiles: 3x3); panels: ui.panels names, each drawn as its original card (overview.card_lines), Enter zooms the original overview on its first panel; source: logs (the log summary and newest lines) | connections (the stored reading); title: defaults to the panel's title
       - {name: compute, panels: [resources]}
       - {name: machine, panels: [info]}

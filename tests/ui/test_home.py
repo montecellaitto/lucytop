@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
+import lucytop.core.config as lucy_config
 import lucytop.jobs.metrics as m
 import lucytop.plane.store as store
 import lucytop.ui.home as home
@@ -604,3 +605,15 @@ def test_view_marks_the_pane_while_a_modal_runs(monkeypatch):
     drive_view(h, ["D", None], view=lambda s, r: home.view(s, r, h))
     assert ("set-option", "-p", "-t", "%9", "@lucy_modal", "the classic dashboard") in calls
     assert calls[-1] == ("set-option", "-p", "-t", "%9", "-u", "@lucy_modal")
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_compute_zoom_puts_top_cpu_first_only_when_asked(monkeypatch, first):
+    """B24: ui.home.zoom_leaders_first puts Top CPU / Top RAM ahead of the CPU grid in the zoom (the tile keeps its card)."""
+    real = lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda k, *a: first if k == "ui.home.zoom_leaders_first" else real(k, *a))
+    h = make({**readings(), m.workloads: [("Processes", "412"), ("Top CPU", "41.0% python · me · PID 77")]})
+    text = [t for t, _ in home.zoom_lines("compute", h.samples, 100)]
+    top = next(i for i, t in enumerate(text) if "TOP CPU" in t.upper())
+    cpu = next(i for i, t in enumerate(text) if t.startswith("CPU"))
+    assert (top < cpu) is first
