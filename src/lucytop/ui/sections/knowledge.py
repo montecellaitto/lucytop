@@ -1,6 +1,10 @@
 """Section 6, Knowledge (design 28 §2.2): plan 29's Librarian, indexer, Mind and Thoughts rows (control.knowledge_lines),
 Memories (active and pinned counts; Enter lists them) with one row per open "remember this?" ask (its id, ask:…), then the Mind window
 row (Track K), which is where the Mind window opens from (owner ruling: Knowledge only, no Home tile).
+Stage 4b (plan 35): under Mind its ideas open, reflections and labels today against their caps, the anticipation hit
+rate and the norms count; a Norms row (Enter lists them); the embedding spaces (fast always on; long off until an
+approved `model` Decision turns it on, never toggled here) and one route row per kind (= sets knowledge.route.<kind>
+through lucy_settings; the librarian then files the `model` Decision that re-embeds the kind).
 Keys as plan 29's Control rows had them, in the R grammar: o turns the librarian on/off (⚠), g re-checks every indexer
 (Librarian row) or one (an indexer row) behind ⚠, refused while the librarian is not running; x dismisses an ask (⚠)."""
 import time
@@ -17,10 +21,15 @@ class Knowledge(sources.Base):
 
     def read(self):
         return {**sources.knowledge_data(), "memories": sources._alone(sources.memories_data), "window": sources.mind_window(),
-                "now": time.time()}
+                "extra": sources._alone(sources.mind_extra), "spaces": sources._alone(sources.spaces_data), "now": time.time()}
 
     def blocks(self, data, w):
-        out = list(sources.knowledge_lines(data, w-2, data.get("now")))
+        out = [(key, lines+[lucy_layout.fit(sources.mind_extra_line(data.get("extra")), w-2)] if key == "mind" else lines)
+               for key, lines in sources.knowledge_lines(data, w-2, data.get("now"))]
+        extra = data.get("extra") or {}
+        out.append(("norms", [lucy_layout.fit(f"Norms      {'?' if extra.get('norms') is None else extra['norms']} jobs with a norm"
+                                              " (what is normal, learnt from history) · Enter lists them", w-2)]))
+        out += self.space_blocks(data.get("spaces"), w)
         mem = data.get("memories") or {}
         if "error" in mem:
             out.append(("memories", [lucy_layout.fit(f"Memories   unavailable: {mem['error']}", w-2)]))
@@ -33,6 +42,36 @@ class Knowledge(sources.Base):
         state = "not built" if window is None else ("open" if window.get("open") else "closed")+" · Enter opens it"
         out.append((MIND_WINDOW, [lucy_layout.fit(f"Mind window: {state}", w-2)]))
         return out
+
+    @staticmethod
+    def space_blocks(got, w):
+        if got is None:
+            return []
+        if "error" in got:
+            return [("space:fast", [lucy_layout.fit(f"Spaces     unavailable: {got['error']}", w-2)])]
+        sw, out = got.get("switch") or {}, []
+        for sp in got["spaces"]:
+            if sp["name"] == "fast":
+                state = "always on"
+            elif sp["enabled"]:
+                state = "enabled"
+            else:
+                state = "off · = long on a route row; the librarian files a model Decision that turns it on"
+            if sp["name"] in (sw.get("enable") or []) or sp["name"] in (sw.get("moves") or {}).values():
+                state += f" · Decision #{sw.get('action')} {sw.get('state') or ''}".rstrip()
+            out.append((f"space:{sp['name']}", [lucy_layout.fit(f"Space {sp['name']:<5} {sp['runtime']} · {state} · serves {sp['serves']} kinds", w-2)]))
+        for r in got["routes"]:
+            moving = "" if r["wish"] == r["serving"] else f" → {r['wish']} (waits on the model Decision)"
+            note = " · memories stay in fast" if r["pinned"] else " · = sets"
+            out.append((f"route:{r['kind']}", [lucy_layout.fit(f"  {r['kind']:<13} {r['serving']}{moving}{note}", w-2)]))
+        return out
+
+    def route(self, key):
+        return next((r for r in ((self.data or {}).get("spaces") or {}).get("routes") or () if f"route:{r['kind']}" == key), None)
+
+    def initial(self, verb, key):
+        r = self.route(key) if verb == "set" else None
+        return None if r is None or r["pinned"] else r["wish"]
 
     def rows(self, data):
         return [] if data is None else [key for key, _ in self.blocks(data, 80)]
@@ -58,6 +97,16 @@ class Knowledge(sources.Base):
                                 control._reindex, name)
         if verb == "run":
             return self.refuse("g re-checks on the Librarian (every indexer) or an indexer row")
+        if verb == "toggle" and key.startswith("space:"):
+            return self.refuse("a space is never toggled here: = long on a route row, then approve the model Decision"
+                               " the librarian files (it re-embeds the kind and turns the space on)")
+        if verb == "set" and key.startswith("route:"):
+            r = self.route(key)
+            if r is None or r["pinned"]:
+                return sources.done("memories stay in the fast space for good" if r else "no such route")
+            if value is None:
+                return sources.done("= types fast or long")
+            return self.submit(sources.set_route, r["kind"], value.strip())
         if verb == "reject" and key.startswith("ask:"):
             ask = next((a for a in (data.get("memories") or {}).get("asks") or () if a["id"] == key), None)
             if ask is None:
@@ -70,7 +119,23 @@ class Knowledge(sources.Base):
         if key.startswith("ask:"):
             ask = next((a for a in (data.get("memories") or {}).get("asks") or () if a["id"] == key), {})
             return self.show(key, lambda: f"# Ask {ask.get('id', key)} · {ask.get('voice') or 'any voice'}\n\n{ask.get('text', '')}\n\nx dismisses it.\n")
+        if key == "norms":
+            return self.show(key, sources.norms_view)
+        if key.startswith(("space:", "route:")):
+            return self.show(key, lambda: self.spaces_view(data.get("spaces")))
         return self.show(key, lambda: sources.knowledge_view(key))
+
+    @staticmethod
+    def spaces_view(got):
+        if not got or "error" in got:
+            return "# Embedding spaces\n\nunavailable.\n"
+        lines = ["# Embedding spaces · view only", "", "Each kind lives in one space; recall fuses the spaces by rank.", ""]
+        lines += [f"- {s['name']} ({s['runtime']}): {'on' if s['enabled'] else 'off'}, serves {s['serves']} kinds" for s in got["spaces"]]
+        lines += ["", "| kind | serving | wished |", "|---|---|---|"]
+        lines += [f"| {r['kind']} | {r['serving']} | {r['wish']} |" for r in got["routes"]]
+        if got.get("switch"):
+            lines += ["", f"Open switch: Decision #{got['switch'].get('action')} ({got['switch'].get('state')})"]
+        return "\n".join(lines)+"\n"
 
 
 SECTION = Knowledge()

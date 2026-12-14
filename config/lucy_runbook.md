@@ -59,7 +59,9 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   command or a decision), its model rows (g load, s unload), GPU and memory. Context (5): prompts and the summary spec
   (d diff, v versions, u undo). Knowledge (6): Librarian (o on/off, g re-checks every indexer), one row per indexer
   (g re-checks it; refused while the librarian is not running), Mind, Thoughts, Memories (Enter lists them), one row
-  per open "remember this?" ask (x dismisses), Mind window. Settings (7): = set one value, e edit the whole file,
+  per open "remember this?" ask (x dismisses), Norms (Enter lists them), the spaces (fast always on; long off until
+  the owner approves the model Decision) and one route row per kind (= fast/long; the librarian files the model
+  Decision), Mind window. AI (3) also lists the model tiers. Settings (7): = set one value, e edit the whole file,
   u undo.
 - Clicks: a tile or a row selects it; a second click zooms the tile or opens the row; a section name opens it;
   the status line's `⚖ n` opens Decisions; an AI column title swaps the voice. Wheel scrolls under the target.

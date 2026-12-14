@@ -1,6 +1,7 @@
 """Section 3, AI (design 28 §2.2): one row per role (lucy, luke, lazy, classify, summary, optimizer, librarian) with its
 provider and model, fallbacks, ready or why not; then the providers (availability, billing, 24 h usage) and the newest
-calls (control.ai_data / ai_lines). Enter shows a role's prompt or a profile's context preview; = sets a profile's
+calls (control.ai_data / ai_lines), and the model tiers (design 38 §4): each profile a task uses, its model and those
+tasks (sources.model_tiers; = on its profile row sets the model). Enter shows a role's prompt or a profile's context preview; = sets a profile's
 model through lucy_settings."""
 import lucytop.core.text as lucy_layout
 import lucytop.lucy.panes as lucy_panes
@@ -16,7 +17,7 @@ class AI(sources.Base):
     name, index = "AI", 3
 
     def read(self):
-        return {"ai": control.ai_data(), "knowledge": sources.knowledge_data()}
+        return {"ai": control.ai_data(), "knowledge": sources.knowledge_data(), "tiers": sources._alone(sources.model_tiers)}
 
     @staticmethod
     def profiles(data):
@@ -45,6 +46,14 @@ class AI(sources.Base):
             out += [(text, style) for text, style, _ in listed]
         librarian = sources.librarian_role(data.get("knowledge") or {}) or sources.NOT_AVAILABLE
         out.append(sources.pick(f"{'librarian':<10} {librarian}", sel == "role:librarian", w))
+        tiers = data.get("tiers")
+        if isinstance(tiers, list) and tiers:
+            out.append(("Model tiers", "head"))
+            for t in tiers:
+                model = t["model"] or "default model (strongest)"
+                out.append((lucy_layout.fit(f"  {t['profile']:<14} {t['provider']}/{model} · {', '.join(t['tasks'])}", w), "norm"))
+        elif isinstance(tiers, dict) and "error" in tiers:
+            out.append((lucy_layout.fit(f"Model tiers unavailable: {tiers['error']}", w), "bad"))
         start = next((i for i, line in enumerate(listed) if line[0] == "Providers"), len(listed))
         out += [(lucy_layout.fit(text, w), style) for text, style, _ in listed[start:]]
         return out

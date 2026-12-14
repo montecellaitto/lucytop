@@ -236,6 +236,128 @@ def models_gpu():
     return _alone(control.models_row)
 
 
+# ---- Stage 4b (plan 35): the mind's ideas, reflections, labels, anticipation; norms; embedding spaces; model tiers
+def _library():
+    """A read-only-use connection to the existing library, or None (never created to be shown)."""
+    import lucytop.knowledge.recall as lucy_recall
+    try:
+        return lucy_recall.open_library(wait=.5)
+    except FileNotFoundError:
+        return None
+
+
+def mind_extra(now=None):
+    """{ideas (open), reflections, reflections_cap, labels, labels_cap (today), anticipation (share used, or None),
+    norms (jobs with a norm)}; a part that cannot be read is None."""
+    import json as _json
+    import lucytop.knowledge.mind as lucy_mind
+    import lucytop.knowledge.norms as lucy_norms
+    import lucytop.knowledge.reflect as lucy_reflect
+    now = time.time() if now is None else now
+    out = {"ideas": None, "reflections": None, "labels": None, "anticipation": None, "norms": None,
+           "reflections_cap": int(lucy_reflect.setting("reflections_per_day")), "labels_cap": int(lucy_reflect.setting("labels_per_day"))}
+    mdb = lucy_mind.open_read()
+    if mdb is not None:
+        try:
+            out["ideas"] = sum(1 for (meta,) in mdb.execute("SELECT meta FROM nodes WHERE kind='idea'")
+                               if (_json.loads(meta or "{}") or {}).get("status") == "open")
+            out["anticipation"] = lucy_mind.Mind(db=mdb, clock=lambda: now).anticipation_rate()
+        finally:
+            mdb.close()
+    if lucy_store.path().exists():
+        with lucy_store.connect() as db:
+            out["reflections"] = lucy_reflect._today(db, lucy_reflect.REFLECT, now)
+            out["labels"] = lucy_reflect._today(db, lucy_reflect.LABEL, now)
+    kdb = _library()
+    if kdb is not None:
+        try:
+            out["norms"] = len(lucy_norms.covered(kdb))
+        finally:
+            kdb.close()
+    return out
+
+
+def mind_extra_line(got):
+    """The Mind row's Stage 4b line."""
+    if not got or "error" in got:
+        return f"  unavailable: {(got or {}).get('error') or 'checking…'}"
+    def n(v):
+        return "?" if v is None else str(v)
+    rate = got.get("anticipation")
+    return (f"  ideas {n(got.get('ideas'))} open · reflections {n(got.get('reflections'))}/{got.get('reflections_cap')} today"
+            f" · labels {n(got.get('labels'))}/{got.get('labels_cap')} today"
+            f" · anticipation {'—' if rate is None else f'{rate*100:.0f}%'} · norms {n(got.get('norms'))}")
+
+
+def norms_view():
+    """Enter on the Norms row: each job's norm (what is normal for it, learnt from history) as text for the leaf pane."""
+    import json as _json
+    import lucytop.knowledge.norms as lucy_norms
+    kdb = _library()
+    if kdb is None:
+        return "# Norms · view only\n\nNo library yet (the librarian builds it).\n"
+    try:
+        rows = kdb.execute("SELECT ref, version, meta FROM docs WHERE kind=? AND source=? ORDER BY ref", (lucy_norms.KIND, lucy_norms.SOURCE)).fetchall()
+    finally:
+        kdb.close()
+    lines = []
+    for ref, version, meta in rows:
+        try:
+            window = _json.loads(meta or "{}").get("window") or []
+        except ValueError:
+            window = []
+        when = time.strftime("%Y-%m-%d", time.localtime(float(window[1]))) if len(window) > 1 else "?"
+        lines.append(f"- {ref} · window {version or '?'} · to {when}")
+    return f"# Norms · {len(rows)} jobs · view only\n\nWhat is normal for each job, learnt from the collector's history (no model).\n\n"+("\n".join(lines) or "None built yet (dreaming builds them).")+"\n"
+
+
+def spaces_data():
+    """{spaces: [{name, runtime, enabled, serves}], routes: [{kind, wish, serving, pinned}], switch, declined}: the
+    embedding spaces (knowledge/spaces.py) as the library serves them; read-only, never creates the library."""
+    import lucytop.knowledge.embed as lucy_embed
+    import lucytop.knowledge.spaces as lucy_spaces
+    kdb = _library()
+    try:
+        sw = lucy_embed.switching(kdb) if kdb is not None else {"active": {}, "switch": None, "declined": None}
+        enabled = {sp: (lucy_spaces.enabled(kdb, sp) if kdb is not None else (sp == lucy_spaces.DEFAULT or bool(lucy_spaces.cfg(sp).get("enabled"))))
+                   for sp in lucy_spaces.names()}
+        kinds = sorted(set(lucy_config.get("knowledge.route") or {}) | set(sw["active"]) | set(lucy_spaces.PINNED))
+        routes = [{"kind": k, "wish": lucy_spaces.route(k), "serving": lucy_spaces.PINNED.get(k) or sw["active"].get(k, lucy_spaces.DEFAULT),
+                   "pinned": k in lucy_spaces.PINNED} for k in kinds]
+    finally:
+        if kdb is not None:
+            kdb.close()
+    spaces = [{"name": sp, "runtime": rt, "enabled": enabled[sp], "serves": sum(r["serving"] == sp for r in routes)}
+              for sp, rt in lucy_spaces.SPACES.items()]
+    return {"spaces": spaces, "routes": routes, "switch": sw.get("switch"), "declined": sw.get("declined")}
+
+
+def set_route(kind, space):
+    """= on a route row: knowledge.route.<kind> through lucy_settings (the schema refuses what it must); the librarian
+    then files the `model` Decision that re-embeds the kind (and turns its space on). Returns what to say."""
+    import lucytop.lucy.settings as lucy_settings
+    got = lucy_settings.set_value(f"lucytop.yaml:knowledge.route.{kind}", space)
+    return (f"saved knowledge.route.{kind} = {got['value']} · the librarian files a model Decision to re-embed it;"
+            " nothing moves before you approve it in Decisions")
+
+
+def model_tiers():
+    """[{profile, provider, model, tasks}] for every LLM profile a task uses (design 38 §4: the right model per task)."""
+    import lucytop.llm.gateway as lucy_llm
+    import lucytop.plane.tasks as lucy_tasks
+    users = {}
+    for name, d in sorted(lucy_tasks.definitions().items()):
+        users.setdefault(str(d.get("profile")), []).append(name)
+    out = []
+    for profile, tasks in sorted(users.items()):
+        try:
+            p = lucy_llm.profile(profile)
+        except Exception:
+            continue
+        out.append({"profile": profile, "provider": p.get("provider"), "model": p.get("model"), "tasks": tasks})
+    return out
+
+
 # ---- stubs for Track K (replaced at its merge; see the module docstring)
 def mind_window():
     """Stub for Track K: the Mind window's state ({"open": bool, ...}), or None while it is not built."""
