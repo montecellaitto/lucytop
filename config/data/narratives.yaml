@@ -249,6 +249,9 @@ sources:
   bus.llm.call:
     prose: true
     say: ["${profile} asked ${provider} ${model}: ${outcome} in ${ms} ms", "${profile} asked ${provider}: ${outcome}"]
+  bus.ui.freeze:
+    prose: true
+    say: ["the ${view} view froze for ${ms} ms (${phase})", "a view froze"]
   bus.pause.on:
     prose: true
     say: ["everything paused by ${by}", "everything paused"]

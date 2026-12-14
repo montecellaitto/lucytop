@@ -1374,16 +1374,19 @@ def view(screen, read_key, feed, stop=None, subscribe=None):
     threading.Thread(target=run, args=(feed, stop, subscribe), name=f"lucytop-mind-{feed.kind}", daemon=True).start()
     styles = lucy_control.palette()
     import lucytop.ui.console as lucy_console
+    import lucytop.plane.freeze as lucy_freeze
     lucy_console._mouse(True)
     try:
         while True:
-            lucy_control.draw(screen, feed, styles)
+            with lucy_freeze.watch(f"mind:{feed.kind}", "draw"):   # the freeze log (B-16): measured and recorded only
+                lucy_control.draw(screen, feed, styles)
             lucy_console.dump_clicks(feed, feed.kind)
             try:
                 key = read_key(screen)
             except curses.error:
                 continue
-            feed.key(key)
+            with lucy_freeze.watch(f"mind:{feed.kind}", "key"):
+                feed.key(key)
     finally:
         lucy_console._mouse(False)
         stop.set()
