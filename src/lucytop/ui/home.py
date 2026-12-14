@@ -52,15 +52,7 @@ def guide_shown():
 
 def remember_guide(shown):
     """Keep the strip's state in <data folder>/ui_state.json (owner-only, atomic: lucy_config.write_private); on the pool."""
-    import json
-    path = lucy_config.data_dir()/STATE_FILE
-    try:
-        state = json.loads(path.read_text())
-        state = state if isinstance(state, dict) else {}
-    except (OSError, ValueError):
-        state = {}
-    state["guide_hidden"] = not shown
-    lucy_config.write_private(path, json.dumps(state)+"\n")
+    lucy_config.ui_state("guide_hidden", not shown)   # locked read-modify-write, shared with the Mind window's legend
     return shown
 
 

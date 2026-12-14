@@ -1841,6 +1841,7 @@ test_mindwindow::test_header_is_always_present[200-plain]
 test_mindwindow::test_header_is_always_present[200-thinking]
 test_mindwindow::test_header_is_always_present[60-off]
 test_mindwindow::test_header_is_always_present[80-legend]
+test_mindwindow::test_header_is_always_present[80-offline]
 test_mindwindow::test_header_is_always_present[80-zoom]
 test_mindwindow::test_knowledge_mind_window_row_opens_it
 test_mindwindow::test_labels_are_short

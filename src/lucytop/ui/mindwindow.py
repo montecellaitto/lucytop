@@ -688,7 +688,7 @@ class BusFeed(Feed):
 class ThoughtsFeed(Feed):
     kind = "thoughts"
     patterns = ("mind.*", "focus.*", "stream.*", "dream.*", "memory.*", "episode.ended")
-    verbs = ("raw", "find", "hold", "zoom", "window", "close")
+    verbs = ("find", "hold", "zoom", "window", "close")   # raw (T) still works, off the footer: debugging only
     labels = {"raw": "raw", "find": "voice", "window": "⧉ pop out"}
 
     def __init__(self, tmux=None, pane=None, voice=None):
@@ -1376,7 +1376,8 @@ GROUP = re.compile(r"^(Lucy|Luke|Shared) · \d+ things?$")
 LAYOUT = "window"                                 # the Mind window's one view (--mind-pane window)
 PANES = ("attention", "thinking", "happening")    # left to right (stacked: top to bottom)
 TITLES[LAYOUT] = "Mind"
-PRESENCE = ("journal.lucy-claude", "episode.ended")   # a voice's turn opening (each step) and closing: the dot moves
+PRESENCE = ("journal.lucy-claude", "episode.ended")
+DEBUG_VERBS = ("raw",)   # debugging toggles: their keys work, never as footer hints   # a voice's turn opening (each step) and closing: the dot moves
 
 
 def mode_for(width, body=None, panes=3):
@@ -1412,7 +1413,7 @@ def layout(h, w, focus="attention", zoom=False, hidden=(), top=2):
     if zoom or mode == "one":
         shown = [focus]
     else:
-        shown = [n for n in PANES if n not in hidden or n == focus]
+        shown = [n for n in PANES if n not in hidden] or [focus]
     if mode == "side" and len(shown) > 1:
         panes = [(n, top, x, body, cols) for n, x, cols in _split(w, shown, gaps=1)]
     elif mode == "stack" and len(shown) > 1:
@@ -1424,19 +1425,9 @@ def layout(h, w, focus="attention", zoom=False, hidden=(), top=2):
 
 
 def ui_state(key, value=None):
-    """A small remembered UI fact in <data folder>/ui_state.json (owner-only, atomic): read when value is None, else
-    written. Off the curses thread only."""
-    path = lucy_config.data_dir()/"ui_state.json"
-    try:
-        state = json.loads(path.read_text())
-        state = state if isinstance(state, dict) else {}
-    except (OSError, ValueError):
-        state = {}
-    if value is None:
-        return state.get(key)
-    state[key] = value
-    lucy_config.write_private(path, json.dumps(state)+"\n")
-    return value
+    """A small remembered UI fact in <data folder>/ui_state.json (lucy_config.ui_state: owner-only, locked against
+    Home's writes): read when value is None, else written. Off the curses thread only."""
+    return lucy_config.ui_state(key, value)
 
 
 def _say(template, **values):
@@ -1614,7 +1605,7 @@ class MindWindow(Feed):
                 self.graph.fail(exc)
         if topic in PRESENCE:
             self.presence_event(e)
-        if topic in ("llm.offline", "llm.online"):   # B48: only these change the banner (llm.call is too frequent)
+        if topic in ("llm.offline", "llm.online", "llm.call"):   # B48: any call's outcome can change offline.state()
             self.offline = read_offline()
         self.bump()
 
@@ -1686,8 +1677,8 @@ class MindWindow(Feed):
     legend_rows = 0
 
     def next_pane(self, step=1):
-        order = list(PANES) if self.zoom or self.mode == "one" else [p for p in PANES if p not in self.hidden or p == self.focus]
-        at = order.index(self.focus) if self.focus in order else 0
+        order = [p for p in PANES if p not in self.hidden] or list(PANES)   # a closed pane comes back only by Esc
+        at = order.index(self.focus) if self.focus in order else -1
         self.focus = order[(at+step) % len(order)]
 
     def seen_legend(self):
@@ -1793,7 +1784,7 @@ class MindWindow(Feed):
             pass
         elif kind == "pane":
             name, _, row = arg.partition(":row:")
-            self.focus = name if name in PANES else self.focus
+            self.focus = name if name in PANES and name not in self.hidden else self.focus
             if row:
                 now = time.monotonic()
                 last, when = self.last_click
@@ -1834,10 +1825,11 @@ class MindWindow(Feed):
             name = _voice_words(v)["name"]
             text = line or name
             word = str(look.get("word") or "")
+            tail = " · "+word if word else ""
             x = put(y, 0, dot+" ", "tone:"+role, W)
-            x += put(y, x, text, "tone:"+v if v == self.voice else "norm", W-x)
-            if word:
-                put(y, x, " · "+word, "dim", W-x)
+            x += put(y, x, text, "tone:"+v if v == self.voice else "norm", W-x-cells(tail))   # the word keeps its room
+            if tail:
+                put(y, x, tail, "dim", W-x)
             regions.append((y, 0, W, f"voice:{v}"))
         top = len(self.voices)
         if self.offline:   # B48: one line under the header while the voices can't think
@@ -1898,6 +1890,8 @@ class MindWindow(Feed):
         for verb in ("next_pane", *feed.verbs):
             if verb == "close" and (self.zoom or self.mode == "one"):
                 continue   # one pane shows: nothing to close
+            if verb in DEBUG_VERBS:
+                continue   # raw and debug toggles work, but stay off the footer (Global Constraints)
             key = lucy_console.verb_key(verb, "mind")
             if key is not None and all(k != key for k, _ in out):
                 out.append((key, feed.labels.get(verb) or keys.VERBS.get(verb, verb).split(" (")[0].split(" / ")[0]))
@@ -1911,12 +1905,13 @@ class MindWindow(Feed):
         if lay["mode"] == "one" or self.zoom:   # tabs: every pane's title, the shown one in its colour
             x = px
             mark = self.pane_feed(name).busy.text() or self.busy.text()
-            for n in PANES:
+            tabs = [n for n in PANES if n not in self.hidden]
+            for n in tabs:
                 label = f" {word(n)} " + (f"{mark} " if mark and n == name else "")
                 got = put(py, x, label, colour if n == name else "dim", px+cols-x)
                 regions.append((py, x, x+got, f"pane:{n}"))
                 x += got
-                if n != PANES[-1]:
+                if n != tabs[-1]:
                     x += put(py, x, "│", "dim", px+cols-x)
         else:
             mark = self.pane_feed(name).busy.text() or self.busy.text()   # B10: a spinner while the region reads

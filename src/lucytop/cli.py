@@ -724,14 +724,17 @@ def _mind_window(heal_only=False):
     if not window and heal_only:
         return {}
     pane=next((p for p,(_,t) in panes.items() if t==name),"")
+    old=[p for p,(_,t) in panes.items() if t in {lucy_mindwindow.TITLES[k] for k in lucy_mindwindow.KINDS}]   # only ours
     if not window:
         pane=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n",lucy_mindwindow.WINDOW,*mind_command(kind))
-    elif not pane:   # the older three panes: the first one becomes the view
-        pane=next(iter(panes))
+    elif not pane and old:   # the older three panes: the first one becomes the view
+        pane=old[0]
         main_call("respawn-pane","-k","-t",pane,*mind_command(kind))
+    elif not pane:   # only the owner's own panes are left: the view comes back beside them
+        pane=main_call("split-window","-d","-b","-h","-P","-F","#{pane_id}","-t",next(iter(panes)),*mind_command(kind))
     elif panes[pane][0]=="1":
         main_call("respawn-pane","-t",pane,*mind_command(kind))
-    for other in panes:
+    for other in old:   # the old Mind panes close; a pane the owner split into main:Mind is left alone
         if other!=pane:
             main_call("kill-pane","-t",other)
     title(pane,name)

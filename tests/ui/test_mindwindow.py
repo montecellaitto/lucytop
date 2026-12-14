@@ -555,11 +555,25 @@ def test_pane_order_and_stacking_by_width(width, mode):
                 win.key("\t")
                 mw.text(win, 40, width)
                 assert [r[0] for r in win.rects] == [name]
+                footer = [a for *_, a in win.click_map() if a.startswith("key:")]
+                assert "key:"+keys.key_for("mind", "raw") not in footer and "key:F1" in footer   # debug toggles stay off
         if mode != "one":
             win.key("z")
             mw.text(win, 40, width)
             assert [r[0] for r in win.rects] == ["attention"]
             win.key("\x1b")
+            mw.text(win, 40, width)
+            assert [r[0] for r in win.rects] == list(mw.PANES)
+            win.key("c")                                   # close Attention: Tab never brings it back, zoomed or not
+            win.key("z")
+            for _ in range(3):
+                win.key("\t")
+                mw.text(win, 40, width)
+                assert [r[0] for r in win.rects] != ["attention"]
+            assert "pane:attention" not in [a for *_, a in win.click_map()]
+            win.key("\x1b")
+            win.key("\x1b")                                # unzoom, then the closed pane comes back
+            win.focus = "attention"
             mw.text(win, 40, width)
             assert [r[0] for r in win.rects] == list(mw.PANES)
             r, c0, _ = titles(win)[1]
@@ -587,7 +601,7 @@ def test_pane_order_and_stacking_by_width(width, mode):
 
 
 @pytest.mark.parametrize("width, state", [(200, "plain"), (140, "help"), (80, "legend"), (80, "zoom"), (60, "off"),
-                                          (200, "thinking")])
+                                          (200, "thinking"), (80, "offline")])
 def test_header_is_always_present(width, state):
     """One line per voice on top, Lucy then Luke, in every width and state (F1, the first-open legend, a zoom); a voice
     that isn't running shows that, not a stale line; the presence dot moves on a turn's events, never a timer."""
@@ -604,6 +618,20 @@ def test_header_is_always_present(width, state):
         win.legend = state == "legend"
         win.help = state == "help"
         win.zoom = state == "zoom"
+        if state == "zoom":   # a long line never pushes the presence word off
+            win.feeds["attention"].got = {v: {**(win.feeds["attention"].got.get(v) or {}), "header": "word "*60} for v in lucy_mind.VOICES}
+            win.presence = {v: "idle" for v in lucy_mind.VOICES}
+        if state == "offline":   # any call's outcome can change the offline state: llm.call re-reads it
+            with mock.patch.object(mw, "read_offline", return_value=True):
+                win.event({"id": 9, "topic": "llm.call", "payload": {"outcome": "unavailable"}})
+            assert win.offline and win.top() == len(lucy_mind.VOICES)+1
+        if state == "legend":   # remembered beside Home's own key, neither lost under concurrent writes
+            import lucytop.ui.home as home
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(8) as pool:
+                list(pool.map(lambda i: mw.ui_state(f"k{i}", i) if i % 2 else home.remember_guide(bool(i % 4)), range(40)))
+            mw.ui_state("mind_legend_seen", True)
+            assert all(mw.ui_state(f"k{i}") == i for i in range(1, 40, 2)) and mw.ui_state("guide_hidden") is not None
         if state == "off":
             win.feeds["attention"].got = {v: {**(win.feeds["attention"].got.get(v) or {}), "header": "STALE"} for v in lucy_mind.VOICES}
             win.presence = {v: "off" for v in lucy_mind.VOICES}
@@ -617,6 +645,9 @@ def test_header_is_always_present(width, state):
         assert all(out[i].strip() for i in range(len(lucy_mind.VOICES)))
         if state == "off":
             assert not any("STALE" in x for x in out)
+        for i, v in enumerate(lucy_mind.VOICES):   # the presence word always shows whole
+            word = (mw.setting("presence").get(win.presence[v]) or {}).get("word")
+            assert not word or out[i].rstrip().endswith(" · "+word)
         if state == "thinking":
             look = mw.setting("presence")["thinking"]
             assert out[0].startswith(look["pulse"]) and look["word"] in out[0]

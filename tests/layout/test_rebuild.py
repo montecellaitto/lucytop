@@ -319,9 +319,10 @@ def test_mind_window_three_panes(server, monkeypatch):
     t("set-option", "-p", "-t", old, "@lucy_title", "Mind · state of mind")
     for title in ("Bus · live events", "Thoughts · stream"):
         t("set-option", "-p", "-t", t("split-window", "-d", "-h", "-P", "-F", "#{pane_id}", "-t", old, *fake("--mind-pane x")), "@lucy_title", title)
+    owner = t("split-window", "-d", "-v", "-P", "-F", "#{pane_id}", "-t", old, *fake("the owner's own"))   # never ours to close
     upgraded = app.mind_window(select=False)
     pane, panes = mind_panes(t)
-    assert upgraded == {"window": pane} == {"window": old} and len(panes) == 1 and "--mind-pane window" in panes[pane][2]
+    assert upgraded == {"window": pane} == {"window": old} and set(panes) == {old, owner} and "--mind-pane window" in panes[pane][2]
 
 
 @pytest.mark.slow
