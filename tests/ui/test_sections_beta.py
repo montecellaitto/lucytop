@@ -126,7 +126,7 @@ def test_initialize_rows_show_recipe_status_and_g_runs_behind_a_confirm(monkeypa
     assert "1/2 done in init.all" in line("init:init.apps") and "0/3" in line("init:init.files")
     assert s.needs_confirm("run", "init:init.apps") and "init.apps" in s.question("run", "init:init.apps")
     assert "init.all" in s.question("run", "init")
-    got = lucy_keys.dispatch("control", "g", lambda verb: s.act(verb, "init:init.apps"), confirm_text=s.question("run", "init:init.apps"))
+    got = lucy_keys.dispatch("control", "!", lambda verb: s.act(verb, "init:init.apps"), confirm_text=s.question("run", "init:init.apps"))
     assert isinstance(got, lucy_keys.Confirm)                        # ⚠ first: nothing asked yet
     with lucy_store.connect() as db:
         assert db.execute("SELECT COUNT(*) FROM events WHERE topic='init.run'").fetchone()[0] == 0

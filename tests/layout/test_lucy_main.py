@@ -403,7 +403,7 @@ class PauseKeyTests(unittest.TestCase):
         right=[a for a in calls if a[:4]==("set-option","-t","main","status-right")]
         self.assertTrue(right and self.STATUS in right[-1][-1])
         fmt=[a for a in calls if a[:4]==("set-option","-t","main","status-format[0]")]
-        self.assertTrue(fmt and fmt[-1][-1].endswith(self.STATUS+"} ") and "@lucy_decisions" not in fmt[-1][-1])   # B26: words or ⚖ n
+        self.assertTrue(fmt and self.STATUS in fmt[-1][-1].rpartition(app.STATUS_ALIGN)[2] and "@lucy_decisions" not in fmt[-1][-1])   # B26: words or ⚖ n
         calls.clear()
         ids=iter(["%20","%21","%22","%23","%24"])
         def page(*args):

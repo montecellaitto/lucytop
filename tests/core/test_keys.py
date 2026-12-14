@@ -2,6 +2,8 @@
 (in code: a config edit never rebinds the ⚠ y/n answer nor lets a destructive key skip its confirmation) and F1 help."""
 from concurrent.futures import Future
 
+import curses
+
 import pytest
 import yaml
 
@@ -86,10 +88,14 @@ def test_always_allow_is_A_not_a():
 
 
 def test_grammar_meanings():
-    want = {"Enter": "open", "Esc": "back", "q": "back", "e": "edit", "=": "set", "o": "toggle", "g": "run", "s": "stop",
+    want = {"Enter": "open", "Esc": "back", "q": "back", "e": "edit", "=": "set", "o": "toggle", "!": "run", "s": "stop",
             "a": "approve", "x": "reject", "d": "diff", "v": "versions", "u": "undo", "/": "find", "?": "ask",
-            "Space": "hold", "w": "window"}
-    assert {k: keys.lookup("control", k) for k in want} == want
+            "Space": "hold", "w": "window", "g": "top", "G": "bottom"}   # B8: g/G top/bottom everywhere, run moved to !
+    for scope in ("control", "home", "mind"):
+        assert {k: keys.lookup(scope, k) for k in want} == want
+    # B8: the paging keys and the top/bottom verbs name one move in every scrolling view
+    assert [keys.navigation(s, k) for s in ("home", "control", "mind") for k in (curses.KEY_PPAGE, curses.KEY_NPAGE, curses.KEY_HOME, curses.KEY_END, "g", "G", "x")] == \
+        ["page_up", "page_down", "top", "bottom", "top", "bottom", None]*3
     assert keys.lookup("home", "p") == "pin" and keys.lookup("control", "p") == "pin"   # Control: pin a memory (Knowledge)
     assert [keys.lookup("control", str(n)) for n in range(9)] == ["section"]*9 and keys.lookup("home", "3") is None
     assert keys.lookup("control", "f") is None and keys.lookup("home", "f") is None   # no refresh key: views refresh on events
@@ -98,7 +104,6 @@ def test_grammar_meanings():
     assert keys.lookup("control", "r") == "revert" and keys.lookup("control", "R") == "restore"
     assert keys.lookup("home", "r") is None and keys.lookup("home", "c") is None
     # curses codes name the same keys
-    import curses
     assert keys.lookup("home", "\n") == "open" and keys.lookup("home", curses.KEY_ENTER) == "open"
     assert keys.lookup("home", "\x1b") == "back" and keys.lookup("home", " ") == "hold"
     assert keys.lookup("fkeys", curses.KEY_F1) == "help"
