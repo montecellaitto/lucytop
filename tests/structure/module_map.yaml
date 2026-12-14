@@ -47,6 +47,7 @@ lucy_docker.py: src/lucytop/ui/docker.py
 lucy_system_log.py: src/lucytop/ui/system_log.py
 lucy_control.py: src/lucytop/ui/control.py
 lucy_help.py: src/lucytop/ui/help.py          # new in plan 36 Task 1: F1 help (the key grammar per scope)
+lucy_home.py: src/lucytop/ui/home.py          # new in plan 36 Task 2: the Home grid (tiles, zoom, pin)
 # Lucy Claude
 lucy_panes.py: src/lucytop/lucy/panes.py
 lucy_mcp.py: src/lucytop/lucy/mcp.py
