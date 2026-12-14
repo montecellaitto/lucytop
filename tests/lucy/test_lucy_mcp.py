@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 import lucytop.core.config as lucy_config
 import lucytop.lucy.mcp as lucy_mcp
 import lucytop.plane.collector as lucy_collector
@@ -317,6 +319,8 @@ class McpPlaneTests(unittest.TestCase):
             for job in lucy_overview.GROUPS["resources"]:
                 store.write(db, "mcphost", job.__name__, [("L", "stored-"+job.__name__)], 2)
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_mcp_snapshot_fast_from_store(self):
         with mock.patch("subprocess.run") as run, \
                 mock.patch.object(lucy_collector, "collect_once", side_effect=AssertionError("collected")):
@@ -328,6 +332,8 @@ class McpPlaneTests(unittest.TestCase):
         self.assertIn("stored-cpu", out)
         self.assertTrue(out.startswith("As of"))
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_fresh_snapshot_does_not_hang_on_blocked_collect(self):
         release = threading.Event()
         self.addCleanup(release.set)
@@ -343,6 +349,8 @@ class McpPlaneTests(unittest.TestCase):
         self.assertIn("(refresh still running)", out)
         self.assertIn("stored-cpu", out)
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_repeated_fresh_timeouts_start_one_collect(self):
         release = threading.Event()
         self.addCleanup(release.set)
@@ -380,6 +388,8 @@ class McpPlaneTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("(refresh still running)", out)
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_snapshot_does_not_hang_on_blocked_store(self):
         release = threading.Event()
         self.addCleanup(release.set)
@@ -469,6 +479,8 @@ class McpSummaryTests(unittest.TestCase):
         third = lucy_mcp.brief().split("Changes since your last brief")[1]
         self.assertIn("\n  none\n", third)
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_brief_under_200ms(self):
         import lucytop.plane.summary as lucy_summary
         for s in lucy_summary.load_spec()["sections"]:

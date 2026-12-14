@@ -141,6 +141,7 @@ def reap_marked(mark,wait=5):
     return not _marked(mark)
 
 
+@pytest.mark.slow
 class NativeTerminalTests(unittest.TestCase):
     def test_output_excerpt(self):
         self.assertEqual(lazy.output_excerpt(b"\x1b[31merror\x1b[0m\r\ntoken=abc"),"error\ntoken=[redacted]")
@@ -608,6 +609,8 @@ class SecretFilterTests(unittest.TestCase):
                 once=lazy.clean(text)
                 self.assertEqual(lazy.clean(once),once)
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_long_lines_stay_fast(self):
         start=time.perf_counter()
         for text in ("a"*9000,"a."*4500,"a:"*4500,"x=-"*3000):
@@ -717,6 +720,8 @@ def test_lazy_retry_cancels_the_slow_call_and_asks_again(session, monkeypatch):
     assert any("Retry" in e for e in session.events)
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_lazy_cancel_stops_the_provider_process(tmp_path, monkeypatch, slow_cli):
     monkeypatch.setattr(lazy, "context", lambda: {})
     session = lazy.Session(tmp_path)
@@ -857,6 +862,8 @@ def test_catalog_still_written(tmp_path, monkeypatch, no_cli):
     assert row["ask"] == "list the files here" and row["status"] == "draft"
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_relay_mark_never_blocks(tmp_path, monkeypatch):
     recorder = baseline.Recorder(tmp_path)
     recorder.mark("S")

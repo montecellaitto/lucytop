@@ -2,6 +2,8 @@ import subprocess
 import time
 from unittest.mock import patch
 
+import pytest
+
 import lucytop.jobs.metrics as m
 
 
@@ -67,6 +69,8 @@ def test_toolchains_falls_back_to_stderr_and_drops_nvm():
         assert m.command("java", "-version") == ""
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_projects_scan_stops_at_budget(tmp_path):
     data = fake_config()
     data["projects"] = {"max": 5, "max_dirs": 50, "budget_seconds": 1, "lsof_timeout": 7}

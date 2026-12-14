@@ -83,6 +83,8 @@ def lines_until_eof(s, timeout=3):
         data += chunk
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_server_delivers_matching_live(server):
     pub("warmup")
     sink = Sink(["settings.*"])
@@ -214,12 +216,16 @@ def test_socket_mode_0600(server):
     assert st["up"] and st["pid"] > 0 and "last_id" in st and "started" in st
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_status_down_is_bounded():
     t0 = time.monotonic()
     assert bus.status()["up"] is False and "reason" in bus.status()
     assert time.monotonic()-t0 < 1.0
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_mcp_events_tool_bounded(monkeypatch, settings):
     import lucytop.lucy.mcp as lucy_mcp
     a = pub("settings.changed", {"key": "ui.x"}, "control")
@@ -303,6 +309,8 @@ def test_control_meta_refreshes_on_follower(monkeypatch):
     c.close()
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_max_clients_and_silent_hello_closed(server, settings):
     settings(**{"bus.max_clients": 1, "bus.hello_seconds": .3})
     first = raw({"topics": ["*"], "after": None})
@@ -318,6 +326,8 @@ def test_max_clients_and_silent_hello_closed(server, settings):
     assert lines_until_eof(quiet)[1] and time.monotonic()-t0 < 2   # no hello within hello_seconds
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_follower_drains_without_blocking_and_cli(server, capsys):
     import argparse
     import io

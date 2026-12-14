@@ -201,6 +201,8 @@ def test_confirm_prompts_use_warning_form(monkeypatch):
     assert p.confirm is None
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_collector_off_runs_in_background_and_shows_working(monkeypatch):
     gate = threading.Event()
     calls = []
@@ -225,6 +227,8 @@ def test_collector_off_runs_in_background_and_shows_working(monkeypatch):
     c.pool.shutdown(wait=True)
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_slow_status_does_not_block_tick(monkeypatch):
     gate = threading.Event()
     monkeypatch.setattr(lucy_service, "status", lambda *a, **k: gate.wait(5) and {"alive": False})

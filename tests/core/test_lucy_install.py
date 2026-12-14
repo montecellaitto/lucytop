@@ -557,6 +557,8 @@ def test_providers_detected_read_only(box, server):
     assert Handler.seen and all(s.get("auth") is None and not s.get("post") and s.get("length") in (None, "0") for s in Handler.seen)
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_provider_probes_are_bounded(server):
     entries = [{"name": f"slow{i}", "probe": f"{server}/slow{i}"} for i in range(4)]
     start = time.monotonic()
@@ -595,6 +597,7 @@ def test_status_for_control(box):
     assert got["installed"] and got["version"] == "0.2.0 (abc1234)" and got["checkout"] == "0.2.0 (fff0000)" and got["behind"]
 
 
+@pytest.mark.slow
 def test_cli_install_check_writes_nothing(tmp_path):
     sys.path.insert(0, str(REPO/"tests"/"structure"))
     import structure_helpers as h
@@ -607,6 +610,7 @@ def test_cli_install_check_writes_nothing(tmp_path):
     assert left <= {".scratch-bin", ".scratch-bin/tmux"}, left
 
 
+@pytest.mark.slow
 def test_help_lists_the_install_flags(tmp_path):
     got = subprocess.run([sys.executable, str(REPO/"lucytop.py"), "--help"], capture_output=True, text=True, timeout=60,
                          env={**os.environ, "COLUMNS": "200"})
@@ -671,6 +675,7 @@ def fake_toolchain(s, good_sum=True):
                           f'echo "$url" >> "{s.tmp}/CURL-URLS"\ncp "{mamba}" "$out"\n')
 
 
+@pytest.mark.slow
 def test_install_sh_without_python_explains_and_writes_nothing(shbox):
     got = shbox.run("--check")
     assert got.returncode == 2, got.stdout+got.stderr
@@ -681,6 +686,7 @@ def test_install_sh_without_python_explains_and_writes_nothing(shbox):
     assert got.returncode == 2 and list(shbox.home.iterdir()) == []
 
 
+@pytest.mark.slow
 def test_install_sh_hands_over_to_python(shbox):
     script(shbox.bin, "python3.12", FAKE_PY.format(ok=0)[len(SH):])
     got = shbox.run("--check", "--yes")
@@ -689,6 +695,7 @@ def test_install_sh_hands_over_to_python(shbox):
     assert f"{REPO}/lucytop.py --install --check --yes" in handed and "python3.12" in handed
 
 
+@pytest.mark.slow
 def test_install_sh_user_space_python_when_none_found(shbox):
     fake_toolchain(shbox)
     got = shbox.run("--yes")
@@ -707,6 +714,7 @@ def test_install_sh_user_space_python_when_none_found(shbox):
     assert f"{tools}/env/bin/python3 {REPO}/lucytop.py --install --yes" in (shbox.home/"HANDOVER").read_text()
 
 
+@pytest.mark.slow
 def test_install_sh_refuses_a_bad_checksum(shbox):
     fake_toolchain(shbox, good_sum=False)
     got = shbox.run("--yes")
@@ -715,6 +723,7 @@ def test_install_sh_refuses_a_bad_checksum(shbox):
     assert not (tools/"micromamba").exists() and not (tools/"env").exists()
 
 
+@pytest.mark.slow
 def test_install_sh_user_tools_mode(shbox):
     fake_toolchain(shbox)
     tools = shbox.tmp/"t"
@@ -727,6 +736,7 @@ def test_install_sh_user_tools_mode(shbox):
     assert again.returncode == 0 and len((shbox.tmp/"CURL-URLS").read_text().split()) == 1
 
 
+@pytest.mark.slow
 def test_install_sh_linux_data_folder_is_xdg(shbox):
     fake_toolchain(shbox)
     shbox.env["LUCYTOP_UNAME_S"] = "Linux"
@@ -1010,6 +1020,7 @@ def test_probe_does_not_follow_redirects(server):
         srv.server_close()
 
 
+@pytest.mark.slow
 def test_install_sh_offers_brew_python(shbox):
     prefix = shbox.tmp/"brew-prefix"
     prefix.mkdir()
@@ -1022,6 +1033,7 @@ def test_install_sh_offers_brew_python(shbox):
     assert f"python3.12 {REPO}/lucytop.py --install --yes" in (shbox.home/"HANDOVER").read_text()
 
 
+@pytest.mark.slow
 def test_install_sh_brew_prefix_not_writable_is_not_offered(shbox):
     prefix = shbox.tmp/"brew-prefix"
     prefix.mkdir()
@@ -1036,6 +1048,7 @@ def test_install_sh_brew_prefix_not_writable_is_not_offered(shbox):
     assert not (shbox.tmp/"REAL-CURL-BLOCKED").exists()
 
 
+@pytest.mark.slow
 def test_install_sh_refuses_without_a_pinned_checksum(shbox):
     fake_toolchain(shbox)
     shbox.env["LUCYTOP_MICROMAMBA_SHA256"] = ""   # set but empty: no pin
@@ -1044,6 +1057,7 @@ def test_install_sh_refuses_without_a_pinned_checksum(shbox):
     assert not (shbox.tmp/"CURL-URLS").exists()
 
 
+@pytest.mark.slow
 def test_install_sh_refuses_a_plain_http_url(shbox):
     fake_toolchain(shbox)
     shbox.env["LUCYTOP_MICROMAMBA_URL"] = "http://example.invalid/micromamba"
@@ -1051,6 +1065,8 @@ def test_install_sh_refuses_a_plain_http_url(shbox):
     assert got.returncode == 2 and "must be https" in got.stdout+got.stderr and not (shbox.tmp/"CURL-URLS").exists()
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_install_sh_bounds_micromamba(shbox):
     fake_toolchain(shbox)
     mamba = shbox.tmp/"micromamba-src"
@@ -1157,6 +1173,7 @@ def test_first_previous_link_target_is_kept(box):
     assert os.readlink(bin_dir/"lazy") == OTHER
 
 
+@pytest.mark.slow
 def test_install_sh_reads_the_pinned_checksum_from_config(shbox):
     fake_toolchain(shbox)
     shbox.env.pop("LUCYTOP_MICROMAMBA_SHA256")   # install.sh must read config/lucytop.yaml's pin itself

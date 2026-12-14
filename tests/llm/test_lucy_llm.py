@@ -117,6 +117,8 @@ def test_bad_model_refused_never_sent(fake_cli):
         lucy_llm.route("lazy_answer", model="-x")
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_start_poll_never_blocks(slow_cli):
     call = lucy_llm.start("lazy_answer", "p", "{}", source="lazy")
     began = time.monotonic()
@@ -127,6 +129,7 @@ def test_start_poll_never_blocks(slow_cli):
     assert result is not None and call.poll() is result
 
 
+@pytest.mark.slow
 def test_timeout_kills_group(slow_cli):
     call = lucy_llm.start("lazy_answer", "p", "{}", source="lazy", timeout=1)
     result = call.wait(6)
@@ -135,12 +138,15 @@ def test_timeout_kills_group(slow_cli):
     assert gone(parent) and gone(child)
 
 
+@pytest.mark.slow
 def test_profile_timeout_used(slow_cli, settings):
     settings(**{"llm.profiles.lazy_answer.timeout": 1})
     result = lucy_llm.call("lazy_answer", "p", "{}", source="lazy")
     assert result.outcome == "timeout"
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_cancel(slow_cli):
     call = lucy_llm.start("lazy_answer", "p", "{}", source="lazy")
     deadline = time.monotonic()+5
@@ -184,6 +190,8 @@ def test_output_capped(fake_cli, settings):
     assert r.ok and r.text == "0123456789" and r.usage == {"in_bytes": 4, "out_bytes": 10, "truncated": True}
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_endless_output_bounded_and_stopped(fake_cli, settings):
     pids = fake_cli.bin.parent/"loop.pid"
     fake_cli.claude(f'echo $$ > "{pids}"\nwhile :; do printf xxxxxxxxxxxxxxxx; done')
@@ -195,6 +203,8 @@ def test_endless_output_bounded_and_stopped(fake_cli, settings):
     assert gone(int(pids.read_text()))
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_child_that_never_reads_stdin_still_bounded(fake_cli, settings):
     fake_cli.claude("echo early\nsleep 30")
     began = time.monotonic()

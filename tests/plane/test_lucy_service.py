@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 import lucytop.plane.service as service
 import lucytop.plane.store as store
 
@@ -23,6 +25,8 @@ class ServiceTests(unittest.TestCase):
         self.calls.append(list(cmd))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_default_runner_is_bounded(self):
         """status/install/remove never wait on a hung launchctl longer than collector.call_timeout."""
         import subprocess

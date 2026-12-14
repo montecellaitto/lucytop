@@ -482,6 +482,8 @@ class EnsureCollectorTests(unittest.TestCase):
         self.assertEqual(seen["timeout"],float(app.lucy_config.get("collector.call_timeout")))
         self.assertNotEqual(got.returncode,0)
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     @pytest.mark.real_start_collector
     def test_main_page_calls_ensure_collector(self):
         import time
