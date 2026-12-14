@@ -367,6 +367,30 @@ def bind_keys(home,lazy=""):
     for key,action in fkey_actions(home,lazy).items():
         main_call("bind-key","-n",key,action)
     main_call("bind-key","-n","MouseDown1Border",shlex.join(["if-shell","-F",TITLE_CLICK,voice_action("swap"),"select-pane -t {mouse}"]))
+    main_call("set-option","-g","mouse","on")   # every pane of every window: clicks focus, the wheel scrolls
+    for key,action in mouse_actions().items():
+        main_call("bind-key","-n",key,action)
+
+
+MOUSE_APP = "#{||:#{pane_in_mode},#{mouse_any_flag}}"   # a pane that asked for the mouse (the views), or in copy-mode
+LEAF_PANE = "#{==:#{mouse_pane},#{@lucy_ctl_leaf}}"     # Lucy Control's leaf pane (leaf --watch / less -R)
+
+
+def mouse_actions():
+    """The root mouse bindings (owner beta B14-B17): a click focuses the pane under it and is passed on to a pane that
+    asked for the mouse (tmux's default, bound explicitly); the wheel goes to a pane that asked for it (the curses views:
+    Home, the console, the Mind window panes), scrolls the leaf pane by ui.mouse.wheel_lines arrow keys (leaf and less
+    take no mouse), and anywhere else (Lucy, Luke, Lazy's zsh) scrolls tmux's copy-mode: never arrow keys into a voice
+    or a shell."""
+    try:
+        n=str(max(1,int(lucy_config.get("ui.mouse.wheel_lines"))))
+    except (TypeError,ValueError):
+        n="3"
+    def wheel(arrow,otherwise):
+        leaf=["if-shell","-F",LEAF_PANE,shlex.join(["send-keys","-t","=","-N",n,arrow])]+([otherwise] if otherwise else [])
+        return shlex.join(["if-shell","-F",MOUSE_APP,"send-keys -M",shlex.join(leaf)])
+    return {"MouseDown1Pane":"select-pane -t = ; send-keys -M",
+            "WheelUpPane":wheel("Up","copy-mode -e"),"WheelDownPane":wheel("Down","")}
 
 
 def add_lazy(width,height):
@@ -1228,8 +1252,63 @@ def dashboard(args):
     os.execvp("tmux",tm+["attach-session","-t","lucytop"])
 
 
+class Wheel(tuple):
+    """A coalesced burst of wheel reports, ("mouse", button, x, y) like one report, with .steps notches (>= 1)."""
+    steps = 1
+
+
+WHEEL_V, WHEEL_H = {64: -1, 65: 1}, {66: -1, 67: 1}   # SGR wheel up/down, left/right
+_queued = []   # decoded input read past a wheel burst, handed out first by the next read_key (curses thread only)
+
+
 def read_key(screen):
-    """Decode terminal keys and SGR mouse events, including older macOS curses."""
+    """Decode terminal keys and SGR mouse events, including older macOS curses. A wheel report starts a burst (a
+    trackpad's two-finger scroll with momentum sends dozens): every wheel report already waiting, within
+    ui.mouse.frame_ms, is summed into one Wheel per axis (net direction, .steps notches), so a view moves once a
+    frame and never works through a backlog; the first non-wheel input read is kept for the next call."""
+    if _queued:
+        return _queued.pop(0)
+    key = _read_one(screen)
+    if not (isinstance(key, tuple) and len(key) == 4 and key[0] == "mouse" and (key[1] in WHEEL_V or key[1] in WHEEL_H)):
+        return key
+    try:
+        budget = max(0.0, float(lucy_config.get("ui.mouse.frame_ms"))/1000)
+    except Exception:
+        budget = 0.016
+    net, where, end = {"v": 0, "h": 0}, key[2:], time.monotonic()+budget
+    nxt = key
+    try:
+        while True:
+            axis = "v" if nxt[1] in WHEEL_V else "h"
+            net[axis] += (WHEEL_V if axis == "v" else WHEEL_H)[nxt[1]]
+            where = nxt[2:]
+            if time.monotonic() >= end:
+                break
+            screen.timeout(0)
+            try:
+                nxt = _read_one(screen)
+            except c.error:
+                break
+            if not (isinstance(nxt, tuple) and len(nxt) == 4 and nxt[0] == "mouse" and (nxt[1] in WHEEL_V or nxt[1] in WHEEL_H)):
+                if nxt is not None:
+                    _queued.append(nxt)
+                break
+    finally:
+        screen.timeout(100)
+    out = []
+    for axis, buttons in (("v", (64, 65)), ("h", (66, 67))):
+        if net[axis]:
+            got = Wheel(("mouse", buttons[net[axis] > 0], *where))
+            got.steps = abs(net[axis])
+            out.append(got)
+    if not out:
+        return None
+    _queued[:0] = out[1:]
+    return out[0]
+
+
+def _read_one(screen):
+    """One key or SGR mouse report (read_key without the wheel coalescing)."""
     key = screen.get_wch()
     if key != "\x1b":
         return key
