@@ -504,11 +504,6 @@ def item_key(item):
     return None if item is None else item[1].id
 
 
-def request_line(text):
-    """The one-line request, with newlines and control characters gone (it is typed into a terminal)."""
-    return " ".join("".join(ch if ch.isprintable() else " " for ch in str(text)).split())
-
-
 def run_editor(path):
     """Fallback when leaf is not installed (or not in tmux): curses is suspended and $EDITOR (default nano) runs."""
     editor=shlex.split(os.environ.get("EDITOR") or "nano")
@@ -748,7 +743,7 @@ class Control:
         self.aiview=False       # Services & Tasks: the AI view (Enter on the AI row) is open
         self.ai_due=0.0         # when the AI view reads its data again
         self.extra={}           # Services & Tasks: the Summary, Store and Claude Code access rows (load_rows)
-        self.row=0              # Services & Tasks: the selected MANAGED row
+        self.rowkey=MANAGED[0]  # Services & Tasks: the selected row, by key (the list's length changes with tasks.yaml)
         self.mark_due=0.0       # when the first change-event read may (re)start
         self.follower=None      # Settings, Context & Prompts, Command & Decisions: change events from the bus, after one first read
 
@@ -1059,12 +1054,27 @@ class Control:
         got=self.extra.get("running") or {}
         return MANAGED+("runner",*(f"task:{t['name']}" for t in got.get("tasks") or ()),"pause","ai")
 
+    def here(self):
+        """The selected Services & Tasks row's key; a row that is gone (its task left tasks.yaml) clamps to AI, whose o
+        acts on nothing, so an action key never lands on a row the owner did not see selected."""
+        if self.rowkey not in self.managed():
+            self.rowkey="ai"
+        return self.rowkey
+
+    @property
+    def row(self):
+        return self.managed().index(self.here())
+
+    @row.setter
+    def row(self,index):
+        rows=self.managed()
+        self.rowkey=rows[max(0,min(index,len(rows)-1))]
+
     def on_services(self,key):
         if self.aiview:
             return self.on_ai(key)
         rows=self.managed()
-        self.row=min(self.row,len(rows)-1)
-        here=rows[self.row]
+        here=self.here()
         if key in DOWN and self.row<len(rows)-1:
             self.row+=1
         elif key in UP and self.scroll==0:
@@ -1593,7 +1603,7 @@ class Control:
                 ("journal",[journal_line(self.extra,width-2)]),("bus",[bus_line(self.extra,width-2)]),("install",[install_line(self.extra,width-2)])]
         blocks+=[(key,[line]) for key,line in running_lines(self.extra,width-2)]+[("ai",[ai_line(self.extra,width-2)])]
         rows=self.managed()
-        here=rows[min(self.row,len(rows)-1)]
+        here=self.here()
         head,at=[],0
         for key,group in blocks:
             for k,line in enumerate(group):

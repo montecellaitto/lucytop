@@ -1851,3 +1851,26 @@ def test_ai_view_profiles_providers_and_calls(monkeypatch, leaf):
     assert run["mode"] == 0o400 and "Context preview: lazy_answer" in run["text"]
     c.key("q")
     assert not c.aiview and c.render(60, 160)[0][0].rstrip() == "Lucy Control · Services & Tasks"
+
+
+def test_services_cursor_stays_on_its_row_when_the_list_changes(monkeypatch):
+    """The cursor names a row, not a position: tasks added or removed between the draw and o never move it onto Pause."""
+    c = running_pane(monkeypatch)
+    to_row(c, "task:optimize_sage")
+    assert line_with(c, "▶ ").lstrip("▶ ").startswith("optimize_sage")
+    # The list shrinks after the draw (a task gone from tasks.yaml): the cursor clamps to an informational row.
+    got = c.extra["running"]
+    c.extra["running"] = dict(got, tasks=[t for t in got["tasks"] if t["name"] != "optimize_sage"])
+    c.key("o"); c.tick()
+    with lucy_store.connect() as db:
+        assert lucy_pause.state(db) is None
+    assert c.confirm is None and c.managed()[c.row] == "ai"
+    # The list grows (a new task before it): the cursor stays on the same task, and o asks about that task.
+    to_row(c, "task:optimize")
+    c.extra["running"] = dict(got, tasks=[dict(got["tasks"][0], name="extra")]+got["tasks"])
+    c.key("o")
+    assert c.confirm[0].startswith("⚠ Turn off task optimize?")
+    c.key("n")
+    with lucy_store.connect() as db:
+        assert lucy_pause.state(db) is None
+    assert not hasattr(ctl, "request_line")
