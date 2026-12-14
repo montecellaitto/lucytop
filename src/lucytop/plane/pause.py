@@ -61,8 +61,8 @@ def _change(db, want, by):
             lucy_journal.record_now(db, JOURNAL_SOURCE.get(by, "user"), "action",
                                     f"{'paused' if now else 'resumed'} background work ({by})")
     if changed:
-        import lucytop.core.marks as lucy_marks
-        lucy_marks.refresh(db)
+        import lucytop.plane.statusline as lucy_statusline
+        lucy_statusline.refresh(db)
     return now
 
 

@@ -2,7 +2,7 @@
 """Lucy top — read-only macOS process and socket monitor."""
 import argparse
 import lucytop.core.config as lucy_config
-import lucytop.core.marks as lucy_marks
+import lucytop.plane.statusline as lucy_statusline
 import lucytop.lucy.panes as lucy_panes
 import curses as c
 import os
@@ -343,7 +343,7 @@ def bottom_bar(compact):
     for name,(_,bar) in tiers.items():
         main_call("set-option","-t","main","@bar_"+name,bar)
     main_call("set-option","-t","main","status-format[0]",status_format(tiers))
-    commands=[]
+    commands=[shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.DECISIONS+"}",lucy_statusline.click_action()])]
     for key,_,_,action in buttons:
         commands.append(shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+key+"}",action]))
     main_call("bind-key","-n","MouseDown1Status"," ; ".join(commands))
@@ -371,9 +371,10 @@ def status_tiers(buttons):
 
 
 def status_format(tiers):
-    # Numeric comparison (e|>=); a plain >= compares the widths as strings.
-    return (MARKS+"#{?#{e|>=:#{client_width},"+str(tiers["long"][0])+"},#{E:@bar_long},"
-            "#{?#{e|>=:#{client_width},"+str(tiers["short"][0])+"},#{E:@bar_short},#{E:@bar_tiny}}}")
+    # Numeric comparison (e|>=); a plain >= compares the widths as strings. The status line (plane/statusline.py:
+    # host, ⚖ n, tasks, voices, ⏸) sits at the right end.
+    return ("#{?#{e|>=:#{client_width},"+str(tiers["long"][0])+"},#{E:@bar_long},"
+            "#{?#{e|>=:#{client_width},"+str(tiers["short"][0])+"},#{E:@bar_short},#{E:@bar_tiny}}}"+STATUS)
 
 
 CONNECTIONS_TITLE = "Connections     F3"
@@ -459,7 +460,7 @@ def bind_control():
     main_call("bind-key","-n","F8",control_action())
 
 
-MARKS = "#{@lucy_paused} #{@lucy_decisions} "   # tmux global options kept by core/marks.py (⏸ PAUSED, ⚖ n)
+STATUS = "#[align=right,default]#{@lucy_status} "   # the status line kept by plane/statusline.py (host, ⚖ n, tasks, voices, ⏸ PAUSED)
 
 
 def bind_pause():
@@ -467,7 +468,7 @@ def bind_pause():
     exit status are discarded, since tmux would show either in view mode in the focused pane); the marks lead status-right."""
     main_call("bind-key","-n",str(lucy_config.get("ui.pause_key")),"run-shell","-b",
               shlex.join([sys.executable,LAUNCHER,"--pause","toggle"])+" >/dev/null 2>&1 || true")
-    main_call("set-option","-t","main","status-right",MARKS)
+    main_call("set-option","-t","main","status-right",STATUS)
 
 
 def start_control():
@@ -510,7 +511,7 @@ def control_page():
                 time.sleep(.05)
         _control_page()
     bind_pause()
-    lucy_marks.refresh_soon()
+    lucy_statusline.refresh_soon()
 
 
 def _control_page():
@@ -872,7 +873,7 @@ def main_page():
     bind_control()
     bind_pause()
     bottom_bar(compact)
-    lucy_marks.refresh_soon()   # a pause or decisions stored before this start show at once (bounded: ui.marks_timeout)
+    lucy_statusline.refresh_soon()   # a pause or decisions stored before this start show at once (bounded: ui.marks_timeout)
     try:
         install_resize_hook()
     except RuntimeError as exc:

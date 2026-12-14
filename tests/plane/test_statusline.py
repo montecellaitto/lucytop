@@ -1,8 +1,15 @@
+"""The status line (plan 36 T9; design 28 §4.4): <data folder>/status.line and the tmux marks, refreshed by a bus
+subscriber; the marks (⏸ PAUSED, ⚖ n) moved here from core/marks.py, kept best-effort and bounded."""
+import inspect
+import os
+import stat
 import subprocess
+import threading
 
 import pytest
 
-import lucytop.core.marks as marks
+import lucytop.plane.statusline as marks
+import lucytop.plane.journal as lucy_journal
 import lucytop.plane.actions as actions
 import lucytop.plane.pause as pause
 import lucytop.plane.store as lucy_store
@@ -25,9 +32,10 @@ def runner(monkeypatch):
     return seen
 
 
-def options(argv):
-    """{option: value} of the set-option -g commands in one tmux call."""
-    return {argv[i+2]: argv[i+3] for i, w in enumerate(argv) if w == "set-option" and argv[i+1] == "-g"}
+def options(argv, every=False):
+    """{option: value} of the set-option -g commands in one tmux call (the marks; every=True adds @lucy_status)."""
+    got = {argv[i+2]: argv[i+3] for i, w in enumerate(argv) if w == "set-option" and argv[i+1] == "-g"}
+    return got if every else {k: v for k, v in got.items() if k != "@lucy_status"}
 
 
 def test_marks_refresh_sets_options(db, runner, monkeypatch):
@@ -102,7 +110,7 @@ def test_collector_tick_refreshes_marks_coalesced(monkeypatch):
     def slow(db=None, changed_only=False, file=None):
         calls.append((db, changed_only, file))
         gate.wait(5)
-    monkeypatch.setattr(collector.lucy_marks, "refresh", slow)
+    monkeypatch.setattr(collector.lucy_statusline, "refresh", slow)
     now = [1000.0]
     c = collector.Collector("h", {}, "all", clock=lambda: now[0])
     try:
@@ -124,3 +132,57 @@ def test_collector_tick_refreshes_marks_coalesced(monkeypatch):
         gate.set()
         c.close()
         c.pool.shutdown(wait=True)
+
+
+def test_status_line_values_and_colours(db, runner):
+    marks.refresh(db)
+    line = marks.path().read_text()
+    assert lucy_store.local_host() in line and "⚖" not in line and "⏸" not in line and "Lucy idle" in line
+    assert stat.S_IMODE(os.stat(marks.path()).st_mode) == 0o600
+    pause.on(db, "cli")
+    actions.propose(db, "command", "rm x", "deletes", "lazy", {"cmd": "rm x"})
+    actions.propose(db, "tool", "y", "safe", "lucy", {})
+    db.execute("INSERT INTO tasks(id, name, state, created) VALUES('r1','digest','running',1),('r2','digest','queued',2),"
+               "('r3','digest','queued',3)")
+    lucy_journal.record_now(db, "lucy-claude", "request", "plan it", key="CC")   # Luke mid-turn
+    db.commit()
+    text = marks.write(db)
+    assert text == marks.path().read_text()
+    assert "#[range=user|decisions]#[fg=red]⚖ 2#[default]#[norange]" in text
+    assert "tasks 1▸ 2…" in text and "Lucy idle" in text and "Luke busy" in text and text.endswith("⏸ PAUSED")
+    marks.refresh(db)
+    assert options(runner[-1][0], every=True)["@lucy_status"] == text   # the same tmux call as the marks
+
+
+def test_refresh_on_events_only(db, runner):
+    marks._last.clear()
+    def events(*items):
+        def subscribe(patterns, stop=None, **kw):
+            events.patterns = list(patterns)
+            yield from items
+        return subscribe
+    marks.subscribe(threading.Event(), subscribe=events())          # start: one refresh, no event, nothing more
+    sets = [a for a, _ in runner if "set-option" in a]
+    assert len(sets) == 1
+    assert {"action.*", "pause.*", "task.*", "episode.ended"} <= set(events.patterns)
+    runner.clear()
+    marks.subscribe(threading.Event(), subscribe=events({"id": 1, "topic": "task.started"}, {"id": 2, "topic": "pause.on"}),
+                    initial=False)
+    redraws = [a for a, _ in runner if "refresh-client" in a]
+    assert redraws and all("-S" in a for a in redraws)
+    src = inspect.getsource(marks.subscribe)
+    assert "sleep" not in src and "Timer" not in src
+
+
+def test_decisions_click_binding(monkeypatch):
+    action = marks.click_action()
+    assert "select-window -t main:Control" in action and "#{@lucy_ctl_console}" in action and " 0" in action
+    assert "--control" in action   # no Control window yet: healed in the background
+    import lucytop.cli as cli
+    calls = []
+    monkeypatch.setattr(cli, "main_call", lambda *a: calls.append(a) or ("%1" if a[:2] == ("show-options", "-qv") else ""))
+    cli.bottom_bar(False)
+    bind = next(a for a in calls if a[:3] == ("bind-key", "-n", "MouseDown1Status"))
+    assert "#{==:#{mouse_status_range},decisions}" in bind[-1] and "@lucy_ctl_console" in bind[-1]
+    fmt = next(a for a in calls if a[:4] == ("set-option", "-t", "main", "status-format[0]"))[-1]
+    assert "#{@lucy_status}" in fmt and "#{@lucy_decisions}" not in fmt   # moved to the right end, not duplicated

@@ -327,7 +327,7 @@ class MainPageTests(unittest.TestCase):
 
 
 class PauseKeyTests(unittest.TestCase):
-    MARKS="#{@lucy_paused} #{@lucy_decisions} "
+    STATUS="#{@lucy_status}"   # the status line (plane/statusline.py) at the right end; ⏸ and ⚖ are in it
 
     def bound(self,calls):
         binds=[a for a in calls if a[:3]==("bind-key","-n","F12")]
@@ -350,14 +350,14 @@ class PauseKeyTests(unittest.TestCase):
              patch.object(app.shutil,"which",return_value="/bin/mock"), patch.object(app,"main_call",call), \
              patch.object(app,"restore_main",return_value="%1"), patch.object(app,"reflow_main"), patch.object(app,"add_lazy"), \
              patch("subprocess.run",return_value=CompletedProcess([],0,"","")), patch("os.execvp"), \
-             patch.object(app.lucy_marks,"refresh_soon") as marked:
+             patch.object(app.lucy_statusline,"refresh_soon") as marked:
             app.main_page()
         self.bound(calls)
         marked.assert_called_once_with()   # a stored pause or waiting decisions show at once
         right=[a for a in calls if a[:4]==("set-option","-t","main","status-right")]
-        self.assertTrue(right and right[-1][-1].startswith(self.MARKS))
+        self.assertTrue(right and self.STATUS in right[-1][-1])
         fmt=[a for a in calls if a[:4]==("set-option","-t","main","status-format[0]")]
-        self.assertTrue(fmt and fmt[-1][-1].startswith(self.MARKS))
+        self.assertTrue(fmt and fmt[-1][-1].endswith(self.STATUS+" ") and "@lucy_decisions" not in fmt[-1][-1])
         calls.clear()
         ids=iter(["%20","%21","%22","%23","%24"])
         def page(*args):
@@ -367,7 +367,7 @@ class PauseKeyTests(unittest.TestCase):
             if args[0] in ("new-window","split-window"):
                 return next(ids)
             return ""
-        with patch.object(app,"main_call",page), patch.object(app.lucy_marks,"refresh_soon") as marked:
+        with patch.object(app,"main_call",page), patch.object(app.lucy_statusline,"refresh_soon") as marked:
             app.control_page()
         self.bound(calls)
         marked.assert_called_once_with()
@@ -747,7 +747,7 @@ class ControlWindowTests(unittest.TestCase):
         self.assertTrue(any(a[0]=="set-option" and "F8 Lucy Control" in a[-1] for a in calls))
         mouse=next(a for a in calls if a[:3]==("bind-key","-n","MouseDown1Status"))[-1]
         self.assertIn("main:Control",mouse)
-        self.assertEqual(mouse.count("--control --select"),1)
+        self.assertEqual(mouse.count("--control --select"),2)   # F8 Lucy Control and the ⚖ of the status line (plane/statusline.py)
         self.assertNotIn("run-shell '",mouse.replace("run-shell -b",""))
 
     def test_restore_main_keeps_control_window(self):

@@ -2,15 +2,18 @@
  "lucytop.py": [
   "CONNECTIONS_TITLE",
   "CONTROL_CORE",
+  "CONTROL_RENAMED",
   "DASHBOARD_TITLE",
+  "LAUNCHER",
   "LOGS_TITLE",
   "MAIN",
-  "MARKS",
+  "MOVED",
   "NO_CLAUDE",
   "RAIL_TITLE",
   "RENAMED",
   "REPO",
   "SECTIONS",
+  "STATUS",
   "TINY_DROP",
   "VIEWS",
   "add_lazy",
@@ -19,6 +22,7 @@
   "bind_pause",
   "bottom_bar",
   "claude_command",
+  "cli_main",
   "collect",
   "collector_window",
   "connections_command",
@@ -54,6 +58,7 @@
   "restore_main",
   "run",
   "section",
+  "select_control",
   "size_main",
   "sockets",
   "start_collector",
@@ -61,7 +66,8 @@
   "status_format",
   "status_tiers",
   "timed_run",
-  "unzoom_hook"
+  "unzoom_hook",
+  "upgrade_command"
  ],
  "lucy_config.py": [
   "DENIED",
@@ -144,10 +150,6 @@
   "socket_cpu",
   "stat",
   "turns"
- ],
- "lucy_marks.py": [
-  "refresh",
-  "refresh_soon"
  ],
  "lucy_store.py": [
   "ExitRows",
@@ -1400,5 +1402,18 @@
   "stamp",
   "terminal",
   "watch_edit"
+ ],
+ "lucy_statusline.py": [
+  "DECISIONS",
+  "TOPICS",
+  "click_action",
+  "line",
+  "path",
+  "redraw",
+  "refresh",
+  "refresh_soon",
+  "start",
+  "subscribe",
+  "write"
  ]
 }

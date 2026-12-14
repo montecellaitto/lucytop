@@ -997,15 +997,6 @@ test_lucy_usability::RailKeyTests::test_key_reaches_grid_only
 test_lucy_usability::StatusBarTests::test_threshold_is_rendered_width_and_numeric
 test_lucy_usability::WrapTests::test_fit
 test_lucy_usability::WrapTests::test_words_are_not_split
-test_marks::test_changed_only_skips_same_marks
-test_marks::test_collector_tick_refreshes_marks_coalesced
-test_marks::test_failed_tmux_call_is_retried_by_the_tick
-test_marks::test_marks_never_raises[error0]
-test_marks::test_marks_never_raises[error1]
-test_marks::test_marks_never_raises[error2]
-test_marks::test_marks_refresh_sets_options
-test_marks::test_marks_yellow_when_soon
-test_marks::test_pause_and_action_changes_refresh
 test_optimize::OptimizationTests::test_queued_refresh
 test_optimize::OptimizationTests::test_reference
 test_optimize::OptimizationTests::test_validation
@@ -1054,6 +1045,15 @@ test_recipes::test_lazy_payload_unchanged_without_store
 test_recipes::test_preview_shows_sizes
 test_recipes::test_tool_source_runs_task_read_tools_through_the_catalog
 test_recipes::test_unknown_source_invalid
+test_statusline::test_changed_only_skips_same_marks
+test_statusline::test_collector_tick_refreshes_marks_coalesced
+test_statusline::test_failed_tmux_call_is_retried_by_the_tick
+test_statusline::test_marks_never_raises[error0]
+test_statusline::test_marks_never_raises[error1]
+test_statusline::test_marks_never_raises[error2]
+test_statusline::test_marks_refresh_sets_options
+test_statusline::test_marks_yellow_when_soon
+test_statusline::test_pause_and_action_changes_refresh
 test_structure::test_app_inventory_makes_a_private_bin_folder
 test_structure::test_collected_tests_not_fewer
 test_structure::test_config_prompt_and_data_files_load
@@ -1099,7 +1099,6 @@ test_structure::test_public_surface_kept[lucy_llm_http.py]
 test_structure::test_public_surface_kept[lucy_llm_plugins.py]
 test_structure::test_public_surface_kept[lucy_llm_recipes.py]
 test_structure::test_public_surface_kept[lucy_log_summary.py]
-test_structure::test_public_surface_kept[lucy_marks.py]
 test_structure::test_public_surface_kept[lucy_mcp.py]
 test_structure::test_public_surface_kept[lucy_measure.py]
 test_structure::test_public_surface_kept[lucy_metrics.py]
@@ -1113,6 +1112,7 @@ test_structure::test_public_surface_kept[lucy_secrets.py]
 test_structure::test_public_surface_kept[lucy_service.py]
 test_structure::test_public_surface_kept[lucy_services.py]
 test_structure::test_public_surface_kept[lucy_settings.py]
+test_structure::test_public_surface_kept[lucy_statusline.py]
 test_structure::test_public_surface_kept[lucy_storage.py]
 test_structure::test_public_surface_kept[lucy_store.py]
 test_structure::test_public_surface_kept[lucy_summary.py]

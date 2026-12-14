@@ -1,0 +1,155 @@
+"""The status line (plan 36 T9; design 28 §4.4), with the tmux status marks it absorbed from core/marks.py.
+
+One cached file, <data folder>/status.line, holds the right end of the status bar on both windows: the host, `⚖ n`
+Decisions (yellow when one expires soon, red when a deletes action waits; a click opens Lucy Control → Decisions),
+the task runner (running ▸ and queued …), Lucy and Luke busy or idle, and `⏸ PAUSED`. refresh() writes it and, in one
+tmux call bounded by ui.marks_timeout, sets the global options @lucy_status (that text), @lucy_paused ("⏸ PAUSED" or
+empty) and @lucy_decisions ("⚖ n", coloured, empty at 0; F8 reads it) on LucyTop's socket. Best-effort: never raises,
+never starts a tmux server.
+
+Who refreshes: subscribe() (a daemon thread in the Home view's process) on bus events, then `refresh-client -S` so the
+bar redraws at once; the pause and action changes themselves (plane/pause.py, plane/actions.py); and the collector's
+beat (changed_only), because an action that comes to expire soon is a change of time, not an event."""
+import subprocess
+import threading
+import time
+from contextlib import closing
+
+import lucytop.core.config as lucy_config
+
+_run = subprocess.run
+TOPICS = ("action.*", "pause.*", "task.*", "episode.ended", "plan.handoff", "plan.result")
+DECISIONS = "decisions"   # the status range a click on ⚖ reports (#{mouse_status_range})
+
+
+def path():
+    return lucy_config.data_dir()/"status.line"
+
+
+def _values(db):
+    import lucytop.plane.actions as lucy_actions
+    import lucytop.plane.pause as lucy_pause
+    n = lucy_actions.counts(db, time.time())
+    colour = "red" if n["deletes"] else "yellow" if n["soon"] else None
+    decisions = "" if not n["open"] else f"⚖ {n['open']}" if colour is None else f"#[fg={colour}]⚖ {n['open']}#[default]"
+    return ("⏸ PAUSED" if lucy_pause.state(db) else ""), decisions
+
+
+def line(db, marks=None):
+    """The status line's text (tmux markup) from the store."""
+    import lucytop.plane.handoff as lucy_handoff
+    import lucytop.plane.store as lucy_store
+    paused, decisions = marks or _values(db)
+    parts = [lucy_store.local_host()]
+    if decisions:
+        parts.append(f"#[range=user|{DECISIONS}]{decisions}#[norange]")
+    try:
+        running, queued = db.execute("SELECT SUM(state='running'), SUM(state='queued') FROM tasks").fetchone()
+    except Exception:
+        running = queued = None
+    if running or queued:
+        parts.append(f"tasks {running or 0}▸ {queued or 0}…")
+    for key, name in ((lucy_handoff.LUCY_KEY, "Lucy"), (lucy_handoff.LUKE_KEY, "Luke")):
+        try:
+            parts.append(f"{name} {'busy' if lucy_handoff.busy(db, key) else 'idle'}")
+        except Exception:
+            continue
+    if paused:
+        parts.append(paused)
+    return " · ".join(parts)
+
+
+def write(db, marks=None):
+    """Write <data folder>/status.line (0600); returns its text."""
+    text = line(db, marks)
+    if lucy_config.data_dir().is_dir():   # never create the data folder for it
+        lucy_config.write_private(path(), text)
+    return text
+
+
+_last = {}   # tmux socket -> the values it was last given (changed_only skips a call that would set the same)
+
+
+def refresh(db=None, changed_only=False, file=None) -> None:
+    """db: an open store connection; else one is opened on file (the store; never creates the data folder).
+    changed_only: skip the tmux call when the values are what this process last set (the collector's tick)."""
+    try:
+        if db is None:
+            import lucytop.plane.store as lucy_store
+            with closing(lucy_store.open_db(file, create=False)) as own:
+                marks = _values(own)
+                text = write(own, marks)
+        else:
+            marks = _values(db)
+            text = write(db, marks)
+        values = (*marks, text)
+        socket = lucy_config.tmux_socket()
+        if changed_only and _last.get(socket) == values:
+            return None
+        got = _run([lucy_config.tmux(), "-L", socket, "set-option", "-g", "@lucy_paused", values[0], ";",
+                    "set-option", "-g", "@lucy_decisions", values[1], ";", "set-option", "-g", "@lucy_status", text],
+                   capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=float(lucy_config.get("ui.marks_timeout")))
+        if getattr(got, "returncode", 1) == 0:
+            _last[socket] = values
+        else:
+            _last.pop(socket, None)
+    except Exception:
+        pass
+    return None
+
+
+def refresh_soon():
+    """refresh() on a daemon thread, waited for at most ui.marks_timeout: for layout code that must not wait longer."""
+    try:
+        t = threading.Thread(target=refresh, name="lucytop-marks", daemon=True)
+        t.start()
+        t.join(float(lucy_config.get("ui.marks_timeout")))
+    except Exception:
+        pass
+
+
+def redraw():
+    """`refresh-client -S` on every attached client (each call bounded by ui.marks_timeout); best-effort."""
+    wait = float(lucy_config.get("ui.marks_timeout"))
+    base = [lucy_config.tmux(), "-L", lucy_config.tmux_socket()]
+    try:
+        got = _run([*base, "list-clients", "-F", "#{client_name}"], capture_output=True, text=True,
+                   stdin=subprocess.DEVNULL, timeout=wait)
+        clients = [c for c in str(getattr(got, "stdout", "") or "").split() if c] or [None]
+        for client in clients:
+            _run([*base, "refresh-client", "-S", *(("-t", client) if client else ())], capture_output=True, text=True,
+                 stdin=subprocess.DEVNULL, timeout=wait)
+    except Exception:
+        pass
+
+
+def subscribe(stop, subscribe=None, initial=True):
+    """Refresh once, then on each matching bus event (the bus's own polling fallback when no server answers) until
+    stop is set: write status.line, set the options, redraw the clients."""
+    import lucytop.plane.bus as lucy_bus
+    subscribe = subscribe or lucy_bus.subscribe
+    if initial:
+        refresh()
+    for event in subscribe(list(TOPICS), stop=stop):
+        if stop.is_set():
+            break
+        refresh(changed_only=True)
+        redraw()
+
+
+def start(stop):
+    """subscribe() on a daemon thread; returns the thread."""
+    thread = threading.Thread(target=subscribe, args=(stop,), name="lucytop-statusline", daemon=True)
+    thread.start()
+    return thread
+
+
+def click_action():
+    """The tmux command a click on ⚖ runs: Lucy Control's window, then Decisions (the digit 0 typed into the console
+    pane, @lucy_ctl_console); with no Control window, heal it in the background and select it (as F8 does)."""
+    import shlex
+    import sys
+    launcher = str(lucy_config.ROOT/"lucytop.py")
+    heal = shlex.join(["run-shell", "-b", shlex.join([sys.executable, launcher, "--control", "--select"])])
+    go = "select-window -t main:Control ; " + shlex.join(["run-shell", "-C", "send-keys -t #{@lucy_ctl_console} 0"])
+    return shlex.join(["if-shell", "-F", "#{N/w:Control}", go, heal])
