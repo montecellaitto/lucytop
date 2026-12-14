@@ -5,10 +5,13 @@ door (DOORS) decides; every transition publishes action.<verb> and journals kind
 import hashlib
 import json
 import time
+from contextlib import contextmanager
 from typing import Callable, NamedTuple
 
 import lucytop.core.config as lucy_config
+import lucytop.core.marks as lucy_marks
 import lucytop.plane.journal as lucy_journal
+import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
 KINDS = ("draft", "tool", "model", "command", "rollback", "shortcut", "optimizer")
@@ -42,14 +45,15 @@ def _now():
 
 
 def _blocked(db):
-    """pause.blocks(db, "action") once plan 20 Task 2 adds plane/pause.py; until then nothing pauses actions."""
-    try:
-        import lucytop.plane.pause as lucy_pause
-    except ModuleNotFoundError as exc:
-        if exc.name != "lucytop.plane.pause":
-            raise
-        return False
     return lucy_pause.blocks(db, "action")
+
+
+@contextmanager
+def _write(db):
+    """One transaction; once it commits, the tmux status marks are refreshed (bounded, best-effort)."""
+    with db:
+        yield
+    lucy_marks.refresh(db)
 
 
 def digest(payload):
@@ -107,7 +111,7 @@ def _insert(db, kind, title, risk, source, payload, target_base, created, expire
 def propose(db, kind, title, risk, source, payload: dict, *, target_base: str | None = None, ttl: float | None = None) -> int:
     _check(kind, risk)
     now = _now()
-    with db:
+    with _write(db):
         i = _insert(db, kind, title, risk, source, payload, target_base, now,
                     now+float(ttl or lucy_config.get("actions.ttl_seconds")), "proposed")
         _log(db, get(db, i), "proposed", "control")
@@ -134,14 +138,14 @@ def _moved(db, id):
 
 
 def _expired(db, id, by):
-    with db:
+    with _write(db):
         _move(db, id, ("proposed",), "expired", "expired", by, strict=False)
     return ValueError("expired")
 
 
 def _stale(db, id, frm, by, reason):
     reason = _text(reason)
-    with db:
+    with _write(db):
         if _move(db, id, frm, "stale", "stale", by, note=reason, strict=False) is None:
             raise _moved(db, id)
     return ValueError(reason)
@@ -162,7 +166,7 @@ def approve(db, id, by, check: Callable[[Action], str | None] | None = None) -> 
     if reason:
         raise _stale(db, id, ("proposed",), by, reason)
     now = _now()
-    with db:
+    with _write(db):
         a = _move(db, id, ("proposed",), "approved", "approved", by, where=" AND expires>=?", args=(now,), strict=False,
                   decided_at=now, decided_by=by)
     if a is not None:
@@ -176,7 +180,7 @@ def approve(db, id, by, check: Callable[[Action], str | None] | None = None) -> 
 def reject(db, id, by) -> Action:
     if by not in DOORS:
         raise ValueError(f"not an owner door: {by!r}")
-    with db:
+    with _write(db):
         return _move(db, id, ("proposed", "approved"), "rejected", "rejected", by, decided_at=_now(), decided_by=by)
 
 
@@ -187,7 +191,9 @@ def _ids(db, sql, args=()):
 def expire(db, now) -> int:
     """Every proposed action past its expiry -> expired. Rows decided meanwhile are skipped. Returns rows moved."""
     ids = _ids(db, "SELECT id FROM actions WHERE state='proposed' AND expires<?", (now,))
-    with db:
+    if not ids:
+        return 0
+    with _write(db):
         return sum(_move(db, i, ("proposed",), "expired", "expired", where=" AND expires<?", args=(now,), strict=False)
                    is not None for i in ids)
 
@@ -207,12 +213,12 @@ def start(db, id, check: Callable[[Action], str | None] | None = None) -> bool:
         except ValueError:
             pass
         return False
-    with db:
+    with _write(db):
         return _move(db, id, ("approved",), "running", "started", strict=False) is not None
 
 
 def finish(db, id, ok: bool, result_ref=None, note="") -> None:
-    with db:
+    with _write(db):
         _move(db, id, ("running",), "done" if ok else "failed", "finished", note=note,
               result_ref=None if result_ref is None else _text(result_ref))
 
@@ -230,7 +236,9 @@ def record_decided(db, kind, title, risk, source, payload, by, ok: bool) -> int:
 def reconcile(db) -> int:
     """Every running action (its runner died) -> unknown, note "interrupted"; never retried."""
     ids = _ids(db, "SELECT id FROM actions WHERE state='running'")
-    with db:
+    if not ids:
+        return 0
+    with _write(db):
         return sum(_move(db, i, ("running",), "unknown", "finished", note="interrupted", strict=False) is not None
                    for i in ids)
 

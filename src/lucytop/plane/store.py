@@ -472,14 +472,14 @@ def table_sizes(db, names=None):
     return out
 
 
-def paused(db):
+def is_full(db):
     """True while the store is over max_mb with nothing left to evict: the collector writes latest only."""
     return bool(_get_meta(db, "store.full"))
 
 
 def budget(db):
     """The budget as Control shows it: used and max bytes, full, the last pass and the last eviction (meta)."""
-    return {"used": used_bytes(db), "max": int(_num("store.max_mb")*MB), "full": paused(db),
+    return {"used": used_bytes(db), "max": int(_num("store.max_mb")*MB), "full": is_full(db),
             "last": _get_meta(db, "store.pass"), "evicted": _get_meta(db, "store.evicted")}
 
 

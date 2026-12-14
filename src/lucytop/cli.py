@@ -371,7 +371,7 @@ def status_tiers(buttons):
 
 def status_format(tiers):
     # Numeric comparison (e|>=); a plain >= compares the widths as strings.
-    return ("#{?#{e|>=:#{client_width},"+str(tiers["long"][0])+"},#{E:@bar_long},"
+    return (MARKS+"#{?#{e|>=:#{client_width},"+str(tiers["long"][0])+"},#{E:@bar_long},"
             "#{?#{e|>=:#{client_width},"+str(tiers["short"][0])+"},#{E:@bar_short},#{E:@bar_tiny}}}")
 
 
@@ -446,6 +446,17 @@ def bind_control():
     main_call("bind-key","-n","F8",control_action())
 
 
+MARKS = "#{@lucy_paused} #{@lucy_decisions} "   # tmux global options kept by core/marks.py (⏸ PAUSED, ⚖ n)
+
+
+def bind_pause():
+    """ui.pause_key (F12) toggles the global pause in the background on every window (a root binding); the marks
+    lead status-right."""
+    main_call("bind-key","-n",str(lucy_config.get("ui.pause_key")),"run-shell","-b",
+              shlex.join([sys.executable,LAUNCHER,"--pause","toggle"]))
+    main_call("set-option","-t","main","status-right",MARKS)
+
+
 def start_control():
     """Create main:Control in a detached child so LucyTop's start never waits on it."""
     try:
@@ -484,6 +495,7 @@ def control_page():
                     raise RuntimeError("Lucy Control: another start holds control.lock")
                 time.sleep(.05)
         _control_page()
+    bind_pause()
 
 
 def _control_page():
@@ -841,6 +853,7 @@ def main_page():
         if pane.startswith("%"):
             bind_focus(shortcut,pane,compact)
     bind_control()
+    bind_pause()
     bottom_bar(compact)
     try:
         install_resize_hook()
@@ -1334,11 +1347,12 @@ def cli_main():
     """The command line (the root lucytop.py launcher calls this after lucy_python.ensure)."""
     parser = argparse.ArgumentParser(description=__doc__)
     import lucytop.plane.readers as lucy_plane, lucytop.plane.summary as lucy_summary, lucytop.core.install as lucy_install
-    import lucytop.plane.journal as lucy_journal, lucytop.plane.bus as lucy_bus
+    import lucytop.plane.journal as lucy_journal, lucytop.plane.bus as lucy_bus, lucytop.plane.pause as lucy_pause
     lucy_config.use_tmux()
     lucy_plane.add_flags(parser)
     lucy_journal.add_flags(parser)
     lucy_bus.add_flags(parser)
+    lucy_pause.add_flags(parser)
     lucy_summary.add_flags(parser)
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
@@ -1386,6 +1400,8 @@ def cli_main():
         raise SystemExit(lucy_journal.run_cli(args))
     if lucy_bus.wanted(args):
         raise SystemExit(lucy_bus.run_cli(args))
+    if lucy_pause.wanted(args):
+        raise SystemExit(lucy_pause.run_cli(args))
     if lucy_plane.wanted(args):
         raise SystemExit(lucy_plane.run_cli(args))
     if args.summary:

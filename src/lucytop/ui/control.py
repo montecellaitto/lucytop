@@ -1700,7 +1700,7 @@ def _prune():
         text+=" · evicted "+" · ".join(f"{t} {n}" for t,n in gone["evicted"].items())
     for name,got in lazy.items():
         text+=f" · lazy {name} {got['deleted']+got['evicted']}"
-    return text+(" · store full: history and rollups paused" if gone.get("full") else "")
+    return text+(" · store full: history and rollups stopped" if gone.get("full") else "")
 
 
 def _compact():

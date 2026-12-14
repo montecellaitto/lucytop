@@ -5,6 +5,7 @@
   "DASHBOARD_TITLE",
   "LOGS_TITLE",
   "MAIN",
+  "MARKS",
   "NO_CLAUDE",
   "RAIL_TITLE",
   "RENAMED",
@@ -15,6 +16,7 @@
   "add_lazy",
   "bind_control",
   "bind_focus",
+  "bind_pause",
   "bottom_bar",
   "claude_command",
   "collect",
@@ -143,6 +145,9 @@
   "stat",
   "turns"
  ],
+ "lucy_marks.py": [
+  "refresh"
+ ],
  "lucy_store.py": [
   "ExitRows",
   "FIELD_SEP",
@@ -168,7 +173,7 @@
   "mask_text",
   "open_db",
   "path",
-  "paused",
+  "is_full",
   "prune",
   "publish",
   "read",
@@ -324,6 +329,17 @@
   "record_decided",
   "reject",
   "start"
+ ],
+ "lucy_pause.py": [
+  "JOURNAL_SOURCE",
+  "PAUSED_SOURCES",
+  "add_flags",
+  "blocks",
+  "off",
+  "on",
+  "run_cli",
+  "state",
+  "wanted"
  ],
  "lucy_metrics.py": [
   "JOBS",

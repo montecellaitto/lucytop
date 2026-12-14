@@ -274,7 +274,7 @@ class Collector:
         if not due and now >= self.last_check+float(lucy_config.get("store.check_seconds")):
             self.last_check = now
             over = store.used_bytes(db) > float(lucy_config.get("store.max_mb"))*store.MB
-            if self.full and (not over or not store.paused(db)):
+            if self.full and (not over or not store.is_full(db)):
                 # store.max_mb raised, or a Control pass made room: resume now; the pass started here refreshes the flag
                 self.full = False
                 print("collector: store back under its size budget, history and rollups resume", file=sys.stderr, flush=True)
@@ -305,13 +305,13 @@ class Collector:
             return
         got, was = task.result() or {}, self.full
         self.full = bool(got.get("full"))
-        paused = "nothing left to evict: history and rollups paused"
+        stopped = "nothing left to evict: history and rollups stopped (store full)"
         evicted = {**got.get("evicted", {}), **{f"lazy {k}": v["evicted"] for k, v in (got.get("lazy") or {}).items() if v.get("evicted")}}
         if evicted:
             print("collector: store over its size budget, evicted "+" · ".join(f"{t} {n}" for t, n in evicted.items())
-                  + (f"; {paused}" if self.full else ""), file=sys.stderr, flush=True)
+                  + (f"; {stopped}" if self.full else ""), file=sys.stderr, flush=True)
         elif self.full and not was:
-            print(f"collector: store over store.max_mb, {paused}", file=sys.stderr, flush=True)
+            print(f"collector: store over store.max_mb, {stopped}", file=sys.stderr, flush=True)
         if self.full:
             self.rollup.buckets.clear()
 
@@ -394,7 +394,7 @@ def collect_once(names, host=None, source="reader"):
         done = {n: f.result() for n, f in futures.items()}
     metric = set(lucy_config.get("collector.metric") or [])
     with store.connect() as db:
-        full = store.paused(db)   # over store.max_mb with nothing to evict: latest only, like the collector
+        full = store.is_full(db)   # over store.max_mb with nothing to evict: latest only, like the collector
         for n, (rows, error) in done.items():
             store.write(db, host, n, rows, wanted_jobs[n][1], error, source=source,
                         kind="metric" if n in metric else None if full else "state")

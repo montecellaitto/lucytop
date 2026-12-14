@@ -479,7 +479,7 @@ class CollectorTests(unittest.TestCase):
             c.step()
             self.assertGreater(self.history_rows(), before)
             with store.connect() as db:
-                self.assertFalse(store.paused(db))  # the pass started by the check refreshed the flag Control shows
+                self.assertFalse(store.is_full(db))  # the pass started by the check refreshed the flag Control shows
 
     def test_control_prune_that_frees_space_resumes_within_one_check(self):
         import contextlib
@@ -529,7 +529,7 @@ class CollectorTests(unittest.TestCase):
             value[0] = "2"
             c.step()
         self.assertTrue(c.full)
-        self.assertIn("history and rollups paused", err.getvalue())
+        self.assertIn("history and rollups stopped (store full)", err.getvalue())
         with store.connect() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM history WHERE job='storage'").fetchone()[0], 1)  # the first, before the pass
             self.assertEqual(store.read(db, HOST, ["storage"])["storage"].rows, [["Disk", "2"]])

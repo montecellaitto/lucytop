@@ -324,6 +324,50 @@ class MainPageTests(unittest.TestCase):
 
 
 
+class PauseKeyTests(unittest.TestCase):
+    MARKS="#{@lucy_paused} #{@lucy_decisions} "
+
+    def bound(self,calls):
+        binds=[a for a in calls if a[:3]==("bind-key","-n","F12")]
+        self.assertEqual(len(binds),1)
+        self.assertEqual(binds[0][3:5],("run-shell","-b"))
+        self.assertTrue(binds[0][5].endswith("lucytop.py --pause toggle"))
+        self.assertIn(app.LAUNCHER,binds[0][5])
+
+    def test_pause_key_bound_on_both_windows(self):
+        calls=[]
+        opts={"@lucy_Home":"%1","@lucy_Rail":"%2","@lucy_Logs":"%3","@lucy_B":"%4","@lucy_T":"%5","@lucy_C":"%6"}
+        def call(*args):
+            calls.append(args)
+            if args[0]=="show-options":
+                return opts.get(args[-1],"")
+            if args[0]=="list-panes":
+                return "%1 0 Dashboard     F2"
+            return ""
+        with patch.object(app.shutil,"get_terminal_size",return_value=__import__("os").terminal_size((268,52))), \
+             patch.object(app.shutil,"which",return_value="/bin/mock"), patch.object(app,"main_call",call), \
+             patch.object(app,"restore_main",return_value="%1"), patch.object(app,"reflow_main"), patch.object(app,"add_lazy"), \
+             patch("subprocess.run",return_value=CompletedProcess([],0,"","")), patch("os.execvp"):
+            app.main_page()
+        self.bound(calls)
+        right=[a for a in calls if a[:4]==("set-option","-t","main","status-right")]
+        self.assertTrue(right and right[-1][-1].startswith(self.MARKS))
+        fmt=[a for a in calls if a[:4]==("set-option","-t","main","status-format[0]")]
+        self.assertTrue(fmt and fmt[-1][-1].startswith(self.MARKS))
+        calls.clear()
+        ids=iter(["%20","%21","%22","%23","%24"])
+        def page(*args):
+            calls.append(args)
+            if args[0]=="list-windows":
+                return "@1 LucyTop"
+            if args[0] in ("new-window","split-window"):
+                return next(ids)
+            return ""
+        with patch.object(app,"main_call",page):
+            app.control_page()
+        self.bound(calls)
+
+
 class EnsureCollectorTests(unittest.TestCase):
     def setUp(self):
         import os, tempfile
