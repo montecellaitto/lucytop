@@ -196,6 +196,7 @@
   "Bash(dangerouslyDisableSandbox:true)"
  ],
  "voice_sandbox": {
+  "strictAllowlist": true,
   "strict": {
    "enabled": true,
    "failIfUnavailable": true,
@@ -207,7 +208,8 @@
     "denyWrite"
    ],
    "network": [
-    "allowedDomains"
+    "allowedDomains",
+    "strictAllowlist"
    ],
    "top": [
     "allowUnsandboxedCommands",

@@ -141,7 +141,7 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
   repo-only like all of `claude` (DENIED, PROTECTED_KEYS: never a setting or a self-modification; the owner edits this
   file): Lucy's shell is sandboxed: no network, no tmux; writes only in her folder. Set off to allow. Strict puts Claude
   Code's `sandbox` block in Lucy's per-launch `--settings` (`lucy/panes.py` `sandbox_settings`: enabled,
-  failIfUnavailable, no unsandboxed retries, tmux's socket folder denied, `network.allowedDomains` = `sandbox_domains`).
+  failIfUnavailable, no unsandboxed retries, tmux's socket folder denied, `network.allowedDomains` = `sandbox_domains` with `strictAllowlist`, so other hosts are refused in every mode).
 - `claude.card.*` (repo-only, like all of `claude`): the card a voice pane (Lucy F4, Luke F9) shows instead of tmux's
   "Pane is dead": `names`, each voice's one-line `intro` (also `lazy`), and what failed with what to do: `missing`
   (claude not found), `signin` (no API key, `~/.claude.json` account or credentials file: checked without network),

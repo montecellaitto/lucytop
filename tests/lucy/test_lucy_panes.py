@@ -317,7 +317,7 @@ def test_voice_shell_always_asks(key, mode, monkeypatch, tmp_path):
         return
     folder = os.path.join(os.path.realpath(tmp_path), f"tmux-{os.getuid()}")
     assert settings["sandbox"] == {**lucy_panes.SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": [folder]},
-                                   "network": {"allowedDomains": ["pypi.org"]}}
+                                   "network": {"allowedDomains": ["pypi.org"], "strictAllowlist": True}}
 
 
 @pytest.mark.parametrize("key", ["claude.lucy.sandbox", "claude.lucy.sandbox_domains"])

@@ -69,6 +69,7 @@ def security():
             "voice_shell_ask": [r.replace(sys.executable, "PYTHON") for r in panes.VOICE_SHELL_ASK],
             # hotfix: Lucy's strict shell sandbox: what must hold, and which keys exist (no unix-socket allow, no exclusions)
             "voice_sandbox": {"strict": dict(panes.SANDBOX_STRICT),
+                              "strictAllowlist": (panes.sandbox_settings() or {}).get("network", {}).get("strictAllowlist"),
                               "keys": {k: sorted(v) if isinstance(v, dict) else v
                                        for k, v in sorted((panes.sandbox_settings() or {}).items())
                                        if k in ("filesystem", "network")} | {"top": sorted(panes.sandbox_settings() or {})}},

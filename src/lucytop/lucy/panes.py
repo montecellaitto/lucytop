@@ -73,7 +73,9 @@ def sandbox_settings():
     folder = tmux_socket_dir()
     domains = [d for d in (lucy_config.get("claude.lucy.sandbox_domains") or ()) if isinstance(d, str) and d]
     return {**SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": [folder]},
-            "network": {"allowedDomains": domains}}
+            # strictAllowlist: hosts off the list are refused, not left to the permission mode (bypass would connect)
+            # https://code.claude.com/docs/en/settings-reference#sandbox-network-strictallowlist
+            "network": {"allowedDomains": domains, "strictAllowlist": True}}
 
 
 # A resume that fails this quickly means the saved Claude session is gone; start a new one.
