@@ -76,3 +76,21 @@ How much the voices act **without being asked**. Today they mostly respond. Init
 4. **Initiative default:** level 2 (suggest) for both voices, or 3 (act light) for Lucy?
 5. **Media:** store copies of pictures, documents and videos in Stacks, or only link to where they already are, with the `.md` card?
 6. **Beta or after:** Stacks and Initiative are a real new feature (a plan of about 8–10 tasks). Build them right after the current fixes, as part of the beta, or as the first post-beta stage?
+
+## 5. The model of mind (owner, Dec 14; see 23)
+
+```
+                ┌──────────── CONSCIOUSNESS (one per voice) ────────────┐
+   events ──▶   │  ATTENTION: turn context + working set + recent stream │ ──▶ speech, actions (Decisions)
+   (collector,  │        ▲                         │                     │
+    owner)      │        │ brings back             │ FOCUS               │
+                └────────┼─────────────────────────┼─────────────────────┘
+                         │                         ▼
+              MEMORIES (in the head)  ◀── gist ── STACKS (the library)
+                 fast, fading/pinned     (used often)   external, referenceable
+```
+
+- **The stream (Thoughts)** is the narrative voice that guides attention and moves focus.
+- **Acts** (recall, writes, proposals, Decisions) are Lucy and Luke on the bus.
+- Nothing is unseen in either.
+- The Stacks → memory gist counts use when a page entered attention.

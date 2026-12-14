@@ -567,3 +567,30 @@ This is an owner-approved exception to "experience becomes a memory only through
     - system daemons need root, and LucyTop never uses sudo, so they become a `command ▶` with `sudo` handed to Lazy for the owner to run.
   - **Never-touch list (in code, extend-only by config):** critical macOS services (WindowServer, loginwindow, launchd itself, securityd and the like) and LucyTop's own collector, which keeps its own row.
   - Linux (`systemctl --user`) comes with design 27.
+- (owner, Dec 14: "come up with plans and begin to execute") **Stacks and Initiative join the beta** (design 41, plan 42), built after fw1b. Defaults: Stacks in the data folder, versioned with git, archived and never deleted. `people/` is never sent to a cloud model. Initiative is level 2 (suggest) and owner-only, outside selfmod. Media are linked with cards.
+- (owner, Dec 14: "yes to all three, keep stacks going as planned") **Executive guidance (43) adopted.**
+  - **Mission:** "One place to see and run my computer, with AI that helps and never takes over." Vision as in 43 §3.
+  - **Two phases:** Usable (fw1b, fw2; the main effort) → Trusted (a 3-day soak on the finished build with a daily read-only audit) = **beta exit**.
+  - **Beta scope frozen** after Stacks and Initiative; the owner can still add anything they choose.
+  - **Stacks and Initiative proceed as planned:** after fw1b, in parallel with fw2, with the Dec 14 safety amendment. The outside reviewer's dissent (defer them) was considered and declined.
+  - **B19 supersedes design 28's "Lazy keeps its banner and feed companions":** the companions are optional, default off.
+- (owner, Dec 14: "memories are what is in one's head; the stack is the library, external and referenceable; things go into the state of mind from the stacks; things that are continually in use from the stacks will end up in memory eventually") **The three layers and how things flow between them.**
+  - **Stacks** = the external library (referenceable documents).
+  - **State of mind** = what's active now. A page enters it when it's recalled or used.
+  - **Memories** = what's "in one's head".
+  - **The flow is Stacks → mind → memory.** A page that keeps being used, across `stacks.gist.min_episodes` distinct episodes within `stacks.gist.window_days`, is distilled by dreaming into a short **gist memory** linked to the page, with provenance `doc:stacks/<path>`. The page keeps the detail, and the memory points back to it. The gist goes through the normal memory path: the auto gate when it's small or unique, else a `memory` Decision.
+  - **No size-based routing between the stores.** "remember" writes a memory, and Stacks writes write pages. (This supersedes Claude's "one door" suggestion.)
+  - All eight stacks kinds stay, as the owner listed them.
+- (owner, Dec 14: "attention is what is actually in the context and relational mind that can be used immediately, and what is in the stream of consciousness, and is the focus; the focus can go to memories or the stacks; the consciousness is that attention and focus, and everything goes through that") **Consciousness = attention + focus, and everything passes through it.**
+  - **Attention** = what a voice can use right now:
+    - the turn's context;
+    - the active part of the relational mind (its working set);
+    - the recent stream of consciousness.
+  - **Focus** = what attention is on. It reaches out to **memories** (in the head) or **Stacks** (the library), and what it brings back enters attention.
+  - **Everything goes through consciousness.** Every recall, memory write, Stacks read or write and Decision appears in the stream of consciousness (the Thoughts chat), so nothing enters or leaves a voice's mind unseen.
+  - The Stacks → memory gist counts a page's use when the page **entered attention**.
+  - The Mind window's default view shows a voice's **Attention**, meaning exactly what it holds now, bounded as sent.
+- (owner, Dec 14: "the stream is the narrative voice guiding the consciousness, and doing action is Lucy and Luke on the bus") **Stream and bus have different roles.** This corrects the entry above.
+  - **The stream of consciousness (Thoughts)** is the **narrative voice that guides consciousness**: intentions, noticing, reasoning, and where focus moves next ("focus → memories about postgres"). It steers attention. It is not a log of tool calls.
+  - **Action happens on the bus:** Lucy and Luke *doing* things (recall, memory and Stacks writes, proposals, Decisions, handoffs, tool calls) are bus events attributed to them, shown in the Bus chat as Lucy/Luke speaking beside the Collector.
+  - **"Everything goes through consciousness"** therefore means: focus is guided by the stream, and every act is visible on the bus. Nothing is unseen in either.
