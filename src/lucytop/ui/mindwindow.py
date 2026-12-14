@@ -651,7 +651,7 @@ class BusFeed(Feed):
 
 class ThoughtsFeed(Feed):
     kind = "thoughts"
-    patterns = ("mind.*", "focus.*", "dream.*", "memory.*", "episode.ended")
+    patterns = ("mind.*", "focus.*", "stream.*", "dream.*", "memory.*", "episode.ended")
     verbs = ("raw", "find", "hold", "zoom", "close")
     labels = {"raw": "raw", "find": "voice"}
 

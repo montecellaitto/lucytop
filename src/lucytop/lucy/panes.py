@@ -234,7 +234,7 @@ def _hook_write(key, payload, deadline):
         db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")
         if entry[0] == "reply" and entry[1] not in (lazy_omit(), "(no reply text)"):
             import lucytop.knowledge.monologue as lucy_monologue
-            try:   # the head of the turn's reply joins the shared monologue, inside the turn's episode
+            try:   # the head of the turn's reply joins that voice's stream, inside the turn's episode
                 lucy_monologue.note(lucy_monologue.PANES[key], lucy_monologue.head(entry[1]), db=db)
             except Exception:
                 db.rollback()

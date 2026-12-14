@@ -138,7 +138,7 @@ log_summary:                 # log summaries: the collector (scope all/service) 
   level: default             # the unified log level the publisher streams (log stream --level: default, info or debug)
   nice: 10                   # nice value the publisher's log stream runs at (0: normal priority)
   history_runs: 20           # newest summaries the Logs zoom loads as its history when it opens
-  note: true                 # each new summary is noted to the thought stream (a shared monologue entry, journal source task)
+  note: true                 # each new summary is noted to Lucy's own stream (journal source task, shown as from the task)
 intervals:
   default_refresh: 2
   jobs:
@@ -212,8 +212,9 @@ ui:
     view: chat                # the Thoughts and Bus panes' first view: chat or raw
     name_width: 10            # columns for the speaker's name
     default_speaker: Tasks    # who an unknown source (a task's name) speaks as
-    speakers: {lucy: Lucy, lucy-claude: Lucy, luke: Luke, collector: Collector, summary: Collector, librarian: Librarian, dreaming: Librarian, narrator: Librarian, lucytop: Librarian, task: Tasks, control: You, owner: You, lazy: Lazy}   # a source (a voice, a publisher, an edge's author) -> the speaker
-    styles: {Lucy: green, Luke: yellow, Collector: grey, Librarian: dim, Tasks: norm, You: head, Lazy: norm}   # a speaker's colour (norm, dim, green, yellow, red, grey, head); an error line stays red
+    speakers: {lucy: Lucy, lucy-claude: Lucy, luke: Luke, before: Shared, collector: Collector, summary: Collector, librarian: Librarian, dreaming: Librarian, narrator: Librarian, lucytop: Librarian, task: Tasks, control: You, owner: You, lazy: Lazy}   # a source (a voice, a publisher, an edge's author) -> the speaker
+    styles: {Lucy: green, Luke: yellow, Collector: grey, Librarian: dim, Tasks: norm, You: head, Lazy: norm, Shared: dim}   # a speaker's colour (norm, dim, green, yellow, red, grey, head); an error line stays red
+    topic_speakers: {"librarian.summary*": collector}   # a topic (fnmatch) -> the source it speaks as in the Bus chat, whoever published it (the librarian's summary lines are the Collector's activity); before: the old shared monologue's entries with no known writer ("shared (before streams)")
   mind_window: {mind_share: 0.34, thoughts_share: 0.33, bus_backlog: 50, bus_keep: 2000, thoughts_keep: 2000, lock_wait: 15, render_seconds: 5, esc_ms: 25}   # the Mind window (main:Mind, ui/mindwindow.py; F10, Knowledge's Mind window row, --mind-window): mind, thoughts and bus side by side; mind_share/thoughts_share: each pane's share of the width (bus takes the rest); bus_backlog: events the bus feed shows from before it opened; bus_keep/thoughts_keep: lines each feed keeps (oldest dropped); lock_wait: seconds a (re)build waits for another; render_seconds: most seconds `leaf --inline` may take to draw the Mind pane's Mermaid
   leaf: {debounce_ms: 150, heal_seconds: 5, shown: "shown in the pane below ↓", less: ["-R", "-Ps↑↓ PgUp PgDn scroll?e — end of the document."]}   # the leaf pane under Lucy Control's console (ui/leafpane.py): ms of quiet after a selection before it shows that row's document; how often the console checks the pane exists and, when it is gone, re-creates it in the background (lucytop.py --control); shown: what the console says when Enter put a document there (B27); less: the options of the view-only pager when leaf is not installed (B34: a prompt with no file path or "(END)")
   logs: {source_width: 9, component_width: 18, state_width: 7}
@@ -678,10 +679,10 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   context_pct_pending: 10     # share (percent) of context_bytes for Pending (open handoffs, one memory ask); unused space flows to the next section
   context_pct_focus: 30       # share for the open task's focus monologue
   context_pct_working: 40     # share for the working set (narrative lines, then compact statements)
-  context_pct_monologue: 20   # share for the shared monologue tail
+  context_pct_monologue: 20   # share for the voice's own stream tail
   context_pct_anticipated: 10 # share for the anticipated tier (what the mind predicts the next turn needs; predictions, never facts)
   focus_tail: 15              # newest entries of the open task's focus monologue in each turn
-  monologue_tail: 12          # newest shared monologue entries in each turn (own in full, the other voice's as one line)
+  monologue_tail: 12          # newest entries of the voice's own stream in each turn (in full; never the other voice's stream)
   note_chars: 400             # longest note() entry kept (masked first); longer ones are cut with …
   focus_idle_hours: 8         # a focus with no entry for this many hours closes (as note(voice, "done", task) does) and becomes experience
   graph_nodes: 30             # nodes in the mind graph (views/mind.md, --mind graph): a voice's top working set

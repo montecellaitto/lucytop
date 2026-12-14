@@ -742,6 +742,13 @@ class Librarian:
                 self.report("recall socket", server.error)
                 server = None
             follower = lucy_bus.Follower(TOPICS)
+            try:   # the old shared monologue into the voices' own streams (idempotent; readers take old rows alike)
+                import lucytop.knowledge.monologue as lucy_monologue
+                got = lucy_monologue.migrate(self._state())
+                if any(got.values()):
+                    print(f"librarian: streams: moved {got} from the shared monologue", file=sys.stderr, flush=True)
+            except Exception as exc:
+                self.report("stream migration", exc)
             import lucytop.knowledge.mind as lucy_mind
             mind = self.mind = lucy_mind.Loop(mind_stop, self.similar)
             self.on_recall = mind.recalled

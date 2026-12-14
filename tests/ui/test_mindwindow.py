@@ -403,7 +403,7 @@ def test_chat_and_raw_views(kind):
     else:
         feed = thoughts_feed(("lucy", "same thought"), ("lucy", "same thought"), ("lucy", "same thought"),
                              ("luke", "a plan"), ("luke", "another plan"))
-        raw_mark, speakers = " · lucy · same thought · monologue", ["Lucy", "Luke"]
+        raw_mark, speakers = " · lucy · same thought · stream of lucy", ["Lucy", "Luke"]
     names = set((lucy_config.get("ui.mind_chat.speakers") or {}).values())
     chat = body_lines(feed)
     assert [t.split()[0] for t, _ in chat if not t.startswith(" ")] == speakers      # one name per run of one speaker

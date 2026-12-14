@@ -104,6 +104,7 @@
 "lucytop.yaml:ui.ascii_icons": {"type": "bool", "desc": "Show the plain-letter action icons (ui.icons_ascii) in Decisions; they are used anyway when the terminal's encoding is not UTF-8", "apply": "live"}
 "lucytop.yaml:ui.pause_key": {"type": "str", "pattern": "^F1[12]$", "desc": "Root key, F11 or F12 (F1 to F9 are help, the panes and the AI column, F10 the Mind window; every LucyTop window) that toggles the global pause of background work", "apply": "restart"}
 "lucytop.yaml:ui.home.min_tile_w": {"type": "int", "min": 12, "max": 80, "desc": "Narrowest Home tile in columns: below it the grid uses fewer columns, then one line per tile", "apply": "live"}
+"lucytop.yaml:ui.mind_chat.topic_speakers": {"type": "strmap", "max_length": 30, "desc": "A Bus topic (fnmatch) -> the source it speaks as in the chat", "apply": "live"}
 "lucytop.yaml:ui.home.zoom_leaders_first": {"type": "bool", "desc": "The Compute zoom shows Top CPU / Top RAM first, then the rest (the tile keeps its card)", "apply": "live"}
 "lucytop.yaml:ui.monitor.listening_only": {"type": "bool", "desc": "The Monitor's ports view starts with listening sockets only (TCP LISTEN, bound UDP); L toggles", "apply": "live"}
 "lucytop.yaml:ui.monitor.udp_state": {"type": "str", "pattern": "^.{1,20}$", "desc": "What the ports view's STATE column shows for a UDP socket", "apply": "live"}
@@ -411,14 +412,14 @@
 "lucytop.yaml:mind.context_pct_pending": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for Pending (handoffs, one memory ask)", "apply": "live"}
 "lucytop.yaml:mind.context_pct_focus": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the open task's focus", "apply": "live"}
 "lucytop.yaml:mind.context_pct_working": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the working set", "apply": "live"}
-"lucytop.yaml:mind.context_pct_monologue": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the shared monologue", "apply": "live"}
+"lucytop.yaml:mind.context_pct_monologue": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the voice's own stream", "apply": "live"}
 "lucytop.yaml:mind.context_pct_anticipated": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the anticipated tier (predictions, never facts)", "apply": "live"}
 "lucytop.yaml:mind.degree_cap": {"type": "int", "min": 10, "max": 1000000, "desc": "Open soft links a node may have; more open edges than this makes it a hub", "apply": "live"}
 "lucytop.yaml:mind.hub_damping": {"type": "float", "min": 0, "max": 4, "desc": "Exponent of the hub damping (degree_cap / fan-out) when spreading; 0 = none", "apply": "live"}
 "lucytop.yaml:mind.branch_limit": {"type": "int", "min": 3, "max": 100000, "desc": "Strongest open edges each way read for a working-set line's pointers", "apply": "live"}
 "lucytop.yaml:mind.tick_min_seconds": {"type": "float", "min": 0, "max": 600, "desc": "Seconds at least between two ticks on events (they coalesce)", "apply": "live"}
 "lucytop.yaml:mind.focus_tail": {"type": "int", "min": 1, "max": 200, "desc": "Newest focus entries of the open task in each turn", "apply": "live"}
-"lucytop.yaml:mind.monologue_tail": {"type": "int", "min": 1, "max": 200, "desc": "Newest shared monologue entries in each turn", "apply": "live"}
+"lucytop.yaml:mind.monologue_tail": {"type": "int", "min": 1, "max": 200, "desc": "Newest entries of the voice's own stream in each turn", "apply": "live"}
 "lucytop.yaml:mind.note_chars": {"type": "int", "min": 40, "max": 4000, "desc": "Longest monologue or focus note kept", "apply": "live"}
 "lucytop.yaml:mind.focus_idle_hours": {"type": "float", "min": 0.1, "max": 720, "desc": "Hours without an entry after which a focus closes", "apply": "live"}
 "lucytop.yaml:mind.graph_nodes": {"type": "int", "min": 1, "max": 500, "desc": "Nodes in the mind graph view", "apply": "live"}
