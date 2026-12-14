@@ -22,6 +22,18 @@ log_summary:                   # log summaries (Home Logs tile, F7): one run per
   gate: {items: lines, field: text, min_new: 0}   # the novelty gate (tasks.gate defaults): each batch's log lines, one ring (a stream: no subject); min_new 0: any new line (e.g. a new error, or a line outside the embedded sample) runs the summary, only a batch with no new line keeps the previous summary
   priority: high
   enabled: true
+collector_digest:              # the optional model line of the Bus chat's collector summaries (knowledge/digest.py; bus.summary.model): one run per librarian.summary line, novelty-gated, in the background; off by default
+  prompt: collector_digest
+  profile: log_summary
+  recipe: log_summary
+  trigger: {event: librarian.summary}
+  tools: []
+  output: {schema: collector_digest}
+  destination: result
+  budget: {calls_per_day: 50, in_bytes_per_day: 2000000}
+  gate: {field: text, min_new: 0}   # the novelty gate (tasks.gate defaults): a line like a recent one never runs
+  priority: low
+  enabled: false
 optimize:                      # lazy optimize: proposes recipes from Lazy's filtered examples (each one an optimizer action)
   prompt: optimize_recipe
   profile: optimize

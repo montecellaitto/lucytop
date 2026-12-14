@@ -455,12 +455,27 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
     - {kind: ai, name: AI, style: head, topics: [llm.call]}
     - {kind: plan, name: Plan, style: head, topics: [plan.*]}
     - {kind: memory, name: Memory, style: green, topics: [memory.*]}
-    - {kind: mind, name: Mind, style: norm, topics: [mind.*, focus.*, dream.*, selfmod.*]}
+    - {kind: summary, name: Collector, style: grey, topics: [librarian.summary*]}
+    - {kind: mind, name: Mind, style: norm, topics: [mind.*, focus.*, stream.*, dream.*, selfmod.*]}
     - {kind: collector, name: Collector, style: grey, topics: [state.changed.*, summary.*, logs.batch, store.*, journal.*, episode.ended, knowledge.*, settings.changed]}
     - {kind: other, name: Event, style: dim, topics: ["*"]}
   error_values: [error, failed, timeout, unavailable, refused]   # an event whose payload state or outcome starts with one of these is an Error, whatever its topic
   collapse_window: 4          # the Bus pane collapses an event saying what one of its last this-many lines says into that line (× n), moved down to the newest
-  default_filter: [error, decision, pause, task, ai, plan, memory, mind]   # kinds the Bus pane shows until `*` shows all (routine collector readings hidden; they stay on the bus and in the mind)
+  default_filter: [summary, error, decision, pause, task, ai, plan, memory, mind]   # kinds the Bus pane shows until `*` shows all (routine collector readings hidden; they stay on the bus and in the mind)
+  chat_hidden: [collector]    # kinds the Bus chat never shows, not even with `*` (owner: "raw is not really shown"): the librarian's summary lines (kind summary) say what the collector did; the raw events stay for debugging only (--bus tail, the raw view's toggle)
+  summary:                    # the librarian's readable lines of collector activity for the Bus chat (knowledge/digest.py, a thread of the librarian process; phrasing: config/data/narratives.yaml digest.*; rule-based, never a model)
+    enabled: true             # false: no summary lines (the collector's raw events are still on the bus)
+    topics: [state.changed.*, store.evicted, logs.batch]   # collector topics coalesced (fnmatch); a topic with no digest.<topic> narrator says nothing
+    window_seconds: 30        # a window opens with its first collector event and is summarised this many seconds later (one line per window that said something)
+    poll_seconds: 1.0         # seconds between the digest thread's looks at its bus follower
+    lag_seconds: 5            # change rows written up to this many seconds before a window's first event still count (a job's rows are stamped when it read)
+    max_rows: 2000            # change rows one window reads at most
+    max_parts: 4              # parts of one line at most (the biggest first)
+    max_names: 3              # names one part lists at most ("postgres, node and 2 more")
+    skip_jobs: []             # collector jobs never summarised
+    joiner: " · "             # between the parts of one line
+    topic: librarian.summary  # the event a line is published as (source librarian; the model line: <topic>.model)
+    model: false              # true: when the task collector_digest (config/data/tasks.yaml, enable it there too) ends done, its novelty-gated model line is published as <topic>.model; it never delays a rule line
 meta:                         # Meta Prompter drafts (<data folder>/drafts/): what Lucy proposes with propose(); nothing applies itself
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected

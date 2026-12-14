@@ -2454,5 +2454,12 @@
   "log",
   "path",
   "say"
+ ],
+ "lucy_digest.py": [
+  "Digest",
+  "MODEL_TASK",
+  "changes_between",
+  "compose",
+  "setting"
  ]
 }

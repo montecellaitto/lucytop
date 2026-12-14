@@ -86,11 +86,25 @@
 "lucytop.yaml:bus.mcp_chars": {"type": "int", "min": 500, "max": 200000, "desc": "Most characters one events() answer returns", "apply": "live"}
 "lucytop.yaml:bus.default_filter": {"type": "strlist", "max_length": 40, "desc": "Kinds of event the Bus pane shows until * shows all (bus.kinds names them)", "apply": "live"}
 "lucytop.yaml:bus.collapse_window": {"type": "int", "min": 1, "max": 50, "desc": "The Bus pane folds an event saying what one of its last this-many lines says into that line (x n)", "apply": "live"}
+"lucytop.yaml:bus.chat_hidden": {"type": "strlist", "max_length": 40, "desc": "Kinds of event the Bus chat never shows, not even with * (the raw view and --bus tail still do)", "apply": "live"}
+"lucytop.yaml:bus.summary.enabled": {"type": "bool", "desc": "The librarian's readable lines of collector activity for the Bus chat", "apply": "restart"}
+"lucytop.yaml:bus.summary.topics": {"type": "strlist", "max_length": 80, "desc": "Collector topics (fnmatch) the librarian coalesces into summary lines", "apply": "restart"}
+"lucytop.yaml:bus.summary.window_seconds": {"type": "float", "min": 1, "max": 3600, "desc": "Seconds from a window's first collector event to its summary line", "apply": "live"}
+"lucytop.yaml:bus.summary.poll_seconds": {"type": "float", "min": 0.05, "max": 60, "desc": "Seconds between the digest thread's looks at its bus follower", "apply": "live"}
+"lucytop.yaml:bus.summary.lag_seconds": {"type": "float", "min": 0, "max": 600, "desc": "Change rows written this many seconds before a window's first event still count", "apply": "live"}
+"lucytop.yaml:bus.summary.max_rows": {"type": "int", "min": 1, "max": 100000, "desc": "Change rows one summary window reads at most", "apply": "live"}
+"lucytop.yaml:bus.summary.max_parts": {"type": "int", "min": 1, "max": 20, "desc": "Parts of one summary line at most", "apply": "live"}
+"lucytop.yaml:bus.summary.max_names": {"type": "int", "min": 1, "max": 20, "desc": "Names one part of a summary line lists at most", "apply": "live"}
+"lucytop.yaml:bus.summary.skip_jobs": {"type": "strlist", "max_length": 80, "desc": "Collector jobs never summarised in the Bus chat", "apply": "live"}
+"lucytop.yaml:bus.summary.joiner": {"type": "str", "max_length": 10, "desc": "Between the parts of one summary line", "apply": "live"}
+"lucytop.yaml:bus.summary.topic": {"type": "str", "max_length": 80, "desc": "The event a summary line is published as", "apply": "restart"}
+"lucytop.yaml:bus.summary.model": {"type": "bool", "desc": "Publish the novelty-gated model line of the task collector_digest (enable the task too)", "apply": "live"}
 "lucytop.yaml:bus.error_values": {"type": "strlist", "max_length": 40, "desc": "An event whose payload state or outcome starts with one of these shows as an Error in the Bus pane", "apply": "live"}
 "lucytop.yaml:ui.mind_chat.view": {"type": "choice", "choices": ["chat", "raw"], "desc": "The Thoughts and Bus panes' first view: the chat (who said what) or raw (t toggles)", "apply": "live"}
 "lucytop.yaml:ui.mind_chat.name_width": {"type": "int", "min": 4, "max": 30, "desc": "Columns for the speaker's name in the chat", "apply": "live"}
 "lucytop.yaml:ui.mind_chat.default_speaker": {"type": "str", "max_length": 30, "desc": "Who an unknown source speaks as in the chat", "apply": "live"}
 "lucytop.yaml:ui.mind_chat.speakers": {"type": "strmap", "max_length": 30, "desc": "A source (voice, publisher, author) -> the speaker shown in the chat", "apply": "live"}
+"lucytop.yaml:ui.mind_chat.topic_speakers": {"type": "strmap", "max_length": 30, "desc": "A Bus topic (fnmatch) -> the source it speaks as in the chat", "apply": "live"}
 "lucytop.yaml:ui.mind_chat.styles": {"type": "strmap", "max_length": 10, "desc": "A speaker's colour in the chat (norm, dim, green, yellow, red, grey, head)", "apply": "live"}
 "lucytop.yaml:mind.pane_view": {"type": "choice", "choices": ["sets", "graph", "facts"], "desc": "The Mind pane's first view: the working sets, the graph (m) or every machine fact (M)", "apply": "live"}
 "lucytop.yaml:mind.pane_sets_rows": {"type": "int", "min": 1, "max": 200, "desc": "Things of each group (Lucy, Luke, Shared) the Mind pane's working-sets view lists", "apply": "live"}
@@ -104,7 +118,6 @@
 "lucytop.yaml:ui.ascii_icons": {"type": "bool", "desc": "Show the plain-letter action icons (ui.icons_ascii) in Decisions; they are used anyway when the terminal's encoding is not UTF-8", "apply": "live"}
 "lucytop.yaml:ui.pause_key": {"type": "str", "pattern": "^F1[12]$", "desc": "Root key, F11 or F12 (F1 to F9 are help, the panes and the AI column, F10 the Mind window; every LucyTop window) that toggles the global pause of background work", "apply": "restart"}
 "lucytop.yaml:ui.home.min_tile_w": {"type": "int", "min": 12, "max": 80, "desc": "Narrowest Home tile in columns: below it the grid uses fewer columns, then one line per tile", "apply": "live"}
-"lucytop.yaml:ui.mind_chat.topic_speakers": {"type": "strmap", "max_length": 30, "desc": "A Bus topic (fnmatch) -> the source it speaks as in the chat", "apply": "live"}
 "lucytop.yaml:ui.home.zoom_leaders_first": {"type": "bool", "desc": "The Compute zoom shows Top CPU / Top RAM first, then the rest (the tile keeps its card)", "apply": "live"}
 "lucytop.yaml:ui.monitor.listening_only": {"type": "bool", "desc": "The Monitor's ports view starts with listening sockets only (TCP LISTEN, bound UDP); L toggles", "apply": "live"}
 "lucytop.yaml:ui.monitor.udp_state": {"type": "str", "pattern": "^.{1,20}$", "desc": "What the ports view's STATE column shows for a UDP socket", "apply": "live"}

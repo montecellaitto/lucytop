@@ -193,6 +193,15 @@ test_console::test_selection_bound_by_key_after_reload
 test_console::test_settings_find_filters_rows_and_esc_clears
 test_console::test_settings_quick_edit_end_to_end
 test_console::test_view_loop_draws_and_keys
+test_digest::test_model_line_only_when_switched_on_and_done[False-done-r1-None]
+test_digest::test_model_line_only_when_switched_on_and_done[True-done-r1-postgres is listening]
+test_digest::test_model_line_only_when_switched_on_and_done[True-done-r2-None]
+test_digest::test_model_line_only_when_switched_on_and_done[True-failed-r1-None]
+test_digest::test_window_becomes_one_readable_line[baseline and skipped job say nothing]
+test_digest::test_window_becomes_one_readable_line[generic job and topics]
+test_digest::test_window_becomes_one_readable_line[names capped]
+test_digest::test_window_becomes_one_readable_line[ports and docker]
+test_digest::test_window_becomes_one_readable_line[unknown topic says nothing]
 test_dream::test_big_memory_set_bounded_steps_and_writers_not_blocked
 test_dream::test_coalesce_creates_one_archives_originals
 test_dream::test_coalesce_never_archives_pinned
@@ -2135,6 +2144,7 @@ test_structure::test_public_surface_kept[lucy_config.py]
 test_structure::test_public_surface_kept[lucy_connections.py]
 test_structure::test_public_surface_kept[lucy_console.py]
 test_structure::test_public_surface_kept[lucy_control.py]
+test_structure::test_public_surface_kept[lucy_digest.py]
 test_structure::test_public_surface_kept[lucy_docker.py]
 test_structure::test_public_surface_kept[lucy_drafts.py]
 test_structure::test_public_surface_kept[lucy_dream.py]

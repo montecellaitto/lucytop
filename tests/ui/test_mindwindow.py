@@ -42,13 +42,13 @@ def test_bus_feed_live_filter_and_mask():
                       ev(101, "task.done", {"run": "r1"}), ev(102, "mind.working_set", {"voice": "luke"}))
     mw.run(feed, threading.Event(), sub)
     assert sub.seen[0][0] == ["*"] and isinstance(sub.seen[0][1], int)   # from the newest id: the backlog came from the store
-    assert "setting ui.leaf.debounce_ms changed" not in body(feed)       # a routine reading: hidden by bus.default_filter
-    feed.key("*")                                                         # *: every event
+    assert "setting ui.leaf.debounce_ms changed" not in body(feed)       # a raw collector event: hidden
+    feed.key("*")                                                         # *: every kind but the chat-hidden ones
     text = body(feed)
-    assert "setting ui.leaf.debounce_ms changed" in text                  # one plain sentence per event (narratives.yaml)
+    assert "setting ui.leaf.debounce_ms changed" not in text              # a raw collector event: never in the chat
     assert "mind.share" in text and "task.done" in text                   # no narrator says more: the topic and payload
     assert SECRET not in text and "[redacted]" in text                    # payloads masked
-    assert text.index("setting ui.leaf") < text.index("task.done")        # oldest first
+    assert text.index("mind.share") < text.index("task.done")             # oldest first
     line = next(l for l in mw.text(feed, 20, 120) if "task.done" in l)
     assert '"run":"r1"' in line
     # / sets the fnmatch topic filter, typed in the pane
@@ -419,13 +419,23 @@ def test_chat_and_raw_views(kind):
 
 
 def test_bus_default_filter_and_errors():
-    """B13: routine collector readings are hidden until * shows every event; an error state or outcome is red."""
+    """The Bus chat (owner: "librarian writes summaries and raw is not really shown"): the librarian's summary line
+    speaks as the Collector, a raw collector event never shows in the chat (not even with *), only in the raw view,
+    whose key works off the footer; an error state or outcome is red."""
     feed = bus_feed(ev(1, "state.changed.cpu", {"count": 2}),
-                    ev(2, "llm.call", {"profile": "p", "provider": "x", "outcome": "timeout"}, source="lazy"))
-    shown = body_lines(feed)
-    assert len(shown) == 1 and shown[0][1] == "red"
-    feed.key("*")
-    assert len(body_lines(feed)) == 2
+                    ev(2, "librarian.summary", {"text": "2 listeners opened by postgres and node"}, source="librarian"),
+                    ev(3, "llm.call", {"profile": "p", "provider": "x", "outcome": "timeout"}, source="lazy"))
+    for star in (False, True):
+        if star:
+            feed.key("*")
+        shown = body_lines(feed)
+        assert len(shown) == 2 and shown[-1][1] == "red", shown
+        assert shown[0][0].split()[0] == "Collector" and "2 listeners opened by postgres and node" in shown[0][0]
+    raw_key = keys.key_for("mind", "raw")
+    assert raw_key not in [k for k, _ in feed.hints()]                                  # raw: off the footer
+    feed.key(raw_key)
+    assert any("state.changed.cpu" in t for t, _ in body_lines(feed))                   # debugging only
+    feed.key(raw_key)
     feed.key("\n")                                                                     # Enter: the raw topic and JSON
     assert '"topic": "llm.call"' in "\n".join(mw.text(feed, 40, 120))
 

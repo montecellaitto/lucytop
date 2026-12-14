@@ -749,6 +749,11 @@ class Librarian:
                     print(f"librarian: streams: moved {got} from the shared monologue", file=sys.stderr, flush=True)
             except Exception as exc:
                 self.report("stream migration", exc)
+            try:   # the Bus chat's readable collector lines (knowledge/digest.py), a thread of this process
+                import lucytop.knowledge.digest as lucy_digest
+                lucy_digest.Digest(self.host, self.clock).start(mind_stop)
+            except Exception as exc:
+                self.report("digest", exc)
             import lucytop.knowledge.mind as lucy_mind
             mind = self.mind = lucy_mind.Loop(mind_stop, self.similar)
             self.on_recall = mind.recalled
