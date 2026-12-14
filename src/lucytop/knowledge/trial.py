@@ -22,9 +22,9 @@ decides what goes through it, and only after a passed trial.
 - decide(trial): promotes a PROMPT candidate (selfmod.apply) only when all hold: at least selfmod.trial_min runs of its
   task that used the candidate text, at least selfmod.trial_days days, no guard measure worse (by more than
   selfmod.rollback_margin; the per-variant rates over the target task's runs only), selfmod.cooldown_days since the last
-  promotion, under selfmod.max_per_week, not frozen, and then the PAIRED probes: each frozen input answered by the base
-  and by the candidate (through the gateway, source task: F12 pauses them; at most selfmod.probe_calls_per_day calls a
-  day), each answer scored by its task's schema validity and the selfmod_judge rubric (profile memory_judge, the two
+  promotion, under selfmod.max_per_week (each 0, the default: no limit), not frozen, and then the PAIRED probes: each
+  frozen input answered by the base and by the candidate (through the gateway, source task: F12 pauses them; at most
+  selfmod.probe_calls_per_day calls a day), each answer scored by its task's schema validity and the selfmod_judge rubric (profile memory_judge, the two
   answers blind in a stable order), the candidate's mean better than the base's, measured on the same set inside the
   trial, by selfmod.margin. A missing or zero score on either side, fewer than selfmod.pair_min scored pairs, or a
   candidate identical to the base never promotes. Recall probes (ambient) never promote anything.
@@ -716,7 +716,7 @@ def decide(trial, now=None, search=None, db=None, ask=None):
         cool = float(setting("cooldown_days"))*DAY
         if newest is not None and cool > 0 and now-float(newest) < cool:
             why = f"cooldown: last promotion under {setting('cooldown_days')} days ago"
-        elif n >= int(setting("max_per_week")):
+        elif int(setting("max_per_week") or 0) > 0 and n >= int(setting("max_per_week")):   # 0: no limit
             why = f"weekly cap: {n} promotions in 7 days"
     if why is None and not lucy_selfmod.enabled():
         why = "frozen"

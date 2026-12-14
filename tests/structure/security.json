@@ -1475,12 +1475,11 @@
    "mind.window_seconds": "fast",
    "mind.working_set": "fast"
   },
-  "MIN_DAYS": {
+  "WATCH_DAYS": {
    "fast": 3,
    "thresholds": 7,
    "slow": 28
   },
-  "PER_DAY_MAX": 1,
   "COUNT_RANGE_MAX": 10,
   "SIGNAL": {
    "knowledge.half_life_days.default": "recall_usefulness",

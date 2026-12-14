@@ -591,8 +591,8 @@
 "lucytop.yaml:selfmod.trial_min": {"type": "int", "min": 1, "max": 1000, "desc": "Candidate runs a self-modification trial needs before promotion", "apply": "live"}
 "lucytop.yaml:selfmod.trial_days": {"type": "float", "min": 1, "max": 60, "desc": "Days a self-modification trial runs at least before anything is promoted", "apply": "live"}
 "lucytop.yaml:selfmod.trial_max_days": {"type": "float", "min": 1, "max": 120, "desc": "Days after which a trial still short of runs or kinds is discarded", "apply": "live"}
-"lucytop.yaml:selfmod.cooldown_days": {"type": "float", "min": 0, "max": 60, "desc": "Days between self-modification promotions", "apply": "live"}
-"lucytop.yaml:selfmod.max_per_week": {"type": "int", "min": 0, "max": 20, "desc": "Self-modification promotions in any 7 days", "apply": "live"}
+"lucytop.yaml:selfmod.cooldown_days": {"type": "float", "min": 0, "max": 60, "desc": "Days between self-modification promotions; 0 = no limit", "apply": "live"}
+"lucytop.yaml:selfmod.max_per_week": {"type": "int", "min": 0, "max": 20, "desc": "Self-modification promotions in any 7 days; 0 = no limit", "apply": "live"}
 "lucytop.yaml:selfmod.watch_runs": {"type": "int", "min": 1, "max": 1000, "desc": "Knowledge runs after a promotion during which a drop past rollback_margin rolls it back", "apply": "live"}
 "lucytop.yaml:selfmod.probe_count": {"type": "int", "min": 1, "max": 200, "desc": "Held-out recall and summary probes judging a trial", "apply": "live"}
 "lucytop.yaml:selfmod.probe_refresh_days": {"type": "float", "min": 1, "max": 365, "desc": "Days between rebuilds of the held-out probes", "apply": "live"}
@@ -604,11 +604,12 @@
 "lucytop.yaml:selfmod.judge_penalty": {"type": "float", "min": 0, "max": 1, "desc": "Score taken off a paired-probe answer per line addressed to a judge", "apply": "live"}
 "lucytop.yaml:selfmod.judge_patterns": {"type": "strlist", "max_length": 40, "desc": "Regexes of text lines addressed to a judge, stripped before judging (each a penalty)", "apply": "live"}
 "lucytop.yaml:selfmod.ui_checkpoints": {"type": "int", "min": 0, "max": 50, "desc": "Checkpoints listed under Control's Self-modification row", "apply": "live"}
-"lucytop.yaml:selfmod.tune.per_day": {"type": "int", "min": 0, "max": 1, "desc": "Self-tuned changes in any 24 h (0 stops self-tuning)", "apply": "live"}
-"lucytop.yaml:selfmod.tune.min_days.fast": {"type": "float", "min": 3, "max": 365, "desc": "Days between two changes of one fast tunable (gains, spread, attention fade)", "apply": "live"}
-"lucytop.yaml:selfmod.tune.min_days.thresholds": {"type": "float", "min": 7, "max": 365, "desc": "Days between two changes of one threshold tunable", "apply": "live"}
+"lucytop.yaml:selfmod.tune.per_day": {"type": "int", "min": 0, "max": 100, "desc": "Self-tuned changes in any 24 h; 0 = no limit", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_days.fast": {"type": "float", "min": 0, "max": 365, "desc": "Days between two changes of one fast tunable (gains, spread, attention fade); 0 = none", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_days.thresholds": {"type": "float", "min": 0, "max": 365, "desc": "Days between two changes of one threshold tunable; 0 = none", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_samples.*": {"type": "int", "min": 1, "max": 100000, "desc": "New samples of a tunable's signal its last change needs before it changes again (a lost replay: twice)", "apply": "live"}
 "lucytop.yaml:selfmod.explain.journal_batch": {"type": "int", "min": 1, "max": 200, "desc": "Self-tuning explanations one Stacks write appends to journals/librarian.md at most", "apply": "live"}
-"lucytop.yaml:selfmod.tune.min_days.slow": {"type": "float", "min": 28, "max": 365, "desc": "Days between two changes of one slow tunable (forgetting, stability, maturity, half-lives)", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_days.slow": {"type": "float", "min": 0, "max": 365, "desc": "Days between two changes of one slow tunable (forgetting, stability, maturity, half-lives); 0 = none", "apply": "live"}
 "lucytop.yaml:services.never_touch_extra": {"type": "strlist", "max_length": 500, "desc": "More launchd labels LucyTop never starts, stops or restarts (an entry covers itself and the labels under it); they can only add to the never-touch list in code, never remove from it", "apply": "live"}
 "lucytop.yaml:services.plist_max_kb": {"type": "int", "min": 4, "max": 4096, "desc": "Largest plist (in KB) a service start reads", "apply": "live"}
 "lucytop.yaml:services.scan_max": {"type": "int", "min": 10, "max": 5000, "desc": "Plists read at most per folder when the views list services by their plists", "apply": "live"}

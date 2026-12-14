@@ -1203,6 +1203,7 @@ class Loop(threading.Thread):
         self.changed = set()               # voices whose working set changed at the last attention (bridges)
         self.turns = set()                 # voices whose turn ended since the last tick (anticipated after it)
         self.last_tick, self.waiting = 0.0, False
+        self.on_samples = None             # called (on this thread; it must not block) when T1 wrote new samples
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
@@ -1374,10 +1375,21 @@ class Loop(threading.Thread):
 
     def _signals(self, began):
         """Plan 46 (knowledge/signals.py): the tick's duration (the tick_p95_ms guard), then the queued recalls and uses
-        written to the need-curve log on this thread's connection (bounded: signals.QUEUE_MAX)."""
+        written to the need-curve log on this thread's connection (bounded: signals.QUEUE_MAX); new rows call
+        on_samples (the librarian's event-driven self-tuning, selfmod.kick)."""
         import lucytop.knowledge.signals as lucy_signals
         lucy_signals.note_tick((time.monotonic()-began)*1000)
-        self._step("need curve", lucy_signals.flush, self.mind.db)
+        if self._step("need curve", lucy_signals.flush, self.mind.db):
+            self._sampled()
+
+    def _sampled(self):
+        """on_samples, outside _step: its success must not reset the loop's failure count for other steps."""
+        if self.on_samples is not None:
+            try:
+                self.on_samples()
+            except Exception as exc:
+                why = mask(f"{type(exc).__name__}: {exc}")[:200]
+                print(f"mind self-tuning kick: {why}", file=sys.stderr, flush=True)
 
     def _day(self):
         """Plan 46: today's signal values kept once a day (signals.record; the baseline self-tuning compares with)."""
@@ -1385,6 +1397,7 @@ class Loop(threading.Thread):
         lucy_signals.ensure(self.mind.db)
         if not self.mind.db.execute("SELECT 1 FROM signal_days WHERE day=? LIMIT 1", (lucy_signals._day(time.time()),)).fetchone():
             lucy_signals.record(self.mind.db, state=self.mind.state())
+            self._sampled()
 
     def _upkeep(self):
         self._step("signals", self._day)
