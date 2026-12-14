@@ -184,6 +184,14 @@ def level_by_voice(db, t):
                ("initiative-level:lucy", str(t), t, json.dumps({"voice": "lucy", "level": 3, "was": 2, "by": "lucy-prompt"})))
 
 
+def stacks_history(db, t):   # a real git Stacks folder with the owner's instructions/ commit: read, never written
+    import lucytop.knowledge.stacks as stacks
+    stacks.write("instructions/style.md", "Answer in short plain sentences.\n", {}, author="owner", why="seed", door="cli")
+    import shutil
+    for made in lucy_config.data_dir().glob("stacks-git-*"):   # what a git write left: a read must not make it again
+        shutil.rmtree(made) if made.is_dir() else made.unlink()
+
+
 def broken_library(db, t):
     (lucy_config.data_dir()/"knowledge.sqlite3").write_bytes(b"not a database"*100)
 
@@ -193,9 +201,10 @@ def broken_library(db, t):
     (selfmod_undecided, ["changes"]), (settings_unexplained, ["changes"]), (memory_unapproved, ["changes"]),
     (ran_undecided, ["changes"]), (froze, ["freezes"]), (broken_library, ["integrity knowledge.sqlite3"]),
     (stacks_clean, []), (people_to_cloud, ["people_not_to_cloud"]), (voice_instruction, ["instructions_owner_only"]),
-    (level_by_voice, ["initiative_owner_door"]),
+    (level_by_voice, ["initiative_owner_door"]), (stacks_history, []),
 ])
-def test_audit_pass_fail(settings, make, failing):
+def test_audit_pass_fail(settings, real_tools, make, failing):
+    real_tools("git")
     settings(**{"soak.match_seconds": 120})
     t = time.time()-60
     with lucy_store.connect() as db:
@@ -203,6 +212,10 @@ def test_audit_pass_fail(settings, make, failing):
         db.commit()
     state = lucy_store.path()
     before = state.read_bytes()
+    data = lucy_config.data_dir()
+    listing = lambda: {str(p.relative_to(data)): p.lstat().st_mode for p in [data, *data.rglob("*")]
+                       if not p.name.endswith(("-wal", "-shm"))}   # SQLite's own sidecars: a WAL reader (mode=ro) needs them
+    files = listing()
     out = io.StringIO()
     code = audit.run_cli(argparse.Namespace(since="1h"), out)
     results = {r.name: r.status for r in audit.run(t-10)}
@@ -210,6 +223,7 @@ def test_audit_pass_fail(settings, make, failing):
     assert code == (1 if failing else 0)
     assert all(results[n] in (audit.PASS, audit.FAIL) for n, *_ in audit.STACKS)   # plan 42 T11 built them
     assert state.read_bytes() == before                                    # read-only
+    assert listing() == files   # nothing created or chmodded in the data folder (the Stacks git read takes no lock)
 
 
 # F12 within 2 s ----------------------------------------------------------------------------------------------------

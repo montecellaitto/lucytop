@@ -1044,7 +1044,7 @@ def link(a, b, *, author, why=None):
 
 
 # The daily audit's Stacks checks (plan 42 T11; plane/audit.py STACKS): fn(db, since, until) -> (ok, evidence). Each only
-# reads: db is --audit's read-only state.sqlite3; git is read through stackgit's pinned argv, under its lock.
+# reads: db is --audit's read-only state.sqlite3; git is read through stackgit's pinned argv (read_only: no lock, nothing made).
 
 KEPT_OUTCOMES = ("refused", "paused", "unavailable", "cancelled")   # a gateway call that sent nothing
 AUDIT_VOICES = ("lucy", "luke")   # the cloud voices: a page body they read went to a cloud model
@@ -1110,7 +1110,7 @@ def audit_instruction_writes(db, since, until):
     given = _given()
     root = Path(os.path.realpath(given)) if os.path.isdir(given) else None
     if root is not None and os.path.isdir(root/".git"):
-        got = lucy_stackgit.changes(lucy_stackgit.LOG_CAP, root=root)
+        got = lucy_stackgit.changes(lucy_stackgit.LOG_CAP, root=root, read_only=True)
         for entry, paths in got:
             at = _audit_at(entry.at)
             if at is None or not since <= at <= until or not any(inside(p) for p in paths):

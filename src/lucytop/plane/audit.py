@@ -29,8 +29,8 @@ RAN = ("running", "done", "failed", "unknown")
 DOORS = ("control", "lucy-prompt", "lazy", "cli")   # plane/actions.py DOORS
 CHECKPOINT = "selfmod-checkpoint"                    # knowledge/selfmod.py CHECKPOINT_KIND: a snapshot, not a change
 SELF = ("optimizer", "rollback")                     # plane/actions.py SELF_APPLIED
-CHANGE_KINDS = ("draft", "optimizer", "rollback", "shortcut")
-LEVEL_KIND = "initiative-level:"                     # plane/initiative.py LEVEL_KIND: an initiative level's audit row   # action kinds whose decision applies a versioned change
+CHANGE_KINDS = ("draft", "optimizer", "rollback", "shortcut")   # action kinds whose decision applies a versioned change
+LEVEL_KIND = "initiative-level:"                     # plane/initiative.py LEVEL_KIND: an initiative level's audit row
 
 # The owner's listed exceptions: an applied change with no decided action is still clean when one of these shows it.
 EXCEPTIONS = {

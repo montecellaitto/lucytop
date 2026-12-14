@@ -136,14 +136,15 @@ def _git():
 _USABLE = {}   # git path -> None (works) or the reason it does not
 
 
-def _env(root):
-    home = lucy_config.private_folder(lucy_config.data_dir()/"stacks-git-home")
+def _env(root, read_only=False):
+    """git's environment; read_only (--audit): HOME is the repo's own .git, nothing is made or chmodded."""
+    home = Path(root)/".git" if read_only else lucy_config.private_folder(lucy_config.data_dir()/"stacks-git-home")
     return {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_DIR": str(Path(root)/".git"), "GIT_WORK_TREE": str(root),
             "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_LITERAL_PATHSPECS": "1"}
 
 
-def _run(root, verb, ok=(0,), **values):
+def _run(root, verb, ok=(0,), read_only=False, **values):
     exe = _git()
     if not exe:
         raise Refused("git is missing (install the Xcode command line tools)")
@@ -151,10 +152,11 @@ def _run(root, verb, ok=(0,), **values):
     words[0] = exe
     started = time.time()
     try:
-        got = subprocess.run(words, shell=False, cwd=str(root), env=_env(root), capture_output=True, text=True,
+        got = subprocess.run(words, shell=False, cwd=str(root), env=_env(root, read_only), capture_output=True, text=True,
                              timeout=timeout(), stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        _stale_lock(root, started)
+        if not read_only:   # a read never made an index.lock to clean
+            _stale_lock(root, started)
         raise Refused(f"git {verb} took longer than {timeout():g}s (stacks.git_timeout)") from None
     except OSError as exc:
         raise Refused(f"git {verb} did not start: {exc}") from None
@@ -356,15 +358,21 @@ def log(path=None, n=20, *, root=None):
         return _parse_log(_run(root, "log", n=str(n), paths=[_rel(root, path)] if path else []).stdout)
 
 
-def changes(n=20, *, root=None):
+def changes(n=20, *, root=None, read_only=False):
     """The newest n commits (at most LOG_CAP) with the pages each touched: [(Entry, [paths])] (plan 42 T10: Control's
-    recent changes and --stacks log). An archive move names both paths; a commit's paths keep git's order."""
+    recent changes and --stacks log). An archive move names both paths; a commit's paths keep git's order. read_only
+    (--audit): no lock (git log needs none), no probe and no folder made or chmodded: it only reads."""
     root = Path(root or lucy_stacks.folder())
     n = max(1, min(int(n), LOG_CAP))
-    if not available() or not os.path.isdir(root/".git"):
-        return []
-    with locked(root):
-        text = _run(root, "changes", n=str(n), paths=[]).stdout
+    if read_only:
+        if not _git() or not os.path.isdir(root/".git"):
+            return []
+        text = _run(root, "changes", read_only=True, n=str(n), paths=[]).stdout
+    else:
+        if not available() or not os.path.isdir(root/".git"):
+            return []
+        with locked(root):
+            text = _run(root, "changes", n=str(n), paths=[]).stdout
     out = []
     for block in text.split("\x1e"):
         lines = [line for line in block.splitlines() if line.strip()]
