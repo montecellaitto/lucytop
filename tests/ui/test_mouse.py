@@ -66,10 +66,13 @@ def test_click_map_every_region_acts(kind, tmp_path, monkeypatch):
     """The contract: every region of click_map() names a kind the view dispatches (section, row, key), each hint's key
     is one the view handles, and a click on each region does its action; a destructive hint still asks ⚠ y/n and the
     wheel or a drag never answers it; the e2e dump ($LUCYTOP_CLICK_DUMP) is the same map."""
+    import lucytop.ui.popout as popout
+    opened = []   # B9: a pop-out never opens a real window here: the door records what it would run
+    monkeypatch.setattr(popout, "open_argv", lambda argv, label, **kw: opened.append(list(argv)) or f"opened {label}")
     view, draw, scope = build(kind)
     draw()
     regions = view.click_map()
-    assert {a.split(":")[0] for *_, a in regions} == ({"section", "row", "key"} if kind == "console" else
+    assert {a.split(":")[0] for *_, a in regions} == ({"section", "row", "key", "popout"} if kind == "console" else
                                                        {"row", "key"} if kind == "bus" else {"key"})
     for row, c0, c1, action in regions:
         name, _, arg = action.partition(":")
@@ -122,6 +125,20 @@ def test_click_map_every_region_acts(kind, tmp_path, monkeypatch):
         view.key(at(view, "key:z"))
         view.pool.submit(lambda: None).result(5)
         assert ("resize-pane", "-Z", "-t", "%9") in view.calls
+    # B9: the ⧉ chips (key:w in every footer, popout:section in the console's header) open the view in a new window
+    for action, want in ((["popout:section", "key:w"], ["--console", "--section", "4"]) if kind == "console" else
+                         (["key:w"], ["--mind-pane", kind]),):
+        for one in action:
+            draw()
+            del opened[:]
+            if kind == "console":
+                view.secs[4].doc = lambda key: None   # a row with no document of its own: w pops the section out
+            view.key(at(view, one))
+            if kind == "console":
+                settle(view)
+            else:
+                view.pool.submit(lambda: None).result(5)
+            assert opened and opened[-1][-len(want):] == want, (one, opened)
     if kind != "console":
         view.close()
 
@@ -179,18 +196,27 @@ def sgr(button, end="M"):
     (sgr(65)+sgr(64), 16, [None]),                               # nets to nothing
     (sgr(0)+sgr(0, "m")+sgr(0), 16, [(0, None), None, (0, None)]),   # clicks (and taps) are never coalesced
     (sgr(65)*3, 0, [(65, 1), (65, 1)]),                          # a zero frame budget: one notch a read
+    (sgr(65)*30+sgr(64)+"q", 16, [(65, 29), "q"]),               # B8: a fast flick goes further (29 notches x 8)
 ])
 def test_read_key_coalesces_wheel_bursts(text, frame_ms, want, monkeypatch):
+    """.notches is the burst as read; .steps is it accelerated (B8, ui.mouse.acceleration): the notches seen in the
+    window pick the curve's multiplier, a change of direction starts over, sideways is never accelerated."""
+    import lucytop.ui.scroll as scroll
     cli._queued.clear()
     real = cli.lucy_config.get
     monkeypatch.setattr(cli.lucy_config, "get", lambda k, *a: frame_ms if k == "ui.mouse.frame_ms" else real(k, *a))
-    screen = Screen(text)
+    monkeypatch.setattr(scroll, "TRACKER", scroll.Tracker(clock=lambda: 0.0))   # every burst within the window
+    assert scroll.accelerate(1, 1) == 1 and scroll.accelerate(29, 29) > 29 and scroll.accelerate(1, 29) > 1   # the shipped curve
+    screen, seen = Screen(text), {}
     for expect in want:
         got = cli.read_key(screen)
         if isinstance(expect, tuple):
-            button, steps = expect
+            button, notches = expect
             assert got[:2] == ("mouse", button) and got[2:] == (9, 4)
-            assert (getattr(got, "steps", None) if steps is not None else isinstance(got, cli.Wheel)) == (steps or False)
+            assert (got.notches if notches is not None else isinstance(got, cli.Wheel)) == (notches or False)
+            if notches is not None:
+                seen = {button: seen.get(button, 0)+notches} if button in (64, 65) else seen
+                assert got.steps == (scroll.accelerate(notches, seen[button]) if button in (64, 65) else notches)
         else:
             assert got == expect
     assert screen.wait == 100
@@ -211,3 +237,49 @@ def test_mouse_bindings_keep_the_wheel_out_of_voices_and_shells(monkeypatch):
         assert act.startswith("if-shell -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' 'send-keys -M'")
         assert cli.LEAF_PANE in act and act.count(arrow) == 1 and f"-N 3 {arrow}" in act
     assert "copy-mode -e" in bound["WheelUpPane"] and "copy-mode" not in bound["WheelDownPane"]
+
+
+@pytest.mark.parametrize("kind", ("home",)+VIEWS)
+def test_paging_keys_move_every_view(kind):
+    """B8: PgDn/PgUp a page, End/G the bottom, Home/g the top, in every scrolling view (the grid's focused tile, the
+    console's rows, the Mind window's feeds), the same keys everywhere (keys.navigation)."""
+    if kind == "home":
+        from tests.ui.test_home import make as home_make
+        import lucytop.ui.home as home
+        view = home_make()
+        draw = lambda: home.text(view, 40, 160)
+        pos = lambda: view.scroll.get(view.focus, 0)
+    elif kind == "console":
+        view, _ = make([f"d{i}" for i in range(60)])
+        settle(view)
+        draw = lambda: console.text(view, H, W)
+        pos = lambda: view.rowkeys[0].index(view.selected())
+    else:
+        view, draw, _ = build(kind)
+        if kind == "bus":
+            mw.run(view, threading.Event(), events_from(*(ev(i, f"t.{i}", {}) for i in range(4, 80))))
+            pos = lambda: [g["id"] for g in view.groups()].index(view.sel) if view.sel is not None else len(view.groups())
+        else:
+            pos = lambda: -view.offset if kind != "mind" else view.offset
+    draw()
+    view.key(curses.KEY_END)
+    draw()
+    bottom = pos()
+    view.key(curses.KEY_HOME)
+    draw()
+    top = pos()
+    view.key(curses.KEY_NPAGE)
+    draw()
+    paged = pos()
+    assert top < paged <= bottom, (top, paged, bottom)
+    view.key(curses.KEY_PPAGE)
+    draw()
+    assert pos() == top
+    view.key("G")
+    draw()
+    assert pos() == bottom
+    view.key("g")
+    draw()
+    assert pos() == top
+    if kind not in ("home", "console"):
+        view.close()

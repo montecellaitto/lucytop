@@ -5,6 +5,9 @@ import re
 import time
 import textwrap
 import lucytop.core.config as lucy_config
+import lucytop.ui.scroll as lucy_scroll
+import lucytop.ui.busy as lucy_busy
+import lucytop.core.keys as lucy_keys
 import lucytop.jobs.metrics as m
 import lucytop.ui.services as services
 import lucytop.ui.network as lucy_network
@@ -626,6 +629,7 @@ def overview(screen,args,read_key,open_view=None):
     container_id=top_task=top_sample=None
     svc=None        # the services view's Panel (B16): selection, ⚠ and acts in the Users & services zoom
     svc_rows=()
+    opened=time.monotonic()   # B10: the busy mark's clock (what this view waits for since it opened)
     def put(y,x,s,n,style=0):
         n = min(n,w-x-1)
         if n>0 and 0<=y<h:
@@ -638,7 +642,7 @@ def overview(screen,args,read_key,open_view=None):
         while True:
             if modal and not zoom:   # a Home tile's zoom (args.modal): leaving the zoom returns to the Home grid
                 break
-            if not paused:
+            if not paused and not lucy_busy.drilling(opened):   # B10's drill holds the first reads back
                 samples.tick()
             if svc:
                 svc.tick()
@@ -665,7 +669,11 @@ def overview(screen,args,read_key,open_view=None):
             if zoom and list(PANELS)[focus]=="access" and not notice:
                 head=" 5 Users & services"
                 hint="Esc back  a Activity  s Daemons  u Jobs  l Loaded  x Exits  [ ]  n/b service  "+services.Panel.hint()
-            head,hint=fit_header(head,hint,w,clock if zoom else "",zoom)
+            waiting=[list(PANELS)[i] for i in visible if (not single or i==focus) and not any(j in samples.values for j in list(PANELS.values())[i][1])]
+            busy=lucy_busy.mark("reading "+PANELS[waiting[0]][0]+(f" +{len(waiting)-1}" if len(waiting)>1 else ""),time.monotonic()-opened) if waiting else ""
+            if busy and not notice:   # B10: past ui.busy.notice_ms a spinner, what it reads and the time
+                hint=busy
+            head,hint=fit_header(head,hint,w,clock if zoom else "",zoom or bool(busy and not notice))   # the busy mark outranks the title
             if zoom and list(PANELS)[focus]=="access":
                 put(0,0," "*max(0,w-1),w-1)
             put(0,0,head,w-1,c.A_BOLD | (0 if zoom and list(PANELS)[focus]=="access" else colors[0]))
@@ -1084,8 +1092,19 @@ def overview(screen,args,read_key,open_view=None):
                             offsets=rezoom(not zoom)
                             zoom=not zoom
                         elif button in (64,65):
-                            offsets[i]+=3 if button==65 else -3
+                            offsets[i]+=lucy_scroll.rows(key,3)   # B8: accelerated burst
                         break
+            elif lucy_keys.lookup("common",key)=="window":   # B9: w pops this zoom (or the whole dashboard) out
+                target=("panel:"+list(PANELS)[focus]) if zoom else "classic"
+                def _pop(target=target):
+                    nonlocal notice
+                    try:
+                        import lucytop.ui.popout as lucy_popout
+                        notice=lucy_popout.open_view(target,PANELS[list(PANELS)[focus]][0] if zoom else "the classic dashboard")
+                    except Exception as exc:
+                        notice=f"no pop-out: {exc}"
+                import threading
+                threading.Thread(target=_pop,name="lucytop-popout",daemon=True).start()
             elif key==CONNECTIONS_KEY and open_view:
                 mark_busy(main_page,"Connections")
                 try:

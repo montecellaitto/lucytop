@@ -1,6 +1,6 @@
 """Section 4, Models·GPU (design 28 §2.2): Track M's model servers with their models (models/jobs.py state() from the
 stored readings, never a probe), then the GPU and memory against the load threshold.
-Keys as plan 34's Models·GPU view had them, in the R grammar (each behind ⚠): g loads and s unloads the selected model
+Keys as plan 34's Models·GPU view had them, in the R grammar (each behind ⚠): ! (run) loads and s unloads the selected model
 (models/actions.py light, as the owner: a load that would leave too little memory becomes a Decision); o starts a
 stopped server (a command for Lazy) or stops a running one (a Decision, or a command); nothing runs before you decide."""
 import lucytop.core.text as lucy_layout
@@ -38,7 +38,8 @@ class ModelsGPU(sources.Base):
         for key, (kind, r) in self.items(data).items():
             text = (f"{r['id']:<12} {lucy_model_jobs.server_value(r)}" if kind == "server"
                     else f"  {r.get('name')}  {lucy_model_jobs.model_value(r)}")
-            out.append(sources.pick(text, key == sel, w, "bad" if kind == "server" and not r.get("up") else "norm"))
+            down = kind == "server" and not r.get("up")   # B66: an optional server nobody started is dim, not an error
+            out.append(sources.pick(text, key == sel, w, ("dim" if lucy_model_jobs.not_running(r.get("error")) else "bad") if down else "norm"))
         if not data["servers"]:
             out.append(("  no model servers yet (probed: config/data/llm_providers.yaml bases, models.extra_ports, listening processes)", "dim"))
         out.append(("GPU and memory", "head"))
@@ -66,7 +67,7 @@ class ModelsGPU(sources.Base):
         kind, r = self.items(data).get(key, (None, None)) if data and "error" not in data else (None, None)
         if verb in ("run", "stop"):
             if kind != "model":
-                return self.refuse("g and s act on a model: select a model under its server")
+                return self.refuse(f"{control.run_key()} and s act on a model: select a model under its server")
             if verb == "run":
                 return self.confirm(f"Load {r['name']} on {r['server']} now? (a load that would leave too little memory becomes a Decision)",
                                     control._model_light, "load", r["server"], r["name"])

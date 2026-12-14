@@ -3,7 +3,7 @@ memory and store size and the ⏸ PAUSED banner: collector, librarian, task runn
 model servers, then the Summary, Store, Claude Code access, Install and Pause rows, then the Services rows (B16: the
 third-party launchd agents and daemons, found by their plists; O starts, X stops, E restarts the selected one, each behind
 ⚠ after a live re-check; a system daemon's sudo line goes to Lazy; the never-touch list is refused before the ⚠). The rows are today's Services &
-Tasks rows (ui/control.py renderers); row keys follow the grammar: g runs (rebuild, prune, compact, upgrade, a task
+Tasks rows (ui/control.py renderers); row keys follow the grammar: ! (run) runs (rebuild, prune, compact, upgrade, a task
 now), o turns on/off, Enter opens a view (Event bus: the live bus feed in the leaf pane, / filters topics, Space
 holds, Enter shows an event's JSON); each destructive one behind ⚠."""
 import subprocess
@@ -189,7 +189,7 @@ class Running(sources.Base):
                                 lucy_install.quiet_upgrade)
             if task is not None:
                 return self.ask(f"Run task {task['name']} now? (within its daily budget)", control._run_task, task["name"])
-            return self.refuse("g runs on Summary (rebuild), Store (prune), compact, Install (upgrade) and a task (run now)")
+            return self.refuse(f"{control.run_key()} runs on Summary (rebuild), Store (prune), compact, Install (upgrade) and a task (run now)")
         if verb == "toggle":
             return self.toggle(key, extra, running, task)
         if verb == "open":

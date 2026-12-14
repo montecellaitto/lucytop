@@ -15,6 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 import lucytop.core.config as lucy_config
 import lucytop.ui.plain as lucy_plain
 import lucytop.core.keys as keys
+import lucytop.ui.scroll as lucy_scroll
+import lucytop.ui.busy as lucy_busy
 import lucytop.jobs.metrics as m
 import lucytop.ui.help as lucy_help
 import lucytop.ui.overview as overview
@@ -105,6 +107,15 @@ def read_pause():
         return bool(lucy_pause.state(db))
 
 
+def read_marks():
+    """(paused, AI offline) on the pool: F12's pause and the voices' provider unavailable (B48, llm/offline.py)."""
+    import lucytop.llm.offline as lucy_offline
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.store as lucy_store
+    with lucy_store.connect() as db:
+        return bool(lucy_pause.state(db)), lucy_offline.down(db)
+
+
 def stale(seconds):
     """True past ui.home.stale_seconds (owner beta B30): the tile dims and its age reads "stale · 26m"."""
     try:
@@ -122,6 +133,14 @@ def tile_stale(spec, samples, logs=None):
         return True
     check = getattr(samples, "stale", None)
     return check is None or any(check(j) for j in tile_jobs(spec) if j in getattr(samples, "jobs", {j: 0}))
+
+
+def waiting(spec, samples, logs=None):
+    """B10: True while a tile has none of its readings yet (the first read is still on the pool)."""
+    if spec["source"] == "logs":
+        return logs is None
+    values = getattr(samples, "values", {})
+    return not any(j in values for j in tile_jobs(spec))
 
 
 def age_mark(spec, samples, logs=None):
@@ -356,9 +375,11 @@ class Home:
         self.offset = 0
         self.logs, self.logs_due = None, 0.0
         self.paused = False         # the global pause (F12), read on the pool with the logs: the header's banner (B33)
+        self.offline = False        # the voices' provider unavailable (B48), read with the pause: "AI offline" in the header
         self.modal = None           # fn(screen, read_key) the view loop runs next (Logs, Connections, the explorer)
         self.scroll = {}            # tile -> first card row shown (the wheel over a tile with "+N more")
         self.message = "; ".join(keys.check())   # once, at this view's start (keys.notice() shows in the header too)
+        self.opened = clock()       # B10: the busy marks' clock (a tile waiting for its first reading)
         self.guide = None           # the first-steps strip: None until read (on the pool), then shown or not
         self.pending["guide"] = (self.pool.submit(guide_shown), self._guide)
 
@@ -375,7 +396,7 @@ class Home:
                     done(future.result(), None)
                 except Exception as exc:
                     done(None, exc)
-        if self.held:
+        if self.held or lucy_busy.drilling(self.opened, self.clock):   # B10's drill holds the first reads back
             return
         self.samples.tick()
         now = self.clock()
@@ -384,11 +405,11 @@ class Home:
             self.pending["logs"] = (self.pool.submit(self.read), self._logs)
         if "pause" not in self.pending and now >= getattr(self, "pause_due", 0.0):
             self.pause_due = now+float(lucy_config.get("collector.beat_seconds"))
-            self.pending["pause"] = (self.pool.submit(read_pause), self._pause)
+            self.pending["pause"] = (self.pool.submit(read_marks), self._pause)
 
     def _pause(self, got, error):
         if error is None:
-            self.paused = bool(got)
+            self.paused, self.offline = (got if isinstance(got, tuple) else (bool(got), False))
 
     def _guide(self, got, error):
         self.guide = bool(got) if error is None else self.guide
@@ -466,6 +487,13 @@ class Home:
             self.unzoom()
             return True
         verb = keys.lookup("home", ch)
+        nav = keys.navigation("home", ch)
+        if nav:                                # B8: PgUp/PgDn, Home/End, g/G in the zoom and on the focused tile
+            self._nav(nav)
+            return True
+        if verb == "window":                   # B9: w pops the focused tile (its zoom) out in a new terminal window
+            self.popout()
+            return True
         if verb == "ask":                      # ?: ask Lucy about the focused tile, typed into her input (no Enter)
             self.ask(f"about the {self.zoomed or self.focus} tile: ")
             return True
@@ -475,9 +503,8 @@ class Home:
             elif verb == "pin":
                 self.pinned = not self.pinned
                 self.message = "pinned: a refresh or a click keeps this zoom" if self.pinned else "unpinned"
-            elif ch in (curses.KEY_DOWN, curses.KEY_UP, curses.KEY_NPAGE, curses.KEY_PPAGE):
-                step = 10 if ch in (curses.KEY_NPAGE, curses.KEY_PPAGE) else 1
-                self.offset = max(0, self.offset+(step if ch in (curses.KEY_DOWN, curses.KEY_NPAGE) else -step))
+            elif ch in (curses.KEY_DOWN, curses.KEY_UP):
+                self.offset = max(0, self.offset+(1 if ch == curses.KEY_DOWN else -1))
             elif verb == "hold":
                 self.held = not self.held
             elif verb == "find":
@@ -506,6 +533,44 @@ class Home:
         elif ch in ("\t", curses.KEY_RIGHT, curses.KEY_LEFT, curses.KEY_DOWN, curses.KEY_UP) and self.names:
             self._move(ch)
         return True
+
+    def busy_mark(self, spec):
+        """B10: "◐ reading Compute… 0.4 s" past ui.busy.notice_ms while the tile waits for its first reading, else ""."""
+        return lucy_busy.mark(f"reading {spec['title']}", self.clock()-self.opened)
+
+    def _nav(self, nav):
+        """B8: top/bottom/page_up/page_down: the zoom's lines, else the focused tile's card (clamped when drawn)."""
+        if self.zoomed:
+            body = max(1, self.body_rows)
+            self.offset = {"top": 0, "bottom": 1 << 30}.get(nav, max(0, self.offset+(lucy_scroll.page(body) if nav == "page_down" else -lucy_scroll.page(body))))
+            return
+        if not self.focus:
+            return
+        th = next((t[3] for t in self.hits if t[0] == self.focus), 3)
+        step = lucy_scroll.page(max(1, th-2))
+        now = self.scroll.get(self.focus, 0)
+        self.scroll[self.focus] = {"top": 0, "bottom": 1 << 30, "page_up": max(0, now-step), "page_down": now+step}[nav]
+
+    body_rows = 10   # the zoom's body height at the last draw (a page)
+
+    def popout(self):
+        """w / the footer's ⧉: the focused tile full size in a new terminal window, a second viewer on the same store
+        (ui/popout.py), on the pool; what happened comes back as the message."""
+        import lucytop.ui.popout as lucy_popout
+        name = self.zoomed or self.focus
+        spec = _spec(name, self.specs) if name in self.names else None
+        if spec is None:
+            self.message = "select a tile first"
+            return
+        target = spec["source"] or ("panel:"+spec["panels"][0] if spec["panels"] else None)
+        if target is None:
+            self.message = "nothing to pop out here"
+            return
+
+        def done(got, error):
+            self.message = lucy_plain.say(error, "home") if error else str(got)
+        if "popout" not in self.pending:
+            self.pending["popout"] = (self.pool.submit(lucy_popout.open_view, target, spec["title"]), done)
 
     def ask(self, text):
         """`?`: bring Lucy into Home's AI column and type text into her input without Enter (ui/column.ask_lucy, after
@@ -603,6 +668,8 @@ class Home:
             hint = self.message or "Esc back  p pin  ↑↓ scroll  / find  F1 help"
         else:
             head, hint = f" Home  {state}", self.message or keys.notice() or ""
+            if self.offline:   # B48: the short form of the offline banner
+                head += "  · "+str(lucy_config.get("llm.offline.short"))
         head, hint = overview.fit_header(head, hint, w+1, back=False)
         out = [(head.ljust(max(0, w-len(hint)))+hint, "head")]
         self._map, self.hits, self.titles = (), (), {}
@@ -623,7 +690,7 @@ class Home:
             out += [(fit("  "+t, w), "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("home", w-2)][:body]
         elif self.zoomed:
             lines = zoom_lines(self.zoomed, self.samples, w-2, self.specs) if not _spec(self.zoomed, self.specs)["source"] else []
-            self.offset = max(0, min(self.offset, len(lines)-body))
+            self.offset, self.body_rows = max(0, min(self.offset, len(lines)-body)), body
             out += [(" "+t, s) for t, s in lines[self.offset:self.offset+body]]
         else:
             shift = len(out)-1   # the grid starts under the header (and the strip)
@@ -732,6 +799,9 @@ class Home:
         title = fit(f"▸ {spec['title']} {age_mark(spec, self.samples, self.logs)}", tw-1).ljust(tw-1)+" "
         rest = max(0, w-tw)
         first = tile_rows(spec["name"], self.samples, rest, 1, self.logs, self.specs) if rest else []
+        mark = self.busy_mark(spec) if rest and waiting(spec, self.samples, self.logs) else ""
+        if mark:   # B10
+            first = [[(fit(mark, rest).ljust(rest), "yellow")]]
         pieces = [(title, "title_on" if focus else "title")]+(first[0] if first else [(" "*rest, "norm")])
         return ("".join(p for p, _ in pieces), pieces)
 
@@ -750,6 +820,10 @@ class Home:
             top = [((tl+bar*max(0, w-2)+tr)[:w], edge)]
         inner = max(1, w-4)
         body = tile_rows(spec["name"], self.samples, inner, h-2, self.logs, self.specs, self.scroll)
+        if waiting(spec, self.samples, self.logs):   # B10: what it waits for and the time, in place of "Sampling…"
+            mark = self.busy_mark(spec)
+            if mark:
+                body = [[(fit(mark, inner).ljust(inner), "yellow")]]+body[1:]
         rows = [top]
         for j in range(h-2):
             line = body[j] if j < len(body) else [(" "*inner, "norm")]

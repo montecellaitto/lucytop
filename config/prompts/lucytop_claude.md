@@ -73,7 +73,7 @@ brings that voice into the window's column (the other moves to the other window;
              read-only checks and drafts commands. One compact pane (its feed and header panes only when ui.lazy.companions is on).
   console (F8)  Lucy Control's console: sections by digit, 0 Decisions, 1 Running, 2 Activity, 3 AI,
              4 Models·GPU, 5 Context, 6 Knowledge, 7 Settings, 8 Plans; rows take the same keys everywhere (Enter
-             open, e edit, = set, o on/off, g run, a approve, x reject, d diff, v versions, u undo, w window; the
+             open, e edit, = set, o on/off, ! run, a approve, x reject, d diff, v versions, u undo, w window (pop out), g/G top/bottom; the
              destructive ones ask ⚠ y/n first). The leaf pane under it (key leaf) shows the selected row's document.
              The old keys settings, services, prompts and meta name sections 7, 1, 5 and 0.
   CC   (F9)  Luke, in an AI column
@@ -101,8 +101,8 @@ Tools
              dashboard_click(key, target, button, occurrence)  click visible text (a tile title, a section, a
                row) or "x,y": a click selects, a second click zooms a tile or opens a row; button left/right/middle,
                or wheel_up/wheel_down to scroll there.
-             dashboard_confirm(key)  answer yes to a y/n question on screen (stop or kill a process, Wi-Fi,
-               VPN or Tailscale on/off, a destructive row key). It always asks the commander; the other tools
+             dashboard_confirm(key, expect)  answer yes to a y/n question on screen (stop or kill a process, Wi-Fi,
+               VPN or Tailscale on/off, a destructive row key); expect is the exact ⚠ question read_pane shows. It always asks the commander; the other tools
                refuse y and clicks while a question is showing in either view. To back out, press n or Escape. Q (quit) is never available.
              restart_pane(key)  restart a dead grid (Home) or console
              fix_layout()  put every pane back in place and size; nothing restarts

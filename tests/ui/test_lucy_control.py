@@ -989,7 +989,7 @@ def test_models_row_states(monkeypatch, settings):
     text = "\n".join(t for t, s in c.render(60, 160))
     assert text.splitlines()[0].startswith("Lucy Control · Services & Tasks · Models·GPU")
     assert "ollama" in text and "llama3" in text and "loaded" in text and "GPU memory in use      6.00 GiB" in text
-    assert text.splitlines()[-1].startswith("↑↓ server or model · g load · s unload · o start/stop server")
+    assert text.splitlines()[-1].startswith("↑↓ server or model · ! load · s unload · o start/stop server")
     c.key("q")
     assert not c.modelsview
 

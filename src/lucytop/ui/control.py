@@ -45,7 +45,7 @@ HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit
        "files":"↑↓ file · Enter view · e edit the whole file · F keys · q back",
        "services":"↑↓ row · o on/off (Collector, Claude Code access, Journal, Task runner, a task, Pause, Librarian) · g run task now / re-index · Enter view Journal / Event bus / AI / Models·GPU / Librarian / Mind / Thoughts · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
        "ai":"↑↓ profile · Enter context preview · = model · q back",
-       "models":"↑↓ server or model · g load · s unload · o start/stop server (a Decision or a command for Lazy) · q back",
+       "models":"↑↓ server or model · ! load · s unload · o start/stop server (a Decision or a command for Lazy) · q back",
        "prompts":"↑↓ prompt or spec · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
        "versions":"↑↓ version · Enter view · r restore · q back",
        "meta":"↑↓ item · Enter detail in leaf · a approve · x reject · e edit draft · ? ask Lucy · q back"}
@@ -85,6 +85,12 @@ KEPT="unsaved copy kept in"                   # in run_leaf's message whenever t
 ACCESS_PATH="System Settings › Privacy & Security › Files and Folders"   # where the owner lets the librarian read a refused folder
 THOUGHTS_SINCE="24h"   # the stream of consciousness the Thoughts row's Enter shows (lucytop.py --thoughts --since)
 THOUGHTS_WAIT=10.0     # seconds that --thoughts run may take before it is stopped
+
+
+def run_key():
+    """The key the grammar binds to run (B8 moved it to ! so g/G mean top/bottom everywhere), for the words a row says."""
+    import lucytop.core.keys as lucy_keys
+    return lucy_keys.key_for("control","run") or "!"
 
 
 def leaf_hint(editor):
@@ -201,7 +207,7 @@ def settings_lines(entries,width,filter="",selected=0):
     out=[]
     for i,e in enumerate(rows):
         mark="▶ " if i==selected else "  "
-        tail=("  [restart] g" if i==selected else "  [restart]") if e.get("apply")=="restart" else ""   # g restarts it (B37)
+        tail=(f"  [restart] {run_key()}" if i==selected else "  [restart]") if e.get("apply")=="restart" else ""   # ! restarts it (B37)
         if not e["editable"]:
             head=f"{e['path']}  🔒 {setting_value(e,e['default'])}"+(f"  {lock_reason(e['key'])}" if i==selected else "")
             tail=""
@@ -586,15 +592,16 @@ def ai_lines(got,width,selected=0,now=None):
     for i,p in enumerate(got["profiles"]):
         route=f"{p['provider']}/{p['model'] or 'default'}"
         backs=", ".join(str(f.get("provider") if isinstance(f,dict) else f) for f in p["fallbacks"]) or "-"
-        state="checking…" if p["problems"] is None else "ready" if not p["problems"] else p["problems"][0]
+        state="checking…" if p["problems"] is None else role_state(p["problems"],p.get("offline"),p.get("paused"),now)
         text=f"{'▶ ' if i==selected else '  '}{p['name']:<14} {p['role'] or '-':<9} {route:<22} fallbacks {backs}  {state}"
-        out.append((lucy_layout.fit(text,width),"select" if i==selected else "bad" if p["problems"] else "norm",i))
+        out.append((lucy_layout.fit(text,width),"select" if i==selected else "bad" if p["problems"] or p.get("offline") else "norm",i))
     out.append(("Providers","head",None))
     for v in got["providers"]:
         if v.get("checking"):
             state="still checking…"
         else:
-            state=("available" if v["ok"] else f"unavailable — {v['why']}")+f" · {v['billing']}"
+            import lucytop.models.jobs as lucy_model_jobs   # B66: an optional server nobody started, in plain words
+            state=("available" if v["ok"] else lucy_model_jobs.not_running(v["why"]) or f"unavailable — {v['why']}")+f" · {v['billing']}"
             use=v.get("usage")
             if use:
                 state+=f" · 24h {use['calls']} calls, {use['ok']} ok, {use['failed']} failed, avg {use['ms']:.0f}ms"
@@ -1255,7 +1262,7 @@ class Control:
             self.mode,self.err=None,""
             note=f"saved {entry['path']} = {show(result['value'])}"
             if entry.get("apply")=="restart":
-                note+=f" · g restarts {restart_target(entry)} to apply it"
+                note+=f" · {run_key()} restarts {restart_target(entry)} to apply it"
             self.message=(note,False)
             self.need=True
             self.ai_due=0.0   # the AI view shows a model it just saved
@@ -1354,7 +1361,7 @@ class Control:
             else:
                 self.work(lambda:_reindex(name),self._finished(),f"asking the librarian to re-check {name or 'every indexer'}…")
         elif key=="g":
-            self.message=("g runs a task now or re-indexes: select a task, the Librarian or an indexer row",False)
+            self.message=("! runs a task now or re-indexes: select a task, the Librarian or an indexer row",False)
         elif key=="o" and here=="librarian":
             got=self.extra.get("knowledge")
             if got is None or "error" in got:
@@ -1425,7 +1432,7 @@ class Control:
         return models_items(self.extra.get("models"))
 
     def on_models(self,key):
-        """The Models·GPU view: ↑↓ server or model; g loads and s unloads the selected model now (as the owner: a load
+        """The Models·GPU view: ↑↓ server or model; ! loads and s unloads the selected model now (as the owner: a load
         that would leave too little memory becomes a Decision); o starts a stopped server (a command typed into Lazy for
         your Enter) or stops a running one (a Decision, or a command), after a ⚠ confirmation; q back. On the pool."""
         items=self.models_items()
@@ -2425,7 +2432,32 @@ def ai_data():
             probes=lucy_trial.probe_spend(db,time.mktime((t.tm_year,t.tm_mon,t.tm_mday,0,0,0,0,0,-1)))
         except Exception as exc:
             probes={"error":lucy_secrets.clean(str(exc) or type(exc).__name__)}
-    return {"profiles":profiles,"providers":providers,"calls":calls,"gate":gate,"probes":probes}
+        import lucytop.llm.offline as lucy_offline   # B48: a provider whose calls answer unavailable is not "ready"
+        import lucytop.plane.pause as lucy_pause
+        offline={pid:lucy_offline.state(db,pid) for pid in ids}
+        paused=bool(lucy_pause.blocks(db,"task"))
+    for v in providers:
+        off=offline.get(v["id"])
+        if off and v.get("ok"):
+            v["ok"],v["why"]=False,off["reason"]
+    for p in profiles:
+        off=offline.get(p["provider"])   # only background (task) roles are held; Lazy's calls still try
+        p["offline"],p["paused"]=(off if p["role"]=="task" or not off else dict(off,until=None)),paused and p["role"]=="task"
+    return {"profiles":profiles,"providers":providers,"calls":calls,"gate":gate,"probes":probes,
+            "offline":offline.get(str(lucy_config.get("llm.offline.provider")))}
+
+
+def role_state(problems,offline=None,paused=False,now=None):
+    """B48: a role's true state: unavailable with the reason (a route problem, or its provider answering unavailable,
+    with "paused until HH:MM" while its background runs wait), paused (F12, background roles), else available."""
+    if offline:   # first: a fallback's own problem (ollama not running) must not hide the primary's outage
+        held=offline.get("until") and offline["until"]>(time.time() if now is None else now)
+        return f"unavailable — {offline['reason']}"+(f" · paused until {datetime.fromtimestamp(offline['until']).strftime('%H:%M')}" if held else "")
+    if problems:
+        import lucytop.models.jobs as lucy_model_jobs
+        plain=lucy_model_jobs.not_running(problems[0])   # B66: "ollama not running (optional) · …"
+        return f"unavailable — {problems[0].partition(':')[0]} {plain}" if plain else f"unavailable — {problems[0]}"
+    return "paused (F12)" if paused else "available"
 
 
 def _preview(name):
@@ -2507,7 +2539,7 @@ def _compact():
 
 def _reset(entry):
     lucy_settings.reset(entry["key"])
-    return f"{entry['path']} reset to default"+(f" · g restarts {restart_target(entry)} to apply it" if entry.get("apply")=="restart" else "")
+    return f"{entry['path']} reset to default"+(f" · {run_key()} restarts {restart_target(entry)} to apply it" if entry.get("apply")=="restart" else "")
 
 
 def _turn_off():

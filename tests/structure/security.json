@@ -381,7 +381,7 @@
   "Tab",
   "Up"
  ],
- "CONFIRMING": "⚠ .*\\?|\\bY\\s+(yes|Close all)",
+ "CONFIRMING": "\u26a0 .*\\?|\\bY\\s+(yes|Close all)",
  "SECRET_RULES": [
   "(?i)(authorization[\\\"']?\\s*[:=]\\s*[\\\"']?(?>(?:(?:bearer|basic|digest|token)\\s+)?))(?!\\[redacted\\])[^\\s\\\"',;}]+",
   "(?i)\\b(bearer\\s+)(?!\\[redacted\\])[\\w.~+/=-]+",
@@ -1241,6 +1241,16 @@
    "Y",
    "n",
    "y"
+  ],
+  "OWNER_ROW_REFUSED": [
+   "always_allow",
+   "approve",
+   "reject",
+   "toggle"
+  ],
+  "CONFIRM_ARGS": [
+   "key",
+   "expect"
   ]
  },
  "knowledge.selfmod": {

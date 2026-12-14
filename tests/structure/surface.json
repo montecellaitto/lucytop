@@ -2469,9 +2469,13 @@
  "lucy_busy.py": [
   "ASCII",
   "Busy",
+  "DRILL_ENV",
   "FRAMES",
+  "drill",
+  "drilling",
   "frame",
-  "mark"
+  "mark",
+  "running"
  ],
  "lucy_plain.py": [
   "log",
@@ -2547,6 +2551,45 @@
   "steer",
   "title",
   "trend",
+  "words"
+ ],
+ "lucy_scroll.py": [
+  "TRACKER",
+  "Tracker",
+  "accelerate",
+  "curve",
+  "lines",
+  "page",
+  "rows",
+  "times"
+ ],
+ "lucy_popout.py": [
+  "VIEW_PANES",
+  "environment",
+  "open_argv",
+  "open_pane",
+  "open_view",
+  "pane_key",
+  "popout",
+  "returned",
+  "script",
+  "terminal",
+  "view_argv"
+ ],
+ "lucy_llm_offline.py": [
+  "DECISIVE",
+  "FLOOR_MAX",
+  "FLOOR_SECONDS",
+  "META",
+  "clear",
+  "delay",
+  "doing",
+  "down",
+  "entries",
+  "held",
+  "mark",
+  "settle",
+  "state",
   "words"
  ]
 }

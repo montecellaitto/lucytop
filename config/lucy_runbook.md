@@ -42,9 +42,16 @@ layout() lists every key with its pane id; the old keys show as aliases.
 One grammar in both views (F1 shows it, with any key the owner remapped; `ui.keys.*`):
 - F-keys (every window; F3, F6 and F7 also leave a zoom): F1 help · F2 Home · F3 zoom Connections · F4 Lucy · F5 Lazy · F6 the grid · F7 zoom Logs ·
   F8 Lucy Control (opens Decisions while decisions wait) · F9 Luke · F10 the Mind window · F12 pause.
-- Rows and tiles: Enter open/zoom · Esc or q back · e edit · = set · o on/off · g run · s stop · a approve · x reject ·
-  d diff · v versions · u undo · / find · ? ask Lucy about it · Space hold · w open in a new terminal window.
-  Destructive verbs (o off, g, s, a, x, u and row actions) ask `⚠ …?` first; only dashboard_confirm answers yes.
+- Rows and tiles: Enter open/zoom · Esc or q back · e edit · = set · o on/off · ! run · s stop · a approve · x reject ·
+  d diff · v versions · u undo · / find · ? ask Lucy about it · Space hold · w pop out in a new terminal window.
+  Moving (B8): ↑↓, PgUp/PgDn a page, Home/End or g/G the top/bottom, in every scrolling view; the wheel speeds up on a
+  fast flick (ui.mouse.acceleration). g is no longer run: run is ! (the grammar moved it so g/G mean top/bottom everywhere).
+  Pop-out (B9): w or a ⧉ chip opens the view in a new terminal window (a second viewer); the status bar's ⧉ Pop out
+  moves the focused pane (Lucy, Luke, Lazy) into its own window until it closes. Owner-only: dashboard_key refuses w and
+  dashboard_click refuses a ⧉. Busy (B10): a view waiting past ui.busy.notice_ms shows ◐ what it reads and the time; a
+  running row shows ⟳ verb and the time; the status bar names background work (collecting, indexing, task X running,
+  model call) when there is room.
+  Destructive verbs (o off, !, s, a, x, u and row actions) ask `⚠ …?` first; only dashboard_confirm answers yes.
   While a console ⚠ is open (marked) dashboard_key refuses every key, F-keys and Esc too: the commander answers or cancels it.
   Never Q. The owner's keys only: dashboard_key refuses any key bound to edit, set or window (e, =, w), control keys,
   typing into an open `=` value line and raw escape sequences, in every view; change a setting with setting() (asks)
@@ -61,11 +68,11 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   opens it in the leaf · e edits it there (saved through lucy_settings when the file settles; a refused save keeps
   the copy and names it) · w opens it in a new terminal window. Decisions (0): a approve, x reject (each `⚠`
   repeating id, kind, title, risk, h: tag), e edit a draft, ? asks Lucy. Running (1): rows for the collector,
-  tasks (g run now), pause (o), store, journal, bus, System (live diagrams in the leaf), install. Activity (2): a Config
+  tasks (! run now), pause (o), store, journal, bus, System (live diagrams in the leaf), install. Activity (2): a Config
   in motion row (live), then the journal by episode. Plans (8): a Luke plan's leaf document is its live progress. Models·GPU (4): a server row (o start/stop: a ▶
-  command or a decision), its model rows (g load, s unload), GPU and memory. Context (5): prompts and the summary spec
-  (d diff, v versions, u undo). Knowledge (6): Librarian (o on/off, g re-checks every indexer), one row per indexer
-  (g re-checks it; refused while the librarian is not running), Mind, Thoughts, Memories (Enter lists them), one row
+  command or a decision), its model rows (! load, s unload), GPU and memory. Context (5): prompts and the summary spec
+  (d diff, v versions, u undo). Knowledge (6): Librarian (o on/off, ! re-checks every indexer), one row per indexer
+  (! re-checks it; refused while the librarian is not running), Mind, Thoughts, Memories (Enter lists them), one row
   per open "remember this?" ask (x dismisses), Norms (Enter lists them), the spaces (fast always on; long off until
   the owner approves the model Decision) and one route row per kind (= fast/long; the librarian files the model
   Decision), Mind window, Self-modification (owner-only: o freeze/unfreeze, Enter versions with diffs, r revert,
@@ -131,7 +138,7 @@ match="<interface or word>") for addresses and routes; report("Listening TCP por
    or move with Up/Down, then Enter.
 2. Press the action letter with dashboard_key; a y/n question appears. (`w` Wi-Fi and `e` expand are the window and
    edit keys, refused to you: ask the commander to press them.)
-3. Tell the commander what will happen; dashboard_confirm("Home") only with their go. Otherwise "n".
+3. Tell the commander what will happen; dashboard_confirm("Home", "<the exact ⚠ question>") only with their go. Otherwise "n".
 
 ### Recent problems in the system log
 summary("logs"): the log summary's state and the newest summaries (overview and every entry), read-only; the

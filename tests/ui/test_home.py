@@ -478,11 +478,14 @@ def test_views_ask_tmux_for_the_mouse_and_again_after_a_modal(monkeypatch):
 
 
 @pytest.mark.parametrize("size,guide", [((40, 160), True), ((40, 160), False), ((30, 110), True), ((14, 60), True)])
-def test_click_map_is_exactly_what_looks_clickable(size, guide):
+def test_click_map_is_exactly_what_looks_clickable(size, guide, monkeypatch):
     """B3/B14: click_map() is the truth, and it is exactly what is drawn as clickable: every ▸ title (its drawn span,
     title style) zooms its tile; the rest of a tile selects it; every button (the footer's, the first-steps strip's ✕)
     presses a key Home binds; plain and dim text (the header, the strip's words, the hint line) is on no region."""
     import lucytop.core.keys as keys
+    import lucytop.ui.popout as popout
+    opened = []   # B9: the footer's ⧉ never opens a real window here
+    monkeypatch.setattr(popout, "open_argv", lambda argv, label, **kw: opened.append(list(argv)) or "opened")
     h = make()
     h.guide = guide
     rows = h.render(*size)
@@ -504,18 +507,19 @@ def test_click_map_is_exactly_what_looks_clickable(size, guide):
     assert {(r, c0, c1) for r, c0, c1 in clickable} == zooms   # every title and button is a region, and nothing else
     for name in names - {n for n in names if size == (14, 60) and n not in [t for t, *_ in h.hits]}:
         assert any(a == "zoom:"+name for *_, a in regions) and any(a == "select:"+name for *_, a in regions)
-    assert any(a == "key:G" for *_, a in regions) == guide           # the strip's ✕ hides it (G)
+    assert any(a == "key:h" for *_, a in regions) == guide           # the strip's ✕ hides it (h)
     assert all(row != 0 for row, *_ in regions)                      # the header is plain
     if size[0] >= 10:   # the hint line over the footer names the selected tile, and is on no region
         assert rows[-2][0].strip().startswith(h.specs[0]["title"]) and not [r for r in regions if r[0] == size[0]-2]
     foot = [a for row, c0, c1, a in regions if row == size[0]-1]
     if size == (40, 160):
-        assert foot == ["key:Enter", "key:D", "key:M", "key:I", "key:H", "key:/", "key:?", "key:F1"]
+        assert foot == ["key:Enter", "key:D", "key:M", "key:I", "key:H", "key:/", "key:?", "key:w", "key:F1"]   # w: ⧉ pop out (B9)
     # and every region does what it looks like: a title zooms its tile, a body selects it, a button presses its key
     # (D the classic dashboard, M the Monitor, I the Inspector, F1 help, the strip's ✕ hides the strip)
     effects = {"key:D": lambda: h.modal.label == "the classic dashboard", "key:M": lambda: h.modal is home.monitor_view,
                "key:I": lambda: h.modal.label == "the Inspector", "key:H": lambda: h.modal.label == "the process tree",
-               "key:F1": lambda: h.help, "key:G": lambda: h.guide is False, "key:Enter": lambda: h.zoomed == h.focus}
+               "key:F1": lambda: h.help, "key:h": lambda: h.guide is False,
+               "key:w": lambda: h.pending.pop("popout")[0].result(5) and opened.pop()[2] in ("--panel", "--connections", "--system-log"), "key:Enter": lambda: h.zoomed == h.focus}
     for row, c0, c1, action in [r for r in regions if not r[3].startswith(("key:/", "key:?"))]:
         h.modal, h.help, h.zoomed, h.pinned, h.guide, h.last_click = None, False, None, False, guide, (None, 0.0)
         h.render(*size)
@@ -540,15 +544,15 @@ def test_first_steps_strip_is_remembered():
     h.pending.pop("guide")[0].result(5)
     h.guide = True
     home.text(h, 40, 160)
-    row, c0, c1, _ = next(r for r in h.click_map() if r[3] == "key:G")
+    row, c0, c1, _ = next(r for r in h.click_map() if r[3] == "key:h")
     h.key(("mouse", 0, c0, row))
     h.pending["guide_save"][0].result(5)
     assert h.guide is False and home.guide_shown() is False
     again = make()
     again.pending["guide"][0].result(5)
     again.tick()
-    assert again.guide is False and not [r for r in (home.text(again, 40, 160) and again.click_map()) if r[3] == "key:G"]
-    again.key("G")
+    assert again.guide is False and not [r for r in (home.text(again, 40, 160) and again.click_map()) if r[3] == "key:h"]
+    again.key("h")
     again.pending["guide_save"][0].result(5)
     assert again.guide and home.guide_shown()
 

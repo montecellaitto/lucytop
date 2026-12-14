@@ -25,7 +25,9 @@ VERBS = {"open": "open / zoom", "back": "back", "edit": "edit", "set": "set a va
          "restart_service": "restart the selected service",
          "graph": "the Mind graph (again: the working sets)", "all": "every event (again: the default filter)",
          "facts": "every machine fact (again: the working sets)", "raw": "raw view (again: the chat)",
-         "guide": "first steps: show / hide the strip", "next_pane": "next pane (the Mind window)"}
+         "guide": "first steps: show / hide the strip", "next_pane": "next pane (the Mind window)",
+         "top": "top (first row, oldest line)",
+         "bottom": "bottom (last row, newest line)"}
 FKEY_VERBS = {"help": "help: this table", "home": "Home", "connections": "Connections tile (zoomed)",
               "lucy": "Lucy in the AI column", "lazy": "Lazy", "grid": "the grid", "logs": "Logs tile (zoomed)",
               "control": "Lucy Control", "luke": "Luke in the AI column", "pause": "pause / resume everything",
@@ -47,22 +49,26 @@ VOICE_REFUSED = frozenset({"edit", "set", "window", "revert", "restore", "termin
                            "restart_service"})
 # Verbs a voice never sends on an owner-only row (the Self-modification row's o: freeze/unfreeze, plan 35 T12): the
 # console marks @lucy_owner_only while such a row is selected and MCP dashboard_key refuses these (fail closed).
-OWNER_ROW_REFUSED = frozenset({"toggle"})
+OWNER_ROW_REFUSED = frozenset({"toggle", "approve", "always_allow", "reject"})   # hotfix: a Decision a voice never decides (actions.LUCY_REFUSED) is an owner-only row
 NAMED = ("Enter", "Esc", "Space", "Tab")
 # The shipped grammar (config/lucytop.yaml ui.keys), used only when ui.keys or one of its scopes is missing or malformed:
 # the views then fail closed to these keys with a notice, never to an empty table or an exception.
-DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit", "=": "set", "o": "toggle", "g": "run",
+DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit", "=": "set", "o": "toggle", "!": "run",
                        "s": "stop", "a": "approve", "A": "always_allow", "x": "reject", "d": "diff", "v": "versions",
                        "u": "undo", "/": "find", "?": "ask", "Space": "hold", "w": "window",
-                       "O": "start_service", "X": "stop_service", "E": "restart_service"},
+                       "O": "start_service", "X": "stop_service", "E": "restart_service",
+                       "g": "top", "G": "bottom"},
             "home": {"p": "pin", "D": "dashboard", "M": "monitor", "I": "inspect", "H": "tree", "t": "terminate", "K": "kill",
-                     "G": "guide"},
+                     "h": "guide"},
             "control": {**{str(n): "section" for n in range(9)}, "p": "pin", "F": "forget", "r": "revert", "R": "restore"},
             "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "*": "all", "i": "facts", "T": "raw",
                      "Tab": "next_pane"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
                       "F7": "logs", "F8": "control", "F9": "luke", "F10": "mind", "F12": "pause"}}
 FKEYS = tuple(f"F{n}" for n in range(1, 13))
+# B8: the paging keys every scrolling view takes (not bindable: like the arrows they only move). PgUp/PgDn a page,
+# Home/End the top/bottom (as the top/bottom verbs, g/G shipped).
+PAGING = {curses.KEY_PPAGE: "page_up", curses.KEY_NPAGE: "page_down", curses.KEY_HOME: "top", curses.KEY_END: "bottom"}
 
 
 @dataclass(frozen=True)
@@ -85,6 +91,15 @@ def name(ch):
     if isinstance(ch, int) and curses.KEY_F1 <= ch <= curses.KEY_F1+11:
         return f"F{ch-curses.KEY_F1+1}"
     return None
+
+
+def navigation(scope, ch):
+    """B8: "top", "bottom", "page_up" or "page_down" for a paging key (PgUp/PgDn/Home/End) or a key the scope binds to
+    the top/bottom verbs (g/G shipped), else None. Every scrolling view moves with it the same way."""
+    if isinstance(ch, int) and ch in PAGING:
+        return PAGING[ch]
+    verb = lookup(scope, ch) if isinstance(ch, str) else None
+    return verb if verb in ("top", "bottom") else None
 
 
 def _valid(scope, key):

@@ -120,7 +120,7 @@ def test_confirm_guard_shared():
     assert lucy_mcp.CONFIRMING.search(bottom)   # the MCP guard sees it and refuses y, clicks and Q
     c.key("n")
     assert secs[0].acted == [] and c.confirm is None
-    for verb_key in ("x", "a", "A", "g", "s", "u"):
+    for verb_key in ("x", "a", "A", "!", "s", "u"):
         c.key(verb_key)
         assert secs[0].acted == [] and c.confirm is not None, verb_key
         c.key("\x1b")

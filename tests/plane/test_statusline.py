@@ -35,7 +35,8 @@ def runner(monkeypatch):
 def options(argv, every=False):
     """{option: value} of the set-option -g commands in one tmux call (the marks; every=True adds @lucy_status)."""
     got = {argv[i+2]: argv[i+3] for i, w in enumerate(argv) if w == "set-option" and argv[i+1] == "-g"}
-    return got if every else {k: v for k, v in got.items() if k not in ("@lucy_status", "@lucy_status_w", marks.WIDE_OPTION, marks.WIDE_WIDTH_OPTION)}
+    return got if every else {k: v for k, v in got.items() if k not in ("@lucy_status", "@lucy_status_w", marks.WIDE_OPTION, marks.WIDE_WIDTH_OPTION,
+                                                                   marks.WORK_OPTION, marks.WORK_WIDTH_OPTION)}
 
 
 def test_marks_refresh_sets_options(db, runner, monkeypatch):
@@ -47,8 +48,17 @@ def test_marks_refresh_sets_options(db, runner, monkeypatch):
     pause.on(db, "cli")
     actions.propose(db, "command", "rm x", "deletes", "lazy", {"cmd": "rm x"})
     actions.propose(db, "tool", "y", "safe", "lucy", {})
+    db.execute("UPDATE episodes SET ended=started WHERE source='lazy'")   # B54 journals Lazy's proposal in a Lazy episode;
+    db.commit()                                                           # its model call is over, so no "model call" here
     marks.refresh(db)
     assert options(runner[-1][0]) == {"@lucy_paused": "⏸ PAUSED", "@lucy_decisions": "#[fg=red]⚖ 2#[default]"}
+    # B10: the background work in plain words (bus-driven with the marks): no collector beating, then a running task
+    work = options(runner[-1][0], every=True)
+    assert work[marks.WORK_OPTION] == "collector stopped · " and work[marks.WORK_WIDTH_OPTION] == str(marks.width("collector stopped")+3)
+    db.execute("INSERT INTO tasks(id, name, state, created, started) VALUES('r1', 'log_summary', 'running', 1, 1)")
+    db.commit()
+    marks.refresh(db)
+    assert options(runner[-1][0], every=True)[marks.WORK_OPTION] == "collector stopped · task log_summary running · model call: the task · "
 
 
 def test_marks_yellow_when_soon(db, runner, settings):
@@ -292,5 +302,64 @@ def test_decisions_in_words_only_beside_the_long_bar(db, runner, monkeypatch):
     got = options(runner[-1][0], every=True)
     assert got["@lucy_decisions"] == "⚖ 1" and "⚖ 1 to approve (F8)" in got[marks.WIDE_OPTION]
     assert "to approve" not in got["@lucy_status"] and int(got[marks.WIDE_WIDTH_OPTION]) > int(got["@lucy_status_w"])
-    form = app.status_format({"long": (100, ""), "short": (50, ""), "tiny": (20, "")})
-    assert form.endswith("#{?#{e|>=:#{client_width},#{e|+:100,#{@lucy_status_wide_w}}},#{@lucy_status_wide},#{@lucy_status}} ")
+    # The bar's format, evaluated as tmux would at several widths: a tier is chosen by the status line alone, the
+    # optional ⧉ bar (B9) only where it fits as is, ⚖ in words only beside a long bar, and the work words (B10) only
+    # in the room left, so neither ever drops a button or cuts the status line off.
+    tiers = {"long_pop": (105, ""), "long": (100, ""), "short_pop": (55, ""), "short": (50, ""), "tiny": (20, "")}
+    form = app.status_format(tiers)
+    opts = {"@lucy_status_w": 40, "@lucy_status_wide_w": 55, marks.WORK_WIDTH_OPTION: 12}
+    for width in range(60, 200):
+        shown = render(form, {**opts, "client_width": width})
+        bar = shown.split("|")[0]
+        assert bar == next((t for t in ("long_pop", "long", "short_pop", "short") if tiers[t][0]+40 <= width), "tiny"), width
+        wide = shown.endswith("WIDE ") and bar.startswith("long")
+        line = 55 if wide else 40
+        assert ("WIDE " if wide or (bar.startswith("long") and tiers[bar][0]+55 <= width) else "STATUS ") == shown.split("|")[1].split("WORK")[-1].lstrip(), (width, shown)
+        assert ("WORK" in shown) == (tiers[bar][0]+line+12 <= width and not (bar.startswith("long") and not wide and tiers[bar][0]+55 <= width)), (width, shown)
+
+
+def render(form, values):
+    """A tmux format evaluated for the subset status_format uses: #{?c,a,b}, #{e|>=:a,b}, #{e|+:a,b}, #{name},
+    #{E:@bar_x} (-> "x|"), #{@lucy_work} (-> "WORK"), the wide line (-> "WIDE") and the plain one (-> "STATUS")."""
+    import re
+    def split(body):
+        depth, parts, cur = 0, [], ""
+        for i, ch in enumerate(body):
+            if body[i:i+2] == "#{":
+                depth += 1
+            elif ch == "}" and depth:
+                depth -= 1
+            if ch == "," and depth == 0:
+                parts.append(cur)
+                cur = ""
+            else:
+                cur += ch
+        return parts+[cur]
+    def ev(text):
+        out, i = "", 0
+        while i < len(text):
+            if text.startswith("#{", i):
+                depth, j = 1, i+2
+                while depth:
+                    depth += text.startswith("#{", j)
+                    depth -= text[j] == "}"
+                    j += 1 if not text.startswith("#{", j) else 2
+                inner = text[i+2:j-1]
+                if inner.startswith("?"):
+                    c, a, b = split(inner[1:])
+                    out += ev(a) if ev(c) not in ("", "0") else ev(b)
+                elif inner.startswith(("e|>=:", "e|+:")):
+                    a, b = (int(ev(x)) for x in split(inner[inner.index(":")+1:]))
+                    out += str(int(a >= b)) if inner.startswith("e|>=") else str(a+b)
+                elif inner.startswith("E:@bar_"):
+                    out += inner[7:]+"|"
+                else:
+                    out += {"@lucy_work": "WORK", "@lucy_status_wide": "WIDE", "@lucy_status": "STATUS"}.get(inner, str(values.get(inner, "")))
+                i = j
+            elif text.startswith("#[", i):
+                i = text.index("]", i)+1
+            else:
+                out += text[i]
+                i += 1
+        return out
+    return re.sub(r"\s+", " ", ev(form))

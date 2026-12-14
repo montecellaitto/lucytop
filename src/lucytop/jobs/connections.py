@@ -17,6 +17,7 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import lucytop.core.config as lucy_config
+import lucytop.ui.scroll as lucy_scroll
 from lucytop.core.text import fit, wrap
 
 CONF = lucy_config.load("config/data/connections.yaml")
@@ -1408,7 +1409,7 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
                 _,button,x,y=key
                 in_panel=panel and y>=split
                 if button in (64,65):
-                    step=-3 if button==64 else 3
+                    step=lucy_scroll.rows(key,3)
                     if in_panel:
                         panel_offset=max(0,panel_offset+step)
                     else:
