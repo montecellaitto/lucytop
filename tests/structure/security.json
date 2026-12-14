@@ -1668,5 +1668,137 @@
    "lucytop.yaml:initiative.*",
    "lucytop.yaml:stacks.*"
   ]
+ },
+ "stacks.git": {
+  "PREFIX": [
+   "git",
+   "--no-pager",
+   "-c",
+   "core.hooksPath=/dev/null",
+   "-c",
+   "core.fsmonitor=",
+   "-c",
+   "commit.gpgsign=false",
+   "-c",
+   "gc.auto=0",
+   "-c",
+   "maintenance.auto=false",
+   "-c",
+   "core.symlinks=false",
+   "-c",
+   "core.attributesFile=/dev/null"
+  ],
+  "ARGV": {
+   "version": [
+    "version"
+   ],
+   "init": [
+    "init",
+    "-q",
+    "--initial-branch=main"
+   ],
+   "add": [
+    "add",
+    "-A",
+    "--",
+    "{paths}"
+   ],
+   "staged": [
+    "diff",
+    "--cached",
+    "--quiet",
+    "--no-ext-diff",
+    "--",
+    "{paths}"
+   ],
+   "commit": [
+    "-c",
+    "user.name={who}",
+    "-c",
+    "user.email={who}@lucytop.local",
+    "commit",
+    "-q",
+    "--no-verify",
+    "--author={who} <{who}@lucytop.local>",
+    "-m",
+    "{message}",
+    "--",
+    "{paths}"
+   ],
+   "mv": [
+    "mv",
+    "--",
+    "{src}",
+    "{dst}"
+   ],
+   "log": [
+    "log",
+    "-n",
+    "{n}",
+    "--format=%H%x1f%an%x1f%aI%x1f%s",
+    "--",
+    "{paths}"
+   ],
+   "show": [
+    "show",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--format=%H%x1f%an%x1f%aI%x1f%s",
+    "{rev}",
+    "--",
+    "{path}"
+   ],
+   "diff": [
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "{rev}",
+    "--",
+    "{path}"
+   ],
+   "checkout": [
+    "checkout",
+    "-q",
+    "{rev}",
+    "--",
+    "{path}"
+   ],
+   "cat-file": [
+    "cat-file",
+    "blob",
+    "{rev}:{path}"
+   ],
+   "config": [
+    "config",
+    "--file",
+    ".git/config",
+    "--no-includes",
+    "--name-only",
+    "--list"
+   ]
+  },
+  "ENV": [
+   "PATH",
+   "HOME",
+   "GIT_CONFIG_NOSYSTEM",
+   "GIT_CONFIG_GLOBAL",
+   "GIT_DIR",
+   "GIT_WORK_TREE",
+   "GIT_TERMINAL_PROMPT",
+   "LC_ALL",
+   "GIT_LITERAL_PATHSPECS"
+  ],
+  "REV": "[0-9a-f]{7,40}",
+  "ODD": [
+   "*",
+   "?",
+   "[",
+   "]",
+   "\\",
+   "\u0000",
+   "\n",
+   "\r"
+  ],
+  "UNSAFE_CONFIG": "^(filter\\.|include|core\\.(hookspath|fsmonitor|askpass|sshcommand)$)"
  }
 }

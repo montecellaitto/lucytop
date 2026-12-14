@@ -7,6 +7,7 @@ import pytest
 
 import lucytop.knowledge.stacks as stacks
 
+pytestmark = pytest.mark.real_tools("git")   # plan 42 T2: a voice's write needs page history (git); scratch repos only
 SECRET = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
 LOG = "\n".join(f"2026-12-14T10:00:{n:02d}Z cpu={n}% mem=40% load=1.{n}" for n in range(12))
 

@@ -125,7 +125,14 @@ def security():
                                  "GATE": {str(k): [list(g), list(v)] for k, (g, v) in load("lucy_initiative.py").GATE.items()},
                                  "NEVER_GRADES": list(load("lucy_initiative.py").NEVER_GRADES),
                                  "PAUSED_SOURCES": list(load("lucy_pause.py").PAUSED_SOURCES),
-                                 "SETTINGS_OWNER_ONLY": list(load("lucy_settings.py").OWNER_ONLY)}}
+                                 "SETTINGS_OWNER_ONLY": list(load("lucy_settings.py").OWNER_ONLY)},
+            # plan 42 T2: the only git command lines Stacks runs (shell-free, hooks off, "--" before paths), their env
+            "stacks.git": _stacks_git(load("lucy_stackgit.py"))}
+
+
+def _stacks_git(git):
+    return {"PREFIX": list(git.PREFIX), "ARGV": {k: list(v) for k, v in git.ARGV.items()}, "ENV": list(git.ENV),
+            "REV": git.REV.pattern, "ODD": list(git.ODD), "UNSAFE_CONFIG": git.UNSAFE_CONFIG.pattern}
 
 
 def _service_control(svc):

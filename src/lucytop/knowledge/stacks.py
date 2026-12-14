@@ -250,8 +250,8 @@ def cloud_ok(item, meta=None, *, route=None):
 def _slug_parts(slug):
     if not isinstance(slug, str) or not slug.strip():
         raise Refused("empty page name")
-    if "\x00" in slug or os.path.isabs(slug) or slug.startswith("~") or "\\" in slug:
-        raise Refused(f"{slug!r}: not a page name (absolute or odd characters)")
+    if "\x00" in slug or os.path.isabs(slug) or slug.startswith("~") or any(ch in slug for ch in "\\*?[]"):
+        raise Refused(f"{slug!r}: not a page name (absolute, wildcards or odd characters)")
     parts = slug.split("/")
     for part in parts:
         if part in ("", ".", ".."):
@@ -586,6 +586,60 @@ def _put(root, parts, data):
             os.unlink(tmp)
 
 
+NO_GIT = "page history isn't available — git is missing"
+_UNVERSIONED = []   # the one-line notice is logged once per process
+
+
+def versioned(root, author):
+    """Before a write or archive touches the disk: adopt the folder as LucyTop's Stacks repo (stackgit.ensure; a
+    foreign repo or an unmarked non-empty folder is refused, nothing written), or, with git unusable, refuse every
+    author but the owner (no revert path for them, ruling 8); the owner goes on unversioned, with a one-line notice."""
+    try:
+        import lucytop.knowledge.stackgit as lucy_stackgit
+    except ModuleNotFoundError as exc:
+        if exc.name == "lucytop.knowledge.stackgit":
+            return
+        raise
+    reason = lucy_stackgit.status()
+    if not reason:
+        lucy_stackgit.ensure(root)
+        return
+    if author != OWNER:
+        raise Refused(NO_GIT)
+    if not _UNVERSIONED:
+        _UNVERSIONED.append(reason)
+        import logging
+        logging.getLogger(__name__).warning("Stacks: %s", reason)
+
+
+def _committed(root, paths, *, author, message, undo):
+    """commit(), and when it fails, undo() first (the disk back as it was) and refuse: never an uncommitted change
+    left for the next writer to commit under its name."""
+    try:
+        return commit(root, paths, author=author, message=message)
+    except Exception as exc:
+        undo()
+        raise Refused(f"not saved: the commit failed ({exc})") from exc
+
+
+def _set_aside(root, parts):
+    """A new page whose commit failed: moved out of the way, kept, never deleted: renamed into
+    <data folder>/stacks-tmp/unsaved/, or, across file systems, into the repo's own .git/lucytop-unsaved/ (the same
+    file system); refused when neither rename works."""
+    src = root.joinpath(*parts)
+    if not os.path.lexists(src):
+        return
+    name = f"{time.time_ns()}-{'-'.join(parts)}"
+    for place in (lucy_config.data_dir()/"stacks-tmp"/"unsaved", root/".git"/"lucytop-unsaved"):
+        try:
+            os.rename(src, lucy_config.private_folder(place)/name)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+    raise Refused(f"{'/'.join(parts)} was written but not saved, and could not be set aside")
+
+
 def commit(root, paths, *, author, message):
     """The commit hook: plan 42 T2's knowledge/stackgit.py commit() when that module exists; until then nothing
     (the change is unversioned). paths are relative to root; message is masked already."""
@@ -671,6 +725,7 @@ def write(path, body, meta, *, author, base=None, why):
         raise Refused("archived pages are read-only (archive is a move, never a write)")
     kind = parts[0]
     with locked(root):
+        versioned(root, author)
         old_bytes = _read_bytes(root.joinpath(*parts))
         current = hashlib.sha256(old_bytes).hexdigest() if old_bytes is not None else ""
         if base is not None and base != current:
@@ -702,7 +757,8 @@ def write(path, body, meta, *, author, base=None, why):
         if len(data) > page_cap():
             raise Refused(f"page too big: {len(data)} bytes, at most {page_cap()} (stacks.max_page_kb)")
         _put(root, parts, data)
-        commit(root, ["/".join(parts)], author=author, message=_mask(why.strip()))
+        _committed(root, ["/".join(parts)], author=author, message=_mask(why.strip()),
+                   undo=lambda: _put(root, parts, old_bytes) if old_bytes is not None else _set_aside(root, parts))
         return hashlib.sha256(data).hexdigest()
 
 
@@ -716,6 +772,7 @@ def archive(path, *, author, why=None):
         raise Refused("already archived")
     _owner_only(parts[0], {}, {}, author)
     with locked(root):
+        versioned(root, author)
         src = root.joinpath(*parts)
         data = _read_bytes(src)
         if data is None:
@@ -734,7 +791,10 @@ def archive(path, *, author, why=None):
         meta = {**meta, "status": "archived", "updated": {"by": author, "at": _now()}}
         _put(root, dest, render(_mask(meta), _mask(body)).encode("utf-8"))
         message = _mask((why or f"archive {'/'.join(parts)[:-3]}").strip())
-        commit(root, ["/".join(parts), "/".join(dest)], author=author, message=message)
+        def undo():
+            os.rename(root.joinpath(*dest), src)   # back under its old name, its old bytes
+            _put(root, parts, data)
+        _committed(root, ["/".join(parts), "/".join(dest)], author=author, message=message, undo=undo)
         return root.joinpath(*dest)
 
 

@@ -2482,6 +2482,7 @@
   "LOG_REFUSAL",
   "MARKER",
   "MEMBER",
+  "NO_GIT",
   "OWNER",
   "OWNER_FIELDS",
   "OWNER_KINDS",
@@ -2508,6 +2509,7 @@
   "reference",
   "render",
   "sets_depth",
+  "versioned",
   "wikilinks",
   "write"
  ],
@@ -2536,5 +2538,31 @@
   "quiet_seconds",
   "set_level",
   "use"
+ ],
+ "lucy_stackgit.py": [
+  "ARGV",
+  "EMAIL",
+  "ENV",
+  "Entry",
+  "IGNORED",
+  "LOG_CAP",
+  "MESSAGE_CHARS",
+  "ODD",
+  "PREFIX",
+  "REV",
+  "UNKNOWN",
+  "UNSAFE_CONFIG",
+  "argv",
+  "available",
+  "commit",
+  "diff",
+  "ensure",
+  "locked",
+  "log",
+  "revert",
+  "show",
+  "status",
+  "subject",
+  "timeout"
  ]
 }
