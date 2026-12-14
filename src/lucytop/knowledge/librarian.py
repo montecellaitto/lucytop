@@ -47,6 +47,7 @@ SUMMARY_TASK = "file_summary"   # its answers are stored here (knowledge/summari
 CANDIDATES = 50                 # soft items handed to memory.candidate() per call at most
 MEMORY_SECONDS = 5.0            # between memory upkeeps (embed new memories, candidates) while idle
 DREAM_SECONDS = 30.0            # between dream() calls while idle (dreaming itself checks the owner and the machine)
+ACCESS_PATH = "System Settings › Privacy & Security › Files and Folders"   # where the owner grants a refused folder
 LOAD = object()   # Librarian(embedder=LOAD): load the configured model at start
 
 
@@ -63,6 +64,37 @@ def reindex(db, name=None):
     if name is not None and name not in ORDER:
         raise ValueError(f"unknown indexer {name!r} (one of {', '.join(ORDER)})")
     return lucy_store.publish(db, "knowledge.reindex", "control", {"name": name})
+
+
+DREAM_WORDS = {"awake": "awake", "waiting": "waiting for idle"}   # dream.state as the Librarian row and --knowledge say it
+
+
+def _newest(db, topic, after=0):
+    row = db.execute("SELECT id, at, payload FROM events WHERE topic=? AND id>? ORDER BY id DESC LIMIT 1", (topic, after)).fetchone()
+    if row is None:
+        return None
+    try:
+        payload = json.loads(row[2])
+    except (TypeError, ValueError):
+        payload = None
+    return {"id": row[0], "at": row[1], "payload": payload if isinstance(payload, dict) else {}}
+
+
+def activity(db):
+    """What the librarian last said on the bus (state store events): {"dream": "awake" | "dreaming: <step>" | "waiting
+    for idle", "why", "progress": {indexer, done, total, at} | None}. No dream.state yet reads as awake."""
+    state = _newest(db, "dream.state")
+    word, why = "awake", ""
+    if state is not None:
+        got = state["payload"].get("state")
+        why = str(state["payload"].get("why") or "")
+        if got == "dreaming":
+            step = _newest(db, "dream.step", state["id"])
+            word = f"dreaming: {step['payload'].get('name')}" if step else "dreaming"
+        else:
+            word = DREAM_WORDS.get(got, str(got))
+    progress = _newest(db, "knowledge.progress")
+    return {"dream": word, "why": why, "progress": dict(progress["payload"], at=progress["at"]) if progress else None}
 
 
 def status(wait=None):
@@ -83,6 +115,7 @@ class Librarian:
         self.reason = ""
         self._db, self._sent, self._totals = None, float("-inf"), {}
         self.dreamer, self.finished, self._seamed = None, [], set()   # finished: file_summary runs waiting (paused)
+        self.queue = []                   # the indexers waiting for a pass, the one in hand first (status: Control, --knowledge)
 
     # -- state store (main thread) -----------------------------------------------------------------------------------
     def _state(self):
@@ -217,7 +250,7 @@ class Librarian:
             return {"pid": os.getpid(), "model": getattr(self.embedder, "model", None), "keyword_only": self.engine is None,
                     "reason": self.reason, "vectors": self.engine.size if self.engine is not None else 0,
                     "first_pass": self.first_done.is_set(), "halted": self.halted, "mind": self.mind_status(),
-                    "hypotheses": dict(self.mind.hypotheses) if self.mind is not None else {}}
+                    "hypotheses": dict(self.mind.hypotheses) if self.mind is not None else {}, "queue": list(self.queue)}
         touched = set()
         got = lucy_recall.answer(message, lucy_library.path(), self.embedder, self.engine, self.lock, touched, self.on_recall)
         with self.touch_lock:
@@ -413,7 +446,7 @@ class Librarian:
             first = lucy_library.meta(kdb, "first_pass")
             if first:
                 self.first_done.set()
-            queue = [] if first else list(ORDER)
+            queue = self.queue = [] if first else list(ORDER)
             last_sweep = float(lucy_library.meta(kdb, "sweep.at") or first or 0)
             last_flush = last_memory = last_dream = time.monotonic()
 
@@ -466,7 +499,7 @@ class Librarian:
                     except Exception as exc:
                         self.report("dreaming", exc)
                 if not queue and self.clock()-last_sweep >= float(setting("sweep_hours"))*3600:
-                    queue = list(ORDER)
+                    queue = self.queue = list(ORDER)
                     continue
                 if time.monotonic()-last_flush >= float(setting("access_flush_seconds")):
                     last_flush = time.monotonic()
@@ -569,6 +602,13 @@ def run_cli(args, out=None):
           + (f" (pid {st['pid']}, {'keyword-only: '+st['reason'] if st['keyword_only'] else 'model '+str(st['model'])}, "
              f"{st['vectors']} vectors{', paused' if st.get('halted') else ''})" if st["up"] else ""), file=out)
     if st["up"]:
+        try:
+            with lucy_store.connect() as sdb:
+                act = activity(sdb)
+        except Exception:
+            act = {"dream": "unknown", "why": ""}
+        print(f"dreaming: {act['dream']}" + (f" ({act['why']})" if act["why"] else ""), file=out)
+        print(f"queue: {', '.join(st.get('queue') or ()) or 'empty'}", file=out)
         print(f"mind: {st.get('mind', 'unknown')}", file=out)
         h = st.get("hypotheses") or {}
         if h:
@@ -595,7 +635,7 @@ def run_cli(args, out=None):
             else:
                 print(f"  {name:<9} not run", file=out)
         for key, value in db.execute("SELECT key, value FROM meta WHERE key LIKE 'access.%'"):
-            print(f"  needs access to {key[len('access.'):]}", file=out)
+            print(f"  needs access to {key[len('access.'):]} ({ACCESS_PATH})", file=out)
     finally:
         db.close()
     return 0

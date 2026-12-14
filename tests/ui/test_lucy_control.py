@@ -1760,7 +1760,7 @@ def test_services_rows_task_runner_tasks_pause(monkeypatch):
     assert "not running" in runner and "no heartbeat" in runner and runner.rstrip().endswith("on")
     names = list(lucy_config.load(lucy_tasks.FILE))
     assert {"log_summary", "optimize"} <= set(names)
-    assert c.managed()[len(ctl.MANAGED):] == ("runner", *(f"task:{n}" for n in names), "pause", "ai")
+    assert c.managed()[len(ctl.MANAGED):c.managed().index("ai")+1] == ("runner", *(f"task:{n}" for n in names), "pause", "ai")
     row = line_with(c, " log_summary ")
     assert "event logs.batch" in row and "last never" in row and "today 0/200 calls" in row and row.rstrip().endswith("on")
     assert "demand optimize" in line_with(c, " optimize ")
@@ -1881,3 +1881,253 @@ def test_services_cursor_stays_on_its_row_when_the_list_changes(monkeypatch):
     with lucy_store.connect() as db:
         assert lucy_pause.state(db) is None
     assert not hasattr(ctl, "request_line")
+
+
+# ---- Plan 29 Task 13: Librarian, indexer, Mind and Thoughts rows in Services & Tasks; --mind show, --knowledge status
+import io
+import json as _json
+import lucytop.knowledge.librarian as lucy_librarian
+import lucytop.knowledge.library as lucy_library
+import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.recall as lucy_recall
+
+UP = {"up": True, "pid": 4711, "model": "all-MiniLM-L6-v2", "keyword_only": False, "reason": "", "vectors": 1234,
+      "first_pass": True, "halted": False, "mind": "running", "queue": [],
+      "hypotheses": {"count": 12, "max": 2000, "per_voice": {"lucy": 5, "luke": 7}, "max_per_voice": 1000, "retired": 3}}
+
+
+def librarian(monkeypatch, status=None):
+    """The librarian's socket status (bounded in production) replaced by a fixed answer."""
+    monkeypatch.setattr(lucy_librarian, "status", lambda wait=None: dict(status) if status else {"up": False})
+
+
+def knowledge_pane(monkeypatch, status=None):
+    librarian(monkeypatch, status)
+    return running_pane(monkeypatch)
+
+
+def reload(c):
+    """A fresh read of the rows: one already in flight (after an action) is swapped in first, then a new one."""
+    for _ in range(2):
+        c.due = 0.0; c.tick(); c.tick()
+
+
+def library(docs=(), passes=None, access=()):
+    with lucy_library.connect() as kdb:
+        with lucy_library.write(kdb):
+            for i, source in enumerate(docs):
+                kdb.execute("INSERT INTO docs(id, kind, source, ref, title) VALUES(?,?,?,?,?)", (f"{source}:{i}", "manual", source, "r", "t"))
+            for name, p in (passes or {}).items():
+                lucy_library.set_meta(kdb, f"pass.{name}", _json.dumps(p))
+            for folder in access:
+                lucy_library.set_meta(kdb, f"access.{folder}", "needed")
+
+
+def test_librarian_row_states(monkeypatch):
+    calls = []
+    real = lucy_settings.set_value
+    monkeypatch.setattr(lucy_settings, "set_value", lambda key, value: calls.append((key, value)) or real(key, value))
+    c = knowledge_pane(monkeypatch)
+    keys = c.managed()
+    assert keys[keys.index("ai")+1:keys.index("ai")+2] == ("librarian",) and keys[-2:] == ("mind", "thoughts")
+    row = line_with(c, "Librarian")
+    assert "not running" in row and "no heartbeat" in row and row.rstrip().endswith("on")
+    # Running: heartbeat, model, vectors, awake, queue; ▶ on its row.
+    with lucy_store.connect() as db:
+        lucy_store.beat(db, lucy_store.local_host(), 4711, "librarian")
+    monkeypatch.setattr(lucy_librarian, "status", lambda wait=None: dict(UP))
+    reload(c)
+    row = line_with(c, "Librarian")
+    assert "running" in row and "not running" not in row and "heartbeat" in row
+    assert "model all-MiniLM-L6-v2" in row and "1234 vectors" in row and "awake" in row and "queue 0" in row
+    to_row(c, "librarian")
+    assert line_with(c, "▶ ").lstrip("▶ ").startswith("Librarian")
+    # Dreaming: the newest dream.state and the step after it.
+    with lucy_store.connect() as db:
+        lucy_store.publish(db, "dream.state", "librarian", {"state": "dreaming"})
+        lucy_store.publish(db, "dream.step", "librarian", {"name": "coalesce", "result": "queued 3"})
+    reload(c)
+    assert "dreaming: coalesce" in line_with(c, "Librarian")
+    with lucy_store.connect() as db:
+        lucy_store.publish(db, "dream.state", "librarian", {"state": "waiting", "why": "cpu busy"})
+    reload(c)
+    assert "waiting for idle" in line_with(c, "Librarian")
+    # Indexing: the queue and the newest knowledge.progress of the indexer in hand.
+    monkeypatch.setattr(lucy_librarian, "status", lambda wait=None: dict(UP, queue=["manuals", "apps"]))
+    with lucy_store.connect() as db:
+        lucy_store.publish(db, "knowledge.progress", "librarian", {"indexer": "manuals", "done": 120, "total": 300})
+    reload(c)
+    row = line_with(c, "Librarian")
+    assert "queue 2" in row and "indexing manuals 120/300" in row
+    # Paused by F12.
+    monkeypatch.setattr(lucy_librarian, "status", lambda wait=None: dict(UP, halted=True, queue=["apps"]))
+    reload(c)
+    assert "paused" in line_with(c, "Librarian")
+    # o: knowledge.enabled through the settings path, after a ⚠ confirmation.
+    c.key("o")
+    assert c.confirm[0].startswith("⚠ Turn the librarian off?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
+    c.key("y"); c.tick()
+    assert calls[-1] == ("lucytop.yaml:knowledge.enabled", False) and "restart the collector" in c.message[0]
+    reload(c)
+    assert line_with(c, "Librarian").rstrip().endswith("off")
+    c.key("o"); c.key("n")
+    assert calls[-1] == ("lucytop.yaml:knowledge.enabled", False) and c.message[0] == "cancelled"
+    # A failed read stays on its own row.
+    monkeypatch.setattr(ctl, "knowledge_row", lambda: (_ for _ in ()).throw(OSError("disk gone")))
+    reload(c)
+    assert "unavailable: disk gone" in line_with(c, "Librarian")
+
+
+def test_librarian_row_keyword_only_reason(monkeypatch):
+    c = knowledge_pane(monkeypatch, dict(UP, model=None, keyword_only=True, reason="model files missing", vectors=0))
+    row = line_with(c, "Librarian")
+    assert "keyword only: model files missing" in row and "model all-MiniLM" not in row
+
+
+def test_access_needed_shown(monkeypatch):
+    library(access=("Documents", "Desktop"))
+    c = knowledge_pane(monkeypatch, UP)
+    lines = [t for t, s in c.render(80, 200)]
+    text = "\n".join(lines)
+    at = text.index("Librarian")
+    for folder in ("Desktop", "Documents"):
+        line = next(l for l in lines if f"needs access to {folder}" in l)
+        assert "System Settings › Privacy & Security › Files and Folders" in line and text.index(line) > at
+    # The access lines belong to the Librarian row: selecting it marks only its first line.
+    to_row(c, "librarian")
+    marked = [t for t, s in c.render(80, 200) if t.startswith("▶ ")]
+    assert len(marked) == 1 and "Librarian" in marked[0]
+
+
+def test_indexer_rows_run_now(monkeypatch):
+    now = time.time()
+    library(docs=("manuals", "manuals", "apps"),
+            passes={"manuals": {"at": now-120, "seen": 2, "changed": 1, "removed": 0, "errors": 1},
+                    "apps": {"at": now-30, "seen": 1, "changed": 0, "removed": 0, "errors": 0}})
+    c = knowledge_pane(monkeypatch, UP)
+    keys = c.managed()
+    names = [k[6:] for k in keys if k.startswith("index:")]
+    assert names == list(lucy_librarian.ORDER)
+    row = line_with(c, " manuals ")
+    assert "2 docs" in row and "last 2m ago" in row and "1 error" in row
+    assert "1 doc ·" in line_with(c, " apps ") and "0 errors" in line_with(c, " apps ")
+    assert "not run yet" in line_with(c, " filemap ")
+    # g on an indexer: knowledge.reindex {name}; g on the Librarian: every indexer.
+    to_row(c, "index:manuals")
+    c.key("g"); c.tick()
+    to_row(c, "librarian")
+    c.key("g"); c.tick()
+    with lucy_store.connect() as db:
+        got = [_json.loads(r[0]) for r in db.execute("SELECT payload FROM events WHERE topic='knowledge.reindex' ORDER BY id")]
+    assert got == [{"name": "manuals"}, {"name": None}] and "every indexer" in c.message[0]
+    # Not running: g says so and asks nothing.
+    monkeypatch.setattr(lucy_librarian, "status", lambda wait=None: {"up": False})
+    reload(c)
+    to_row(c, "index:apps")
+    c.key("g"); c.tick()
+    assert "not running" in c.message[0]
+    with lucy_store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM events WHERE topic='knowledge.reindex'").fetchone()[0] == 2
+
+
+def mind_file(now):
+    m = lucy_mind.Mind(clock=lambda: now)
+    try:
+        for i in range(3):
+            m.node(f"n{i}", "entity", f"thing {i}", now=now)
+        m.edge("n0", "n1", "runs", "collector", now=now)
+        m.edge("n1", "n2", "mentions", "lucy", now=now, confidence=.6, created_by="lucy", status="hypothesis")
+        m.db.executemany("INSERT INTO activation(voice,node,a,t,tag) VALUES(?,?,?,?,NULL)",
+                         [("lucy", "n0", .9, now), ("lucy", "n1", .5, now), ("luke", "n2", .7, now)])
+    finally:
+        m.close()
+
+
+def test_mind_row_counts(monkeypatch, leaf):
+    now = time.time()
+    mind_file(now)
+    with lucy_store.connect() as db:
+        lucy_store.publish(db, "mind.monologue", "lucy-claude", {"voice": "lucy", "text": "checking the disk"})
+        lucy_store.publish(db, "mind.monologue", "lucy-claude", {"voice": "luke", "text": "plan: clean caches"})
+        lucy_store.publish(db, "focus.lucy", "lucy-claude", {"voice": "lucy", "task": "t1", "text": "step 1"})
+    c = knowledge_pane(monkeypatch)   # librarian down: the hypotheses come from the mind file itself
+    c.which = ctl.shutil.which
+    row = line_with(c, "Mind ")
+    assert "3 nodes" in row and "2 edges" in row and "working set lucy 2, luke 1" in row and "monologue 2 today" in row
+    assert "hypotheses 1/2000" in row
+    # With the librarian up, its status's hypotheses value (design 32 §16: the count against the cap).
+    monkeypatch.setattr(lucy_librarian, "status", lambda wait=None: dict(UP))
+    reload(c)
+    assert "hypotheses 12/2000" in line_with(c, "Mind ")
+    # Enter: --mind show in leaf, view only.
+    to_row(c, "mind")
+    c.key("\n"); c.tick()
+    c.run_leaf_job(Screen())
+    run, = leaf.runs()
+    assert run["mode"] == 0o400 and "thing 0" in run["text"] and "lucy" in run["text"] and "luke" in run["text"]
+
+
+def test_mind_row_without_mind_file(monkeypatch):
+    c = knowledge_pane(monkeypatch)
+    assert "not started yet" in line_with(c, "Mind ")
+    assert not lucy_mind.path().exists()   # never created just to show it
+
+
+def test_thoughts_row_opens_the_stream(monkeypatch, leaf):
+    seen, real = [], ctl.subprocess.run
+
+    def fake_run(argv, **kw):
+        if "--thoughts" not in argv:
+            return real(argv, **kw)   # the fake leaf
+        seen.append((argv, kw))
+        return ctl.subprocess.CompletedProcess(argv, 0, "12:00:01 · lucy · disk is_a full · note\n", "")
+    c = knowledge_pane(monkeypatch)
+    c.which = ctl.shutil.which
+    monkeypatch.setattr(ctl.subprocess, "run", fake_run)
+    to_row(c, "thoughts")
+    assert "Enter" in line_with(c, "Thoughts")
+    c.key("\n"); c.tick()
+    c.run_leaf_job(Screen())
+    (argv, kw), = seen
+    assert argv[-3:] == ["--thoughts", "--since", "24h"] and kw["timeout"] and kw["stdin"] == ctl.subprocess.DEVNULL
+    run, = leaf.runs()
+    assert run["mode"] == 0o400 and "disk is_a full" in run["text"]
+    # A build without the stream (the flag unknown): said plainly, no leaf.
+    monkeypatch.setattr(ctl.subprocess, "run", lambda argv, **kw: ctl.subprocess.CompletedProcess(
+        argv, 2, "", "lucytop.py: error: unrecognized arguments: --thoughts") if "--thoughts" in argv else real(argv, **kw))
+    c.key("\n"); c.tick()
+    assert c.leaf_job is None and "not available" in c.message[0]
+
+
+def test_cli_mind_show_and_status(monkeypatch):
+    # --mind is parsed beside --knowledge.
+    import argparse
+    parser = argparse.ArgumentParser()
+    lucy_recall.add_flags(parser)
+    args = parser.parse_args(["--mind", "show", "lucy"])
+    assert lucy_recall.wanted(args) and args.mind == ["show", "lucy"]
+    # No mind yet: says so, creates nothing.
+    out = io.StringIO()
+    assert lucy_mind.run_cli(["show"], out) == 0 and "not started yet" in out.getvalue() and not lucy_mind.path().exists()
+    now = time.time()
+    mind_file(now)
+    with lucy_store.connect() as db:
+        lucy_store.publish(db, "mind.monologue", "lucy-claude", {"voice": "lucy", "text": "checking the disk"})
+    out = io.StringIO()
+    assert lucy_recall.run_cli(args, out) == 0
+    text = out.getvalue()
+    assert "3 nodes" in text and "2 edges" in text and "hypotheses 1 of 2000" in text and "monologue 1 today" in text
+    assert "lucy · working set 2 of 40" in text and "thing 0" in text and "luke · working set" not in text
+    out = io.StringIO()
+    assert lucy_mind.run_cli(["show"], out) == 0 and "luke" in out.getvalue() and "thing 2" in out.getvalue()
+    out = io.StringIO()
+    assert lucy_mind.run_cli(["show", "bob"], out) == 2
+    # --knowledge status: the same dream state and queue the Librarian row shows.
+    monkeypatch.setattr(lucy_librarian, "status", lambda wait=None: dict(UP, queue=["apps"]))
+    with lucy_store.connect() as db:
+        lucy_store.publish(db, "dream.state", "librarian", {"state": "waiting", "why": "owner active"})
+    library(access=("Documents",))
+    out = io.StringIO()
+    assert lucy_librarian.run_cli(["status"], out) == 0
+    text = out.getvalue()
+    assert "dreaming: waiting for idle" in text and "queue: apps" in text and "needs access to Documents" in text
