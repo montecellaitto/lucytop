@@ -16,10 +16,12 @@ decides what goes through it, and only after a passed trial.
   one selfmod.max_step of it, or a prompt text (masked). It starts a trial; nothing is applied (I21).
 - prompt_for()/note_run(): the task runner routes a run of a knowledge task to the candidate on selfmod.trial_share of runs
   by a stable hash of its id and records which variant ran (a prompt trial swaps that prompt's text in its runs; a tunable
-  trial is judged on the probes and the guard measures, its runs tagged).
-- decide(trial): promotes (selfmod.apply) only when all hold: at least selfmod.trial_min candidate runs over
+  trial's runs are only tagged: it cannot run live, so a passed one becomes an owner draft, never self-applied).
+- decide(trial): promotes a PROMPT candidate (selfmod.apply) only when all hold: at least selfmod.trial_min candidate runs over
   selfmod.trial_kinds task kinds, at least selfmod.trial_days days, probes better by selfmod.margin, no guard measure worse
   (by more than selfmod.rollback_margin), selfmod.cooldown_days since the last promotion and under selfmod.max_per_week.
+  A TUNABLE candidate that passes is never self-applied (it never ran live during its trial): it becomes the owner's
+  draft (lucy_drafts, an ordinary draft Decision) carrying its numbers.
   Otherwise the candidate is discarded with its numbers (event selfmod.discarded; a trial short of runs waits up to
   selfmod.trial_max_days).
 - watch(): for selfmod.watch_runs knowledge runs after a promotion, a probe drop or a guard drop past
@@ -439,7 +441,8 @@ def _last(db, op, payload):
 
 
 def decide(trial, now=None, search=None, db=None):
-    """("waiting" | "promoted" | "discarded", numbers) for the trial in progress (see the module doc)."""
+    """("waiting" | "promoted" | "drafted" | "discarded", numbers) for the trial in progress (see the module doc). A passed
+    prompt trial is promoted (selfmod.apply); a passed tunable trial becomes an owner draft (lucy_drafts), never applied."""
     if db is None:
         with lucy_store.connect() as own:
             return decide(trial, now, search, own)
@@ -484,6 +487,23 @@ def decide(trial, now=None, search=None, db=None):
             why = f"weekly cap: {n} promotions in 7 days"
     if why is None and not lucy_selfmod.enabled():
         why = "frozen"
+    if why is None and trial["kind"] == "tunable":
+        # A tunable candidate never ran live during its trial (no per-run overlay): it is never self-applied on evidence
+        # it did not produce. It becomes the owner's draft (an ordinary draft Decision) carrying its numbers.
+        import lucytop.lucy.drafts as lucy_drafts
+        try:
+            draft = lucy_drafts.create("setting", f"lucytop.yaml:{trial['name']}", json.dumps(trial["candidate"]),
+                                       f"self-modification trial {trial['id']}: {trial['name']} {trial.get('current')} -> "
+                                       f"{trial['candidate']}; probes {numbers.get('probe_base')} -> {numbers.get('probe')}, "
+                                       f"{numbers['candidate_runs']} candidate runs over {numbers['kinds']} kinds, "
+                                       f"{numbers['days']} days", source="selfmod-trial")
+        except ValueError as exc:
+            why = f"not drafted: {exc}"
+        else:
+            with db:
+                _put(db, TRIAL, None)
+                _last(db, "drafted", {**numbers, "draft": draft.id})
+            return "drafted", {**numbers, "draft": draft.id}
     if why is None:
         try:
             version = lucy_selfmod.apply(trial["name"], trial["candidate"], {"trial": trial["id"], **numbers})
@@ -569,7 +589,8 @@ def _review(now, search):
         if t is not None:
             verdict, numbers = decide(t, now, search, db)
             return None if verdict == "waiting" else f"selfmod {verdict} {t['name']}"+(
-                f": {numbers['why']}" if numbers.get("why") else f" v{numbers.get('version')}")
+                f": {numbers['why']}" if numbers.get("why") else f" draft {numbers['draft']}" if numbers.get("draft")
+                else f" v{numbers.get('version')}")
         if state == "watching" or not lucy_selfmod.enabled() or lucy_pause.blocks(db, "task") \
                 or TASK not in lucy_tasks.definitions():
             return None

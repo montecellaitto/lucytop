@@ -159,6 +159,17 @@ start and on every resize, so this should be rare.
    saved as a draft; the owner approves or rejects it in Decisions (F8, section 0). `drafts()` lists the open ones. A draft
    whose target changed since is refused at apply ("Changed since this draft"): propose again from the new text.
 
+### Self-modification: see, revert, freeze (owner doors only)
+1. `python3 lucytop.py --selfmod status` (or F8, 6, the Self-modification row): enabled or FROZEN, the trial in progress
+   with its numbers, the last promotion, draft, discard or rollback. `--selfmod versions [NAME]` lists every self-applied
+   version with its diff. Cost: cheap (store reads).
+2. Only a PROMPT candidate (it runs live on `selfmod.trial_share` of the knowledge runs) is self-applied after a passed
+   trial. A TUNABLE candidate never runs live, so a passed one is never self-applied: it arrives as an ordinary `draft`
+   Decision (F8, 0) carrying its numbers, for the owner to approve or reject.
+3. Revert, restore and unfreeze are the owner's alone: `--selfmod revert NAME V`, `restore LABEL`, `unfreeze`, or in
+   Control `r`, `c`, `o` (each behind the ⚠). No voice, task or chain can reach them, and `dashboard_confirm` refuses a
+   self-modification question: tell the owner the exact command instead.
+
 ### Tune a prompt or setting (Luke, key CC, or Lucy)
 1. current("prompt", name), current("setting", "<file>:<dotted.path>") or current("file", "lucytop.yaml") for the
    effective text, the commander's override included (read-only, masked). read_pane("prompts")/("settings") (the

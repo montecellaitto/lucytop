@@ -2208,7 +2208,7 @@ def test_inv_19_two_spaces(seq):
 import lucytop.knowledge.trial as lucy_trial   # noqa: E402
 
 PROBE = {"kind": "recall", "query": "nginx restarts", "expect": "memory:probe", "ref": "probe"}
-OPS["trial"] = st.tuples(st.just("trial"), st.sampled_from(tuple(lucy_selfmod.TUNABLES)[:6]),
+OPS["trial"] = st.tuples(st.just("trial"), st.sampled_from(tuple(lucy_selfmod.TUNABLES)[:6]+("memory_propose", "memory_coalesce")),
                          st.sampled_from((-1.0, 0.5, 1.0, 2.0)), st.booleans())
 OPS["watch"] = st.tuples(st.just("watch"), st.booleans())
 
@@ -2218,49 +2218,56 @@ def _probe_search(rank):
 
 
 def _world_trial(self, name, share, better):
-    """A trial of a tunable candidate share x max_step away, four days old with enough runs over two kinds, decided with
-    probes that are (better) or are not better than its base: promoted only when better, inside the step and not held by
-    the cooldown or the weekly cap; anything else leaves Θ unchanged."""
+    """A trial four days old with enough runs over two kinds, decided with probes that are (better) or are not better
+    than its base. A prompt candidate (it ran live on trial_share of runs) is promoted only when better and not held by
+    the cooldown or the weekly cap; a tunable candidate (share x max_step away; it never ran live) is never self-applied:
+    when it passes it becomes the owner's draft. Anything not promoted leaves Θ unchanged."""
     self._selfmod_home()
     lucy_config.reset()
     before, now = self.theta(), __import__("time").time()
     prior = lucy_selfmod._override(name)
-    lo, hi = lucy_selfmod.TUNABLES[name]
-    value = round(before[0][name] + share*lucy_selfmod.step_share()*(hi-lo), 6)
+    prompt = name in lucy_selfmod.PROMPTS
+    if prompt:
+        value = lucy_config.prompt_layers(name)["effective"] + f"\nnote {share}"
+    else:
+        lo, hi = lucy_selfmod.TUNABLES[name]
+        value = round(before[0][name] + share*lucy_selfmod.step_share()*(hi-lo), 6)
     runs = [{"id": f"r{i}", "task": ("memory_propose", "mind_reflect")[i % 2], "variant": "candidate", "ok": True,
              "invalid": False, "cited": False} for i in range(int(lucy_config.get("selfmod.trial_min"))+2)]
-    trial = {"id": f"t{now}", "name": name, "kind": "tunable", "candidate": value, "current": before[0][name],
-             "started": now-4*86400, "probe_base": 0.5, "measures": {}, "runs": runs}
+    trial = {"id": f"t{now}", "name": name, "kind": "prompt" if prompt else "tunable", "candidate": value,
+             "current": None if prompt else before[0][name], "started": now-4*86400, "probe_base": 0.5, "measures": {},
+             "runs": runs}
     with lucy_store.connect() as db, db:
         lucy_trial._put(db, lucy_trial.TRIAL, trial)
         lucy_trial._put(db, lucy_trial.PROBES, {"at": now, "items": [PROBE]})
     verdict, numbers = lucy_trial.decide(trial, now, _probe_search(1 if better else 2))
     if verdict == "promoted":
-        assert better and abs(share) <= 1 and lo <= value <= hi
-        assert lucy_selfmod.read(name) == pytest.approx(value)
-        self.watched = (name, numbers["version"], (before[0][name], prior))
+        assert better and prompt
+        assert lucy_config.prompt_layers(name)["effective"] == value
+        self.watched = (name, numbers["version"], prior)
         event("trial promoted")
     else:
-        assert verdict == "discarded" and self.theta() == before
-        event("trial discarded: " + str(numbers.get("why", ""))[:20])
+        assert verdict in ("discarded", "drafted") and self.theta() == before
+        assert verdict == "discarded" or (better and not prompt)
+        event(f"trial {verdict}: " + str(numbers.get("why", ""))[:20])
     with lucy_store.connect() as db:
         assert lucy_trial.current(db) is None
     return verdict
 
 
 def _world_watch(self, drop):
-    """The watch after a promotion: a probe drop past rollback_margin rolls it back to the exact prior Θ (↺ recorded),
-    unless the name changed since (then it is left as it is and the watch ends)."""
+    """The watch after a promotion: a probe drop past rollback_margin rolls it back to the exact prior override (↺
+    recorded), unless the name changed since (then it is left as it is and the watch ends)."""
     got = getattr(self, "watched", None)
     if got is None:
         return None
-    name, version, before = got
+    name, version, prior = got
     state, _numbers = lucy_trial.watch(None, _probe_search(2 if drop else 1))
     if drop and state == "over":   # changed since the promotion (another self-applied change, a revert or a restore)
         assert "not rolled back" in _numbers["why"]
         event("watch: changed since, not rolled back")
     elif drop:   # that name back exactly (other names may have moved since, by their own versions)
-        assert state == "rolled back" and (lucy_selfmod.read(name), lucy_selfmod._override(name)) == before
+        assert state == "rolled back" and lucy_selfmod._override(name) == prior
         newest = lucy_selfmod.versions(name)[-1]
         assert newest["op"] == "rollback" and newest["reverts"] == version
         event("watch rolled back")

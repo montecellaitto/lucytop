@@ -42,9 +42,18 @@ def runs(n=8, kinds=("memory_propose", "mind_reflect"), variant="candidate", ok=
              "cited": False} for i in range(n)]
 
 
-def start(now, age_days=4, base=0.5, value=None, the_runs=None, measures=None):
-    t = {"id": f"t{now}", "name": NAME, "kind": "tunable", "candidate": candidate() if value is None else value,
-         "current": lucy_selfmod.read(NAME), "started": now-age_days*DAY, "probe_base": base, "measures": measures or {},
+PNAME = "memory_propose"   # a prompt candidate runs live on trial_share of runs: it may be self-applied after a passed trial
+
+
+def ptext(extra="Keep each memory to one sentence."):
+    return lucy_config.prompt_layers(PNAME)["effective"] + "\n" + extra
+
+
+def start(now, age_days=4, base=0.5, value=None, the_runs=None, measures=None, prompt=None):
+    """A trial in progress: a tunable candidate (NAME), or with prompt a prompt candidate (PNAME, that text)."""
+    t = {"id": f"t{now}", "name": PNAME if prompt else NAME, "kind": "prompt" if prompt else "tunable",
+         "candidate": prompt or (candidate() if value is None else value),
+         "current": None if prompt else lucy_selfmod.read(NAME), "started": now-age_days*DAY, "probe_base": base, "measures": measures or {},
          "runs": runs() if the_runs is None else the_runs}
     with lucy_store.connect() as db, db:
         lucy_trial._put(db, lucy_trial.TRIAL, t)
@@ -52,8 +61,8 @@ def start(now, age_days=4, base=0.5, value=None, the_runs=None, measures=None):
     return t
 
 
-def promotions():
-    return [v for v in lucy_selfmod.versions(NAME) if v["op"] == "promote"]
+def promotions(name=NAME):
+    return [v for v in lucy_selfmod.versions(name) if v["op"] == "promote"]
 
 
 def test_run_tasks_are_the_scope_prompts():
@@ -79,11 +88,12 @@ def test_trial_rejects_probe_regression():
         assert lucy_trial.current(db) is None
         assert lucy_trial._meta(db, lucy_trial.LAST)["op"] == "discarded"
         assert db.execute("SELECT COUNT(*) FROM events WHERE topic='selfmod.discarded'").fetchone()[0] == 1
-    # the same trial with better probes is promoted through selfmod.apply
-    t = start(now, base=0.5)
+    # a prompt candidate with better probes is promoted through selfmod.apply
+    text = ptext()
+    t = start(now, base=0.5, prompt=text)
     verdict, numbers = lucy_trial.decide(t, now, search(1))
-    assert verdict == "promoted" and lucy_selfmod.read(NAME) == pytest.approx(t["candidate"])
-    assert promotions()[-1]["evidence"]["probe"] == 1.0
+    assert verdict == "promoted" and lucy_config.prompt_layers(PNAME)["effective"] == text
+    assert promotions(PNAME)[-1]["evidence"]["probe"] == 1.0
 
 
 def test_nothing_promoted_before_trial_days():
@@ -106,20 +116,20 @@ def test_nothing_promoted_before_trial_days():
 
 def test_cooldown_and_weekly_cap(settings):
     now = time.time()
-    assert lucy_trial.decide(start(now), now, search(1))[0] == "promoted"
-    second = start(now, value=round(candidate(), 6))
-    verdict, numbers = lucy_trial.decide(second, now, search(1))
-    assert verdict == "discarded" and "cooldown" in numbers["why"] and len(promotions()) == 1
+    assert lucy_trial.decide(start(now, prompt=ptext("One.")), now, search(1))[0] == "promoted"
+    verdict, numbers = lucy_trial.decide(start(now, prompt=ptext("Two.")), now, search(1))
+    assert verdict == "discarded" and "cooldown" in numbers["why"] and len(promotions(PNAME)) == 1
     settings(selfmod__cooldown_days=0, selfmod__max_per_week=1)
-    verdict, numbers = lucy_trial.decide(start(now), now, search(1))
-    assert verdict == "discarded" and "weekly cap" in numbers["why"] and len(promotions()) == 1
+    verdict, numbers = lucy_trial.decide(start(now, prompt=ptext("Three.")), now, search(1))
+    assert verdict == "discarded" and "weekly cap" in numbers["why"] and len(promotions(PNAME)) == 1
     settings(selfmod__max_per_week=2)
-    assert lucy_trial.decide(start(now), now, search(1))[0] == "promoted" and len(promotions()) == 2
+    assert lucy_trial.decide(start(now, prompt=ptext("Four.")), now, search(1))[0] == "promoted"
+    assert len(promotions(PNAME)) == 2
     # frozen: nothing is promoted
     settings(selfmod__max_per_week=5)
     lucy_selfmod.freeze()
-    verdict, numbers = lucy_trial.decide(start(now, value=round(candidate(-1), 6)), now, search(1))
-    assert verdict == "discarded" and numbers["why"] == "frozen" and len(promotions()) == 2
+    verdict, numbers = lucy_trial.decide(start(now, prompt=ptext("Five.")), now, search(1))
+    assert verdict == "discarded" and numbers["why"] == "frozen" and len(promotions(PNAME)) == 2
 
 
 def test_guard_measure_worse_discards():
@@ -131,30 +141,57 @@ def test_guard_measure_worse_discards():
 
 def test_auto_rollback_on_drift():
     now = time.time()
-    prior = lucy_selfmod._override(NAME)
-    verdict, numbers = lucy_trial.decide(start(now), now, search(1))
+    prior = lucy_selfmod._override(PNAME)
+    verdict, numbers = lucy_trial.decide(start(now, prompt=ptext()), now, search(1))
     assert verdict == "promoted"
     with lucy_store.connect() as db:
         w = lucy_trial._meta(db, lucy_trial.WATCH)
-    assert w["name"] == NAME and w["probe"] == 1.0
+    assert w["name"] == PNAME and w["probe"] == 1.0
     assert lucy_trial.watch(now, search(1))[0] == "watching"
     state, numbers = lucy_trial.watch(now, search(2))   # 1.0 -> 0.5: past rollback_margin
     assert state == "rolled back" and "probes dropped" in numbers["why"]
-    assert lucy_selfmod._override(NAME) == prior   # the exact prior value (I21)
-    newest = lucy_selfmod.versions(NAME)[-1]
+    assert lucy_selfmod._override(PNAME) == prior   # the exact prior value (I21)
+    newest = lucy_selfmod.versions(PNAME)[-1]
     assert newest["op"] == "rollback" and newest["reverts"] == numbers["version"] and newest["evidence"]["probe"] == 0.5
     with lucy_store.connect() as db:
         act = db.execute("SELECT kind, title, decided_by FROM actions ORDER BY id DESC LIMIT 1").fetchone()
-        assert tuple(act) == ("rollback", f"↺ rolled back {NAME} to before v{numbers['version']} (v{newest['version']})",
+        assert tuple(act) == ("rollback", f"↺ rolled back {PNAME} to before v{numbers['version']} (v{newest['version']})",
                               "selfmod")
         assert lucy_trial._meta(db, lucy_trial.WATCH) is None
         assert lucy_trial._meta(db, lucy_trial.LAST)["op"] == "rolled_back"
     # a promotion the owner changed since is never rolled back over the owner's value
-    assert lucy_trial.decide(start(now+3*DAY), now+3*DAY, search(1))[0] == "promoted"
+    assert lucy_trial.decide(start(now+3*DAY, prompt=ptext("Again.")), now+3*DAY, search(1))[0] == "promoted"
     import lucytop.lucy.settings as lucy_settings
-    lucy_settings.set_value(f"lucytop.yaml:{NAME}", 0.7)
+    owners = ptext("The owner's own words.")
+    lucy_settings.set_prompt(PNAME, owners)
     state, numbers = lucy_trial.watch(now, search(2))
-    assert state == "over" and "not rolled back" in numbers["why"] and lucy_selfmod.read(NAME) == 0.7
+    assert state == "over" and "not rolled back" in numbers["why"]
+    assert lucy_config.prompt_layers(PNAME)["effective"] == owners
+
+
+def test_tunable_candidate_becomes_a_draft():
+    """A tunable candidate never ran live during its trial: with every measure passing it becomes the owner's draft
+    Decision carrying its numbers, and selfmod never applies it."""
+    import lucytop.lucy.drafts as lucy_drafts
+    now = time.time()
+    before, override = lucy_selfmod.read(NAME), lucy_selfmod._override(NAME)
+    t = start(now, base=0.5)
+    verdict, numbers = lucy_trial.decide(t, now, search(1))
+    assert verdict == "drafted" and numbers["probe"] == 1.0 and numbers["candidate_runs"] == 8
+    assert lucy_selfmod.read(NAME) == before and lucy_selfmod._override(NAME) == override
+    assert lucy_selfmod.versions(NAME) == [] and promotions() == []
+    d = lucy_drafts.load(numbers["draft"])
+    assert (d.kind, d.target) == ("setting", f"lucytop.yaml:{NAME}") and float(d.text) == pytest.approx(t["candidate"])
+    assert "probes 0.5 -> 1.0" in d.why and "8 candidate runs" in d.why
+    with lucy_store.connect() as db:
+        act = db.execute("SELECT kind, state, title, payload FROM actions WHERE kind='draft' ORDER BY id DESC LIMIT 1").fetchone()
+        assert act["state"] == "proposed" and NAME in act["title"] + act["payload"]
+        assert lucy_trial._meta(db, lucy_trial.WATCH) is None and lucy_trial.current(db) is None
+        last = lucy_trial._meta(db, lucy_trial.LAST)
+        assert last["op"] == "drafted" and last["draft"] == numbers["draft"] and last["probe"] == 1.0
+        assert not db.execute("SELECT 1 FROM actions WHERE decided_by='selfmod'").fetchone()
+    lucy_drafts.apply(d.id)   # the owner's yes applies it as an ordinary setting (no selfmod version)
+    assert lucy_selfmod.read(NAME) == pytest.approx(t["candidate"]) and lucy_selfmod.versions(NAME) == []
 
 
 def test_rollback_only_of_the_active_promotion():
@@ -350,7 +387,7 @@ def test_review_stops_between_probes(monkeypatch):
     assert len(asked) == 1 and promotions() == []
     with lucy_store.connect() as db:
         assert lucy_trial.current(db)["id"] == t["id"]
-    assert lucy_trial.review(now, search(1)).startswith("selfmod promoted")
+    assert lucy_trial.review(now, search(1)).startswith("selfmod drafted")   # a tunable: the owner's draft
 
 
 # The CLI (plan 35 T12): an owner door, by "cli" --------------------------------------------------------------------------
