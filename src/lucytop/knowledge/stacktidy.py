@@ -245,7 +245,7 @@ def archive_folded(fold, keep, draft_id, door):
     archive (a move, never a delete), journaled and published (stack.archive). Returns the archived path."""
     import lucytop.knowledge.grammar as lucy_grammar
     import lucytop.knowledge.selfmod as lucy_selfmod
-    if door not in lucy_selfmod.OWNER_DOORS:
+    if door not in lucy_selfmod.OWNER_DOORS+("lazy",):   # lazy: the owner approving at the Lazy Terminal
         raise lucy_stacks.Refused(f"only the owner archives a folded page, not {door!r}")
     dest = lucy_stacks.archive(fold, author=lucy_stacks.OWNER,
                                why=f"folded into {lucy_stacks.ref(keep)} (approved draft {draft_id})")

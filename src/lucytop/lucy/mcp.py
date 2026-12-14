@@ -419,7 +419,10 @@ def read_pane(key: str, lines: int = 0):
             if tile:
                 done, got = _bounded(lambda: render_tile(name), READ_WAIT*2)
                 return "\n".join(got[:n]) if done else "Error: store read timed out"
-        text = tmux("capture-pane", "-p", "-J", "-t", _any_pane(key), "-S", f"-{n}")
+        pane = _any_pane(key)
+        if key == "leaf" and tmux("show-options", "-pqv", "-t", pane, "@lucy_leaf_local").strip():   # fails closed: a read error is an Error
+            return "Error: the leaf shows a Stacks page kept local (people/ or not in stacks.cloud_kinds): it never goes to a cloud model"
+        text = tmux("capture-pane", "-p", "-J", "-t", pane, "-S", f"-{n}")
         if _stacks().fenced(text):   # a Stacks page kept local, open in the leaf (Control 9): never to a cloud voice
             return "Error: this pane shows a Stacks page kept local (people/ or not in stacks.cloud_kinds): it never goes to a cloud model"
         return text

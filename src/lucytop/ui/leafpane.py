@@ -19,6 +19,7 @@ import threading
 import lucytop.core.config as lucy_config
 
 OPTION = "@lucy_ctl_leaf"
+LOCAL = "@lucy_leaf_local"   # set on the leaf pane while it shows a Stacks page kept local; read_pane("leaf") refuses
 
 
 def _tmux(*args, timeout=3):
@@ -45,6 +46,20 @@ def edit_command(path, which=shutil.which, env=None):
     env = os.environ if env is None else env
     editor = env.get("EDITOR") or str(lucy_config.get("ui.control.editor") or "nano")
     return [*shlex.split(editor), str(path)]
+
+
+def _local(argv):
+    """True when the document the argv shows (its last word, a file) carries the Stacks local-only mark; an unreadable
+    document counts as local (fail closed). A live view (no file) is not a document."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    path = str(argv[-1]) if argv else ""
+    if not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "rb") as handle:
+            return lucy_stacks.fenced(handle.read())
+    except OSError:
+        return True
 
 
 class Live:
@@ -133,7 +148,13 @@ class Leaf:
 
     def respawn(self, argv):
         try:
-            self.tmux("respawn-pane", "-k", "-t", self.pane(), *argv, timeout=_wait())
+            pane = self.pane()
+            local = _local(argv)
+            if local:   # flagged before the page shows, so a scrolled leaf with no mark line in view still refuses
+                self.tmux("set-option", "-p", "-t", pane, LOCAL, "1", timeout=_wait())
+            self.tmux("respawn-pane", "-k", "-t", pane, *argv, timeout=_wait())
+            if not local:
+                self.tmux("set-option", "-pu", "-t", pane, LOCAL, timeout=_wait())
         except (LookupError, RuntimeError):   # no leaf pane, or a stale @lucy_ctl_leaf: repaired in the background
             self.repair()
             raise

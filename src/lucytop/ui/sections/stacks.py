@@ -430,7 +430,20 @@ def change_view(row):
         diff = git.show(row["sha"], path)
     except Exception as exc:
         diff = f"(the diff could not be read: {exc})"
-    return head+control.fenced("diff", diff)
+    if not any(_change_local(p) for p in row["paths"] or [row["rel"]]):
+        return head+control.fenced("diff", diff)
+    st = _st()
+    return (f"> {st.LOCAL_MARK} kept local: this change touches a page that never goes to a cloud model\n\n"+head
+            +control.fenced("diff", diff)+f"\n> {st.LOCAL_MARK}\n")
+
+
+def _change_local(path):
+    """True when a changed path is kept local: not cloud_ok, or its meta can't be read (archived, gone): fail closed."""
+    st = _st()
+    try:
+        return not st.cloud_ok(path, st.read(path).meta)
+    except Exception:
+        return True
 
 
 def kind_view(kind, pages):

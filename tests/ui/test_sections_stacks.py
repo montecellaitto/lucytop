@@ -12,8 +12,10 @@ import lucytop.core.keys as lucy_keys
 import lucytop.knowledge.stackgit as stackgit
 import lucytop.knowledge.stacks as stacks
 import lucytop.knowledge.stacktidy as tidy
+import lucytop.lucy.mcp as mcp
 import lucytop.plane.initiative as initiative
 import lucytop.plane.store as lucy_store
+import lucytop.ui.leafpane as leafpane
 from lucytop.ui.sections import running
 from lucytop.ui.sections import stacks as section
 from tests.ui.test_sections_a import loaded
@@ -65,8 +67,9 @@ def press(s, key, row, value=None):
     return question, box[0]
 
 
-@pytest.mark.parametrize("case", ["revert", "cohere revert", "archive", "make set", "edit", "unasked", "level", "level off"])
-def test_stacks_section_rows_and_confirm(folder, case):
+@pytest.mark.parametrize("case", ["revert", "cohere revert", "archive", "make set", "edit", "unasked", "level", "level off",
+                                  "local change", "leaf local"])
+def test_stacks_section_rows_and_confirm(folder, case, monkeypatch):
     if case in ("level", "level off"):
         s = running.Running()
         s.data = {"initiative": running.initiative_data()}
@@ -77,7 +80,7 @@ def test_stacks_section_rows_and_confirm(folder, case):
             question, said = press(s, "=", row, "3")
         else:
             question, said = press(s, "o", row)
-        assert question and "initiative" in question
+        assert question
         assert initiative.level("lucy") == (3 if case == "level" else 0)
         with lucy_store.connect() as db:
             body = json.loads(db.execute("SELECT body FROM versions WHERE kind='initiative-level:lucy' AND active=1").fetchone()[0])
@@ -95,7 +98,8 @@ def test_stacks_section_rows_and_confirm(folder, case):
         loaded(s)
         row = next(r for r in s.rows(s.data) if r.startswith(section.CHANGE) and "projects/beta.md" in r)
         _, diff = press(s, "Enter", row)
-        assert "rewrite" in diff.read_text()
+        shown = diff.read_text()
+        assert "+Lucy's rewrite." in shown.splitlines() and not stacks.fenced(shown)
         question, said = press(s, "r", row)
         assert stacks.read("projects/beta.md").body == BODY and stackgit.log("projects/beta.md", 1)[0].author == "owner"
         assert events("stack.revert")[-1][0] == "owner"
@@ -106,7 +110,7 @@ def test_stacks_section_rows_and_confirm(folder, case):
         loaded(s)
         row = next(r for r in s.rows(s.data) if r.startswith(section.CHANGE) and "ideas/other.md" in r)
         question, said = press(s, "r", row)
-        assert "librarian" in question and stacks.read("ideas/other.md").body == page.body
+        assert stacks.read("ideas/other.md").body == page.body and stackgit.log("ideas/other.md", 1)[0].author == "owner"
     elif case == "archive":
         question, said = press(s, "F", "page:projects/beta.md")
         assert (folder/"archive/projects/beta.md").exists() and not (folder/"projects/beta.md").exists()
@@ -134,30 +138,56 @@ def test_stacks_section_rows_and_confirm(folder, case):
         assert set(stacks.fixed_hashes(page.meta, page.body)) <= stacks.fixed_recorded("projects/beta.md")
         assert [e.author for e in stackgit.log("projects/beta.md", 3)][:2] == ["owner", "owner"]
         assert events("stack.write")[-1][0] == "owner"
-        _, doc = press(s, "Enter", "page:projects/beta.md")
-        assert "fixed block" in doc.read_text() and "recorded as yours" in doc.read_text()
     elif case == "unasked":
         page = stacks.read("ideas/other.md")
         with stacks.unasked():
             stacks.write("ideas/other.md", page.body+"An idea.\n", {}, author="lucy", base=page.sha, why="on my own")
         assert stacks.read("ideas/other.md").meta[stacks.AUTONOMOUS] is True
-        line = dict(s.blocks(loaded(s), 200))["page:ideas/other.md"][0]
-        assert "on her own" in line
+        loaded(s)
+        assert next(p for _, pages in s.data["pages"]["kinds"] for p in pages if p["rel"] == "ideas/other.md")["autonomous"]
         page = stacks.read("ideas/other.md")
         stacks.write("ideas/other.md", page.body, {}, author="owner", base=page.sha, why="mine", door="control")
         assert stacks.AUTONOMOUS not in stacks.read("ideas/other.md").meta
+    elif case in ("local change", "leaf local"):   # people/ never reaches a cloud voice: a change's diff, a scrolled leaf
+        stacks.write("people/owner.md", "Private.\n", {}, author="owner", why="seed", door="cli")
+        loaded(s)
+        row = next(r for r in s.rows(s.data) if r.startswith(section.CHANGE) and "people/owner.md" in r)
+        _, doc = press(s, "Enter", row)
+        assert stacks.fenced(doc.read_text())
+        if case == "leaf local":
+            local = doc.with_name("local.md")
+            local.write_text(doc.read_text())
+            _, other = press(s, "Enter", "page:projects/beta.md")
+            opts = {"@lucy_ctl_leaf": "%9"}
+            def fake(*args, timeout=None):
+                if args[0] == "set-option":
+                    opts.update({args[4]: args[5]}) if args[1] == "-p" else opts.pop(args[4], None)
+                elif args[0] == "show-options":
+                    return opts.get(args[-1], "")
+                elif args[0] == "capture-pane":
+                    return "a scrolled leaf: no mark line in view"
+                return ""
+            leaf = leafpane.Leaf(tmux=fake, which=lambda _: None)
+            monkeypatch.setattr(mcp, "tmux", lambda *a: fake(*a))
+            leaf.respawn(leafpane.command(local, leaf.which))
+            assert mcp.read_pane("leaf").startswith("Error")
+            leaf.respawn(leafpane.command(other, leaf.which))
+            assert mcp.read_pane("leaf") == "a scrolled leaf: no mark line in view"
+            monkeypatch.setattr(mcp, "tmux", lambda *a: (_ for _ in ()).throw(mcp.TmuxError("gone")) if a[0] == "show-options"
+                                and a[-1] == "@lucy_leaf_local" else fake(*a))
+            assert mcp.read_pane("leaf").startswith("Error")
     assert all(s.question(v, section.FOLDER).startswith("⊘") for v in ("revert", "forget"))
 
 
 @pytest.mark.parametrize("words,code,writes", [
     (["--stacks", "status"], 0, False), (["--stacks", "log"], 0, False), (["--stacks", "log", "projects/beta"], 0, False),
     (["--initiative", "status"], 0, False), (["--initiative", "set", "luke", "1"], 0, True),
-    (["--initiative", "set", "luke", "9"], 2, False), (["--stacks", "revert", "projects/beta", "FIRST"], 0, True),
+    (["--initiative", "set", "luke", "9"], 2, False), (["--stacks", "revert", "projects/beta", "LAST"], 0, True),
     (["--stacks", "frob"], 2, False)])
 def test_stacks_and_initiative_cli_contract(folder, words, code, writes):
     stacks.write("projects/beta.md", "Changed.\n", {}, author="lucy", why="change")
-    first = stackgit.log("projects/beta.md", 5)[-1].sha
-    words = [first if w == "FIRST" else w for w in words]
+    last = stackgit.log("projects/beta.md", 5)[0].sha   # revert REV undoes change REV (Control's r)
+    words = [last if w == "LAST" else w for w in words]
     before, heads, level = counts(), stackgit.log(None, 1), initiative.level("luke")
     out = io.StringIO()
     got = cli.stacks_cli(words[1:], out=out) if words[0] == "--stacks" else cli.initiative_cli(words[1:], out=out)

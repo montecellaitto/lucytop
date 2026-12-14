@@ -1883,15 +1883,8 @@ def stacks_cli(words,door="cli",out=None):
             text=lucy_section_stacks.status_text()
         elif cmd=="log" and len(rest)<=1:
             text=lucy_section_stacks.log_text(rest[0] if rest else None)
-        elif cmd=="revert" and len(rest)==2:
-            import lucytop.knowledge.stackgit as lucy_stackgit
-            rel=lucy_stacks.ref(rest[0])+".md"
-            made=lucy_stackgit.revert(rel,rest[1],by="cli")
-            if made is None:
-                text=f"{rel[:-3]} already has its text at {rest[1][:12]}"
-            else:
-                lucy_section_stacks._owner_act("stack.revert","cli",rel[:-3],commit=str(made)[:12],why=f"revert to {rest[1][:12]}")
-                text=f"reverted {rel[:-3]} to {rest[1][:12]} (commit {str(made)[:12]})"
+        elif cmd=="revert" and len(rest)==2:   # undo change REV (Control's r on a change row, with its checks)
+            text=lucy_section_stacks.revert_change(lucy_stacks.ref(rest[0])+".md",rest[1],"cli")
         elif cmd=="edit" and len(rest)==1:
             text=lucy_section_stacks.edit_page(rest[0],door)
         else:

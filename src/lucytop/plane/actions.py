@@ -332,7 +332,7 @@ def _carry(db, a):
     try:
         if a.kind == "draft":
             import lucytop.lucy.drafts as lucy_drafts
-            out, note = lucy_drafts.carry(a.payload.get("draft"), "apply"), ""
+            out, note = lucy_drafts.carry(a.payload.get("draft"), "apply", a.decided_by or "control"), ""
         elif a.kind == "optimizer":
             import lucytop.lazy.optimize as lazy_optimize
             out, note = lazy_optimize.operate(["apply", str(int(a.payload.get("version")))], None), ""

@@ -68,6 +68,14 @@ def _text(kind, target):
 STACK_DRAFT_FIELDS = ("title", "members")   # front matter a stack draft's text may carry (a proposed set, plan 42 T9)
 
 
+def stack_facts(draft):
+    """(fixed blocks, members) a stack draft's approval records as the owner's facts (written by the owner's door)."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    meta, body = _stack_text(draft.text)
+    members = meta.get("members") if isinstance(meta.get("members"), list) else []
+    return len(lucy_stacks.fixed_spans(body)), len([m for m in members if isinstance(m, str)])
+
+
 def _stack_text(text):
     """(front matter, body) of a stack draft's text: a leading --- block sets only STACK_DRAFT_FIELDS (a proposed
     set's title and members); any other text is the whole body."""
@@ -250,7 +258,7 @@ def _decide(draft_id, verb, by):
         a = _action(db, draft_id)
         if a is not None:
             return lucy_actions.decide(db, a.id, verb, by)
-    return carry(draft_id, verb)
+    return carry(draft_id, verb, by)
 
 
 def apply(draft_id, by="control"):
@@ -261,13 +269,16 @@ def reject(draft_id, by="control"):
     return _decide(draft_id, "reject", by)
 
 
-def carry(draft_id, verb):
-    """The apply ("apply") or reject ("reject") itself; actions.decide calls it once the draft's action is decided."""
-    return _apply(draft_id) if verb == "apply" else _reject(draft_id)
+def carry(draft_id, verb, by="control"):
+    """The apply ("apply") or reject ("reject") itself; actions.decide calls it once the draft's action is decided, by
+    the door that decided it (control, lazy or cli: journaled as is)."""
+    return _apply(draft_id, by) if verb == "apply" else _reject(draft_id)
 
 
-def _apply(draft_id):
+def _apply(draft_id, by="control"):
     draft = load(draft_id)
+    if draft.kind == "stack" and by not in STACK_DOORS:
+        raise ValueError(f"approve stack drafts in Lucy Control (F8), not {by!r}")
     if _hash(draft.kind, draft.target) != draft.base_hash:
         raise ValueError(CHANGED)
     _no_new_secret(draft.kind, draft.target, draft.text)  # the draft file may have been edited since
@@ -295,7 +306,7 @@ def _apply(draft_id):
             try:
                 meta, body = _stack_text(draft.text)
                 lucy_stacks.write(_stack_path(draft.target), body, meta, author=lucy_stacks.OWNER,
-                                  why=f"approved draft {draft.id}: {draft.why}", door=STACK_DOOR)
+                                  why=f"approved draft {draft.id}: {draft.why}", door=_write_door(by))
             except lucy_stacks.Refused as exc:
                 raise ValueError(str(exc)) from None
             folds.append(source == "librarian")
@@ -305,17 +316,23 @@ def _apply(draft_id):
         os.replace(claimed, draft.path)
         raise
     _journal(f"draft applied {draft.kind} {draft.target}: {draft.why}", "draft.applied",
-             {"id": draft.id, "kind": draft.kind, "target": draft.target})
+             {"id": draft.id, "kind": draft.kind, "target": draft.target, "door": by})
     said = f"Applied draft {draft.id}: {draft.kind} {draft.target}"
     if folds and folds[0]:
-        said += _archive_folded(draft)
+        said += _archive_folded(draft, by)
     return said
 
 
-STACK_DOOR = "control"   # stack drafts are approved only in Lucy Control (actions.LUCY_REFUSED_DRAFTS): the owner's door
+STACK_DOORS = ("control", "lazy", "cli", "owner")   # the owner's doors a stack draft is approved at (never lucy-prompt)
 
 
-def _archive_folded(draft):
+def _write_door(by):
+    """The stacks.write door for an approval at by: an owner door as is; the Lazy Terminal is the owner's ("owner")."""
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    return by if by in lucy_selfmod.OWNER_DOORS else "owner"
+
+
+def _archive_folded(draft, by="control"):
     """An approved stack_merge (the librarian's draft): the folded page is archived as the owner's (T9 carry). The merge
     is written already: a failure here is said, never undone."""
     import lucytop.knowledge.stacks as lucy_stacks
@@ -325,7 +342,7 @@ def _archive_folded(draft):
     if fold is None:
         return ""
     try:
-        dest = lucy_stacktidy.archive_folded(fold, target, draft.id, STACK_DOOR)
+        dest = lucy_stacktidy.archive_folded(fold, target, draft.id, by)
     except (OSError, lucy_stacks.Refused) as exc:
         return f"; {lucy_stacks.ref(fold)} was not archived: {exc}"
     return f"; archived {lucy_stacks.ref(fold)} (kept as {lucy_stacks.ref(dest)})"
