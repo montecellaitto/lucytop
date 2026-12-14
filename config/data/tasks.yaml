@@ -19,7 +19,7 @@ log_summary:                   # the Logs pane's (F7) Live summary: one run per 
   output: {schema: log_summary}
   destination: result
   budget: {calls_per_day: 200, in_bytes_per_day: 20000000}
-  gate: {items: lines, field: text}   # the novelty gate (tasks.gate defaults): each batch's log lines; an unchanged batch keeps the previous summary
+  gate: {items: lines, field: text, min_new: 0}   # the novelty gate (tasks.gate defaults): each batch's log lines; min_new 0: any new line (e.g. a new error) runs the summary, only a batch with no new line keeps the previous summary
   priority: high
   enabled: true
 optimize:                      # lazy optimize: proposes recipes from Lazy's filtered examples (each one an optimizer action)
