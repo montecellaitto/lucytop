@@ -1,11 +1,11 @@
 # 24 · Design: tasks, Decisions, tools and local models (Stage 3, part 2 = plan 20)
 
-Status: **revision 2, for owner approval** · Dec 13 2026 · input to `20_Plan_Stage3_Tasks_Providers_Context.md`
+Status: **revision 2, approved by the owner Dec 13 2026** (with the §7 calls, the new MCP tools in §4.9, and a PostToolUse recording hook in Lucy's launch) · input to `20_Plan_Stage3_Tasks_Providers_Context.md`
 Rests on `23_Direction_Decisions.md` (owner decisions, Dec 13) and `25_Consistency_Check.md` §C–D. Read with `10_Architecture.md`, `11_Agent_Development_Framework.md`, `12_Nomenclature.md` and plan 19 (with its "Updated Dec 13" box).
 
-**Base and build order:** plan 20 starts after (1) Stage 2 is merged with the `src/lucytop/` restructure (built on `feature/stage2-summary`; docs move to `docs/design/`), then (2) plan 19 is built. Everything plan 20 uses (gateway, bus, journal, summary, store budget, installer's provider registry) exists by then.
+**Base and build order:** plan 20 starts after (1) Stage 2 was merged with the `src/lucytop/` restructure (e5afb63; docs in `docs/design/`), then (2) plan 19 is built. Everything plan 20 uses (gateway, bus, journal, summary, store budget, installer's provider registry) exists by then.
 
-**Modules** (doc 21 layout): new subpackage `src/lucytop/llm/` (gateway, adapters, tool catalog, recipes). The coding session's branch copy of plan 19 places the gateway at `core/llm.py`; this design moves it into `llm/gateway.py` so the gateway, adapters and catalog sit together (owner to confirm, §7). Plan 19's journal and bus stay `plane/journal.py`, `plane/bus.py`.
+**Modules** (doc 21 layout): new subpackage `src/lucytop/llm/` (gateway, adapters, tool catalog, recipes). The gateway is `llm/gateway.py` (approved in 23) so the gateway, adapters and catalog sit together (owner to confirm, §7). Plan 19's journal and bus stay `plane/journal.py`, `plane/bus.py`.
 
 ## 1. Intent
 
@@ -160,7 +160,7 @@ log_summary:
 - **Destinations:** `result` (table `task_results`) or `draft` (a `propose()` draft plus its action row). Nothing else.
 - **Elevation:** `request_tool(name, args, why)` on the task tool server (or a `need` block in JSON output for providers without tool calling) creates a `tool ⚙` action; the run waits (`waiting`) without holding the run slot. Approved: LucyTop runs that one tool call itself through the catalog and resumes the run with the masked result. Rejected or expired (`tasks.approval_ttl`): the run resumes with "not approved" and must finish without it. A `command` request creates a `command ▶` action handed to Lazy; the run resumes with "handed to the owner". "Always allow this tool for this task" is a separate key that writes a `draft ✎` changing the task's grant; `command` can never be granted.
 - **Runs** are journal episodes; `task.started/waiting/finished` events.
-- **Process:** `--collector run --scope tasks`, its own lock `collector-tasks.lock` and heartbeat scope `tasks` (`alive(db, host, max_age, scope)` already takes a scope). It runs whenever the collector runs, kept alive by the same `ensure_collector()` path (window or login service). The login service gets its **own label key** `collector.tasks_label`, protected by `plane/service.py` `refusal()` like `collector.label`, with a test-label variable `LUCYTOP_TASKS_LABEL` beside `LUCYTOP_COLLECTOR_LABEL`; `install.json` records a **list** of services (not one `service`/`service_previous`), and install, upgrade and uninstall handle both. `--collector off` stops both. The conftest live-collector guard (`pgrep -f "lucytop.py --collector run"`) already covers this process.
+- **Process** (superseded in part by 23 "Next phase approved": a child the collector supervises, no second login service; see plan 20): `--collector run --scope tasks`, its own lock `collector-tasks.lock` and heartbeat scope `tasks` (`alive(db, host, max_age, scope)` already takes a scope). It runs whenever the collector runs, kept alive by the same `ensure_collector()` path (window or login service). The login service gets its **own label key** `collector.tasks_label`, protected by `plane/service.py` `refusal()` like `collector.label`, with a test-label variable `LUCYTOP_TASKS_LABEL` beside `LUCYTOP_COLLECTOR_LABEL`; `install.json` records a **list** of services (not one `service`/`service_previous`), and install, upgrade and uninstall handle both. `--collector off` stops both. The conftest live-collector guard (`pgrep -f "lucytop.py --collector run"`) already covers this process.
 
 **First tasks:**
 - **log_summary:** the Logs pane publishes `logs.batch` events (masked, capped lines with ids); its Live summary panel shows the latest `task_results` row with its age. With the runner off or paused it says so; the pane no longer runs its own model call.
@@ -215,7 +215,7 @@ Table schemas and indexes; trigger coalescing details; recipe cache keys; leaf l
 
 ## 7. Calls made by Claude (owner may correct)
 
-1. The gateway moves to `src/lucytop/llm/gateway.py` (coding session's branch copy has `core/llm.py`).
+1. The gateway is `src/lucytop/llm/gateway.py` (decided).
 2. The Logs pane loses its own model child; with the runner off it says so.
 3. `task_run`/`task_cancel` are pre-allowed for Lucy (within budget).
 4. Today's Meta Prompter pane becomes the interim Decisions list until the rebuild.

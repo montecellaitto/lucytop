@@ -324,6 +324,97 @@ def test_eviction_never_removes_open_actions(db, settings):  # table_max_mb acti
 - [ ] **Step 4: Update the docs listed above.**
 - [ ] **Step 5: Commit** `docs: plan 20 delivered: tasks, Decisions, F12 pause, tools, local models`
 
+### Task 12: Tool chains: conditionals and loops, approved as shortcuts (`llm/chains.py`)
+
+*Added Dec 13 (owner: "the tools need to allow for logic flow also so conditionals and loops should be involved to make basic tool chains"; "go in it"). Runs after Task 10 and before Task 11, whose verify covers it.*
+
+A **chain** is a small, declarative list of tool steps with conditions and loops. It runs on the task runner through `tools.dispatch`, with **no model call** (23 §9.5). An approved chain is a **shortcut ★**. It is plain data, never code: no `eval`, no shell, no Python.
+
+**Files:**
+- Create: `src/lucytop/llm/chains.py`, `config/data/schemas/chains.yaml`, `tests/llm/test_chains.py`
+- Modify:
+  - `src/lucytop/llm/tools.py`: `chain_run`, `chain_propose` and `chains` in `CATALOG`;
+  - `src/lucytop/plane/tasks.py`: a task may name a chain instead of a prompt;
+  - `src/lucytop/plane/actions.py`: payload for kind `shortcut`;
+  - `config/lucytop.yaml` + `config/README.md`: `chains.*`;
+  - the security-list fixture.
+
+**Interfaces:**
+- Consumes: `tools.CATALOG`, `tools.dispatch`, `tools.check_grant` (Task 5); `actions.propose`, `actions.decide` (Task 1); the task runner (Task 6); `pause.is_paused` (Task 2).
+- Produces:
+  - **The chain format** (YAML; schema in `config/data/schemas/chains.yaml`): `name`, `purpose`, `role` (`lucy`|`luke`|`task`), `inputs` (names with defaults), and `steps`. Each step is exactly one of:
+    - `{tool: <name>, args: {...}, as: <var>}`: call a catalog tool. Args may use `${var}`, `${var.field}` and `${item}`.
+    - `{if: <cond>, then: [steps], else: [steps]}`
+    - `{for_each: <var or var.field>, as: item, do: [steps]}`: over a JSON list or the lines of a text result.
+    - `{while: <cond>, do: [steps]}`
+    - `{set: <var>, value: <template>}`
+    - `{stop: <message>}`
+    
+    A `<cond>` is an expression parsed by a small hand-written parser (never `eval`). The grammar:
+    - **Comparisons:** `== != < <= > >=`. Numbers compare as numbers when both sides parse, and text compares case-sensitively.
+    - **Fuzzy:**
+      - `like`: an SQL-style pattern, with `%` for any run and `_` for one character, case-insensitive;
+      - `similar`: text similarity at or above `chains.similar_threshold` (default 0.8, difflib ratio, case- and space-normalised);
+      - `contains`;
+      - `matches`: a regex of at most 200 characters, with a time-bounded match.
+    - **Part-of:**
+      - `in`: an item of a list, a substring of text, or a key of an object;
+      - `not in`.
+    - **Is:** `is` and `is not` with `empty`, `null`, `number`, `text`, `list`, `true`, `false`.
+    - **Negation:** `not <cond>`.
+    - **Grouping:** parentheses, with `and` binding tighter than `or`. Groups nest at most `chains.max_cond_depth` deep (default 4), and an expression holds at most 20 terms.
+    
+    Example: `not (${disk.used_pct} < 80 or ${host} like 'test-%') and 'docker' in ${services}`.
+  - `load(text) -> Chain`, `validate(chain, role) -> list[str]`. Problems:
+    - an unknown tool;
+    - a tool the role may not use (`check_grant` rules: for role `task`, only `read` tools run directly);
+    - an unknown variable;
+    - too many steps (`chains.max_steps`, default 50);
+    - nesting deeper than `chains.max_depth`, default 3;
+    - `matches` patterns longer than 200 characters.
+  - `run(chain, inputs, run_id) -> ChainResult(status, vars, log, pending_action)`. Rules:
+    - each tool result is masked and capped by `dispatch`;
+    - loop iterations are capped at `chains.max_iterations` (default 100, across all loops);
+    - wall time is capped at `chains.max_seconds` (default 120);
+    - the pause flag is checked before every step;
+    - a `heavy` or `command` step never runs inline: it creates a Decision (via `request_tool`'s rules), and the run stops with `status="waiting"` and the decision id. It resumes from that step when the decision is approved, and ends `rejected` otherwise;
+    - errors end the run as `failed` with the step path; there is no retry inside a chain;
+    - every step is journaled (source `chain`, the action key is the run id).
+  - **Catalog tools:**
+    - `chains(read)` lists approved shortcuts;
+    - `chain_run(name, inputs)` (`light`): runs an **approved** shortcut. Pre-allowed for `lucy` and `luke`, with the step grades still applying;
+    - `chain_propose(text, why)` (`light`): validates and creates a Decision of kind `shortcut ★`, risk from the chain's highest-grade step; never runs it. Pre-allowed for `lucy` and `luke`.
+    
+    Approving the Decision stores the chain as a versioned document (`documents` kind `chain:<name>`, through `lucy_settings` rules: versioned, base hash). Editing an approved chain is a new proposal.
+  - **Tasks:** a task definition may set `chain: <name>` with `inputs`. The runner executes it with no model call and records it as a run like any other.
+
+- **Grammar operators** (owner Dec 13, design 32 §5): `kind_of`, `has`, `part_of`, possession paths, `about`, the quantifiers `any`/`all`/`count`, context `in` and tense `was`/`is`, all through `knowledge.grammar` and the statements store. Conditions act only on statements where `may_act` is true. Before plan 29's store exists, these operators are refused at validate with "needs the knowledge library". Tests: `test_grammar_ops_refused_without_store`, plus, once 29 merges, `test_kind_of_transitive`, `test_about_never_sole_guard_on_heavy_step`, `test_quantifiers`.
+- [ ] **Step 1: Write the failing tests:**
+  - `test_load_and_validate_ok`
+  - `test_unknown_tool_refused`
+  - `test_task_role_cannot_run_heavy_inline`
+  - `test_if_else_branches`
+  - `test_for_each_over_json_list_and_lines`
+  - `test_while_stops_at_max_iterations`
+  - `test_max_seconds_ends_run`
+  - `test_heavy_step_creates_decision_and_waits` / `test_resume_after_approve` / `test_rejected_ends_run`
+  - `test_pause_stops_before_next_step`
+  - `test_templates_never_execute` (`${__import__}`, backticks and `$(...)` are literal text)
+  - `test_condition_ops` (parametrized over every op, including `like`, `similar`, `in`/`not in`, `is`/`is not`)
+  - `test_condition_not_and_grouping` (precedence, nested parentheses, depth and term caps)
+  - `test_condition_parse_errors_refused_at_validate` (unbalanced parentheses, unknown op, a regex over the cap)
+  - `test_results_masked_and_capped`
+  - `test_chain_propose_creates_shortcut_decision_never_runs`
+  - `test_chain_run_refuses_unapproved`
+  - `test_task_with_chain_runs_without_model` (the fake gateway records zero calls)
+  - `test_every_step_journaled`
+- [ ] **Step 2: Run them and see them fail.**
+- [ ] **Step 3: Implement.** Update the security-list fixture: `ALLOWED` gains `chain_run`, `chain_propose`, `chains` (owner sees the diff at merge).
+- [ ] **Step 4: Run the full suite.**
+- [ ] **Step 5: Commit** `feat(llm): tool chains with conditionals and loops, approved as shortcuts`
+
+---
+
 ## Effect check (two weeks after merge; recorded in 23)
 
 - Every approval the owner made in that time is an action row (no approval outside Decisions).
