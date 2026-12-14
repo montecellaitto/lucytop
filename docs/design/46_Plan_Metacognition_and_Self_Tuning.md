@@ -133,3 +133,22 @@
 - `stacks.write`: used, not changed.
 - `mind.py` and `attention.py`: Phase B only.
 - `meta_prompter.md`: plan 42 does not edit it (T12 edits lucy.md and luke.md only).
+
+## Amendment: Phase A and the two decisions join Beta 2 (Dec 14; owner: "yes to both and add them before the next release"; recorded in 23 line 671)
+
+- **Phase A (T1–T4) is Beta 2.** It starts when plan 42 Set 1 lands. The method text still goes to the design partner before it lands.
+- **T10 surprise in the gate moves to Beta 2 as T10a.** It runs after Phase A's T1, on gate files only.
+  - Input outside the norm p10–p90, or with a changed identity field, passes the gate.
+  - `tasks.gate.max_skips` is 10, with at least one real call per 24 h (floors in code).
+  - Thresholds stay owner-only, and `tasks.*` stays protected.
+  - **Tests:** one parametrized test: "same line, different port" passes; a pure repeat is skipped; the skip cap holds.
+  - Per-task review.
+- **Recall recency carve-out, in T3.**
+  - `TUNABLES` gains `knowledge.half_life_days.<kind>`, with code ranges from 45a: default 7–90, memory 14–180, episode 2–30. A kind not listed falls under default.
+  - The scope check allows exactly these keys under `knowledge` and nothing else. It is tested as a case in T3's refusal table.
+  - The method skips a tunable whose signal has too few samples, so these keys don't tune until the need-curve fit has data.
+- **Beta 2 checklist additions:**
+  - the SCOPE widening and the carve-out go in the security summary;
+  - a self-tuning dry run on a scratch copy shows one explained journal entry;
+  - `--audit` lists self-applied tunables as an exception (a `selfmod_tune` entry in `EXCEPTIONS`, which needs the version, the evidence and the explanation row).
+- **Test cap:** 22, with T10a's test counted.
