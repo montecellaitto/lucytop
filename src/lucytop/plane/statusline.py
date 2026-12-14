@@ -21,14 +21,14 @@ from contextlib import closing
 import lucytop.core.config as lucy_config
 
 _run = subprocess.run
-TOPICS = ("action.*", "pause.*", "task.*", "episode.ended", "plan.handoff", "plan.result", "journal.lucy-claude",   # a voice's turn starts (busy)
+TOPICS = ("action.*", "pause.*", "task.*", "mind.now", "episode.ended", "plan.handoff", "plan.result", "journal.lucy-claude",   # a voice's turn starts (busy)
           "journal.lazy", "dream.*", "knowledge.progress", "llm.call", "llm.offline", "llm.online")   # B10: background work in words (work())
 WORK_OPTION, WORK_WIDTH_OPTION = "@lucy_work", "@lucy_work_w"   # B10: the background work in plain words, shown left of
 # the status line only when the bar's chosen tier leaves room for it (cli.status_format): it never drops a button
 DECISIONS = "decisions"   # the status range a click on ⚖ reports (#{mouse_status_range})
 # A click on a mark runs what its key does (owner beta B14): the ranges reuse the bottom bar's button names
-# (cli.bottom_bar binds each in MouseDown1Status), so ⏸ PAUSED toggles the pause as F12 does and a voice's mark shows
-# that voice in the window's AI column as F4/F9 do. Status-line clicks are the owner's mouse only: no MCP path.
+# (cli.bottom_bar binds each in MouseDown1Status), so ⏸ PAUSED toggles the pause as F12 does; the voices (range NOW,
+# plan 44 T5) open the Mind window as F10 does. Status-line clicks are the owner's mouse only: no MCP path.
 PAUSE = "P"
 PAUSE_CELLS = 13   # width(" · ⏸ PAUSED") at most: the bar reserves it, so the tier it picks never changes with the pause (B33)
 WIDTH_OPTION = "@lucy_status_w"   # its drawn width (+1): the bar picks a tier that leaves room for it (cli.status_format)
@@ -38,7 +38,8 @@ COMPACT_OPTION, COMPACT_WIDTH_OPTION = "@lucy_status_compact", "@lucy_status_com
 # and with LucyTop's use short, for the narrowest bar when the whole line does not fit beside it (never cut mid-mark)
 BARE_OPTION, BARE_WIDTH_OPTION = "@lucy_status_bare", "@lucy_status_bare_w"   # B70: compact without LucyTop's own use
 MIN_OPTION, MIN_WIDTH_OPTION = "@lucy_status_min", "@lucy_status_min_w"   # B70: ⚖ n and ⏸ alone, the last resort
-VOICES = {"C": "Lucy", "CC": "Luke"}   # handoff key (= the bar's range) -> the voice's name
+VOICES = {"C": "Lucy", "CC": "Luke"}   # handoff key -> the voice's name (their status range is NOW)
+NOW = "now"   # plan 44 T5: the status range over the voices ("Lucy: disk cleanup · Luke: idle"): a click opens the Mind window (F10)
 
 
 def own_usage():
@@ -115,9 +116,11 @@ def words(decisions):
     return re.sub(r"⚖ (\d+)", lambda m: form.format(n=m.group(1), key=key), decisions)
 
 
-def line(db, marks=None, wide=False, compact=False, own=True):
-    """The status line's text (tmux markup) from the store; wide: ⚖ n in words (words()); compact (B70): no host, and
-    LucyTop's own use short; own=False: without LucyTop's own use (the bare line, B70)."""
+def line(db, marks=None, wide=False, focus=None, compact=False, own=True):
+    """The status line's text (tmux markup) from the store; wide: ⚖ n in words (words()) and each voice's focus (plan 44
+    T5: the line beside the long bar, shown only when both fit, so a focus never makes the bar drop a button); focus:
+    {voice: what} already read (mind.nows()), else read here; compact (B70): no host, and LucyTop's own use short;
+    own=False: without LucyTop's own use (the bare line, B70)."""
     import lucytop.plane.handoff as lucy_handoff
     import lucytop.plane.store as lucy_store
     paused, decisions = marks or _values(db)
@@ -140,12 +143,22 @@ def line(db, marks=None, wide=False, compact=False, own=True):
         offline = str(lucy_config.get("llm.offline.voice")) if lucy_offline.down(db) else None
     except Exception:
         offline = None
-    for key, name in ((lucy_handoff.LUCY_KEY, "Lucy"), (lucy_handoff.LUKE_KEY, "Luke")):
+    import lucytop.knowledge.mind as lucy_mind
+    voices = []
+    try:   # plan 44 T5: beside the long bar (wide) each voice's focus (mind.now), else its state; the tiers pick it
+        focus = (lucy_mind.nows() if focus is None else focus) if wide else {}
+    except Exception:
+        focus = {}
+    form = lucy_config.get("ui.status.voices")
+    for key, voice, name in ((lucy_handoff.LUCY_KEY, "lucy", "Lucy"), (lucy_handoff.LUKE_KEY, "luke", "Luke")):
         try:
-            state = offline or ('busy' if lucy_handoff.busy(db, key) else 'idle')
-            parts.append(f"#[range=user|{key}]{name} {state}#[norange]")
+            busy = not offline and lucy_handoff.busy(db, key)
+            what = offline or (lucy_mind.cut(focus[voice], int(form["focus_chars"])) if focus.get(voice) else "busy" if busy else "idle")
+            voices.append(str(form["busy" if busy and focus.get(voice) else "each"]).format(name=name, what=what))
         except Exception:
             continue
+    if voices:
+        parts.append(f"#[range=user|{NOW}]"+" · ".join(voices)+"#[norange]")
     try:   # B57: LucyTop's own use, yellow past the warn levels
         if not own:
             raise LookupError("left out")
@@ -241,13 +254,14 @@ def target_socket():
 _last = {}   # tmux socket -> the values it was last given (changed_only skips a call that would set the same)
 
 
-def refresh(db=None, changed_only=False, file=None) -> None:
+def refresh(db=None, changed_only=False, file=None, focus=None) -> None:
     """db: an open store connection; else one is opened on file (the store; never creates the data folder).
-    changed_only: skip the tmux call when the values are what this process last set (the collector's tick)."""
+    changed_only: skip the tmux call when the values are what this process last set (the collector's tick).
+    focus: the voices' mind.now already read (subscribe reads it once for the line and the titles)."""
     try:
         def read(conn):
             marks = _values(conn)
-            return (marks, write(conn, marks), line(conn, marks, wide=True), work(conn), line(conn, marks, compact=True),
+            return (marks, write(conn, marks), line(conn, marks, wide=True, focus=focus), work(conn), line(conn, marks, compact=True),
                     line(conn, marks, compact=True, own=False))
         if db is None:
             import lucytop.plane.store as lucy_store
@@ -315,22 +329,32 @@ def subscribe(stop, subscribe=None, initial=True):
     import lucytop.plane.bus as lucy_bus
     subscribe = subscribe or lucy_bus.subscribe
     if initial:
-        refresh()
-        _retitle()
+        focus = _nows()
+        refresh(focus=focus)
+        _retitle(focus)
     for event in subscribe(list(TOPICS), stop=stop):
         if stop.is_set():
             break
-        refresh(changed_only=True)
-        _retitle()
+        focus = _nows()   # mind.sqlite3 read once for the status line and both column titles
+        refresh(changed_only=True, focus=focus)
+        _retitle(focus)
         redraw()
 
 
-def _retitle():
+def _nows():
+    try:
+        import lucytop.knowledge.mind as lucy_mind
+        return lucy_mind.nows()
+    except Exception:
+        return {}
+
+
+def _retitle(focus=None):
     """The AI columns' titles (ui/column.retitle: the other voice's busy / ● state), on this daemon thread, each tmux
     call bounded; best-effort."""
     try:
         import lucytop.ui.column as lucy_column
-        lucy_column.retitle()
+        lucy_column.retitle(focus=focus)
     except Exception:
         pass
 

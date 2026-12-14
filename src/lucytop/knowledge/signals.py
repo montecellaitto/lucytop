@@ -21,6 +21,13 @@ called; every step is bounded (row caps, LIMITs, a fixed fit grid).
   exponential (f = ln Σ exp(-t_j/h)), power-law (FSRS retrievability, f = ln (1 + 19/81·t/(S·n))^-0.5) and ACT-R
   base-level (f = ln Σ t_j^-d), one shape parameter on a fixed grid and the intercept by Newton, compared by
   log-likelihood. Offline (a dream step) and bounded by `signals.need_curve.fit_rows`.
+- Two read-only theory-of-mind measures (plan 46 T4e, design 33 §14.11 items 2 and 3), never tuned (no TUNABLES):
+  agreement_rate, the share of the newest signals.agreement_threads owner threads (plane/chat.py, ended by
+  chat.agreed or chat.ended) the two voices agreed on (an owner's "go" counts as a thread, not an agreement); and
+  confidence_calibration, the ECE over BINS bins of the voices' confidence lines (monologue.confidence: a number as
+  said, a level through signals.confidence_levels) against their turn's act outcomes (accuracy 1 when every act of
+  the turn succeeded, 0 when one failed); a turn with no act has no outcome and is not counted. explain(): when one is
+  flagged (off its target with enough samples), one line in the librarian's stream, once per new value.
 - skip_sample(db, now): the week's sample of `signals.skip_sample` novelty-gate skips for the owner's false-skip audit
   (stable within a week). The owner's verdicts live in state meta SKIP_AUDIT ({run id: true when a false skip}); the
   false_skips signal reads them."""
@@ -42,10 +49,14 @@ SKIP_AUDIT = "signals.skip_audit"   # state meta: {task run id: true (a false sk
 DIRECTION = {"anticipation_hit": 1, "working_set_hit": 1, "reuse": 1, "near_duplicate_share": -1, "singleton_share": 0,
              "owner_corrections": -1, "recall_p95_ms": -1, "tick_p95_ms": -1,
              "recall_usefulness": 1, "resurrection": -1, "gist_adoption": 1, "hypothesis_calibration": -1,
-             "established_contradictions": -1, "false_skips": -1, "focus_flicker": -1}
+             "established_contradictions": -1, "false_skips": -1, "focus_flicker": -1,
+             "agreement_rate": -1, "confidence_calibration": -1}
 NAMES = tuple(DIRECTION)
 RATES = ("anticipation_hit", "working_set_hit", "reuse", "near_duplicate_share", "singleton_share", "recall_usefulness",
-         "resurrection", "gist_adoption", "hypothesis_calibration", "established_contradictions", "false_skips")
+         "resurrection", "gist_adoption", "hypothesis_calibration", "established_contradictions", "false_skips",
+         "agreement_rate", "confidence_calibration")
+READ_ONLY = ("agreement_rate", "confidence_calibration")   # measures only (plan 46 T4e): explained when flagged, never tuned
+THREAD_ENDS = ("chat.agreed", "chat.ended")                 # bus topics that end an owner thread (plane/chat.py)
 MODELS = ("exponential", "power", "actr")
 QUEUE_MAX = 2000    # queued recalls and uses between flushes (the oldest drop first)
 TRACES = 50         # past uses one row's model strength sums at most
@@ -354,14 +365,72 @@ def _calibration(mind_db, since, now):
         return None, 0
     rows = mind_db.execute("SELECT confidence, status FROM edges WHERE status IN ('confirmed', 'contradicted') "
                            "ORDER BY rowid DESC LIMIT ?", (int(setting("calibration_rows")),)).fetchall()
+    return _ece([(0.5 if conf is None else conf, status == "confirmed") for conf, status in rows])
+
+
+def _ece(pairs):
+    """(Σ_b n_b/n·|mean confidence_b - accuracy_b| over BINS equal confidence bins, n) of [(confidence, correct)]."""
     bins = {}
-    for conf, status in rows:
-        c = min(1.0, max(0.0, float(0.5 if conf is None else conf)))
-        bins.setdefault(min(BINS-1, int(c*BINS)), []).append((c, status == "confirmed"))
-    if not rows:
+    for conf, ok in pairs:
+        c = min(1.0, max(0.0, float(conf)))
+        bins.setdefault(min(BINS-1, int(c*BINS)), []).append((c, bool(ok)))
+    if not pairs:
         return None, 0
     gap = sum(len(b)*abs(sum(c for c, _ in b)/len(b)-sum(ok for _, ok in b)/len(b)) for b in bins.values())
-    return round(gap/len(rows), 4), len(rows)
+    return round(gap/len(pairs), 4), len(pairs)
+
+
+def _agreement(state, now):
+    """The newest signals.agreement_threads owner threads that ended (THREAD_ENDS, one per thread): the share the
+    voices agreed on (chat.agreed by a voice; the owner settling it with "go" is a thread, not an agreement)."""
+    rows = state.execute(f"SELECT payload, topic FROM events WHERE at<=? AND topic IN ({','.join('?'*len(THREAD_ENDS))}) "
+                         f"ORDER BY at DESC, id DESC LIMIT ?", (now, *THREAD_ENDS, SCAN)).fetchall()
+    want, seen, agreed = int(setting("agreement_threads")), set(), 0
+    for payload, topic in rows:
+        try:
+            p = json.loads(payload) if payload else {}
+        except ValueError:
+            continue
+        if not isinstance(p, dict) or p.get("thread") is None or p["thread"] in seen:
+            continue
+        seen.add(p["thread"])
+        agreed += topic == "chat.agreed" and p.get("by") in _voices()
+        if len(seen) >= want:
+            break
+    return _share(agreed, len(seen)), len(seen)
+
+
+def _conf(said):
+    """A confidence line's number: as said (0..1), or its level through signals.confidence_levels; None if neither."""
+    try:
+        return min(1.0, max(0.0, float(said)))
+    except (TypeError, ValueError):
+        got = (setting("confidence_levels") or {}).get(str(said).lower())
+        return None if got is None else float(got)
+
+
+def _turns(state, since, now):
+    """[(confidence, correct)] of the voices' turns in [since, now] with a confidence line and an outcome: a turn is a
+    voice's stream line from its Stop hook (refs condensed; monologue.inner), its acts the act lines (refs act {ok})
+    of that voice since its previous turn; correct when none failed. A turn with no act is not counted."""
+    rows = state.execute("SELECT refs FROM journal WHERE source='lucy-claude' AND kind='finding' AND at>=? AND at<=? "
+                         "ORDER BY id DESC LIMIT ?", (since, now, SCAN)).fetchall()
+    acts, out = {}, []
+    for (refs,) in reversed(rows):
+        try:
+            r = json.loads(refs) if refs else {}
+        except ValueError:
+            continue
+        voice = r.get("voice") if isinstance(r, dict) else None
+        if voice not in _voices() or r.get("monologue") != "stream":
+            continue
+        if isinstance(r.get("act"), dict):
+            acts.setdefault(voice, []).append(bool(r["act"].get("ok")))
+        elif "condensed" in r:
+            done, conf = acts.pop(voice, []), _conf(r.get("confidence_said", r.get("confidence")))
+            if done and conf is not None:
+                out.append((conf, all(done)))
+    return out
 
 
 def _contradictions(state, since, now):
@@ -400,7 +469,7 @@ def _false_skips(state, since, now):
 
 def _flicker(state, since, now):
     """A→B→A focus changes of one voice within two ticks (mind.tick_seconds), per hour of the window; n is the focus
-    changes seen (events of signals.focus_topics with payload {voice, focus})."""
+    changes seen (events of signals.focus_topics with payload {voice, what} (mind.now) or {voice, focus})."""
     topics = [str(t) for t in setting("focus_topics") or []]
     if not topics:
         return None, 0
@@ -412,8 +481,9 @@ def _flicker(state, since, now):
             p = json.loads(payload) if payload else {}
         except ValueError:
             continue
-        if isinstance(p, dict) and p.get("focus") is not None:
-            seq.setdefault(str(p.get("voice")), []).append((float(at), str(p["focus"])))
+        what = p.get("what", p.get("focus")) if isinstance(p, dict) else None
+        if what is not None:
+            seq.setdefault(str(p.get("voice")), []).append((float(at), str(what)))
     n = sum(len(s) for s in seq.values())
     span = 2*float(lucy_config.get("mind.tick_seconds"))
     flicks = sum(1 for s in seq.values() for i in range(2, len(s))
@@ -491,7 +561,9 @@ def _compute(now, state, mind_db, similar, names):
            "hypothesis_calibration": lambda: _calibration(mind_db, since, now),
            "established_contradictions": lambda: _contradictions(state, since, now),
            "false_skips": lambda: _false_skips(state, since, now),
-           "focus_flicker": lambda: _flicker(state, since, now)}
+           "focus_flicker": lambda: _flicker(state, since, now),
+           "agreement_rate": lambda: _agreement(state, now),
+           "confidence_calibration": lambda: _ece(_turns(state, since, now))}
     least, out = int(setting("min_samples")), {}
     for name in names:
         value, n = raw[name] if name in raw else new[name]()
@@ -527,6 +599,9 @@ SAMPLES = {
     "resurrection": ("state", "1 FROM memories WHERE status='archived' AND COALESCE(last_used, created, 0)>=? AND "
                               "COALESCE(last_used, created, 0)<=?", "now"),               # archived after use since
     "established_contradictions": ("state", "1 FROM memory_links WHERE kind='contradicts' AND at>=? AND at<=?", "now"),
+    "agreement_rate": ("state", "DISTINCT json_extract(payload, '$.thread') FROM events WHERE at>=? AND at<=? AND "
+                                "topic IN ('chat.agreed', 'chat.ended')", "now"),            # owner threads ended since
+    # confidence_calibration: its turns with an outcome since (_turns), counted in samples()
 }
 
 
@@ -547,6 +622,9 @@ def samples(names, since, now=None, state=None, mind_db=None) -> dict:
             if name == "tick_p95_ms":
                 out[name] = min(SCAN, sum(1 for at, _ in list(TICKS) if since <= at <= now))
                 continue
+            if name == "confidence_calibration":
+                out[name] = len(_turns(state, since, now))
+                continue
             where, sql, until = SAMPLES.get(name, (None, None, None))
             db = state if where == "state" else mind_db if _has(mind_db, "need_curve") else None
             out[name] = _count(db, sql, (since, _settled(now) if until == "settled" else now)) if sql else 0
@@ -566,6 +644,30 @@ def record(db, now=None, values=None, similar=None, state=None):
                        [(_day(now), s["name"], s["value"], s["n"], now) for s in values.values()])
         prune(db, now)
     return values
+
+
+def explain(state, mind_db, values, now=None):
+    """The READ_ONLY signals of values (compute()'s) that are flagged (ok False: off target with enough samples) and
+    changed since the last recorded day: one line each in the librarian's stream (narratives signals.flag.<name>,
+    monologue.note by the librarian), on state. Read-only otherwise: nothing is tuned. Returns the lines."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    import lucytop.knowledge.monologue as lucy_monologue
+    now = time.time() if now is None else float(now)
+    out = []
+    for name in READ_ONLY:
+        got = (values or {}).get(name) or {}
+        if got.get("ok") is not False:
+            continue
+        before = mind_db.execute("SELECT value FROM signal_days WHERE name=? AND day<? ORDER BY day DESC LIMIT 1",
+                                 (name, _day(now))).fetchone() if _has(mind_db, "signal_days") else None
+        if before is not None and before[0] == got["value"]:
+            continue
+        lo, hi = got.get("target") or (None, None)
+        text = lucy_grammar.say("signals.flag."+name, {"value": got["value"], "n": got["n"], "target": hi if lo is None else lo})
+        lucy_monologue.note(lucy_monologue.LIBRARIAN, text, db=state, now=now, writer=lucy_monologue.LIBRARIAN,
+                            extra={"signal": name, "value": got["value"], "n": got["n"]})
+        out.append(text)
+    return out
 
 
 # -- the false-skip audit -------------------------------------------------------------------------------------------

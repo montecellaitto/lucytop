@@ -1,5 +1,7 @@
 """Mind signals and the need-curve log (plan 46 T1): each signal on a seeded store, too little history, the need-curve fit
-recovering ACT-R's d, and the log bounded and pruned. Scratch stores in tmp_path; no model, no librarian."""
+recovering ACT-R's d, and the log bounded and pruned; plan 46 T4e's two read-only measures (agreement rate over the
+newest owner threads, confidence calibration against act outcomes) and their flag line. Scratch stores in tmp_path;
+no model, no librarian."""
 import collections
 import json
 
@@ -8,7 +10,9 @@ import pytest
 
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.knowledge.recall as lucy_recall
+import lucytop.knowledge.selfmod as lucy_selfmod
 import lucytop.knowledge.signals as lucy_signals
 import lucytop.plane.store as lucy_store
 
@@ -47,6 +51,24 @@ def need(mind, ref, at, used):
                  (at, "lucy", ref, int(used)))
 
 
+def threads(state, agreed, at=NOW-100):
+    """Ended owner threads, oldest first: True agreed by a voice, "owner" settled by the owner, False no agreement."""
+    with state:
+        for i, a in enumerate(agreed):
+            topic, by = ("chat.ended", None) if a is False else ("chat.agreed", "owner" if a == "owner" else "luke")
+            state.execute("INSERT INTO events(at, topic, source, payload) VALUES(?, ?, 'lucytop', ?)",
+                          (at+i, topic, json.dumps({"thread": 1000+i, "plan": "p", **({"by": by} if by else {})})))
+
+
+def turns(state, said, at=NOW-3600):
+    """Voice turns as the hooks write them: each (voice, acts ok list, confidence said or None), oldest first."""
+    for i, (voice, acts, conf) in enumerate(said):
+        for ok in acts:
+            lucy_monologue.act(voice, "Bash", "ls", ok, None if ok else "exit 1", db=state, now=at+i*10)
+        line, extra = lucy_monologue.inner("Done." + (f"\nconfidence: {conf}" if conf else ""))
+        lucy_monologue.note(voice, line, db=state, now=at+i*10+5, extra=extra)
+
+
 def seed(state, mind):
     with state:
         for i in range(1, 5):   # gists: g1 used by its counter, g2 by a used recall; established e1..e4
@@ -57,8 +79,8 @@ def seed(state, mind):
                           (f"t{i}", NOW-DAY/2, "unchanged input (not novel)"))
             state.execute("INSERT INTO actions(kind, state, decided_at) VALUES('memory', ?, ?)",
                           ("rejected" if i == 1 else "approved", NOW-100))
-            state.execute("INSERT INTO events(at, topic, source, payload) VALUES(?, 'mind.focus', 'librarian', ?)",
-                          (NOW-100+10*(i-1) if i < 4 else NOW-10, json.dumps({"voice": "lucy", "focus": "ABAC"[i-1]})))
+            state.execute("INSERT INTO events(at, topic, source, payload) VALUES(?, 'mind.now', 'librarian', ?)",
+                          (NOW-100+10*(i-1) if i < 4 else NOW-10, json.dumps({"voice": "lucy", "what": "ABAC"[i-1]})))
         mem(state, "n1", "old 1", created=NOW-DAY)      # a1 re-created
         mem(state, "d1", "est 1")                       # a near-duplicate
         state.execute("INSERT INTO memory_links(src, dst, kind, weight, at) VALUES('n1', 'e1', 'contradicts', 1, ?)", (NOW-DAY,))
@@ -75,6 +97,9 @@ def seed(state, mind):
             need(mind, f"doc:x{i}", NOW-7200, i == 0)
         need(mind, "memory:g2", NOW-2*DAY, True)
         need(mind, "memory:a2", NOW-2*DAY, True)
+    threads(state, [True, True, "owner", False, True])   # 3 of 5 ended threads agreed by the voices
+    turns(state, [("lucy", [True], "high"), ("lucy", [False], "0.9"), ("lucy", [], "low"), ("lucy", [True], "low"),
+                  ("lucy", [True, True], "medium"), ("luke", [True], None)])   # 4 with a confidence and an outcome
 
 
 SEEDED = [   # (signal, value, n, ok against its target; None: no target and no baseline yet)
@@ -83,7 +108,8 @@ SEEDED = [   # (signal, value, n, ok against its target; None: no target and no 
     ("recall_p95_ms", 40, 4, True), ("tick_p95_ms", 50, 4, True), ("recall_usefulness", 0.25, 4, False),
     ("resurrection", 0.5, 4, False), ("gist_adoption", 0.5, 4, True), ("hypothesis_calibration", 0.4, 4, False),
     ("established_contradictions", 0.25, 4, False), ("false_skips", 0.25, 4, False),
-    ("focus_flicker", round(1/24, 4), 4, True)]
+    ("focus_flicker", round(1/24, 4), 4, True), ("agreement_rate", 0.6, 5, True),
+    ("confidence_calibration", 0.475, 4, False)]   # bins: 0.9 (two, half right) 0.4·2, low 0.25 right 0.75, medium 0.65 right 0.35
 
 
 @pytest.mark.parametrize("name, value, n, ok", SEEDED)
@@ -96,7 +122,8 @@ def test_each_signal_on_a_seeded_store(stores, name, value, n, ok):
     assert set(SEEDED_NAMES) == set(lucy_signals.NAMES)
     # self-tuning's new samples since a change: only rows stamped in [since, now], never compute()'s running totals
     since = {"near_duplicate_share": 1, "singleton_share": 1, "reuse": 1, "established_contradictions": 1,
-             "anticipation_hit": 1, "working_set_hit": 1, "recall_usefulness": 4, "tick_p95_ms": 4}.get(name, 0)
+             "anticipation_hit": 1, "working_set_hit": 1, "recall_usefulness": 4, "tick_p95_ms": 4,
+             "agreement_rate": 5, "confidence_calibration": 4}.get(name, 0)
     assert lucy_signals.samples((name,), NOW-1.5*DAY, NOW, state, mind) == {name: since}   # 4 rows of one recall: 1 turn
     if name == "reuse":   # a new memory's last_used is its created: not a use
         with state:
@@ -110,6 +137,29 @@ def test_each_signal_on_a_seeded_store(stores, name, value, n, ok):
 
 
 SEEDED_NAMES = [s[0] for s in SEEDED]
+
+
+@pytest.mark.parametrize("name, agreed, said, value, n, ok", [
+    ("agreement_rate", [True]*19+[False], [], 0.95, 20, False),           # above 0.9 over 20 threads: flagged
+    ("agreement_rate", [True]*18+[False, "owner"], [], 0.9, 20, True),    # at 0.9: not flagged; the owner's go is no agreement
+    ("agreement_rate", [False]*5+[True]*20, [], 1.0, 20, False),          # only the newest 20 threads count
+    ("confidence_calibration", [], [("lucy", [], "high")]*20, None, 0, None),            # no act: no outcome, not counted
+    ("confidence_calibration", [], [("lucy", [True], "0.9"), ("luke", [], "low")]*20, 0.1, 20, True)])
+def test_theory_of_mind_measures(stores, cfg, name, agreed, said, value, n, ok):
+    """Plan 46 T4e: the agreement rate over the newest signals.agreement_threads threads and the calibration error of
+    confidence lines against act outcomes, judged at the default min_samples; a flagged one is said once in the
+    librarian's stream (again only when its value changes), and nothing is tuned."""
+    state, mind = stores
+    cfg["signals.min_samples"] = 20
+    threads(state, agreed)
+    turns(state, said)
+    got = lucy_signals.compute(NOW, state=state, mind_db=mind, names=(name,))
+    assert (got[name]["value"], got[name]["n"], got[name]["ok"]) == (pytest.approx(value) if value else value, n, ok)
+    lines = lambda: state.execute("SELECT COUNT(*) FROM journal WHERE source='librarian'").fetchone()[0]
+    assert len(lucy_signals.explain(state, mind, got, NOW)) == lines() == (ok is False)
+    lucy_signals.record(mind, NOW-DAY, values=got)                          # the same value yesterday: not said again
+    assert lucy_signals.explain(state, mind, got, NOW) == [] and lines() == (ok is False)
+    assert name in lucy_signals.READ_ONLY and name not in lucy_selfmod.SIGNAL.values()
 
 
 @pytest.mark.parametrize("days, baseline", [(0, None), (6, None), (7, 0.5)])

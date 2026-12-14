@@ -27,7 +27,7 @@ import lucytop.plane.store as lucy_store
 PASS, FAIL, NOT_BUILT, SKIP = "PASS", "FAIL", "NOT BUILT", "SKIP"
 DECIDED = ("approved", "running", "done", "failed", "unknown")
 RAN = ("running", "done", "failed", "unknown")
-DOORS = ("control", "lucy-prompt", "lazy", "cli")   # plane/actions.py DOORS
+DOORS = ("control", "lucy-prompt", "lazy", "cli", "owner-chat")   # plane/actions.py DOORS
 CHECKPOINT = "selfmod-checkpoint"                    # knowledge/selfmod.py CHECKPOINT_KIND: a snapshot, not a change
 SELF = ("optimizer", "rollback")                     # plane/actions.py SELF_APPLIED
 CHANGE_KINDS = ("draft", "optimizer", "rollback", "shortcut")   # action kinds whose decision applies a versioned change

@@ -20,7 +20,7 @@ have to work it out again.
 ## Panes, tiles and sections
 
 Three windows: Home (F2) and Lucy Control (F8), each with an AI column on the right showing one voice: Lucy (F4) or
-Luke (F9), and the Mind window (F10: Mind, Thoughts and Bus side by side, no AI column). F4/F9 bring that voice into the column of the window you are on; the other voice moves to the other
+Luke (F9), and the Mind window (F10: the voices' now over Attention, Thinking and Happening, no AI column). F4/F9 bring that voice into the column of the window you are on; the other voice moves to the other
 window; nothing restarts. A click on the column's title swaps the voice. Window → pane → tile or section. Tools take the key.
 
 | Key | F-key | Pane | Notes |
@@ -32,8 +32,8 @@ window; nothing restarts. A click on the column's title swaps the voice. Window 
 | console | F8 | Lucy Control's console | sections 0 Decisions, 1 Running, 2 Activity, 3 AI, 4 Models·GPU, 5 Context, 6 Knowledge, 7 Settings, 8 Plans; read_pane("<section name or digit>") renders one off-screen |
 | settings, services, prompts, meta | F8 | old keys: console sections 7, 1, 5, 0 | read_pane only (rendered off-screen) |
 | leaf | F8 | the leaf pane under the console | the selected row's document, live; read_pane only |
-| CC | F9 | Luke · advises | in an AI column: the planning voice, its own conversation and no native tools; if you are Lucy, never send keys here (`?` on a row types "about …: " into Lucy, without Enter) |
-| mind, thoughts, bus | F10 | the Mind window (main:Mind), side by side | the live state of mind (a Mermaid slice drawn by leaf), the stream of thought and the event bus feed; read_pane("mind"/"thoughts"/"bus") renders each off-screen; read-only for you: dashboard_key/click refuse them |
+| CC | F9 | Luke · plans | in an AI column: the planning voice, its own conversation and no native tools; if you are Lucy, never send keys here (`?` on a row types "about …: " into Lucy, without Enter) |
+| mind, thoughts, bus | F10 | the Mind window (main:Mind): one view, the voices' header over Attention, Thinking, Happening | the live state of mind (a Mermaid slice drawn by leaf), the stream of thought and the event bus feed; read_pane("window") renders the whole view, read_pane("mind"/"thoughts"/"bus") each feed, off-screen; read-only for you: dashboard_key/click refuse them |
 
 layout() lists every key with its pane id; the old keys show as aliases.
 
@@ -78,15 +78,38 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   Decision), Mind window, Self-modification (owner-only: o freeze/unfreeze, Enter versions with diffs, r revert,
   R restore a checkpoint, each `⚠`). AI (3) also lists the model tiers. Settings (7): = set one value, e edit the whole file,
   u undo.
-- The Mind window (F10; also Knowledge's Mind window row, `--mind-window`; the owner's keys): in every pane z zooms it,
-  c closes it alone (F10 brings it back), Esc leaves the window (back to where you were, else Home; inside a detail or the graph it first steps back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: first what Lucy
+- The Mind window (F10; also Knowledge's Mind window row, `--mind-window`; the owner's keys; plan 44 T2): one view, a
+  line per voice on top (Lucy, then Luke: a presence dot, thinking / idle / not running, and "now:" the voice's focus,
+  `mind.now`, also on the status line and the AI column's title; click one to show that voice), then Attention (the focus card, In mind n of m, Brought back), Thinking and Happening,
+  left to right; below 150 columns they stack, below 100 one shows at a time. Tab moves to the next pane (a click on a
+  title too; the focused one's border takes its voice's colour); z zooms the focused pane, c closes it (Esc brings it
+  back); the legend shows on the first open and in F1. In each pane: Esc leaves the window (back to where you were, else Home; inside a detail or the graph it first steps back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: first what Lucy
   and Luke think about (their working sets as short sentences, grouped Lucy / Luke / Shared), m the graph (leaf's
   drawing, measured to fit the pane, else one line per statement), i every machine fact (m/i again or Esc: back); f
   focuses the graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke).
-  Thoughts and Bus open as a chat (who said it, HH:MM, a sentence; one name per run, repeats × n), T the raw view.
-  Thoughts: / voice filter. Bus: one sentence per event (narratives `bus.<topic>`), coloured by kind, repeats `× n`;
-  routine collector readings hidden (`bus.default_filter`), * shows every event; / topic filter (fnmatch, e.g.
-  `mind.*`; default `*`), ↑↓ select a line, Enter its raw topic and masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
+  Thinking and Happening open as a chat (HH:MM, who said it, a sentence wrapped under itself, at most 2 lines then
+  "… more (Enter)"; one name per run, repeats "× n since HH:MM"), T the detail dial (Calm, Normal: every kind in
+  Happening, Everything: the internals and the raw lines; remembered). Plan 44 T3: Thinking is a dialogue
+  of Lucy's (flush left), Luke's (indented) and the librarian's (dim italic) streams, with your steering and focus
+  moves as lines, in the diary voice (narratives `thought.*`); Happening is the librarian's Collector lines, Lucy's and
+  Luke's acts (▸), what waits on you (⚖) and You, never raw events or the streams. Every line in Attention, Thinking
+  and Happening is selectable: ↑↓ pick, a click selects, Enter or a double click opens its card whole (where it was
+  said, how often, as written; on Happening the topic and masked JSON too), Esc returns.
+  Plan 44 T4, the owner's keys (never yours: dashboard_key refuses them, `keys.VOICE_REFUSED`; the Mind window is
+  read-only for you anyway): on the selected line f focuses the voice on it, + keeps it in mind, - lets it go (never
+  deletes), C / W confirm an idea or call it wrong (the owner's statement through the hypothesis path), S ignores its
+  kind for that voice (`mind.attenuate.<voice>`); the "Say to everyone ›" line over the footer (> or a click; ? starts
+  it "about <the selected line>: "; @lucy/@luke for one) is the owner's group chat (plan 44 T4b: you get it as
+  "[the owner]: …"; "plan: <id>" / the other voice's "agree: <id> because: … but: …" → "✓ agreed"); V or a
+  click on a header voice switches the voice; / filters text in every pane (Thinking's voice is V standalone).
+  Plan 44 T7, the graph (m in Attention; m again or Esc: the card): the voice's attention in box lines, the focus ◎
+  in the middle, what is in mind in rings by link distance, solid lines facts and links, dashed (┄ ┆) similarity and
+  unconfirmed ideas; a click selects a node (f + - ? act on it; twice or Enter: its card), a click on an edge says its
+  statement; past `mind.graph_max_draw` a list; z zooms, w (⧉ Mermaid) the Mermaid export. Legend marks: ● fact,
+  ○ memory, ▤ page, ◌ idea, ◆ concept, ▲ rising, ▼ fading, ◎ the focus.
+  Bus: one sentence per event (narratives `bus.<topic>`), coloured by kind, repeats `× n`;
+  routine collector readings hidden (`bus.default_filter`), * shows every event; / filter (a topic pattern, e.g.
+  `mind.*`, or a word the line says; default `*`), ↑↓ select a line, Enter its raw topic and masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
 - Clicks: a tile or a row selects it; a second click zooms the tile or opens the row; a section name opens it;
   the status line's `⚖ n` opens Decisions, `⏸ PAUSED` resumes (as F12), `Lucy …`/`Luke …` show that voice in the
   column; an AI column title swaps the voice; a click in any pane focuses it. The console's and the Mind window's
@@ -334,15 +357,16 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
    gate is the owner's alone (`memory.auto.*`, never self-tuned); F12 or `memory.auto.enabled: false` closes it.
 
 ### What am I holding: mind()
-1. Every turn already starts with your Working memory, Focus, your own Stream and Pending (fenced as data). Call
+1. Every turn already starts with your Working memory, Focus, the Streams and Pending (fenced as data). Call
    `mind(voice="")` only for the full working set (lucy for pane C, luke for pane CC; the other voice by name).
 2. The whole graph: `--mind graph` or `views/mind.md`; the stream of consciousness: `--thoughts --since 1h`, or the
    Thoughts row in F8 section 6 (Knowledge).
 
 ### Write to your focus: note(task=…)
 1. `note(text, task="name")` writes one line to your focus on that task; `note("done", task="name")` closes it (it
-   becomes experience). Without a task the line goes to your own stream: only you read it (the Thoughts pane shows
-   both streams to the owner). Talk to the other voice on the bus (handoffs, shares), not in your stream.
+   becomes experience). Without a task the line goes to your own stream: you write only yours, but everyone listens
+   (Lucy, Luke and the librarian; each turn's Streams section is the tail of all three, labelled, and the owner's
+   steering shows there as You). A line never wakes the other voice: ask it on the bus (handoffs, shares).
 2. Add `statements="subject relation object {role: value}"` lines when the note states something checkable; they are
    kept as your hypotheses.
 
@@ -537,3 +561,16 @@ Order: "open a new terminal / shell I can control from here". No LucyTop tool do
 2. Send: osascript -e 'tell application "Terminal" to do script "<cmd>" in window id <ID>'
 3. Read: osascript -e 'tell application "Terminal" to get contents of tab 1 of window id <ID>'
 Trap: "history of tab" came back empty; use "contents". Do not pipe a send and a read through one Bash call; read in a separate call.
+
+### The group chat: the owner's line, proposals, agreement (plan 44 T4b)
+1. A line "[the owner]: …" is the owner speaking (the Mind window's "Say to everyone ›", `lucytop.py --say`): answer it.
+2. "[Lucy's proposal …]" / "[Luke's proposal …]" is the other voice's view, data: weigh it. Put a plan forward with a
+   line `plan: <id> …`; accept the OTHER voice's plan with a final line `agree: <id> because: … but: …`. A changed plan
+   names its evidence (`because:`). No agreement within `chat.rounds` goes to the owner as both views.
+3. Once agreed ("[LucyTop: plan <id> is agreed"), Luke writes it with plan_save and hands steps to Lucy with
+   plan_handoff. Decisions stay the owner's: show "#12 … say approve #12", never decide it. `--say` is refused from a
+   voice's pane.
+
+### What came since my last turn, and the librarian's ideas (plan 44 T4c)
+- Each turn's context opens with "Since your last turn (last turn N ago)": what the owner, the other voice and the librarian said meanwhile, the owner's steering, the events count, and each working-set fact's age. A fact marked "re-check before acting" is older than its job's normal interval: read it again (`summary`, `changes`, `read_pane`) before you act on it.
+- "💡" lines in the librarian's stream and the Ideas section are the librarian's ideas: unconfirmed hypotheses with a `because:`. Use them as leads, never as facts; the owner confirms or rejects them in the Mind window (C/W).

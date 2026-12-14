@@ -395,7 +395,7 @@ _TONES = {}
 
 
 def palette_roles():
-    """{role: (hex, index256, name8, {"bold","dim"})} from ui.palette."""
+    """{role: (hex, index256, name8, {"bold","dim","italic"})} from ui.palette."""
     try:
         import lucytop.core.config as lucy_config
         got = lucy_config.get("ui.palette") or {}
@@ -442,7 +442,7 @@ def tones(fresh=False):
             background = curses.COLOR_BLACK
     out = {}
     for n, (role, (hexa, index, name, words)) in enumerate(roles.items(), PALETTE_PAIRS):
-        attr = curses.A_BOLD if "bold" in words else 0
+        attr = (curses.A_BOLD if "bold" in words else 0) | (getattr(curses, "A_ITALIC", 0) if "italic" in words else 0)
         if not depth:
             out[role] = attr | (curses.A_DIM if "dim" in words else 0)
             continue

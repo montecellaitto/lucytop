@@ -124,6 +124,7 @@ class Librarian:
         self.init = None                  # the initialization recipes' runner (knowledge/init.py) while run() runs
         self.batches = {}                 # {indexer: embed batch} an initialization step asked for its next pass
         self.contexts = {}                # voice -> {token: {section: text}}, its last turns' contexts (design 37 R7)
+        self.built = {}                   # (voice, token) -> when that context was built (plan 44 T4c: the since cursor)
         self.dirty, self.monotonic = set(), time.monotonic   # spaces whose engine changed since its snapshot was saved
         self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
 
@@ -413,14 +414,20 @@ class Librarian:
             with self.touch_lock:   # design 37 R7: the context the pane's hook last received, by its token (else everything)
                 kept = self.contexts.get(voice, {})
                 previous = dict(kept.get(since, {})) if isinstance(since, str) and message.get("full") is not True else {}
-            got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs, previous=previous)
+                got_at = self.built.get((voice, since)) if isinstance(since, str) else None
+            now = self.clock()
+            last = self.since_cursor(voice, got_at)
+            got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs, previous=previous,
+                                       now=now, since=last)
             token = None
             if voice in lucy_monologue.PANE_OF:   # the hook sends this token back only once it got this context
                 token = os.urandom(8).hex()
                 with self.touch_lock:
                     kept = self.contexts.setdefault(voice, {})
                     kept[token] = previous
+                    self.built[(voice, token)] = now
                     while len(kept) > lucy_monologue.TOKENS_KEPT:   # the oldest first (dicts keep insertion order)
+                        self.built.pop((voice, next(iter(kept))), None)
                         kept.pop(next(iter(kept)))
             if refs and self.mind is not None:   # what this turn uses of the voice's mind (mark_used on the mind loop)
                 self.mind.used(voice, refs)
@@ -434,6 +441,23 @@ class Librarian:
         with self.touch_lock:
             self.touched |= touched
         return got
+
+    def since_cursor(self, voice, got_at=None):
+        """The voice's "since your last turn" cursor (plan 44 T4c; like brief(client)'s, in the store's cursors, client
+        turn:<voice>): got_at, when the pane's hook confirmed (by its token) the context built then, advances it first;
+        then its value, or None before the voice's first confirmed turn. Bounded by mind.hook_busy_ms; unreadable: None."""
+        try:
+            with lucy_store.connect() as db:
+                db.execute(f"PRAGMA busy_timeout={lucy_config.number('mind.hook_busy_ms', 500)}")
+                key = (f"turn:{voice}", lucy_store.local_host())
+                if got_at is not None:
+                    with db:
+                        db.execute("INSERT INTO cursors(client, host, last_change) VALUES(?,?,?) ON CONFLICT(client, host) DO "
+                                   "UPDATE SET last_change=MAX(last_change, excluded.last_change)", (*key, float(got_at)))
+                row = db.execute("SELECT last_change FROM cursors WHERE client=? AND host=?", key).fetchone()
+                return float(row[0]) if row and row[0] is not None else None
+        except Exception:
+            return None
 
     def _flush(self, kdb):
         with self.touch_lock:

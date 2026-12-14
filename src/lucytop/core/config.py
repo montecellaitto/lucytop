@@ -526,6 +526,45 @@ def write_private(path, text):
     private(path)
 
 
+UI_STATE = "ui_state.json"   # <data folder>/ui_state.json: the views' small remembered facts (Home's strip, the Mind legend)
+
+
+def ui_state(key, value=None, wait=2.0):
+    """A remembered UI fact in <data folder>/ui_state.json: read when value is None, else set. A write is a
+    read-modify-write under an flock on ui_state.lock (every view process shares it), so no writer loses another's
+    key; it waits at most wait seconds for the lock, then raises. Off the curses thread only."""
+    import fcntl
+    import json
+    path = data_dir()/UI_STATE
+
+    def read():
+        try:
+            got = json.loads(path.read_text())
+            return got if isinstance(got, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    if value is None:
+        return read().get(key)
+    private_folder(data_dir())
+    with open(data_dir()/"ui_state.lock", "a+") as handle:
+        deadline = time.monotonic()+float(wait)
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("ui_state.json is busy")
+                time.sleep(.01)
+        try:
+            state = read()
+            state[key] = value
+            write_private(path, json.dumps(state)+"\n")
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+    return value
+
+
 def prompt_file_text(body):
     """An override file: an empty front matter block, then the body, so any body round-trips exactly."""
     return "---\n---\n"+body+"\n"

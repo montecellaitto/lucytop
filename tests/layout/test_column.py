@@ -72,11 +72,11 @@ def test_show_refuses_unknown_and_missing(scratch_tmux):
 def test_title_shows_other_voice_state(scratch_tmux):
     t = scratch_tmux
     assert column.title("home", t) == "Lucy · acts (F4) ─ Luke"
-    assert column.title("control", t) == "Luke · advises (F9) ─ Lucy"
+    assert column.title("control", t) == "Luke · plans (F9) ─ Lucy"
     with store.connect() as db:   # Lucy mid-turn: an open episode keyed by her pane
         lucy_journal.record_now(db, "lucy-claude", "request", "check the disks", key="C")
         db.commit()
-    assert column.title("control", t) == "Luke · advises (F9) ─ Lucy busy"
+    assert column.title("control", t) == "Luke · plans (F9) ─ Lucy busy"
     with store.connect() as db:
         lucy_journal.record_now(db, "lucy-claude", "reply", "done", key="C", end=True)
         db.commit()
@@ -85,7 +85,7 @@ def test_title_shows_other_voice_state(scratch_tmux):
     with store.connect() as db:
         lucy_journal.record_now(db, "lucy-claude", "reply", "handed over", key="CC", end=True)
         db.commit()
-    assert column.title("control", t) == "Luke · advises (F9) ─ Lucy ●"     # a handoff waits for her
+    assert column.title("control", t) == "Luke · plans (F9) ─ Lucy ●"     # a handoff waits for her
     with store.connect() as db:
         db.execute("UPDATE handoffs SET state='delivered' WHERE id=?", (i,))
         db.commit()
@@ -96,7 +96,7 @@ def test_title_shows_other_voice_state(scratch_tmux):
         db.commit()
     assert column.title("home", t) == "Lucy · acts (F4) ─ Luke busy"
     column.show("home", "luke", t)
-    assert column.title("home", t).startswith("Luke · advises (F9) ─ Lucy")
+    assert column.title("home", t).startswith("Luke · plans (F9) ─ Lucy")
 
 
 def test_ask_lucy_brings_lucy_and_types_without_enter(scratch_tmux, monkeypatch):
@@ -128,7 +128,7 @@ def test_retitle_puts_title_on_each_shown_voice(scratch_tmux):
     @lucy_column_title beside (never over) its @lucy_title."""
     t = scratch_tmux
     got = column.retitle(t)
-    assert got == {"home": "Lucy · acts (F4) ─ Luke", "control": "Luke · advises (F9) ─ Lucy"}
+    assert got == {"home": "Lucy · acts (F4) ─ Luke", "control": "Luke · plans (F9) ─ Lucy"}
     for voice, text in (("lucy", got["home"]), ("luke", got["control"])):
         p = column.pane(voice, t)
         assert column._call(t, "show-options", "-pqv", "-t", p, column.TITLE) == text
@@ -136,4 +136,4 @@ def test_retitle_puts_title_on_each_shown_voice(scratch_tmux):
     with store.connect() as db:
         lucy_journal.record_now(db, "lucy-claude", "request", "check the disks", key="C")
         db.commit()
-    assert column.retitle(t)["control"] == "Luke · advises (F9) ─ Lucy busy"
+    assert column.retitle(t)["control"] == "Luke · plans (F9) ─ Lucy busy"

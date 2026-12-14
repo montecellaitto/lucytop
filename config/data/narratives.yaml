@@ -220,6 +220,12 @@ sources:
   selfmod.explain.skipped:      # {why}: nothing tried (said once per reason)
     prose: true
     say: "Not tuning ${name} now: ${why}. Watch: nothing changed."
+  signals.flag.agreement_rate:          # plan 46 T4e (33 §14.11 #2) {value, n, target}: the voices agree too readily
+    prose: true
+    say: "The voices agreed on ${value} of the last ${n} owner threads, over ${target}: agreement may be coming too easily. Watch: each agreement should name its reason and a counter-point."
+  signals.flag.confidence_calibration:  # plan 46 T4e (33 §14.11 #3) {value, n, target}: confidence lines off from outcomes
+    prose: true
+    say: "The voices' confidence lines are off from how their acts turned out by ${value} (calibration error over ${n} turns, target ${target} at most). Watch: say low when unsure, and recall or ask before acting."
   selfmod.explain.pruned:       # {count, from, to}: explanations the store pruned before they reached the Stacks journal
     prose: true
     say: "${count} explanations were pruned before the journal existed (dates ${from} to ${to}); the store keeps its journal for journal.days."
@@ -266,7 +272,7 @@ sources:
     say: ["draft ${last}: ${kind} ${target}", "draft ${last}"]
   bus.action:
     prose: true
-    say: ["Decision #${id} ${last}: ${title}", "Decision #${id} ${last}"]
+    say: ["Decision ${last}: ${title}", "a decision ${last}"]   # plan 44 T3: no id in the chat (ids only on Enter)
   bus.task.started:
     prose: true
     say: "${name} started"
@@ -296,10 +302,10 @@ sources:
     say: ["resumed by ${by}", "resumed"]
   bus.plan.handoff:
     prose: true
-    say: ["${source} hands off ${plan} step ${step}: ${what}", "${source} hands off a plan step"]
+    say: ["hands off ${plan} step ${step}: ${what}", "hands off a plan step"]
   bus.plan.result:
     prose: true
-    say: ["${source} reports on ${plan} step ${step}", "${source} reports on a plan step"]
+    say: ["reports on ${plan} step ${step}", "reports on a plan step"]
   bus.chain.saved:
     prose: true
     say: ["shortcut ${name} saved", "a shortcut was saved"]
@@ -391,3 +397,151 @@ sources:
   digest.logs.batch:
     prose: true
     say: "${count} batches of new system log lines"
+  # The readable mind (plan 44 T1, knowledge/attention.py): every sentence the Attention pane, its header and the turn's
+  # context say about a voice's attention. A record has name (the speaker's name: ui.mind_chat.speakers), she and her
+  # (mind.attention.pronouns) and the fields named per source.
+  attention.title.focus:
+    prose: true
+    say: "Right now ${name} is focused on"
+  attention.title.in_mind:
+    prose: true
+    say: "In mind"
+  attention.title.ideas:
+    prose: true
+    say: "Ideas (unconfirmed)"
+  attention.title.concepts:
+    prose: true
+    say: "Concepts"
+  attention.title.set_aside:
+    prose: true
+    say: "Recently set aside"
+  attention.title.brought_back:
+    prose: true
+    say: "Brought back"
+  attention.focus.now:       # plan 44 T5 {what}: mind.now, the card's first line (the header's "now:")
+    prose: true
+    say: "Now: ${what}"
+  attention.focus.empty:     # no focus at all
+    prose: true
+    say: "${name} isn't working on anything; ${she}'s watching."
+  attention.focus.owner:     # {item, line}: the owner's focus, and what the mind says about it
+    prose: true
+    say: ["${item}: ${line}", "${item}"]
+  attention.focus.first_seen:   # {item, label, first, last}: the owner's focus on a thing nothing is said about yet
+    prose: true
+    say: ["Nothing remembered about ${item} yet; first seen ${first}, last seen ${last}", "Nothing remembered about ${item} yet; first seen ${first}", "Nothing remembered about ${item} yet"]
+  attention.focus.unknown:   # {item}: the owner's focus on something the mind has never seen
+    prose: true
+    say: "Nothing in mind about ${item} yet"
+  attention.focus.plan:      # {plan, what, step}: Luke's open plan (his newest handoff still open)
+    prose: true
+    say: ["step ${step} of ${plan}: ${what}", "${plan}: ${what}", "the plan ${plan}"]
+  attention.focus.unavailable:   # the owner's marks can't be read
+    prose: true
+    say: "${name}'s attention can't be read right now"
+  attention.focus.task:      # {task, last}: the voice's open task focus and its newest step
+    prose: true
+    say: ["${task}: ${last}", "${task}"]
+  attention.episode.reply:   # plan 44 T6 {text}: an episode thing in mind (Attention, the graph, --mind show): the voice's reply
+    prose: true
+    say: "${name} replied: ${text}"
+  attention.episode.request: # {text}: a prompt the voice was given
+    prose: true
+    say: "${name} was asked: ${text}"
+  attention.episode.owner:   # {text}: the owner's own line
+    prose: true
+    say: "You said: ${text}"
+  attention.header:          # {now (plan 44 T4d, mind.now: shown first), working, count, ago}
+    prose: true
+    say: ["${name} · now: ${now} · ${count} in mind · thought ${ago} ago", "${name} · now: ${now} · ${count} in mind",
+          "${name} · working on: ${working} · ${count} in mind · thought ${ago} ago", "${name} · working on: ${working} · ${count} in mind",
+          "${name} · ${count} in mind · thought ${ago} ago", "${name} · ${count} in mind"]
+  attention.steer.focus:     # {item}: the owner's steering, a "You" line in the voice's stream
+    prose: true
+    say: "focus ${name} → ${item}"
+  attention.steer.clear:
+    prose: true
+    say: "focus ${name} → nothing in particular"
+  attention.steer.keep:
+    prose: true
+    say: "keep ${item} in ${her} mind"
+  attention.steer.let_go:
+    prose: true
+    say: "let go of ${item}"
+  attention.steer.confirm:   # {item}: an idea the owner confirmed (an owner statement through the hypothesis path)
+    prose: true
+    say: "${item}: right (you confirmed it)"
+  attention.steer.wrong:     # {item}: an idea the owner called wrong (contradicted, kept with its end)
+    prose: true
+    say: "${item}: wrong (you said so)"
+  attention.steer.ignore:    # {item}: a kind of thing the owner asked the voice to attenuate (mind.attenuate.<voice>)
+    prose: true
+    say: "less of ${item} for ${name} (you asked to ignore this kind)"
+  attention.context.focus:   # {item}: the first line of the Focus section of the voice's next turn
+    prose: true
+    say: "the owner asked you to focus on ${item}"
+  attention.context.unavailable:   # instead of the Working memory section when the owner's marks can't be read
+    prose: true
+    say: "attention unavailable this turn"
+  context.streams:           # the turn's Streams section: the tail of every stream
+    prose: true
+    say: "Streams of Lucy, Luke and the librarian"
+  inner.low:                 # plan 44 T4d: added to a stream line whose answer said confidence low
+    prose: true
+    say: "(low confidence: recall, ask the other voice in the group chat, or ask the owner before acting)"
+  inner.done:                # plan 44 T4d: an act's outcome back in the voice's stream {tool, what}
+    prose: true
+    say: "done: ${tool} ${what}"
+  inner.failed:              # {tool, what, why}
+    prose: true
+    say: ["failed: ${tool} ${what}: ${why}", "failed: ${tool} ${what}"]
+  context.now:               # plan 44 T4d: the first line of a turn's context {what, by, ago}
+    prose: true
+    say: ["Now: ${what} (the ${by}'s line, ${ago} ago)", "Now: ${what} (since ${ago} ago)", "Now: ${what}"]
+  context.ideas:             # plan 44 T4c: the turn's Ideas section: the librarian's ideas on the fly (hypotheses)
+    prose: true
+    say: "Ideas from the librarian (unconfirmed hypotheses)"
+  bus.chat.agreed:          # plan 44 T4b: the group chat reached agreement {plan, by, author}
+    prose: true
+    say: ["agreed on ${plan}", "agreed on a plan"]
+  bus.chat.ended:            # plan 44 T4b: no agreement within chat.rounds; the owner's call
+    prose: true
+    say: ["no agreement: your call"]
+  bus.mind.steer:
+    prose: true
+    say: ["${text}", "steered attention"]
+  # The Thinking pane's diary voice (plan 44 T3, knowledge/monologue.py _gather_items): what each kind of thought says in
+  # the chat, first person, as the speaker would write it in a diary; the raw form (--thoughts --raw, the pane's raw
+  # view) keeps the record as written. A record has the fields named per source; the first template whose ${path}s all
+  # find something wins.
+  thought.working_set:       # {entered, left}: labels of what came into the voice's attention and what left it
+    prose: true
+    say: ["I'm thinking about ${entered} now, and I've set ${left} aside.", "I'm thinking about ${entered} now.",
+          "I've set ${left} aside.", "My attention moved."]
+  thought.share:             # {things, to, reason}: the voice passed things on to the other voice
+    prose: true
+    say: ["I'm passing ${things} to ${to}: ${reason}.", "I'm passing ${things} to ${to}.", "I passed something to ${to}."]
+  thought.focus:             # {task, text}: a note on the voice's open task
+    prose: true
+    say: ["Working on ${task}: ${text}", "Working on ${task}."]
+  thought.done:              # {task, text}: the note that closed the task
+    prose: true
+    say: ["Done with ${task}: ${text}", "Done with ${task}."]
+  thought.dream_step:        # {name, result}: a step the librarian ran while dreaming
+    prose: true
+    say: ["While dreaming I ran ${name}: ${result}.", "While dreaming I ran ${name}."]
+  thought.dream_state:       # {state, why}
+    prose: true
+    say: ["Dreaming: ${state} (${why}).", "Dreaming: ${state}."]
+  thought.novel:             # {text}: something new that may become a memory
+    prose: true
+    say: ["Something new I may want to remember: ${text}", "Something new I may want to remember."]
+  thought.idea:              # {text}: a statement the voice made that is still a hypothesis
+    prose: true
+    say: ["An idea, unconfirmed: ${text}", "I have a new idea."]
+  thought.contradicted:      # {text}: one of the voice's ideas the evidence went against
+    prose: true
+    say: ["I was wrong: ${text}.", "One of my ideas turned out wrong."]
+  thought.retired:           # {text}
+    prose: true
+    say: ["I've let go of the idea that ${text}.", "I've let go of an idea."]

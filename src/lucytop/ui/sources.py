@@ -247,13 +247,14 @@ def _library():
 
 def mind_extra(now=None):
     """{ideas (open), reflections, reflections_cap, labels, labels_cap (today), anticipation (share used, or None),
-    norms (jobs with a norm)}; a part that cannot be read is None."""
+    norms (jobs with a norm), signals ({name: value} of the newest recorded day, knowledge/signals.py)}; a part that
+    cannot be read is None."""
     import json as _json
     import lucytop.knowledge.mind as lucy_mind
     import lucytop.knowledge.norms as lucy_norms
     import lucytop.knowledge.reflect as lucy_reflect
     now = time.time() if now is None else now
-    out = {"ideas": None, "reflections": None, "labels": None, "anticipation": None, "norms": None,
+    out = {"ideas": None, "reflections": None, "labels": None, "anticipation": None, "norms": None, "signals": None,
            "reflections_cap": int(lucy_reflect.setting("reflections_per_day")), "labels_cap": int(lucy_reflect.setting("labels_per_day"))}
     mdb = lucy_mind.open_read()
     if mdb is not None:
@@ -261,6 +262,9 @@ def mind_extra(now=None):
             out["ideas"] = sum(1 for (meta,) in mdb.execute("SELECT meta FROM nodes WHERE kind='idea'")
                                if (_json.loads(meta or "{}") or {}).get("status") == "open")
             out["anticipation"] = lucy_mind.Mind(db=mdb, clock=lambda: now).anticipation_rate()
+            if mdb.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='signal_days'").fetchone():
+                out["signals"] = {n: v for n, v in mdb.execute("SELECT name, value FROM signal_days WHERE day="
+                                                               "(SELECT MAX(day) FROM signal_days)")}
         finally:
             mdb.close()
     if lucy_store.path().exists():
@@ -286,6 +290,26 @@ def mind_extra_line(got):
     return (f"  ideas {n(got.get('ideas'))} open · reflections {n(got.get('reflections'))}/{got.get('reflections_cap')} today"
             f" · labels {n(got.get('labels'))}/{got.get('labels_cap')} today"
             f" · anticipation {'—' if rate is None else f'{rate*100:.0f}%'} · norms {n(got.get('norms'))}")
+
+
+def signals_line(got):
+    """The Signals row (plan 46 T4e): how many of the newest day's signals are off their targets, and the two read-only
+    measures (the voices' agreement rate and their confidence calibration error); — until there is a value."""
+    import lucytop.knowledge.signals as lucy_signals
+    if not got or "error" in got:
+        return f"Signals    {(got or {}).get('error') or 'checking…'}"
+    vals = got.get("signals")
+    if vals is None:
+        return "Signals    none recorded yet"
+    def off(name):
+        lo, hi = lucy_signals.targets(name)
+        v = vals.get(name)
+        return v is not None and ((lo is not None and v < lo) or (hi is not None and v > hi))
+    def show(name):
+        v = vals.get(name)
+        return "—" if v is None else f"{v:g}"+(" ⚑" if off(name) else "")
+    return (f"Signals    {sum(off(n) for n in vals)} of {len(vals)} off target · agreement {show('agreement_rate')}"
+            f" · calibration {show('confidence_calibration')}")
 
 
 def norms_view():
@@ -425,7 +449,8 @@ def mind_window():
     except Exception:
         got = ""
     titles = set(got.splitlines())
-    panes = [k for k in lucy_mindwindow.KINDS if lucy_mindwindow.TITLES[k] in titles]
+    whole = lucy_mindwindow.TITLES[lucy_mindwindow.LAYOUT] in titles   # plan 44 T2: one view holding all three
+    panes = [k for k in lucy_mindwindow.KINDS if whole or lucy_mindwindow.TITLES[k] in titles]
     return {"open": bool(panes), "panes": panes, "key": lucy_keys.fkey("mind")}
 
 

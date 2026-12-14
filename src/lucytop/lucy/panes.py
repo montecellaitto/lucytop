@@ -216,12 +216,13 @@ def session_id(key, new=False):
         return data[key]
 
 
-# The two voices: Lucy (F4, key C: acts) and Luke (F9, key CC, the old Lucy Claude · Control slot: advises and plans).
+# The two voices: Lucy (F4, key C: acts) and Luke (F9, key CC, the old Lucy Claude · Control slot: plans and leads Lucy's work).
 # Each has its own saved session id (SESSIONS: the slot name in claude_sessions.json), so the two conversations never
 # mix; Luke's slot is new, so the old Lucy · Control conversation (saved under "CC") ends and is never resumed.
 LUCY = "C"
 CONTROL = "CC"
-CONTROL_NAME = "Luke · advises"   # its name in Claude Code and its pane title (@lucy_title)
+CONTROL_NAME = "Luke · plans"   # its name in Claude Code and its pane title (@lucy_title); plan 44 T4d renamed it
+OLD_TITLES = ("Luke · advises",)   # Luke's earlier pane titles: restore_main retitles such a pane in place (nothing restarts)
 PROMPTS = {LUCY: "lucytop_claude", CONTROL: "luke"}
 SESSIONS = {LUCY: "C", CONTROL: "luke"}
 
@@ -384,6 +385,27 @@ def _native_call(key, payload):
             **({"session": session} if isinstance(session, str) else {})}, ok)
 
 
+def _act(db, key, payload, call):
+    """An act's outcome back into the voice's stream (plan 44 T4d, ToM 6): a failure always, a done one for the
+    tools in mind.inner.act_tools; in its own savepoint (the action row stays whatever happens here)."""
+    import lucytop.knowledge.monologue as lucy_monologue
+    tool, ok = call[2]["tool"], call[3]
+    if ok and tool not in (lucy_config.get("mind.inner.act_tools") or ()):
+        return
+    response = payload.get("tool_response")
+    why = None
+    if not ok and isinstance(response, dict):
+        why = next((str(response[k]) for k in ("error", "stderr", "message") if response.get(k)), None)
+    db.execute("SAVEPOINT act")
+    try:
+        lucy_monologue.act(lucy_monologue.PANES[key], tool, call[1][len(tool)+1:], ok, why, db=db)
+        db.execute("RELEASE act")
+        db.commit()
+    except Exception:
+        db.execute("ROLLBACK TO act")
+        db.execute("RELEASE act")
+
+
 def _hook_write(key, payload, deadline):
     import lucytop.plane.journal as lucy_journal
     import lucytop.plane.store as lucy_store
@@ -395,6 +417,7 @@ def _hook_write(key, payload, deadline):
             db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")
             if time.monotonic() < deadline:
                 lucy_actions.record_decided(db, call[0], call[1], "spends", "lucy", call[2], "lucy-prompt", call[3])
+                _act(db, key, payload, call)
         finally:
             db.close()
         return
@@ -415,10 +438,17 @@ def _hook_write(key, payload, deadline):
         db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")
         if entry[0] == "reply" and entry[1] not in (lazy_omit(), "(no reply text)"):
             import lucytop.knowledge.monologue as lucy_monologue
-            try:   # the head of the turn's reply joins that voice's stream, inside the turn's episode
-                lucy_monologue.note(lucy_monologue.PANES[key], lucy_monologue.head(entry[1]), db=db)
+            try:   # the turn's reply joins that voice's stream, condensed (plan 44 T4d), inside the turn's episode
+                voice = lucy_monologue.PANES[key]
+                line, extra = lucy_monologue.inner(entry[1], lucy_monologue.surprised(db, voice))
+                lucy_monologue.note(voice, line, db=db, extra=extra)
+                for said in lucy_monologue.proposals(entry[1]):   # a plan: or agree: line shows too (plan 44 T6)
+                    if said not in line:
+                        lucy_monologue.note(voice, said, db=db, extra={"condensed": False, "expanded": "proposal"})
             except Exception:
                 db.rollback()
+        if entry[1] != lazy_omit() and (entry[0] == "request" or entry[1] != "(no reply text)"):
+            _chat(db, key, entry, payload)
         lucy_journal.record_now(db, "lucy-claude", entry[0], entry[1], key=key, end=entry[2], refs=refs)
         if time.monotonic() < deadline:
             db.commit()
@@ -426,6 +456,22 @@ def _hook_write(key, payload, deadline):
             db.rollback()
     finally:
         db.close()
+
+
+def _chat(db, key, entry, payload):
+    """The group chat's part of a turn (plane/chat.py, plan 44 T4b), in its own savepoint: a prompt typed into the pane
+    is the owner's door (a marked delivery is skipped), a reply joins the open owner thread (spent, relayed, agreed)."""
+    import lucytop.plane.chat as lucy_chat
+    db.execute("SAVEPOINT chat")
+    try:
+        if entry[0] == "request":
+            lucy_chat.prompted(db, key, payload.get("prompt"), entry[1])
+        else:
+            lucy_chat.heard(db, key, entry[1])
+        db.execute("RELEASE chat")
+    except Exception:
+        db.execute("ROLLBACK TO chat")
+        db.execute("RELEASE chat")
 
 
 def lazy_omit():

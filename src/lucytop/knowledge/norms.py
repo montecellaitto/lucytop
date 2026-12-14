@@ -128,7 +128,10 @@ def build(state_db, kdb, now=None, mind=None, embedder=None, halt=None):
         if mind is not None:
             with mind.db:
                 mind.node(f"job:{job}", "entity", job, now=now, type="job")
-                mind.node(f"norm:{job}", "concept", f"what is normal for {job}", ref=doc["id"], now=now, version=version)
+                rate = norm["readings_per_day"]   # plan 44 T4c: how often a reading comes and how many rows one changes
+                mind.node(f"norm:{job}", "concept", f"what is normal for {job}", ref=doc["id"], now=now, version=version,
+                          every=round(DAY/rate, 3) if rate else None,
+                          per_reading=round(sum(norm["changes"].values())/rate, 3) if rate else None)
                 mind.edge(f"job:{job}", f"norm:{job}", "has", "norms", now, created_by=SOURCE, rel="has", status="fact")
         jobs.append(job)
     return {"version": version, "jobs": jobs, "docs": len(jobs)}

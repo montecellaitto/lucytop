@@ -255,3 +255,18 @@ This goes into T1, within the cap.
 - **Diary voice (T3):** the narrators write stream lines as first-person diary sentences, from `config/data/narratives.yaml` only.
 - **Release checklist:** the e2e captures count "…" truncations, with a target of near zero on main paths. Today it is F10 47, Home 8, F8 2.
 - **Cap:** 22.
+
+## Amendment: the relation graph in detail (Dec 14; the owner asked for it; target: the updated /private/tmp/claude-501/s/516454790736/scratchpad/ux/runs/20261214-115527/mind.html)
+
+T7 builds to the mockup:
+- **Size and shape:** centred on one thing, at most 12 nodes: the centre, its direct links, then their strongest links.
+- **Nodes:** coloured by type (process, app, device, idea, decision, storage, port), always with a glyph as well.
+- **Links:** plain verbs (part of, seen with, supports, goes against, listens on, would use). Each has a one-line reason in the detail.
+- **Line styles:** solid ─ ✓ confirmed, dashed ┄ ? guess, red ✗ goes against.
+- **Clicks:** clicking a node recentres the graph, with back history.
+- **LucyTop's own processes and errors** fold into one "LucyTop AI calls × N" node, hidden unless asked for.
+- **An empty focus** explains why and suggests a match.
+- **The mockup's terminal tree** is the text target. It is also the narrow-pane fallback, replacing the plain list.
+- **Mermaid** stays as an export.
+
+Every screen in this plan is checked against the seven principles in 43 §5.

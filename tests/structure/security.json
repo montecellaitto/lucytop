@@ -1298,8 +1298,13 @@
    "y"
   ],
   "VOICE_REFUSED": [
+   "confirm",
    "edit",
+   "focus",
+   "ignore",
+   "keep",
    "kill",
+   "let_go",
    "quit",
    "restart_service",
    "restore",
@@ -1307,8 +1312,10 @@
    "set",
    "start_service",
    "stop_service",
+   "tell",
    "terminate",
-   "window"
+   "window",
+   "wrong"
   ],
   "MCP_NAMED_KEYS": [
    "BSpace",
@@ -1829,5 +1836,27 @@
    "stop": "sudo launchctl bootout system/LABEL",
    "restart": "sudo launchctl kickstart -k system/LABEL"
   }
+ },
+ "group_chat": {
+  "STREAM_DOORS": [
+   "mind",
+   "cli",
+   "pane"
+  ],
+  "DECIDE_DOORS": [
+   "control",
+   "lucy-prompt",
+   "lazy",
+   "cli",
+   "owner-chat"
+  ],
+  "DECIDE": "^\\s*(approve|reject|a|x)\\s+#(\\d+)\\s*$",
+  "DELIVERY_HEADS": [
+   "[the owner]",
+   "[handoff #",
+   "[Lucy's proposal",
+   "[Luke's proposal",
+   "[LucyTop"
+  ]
  }
 }

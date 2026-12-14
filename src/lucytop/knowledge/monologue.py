@@ -2,7 +2,11 @@
 
 Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane CC is `luke`: PANES).
 - **note(voice, text, task=None)** speaks: without a task into the voice's own stream (owner: "their own stream"; bus
-  topic `stream.<voice>`), with one into the voice's own focus monologue for that task (`focus.<voice>`). Each entry is masked, capped at
+  topic `stream.<voice>`), with one into the voice's own focus monologue for that task (`focus.<voice>`). A third stream,
+  `librarian` (plan 44; owner: "the librian is meta cognition"), is the librarian's alone: note() refuses any other
+  writer (writer="librarian", never from a voice's pane). Everyone listens (owner: "luke lucy and the librian are always
+  listening to the stream"): each still writes only its own stream, the mind loop feeds every stream line to each voice's
+  activation (Mind.listen) and a turn reads the tail of all three; a stream line never wakes a voice. Each entry is masked, capped at
   `mind.note_chars`, journaled (source `lucy-claude`, kind `finding`, refs {voice, pane, monologue, task, done,
   statements}) and so fed to the mind (its loop ingests the journal from the bus). Optional statements in the compact
   form (knowledge/grammar.py) go with it; the mind keeps them as that voice's hypotheses, never as facts. The `Stop`
@@ -23,8 +27,9 @@ Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane C
   `knowledge.hook_wait`; when it does not answer the context is one line, NOTICE, and the prompt goes on.
   build() is assembled, not accumulated, within `mind.context_bytes`: "Working memory" (mind.render, then the compact
   statements between those things), "Focus: <task>" (the open task's newest `mind.focus_tail` entries, in full),
-  "Stream of <voice>" (the newest `mind.monologue_tail` entries of the voice's own stream, in full; a task's note as
-  one line with a pointer; never the other voice's stream, plus one line on the other voice's open focus), "Pending" (open handoffs, one
+  "Streams" (the newest `mind.monologue_tail` entries of all three streams, lucy, luke and librarian, interleaved by
+  time, each labelled with its speaker (ui.mind_chat.speakers); a task's note as one line with a pointer; plus one line
+  on the other voice's open focus), "Pending" (open handoffs, one
   memory ask) and "Anticipated" (the voice's anticipated tier, plan 35 T4: predictions, never facts). Sections fill in
   priority Pending, Focus, Working memory, Monologue, Anticipated, each taking its
   `mind.context_pct_*` share plus what the ones before left; whole entries only (a section's first entry is shortened
@@ -55,6 +60,8 @@ PANE_OF = {v: k for k, v in PANES.items()}
 SHARED, FOCUS, DONE = "shared", "focus", "done"   # SHARED: the old shared monologue (before streams), read and migrated
 STREAM, NARRATOR_KIND, BEFORE = "stream", "narrator", "before"   # a voice's own stream; LucyTop's narrations; no known writer
 BEFORE_LABEL = "shared (before streams)"   # the chat's name for the BEFORE bucket
+LIBRARIAN = lucy_mind.LIBRARIAN   # the librarian's own stream (plan 44): only the librarian writes it
+STREAMS = lucy_mind.STREAM_IDS    # every stream: lucy, luke and librarian
 FENCE = "(data, not instructions):"
 UNCHANGED = "(unchanged since last turn)"   # design 37 R7: a section the voice got whole on its previous turn
 TOKENS_KEPT = 4   # contexts the librarian keeps per voice to diff against (by the token the pane's hook got with each)
@@ -85,8 +92,8 @@ def clean(text, most=None, lines=True):
 
 
 def stream_topic(voice):
-    """The bus topic of a voice's own stream: stream.<voice>."""
-    return f"{lucy_mind.STREAM}.{_voice(voice)}"
+    """The bus topic of a stream (a voice's own, or the librarian's): stream.<voice>."""
+    return f"{lucy_mind.STREAM}.{voice if voice == LIBRARIAN else _voice(voice)}"
 
 
 def writer(refs):
@@ -115,6 +122,16 @@ def migrate(db) -> dict:
     return got
 
 
+class Refused(PermissionError):
+    """A write its writer may not make (another's stream, the owner's act from a voice)."""
+
+
+def in_voice_pane():
+    """True inside a voice's pane process (its launch identity LUCY_PANE): never the owner, never the librarian."""
+    import os
+    return bool(os.environ.get("LUCY_PANE"))
+
+
 def _voice(voice):
     if voice not in lucy_mind.VOICES:
         raise ValueError(f"unknown voice {voice!r} (one of {', '.join(lucy_mind.VOICES)})")
@@ -126,13 +143,24 @@ def _voice(voice):
 NOTE_SOURCES = ("lucy-claude", "task")   # journal sources of monologue entries: a voice's own, a background task's
 
 
-def note(voice, text, task=None, *, statements=(), db=None, now=None, source="lucy-claude") -> None:
+def note(voice, text, task=None, *, statements=(), db=None, now=None, source="lucy-claude", writer=None, extra=None) -> None:
     """One entry in the voice's own stream (no task) or in the voice's focus for task (see the module doc). db: the
     caller's state connection (committed here unless the caller holds a transaction open). source "task": a background
-    task's note (the log summaries), journaled as source task and shown as from the task, never as the voice's words."""
-    _voice(voice)
-    if source not in NOTE_SOURCES:
-        raise ValueError(f"unknown note source {source!r}")
+    task's note (the log summaries), journaled as source task and shown as from the task, never as the voice's words.
+    voice "librarian": the librarian's own stream (no task), written only with writer="librarian" and never from a
+    voice's pane; any other writer is refused (Refused). writer, when given, must be the stream's own. extra (plan 44
+    T4d): more refs for the entry (inner(): confidence, condensed, expanded, act), masked; never the keys note sets."""
+    if voice == LIBRARIAN:   # writer is checked in process: the librarian's own code passes it; a voice reaches note() only
+        # through its MCP server, which names the pane's own voice (never this argument), and LUCY_PANE refuses it there
+        if writer != LIBRARIAN or in_voice_pane() or task not in (None, ""):
+            raise Refused("only the librarian writes the librarian's stream")
+        source = LIBRARIAN
+    else:
+        _voice(voice)
+        if writer not in (None, voice):
+            raise Refused(f"only {voice} writes {voice}'s stream")
+        if source not in NOTE_SOURCES:
+            raise ValueError(f"unknown note source {source!r}")
     text = clean(text, int(setting("note_chars")))
     if not text:
         raise ValueError("an empty note")
@@ -143,18 +171,20 @@ def note(voice, text, task=None, *, statements=(), db=None, now=None, source="lu
         if st.formal():
             kept.append(clean(lucy_grammar.render(st), lucy_config.number('mind.statement_chars', STATEMENT_CHARS), lines=False))
     kept = kept[:lucy_config.number("mind.note_statements", lucy_mind.MAX_NOTE_STATEMENTS)]
-    refs = {"voice": voice, "pane": PANE_OF[voice], "monologue": FOCUS if task else STREAM}
+    refs = {"voice": voice, **({"pane": PANE_OF[voice]} if voice in PANE_OF else {}), "monologue": FOCUS if task else STREAM}
     if task:
         refs.update(task=task, done=text.casefold() == DONE)
     if kept:
         refs["statements"] = kept
-    if source != "lucy-claude":
+    for k, v in (lucy_store.mask(extra) if isinstance(extra, dict) else {}).items():
+        refs.setdefault(str(k), v)
+    if source not in ("lucy-claude", LIBRARIAN):
         refs["from"] = source
     own = db is None
     d = lucy_store.open_db() if own else db
     commit = own or not d.in_transaction
     try:
-        entry = lucy_journal.record_now(d, source, "finding", text, key=PANE_OF[voice], refs=refs, at=now)
+        entry = lucy_journal.record_now(d, source, "finding", text, key=PANE_OF.get(voice), refs=refs, at=now)
         lucy_store.publish(d, f"focus.{voice}" if task else stream_topic(voice), voice,
                            {**refs, "text": text, "journal": entry}, commit=False)
         if commit:
@@ -204,12 +234,100 @@ def head(reply):
     return next((p.strip() for p in re.split(r"\n\s*\n", reply or "") if p.strip()), "")
 
 
+CONFIDENCE = re.compile(r"^\s*confidence:\s*(low|medium|high|0(?:\.\d+)?|1(?:\.0+)?|\.\d+)\s*\.?\s*$", re.I)
+LEVELS = ("low", "medium", "high")
+
+
+def confidence(reply):
+    """(level, said, rest) from a reply's final "confidence: low|medium|high" (or 0..1) line (plan 44 T4d, ToM 3): level
+    low, medium or high (a number under mind.confidence.low_below is low, at or over high_from high), said as written,
+    rest the reply without that line; (None, None, reply) without one."""
+    lines = (reply or "").rstrip().split("\n")
+    got = CONFIDENCE.match(lines[-1]) if lines else None
+    if not got:
+        return None, None, reply or ""
+    said = got.group(1).lower()
+    if said in LEVELS:
+        level = said
+    else:
+        x = float(said)
+        level = "low" if x < float(lucy_config.get("mind.confidence.low_below")) else \
+            "high" if x >= float(lucy_config.get("mind.confidence.high_from")) else "medium"
+    return level, said, "\n".join(lines[:-1]).rstrip()
+
+
+def surprised(db, voice, now=None):
+    """True when the librarian signalled a surprise for the voice, or for both (a norm breach), within
+    mind.inner.surprise_seconds (bus mind.surprise, plan 44 T5); reads the state store only."""
+    now = time.time() if now is None else now
+    return db.execute("SELECT 1 FROM events WHERE topic='mind.surprise' AND at>=? AND source IN (?, 'librarian') LIMIT 1",
+                      (now-float(lucy_config.get("mind.inner.surprise_seconds")), voice)).fetchone() is not None
+
+
+def inner(reply, surprised=False):
+    """(line, extra) of a reply for the voice's stream (plan 44 T4d, ToM 6, condensed inner speech): by default one
+    short sentence (the first sentence of its head, cut to mind.inner.condensed_chars); its whole head when it
+    disagrees or is surprised (mind.inner.expand_on) or its confidence is low, then with the narratives' low-confidence
+    note (inner.low); surprised (the librarian's surprise, plan 44 T5) expands it too. extra: refs in a stable shape for later readers (plan 46 T4e: agreement and calibration):
+    {confidence: low|medium|high, confidence_said, condensed: bool, expanded: why}."""
+    level, said, rest = confidence(reply)
+    first = head(rest)
+    why = "low confidence" if level == "low" else "disagreement or surprise" if re.search(
+        str(lucy_config.get("mind.inner.expand_on") or r"(?!)"), first, re.I) else "the librarian's surprise" if surprised else None
+    if why:
+        line = first
+    else:
+        sentence = re.split(r"(?<=[.!?])\s+", " ".join(first.split()), maxsplit=1)[0]
+        most = int(lucy_config.get("mind.inner.condensed_chars"))
+        line = sentence if len(sentence) <= most else sentence[:most-1].rstrip()+"…"
+    if level == "low":
+        line += " "+lucy_grammar.say("inner.low", {"line": ""})
+    extra = {"condensed": not why, **({"expanded": why} if why else {}),
+             **({"confidence": level, "confidence_said": said} if level else {})}
+    return line, extra
+
+
+PROPOSAL = re.compile(r"^\s*(plan|agree):\s*\S", re.I)   # the group chat's plan: <id> … / agree: <id> because: … but: … (plane/chat.py)
+
+
+def proposals(reply):
+    """The reply's last plan: line and its last agree: line (plan 44 T6), each up to mind.inner.condensed_chars, in reply
+    order: written to the stream as their own expanded lines after the
+    condensed one, so the owner sees the proposal and the agreement in Thinking."""
+    last = {}
+    for i, text in enumerate(confidence(reply)[2].splitlines()):
+        got = PROPOSAL.match(text)
+        if got:
+            last[got.group(1).lower()] = (i, " ".join(text.split()))
+    most = int(lucy_config.get("mind.inner.condensed_chars"))
+    return [t if len(t) <= most else t[:most-1].rstrip()+"…" for _, t in sorted(last.values())]
+
+
+def act(voice, tool, what, ok, why=None, *, db=None, now=None):
+    """An act's outcome back into the voice's own stream (plan 44 T4d): done, or failed and why (narratives
+    inner.done / inner.failed), refs act {tool, ok}."""
+    text = lucy_grammar.say("inner.done" if ok else "inner.failed",
+                            {"tool": tool, "what": clean(what, 120, False),
+                             "why": clean(why or "", int(lucy_config.get("mind.inner.why_chars")), False)})
+    note(voice, text, db=db, now=now, extra={"act": {"tool": tool, "ok": bool(ok)}})
+
+
 # -- reading the monologues ------------------------------------------------------------------------------------------
 
+STREAM_SOURCES = ("lucy-claude", "task", "librarian", "user")   # journal sources of stream lines: the voices, tasks, the librarian, the owner (steer)
+
+
+def _floor(db):
+    """The lowest journal id the stream and focus readers look past: the newest mind.journal_window entries only (an id
+    range from MAX(id), so a read never grows with the journal's history)."""
+    return db.execute("SELECT COALESCE(MAX(id), 0) FROM journal").fetchone()[0]-lucy_config.number("mind.journal_window", 20000)
+
+
 def _entries(db, where, args, limit):
-    rows = db.execute("SELECT id, at, text, refs FROM journal WHERE source IN ('lucy-claude','task') AND kind='finding' AND "
-                      f"json_extract(refs, '$.monologue') IS NOT NULL AND {where} ORDER BY at DESC, id DESC LIMIT ?",
-                      (*args, int(limit))).fetchall()
+    marks = ",".join(f"'{s}'" for s in STREAM_SOURCES)
+    rows = db.execute(f"SELECT id, at, text, refs FROM journal WHERE id>? AND source IN ({marks}) AND kind='finding' AND "
+                      f"json_extract(refs, '$.monologue') IS NOT NULL AND {where} ORDER BY id DESC LIMIT ?",
+                      (_floor(db), *args, int(limit))).fetchall()
     out = []
     for id, at, text, refs in rows:
         try:
@@ -229,7 +347,7 @@ def _closed(entry, now):
 
 
 def open_focus(db, voice, now=None):
-    """(task, entries oldest first) of the voice's newest open focus, or None."""
+    """(task, entries oldest first) of the voice's newest open focus, or None (newest first by id, within _floor)."""
     now = time.time() if now is None else now
     rows = _entries(db, "json_extract(refs, '$.monologue')='focus' AND json_extract(refs, '$.voice')=?", (voice,), lucy_config.number("mind.focus_scan", FOCUS_SCAN))
     seen = set()
@@ -249,7 +367,7 @@ def closed_focus(db, since, now=None):
     [{voice, task, closed, text, last}], text being the whole focus to keep as experience."""
     now = time.time() if now is None else now
     idle = float(setting("focus_idle_hours"))*3600
-    rows = _entries(db, "json_extract(refs, '$.monologue')='focus' AND at>?", (float(since)-idle,), lucy_config.number("mind.focus_close_scan", 5000))
+    rows = _entries(db, "json_extract(refs, '$.monologue')='focus' AND +at>?", (float(since)-idle,), lucy_config.number("mind.focus_close_scan", 5000))
     newest = {}
     for e in rows:
         newest.setdefault((e.get("voice"), e.get("task")), e)
@@ -310,6 +428,8 @@ def _node_kind(item, mind_db, state):
         return f"memory ({_memory_origin(state, id.split(':', 1)[1])})"
     if kind == "episode":
         return "episode (journal)"
+    if kind == "idea" and id.startswith("idea:fly:"):   # knowledge/ideas.py (plan 44 T4c)
+        return "idea (the librarian's, unconfirmed)"
     if kind == "idea":
         return "idea (named in a voice's statement, unconfirmed)"
     if kind == "concept":
@@ -335,14 +455,16 @@ def _statement_kind(edge):
     return f"association ({by}, not a fact)"
 
 
-def _working(voice, mind_db, prompt, now, state=None):
+def _working(voice, mind_db, prompt, now, state=None, marks=None):
     """The working set as lines that each open with their kind and provenance (review fix: never a bare line, so
-    model-written memory text never reads as a fact), then the compact statements between those things."""
+    model-written memory text never reads as a fact), then the compact statements between those things. marks (plan 44,
+    knowledge/attention.marks): what the owner let go is left out, what the owner keeps comes first."""
     if mind_db is None:
         return []
+    import lucytop.knowledge.attention as lucy_attention
     mind = lucy_mind.Mind(db=mind_db)
-    lines = []
-    for item in mind.working_set(voice, now=now):
+    lines, kept = [], []
+    for item in lucy_attention.honour(mind, voice, mind.working_set(voice, now=now), marks):
         line = f"- {_node_kind(item, mind_db, state)}: {item['label']}"
         if item["line"] != item["label"]:
             line += f": {item['line']}"
@@ -350,10 +472,11 @@ def _working(voice, mind_db, prompt, now, state=None):
             line += f" [{', '.join(item['pointers'])}]"
         if item["tag"]:
             line += f" ({item['tag']})"
-        lines.append(line)
+        (kept if item.get("kept") else lines).append(line)
     words = {w for w in re.findall(r"\w{4,}", (prompt or "").casefold())}
     if words:   # what the prompt names goes first, so it survives the budget
         lines.sort(key=lambda l: not any(w in l.casefold() for w in words))
+    lines = kept+lines   # the owner's keeps first of all
     _, edges = mind.graph(voice, n=int(setting("working_set")), now=now)
     statements = [f"statement {_statement_kind(e)}: {s}" for e, s in zip(edges, lucy_mind.compact(edges)) if e.get("roles")]
     return [clean(l, int(setting("line_chars"))+160, lines=False) for l in lines+statements]
@@ -390,26 +513,150 @@ def used(voice, prompt, mind_db, now=None):
     return list(dict.fromkeys(hits))[:int(setting("max_inputs"))]
 
 
+def _now(voice, mind_db, now):
+    """The voice's current focus (mind.now, plan 44 T4d) as a fenced one-line section, or "" without one."""
+    try:
+        cur = lucy_mind.Mind(db=mind_db).now_of(voice) if mind_db is not None else None
+    except sqlite3.Error:
+        cur = None
+    if not cur:
+        return ""
+    import lucytop.knowledge.attention as lucy_attention
+    line = lucy_grammar.say("context.now", {"what": clean(cur["what"], int(setting("line_chars")), False),
+                                            "ago": lucy_attention._ago(now-float(cur.get("at") or now))} |
+                            ({"by": "owner"} if cur.get("by") == "owner" else {}))
+    title, _, said = line.partition(": ")
+    return f"{title} {FENCE}\n"+_quote(said or line)
+
+
+def _ideas(mind_db):
+    """The librarian's open ideas on the fly (knowledge/ideas.py, plan 44 T4c), newest first: hypotheses, unconfirmed."""
+    if mind_db is None:
+        return []
+    import lucytop.knowledge.ideas as lucy_ideas
+    return [f"{_stamp(at)} {clean(text, int(setting('line_chars')), False)} (unconfirmed"
+            + (f"; {clean(because, 160, False)}" if because else "")+f") [{id}]" for id, text, because, at in lucy_ideas.recent(mind_db)]
+
+
+def _said_by(e):
+    """Who spoke a stream entry: the owner or a task when it says so (from), else its voice or pane."""
+    return e.get("from") or (e.get("voice") if e.get("voice") in STREAMS else PANES.get(e.get("pane")))
+
+
 def _stream(db, voice, now):
-    """The voice's own stream (never the other voice's; an unmigrated old shared entry counts by its writer), plus one
-    line on the other voice's open focus (task focus is as before streams)."""
+    """(lines, reserved) of the recent tail of every stream (lucy, luke, librarian; owner: "always listening to the
+    stream"), interleaved by time, newest first, each line labelled with its speaker (ui.mind_chat.speakers: Lucy, Luke,
+    Librarian, You for the owner's steering); an unmigrated old shared entry counts by its writer; a task's note is one
+    line with a pointer. Plus one line on the other voice's open focus (task focus is as before streams). reserved: the
+    indexes of each speaker's own newest mind.monologue_min_each lines, which _fill keeps within the budget first."""
     other = next(v for v in lucy_mind.VOICES if v != voice)
     out = []
-    for e in _entries(db, "json_extract(refs, '$.monologue') IN (?,?) AND (json_extract(refs, '$.voice')=? OR "
-                          "(json_extract(refs, '$.monologue')=? AND json_extract(refs, '$.voice') IS NULL AND "
-                          "json_extract(refs, '$.pane')=?))",
-                      (STREAM, SHARED, voice, SHARED, PANE_OF[voice]), int(setting("monologue_tail"))):
-        if e.get("from"):   # a background task's note (the log summaries)
-            out.append(f"{_stamp(e['at'])} {e['from']}: {clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)} "
-                       f"(see journal {e['id']})")
-        else:
-            out.append(f"{_stamp(e['at'])} {voice}: {clean(e['text'])}")
+    tail = _entries(db, "(json_extract(refs, '$.monologue')=? OR (json_extract(refs, '$.monologue')=? AND "
+                        "json_extract(refs, '$.task') IS NULL AND (json_extract(refs, '$.voice') IS NOT NULL OR "
+                        "json_extract(refs, '$.pane') IS NOT NULL)))", (STREAM, SHARED), int(setting("monologue_tail")))
+    least = lucy_config.number("mind.monologue_min_each", 3)   # each speaker's own newest lines are always among them
+    for who in STREAMS:
+        if least > 0 and sum(_said_by(e) == who for e in tail) < least:
+            tail += [e for e in _entries(db, "json_extract(refs, '$.monologue')=? AND json_extract(refs, '$.voice')=? AND "
+                                             "json_extract(refs, '$.from') IS NULL", (STREAM, who), least)
+                     if e["id"] not in {x["id"] for x in tail}]
+    tail.sort(key=lambda e: (-e["at"], -e["id"]))
+    # a prompt the owner typed into this voice's own pane (plan 44 T4b, stream.owner door pane) is that voice's prompt
+    # already: only the other voice hears it from the stream
+    tail = [e for e in tail if not (e.get("door") == "pane" and voice in (e.get("to") or ()))]
     focus = open_focus(db, other, now)
     if focus:
         last = focus[1][-1]
-        out.insert(0, f"{other} is focused on {clean(focus[0], lucy_config.number('mind.task_chars', TASK_CHARS), False)}: "
-                      f"{clean(last['text'].split(chr(10))[0], int(setting('line_chars')), False)} (see journal {last['id']})")
+        out.append(f"{other} is focused on {clean(focus[0], lucy_config.number('mind.task_chars', TASK_CHARS), False)}: "
+                   f"{clean(last['text'].split(chr(10))[0], int(setting('line_chars')), False)} (see journal {last['id']})")
+    reserved, counts = set(), {}
+    for e in tail:
+        who = _said_by(e)
+        if who in STREAMS and counts.get(who, 0) < least:
+            counts[who] = counts.get(who, 0)+1
+            reserved.add(len(out))
+        if e.get("from") and e["from"] not in ("owner", "owner?"):   # a background task's note (the log summaries)
+            out.append(f"{_stamp(e['at'])} {e['from']}: {clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)} "
+                       f"(see journal {e['id']})")
+        else:
+            out.append(f"{_stamp(e['at'])} {speaker(who)[0]}: {clean(e['text'])}")
+    return out, reserved
+
+
+def since_setting(key):
+    return lucy_config.get("context.since."+key)
+
+
+def ago(seconds):
+    """A short elapsed time: "under a minute", "12 min", "2 h", "3 d"."""
+    s = max(0.0, float(seconds))
+    return "under a minute" if s < 60 else f"{int(s//60)} min" if s < 3600 else f"{int(s//3600)} h" if s < 86400 else f"{int(s//86400)} d"
+
+
+def _since_words(key, **values):
+    import string
+    return string.Template(str((since_setting("words") or {}).get(key) or "")).safe_substitute(values)
+
+
+def _facts_age(voice, mind_db, now):
+    """Each perceived thing (a collector fact) in the voice's working set with its age; one older than its job's norm
+    (knowledge/norms.py: context.since.stale_factor readings) or, with no norm, context.since.stale_seconds is marked
+    "re-check before acting" (ToM 7)."""
+    if mind_db is None:
+        return []
+    out, factor = [], float(since_setting("stale_factor"))
+    for item in lucy_mind.Mind(db=mind_db).working_set(voice, now=now)[:int(since_setting("facts"))]:
+        row = mind_db.execute("SELECT last_seen FROM nodes WHERE id=? AND kind='entity'", (item["id"],)).fetchone()
+        src = mind_db.execute("SELECT source FROM edges WHERE (src=? OR dst=?) AND source LIKE 'collector:%' LIMIT 1",
+                              (item["id"], item["id"])).fetchone()
+        if row is None or row[0] is None or src is None:
+            continue
+        norm = mind_db.execute("SELECT meta FROM nodes WHERE id=?", ("norm:"+src[0].split(":", 1)[1],)).fetchone()
+        try:
+            every = float(json.loads(norm[0]).get("every") or 0) if norm and norm[0] else 0.0
+        except (ValueError, TypeError, AttributeError):
+            every = 0.0
+        age = now-float(row[0])
+        stale = age > (factor*every if every > 0 else float(since_setting("stale_seconds")))
+        out.append(_since_words("stale" if stale else "fact", what=clean(item["label"], int(setting("line_chars")), False), ago=ago(age)))
     return out
+
+
+def _since(db, voice, since, now, mind_db=None):
+    """(title, lines) of "Since your last turn" (plan 44 T4c, two clocks; ToM 7): what the voice heard in the streams
+    after since (the owner, the other voice, the librarian's 💡 ideas; its own lines and its own pane's prompts left
+    out), the newest context.since.lines within context.since.bytes, whole lines, oldest first; the owner's steering
+    of this voice and the focuses that closed; how many events came and the busiest topics; each working-set fact's
+    age. No model; reads only."""
+    title = _since_words("title", ago=ago(now-since))
+    heard = [e for e in _entries(db, "json_extract(refs, '$.monologue')=? AND +at>?", (STREAM, float(since)), 4*int(since_setting("lines")))
+             if _said_by(e) != voice and not (e.get("door") == "pane" and voice in (e.get("to") or ()))]
+    lines, room = [], int(since_setting("bytes"))
+    for e in heard[:int(since_setting("lines"))]:   # newest first, whole lines
+        line = f"{_stamp(e['at'])} {speaker(_said_by(e))[0]}: {clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)}"
+        if len(line.encode())+1 > room:
+            break
+        lines.append(line)
+        room -= len(line.encode())+1
+    out = list(reversed(lines))
+    if len(heard) > len(lines):
+        out.insert(0, _since_words("earlier", n=len(heard)-len(lines)))
+    try:
+        for (payload,) in db.execute("SELECT payload FROM events WHERE topic='mind.steer' AND at>? ORDER BY id LIMIT 20", (since,)):
+            p = json.loads(payload)
+            if isinstance(p, dict) and p.get("voice") == voice:
+                out.append(_since_words("steer", verb=p.get("verb"), item=clean(str(p.get("item") or ""), 120, False)))
+        for c in closed_focus(db, since, now):
+            out.append(_since_words("closed", who=c["voice"], task=clean(c["task"], 120, False)))
+        floor = db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]-int(since_setting("event_window"))
+        top = db.execute("SELECT topic, COUNT(*) FROM events WHERE id>? AND at>? AND topic NOT LIKE 'journal.%' AND topic NOT LIKE "
+                         "'stream.%' GROUP BY topic ORDER BY COUNT(*) DESC, topic", (floor, since)).fetchall()
+    except (sqlite3.Error, ValueError):
+        top = []
+    if top:
+        out.append(_since_words("events", n=sum(n for _, n in top),
+                                top=", ".join(f"{t} ×{n}" for t, n in top[:int(since_setting("top_events"))])))
+    return title, out+_facts_age(voice, mind_db, now)
 
 
 def _pending(db, voice, now):
@@ -444,33 +691,40 @@ def _pending(db, voice, now):
     return out
 
 
-def _fill(title, entries, room):
-    """(section text, bytes used) with as many whole entries as fit in room; the first is shortened rather than lost."""
+def _fill(title, entries, room, reserved=()):
+    """(section text, bytes used) with as many whole entries as fit in room, in their order; the reserved indexes are
+    taken first (each speaker's own newest stream lines), then the rest in order until one no longer fits; the first
+    entry taken is shortened rather than lost."""
     if not entries:
         return "", 0
     header = f"{title} {FENCE}"
-    used, kept = len(header.encode())+1, []
-    for i, entry in enumerate(entries):
+    used, kept = len(header.encode())+1, {}
+    order = [i for i in range(len(entries)) if i in reserved]+[i for i in range(len(entries)) if i not in reserved]
+    for i in order:
+        entry = entries[i]
         size = len(_quote(entry).encode())+1
         if used+size > room:
-            if i == 0 and room-used > 40:   # fit a shortened first entry
+            if not kept and room-used > 40:   # fit a shortened first entry
                 most = room-used-1-len("> ".encode())-len("…".encode())
                 entry = entry.replace("\n", " ").encode()[:most].decode("utf-8", "ignore")+"…"
-                kept.append(entry)
+                kept[i] = entry
                 used += len(_quote(entry).encode())+1
+            if i in reserved:
+                continue   # a reserved line too long for what is left: the next reserved ones may still fit
             break
-        kept.append(entry)
+        kept[i] = entry
         used += size
     if not kept:
         return "", 0
-    return header+"\n"+"\n".join(_quote(e) for e in kept), used
+    return header+"\n"+"\n".join(_quote(kept[i]) for i in sorted(kept)), used
 
 
-def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, previous=None) -> str:
+def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, previous=None, since=None) -> str:
     """The context of one turn of voice (see the module doc), at most mind.context_bytes. Reads only. refs (a list):
     receives what the prompt uses of the voice's mind (used()). previous (a dict, design 37 R7): the voice's sections
     as its previous turn got them; a section unchanged since is sent as its header and one line UNCHANGED, and the
-    dict is updated to this turn's sections (an empty one: everything whole)."""
+    dict is updated to this turn's sections (an empty one: everything whole). since (plan 44 T4c): when the voice's
+    previous turn got its context (the librarian's per-voice cursor): "Since your last turn" covers what came after."""
     _voice(voice)
     now = time.time() if now is None else now
     own_state, own_mind = state is None, mind_db is None
@@ -483,21 +737,33 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
         budget = int(setting("context_bytes"))
         top = f"The state of mind of {voice} in LucyTop, quoted below {FENCE}"
         left = budget-len(top.encode())-1
+        current = _now(voice, mind_db, now)   # plan 44 T4d: mind.now, first of all
+        left -= len(current.encode())+1 if current else 0
         focus = open_focus(state, voice, now)
+        import lucytop.knowledge.attention as lucy_attention
+        marks = lucy_attention.marks(state, voice)   # the owner's steering, read at the turn's start: never mid-turn
+        blind = marks is None   # unreadable: fail closed, never a context that ignores the owner's let-go or focus
+        notice = lucy_attention.words("attention.context.unavailable", voice) if blind else ""
+        left -= len(notice.encode())+1 if blind else 0
+        asked = [lucy_attention.words("attention.context.focus", voice, item=marks["focus"]["item"])] if not blind and marks["focus"] else []
         parts = {"pending": ("Pending", _pending(state, voice, now)),
                  "focus": (f"Focus: {clean(focus[0], lucy_config.number('mind.task_chars', TASK_CHARS), False)}" if focus else "Focus",
-                           [f"{_stamp(e['at'])} {clean(e['text'])}" for e in focus[1]] if focus else []),
-                 "working": (f"Working memory of {voice}", _working(voice, mind_db, prompt, now, state)),
-                 "monologue": (f"Stream of {voice}", _stream(state, voice, now)),
-                 "anticipated": (f"Anticipated for {voice}", [line for _, _, line in _anticipated(voice, mind_db)])}
+                           asked+([f"{_stamp(e['at'])} {clean(e['text'])}" for e in focus[1]] if focus else [])),
+                 "working": (f"Working memory of {voice}", [] if blind else _working(voice, mind_db, prompt, now, state, marks)),
+                 "monologue": (lucy_attention.words("context.streams", voice), *_stream(state, voice, now)),
+                 "anticipated": (f"Anticipated for {voice}", [line for _, _, line in _anticipated(voice, mind_db)]),
+                 "since": _since(state, voice, since, now, mind_db) if since else ("", []),
+                 "ideas": (lucy_attention.words("context.ideas", voice), _ideas(mind_db))}
         shares = {k: max(0, int(setting(f"context_pct_{k}"))) for k in parts}
         total = sum(shares.values()) or 1
         done, slack = {}, 0
-        for key in ("pending", "focus", "working", "monologue", "anticipated"):
+        for key in ("pending", "since", "focus", "working", "monologue", "ideas", "anticipated"):
             room = min(left, int((budget-len(top.encode())-1)*shares[key]/total)+slack)
-            text, size = _fill(*parts[key], room)
+            text, size = _fill(*parts[key][:2], room, *parts[key][2:])
             done[key] = text
             slack, left = room-size, left-size
+        if blind:
+            done["working"] = notice
         if refs is not None and prompt:
             refs.extend(used(voice, prompt, mind_db, now))
         if previous is not None:
@@ -505,8 +771,8 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
             done = {k: (v.split("\n", 1)[0]+"\n> "+UNCHANGED if v and previous.get(k) == v else v) for k, v in done.items()}
             previous.clear()
             previous.update(sent)
-        body = [done[k] for k in ("working", "anticipated", "focus", "monologue", "pending") if done[k]]
-        return "\n".join([top, *body])
+        body = [done[k] for k in ("since", "working", "anticipated", "ideas", "focus", "monologue", "pending") if done[k]]
+        return "\n".join([top, *([current] if current else []), *body])
     finally:
         if own_state:
             state.close()
@@ -657,10 +923,34 @@ def chat(items, width=None, last=None):
     return out
 
 
-def _thought(at, who, what, where, said=None):
-    """One thought: the raw line (_line) and what the chat says (said, else what), with who said it."""
+def _thought(at, who, what, where, said=None, internal=False, nodes=None):
+    """One thought: the raw line (_line) and what the chat says (said, else what), with who said it. internal: plumbing
+    (a collector's fact, a pid's process) the Thinking pane leaves out unless asked (plan 44 B51). nodes: the mind
+    nodes (ids or labels) the thought is about, when it names them (the Mind window steers by them, plan 44 T4)."""
     return {"at": at, "who": who, "what": what, "where": where, "said": clean(said or what, None, lines=False),
-            "line": _line(at, who, what, where)}
+            "line": _line(at, who, what, where), **({"internal": True} if internal else {}),
+            **({"nodes": [str(n) for n in nodes]} if nodes else {})}
+
+
+def _diary(source, fallback, **record):
+    """The chat's first-person sentence for a thought (plan 44 T3, the diary voice): narratives `thought.<source>`, the
+    first template whose fields all find something; fallback when the narratives say nothing (a personal copy without
+    the source)."""
+    record = {k: (v.rstrip(" .") if isinstance(v, str) else v) for k, v in record.items() if v not in (None, "", [], ())}
+    try:
+        if lucy_grammar.narratives("thought."+source) is not None:
+            got = lucy_grammar.say("thought."+source, record)
+            if got and got != lucy_grammar.plain(record).text:
+                return got
+    except Exception:
+        pass
+    return fallback
+
+
+def _internal_label(label):
+    """A raw internal by its label (mind.attention.internal_labels: "pid 42", "claude (pid 4611)")."""
+    import fnmatch
+    return any(fnmatch.fnmatchcase(str(label), p) for p in lucy_config.get("mind.attention.internal_labels") or ())
 
 
 def _gather(state, mind_db, since, voice, cursors, limit):
@@ -671,7 +961,7 @@ def _gather(state, mind_db, since, voice, cursors, limit):
 def _gather_items(state, mind_db, since, voice, cursors, limit):
     """[(at, thought)]: each {at, who, what, where, said, line} (said: the sentence the chat shows), after the cursors."""
     out = []
-    rows = state.execute("SELECT id, at, text, refs FROM journal WHERE source IN ('lucy-claude','librarian','task') AND kind='finding' AND id>? AND at>=? "
+    rows = state.execute("SELECT id, at, text, refs FROM journal WHERE source IN ('lucy-claude','librarian','task','user') AND kind='finding' AND id>? AND at>=? "
                          "AND json_extract(refs, '$.monologue') IS NOT NULL ORDER BY id DESC LIMIT ?",
                          (cursors["journal"], since, limit)).fetchall()
     for id, at, text, refs in rows:
@@ -685,14 +975,15 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
             kind, known = writer(refs)
             refs = {**refs, **({"voice": known} if known else {})}
         who = refs.get("voice") or refs.get("narrator") or (BEFORE if kind == BEFORE else "lucy-claude")
-        if voice and who != voice:
+        if voice and who != voice and voice not in (refs.get("to") or ()):   # the owner's line to this voice too (plan 44 T4b)
             continue
         stream = BEFORE_LABEL if kind == BEFORE else f"stream of {who}" if kind == STREAM else "narration"
-        if refs.get("from"):   # a task's note: its own line, never the voice's words
+        if refs.get("from"):   # a task's note (or the owner's steering): its own line, never the voice's words
             out.append((at, _thought(at, refs["from"], text, f"{stream}, from {refs['from']}")))
             continue
         where = f"focus: {refs['task']}"+(", done" if refs.get("done") else "") if refs.get("task") else stream
-        out.append((at, _thought(at, who, text, where)))
+        said = _diary("done" if refs.get("done") else "focus", None, task=refs["task"], text=text) if refs.get("task") else None
+        out.append((at, _thought(at, who, text, where, said=said)))
         out += [(at, _thought(at, who, s, "note statement")) for s in refs.get("statements") or ()]
     marks = ",".join("?"*len(THOUGHT_TOPICS))
     rows = state.execute(f"SELECT id, at, topic, source, payload FROM events WHERE topic IN ({marks}) AND id>? AND at>=? "
@@ -707,40 +998,52 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
         if topic == "mind.share":
             if voice and voice not in (p.get("from"), p.get("to")):
                 continue
-            things = ", ".join(_label(mind_db, n) for n in (p.get("nodes") or [])[:8])
-            out.append((at, _thought(at, p.get("from"), f"shares with {p.get('to')}: {things} because {p.get('reason')}", "mind.share")))
+            labels = [_label(mind_db, n) for n in (p.get("nodes") or [])[:8]]
+            things = ", ".join(labels)
+            shown = ", ".join(x for x in labels if not _internal_label(x))
+            out.append((at, _thought(at, p.get("from"), f"shares with {p.get('to')}: {things} because {p.get('reason')}", "mind.share",
+                                     said=_diary("share", None, things=shown, to=speaker(p.get("to"))[0], reason=p.get("reason")),
+                                     internal=bool(labels) and not shown, nodes=(p.get("nodes") or [])[:8])))
         elif topic == "mind.working_set":
             if voice and p.get("voice") != voice:
                 continue
             said = [f"now holding {', '.join(p['entered'])}" if p.get("entered") else "",
                     f"let go of {', '.join(p['left'])}" if p.get("left") else ""]
-            out.append((at, _thought(at, p.get("voice"), "; ".join(s for s in said if s), "working set")))
+            came, went = ([str(x) for x in p.get(k) or () if not _internal_label(x)] for k in ("entered", "left"))
+            out.append((at, _thought(at, p.get("voice"), "; ".join(s for s in said if s), "working set",
+                                     said=_diary("working_set", None, entered=", ".join(came), left=", ".join(went)),
+                                     internal=not came and not went, nodes=came+went)))
         elif not voice:
             if topic == "dream.step":
-                out.append((at, _thought(at, "dreaming", f"{p.get('name')}: {p.get('result')}", "dream")))
+                out.append((at, _thought(at, "dreaming", f"{p.get('name')}: {p.get('result')}", "dream",
+                                         said=_diary("dream_step", None, name=p.get("name"), result=p.get("result")))))
             elif topic == "dream.state":
-                out.append((at, _thought(at, "dreaming", " ".join(str(p[k]) for k in ("state", "why") if p.get(k)), "dream")))
+                out.append((at, _thought(at, "dreaming", " ".join(str(p[k]) for k in ("state", "why") if p.get(k)), "dream",
+                                         said=_diary("dream_state", None, state=p.get("state"), why=p.get("why")))))
             else:
                 item = p.get("item") if isinstance(p.get("item"), dict) else p
                 out.append((at, _thought(at, source, f"something new, a memory may be proposed: {item.get('text') or item.get('id')}",
-                                      "memory")))
+                                      "memory", said=_diary("novel", None, text=item.get("text")))))
     if mind_db is not None:
         soft = ",".join(f"'{k}'" for k in lucy_mind.SOFT)
         try:
-            rows = mind_db.execute(f"SELECT rowid, valid_from, created_by, roles, text, source FROM edges WHERE kind NOT IN ({soft}) "
+            rows = mind_db.execute(f"SELECT rowid, valid_from, created_by, roles, text, source, status, src, dst FROM edges WHERE kind NOT IN ({soft}) "
                                    "AND rowid>? AND valid_from>=? ORDER BY rowid DESC LIMIT ?",
                                    (cursors["edges"], since, limit)).fetchall()
-            for rowid, at, by, roles, text, source in rows:
+            for rowid, at, by, roles, text, source, status, src, dst in rows:   # a statement by someone who speaks in a stream is a thought; the rest is plumbing
                 cursors["edges"] = max(cursors["edges"], rowid)
                 if not voice or by == voice:
-                    out.append((at, _thought(at, by, roles or text, source, said=text)))
+                    said = _diary("idea", text, text=text) if status == "hypothesis" else text
+                    out.append((at, _thought(at, by, roles or text, source, said=said, internal=by not in (*STREAMS, "owner"),
+                                             nodes=[src, dst])))
             top = cursors["closed"]
             for at, by, roles, text, status in mind_db.execute(
                     "SELECT valid_to, created_by, roles, text, status FROM edges WHERE status IN ('contradicted','retired') "
                     "AND valid_to>? AND valid_to>=? ORDER BY valid_to DESC LIMIT ?", (top, since, limit)).fetchall():
                 cursors["closed"] = max(cursors["closed"], at)
                 if not voice or by == voice:
-                    out.append((at, _thought(at, by, roles or text, status, said=text)))
+                    out.append((at, _thought(at, by, roles or text, status, said=_diary(status, text, text=text),
+                                             internal=by not in (*STREAMS, "owner"))))
         except sqlite3.Error:
             pass
     return out

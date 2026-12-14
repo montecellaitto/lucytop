@@ -622,7 +622,7 @@ def test_view_marks_the_pane_while_a_modal_runs(monkeypatch):
     assert "@lucy_live_title" in calls[0] and calls[-1][-2:] == ("-u", "@lucy_live_title")   # B69: the frame names the view
 
 
-@pytest.mark.parametrize("exc", [LookupError("Lucy Claude     F4 is not open"), LookupError("Luke · advises is not open"),
+@pytest.mark.parametrize("exc", [LookupError("Lucy Claude     F4 is not open"), LookupError("Luke · plans is not open"),
                                  KeyError("internal_key"), RuntimeError("tmux display-message — no server"),
                                  PermissionError(13, "Permission denied")])
 def test_no_raw_exception_reaches_a_footer(exc, monkeypatch, tmp_path):

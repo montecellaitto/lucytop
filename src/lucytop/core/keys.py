@@ -16,17 +16,24 @@ VERBS = {"open": "open / zoom", "back": "back", "quit": "back (at the top of Hom
          "reject": "reject", "diff": "diff", "versions": "versions", "undo": "undo (restore a version)", "find": "find",
          "ask": "ask Lucy", "hold": "hold (freeze refresh)", "window": "open in a new terminal window",
          "pin": "pin (a zoomed tile; a memory)", "forget": "forget (archive, never delete)", "section": "sections", "zoom": "zoom this pane (again: back)",
-         "close": "close this pane (the others stay)", "focus": "focus the Mind graph on a thing (empty: the working set)",
+         "close": "close this pane (the others stay)", "focus": "focus (the voice on the selected thing; the Mind graph on a thing)",
          "revert": "revert a self-modified version", "restore": "restore a self-modification checkpoint",
          "dashboard": "the classic dashboard (the older one-page view, before the tiles)", "monitor": "Monitor: ports, processes, services, report",
          "inspect": "Inspector on the selected tile", "tree": "process tree",
          "terminate": "stop a process (SIGTERM, Inspector)", "kill": "kill a process (SIGKILL, Inspector)",
          "start_service": "start the selected service", "stop_service": "stop the selected service",
          "restart_service": "restart the selected service",
-         "graph": "the Mind graph (again: the working sets)", "all": "every event (again: the default filter)",
+         "graph": "the attention graph (again: the card)", "all": "every event (again: the default filter)",
          "facts": "every machine fact (again: the working sets)", "raw": "raw view (again: the chat)",
-         "guide": "first steps: show / hide the strip", "top": "top (first row, oldest line)",
-         "bottom": "bottom (last row, newest line)"}
+         "guide": "first steps: show / hide the strip", "next_pane": "next pane (the Mind window)",
+         "top": "top (first row, oldest line)",
+         "bottom": "bottom (last row, newest line)",
+         # plan 44 T4: the owner steering a voice from the Mind window (owner doors: VOICE_REFUSED)
+         "keep": "keep in mind (the selected thing)", "let_go": "let go (set aside, never deletes)",
+         "confirm": "confirm (an idea: your statement)", "wrong": "wrong (an idea: your statement against it)",
+         "ignore": "ignore this kind (attenuated for this voice, never deleted)",
+         "tell": "tell the voice (typed into its input, you press Enter there)",
+         "voice": "voice: Lucy / Luke (the Mind window)", "detail": "detail: Calm / Normal / Everything"}
 FKEY_VERBS = {"help": "help: this table", "home": "Home", "connections": "Connections tile (zoomed)",
               "lucy": "Lucy in the AI column", "lazy": "Lazy", "grid": "the grid", "logs": "Logs tile (zoomed)",
               "control": "Lucy Control", "luke": "Luke in the AI column", "pause": "pause / resume everything",
@@ -44,8 +51,11 @@ RESERVED = frozenset({"y", "Y", "n", "N", "Q"})   # never bindable: the ⚠ answ
 # Self-modification's revert and restore (plan 35 T12) are the owner's alone: never from a voice either.
 # A process signal from the Inspector (t/K, B12) is the owner's too. So is service control (B16): a voice proposes with
 # service_control (a Decision), it never presses O/X/E in a view. Nor q (quit, B40): on Home it asks to quit LucyTop.
+# Steering a voice's mind (plan 44 T4: focus, keep, let go, confirm, wrong, ignore this kind) and talking back to it
+# (tell) are the owner's acts: a voice never presses them, in any scope.
 VOICE_REFUSED = frozenset({"edit", "set", "window", "revert", "restore", "terminate", "kill", "start_service", "stop_service",
-                           "restart_service", "quit"})   # quit (q, B40): back, and at Home's top the ⚠ quit (owner ruling)
+                           "restart_service", "quit",   # quit (q, B40): back, and at Home's top the ⚠ quit (owner ruling)
+                           "focus", "keep", "let_go", "confirm", "wrong", "ignore", "tell"})
 # Verbs a voice never sends on an owner-only row (the Self-modification row's o: freeze/unfreeze, plan 35 T12): the
 # console marks @lucy_owner_only while such a row is selected and MCP dashboard_key refuses these (fail closed).
 OWNER_ROW_REFUSED = frozenset({"toggle", "approve", "always_allow", "reject"})   # hotfix: a Decision a voice never decides (actions.LUCY_REFUSED) is an owner-only row
@@ -60,7 +70,9 @@ DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "quit", "e": "edit",
             "home": {"p": "pin", "D": "dashboard", "M": "monitor", "I": "inspect", "H": "tree", "t": "terminate", "K": "kill",
                      "h": "guide"},
             "control": {**{str(n): "section" for n in range(9)}, "p": "pin", "F": "forget", "r": "revert", "R": "restore"},
-            "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "*": "all", "i": "facts", "T": "raw"},
+            "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "*": "all", "i": "facts", "T": "detail",
+                     "Tab": "next_pane", "+": "keep", "-": "let_go", "C": "confirm", "W": "wrong", "S": "ignore",
+                     ">": "tell", "V": "voice"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
                       "F7": "logs", "F8": "control", "F9": "luke", "F10": "mind", "F12": "pause"}}
 FKEYS = tuple(f"F{n}" for n in range(1, 13))
