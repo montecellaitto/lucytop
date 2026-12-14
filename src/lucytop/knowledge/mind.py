@@ -850,3 +850,75 @@ class Loop(threading.Thread):
             if follower is not None:
                 follower.close()
             self._close()
+
+
+# -- the owner's views (plan 29 Task 13): Control's Mind row and `--mind show [lucy|luke]`; read-only ------------------
+MONOLOGUE = "mind.monologue"   # the shared monologue's bus topic (design 26 §4.12); its entries are counted per day
+
+
+def open_read(wait=.5):
+    """A read-only connection to an existing mind.sqlite3, or None when there is none yet (never created to be shown)."""
+    file = path()
+    if not file.is_file() or file.is_symlink():
+        return None
+    db = sqlite3.connect(file.as_uri()+"?mode=ro", uri=True, timeout=max(.01, wait), isolation_level=None,
+                         check_same_thread=False)
+    db.execute(f"PRAGMA busy_timeout={max(1, int(wait*1000))}")
+    return db
+
+
+def monologue_today(state, now=None):
+    """Shared monologue entries since local midnight (events of topic MONOLOGUE in the state store)."""
+    t = time.localtime(time.time() if now is None else now)
+    day = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+    return state.execute("SELECT COUNT(*) FROM events WHERE topic=? AND at>=?", (MONOLOGUE, day)).fetchone()[0]
+
+
+def overview(now=None, db=None):
+    """The Mind row's numbers: {nodes, edges (open), working: {voice: working-set size}, hypotheses (Mind.hypotheses()),
+    monologue (entries today)}; None when the mind has not started (no mind.sqlite3)."""
+    now = time.time() if now is None else now
+    own = db is None
+    db = open_read() if own else db
+    if db is None:
+        return None
+    try:
+        cap = int(setting("working_set"))
+        working = {v: min(cap, db.execute("SELECT COUNT(*) FROM activation WHERE voice=?", (v,)).fetchone()[0]) for v in VOICES}
+        out = {"nodes": db.execute("SELECT COUNT(*) FROM nodes").fetchone()[0],
+               "edges": db.execute("SELECT COUNT(*) FROM edges WHERE valid_to IS NULL").fetchone()[0],
+               "working": working, "hypotheses": Mind(db=db, clock=lambda: now).hypotheses()}
+    finally:
+        if own:
+            db.close()
+    with lucy_store.connect() as state:
+        out["monologue"] = monologue_today(state, now)
+    return out
+
+
+def run_cli(args, out=None):
+    """--mind show [lucy|luke]: the mind's size, the hypotheses against their cap, today's monologue count and each
+    voice's working set (masked), read-only."""
+    out = out or sys.stdout
+    if not args or args[0] != "show" or len(args) > 2 or (len(args) == 2 and args[1] not in VOICES):
+        print(f"mind: show [{'|'.join(VOICES)}]", file=sys.stderr)
+        return 2
+    db = open_read()
+    if db is None:
+        print("mind: not started yet (the librarian starts it)", file=out)
+        return 0
+    try:
+        now = time.time()
+        got = overview(now, db)
+        h = got["hypotheses"]
+        print(f"mind: {got['nodes']} nodes, {got['edges']} edges · monologue {got['monologue']} today", file=out)
+        print(f"hypotheses {h['count']} of {h['max']} ("
+              + ", ".join(f"{v} {h['per_voice'].get(v, 0)}" for v in VOICES)
+              + f" of {h['max_per_voice']} each; {h['retired']} retired)", file=out)
+        mind = Mind(db=db, clock=lambda: now)
+        for voice in (args[1:] or VOICES):
+            print(f"\n{voice} · working set {got['working'][voice]} of {int(setting('working_set'))}", file=out)
+            print(mind.render(voice, 1 << 20, now) or "(empty)", file=out)
+    finally:
+        db.close()
+    return 0
