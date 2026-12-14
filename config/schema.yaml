@@ -538,6 +538,34 @@
 "lucytop.yaml:norms.chunk_lines": {"type": "int", "min": 1, "max": 1000, "desc": "Lines per chunk of a norm doc", "apply": "live"}
 "lucytop.yaml:norms.fold_batch": {"type": "int", "min": 1, "max": 100000, "desc": "Change-batch chunks one fold archives at most", "apply": "live"}
 "lucytop.yaml:norms.fold_kinds": {"type": "strlist", "max_length": 20, "desc": "Library doc kinds that are change batches, folded into norms", "apply": "live"}
+"lucytop.yaml:stacks.folder": {"type": "str", "pattern": "|~?/.{0,1000}", "desc": "The Stacks folder: empty = <data folder>/stacks, else an absolute folder (~ allowed); never a never-read place, HOME or above; a non-empty folder is adopted only with .lucytop-stacks in it", "apply": "live"}
+"lucytop.yaml:stacks.kinds": {"type": "strlist", "max_length": 32, "item_pattern": "[a-z][a-z0-9_-]{0,31}", "desc": "Stack kinds, one folder each (archive is reserved); instructions is owner-only for writes", "apply": "live"}
+"lucytop.yaml:stacks.cloud_kinds": {"type": "strlist", "max_length": 32, "item_pattern": "[a-z][a-z0-9_-]{0,31}", "desc": "Kinds whose pages may reach a cloud model (people is left out by default); a page's cloud: allowed (owner only) opts it in", "apply": "live"}
+"lucytop.yaml:stacks.autonomous": {"type": "bool", "desc": "The voices' own, dreaming's and the librarian's Stacks writes on; false stops them (the owner's writes go on)", "apply": "live"}
+"lucytop.yaml:stacks.max_page_kb": {"type": "int", "min": 1, "max": 512, "desc": "Largest Stacks page in KB after masking (cap 512 in code)", "apply": "live"}
+"lucytop.yaml:stacks.writes_per_hour": {"type": "int", "min": 0, "max": 120, "desc": "Autonomous Stacks writes per hour, all authors together (cap 120 in code)", "apply": "live"}
+"lucytop.yaml:stacks.git_timeout": {"type": "int", "min": 1, "max": 60, "desc": "Seconds one git call in the Stacks repo may take (cap 60 in code)", "apply": "live"}
+"lucytop.yaml:stacks.lock_wait": {"type": "float", "min": 0.1, "max": 30, "desc": "Seconds a Stacks write waits for the folder's lock before it is refused (cap 30 in code)", "apply": "live"}
+"lucytop.yaml:stacks.log_like.min_lines": {"type": "int", "min": 1, "max": 10000, "desc": "A page body with at least this many non-blank lines is checked for being a log", "apply": "live"}
+"lucytop.yaml:stacks.log_like.max_share": {"type": "float", "min": 0, "max": 1, "desc": "A page is refused as a log when more than this share of its lines look like machine readings or event lines", "apply": "live"}
+"lucytop.yaml:stacks.tidy.enabled": {"type": "bool", "desc": "Dreaming tidies the Stacks (indexes, links; merges only as stack_merge Decisions)", "apply": "live"}
+"lucytop.yaml:stacks.tidy.pages_per_dream": {"type": "int", "min": 0, "max": 1000, "desc": "Stacks pages one dream looks at", "apply": "live"}
+"lucytop.yaml:stacks.tidy.merges_per_day": {"type": "int", "min": 0, "max": 100, "desc": "stack_merge proposals at most per day", "apply": "live"}
+"lucytop.yaml:stacks.tidy.similar": {"type": "float", "min": 0.5, "max": 1, "desc": "Fast-space cosine at which two Stacks pages count as duplicates", "apply": "live"}
+"lucytop.yaml:stacks.tidy.index_pages": {"type": "bool", "desc": "Keep a short index page per stack (author librarian)", "apply": "live"}
+"lucytop.yaml:stacks.context.k": {"type": "int", "min": 0, "max": 20, "desc": "Relevant Stacks pages at most in each Lucy/Luke turn", "apply": "live"}
+"lucytop.yaml:stacks.context.max_bytes": {"type": "int", "min": 0, "max": 65536, "desc": "Bytes of Stacks page text at most per turn", "apply": "live"}
+"lucytop.yaml:stacks.gist.min_episodes": {"type": "int", "min": 1, "max": 100, "desc": "A page that entered attention in at least this many distinct episodes gets a gist memory", "apply": "live"}
+"lucytop.yaml:stacks.gist.window_days": {"type": "int", "min": 1, "max": 365, "desc": "Days the gist's episode count looks back", "apply": "live"}
+"lucytop.yaml:stacks.gist.max_chars": {"type": "int", "min": 50, "max": 2000, "desc": "Characters of one Stacks gist memory", "apply": "live"}
+"lucytop.yaml:stacks.gist.per_dream": {"type": "int", "min": 0, "max": 50, "desc": "Stacks gists one dream writes at most", "apply": "live"}
+"lucytop.yaml:initiative.levels.lucy": {"type": "int", "min": 0, "max": 3, "desc": "Lucy's initiative: 0 Quiet, 1 Notice, 2 Suggest, 3 Act light (owner only)", "apply": "live"}
+"lucytop.yaml:initiative.levels.luke": {"type": "int", "min": 0, "max": 3, "desc": "Luke's initiative: 0 Quiet, 1 Notice, 2 Suggest, 3 Act light (his light tools only; owner only)", "apply": "live"}
+"lucytop.yaml:initiative.events": {"type": "strlist", "max_length": 50, "desc": "Bus topics (fnmatch) that may nudge an idle voice", "apply": "live"}
+"lucytop.yaml:initiative.quiet_seconds": {"type": "int", "min": 30, "max": 86400, "desc": "A nudge goes only after the owner has not typed in that pane for this many seconds (floor 30 in code)", "apply": "live"}
+"lucytop.yaml:initiative.budget.nudges_per_hour": {"type": "int", "min": 0, "max": 30, "desc": "Nudged turns per voice per hour (capped in code)", "apply": "live"}
+"lucytop.yaml:initiative.budget.acts_per_hour": {"type": "int", "min": 0, "max": 60, "desc": "Self-started acts per voice per hour (capped in code)", "apply": "live"}
+"lucytop.yaml:initiative.budget.hook_bytes_per_day": {"type": "int", "min": 0, "max": 4194304, "desc": "Turn-hook bytes in and out per voice per day for initiative turns (capped in code)", "apply": "live"}
 "lucytop.yaml:chains.max_terms": {"type": "int", "min": 1, "max": 1000, "desc": "Terms in one chain condition", "apply": "live"}
 "lucytop.yaml:chains.max_pattern": {"type": "int", "min": 1, "max": 10000, "desc": "Longest like / matches pattern in a chain condition", "apply": "live"}
 "lucytop.yaml:chains.similar_chars": {"type": "int", "min": 10, "max": 1000000, "desc": "Characters of each side the chain similar operator compares", "apply": "live"}

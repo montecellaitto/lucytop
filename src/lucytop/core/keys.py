@@ -57,7 +57,7 @@ DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit",
                        "O": "start_service", "X": "stop_service", "E": "restart_service"},
             "home": {"p": "pin", "D": "dashboard", "M": "monitor", "I": "inspect", "H": "tree", "t": "terminate", "K": "kill",
                      "G": "guide"},
-            "control": {**{str(n): "section" for n in range(9)}, "p": "pin", "F": "forget", "r": "revert", "R": "restore"},
+            "control": {**{str(n): "section" for n in range(10)}, "p": "pin", "F": "forget", "r": "revert", "R": "restore"},
             "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "*": "all", "i": "facts", "T": "raw"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
                       "F7": "logs", "F8": "control", "F9": "luke", "F10": "mind", "F12": "pause"}}

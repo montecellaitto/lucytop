@@ -1561,5 +1561,26 @@
    "stop": "sudo launchctl bootout system/LABEL",
    "restart": "sudo launchctl kickstart -k system/LABEL"
   }
+ },
+ "knowledge.stacks": {
+  "AUTHORS": [
+   "owner",
+   "lucy",
+   "luke",
+   "librarian"
+  ],
+  "OWNER_KINDS": [
+   "instructions"
+  ],
+  "OWNER_FIELDS": [
+   "cloud"
+  ],
+  "CAPS": {
+   "max_page_kb": 512,
+   "writes_per_hour": 120,
+   "git_timeout": 60,
+   "lock_wait": 30
+  },
+  "LOCAL_FENCE": "⟦lucytop:local-only⟧"
  }
 }

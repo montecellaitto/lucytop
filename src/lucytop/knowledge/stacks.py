@@ -1,0 +1,527 @@
+"""Stacks (design 41, plan 42 T1): the voices' own library of Markdown pages, kept outside the mind and read and
+written by the owner, Lucy, Luke and the librarian. One folder (stacks.folder, empty: <data folder>/stacks), one
+subfolder per kind (stacks.kinds), one .md page per slug with YAML front matter, archive/<kind>/ for what is put away.
+
+The boundaries here are in code (security list; pinned in tests/structure/security.json "knowledge.stacks"):
+- AUTHORS: who a write is by (front matter created/updated {by, at}, and the commit's author).
+- Confinement: page_path() and every read/write refuse "..", an absolute slug, a leading "-" or ".", an unknown kind,
+  a symlink anywhere from the folder down, and a never-read place (knowledge/guard.py never(), on the folder and on
+  the page's own path parts).
+- Owner-only: a write into OWNER_KINDS (instructions/) by anyone but the owner is refused here (a voice proposes it
+  instead, T5), and so is a non-owner write that sets, changes or removes an OWNER_FIELDS field (cloud: allowed, the
+  per-page opt-in that sends a page's body to cloud voices).
+- Mask first: body, every front-matter text and the commit message go through store.mask_text before anything
+  reaches the disk; CAPS bounds the page size whatever config says.
+- Nothing is deleted: archive() moves a page under archive/<kind>/; no code here unlinks inside the Stacks folder.
+- Every change goes through commit() (plan 42 T2's knowledge/stackgit.py when it exists, else unversioned), under one
+  file lock per Stacks folder with a bounded wait (stacks.lock_wait).
+LOCAL_FENCE is the marker the gateway (T3) looks for: text carrying it never goes to a non-loopback route."""
+import datetime as _dt
+import errno
+import fcntl
+import hashlib
+import os
+import re
+import stat
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from types import MappingProxyType
+from typing import NamedTuple
+
+import yaml
+
+import lucytop.core.config as lucy_config
+import lucytop.knowledge.guard as lucy_guard
+import lucytop.plane.store as lucy_store
+
+AUTHORS = ("owner", "lucy", "luke", "librarian")
+OWNER = "owner"
+OWNER_KINDS = ("instructions",)   # owner-only for writes: a voice or dreaming only proposes (a draft Decision, T5)
+OWNER_FIELDS = ("cloud",)         # front-matter fields only an owner write may set, change or remove
+CLOUD_ALLOWED = "allowed"         # cloud: allowed, the per-page opt-in (owner ruling Dec 14)
+# Hard caps: config may lower these, never exceed them.
+CAPS = MappingProxyType({"max_page_kb": 512, "writes_per_hour": 120, "git_timeout": 60, "lock_wait": 30})
+FIELDS = ("title", "kind", "tags", "links", "people", "project", "created", "updated", "confidence", "status", "cloud")
+STATUSES = ("active", "done", "archived")
+ARCHIVE = "archive"
+MARKER = ".lucytop-stacks"        # a folder carrying it is LucyTop's Stacks (adoption, open ruling 7)
+LOCAL_FENCE = "⟦lucytop:local-only⟧"   # ⟦lucytop:local-only⟧: never sent to a cloud model (T3's gateway)
+_KIND = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+_PART = 120                        # characters of one slug part
+_LINK = re.compile(r"\[\[([^\[\]\n|]{1,300})(?:\|[^\[\]\n]*)?\]\]")
+
+
+class Refused(ValueError):
+    """A Stacks path, author or write that is not allowed (the reason is the message)."""
+
+
+class Page(NamedTuple):
+    meta: dict
+    body: str
+    sha: str    # sha256 of the page's bytes on disk (a content hash for stale checks, not a git id)
+
+
+# Folder, kinds, paths ------------------------------------------------------------------------------------------------
+
+def _inside(path, root):
+    try:
+        Path(path).relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def folder():
+    """The Stacks folder (canonical): stacks.folder, empty = <data folder>/stacks. Refused when the guard says it is
+    never read (the data folder itself is LucyTop's own and allowed only for a folder inside it), when it is HOME or
+    above, the data folder itself, a symlink or not a folder. A missing folder is created private (0700)."""
+    raw = str(lucy_config.get("stacks.folder", "") or "").strip()
+    data = Path(os.path.abspath(lucy_config.data_dir()))
+    path = Path(os.path.abspath(os.path.expanduser(raw))) if raw else data/"stacks"
+    if raw and not os.path.isabs(os.path.expanduser(raw)):
+        raise Refused(f"stacks.folder must be absolute: {raw}")
+    datas = {data, Path(os.path.realpath(data))}
+    inside = any(_inside(path, d) and path != d for d in datas)
+    for p in (path, Path(os.path.realpath(path))):
+        why = lucy_guard.never(p)
+        if why and not (why == "data folder" and inside):
+            raise Refused(f"{path}: {why}")
+        home = Path(os.path.realpath(Path.home()))
+        if p in datas or _inside(home, p) or _inside(Path.home(), p):
+            raise Refused(f"{path}: the data folder, HOME or above it is never a Stacks folder")
+    if os.path.islink(path):
+        raise Refused(f"{path}: a symlink is never a Stacks folder")
+    if not os.path.lexists(path):
+        lucy_config.private_folder(path)
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode):
+        raise Refused(f"{path}: not a folder")
+    return Path(os.path.realpath(path))
+
+
+def kinds():
+    """The stack kinds (stacks.kinds; never archive), each a short lowercase name, in config order."""
+    out = []
+    for kind in lucy_config.get("stacks.kinds", []) or []:
+        if isinstance(kind, str) and _KIND.fullmatch(kind) and kind != ARCHIVE and kind not in out:
+            out.append(kind)
+    return tuple(out)
+
+
+def cloud_ok(kind, meta=None):
+    """True when a page of this kind may go to a cloud model (stacks.cloud_kinds), or this page's front matter
+    carries the owner's opt-in cloud: allowed. An unknown kind never may."""
+    if kind not in kinds():
+        return False
+    if isinstance(meta, dict) and meta.get("cloud") == CLOUD_ALLOWED:
+        return True
+    return kind in tuple(lucy_config.get("stacks.cloud_kinds", []) or [])
+
+
+def _slug_parts(slug):
+    if not isinstance(slug, str) or not slug.strip():
+        raise Refused("empty page name")
+    if "\x00" in slug or os.path.isabs(slug) or slug.startswith("~") or "\\" in slug:
+        raise Refused(f"{slug!r}: not a page name (absolute or odd characters)")
+    parts = slug.split("/")
+    for part in parts:
+        if part in ("", ".", ".."):
+            raise Refused(f"{slug!r}: '..', '.' and empty parts are refused")
+        if part[0] in "-.":
+            raise Refused(f"{slug!r}: a part starting with '-' or '.' is refused")
+        if len(part) > _PART or any(not ch.isprintable() for ch in part):
+            raise Refused(f"{slug!r}: a part is too long or has control characters")
+    if not parts[-1].endswith(".md"):
+        parts[-1] += ".md"
+    return parts
+
+
+def _walk(root, parts):
+    """root/parts, refused when any existing step from root down is a symlink, or a step on the way is not a folder."""
+    path = root
+    for i, part in enumerate(parts):
+        path = path/part
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            raise Refused(f"{path}: a symlink inside Stacks is never followed")
+        if i < len(parts)-1 and not stat.S_ISDIR(st.st_mode):
+            raise Refused(f"{path}: not a folder")
+        if i == len(parts)-1 and not stat.S_ISREG(st.st_mode):
+            raise Refused(f"{path}: not a regular file")
+    real = Path(os.path.realpath(path))
+    if not _inside(real, root):
+        raise Refused(f"{path}: outside the Stacks folder")
+    return path
+
+
+def _lexical(parts):
+    """The guard's name rules on the page's own path (secret shapes, .env, id_*, *.pem ...), rooted at /."""
+    why = lucy_guard.never("/"+"/".join(parts))
+    if why:
+        raise Refused(f"{'/'.join(parts)}: {why}")
+
+
+def page_path(kind, slug):
+    """The page file for kind/slug (".md" added), confined to the Stacks folder; refused: an unknown kind, "..",
+    an absolute name, a leading "-" or ".", a symlink on the way, a never-read name or folder."""
+    if kind not in kinds():
+        raise Refused(f"unknown stack kind {kind!r} (stacks.kinds)")
+    parts = [kind, *_slug_parts(slug)]
+    _lexical(parts)
+    return _walk(folder(), parts)
+
+
+def _confined(path):
+    """(root, parts) for a page path given as a Path/str inside the folder or relative to it (kind/slug.md or
+    archive/kind/slug.md); every check of page_path again."""
+    root = folder()
+    text = os.fspath(path)
+    if os.path.isabs(text):
+        absolute = Path(os.path.abspath(text))
+        raw = str(lucy_config.get("stacks.folder", "") or "").strip()
+        given = Path(os.path.abspath(os.path.expanduser(raw))) if raw else Path(os.path.abspath(lucy_config.data_dir()))/"stacks"
+        base = next((b for b in (root, given) if _inside(absolute, b) and absolute != b), None)
+        if base is None:
+            raise Refused(f"{text}: outside the Stacks folder")
+        text = str(absolute.relative_to(base))
+    parts = text.split("/")
+    archived = parts[0] == ARCHIVE
+    kind = parts[1] if archived and len(parts) > 1 else parts[0]
+    if kind not in kinds():
+        raise Refused(f"unknown stack kind {kind!r} (stacks.kinds)")
+    rest = _slug_parts("/".join(parts[2 if archived else 1:]))
+    parts = [ARCHIVE, kind, *rest] if archived else [kind, *rest]
+    _lexical(parts)
+    _walk(root, parts)
+    return root, parts
+
+
+def ref(path):
+    """A page's reference as links name it: kind/slug (archive/kind/slug), no .md."""
+    _, parts = _confined(path)
+    return "/".join(parts)[:-3]
+
+
+# Reading ------------------------------------------------------------------------------------------------------------
+
+def _read_bytes(path):
+    """The page's bytes, opened without following a symlink; None when it does not exist."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise Refused(f"{path}: {'a symlink' if exc.errno == errno.ELOOP else exc.strerror}") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Refused(f"{path}: not a regular file")
+        cap, out = CAPS["max_page_kb"]*1024+1, bytearray()
+        while len(out) < cap:
+            chunk = os.read(fd, cap-len(out))
+            if not chunk:
+                break
+            out += chunk
+        if len(out) >= cap:
+            raise Refused(f"{path}: larger than the page cap")
+        return bytes(out)
+    finally:
+        os.close(fd)
+
+
+def parse(text):
+    """(front matter dict, body) of a page's text; front matter between leading --- lines is optional."""
+    if text.startswith("---\n"):
+        end = text.find("\n---\n", 3)
+        tail = 5
+        if end < 0 and text.endswith("\n---"):
+            end, tail = len(text)-4, 4
+        if end >= 0:
+            try:
+                meta = yaml.safe_load(text[4:end]) or {}
+            except yaml.YAMLError as exc:
+                raise Refused(f"bad front matter: {exc}") from None
+            if not isinstance(meta, dict):
+                raise Refused("front matter must be a mapping")
+            return meta, text[end+tail:]
+    return {}, text
+
+
+def read(path):
+    """Page(meta, body, sha) of a confined page; FileNotFoundError when it does not exist."""
+    root, parts = _confined(path)
+    data = _read_bytes(root.joinpath(*parts))
+    if data is None:
+        raise FileNotFoundError(f"no page {'/'.join(parts)}")
+    meta, body = parse(data.decode("utf-8", errors="replace"))
+    return Page(meta, body, hashlib.sha256(data).hexdigest())
+
+
+def wikilinks(body):
+    """The [[page]] references in a body, in order, each once."""
+    out = []
+    for m in _LINK.finditer(body or ""):
+        name = m.group(1).strip()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+# Writing ------------------------------------------------------------------------------------------------------------
+
+def _now():
+    return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _mask(value):
+    if isinstance(value, str):
+        return lucy_store.mask_text(value)[0]
+    if isinstance(value, (list, tuple)):
+        return [_mask(v) for v in value]
+    if isinstance(value, dict):
+        return {(_mask(k) if isinstance(k, str) else k): _mask(v) for k, v in value.items()}
+    return value
+
+
+def _check_meta(meta):
+    if not isinstance(meta, dict):
+        raise Refused("front matter must be a mapping")
+    unknown = [k for k in meta if k not in FIELDS]
+    if unknown:
+        raise Refused(f"unknown front-matter fields: {', '.join(map(str, unknown))} (fields: {', '.join(FIELDS)})")
+    for key in ("tags", "links", "people"):
+        if key in meta and meta[key] is not None and not (isinstance(meta[key], list) and all(isinstance(v, str) for v in meta[key])):
+            raise Refused(f"{key} must be a list of text")
+    for key in ("title", "project"):
+        if key in meta and meta[key] is not None and not isinstance(meta[key], str):
+            raise Refused(f"{key} must be text")
+    if meta.get("status") is not None and meta["status"] not in STATUSES:
+        raise Refused(f"status must be one of {', '.join(STATUSES)}")
+    conf = meta.get("confidence")
+    if conf is not None and (isinstance(conf, bool) or not isinstance(conf, (int, float)) or not 0 <= conf <= 1):
+        raise Refused("confidence must be a number from 0 to 1")
+    if "cloud" in meta and meta["cloud"] not in (None, CLOUD_ALLOWED):
+        raise Refused(f"cloud is either {CLOUD_ALLOWED} or absent")
+
+
+# A line that reads like machine history: a timestamp first, a JSON object, key=value pairs, or a store reading row
+# (label · value). Owner: "stacks are like books and journals and projects not logs".
+_LOG_LINE = re.compile(r"""^\s*(?!\#)(?:   # a Markdown heading never counts
+    \[?\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}        # 2026-12-14 10:00 / 2026-12-14T10:00:00Z
+  | \[?\d{1,2}:\d{2}:\d{2}\b                     # 10:00:00
+  | [A-Z][a-z]{2}\s+\d{1,2}\s+\d{1,2}:\d{2}:\d{2}   # syslog: Dec 14 10:00:00
+  | \{.*\}\s*$                                   # a JSON event line
+  | (?:\S+=\S+\s+){2,}\S+=\S+                    # three or more key=value pairs
+  | [^·\n]{1,80}\s·\s[^·\n]+$                       # a reading row: label · value
+)""", re.X)
+LOG_REFUSAL = "Stacks hold books, journals and projects, not logs — machine history stays in the store"
+
+
+def log_like(body):
+    """LOG_REFUSAL when the body is mostly machine readings or event lines: at least stacks.log_like.min_lines
+    non-blank lines (fence markers left out: a log pasted in a fence is still a log), of which more than
+    stacks.log_like.max_share look like log lines; else None. Every author, the owner too."""
+    lines = [line for line in (body or "").splitlines() if line.strip() and not line.lstrip().startswith("```")]
+    least = int(lucy_config.number("stacks.log_like.min_lines", 8))
+    share = float(lucy_config.number("stacks.log_like.max_share", 0.5))
+    if len(lines) < max(1, least):
+        return None
+    hits = sum(1 for line in lines if _LOG_LINE.match(line))
+    return LOG_REFUSAL if hits/len(lines) > share else None
+
+
+def _owner_only(kind, old, new, author):
+    """Refuse a non-owner write into an owner-only kind, or one that sets, changes or removes an owner-only field."""
+    if author == OWNER:
+        return
+    if kind in OWNER_KINDS:
+        raise Refused(f"{kind}/ is owner-only: {author} may only propose a page there (a draft the owner approves)")
+    for field in OWNER_FIELDS:
+        if field in new and new[field] != old.get(field):
+            raise Refused(f"only the owner may set, change or remove {field}: (a {author} write tried to)")
+
+
+def _author(author):
+    if author not in AUTHORS:
+        raise Refused(f"author must be one of {', '.join(AUTHORS)}, not {author!r}")
+
+
+def page_cap():
+    """Bytes a page may take: stacks.max_page_kb, never above CAPS."""
+    return min(int(lucy_config.number("stacks.max_page_kb", 64)), CAPS["max_page_kb"])*1024
+
+
+def render(meta, body):
+    """A page's text: --- front matter --- then the body (one trailing newline)."""
+    head = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True, default_flow_style=False) if meta else ""
+    return f"---\n{head}---\n{body.rstrip(chr(10))}\n"
+
+
+_LOCAL = threading.Lock()
+
+
+@contextmanager
+def locked(root=None):
+    """One file lock per Stacks folder (in the data folder, keyed by the folder's path), waited for at most
+    stacks.lock_wait (never above CAPS): a writer that cannot get it is refused, never blocked."""
+    root = root or folder()
+    data = lucy_config.private_folder(lucy_config.data_dir())
+    name = data/f"stacks-{hashlib.sha256(os.fsencode(str(root))).hexdigest()[:12]}.lock"
+    wait = min(float(lucy_config.number("stacks.lock_wait", 5.0)), CAPS["lock_wait"])
+    fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    deadline = time.monotonic()+wait
+    try:
+        if not _LOCAL.acquire(timeout=max(0.0, wait)):
+            raise Refused("Stacks are busy (another write holds the lock)")
+        try:
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise Refused("Stacks are busy (another write holds the lock)") from None
+                    time.sleep(0.02)
+            yield root
+        finally:
+            _LOCAL.release()
+    finally:
+        os.close(fd)
+
+
+def _put(root, parts, data):
+    """Write data to root/parts (folders made 0700): a scratch file in the data folder renamed into place (atomic), or,
+    across file systems, written in place. Nothing inside Stacks is ever unlinked."""
+    target = root.joinpath(*parts)
+    lucy_config.private_folder(target.parent)
+    _walk(root, parts)   # re-checked after the folders exist
+    scratch = lucy_config.private_folder(lucy_config.data_dir()/"stacks-tmp")
+    tmp = scratch/f".{os.getpid()}.{threading.get_ident()}.{time.monotonic_ns()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.replace(tmp, target)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+    finally:
+        if os.path.lexists(tmp):   # the scratch copy, in the data folder (never inside Stacks)
+            os.unlink(tmp)
+
+
+def commit(root, paths, *, author, message):
+    """The commit hook: plan 42 T2's knowledge/stackgit.py commit() when that module exists; until then nothing
+    (the change is unversioned). paths are relative to root; message is masked already."""
+    try:
+        import lucytop.knowledge.stackgit as lucy_stackgit
+    except ModuleNotFoundError as exc:
+        if exc.name == "lucytop.knowledge.stackgit":
+            return None
+        raise
+    return lucy_stackgit.commit(root, paths, author=author, message=message)
+
+
+def write(path, body, meta, *, author, base=None, why):
+    """Write a page and return its new sha. meta holds the front-matter fields to set (FIELDS; the page's other
+    fields are kept, a field given as None is removed); kind, created and updated {by, at} are set here. Masked
+    (body, front matter, the commit message) before the disk, capped (page_cap), refused when base is given and
+    is not the page's current sha (stale; "" or None-for-missing: base "" means the page must not exist yet), and
+    refused for the owner-only kinds and fields unless author is the owner. Commits through commit()."""
+    _author(author)
+    if not isinstance(body, str):
+        raise Refused("body must be text")
+    if not isinstance(why, str) or not why.strip():
+        raise Refused("a write needs a why (the commit message)")
+    _check_meta(meta)
+    why_log = log_like(body)
+    if why_log:
+        raise Refused(why_log)
+    root, parts = _confined(path)
+    if parts[0] == ARCHIVE:
+        raise Refused("archived pages are read-only (archive is a move, never a write)")
+    kind = parts[0]
+    with locked(root):
+        old_bytes = _read_bytes(root.joinpath(*parts))
+        current = hashlib.sha256(old_bytes).hexdigest() if old_bytes is not None else ""
+        if base is not None and base != current:
+            raise Refused(f"stale: {'/'.join(parts)} changed since it was read (base {str(base)[:12]}, now {current[:12] or 'missing'})")
+        old = parse(old_bytes.decode("utf-8", errors="replace"))[0] if old_bytes is not None else {}
+        _owner_only(kind, old, meta, author)
+        new = dict(old)
+        for k, v in meta.items():
+            if v is None:
+                new.pop(k, None)
+            else:
+                new[k] = v
+        stamp = {"by": author, "at": _now()}
+        new["kind"] = kind
+        new.setdefault("title", parts[-1][:-3])
+        new["created"] = old.get("created") if isinstance(old.get("created"), dict) else stamp
+        new["updated"] = stamp
+        ordered = {k: new[k] for k in FIELDS if k in new}
+        ordered.update({k: v for k, v in new.items() if k not in ordered})
+        data = render(_mask(ordered), _mask(body)).encode("utf-8")
+        if len(data) > page_cap():
+            raise Refused(f"page too big: {len(data)} bytes, at most {page_cap()} (stacks.max_page_kb)")
+        _put(root, parts, data)
+        commit(root, ["/".join(parts)], author=author, message=_mask(why.strip()))
+        return hashlib.sha256(data).hexdigest()
+
+
+def archive(path, *, author, why=None):
+    """Put a page away: moved (never deleted) to archive/<kind>/<slug> (numbered when that exists), its status set to
+    archived and updated {by, at} stamped, then committed. Returns the archived page's path. The owner-only rules of
+    write() apply (a voice never archives an instructions/ page)."""
+    _author(author)
+    root, parts = _confined(path)
+    if parts[0] == ARCHIVE:
+        raise Refused("already archived")
+    _owner_only(parts[0], {}, {}, author)
+    with locked(root):
+        src = root.joinpath(*parts)
+        data = _read_bytes(src)
+        if data is None:
+            raise FileNotFoundError(f"no page {'/'.join(parts)}")
+        dest = [ARCHIVE, *parts]
+        n = 1
+        while os.path.lexists(root.joinpath(*dest)):
+            n += 1
+            dest = [ARCHIVE, *parts[:-1], f"{parts[-1][:-3]} ({n}).md"]
+        lucy_config.private_folder(root.joinpath(*dest).parent)
+        _walk(root, dest)
+        os.rename(src, root.joinpath(*dest))   # a move: the page's bytes are kept
+        meta, body = parse(data.decode("utf-8", errors="replace"))
+        meta = {**meta, "status": "archived", "updated": {"by": author, "at": _now()}}
+        _put(root, dest, render(_mask(meta), _mask(body)).encode("utf-8"))
+        message = _mask((why or f"archive {'/'.join(parts)[:-3]}").strip())
+        commit(root, ["/".join(parts), "/".join(dest)], author=author, message=message)
+        return root.joinpath(*dest)
+
+
+def link(a, b, *, author, why=None):
+    """Link page a to page b: b's reference goes into a's front-matter links and, when a's body does not name it yet,
+    a [[b]] line is appended. Both pages must exist; a write of a by author (all of write()'s rules). Returns a's sha."""
+    page = read(a)
+    target = ref(b)
+    read(b)   # b must exist (and be confined)
+    links = [x for x in (page.meta.get("links") or []) if isinstance(x, str)]
+    body = page.body
+    if target in links and target in wikilinks(body):
+        return page.sha
+    if target not in links:
+        links.append(target)
+    if target not in wikilinks(body):
+        body = body.rstrip("\n")+("\n\n" if body.strip() else "")+f"[[{target}]]\n"
+    return write(a, body, {"links": links}, author=author, base=page.sha, why=why or f"link {ref(a)} → {target}")

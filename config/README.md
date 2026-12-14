@@ -124,6 +124,51 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
   `never_touch`, `wrong_state`. Placeholders are `$label`, `$domain`, `$action`, `$why` and `$how`.
 
 
+## Stacks and Initiative (`stacks.*`, `initiative.*`, plan 42)
+
+Stacks (design 41; `src/lucytop/knowledge/stacks.py`) are the voices' library of Markdown pages: books, journals and
+projects, never logs. Each page has front matter (title, kind, tags, links, people, project, created/updated `{by, at}`,
+confidence, status, and the owner's `cloud: allowed`). Every change is a commit by owner, lucy, luke or librarian,
+and nothing is deleted: archiving moves a page under `archive/<kind>/`. These stay in code: the authors, the
+owner-only kind (`instructions/`: a voice only proposes there) and field (`cloud`, which only an owner write may set,
+change or remove), the confinement rules (no `..`, absolute names, a leading `-`, symlinks, unknown kinds or
+never-read places), masking before the disk, the git argv and the hard caps `stacks.CAPS` (max_page_kb 512,
+writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, never raise it.
+
+- `stacks.folder` "" (empty: `<data folder>/stacks`): an absolute folder of yours instead, e.g. `~/Documents/Stacks`.
+  Never a never-read place, HOME or above. A non-empty folder or git repo is adopted only with `.lucytop-stacks` in it.
+  Changing it later points at the new folder and leaves the old one untouched.
+- `stacks.kinds` [references, projects, people, ideas, remember, instructions, research, media]: one folder each
+  (`archive` is reserved).
+- `stacks.cloud_kinds`: every kind except `people`. A page of another kind never reaches a cloud model (a CLI provider,
+  or an http base off loopback); its text carries `LOCAL_FENCE`, which the gateway refuses on a non-loopback route.
+  A page's own `cloud: allowed`, set by the owner, opts that page in.
+- `stacks.autonomous` true: false stops the voices' own, dreaming's and the librarian's writes; F12 pauses them.
+  The owner's writes, and the voices' writes in a turn the owner started, go on.
+- `stacks.max_page_kb` 64, `writes_per_hour` 30, `git_timeout` 10, `lock_wait` 5 (each under its cap in code).
+- `stacks.log_like.min_lines` 8, `max_share` 0.5 (owner: "stacks are like books and journals and projects not logs"):
+  a body of at least `min_lines` non-blank lines is refused when more than `max_share` of them look like machine
+  history (a timestamp first, a JSON object, key=value pairs, a `label · value` reading row). This holds for every
+  author, the owner too. Machine history stays in the store.
+- `stacks.tidy.*`: dreaming's tidy steps: `enabled` true, `pages_per_dream` 20, `merges_per_day` 3 (merges are
+  `stack_merge` Decisions), `similar` 0.92 (duplicate cosine, fast space), `index_pages` true.
+- `stacks.context.k` 3, `max_bytes` 4096: relevant pages per Lucy/Luke turn, fenced as data.
+- `stacks.gist.min_episodes` 3, `window_days` 14, `max_chars` 400, `per_dream` 2: a page that entered attention in
+  `min_episodes` distinct episodes within `window_days` gets one short gist memory, admitted through the auto gate or a
+  memory Decision.
+
+Initiative (design 41 §3; `src/lucytop/plane/initiative.py`): how much the voices do unasked. Only the owner changes a
+level (the owner's doors); no voice tool, task or selfmod can (`initiative.*` and `stacks.*` are selfmod-protected).
+
+- `initiative.levels.lucy` 2, `initiative.levels.luke` 2: 0 Quiet, 1 Notice, 2 Suggest, 3 Act light (`MAX_LEVEL` 3
+  in code).
+- `initiative.events` [task.finished, plan.result, service.action, memory.novel, store.evicted, models.pull]: bus
+  topics that may nudge an idle voice. There's no timer, and level 0 never nudges.
+- `initiative.quiet_seconds` 120: a nudge goes only when the owner hasn't typed in that pane for this long; never
+  below the floor in code (30 s). F12 stops nudges, and they show in the Thoughts chat.
+- `initiative.budget.nudges_per_hour` 4, `acts_per_hour` 6, `hook_bytes_per_day` 262144: per voice; config can lower
+  them, never exceed `initiative.CAPS`.
+
 ## New-user fixes (beta B20-B37)
 
 - `ui.internal_windows` (repo-only, default `collector*`): tmux windows LucyTop keeps for itself (the hidden collector

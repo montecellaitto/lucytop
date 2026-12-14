@@ -108,7 +108,13 @@ def security():
             "embedding": {"SPACES": dict(load("lucy_spaces.py").SPACES), "RUNTIMES": list(load("lucy_embed.py").RUNTIMES)},
             # B16 service control: the only launchctl lines that change a service, the sudo line handed to Lazy for a
             # system daemon, the read-only re-check, the states each action acts on and the never-touch list
-            "service_control": _service_control(load("lucy_services.py"))}
+            "service_control": _service_control(load("lucy_services.py")),
+            # plan 42 T1: Stacks' authors, owner-only kinds and fields, hard caps and the local-only fence marker
+            "knowledge.stacks": {"AUTHORS": list(load("lucy_stacks.py").AUTHORS),
+                                 "OWNER_KINDS": list(load("lucy_stacks.py").OWNER_KINDS),
+                                 "OWNER_FIELDS": list(load("lucy_stacks.py").OWNER_FIELDS),
+                                 "CAPS": dict(load("lucy_stacks.py").CAPS),
+                                 "LOCAL_FENCE": load("lucy_stacks.py").LOCAL_FENCE}}
 
 
 def _service_control(svc):

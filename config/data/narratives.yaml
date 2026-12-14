@@ -193,6 +193,30 @@ sources:
   memory.auto:             # {id, text, why}: why is small or unique
     prose: true
     say: "remembered: ${text} (${why}, ${id})"
+  # Stacks (plan 42, knowledge/stacks.py) and Initiative (plane/initiative.py): the journal line and the narration of a
+  # Stacks change or an initiative act, spoken in the voice's own name (by: Lucy, Luke, Librarian, You). An initiative
+  # turn's acts add "on my own initiative" (own: that phrase, or empty). prose: plain sentences, never statements.
+  stack.write:             # {by, ref, kind, why, own}
+    prose: true
+    say: ["${by} updated ${ref}${own}: ${why}", "${by} updated ${ref}${own}"]
+  stack.archive:           # {by, ref, to, own}
+    prose: true
+    say: ["${by} archived ${ref} (kept in ${to})${own}", "${by} archived ${ref}${own}"]
+  stack.revert:            # {by, ref, commit}
+    prose: true
+    say: ["${by} reverted ${ref} to ${commit}", "${by} reverted ${ref}"]
+  stack.adopt:             # {folder, how}: how is initialised, adopted or refused: <reason>
+    prose: true
+    say: ["Stacks folder ${folder}: ${how}", "Stacks folder ${how}"]
+  initiative.nudge:        # {voice, event, why}
+    prose: true
+    say: ["${voice} looked at ${event}, on my own initiative: ${why}", "${voice} looked at ${event}, on my own initiative"]
+  initiative.act:          # {voice, act, why}
+    prose: true
+    say: ["${voice}: ${act}, on my own initiative (${why})", "${voice}: ${act}, on my own initiative"]
+  initiative.level:        # {voice, level, name, by}
+    prose: true
+    say: ["${voice}'s initiative set to ${level} ${name} by ${by}", "${voice}'s initiative set to ${level}"]
   # The Bus pane (Mind window, ui/mindwindow.py BusFeed; owner: "its not readable"): one plain sentence per event. The
   # source is bus.<topic>, else its shorter prefixes (bus.task.finished, bus.task, bus), the first template whose
   # ${path}s all find something wins. A record is the event's payload fields (empty ones left out) plus topic, source
@@ -300,6 +324,33 @@ sources:
   bus.selfmod:
     prose: true
     say: ["self-modification ${last}: ${name}", "self-modification ${last}"]
+  bus.stack.read:
+    prose: true
+    say: ["read ${ref}", "read a Stacks page"]
+  bus.stack.write:
+    prose: true
+    say: ["wrote ${ref}${own}", "wrote a Stacks page"]
+  bus.stack.archive:
+    prose: true
+    say: ["archived ${ref}${own}", "archived a Stacks page"]
+  bus.stack.revert:
+    prose: true
+    say: ["reverted ${ref}", "reverted a Stacks page"]
+  bus.stack.adopt:
+    prose: true
+    say: ["Stacks folder ${folder}: ${how}", "Stacks folder ${how}"]
+  bus.stack.gist:
+    prose: true
+    say: ["kept the gist of ${ref} in memory", "kept a Stacks gist"]
+  bus.initiative.nudge:
+    prose: true
+    say: ["noticed ${event}: ${why}", "noticed ${event}"]
+  bus.initiative.act:
+    prose: true
+    say: ["${act}, on my own initiative", "acted on my own initiative"]
+  bus.initiative.level:
+    prose: true
+    say: ["initiative of ${voice} set to ${level} ${name}", "initiative of ${voice} set to ${level}"]
   bus.bus.gap:
     prose: true
     say: "some events were missed (older than the bus keeps)"
