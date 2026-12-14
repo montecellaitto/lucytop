@@ -23,6 +23,8 @@ from lucytop.core.text import fit
 OPTION = "@lucy_ctl_section"
 CONFIRM_OPTION = "@lucy_confirm"   # set on this pane while a ⚠ shows: MCP refuses y, Enter and clicks (lucy/mcp.py)
 CONFIRM_CAP = 200                  # characters of the question kept in it
+INPUT_OPTION = "@lucy_input"       # set on this pane to the input line's verb (set, find) while one is open: MCP never
+                                   # types into or saves a value line (seam 5 I-1)
 MARK = "⚠ y/n? "                   # the footer's first characters while a ⚠ shows; the question is clipped after it
 YES_HINT = "  Y yes · any other key cancels"
 TYPED = ("set", "find")            # verbs that open the input line, prefilled from the section's initial(verb, key)
@@ -48,7 +50,9 @@ class Console:
         self.pane = pane or os.environ.get("TMUX_PANE")   # this console's pane: @lucy_confirm is set on it
         self.marks = ThreadPoolExecutor(max_workers=1)    # @lucy_confirm writes, in order, off the curses thread
         self._confirm = None
+        self._input = None
         self._mark(None)                                   # a stale mark from a console that died mid-question goes
+        self._mark(None, INPUT_OPTION)
         self.leaf = leaf            # the leaf pane (ui/leafpane.Leaf): follows the selected row's document; None in tests
         problems = []
         if sections is None:
@@ -60,7 +64,7 @@ class Console:
         self.data, self.errors, self.rowkeys, self.sel, self.due = {}, {}, {}, {}, {}
         self.pending = {}           # slot -> (future, done)
         self.confirm = None         # a keys.Confirm on screen (a property: it marks @lucy_confirm)
-        self.input = None           # [verb, row key, text] while = or / types in the footer
+        self.input = None           # [verb, row key, text] while = or / types in the footer (a property: marks @lucy_input)
         problems += keys.check()    # once, at this view's start: collisions and the like (keys.notice() shows too)
         self.message = ("; ".join(problems), True) if problems else ("", False)
         self.held = self.help = False
@@ -70,6 +74,7 @@ class Console:
 
     def close(self):
         self._mark(None)
+        self._mark(None, INPUT_OPTION)
         self.marks.shutdown(wait=False)   # the clear still runs
         self.pool.shutdown(wait=False, cancel_futures=True)
 
@@ -84,18 +89,30 @@ class Console:
             self._mark(None if value is None else value.text)
         self._confirm = value
 
-    def _mark(self, text):
-        """Set (text) or clear (None) @lucy_confirm on this pane: one bounded tmux call on the marks thread, never here."""
+    @property
+    def input(self):
+        """[verb, row key, text] of the open input line, or None; opening or closing it marks @lucy_input."""
+        return self._input
+
+    @input.setter
+    def input(self, value):
+        if (value is None) != (self._input is None) or (value is not None and value[0] != self._input[0]):
+            self._mark(None if value is None else value[0], INPUT_OPTION)
+        self._input = value
+
+    def _mark(self, text, option=CONFIRM_OPTION):
+        """Set (text) or clear (None) option (@lucy_confirm, @lucy_input) on this pane: one bounded tmux call on the
+        marks thread, never here."""
         if not self.pane:
             return
         pane, tmux = self.pane, self.tmux
         def job():
             try:
                 if text is None:
-                    tmux("set-option", "-pu", "-t", pane, CONFIRM_OPTION)
+                    tmux("set-option", "-pu", "-t", pane, option)
                 else:
                     import lucytop.plane.store as lucy_store
-                    tmux("set-option", "-p", "-t", pane, CONFIRM_OPTION, lucy_store.mask_text(" ".join(str(text).split()))[0][:CONFIRM_CAP] or "⚠")
+                    tmux("set-option", "-p", "-t", pane, option, lucy_store.mask_text(" ".join(str(text).split()))[0][:CONFIRM_CAP] or "⚠")
             except Exception:
                 pass   # unset: MCP still reads the never-clipped ⚠ marker on screen
         try:

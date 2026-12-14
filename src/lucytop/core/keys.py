@@ -25,6 +25,9 @@ VIEWS = ("home", "control")   # scopes that fall back to common
 DESTRUCTIVE = frozenset({"approve", "always_allow", "reject", "run", "stop", "undo"})   # always behind the ⚠ y/n
 CONFIRM_YES = frozenset({"y", "Y"})          # the only answers that confirm; any other key cancels
 RESERVED = frozenset({"y", "Y", "n", "N", "Q"})   # never bindable: the ⚠ answer, and Q (quit, never sent by MCP)
+# Verbs a voice never sends through MCP dashboard_key, in any scope (seam 5 I-1): an edit, a value entry or its save,
+# a new terminal window on the owner's desktop. Voices change settings only through setting() (asks) or propose().
+VOICE_REFUSED = frozenset({"edit", "set", "window"})
 NAMED = ("Enter", "Esc", "Space", "Tab")
 # The shipped grammar (config/lucytop.yaml ui.keys), used only when ui.keys or one of its scopes is missing or malformed:
 # the views then fail closed to these keys with a notice, never to an empty table or an exception.
@@ -113,6 +116,11 @@ def _scanned():
 def table():
     """{scope: {key: verb}} after the guard: reserved keys, unknown verbs and bad key names dropped."""
     return {scope: dict(binds) for scope, binds in _scanned()[0].items()}
+
+
+def voice_refused_keys():
+    """Every key bound to a VOICE_REFUSED verb in any scope of the live table, so a new binding is covered too."""
+    return frozenset(k for binds in table().values() for k, verb in binds.items() if verb in VOICE_REFUSED)
 
 
 def lookup(scope, key):
