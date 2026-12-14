@@ -1173,9 +1173,19 @@ def leaf_plain(path, width, which=None, run=None):
     return got.stdout if got.returncode == 0 and got.stdout.strip() else None
 
 
+def read_offline():
+    """True while the voices' provider is unavailable (B48, llm/offline.py); False when unknown."""
+    try:
+        import lucytop.llm.offline as lucy_offline
+        with lucy_store.connect() as db:
+            return lucy_offline.down(db)
+    except Exception:
+        return False
+
+
 class MindFeed(Feed):
     kind = "mind"
-    patterns = ("mind.*",)
+    patterns = ("mind.*", "llm.offline", "llm.online", "llm.call")   # llm.*: the offline banner (B48)
     verbs = ("graph", "facts", "focus", "find", "hold", "zoom", "close")
     labels = {"graph": "graph", "facts": "facts", "focus": "focus", "find": "voice"}
 
@@ -1188,11 +1198,22 @@ class MindFeed(Feed):
         self.rows, self.drawn_rows = 40, None   # the body's height: the drawing must fit it too
         self.focus = None
         self.typing = None   # "focus" or "find" while the input line is open
+        self.offline = False   # B48: the voices' provider unavailable (read on load): the banner under the header
 
     def keep(self):
         return 20000
 
+    def event(self, e):
+        if str(e.get("topic") or "").startswith("llm."):   # only the banner can change: no redraw of the mind
+            offline = read_offline()
+            if offline != self.offline:
+                self.offline = offline
+                self.bump()
+            return
+        self.load()
+
     def load(self):
+        self.offline = read_offline()
         self.focus = read_focus().get("focus")
         width, rows = self.width, self.rows
         if self.draw:   # the pane: one line each, never wider than the pane
@@ -1215,9 +1236,6 @@ class MindFeed(Feed):
         if self.view == "facts":
             return facts_lines(width)
         return sets_lines(self.voice, width)
-
-    def event(self, e):
-        self.load()
 
     def show_view(self, view):
         """m / A: that view, or again: back to the working sets; redrawn on the pool."""
@@ -1290,6 +1308,8 @@ class MindFeed(Feed):
                     self.pending = False
             self.pool.submit(job)
         out = super().render(h, w)
+        if self.offline and len(out) >= 3:   # B48: one line under the header, the body one shorter
+            out = [out[0], (fit(" "+str(lucy_config.get("llm.offline.banner")), max(1, w-1)), "yellow")]+out[1:-2]+out[-1:]
         if self.input is not None and self.typing == "focus":
             out[-1] = (fit("f focus on: "+self.input+"▏  Enter keeps (empty: the working set) · Esc cancels", max(1, w-1)), "yellow")
         return out

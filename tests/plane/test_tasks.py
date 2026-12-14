@@ -473,3 +473,25 @@ def test_log_summary_not_starved_by_file_summaries(setup, db):
 def test_unknown_priority_reported(setup, db):
     setup({"a": base(priority="urgent"), "b": base(priority="low")})
     assert sorted(tasks.definitions()) == ["b"] and "priority" in tasks.problems()["a"][0]
+
+
+def test_unavailable_provider_backs_off_then_resumes(setup, db, settings):
+    """B48 root cause: a provider that cannot answer (not signed in) made every background run fail at once, and the
+    failure itself re-triggered reflection: ~6 calls in 2 minutes. Now the run waits queued, doubling, and resumes."""
+    import lucytop.llm.offline as lucy_offline
+    assert lucy_llm._signed_out("AI is not signed in on this test machine") and not lucy_llm._signed_out("exit 1")
+    settings(llm__unavailable_backoff_seconds=60, llm__unavailable_backoff_max_seconds=1800)
+    down = lucy_llm.Result("", {"in_bytes": 1, "out_bytes": 0, "truncated": False}, "claude", None, 5, "unavailable",
+                           "AI is not signed in")
+    r, gw = setup({"refl": base(trigger={"demand": "refl"})}, [down, down, SUMMARY])
+    run = tasks.queue(db, "refl", "dream")   # a background trigger, as dreaming queues mind_reflect
+    step(r, db, 4)
+    assert state(db, run) == "queued" and len(gw.calls) == 1 and tasks.queue(db, "refl", "dream") is None
+    for wait, calls in ((61, 2), (61, 2), (60, 3)):   # held 60 s, then 120 s (doubled), then the probe answers
+        r.now[0] += wait
+        step(r, db, 2)
+        assert len(gw.calls) == calls
+    assert state(db, run) == "done" and lucy_offline.entries(db) == {}
+    topics = [e["topic"] for e in lucy_bus.events_since(db, 0, ["llm.*"])]
+    assert topics == ["llm.offline", "llm.offline", "llm.online"]
+    assert db.execute("SELECT COUNT(*) FROM journal WHERE source='task' AND kind='error'").fetchone()[0] == 1

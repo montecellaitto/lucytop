@@ -586,9 +586,9 @@ def ai_lines(got,width,selected=0,now=None):
     for i,p in enumerate(got["profiles"]):
         route=f"{p['provider']}/{p['model'] or 'default'}"
         backs=", ".join(str(f.get("provider") if isinstance(f,dict) else f) for f in p["fallbacks"]) or "-"
-        state="checking…" if p["problems"] is None else "ready" if not p["problems"] else p["problems"][0]
+        state="checking…" if p["problems"] is None else role_state(p["problems"],p.get("offline"),p.get("paused"),now)
         text=f"{'▶ ' if i==selected else '  '}{p['name']:<14} {p['role'] or '-':<9} {route:<22} fallbacks {backs}  {state}"
-        out.append((lucy_layout.fit(text,width),"select" if i==selected else "bad" if p["problems"] else "norm",i))
+        out.append((lucy_layout.fit(text,width),"select" if i==selected else "bad" if p["problems"] or p.get("offline") else "norm",i))
     out.append(("Providers","head",None))
     for v in got["providers"]:
         if v.get("checking"):
@@ -2425,7 +2425,29 @@ def ai_data():
             probes=lucy_trial.probe_spend(db,time.mktime((t.tm_year,t.tm_mon,t.tm_mday,0,0,0,0,0,-1)))
         except Exception as exc:
             probes={"error":lucy_secrets.clean(str(exc) or type(exc).__name__)}
-    return {"profiles":profiles,"providers":providers,"calls":calls,"gate":gate,"probes":probes}
+        import lucytop.llm.offline as lucy_offline   # B48: a provider whose calls answer unavailable is not "ready"
+        import lucytop.plane.pause as lucy_pause
+        offline={pid:lucy_offline.state(db,pid) for pid in ids}
+        paused=bool(lucy_pause.blocks(db,"task"))
+    for v in providers:
+        off=offline.get(v["id"])
+        if off and v.get("ok"):
+            v["ok"],v["why"]=False,off["reason"]
+    for p in profiles:
+        p["offline"],p["paused"]=offline.get(p["provider"]),paused and p["role"]=="task"
+    return {"profiles":profiles,"providers":providers,"calls":calls,"gate":gate,"probes":probes,
+            "offline":offline.get(str(lucy_config.get("llm.offline.provider")))}
+
+
+def role_state(problems,offline=None,paused=False,now=None):
+    """B48: a role's true state: unavailable with the reason (a route problem, or its provider answering unavailable,
+    with "paused until HH:MM" while its background runs wait), paused (F12, background roles), else available."""
+    if problems:
+        return f"unavailable — {problems[0]}"
+    if offline:
+        held=offline.get("until") and offline["until"]>(time.time() if now is None else now)
+        return f"unavailable — {offline['reason']}"+(f" · paused until {datetime.fromtimestamp(offline['until']).strftime('%H:%M')}" if held else "")
+    return "paused (F12)" if paused else "available"
 
 
 def _preview(name):
