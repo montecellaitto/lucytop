@@ -396,6 +396,43 @@ class StoreBackedTests(unittest.TestCase):
                 lc.view(screen,read)
         return screen
 
+    def _confirm(self,answer,done):
+        """Select Wi-Fi en0, open it, press w, answer; return once done(screen text) or 5 s."""
+        import time,lucytop.plane.readers as lucy_plane
+        screen=self.Screen()
+        script=["j","\n","w",answer]
+        deadline=time.monotonic()+5
+        def read(scr):
+            if time.monotonic()>deadline or not script and done(scr.text[-80:]):
+                raise self.Stop
+            if script and any("en0" in t for t in scr.text[-80:]):
+                return script.pop(0)
+            time.sleep(.02)
+            return None
+        def optional(*args,**kw):
+            return "Wi-Fi Power (en0): On" if "-getairportpower" in args else ""
+        with patch.object(lc.curses,"has_colors",return_value=False),patch.object(lc.curses,"curs_set",create=True),\
+             patch.object(lc.os,"write"),patch.object(lucy_plane,"_spawn_check",return_value="spawned"),\
+             patch.object(lc,"read",lambda *a,**k:""),patch("lucytop.jobs.metrics.optional",optional):
+            with self.assertRaises(self.Stop):
+                lc.view(screen,read)
+
+    def test_connections_confirmed_action_journaled(self):
+        import json,lucytop.plane.journal as lucy_journal,lucytop.plane.store as store
+        self._seed()
+        self._confirm("y",lambda text:any("✓" in t for t in text))
+        self.assertEqual(lucy_journal.flush(2),0)
+        with store.connect() as db:
+            rows=db.execute("SELECT kind,text,refs FROM journal WHERE source='dashboard'").fetchall()
+        self.assertEqual([(r["kind"],r["text"]) for r in rows],[("action","Connections: Turn Wi-Fi off — en0 → ✓ Wi-Fi turned off")])
+        self.assertEqual(json.loads(rows[0]["refs"]),{"target":{"group":"Wi-Fi","name":"en0"}})
+        lucy_journal.reset()
+        self._confirm("n",lambda text:any("Cancelled" in t for t in text))
+        self.assertEqual(lucy_journal.flush(2),0)
+        with store.connect() as db:
+            texts=[r[0] for r in db.execute("SELECT text FROM journal WHERE source='dashboard' ORDER BY id")]
+        self.assertEqual(texts[1:],["Connections: Turn Wi-Fi off — en0 cancelled"])
+
     def test_view_reads_store_not_collect(self):
         self._seed()
         with patch.object(lc,"collect",side_effect=AssertionError("the view must not collect")):

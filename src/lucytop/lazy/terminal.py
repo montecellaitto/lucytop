@@ -134,6 +134,10 @@ def publish(panel,**fields):
         data={}
     elif "PID" in fields or "container" in fields:
         data["identity"]=identity(fields)
+    if panel!="Cleared":
+        import lucytop.plane.journal as lucy_journal
+        who=fields.get("Name") or fields.get("name") or data.get("identity")
+        lucy_journal.action(panel,f"selected {who}" if who else "selected")
     try:
         sp.run(["tmux","set-option","-t","main","@lazy_context",json.dumps(data)[:lucy_config.get("limits.lazy_context")]],
                timeout=.5,stdout=sp.DEVNULL,stderr=sp.DEVNULL)

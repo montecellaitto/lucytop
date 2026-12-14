@@ -274,6 +274,7 @@
  "lucy_journal.py": [
   "KINDS",
   "SOURCES",
+  "action",
   "add_flags",
   "flush",
   "format_timeline",

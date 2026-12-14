@@ -378,3 +378,78 @@ def test_hook_bound_starts_at_process_start():
 def lucy_config_get(key):
     import lucytop.core.config as lucy_config
     return lucy_config.get(key)
+
+
+def test_action_helper_kinds():
+    lucy_journal.action("Connections", "Turn Wi-Fi off — en0 → ✓ done", {"group": "Wi-Fi", "name": "en0"})
+    lucy_journal.action("Inspector", "SIGTERM worker (42) → refused", ok=False)
+    lucy_journal.action("Inspector", "export TOKEN=abc")   # SENSITIVE: the omit marker, never the text
+    assert lucy_journal.flush(2) == 0
+    with lucy_store.connect() as db:
+        rows = db.execute("SELECT source, kind, text, refs FROM journal ORDER BY id").fetchall()
+    assert [(r["source"], r["kind"]) for r in rows] == [("dashboard", "action"), ("dashboard", "error"), ("dashboard", "action")]
+    assert rows[0]["text"] == "Connections: Turn Wi-Fi off — en0 → ✓ done"
+    assert json.loads(rows[0]["refs"]) == {"target": {"group": "Wi-Fi", "name": "en0"}} and rows[1]["refs"] is None
+    assert "TOKEN" not in rows[2]["text"] and "omitted" in rows[2]["text"]
+
+
+def test_selection_deduped(monkeypatch):
+    import lucytop.lazy.terminal as lazy_terminal
+    monkeypatch.setenv("TMUX", "/tmp/fake,1,0")
+    monkeypatch.setattr(lazy_terminal.sp, "run", lambda *a, **k: None)
+    monkeypatch.setattr(lazy_terminal, "identity", lambda data: "Mon Dec 13 10:00:00 2026 worker")
+    for _ in range(5):
+        lazy_terminal.publish("pid", Name="worker", PID="42")
+    lazy_terminal.publish("Cleared")
+    assert lucy_journal.flush(2) == 0
+    assert col("SELECT text FROM journal") == ["pid: selected worker"]
+
+
+def test_view_open_journaled(monkeypatch):
+    import lucytop.ui.overview as ui
+    monkeypatch.delenv("TMUX_PANE", raising=False)
+    ui.mark_busy(True, "Inspector")
+    ui.mark_busy(False)
+    ui.mark_busy(True)   # no view named: nothing recorded
+    assert lucy_journal.flush(2) == 0
+    assert col("SELECT text FROM journal WHERE source='dashboard'") == ["Inspector: opened"]
+
+
+def test_viewer_never_blocks_on_journal():
+    import lucytop.ui.explorer as ex
+    from unittest.mock import patch
+    lucy_store.open_db().close()
+    locker = lucy_store.open_db()
+    locker.execute("BEGIN EXCLUSIVE")
+    try:
+        with patch.object(ex, "still_same", return_value=True), patch.object(ex.os, "kill", lambda *a: None):
+            started = time.monotonic()
+            ex.signal_process("42", "worker", "SIGTERM")
+            lucy_journal.action("Connections", "Turn Wi-Fi off → ✓ done")
+            assert time.monotonic()-started < .05
+    finally:
+        locker.rollback()
+        locker.close()
+    assert lucy_journal.flush(5) == 0
+    assert len(col("SELECT id FROM journal WHERE source='dashboard'")) == 2
+
+
+def test_summary_activity_allow_list(monkeypatch):
+    import lucytop.plane.summary as lucy_summary
+    monkeypatch.setattr(lucy_store, "local_host", lambda: "h")
+    with lucy_store.connect() as db:
+        with db:
+            for source, kind, text in (("dashboard", "action", "pid: selected worker"), ("lazy", "output", "ls output"),
+                                       ("lazy", "command", "ls"), ("lazy", "request", "is docker running\nmore lines"),
+                                       ("lazy", "reply", "yes"), ("control", "setting", "ui.x = 1"),
+                                       ("user", "approval", "draft applied"), ("collector", "finding", "changes: network 2"),
+                                       ("dashboard", "error", "Inspector: SIGTERM worker (42) → refused")):
+                lucy_journal.record_now(db, source, kind, text)
+        spec = {"name": "activity", "from": "journal", "since": "24h", "max_rows": 20}
+        lines, total = lucy_summary._source_lines(db, "h", spec, time.time())
+    text = "\n".join(lines)
+    assert total == 6 and len(lines) == 6
+    assert "selected" not in text and "ls output" not in text and "lazy command" not in text
+    assert "lazy request: is docker running (" in text and "more lines" not in text
+    for kept in ("setting", "approval", "finding", "dashboard error", "lazy reply"):
+        assert kept in text

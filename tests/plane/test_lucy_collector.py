@@ -48,6 +48,29 @@ class CollectorTests(unittest.TestCase):
         with store.connect() as db:
             store.want(db, "t", HOST, names, 1000)
 
+    def test_collector_change_reference(self):
+        import json,lucytop.plane.journal as lucy_journal
+        rows = {"n": [("a", "1"), ("b", "1")]}
+        c = self.make({"network": (lambda: rows["n"], 15), "quiet": (lambda: [("q", "1")], 15)})
+        def entries():
+            with store.connect() as db:
+                return db.execute("SELECT source, kind, text, refs FROM journal").fetchall()
+        for t in (0, 301):   # baseline, then the same reading: no change rows, no entry
+            self.clock.t = t
+            c.step()
+        self.assertEqual(entries(), [])
+        rows["n"] = [("a", "2"), ("b", "2")]
+        self.clock.t = 602
+        c.step()
+        got = entries()
+        self.assertEqual([(r["source"], r["kind"], r["text"]) for r in got], [("collector", "finding", "changes: network 2")])
+        refs = json.loads(got[0]["refs"])
+        self.assertEqual(refs["jobs"], {"network": 2})
+        self.assertEqual((refs["since"], refs["until"]), (301, 602))
+        self.clock.t = 903
+        c.step()
+        self.assertEqual(len(entries()), 1)
+
     def test_watched_job_runs_at_interval(self):
         c = self.make({"cpu": (lambda: [("cpu", "1")], 2)})
         self.want("cpu")

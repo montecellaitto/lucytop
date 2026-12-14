@@ -194,6 +194,10 @@ def _change(c, now):
     return (line if len(line) <= width else line[:width-1]+"…")+f" ({_ago(c['at'], now)})"
 
 
+# The journal kinds Lucy's brief shows (allow-list): dashboard selections, actions and Lazy output never crowd it.
+_BRIEF_KINDS = ("setting", "approval", "finding", "error", "request", "reply")
+
+
 def _source_lines(db, host, s, now):
     import lucytop.plane.readers as lucy_plane
     """(lines, total): the newest max_rows items of a source and how many there are since the spec's since."""
@@ -201,10 +205,11 @@ def _source_lines(db, host, s, now):
     if s["from"] == "changes":
         total = db.execute("SELECT COUNT(*) FROM changes WHERE host=? AND at>=?", (host, since)).fetchone()[0]
         return [_change(c, now) for c in lucy_plane.changes(None, since, host, limit)], total
-    where = "FROM journal WHERE (host=? OR host IS NULL) AND at>=?"
-    total = db.execute(f"SELECT COUNT(*) {where}", (host, since)).fetchone()[0]
-    found = db.execute(f"SELECT at, source, kind, text {where} ORDER BY at DESC, id DESC LIMIT ?", (host, since, limit)).fetchall()
-    return [f"{r['source']} {r['kind']}: {r['text']} ({_ago(r['at'], now)})" for r in found], total
+    where = f"FROM journal WHERE (host=? OR host IS NULL) AND at>=? AND kind IN ({','.join('?'*len(_BRIEF_KINDS))})"
+    total = db.execute(f"SELECT COUNT(*) {where}", (host, since, *_BRIEF_KINDS)).fetchone()[0]
+    found = db.execute(f"SELECT at, source, kind, text {where} ORDER BY at DESC, id DESC LIMIT ?", (host, since, *_BRIEF_KINDS, limit)).fetchall()
+    head = lambda r: (r["text"] or "").split("\n")[0] if r["kind"] in ("request", "reply") else r["text"]
+    return [f"{r['source']} {r['kind']}: {head(r)} ({_ago(r['at'], now)})" for r in found], total
 
 
 def _compose(header, lines, rows, chars, total=None):

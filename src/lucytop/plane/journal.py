@@ -134,6 +134,18 @@ def record(source, kind, text, *, key=None, end=False, refs=None, host=None, at=
     _enqueue(file, lambda db: _write(db, source, kind, text, refs, key, end, host, at), source)
 
 
+def action(view, text, target=None, ok=True):
+    """One dashboard entry "<view>: <text>" on the queue: an action, or an error when it failed. Held to Lazy's catalog
+    rule: text it would blank (SENSITIVE) is stored as its omit marker, and so is such a target value. Never raises."""
+    try:
+        import lucytop.lazy.catalog as lazy_catalog
+        held = lambda value: lazy_catalog.OMIT if lazy_catalog.SENSITIVE.search(str(value)) else value
+        target = {k: held(v) for k, v in target.items()} if target else None
+        record("dashboard", "action" if ok else "error", f"{view}: {held(str(text))}", refs={"target": target} if target else None)
+    except Exception:
+        pass
+
+
 def later(write):
     """Queue a small write(db) for the background writer (llm_calls accounting); same queue and bounds as record."""
     _enqueue(lucy_store.path(), write, None)
