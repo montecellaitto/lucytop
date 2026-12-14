@@ -143,6 +143,10 @@ class Feed:
             self.open()
         elif verb == "back":
             self.back()
+        elif verb == "all":
+            self.message = ("a shows every event in the Bus pane", False)
+        elif verb in ("graph", "facts"):
+            self.message = (f"{'m' if verb == 'graph' else 'A'}: in the Mind pane (left)", False)
         elif verb is not None:
             self.message = (f"{keys.VERBS.get(verb, verb)}: not in the Mind window", False)
         return None
@@ -287,7 +291,7 @@ def short(payload, most=120):
 
 
 def event_line(e, w=200):
-    """One line per event: time, topic, source, short payload (already masked)."""
+    """One line per event, raw: time, topic, source, short payload (already masked); Enter's header and MCP."""
     return fit(f"{_clock(e.get('at'))} {e.get('topic', '')} · {e.get('source', '')} · {short(e.get('payload'), max(10, w))}", w)
 
 
@@ -296,14 +300,80 @@ def event_json(e):
     return json.dumps(mask_event(e), indent=2, ensure_ascii=False, default=str)
 
 
+# Readable first (beta round 1, B13; owner: "why is collector activity on the bus or in the mind" -> "its not
+# readable"): each event is one plain sentence from the narrators (config/data/narratives.yaml, sources bus.<topic>),
+# its kind and colour from bus.kinds, routine collector readings hidden by bus.default_filter until a shows all, repeats
+# collapsed (× n); the raw topic and JSON only on Enter.
+
+def bus_setting(key):
+    return lucy_config.get("bus."+key)
+
+
+def kind_of(e):
+    """(kind, name, style) of an event: an Error when its payload's state or outcome starts with one of
+    bus.error_values, else the first bus.kinds entry whose topics match (fnmatch)."""
+    kinds = [k for k in bus_setting("kinds") or () if isinstance(k, dict)]
+    def entry(k):
+        return str(k.get("kind")), str(k.get("name") or k.get("kind")), str(k.get("style") or "norm")
+    p = e.get("payload") if isinstance(e.get("payload"), dict) else {}
+    bad = tuple(str(v) for v in bus_setting("error_values") or ())
+    err = next((k for k in kinds if k.get("kind") == "error"), None)
+    if err is not None and bad and any(str(p.get(f) or "").startswith(bad) for f in ("state", "outcome")):
+        return entry(err)
+    topic = str(e.get("topic") or "")
+    for k in kinds:
+        if any(fnmatch.fnmatchcase(topic, str(t)) for t in k.get("topics") or ()):
+            return entry(k)
+    return "other", "Event", "dim"
+
+
+def sentence(e):
+    """One plain sentence for an event (the narrators; masked, capped); the topic when no narrator says anything."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    topic, payload = str(e.get("topic") or ""), e.get("payload")
+    record = {k: v for k, v in (payload.items() if isinstance(payload, dict) else ()) if v not in (None, "", [], {})}
+    record.update(topic=topic, last=topic.rsplit(".", 1)[-1], payload=short(payload, 80))
+    record.setdefault("source", str(e.get("source") or ""))
+    parts, said = topic.split("."), topic
+    try:
+        plain = lucy_grammar.plain(record).text
+        for n in range(len(parts), -1, -1):   # the most specific narrator that says something, else the topic
+            name = ".".join(["bus"]+parts[:n])
+            if lucy_grammar.narratives(name) is None:
+                continue
+            got = lucy_grammar.say(name, record)
+            if got and got != plain:
+                said = got
+                break
+    except Exception:
+        said = topic
+    return " ".join(lucy_store.mask_text(str(said))[0].split()) or topic
+
+
+def readable(e):
+    """The event with its kind and sentence worked out once (on the subscriber thread, never per frame)."""
+    e = mask_event(e)
+    e["kind"], e["kind_name"], e["style"] = kind_of(e)
+    e["said"] = sentence(e)
+    return e
+
+
+def said_line(group, w=200):
+    """A readable line: "10:42 · Task · log_summary skipped (unchanged input) × 3"."""
+    e, n = group["e"], group["n"]
+    return fit(f"{_clock(e.get('at'))} · {e.get('kind_name', 'Event')} · {e.get('said') or e.get('topic', '')}"
+               + (f" × {n}" if n > 1 else ""), w)
+
+
 class BusFeed(Feed):
     kind = "bus"
-    hint = "↑↓ select · Enter JSON · / topic · Space hold · z zoom · c close · F1"
+    hint = "↑↓ select · Enter details · a all · / topic · Space hold · z zoom · c close · F1"
 
     def __init__(self, tmux=None, pane=None, pattern="*"):
         super().__init__(tmux, pane)
         self.pattern = pattern or "*"
-        self.sel = None      # the selected event's id (None: follow the newest)
+        self.all = False     # a: every kind, not only bus.default_filter's
+        self.sel = None      # the selected line's (newest) event id (None: follow the newest)
         self.detail = None   # the event whose JSON shows (Enter), or None
 
     def keep(self):
@@ -320,14 +390,25 @@ class BusFeed(Feed):
         finally:
             db.close()
         with self.lock:
-            self.items.extend(mask_event(e) for e in got)
+            self.items.extend(readable(e) for e in got)
         self.bump()
         return newest
 
     def event(self, e):
+        e = readable(e)
         with self.lock:
-            self.items.append(mask_event(e))
+            self.items.append(e)
         self.bump()
+
+    def key(self, ch):
+        if self.input is None and not self.help and keys.lookup("mind", ch) == "all":
+            self.all, self.sel, self.offset = not self.all, None, 0
+            self.message = ("every event" if self.all else "the default filter: "+", ".join(self.kinds()), False)
+            return None
+        return super().key(ch)
+
+    def kinds(self):
+        return [str(k) for k in bus_setting("default_filter") or ()]
 
     def filter_text(self):
         return self.pattern
@@ -341,26 +422,40 @@ class BusFeed(Feed):
         return f"topic filter: {self.pattern}"
 
     def visible(self):
-        pats = patterns_of(self.pattern)
-        return [e for e in self.shown() if any(fnmatch.fnmatchcase(str(e.get("topic")), p) for p in pats)]
+        """The events shown: the topic filter, and bus.default_filter's kinds unless a shows all."""
+        pats, kinds = patterns_of(self.pattern), None if self.all else set(self.kinds())
+        return [e for e in self.shown() if any(fnmatch.fnmatchcase(str(e.get("topic")), p) for p in pats)
+                and (kinds is None or e.get("kind", kind_of(e)[0]) in kinds)]
+
+    def groups(self):
+        """The visible events with repeats collapsed: [{id: the newest one's id, e: it, n: how many in a row}]."""
+        out = []
+        for e in self.visible():
+            if "said" not in e:
+                e = readable(e)
+            if out and (out[-1]["e"].get("kind"), out[-1]["e"].get("said")) == (e.get("kind"), e.get("said")):
+                out[-1].update(id=e["id"], e=e, n=out[-1]["n"]+1)
+            else:
+                out.append({"id": e["id"], "e": e, "n": 1})
+        return out
 
     def move(self, step):
-        rows = self.visible()
+        rows = self.groups()
         if not rows:
             return
-        ids = [e["id"] for e in rows]
+        ids = [g["id"] for g in rows]
         at = ids.index(self.sel) if self.sel in ids else len(ids)
         at = at-step
         self.sel = None if at >= len(ids) else ids[max(0, at)]
         self.detail = None
 
     def open(self):
-        rows = self.visible()
-        e = next((e for e in rows if e["id"] == self.sel), None) or (rows[-1] if rows else None)
-        if e is None:
+        rows = self.groups()
+        g = next((g for g in rows if g["id"] == self.sel), None) or (rows[-1] if rows else None)
+        if g is None:
             self.message = ("no events yet", False)
             return
-        self.sel, self.detail, self.offset = e["id"], e, 0
+        self.sel, self.detail, self.offset = g["id"], g["e"], 0
 
     def back(self):
         if self.detail is not None:
@@ -369,27 +464,31 @@ class BusFeed(Feed):
             self.sel, self.offset = None, 0
 
     def head(self):
-        rows = self.visible()
+        rows = self.groups()
         new = ""
         if self.held is not None:
             with self.lock:
                 new = f" · +{max(0, len(self.items)-len(self.held))} new"
-        return f"{TITLES['bus']} · filter {self.pattern} · {len(rows)} shown{new}"
+        what = "all" if self.all else "filtered (a: all)"
+        topic = "" if self.pattern == "*" else f" · topic {self.pattern}"
+        return f"{TITLES['bus']} · {what}{topic} · {len(rows)} shown{new}"
 
     def lines(self, w):
         if self.detail is not None:
-            text = event_json(self.detail)
-            return [(fit(f"#{self.detail.get('id')} · full JSON (masked) · Esc returns", w), "yellow")] + \
-                   [(fit(line, w), "norm") for line in text.splitlines()]
-        rows = self.visible()
+            d = self.detail
+            text = event_json(d)
+            return [(fit(f"#{d.get('id')} · {d.get('kind_name', 'Event')} · {d.get('said', '')} · Esc returns", w), "yellow"),
+                    (fit(event_line(d, w), w), "dim")] + [(fit(line, w), "norm") for line in text.splitlines()]
+        rows = self.groups()
         if not rows:
-            return [("no events yet" if self.pattern == "*" else f"no events match {self.pattern} yet", "dim")]
-        return [(event_line(e, w), "select" if e["id"] == self.sel else "norm") for e in rows]
+            if self.pattern != "*":
+                return [(f"no events match {self.pattern} yet", "dim")]
+            return [("no events yet" if self.all else "nothing yet beyond routine readings · a shows every event", "dim")]
+        return [(said_line(g, w), "select" if g["id"] == self.sel else g["e"].get("style") or "norm") for g in rows]
 
     def render(self, h, w):
-        if self.detail is None and self.sel is not None:   # keep the selected event on screen
-            rows = self.visible()
-            ids = [e["id"] for e in rows]
+        if self.detail is None and self.sel is not None:   # keep the selected line on screen
+            ids = [g["id"] for g in self.groups()]
             if self.sel in ids:
                 below = len(ids)-1-ids.index(self.sel)
                 body = max(1, h-2)
@@ -789,6 +888,80 @@ def pane_lines(voice=None, focus=None, width=100, rows=40, now=None, leaf=None):
     return [fit_cells(lucy_store.mask_text(x)[0], width) for x in out]
 
 
+VIEWS = ("sets", "graph", "facts")   # the Mind pane's views: sets (first, mind.pane_view), graph (m), facts (A)
+GROUP_NAMES = {"lucy": "Lucy", "luke": "Luke", "shared": "Shared"}
+
+
+def short_sentence(item):
+    """A working-set thing as one short readable sentence: its newest fact ("postgres (pid 42) listens on port
+    5432/tcp."), else its label."""
+    line, name = str(item.get("line") or ""), str(item.get("label") or item.get("id") or "")
+    first = line.split(" · ")[0].strip() if line and line != name else ""
+    if first.startswith(name+": "):
+        first = first[len(name)+2:]
+    return first or name
+
+
+def sets_lines(voice=None, width=100, now=None):
+    """The Mind pane's first view (beta round 1, B13; owner: "its not readable"): what Lucy and Luke think about, their
+    working sets as short sentences grouped Lucy / Luke / Shared (held by both), at most mind.pane_sets_rows each.
+    Collector facts stay in the mind as its trusted ground; they show here only while one of them is active."""
+    import lucytop.knowledge.mind as lucy_mind
+    db = lucy_mind.read_only()
+    if db is None:
+        return ["no state of mind yet (the librarian keeps it)"]
+    try:
+        now = time.time() if now is None else now
+        mind = lucy_mind.Mind(db=db, clock=lambda: now)
+        sets = {v: mind.working_set(v, now=now) for v in lucy_mind.VOICES}
+    finally:
+        db.close()
+    held = {v: {i["id"] for i in items} for v, items in sets.items()}
+    both = set.intersection(*held.values()) if held else set()
+    groups = {"shared": [i for i in sets[lucy_mind.VOICES[0]] if i["id"] in both]}
+    for v in lucy_mind.VOICES:
+        groups[v] = [i for i in sets[v] if i["id"] not in both]
+    order = [voice, "shared"] if voice in lucy_mind.VOICES else [*lucy_mind.VOICES, "shared"]
+    most = int(mind_setting("pane_sets_rows"))
+    out = [f"what they think about · {' · '.join(f'{v} {len(sets[v])}' for v in lucy_mind.VOICES)} · {len(both)} shared"]
+    for g in order:
+        items = groups.get(g) or []
+        if not items:
+            continue
+        out += ["", f"{GROUP_NAMES[g]} · {len(items)} thing{'' if len(items) == 1 else 's'}"]
+        out += ["  "+short_sentence(i) for i in items[:most]]
+        if len(items) > most:
+            out.append(f"  … {len(items)-most} more")
+    if not any(groups.values()):
+        out += ["", "nothing held right now"]
+    return [fit_cells(lucy_store.mask_text(x)[0], width) for x in out]
+
+
+def facts_lines(width=100):
+    """A (the facts view): every machine fact the mind holds (open statements from the collector), newest first, at
+    most mind.pane_facts_rows, one line each."""
+    import lucytop.knowledge.mind as lucy_mind
+    db = lucy_mind.read_only()
+    if db is None:
+        return ["no state of mind yet (the librarian keeps it)"]
+    try:
+        most = int(mind_setting("pane_facts_rows"))
+        total = db.execute("SELECT COUNT(*) FROM edges WHERE source='collector' AND valid_to IS NULL").fetchone()[0]
+        rows = db.execute("SELECT e.text, e.rel, e.kind, a.label, e.src, b.label, e.dst FROM edges e "
+                          "LEFT JOIN nodes a ON a.id=e.src LEFT JOIN nodes b ON b.id=e.dst "
+                          "WHERE e.source='collector' AND e.valid_to IS NULL ORDER BY e.valid_from DESC LIMIT ?",
+                          (most,)).fetchall()
+    finally:
+        db.close()
+    out = [f"every machine fact · {total}" + (f" · the newest {most}" if total > most else "")]
+    for text, rel, kind, sl, src, dl, dst in rows:
+        said = " ".join(str(text or "").split()) or f"{sl or src} {str(rel or kind).replace('_', ' ')} {dl or dst}"
+        out.append("  "+said)
+    if not rows:
+        out.append("no machine facts yet (the librarian perceives the collector's readings)")
+    return [fit_cells(lucy_store.mask_text(x)[0], width) for x in out]
+
+
 def fit_cells(text, width):
     """fit() by terminal columns: a line never wider than width (cut with …)."""
     text = "".join(ch if ch.isprintable() else " " for ch in str(text))
@@ -824,11 +997,13 @@ def leaf_plain(path, width, which=None, run=None):
 class MindFeed(Feed):
     kind = "mind"
     patterns = ("mind.*",)
-    hint = "f focus · / voice · Space hold · ↑↓ scroll · z zoom · c close · F1"
+    hint = "m graph · A facts · f focus · / voice · ↑↓ scroll · z zoom · c close · F1"
 
     def __init__(self, tmux=None, pane=None, voice=None, draw=True):
         super().__init__(tmux, pane)
         self.voice, self.draw = voice, draw
+        first = str(mind_setting("pane_view"))
+        self.view = first if first in VIEWS else "sets"   # sets (what they think about), graph (m), facts (A)
         self.at, self.width, self.drawn_width, self.pending = None, 100, None, False
         self.rows, self.drawn_rows = 40, None   # the body's height: the drawing must fit it too
         self.focus = None
@@ -840,8 +1015,8 @@ class MindFeed(Feed):
     def load(self):
         self.focus = read_focus().get("focus")
         width, rows = self.width, self.rows
-        if self.draw:   # the pane: the slice drawn by leaf, measured to fit width x rows, else listed; one line each
-            got = pane_lines(self.voice, None, width, rows)
+        if self.draw:   # the pane: one line each, never wider than the pane
+            got = self.view_lines(width, rows)
         else:           # off-screen (MCP): the Markdown, nothing written
             got = lucy_store.mask_text(mind_view(self.voice))[0].splitlines()
         with self.lock:
@@ -852,11 +1027,37 @@ class MindFeed(Feed):
         self.bump()
         return None
 
+    def view_lines(self, width, rows):
+        """The view's lines: the working sets (sets), the slice drawn by leaf measured to fit width x rows else listed
+        (graph), or every machine fact (facts)."""
+        if self.view == "graph":
+            return pane_lines(self.voice, None, width, rows)
+        if self.view == "facts":
+            return facts_lines(width)
+        return sets_lines(self.voice, width)
+
     def event(self, e):
         self.load()
 
+    def show_view(self, view):
+        """m / A: that view, or again: back to the working sets; redrawn on the pool."""
+        self.view = "sets" if self.view == view else view
+        self.offset = 0
+        self.message = ({"sets": "the working sets · m graph · A facts", "graph": "the graph · m again: the working sets",
+                         "facts": "every machine fact · A again: the working sets"}[self.view], False)
+        self.pool.submit(self._reload)
+
+    def back(self):
+        if self.view != "sets":
+            self.show_view(self.view)
+        else:
+            super().back()
+
     def key(self, ch):
         verb = keys.lookup("mind", ch) if self.input is None and not self.help else None
+        if verb in ("graph", "facts"):
+            self.show_view(verb)
+            return None
         if verb == "focus":
             self.typing, self.input = "focus", self.focus or ""
             self.message = ("", False)
@@ -871,6 +1072,7 @@ class MindFeed(Feed):
     def set_filter(self, text):
         typing, self.typing = self.typing, None
         if typing == "focus":
+            self.view = "graph"   # a focus is a graph around one thing
             self.pool.submit(self._focus, text or None)
             return f"focus: {text}" if text else "focus cleared: the working set"
         return ThoughtsFeed.set_filter(self, text)
@@ -889,7 +1091,10 @@ class MindFeed(Feed):
             self.fail(exc)
 
     def head(self):
-        what = f"focus {self.focus}" if self.focus else f"voice {self.voice or 'active'}"
+        if self.view == "graph":
+            what = f"graph · focus {self.focus}" if self.focus else f"graph · voice {self.voice or 'active'}"
+        else:
+            what = {"sets": "working sets", "facts": "machine facts"}[self.view]+(f" · voice {self.voice}" if self.voice and self.view == "sets" else "")
         return f"{TITLES['mind']} · {what}" + (f" · {_clock(self.at)}" if self.at else "")
 
     def render(self, h, w):
@@ -910,7 +1115,7 @@ class MindFeed(Feed):
 
     def lines(self, w):
         got = self.shown()
-        return [(fit_cells(x, w), "head" if i == 0 or x.startswith(("# ", "## ")) or HELD.match(x) else "norm")
+        return [(fit_cells(x, w), "head" if i == 0 or x.startswith(("# ", "## ")) or HELD.match(x) or GROUP.match(x) else "norm")
                 for i, x in enumerate(got)] if got else [("loading…", "dim")]
 
     # the Mind pane reads from the top (the title, then the drawing): offset counts lines scrolled down from it
@@ -923,6 +1128,7 @@ class MindFeed(Feed):
 
 
 HELD = re.compile(r"^(lucy|luke) · \d+ held")
+GROUP = re.compile(r"^(Lucy|Luke|Shared) · \d+ things?$")
 
 
 FEEDS = {"mind": MindFeed, "thoughts": ThoughtsFeed, "bus": BusFeed}

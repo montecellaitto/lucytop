@@ -42,12 +42,15 @@ def test_bus_feed_live_filter_and_mask():
                       ev(101, "task.done", {"run": "r1"}), ev(102, "mind.working_set", {"voice": "luke"}))
     mw.run(feed, threading.Event(), sub)
     assert sub.seen[0][0] == ["*"] and isinstance(sub.seen[0][1], int)   # from the newest id: the backlog came from the store
+    assert "setting ui.leaf.debounce_ms changed" not in body(feed)       # a routine reading: hidden by bus.default_filter
+    feed.key("a")                                                         # a: every event
     text = body(feed)
-    assert "settings.changed" in text and "mind.share" in text and "task.done" in text   # one line per event, oldest first
-    assert SECRET not in text and "[redacted]" in text                                    # payloads masked
-    assert text.index("settings.changed") < text.index("task.done")
+    assert "Collector · setting ui.leaf.debounce_ms changed" in text      # one plain sentence per event (narratives.yaml)
+    assert "mind.share" in text and "task.done" in text                   # no narrator says more: the topic and payload
+    assert SECRET not in text and "[redacted]" in text                    # payloads masked
+    assert text.index("setting ui.leaf") < text.index("task.done")        # oldest first
     line = next(l for l in mw.text(feed, 20, 120) if "task.done" in l)
-    assert line.startswith(mw._clock(1_700_000_101)) and "· collector ·" in line and '{"run":"r1"}' in line
+    assert line.startswith(mw._clock(1_700_000_101)) and "· Task ·" in line and '"run":"r1"' in line
     # / sets the fnmatch topic filter, typed in the pane
     feed.key("/")
     assert feed.input == "*"
@@ -55,7 +58,7 @@ def test_bus_feed_live_filter_and_mask():
         feed.key(ch)
     feed.key("\n")
     text = body(feed)
-    assert "filter mind.*" in text and "mind.share" in text and "mind.working_set" in text and "task.done" not in text
+    assert "topic mind.*" in text and "mind.share" in text and "luke's working set moved" in text and "task.done" not in text
     # Space pauses the scroll: new events wait (counted) until Space again
     feed.key(" ")
     feed.event(ev(103, "mind.share", {"from": "luke"}))
@@ -76,10 +79,11 @@ def test_bus_feed_live_filter_and_mask():
 def test_bus_feed_enter_shows_json():
     feed = mw.BusFeed(tmux=lambda *a: "", pane="")
     mw.run(feed, threading.Event(), events_from(ev(1, "a.one", {"n": 1}), ev(2, "b.two", {"secret": f"pw {SECRET}", "deep": {"x": [1, 2]}})))
+    feed.key("a")                        # unknown topics are kind other: shown with every event
     feed.key("\n")                       # Enter with nothing selected: the newest event
     text = body(feed, 30)
-    assert "#2 · full JSON (masked)" in text and SECRET not in text
-    shown = text[text.index("{"):text.rindex("}")+1]
+    assert "#2 · Event · " in text and SECRET not in text and "b.two · " in text   # the raw topic only here
+    shown = text[text.index("\n{")+1:text.rindex("}")+1]
     got = json.loads(shown)
     assert got["topic"] == "b.two" and got["payload"]["deep"] == {"x": [1, 2]} and "[redacted]" in got["payload"]["secret"]
     feed.key("\x1b")                     # Esc returns to the feed, the selection kept
@@ -131,7 +135,7 @@ def test_read_pane_mind_thoughts_bus():
         for key, head in heads.items():
             got = lucy_mcp.read_pane(key, 20)
             assert got.lstrip().startswith(head), (key, got[:200])
-        assert "mind.share" in lucy_mcp.read_pane("bus", 20)
+        assert "Mind · lucy shares with luke" in lucy_mcp.read_pane("bus", 20)
         assert not [c for c in calls if c[0] in ("capture-pane", "send-keys")]      # off-screen, never the pane
         listed = lucy_mcp.layout()
         for key in ("mind", "thoughts", "bus"):
@@ -352,7 +356,7 @@ def test_mind_pane_reads_from_the_top_and_redraws_on_resize():
     small_mind()
     feed = mw.MindFeed(tmux=lambda *a: "", pane="")
     sizes = []
-    with mock.patch.object(mw, "pane_lines", lambda voice, focus, width, rows: sizes.append((width, rows)) or [f"line {i}" for i in range(30)]):
+    with mock.patch.object(mw.MindFeed, "view_lines", lambda self, width, rows: sizes.append((width, rows)) or [f"line {i}" for i in range(30)]):
         feed.load()
         shown = mw.text(feed, 10, 61)
         assert shown[1] == "line 0" and shown[-2] == "line 7"                     # the top first, not the bottom
@@ -364,3 +368,72 @@ def test_mind_pane_reads_from_the_top_and_redraws_on_resize():
         assert mw.text(feed, 10, 61)[1] == "line 0"
         feed.pool.shutdown(wait=True)
     assert sizes[0] == (100, 40) and (60, 8) in sizes                              # a new width or height redraws
+
+
+# ---- beta round 1, B13 (owner: "why is collector activity on the bus or in the mind" -> "its not readable")
+
+def test_bus_reads_as_sentences_filtered_and_collapsed():
+    feed = mw.BusFeed(tmux=lambda *a: "", pane="")
+    sub = events_from(*[ev(i, "state.changed.cpu", {"count": 2}) for i in range(1, 4)],
+                      ev(10, "task.finished", {"run": "r1", "name": "log_summary", "state": "skipped", "why": "unchanged input (not novel)"}),
+                      ev(11, "task.finished", {"run": "r2", "name": "log_summary", "state": "skipped", "why": "unchanged input (not novel)"}),
+                      ev(12, "llm.call", {"profile": "lazy_answer", "provider": "claude", "model": "m", "ms": 900, "outcome": "timeout"}),
+                      ev(13, "action.approved", {"id": 7, "kind": "command", "title": "restart postgres", "state": "approved"}),
+                      ev(14, "pause.on", {"by": "control"}, source="control"))
+    mw.run(feed, threading.Event(), sub)
+    lines = mw.text(feed, 20, 120)
+    text = "\n".join(lines)
+    assert "cpu reading" not in text                                          # routine collector readings: hidden
+    assert "· Task · log_summary skipped (unchanged input (not novel)) × 2" in text   # one sentence, repeats collapsed
+    assert "· Error · lazy_answer asked claude m: timeout in 900 ms" in text   # an error outcome makes it an Error
+    assert "· Decision · Decision #7 approved: restart postgres" in text
+    assert "· Pause · everything paused by control" in text
+    assert "task.finished" not in text and "{" not in text                    # no raw topic or JSON in the list
+    styles = dict((t.split(" · ", 2)[1], st) for t, st in feed.render(20, 120)[1:-1] if t.count(" · ") >= 2)
+    assert styles["Error"] == "red" and styles["Decision"] == "yellow" and styles["Task"] == "green"
+    feed.key("a")                                                             # a: every event
+    text = mw.text(feed, 20, 120)
+    assert any("· Collector · cpu reading: 2 rows changed × 3" in t for t in text) and "· all ·" in text[0]
+    feed.key("a")
+    assert "filtered (a: all)" in mw.text(feed, 20, 120)[0]
+    feed.key(curses.KEY_UP)                                                   # Enter: the raw topic and JSON
+    feed.key("\n")
+    detail = "\n".join(mw.text(feed, 30, 120))
+    assert "#14 · Pause · everything paused by control" in detail and "pause.on · control ·" in detail and '"topic": "pause.on"' in detail
+
+
+def test_task_finished_says_why():
+    import lucytop.plane.tasks as lucy_tasks
+    import inspect
+    assert '"why"' in inspect.getsource(lucy_tasks.Runner._end)              # the sentence's reason comes with the event
+
+
+def test_mind_pane_first_shows_what_they_think_about():
+    small_mind()
+    got = mw.sets_lines(width=90)
+    assert got[0].startswith("what they think about · lucy 2 · luke 2 · 1 shared")
+    text = "\n".join(got)
+    assert "Lucy · 1 thing" in text and "Luke · 1 thing" in text and "Shared · 1 thing" in text
+    assert "  postgres (pid 42) listens on port 5432/tcp." in got or any("listens on port 5432/tcp" in x for x in got)
+    assert text.index("Lucy · 1 thing") < text.index("Luke · 1 thing") < text.index("Shared · 1 thing")
+    assert all(mw.cells(x) <= 40 for x in mw.sets_lines(width=40))
+    assert "Luke · 1 thing" not in "\n".join(mw.sets_lines(voice="lucy", width=90))   # / voice: that voice and shared
+    facts = mw.facts_lines(width=90)
+    assert facts[0] == "every machine fact · 1" and any("listens" in x for x in facts[1:])   # collector facts only
+    assert not any("slows" in x or "similar" in x for x in facts)
+    # the pane: sets first, m the graph, A every machine fact, again (or Esc) back to the sets
+    feed = mw.MindFeed(tmux=lambda *a: "", pane="")
+    feed.load()
+    assert feed.view == "sets" and "working sets" in mw.text(feed, 30, 91)[0]
+    for key, view, head in (("m", "graph", "graph · voice active"), ("A", "facts", "machine facts")):
+        feed.key(key)
+        feed.pool.submit(lambda: None).result()
+        assert feed.view == view and head in mw.text(feed, 30, 91)[0]
+    feed.key("A")
+    assert feed.view == "sets"
+    feed.key("m")
+    feed.key("\x1b")
+    assert feed.view == "sets"
+    feed.pool.shutdown(wait=True)
+    assert keys.lookup("mind", "a") == "all" and keys.lookup("mind", "A") == "facts" and keys.lookup("mind", "m") == "graph"
+    assert keys.lookup("control", "a") == "approve" and keys.lookup("home", "A") == "always_allow"   # only the Mind window

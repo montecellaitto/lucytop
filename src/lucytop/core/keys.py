@@ -17,13 +17,18 @@ VERBS = {"open": "open / zoom", "back": "back", "edit": "edit", "set": "set a va
          "ask": "ask Lucy", "hold": "hold (freeze refresh)", "window": "open in a new terminal window",
          "pin": "pin (a zoomed tile; a memory)", "forget": "forget (archive, never delete)", "section": "sections", "zoom": "zoom this pane (again: back)",
          "close": "close this pane (the others stay)", "focus": "focus the Mind graph on a thing (empty: the working set)",
-         "revert": "revert a self-modified version", "restore": "restore a self-modification checkpoint"}
+         "revert": "revert a self-modified version", "restore": "restore a self-modification checkpoint",
+         "graph": "the Mind graph (again: the working sets)", "all": "every event (again: the default filter)",
+         "facts": "every machine fact (again: the working sets)"}
 FKEY_VERBS = {"help": "help: this table", "home": "Home", "connections": "Connections tile (zoomed)",
               "lucy": "Lucy in the AI column", "lazy": "Lazy", "grid": "the grid", "logs": "Logs tile (zoomed)",
               "control": "Lucy Control", "luke": "Luke in the AI column", "pause": "pause / resume everything",
               "mind": "the Mind window (mind, thoughts, bus)"}
 SCOPES = ("common", "home", "control", "mind", "fkeys")
 VIEWS = ("home", "control", "mind")   # scopes that fall back to common
+# A view may bind these verbs over a common key (no collision): the Mind window decides nothing, so its a and A mean
+# "every event" and "every machine fact" there, never approve / always allow (beta round 1, B13).
+OVERRIDES = {"mind": frozenset({"all", "facts"})}
 
 # Security boundary (the key guard), in code on purpose.
 DESTRUCTIVE = frozenset({"approve", "always_allow", "reject", "run", "stop", "undo", "forget", "revert", "restore"})   # always behind the ⚠ y/n
@@ -44,7 +49,7 @@ DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit",
                        "u": "undo", "/": "find", "?": "ask", "Space": "hold", "w": "window"},
             "home": {"p": "pin"},
             "control": {**{str(n): "section" for n in range(9)}, "p": "pin", "F": "forget", "r": "revert", "c": "restore"},
-            "mind": {"z": "zoom", "c": "close", "f": "focus"},
+            "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "a": "all", "A": "facts"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
                       "F7": "logs", "F8": "control", "F9": "luke", "F10": "mind", "F12": "pause"}}
 FKEYS = tuple(f"F{n}" for n in range(1, 13))
@@ -104,7 +109,7 @@ def _scan(raw):
                 out[scope][key] = verb
     for scope in VIEWS:
         for key in sorted(set(out[scope]) & set(out["common"])):
-            if out[scope][key] != out["common"][key]:
+            if out[scope][key] != out["common"][key] and out[scope][key] not in OVERRIDES.get(scope, ()):
                 problems.append(f"ui.keys.{scope}: {key!r} is {out[scope][key]} here and {out['common'][key]} in common (collision)")
     return out, problems, notice
 

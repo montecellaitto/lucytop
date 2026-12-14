@@ -165,7 +165,7 @@ ui:
     common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, g: run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window}   # every view (Home and Lucy Control)
     home: {p: pin}            # Home only
     control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, p: pin, F: forget, r: revert, c: restore}   # Lucy Control only: digits switch sections; p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows); r/c revert a self-modified version / restore a checkpoint (Self-modification rows, ⚠)
-    mind: {z: zoom, c: close, f: focus}  # the Mind window's three panes (mind, thoughts, bus): z zooms one, c closes it alone, f focuses the Mind graph on a thing
+    mind: {z: zoom, c: close, f: focus, m: graph, a: all, A: facts}  # the Mind window's three panes (mind, thoughts, bus): z zooms one, c closes it alone, f focuses the Mind graph on a thing, m shows the graph (again: the working sets), A all machine facts; a in the Bus pane shows every event (again: bus.default_filter). a and A replace approve/always allow here: nothing is decided in the Mind window
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F10: mind, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key; F10 the Mind window (keys.free_fkeys() lists what is left: F11)
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
     min_tile_w: 24            # narrowest tile in columns; fewer columns below that, then one line per tile
@@ -303,6 +303,19 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
   max_clients: 32             # connections at most; more are closed at once
   follower_max: 1000          # events a Follower (Control's panes) holds before its oldest are dropped
   mcp_chars: 12000            # most characters one events() answer returns
+  kinds:                      # the Bus pane (Mind window): each event's kind by topic (fnmatch, the first entry that matches wins); name is the word on its line, style its colour (norm, dim, green, yellow, red, grey, head); one sentence per event from config/data/narratives.yaml (bus.<topic>)
+    - {kind: error, name: Error, style: red, topics: ["*.error", "*.failed", bus.gap]}
+    - {kind: decision, name: Decision, style: yellow, topics: [action.*, draft.*, chain.saved]}
+    - {kind: pause, name: Pause, style: yellow, topics: [pause.*]}
+    - {kind: task, name: Task, style: green, topics: [task.*, models.pull, init.*]}
+    - {kind: ai, name: AI, style: head, topics: [llm.call]}
+    - {kind: plan, name: Plan, style: head, topics: [plan.*]}
+    - {kind: memory, name: Memory, style: green, topics: [memory.*]}
+    - {kind: mind, name: Mind, style: norm, topics: [mind.*, focus.*, dream.*, selfmod.*]}
+    - {kind: collector, name: Collector, style: grey, topics: [state.changed.*, summary.*, logs.batch, store.*, journal.*, episode.ended, knowledge.*, settings.changed]}
+    - {kind: other, name: Event, style: dim, topics: ["*"]}
+  error_values: [error, failed, timeout, unavailable, refused]   # an event whose payload state or outcome starts with one of these is an Error, whatever its topic
+  default_filter: [error, decision, pause, task, ai, plan, memory, mind]   # kinds the Bus pane shows until `a` shows all (routine collector readings hidden; they stay on the bus and in the mind)
 meta:                         # Meta Prompter drafts (<data folder>/drafts/): what Lucy proposes with propose(); nothing applies itself
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected
@@ -535,7 +548,10 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   graph_subgraphs: false      # draw one box per voice (Lucy, Luke, Shared) around its things; costs width, so off
   graph_max_draw: {nodes: 8, edges: 10}   # past either the Mind pane lists the slice as text ("postgres —listens_on→ port 5432") instead of drawing it; it also lists it when leaf's drawing measures wider or taller than the pane
   graph_reserve_rows: 4       # rows of the Mind pane kept free under the drawing (the working sets); a taller drawing is listed as text
-  graph_working_rows: 6       # things of each voice's working set the Mind pane lists, one line each (--mind show has them all)
+  graph_working_rows: 6       # things of each voice's working set the Mind pane's graph view lists, one line each (--mind show has them all)
+  pane_view: sets             # the Mind pane's first view: sets (what Lucy and Luke think about: their working sets as short sentences, grouped Lucy / Luke / Shared), graph (m) or facts (A: every machine fact)
+  pane_sets_rows: 12          # things of each group the working-sets view lists (a "… N more" line after)
+  pane_facts_rows: 400        # machine facts the facts view (A) lists at most, newest first
   thoughts_lines: 200         # newest lines of the stream of consciousness (views/thoughts.md, --thoughts)
   thought_chars: 300          # longest line of the stream of consciousness
   note_statements: 10         # formal statements of one note taken into the mind
