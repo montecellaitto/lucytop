@@ -46,3 +46,27 @@ class Busy:
 
     def text(self, quiet="", **kw):
         return mark(self.what, self.elapsed(), quiet, **kw) if self.active else ""
+
+
+DRILL_ENV = "LUCYTOP_BUSY_DRILL_MS"   # wins over ui.busy.drill_ms (the e2e's busy step sets it for one copy)
+
+
+def drill():
+    """Seconds every view holds its first reads back (B10's drill: ui.busy.drill_ms, $LUCYTOP_BUSY_DRILL_MS wins); 0 off."""
+    import os
+    try:
+        got = os.environ.get(DRILL_ENV)
+        return max(0.0, float(got if got not in (None, "") else lucy_config.get("ui.busy.drill_ms") or 0)/1000)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def drilling(since, clock=time.monotonic):
+    """True while a view opened at since (its clock) still holds its first reads back for the drill."""
+    seconds = drill()
+    return bool(seconds) and since is not None and clock()-since < seconds
+
+
+def running(verb, elapsed):
+    """A row whose action runs (B10): "⟳ <verb> 1.2 s"."""
+    return f"⟳ {verb} {max(0.0, elapsed or 0.0):.1f} s"

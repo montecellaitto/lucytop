@@ -27,6 +27,8 @@ from concurrent.futures import ThreadPoolExecutor
 import lucytop.core.config as lucy_config
 import lucytop.ui.plain as lucy_plain
 import lucytop.core.keys as keys
+import lucytop.ui.scroll as lucy_scroll
+import lucytop.ui.busy as lucy_busy
 import lucytop.plane.store as lucy_store
 from lucytop.core.text import fit
 
@@ -64,8 +66,8 @@ def _clock(at):
 class Feed:
     """One pane's state. load() and event() run on the subscriber thread; key() and render() never do I/O."""
     kind, patterns = "", ("*",)
-    verbs = ("find", "hold", "zoom", "close")   # the footer's key hints, in order (F1 help always last): chips a click runs
-    labels = {}                                 # a verb's word in this pane's footer (default: keys.VERBS' first word)
+    verbs = ("find", "hold", "zoom", "window", "close")   # the footer's key hints, in order (F1 help always last): chips a click runs
+    labels = {"window": "⧉ pop out"}             # a verb's word in this pane's footer (default: keys.VERBS' first word)
     rows = False                                # True: body lines are selectable rows ("row:N" regions)
 
     def __init__(self, tmux=None, pane=None):
@@ -83,6 +85,7 @@ class Feed:
         self.error = None       # why the feed could not be read, shown in place of the items
         self.closable = None    # c (close) only in the Mind window's own panes, never in Control's leaf (seam 5 R-1)
         self.raw = str(lucy_config.get("ui.mind_chat.view")) == "raw"   # t: the raw form, again: the chat (B18)
+        self.busy = lucy_busy.Busy(f"reading {TITLES.get(self.kind, self.kind).split(' · ')[0].lower()}")   # B10
 
     def keep(self):
         return 2000
@@ -127,9 +130,14 @@ class Feed:
             self.help = False
             if verb == "back":
                 return None
-        if ch in (curses.KEY_UP, curses.KEY_DOWN, curses.KEY_PPAGE, curses.KEY_NPAGE, curses.KEY_HOME, curses.KEY_END):
-            self.move({curses.KEY_UP: 1, curses.KEY_DOWN: -1, curses.KEY_PPAGE: 10, curses.KEY_NPAGE: -10,
-                       curses.KEY_HOME: 1 << 30, curses.KEY_END: -(1 << 30)}[ch])
+        nav = keys.navigation("mind", ch)   # B8: PgUp/PgDn a page, Home/End and g/G the oldest/newest line
+        if ch in (curses.KEY_UP, curses.KEY_DOWN):
+            self.move(1 if ch == curses.KEY_UP else -1)
+        elif nav:
+            page = lucy_scroll.page(self.body_rows)
+            self.move({"page_up": page, "page_down": -page, "top": 1 << 30, "bottom": -(1 << 30)}[nav])
+        elif verb == "window":   # B9: this pane full size in a new terminal window (a second viewer)
+            self.popout()
         elif verb == "zoom":
             self._pane("resize-pane", "-Z")
         elif verb == "close":
@@ -194,7 +202,7 @@ class Feed:
         import lucytop.ui.console as lucy_console
         _, button, x, y = (tuple(ch)+(0, 0, 0, 0))[:4]
         if button in lucy_console.WHEEL:   # wheel up scrolls back (as ↑), down toward the newest
-            self.move(-lucy_console.WHEEL[button]*lucy_console.wheel_lines()*max(1, int(getattr(ch, "steps", 1))))
+            self.move(-lucy_scroll.rows(ch, lucy_console.wheel_lines()))
             return None
         if button != 0:
             return None
@@ -270,6 +278,19 @@ class Feed:
     def move(self, step):
         self.offset = max(0, self.offset+step)
 
+    body_rows = 10   # the body's height at the last draw (a page)
+
+    def popout(self):
+        """w / ⧉: this pane full size in a new terminal window (`--mind-pane KIND`, ui/popout.py), on the pool."""
+        import lucytop.ui.popout as lucy_popout
+        def job():
+            try:
+                self.message = (str(lucy_popout.open_view("mind:"+self.kind, self.head())), False)
+            except Exception as exc:
+                self.message = (lucy_plain.say(exc, "mind"), True)
+            self.bump()
+        self.pool.submit(job)
+
     def open(self):
         self.message = ("Enter: nothing to open here", False)
 
@@ -311,12 +332,15 @@ class Feed:
     def render(self, h, w):
         w = max(1, w-1)   # curses never writes the last column
         tail = ("  HELD" if self.held is not None else "")
+        mark = self.busy.text()   # B10: past ui.busy.notice_ms a spinner, what it reads and the time
+        tail += f"  {mark}" if mark else ""
         text, error = self.message
         if text and self.input is None:   # said on the title line: the footer keeps its key hints to click
             out = [(fit(" "+self.head()+tail+" · "+text, w), "red" if error else "head")]
         else:
             out = [(fit(" "+self.head()+tail, w), "head")]
         body, regions = max(0, h-2), []
+        self.body_rows = body
         if self.help:
             import lucytop.ui.help as lucy_help
             notice = keys.notice()
@@ -471,8 +495,8 @@ def said_line(group, w=200):
 
 class BusFeed(Feed):
     kind = "bus"
-    verbs = ("open", "raw", "all", "find", "hold", "back", "zoom", "close")
-    labels = {"open": "JSON", "raw": "raw", "all": "all", "find": "topic"}
+    verbs = ("open", "raw", "all", "find", "hold", "back", "zoom", "window", "close")
+    labels = {"open": "JSON", "raw": "raw", "all": "all", "find": "topic", "window": "⧉ pop out"}
     rows = True
 
     def __init__(self, tmux=None, pane=None, pattern="*"):
@@ -652,8 +676,8 @@ class BusFeed(Feed):
 class ThoughtsFeed(Feed):
     kind = "thoughts"
     patterns = ("mind.*", "focus.*", "dream.*", "memory.*", "episode.ended")
-    verbs = ("raw", "find", "hold", "zoom", "close")
-    labels = {"raw": "raw", "find": "voice"}
+    verbs = ("raw", "find", "hold", "zoom", "window", "close")
+    labels = {"raw": "raw", "find": "voice", "window": "⧉ pop out"}
 
     def __init__(self, tmux=None, pane=None, voice=None):
         super().__init__(tmux, pane)
@@ -717,10 +741,13 @@ class ThoughtsFeed(Feed):
         return f"voice: {voice or 'both'}"
 
     def _reload(self):
+        self.busy.start()
         try:
             self.load()
         except Exception as exc:
             self.fail(exc)
+        finally:
+            self.busy.stop()
 
     def head(self):
         return f"{TITLES['thoughts']} · {'raw' if self.raw else 'chat'} · voice {self.voice or 'both'} · {len(self.shown())} thoughts"
@@ -1164,8 +1191,8 @@ def leaf_plain(path, width, which=None, run=None):
 class MindFeed(Feed):
     kind = "mind"
     patterns = ("mind.*",)
-    verbs = ("graph", "facts", "focus", "find", "hold", "zoom", "close")
-    labels = {"graph": "graph", "facts": "facts", "focus": "focus", "find": "voice"}
+    verbs = ("graph", "facts", "focus", "find", "hold", "zoom", "window", "close")
+    labels = {"graph": "graph", "facts": "facts", "focus": "focus", "find": "voice", "window": "⧉ pop out"}
 
     def __init__(self, tmux=None, pane=None, voice=None, draw=True):
         super().__init__(tmux, pane)
@@ -1254,10 +1281,13 @@ class MindFeed(Feed):
             self.fail(exc)
 
     def _reload(self):
+        self.busy.start()
         try:
             self.load()
         except Exception as exc:
             self.fail(exc)
+        finally:
+            self.busy.stop()
 
     def head(self):
         if self.view == "graph":
@@ -1316,11 +1346,16 @@ def run(feed, stop, subscribe=None):
     import lucytop.plane.bus as lucy_bus
     subscribe = subscribe or lucy_bus.subscribe
     feed.closable = feed.in_mind_window()   # the hint drops "c close" outside the Mind window (Control's leaf)
+    feed.busy.start()
     try:
+        stop.wait(lucy_busy.drill())   # B10's drill (0 off): the first read held back so the busy mark shows
         after = feed.load()
     except Exception as exc:
         feed.fail(exc)
         after = None
+    finally:
+        feed.busy.stop()
+        feed.bump()
     while not stop.is_set():
         try:
             for e in subscribe(list(feed.patterns), after, stop):

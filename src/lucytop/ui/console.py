@@ -18,6 +18,8 @@ from pathlib import Path
 import lucytop.core.config as lucy_config
 import lucytop.ui.plain as lucy_plain
 import lucytop.core.keys as keys
+import lucytop.ui.scroll as lucy_scroll
+import lucytop.ui.busy as lucy_busy
 import lucytop.ui.help as lucy_help
 from lucytop.core.text import fit
 
@@ -28,6 +30,7 @@ INPUT_OPTION = "@lucy_input"       # set on this pane to the input line's verb (
                                    # types into or saves a value line (seam 5 I-1)
 OWNER_OPTION = "@lucy_owner_only"  # set on this pane while an owner-only row is selected (section.owner_only(key), the
                                    # Self-modification row): MCP refuses keys.OWNER_ROW_REFUSED and dashboard_confirm
+POP = " ⧉ "                       # B9: the header's pop-out chip (a click region popout:section)
 MARK = "⚠ y/n? "                   # the footer's first characters while a ⚠ shows; the question is clipped after it
 YES_HINT = "  Y yes · any other key cancels"
 TYPED = ("set", "find")            # verbs that open the input line, prefilled from the section's initial(verb, key)
@@ -40,7 +43,7 @@ MARK_TRIES = 2                     # tries of one @lucy_input/@lucy_confirm writ
 # asks its ⚠ y/n. MCP dashboard_click never reaches the footer row (lucy/mcp.py): a voice presses keys by name only.
 SHARED_VERBS = ("hold", "window")
 LABELS = {"open": "open", "toggle": "on/off", "always_allow": "always", "versions": "versions", "undo": "undo",
-          "hold": "hold", "window": "window", "back": "back", "help": "help"}
+          "hold": "hold", "window": "⧉ pop out", "back": "back", "help": "help"}
 KEY_CHARS = {"Enter": "\n", "Esc": "\x1b", "Space": " ", "Tab": "\t", "F1": curses.KEY_F1}
 ROWMAP_MAX = 400                   # rows a section may have for the per-row line map; past it the bottom-aligned guess
 WHEEL = {64: -1, 65: 1}            # SGR wheel up / down: rows up / down (ui.mouse.wheel_lines a notch; a coalesced
@@ -147,6 +150,9 @@ class Console:
         self.held = self.help = False
         self.offset, self.work = 0, 0
         self.last, self.opening = None, False
+        self.opened = clock()       # B10: the drill holds the first reads back from here (ui.busy.drill_ms)
+        self.loading = {}           # section index -> clock its load was asked (its busy mark's elapsed time)
+        self.running = {}           # work slot -> (section index, row key, verb, clock): a row action running (⟳)
         self.submit("last", lambda: self.tmux("show-options", "-qv", "-t", "main", OPTION), self._last)
 
     def close(self):
@@ -227,7 +233,11 @@ class Console:
         changed = False
         for slot, (future, done) in list(self.pending.items()):
             if future.done():
+                if isinstance(slot, tuple) and slot[0] == "load" and slot[1] not in self.data and lucy_busy.drilling(self.opened, self.clock):
+                    continue   # B10's drill: a first read is held back so the busy mark shows
                 del self.pending[slot]
+                if isinstance(slot, tuple) and slot[0] == "load":
+                    self.loading.pop(slot[1], None)
                 try:
                     result, error = future.result(), None
                 except Exception as exc:
@@ -261,6 +271,7 @@ class Console:
             self.due[index] = self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
             return True
         self.pending[("load", index)] = (future, lambda got, error: self._loaded(index, got, error))
+        self.loading[index] = self.clock()
         self.due[index] = float("inf")
         return True
 
@@ -383,8 +394,9 @@ class Console:
             self.show(int(keys.name(ch)))
         elif ch in (curses.KEY_DOWN, curses.KEY_UP):
             self._move(1 if ch == curses.KEY_DOWN else -1)
-        elif ch in (curses.KEY_NPAGE, curses.KEY_PPAGE):
-            self._move(10 if ch == curses.KEY_NPAGE else -10)
+        elif keys.navigation("control", ch):   # B8: PgUp/PgDn a page, Home/End and g/G the first/last row
+            nav, page = keys.navigation("control", ch), lucy_scroll.page(self.drawn[2])
+            self._move({"top": -(1 << 30), "bottom": 1 << 30, "page_up": -page, "page_down": page}[nav])
         elif verb == "back":
             return "back"
         elif verb == "hold":
@@ -407,7 +419,7 @@ class Console:
         The wheel moves the selection ui.mouse.wheel_lines rows a notch."""
         _, button, x, y = (tuple(ch)+(0, 0, 0, 0))[:4]
         if button in WHEEL:
-            self._move(WHEEL[button]*wheel_lines()*max(1, int(getattr(ch, "steps", 1))))
+            self._move(lucy_scroll.rows(ch, wheel_lines()))
             return None
         if button != 0:
             return None
@@ -417,6 +429,9 @@ class Console:
         kind, _, arg = action.partition(":")
         if kind == "section":
             self.show(int(arg))
+            return None
+        if kind == "popout":
+            self.popout()
             return None
         if kind == "key":
             return self._key(KEY_CHARS.get(arg, arg))
@@ -547,13 +562,28 @@ class Console:
             return
         def opened(result, error):
             self.message = (lucy_plain.say(error, "console"), True) if error else (str(result), False)
+        if path is None:   # B9: a row with no document of its own: the section pops out instead
+            self.popout()
+            return
         self.submit("window", lambda: lucy_leafpane.open_window(path) if path.exists() else "Enter first: nothing to open yet", opened)
+
+    def popout(self):
+        """The header's ⧉ (B9): this section in a second console, full size in a new terminal window, on the pool."""
+        import lucytop.ui.popout as lucy_popout
+        if self.current is None:
+            return
+        index = self.current
+        def opened(result, error):
+            self.message = (lucy_plain.say(error, "console"), True) if error else (str(result), False)
+        self.submit("popout", lambda: lucy_popout.open_view(f"console:{index}", f"Lucy Control {index}"), opened)
 
     def _took(self, got, verb=None, sec=None, key=None):
         if isinstance(got, Future):
             self.work += 1
-            index = self.current
+            index, slot = self.current, self.work
+            self.running[slot] = (index, key, verb or "working", self.clock())   # B10: ⟳ and the elapsed time on its row
             def done(result, error):
+                self.running.pop(slot, None)
                 self.message = (lucy_plain.say(error, "console"), True) if error else (
                     str(result) if isinstance(result, str) else
                     str(lucy_config.get("ui.leaf.shown")) if isinstance(result, Path) else "done", False)   # B27: never a bare "done" after Enter
@@ -594,8 +624,11 @@ class Console:
             return [("No sections found in ui/sections", "dim")]
         if index in self.errors and index not in self.data:
             return [(fit(f"unavailable — {self.errors[index]}", w), "red")]
-        if index not in self.data:
-            return [("loading…", "dim")]
+        if index not in self.data:   # B10: past ui.busy.notice_ms a spinner, what it reads and the time
+            since = self.loading.get(index)
+            mark = lucy_busy.mark(f"reading {getattr(self.sections[index], 'name', 'this section')}",
+                                  None if since is None else self.clock()-since, "loading…")
+            return [(mark, "dim" if mark == "loading…" else "yellow")]
         try:
             got = self.sections[index].lines(self.data[index], w, self.selected())
         except Exception as exc:
@@ -616,9 +649,10 @@ class Console:
         sec = self.sections.get(self.current)
         head = " Lucy Control" + (f" · {sec.name}" if sec else "") + ("  HELD" if self.held else "")
         notice = keys.notice()
-        hint = self.message[0] or notice or "0–8 sections  ↑↓ select"
-        hint = fit(hint, max(0, w-len(head)-2))
-        out = [(fit(head.ljust(max(0, w-len(hint)))+hint, w), "red" if self.message[1] else "head")]
+        hint = self.message[0] or notice or self.busy_text() or "0–8 sections  ↑↓ select"
+        pop = POP if w >= 30 and sec is not None else ""   # B9: the header's ⧉ pops this section out (a second console)
+        hint = fit(hint, max(0, w-len(head)-2-len(pop)))
+        out = [(fit(head.ljust(max(0, w-len(hint)-len(pop)))+hint+pop, w), "red" if self.message[1] else "head")]
         tip = row_hint(sec, self.selected()) if sec is not None and not self.help and h >= hint_rows() and \
             self.input is None and self.confirm is None and self.selected() is not None else ""
         body = max(0, h-2-bool(tip))
@@ -649,6 +683,14 @@ class Console:
                     regions.append((y+1, 0, lw, f"section:{self.order[y]}"))
                 if y+self.offset in owner:
                     regions.append((y+1, lw+1, w, f"row:{owner[y+self.offset]}"))
+            marks = self._running_marks(rows)   # B10: ⟳ <verb> 1.2 s at the end of a running row's first line
+            for n, i in starts.items():
+                if i in marks and 0 <= n < len(right):
+                    text, style = right[n]
+                    tail = "  "+marks[i]
+                    text = fit(str(text), max(0, bw-len(tail))).ljust(max(0, bw-len(tail)))+tail
+                    right[n] = (text, [(text[:-len(tail)], "select" if self._marked(right[n]) else "norm"), (tail, "yellow")]) \
+                        if isinstance(style, list) else (text, style)
             right = right[self.offset:self.offset+body]
             for y in range(body):
                 left = self._entry(self.order[y], lw) if y < len(self.order) else (" "*lw, "norm")
@@ -661,6 +703,8 @@ class Console:
             out.append(("", "norm"))
         if tip:   # the selected row's hint over the footer: dim, on no region (B5)
             out = out[:h-2]+[(fit(" "+tip, w), "dim")]
+        if pop:
+            regions.insert(0, (0, w-len(pop), w, "popout:section"))
         self.regions = tuple(regions)
         if self.input is not None and self.confirm is None:
             verb, key, typed = self.input
@@ -676,6 +720,27 @@ class Console:
             return out[:h-1]+[self._hints(sec, w, len(out[:h-1]))] if h > 1 else out[:h]
         out.append((foot[:w], "yellow" if foot else "norm"))
         return out[:h]
+
+    def busy_text(self):
+        """B10: the header's mark while this section re-reads or a row action runs past ui.busy.notice_ms, else ""."""
+        now = self.clock()
+        if self.current in self.loading and self.current in self.data:
+            got = lucy_busy.mark(f"re-reading {getattr(self.sections.get(self.current), 'name', '')}", now-self.loading[self.current])
+            if got:
+                return got
+        mine = [r for r in self.running.values() if r[0] == self.current]
+        if mine:
+            index, key, verb, since = min(mine, key=lambda r: r[3])
+            return lucy_busy.mark(f"{verb} {key}", now-since)
+        return ""
+
+    def _running_marks(self, rows):
+        """{row index: "⟳ verb 1.2 s"} for this section's rows whose action runs now."""
+        now, out = self.clock(), {}
+        for index, key, verb, since in self.running.values():
+            if index == self.current and key in rows:
+                out[rows.index(key)] = lucy_busy.running(verb, now-since)
+        return out
 
     def _hints(self, sec, w, row):
         """The footer's key hints as chips (key in reverse, its label after), each a "key:K" region of click_map()."""
