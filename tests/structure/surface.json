@@ -1218,5 +1218,23 @@
  "lucy_help.py": [
   "TITLES",
   "lines"
+ ],
+ "lucy_home.py": [
+  "Home",
+  "age_text",
+  "read_logs",
+  "text",
+  "tile_jobs",
+  "tile_lines",
+  "tiles",
+  "view",
+  "zoom_lines"
+ ],
+ "lucy_console.py": [
+  "Console",
+  "OPTION",
+  "question",
+  "text",
+  "view"
  ]
 }

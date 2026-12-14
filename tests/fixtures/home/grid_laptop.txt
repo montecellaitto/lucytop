@@ -1,0 +1,29 @@
+ Home  LIVE                                                          Enter zoom  arrows move  / find  F1 help
+┏━ Compute ━━━━━━━━━━━━━━━━━━━━━ 4s ┓┌─ Network ──────────────────── 4s ┐┌─ Logs ──────────────────────── … ┐
+┃ CPU      ████░░░░░░░░░░░░░  23.0% ┃│ App firewall           Sampling… ││ 12:00 kernel wake                │
+┃ RAM est. ██████████░░░░░░░  61.0% ┃│ PF                     Sampling… ││ 12:01 docker started             │
+┃ GPU      █░░░░░░░░░░░░░░░░   8.0% ┃│ App rules              Sampling… ││ 12:01 sshd accepted              │
+┃ Top CPU              41.0% python ┃│ TCP owners                    14 ││                                  │
+┃ Load 1/5/15           1.2 1.0 0.9 ┃│ UDP sockets                    9 ││                                  │
+┃ Cores                          10 ┃│ Gateway                Sampling… ││                                  │
+┃ Swap used                 0.5 GiB ┃│ DNS                    Sampling… ││                                  │
+┃                                   ┃│ Block all              Sampling… ││                                  │
+┃                                   ┃│ Stealth                Sampling… ││                                  │
+┃                                   ┃│                                  ││                                  │
+┃                                   ┃│                                  ││                                  │
+┃                                   ┃│                                  ││                                  │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────┘└──────────────────────────────────┘
+┌─ Docker ────────────────────── 4s ┐┌─ Connections ──────────────── 4s ┐┌─ Storage · Apps ───────────── 4s ┐
+│ Containers        4 up   1 exited ││ Wi-Fi                  Connected ││ Capacity             Unavailable │
+│ Alerts                          0 ││ Bluetooth            1 connected ││ Disk I/O               Sampling… │
+│ Context                         — ││ USB                            1 ││ Data SMART           Unavailable │
+│ db                        running ││                                  ││ Docker images                  — │
+│ web                       running ││                                  ││ App sizes              Sampling… │
+│                                   ││                                  ││ External mounts                — │
+│                                   ││                                  ││ Ghostty                    Front │
+│                                   ││                                  ││ Code                        Open │
+│                                   ││                                  ││                                  │
+│                                   ││                                  ││                                  │
+│                                   ││                                  ││                                  │
+│                                   ││                                  ││                                  │
+└───────────────────────────────────┘└──────────────────────────────────┘└──────────────────────────────────┘

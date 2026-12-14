@@ -1,0 +1,13 @@
+ Lucy Control · Decisions  0–8 sections  ↑↓ se…
+ 0  │3 rows
+ 1  │▸ row d1
+ 2  │  row d2
+ 3  │  row d3
+ 4  │
+ 5  │
+ 6  │
+ 7  │
+ 8  │
+    │
+    │
+    │
