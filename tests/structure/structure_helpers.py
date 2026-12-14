@@ -116,7 +116,14 @@ def security():
                                  "CAPS": dict(load("lucy_stacks.py").CAPS),
                                  "LOCAL_FENCE": load("lucy_stacks.py").LOCAL_FENCE,
                                  "MEMBER": load("lucy_stacks.py").MEMBER.pattern,
-                                 "SETS_DEPTH": [load("lucy_stacks.py").SETS_DEPTH_FLOOR, load("lucy_stacks.py").SETS_DEPTH_CAP]}}
+                                 "SETS_DEPTH": [load("lucy_stacks.py").SETS_DEPTH_FLOOR, load("lucy_stacks.py").SETS_DEPTH_CAP]},
+            # plan 42 T2: the only git command lines Stacks runs (shell-free, hooks off, "--" before paths), their env
+            "stacks.git": _stacks_git(load("lucy_stackgit.py"))}
+
+
+def _stacks_git(git):
+    return {"PREFIX": list(git.PREFIX), "ARGV": {k: list(v) for k, v in git.ARGV.items()}, "ENV": list(git.ENV),
+            "REV": git.REV.pattern}
 
 
 def _service_control(svc):

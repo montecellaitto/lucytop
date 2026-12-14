@@ -2494,5 +2494,28 @@
   "sets_depth",
   "wikilinks",
   "write"
+ ],
+ "lucy_stackgit.py": [
+  "ARGV",
+  "EMAIL",
+  "ENV",
+  "Entry",
+  "IGNORED",
+  "LOG_CAP",
+  "MESSAGE_CHARS",
+  "PREFIX",
+  "REV",
+  "argv",
+  "available",
+  "commit",
+  "diff",
+  "ensure",
+  "locked",
+  "log",
+  "revert",
+  "show",
+  "status",
+  "subject",
+  "timeout"
  ]
 }

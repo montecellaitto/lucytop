@@ -1,0 +1,335 @@
+"""Versions in git (design 41, plan 42 T2): every Stacks change is a commit in a local git repo in the Stacks folder,
+authored owner, lucy, luke or librarian. History, diff and revert come from git; a revert is a new commit.
+
+The boundaries here are in code (security list; pinned in tests/structure/security.json "stacks.git"):
+- ARGV: the only git command lines, as fixed tuples with {placeholders}. They run with shell=False, a bounded
+  timeout (stacks.git_timeout, never above stacks.CAPS), and the minimal ENV (no system or global config, a scratch
+  HOME, GIT_DIR and GIT_WORK_TREE pinned to the Stacks folder so no parent repo is ever found). PREFIX turns off
+  repo hooks, fsmonitor, signing, auto gc and symlink checkout on every call; commits also pass --no-verify. "--"
+  comes before every path (cat-file takes one object name "<hex rev>:<path>", which never reads as an option).
+- Values are checked before they reach an argv: the author is in stacks.AUTHORS, a rev is hex, a path is relative,
+  inside the folder and never under .git, the message is masked (store.mask_text) and one line ("lucy: write x").
+- Adoption (open ruling 7): an empty folder is initialised and marked (stacks.MARKER); a folder carrying the marker is
+  adopted; a git repo without the marker, or a non-empty folder without it, is refused with the reason.
+- instructions/ (stacks.OWNER_KINDS) is committed only as the owner; a revert only through an owner door, as the owner.
+- One fcntl lock per repo (in the data folder), waited for at most stacks.lock_wait: a caller that cannot get it is
+  refused, never blocked.
+- git missing or unusable (ruling 8): commit() records nothing and returns None (the owner's writes continue
+  unversioned); status() gives the reason for Control. Autonomous writers check available() first and stop."""
+import fcntl
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from types import MappingProxyType
+from typing import NamedTuple
+
+import lucytop.core.config as lucy_config
+import lucytop.knowledge.selfmod as lucy_selfmod
+import lucytop.knowledge.stacks as lucy_stacks
+import lucytop.plane.store as lucy_store
+
+PREFIX = ("git", "--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=", "-c", "commit.gpgsign=false",
+          "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.symlinks=false")
+EMAIL = "{who}@lucytop.local"
+ARGV = MappingProxyType({
+    "version": ("version",),
+    "init": ("init", "-q", "--initial-branch=main"),
+    "add": ("add", "-A", "--", "{paths}"),
+    "staged": ("diff", "--cached", "--quiet", "--no-ext-diff", "--"),
+    "commit": ("-c", "user.name={who}", "-c", "user.email="+EMAIL, "commit", "-q", "--no-verify",
+               "--author={who} <"+EMAIL+">", "-m", "{message}"),
+    "mv": ("mv", "--", "{src}", "{dst}"),
+    "log": ("log", "-n", "{n}", "--format=%H%x1f%an%x1f%aI%x1f%s", "--", "{paths}"),
+    "show": ("show", "--no-ext-diff", "--no-textconv", "--format=%H%x1f%an%x1f%aI%x1f%s", "{rev}", "--", "{path}"),
+    "diff": ("diff", "--no-ext-diff", "--no-textconv", "{rev}", "--", "{path}"),
+    "checkout": ("checkout", "-q", "{rev}", "--", "{path}"),
+    "cat-file": ("cat-file", "blob", "{rev}:{path}"),
+})
+ENV = ("PATH", "HOME", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_DIR", "GIT_WORK_TREE", "GIT_TERMINAL_PROMPT",
+       "LC_ALL")
+REV = re.compile(r"[0-9a-f]{7,40}")
+LOG_CAP = 500           # entries one log() returns at most
+MESSAGE_CHARS = 200     # a commit subject's length at most (after "<who>: ")
+IGNORED = (".DS_Store",)   # Finder's own file: never makes a folder "non-empty"
+Refused = lucy_stacks.Refused
+
+
+class Entry(NamedTuple):
+    sha: str
+    author: str
+    at: str
+    subject: str
+
+
+# Values and argv ----------------------------------------------------------------------------------------------------
+
+def _author(who):
+    if who not in lucy_stacks.AUTHORS:
+        raise Refused(f"author must be one of {', '.join(lucy_stacks.AUTHORS)}, not {who!r}")
+    return who
+
+
+def _rev(rev):
+    if not isinstance(rev, str) or not REV.fullmatch(rev):
+        raise Refused(f"not a commit id: {rev!r}")
+    return rev
+
+
+def _rel(root, path):
+    """A path as git sees it: relative to root, inside it, never .git or an option."""
+    p = Path(path)
+    if p.is_absolute():
+        try:
+            p = p.relative_to(root)
+        except ValueError:
+            raise Refused(f"{path}: outside the Stacks folder") from None
+    parts = p.parts
+    if not parts or any(part in ("", ".", "..") for part in parts) or parts[0] == ".git" or parts[0].startswith("-"):
+        raise Refused(f"{path}: not a Stacks path")
+    if any(ch in str(p) for ch in ("\0", "\n", "\r")):
+        raise Refused(f"{path!r}: not a Stacks path")
+    return p.as_posix()
+
+
+def subject(who, message):
+    """The commit message: masked, its first line only, capped, after "<who>: "."""
+    line = next((s.strip() for s in lucy_store.mask_text(str(message or ""))[0].splitlines() if s.strip()), "")
+    if not line:
+        raise Refused("a commit needs a message")
+    return f"{_author(who)}: {line[:MESSAGE_CHARS]}"
+
+
+def argv(verb, **values):
+    """The full command line for verb (PREFIX + ARGV[verb]) with values put in: {paths} expands to one word per path;
+    any other placeholder is replaced inside its word. A list, for subprocess.run(shell=False)."""
+    out = list(PREFIX)
+    for word in ARGV[verb]:
+        if word == "{paths}":
+            out.extend(values.get("paths") or ())
+        else:
+            out.append(word.format(**values) if "{" in word else word)
+    return out
+
+
+def timeout():
+    """Seconds one git call may take: stacks.git_timeout, never above stacks.CAPS."""
+    return max(1.0, min(float(lucy_config.number("stacks.git_timeout", 10)), lucy_stacks.CAPS["git_timeout"]))
+
+
+def _git():
+    return shutil.which("git")
+
+
+_USABLE = {}   # git path -> None (works) or the reason it does not
+
+
+def _env(root):
+    home = lucy_config.private_folder(lucy_config.data_dir()/"stacks-git-home")
+    return {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_DIR": str(Path(root)/".git"), "GIT_WORK_TREE": str(root),
+            "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+
+
+def _run(root, verb, ok=(0,), **values):
+    exe = _git()
+    if not exe:
+        raise Refused("git is missing (install the Xcode command line tools)")
+    words = argv(verb, **values)
+    words[0] = exe
+    try:
+        got = subprocess.run(words, shell=False, cwd=str(root), env=_env(root), capture_output=True, text=True,
+                             timeout=timeout(), stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise Refused(f"git {verb} took longer than {timeout():g}s (stacks.git_timeout)") from None
+    except OSError as exc:
+        raise Refused(f"git {verb} did not start: {exc}") from None
+    if got.returncode not in ok:
+        tail = (got.stderr or got.stdout or "").strip().splitlines()
+        raise Refused(f"git {verb} failed: {tail[-1] if tail else got.returncode}")
+    return got
+
+
+def status():
+    """Why Stacks changes are not versioned now ("" when they are): git missing or unusable (ruling 8)."""
+    exe = _git()
+    if not exe:
+        return "git is missing (install the Xcode command line tools): changes are not versioned"
+    if exe not in _USABLE:
+        try:
+            _run(Path(lucy_config.data_dir()), "version")
+            _USABLE[exe] = None
+        except Refused as exc:
+            _USABLE[exe] = str(exc)
+    return f"{_USABLE[exe]}: changes are not versioned" if _USABLE[exe] else ""
+
+
+def available():
+    """True when git works here. Autonomous writers stop when it does not (there would be no revert)."""
+    return not status()
+
+
+# The lock and adoption ----------------------------------------------------------------------------------------------
+
+@contextmanager
+def locked(root):
+    """One fcntl lock per repo (a file in the data folder keyed by the folder's path), waited for at most
+    stacks.lock_wait (never above stacks.CAPS); refused past that, never blocked."""
+    data = lucy_config.private_folder(lucy_config.data_dir())
+    name = data/f"stacks-git-{hashlib.sha256(os.fsencode(str(root))).hexdigest()[:12]}.lock"
+    wait = min(float(lucy_config.number("stacks.lock_wait", 5.0)), lucy_stacks.CAPS["lock_wait"])
+    fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    deadline = time.monotonic()+wait
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise Refused("the Stacks repo is busy (another git call holds its lock)") from None
+                time.sleep(0.02)
+        yield root
+    finally:
+        os.close(fd)
+
+
+def _files(root):
+    """Every file in root (relative, posix), .git left out; symlinks count as files and are never followed."""
+    out = []
+    for top, dirs, files in os.walk(root, followlinks=False):
+        if Path(top) == Path(root):
+            dirs[:] = [d for d in dirs if d != ".git"]
+        out += [(Path(top)/name).relative_to(root).as_posix() for name in files if name not in IGNORED]
+        out += [(Path(top)/d).relative_to(root).as_posix() for d in dirs if os.path.islink(Path(top)/d)]
+    return out
+
+
+def _ensure(root, fresh=()):
+    root = Path(root)
+    marker, dot = root/lucy_stacks.MARKER, root/".git"
+    for p in (marker, dot):
+        if os.path.islink(p):
+            raise Refused(f"{p}: a symlink; this folder is not adopted")
+    has_marker, has_git = os.path.lexists(marker), os.path.lexists(dot)
+    if has_marker and not marker.is_file():
+        raise Refused(f"{marker}: not a file; this folder is not adopted")
+    if has_git and has_marker:
+        return root
+    if has_git:
+        raise Refused(f"{root}: a git repo LucyTop did not make (no {lucy_stacks.MARKER}): never adopted; "
+                      f"point stacks.folder at an empty folder")
+    others = sorted(set(_files(root)) - set(fresh) - {lucy_stacks.MARKER})
+    if not has_marker:
+        if others:
+            raise Refused(f"{root} is not empty and carries no {lucy_stacks.MARKER}: not adopted; point stacks.folder "
+                          f"at an empty folder, or add the marker file to adopt this one")
+        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("LucyTop Stacks: this folder is versioned by LucyTop (knowledge/stackgit.py).\n")
+    _run(root, "init")
+    _run(root, "add", paths=[lucy_stacks.MARKER, *others])
+    _run(root, "commit", who=lucy_stacks.OWNER, message=subject(lucy_stacks.OWNER, "start the Stacks repo"))
+    return root
+
+
+def ensure(root=None):
+    """Make root (default stacks.folder()) LucyTop's Stacks repo, or refuse it: an empty folder is marked and
+    initialised; a marked folder is adopted (its files committed by the owner); a foreign repo or an unmarked non-empty
+    folder is refused with the reason (open ruling 7). Returns root."""
+    root = Path(root or lucy_stacks.folder())
+    with locked(root):
+        return _ensure(root)
+
+
+# Commits, history, revert -------------------------------------------------------------------------------------------
+
+def _commit(root, rels, who, message):
+    _run(root, "add", paths=rels)
+    if _run(root, "staged", ok=(0, 1)).returncode == 0:
+        return None   # nothing changed
+    _run(root, "commit", who=who, message=subject(who, message))
+    return _run(root, "log", n="1", paths=[]).stdout.split("\x1f", 1)[0].strip()
+
+
+def commit(root, paths, *, author, message):
+    """Commit paths (relative to root, or absolute inside it) as author: the stacks.write/archive hook. Returns the new
+    commit id, or None when nothing changed or git is not usable here (status() says why). A non-owner commit that
+    touches an owner-only kind (instructions/) is refused. The first commit adopts the folder (ensure)."""
+    _author(author)
+    root = Path(root)
+    rels = [_rel(root, p) for p in paths]
+    if not rels:
+        raise Refused("a commit needs at least one path")
+    if author != lucy_stacks.OWNER:
+        for rel in rels:
+            parts = rel.split("/")
+            kind = parts[1] if parts[0] == lucy_stacks.ARCHIVE and len(parts) > 1 else parts[0]
+            if kind in lucy_stacks.OWNER_KINDS:
+                raise Refused(f"{kind}/ is owner-only: {author} never commits there")
+    if not available():
+        return None
+    with locked(root):
+        _ensure(root, fresh=rels)
+        return _commit(root, rels, author, message)
+
+
+def _parse_log(text):
+    out = []
+    for line in text.splitlines():
+        bits = line.split("\x1f")
+        if len(bits) == 4:
+            out.append(Entry(*bits))
+    return out
+
+
+def log(path=None, n=20, *, root=None):
+    """The newest n commits (at most LOG_CAP), for one page when path is given: [Entry(sha, author, at, subject)]."""
+    root = Path(root or lucy_stacks.folder())
+    n = max(1, min(int(n), LOG_CAP))
+    if not available() or not os.path.isdir(root/".git"):
+        return []
+    with locked(root):
+        return _parse_log(_run(root, "log", n=str(n), paths=[_rel(root, path)] if path else []).stdout)
+
+
+def show(rev, path, *, root=None):
+    """The commit rev and its change to path (header line, then the patch)."""
+    root = Path(root or lucy_stacks.folder())
+    with locked(root):
+        return _run(root, "show", rev=_rev(rev), path=_rel(root, path)).stdout
+
+
+def diff(rev, path, *, root=None):
+    """How path differs now from commit rev (a unified diff; "" when the same)."""
+    root = Path(root or lucy_stacks.folder())
+    with locked(root):
+        return _run(root, "diff", rev=_rev(rev), path=_rel(root, path)).stdout
+
+
+def revert(path, rev, *, by):
+    """Put a page back to its text at commit rev, exactly, as a new commit authored owner. Only an owner door
+    (selfmod.OWNER_DOORS) reverts; a voice proposes instead. An uncommitted edit to the page (the owner's $EDITOR) is
+    committed first, so nothing is lost. Returns the new commit id (None when the page already has that text)."""
+    if by not in lucy_selfmod.OWNER_DOORS:
+        raise Refused(f"a revert is the owner's (from {', '.join(lucy_selfmod.OWNER_DOORS)}), not {by!r}'s: propose it instead")
+    rev = _rev(rev)
+    root, parts = lucy_stacks._confined(path)
+    if parts[0] == lucy_stacks.ARCHIVE:
+        raise Refused("archived pages are read-only (archive is a move, never a write)")
+    rel = "/".join(parts)
+    reason = status()
+    if reason:
+        raise Refused(reason)
+    owner = lucy_stacks.OWNER
+    with lucy_stacks.locked(root), locked(root):
+        _ensure(root)
+        if os.path.lexists(root.joinpath(*parts)):
+            _commit(root, [rel], owner, f"keep the edit to {rel[:-3]} before a revert")
+        _run(root, "cat-file", rev=rev, path=rel)   # refused here when the page did not exist at rev
+        _run(root, "checkout", rev=rev, path=rel)
+        return _commit(root, [rel], owner, f"revert {rel[:-3]} to {rev[:12]}")

@@ -53,6 +53,7 @@ lucy_monologue.py: src/lucytop/knowledge/monologue.py  # new in plan 29 Task 11:
 lucy_selfmod.py: src/lucytop/knowledge/selfmod.py  # new in plan 35 Task 9: guarded self-modification (SCOPE in code, versions, checkpoints, freeze; I21)
 lucy_trial.py: src/lucytop/knowledge/trial.py  # new in plan 35 Task 10: self-modification trials (measures, probes, decide, watch and rollback)
 lucy_stacks.py: src/lucytop/knowledge/stacks.py  # new in plan 42 Task 1: Stacks pages (front matter, confined paths, masking, owner-only kinds and fields, archive)
+lucy_stackgit.py: src/lucytop/knowledge/stackgit.py  # new in plan 42 Task 2: Stacks versions in git (fixed argv, one repo per folder, adoption, revert)
 lucy_norms.py: src/lucytop/knowledge/norms.py  # new in plan 35 Task 6: norms, per-job baselines from the collector's history (no model)
 lucy_snapshot.py: src/lucytop/knowledge/snapshot.py  # new in plan 35 Task 5: state-of-mind snapshots on notable events
 lucy_hypotest.py: src/lucytop/knowledge/hypotest.py  # new in plan 35 Task 8: hypothesis testing against trusted evidence
