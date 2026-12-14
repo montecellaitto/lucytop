@@ -1911,8 +1911,19 @@ def start_handoff_watch():
     return stop
 
 
+def start_chat_watch(key):
+    """Each voice's server (LUCY_PANE C or CC) delivers the group chat's lines queued for its own pane (plane/chat.py
+    watch: the owner's lines and the other voice's fenced proposals), on a daemon thread for the server's life."""
+    import lucytop.plane.chat as lucy_chat
+    stop = threading.Event()
+    threading.Thread(target=lucy_chat.watch, args=(stop, key), daemon=True, name="chat-watch").start()
+    return stop
+
+
 if __name__ == "__main__":
     _profile = parse_args()
     if _profile[0] == "lucy" and os.environ.get("LUCY_PANE") == "C":
         start_handoff_watch()
+    if (_profile[0], os.environ.get("LUCY_PANE")) in (("lucy", "C"), ("luke", "CC")):
+        start_chat_watch(os.environ["LUCY_PANE"])
     build(*_profile).run()

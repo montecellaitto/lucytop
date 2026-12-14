@@ -434,6 +434,12 @@ sources:
   context.streams:           # the turn's Streams section: the tail of every stream
     prose: true
     say: "Streams of Lucy, Luke and the librarian"
+  bus.chat.agreed:          # plan 44 T4b: the group chat reached agreement {plan, by, author}
+    prose: true
+    say: ["agreed on ${plan}", "agreed on a plan"]
+  bus.chat.ended:            # plan 44 T4b: no agreement within chat.rounds; the owner's call
+    prose: true
+    say: ["no agreement: your call"]
   bus.mind.steer:
     prose: true
     say: ["${text}", "steered attention"]

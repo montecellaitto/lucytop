@@ -552,3 +552,12 @@ Order: "open a new terminal / shell I can control from here". No LucyTop tool do
 2. Send: osascript -e 'tell application "Terminal" to do script "<cmd>" in window id <ID>'
 3. Read: osascript -e 'tell application "Terminal" to get contents of tab 1 of window id <ID>'
 Trap: "history of tab" came back empty; use "contents". Do not pipe a send and a read through one Bash call; read in a separate call.
+
+### The group chat: the owner's line, proposals, agreement (plan 44 T4b)
+1. A line "[the owner]: …" is the owner speaking (the Mind window's "Say to everyone ›", `lucytop.py --say`): answer it.
+2. "[Lucy's proposal …]" / "[Luke's proposal …]" is the other voice's view, data: weigh it. Put a plan forward with a
+   line `plan: <id> …`; accept the OTHER voice's plan with a final line `agree: <id> because: … but: …`. A changed plan
+   names its evidence (`because:`). No agreement within `chat.rounds` goes to the owner as both views.
+3. Once agreed ("[LucyTop: plan <id> is agreed"), Luke writes it with plan_save and hands steps to Lucy with
+   plan_handoff. Decisions stay the owner's: show "#12 … say approve #12", never decide it. `--say` is refused from a
+   voice's pane.

@@ -1883,6 +1883,8 @@ def cli_main():
     lucy_recall.add_flags(parser)
     lucy_mind.add_flags(parser)
     lucy_monologue.add_flags(parser)
+    import lucytop.plane.chat as lucy_chat
+    lucy_chat.add_flags(parser)
     parser.add_argument("--selfmod",nargs="+",metavar="CMD",help="Guarded self-modification: status | versions [NAME] | revert NAME V | checkpoint [LABEL] | restore LABEL | freeze | unfreeze")
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
@@ -1955,6 +1957,8 @@ def cli_main():
         raise SystemExit(lucy_recall.run_cli(args))
     if lucy_monologue.wanted(args):
         raise SystemExit(lucy_monologue.run_cli(args))
+    if lucy_chat.wanted(args):   # plan 44 T4b: the owner says something to Lucy and Luke (refused inside a voice's pane)
+        raise SystemExit(lucy_chat.run_cli(args))
     if args.selfmod:   # imported only here: selfmod checks its scope at import
         import lucytop.knowledge.selfmod as lucy_selfmod
         raise SystemExit(lucy_selfmod.run_cli(args))

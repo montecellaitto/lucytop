@@ -453,6 +453,9 @@ def _stream(db, voice, now):
                                              "json_extract(refs, '$.from') IS NULL", (STREAM, who), least)
                      if e["id"] not in {x["id"] for x in tail}]
     tail.sort(key=lambda e: (-e["at"], -e["id"]))
+    # a prompt the owner typed into this voice's own pane (plan 44 T4b, stream.owner door pane) is that voice's prompt
+    # already: only the other voice hears it from the stream
+    tail = [e for e in tail if not (e.get("door") == "pane" and voice in (e.get("to") or ()))]
     focus = open_focus(db, other, now)
     if focus:
         last = focus[1][-1]
@@ -464,7 +467,7 @@ def _stream(db, voice, now):
         if who in STREAMS and counts.get(who, 0) < least:
             counts[who] = counts.get(who, 0)+1
             reserved.add(len(out))
-        if e.get("from") and e["from"] != "owner":   # a background task's note (the log summaries)
+        if e.get("from") and e["from"] not in ("owner", "owner?"):   # a background task's note (the log summaries)
             out.append(f"{_stamp(e['at'])} {e['from']}: {clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)} "
                        f"(see journal {e['id']})")
         else:
@@ -783,7 +786,7 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
             kind, known = writer(refs)
             refs = {**refs, **({"voice": known} if known else {})}
         who = refs.get("voice") or refs.get("narrator") or (BEFORE if kind == BEFORE else "lucy-claude")
-        if voice and who != voice:
+        if voice and who != voice and voice not in (refs.get("to") or ()):   # the owner's line to this voice too (plan 44 T4b)
             continue
         stream = BEFORE_LABEL if kind == BEFORE else f"stream of {who}" if kind == STREAM else "narration"
         if refs.get("from"):   # a task's note (or the owner's steering): its own line, never the voice's words

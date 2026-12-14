@@ -18,8 +18,8 @@ KINDS = ("draft", "tool", "model", "command", "rollback", "shortcut", "optimizer
 RISKS = ("safe", "spends", "deletes")
 OPEN = ("proposed", "approved", "running")
 STATES = OPEN+("rejected", "expired", "stale", "done", "failed", "unknown")
-DOORS = ("control", "lucy-prompt", "lazy", "cli")
-JOURNAL_SOURCE = {"control": "control", "lucy-prompt": "lucy-claude", "lazy": "lazy", "cli": "user"}
+DOORS = ("control", "lucy-prompt", "lazy", "cli", "owner-chat")   # owner-chat: the Mind window's line, approve #N after its ⚠ (plan 44 T4b)
+JOURNAL_SOURCE = {"control": "control", "lucy-prompt": "lucy-claude", "lazy": "lazy", "cli": "user", "owner-chat": "user"}
 OWNER_SOURCE = "owner"   # B54: the bus source of an owner door's act (the Bus chat's "You"); nothing else speaks as it
 # B54: who proposed (an action's source, its prefix before ":") -> who speaks on the bus and in the journal; an unknown
 # proposer speaks as itself (the chat's default speaker, never "You")

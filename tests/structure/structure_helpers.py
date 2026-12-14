@@ -110,7 +110,12 @@ def security():
             "embedding": {"SPACES": dict(load("lucy_spaces.py").SPACES), "RUNTIMES": list(load("lucy_embed.py").RUNTIMES)},
             # B16 service control: the only launchctl lines that change a service, the sudo line handed to Lazy for a
             # system daemon, the read-only re-check, the states each action acts on and the never-touch list
-            "service_control": _service_control(load("lucy_services.py"))}
+            "service_control": _service_control(load("lucy_services.py")),
+            # plan 44 T4b, the group chat: the only writers of stream.owner, the owner doors that decide (owner-chat
+            # among them), the Mind line's decision verbs (never --say, never a voice) and the delivery heads the
+            # pane hook writes as unsure (You?) when unmarked
+            "group_chat": {"STREAM_DOORS": list(load("lucy_chat.py").DOORS), "DECIDE_DOORS": list(load("lucy_actions.py").DOORS),
+                           "DECIDE": load("lucy_chat.py").DECIDE.pattern, "DELIVERY_HEADS": list(load("lucy_chat.py").DELIVERY_HEADS)}}
 
 
 def _service_control(svc):

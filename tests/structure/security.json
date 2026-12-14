@@ -1578,5 +1578,27 @@
    "stop": "sudo launchctl bootout system/LABEL",
    "restart": "sudo launchctl kickstart -k system/LABEL"
   }
+ },
+ "group_chat": {
+  "STREAM_DOORS": [
+   "mind",
+   "cli",
+   "pane"
+  ],
+  "DECIDE_DOORS": [
+   "control",
+   "lucy-prompt",
+   "lazy",
+   "cli",
+   "owner-chat"
+  ],
+  "DECIDE": "^\\s*(approve|reject|a|x)\\s+#(\\d+)\\s*$",
+  "DELIVERY_HEADS": [
+   "[the owner]",
+   "[handoff #",
+   "[Lucy's proposal",
+   "[Luke's proposal",
+   "[LucyTop"
+  ]
  }
 }

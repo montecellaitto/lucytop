@@ -409,6 +409,9 @@ def deliver(tmux=None):
         event = waiting[0]
         if not _claim(db, event["id"]):
             return "claimed"
+        import lucytop.plane.chat as lucy_chat
+        with db:   # the delivery mark (plan 44 T4b): her UserPromptSubmit hook never takes it for the owner's words
+            lucy_chat.mark(db, LUCY_KEY, message(event))
     try:
         out = type_into(tmux, LUCY_KEY, message(event), enter=True)
     except Busy:

@@ -299,6 +299,8 @@ def _hook_write(key, payload, deadline):
                 lucy_monologue.note(lucy_monologue.PANES[key], lucy_monologue.head(entry[1]), db=db)
             except Exception:
                 db.rollback()
+        if entry[1] != lazy_omit() and (entry[0] == "request" or entry[1] != "(no reply text)"):
+            _chat(db, key, entry, payload)
         lucy_journal.record_now(db, "lucy-claude", entry[0], entry[1], key=key, end=entry[2], refs=refs)
         if time.monotonic() < deadline:
             db.commit()
@@ -306,6 +308,22 @@ def _hook_write(key, payload, deadline):
             db.rollback()
     finally:
         db.close()
+
+
+def _chat(db, key, entry, payload):
+    """The group chat's part of a turn (plane/chat.py, plan 44 T4b), in its own savepoint: a prompt typed into the pane
+    is the owner's door (a marked delivery is skipped), a reply joins the open owner thread (spent, relayed, agreed)."""
+    import lucytop.plane.chat as lucy_chat
+    db.execute("SAVEPOINT chat")
+    try:
+        if entry[0] == "request":
+            lucy_chat.prompted(db, key, payload.get("prompt"), entry[1])
+        else:
+            lucy_chat.heard(db, key, entry[1])
+        db.execute("RELEASE chat")
+    except Exception:
+        db.execute("ROLLBACK TO chat")
+        db.execute("RELEASE chat")
 
 
 def lazy_omit():

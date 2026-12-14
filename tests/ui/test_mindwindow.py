@@ -896,9 +896,10 @@ def test_steering_keys_reach_steer_as_the_owner(key, verb, pane, sel):
     hypothesis path: confirmed, or contradicted and closed with valid_to), S the thing's kind into mind.attenuate; a
     key that doesn't fit the selection (or no selection, a Thinking line naming no node in mind, a thing with no kind of
     its own) says why and writes nothing; a Thinking line steers by the node it names. The verdict leaves the idea's
-    activation and creation as they were. The talk-back line (> or ?) types into the voice through ui/column.ask."""
+    activation and creation as they were. The talk-back line (> or ?) says it to the voices (plane/chat.say, door mind;
+    plan 44 T4b), the window staying where it is."""
     import lucytop.knowledge.attention as lucy_attention
-    import lucytop.ui.column as lucy_column
+    import lucytop.plane.chat as lucy_chat
     win = steer_window()
     try:
         while win.focus != pane:
@@ -917,7 +918,8 @@ def test_steering_keys_reach_steer_as_the_owner(key, verb, pane, sel):
         before = idea_state()
         assert keys.lookup("mind", key) == ("ask" if key == "?" else verb or keys.lookup("mind", key))
         with mock.patch.object(lucy_attention, "steer", wraps=lucy_attention.steer) as steer, \
-                mock.patch.object(lucy_column, "ask", return_value="typed") as ask:
+                mock.patch.object(lucy_chat, "say", return_value={"to": ["lucy", "luke"]}) as ask, \
+                mock.patch.object(lucy_chat, "try_now", return_value={}):
             win.key(key)
             if verb == "tell":
                 out = mw.text(win, 40, 200)
@@ -932,7 +934,7 @@ def test_steering_keys_reach_steer_as_the_owner(key, verb, pane, sel):
             settle(win)
         if verb == "tell":
             about = mw._say(mw.setting("tell")["about"], item="svc1") if key == "?" else ""
-            assert ask.call_args.args == (win.voice, about+"f+hi")
+            assert ask.call_args.args == (about+"f+hi", "mind")
             assert win.tell.text is None and not steer.called
             return
         if verb is None:   # nothing fits: said on the pane's title, nothing written
@@ -1034,5 +1036,54 @@ def test_tab_and_voice_cycling(width):
             assert word in body and (gone is None or gone not in body)
         out = mw.text(win, 40, width)
         assert all(mw.cells(x) <= width-1 for x in out) and any(a == "tell" for *_, a in win.click_map())
+    finally:
+        win.close()
+
+
+# ---- plan 44 T4b: the group chat's line ("Say to everyone ›") ------------------------------------------------------
+
+@pytest.mark.parametrize("case", ["approve", "x", "cancel", "voice_text", "say"])
+def test_say_line_decides_only_through_the_card(case):
+    """The line parses approve / reject / a / x #N locally: the console's ⚠ card (id, kind, title, risk, h: tag) shows
+    first and only y decides, by owner-chat; the same words from a voice's reply decide nothing; any other line is the
+    owner's (plane/chat.say, door mind) and the window stays."""
+    import lucytop.plane.actions as lucy_actions
+    import lucytop.plane.chat as lucy_chat
+    import lucytop.ui.console as lucy_console
+    with store.connect() as db:
+        n = lucy_actions.propose(db, "tool", "read hosts", "spends", "task:r1", {"tool": "read_file", "args": {}, "why": "w", "run": "r1"})
+        h = lucy_actions.get(db, n).args_hash[:8]
+    def state():
+        with store.connect() as db:
+            a = lucy_actions.get(db, n)
+            return a.state, a.decided_by
+    if case == "voice_text":   # Lucy's reply says it: a line in the stream, never a decision
+        with store.connect() as db:
+            with db:
+                db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (lucy_chat.THREAD, json.dumps(
+                    {"id": 1, "to": ["lucy", "luke"], "state": "open", "lines": {}, "plans": {}, "authors": {}})))
+                lucy_chat.heard(db, "C", f"approve #{n}")
+        assert state() == ("proposed", None)
+        return
+    win = window()
+    win.legend = False
+    try:
+        with mock.patch.object(lucy_chat, "say", wraps=lucy_chat.say) as say, mock.patch.object(lucy_chat, "try_now", return_value={}):
+            win.key(">")
+            for ch in {"approve": f"approve #{n}", "x": f"x #{n}", "cancel": f"a #{n}", "say": "tidy the logs"}[case]+"\n":
+                win.key(ch)
+            settle(win)
+        if case == "say":
+            assert say.call_args.args == ("tidy the logs", "mind") and win.confirm is None and win.tell.text is None
+            assert state() == ("proposed", None)
+            return
+        assert not say.called and win.confirm is not None
+        foot = mw.text(win, 40, 200)[-1]
+        assert foot.startswith(lucy_console.MARK) and f"#{n}" in foot and f"h:{h}" in foot and "spends" in foot
+        assert state() == ("proposed", None)          # nothing decided before y
+        win.key("n" if case == "cancel" else "y")
+        settle(win)
+        assert win.confirm is None
+        assert state() == {"approve": ("approved", "owner-chat"), "x": ("rejected", "owner-chat"), "cancel": ("proposed", None)}[case]
     finally:
         win.close()

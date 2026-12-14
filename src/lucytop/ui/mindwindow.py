@@ -2006,10 +2006,11 @@ def node_label(names):
 
 
 class TalkLine:
-    """The talk-back line over the Mind window's footer (plan 44 T4, B47): "Tell <voice> ›". What the owner types goes
-    into the voice's own input without Enter (ui/column.ask: its pane checks, never retyped), so the owner sends it
-    there. One input component: plan 44 T4b widens the target to a group ("Say to everyone ›", @voice addressing) by
-    giving it a group target and a router for send; the view only calls open(), key(), line() and target."""
+    """The talk-back line over the Mind window's footer (plan 44 T4, B47; T4b: the group chat): "Say to everyone ›".
+    What the owner types goes into the stream as the owner's line and to both voices ("@lucy …" or "@luke …" for one),
+    delivered in the background (plane/chat.py: handoff's rules); "approve #N" (reject, a, x) is parsed here, locally,
+    and asks the ⚠ first (MindWindow.send). target is the window's voice (the `?` prefill's subject); the view only
+    calls open(), key(), line() and target."""
 
     def __init__(self, target):
         self.target = target    # the voice it goes to (V and a header click change it with the view's voice)
@@ -2056,10 +2057,10 @@ class TalkLine:
                     return [(text, "dim")]
             return []
         if self.text is None:
-            return [(prompt, "tone:"+self.target)]+hint("idle", width-cells(prompt))
+            return [(prompt, "tone:you")]+hint("idle", width-cells(prompt))
         room = max(1, width-cells(prompt)-1)
         typed = self.text if cells(self.text) <= room else "…"+self.text[-(room-1):]   # the end of what is typed
-        return [(prompt, "tone:"+self.target), (typed+"▏", "yellow")]+hint("typing", width-cells(prompt)-cells(typed)-1, "  ")
+        return [(prompt, "tone:you"), (typed+"▏", "yellow")]+hint("typing", width-cells(prompt)-cells(typed)-1, "  ")
 
 
 STEERS = ("focus", "keep", "let_go", "confirm", "wrong", "ignore")   # the owner's steering keys (VOICE_REFUSED)
@@ -2089,7 +2090,8 @@ class MindWindow(Feed):
         self.mode = "side"
         self.offline = False        # B48: the voices' provider unavailable: one banner line under the header
         self.presence_reads = True  # False off-screen (MCP read_pane): no tmux, the dots stay unknown
-        self.tell = TalkLine(self.voice)   # the talk-back line (plan 44 T4)
+        self.tell = TalkLine(self.voice)   # the talk-back line (plan 44 T4; T4b: "Say to everyone ›")
+        self._confirm = None               # the ⚠ card of "approve #N" from the line (keys.Confirm), or None
         for f in self.feeds.values():
             f.in_window = True
         self.set_detail(self.level)
@@ -2260,6 +2262,11 @@ class MindWindow(Feed):
         if ch is None:
             return None
         feed = self.pane_feed(self.focus)
+        if self.confirm is not None:   # the ⚠ card: y decides (owner-chat), any other key or a click cancels
+            card, self.confirm = self.confirm, None
+            if not isinstance(ch, tuple):
+                keys.answer(card, ch)
+            return None
         if isinstance(ch, tuple):
             return None if feed.input is not None or self.tell.text is not None else self._click(ch)
         if self.tell.text is not None:   # the talk-back line takes every key until Enter or Esc
@@ -2384,16 +2391,26 @@ class MindWindow(Feed):
         self.pool.submit(job)
 
     def send(self, text):
-        """Enter on the talk-back line: typed into the target voice's input without Enter (ui/column.ask), on the pool.
-        A failure says why and gives the text back to the line (nothing is retyped by itself)."""
-        target, feed, words = self.tell.target, self.pane_feed(self.focus), self.tell.words()
+        """Enter on the "Say to everyone" line (plan 44 T4b), on the pool: "approve #N", "reject #N", "a #N" or "x #N"
+        (parsed here, no model) reads the Decision and shows the console's ⚠ card (decide()); anything else is the
+        owner's line (plane/chat.say, door mind) and one delivery attempt per voice it goes to (held ones go when the
+        voice is free). The window stays; a failure says why and gives the text back to the line."""
+        import lucytop.plane.chat as lucy_chat
+        feed = self.pane_feed(self.focus)
         self.tell.text = None
+        m = lucy_chat.DECIDE.match(text)
+        if m:
+            verb = {"a": "approve", "x": "reject"}.get(m.group(1).lower(), m.group(1).lower())
+            self.decide(int(m.group(2)), verb, text)
+            return
 
         def job():
-            import lucytop.ui.column as lucy_column   # its tmux calls, bounded, on the pool
             try:
-                lucy_column.ask(target, text)
-                feed.message = (_say(words.get("typed"), name=_voice_words(target)["name"]), False)
+                got = lucy_chat.say(text, "mind")
+                done = lucy_chat.try_now([lucy_chat.KEY[v] for v in got["to"]], self.tmux_voice())
+                names = " and ".join(lucy_chat.NAME[v] for v in got["to"])
+                held = any(r != "typed" for r in done.values())
+                feed.message = (lucy_chat.words("held" if held else "said", names=names), False)
             except Exception as exc:
                 feed.message = (lucy_plain.say(exc, "mind"), True)
                 if self.tell.text is None:
@@ -2401,6 +2418,73 @@ class MindWindow(Feed):
             feed.bump()
             self.bump()
         self.pool.submit(job)
+
+    def tmux_voice(self):
+        """The tmux deliveries use: LucyTop's own socket (handoff._tmux), bounded per call."""
+        import lucytop.plane.handoff as lucy_handoff
+        return lucy_handoff._tmux
+
+    @property
+    def confirm(self):
+        return self.__dict__.get("_confirm")
+
+    @confirm.setter
+    def confirm(self, value):
+        """The ⚠ card; set or cleared, @lucy_confirm on this pane follows on the pool (as the console's), so MCP refuses
+        y, Enter and clicks while it shows."""
+        if value is not self.__dict__.get("_confirm") and self.pane:
+            text, pane, tmux = None if value is None else value.text, self.pane, self.tmux
+
+            def mark():
+                try:
+                    if text is None:
+                        tmux("set-option", "-pu", "-t", pane, "@lucy_confirm")
+                    else:
+                        tmux("set-option", "-p", "-t", pane, "@lucy_confirm", _masked(text)[:200] or "⚠")
+                except Exception:
+                    pass   # the footer's never-clipped ⚠ marker is MCP's second layer
+            self.pool.submit(mark)
+        self.__dict__["_confirm"] = value
+
+    def decide(self, id, verb, said):
+        """"approve #N" from the owner's line: the Decision read on the pool, the console's checks (its state, stale,
+        expired), then the ⚠ card repeating id, kind, title, risk and h: tag; y runs actions.decide(db, N, verb,
+        "owner-chat") on the pool. Never without the card."""
+        feed = self.pane_feed(self.focus)
+
+        def read():
+            import lucytop.plane.actions as lucy_actions
+            import lucytop.ui.sections.decisions as lucy_decisions
+            try:
+                with lucy_store.connect() as db:
+                    a = lucy_actions.get(db, id)
+                    if a is None:
+                        raise ValueError(f"no decision #{id}")
+                    if a.state not in (("proposed",) if verb == "approve" else ("proposed", "approved")):
+                        raise ValueError(f"#{a.id} is {a.state}: nothing to {verb}")
+                    check = lucy_actions._check_for(db, a) if verb == "approve" else None
+                    stale = check(a) if check else None
+                if stale:
+                    raise ValueError(f"stale: {stale}")
+                if verb == "approve" and time.time() > a.expires:
+                    raise ValueError(f"#{a.id} expired: it can't be approved")
+                question = f"{verb.capitalize()} {lucy_decisions.Decisions.describe(a)}?"
+                self.confirm = keys.Confirm(question, lambda: self.pool.submit(act))
+            except Exception as exc:
+                feed.message = (lucy_plain.say(exc, "mind"), True)
+            feed.bump()
+            self.bump()
+
+        def act():
+            import lucytop.plane.actions as lucy_actions
+            try:
+                with lucy_store.connect() as db:
+                    feed.message = (lucy_actions.decide(db, id, verb, "owner-chat"), False)
+            except Exception as exc:
+                feed.message = (lucy_plain.say(exc, "mind"), True)
+            feed.bump()
+            self.bump()
+        self.pool.submit(read)
 
     def show_graph(self, ch):
         """m / i / f in the attention region: the graph takes it (T7's seam), read on its pool; m or i again: the card."""
@@ -2542,7 +2626,12 @@ class MindWindow(Feed):
                     for y in range(py, py+rows):
                         put(y, px-1, "│", style, 1)
         # the talk-back line (plan 44 T4): "Tell <voice> ›", a click opens it
-        if lay["footer"] < h-1:
+        if lay["footer"] < h-1 and self.confirm is not None:   # the ⚠ card's question whole: its "(risk, h:tag)?" end never cut
+            card = self.confirm.text
+            at = card.rfind(" (")
+            tail = card[at:] if at > 0 else ""
+            put(lay["footer"], 0, elide(card[:len(card)-len(tail)], max(1, W-cells(tail)), "end")+tail, "yellow", W)
+        elif lay["footer"] < h-1:
             x = 0
             for piece, style in self.tell.line(W):
                 x += put(lay["footer"], x, piece, style, W-x)
@@ -2550,7 +2639,11 @@ class MindWindow(Feed):
         # the footer: the focused pane's input line, else its key hints (never cut: dropped by priority, F1 kept)
         feed = self.pane_feed(self.focus)
         foot = h-1
-        if feed.input is not None:
+        if self.confirm is not None:   # the ⚠ card (approve #N from the line): the console's never-clipped marker first
+            import lucytop.ui.console as lucy_console
+            whole = lucy_console.MARK+lucy_console.question(self.confirm.text).removeprefix("⚠").strip()
+            put(foot, 0, whole if cells(whole) <= W else lucy_console.MARK+lucy_console.YES_HINT.strip(), "yellow", W)   # cut: the row above holds it whole
+        elif feed.input is not None:
             what = "f focus on: " if getattr(feed, "typing", None) == "focus" else "/ "
             put(foot, 0, what+feed.input+"▏  Enter keeps · Esc cancels", "yellow", W)
         else:
@@ -2571,7 +2664,7 @@ class MindWindow(Feed):
         import lucytop.ui.console as lucy_console
         out = []
         steer = ("focus", "keep", "let_go") if isinstance(feed, Picks) else ()
-        labels = {**feed.labels, "keep": "keep", "let_go": "let go", "tell": "tell", "voice": "voice",
+        labels = {**feed.labels, "keep": "keep", "let_go": "let go", "tell": "say", "voice": "voice",
                   "detail": dial_word(self.level)}
         for verb in ("next_pane", "tell", *[v for v in feed.verbs if v == "open"], *steer,
                      *[v for v in feed.verbs if v not in ("open", *steer)], "voice", "detail"):

@@ -670,7 +670,7 @@ class Mind:
         pane, remembered = refs.get("pane"), refs.get("memory")
         voice = refs["voice"] if refs.get("voice") in VOICES else \
             "lucy" if source in ("collector", "task") or (source == "lucy-claude" and pane == "C") else "luke"
-        speaker = refs["voice"] if refs.get("monologue") == STREAM and refs.get("voice") in STREAM_IDS else None
+        speaker = refs["voice"] if refs.get("monologue") == STREAM and refs.get("voice") in (*STREAM_IDS, "owner") else None   # owner: the group chat's stream.owner (plan 44 T4b), heard by both voices
         with self.db:
             ep = self.node(f"episode:{episode}", "episode", f"{source} {kind}: {text}"[:120], now=at, source=source) if episode else None
             nodes = self.mentions(text or "", at)
