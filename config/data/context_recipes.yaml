@@ -4,19 +4,24 @@
 #   recipes.<profile>.sources[]      one entry per field:
 #     source          summary.core | summary.section:<name> | summary.matched | journal.slice | changes | events |
 #                     runbook | terminal.recent | task_result:<task> | tool:<read tool> | recall | memories |
-#                     mind.working_set | memory.asks   (anything else: invalid)
+#                     mind.working_set | memory.asks | stacks   (anything else: invalid)
 #     field           the payload key it fills (a name, once per recipe)
 #     max_bytes       int >= 64: the text's cap in UTF-8 bytes, cut at a line boundary BEFORE JSON encoding, so the
 #                     JSON is never cut (summary.matched: the cap of its core)
 #     sections_bytes  summary.matched only: the cap of all its matched sections together, each cut at a line boundary
 #     since           journal.slice / changes: the window (30m, 6h, 2d; default 24h)
 #     topic           events: a topic pattern (default *)
-#     k               recall: hits (1-20, default 5) for the request; memories: memories shown (1-50, default 20)
+#     k               recall: hits (1-20, default 5) for the request; memories: memories shown (1-50, default 20);
+#                     stacks: pages (1-20, default stacks.context.k)
 #     kinds           recall: comma-separated kinds to keep (default all)
 #     voice           mind.working_set: lucy or luke (default lucy)
 # recall: the request's hits from the librarian ("[why] title — ref" and the text, quoted), keywords only with a notice
 # when it isn't running; memories: active memories, pinned and explicit first, then by strength; mind.working_set: a
-# voice's working set (never creating mind.sqlite3); memory.asks: the open "remember this?" asks.
+# voice's working set (never creating mind.sqlite3); memory.asks: the open "remember this?" asks; stacks: the Stacks
+# pages the request recalls (plan 42), fenced like recall.
+# The cloud boundary (plan 42 T3): recall and stacks carry only what a cloud model may see (stacks.cloud_kinds, or a
+# page's own cloud: allowed) unless every route of the profile is local (http on loopback, billing local); then the
+# rest comes too, under the local-only fence, which the gateway refuses on any non-loopback route.
 # Field types: every source gives masked text, and an empty one gives one line "(<source>: nothing)"; except
 # summary.matched, which gives Lazy's machine_reference object {source: summary, as_of, core, matched, sections{name:
 # text}} (every text inside masked and capped) and is left out when nothing matches (no summary, or no words in the

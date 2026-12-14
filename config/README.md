@@ -141,8 +141,16 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
 - `stacks.kinds` [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets]: one folder each; journals are the voices' dated reflections (the no-logs rule applies to them too)
   (`archive` is reserved).
 - `stacks.cloud_kinds`: every kind except `people`. A page of another kind never reaches a cloud model (a CLI provider,
-  or an http base off loopback); its text carries `LOCAL_FENCE`, which the gateway refuses on a non-loopback route.
-  A page's own `cloud: allowed`, set by the owner, opts that page in.
+  or an http base off loopback); its text carries `LOCAL_FENCE` and its ASCII twin `LOCAL_FENCE_ASCII`, which the
+  gateway refuses on a non-loopback route, escaped or not. A page's own `cloud: allowed`, set by the owner, opts that
+  page in; recall reads it again from the page, so a stale index never sends it. The boundary is applied at recall and
+  when a payload is built, never at indexing (plan 42 T3; `stacks.cloud_ok` is the one check). Every `--recall` and
+  voice recall is cloud-bound, the CLI too (a voice can run it through its shell): `people/` pages show only in
+  Control. No other indexer reads the Stacks folder (the guard's `never()` says "stacks folder").
+  - Local means `gateway.local_route`: an http provider whose base is on loopback and whose billing is `local`; a
+    profile is local when all its routes are. A loopback proxy that forwards off the machine (an SSH tunnel, a relay to
+    a hosted API) counts as local: pointing a registry base at one is the owner's choice, and it carries `people/` pages
+    along. Every CLI provider (claude, codex, gemini) is cloud. A task's own profile decides, not its recipe's name.
 - `stacks.autonomous` true: false stops the voices' own, dreaming's and the librarian's writes; F12 pauses them.
   The owner's writes, and the voices' writes in a turn the owner started, go on.
 - `stacks.max_page_kb` 64, `writes_per_hour` 30, `git_timeout` 10, `lock_wait` 5 (each under its cap in code).

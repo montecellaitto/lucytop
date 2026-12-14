@@ -120,13 +120,20 @@ def _canon(text):
 _ROOTS = {}
 
 
+STACKS = "stacks folder"   # never(): the Stacks folder (plan 42 T3); only the Stacks indexer reads it (T4a's exception)
+
+
 def _roots():
-    """HOME and the data folder, as given and resolved, in canonical form (cached per HOME and data folder)."""
+    """HOME, the data folder and the Stacks folder (stacks.folder, empty: inside the data folder), as given and
+    resolved, in canonical form (cached per HOME, data folder and stacks.folder)."""
     home, data = str(Path.home()), str(lucy_config.data_dir())
-    key = (home, data)
+    raw = str(lucy_config.get("stacks.folder", "") or "").strip()
+    key = (home, data, raw)
     if key not in _ROOTS:
         _ROOTS.clear()
-        _ROOTS[key] = ({_canon(home), _canon(_kernel_path(home))}, {_canon(data), _canon(_kernel_path(data))})
+        stacks = os.path.abspath(os.path.expanduser(raw)) if raw else os.path.join(os.path.abspath(data), "stacks")
+        _ROOTS[key] = ({_canon(home), _canon(_kernel_path(home))}, {_canon(data), _canon(_kernel_path(data))},
+                       {_canon(stacks), _canon(os.path.realpath(stacks))})
     return _ROOTS[key]
 
 
@@ -180,8 +187,9 @@ def _extra():
     return [(str(p), _canon(str(p))) for p in extra if isinstance(p, str) and p.strip()]
 
 
-def _check(text, homes, data):
-    """Why an absolute, normalised path text is refused, or None. Pure string work: no syscall on the path."""
+def _check(text, homes, data, stacks=()):
+    """Why an absolute, normalised path text is refused, or None. Pure string work: no syscall on the path. Every
+    other reason wins over STACKS, so a Stacks folder in a never-read place is still refused as such."""
     if secret_clean(text) != text:
         return "secret in path"
     text = _canon(text)
@@ -199,7 +207,9 @@ def _check(text, homes, data):
         if hit:
             return f"never: {pattern}"
     found = NAME_RULES.search(text+"/")
-    return f"never: {found.group(0)}" if found else None
+    if found:
+        return f"never: {found.group(0)}"
+    return STACKS if any(_under(text, s) for s in stacks) else None
 
 
 def never(path):

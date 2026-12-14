@@ -1585,6 +1585,7 @@
    "lock_wait": 30
   },
   "LOCAL_FENCE": "⟦lucytop:local-only⟧",
+  "LOCAL_FENCE_ASCII": "<<lucytop:local-only>>",
   "MEMBER": "(memory|stack|set):([A-Za-z0-9][\\w:.-]{0,79})",
   "SETS_DEPTH": [
    2,

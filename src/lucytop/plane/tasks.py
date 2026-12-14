@@ -72,9 +72,10 @@ import lucytop.llm.tools as _tools   # the tool catalog; tests swap in a fake (C
 
 
 def _context(d):
-    """The task's context fields from its recipe (llm/recipes.py assemble)."""
+    """The task's context fields from its recipe (llm/recipes.py assemble), bounded by the cloud boundary of the
+    task's own profile (an unknown or missing one counts as cloud)."""
     import lucytop.llm.recipes as lucy_recipes
-    return lucy_recipes.assemble(d["recipe"])
+    return lucy_recipes.assemble(d["recipe"], llm_profile=str(d.get("profile") or ""))
 
 
 def task_server(grant, run):

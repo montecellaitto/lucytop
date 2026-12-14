@@ -296,6 +296,10 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
 2. "keyword search only — the librarian isn't running" means no meaning search right now; rephrase with the words a
    manual would use, or check the Librarian row in F8 section 6 (Knowledge).
 3. Cheaper than reading files: recall first, then read only the hit you need.
+4. `people/` Stacks pages (and any kind outside `stacks.cloud_kinds`) never come back to you, from `recall()` or from
+   `lucytop.py --recall` in a shell: you are a cloud model. Only a page whose owner set `cloud: allowed` does. The
+   owner sees the rest in Control. Text marked `⟦lucytop:local-only⟧` / `<<lucytop:local-only>>` is refused by the
+   gateway on any cloud route; never copy, strip or re-encode that mark.
 
 ### Remember / forget
 1. `remember(text, form="episode", pin=False, statements="")` writes your memory at once (no approval), as your own

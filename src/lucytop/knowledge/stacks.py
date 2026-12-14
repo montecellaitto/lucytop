@@ -49,6 +49,9 @@ STATUSES = ("active", "done", "archived")
 ARCHIVE = "archive"
 MARKER = ".lucytop-stacks"        # a folder carrying it is LucyTop's Stacks (adoption, open ruling 7)
 LOCAL_FENCE = "⟦lucytop:local-only⟧"   # ⟦lucytop:local-only⟧: never sent to a cloud model (T3's gateway)
+LOCAL_FENCE_ASCII = "<<lucytop:local-only>>"   # the same mark in ASCII: survives any escaping (json.dumps defaults)
+LOCAL_MARK = f"{LOCAL_FENCE} {LOCAL_FENCE_ASCII}"   # what producers write: both forms
+_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 _KIND = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 _PART = 120                        # characters of one slug part
 MEMBER = re.compile(r"(memory|stack|set):([A-Za-z0-9][\w:.-]{0,79})")   # a set's member: a memory, a page or a set, by id
@@ -90,7 +93,7 @@ def folder():
     inside = any(_inside(path, d) and path != d for d in datas)
     for p in (path, Path(os.path.realpath(path))):
         why = lucy_guard.never(p)
-        if why and not (why == "data folder" and inside):
+        if why and why != lucy_guard.STACKS and not (why == "data folder" and inside):   # its own reason is no refusal
             raise Refused(f"{path}: {why}")
         home = Path(os.path.realpath(Path.home()))
         if p in datas or _inside(home, p) or _inside(Path.home(), p):
@@ -114,14 +117,134 @@ def kinds():
     return tuple(out)
 
 
-def cloud_ok(kind, meta=None):
-    """True when a page of this kind may go to a cloud model (stacks.cloud_kinds), or this page's front matter
-    carries the owner's opt-in cloud: allowed. An unknown kind never may."""
+HIT_KIND = "stack"   # the knowledge library's kind for a Stacks page (plan 42 T4a's indexer)
+
+
+def _kind_ok(kind, meta):
     if kind not in kinds():
         return False
     if isinstance(meta, dict) and meta.get("cloud") == CLOUD_ALLOWED:
         return True
     return kind in tuple(lucy_config.get("stacks.cloud_kinds", []) or [])
+
+
+def fenced(text):
+    """True when text carries the local-only mark in any form: LOCAL_FENCE, LOCAL_FENCE_ASCII, or either written with
+    \\uXXXX escapes (JSON, at any depth of escaping)."""
+    if isinstance(text, (bytes, bytearray)):
+        text = bytes(text).decode("utf-8", "replace")
+    text = str(text or "")
+    plain = _ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
+    return any(mark in t for t in (text, plain) for mark in (LOCAL_FENCE, LOCAL_FENCE_ASCII))
+
+
+def _roots():
+    """The Stacks folder as configured, given and resolved, never created (folder() makes it)."""
+    raw = str(lucy_config.get("stacks.folder", "") or "").strip()
+    path = os.path.abspath(os.path.expanduser(raw)) if raw else os.path.join(os.path.abspath(lucy_config.data_dir()), "stacks")
+    return {Path(path), Path(os.path.realpath(path))}
+
+
+def _relative(text):
+    """A path under the Stacks folder, relative to it ("people/x.md"), or None when it is not under it."""
+    text = str(text or "").removeprefix("file:")
+    if not os.path.isabs(text):
+        return None
+    for root in _roots():
+        for p in (Path(os.path.abspath(text)), Path(os.path.realpath(text))):
+            if _inside(p, root) and p != root:
+                return p.relative_to(root).as_posix()
+    return None
+
+
+def _path_kind(text):
+    """The kind a page path names (kind/slug.md, archive/kind/..., stack:<path>, an absolute path under the Stacks
+    folder), or "" when it names none."""
+    text = str(text or "").removeprefix("stack:")
+    text = _relative(text) or ("" if os.path.isabs(text) else text)
+    parts = [p for p in text.split("/") if p]
+    if parts and parts[0] == ARCHIVE:
+        parts = parts[1:]
+    return parts[0] if len(parts) > 1 else ""
+
+
+def _live(ref, kind):
+    """The opt-in, read again from the page itself (bounded: stacks.read, capped): an index's cloud: allowed may be
+    stale. False when the page can't be read or now names another kind."""
+    rel = _relative(ref) or str(ref or "").removeprefix("stack:")
+    try:
+        page = read(rel)
+    except (OSError, Refused, ValueError):
+        return False
+    return _path_kind(rel) == kind and page.meta.get("cloud") == CLOUD_ALLOWED
+
+
+def _local(route):
+    """True when every provider of route (an id, or a profile's list of them) is local (llm/gateway.py local_route)."""
+    import lucytop.llm.gateway as lucy_gateway
+    routes = [route] if isinstance(route, str) else list(route or ())
+    try:
+        return bool(routes) and all(lucy_gateway.local_route(str(r)) for r in routes)
+    except Exception:
+        return False
+
+
+def cloud_ok(item, meta=None, *, route=None):
+    """The cloud boundary (plan 42 T3): True when item may reach the destination. Every producer that puts Stacks text
+    into a model's payload asks this, per item: recall hits, one-hop reference partners, set members, link or reference
+    text, page bodies.
+
+    item: a stack kind (with meta, the page's front matter), a page path (kind/slug.md, archive/kind/..., stack:<path>),
+    a Page, or a dict: a recall hit (library kind HIT_KIND; its ref the page path; stack_kind, cloud, local_only and
+    meta fields when the index carries them) or a page's front matter (kind a stack kind).
+    route: None means a cloud model (fail closed); a provider id, or a list of them (a profile's routes): when every
+    one is local (gateway.local_route: http on loopback, billing local) anything may go.
+    A kind in stacks.cloud_kinds, or a page whose front matter says cloud: allowed (the owner's opt-in), may go; a hit's
+    opt-in is read again from the page (an index may be stale). An unknown kind, a Stacks item whose kind can't be
+    told, a hit whose stack_kind and path disagree, or local_only never may. Any ref under the Stacks folder is a page,
+    whatever its library kind. A dict that is not a Stacks item (a memory, a manual page) is not governed here: True."""
+    if route is not None and _local(route):
+        return True
+    if isinstance(item, Page):
+        return _kind_ok(item.meta.get("kind"), item.meta)
+    if isinstance(item, dict):
+        inner = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+        if item.get("local_only") or inner.get("local_only"):
+            return False
+        ref = item.get("ref") or item.get("path")
+        under = next((r for r in (ref, item.get("id")) if isinstance(r, str) and _relative(r)), None)
+        if under is not None and item.get("kind") != HIT_KIND:
+            return cloud_ok(_relative(under))   # any doc under the Stacks folder is a page, whatever its library kind
+        kind = item.get("stack_kind") or inner.get("stack_kind")
+        if item.get("kind") == HIT_KIND:
+            told = _path_kind(ref)
+            if kind is not None and kind != told:
+                return False   # the index's kind and the page's path disagree: stale, fail closed
+            kind = told
+        elif kind is None and item.get("kind") in kinds():
+            kind = item["kind"]
+        elif kind is None:
+            return True
+        if _kind_ok(kind, None):
+            return True
+        cloud = item.get("cloud", inner.get("cloud"))
+        if cloud != CLOUD_ALLOWED or kind not in kinds():
+            return False
+        if ref:
+            return _live(ref, kind)   # re-read at recall: the index's opt-in may be stale
+        return item.get("kind") == kind   # a page's own front matter, handed over by its reader
+    if not isinstance(item, str):
+        return False
+    item = _relative(item) or item
+    if "/" in item or item.endswith(".md") or item.startswith("stack:"):
+        kind = _path_kind(item)
+        if meta is None and kind in kinds() and not _kind_ok(kind, None):
+            try:   # the page's own opt-in (cloud: allowed) lives in its front matter
+                meta = read(item.removeprefix("stack:")).meta
+            except (OSError, Refused, ValueError):
+                return False
+        return _kind_ok(kind, meta)
+    return _kind_ok(item, meta)
 
 
 def _slug_parts(slug):

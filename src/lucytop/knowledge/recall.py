@@ -23,7 +23,13 @@ bounded by it; vector legs that end after it (or wait past it for the engine loc
 the keywords' hits with notice LATE (notice() then says so, per thread).
 Readers never load an embedding model. Everything returned is masked again on the way out.
 
-Hit = {id, kind, ref, title, text, score, why ("meaning"|"keywords"|"both"|"link"), at, hard}."""
+Hit = {id, kind, ref, title, text, score, why ("meaning"|"keywords"|"both"|"link"), at, hard}, plus, from the doc's
+meta, local_only: true for a doc a cloud model may not see and a Stacks page's stack_kind and cloud (plan 42 T3).
+
+The cloud boundary (plan 42 T3) applies here, at recall, never at indexing: recall(local=False), the default, drops
+every hit that knowledge/stacks.py cloud_ok() refuses (a people/ page, a local_only doc, a Stacks hit whose kind can't
+be told), the librarian before its top k and the caller again on the way out, so expansions (one-hop partners, set
+members) are filtered too. Only a caller whose every route is local (llm/gateway.py local_profile) passes local=True."""
 import collections
 import json
 import math
@@ -39,6 +45,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
+import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.bus as lucy_bus
 import lucytop.plane.store as lucy_store
 
@@ -121,7 +128,7 @@ def fts_query(words):
     return " OR ".join('"'+w.replace('"', '""')+'"' for w in words)
 
 
-def request(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False):
+def request(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False, local=False):
     """A checked, masked request dict (ValueError for a malformed one)."""
     if not isinstance(query, str):
         raise ValueError("query must be text")
@@ -141,8 +148,15 @@ def request(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=Fa
         raise ValueError("expand must be 0 or 1")
     if not isinstance(rerank, bool):
         raise ValueError("rerank must be true or false")
+    if not isinstance(local, bool):
+        raise ValueError("local must be true or false")
     return {"query": mask(query[:lucy_config.number("knowledge.query_chars", QUERY_MAX)]), "kinds": kinds, "k": k, "since": None if since is None else float(since),
-            "agent": agent, "expand": expand, "rerank": rerank}
+            "agent": agent, "expand": expand, "rerank": rerank, "local": local}
+
+
+def cloud_safe(hits):
+    """The hits a cloud model may see (knowledge/stacks.py cloud_ok, per hit): the one filter of recall(local=False)."""
+    return [h for h in hits if lucy_stacks.cloud_ok(h)]
 
 
 # ---- search (the librarian, and the keyword-only fallback) ----------------------------------------------------------
@@ -193,13 +207,24 @@ def _chunks(db, ids):
     ids = list(dict.fromkeys(ids))
     for start in range(0, len(ids), 500):
         part = ids[start:start+500]
-        for cid, doc, kind, text, at, hard, importance, archived, ref, title, hash in db.execute(
-                "SELECT c.id, c.doc, c.kind, c.text, c.at, c.hard, c.importance, c.archived, d.ref, d.title, c.hash FROM chunks c "
+        for cid, doc, kind, text, at, hard, importance, archived, ref, title, hash, meta in db.execute(
+                "SELECT c.id, c.doc, c.kind, c.text, c.at, c.hard, c.importance, c.archived, d.ref, d.title, c.hash, d.meta FROM chunks c "
                 f"LEFT JOIN docs d ON d.id=c.doc WHERE c.id IN ({','.join('?'*len(part))})", part):
             found[cid] = {"id": doc, "kind": kind, "ref": ref or doc, "title": title or "", "text": text or "",
                           "at": at or 0, "hard": bool(hard), "importance": float(importance or 0), "archived": bool(archived),
                           "chunk": cid, "eid": engine_id(cid, hash)}
+            meta = _meta(meta)
+            found[cid].update({k: meta[k] for k in ("stack_kind", "cloud") if isinstance(meta.get(k), str)})
+            found[cid]["local_only"] = not lucy_stacks.cloud_ok({**found[cid], "meta": meta})
     return found
+
+
+def _meta(text):
+    try:
+        meta = json.loads(text) if text else {}
+    except ValueError:
+        return {"local_only": True}   # unreadable: fail closed
+    return meta if isinstance(meta, dict) else {"local_only": True}
 
 
 def _half_life(kind):
@@ -217,9 +242,13 @@ def _boost(hit, now):
 def _out(hit, score, why):
     cap = int(setting("hit_chars"))
     text = mask(hit["text"])
-    return {"id": mask(hit["id"]), "kind": mask(hit["kind"] or ""), "ref": mask(hit["ref"] or ""),
-            "title": mask(hit["title"] or ""), "text": text if len(text) <= cap else text[:cap-1]+"…",
-            "score": round(float(score), 6), "why": why, "at": float(hit["at"] or 0), "hard": bool(hit["hard"])}
+    out = {"id": mask(hit["id"]), "kind": mask(hit["kind"] or ""), "ref": mask(hit["ref"] or ""),
+           "title": mask(hit["title"] or ""), "text": text if len(text) <= cap else text[:cap-1]+"…",
+           "score": round(float(score), 6), "why": why, "at": float(hit["at"] or 0), "hard": bool(hit["hard"])}
+    if hit.get("local_only"):
+        out["local_only"] = True
+    out.update({k: mask(hit[k]) for k in ("stack_kind", "cloud") if hit.get(k)})   # what cloud_ok reads again later
+    return out
 
 
 _pool, _pool_lock = None, threading.Lock()
@@ -357,7 +386,7 @@ def _rerank(ranked, found, own, lock, by):
 
 
 def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, now=None, lock=None, touched=None,
-           deadline=None, rerank=False, spaces=None, late=None):
+           deadline=None, rerank=False, spaces=None, late=None, local=False):
     """Hybrid search over the library connection db (see the module doc). embedder/engine None: keywords only.
     spaces: [(name, embedder, engine, wait)] for recall across embedding spaces (meaning()); None means the one pair
     embedder/engine. A skipped space adds "+<space> skipped" to every hit's why. touched (a set) receives the chunk ids
@@ -365,7 +394,7 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
     each hit's own space within knowledge.recall_wait (or deadline, when sooner), after the spaces are fused by rank.
     late (a dict {"by": a time on _clock}; the librarian's answer(), design 37 R2): the keyword leg runs first; when the
     vector legs end after by (or wait past it for the engine lock), they are dropped, the hits are the keywords' alone
-    and late["missed"] is set."""
+    and late["missed"] is set. local False (the default): a hit cloud_ok refuses is dropped before the top k."""
     now = time.time() if now is None else now
     by = _clock()+float(setting("recall_wait"))
     if deadline is not None:
@@ -401,7 +430,7 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
         for key, base in score.items():
             hit = rows.get(key)
             if hit is None or hit.get("archived") or (kinds and hit["kind"] not in kinds) or (
-                    since is not None and float(hit["at"] or 0) < since):
+                    since is not None and float(hit["at"] or 0) < since) or (not local and hit.get("local_only")):
                 continue
             total = base+_boost(hit, now)
             why = ("both" if len(legs[key]) == 2 else next(iter(legs[key])))+"".join(f" +{sp} skipped" for sp in skipped)
@@ -431,6 +460,8 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
         hits = [_out(hit, total, why) for total, hit, why in ranked]
         if expand:
             hits = _expand(hits)
+        if not local:
+            hits = cloud_safe(hits)
     finally:
         db.set_progress_handler(None, 0)
     if touched is not None:
@@ -495,7 +526,7 @@ def fallback(req, wait=None):
         return []
     try:
         return search(db, req["query"], None, None, req["kinds"], req["k"], req["since"], req["expand"],
-                      deadline=time.monotonic()+wait, rerank=req.get("rerank", False))
+                      deadline=time.monotonic()+wait, rerank=req.get("rerank", False), local=req.get("local", False))
     except sqlite3.Error:
         return []
     finally:
@@ -539,17 +570,20 @@ def ask(message, wait, path=None):
         s.close()
 
 
-def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False):
+def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False, local=False):
     """Hits for query (see the module doc), from the librarian within knowledge.recall_wait, else keywords only.
-    rerank: Lucy's and Luke's own recall only (tasks and routing never set it)."""
-    req = request(query, kinds, k, since, agent, expand, rerank)
+    rerank: Lucy's and Luke's own recall only (tasks and routing never set it). local: True only for a caller whose
+    every route is local (gateway.local_profile); else every hit cloud_ok refuses is dropped (the cloud boundary)."""
+    req = request(query, kinds, k, since, agent, expand, rerank, local)
     reply = ask(req, float(setting("recall_wait")))
     hits = reply.get("hits") if reply else None
     if isinstance(hits, list) and all(isinstance(h, dict) for h in hits):
         _state.notice = LATE if reply.get("notice") == LATE else ""
-        return lucy_store.mask(hits)
-    _state.notice = NOTICE
-    return fallback(req)
+        hits = lucy_store.mask(hits)
+    else:
+        _state.notice = NOTICE
+        hits = fallback(req)
+    return hits if local else cloud_safe(hits)
 
 
 def similar(texts, wait):
@@ -580,7 +614,8 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, 
     """The librarian's reply to one request dict (see Server); spaces: as search()."""
     try:
         req = request(message.get("query"), message.get("kinds"), message.get("k", 10), message.get("since"),
-                      message.get("agent"), message.get("expand", 0), message.get("rerank", False))
+                      message.get("agent"), message.get("expand", 0), message.get("rerank", False),
+                      message.get("local", False))
     except (ValueError, AttributeError) as exc:
         return {"error": str(exc)}
     wait = float(setting("recall_deadline"))
@@ -589,7 +624,8 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, 
     db = open_library(path, float(setting("fallback_wait")))
     try:
         hits = search(db, req["query"], embedder, engine, req["kinds"], req["k"], req["since"], req["expand"], lock=lock,
-                      touched=touched, rerank=req["rerank"], spaces=spaces, deadline=time.monotonic()+wait, late=late)
+                      touched=touched, rerank=req["rerank"], spaces=spaces, deadline=time.monotonic()+wait, late=late,
+                      local=req["local"])
     finally:
         db.close()
     LATENCIES.append((time.time(), round((time.monotonic()-began)*1000, 1)))
