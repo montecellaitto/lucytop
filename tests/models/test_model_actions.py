@@ -275,14 +275,15 @@ def test_stop_refuses_a_wrong_port(fake, db, live_proc):
         model_actions.heavy("stop", "ollama", None, "lucy")
 
 
-def test_defaults_are_drafts(fake, db):
-    draft = model_actions.defaults("ollama", "llama3", {"num_ctx": 8192, "keep_alive": "30m"})
-    assert draft.kind == "setting" and draft.target == "lucytop.yaml:models.defaults"
-    assert "ollama · llama3" in draft.text and "num_ctx=8192" in draft.text
-    assert lucy_config.get("models.defaults") == {}
+def test_defaults_are_validated_drafts(fake, db):
+    """Saved defaults are propose() drafts of models.defaults, checked like a load's options (seam 4 M4)."""
+    import lucytop.lucy.drafts as lucy_drafts
+    draft = lucy_drafts.create("setting", "lucytop.yaml:models.defaults", "ollama · llama3: num_ctx=8192 keep_alive=30m", "why")
+    assert draft.kind == "setting" and lucy_config.get("models.defaults") == {}
     assert [a.kind for a in actions.listing(db)] == ["draft"]
-    with pytest.raises(ValueError):
-        model_actions.defaults("ollama", "llama3", {"seed": 1})
+    for bad in ("ollama · llama3: num_ctx=abc", "ollama · llama3: seed=1", "llama3: num_ctx=1", "ollama · llama3: fast"):
+        with pytest.raises(ValueError):
+            lucy_drafts.create("setting", "lucytop.yaml:models.defaults", bad, "why")
 
 
 def test_saved_defaults_apply_to_a_load(fake, db, settings):

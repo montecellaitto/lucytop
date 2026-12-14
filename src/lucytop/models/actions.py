@@ -350,17 +350,3 @@ def carry(db, a, stop=None) -> tuple:
     lucy_journal.record_now(db, "task", "action", _text(f"{verb} {model or ''} on {server}: {out}".replace("  ", " ")),
                             refs={"action": a.id})
     return True, _text(out)
-
-
-def defaults(server, model, opts):
-    """A saved default for a model is a propose() draft of models.defaults (key "<server> · <model>", value
-    "num_ctx=8192 keep_alive=30m"); nothing applies until the owner approves it. Returns the draft."""
-    import yaml
-    import lucytop.lucy.drafts as lucy_drafts
-    opts = servers.check_opts(opts)
-    if not opts:
-        raise ValueError("no options to save")
-    current = dict(lucy_config.get("models.defaults") or {})
-    current[f"{server} · {model}"] = " ".join(f"{k}={opts[k]}" for k in servers.OPTS if k in opts)
-    return lucy_drafts.create("setting", "lucytop.yaml:models.defaults", yaml.safe_dump(current, allow_unicode=True, sort_keys=True).strip(),
-                              f"saved defaults for {model} on {server}")

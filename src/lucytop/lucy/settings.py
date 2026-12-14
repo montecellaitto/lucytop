@@ -64,11 +64,33 @@ def entries():
     return rows
 
 
+def _model_defaults(value):
+    """models.defaults: each "<server> · <model>" value must parse into load options check_opts accepts, so a saved
+    default can never make every later load of that model fail."""
+    import lucytop.models.actions as lucy_model_actions
+    import lucytop.models.servers as lucy_models
+    for name, text in value.items():
+        if " · " not in str(name):
+            raise ValueError(f"{name}: a key is \"<server> · <model>\"")
+        opts = lucy_model_actions.parse_defaults(text)
+        if not opts or len(opts) != len(str(text).split()):
+            raise ValueError(f"{name}: options are key=value words (num_ctx=8192 keep_alive=30m)")
+        try:
+            lucy_models.check_opts(opts)
+        except ValueError as exc:
+            raise ValueError(f"{name}: {exc}") from None
+    return value
+
+
+CHECKS = {"lucytop.yaml:models.defaults": _model_defaults}   # values the schema type alone cannot check
+
+
 def validate(key, value):
     entry = spec(key)
     if entry is None:
         raise ValueError("not editable")
-    return lucy_config.validate_value(entry, value)
+    value = lucy_config.validate_value(entry, value)
+    return CHECKS[key](value) if key in CHECKS else value
 
 
 def _write(path, text):
@@ -334,7 +356,7 @@ def check_file(name, text):
             errors.append(f"{dotted}: {_why_locked(key)}")
             continue
         try:
-            value = lucy_config.validate_value(entry, got[dotted])
+            value = validate(key, got[dotted])
         except ValueError as exc:
             errors.append(f"{dotted}: {exc}")
             continue
