@@ -34,6 +34,42 @@ Names follow design 12.
 
 **Execution corrections:** none yet. Corrections found during the build go here and win over the task bodies.
 
+## Consolidated revision for Beta 2 (Dec 14; binding; this section wins over the amendment text below where they differ)
+
+The owner's Beta 2 scope is closed. Anything new goes to Beta 3 unless the owner places it. The amendments below stay as the record of why. **Superseded:** "memories and pages point to each other" and "the librarian auto-links" are both replaced by "links are weak". Other amendments are folded in as listed here.
+
+Rules on every task:
+- **Safety fence:** every page is data, fenced with its author. `instructions/` is owner-only. Autonomous writes are attributed and hypothesis-only. Voice-authored pages get no ranking boost. F12 stops autonomous writes and nudges.
+- **No logs in Stacks.**
+- **Fixed truths are owner-only.**
+- **Decay reuses the existing mechanisms.** A bespoke decay, score or lifecycle is a review failure.
+- **Every UI region is in click_map.**
+- **Test budget:** parametrized cases, no wording tests.
+
+| Task | Set | Final scope (amendments folded in) | Tests |
+|---|---|---|---|
+| T1 Stacks core ✓ | 0 | Pages, front matter, confined paths, masking, archive, log-like refusal. Kinds: books, journals, sets, concepts. Stable page `id`. Text references `[[memory:<id>]]`/`[[stack:<id>]]`. `sets/` members with the cycle refusal, failing closed at `stacks.sets.max_depth`. `fixed: true` and ```fixed are owner-only, with the `fixed_spans()` helper. | 4 |
+| T2 Versions in git | 1 | As planned, plus folder adoption (the `.lucytop-stacks` marker; a non-empty folder is refused). | 3 |
+| T3 Cloud boundary | 1 | As planned. It is applied at recall to `people/` hits, one-hop partners and set members (never at indexing). | 3 |
+| T7 Initiative core | 1 | As planned. `initiative.CAPS` ≥ the schema maxima; the 30 s `quiet_seconds` floor is in code. | 4 |
+| T4a Index and recall | 2 | Every page kind and every memory (seed, gist, auto, owner, voice; pinned or not) goes into chunks, `fast` (plus `long` by route, never mixed) and FTS. Re-embedding is coalesced on `stack.write`, by hash; the mtime sweep is the backstop. Archived items are ranked down and never dropped. One fused, labelled recall, with the keyword fallback. A narrow guard exception lets the librarian read the Stacks folder. Page nodes in the mind use the existing edge decay. Fixed statements are owner facts, hard (no decay); a collector contradiction opens one deduplicated Decision. | 4 |
+| T5 `stack_*` tools | 2 | As planned. `author` comes from the calling voice (`LUCY_PANE`), never an argument. `people/` is append-only for voices, and `link` there is gated. `stack_edit` follows the cohere rules. Voices make sets and concepts through `stack_write`. Voice writes are journaled and published as bus acts. `writes_per_hour` is enforced. | 4 |
+| T4b References and sets | 3 | References are parsed into the mind's mention edges; similarity edges are the semantic links; no link table. Sets resolve into `part_of` statements (hypotheses unless the owner made the set) for `in`/`part_of`/`any`/`all`/`count`. Recall expands one hop and one set level, bounded by `recall.link_max`/`set_max`, below direct hits. The grammar gets `like` (role `because`) and `example_of`, always hypotheses. "Referenced by" and "In sets" are computed at display time. | 2 |
+| T6 Pages in each turn | 3 | As planned, through the attention assembly (bounded, fenced, attributed). | 2 |
+| T8 Initiative turns enforced | 3 | As planned. Per-task review. | 4 |
+| T12 Seeds | 3 | The book `books/how-our-mind-works`, with its core model in fixed blocks. 5–8 pinned owner seed memories with provenance. `people/owner.md` (`cloud: allowed` off). `lucy.md`/`luke.md` point to the book, and the prompt golden is re-recorded. Idempotent; never overwrites an edit. | 3 |
+| T9 Dreaming tidy | 4 | The `stacks_gist` step (mind → memory). **cohere:** direct to non-owner pages with a one-key revert; owner pages and `instructions/` get a draft; `people/` loopback only; shrink and anti-thrash guards; fixed bytes stay identical. **Concepts** via the existing reflect/labels steps. Set proposals are drafts only. Per-task review (a model write that applies itself). | 4 |
+| T10 Control and CLI | 5 | Section 9 (`ui/sections` widened to 0–9), the Initiative row, cohere revert, a make-set key, fixed text shown, computed "Referenced by"/"In sets", every region clickable. No link keys. | 2 |
+| T11 Invariant, audit, docs | 6 | I22 (with "collector never writes memories, Stacks or the stream"); the three `--audit` Stacks checks (`audit_people_to_cloud`, `audit_instruction_writes`, `audit_level_changes`); docs; the live check on scratch. | 1 |
+
+**Test cap: 40** (T1 has used 4).
+
+**Order:** Set 1 {T2, T3, T7} → Set 2 {T4a, T5} → Set 3 {T4b, T6, T8, T12} → T9 → T10 → T11. Within a set, tasks run in parallel worktrees; their files are disjoint, otherwise they run one after another.
+
+**Per-task review:** T2, T3, T7, T8 and T9. The rest are reviewed at set merge.
+
+**Handled outside plan 42:** per-voice streams and the librarian's Bus summaries are feature/mind2. The attention view, the clickable graph and the steering keys are plan 44.
+
 ## Global Constraints
 
 - **Tunables in config:**
@@ -596,3 +632,86 @@ This adds no new mechanism. Every new Stacks piece uses the existing decay and r
 - **Pages themselves never decay.** The library stays the library; only a page's presence in the mind fades.
 
 Review rule for every task in plans 42 and 44: a bespoke decay, score or lifecycle where an existing one fits is a review failure and gets cut.
+
+## Amendment: pages are dynamic, the `cohere` pass (Dec 14, owner; quote in 23)
+
+This goes into T9 as one more dream step. It reuses the step loop, the novelty gate, the gateway (tier per design 38), stackgit and narration.
+
+- **Which pages:** a page qualifies when its related items changed since its last revision. Related items are:
+  - reference and mention edges;
+  - strong similarity edges;
+  - recent attention;
+  - gist memories;
+  - trusted facts on the page's subject.
+
+  The pass is novelty-gated (nothing new means no model call), idle-gated and paused by F12. It has a per-day budget, `stacks.cohere.*`.
+- **The model call:** one call gets the page and the related excerpts, fenced as data. It returns the revised page:
+  - new information is integrated;
+  - irrelevant or contradicted text is removed;
+  - references are kept unless their target is irrelevant;
+  - statements stay hypotheses;
+  - trusted facts win: a contradicted claim is updated or marked "(contradicted by <fact>)".
+- **Applying the revision:**
+  - **Non-owner pages** (authored by lucy, luke or the librarian): one commit, author librarian. A diff summary goes on the bus as an act. It is journaled, and one key in Control reverts it.
+  - **Owner-authored pages and `instructions/`:** a draft Decision, never applied directly.
+  - **`people/` bodies:** a loopback model only. Without one, the page is skipped.
+  - Removed text survives in git history only.
+- **Voices:** they can do the same explicitly through `stack_edit`, under the same rules.
+- **Guards:**
+  - id, kind and author are never dropped;
+  - a page that would shrink by more than `stacks.cohere.max_shrink` (0.5) becomes a draft instead;
+  - a page revised within `stacks.cohere.min_interval` is skipped (anti-thrash).
+- **Review:** T9 now gets a per-task review. It is a model write that applies itself to non-owner pages, so it is listed in the Beta 2 security summary.
+- **Tests:** one parametrized T9 test covers:
+  - a novel related memory leads to one revision;
+  - nothing new means no call;
+  - an owner page becomes a draft;
+  - a big shrink becomes a draft;
+  - `people/` with no local model is skipped;
+  - revert restores the exact prior text.
+
+## Amendment: concepts, analogies and examples (Dec 14, owner: "luke and lucy can also work to abstract concepts and make memories and stack and use simily and analogies or examples")
+
+This goes into T9 and reuses what exists.
+
+- **The `concepts/` kind:** added to `stacks.kinds`. A concept page has:
+  - a short definition;
+  - **Examples**, citing real items by reference: memories, pages and facts;
+  - **Analogies** ("X is like Y because …");
+  - **Counter-examples**, when known;
+  - a ```statements block.
+- **Grammar:** two relations, `like` (role `because`) and `example_of`, added the same way as the core relations. They are always hypotheses, never `may_act`, and `facts.py` exempts nothing.
+- **Who makes concepts:**
+  - voices, explicitly, through `stack_write`;
+  - dreaming's existing reflect/labels steps (plan 35), which now write or revise a concept page citing the same existing ids. The reflect prompt gets one short instruction: include examples and an analogy.
+
+  There is no new task or process.
+- **Memory:** a concept's gist goes through the normal gist and gate path.
+- **Mind:** `like` and `example_of` are soft edges with the existing decay. In the graph they are dashed, and a click shows the word (plan 44 T7).
+- **Cohere** treats concept pages like any non-owner page.
+- **Tests:** two cases in T9's parametrized test:
+  - a reflect run yields a concept page whose examples resolve to real ids;
+  - an analogy is a hypothesis.
+
+## Amendment: fixed hard truths (Dec 14, owner: "but some parts of stack docs are statics hard truths")
+
+- **T1: marking and the owner-only rule.**
+  - A whole page is marked with front matter `fixed: true`, which joins OWNER_FIELDS. A block is marked with a ```fixed fence.
+  - Only an owner write may add, change or remove fixed text or the flag.
+  - A non-owner write that alters fixed text, or adds a fixed fence or flag, is refused with the proposal route offered (a draft Decision).
+- **Binding: who counts as the owner.** A write's `author` is never taken from a tool argument.
+  - The MCP tools (T5) set it from the calling voice's identity (`LUCY_PANE`).
+  - Only owner doors (CLI, Control, an approved draft) write as owner.
+  - T5 tests this.
+- **T4: hard truths in the mind.**
+  - Statements inside owner-fixed text are owner facts, `may_act` under the grammar's owner rule.
+  - They are hard in the mind: no decay, like pinned memories.
+  - A trusted collector fact that contradicts a fixed statement changes nothing. It opens one deduplicated Decision ("fixed truth X vs observed Y").
+- **T9: cohere never edits inside fixed text.**
+  - Before applying a revision, it checks that the fixed bytes are identical and that no fixed statement is contradicted. Otherwise the revision is dropped and noted.
+- **T12:** the seed book's core model ships as fixed blocks.
+- **Tests:** each is a case inside the owning task's parametrized test:
+  - a non-owner write touching fixed text is refused (T1);
+  - a tool cannot claim the owner as author (T5);
+  - cohere keeps fixed bytes identical (T9);
+  - a fixed statement is `may_act` and hard, and a collector contradiction opens one Decision (T4).
