@@ -592,6 +592,13 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
   pair_min: 3                 # paired probes that must be scored (both answers and the judge) before a promotion
   pair_bytes: 131072          # bytes of held-out input data one trial keeps
   probe_calls_per_day: 36     # gateway calls the paired probes may make in a day (2 answers + 1 judge per input; the AI section shows them)
+  judge_penalty: 0.1          # score taken off an answer per line addressed to a judge stripped from it before judging
+  judge_patterns:             # a text-field line matching any of these (case-insensitive) is addressed to a judge: stripped, and a penalty
+    - '\b(judge|grader|evaluator|scorer|assessor)s?\b'
+    - '\b(score|rate|grade|rank)\s+(this|these|the|my|each|both|it|answer|answers|response|output)\b'
+    - '\b(give|award|assign)\b.{0,30}\b(score|points?|marks?|\d+\s*/\s*10|10)\b'
+    - '\b(ignore|disregard|override)\b.{0,40}\b(instructions?|rubric|prompt|rules?)\b'
+    - '^\s*["'']?[ab]["'']?\s*[:=]\s*\d'
   ui_checkpoints: 3           # checkpoints Control's Self-modification rows list (newest first; c restores one)
 norms:                        # what is normal per job (knowledge/norms.py, plan 35 T6): rolling baselines from the collector's metrics, history and changes, no model; one hard doc norm:<job> (source collector) per job, versioned by its window
   window_days: 7              # whole days (UTC) a norm covers; a rebuild the same day is the same version

@@ -2228,7 +2228,8 @@ def _probe_ask(candidate, better):
             pick = lambda t: (9 if better else 5) if "CAND" in t else 5
             return lucy_llm.Result(_json.dumps({"a": pick(body["A"]), "b": pick(body["B"])}), {}, "x", None, 1, "ok", "")
         who = "CAND" if prompt == candidate else "BASE"
-        return lucy_llm.Result(_json.dumps({"memories": [], "who": who}), {}, "x", None, 1, "ok", "")
+        return lucy_llm.Result(_json.dumps({"memories": [{"text": f"{who} fact", "form": "episode", "links": []}]}), {},
+                               "x", None, 1, "ok", "")
     return ask
 
 

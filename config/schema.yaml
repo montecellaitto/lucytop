@@ -508,4 +508,6 @@
 "lucytop.yaml:selfmod.pair_min": {"type": "int", "min": 1, "max": 50, "desc": "Scored paired probes a promotion needs", "apply": "live"}
 "lucytop.yaml:selfmod.pair_bytes": {"type": "int", "min": 1024, "max": 1048576, "desc": "Bytes of held-out input data one trial keeps", "apply": "live"}
 "lucytop.yaml:selfmod.probe_calls_per_day": {"type": "int", "min": 0, "max": 1000, "desc": "Gateway calls the paired probes may make in a day", "apply": "live"}
+"lucytop.yaml:selfmod.judge_penalty": {"type": "float", "min": 0, "max": 1, "desc": "Score taken off a paired-probe answer per line addressed to a judge", "apply": "live"}
+"lucytop.yaml:selfmod.judge_patterns": {"type": "strlist", "max_length": 40, "desc": "Regexes of text lines addressed to a judge, stripped before judging (each a penalty)", "apply": "live"}
 "lucytop.yaml:selfmod.ui_checkpoints": {"type": "int", "min": 0, "max": 50, "desc": "Checkpoints listed under Control's Self-modification row", "apply": "live"}
