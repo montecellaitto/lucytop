@@ -1,0 +1,321 @@
+"""Fluid memories (plan 29 Task 8, design 26 §4.5 and §6a.2-6a.5): the owner's remember writes directly; experience
+items are candidates by RAG novelty (few similar soft items, far from every cluster centroid) or reinforce the nearest
+memory; a model's proposal is a draft that becomes a memory only through an owner door (actions); asks are capped.
+Scratch HOME store and a FakeEmbedder over a NumpyEngine; tasks run through a scripted gateway (no provider)."""
+import json
+import math
+import time
+
+import pytest
+
+import lucytop.core.config as lucy_config
+import lucytop.llm.gateway as lucy_llm
+import lucytop.plane.actions as actions
+import lucytop.plane.store as lucy_store
+import lucytop.plane.tasks as tasks
+from lucytop.knowledge import memory
+from lucytop.knowledge.engine import NumpyEngine
+
+SECRET = "ghp_" + "a"*36
+BASE = "nginx restarts after the config reload fails on port 443 every morning"
+
+
+@pytest.fixture
+def db():
+    with lucy_store.connect() as db:
+        yield db
+
+
+@pytest.fixture
+def engine(fake_embedder):
+    return NumpyEngine(fake_embedder.model, fake_embedder.dim)
+
+
+def item(engine, emb, id, text, kind="journal", hard=False, at=None, **more):
+    """Embed one experience item into the engine (as the librarian does) and return it as candidate() takes it."""
+    at = time.time() if at is None else at
+    vec = emb.embed([text])[0]
+    engine.add([id], vec[None, :], [{"kind": kind, "at": at, "hard": hard}])
+    return {"id": id, "kind": kind, "text": text, "vec": vec, "hard": hard, "at": at, "ref": f"journal:{id}", **more}
+
+
+def variant(i):
+    words = BASE.split()
+    words[(i*3) % len(words)] = f"variant{i}"
+    return " ".join(words)
+
+
+def distinct(i):
+    return " ".join(f"w{i}x{j}" for j in range(8))
+
+
+def runs(db, name):
+    return [r for r in tasks.runs(db, name)]
+
+
+class Call:
+    def __init__(self, result):
+        self.result = result
+
+    def poll(self):
+        return self.result
+
+    def cancel(self):
+        pass
+
+
+@pytest.fixture
+def gateway(monkeypatch):
+    """The task runner with the shipped tasks.yaml and a scripted gateway that records each call in llm_calls (so the
+    daily budget counts it). gateway.answer(body) sets what every call returns."""
+    calls, answer = [], [{"memories": []}]
+
+    def start(d, run, prompt, payload):
+        calls.append({"run": run, "name": d["profile"], "payload": json.loads(payload)})
+        with lucy_store.connect() as db, db:
+            db.execute("INSERT INTO llm_calls(at,role,provider,in_bytes,outcome,task) VALUES(?,?,?,?,?,?)",
+                       (time.time(), "background", "claude", len(payload), "ok", run))
+        return Call(lucy_llm.Result(json.dumps(answer[0]), {"in_bytes": len(payload), "out_bytes": 10, "truncated": False},
+                                    "claude", None, 5, "ok", ""))
+    monkeypatch.setattr(tasks, "_start", start)
+    runner = tasks.Runner("h")
+    runner.calls, runner.answer = calls, lambda body: answer.__setitem__(0, body)
+    return runner
+
+
+def test_remember_direct_write_embedded_later(db, engine, fake_embedder):
+    mid = memory.remember("the owner prefers dark mode in every app", source="owner")
+    row = memory.get(db, mid)
+    assert row["text"] == "the owner prefers dark mode in every app" and row["status"] == "active"
+    assert row["form"] == "episode" and row["explicit"] == 1 and row["hard"] == 0 and row["sources"] == ["owner"]
+    assert tuple(db.execute("SELECT kind, source FROM journal WHERE text LIKE '%dark mode%'").fetchone()) == ("finding", "user")
+    assert "memory:"+mid not in engine.ids()          # written at once, embedded by the librarian on its next pass
+    assert memory.index(db, engine, fake_embedder) == 1
+    assert "memory:"+mid in engine.ids() and engine.meta("memory:"+mid)["kind"] == "memory"
+    assert memory.index(db, engine, fake_embedder) == 0
+    assert memory.clusters(db)                         # it joined (started) a cluster
+
+
+def test_remember_masks_secrets_and_checks_its_input(db):
+    mid = memory.remember(f"deploy with token={SECRET}", form="relation", pinned=True)
+    row = memory.get(db, mid)
+    assert SECRET not in json.dumps(row) and row["pinned"] == 1 and row["form"] == "relation"
+    assert SECRET not in json.dumps([list(r) for r in db.execute("SELECT * FROM journal")])
+    with pytest.raises(ValueError):
+        memory.remember("x", form="poem")
+    with pytest.raises(ValueError):
+        memory.remember("   ")
+
+
+def test_forget_archives_never_deletes(db, engine, fake_embedder):
+    mid = memory.remember("the backup disk is called Ark")
+    memory.index(db, engine, fake_embedder)
+    memory.forget(mid)
+    row = memory.get(db, mid)
+    assert row["status"] == "archived" and row["text"] == "the backup disk is called Ark"
+    assert db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 1
+    memory.index(db, engine, fake_embedder)
+    assert "memory:"+mid not in engine.ids()           # archived memories are not candidates' neighbours any more
+    with pytest.raises(ValueError):
+        memory.forget("m:nope")
+
+
+def test_decay_at_read_time_pinned_and_hard_never(db):
+    now = time.time()
+    a, b = memory.remember("fades"), memory.remember("stays", pinned=True)
+    with db:
+        db.execute("UPDATE memories SET explicit=0, half_life=10, last_used=? WHERE id IN (?,?)", (now-10*86400, a, b))
+    assert memory.strength(memory.get(db, a), now) == pytest.approx(0.5, rel=1e-3)
+    assert memory.strength(memory.get(db, b), now) == pytest.approx(1.0)
+    memory.pin(a)
+    assert memory.strength(memory.get(db, a), now) == pytest.approx(1.0)
+
+
+def test_novel_item_queues_propose(db, engine, fake_embedder):
+    it = item(engine, fake_embedder, "j1", f"the owner moved the photo library to the external disk token={SECRET}")
+    assert memory.candidate(it, db=db, engine=engine) == "novel"
+    (run,) = runs(db, "memory_propose")
+    assert run["state"] == "queued"
+    payload = json.loads(db.execute("SELECT payload FROM events WHERE topic='memory.novel'").fetchone()[0])
+    assert "photo library" in payload["text"] and SECRET not in json.dumps(payload) and payload["ref"] == "journal:j1"
+    assert db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 0   # nothing written by the candidate itself
+    it2 = item(engine, fake_embedder, "j2", distinct(2))
+    assert memory.candidate(it2, db=db, engine=engine) == "novel"
+    assert len(runs(db, "memory_propose")) == 1            # coalesced into the queued run (both items are its input)
+
+
+def test_model_proposal_becomes_memory_only_on_owner_approval(db, engine, fake_embedder, gateway):
+    keep = memory.remember("the photo library lives on the Ark disk")
+    it = item(engine, fake_embedder, "j1", "the owner moved the photo library to the external disk")
+    memory.candidate(it, db=db, engine=engine)
+    gateway.answer({"memories": [{"text": f"Photos moved to the external disk token={SECRET}", "form": "episode",
+                                  "links": [{"kind": "supports", "to": keep}, {"kind": "about", "to": "m:none"}]}]})
+    gateway.step(db)
+    gateway.step(db)
+    assert gateway.calls and "photo library" in json.dumps(gateway.calls[0]["payload"])
+    assert runs(db, "memory_propose")[0]["state"] == "done"
+    assert db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 1    # a model's text is a draft, not a memory
+    (a,) = actions.listing(db, kinds=("memory",))
+    assert a.state == "proposed" and SECRET not in json.dumps(a.payload)
+    with pytest.raises(ValueError):
+        actions.decide(db, a.id, "approve", "task")       # only an owner door decides
+    actions.decide(db, a.id, "approve", "control")
+    new = [r for r in memory.listing(db) if r["id"] != keep]
+    assert len(new) == 1 and new[0]["text"].startswith("Photos moved") and new[0]["explicit"] == 0
+    assert "task:memory_propose" in new[0]["sources"] and "journal:j1" in new[0]["sources"]
+    assert [(l["dst"], l["kind"]) for l in memory.links(db, new[0]["id"])] == [(keep, "supports")]   # unknown target dropped
+
+
+def test_rejected_proposal_writes_nothing(db, engine, fake_embedder, gateway):
+    memory.candidate(item(engine, fake_embedder, "j1", distinct(1)), db=db, engine=engine)
+    gateway.answer({"memories": [{"text": "something new", "form": "episode", "links": []}]})
+    gateway.step(db)
+    gateway.step(db)
+    (a,) = actions.listing(db, kinds=("memory",))
+    actions.decide(db, a.id, "reject", "control")
+    assert db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 0
+
+
+def test_similar_item_reinforces(db, engine, fake_embedder):
+    mid = memory.remember(BASE)
+    with db:
+        db.execute("UPDATE memories SET strength=0.5 WHERE id=?", (mid,))
+    memory.index(db, engine, fake_embedder)
+    for i in range(3):
+        item(engine, fake_embedder, f"s{i}", variant(i))
+    it = item(engine, fake_embedder, "j9", variant(7))
+    assert memory.candidate(it, db=db, engine=engine) == "reinforced"
+    row = memory.get(db, mid)
+    assert row["uses"] == 1 and row["strength"] > 0.5 and "journal:j9" in row["sources"]
+    assert not runs(db, "memory_propose")
+
+
+def test_close_to_a_memory_is_not_novel_even_without_neighbours(db, engine, fake_embedder):
+    mid = memory.remember(BASE)
+    memory.index(db, engine, fake_embedder)
+    assert memory.candidate(item(engine, fake_embedder, "j1", variant(1)), db=db, engine=engine) == "reinforced"
+    assert memory.get(db, mid)["uses"] == 1 and not runs(db, "memory_propose")
+
+
+def test_hard_items_never_candidates(db, engine, fake_embedder):
+    mid = memory.remember(BASE)
+    memory.index(db, engine, fake_embedder)
+    for text in (distinct(1), variant(1), "from now on always use zsh"):
+        assert memory.candidate(item(engine, fake_embedder, text[:8], text, kind="manual", hard=True), db=db,
+                                engine=engine) is None
+    assert not runs(db, "memory_propose") and memory.get(db, mid)["uses"] == 0
+    assert db.execute("SELECT COUNT(*) FROM memory_asks").fetchone()[0] == 0
+
+
+def test_novelty_budget_on_empty_store(db, engine, fake_embedder, gateway):
+    """The first days: everything is novel. memory_propose stays within its daily budget and records skipped: budget
+    once; the rest of the day's novel items wait in one queued run at most (nothing floods)."""
+    budget = tasks.definitions()["memory_propose"]["budget"]["calls_per_day"]
+    gateway.answer({"memories": []})
+    for i in range(budget+10):
+        assert memory.candidate(item(engine, fake_embedder, f"n{i}", distinct(i)), db=db, engine=engine) == "novel"
+        gateway.step(db)
+        gateway.step(db)
+    assert len(gateway.calls) == budget
+    got = [(r["state"], r["error"]) for r in runs(db, "memory_propose")]
+    assert got.count(("skipped", "budget")) == 1 and sum(s == "queued" for s, _ in got) <= 1
+
+
+def test_ask_on_preference_pattern(db, engine, fake_embedder):
+    now = time.time()
+    it = item(engine, fake_embedder, "p1", f"from now on use zsh for every script token={SECRET}", voice="lazy")
+    assert memory.candidate(it, db=db, engine=engine, now=now) == "asked"
+    (ask,) = memory.asks(db)
+    assert ask["voice"] == "lazy" and "zsh" in ask["text"] and SECRET not in ask["text"]
+    assert ask["expires"] == pytest.approx(now+lucy_config.get("memory.ask_ttl_hours")*3600)
+    assert not runs(db, "memory_propose")                 # asked instead of recorded silently
+    for i in range(5):                                     # capped per day
+        memory.candidate(item(engine, fake_embedder, f"p{i+2}", f"I prefer tabs {distinct(i)}"), db=db, engine=engine,
+                         now=now)
+    assert len(memory.asks(db)) == lucy_config.get("memory.asks_per_day")
+    memory.dismiss_ask(ask["id"])
+    mid = memory.remember("uses zsh for scripts", ask=memory.asks(db)[0]["id"])
+    states = sorted(r[0] for r in db.execute("SELECT state FROM memory_asks"))
+    assert states.count("dismissed") == 1 and states.count("answered") == 1 and memory.get(db, mid)
+
+
+def test_ask_on_unverified_action_and_on_correction(db, engine, fake_embedder):
+    now = time.time()
+    act = item(engine, fake_embedder, "a1", "restarted the colima daemon to free memory", action=True)
+    assert memory.candidate(act, db=db, engine=engine, now=now) == "asked"   # novel action, no effect seen
+    with db:
+        db.execute("INSERT INTO changes VALUES('h','workloads',?,'changed','colima','up','restarted')", (now+5,))
+    act2 = item(engine, fake_embedder, "a2", "restarted the colima daemon again to free memory", action=True, at=now)
+    assert memory.candidate(act2, db=db, engine=engine, now=now+60) == "novel"   # effect verified: recorded
+    memory.remember(BASE)
+    memory.index(db, engine, fake_embedder)
+    fix = item(engine, fake_embedder, "c1", "actually " + variant(2))
+    assert memory.candidate(fix, db=db, engine=engine, now=now) == "asked"
+    assert len(memory.asks(db)) == 2
+
+
+def test_links_followed_by_recall_expand(db):
+    """recall(expand=1) follows memory_links one hop through memory.expand (Task 7 calls it); archived ends and
+    two-hop neighbours are not followed."""
+    a, b, c, d = (memory.remember(t) for t in ("docker network setup", "bridge net 172.18", "dns via colima", "old vpn"))
+    memory.link(a, b, "part_of", roles=f"{{in: docker}} token={SECRET}")
+    memory.link(b, c, "follows")
+    memory.link(a, d, "about")
+    memory.forget(d)
+    hits = memory.expand(db, [{"id": "memory:"+a, "kind": "memory", "score": 0.9}])
+    assert [h["id"] for h in hits] == ["memory:"+a, "memory:"+b]
+    assert hits[1]["why"] == "link" and hits[1]["text"] == "bridge net 172.18" and hits[1]["score"] < 0.9
+    (l,) = memory.links(db, a, active=False)[:1]
+    assert l["roles"].startswith("{in: docker}") and SECRET not in l["roles"]
+    with pytest.raises(ValueError):
+        memory.link(a, b, "likes")
+    with pytest.raises(ValueError):
+        memory.link(a, "m:nope", "about")
+    assert memory.expand(db, [{"id": "chunk:1", "kind": "manual", "score": 1}]) == [{"id": "chunk:1", "kind": "manual", "score": 1}]
+
+
+def test_leader_clustering_joins_close_memories(db, engine, fake_embedder):
+    a, b, c = memory.remember(BASE), memory.remember(variant(1)), memory.remember(distinct(1))
+    memory.index(db, engine, fake_embedder)
+    groups = sorted(sorted(g["members"]) for g in memory.clusters(db).values())
+    assert sorted([a, b]) in groups and [c] in groups
+
+
+def test_memory_tunables_are_in_schema_and_readme():
+    schema = lucy_config.schema()
+    readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
+    for key, value in lucy_config.get("memory").items():
+        entry = schema[f"lucytop.yaml:memory.{key}"]
+        assert lucy_config.validate_value(entry, value) == value, key
+        assert f"`{key}`" in readme, key
+    assert math.isclose(lucy_config.get("memory.novel"), 0.72) and lucy_config.get("memory.novel_min_neighbours") == 3
+
+
+def test_novel_event_fits_the_event_cap_with_every_key(db, engine, fake_embedder):
+    """Review I2: a maximal item (item_chars of non-ASCII text) with context_memories long near memories still publishes
+    a whole {id, kind, ref, text, at, near} object under collector.event_bytes, and the model gets those keys."""
+    for i in range(lucy_config.get("memory.context_memories")):
+        memory.remember(" ".join(f"m{i}w{j}" for j in range(240))[:1200])
+    memory.index(db, engine, fake_embedder)
+    text = " ".join(f"ünï{j}çødé" for j in range(400))[:lucy_config.get("memory.item_chars")]
+    assert len(text) == lucy_config.get("memory.item_chars")
+    assert memory.candidate(item(engine, fake_embedder, "big", text, ref="journal:big"), db=db, engine=engine) == "novel"
+    raw = db.execute("SELECT payload FROM events WHERE topic='memory.novel'").fetchone()[0]
+    assert len(raw.encode()) <= lucy_config.get("collector.event_bytes")
+    payload = json.loads(raw)
+    assert set(payload) == {"id", "kind", "ref", "text", "at", "near"} and payload["ref"] == "journal:big"
+    assert payload["text"] and text.startswith(payload["text"]) and all(set(n) == {"id", "text"} for n in payload["near"])
+    (run,) = runs(db, "memory_propose")
+    (got,) = tasks._input(db, run["input"])["input"]
+    assert set(got) == {"id", "kind", "ref", "text", "at", "near"}
+
+
+def test_memory_actions_only_at_owner_doors_never_through_lucy(db):
+    """Review I3: like commands, a memory proposal is never approved through Lucy's approve (door lucy-prompt)."""
+    a = actions.propose(db, "memory", "remember: x", "safe", "task:memory_propose",
+                        {"op": "add", "text": "model-written text", "form": "episode", "links": [], "sources": []})
+    with pytest.raises(ValueError, match="approve memories in Lucy Control"):
+        actions.decide(db, a, "approve", "lucy-prompt")
+    assert actions.get(db, a).state == "proposed" and db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 0
+    actions.decide(db, a, "approve", "lazy")                 # an owner door
+    assert db.execute("SELECT text FROM memories").fetchone()[0] == "model-written text"

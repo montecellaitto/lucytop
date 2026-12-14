@@ -117,6 +117,11 @@ class NumpyEngine:
         return {"kind": names.get(int(self._kind[row]), ""), "at": float(self._at[row]),
                 "archived": bool(self._archived[row]), "hard": bool(self._hard[row])}
 
+    def vector(self, id):
+        """A copy of id's stored unit row, or None when it is not here (memory clusters read their members' rows)."""
+        row = self._row.get(str(id))
+        return None if row is None else self._vecs[row].copy()
+
     def mask(self, filters):
         """Compile a filter dict to one boolean array over the rows: `kinds` (any of), `since` (at >= since),
         `archived` and `hard` (equal to the given bool). An unknown key is refused (a typo must not mean 'no filter')."""

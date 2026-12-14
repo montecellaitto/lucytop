@@ -173,7 +173,8 @@ def _parse(text):
 
 # Runs --------------------------------------------------------------------------------------------------------------
 
-AFTER = {"optimize": "lucytop.lazy.optimize:accept", "optimize_sage": "lucytop.lazy.optimize:accept"}
+AFTER = {"optimize": "lucytop.lazy.optimize:accept", "optimize_sage": "lucytop.lazy.optimize:accept",
+         "memory_propose": "lucytop.knowledge.memory:accept", "memory_coalesce": "lucytop.knowledge.dream:accept"}
 
 
 def _after(name):

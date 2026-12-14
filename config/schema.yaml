@@ -38,7 +38,7 @@
 "lucytop.yaml:store.max_mb": {"type": "int", "min": 64, "max": 1048576, "desc": "Hard ceiling of the store's used size in MB; over it the collector evicts lowest priority first", "apply": "live"}
 "lucytop.yaml:store.target_pct": {"type": "int", "min": 10, "max": 100, "desc": "Eviction stops at this percent of max_mb (and of a table's table_max_mb)", "apply": "live"}
 "lucytop.yaml:store.evict_batch": {"type": "int", "min": 10, "max": 1000000, "desc": "Rows deleted per eviction or retention batch, each its own short transaction", "apply": "live"}
-"lucytop.yaml:store.evict_order": {"type": "strlist", "max_length": 20, "desc": "Eviction order, lowest priority first: history, metrics.minute, events, changes, metrics.hourly, metrics.daily, llm_calls, journal, episodes (ended ones only), tasks (finished runs only), task_results (never a task's newest), actions (closed ones only), versions", "apply": "live"}
+"lucytop.yaml:store.evict_order": {"type": "strlist", "max_length": 20, "desc": "Eviction order, lowest priority first: history, metrics.minute, events, changes, metrics.hourly, metrics.daily, llm_calls, memory_asks (never an open ask), memory_links (only links with no active memory at either end), journal, episodes (ended ones only), tasks (finished runs only), task_results (never a task's newest), actions (closed ones only), versions", "apply": "live"}
 "lucytop.yaml:store.table_max_mb.*": {"type": "int", "min": 0, "max": 1048576, "desc": "Soft max of this table (with its indexes) in MB, evicted the same way; 0 = none", "apply": "live"}
 "lucytop.yaml:store.pass_seconds": {"type": "int", "min": 1, "max": 600, "desc": "Most seconds one retention pass works; the rest waits for the next pass", "apply": "live"}
 "lucytop.yaml:store.check_seconds": {"type": "int", "min": 5, "max": 86400, "desc": "Seconds between the collector's size checks; over max_mb starts a pass early", "apply": "live"}
@@ -218,3 +218,31 @@
 "data/system_logs.yaml:excluded": {"type": "strlist", "max_length": 500, "desc": "Log folder or file names the Logs pane skips", "apply": "restart"}
 "data/system_logs.yaml:excluded_prefixes": {"type": "strlist", "max_length": 500, "desc": "Name prefixes the Logs pane skips", "apply": "restart"}
 "data/system_logs.yaml:extensions": {"type": "strlist", "max_length": 100, "desc": "File extensions the Logs pane reads", "apply": "restart"}
+"lucytop.yaml:memory.novel_min_neighbours": {"type": "int", "min": 0, "max": 1000, "desc": "An experience item is novel when fewer soft items than this are at least novel_similarity alike", "apply": "live"}
+"lucytop.yaml:memory.novel_similarity": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which a soft item counts as alike when judging novelty", "apply": "live"}
+"lucytop.yaml:memory.novel": {"type": "float", "min": 0, "max": 1, "desc": "A novel item is below this cosine to every memory cluster centroid; otherwise it reinforces the nearest memory", "apply": "live"}
+"lucytop.yaml:memory.join": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which a memory joins the nearest cluster (online leader clustering); below it starts one", "apply": "live"}
+"lucytop.yaml:memory.merge_similarity": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which cluster members are coalesced while dreaming", "apply": "live"}
+"lucytop.yaml:memory.merge_min": {"type": "int", "min": 2, "max": 100, "desc": "Members at least that alike a cluster needs before dreaming coalesces them", "apply": "live"}
+"lucytop.yaml:memory.reinforce": {"type": "float", "min": 0, "max": 1, "desc": "Strength a reinforcing item adds to a memory (strength is at most 1)", "apply": "live"}
+"lucytop.yaml:memory.half_life_days": {"type": "float", "min": 0.1, "max": 36500, "desc": "Days after which an unused memory's strength halves (pinned and hard memories never decay)", "apply": "live"}
+"lucytop.yaml:memory.explicit_half_life_days": {"type": "float", "min": 0.1, "max": 36500, "desc": "The same for memories the owner asked for with remember", "apply": "live"}
+"lucytop.yaml:memory.archive_floor": {"type": "float", "min": 0, "max": 1, "desc": "Dreaming archives unpinned memories whose strength fell below this (never deletes them)", "apply": "live"}
+"lucytop.yaml:memory.ask_patterns": {"type": "strlist", "max_length": 50, "desc": "Phrases marking an owner preference: remember this? is asked instead of recording", "apply": "live"}
+"lucytop.yaml:memory.correct_patterns": {"type": "strlist", "max_length": 50, "desc": "Phrases marking a correction of the nearest memory: remember this? is asked", "apply": "live"}
+"lucytop.yaml:memory.asks_per_day": {"type": "int", "min": 0, "max": 100, "desc": "Remember-this asks at most per day", "apply": "live"}
+"lucytop.yaml:memory.ask_ttl_hours": {"type": "int", "min": 1, "max": 720, "desc": "Hours before an unanswered ask, or a proposed memory waiting on the owner, expires", "apply": "live"}
+"lucytop.yaml:memory.effect_window": {"type": "int", "min": 10, "max": 86400, "desc": "Seconds after a novel action within which a change on something it mentions counts as its verified effect", "apply": "live"}
+"lucytop.yaml:memory.item_chars": {"type": "int", "min": 100, "max": 20000, "desc": "Characters of one experience item handed to memory_propose (masked first)", "apply": "live"}
+"lucytop.yaml:memory.context_memories": {"type": "int", "min": 0, "max": 20, "desc": "Nearest memories shown to memory_propose with each novel item", "apply": "live"}
+"lucytop.yaml:memory.max_rows": {"type": "int", "min": 100, "max": 10000000, "desc": "Memories at most; past it new ones are refused and the oldest archived ones lose their history (rows never deleted)", "apply": "live"}
+"lucytop.yaml:memory.asks_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days answered, dismissed or expired asks are kept", "apply": "live"}
+"lucytop.yaml:memory.links_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days links with no active memory at either end are kept", "apply": "live"}
+"lucytop.yaml:dream.idle_minutes": {"type": "int", "min": 1, "max": 1440, "desc": "Minutes without owner input (LucyTop's tmux clients, the journal) before dreaming may start", "apply": "live"}
+"lucytop.yaml:dream.cpu_max": {"type": "int", "min": 1, "max": 100, "desc": "Dreaming only while system CPU is under this percent", "apply": "live"}
+"lucytop.yaml:dream.on_battery": {"type": "bool", "desc": "Dream on battery power too (off: only on AC)", "apply": "live"}
+"lucytop.yaml:dream.wake_ms": {"type": "int", "min": 50, "max": 10000, "desc": "Inside a long dreaming step, idleness is re-checked at most this often (milliseconds)", "apply": "live"}
+"lucytop.yaml:dream.calls_per_hour": {"type": "int", "min": 0, "max": 1000, "desc": "memory_coalesce runs dreaming queues per hour at most", "apply": "live"}
+"lucytop.yaml:dream.archive_batch": {"type": "int", "min": 1, "max": 100000, "desc": "Faded memories archived per dreaming step at most", "apply": "live"}
+"lucytop.yaml:dream.step_seconds": {"type": "float", "min": 0.05, "max": 60, "desc": "Time budget of one dreaming step; it stops between its units when spent (a cluster recompute resumes in the next step)", "apply": "live"}
+"lucytop.yaml:dream.group_max": {"type": "int", "min": 3, "max": 500, "desc": "Members of one cluster examined for coalescing at most (the nearest to its centroid)", "apply": "live"}

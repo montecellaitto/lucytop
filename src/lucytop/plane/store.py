@@ -16,7 +16,7 @@ import lucytop.core.config as lucy_config
 import lucytop.core.secrets as lucy_secrets
 from lucytop.lazy.baseline import private
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2   # 2: plan 29 (one migration, _migrate): legacy knowledge tables out, memories redefined
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -32,18 +32,17 @@ CREATE TABLE IF NOT EXISTS cursors(client TEXT, host TEXT, last_change REAL, PRI
 CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY, at REAL, host TEXT, source TEXT, kind TEXT, episode TEXT,
   text TEXT, refs TEXT);
 CREATE TABLE IF NOT EXISTS episodes(id TEXT PRIMARY KEY, started REAL, ended REAL, host TEXT, source TEXT, summary TEXT);
-CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, host TEXT, situation_signals TEXT, situation_text TEXT,
-  action TEXT, effect TEXT, sources TEXT, created REAL, last_used REAL, uses INTEGER, successes INTEGER, failures INTEGER,
-  explicit INTEGER, pinned INTEGER, strength REAL, half_life REAL, maturity TEXT, status TEXT, supersedes TEXT);
+CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, text TEXT NOT NULL, form TEXT, hard INTEGER, pinned INTEGER,
+  explicit INTEGER, strength REAL, half_life REAL, uses INTEGER, successes INTEGER, failures INTEGER, maturity TEXT,
+  status TEXT, supersedes TEXT, sources TEXT, created REAL, last_used REAL, history TEXT, hints TEXT);
+CREATE TABLE IF NOT EXISTS memory_links(src TEXT, dst TEXT, kind TEXT, weight REAL, at REAL, roles TEXT);
+CREATE TABLE IF NOT EXISTS memory_asks(id TEXT PRIMARY KEY, at REAL, text TEXT, voice TEXT, state TEXT, expires REAL);
 CREATE TABLE IF NOT EXISTS versions(kind TEXT, version TEXT, created REAL, body TEXT, active INTEGER, metrics TEXT);
 CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, name TEXT, state TEXT, created REAL, started REAL, ended REAL,
   input TEXT, output TEXT, error TEXT);
 CREATE TABLE IF NOT EXISTS llm_calls(id INTEGER PRIMARY KEY, at REAL, role TEXT, provider TEXT, model TEXT, ms REAL,
   in_bytes INTEGER, out_bytes INTEGER, outcome TEXT, task TEXT);
-CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(kind, ref, text);
 CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY, kind TEXT, ref TEXT, host TEXT, at REAL, text TEXT, meta TEXT);
-CREATE TABLE IF NOT EXISTS chunks(doc TEXT, seq INTEGER, text TEXT, PRIMARY KEY(doc,seq));
-CREATE TABLE IF NOT EXISTS vectors(kind TEXT, ref TEXT, model TEXT, dim INTEGER, vec BLOB, PRIMARY KEY(kind,ref,model));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, topic TEXT, source TEXT, payload TEXT);
 CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, kind TEXT, title TEXT, risk TEXT, source TEXT, payload TEXT,
   args_hash TEXT, target_base TEXT, created REAL, expires REAL, state TEXT, decided_at REAL, decided_by TEXT,
@@ -54,10 +53,15 @@ CREATE INDEX IF NOT EXISTS changes_host_at ON changes(host,at);
 CREATE INDEX IF NOT EXISTS journal_at ON journal(at);
 CREATE INDEX IF NOT EXISTS actions_state_created ON actions(state, created);
 CREATE INDEX IF NOT EXISTS tasks_state_created ON tasks(state, created);
+CREATE INDEX IF NOT EXISTS memories_status ON memories(status);
+CREATE INDEX IF NOT EXISTS memory_links_src ON memory_links(src);
+CREATE INDEX IF NOT EXISTS memory_links_dst ON memory_links(dst);
 """
 SCHEMA_NAMES = tuple(sorted({line.split("EXISTS ", 1)[1].split("(", 1)[0].split()[0] for line in SCHEMA.splitlines()
                              if line.startswith("CREATE")}))
 CLOSED = "state NOT IN ('proposed','approved','running')"   # actions an owner no longer waits on (plane/actions.py OPEN)
+LINK_ENDS_GONE = ("NOT EXISTS (SELECT 1 FROM memories m WHERE m.id=memory_links.src AND m.status='active') AND "
+                  "NOT EXISTS (SELECT 1 FROM memories m WHERE m.id=memory_links.dst AND m.status='active')")   # no active end
 RUNS_CLOSED = "state IN ('done','failed','cancelled','skipped')"   # task runs that are over (plane/tasks.py)
 NEWEST_RESULT = "SELECT MAX(rowid) FROM task_results GROUP BY task"   # each task's latest result: never pruned or evicted
 
@@ -111,6 +115,40 @@ def _current(db):
     return found >= len(SCHEMA_NAMES)
 
 
+LEGACY = ("chunks", "vectors", "knowledge_fts")   # moved to knowledge.sqlite3 (plan 29); dropped here only when empty
+
+
+def _migrate(db):
+    """Bring the file to SCHEMA_VERSION in ONE write transaction (BEGIN IMMEDIATE first, so concurrent openers queue on
+    the lock): the table list and the version are read inside it, the one migration to 2 (plan 29 correction 5) runs only
+    from version 1, SCHEMA is created and the version written before COMMIT. An opener that finds the work done by
+    another just commits. Version 1 -> 2: the legacy chunks, vectors and knowledge_fts tables are dropped when empty
+    (kept otherwise); memories is dropped and recreated by SCHEMA when empty, renamed memories_v1 when it holds rows."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        if not _current(db):
+            names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone() if "meta" in names else None
+            if row is not None and row[0] == "1":
+                for table in LEGACY:
+                    if table in names and not db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                        db.execute(f"DROP TABLE {table}")
+                if "memories" in names and "text" not in {r[1] for r in db.execute("SELECT * FROM pragma_table_info('memories')")}:
+                    if db.execute("SELECT 1 FROM memories LIMIT 1").fetchone():
+                        db.execute("ALTER TABLE memories RENAME TO memories_v1")
+                    else:
+                        db.execute("DROP TABLE memories")
+            for statement in SCHEMA.split(";"):
+                if statement.strip():
+                    db.execute(statement)
+            db.execute("INSERT OR REPLACE INTO meta VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+        db.execute("COMMIT")
+    except BaseException:
+        if db.in_transaction:
+            db.execute("ROLLBACK")
+        raise
+
+
 def _open(file):
     db = sqlite3.connect(file, timeout=lucy_config.get("collector.busy_timeout_ms")/1000)
     try:
@@ -124,9 +162,7 @@ def _open(file):
             time.sleep(.03)
             db.execute("PRAGMA journal_mode=WAL")
         if not _current(db):  # readers must not take the write lock just to open
-            db.executescript(SCHEMA)
-            db.execute("INSERT OR REPLACE INTO meta VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
-            db.commit()
+            _migrate(db)
         return db
     except BaseException:
         db.close()
@@ -433,7 +469,9 @@ TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest f
     "actions": ("actions", CLOSED, "created, id"),   # never an open (proposed, approved, running) action
     "tasks": ("tasks", RUNS_CLOSED, "created, rowid"),   # never a queued, running or waiting run
     "task_results": ("task_results", f"rowid NOT IN ({NEWEST_RESULT})", "at, rowid"),
-}
+    "memory_asks": ("memory_asks", "state!='open'", "at, rowid"),   # never an open ask
+    "memory_links": ("memory_links", LINK_ENDS_GONE, "at, rowid"),   # only links with no active end
+}   # memories rows are never evicted: dreaming archives them and memory.max_rows compacts archived history (_retain)
 
 
 def _num(key):
@@ -565,9 +603,11 @@ def _retain(p, now):
     heartbeat rows, versions past versions_keep per kind (never the active one), journal entries and ended episodes
     older than journal.days, llm_calls older than llm.usage_days (skipped while that key is missing), and closed actions
     created before actions.retention_days, closed task runs created before tasks.run_days and task results older than
-    tasks.result_days (each task's newest result always kept)."""
+    tasks.result_days (each task's newest result always kept); closed or expired memory asks older than memory.asks_days,
+    memory links with no active end older than memory.links_days, and past memory.max_rows the history (never the row)
+    of the oldest archived memories."""
     full, hour, day, m_minute, m_hourly, m_day = _cuts(now)
-    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired", "journal", "episodes", "llm_calls", "actions", "tasks", "task_results"), 0)
+    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired", "journal", "episodes", "llm_calls", "actions", "tasks", "task_results", "memory_asks", "memory_links", "memory_history"), 0)
     gone["history"] += _thin(p, hour, full, 3600)
     gone["history"] += _thin(p, day, hour, 86400)
     gone["history"] += p.delete("history", f"at<? AND rowid NOT IN ({NEWEST})", (day,), "at, rowid")[0]
@@ -594,7 +634,21 @@ def _retain(p, now):
     gone["tasks"] += p.delete("tasks", f"{RUNS_CLOSED} AND created<?", (now-_num("tasks.run_days")*86400,), "created, rowid")[0]
     gone["task_results"] += p.delete("task_results", f"at<? AND rowid NOT IN ({NEWEST_RESULT})",
                                      (now-_num("tasks.result_days")*86400,), "at, rowid")[0]
+    gone["memory_asks"] += p.delete("memory_asks", "(state!='open' OR expires<?) AND at<?",
+                                    (now, now-_num("memory.asks_days")*86400), "at, rowid")[0]
+    gone["memory_links"] += p.delete("memory_links", f"{LINK_ENDS_GONE} AND at<?", (now-_num("memory.links_days")*86400,),
+                                     "at, rowid")[0]
+    over = _count(p.db, "memories")-int(_num("memory.max_rows"))
+    if over > 0:   # never a memory row: the history of the oldest archived ones is compacted
+        with p.db:
+            gone["memory_history"] += p.db.execute(
+                "UPDATE memories SET history=NULL WHERE rowid IN (SELECT rowid FROM memories WHERE status!='active' AND "
+                "history IS NOT NULL ORDER BY COALESCE(last_used, created), rowid LIMIT ?)", (over,)).rowcount
     return gone
+
+
+def _count(db, table):
+    return db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
 
 def _evict(p, now, tiers, size, target, evicted):
