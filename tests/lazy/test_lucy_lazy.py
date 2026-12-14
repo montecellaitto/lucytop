@@ -714,7 +714,7 @@ def test_lazy_failed_call_logs_the_error(session, monkeypatch):
     session.ask("explain the load", force=True)
     _answer(session)
     assert session.last == "" and session.mode == "Ask"
-    assert any("Claude  Not logged in" in e for e in session.events[-2:])
+    assert any("Claude  Not logged in" in e for e in list(session.events)[-2:])
     assert "Pane is dead" not in "".join(session.events) and "Traceback" not in "".join(session.events)
 
 
