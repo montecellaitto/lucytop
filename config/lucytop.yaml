@@ -296,6 +296,13 @@ memory:                       # fluid memories (state.sqlite3 memories, memory_l
   max_rows: 100000            # memories at most; past it new ones are refused and the oldest archived ones lose their history (rows are never deleted)
   asks_days: 30               # answered, dismissed or expired asks older than this are pruned
   links_days: 30              # links with no active end older than this are pruned
+dream:                        # dreaming (knowledge/dream.py, design 26 §4.11): memory upkeep in small steps while the owner and the machine are idle, never on a timer
+  idle_minutes: 5             # no owner input (LucyTop's tmux clients, the journal's user, lazy and lucy-claude entries) for this many minutes
+  cpu_max: 30                 # and system CPU under this percent (the collector's cpu reading, else the load average per core)
+  on_battery: false           # dream on battery power too (false: only on AC)
+  wake_ms: 500                # inside a long step, idleness is re-checked at most this often; dreaming stops between steps once the owner is back
+  calls_per_hour: 20          # memory_coalesce runs dreaming queues per hour at most (each also counts against the task's daily budget)
+  archive_batch: 200          # faded memories archived per step at most
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at

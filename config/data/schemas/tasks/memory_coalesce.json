@@ -1,0 +1,17 @@
+{
+ "type": "object",
+ "required": [
+  "text",
+  "form"
+ ],
+ "properties": {
+  "text": {
+   "type": "string",
+   "maxLength": 1200
+  },
+  "form": {
+   "type": "string",
+   "maxLength": 12
+  }
+ }
+}

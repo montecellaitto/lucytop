@@ -1298,5 +1298,16 @@
   "remember",
   "stale",
   "strength"
+ ],
+ "lucy_dream.py": [
+  "Dreamer",
+  "OWNER_SOURCES",
+  "STATES",
+  "STEPS",
+  "accept",
+  "archive_chunks",
+  "catch_up",
+  "idle",
+  "resummarise"
  ]
 }

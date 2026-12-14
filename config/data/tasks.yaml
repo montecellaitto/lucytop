@@ -49,3 +49,13 @@ memory_propose:                # plan 29: the librarian queues each novel experi
   destination: result
   budget: {calls_per_day: 30, in_bytes_per_day: 20000000}
   enabled: true
+memory_coalesce:               # plan 29: dreaming queues one cluster of close memories at a time; the merged text is a proposal the
+  prompt: memory_coalesce      # owner approves in Decisions (a memory action); approved, the originals are superseded in one transaction
+  profile: memory_text
+  recipe: memory_coalesce
+  trigger: {demand: memory_coalesce}
+  tools: []
+  output: {schema: memory_coalesce}
+  destination: result
+  budget: {calls_per_day: 10, in_bytes_per_day: 10000000}
+  enabled: true
