@@ -23,14 +23,6 @@ class Tool(NamedTuple):
     fn: Callable
 
 
-def _later(name, task):
-    """The seam for a tool whose backend lands in a later plan 20 task: it says so and does nothing."""
-    def fn(**kwargs) -> str:
-        return f"Error: {name} is not available yet (plan 20 Task {task})"
-    fn.__name__ = name
-    return fn
-
-
 def _task_brief() -> str:
     return lucy_mcp.brief("task")   # fixed: a task never moves Lucy's (or any other client's) brief cursor
 
@@ -48,6 +40,18 @@ def journal_slice(since: str = "1h", source: str = "") -> str:
     except ValueError as exc:
         return f"Error: {exc}"
     return "\n".join(lucy_journal.format_timeline(items, now)) or "No journal entries in that window."
+
+
+def task_result(task: str) -> str:
+    """A task's newest stored result (task_results) as JSON: its run, when, and the validated body."""
+    import json
+    import lucytop.plane.tasks as lucy_tasks
+    name = str(task or "").strip()
+    with lucy_store.connect() as db:
+        got = lucy_tasks.result(db, name)
+    if got is None:
+        return f"No stored result for task {name!r}."
+    return json.dumps({"task": name, "run": got["run"], "at": got["at"], "body": got["body"]}, ensure_ascii=False)
 
 
 def read_file(path: str) -> str:
@@ -105,7 +109,7 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("reject", "reject an action", "heavy", _L, lucy_mcp.reject),
     Tool("pause", "F12 pause on or off", "heavy", _L, lucy_mcp.pause),
     Tool("journal_slice", "journal entries in a window", "read", _T, journal_slice),
-    Tool("task_result", "a task's last stored result", "read", _T, _later("task_result", 6)),
+    Tool("task_result", "a task's last stored result", "read", _T, task_result),
     Tool("read_file", "one file's text", "heavy", _T, read_file),
     Tool("run_command", "a shell command a model wrote (handed to the owner)", "command", _T, run_command),
 )}
@@ -133,10 +137,7 @@ def check_grant(names, role="task") -> list[str]:
 
 
 def _cap():
-    try:
-        return int(lucy_config.get("tasks.tool_result_bytes"))
-    except KeyError:   # plan 20 Task 6 adds the tasks: block
-        return 16384
+    return int(lucy_config.get("tasks.tool_result_bytes"))
 
 
 def cap(text, limit=None) -> str:

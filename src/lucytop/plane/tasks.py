@@ -7,12 +7,9 @@ waiting_action, calls}; its output the validated body, or the rejected output wi
 call: once its action is decided the runner queues a new call that replays the masked messages plus the outcome.
 Nothing a task writes applies itself: destinations are `result` (task_results) or `draft` (a draft plus its action).
 
-Seams to other plan 20 sets, wired at integration:
-- _tools: llm/tools.py (the catalog: check_grant, dispatch, CATALOG). Missing here: any grant is invalid and an
-  elevation is answered "tool catalog not available".
-- _context: llm/recipes.py assemble(); missing here: the context is {}.
-- _start: the gateway call. It does not pass the grant yet: task_server(grant, run) is the MCP task tool server argv
-  (lucy/mcp.py --profile task --grant a,b --run <id>, Task 5) the gateway must start for a task with a grant."""
+Wiring: _tools is llm/tools.py (the catalog: check_grant, dispatch, CATALOG); _context is llm/recipes.py assemble();
+_start is the gateway call, which hands a task with a grant its task tool server, task_server(grant, run) (lucy/mcp.py
+--profile task --grant a,b --run <id>: the grant plus request_tool, whose request becomes an action through ask())."""
 import fnmatch
 import json
 import os
@@ -41,22 +38,12 @@ LOST = {"unknown": "outcome unknown (interrupted)", "running": "outcome unknown 
         "done": "approved and run, but its result was lost (interrupted)", "failed": "failed"}
 NOT_COMMANDS = "not run: commands are handed to the owner"
 
-try:   # SEAM(tools): the tool catalog (plan 20 Set C)
-    import lucytop.llm.tools as _tools
-except ModuleNotFoundError as _exc:
-    if _exc.name != "lucytop.llm.tools":
-        raise
-    _tools = None
+import lucytop.llm.tools as _tools   # the tool catalog; tests swap in a fake (CATALOG, check_grant, dispatch)
 
 
 def _context(d):
-    """SEAM(recipes): the task's context fields from its recipe (Task 7); {} until llm/recipes.py exists."""
-    try:
-        import lucytop.llm.recipes as lucy_recipes
-    except ModuleNotFoundError as exc:
-        if exc.name != "lucytop.llm.recipes":
-            raise
-        return {}
+    """The task's context fields from its recipe (llm/recipes.py assemble)."""
+    import lucytop.llm.recipes as lucy_recipes
     return lucy_recipes.assemble(d["recipe"])
 
 
@@ -67,10 +54,12 @@ def task_server(grant, run):
 
 
 def _start(d, run, prompt, payload):
-    """SEAM(gateway): one task call. A grant reaches the model only through task_server(); this gateway has no way to
-    pass it yet, so a task with a grant is invalid until the catalog and that wiring land together."""
+    """One task call through the gateway. A task with a grant gets its task tool server (task_server): exactly the
+    grant plus request_tool; without one the call has no tools at all."""
     import lucytop.llm.gateway as lucy_llm
-    return lucy_llm.start(d["profile"], prompt, payload, source="task", task=run)
+    grant = tuple(d.get("tools") or ())
+    return lucy_llm.start(d["profile"], prompt, payload, source="task", task=run, grant=grant,
+                          server=task_server(grant, run) if grant else None)
 
 
 # Definitions -------------------------------------------------------------------------------------------------------
@@ -108,7 +97,7 @@ def _check(name, d, names):
     if not isinstance(grant, list) or not all(isinstance(t, str) for t in grant):
         why.append("tools must be a list of tool names")
     elif grant:
-        why += ["tool catalog not available"] if _tools is None else [str(p) for p in _tools.check_grant(grant, role="task")]
+        why += [str(p) for p in _tools.check_grant(grant, role="task")]
     try:
         _schema(str((d.get("output") or {})["schema"]))
     except (KeyError, TypeError, OSError, ValueError):
@@ -503,8 +492,7 @@ class Runner:
                                   else "arguments changed since approval"):
             return
         try:
-            out, ok = (_tools.dispatch(tool, a.payload.get("args") or {}), True) if _tools is not None else \
-                ("tool catalog not available", False)
+            out, ok = _tools.dispatch(tool, a.payload.get("args") or {}), True
         except Exception as exc:
             out, ok = f"failed: {exc}", False
         most = int(lucy_config.get("tasks.tool_result_bytes"))
@@ -555,15 +543,19 @@ class Runner:
 
 
 def _grade(tool):
-    """SEAM(tools): a tool's catalog grade (read, light, heavy, command), or None for no such tool."""
-    if _tools is None or tool not in _tools.CATALOG:
+    """A tool's catalog grade (read, light, heavy, command), or None for no such tool or one the task role does not
+    hold (a task may never ask for Lucy's own tools)."""
+    entry = _tools.CATALOG.get(tool) if isinstance(tool, str) else None
+    if entry is None or "task" not in getattr(entry, "roles", ("task",)):
         return None
-    entry = _tools.CATALOG[tool]
     return getattr(entry, "grade", entry)
 
 
 def _risk(tool):
-    """The risk of a requested tool from its catalog grade (read -> safe, else spends)."""
+    """The risk of a requested tool from the catalog, never from the model: deletes when the catalog says so, read ->
+    safe, else spends."""
+    if tool in getattr(_tools, "DELETES", ()):
+        return "deletes"
     return "safe" if _grade(tool) == "read" else "spends"
 
 
@@ -572,9 +564,9 @@ def _say(body, text, tool):
 
 
 def ask(db, run, name, tool, args, why) -> int | None:
-    """A task's request for a catalog tool (a JSON need block; request_tool at integration): the action the run waits
-    on, created once per run, tool and arguments (a repeated request reuses it, whatever its state). A command-grade
-    tool becomes a command action, handed to the owner. None for no such tool."""
+    """A task's request for a catalog tool (a JSON need block, or request_tool on the task tool server): the action the
+    run waits on, created once per run, tool and arguments (a repeated request reuses it, whatever its state). A
+    command-grade tool becomes a command action, handed to the owner. None for no such tool (or not a task's)."""
     grade = _grade(tool)
     if grade is None:
         return None
@@ -584,7 +576,8 @@ def ask(db, run, name, tool, args, why) -> int | None:
         if p.get("tool") == tool and p.get("args") == masked:
             return row["id"]
     command = grade == "command"
-    return lucy_actions.propose(db, "command" if command else "tool", f"{tool} {json.dumps(args)[:80]}", _risk(tool),
+    title = f"{tool} {json.dumps(args, default=str, sort_keys=True)}"[:120]
+    return lucy_actions.propose(db, "command" if command else "tool", title, _risk(tool),
                                 f"task:{name}", {"tool": tool, "args": args, "why": why, "run": run})
 
 

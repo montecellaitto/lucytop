@@ -741,11 +741,6 @@ def events(topic: str = "*", since: str = "") -> str:
     return text if done else "Error: store read timed out"
 
 
-def _later(name, task):
-    import lucytop.llm.tools as lucy_tools
-    return lucy_tools._later(name, task)()
-
-
 def _icon(kind):
     try:
         return lucy_config.get("ui.icons").get(kind, "?")
@@ -829,12 +824,7 @@ def reject(id: int, expect: str) -> str:
 def pause(on: bool) -> str:
     """F12: pause (on=true) or resume (on=false) all background AI work (tasks, handoffs, approved actions). Lazy and
     you keep working. Always asks the owner."""
-    try:
-        import lucytop.plane.pause as lucy_pause
-    except ModuleNotFoundError as exc:
-        if exc.name != "lucytop.plane.pause":
-            raise
-        return _later("pause", 2)
+    import lucytop.plane.pause as lucy_pause
     import lucytop.plane.store as lucy_store
     try:
         with lucy_store.connect() as db:
@@ -844,19 +834,71 @@ def pause(on: bool) -> str:
     return "OK: paused (F12)" if on else "OK: resumed"
 
 
+TASK_RUNS = 3   # recent runs tasks() lists per task
+
+
+def _store_bounded(run, what="store read"):
+    """run() bounded by READ_WAIT; its text, or an Error line."""
+    try:
+        done, text = _bounded(run, READ_WAIT)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return text if done else f"Error: {what} timed out"
+
+
 def tasks() -> str:
-    """The background tasks: each definition, its trigger and last runs."""
-    return _later("tasks", 6)
+    """The background tasks (config/data/tasks.yaml): each definition's trigger, grant, budget and its last runs (id,
+    state, age, error), then the definitions that are not run and why. Read-only."""
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.store as lucy_store
+    import lucytop.plane.tasks as lucy_tasks
+
+    def run():
+        now, defs, bad = time.time(), lucy_tasks.definitions(), lucy_tasks.problems()
+        lines = []
+        with lucy_store.connect() as db:
+            if lucy_pause.state(db) is not None:
+                lines.append("Paused (F12): runs wait for resume.")
+            for name, d in defs.items():
+                (kind, value), = d["trigger"].items()
+                b = d.get("budget") or {}
+                lines.append(f"{name}  trigger {kind}: {value}  tools: {', '.join(d.get('tools') or []) or 'none'}  "
+                             f"budget {b.get('calls_per_day')} calls/day  → {d['destination']}")
+                for r in lucy_tasks.runs(db, name, TASK_RUNS):
+                    lines.append(f"  run {r['id']}  {r['state']}  {_age(r['created'], now)}"
+                                 + (f"  {r['error']}" if r["error"] else ""))
+        lines += [f"{name}  not run: {'; '.join(why)}" for name, why in bad.items()]
+        return lucy_store.mask_text("\n".join(lines) or "No tasks defined.")[0]
+    return _store_bounded(run)
 
 
 def task_run(name: str) -> str:
-    """Queue one run of a task by name (within its budget)."""
-    return _later("task_run", 6)
+    """Queue one run of a task by name now (trigger demand; within its daily budget; while F12 pauses it waits for
+    resume). A task that already has a queued run is not queued twice."""
+    import lucytop.plane.store as lucy_store
+    import lucytop.plane.tasks as lucy_tasks
+    task = str(name or "").strip()
+
+    def run():
+        with lucy_store.connect() as db:
+            got = lucy_tasks.queue(db, task, "demand")
+        return f"OK: queued {task} run {got}" if got else f"OK: {task} already has a queued run"
+    return _store_bounded(run, "queueing")
 
 
 def task_cancel(run: str) -> str:
-    """Cancel a queued or running task run by its id."""
-    return _later("task_cancel", 6)
+    """Cancel a queued, running or waiting task run by its id (a running call is stopped on the runner's next step)."""
+    import lucytop.plane.store as lucy_store
+    import lucytop.plane.tasks as lucy_tasks
+    rid = str(run or "").strip()
+
+    def work():
+        with lucy_store.connect() as db:
+            done = lucy_tasks.cancel(db, rid)
+        return f"OK: cancelled run {rid}" if done else f"Error: no open run {rid!r}"
+    return _store_bounded(work, "cancel")
 
 
 def _provider_line(pid):
@@ -998,14 +1040,15 @@ REQUESTED = "requested #{id}; this call will end and the run resumes when the ow
 
 
 def _task_paused():
-    """True while F12 pauses background work (actions._blocked: plane/pause.py once plan 20 Task 2 lands)."""
-    import lucytop.plane.actions as lucy_actions
+    """True while F12 pauses background work (pause.blocks for source task); a store that cannot be read counts as
+    paused (fail closed)."""
+    import lucytop.plane.pause as lucy_pause
     import lucytop.plane.store as lucy_store
     try:
         with lucy_store.connect() as db:
-            return lucy_actions._blocked(db)
+            return lucy_pause.blocks(db, "task")
     except Exception:
-        return False
+        return True
 
 
 def _granted(name):
@@ -1034,8 +1077,8 @@ def task_tools(grant, run):
         """Ask the owner for one call of a catalog tool outside your grant (or a shell command: run_command). name: the
         tool; args: its arguments; why: one line on what it is for. The owner decides in Decisions; this call ends and the
         run resumes with the result, or with "not approved"."""
-        import lucytop.plane.actions as lucy_actions
         import lucytop.plane.store as lucy_store
+        import lucytop.plane.tasks as lucy_tasks
         t = lucy_tools.CATALOG.get(name) if isinstance(name, str) else None
         if t is None or "task" not in t.roles:
             return f"Error: {name!r} is not a catalog tool a task may ask for"
@@ -1045,12 +1088,12 @@ def task_tools(grant, run):
             return "Error: args must be an object"
         if not isinstance(why, str) or not why.strip():
             return "Error: why is required (one line)"
-        risk = "deletes" if name in lucy_tools.DELETES else "safe" if t.grade == "read" else "spends"
-        title = f"{name} {json.dumps(args, default=str, sort_keys=True)}"[:120]
-        try:
+        try:   # tasks.ask: one action per run, tool and arguments; kind and risk from the catalog grade
             with lucy_store.connect() as db:
-                i = lucy_actions.propose(db, "command" if t.grade == "command" else "tool", title, risk, f"task:{run}",
-                                         {"tool": name, "args": args, "why": why.strip()[:500], "run": run})
+                found = db.execute("SELECT name FROM tasks WHERE id=?", (run,)).fetchone()
+                i = lucy_tasks.ask(db, run, found[0] if found else run, name, args, why.strip()[:500])
+            if i is None:
+                return f"Error: {name!r} is not a catalog tool a task may ask for"
         except Exception as exc:
             return f"Error: {type(exc).__name__}: {exc}"
         return REQUESTED.format(id=i)

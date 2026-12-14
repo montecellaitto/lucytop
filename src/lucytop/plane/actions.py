@@ -259,7 +259,8 @@ def counts(db, now) -> dict:
 
 VERBS = ("approve", "reject")
 AT_ONCE = ("draft", "optimizer", "command")   # carried out by the deciding door itself; tool/model by the task runner
-OWNER = ("draft", "command")   # the owner's own act at an owner door: never paused (a draft applies, a command goes to Lazy)
+OWNER = ("draft", "command", "optimizer")   # the owner's own act at an owner door: never paused (a draft or an optimizer
+# proposal applies, a command goes to Lazy); F12 pauses background AI work only
 WAITING = "paused (F12): waiting for resume"
 
 
@@ -308,8 +309,9 @@ def _draft_check(a):
 def decide(db, id, verb, by) -> str:
     """The one function every owner door calls. approve: a draft is applied (its target unchanged), an optimizer
     proposal applied, a command typed into Lazy without Enter (never approved through Lucy: by lucy-prompt is refused);
-    tool/model rows are only approved, the task runner carries them out (it waits while F12 pauses). Drafts and commands are
-    the owner's own act and are never paused; an optimizer approval is refused while paused, changing nothing. reject: the row is rejected and its draft or optimizer proposal withdrawn.
+    tool/model rows are only approved, the task runner carries them out (it waits while F12 pauses). Drafts, optimizer
+    proposals and commands (OWNER) are the owner's own act and are never paused. reject: the row is rejected and its
+    draft or optimizer proposal withdrawn.
     Returns a one-line outcome; ValueError with the reason when refused."""
     if verb not in VERBS:
         raise ValueError(f"verb must be one of {', '.join(VERBS)}")

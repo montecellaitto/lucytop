@@ -1,5 +1,6 @@
 import json
 import time
+import threading
 import types
 
 import pytest
@@ -200,16 +201,30 @@ def test_metered_fallback_setting_validated():
 
 
 def test_paused_source_refused(fake_cli, monkeypatch):
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.store as lucy_store
+    with lucy_store.connect() as db:
+        lucy_pause.on(db, "control")
     seen = []
-    monkeypatch.setattr(lucy_llm, "lucy_pause", types.SimpleNamespace(
-        blocks=lambda db, source: seen.append(source) or source in ("task", "handoff", "action")))
+    real = lucy_pause.blocks
+    monkeypatch.setattr(lucy_pause, "blocks", lambda db, source: seen.append(source) or real(db, source))
     r = lucy_llm.call("log_summary", "p", "{}", source="task")
     assert r.outcome == "paused" and "paused" in r.error and not fake_cli.stdin_seen()
     r = lucy_llm.call("lazy_answer", "p", "{}", source="lazy")
-    assert r.ok and seen == ["task", "lazy"]
+    assert r.ok and seen == ["task"]   # a source the pause never covers reads nothing
     assert outcomes() == ["paused", "ok"]
-    monkeypatch.setattr(lucy_llm, "lucy_pause", None)   # Task 2's module missing: never paused
+    with lucy_store.connect() as db:
+        lucy_pause.off(db, "control")
     assert lucy_llm.call("log_summary", "p", "{}", source="task").ok
+    gate = threading.Event()
+    monkeypatch.setattr(lucy_pause, "blocks", lambda db, source: gate.wait(10) and False)
+    monkeypatch.setattr(lucy_llm, "PAUSE_WAIT", 0.05)
+    began = time.monotonic()
+    r = lucy_llm.call("log_summary", "p", "{}", source="task")   # a pause read that hangs counts as paused, bounded
+    gate.set()
+    assert r.outcome == "paused" and time.monotonic()-began < 2
+    monkeypatch.setattr(lucy_pause, "blocks", lambda db, source: 1/0)
+    assert lucy_llm.call("log_summary", "p", "{}", source="task").outcome == "paused"   # unreadable: fail closed
 
 
 def test_plugin_entry_unavailable():

@@ -94,6 +94,23 @@ def test_request_tool_creates_action():
         assert actions.get(db, int(out.split("#")[1].split(";")[0])).risk == "safe"
 
 
+def test_request_tool_goes_through_tasks_ask(monkeypatch):
+    import lucytop.plane.tasks as lucy_tasks
+    seen = []
+    real = lucy_tasks.ask
+    monkeypatch.setattr(lucy_tasks, "ask", lambda *a: seen.append(a[1:]) or real(*a))
+    with lucy_store.connect() as db:
+        with db:
+            db.execute("INSERT INTO tasks(id,name,state,created,input) VALUES('r9','log_summary','running',1,'{}')")
+    req = lucy_mcp.task_tools((), "r9")[-1]
+    first = req(name="read_file", args={"path": "/etc/hosts"}, why="hosts")
+    again = req(name="read_file", args={"path": "/etc/hosts"}, why="hosts")
+    assert first == again and len(seen) == 2 and seen[0][:3] == ("r9", "log_summary", "read_file")
+    with lucy_store.connect() as db:
+        (a,) = actions.listing(db)
+    assert a.source == "task:log_summary" and a.payload["run"] == "r9"
+
+
 def test_request_tool_unknown_refused():
     req = lucy_mcp.task_tools((), "r1")[-1]
     for name, args, why in (("nope", {}, "x"), ("dashboard_key", {}, "x"), ("setting", {}, "x"),
@@ -116,11 +133,14 @@ def test_dispatch_masks_and_caps(monkeypatch, settings):
     assert tools.dispatch("events", {}).startswith("Error: ZeroDivisionError")
 
 
-def test_later_tools_say_not_available():
-    for name in ("tasks", "task_run", "task_cancel", "task_result"):
-        role = "task" if "task" in tools.CATALOG[name].roles else "lucy"
-        args = {"name": "x"} if name == "task_run" else {"run": "x"} if name == "task_cancel" else {}
-        assert "not available yet" in tools.dispatch(name, args, role=role), name
+def test_task_result_tool():
+    assert tools.dispatch("task_result", {"task": "log_summary"}).startswith("No stored result")
+    with lucy_store.connect() as db:
+        with db:
+            db.execute("INSERT INTO task_results VALUES(?,?,?,?)", ("log_summary", "r1", 5.0,
+                                                                     '{"overview": "quiet ' + SECRET + '"}'))
+    out = tools.dispatch("task_result", {"task": "log_summary"})
+    assert '"run": "r1"' in out and "quiet" in out and SECRET not in out
 
 
 def cursors():
@@ -148,3 +168,14 @@ def test_dispatch_refuses_tools_outside_role():
         assert tools.dispatch(name, {}).startswith("Error:"), name
         assert "not a task tool" in tools.dispatch(name, {}, role="task")
     assert tools.dispatch("summary", {}, role="nobody").startswith("Error:")
+
+
+def test_ask_uses_catalog_roles_and_deletes(monkeypatch):
+    import lucytop.plane.tasks as lucy_tasks
+    with lucy_store.connect() as db:
+        assert lucy_tasks.ask(db, "r1", "t", "setting", {}, "w") is None   # Lucy's tool: never a task's to ask for
+        assert lucy_tasks.ask(db, "r1", "t", "nope", {}, "w") is None
+        monkeypatch.setattr(tools, "DELETES", frozenset({"read_file"}))
+        i = lucy_tasks.ask(db, "r1", "t", "read_file", {"path": "/x"}, "w")
+        assert actions.get(db, i).risk == "deletes"
+        assert actions.get(db, lucy_tasks.ask(db, "r1", "t", "run_command", {"cmd": "ls"}, "w")).kind == "command"

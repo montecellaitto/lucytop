@@ -693,7 +693,28 @@ def test_lucy_decisions_approve_reject():
         assert (actions.get(db, t).decided_by, actions.get(db, t).state) == ("lucy-prompt", "approved")
         assert actions.get(db, c).state == "rejected"
     assert f"#{t}" not in lucy_mcp.decisions("proposed") and f"#{c}" in lucy_mcp.decisions("all")
-    assert "not available yet" in lucy_mcp.tasks()   # plan 20 Task 6 (the runner) lands later
+
+
+def test_lucy_tasks_run_cancel(monkeypatch):
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.tasks as lucy_tasks
+    out = lucy_mcp.tasks()
+    assert "log_summary  trigger event: logs.batch" in out and "optimize  trigger demand: optimize" in out
+    got = lucy_mcp.task_run("optimize")
+    assert got.startswith("OK: queued optimize run ")
+    run = got.rsplit(" ", 1)[1]
+    assert lucy_mcp.task_run("optimize") == "OK: optimize already has a queued run"
+    assert lucy_mcp.task_run("nope").startswith("Error: no runnable task")
+    with store.connect() as db:
+        lucy_pause.on(db, "control")
+    out = lucy_mcp.tasks()
+    assert out.startswith("Paused (F12)") and f"run {run}  queued" in out
+    assert lucy_mcp.task_cancel(run) == f"OK: cancelled run {run}"
+    assert lucy_mcp.task_cancel(run).startswith("Error: no open run")
+    with store.connect() as db:
+        assert lucy_tasks._get(db, run)["state"] == "cancelled"
+    monkeypatch.setattr(lucy_tasks, "_raw", lambda: {"bad": {"profile": "nope"}})
+    assert "bad  not run: unknown profile 'nope'" in lucy_mcp.tasks()
 
 
 def test_lucy_providers_lists_registry_bounded(monkeypatch):

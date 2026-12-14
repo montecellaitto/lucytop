@@ -135,11 +135,11 @@ def test_owner_approval_not_paused(db, monkeypatch):
 def test_background_kinds_wait_while_paused(db, monkeypatch):
     import lucytop.lazy.optimize as lazy_optimize
     monkeypatch.setattr(actions, "_blocked", lambda db: True)
-    monkeypatch.setattr(lazy_optimize, "operate", lambda args, folder: pytest.fail("ran while paused"))
+    calls = []
+    monkeypatch.setattr(lazy_optimize, "operate", lambda args, folder: calls.append(args) or f"Version {args[1]}  active")
     o = actions.propose(db, "optimizer", "recipes v3", "safe", "optimizer", {"version": 3})
-    with pytest.raises(ValueError, match="waiting for resume"):
-        actions.decide(db, o, "approve", "control")
-    assert actions.get(db, o).state == "proposed"
+    assert actions.decide(db, o, "approve", "control") == "Version 3  active"   # the owner's own act: never paused
+    assert calls == [["apply", "3"]] and actions.get(db, o).state == "done"
     t = actions.propose(db, "tool", "read", "spends", "task:r1", {"tool": "read_file", "args": {}, "why": "w", "run": "r1"})
     assert "waiting for resume" in actions.decide(db, t, "approve", "control")
     assert actions.get(db, t).state == "approved" and not actions.start(db, t)

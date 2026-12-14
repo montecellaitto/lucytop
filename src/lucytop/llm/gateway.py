@@ -34,10 +34,7 @@ from lucytop.llm.adapters import CAPS, Adapter, NotInstalled  # noqa: F401  (re-
 from lucytop.llm.adapters.claude import ClaudeCLI
 from lucytop.llm.adapters.http import Ollama, OpenAICompatible
 
-try:   # plan 20 Task 2; without it nothing is ever paused
-    import lucytop.plane.pause as lucy_pause
-except ImportError:
-    lucy_pause = None
+import lucytop.plane.pause as lucy_pause
 
 REGISTRY = "config/data/llm_providers.yaml"
 KINDS, APIS = ("cli", "http"), ("ollama", "openai")
@@ -52,6 +49,7 @@ FIELDS = ("role", "provider", "model", "fallbacks", "needs", "timeout", "max_in_
 # LAZY_MODEL bypass the schema).
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}")
 ERROR_CHARS = 400
+GRANT = re.compile(r"[a-z][a-z0-9_]{0,63}")   # a catalog tool name in a task's grant
 TEST_PROMPT = "Reply with the single word OK."
 KILL_AFTER = .4   # seconds between SIGTERM and SIGKILL on cancel (Lazy's sequence)
 ERR_KEEP = 65536  # stderr bytes kept for the error text
@@ -271,16 +269,25 @@ def check(name):
     return out
 
 
+PAUSE_WAIT = 1.0   # seconds start() may spend reading the pause flag; longer counts as paused (fail closed)
+
+
 def _paused(source):
-    """True when the global pause blocks this source (plan 20 Task 2's pause.blocks). A store that cannot be read
-    blocks the sources the pause covers, never the others."""
-    if lucy_pause is None:
+    """True when the global pause blocks this source (pause.blocks). A source the pause never covers reads nothing; for
+    the others the read is bounded by PAUSE_WAIT on a helper thread, and a store that cannot be read in time blocks."""
+    if source not in lucy_pause.PAUSED_SOURCES:
         return False
-    try:
-        with lucy_store.connect() as db:
-            return bool(lucy_pause.blocks(db, source))
-    except Exception:
-        return source in getattr(lucy_pause, "PAUSED_SOURCES", ())
+    box = []
+    def read():
+        try:
+            with lucy_store.connect() as db:
+                box.append(bool(lucy_pause.blocks(db, source)))
+        except Exception:
+            box.append(True)
+    thread = threading.Thread(target=read, daemon=True, name="llm-pause-check")
+    thread.start()
+    thread.join(PAUSE_WAIT)
+    return box[0] if box else True
 
 
 def _signal(pid, sig):
@@ -319,7 +326,7 @@ class Call:
             self._done.set()
         return self
 
-    def _route(self, routes, prompt, data, cwd, timeout, scratch):
+    def _route(self, routes, prompt, data, cwd, timeout, scratch, tools=None):
         """On the Call's own thread: choose the first usable route (availability and capability checks may probe a
         server or run a CLI's --version, never on the caller's thread), then run it here."""
         p, reasons, refused = self.profile, [], False
@@ -356,6 +363,8 @@ class Call:
             except (OSError, ValueError, NotImplementedError) as exc:
                 return self._finish("unavailable", _masked(f"{chosen}: lockdown failed: {exc}")[:ERROR_CHARS])
             return self._run(adapter.argv(prompt, chosen_model)+spec["args"], data, spec["cwd"], timeout, spec["env"])
+        if tools and getattr(adapter, "serves_mcp", False):   # others answer with a JSON need block instead
+            return self._run(adapter.argv(prompt, chosen_model, server=tools[1], grant=tools[0]), data, cwd, timeout)
         return self._run(adapter.argv(prompt, chosen_model), data, cwd, timeout)
 
     def _run(self, argv, data, cwd, timeout, env=None):
@@ -564,12 +573,19 @@ def _account(call, result):
     lucy_journal.later(write)
 
 
-def start(name, prompt, payload, *, model=None, cwd=None, source, task=None, timeout=None, provider=None, scratch=None):
+def start(name, prompt, payload, *, model=None, cwd=None, source, task=None, timeout=None, provider=None, scratch=None,
+          grant=(), server=None):
     """Start one call and return its Call at once. prompt is the system prompt, payload (str or bytes) goes to stdin.
     timeout: the caller's own limit (Lazy passes lazy.timeouts.total), else the profile's (locked) timeout.
     provider: run on this provider only (test()). A CLI plugin runs in scratch (the canary's, left in place) or in a
-    private temporary folder removed when the call ends; cwd is then its lockdown's."""
+    private temporary folder removed when the call ends; cwd is then its lockdown's. grant and server (task calls only):
+    the granted catalog tool names and the task tool server's argv (tasks.task_server) handed to a provider that serves
+    MCP (claude); any other provider gets neither and the model asks with a JSON need block."""
     lucy_journal._check(source, "action")
+    grant = tuple(grant or ())
+    if server is not None and (source != "task" or not all(isinstance(a, str) and a for a in server) or not server
+                               or not all(isinstance(n, str) and GRANT.fullmatch(n) for n in grant)):
+        raise ValueError("a tool server is for task calls only: argv strings and catalog tool names")
     p = profile(name)
     if _paused(source):
         return Call(name, p, source, task, provider or p["provider"], None, 0)._finish("paused", f"paused: {source} calls wait for resume")
@@ -587,7 +603,8 @@ def start(name, prompt, payload, *, model=None, cwd=None, source, task=None, tim
     if n > cap:
         return call._finish("refused", f"input {n} bytes over the {name} cap {cap}")
     seconds = float(timeout if timeout is not None else p["timeout"])
-    threading.Thread(target=call._route, args=(routes, prompt, data, cwd, seconds, scratch), daemon=True,
+    tools = (grant, list(server)) if server is not None else None
+    threading.Thread(target=call._route, args=(routes, prompt, data, cwd, seconds, scratch, tools), daemon=True,
                      name=f"llm-{name}").start()
     return call
 
