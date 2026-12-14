@@ -303,10 +303,11 @@ def _trial_note(db, r, state, error, output):
         pass
 
 
-def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None) -> str | None:
+def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None, origin=None) -> str | None:
     """Queue a run; None when the task already has a queued run (triggers coalesce: a triggering event's id joins that
     run). input is the run's own data, sent to the model (masked); meta is kept for the task's handler only (AFTER).
-    Unknown task: ValueError."""
+    origin (plan 42 T8) records who asked when it was a voice on its own initiative ({initiative: voice, ...}); it is
+    never sent to the model. Unknown task: ValueError."""
     if name not in definitions() and not name.startswith(CHAIN):
         raise ValueError(f"no runnable task {name!r}")
     now = time.time() if now is None else now
@@ -322,12 +323,13 @@ def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None
         body = {"trigger": lucy_store.mask_text(str(trigger))[0], "messages": [], "waiting_action": None, "calls": 0,
                 **({"input": lucy_store.mask_lines(input)} if input is not None else {}),
                 **({"meta": lucy_store.mask_lines(meta)} if meta is not None else {}),
-                **({"events": [int(event)]} if event is not None else {})}
+                **({"events": [int(event)]} if event is not None else {}),
+                **({"origin": origin} if origin else {})}
         db.execute("INSERT INTO tasks(id,name,state,created,input) VALUES(?,?,'queued',?,?)", (run, name, now, json.dumps(body)))
     return run
 
 
-def queue_demand(db, name, now=None) -> str | None:
+def queue_demand(db, name, now=None, *, origin=None) -> str | None:
     """One run now (Lucy's task_run, Control's g): trigger demand. An event task is refused (ValueError): its input is
     the events that trigger it, so a demand run would have none."""
     if name in CODE_QUEUED:
@@ -336,12 +338,12 @@ def queue_demand(db, name, now=None) -> str | None:
     topic = (d or {}).get("trigger", {}).get("event")
     if topic is not None:
         raise ValueError(f"{name} runs on its {topic} events and cannot be run on demand (it would have no input)")
-    return queue(db, name, "demand", now)
+    return queue(db, name, "demand", now, origin=origin)
 
 
-def queue_chain(db, chain, inputs, by, now=None) -> str | None:
+def queue_chain(db, chain, inputs, by, now=None, *, origin=None) -> str | None:
     """Queue a run of an approved shortcut (chain_run): run name chain:<name>, its inputs, the role that asked (by)."""
-    return queue(db, CHAIN+chain, "demand", now, input=dict(inputs or {}), meta={"by": by})
+    return queue(db, CHAIN+chain, "demand", now, input=dict(inputs or {}), meta={"by": by}, origin=origin)
 
 
 def cancel(db, run_id) -> bool:

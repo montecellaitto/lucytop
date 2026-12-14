@@ -8,6 +8,7 @@ if __name__ == "__main__" and not __package__:
     _here = _os.path.dirname(_os.path.realpath(__file__))
     _sys.path[:] = [_p for _p in _sys.path if _os.path.realpath(_p or ".") != _here]
     _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
+import contextvars
 import functools
 import json
 import os
@@ -1211,6 +1212,13 @@ def tasks() -> str:
     return _store_bounded(run)
 
 
+def _act_origin():
+    """The origin a run queued now carries: {initiative: voice, level, ...the turn's origin} inside an initiative act
+    (the gate spent one act on this call: one queued run), else None."""
+    act = _ACT.get()
+    return {"initiative": act["voice"], "level": act["level"], **act["origin"]} if act else None
+
+
 def task_run(name: str) -> str:
     """Queue one run of a task by name now (trigger demand; within its daily budget; while F12 pauses it waits for
     resume). A task that already has a queued run is not queued twice; an event task (log_summary) is refused: it runs on
@@ -1218,10 +1226,11 @@ def task_run(name: str) -> str:
     import lucytop.plane.store as lucy_store
     import lucytop.plane.tasks as lucy_tasks
     task = str(name or "").strip()
+    origin = _act_origin()
 
     def run():
         with lucy_store.connect() as db:
-            got = lucy_tasks.queue_demand(db, task)
+            got = lucy_tasks.queue_demand(db, task, origin=origin)
         return f"OK: queued {task} run {got}" if got else f"OK: {task} already has a queued run"
     return _store_bounded(run, "queueing")
 
@@ -1329,6 +1338,7 @@ def chain_run(name: str, inputs: dict | None = None) -> str:
     import lucytop.plane.store as lucy_store
     import lucytop.plane.tasks as lucy_tasks
     shortcut, by = str(name or "").strip(), _voice() or "lucy"   # the launch identity (LUCY_PANE), never an argument
+    origin = _act_origin()
     given = {} if inputs is None else inputs
     if not isinstance(given, dict):
         return "Error: inputs must be an object"
@@ -1354,7 +1364,7 @@ def chain_run(name: str, inputs: dict | None = None) -> str:
             unknown = sorted(set(given)-set(c.inputs))
             if unknown:
                 return f"Error: unknown inputs {', '.join(unknown)} (the chain takes {', '.join(c.inputs) or 'none'})"
-            got = lucy_tasks.queue_chain(db, shortcut, given, by)
+            got = lucy_tasks.queue_chain(db, shortcut, given, by, origin=origin)
         return f"OK: queued shortcut {shortcut} run {got}" if got else f"OK: {shortcut} already has a queued run"
     return _store_bounded(work, "queueing")
 
@@ -2186,15 +2196,22 @@ _NUDGERS = {}
 
 
 # Initiative turns (plan 42 T8): the one gate around every voice tool. In a turn the owner started it only reads the
-# mark and steps aside. In an initiative turn (the mark from initiative.begin_turn) a tool outside initiative.GATE at the
-# voice's level is refused ("propose it instead"), heavy and command tools at every level (the journal hook's PreToolUse
-# denies them before a permission prompt; this refuses them again); a non-read act is refused while F12 pauses the
-# source initiative, a Stacks write while stacks.autonomous is false, and past initiative.budget.acts_per_hour; each act
-# that runs is journaled (source initiative), published (initiative.act) and narrated "on my own initiative". The reads
-# are bounded (READ_WAIT); a store that cannot be read refuses (fail closed).
+# mark and steps aside. In an initiative turn (the voice's turn mark: a nudge, or a handoff made on Luke's own
+# initiative) the level is the voice's, held to the mark's cap; a tool outside initiative.GATE at that level is refused
+# ("propose it instead"), heavy and command tools at every level (the journal hook's PreToolUse denies them, and every
+# tool outside LucyTop, before a permission prompt; this refuses them again); a non-read act is refused while F12
+# pauses the source initiative, a Stacks write while stacks.autonomous is false, and past
+# initiative.budget.acts_per_hour. An act spends the budget and is journaled "attempted" in one transaction, then runs;
+# its outcome is journaled (even when it raises), published (initiative.act) and narrated "on my own initiative", with
+# the mark's origin. The reads are bounded (READ_WAIT); a store that cannot be read refuses (fail closed); a spend that
+# outlives the wait is refunded once it lands, since the act never ran.
+
+_ACT = contextvars.ContextVar("initiative_act", default=None)   # the running act: {voice, level, origin} (task/chain runs)
+
 
 def _initiative_state(voice):
-    """(in_turn, level, paused) for the voice, or None when the store could not be read within READ_WAIT."""
+    """(in_turn, level, paused, mark) for the voice, the level held to the mark's cap; None when the store could not
+    be read within READ_WAIT."""
     import lucytop.plane.initiative as lucy_initiative
     import lucytop.plane.pause as lucy_pause
     import lucytop.plane.store as lucy_store
@@ -2202,12 +2219,14 @@ def _initiative_state(voice):
     def read():
         with lucy_store.connect() as db:
             if not lucy_initiative.in_turn(voice, db):
-                return False, 0, False
+                return False, 0, False, None
             try:
                 paused = lucy_pause.blocks(db, lucy_initiative.SOURCE)
             except Exception:
                 paused = True
-            return True, lucy_initiative.level(voice, db), paused
+            mark = lucy_initiative.turn_mark(voice, db)
+            n = lucy_initiative.cap(mark, lucy_initiative.level(voice, db)) if mark is not False else 0
+            return True, n, paused, mark if isinstance(mark, dict) else None
     try:
         done, got = _bounded(read, READ_WAIT)
     except Exception:
@@ -2223,8 +2242,8 @@ def _initiative_refusal(voice, name, n, paused):
     if tool is not None and tool.grade in lucy_initiative.NEVER_GRADES:
         return f"{name} needs the owner, who did not start this turn: propose it instead"
     if not lucy_initiative.permits(n, name, voice):
-        return (f"{name} is above your initiative level {n} {lucy_initiative.NAMES[n]} in a turn you started on your own: "
-                "propose it instead")
+        return (f"{name} is above your initiative level {n} {lucy_initiative.NAMES[n]} in a turn you did not get from the "
+                "owner: propose it instead")
     if tool is not None and tool.grade == "read":
         return ""
     if paused:
@@ -2234,24 +2253,56 @@ def _initiative_refusal(voice, name, n, paused):
     return ""
 
 
-def _initiative_record(voice, name, n, out):
-    """One initiative act: journaled (source initiative, kind action), published (initiative.act) and narrated."""
+def _act_record(voice, name, n, origin, what):
+    record = {"voice": voice.capitalize(), "act": name, "why": what}
+    pane = os.environ.get("LUCY_PANE") or None
+    return record, {"voice": voice, "level": n, "tool": name, "origin": origin or {}, **({"pane": pane} if pane else {})}
+
+
+def _initiative_spend(voice, name, n, origin, now, cancel):
+    """Spend one act and journal it "attempted", in one write transaction; False when over the budget (or cancelled)."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.journal as lucy_journal
+    import lucytop.plane.store as lucy_store
+    record, refs = _act_record(voice, name, n, origin, "attempted")
+    with lucy_store.connect() as db:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if cancel.is_set() or not lucy_initiative.spend(db, voice, "acts_per_hour", 1, now):
+                return False
+            lucy_journal.record_now(db, lucy_initiative.SOURCE, "action", lucy_grammar.say("initiative.act", record),
+                                    refs={"initiative": "attempt", **refs}, at=now)
+            return True
+
+
+def _initiative_record(voice, name, n, origin, out):
+    """One initiative act's outcome: journaled (source initiative, kind action), published (initiative.act), narrated."""
     import lucytop.knowledge.grammar as lucy_grammar
     import lucytop.knowledge.monologue as lucy_monologue
     import lucytop.plane.initiative as lucy_initiative
     import lucytop.plane.journal as lucy_journal
     import lucytop.plane.store as lucy_store
     head = " ".join(str(out).split())[:120] if out is not None else ""
-    record = {"voice": voice.capitalize(), "act": name, "why": lucy_store.mask_text(head)[0]}
+    record, refs = _act_record(voice, name, n, origin, lucy_store.mask_text(head)[0])
     said = lucy_grammar.say("initiative.act", record)
-    pane = os.environ.get("LUCY_PANE") or None
     with lucy_store.connect() as db:
         with db:
             lucy_journal.record_now(db, lucy_initiative.SOURCE, "action", said,
-                                    refs={"initiative": "act", "voice": voice, "level": n, "tool": name,
-                                          "ok": not head.startswith("Error"), **({"pane": pane} if pane else {})})
-            lucy_store.publish(db, "initiative.act", voice, record, commit=False)
+                                    refs={"initiative": "act", "ok": not head.startswith("Error"), **refs})
+            lucy_store.publish(db, "initiative.act", voice, {**record, "origin": origin or {}}, commit=False)
             lucy_monologue.narrate(said, by=lucy_initiative.SOURCE, db=db)
+
+
+def _late_refund(thread, box, voice, now):
+    """The spend outlived the wait: once it lands, give it back (the act never ran)."""
+    import lucytop.plane.initiative as lucy_initiative
+    thread.join(60)
+    if box and box[0] is True:
+        try:
+            lucy_initiative.refund(voice, "acts_per_hour", now)
+        except Exception:
+            pass
 
 
 def _initiative_gated(fn):
@@ -2268,7 +2319,7 @@ def _initiative_gated(fn):
         state = _initiative_state(voice)
         if state is None:
             return "Error: the initiative state could not be read; refused (try again)"
-        on, n, paused = state
+        on, n, paused, mark = state
         if not on:
             return fn(**kwargs)   # a turn the owner started: untouched
         refusal = _initiative_refusal(voice, name, n, paused)
@@ -2277,20 +2328,38 @@ def _initiative_gated(fn):
         t = lucy_tools.CATALOG.get(name)
         if t is not None and t.grade == "read":
             return fn(**kwargs)
+        origin = (mark or {}).get("origin")
+        now, cancel, box = time.time(), threading.Event(), []
+
+        def spend():
+            try:
+                box.append(_initiative_spend(voice, name, n, origin, now, cancel))
+            except Exception as exc:
+                box.append(exc)
+        worker = threading.Thread(target=spend, daemon=True)
+        worker.start()
+        worker.join(READ_WAIT)
+        if worker.is_alive():
+            cancel.set()
+            threading.Thread(target=_late_refund, args=(worker, box, voice, now), daemon=True).start()
+            return "Error: the initiative budget could not be read in time; refused (try again)"
+        if box[0] is not True:
+            return ("Error: the initiative budget could not be read; refused (try again)" if box[0] is not False else
+                    f"Error: no more acts on your own initiative this hour (initiative.budget.acts_per_hour "
+                    f"{lucy_initiative.limit('acts_per_hour')}); propose it instead")
+        out, token = None, _ACT.set({"voice": voice, "level": n, "origin": origin or {}})
         try:
-            done, fits = _bounded(lambda: lucy_initiative.use(voice, "acts_per_hour"), READ_WAIT)
-        except Exception:
-            done, fits = False, False
-        if not (done and fits):
-            return (f"Error: no more acts on your own initiative this hour (initiative.budget.acts_per_hour "
-                    f"{lucy_initiative.limit('acts_per_hour')}); propose it instead" if done else
-                    "Error: the initiative budget could not be read; refused (try again)")
-        out = fn(**kwargs)
-        try:
-            _bounded(lambda: _initiative_record(voice, name, n, out), READ_WAIT)
-        except Exception:
-            pass   # the act ran: a journal or bus failure never turns it into an error
-        return out
+            out = fn(**kwargs)
+            return out
+        except Exception as exc:
+            out = f"Error: {type(exc).__name__}: {exc}"
+            raise
+        finally:
+            _ACT.reset(token)
+            try:
+                _bounded(lambda: _initiative_record(voice, name, n, origin, out), READ_WAIT)
+            except Exception:
+                pass   # the act ran: a journal or bus failure never turns it into an error
     return tool
 
 

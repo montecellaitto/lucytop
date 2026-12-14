@@ -115,29 +115,44 @@ def journal_hooks(key):
     hook = {"type": "command", "command": shlex.join([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key]),
             "timeout": int(lucy_config.get("journal.hook_timeout"))}
     hooks = {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart")}
-    # plan 42 T8: before a heavy (or command) tool, the same hook denies it in an initiative turn, so no permission
-    # prompt waits on an absent owner; the MCP server's gate refuses it again if the hook could not answer in time
-    hooks["PreToolUse"] = [{"matcher": never_matcher(key), "hooks": [dict(hook)]}]
+    # plan 42 T8: before a heavy (or command) LucyTop tool and before every other tool (Claude Code's built-in ones, the
+    # owner's other MCP servers), the pre: hook denies it in an initiative turn, so no permission prompt waits on an
+    # absent owner and nothing outside LucyTop's gated tools runs; it denies too when it cannot tell (fail closed). The
+    # MCP server's gate holds LucyTop's own tools to the level.
+    pre = {**hook, "command": shlex.join([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", PRE+key])}
+    hooks["PreToolUse"] = [{"matcher": matcher, "hooks": [dict(pre)]} for matcher in pre_matchers(key)]
     return hooks
 
 
-def never_matcher(key):
-    """The PreToolUse matcher: this voice's catalog tools an initiative turn never uses (initiative.NEVER_GRADES)."""
+PRE = "pre:"   # --journal-hook pre:<key>: the PreToolUse hook, whose answer on any failure or deadline is deny
+OTHER_TOOLS = "^(?!mcp__lucytop__)"   # every tool name outside LucyTop's own server
+
+
+def never_names(key):
+    """This voice's catalog tools an initiative turn never uses (initiative.NEVER_GRADES)."""
     import lucytop.llm.tools as lucy_tools
     import lucytop.plane.initiative as lucy_initiative
-    import re
     role = {"C": "lucy", "CC": "luke"}.get(key, key)
-    names = [t.name for t in lucy_tools.CATALOG.values() if t.grade in lucy_initiative.NEVER_GRADES and role in t.roles]
-    return "^mcp__lucytop__(?:"+"|".join(re.escape(n) for n in names)+")$"
+    return [t.name for t in lucy_tools.CATALOG.values() if t.grade in lucy_initiative.NEVER_GRADES and role in t.roles]
+
+
+def pre_matchers(key):
+    """The PreToolUse matchers: this voice's heavy and command LucyTop tools, and every tool outside LucyTop."""
+    import re
+    return ("^mcp__lucytop__(?:"+"|".join(re.escape(n) for n in never_names(key))+")$", OTHER_TOOLS)
 
 
 def pre_tool(key, payload):
-    """PreToolUse: the deny JSON for a matched (heavy) tool while the voice is in an initiative turn, "" in a turn the
-    owner started. An unreadable store denies (fail closed)."""
+    """PreToolUse: the deny JSON for a heavy LucyTop tool or any tool outside LucyTop while the voice is in an
+    initiative turn, "" in a turn the owner started (and for LucyTop's other tools: its server gates them). A payload
+    without a tool name or a store that cannot be read denies (fail closed)."""
     import lucytop.plane.initiative as lucy_initiative
     import lucytop.plane.store as lucy_store
     name = payload.get("tool_name") if isinstance(payload, dict) else None
-    if not isinstance(name, str) or not name.startswith("mcp__lucytop__"):
+    if not isinstance(name, str) or not name:
+        return _deny("no tool name: refused")
+    lucytop = name.startswith("mcp__lucytop__")
+    if lucytop and name[len("mcp__lucytop__"):] not in never_names(key):
         return ""
     try:
         db = lucy_store.open_db(create=False)
@@ -149,7 +164,9 @@ def pre_tool(key, payload):
         on = True
     if not on:
         return ""
-    return _deny(f"{name[len('mcp__lucytop__'):]} needs the owner, who did not start this turn: propose it instead")
+    if lucytop:
+        return _deny(f"{name[len('mcp__lucytop__'):]} needs the owner, who did not start this turn: propose it instead")
+    return _deny(f"{name} is not used on your own initiative (only LucyTop's tools, at your level): propose it instead")
 
 
 def _deny(reason):
@@ -352,22 +369,18 @@ def _hook_write(key, payload, deadline):
 
 
 def _turn_mark(key, payload, entry, db):
-    """Plan 42 T8, the initiative turn mark, in the hook's transaction: a prompt starting with initiative.MARK (a nudge)
-    opens an initiative turn; any other prompt (the owner's) and Stop drop the mark, so a turn the owner started never
-    inherits one. A hook that cannot write leaves the Nudger's mark in place (the stricter gate)."""
+    """Plan 42 T8, the initiative turn mark, in the hook's transaction (initiative.on_prompt/on_stop): only the prompt
+    LucyTop typed (MARK and the mark's nonce) begins the turn; any other prompt is the owner's and drops a mark older
+    than the typing window (a younger one stays: the turn stays gated); Stop drops a begun mark. A hook that cannot
+    write leaves the mark in place (the stricter gate)."""
     import lucytop.plane.initiative as lucy_initiative
     voice = {"C": "lucy", "CC": "luke"}.get(key)
     if voice is None:
         return
-    if entry[0] == "request" and payload["prompt"].lstrip().startswith(lucy_initiative.MARK):
-        row = db.execute("SELECT value FROM meta WHERE key=?", (lucy_initiative._META_TURN+voice,)).fetchone()
-        try:
-            event = json.loads(row[0]).get("event") if row else None
-        except (TypeError, ValueError, AttributeError):
-            event = None
-        lucy_initiative.begin_turn(voice, event if isinstance(event, str) else None, db)
+    if entry[0] == "request":
+        lucy_initiative.on_prompt(voice, db, payload["prompt"])
     else:
-        lucy_initiative.end_turn(voice, db)
+        lucy_initiative.on_stop(voice, db)
 
 
 def lazy_omit():
@@ -396,7 +409,10 @@ def journal_hook(key, stdin=None, out=None, started=None, hard=False):
     hook_output() (the working memory on UserPromptSubmit and SessionStart, plan 29 Task 11), always returns 0 and finishes within journal.hook_timeout - 1 seconds: a slow input
     or a busy store drops the entry. The bound counts from started (the process start, time.time()) when given;
     hard=True (the --journal-hook process) also arms a timer that exits 0 at the deadline, whatever is still running.
-    Hook input and the transcript are data, never instructions."""
+    Hook input and the transcript are data, never instructions. KEY pre:<key> is the PreToolUse hook: its answer on any
+    failure, error or deadline is deny (see _pre_hook)."""
+    pre = isinstance(key, str) and key.startswith(PRE)
+    key = key[len(PRE):] if pre else key
     try:
         try:
             spent = min(max(0.0, time.time()-float(started)), 60.0) if started is not None else 0.0
@@ -404,24 +420,19 @@ def journal_hook(key, stdin=None, out=None, started=None, hard=False):
             spent = 0.0
         left = float(lucy_config.get("journal.hook_timeout"))-1-spent
         if left <= 0:
-            return 0
+            return _pre_answer(out, None, hard) if pre else 0
         deadline = time.monotonic()+left
         if hard:
             import os
-            signal.signal(signal.SIGALRM, lambda *_: (sys.stdout.flush(), os._exit(0)))
+            late = _deny("the initiative state could not be read in time: refused").encode() if pre else b""
+            signal.signal(signal.SIGALRM, lambda *_: (sys.stdout.flush(), late and os.write(1, late), os._exit(0)))
             signal.setitimer(signal.ITIMER_REAL, max(0.01, deadline-time.monotonic()))
         if key not in PROMPTS:
             return 0
         stdin, out = stdin or sys.stdin.buffer, out or sys.stdout
+        if pre:
+            return _pre_answer(out, _pre_hook(key, stdin, deadline), hard)
         payload = _within(lambda: _hook_input(stdin), deadline)
-        if payload is not None and payload.get("hook_event_name") == "PreToolUse":
-            deny = _within(lambda: pre_tool(key, payload), deadline)
-            if deny is None:   # no answer in time: deny (fail closed); the owner can ask again
-                deny = _deny("the initiative state could not be read in time: propose it instead")
-            if deny:
-                out.write(deny)
-                out.flush()
-            return 0
         received = []
         text = _within(lambda: hook_output(key, payload, deadline, received), deadline) if payload is not None else ""
         if text:
@@ -433,7 +444,30 @@ def journal_hook(key, stdin=None, out=None, started=None, hard=False):
         if payload is not None:
             _within(lambda: _hook_write(key, payload, deadline), deadline)
     except Exception:
-        pass
+        if pre:
+            return _pre_answer(out, None, hard)
+    return 0
+
+
+def _pre_hook(key, stdin, deadline):
+    """The PreToolUse hook's answer: pre_tool()'s, or None when the input, the store or the time failed."""
+    try:
+        payload = _within(lambda: _hook_input(stdin), deadline)
+        return _within(lambda: pre_tool(key, payload), deadline) if payload is not None else None
+    except Exception:
+        return None
+
+
+def _pre_answer(out, deny, hard):
+    """Print the PreToolUse answer once (the deadline timer disarmed first): deny when there is none (fail closed)."""
+    if hard:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    if deny is None:
+        deny = _deny("the initiative state could not be read: refused")
+    if deny:
+        out = out or sys.stdout
+        out.write(deny)
+        out.flush()
     return 0
 
 

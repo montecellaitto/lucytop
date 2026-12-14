@@ -128,6 +128,9 @@ def security():
                                  "GATE": {str(k): [list(g), list(v)] for k, (g, v) in load("lucy_initiative.py").GATE.items()},
                                  "NEVER_GRADES": list(load("lucy_initiative.py").NEVER_GRADES),
                                  "MARK": load("lucy_initiative.py").MARK,   # plan 42 T8: a prompt so marked is an initiative turn
+                                 "NONCE": load("lucy_initiative.py").NONCE.pattern,   # T8: MARK + the mark's own nonce begins it
+                                 "TYPING_SECONDS": list(load("lucy_initiative.py").TYPING_SECONDS),
+                                 "PRE_TOOL_HOOK": [panes.PRE, panes.OTHER_TOOLS],   # T8: denies outside LucyTop in a marked turn
                                  "PAUSED_SOURCES": list(load("lucy_pause.py").PAUSED_SOURCES),
                                  "SETTINGS_OWNER_ONLY": list(load("lucy_settings.py").OWNER_ONLY)},
             # plan 42 T2: the only git command lines Stacks runs (shell-free, hooks off, "--" before paths), their env
