@@ -44,22 +44,15 @@ class Decisions(sources.Base):
     def owner_only(self, key):
         """A row only the owner approves (plan 42 T5): an action kind in actions.LUCY_REFUSED (command, memory, model,
         service) or a draft of a kind in actions.LUCY_REFUSED_DRAFTS (a stack draft is written as the owner). The console
-        marks @lucy_owner_only while it is selected, so MCP refuses a voice's a and dashboard_confirm there."""
+        marks @lucy_owner_only while it is selected, so MCP refuses a voice's a/A/x and dashboard_confirm there (the hotfix:
+        the Control door let a voice decide what its approve tool may not). Unknown rows are not owner-only."""
         import lucytop.plane.actions as lucy_actions
-        a = self.find(key)
+        a = self.find(key) if self.data is not None else None
         return a is not None and (a.kind in lucy_actions.LUCY_REFUSED or
                                   (a.kind == "draft" and a.payload.get("kind") in lucy_actions.LUCY_REFUSED_DRAFTS))
 
     def find(self, key):
         return next((a for _, a in control.meta_items(self.data) if a.id == key), None)
-
-    def owner_only(self, key):
-        """A Decision a voice never decides (actions.LUCY_REFUSED: commands, memories, model and service actions) is the
-        owner's row: the console marks @lucy_owner_only, so MCP refuses a/A/x there and dashboard_confirm refuses its ⚠
-        (hotfix: the Control door let a voice approve what its approve tool may not). Unknown rows are not owner-only."""
-        import lucytop.plane.actions as lucy_actions
-        a = self.find(key) if self.data is not None else None
-        return a is not None and a.kind in lucy_actions.LUCY_REFUSED
 
     def step(self, verb, key, value=None):
         a = self.find(key)
