@@ -6,7 +6,11 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["PyYAML", "mcp"]
 
+[project.optional-dependencies]
+test = ["pytest", "pytest-xdist"]   # xdist optional: without it the suite runs serially
+
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
 testpaths = ["tests"]
 faulthandler_timeout = 120
+addopts = ["-m", "not slow"]   # LUCYTOP_FULL_TESTS=1 runs everything (tests/conftest.py)
