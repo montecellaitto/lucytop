@@ -460,3 +460,39 @@ def test_mind_pane_first_shows_what_they_think_about():
     assert keys.lookup("mind", "*") == "all" and keys.lookup("mind", "M") == "facts" and keys.lookup("mind", "m") == "graph"
     assert keys.lookup("mind", "a") == "approve" and keys.lookup("mind", "A") == "always_allow"   # a/A mean what they mean everywhere
     assert keys.check() == []                                                  # no collision, no override
+
+
+# ---- beta round 1, B35 (new-user tester: "Esc didn't leave it", "it seemed to freeze the session")
+
+@pytest.mark.parametrize("where, last, want", [
+    ("Mind", True, [("last-window", "-t", "%7")]),                                  # back where the owner came from
+    ("Mind", False, [("last-window", "-t", "%7"), ("select-window", "-t", mw.HOME)]),   # no last window: Home
+    ("Control", True, []),                                                           # Control's leaf: never leaves
+])
+def test_esc_leaves_the_mind_window(where, last, want):
+    calls = []
+
+    def tmux(*a):
+        if a[0] == "display-message":
+            return where
+        calls.append(a)
+        if a[0] == "last-window" and not last:
+            raise RuntimeError("tmux last-window: no last window")
+        return ""
+    for kind in ("mind", "thoughts", "bus"):
+        calls.clear()
+        feed = mw.make(kind, tmux=tmux, pane="%7", **({"draw": False} if kind == "mind" else {}))
+        feed.key("\x1b")
+        feed.pool.shutdown(wait=True)
+        assert calls == want, kind
+
+
+def test_bus_frames_do_no_work_between_events():
+    """The freeze: each frame re-read every event's kind from config (2000 events, ~1.4 s a frame). Now a frame
+    re-uses the folded lines until an event or a key changes them."""
+    feed = bus_feed(*[ev(i, "llm.call", {"profile": f"p{i}"}, source="lazy") for i in range(1, 200)])
+    feed.render(30, 120)
+    with mock.patch.object(mw, "kind_of", side_effect=AssertionError("per frame")), \
+            mock.patch.object(mw, "readable", side_effect=AssertionError("per frame")):
+        for _ in range(3):
+            feed.render(30, 120)

@@ -31,6 +31,7 @@ from lucytop.core.text import fit
 
 KINDS = ("mind", "thoughts", "bus")   # left to right
 TITLES = {"mind": "Mind · state of mind", "thoughts": "Thoughts · stream", "bus": "Bus · live events"}
+HOME = "main:LucyTop"   # the Home window: where Esc goes when there is no window to go back to
 WINDOW = "Mind"                       # tmux window main:Mind
 BACKSPACE = (curses.KEY_BACKSPACE, "\x7f", "\b", 127, 8)
 
@@ -271,7 +272,27 @@ class Feed:
         self.message = ("Enter: nothing to open here", False)
 
     def back(self):
+        """Esc: leaves the Mind window (owner beta B35)."""
         self.offset = 0
+        self.leave()
+
+    def leave(self):
+        """Esc in the Mind window: back to the window the owner came from (tmux last-window), else Home; on the pool,
+        bounded. Outside the Mind window (the bus feed in Control's leaf) Esc only scrolls back to the start."""
+        if not self.pane or self.closable is False:
+            return
+        def job():
+            try:
+                if not self.in_mind_window():
+                    return
+                try:
+                    self.tmux("last-window", "-t", self.pane)
+                except Exception:
+                    self.tmux("select-window", "-t", HOME)
+            except Exception as exc:
+                self.message = (f"{type(exc).__name__}: {exc}", True)
+                self.bump()
+        self.pool.submit(job)
 
     # ---- drawing
     def shown(self):
@@ -508,11 +529,22 @@ class BusFeed(Feed):
         """The events shown: the topic filter, and bus.default_filter's kinds unless * shows all."""
         pats, kinds = patterns_of(self.pattern), None if self.all else set(self.kinds())
         return [e for e in self.shown() if any(fnmatch.fnmatchcase(str(e.get("topic")), p) for p in pats)
-                and (kinds is None or e.get("kind", kind_of(e)[0]) in kinds)]
+                and (kinds is None or (e.get("kind") or kind_of(e)[0]) in kinds)]
 
     def groups(self):
         """The visible events with repeats collapsed: an event saying what one of the last bus.collapse_window lines
         says joins it (× n), and that line moves down to the newest: [{id: the newest one's id, e: it, n}]."""
+        # worked out once per change, never per frame (owner beta B35: re-reading every kind each frame froze the pane)
+        stamp = (self.version, self.held is None, self.all, self.raw, self.pattern, tuple(self.kinds()),
+                 bus_setting("collapse_window"))
+        cached = getattr(self, "_groups", None)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        out = self._fold()
+        self._groups = (stamp, out)
+        return out
+
+    def _fold(self):
         if self.raw:   # raw: every event as it came, nothing folded
             return [{"id": e["id"], "e": e, "n": 1} for e in self.visible()]
         out, window = [], max(1, int(bus_setting("collapse_window")))
@@ -550,8 +582,10 @@ class BusFeed(Feed):
     def back(self):
         if self.detail is not None:
             self.detail = None
-        else:
+        elif self.sel is not None:
             self.sel, self.offset = None, 0
+        else:
+            super().back()
 
     def selectable(self):
         return 0 if self.detail is not None else len(self.groups())
@@ -695,6 +729,16 @@ class ThoughtsFeed(Feed):
         got = self.shown()
         if not got:
             return [("no thoughts yet", "dim")]
+        stamp = (self.version, self.held is None, self.raw, w, len(got))   # worked out once per change, not per frame (B35)
+        cached = getattr(self, "_lines", None)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        out = self._chat(got, w)
+        self._lines = (stamp, out)
+        return out
+
+    def _chat(self, got, w):
+        import lucytop.knowledge.monologue as lucy_monologue
         if self.raw:
             return [(fit(x["line"] if isinstance(x, dict) else x, w), "norm") for x in got]
         return [(fit(t, w), st) for t, st in lucy_monologue.chat([x if isinstance(x, dict) else {"said": x} for x in got], w)]
@@ -1319,6 +1363,10 @@ def view(screen, read_key, feed, stop=None, subscribe=None):
     except curses.error:
         pass
     screen.timeout(100)
+    try:   # curses holds a lone Esc for ESCDELAY (1 s by default) in case a sequence follows: Esc leaves at once (B35)
+        curses.set_escdelay(int(setting("esc_ms")))
+    except (AttributeError, curses.error, TypeError, ValueError):
+        pass
     stop = stop or threading.Event()
     threading.Thread(target=run, args=(feed, stop, subscribe), name=f"lucytop-mind-{feed.kind}", daemon=True).start()
     styles = lucy_control.palette()
