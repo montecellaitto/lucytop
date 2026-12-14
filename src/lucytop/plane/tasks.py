@@ -21,6 +21,12 @@ only when every subject in it is. At most gate.max_texts items are embedded; any
 reaches gate.similar, or for a batch when the share of new items is under gate.min_new: the previous result stays, the
 journal says unchanged, llm_calls gets outcome `skipped: not novel` (no budget). Fail open: no librarian, a slow or
 keyword-only one, or any error, and the run is called as before. Demand runs (the owner's) are never gated.
+Surprise as well as novelty (design 45a §3 #4, plan 46 T10a): an item close to a recent one still counts as new when
+an identity field changed (gate.identity: a key of the item, or `<name> <value>` in its text, "the same line, a
+different port") or a numeric field lies outside its job's norm p10–p90 (gate.norm names the item's job; the norm is
+knowledge/norms.py's baselines, read once a day off the runner's thread). A run is never skipped past gate.max_skips
+consecutive skips (at most GATE_MAX_SKIPS) nor when the task made no real call in GATE_CALL_EVERY. A run that passes
+carries its surprise σ (0..1) on task.finished; surprise_gain(base, σ) is the attention gain for it.
 
 Wiring: _tools is llm/tools.py (the catalog: check_grant, dispatch, CATALOG); _context is llm/recipes.py assemble();
 _start is the gateway call, which hands a task with a grant its task tool server, task_server(grant, run) (lucy/mcp.py
@@ -31,6 +37,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import secrets
 import signal
 import subprocess
@@ -67,6 +74,9 @@ GATE_OUTCOME = "skipped: not novel"     # the llm_calls outcome of a call the ga
 GATE_ERROR = "unchanged input (not novel)"   # the skipped run's error, journaled as "<task> skipped: unchanged ..."
 GATE_PROVIDER = "gate"
 SUBJECT_CHARS = 200                     # longest gate subject kept (a file path, an item or cluster id)
+GATE_MAX_SKIPS = 10                     # ceiling on tasks.gate.max_skips: never more consecutive skips than this (owner, 23)
+GATE_CALL_EVERY = 86400.0               # at least one real call per gated task in this many seconds (owner, 23; a floor)
+GAIN_FLOOR = 0.3                        # surprise_gain: g = g_base·(0.3 + 0.7·σ) (design 45a §3 #4, Treisman attenuation)
 
 import lucytop.llm.tools as _tools   # the tool catalog; tests swap in a fake (CATALOG, check_grant, dispatch)
 
@@ -398,19 +408,97 @@ def _gate_conf(d):
     return conf if conf.get("enabled") is True else None
 
 
-def _gate_texts(conf, value):
-    """The texts the gate compares, masked and cut to gate.text_chars: each element of a list input (a batch), or within
-    each element the list named by gate.items; an item's gate.field when it has one; else the value as one text. Every
-    one, exact repeats once (the gate samples at most gate.max_texts of them: _gate)."""
+def _identity(conf, item, text):
+    """An item's identity signature (gate.identity names): the named keys of a dict item and `<name> <value>` in its
+    text, as a short hash; "" when it names none. Two items with the same text and another port differ here."""
+    names = [str(n) for n in conf.get("identity") or () if str(n).strip()]
+    if not names:
+        return ""
+    found = set()
+    if isinstance(item, dict):
+        found |= {f"{n}={item[n]}" for n in names if isinstance(item.get(n), (str, int, float)) and not isinstance(item[n], bool)}
+    pattern = r"\b(" + "|".join(re.escape(n) for n in names) + r")\b\s*[:=#]?\s*([\w./-]+)"
+    found |= {f"{n.casefold()}={v}" for n, v in re.findall(pattern, text, re.I)}
+    return hashlib.sha256("|".join(sorted(found)).encode()).hexdigest()[:12] if found else ""
+
+
+def _outside(conf, item, norms):
+    """True when a numeric field of a dict item lies outside its job's norm p10–p90 (gate.norm names the key holding
+    the job; a {label, value} item is read as that label). norms() -> {job: {label: {p10, p90, ...}}}."""
+    key = str(conf.get("norm") or "")
+    if not key or not isinstance(item, dict) or not isinstance(item.get(key), str):
+        return False
+    metrics = (norms() or {}).get(item[key]) or {}
+    pairs = dict(item)
+    if "label" in item and "value" in item:
+        pairs[str(item["label"])] = item["value"]
+    for label, v in pairs.items():
+        m = metrics.get(label)
+        if isinstance(m, dict) and isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            try:
+                if not float(m["p10"]) <= v <= float(m["p90"]):
+                    return True
+            except (KeyError, TypeError, ValueError):
+                continue
+    return False
+
+
+_NORMS = {"version": None, "jobs": {}, "busy": False}
+_NORMS_LOCK = threading.Lock()
+
+
+def _norms(now):
+    """{job: {label: {mean, p10, p90, hours}}} of the norm window at now (knowledge/norms.py baselines over the state
+    store). Read on a thread once per window (a day), a failed read as {}: until it is in, the last one ({} at first)
+    answers. Never waits."""
+    import lucytop.knowledge.norms as lucy_norms
+    start, end, version = lucy_norms.window(now)
+    with _NORMS_LOCK:
+        if _NORMS["version"] == version or _NORMS["busy"]:
+            return _NORMS["jobs"]
+        _NORMS["busy"] = True
+
+    def read():
+        jobs = {}   # a failed read is cached for the window too: no norm (no surprise from it), never retried per check
+        try:
+            with lucy_store.connect() as db:
+                jobs = {j: n["metrics"] for j, n in lucy_norms.baselines(db, start, end).items()}
+        except Exception:
+            pass
+        with _NORMS_LOCK:
+            _NORMS.update(version=version, jobs=jobs, busy=False)
+    threading.Thread(target=read, name="gate-norms", daemon=True).start()
+    return _NORMS["jobs"]
+
+
+def surprise_gain(base, sigma):
+    """The attention gain for input of surprise sigma (0..1): base·(0.3 + 0.7·σ), Treisman's attenuation with
+    breakthrough (design 45a §3 #4); base itself when sigma is unknown (an ungated run) or not a finite number."""
+    try:
+        sigma = float(sigma)
+    except (TypeError, ValueError):
+        return float(base)
+    if not math.isfinite(sigma):
+        return float(base)
+    return float(base)*(GAIN_FLOOR+(1-GAIN_FLOOR)*min(1.0, max(0.0, sigma)))
+
+
+def _gate_texts(conf, value, norms=None):
+    """The items the gate compares, as (text, identity, outside the norm): text masked and cut to gate.text_chars from
+    each element of a list input (a batch), or within each element the list named by gate.items; an item's gate.field
+    when it has one; else the value as one text. Every one, exact repeats once (the gate samples at most gate.max_texts
+    of them: _gate)."""
     path, field, out = conf.get("items") or "", conf.get("field") or "", []
     for e in value if isinstance(value, list) else [value]:
         got = e.get(path) if path and isinstance(e, dict) else None
-        for item in got if isinstance(got, list) else [e]:
-            if field and isinstance(item, dict) and field in item:
-                item = item[field]
-            out.append(item if isinstance(item, str) else json.dumps(item, sort_keys=True, ensure_ascii=False, default=str))
-    chars = int(conf["text_chars"])
-    return list(dict.fromkeys(lucy_store.mask_text(t)[0][:chars] for t in out if t))
+        for whole in got if isinstance(got, list) else [e]:
+            item = whole[field] if field and isinstance(whole, dict) and field in whole else whole
+            text = item if isinstance(item, str) else json.dumps(item, sort_keys=True, ensure_ascii=False, default=str)
+            if text:
+                masked = lucy_store.mask_text(text)[0]
+                out.append((masked[:int(conf["text_chars"])], _identity(conf, whole, masked),
+                            norms is not None and _outside(conf, whole, norms)))
+    return list(dict.fromkeys(out))
 
 
 def _dig(value, path):
@@ -427,7 +515,7 @@ def _dig(value, path):
     return lucy_store.mask_text(str(value))[0][:SUBJECT_CHARS]
 
 
-def _gate_groups(conf, value, meta):
+def _gate_groups(conf, value, meta, norms=None):
     """{subject: texts} (seam 3 I2): the gate compares an input only with earlier inputs of the same subject, named by
     the task's gate.subject (config): `item.<path>` per element of a list input (file_summary's path, memory_propose's
     item id), else a path into {input, meta} for the whole run (mind_label's meta.cluster, mind_reflect's first node).
@@ -435,13 +523,13 @@ def _gate_groups(conf, value, meta):
     be read is "" (no ring: always new, never remembered)."""
     spec = str(conf.get("subject") or "")
     if not spec:
-        return {None: _gate_texts(conf, value)}
+        return {None: _gate_texts(conf, value, norms)}
     if spec.startswith("item.") and isinstance(value, list):
         groups = {}
         for e in value:
             groups.setdefault(_dig(e, spec[5:]) or "", []).append(e)
-        return {k: _gate_texts(conf, v) for k, v in groups.items()}
-    return {_dig({"input": value, "meta": meta or {}}, spec) or "": _gate_texts(conf, value)}
+        return {k: _gate_texts(conf, v, norms) for k, v in groups.items()}
+    return {_dig({"input": value, "meta": meta or {}}, spec) or "": _gate_texts(conf, value, norms)}
 
 
 def _ring_key(name, subject):
@@ -455,40 +543,61 @@ def _unit(v):
     return [x/n for x in v] if n else v
 
 
-def _best(vecs, ring):
-    """The highest cosine each vector reaches against the ring (-1 against an empty one)."""
-    vecs, ring = [_unit(v) for v in vecs], [_unit(w) for w in ring if len(w) == len(vecs[0])]
-    if not ring:
-        return [-1.0]*len(vecs)
+def _cosines(vecs, ring):
+    """Each vector's cosine with every ring vector (rows of len(ring); a ring vector of another size is -1)."""
+    vecs, ring = [_unit(v) for v in vecs], [_unit(w) for w in ring]
+    if not vecs or not ring:
+        return [[] for _ in vecs]
+    fit = [len(w) == len(vecs[0]) for w in ring]
     try:
         import numpy as np
-        return [float(x) for x in (np.asarray(vecs, dtype=np.float32) @ np.asarray(ring, dtype=np.float32).T).max(axis=1)]
+        got = np.asarray(vecs, dtype=np.float32) @ np.asarray([w if ok else [0.0]*len(vecs[0]) for w, ok in zip(ring, fit)],
+                                                              dtype=np.float32).T
+        rows = [[float(x) for x in row] for row in got]
     except ImportError:
-        return [max(sum(x*y for x, y in zip(v, w)) for w in ring) for v in vecs]
+        rows = [[sum(x*y for x, y in zip(v, w)) if ok else 0.0 for w, ok in zip(ring, fit)] for v in vecs]
+    return [[c if ok else -1.0 for c, ok in zip(row, fit)] for row in rows]
 
 
-def _ring(db, name, model) -> list:
-    """The task's recent input vectors (store meta gate:<task>) for this embedding model; [] for another model."""
+def _best(vecs, ring):
+    """The highest cosine each vector reaches against the ring (-1 against an empty one)."""
+    return [max(row, default=-1.0) for row in _cosines(vecs, ring)]
+
+
+def _ring_full(db, name, model):
+    """(vectors, identities) of the ring at meta key name for this embedding model; ([], []) for another model. A ring
+    saved before identities were kept has "" for each."""
     import array
     key = name if name.startswith("gate:") else f"gate:{name}"
     row = db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
     got = _decode(row[0]) if row else None
     if not isinstance(got, dict) or got.get("model") != model:
-        return []
+        return [], []
     out = []
     for text in got.get("vecs") or []:
         a = array.array("f")
         a.frombytes(base64.b64decode(text))
         out.append(list(a))
-    return out
+    ids = [str(x) for x in got.get("ids") or []][:len(out)]
+    return out, ids+[""]*(len(out)-len(ids))
 
 
-def _ring_save(db, name, model, vecs, window, task=None, subjects=None):
-    """Add vecs to the ring at meta key name. With task and subjects (a subject's ring): the task's subject rings are
-    kept in recent-use order (meta gate:<task>:subjects), the oldest past `subjects` deleted."""
+def _ring(db, name, model) -> list:
+    """The task's recent input vectors (store meta gate:<task>) for this embedding model; [] for another model."""
+    return _ring_full(db, name, model)[0]
+
+
+def _ring_save(db, name, model, vecs, window, task=None, subjects=None, ids=None):
+    """Add vecs (with their identities, ids) to the ring at meta key name. With task and subjects (a subject's ring):
+    the task's subject rings are kept in recent-use order (meta gate:<task>:subjects), the oldest past `subjects`
+    deleted."""
     import array
-    ring = (_ring(db, name, model)+vecs)[-max(1, int(window)):]
-    value = {"model": model, "vecs": [base64.b64encode(array.array("f", v).tobytes()).decode() for v in ring]}
+    old, old_ids = _ring_full(db, name, model)
+    ids = list(ids or [])[:len(vecs)]
+    keep = max(1, int(window))
+    ring, ring_ids = (old+vecs)[-keep:], (old_ids+ids+[""]*(len(vecs)-len(ids)))[-keep:]
+    value = {"model": model, "vecs": [base64.b64encode(array.array("f", v).tobytes()).decode() for v in ring],
+             "ids": ring_ids}
     db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (name, json.dumps(value)))
     if task is None or subjects is None:
         return
@@ -496,9 +605,21 @@ def _ring_save(db, name, model, vecs, window, task=None, subjects=None):
     row = db.execute("SELECT value FROM meta WHERE key=?", (index,)).fetchone()
     keys = [k for k in (_decode(row[0]) if row else None) or [] if isinstance(k, str) and k != name]+[name]
     cut = max(0, len(keys)-max(1, int(subjects)))
-    for old in keys[:cut]:
-        db.execute("DELETE FROM meta WHERE key=?", (old,))
+    for old_key in keys[:cut]:
+        db.execute("DELETE FROM meta WHERE key=?", (old_key,))
     db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (index, json.dumps(keys[cut:])))
+
+
+def _overdue(db, r, conf, now):
+    """True when the gate may not skip this run: the task's last gate.max_skips ended runs (at most GATE_MAX_SKIPS)
+    were all the gate's skips, or it made no real call (a run that started) in GATE_CALL_EVERY."""
+    most = max(1, min(GATE_MAX_SKIPS, int(conf.get("max_skips") or GATE_MAX_SKIPS)))
+    last = db.execute(f"SELECT state, error FROM tasks WHERE name=? AND id<>? AND state NOT IN ({','.join('?'*len(OPEN))}) "
+                      "ORDER BY created DESC, rowid DESC LIMIT ?", (r["name"], r["id"], *OPEN, most)).fetchall()
+    if len(last) >= most and all(state == "skipped" and error == GATE_ERROR for state, error in last):
+        return True
+    return db.execute("SELECT 1 FROM tasks WHERE name=? AND id<>? AND started>=? LIMIT 1",
+                      (r["name"], r["id"], float(now)-GATE_CALL_EVERY)).fetchone() is None
 
 
 def gate_counts(db, since) -> dict:
@@ -525,6 +646,7 @@ class Runner:
         self.held = {}         # task name -> ids of the events held back by its min interval (oldest first)
         self.seen = {}         # task name -> digest of the newest event payload it was given (an unchanged one is dropped)
         self.gated = {}        # run id -> [_ring_save args]: the gate's ring entries (per subject), kept once the run is done
+        self.surprise = {}     # run id -> the surprise σ (0..1) its input passed the gate with, told on task.finished
 
     def patterns(self, defs=None):
         defs = definitions() if defs is None else defs
@@ -550,7 +672,7 @@ class Runner:
 
     def _end(self, db, r, state, error=None, output=None):
         now = self.clock()
-        pending = self.gated.pop(r["id"], None)
+        pending, sigma = self.gated.pop(r["id"], None), self.surprise.pop(r["id"], None)
         with db:
             if not self._set(db, r["id"], state=state, ended=now, error=error,
                              **({"output": output} if output is not None else {})):
@@ -559,7 +681,8 @@ class Runner:
                 for entry in pending:
                     _ring_save(db, *entry)
             _event(db, "task.finished", r["id"], r["name"], state=state,   # why: the Bus pane's sentence (narratives bus.task.finished)
-                   **({"why": lucy_store.mask_text(str(error))[0][:120]} if error else {}))
+                   **({"why": lucy_store.mask_text(str(error))[0][:120]} if error else {}),
+                   **({"surprise": sigma} if sigma is not None else {}))
             lucy_journal.record_now(db, "task", "error" if state == "failed" else "reply",
                                     f"{r['name']} {state}" + (f": {error}" if error else ""), key=r["id"], end=True)
         _trial_note(db, r, state, error, output)
@@ -757,27 +880,35 @@ class Runner:
             return False
         began = time.monotonic()
         try:
-            groups = _gate_groups(conf, value, r["input"].get("meta"))
-            flat = [(k, t) for k, texts in groups.items() for t in texts]
+            groups = _gate_groups(conf, value, r["input"].get("meta"), lambda: _norms(now))
+            flat = [(k, *e) for k, entries in groups.items() for e in entries]   # (subject, text, identity, outside)
             most = max(1, int(conf["max_texts"]))   # seam 3 I3: past the sample, every item counts as new (fail open)
             sample = [flat[i*len(flat)//most] for i in range(most)] if len(flat) > most else flat
-            got = _embed([t for _, t in sample], float(conf["wait"])) if sample else None
+            got = _embed([e[1] for e in sample], float(conf["wait"])) if sample else None
             if not got or len(got["vectors"]) != len(sample):
                 return False
             model, vecs = str(got["model"])[:80], [[float(x) for x in v] for v in got["vectors"]]
-            keyed = bool(conf.get("subject"))
+            keyed, similar = bool(conf.get("subject")), float(conf["similar"])
             window = int(conf["subject_window"] if keyed else conf["window"])
-            skip, pending = True, []
-            for k, texts in groups.items():
-                mine = [v for (g, _), v in zip(sample, vecs) if g == k]
-                ring = _ring(db, _ring_key(r["name"], k), model) if k != "" else []
-                new = (sum(b < float(conf["similar"]) for b in _best(mine, ring)) if mine else 0)+len(texts)-len(mine)
-                skip = skip and bool(ring) and (new == 0 or (len(texts) > 1 and new/len(texts) < float(conf["min_new"])))
+            skip, pending, sigma = True, [], 0.0
+            for k, entries in groups.items():
+                mine = [(e, v) for e, v in zip(sample, vecs) if e[0] == k]
+                ring, ids = _ring_full(db, _ring_key(r["name"], k), model) if k != "" else ([], [])
+                new = len(entries)-len(mine)
+                sigma = max(sigma, 1.0 if any(outside for _, _, outside in entries) else 0.0)
+                for (_, _, ident, outside), row in zip([e for e, _ in mine], _cosines([v for _, v in mine], ring)):
+                    best = max(row, default=-1.0)
+                    same = max((c for c, i in zip(row, ids) if i == ident), default=-1.0)
+                    surprised = outside or (best >= similar and same < similar)   # a norm breach; a changed identity
+                    new += surprised or best < similar
+                    sigma = max(sigma, 1.0 if surprised else min(1.0, max(0.0, 1.0-best)))
+                skip = skip and bool(ring) and (new == 0 or (len(entries) > 1 and new/len(entries) < float(conf["min_new"])))
                 if mine and k != "":
-                    pending.append((_ring_key(r["name"], k), model, mine, window, r["name"] if keyed else None,
-                                    conf.get("subjects") if keyed else None))
-            if not skip:
+                    pending.append((_ring_key(r["name"], k), model, [v for _, v in mine], window, r["name"] if keyed else None,
+                                    conf.get("subjects") if keyed else None, [e[2] for e, _ in mine]))
+            if not skip or _overdue(db, r, conf, now):
                 self.gated[r["id"]] = pending
+                self.surprise[r["id"]] = round(sigma, 3)
                 return False
             role = ((lucy_config.get("llm.profiles") or {}).get(d.get("profile")) or {}).get("role")
             with db:

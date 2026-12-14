@@ -634,7 +634,8 @@ class Mind:
             with self.db:
                 nodes = self.mentions(text, now)
                 self.cooccur(nodes, now=now)
-            self.inject("lucy", nodes)
+            import lucytop.plane.tasks as lucy_tasks   # a gated run's surprise σ scales its gain (plan 46 T10a; none: mind.gain)
+            self.inject("lucy", nodes, lucy_tasks.surprise_gain(setting("gain"), payload.get("surprise")))
             return nodes
         if topic == "mind.jump":   # a used semantic jump (mark_used): a soft similar edge, Hebbian (plan 35 T4)
             src, dst = mask(str(payload.get("src") or "")), mask(str(payload.get("dst") or ""))
