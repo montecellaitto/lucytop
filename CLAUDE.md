@@ -32,7 +32,7 @@ python3 lucytop.py --upgrade | --uninstall [--purge]   # after git pull | undo t
 
 ## Merge day for the src layout
 
-When the src-layout move first lands in a checkout whose LucyTop is running, processes started from the old flat files fail on deferred imports (shims only cover new starts). Once: `/mcp` reconnect (or restart) F4 and Lucy Claude · Control; restart Claude Code sessions using `lucytop-plane`; `launchctl kickstart -k gui/$UID/io.lucytop.collector`; then reattach LucyTop once. Details: runbook "After the src-layout move".
+When the src-layout move first lands in a checkout whose LucyTop is running, processes started from the old flat files fail on deferred imports, and the root shims are gone (removed in plan 20), so a start from an old path fails too. Once: `/mcp` reconnect (or restart) F4 and Lucy Claude · Control; restart Claude Code sessions using `lucytop-plane`; `launchctl kickstart -k gui/$UID/io.lucytop.collector`; then reattach LucyTop once. Details: runbook "After the src-layout move".
 
 ## Install
 

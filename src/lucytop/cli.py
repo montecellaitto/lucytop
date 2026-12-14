@@ -383,8 +383,8 @@ RAIL_TITLE = "Rail     F6"
 # Titles of older layouts that are only renamed: restore_main retitles them in place, nothing restarts for it.
 RENAMED = {"Home":("LucyTop     F2",),"Logs":("System Logs     F7",),"Rail":("System   F6",)}
 CONTROL_RENAMED = {"meta":("Meta Prompter",)}   # the same for Lucy Control's panes (control_page)
-# Scripts that moved into src/lucytop (Task 14); their old paths stay as shims until Stage 3 (tests/structure/shims.yaml).
-# A pane whose start command still names one gets the new path when it is respawned, never restarted for it.
+# Scripts that moved into src/lucytop (Task 14; the root shims went in Stage 3). A pane whose start command still names
+# an old path gets the new one when it is respawned, never restarted for it.
 MOVED = {"lucy_panes.py":"src/lucytop/lucy/panes.py","lucy_mcp.py":"src/lucytop/lucy/mcp.py",
          "lazy_terminal.py":"src/lucytop/lazy/terminal.py","lazy_header.py":"src/lucytop/lazy/header.py",
          "lazy_machine.py":"src/lucytop/lazy/machine.py"}

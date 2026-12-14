@@ -1753,7 +1753,7 @@ class MaybeTyped(Exception):
 
 def runs_claude(command):
     """pane_current_command of a live Lucy Claude · Control: Claude Code, or its launcher (lucy/panes.py --launch CC, or
-    the old lucy_panes.py shim, runs claude as a child in the launcher's own process group, so tmux names the launcher's
+    the old root lucy_panes.py path, runs claude as a child in the launcher's own process group, so tmux names the launcher's
     interpreter: "Python" on macOS)."""
     return command in ("claude","node") or command.lower().startswith("python")
 
@@ -1762,7 +1762,7 @@ def send_request(tmux,text):
     """Type text into Lucy Claude · Control's input, without Enter, and only there; then focus that pane so the owner
     finishes the question. The pane id comes from @lucy_ctl_claude; right before typing, one display-message reads its
     title, whether it is dead, its current command and how it was started, and nothing is typed unless it is the titled,
-    live Claude Code pane started by `--launch CC` (lucy/panes.py, or the old lucy_panes.py shim): LookupError when it
+    live Claude Code pane started by `--launch CC` (lucy/panes.py, or the old root lucy_panes.py path): LookupError when it
     is missing, retitled or dead (remain-on-exit; a heal reopens it), NotClaude when it is open and alive but runs
     something else (the no-Claude zsh fallback; a heal would not change it). Waiting is raised when its last lines show
     a question. send-keys -l types the text literally (never as key names). Each call is bounded by

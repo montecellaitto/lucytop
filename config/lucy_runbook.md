@@ -205,11 +205,11 @@ must stay under about 104 bytes). Without a client the layout comes up detached 
 `resize-window -t main:LucyTop -x 220 -y 60`, then `--resize-main`. Drive panes only with `tmux -L <name> send-keys`. Known gap
 (Dec 13): with no `~/.zshrc` aliases, a one-word command such as `ls` reaches Lazy as "'ls' is not a command" (`terminal.zsh`
 takes the first letter of a one-word line); use `ls -la` or Alt-Enter. The code is in `src/lucytop/`; panes still start through the root
-`lucytop.py`, and the root `lucy_panes.py`/`lucy_mcp.py`/`lazy_*.py` files are shims for panes started before the move.
+`lucytop.py` (the old root `lucy_panes.py`/`lucy_mcp.py`/`lazy_*.py` shims were removed in plan 20).
 
 ### After the src-layout move reaches a running checkout (merge day, once)
 Processes started from the old flat files keep running old code and fail on their deferred imports once those
-files are gone (the root shims only cover new starts). In order: in F4 and Lucy Claude · Control run `/mcp` and
+files are gone, and the root shims are gone too (plan 20), so nothing starts from an old path. In order: in F4 and Lucy Claude · Control run `/mcp` and
 reconnect `lucytop` (or restart the pane; the conversation resumes); restart, or `/mcp` reconnect, every Claude
 Code session that uses `lucytop-plane`; `launchctl kickstart -k gui/$UID/io.lucytop.collector`; then reattach
 LucyTop once (`lucytop.py`) so non-persistent panes respawn on the new paths. `--claude-access status` shows
