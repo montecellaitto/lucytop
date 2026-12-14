@@ -10,6 +10,7 @@ import stat
 import time
 import textwrap
 import lucytop.core.config as lucy_config
+import lucytop.ui.scroll as lucy_scroll
 from lucytop.core.config import load
 
 LOGS = load("config/data/system_logs.yaml")
@@ -730,7 +731,7 @@ def view(screen, read_key, return_focus=None, summarize=False, publish=True):
             if mouse:
                 if key[1] not in (64,65):
                     continue
-                wheel = -3 if key[1]==64 else 3
+                wheel = lucy_scroll.rows(key,3)
                 key = curses.KEY_UP if wheel < 0 else curses.KEY_DOWN
             else:
                 wheel = 0

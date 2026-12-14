@@ -37,4 +37,4 @@
 └───────────────────────────────────────────────────┘└───────────────────────────────────────────────────┘└───────────────────────────────────────────────────┘
 
  Compute & processes: Enter or a click on its ▸ title opens it · I inspects it · ? asks Lucy about it
- Enter Zoom   D Dashboard   M Monitor   I Inspect   H Tree   / Find   ? Ask Lucy   F1 Help
+ Enter Zoom   D Dashboard   M Monitor   I Inspect   H Tree   / Find   ? Ask Lucy   w ⧉ Pop out   F1 Help

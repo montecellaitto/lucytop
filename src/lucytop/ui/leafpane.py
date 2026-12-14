@@ -11,7 +11,6 @@ open_window(path) (`w`) opens the document in a new terminal window: ui.control.
 session runs in ($__CFBundleIdentifier, then $TERM_PROGRAM), else the desktop's x-terminal-emulator.
 Every tmux call is bounded by ui.marks_timeout."""
 import os
-import platform
 import shlex
 import shutil
 import subprocess
@@ -240,44 +239,13 @@ def edit(path, save, tmux=None, which=shutil.which, stop=None, env=None):
 
 
 def terminal(env=None):
-    """("bundle", id) or ("app", name) for the terminal a new window opens in, or None: ui.control.terminal (an app
-    name), else the terminal this session runs in."""
-    env = os.environ if env is None else env
-    chosen = str(lucy_config.get("ui.control.terminal") or "").strip()
-    if chosen:
-        return ("app", chosen)
-    if env.get("__CFBundleIdentifier"):
-        return ("bundle", env["__CFBundleIdentifier"])
-    program = str(env.get("TERM_PROGRAM") or "").strip()
-    if program:
-        program = program[:-4] if program.endswith(".app") else program
-        return ("app", program.split("_", 1)[1] if program.startswith("Apple_") else program)
-    return None
+    """The terminal a new window opens in (ui/popout.terminal)."""
+    import lucytop.ui.popout as lucy_popout
+    return lucy_popout.terminal(env)
 
 
 def open_window(path, env=None, spawn=subprocess.Popen, which=shutil.which, system=None):
-    """`w`: open the document in a new terminal window (leaf --watch, else less -R) without waiting on it. Returns
-    what to say."""
-    system = system or platform.system()
-    argv = command(path, which)
-    if system != "Darwin":
-        term = which("x-terminal-emulator")
-        if not term:
-            return "no terminal to open a window in (x-terminal-emulator not found)"
-        spawn([term, "-e", *argv], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-              stderr=subprocess.DEVNULL)
-        return f"opened {os.path.basename(str(path))} in a new window"
-    found = terminal(env)
-    if found is None:
-        return "no terminal to open a window in: set ui.control.terminal"
-    folder = lucy_config.data_dir()/"views"/"windows"
-    lucy_config.private_folder(folder)
-    script = folder/f"{os.path.basename(str(path))}.command"
-    fd = os.open(script, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o700)
-    with os.fdopen(fd, "w") as f:
-        f.write("#!/bin/sh\nexec " + shlex.join(argv) + "\n")
-    os.chmod(script, 0o700)
-    kind, name = found
-    spawn(["open", "-b" if kind == "bundle" else "-a", name, str(script)], start_new_session=True,
-          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return f"opened {os.path.basename(str(path))} in a new {name} window"
+    """`w`: open the document in a new terminal window (leaf --watch, else less -R) without waiting on it, through the
+    one pop-out door (ui/popout.open_argv, B9). Returns what to say."""
+    import lucytop.ui.popout as lucy_popout
+    return lucy_popout.open_argv(command(path, which), os.path.basename(str(path)), env=env, spawn=spawn, which=which, system=system)

@@ -21,7 +21,10 @@ from contextlib import closing
 import lucytop.core.config as lucy_config
 
 _run = subprocess.run
-TOPICS = ("action.*", "pause.*", "task.*", "episode.ended", "plan.handoff", "plan.result", "journal.lucy-claude")   # a voice's turn starts (busy)
+TOPICS = ("action.*", "pause.*", "task.*", "episode.ended", "plan.handoff", "plan.result", "journal.lucy-claude",   # a voice's turn starts (busy)
+          "journal.lazy", "dream.*", "knowledge.progress", "llm.call")   # B10: background work in words (work())
+WORK_OPTION, WORK_WIDTH_OPTION = "@lucy_work", "@lucy_work_w"   # B10: the background work in plain words, shown left of
+# the status line only when the bar's chosen tier leaves room for it (cli.status_format): it never drops a button
 DECISIONS = "decisions"   # the status range a click on ⚖ reports (#{mouse_status_range})
 # A click on a mark runs what its key does (owner beta B14): the ranges reuse the bottom bar's button names
 # (cli.bottom_bar binds each in MouseDown1Status), so ⏸ PAUSED toggles the pause as F12 does and a voice's mark shows
@@ -85,6 +88,49 @@ def line(db, marks=None, wide=False):
     return " · ".join(parts)
 
 
+def work(db, now=None):
+    """B10 (owner: "i dont know if its busy"): what runs in the background now, in plain words (ui.status.work): the
+    collector, the librarian (indexing / dreaming), the task runner (which task), a model call in flight (a running task
+    or Lazy asking). Empty pieces are left out; the whole is cut at ui.status.work.max_cells. Reads the store only."""
+    import lucytop.plane.store as lucy_store
+    words = lucy_config.get("ui.status.work")
+    now = time.time() if now is None else now
+    host, parts = lucy_store.local_host(), []
+    try:
+        alive = lucy_store.alive(db, host, float(lucy_config.get("collector.alive_age")), ("all", "service"))
+        parts.append(words["collecting"] if alive else words["stopped"])
+    except Exception:
+        pass
+    try:
+        if lucy_store.alive(db, host, float(lucy_config.get("collector.alive_age")), "librarian"):
+            import lucytop.knowledge.librarian as lucy_librarian
+            got = lucy_librarian.activity(db)
+            p = got.get("progress") or {}
+            if p and now-float(p.get("at") or 0) <= float(words["recent_seconds"]) and int(p.get("done") or 0) < int(p.get("total") or 0):
+                parts.append(words["indexing"].format(name=p.get("indexer") or "files"))
+            elif str(got.get("dream", "")).startswith("dreaming"):
+                parts.append(words["dreaming"])
+    except Exception:
+        pass
+    try:
+        names = [r[0] for r in db.execute("SELECT name FROM tasks WHERE state='running' ORDER BY started")]
+        if names:
+            parts.append(words["task"].format(name=names[0])+(words["more"].format(n=len(names)-1) if len(names) > 1 else ""))
+        who = [n for n in names if not str(n).startswith("chain:")]
+        lazy = db.execute("SELECT 1 FROM episodes WHERE ended IS NULL AND source='lazy' AND started>=? LIMIT 1",
+                          (now-float(words["recent_seconds"]),)).fetchone()
+        who = (["Lazy"] if lazy else [])+([words["the_task"]] if who else [])   # the task is named just before
+        if who:
+            parts.append(words["model"].format(who=who[0]))
+    except Exception:
+        pass
+    text, most = " · ".join(parts), int(words["max_cells"])
+    while parts and width(text) > most:
+        parts.pop()
+        text = " · ".join(parts)
+    return text
+
+
 def width(text):
     """The status line's drawn width, at most: tmux markup left out, any non-ASCII character as two cells (a symbol
     such as ⏸ or ⚖ is one or two cells depending on the terminal; too wide only picks a shorter bar sooner)."""
@@ -132,10 +178,12 @@ def refresh(db=None, changed_only=False, file=None) -> None:
             with closing(lucy_store.open_db(file, create=False)) as own:
                 marks = _values(own)
                 text, wide = write(own, marks), line(own, marks, wide=True)
+                busy = work(own)
         else:
             marks = _values(db)
             text, wide = write(db, marks), line(db, marks, wide=True)
-        values = (*marks, text, wide)
+            busy = work(db)
+        values = (*marks, text, wide, busy)
         socket = target_socket()
         if socket is None:
             return None
@@ -145,7 +193,8 @@ def refresh(db=None, changed_only=False, file=None) -> None:
         got = _run([lucy_config.tmux(), "-L", socket, "set-option", "-g", "@lucy_paused", values[0], ";",
                     "set-option", "-g", "@lucy_decisions", values[1], ";", "set-option", "-g", "@lucy_status", text,
                     ";", "set-option", "-g", WIDTH_OPTION, str(width(text)+1-paused_cells),
-                    ";", "set-option", "-g", WIDE_OPTION, wide, ";", "set-option", "-g", WIDE_WIDTH_OPTION, str(width(wide)+1-paused_cells)],
+                    ";", "set-option", "-g", WIDE_OPTION, wide, ";", "set-option", "-g", WIDE_WIDTH_OPTION, str(width(wide)+1-paused_cells),
+                    ";", "set-option", "-g", WORK_OPTION, busy+" · " if busy else "", ";", "set-option", "-g", WORK_WIDTH_OPTION, str(width(busy)+3 if busy else 0)],
                    capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=float(lucy_config.get("ui.marks_timeout")))
         if getattr(got, "returncode", 1) == 0:
             _last[socket] = values

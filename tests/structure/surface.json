@@ -2446,9 +2446,13 @@
  "lucy_busy.py": [
   "ASCII",
   "Busy",
+  "DRILL_ENV",
   "FRAMES",
+  "drill",
+  "drilling",
   "frame",
-  "mark"
+  "mark",
+  "running"
  ],
  "lucy_plain.py": [
   "log",
@@ -2504,5 +2508,28 @@
   "changes_between",
   "compose",
   "setting"
+ ],
+ "lucy_scroll.py": [
+  "TRACKER",
+  "Tracker",
+  "accelerate",
+  "curve",
+  "lines",
+  "page",
+  "rows",
+  "times"
+ ],
+ "lucy_popout.py": [
+  "VIEW_PANES",
+  "environment",
+  "open_argv",
+  "open_pane",
+  "open_view",
+  "pane_key",
+  "popout",
+  "returned",
+  "script",
+  "terminal",
+  "view_argv"
  ]
 }

@@ -738,6 +738,9 @@ def dashboard_click(key: str, target: str, button: str = "left", occurrence: int
             if not found:
                 return f"Error: {target!r} is not on the {key} pane now; read_pane({key!r}) to see it"
             x, y = found
+        if _pops_out(lines, x, y):
+            return ("Error: ⧉ opens a new terminal window on the owner's desktop (pop-out, B9): the owner's mouse only, "
+                    "never a voice's click")
         if key == "console" and _footer(pane, y):
             return ("Error: the console's footer hints run keys (some edit, set or open a window): a voice presses keys "
                     "with dashboard_key, never by clicking them")
@@ -748,6 +751,15 @@ def dashboard_click(key: str, target: str, button: str = "left", occurrence: int
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return f"Error: {exc}"
     return f"OK: {button} click at {x},{y} on {key}"
+
+
+POP_GLYPH, POP_REACH = "⧉", 14   # B9: a click on or just after a ⧉ chip (its label) opens a window: refused
+
+
+def _pops_out(lines, x, y):
+    """True when the click at x,y lands on a pop-out chip: a ⧉ at most 2 cells right of x or POP_REACH cells left."""
+    line = lines[y] if 0 <= y < len(lines) else ""
+    return POP_GLYPH in line[max(0, x-POP_REACH):x+3]
 
 
 def _footer(pane, y):

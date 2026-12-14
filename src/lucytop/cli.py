@@ -2,6 +2,7 @@
 """Lucy top — read-only macOS process and socket monitor."""
 import argparse
 import lucytop.core.config as lucy_config
+import lucytop.ui.scroll as lucy_scroll
 import lucytop.plane.statusline as lucy_statusline
 import lucytop.lucy.panes as lucy_panes
 import curses as c
@@ -469,6 +470,8 @@ def bottom_bar(compact):
     buttons.append(("P",paused(f"{lucy_config.get('ui.pause_key')} {words['pause']}"),paused(str(words["pause"])),
                     shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--pause","toggle"])+" >/dev/null 2>&1 || true"])))
     buttons.append(("zoom","Zoom","Zoom","resize-pane -Z"))
+    pop=str(lucy_config.get("ui.popout.button"))   # B9: the focused pane full size in a new terminal window
+    buttons.append(("W",pop,pop.split()[0],shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--popout"])+" '#{pane_id}' >/dev/null 2>&1 || true"])))
     buttons.append(("detach","Detach","Detach","detach-client"))
     tiers=status_tiers(buttons)
     main_call("set-option","-t","main","status-position","bottom")
@@ -479,7 +482,9 @@ def bottom_bar(compact):
         main_call("set-option","-t","main","@bar_"+name,bar)
     if not main_call("show-options","-gqv",lucy_statusline.WIDTH_OPTION).strip().isdigit():
         main_call("set-option","-g",lucy_statusline.WIDTH_OPTION,"0")   # until the status line sets it (never unset: a number)
-    main_call("set-option","-g",lucy_statusline.WIDE_WIDTH_OPTION,"9999")   # words only once the status line set them (B26)
+    main_call("set-option","-g",lucy_statusline.WIDE_WIDTH_OPTION,"9999")
+    if not main_call("show-options","-gqv",lucy_statusline.WORK_WIDTH_OPTION).strip().isdigit():
+        main_call("set-option","-g",lucy_statusline.WORK_WIDTH_OPTION,"9999")   # B10: no work words until the status line sets them   # words only once the status line set them (B26)
     main_call("set-option","-t","main","status-format[0]",status_format(tiers))
     commands=[shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.DECISIONS+"}",lucy_statusline.click_action()])]
     for key,_,_,action in buttons:
@@ -510,8 +515,15 @@ def status_tiers(buttons):
                         "] "+text+" #[norange,default]" for key,text in texts)
         # the status line's ⏸ PAUSED mark is reserved too, so pausing never drops buttons to a shorter tier (B33)
         return sum(cells(text)+2 for _,text in texts)+max(0,len(texts)-1)+lucy_statusline.PAUSE_CELLS,markup
-    return {"long":render(buttons,False),"short":render(buttons,True),
-            "tiny":render([b for b in buttons if b[0] not in TINY_DROP],True)}
+    must=[b for b in buttons if b[0] not in OPTIONAL]
+    out={"long":render(must,False),"short":render(must,True),"tiny":render([b for b in must if b[0] not in TINY_DROP],True)}
+    if len(must)<len(buttons):   # B9: the same bars with the optional buttons (⧉), each chosen only when it fits as is
+        out.update({"long_pop":render(buttons,False),"short_pop":render(buttons,True)})
+    return out
+
+
+OPTIONAL=("W",)   # B9: status-bar buttons shown only where the bar already fits with them (the ⧉ never drops another)
+TIER_ORDER=("long_pop","long","short_pop","short")   # widest first; tiny when none fits
 
 
 def status_format(tiers):
@@ -520,10 +532,24 @@ def status_format(tiers):
     # A tier is chosen only when the status line (@lucy_status_w, its drawn width) fits beside it, so ⏸ and the voice
     # marks at its end are never cut off (and stay clickable).
     # B26: beside the long bar, when both fit, the status line with ⚖ n in words (@lucy_status_wide); else ⚖ n.
+    # B10: the background work in words (@lucy_work) left of it only when the chosen tier leaves room for both, so it
+    # never makes the bar drop a button: room with the wide line, or (no room for the wide line) with the plain one.
     room=lambda n,option=lucy_statusline.WIDTH_OPTION:"#{e|>=:#{client_width},#{e|+:"+str(n)+",#{"+option+"}}}"
-    return ("#{?"+room(tiers["long"][0])+",#{E:@bar_long},"
-            "#{?"+room(tiers["short"][0])+",#{E:@bar_short},#{E:@bar_tiny}}}"+STATUS_ALIGN+
-            "#{?"+room(tiers["long"][0],lucy_statusline.WIDE_WIDTH_OPTION)+",#{"+lucy_statusline.WIDE_OPTION+"},#{@lucy_status}} ")
+    work_w=lucy_statusline.WORK_WIDTH_OPTION
+    both=lambda n,option:"#{e|>=:#{client_width},#{e|+:#{e|+:"+str(n)+",#{"+option+"}},#{"+work_w+"}}}"
+    def work(n,wide=True):
+        if not wide:   # a short or tiny bar never shows the wide line
+            return "#{?"+both(n,lucy_statusline.WIDTH_OPTION)+",#{"+lucy_statusline.WORK_OPTION+"},}"
+        return ("#{?"+both(n,lucy_statusline.WIDE_WIDTH_OPTION)+",#{"+lucy_statusline.WORK_OPTION+"},#{?"+
+                room(n,lucy_statusline.WIDE_WIDTH_OPTION)+",,#{?"+both(n,lucy_statusline.WIDTH_OPTION)+",#{"+lucy_statusline.WORK_OPTION+"},}}}")
+    order=[t for t in TIER_ORDER if t in tiers]
+    def chosen(pick,i=0):   # the first tier (widest first) whose bar fits beside the status line, else tiny
+        return pick("tiny") if i>=len(order) else "#{?"+room(tiers[order[i]][0])+","+pick(order[i])+","+chosen(pick,i+1)+"}"
+    def line(t):   # B26: ⚖ n in words beside a long bar when both fit
+        if not t.startswith("long"):
+            return "#{@lucy_status}"
+        return "#{?"+room(tiers[t][0],lucy_statusline.WIDE_WIDTH_OPTION)+",#{"+lucy_statusline.WIDE_OPTION+"},#{@lucy_status}}"
+    return chosen(lambda t:"#{E:@bar_"+t+"}")+STATUS_ALIGN+chosen(lambda t:work(tiers[t][0],t.startswith("long"))+line(t))+" "
 
 
 # Scripts that moved into src/lucytop (Task 14; the root shims went in Stage 3). A pane whose start command still names
@@ -1207,14 +1233,23 @@ def home_pane(screen):
         stop.set()
 
 
-def console_pane(screen):
-    """--console: Lucy Control's console (ui/console.py), its leaf pane follower and the live views' bus subscriber."""
+def console_pane(screen,section=None):
+    """--console: Lucy Control's console (ui/console.py), its leaf pane follower and the live views' bus subscriber.
+    --section N (B9's pop-out, outside the layout): that section, no leaf pane, nothing remembered in tmux."""
     import threading
     import lucytop.plane.views as lucy_views
     import lucytop.ui.console as lucy_console
     import lucytop.ui.leafpane as lucy_leafpane
     stop=threading.Event()
     lucy_views.start(stop)
+    if section is not None:
+        con=lucy_console.Console(tmux=lambda *a:"",pane="")
+        con.show(section,remember=False)
+        try:
+            lucy_console.view(screen,read_key,con,None)
+        finally:
+            stop.set()
+        return
     con=lucy_console.Console(leaf=lucy_leafpane.Leaf(heal=start_control))   # a missing leaf pane: --control repairs it
     con.open_section()
     try:
@@ -1333,8 +1368,9 @@ def dashboard(args):
 
 
 class Wheel(tuple):
-    """A coalesced burst of wheel reports, ("mouse", button, x, y) like one report, with .steps notches (>= 1)."""
-    steps = 1
+    """A coalesced burst of wheel reports, ("mouse", button, x, y) like one report: .notches the reports read, .steps
+    the notches to move after ui.mouse.acceleration (B8: a fast flick moves further; ui/scroll.Tracker)."""
+    steps = notches = 1
 
 
 WHEEL_V, WHEEL_H = {64: -1, 65: 1}, {66: -1, 67: 1}   # SGR wheel up/down, left/right
@@ -1345,7 +1381,8 @@ def read_key(screen):
     """Decode terminal keys and SGR mouse events, including older macOS curses. A wheel report starts a burst (a
     trackpad's two-finger scroll with momentum sends dozens): every wheel report already waiting, within
     ui.mouse.frame_ms, is summed into one Wheel per axis (net direction, .steps notches), so a view moves once a
-    frame and never works through a backlog; the first non-wheel input read is kept for the next call."""
+    frame and never works through a backlog; the first non-wheel input read is kept for the next call. A vertical
+    burst is accelerated by ui.mouse.acceleration (B8, ui/scroll.py)."""
     if _queued:
         return _queued.pop(0)
     key = _read_one(screen)
@@ -1379,7 +1416,11 @@ def read_key(screen):
     for axis, buttons in (("v", (64, 65)), ("h", (66, 67))):
         if net[axis]:
             got = Wheel(("mouse", buttons[net[axis] > 0], *where))
-            got.steps = abs(net[axis])
+            got.notches = abs(net[axis])
+            try:
+                got.steps = lucy_scroll.TRACKER.steps(got.notches, 1 if net[axis] > 0 else -1) if axis == "v" else got.notches
+            except Exception:
+                got.steps = got.notches
             out.append(got)
     if not out:
         return None
@@ -1687,7 +1728,7 @@ def monitor(screen, args):
             if isinstance(key, tuple):
                 _,button,x,y = key
                 if button in (64,65):
-                    delta = -3 if button == 64 else 3
+                    delta = lucy_scroll.rows(key,3)
                     start = max(0,min(start+delta,len(rows)-limit))
                     index = max(start,min(index+delta,start+limit-1))
                     selected = None
@@ -1862,6 +1903,9 @@ def cli_main():
     parser.add_argument("--console",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--mind-window",action="store_true",help="Open the Mind window: the live state of mind, thoughts and event bus side by side")
     parser.add_argument("--mind-pane",choices=("mind","thoughts","bus"),help=argparse.SUPPRESS)
+    parser.add_argument("--section",type=int,default=None,help=argparse.SUPPRESS)   # with --console: a pop-out console on that section (B9)
+    parser.add_argument("--popout",metavar="PANE",help=argparse.SUPPRESS)          # B9: the status bar's ⧉ (ui/popout.py)
+    parser.add_argument("--popout-return",metavar="NAME",help=argparse.SUPPRESS)   # B9: a pop-out window closed: its pane goes back
     parser.add_argument("--column-voice",choices=("lucy","luke","swap"),help=argparse.SUPPRESS)   # F4/F9, an AI title click (--voice is --mind/--thoughts')
     parser.add_argument("--window",default="",help=argparse.SUPPRESS)
     parser.add_argument("--keys-help",nargs="?",const="views",default=None,help=argparse.SUPPRESS)
@@ -1947,7 +1991,16 @@ def cli_main():
         raise SystemExit
     if args.console:
         ensure_tmux_path()
-        c.wrapper(console_pane)
+        c.wrapper(console_pane,args.section)
+        raise SystemExit
+    if args.popout or args.popout_return:
+        ensure_tmux_path()
+        import lucytop.ui.popout as lucy_popout
+        try:
+            said=lucy_popout.returned(args.popout_return) if args.popout_return else lucy_popout.popout(args.popout)
+        except (RuntimeError,OSError,ValueError,subprocess.SubprocessError) as exc:
+            raise SystemExit(f"pop-out: {exc}")
+        print(said)
         raise SystemExit
     if args.mind_window:
         ensure_tmux_path()
