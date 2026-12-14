@@ -89,6 +89,8 @@ llm:
     voice: offline           # the status line's word for a voice ("Lucy offline") instead of idle
     held: "couldn't ${doing} — the AI provider is unavailable; will try again at ${at}"   # the one explained line per wait (journal once per outage, bus per wait)
     back: "the AI provider (${provider}) is available again"
+    summary_off: "AI summary off (${reason})"   # B59: the Logs view's one status line while log_summary's provider is unavailable
+    lazy: "I can't check that while the AI is unavailable (${reason}). Nothing ran."   # B68: Lazy's line instead of "could not tell", then the sign-in hint
     doing: {mind_reflect: reflect, mind_label: name memory groups, log_summary: summarise the logs, memory_propose: propose memories, memory_coalesce: merge memories, memory_fragment: split a memory, file_summary: summarise files, optimize: optimise Lazy}   # a task's words in the held line (else "run <task>")
   token_estimate: 4          # characters per token for --tokens' estimates: a call whose provider reported no token counts (llm_calls bytes), and Lucy/Luke turns whose transcript usage could not be read (journal text)
 actions:                     # the action lifecycle (actions table): everything that waits on the owner's approval
@@ -105,6 +107,7 @@ models:                      # local model servers and the GPU (src/lucytop/mode
   process_names: [ollama, llama-server, "LM Studio", lms, vllm]   # listening processes (a bounded lsof read, loopback included) whose name has one of these at a word start are probed too
   free_mb_min: 4096          # free-memory threshold (MB): a load that would leave less than this free (free + inactive) asks the owner first
   light_free_mb_min: 2048    # the threshold's floor (MB), locked (lucy_config.DENIED): free_mb_min below it counts as this
+  not_running: "not running (optional) · ${base}"   # B66: how an optional model server nobody started reads (nothing listens: "no server at …"), never the raw exception
   defaults: {}               # saved per-model load options, "<server> · <model>": "num_ctx=8192 keep_alive=30m num_gpu=99"; Lucy proposes them as drafts
 tasks:                       # the task runner (collector scope tasks, a child the collector of scope all/service supervises); tasks in config/data/tasks.yaml
   enabled: true              # off: the collector starts no task runner

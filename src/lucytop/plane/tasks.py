@@ -512,6 +512,18 @@ def gate_counts(db, since) -> dict:
     return out
 
 
+def _signed_in(provider):
+    """B58: whether the voices' provider looks signed in (lucy/panes.py signed_in: its local account record, no
+    network); None for any other provider (unknown)."""
+    if provider != str(lucy_config.get("llm.offline.provider")):
+        return None
+    import lucytop.lucy.panes as lucy_panes
+    try:
+        return bool(lucy_panes.signed_in())
+    except Exception:
+        return None
+
+
 class Runner:
     """Runs task calls one at a time (tasks.concurrency): demand runs first, nothing while paused, budgets kept."""
 
@@ -859,7 +871,7 @@ class Runner:
         import lucytop.llm.offline as lucy_offline
         now = self.clock()
         with db:
-            entry = lucy_offline.mark(db, got.provider, got.error, now)
+            entry = lucy_offline.mark(db, got.provider, got.error, now, signed=_signed_in(got.provider))
             if not self._set(db, r["id"], state="queued"):   # calls kept: a retry is no new start (journal, gate)
                 return
             at = time.strftime("%H:%M", time.localtime(entry["until"]))
@@ -890,7 +902,7 @@ class Runner:
             provider = lucy_llm.route(d["profile"])[0][0]
         except (KeyError, ValueError, TypeError):
             return False
-        return lucy_offline.held(db, provider, now)
+        return lucy_offline.held(db, provider, now, signed_in=lambda: _signed_in(provider))
 
     def _draft(self, db, r, d, body):
         import lucytop.lucy.drafts as lucy_drafts

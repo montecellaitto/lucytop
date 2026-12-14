@@ -202,6 +202,14 @@ def run_status(db, now, runs=None):
         return RUNNER_OFF
     if lucy_pause.state(db) is not None:
         return PAUSED
+    try:   # B58/B59: its provider unavailable (not signed in): the run waits, the line says why, once
+        import lucytop.llm.gateway as lucy_llm
+        import lucytop.llm.offline as lucy_offline
+        off = lucy_offline.state(db, lucy_llm.route(defined["profile"])[0][0], now)
+    except Exception:
+        off = None
+    if off:
+        return lucy_offline.words("summary_off", reason=off["reason"])[:200]
     if lucy_tasks._spent(db, TASK, defined, now):
         return "Live summary off — today's log_summary budget is spent"
     runs = lucy_tasks.runs(db, TASK, 5) if runs is None else runs

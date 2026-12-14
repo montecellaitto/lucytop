@@ -594,7 +594,8 @@ def ai_lines(got,width,selected=0,now=None):
         if v.get("checking"):
             state="still checking…"
         else:
-            state=("available" if v["ok"] else f"unavailable — {v['why']}")+f" · {v['billing']}"
+            import lucytop.models.jobs as lucy_model_jobs   # B66: an optional server nobody started, in plain words
+            state=("available" if v["ok"] else lucy_model_jobs.not_running(v["why"]) or f"unavailable — {v['why']}")+f" · {v['billing']}"
             use=v.get("usage")
             if use:
                 state+=f" · 24h {use['calls']} calls, {use['ok']} ok, {use['failed']} failed, avg {use['ms']:.0f}ms"
@@ -2447,7 +2448,9 @@ def role_state(problems,offline=None,paused=False,now=None):
         held=offline.get("until") and offline["until"]>(time.time() if now is None else now)
         return f"unavailable — {offline['reason']}"+(f" · paused until {datetime.fromtimestamp(offline['until']).strftime('%H:%M')}" if held else "")
     if problems:
-        return f"unavailable — {problems[0]}"
+        import lucytop.models.jobs as lucy_model_jobs
+        plain=lucy_model_jobs.not_running(problems[0])   # B66: "ollama not running (optional) · …"
+        return f"unavailable — {problems[0].partition(':')[0]} {plain}" if plain else f"unavailable — {problems[0]}"
     return "paused (F12)" if paused else "available"
 
 

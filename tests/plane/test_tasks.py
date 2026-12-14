@@ -475,7 +475,7 @@ def test_unknown_priority_reported(setup, db):
     assert sorted(tasks.definitions()) == ["b"] and "priority" in tasks.problems()["a"][0]
 
 
-def test_unavailable_provider_backs_off_then_resumes(setup, db, settings):
+def test_unavailable_provider_backs_off_then_resumes(setup, db, settings, monkeypatch):
     """B48 root cause: a provider that cannot answer (not signed in) made every background run fail at once, and the
     failure itself re-triggered reflection: ~6 calls in 2 minutes. Now the run waits queued, doubling, and resumes."""
     import lucytop.llm.offline as lucy_offline
@@ -492,7 +492,10 @@ def test_unavailable_provider_backs_off_then_resumes(setup, db, settings):
     views = lambda: (lucy_statusline.line(db), control.role_state([], lucy_offline.state(db, now=r.now[0]), now=r.now[0]))
     line, said = views()   # the views say so: "Lucy offline", never idle; F8 AI never "ready"
     assert "Lucy offline" in line and "Lucy idle" not in line and said.startswith("unavailable — AI is not signed in · paused until")
-    for wait, calls in ((61, 2), (61, 2), (60, 3)):   # held 60 s, then 120 s (doubled), then the probe answers
+    for wait, calls in ((61, 2), (61, 2), (0, 3)):   # held 60 s, then 120 s (doubled); signing in ends the wait (B58)
+        if not wait:
+            import lucytop.lucy.panes as lucy_panes
+            monkeypatch.setattr(lucy_panes, "signed_in", lambda home=None: True)
         r.now[0] += wait
         step(r, db, 2)
         assert len(gw.calls) == calls
@@ -503,3 +506,33 @@ def test_unavailable_provider_backs_off_then_resumes(setup, db, settings):
     topics = [e["topic"] for e in lucy_bus.events_since(db, 0, ["llm.*"])]
     assert topics == ["llm.offline", "llm.offline", "llm.online"]
     assert db.execute("SELECT COUNT(*) FROM journal WHERE source='task' AND kind='error'").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("case", ["logs", "lazy", "models"])
+def test_offline_reads_in_plain_words(db, case):
+    """While the AI is unavailable: Logs collapses to one status line (B59), Lazy names the cause instead of "could not
+    tell" (B68), and an optional model server nobody runs is "not running", never a raw exception (B66)."""
+    import lucytop.llm.offline as lucy_offline
+    if case == "logs":
+        import lucytop.lucy.log_summary as lucy_log_summary
+        import lucytop.ui.system_log as system_log
+        with db:
+            lucy_offline.mark(db, "claude", "not signed in")
+        monkeypatch = pytest.MonkeyPatch()
+        monkeypatch.setattr(lucy_store, "alive", lambda *a, **k: True)
+        try:
+            status = lucy_log_summary.run_status(db, time.time())
+        finally:
+            monkeypatch.undo()
+        summaries = type("S", (), {"status": status, "result_at": None, "enabled": True})()
+        assert "not signed in" in status and system_log.quiet(summaries, []) and not system_log.quiet(summaries, [1])
+        assert system_log.boxes(40, True).raw_top == 4
+    elif case == "lazy":
+        import lucytop.lazy.terminal as lazy_terminal
+        said = lazy_terminal.unavailable_lines("AI is not signed in")
+        assert "not signed in" in said and "could not tell" not in said
+    else:
+        import lucytop.models.jobs as lucy_model_jobs
+        down = {"up": False, "base": "http://127.0.0.1:1234", "error": "no server at http://127.0.0.1:1234 (ConnectionRefusedError)"}
+        said = lucy_model_jobs.server_value(down)
+        assert "not running" in said and "Error" not in said

@@ -5,7 +5,8 @@ The task runner (plane/tasks.py) marks a provider on an unavailable outcome: sto
 {provider: {since, at, streak, reason, until}}, the hold doubling from llm.unavailable_backoff_seconds up to
 llm.unavailable_backoff_max_seconds (floors in code). While a provider is held its background runs wait queued (so dreaming
 and the mind loop queue nothing new: one open run per task); once the hold is over the next run is the probe. Any ok call
-to that provider after the mark (a task, Lazy, a probe) ends the outage: settle() clears it and says so once.
+to that provider after the mark (a task, Lazy, a probe) ends the outage: settle() clears it and says so once; signing in
+(the voices' provider's local account record appearing) ends the wait at once (B58).
 
 state() is what the views read (status line, Home, the Mind window, F8 AI): the mark while no ok call came after it, else
 the provider's newest decisive call when that was unavailable. Wording: llm.offline.* (config)."""
@@ -36,14 +37,15 @@ def _save(db, got):
     db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (META, json.dumps(got)))
 
 
-def mark(db, provider, reason, now=None) -> dict:
-    """One more unavailable answer from provider (inside the caller's transaction): its entry, streak and until."""
+def mark(db, provider, reason, now=None, signed=None) -> dict:
+    """One more unavailable answer from provider (inside the caller's transaction): its entry, streak and until.
+    signed: whether the provider looked signed in then (None: unknown); held() ends the wait once it does (B58)."""
     now = time.time() if now is None else now
     got = entries(db)
     old = got.get(provider) or {}
     streak = int(old.get("streak") or 0)+1
     got[provider] = entry = {"since": old.get("since") or now, "at": now, "streak": streak, "until": now+delay(streak),
-                             "reason": lucy_store.mask_text(str(reason or "unavailable"))[0][:200]}
+                             "reason": lucy_store.mask_text(str(reason or "unavailable"))[0][:200], "signed": signed}
     _save(db, got)
     return entry
 
@@ -69,11 +71,17 @@ def settle(db) -> list:
     return out
 
 
-def held(db, provider, now=None) -> bool:
-    """True while provider's background runs wait (its hold not over and no ok call since)."""
+def held(db, provider, now=None, signed_in=None) -> bool:
+    """True while provider's background runs wait (its hold not over and no ok call since). signed_in (B58): a check
+    that the provider is signed in now; when it was not at the mark and is now, the wait ends (the next run probes)."""
     e = entries(db).get(provider)
     now = time.time() if now is None else now
-    return bool(e) and now < float(e.get("until") or 0) and not _answered(db, provider, float(e.get("at") or 0))
+    if not (e and now < float(e.get("until") or 0)) or _answered(db, provider, float(e.get("at") or 0)):
+        return False
+    try:
+        return not (e.get("signed") is False and signed_in is not None and signed_in())
+    except Exception:
+        return True
 
 
 def state(db, provider=None, now=None) -> dict | None:
