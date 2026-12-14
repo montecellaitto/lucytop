@@ -687,6 +687,21 @@ class Mind:
                 break
         return gone
 
+    def _exempt_nodes(self):
+        """A SQL condition on nodes.id: not an end of an open hypothesis the cap may not retire (pinned, or held by an
+        open plan, chain or Decision), so pruning never retires those through their node (design 32 §16)."""
+        held = {tuple(h) for h in (self.held() or ())}
+        ends = set()
+        for src, kind, dst, pinned in self.db.execute("SELECT src, kind, dst, pinned FROM edges WHERE status='hypothesis' "
+                                                      "AND valid_to IS NULL"):
+            if pinned or (src, kind, dst) in held:
+                ends |= {src, dst}
+        self.db.execute("CREATE TEMP TABLE IF NOT EXISTS exempt_nodes(id TEXT PRIMARY KEY)")
+        with self.db:
+            self.db.execute("DELETE FROM temp.exempt_nodes")
+            self.db.executemany("INSERT INTO temp.exempt_nodes VALUES(?)", [(n,) for n in ends])
+        return "id NOT IN (SELECT id FROM temp.exempt_nodes)"
+
     def prune(self, now=None):
         """Upkeep, every pass: soft edges whose decayed weight fell under mind.prune_weight, and things the collector
         has not shown for mind.gone_days (with their edges and activation). Then, while over mind.max_mb, the oldest and
@@ -698,13 +713,14 @@ class Mind:
         weak = float(setting("prune_weight"))
         dropped = self._batches(f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND mind_decay(weight, seen, ?)<? AND {PRUNABLE}",
                                 (now, weak))
-        dropped += self._batches("SELECT id FROM nodes WHERE json_extract(meta,'$.gone')<?",
+        keep = self._exempt_nodes()
+        dropped += self._batches(f"SELECT id FROM nodes WHERE json_extract(meta,'$.gone')<? AND {keep}",
                                  (now-86400*float(setting("gone_days")),), nodes=True, now=now)
         steps = ((f"SELECT rowid FROM edges WHERE valid_to IS NOT NULL AND {PRUNABLE} ORDER BY valid_to", (), False),
                  (f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND {PRUNABLE} ORDER BY mind_decay(weight, seen, ?), seen", (now,), False),
-                 ("SELECT id FROM nodes WHERE kind='episode' AND json_extract(meta,'$.ended')<? ORDER BY last_seen",
+                 (f"SELECT id FROM nodes WHERE kind='episode' AND json_extract(meta,'$.ended')<? AND {keep} ORDER BY last_seen",
                   (now-86400*float(setting("episode_days")),), True),
-                 ("SELECT id FROM nodes WHERE NOT (kind='entity' AND json_extract(meta,'$.gone') IS NULL AND "
+                 (f"SELECT id FROM nodes WHERE {keep} AND NOT (kind='entity' AND json_extract(meta,'$.gone') IS NULL AND "
                   "json_array_length(COALESCE(json_extract(meta,'$.jobs'),'[]'))>0) ORDER BY last_seen", (), True))
         for select, args, nodes in steps:
             if self.used_mb() <= float(setting("max_mb")):

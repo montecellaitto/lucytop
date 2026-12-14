@@ -403,3 +403,22 @@ def test_hypothesis_cap_retires_weakest_and_respects_config(state, settings):
         assert open_() == {"x1", "x2", "x5"}
     finally:
         m.close()
+
+
+def test_pruning_a_node_keeps_exempt_hypotheses(state, settings):
+    settings(mind__gone_days=1.0)
+    m = lucy_mind.Mind(state=state, held=lambda: {("h", "about", "b")})
+    try:
+        with m.db:
+            for n in ("h", "a", "b", "c"):
+                m.node(n, "entity", n, now=0.0, gone=1.0)   # all gone long ago: due to be pruned
+            for dst in ("a", "b", "c"):
+                m.edge("h", dst, "about", "lucy", 1.0, confidence=0.5, created_by="lucy", status="hypothesis")
+            m.pin("h", "a", "about")
+        m.prune(10*86400.0)
+        rows = dict(m.db.execute("SELECT dst, status FROM edges WHERE valid_to IS NULL").fetchall())
+        assert rows == {"a": "hypothesis", "b": "hypothesis"}               # pinned and held: not retired
+        assert m.db.execute("SELECT status FROM edges WHERE dst='c'").fetchone()[0] == "retired"
+        assert {r[0] for r in m.db.execute("SELECT id FROM nodes")} == {"h", "a", "b"}   # their nodes stay
+    finally:
+        m.close()
