@@ -1,7 +1,8 @@
 """The LLM gateway: every stateless LLM call names a profile (config llm.profiles: role, provider, model, fallbacks,
 needs, timeout, byte caps). The prompt and payload are masked and size-capped before any provider sees them (over the
-cap is refused, never cut); the first route whose adapter is available and has every needed capability runs in its own
-process group on a daemon thread, so start() and Call.poll() never block. Every finished call is accounted through the
+cap is refused, never cut); on the Call's own daemon thread the first route whose adapter is available and has every
+needed capability is chosen (probes and --version checks happen there) and run, a CLI in its own process group, so
+start() and Call.poll() never block. Every finished call is accounted through the
 journal queue: one llm_calls row, one journal entry and one llm.call event.
 
 Providers are the registry config/data/llm_providers.yaml (one stable id per entry): claude runs the CLI, api ollama and
@@ -301,6 +302,7 @@ class Call:
         self._done, self._lock = threading.Event(), threading.Lock()
         self._result, self._proc, self._cancelled = None, None, False
         self._http, self._sock, self._scratch = False, None, None
+        self._began = time.monotonic()   # the timeout counts from start(), route choice included
 
     def _finish(self, outcome, error="", text="", out_bytes=0, truncated=False, ms=0):
         result = Result(text, {"in_bytes": self.in_bytes, "out_bytes": out_bytes, "truncated": truncated},
@@ -316,15 +318,57 @@ class Call:
             self._done.set()
         return self
 
-    def _start(self, argv, data, cwd, timeout, env=None):
-        began = time.monotonic()
+    def _route(self, routes, prompt, data, cwd, timeout, scratch):
+        """On the Call's own thread: choose the first usable route (availability and capability checks may probe a
+        server or run a CLI's --version, never on the caller's thread), then run it here."""
+        p, reasons, refused = self.profile, [], False
+        for i, (chosen, chosen_model, _) in enumerate(routes):
+            metered = _metered(routes, i)
+            refused = refused or bool(metered)
+            why = [metered] if metered else _problems(self.name, p, chosen, chosen_model)
+            if not why:
+                break
+            reasons += [x for x in why if x not in reasons]
+        else:
+            chosen = None
+        with self._lock:
+            if chosen is not None:
+                self.provider, self.model = chosen, chosen_model
+                self._http = ADAPTERS[chosen].http
+            cancelled = self._cancelled
+        if cancelled:
+            return self._finish("cancelled", "cancelled")
+        if chosen is None:
+            return self._finish("refused" if refused else "unavailable", "; ".join(reasons))
+        adapter = ADAPTERS[chosen]
+        if adapter.http:
+            try:
+                request = adapter.request(prompt, data.decode(), chosen_model)
+            except ValueError as exc:
+                return self._finish("unavailable", str(exc))
+            return self._exchange(adapter, request, timeout)
+        if isinstance(adapter, lucy_plugins.CLIPlugin):
+            folder = scratch if scratch is not None else tempfile.mkdtemp(prefix="lucytop-llm-")
+            self._scratch = None if scratch is not None else folder
+            try:
+                spec = lucy_plugins.prepare(adapter, folder)
+            except (OSError, ValueError, NotImplementedError) as exc:
+                return self._finish("unavailable", _masked(f"{chosen}: lockdown failed: {exc}")[:ERROR_CHARS])
+            return self._run(adapter.argv(prompt, chosen_model)+spec["args"], data, spec["cwd"], timeout, spec["env"])
+        return self._run(adapter.argv(prompt, chosen_model), data, cwd, timeout)
+
+    def _run(self, argv, data, cwd, timeout, env=None):
         try:
-            self._proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                          cwd=cwd, env=env, start_new_session=True)
+            proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    cwd=cwd, env=env, start_new_session=True)
         except OSError as exc:
             return self._finish("failed", _masked(str(exc))[:ERROR_CHARS])
-        threading.Thread(target=self._wait, args=(data, timeout, began), daemon=True, name=f"llm-{self.name}").start()
-        return self
+        with self._lock:
+            self._proc = proc
+            cancelled = self._cancelled
+        if cancelled:   # cancel() came while the route was chosen: it found no process to stop
+            _signal(proc.pid, signal.SIGTERM)
+        self._wait(data, timeout, self._began)
 
     def _wait(self, data, timeout, began):
         """Read stdout and stderr as they come, keeping at most max_out_bytes+1 and ERR_KEEP bytes. Past the output cap
@@ -394,17 +438,11 @@ class Call:
         kept = bytes(out[:cap])
         self._finish(outcome, error, kept.decode("utf-8", "replace") if outcome == "ok" else "", len(kept), truncated, ms)
 
-    def _post(self, adapter, request, timeout):
-        self._http = True
-        threading.Thread(target=self._exchange, args=(adapter, request, timeout), daemon=True,
-                         name=f"llm-{self.name}").start()
-        return self
-
     def _exchange(self, adapter, request, timeout):
         """One HTTP POST on this thread: everything bounded by the timeout, the answer by 4 x max_out_bytes (+ slack)
         before parsing and the text by max_out_bytes after; cancel() shuts the socket down."""
         url, body, headers = request
-        began = time.monotonic()
+        began = self._began
         deadline, cap = began+timeout, int(self.profile["max_out_bytes"])
         outcome, error, raw, conn = "ok", "", bytearray(), None
         try:
@@ -464,16 +502,19 @@ class Call:
 
     def cancel(self):
         """HTTP: shut the connection down now. CLI: SIGTERM to the process group now, SIGKILL KILL_AFTER seconds later
-        (on a timer, so this never waits)."""
+        (on a timer, so this never waits). While the route is still being chosen, the Call's thread ends it as cancelled
+        (or stops the process it has just started)."""
         with self._lock:
-            if self._done.is_set() or self._cancelled or not (self._http or self._proc):
+            if self._done.is_set() or self._cancelled:
                 return
             self._cancelled = True
-            sock = self._sock
+            sock, proc = self._sock, self._proc
         if self._http:
             _hangup(sock)
             return
-        pid = self._proc.pid
+        if proc is None:
+            return
+        pid = proc.pid
         _signal(pid, signal.SIGTERM)
         timer = threading.Timer(KILL_AFTER, _signal, (pid, signal.SIGKILL))
         timer.daemon = True
@@ -544,34 +585,10 @@ def start(name, prompt, payload, *, model=None, cwd=None, source, task=None, tim
     cap = int(p["max_in_bytes"])
     if n > cap:
         return call._finish("refused", f"input {n} bytes over the {name} cap {cap}")
-    reasons, refused = [], False
-    for i, (chosen, chosen_model, _) in enumerate(routes):
-        metered = _metered(routes, i)
-        refused = refused or bool(metered)
-        why = [metered] if metered else _problems(name, p, chosen, chosen_model)
-        if not why:
-            break
-        reasons += [x for x in why if x not in reasons]
-    else:
-        return call._finish("refused" if refused else "unavailable", "; ".join(reasons))
-    call.provider, call.model = chosen, chosen_model
-    adapter, seconds = ADAPTERS[chosen], float(timeout if timeout is not None else p["timeout"])
-    if adapter.http:
-        try:
-            request = adapter.request(prompt, data.decode(), chosen_model)
-        except ValueError as exc:
-            return call._finish("unavailable", str(exc))
-        return call._post(adapter, request, seconds)
-    if isinstance(adapter, lucy_plugins.CLIPlugin):
-        own = scratch is None
-        folder = tempfile.mkdtemp(prefix="lucytop-llm-") if own else scratch
-        call._scratch = folder if own else None
-        try:
-            spec = lucy_plugins.prepare(adapter, folder)
-        except (OSError, ValueError, NotImplementedError) as exc:
-            return call._finish("unavailable", _masked(f"{chosen}: lockdown failed: {exc}")[:ERROR_CHARS])
-        return call._start(adapter.argv(prompt, chosen_model)+spec["args"], data, spec["cwd"], seconds, spec["env"])
-    return call._start(adapter.argv(prompt, chosen_model), data, cwd, seconds)
+    seconds = float(timeout if timeout is not None else p["timeout"])
+    threading.Thread(target=call._route, args=(routes, prompt, data, cwd, seconds, scratch), daemon=True,
+                     name=f"llm-{name}").start()
+    return call
 
 
 def call(name, prompt, payload, **same):

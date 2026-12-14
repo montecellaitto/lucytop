@@ -140,6 +140,31 @@ def test_http_cancel_and_timeout(fake_server, use):
     assert outcomes() == ["cancelled", "timeout", "cancelled"]
 
 
+def test_start_never_waits_on_a_hung_probe(fake_server, use, settings, fake_cli):
+    """Route choice (availability and capability probes) runs on the Call's thread: start() returns at once."""
+    fake_server.probe_hang = 30
+    use("ollama", Ollama(fake_server.base))
+    settings(**{"llm.probe_seconds": .5, "llm.profiles.lazy_answer.provider": "ollama",
+                "llm.profiles.lazy_answer.fallbacks": ["claude"]})
+
+    def start():
+        began = time.monotonic()
+        handle = lucy_llm.start("lazy_answer", "p", "{}", source="lazy")
+        assert time.monotonic()-began < .05 and handle.poll() is None
+        return handle
+    r = start().wait(5)
+    assert r.ok and r.provider == "claude" and r.text.strip() == "OK"   # the fallback, once the probe gave up
+    lucy_llm.reset()
+    settings(**{"llm.profiles.lazy_answer.fallbacks": []})
+    r = start().wait(5)
+    assert r.outcome == "unavailable" and r.provider == "ollama"
+    lucy_llm.reset()
+    handle = start()
+    handle.cancel()   # while the route is still being chosen
+    assert handle.wait(5).outcome == "cancelled" and not fake_server.chats()
+    assert outcomes() == ["ok", "unavailable", "cancelled"]
+
+
 def test_metered_fallback_refused(fake_server, use, settings, fake_cli, monkeypatch):
     down = FakeServer()
     down.close()   # nothing listens on its port any more
