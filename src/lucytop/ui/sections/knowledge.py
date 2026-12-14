@@ -6,7 +6,10 @@ rate and the norms count; a Norms row (Enter lists them); the embedding spaces (
 approved `model` Decision turns it on, never toggled here) and one route row per kind (= sets knowledge.route.<kind>
 through lucy_settings; the librarian then files the `model` Decision that re-embeds the kind).
 Keys as plan 29's Control rows had them, in the R grammar: o turns the librarian on/off (⚠), g re-checks every indexer
-(Librarian row) or one (an indexer row) behind ⚠, refused while the librarian is not running; x dismisses an ask (⚠)."""
+(Librarian row) or one (an indexer row) behind ⚠, refused while the librarian is not running; x dismisses an ask (⚠).
+Plan 35 T14: the Initialize row (the first baseline: done, the run in hand from the cursor, the MiniLM consent Decision)
+and one row per initialization recipe (its state from the cursor); g runs init.all (Initialize) or the recipe behind ⚠,
+refused while the librarian is not running; Enter shows the recipe."""
 import time
 
 import lucytop.core.text as lucy_layout
@@ -14,6 +17,7 @@ import lucytop.ui.control as control
 import lucytop.ui.sources as sources
 
 MIND_WINDOW = "mind-window"
+INIT = "init"   # the Initialize row; init:<recipe> per recipe (plan 35 T14)
 
 
 class Knowledge(sources.Base):
@@ -21,11 +25,12 @@ class Knowledge(sources.Base):
 
     def read(self):
         return {**sources.knowledge_data(), "memories": sources._alone(sources.memories_data), "window": sources.mind_window(),
-                "extra": sources._alone(sources.mind_extra), "spaces": sources._alone(sources.spaces_data), "now": time.time()}
+                "extra": sources._alone(sources.mind_extra), "spaces": sources._alone(sources.spaces_data), "init": sources._alone(sources.init_data), "now": time.time()}
 
     def blocks(self, data, w):
         out = [(key, lines+[lucy_layout.fit(sources.mind_extra_line(data.get("extra")), w-2)] if key == "mind" else lines)
                for key, lines in sources.knowledge_lines(data, w-2, data.get("now"))]
+        out += self.init_blocks(data.get("init"), w)
         extra = data.get("extra") or {}
         out.append(("norms", [lucy_layout.fit(f"Norms      {'?' if extra.get('norms') is None else extra['norms']} jobs with a norm"
                                               " (what is normal, learnt from history) · Enter lists them", w-2)]))
@@ -41,6 +46,27 @@ class Knowledge(sources.Base):
         window = data.get("window")
         state = "not built" if window is None else ("open" if window.get("open") else "closed")+" · Enter opens it"
         out.append((MIND_WINDOW, [lucy_layout.fit(f"Mind window: {state}", w-2)]))
+        return out
+
+    @staticmethod
+    def init_blocks(got, w):
+        if got is None:
+            return []
+        if "error" in got:
+            return [(INIT, [lucy_layout.fit(f"Initialize unavailable: {got['error']}", w-2)])]
+        done, cur, consent = got.get("done"), got.get("cursor"), got.get("consent") or {}
+        parts = ["first baseline "+(f"done {time.strftime('%m-%d %H:%M', time.localtime(done['at']))}"
+                                    + (" (keyword-only)" if done.get("keyword_only") else "") if done else "not done")]
+        if cur:
+            parts.append(f"running {cur.get('recipe')} {len(cur.get('done') or ())}/{len(cur.get('steps') or ())}")
+        if consent.get("action"):
+            parts.append(f"MiniLM Decision #{consent['action']} {got.get('action') or consent.get('state')}")
+        out = [(INIT, [lucy_layout.fit("Initialize "+" · ".join(parts)+" · g runs init.all", w-2)])]
+        for r in got.get("recipes") or ():
+            out.append((INIT+":"+r["name"], [lucy_layout.fit(f"  {r['name'].removeprefix('init.'):<10} {sources.init_status(r, got)}"
+                                                          f" · {len(r['steps'])} steps · g runs it", w-2)]))
+        out += [(INIT+":refused:"+n, [lucy_layout.fit(f"  {n} (yours) refused: {'; '.join(why)}", w-2)])
+                for n, why in (got.get("refused") or {}).items()]
         return out
 
     @staticmethod
@@ -95,6 +121,14 @@ class Knowledge(sources.Base):
                 return self.refuse("the librarian is not running: nothing would re-check"+("" if got.get("enabled") else " · o turns it on"))
             return self.confirm(f"Ask the librarian to re-check {name or 'every indexer'} now? (it indexes at nice 10)",
                                 control._reindex, name)
+        if verb == "run" and (key == INIT or key.startswith(INIT+":init.")):
+            got, name = data.get("knowledge"), "init.all" if key == INIT else key[len(INIT)+1:]
+            if not got or "error" in got:
+                return self.refuse("still loading…" if got is None else "the librarian state is unavailable")
+            if not control.librarian_running(got):
+                return self.refuse(f"the librarian is not running: {name} would not start"+("" if got.get("enabled") else " · o turns it on"))
+            return self.confirm(f"Ask the librarian to run {name} now? (nice 10, F12 holds it, heavy steps wait for idle; "
+                                "unchanged sources are skipped)", sources.run_init, name)
         if verb == "run":
             return self.refuse("g re-checks on the Librarian (every indexer) or an indexer row")
         if verb == "toggle" and key.startswith("space:"):
@@ -121,6 +155,9 @@ class Knowledge(sources.Base):
             return self.show(key, lambda: f"# Ask {ask.get('id', key)} · {ask.get('voice') or 'any voice'}\n\n{ask.get('text', '')}\n\nx dismisses it.\n")
         if key == "norms":
             return self.show(key, sources.norms_view)
+        if key == INIT or key.startswith(INIT+":"):
+            name = None if key == INIT or key.startswith(INIT+":refused:") else key[len(INIT)+1:]
+            return self.show(key, lambda: sources.init_view(name, data.get("init")))
         if key.startswith(("space:", "route:")):
             return self.show(key, lambda: self.spaces_view(data.get("spaces")))
         return self.show(key, lambda: sources.knowledge_view(key))

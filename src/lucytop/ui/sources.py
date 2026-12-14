@@ -359,6 +359,62 @@ def model_tiers():
 
 
 # ---- stubs for Track K (replaced at its merge; see the module docstring)
+def init_data():
+    """Plan 35 T14: the initialization recipes as the Initialize rows show them: {done, cursor, consent, action,
+    recipes: [{name, steps: [step ids], purpose}], refused: {name: [why]}}; read on the pool, never creates the store."""
+    import lucytop.knowledge.init as lucy_init
+    good, bad = lucy_init.load_all()
+    recipes = []
+    for name, chain in good.items():
+        try:
+            recipes.append({"name": name, "steps": [st.id for st in lucy_init.plan(name, good)[1]], "purpose": chain.purpose})
+        except ValueError as exc:
+            bad.setdefault(name, []).append(str(exc))
+    st = {"done": None, "cursor": None, "consent": None, "action": None}
+    if lucy_store.path().exists():
+        with lucy_store.connect() as db:
+            st = lucy_init.status(db)
+    return {**st, "recipes": recipes, "refused": {k: [lucy_store.mask_text(w)[0] for w in v[:3]] for k, v in bad.items()}}
+
+
+def init_status(recipe, got):
+    """One recipe's state from the run cursor and the first baseline's marker (init_data)."""
+    cur, done = got.get("cursor") or {}, got.get("done") or {}
+    steps = recipe["steps"]
+    if cur.get("recipe") == recipe["name"]:
+        left = [s for s in cur.get("steps") or () if s not in (cur.get("done") or ())]
+        return f"running {len(cur.get('done') or ())}/{len(cur.get('steps') or ())}"+(f" · next {left[0]}" if left else "")
+    if cur and set(steps) <= set(cur.get("steps") or ()):
+        return f"{sum(1 for s in steps if s in (cur.get('done') or ()))}/{len(steps)} done in {cur['recipe']}"
+    if done and (done.get("recipe") == recipe["name"] or set(steps) <= set(next((r["steps"] for r in got.get("recipes") or ()
+                                                                                    if r["name"] == done.get("recipe")), ()))):
+        return f"done {time.strftime('%m-%d %H:%M', time.localtime(done['at']))}" + (" (keyword-only)" if done.get("keyword_only") else "")
+    return "not run yet"
+
+
+def run_init(name):
+    """g on an Initialize row (after ⚠): ask the librarian to run the recipe (store event init.run, by control)."""
+    import lucytop.knowledge.init as lucy_init
+    with lucy_store.connect() as db:
+        got = lucy_init.request(db, name, "control")
+    return f"asked the librarian to run {got} (resumable; unchanged sources are skipped)"
+
+
+def init_view(name, got):
+    """Enter on an Initialize row: the recipe (or every recipe), its steps and state, view only."""
+    import lucytop.knowledge.init as lucy_init
+    recipes = [r for r in (got or {}).get("recipes") or () if name in (None, r["name"])]
+    lines = ["# Initialization recipes · view only", "", "Edit one as the file target init/<name>.yaml (yours in the data folder; "
+             "a broken one is refused and the shipped one kept).", ""]
+    for r in recipes:
+        lines += [f"## {r['name']} · {init_status(r, got)}", "", r.get("purpose") or "", "", "steps: "+", ".join(r["steps"]), ""]
+        if name is not None:
+            lines += ["```yaml", lucy_init.text_of(f"init/{r['name'].removeprefix('init.')}.yaml").rstrip(), "```", ""]
+    for n, why in ((got or {}).get("refused") or {}).items():
+        lines.append(f"- {n} (yours) refused: {'; '.join(why)}")
+    return "\n".join(lines)+"\n"
+
+
 def mind_window():
     """Stub for Track K: the Mind window's state ({"open": bool, ...}), or None while it is not built."""
     return None
