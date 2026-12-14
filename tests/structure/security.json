@@ -196,5 +196,123 @@
   "\\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-)[\\w-]{8,}",
   "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b",
   "\\beyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+"
- ]
+ ],
+ "knowledge.guard": {
+  "NEVER": [
+   "~/.ssh",
+   "~/.gnupg",
+   "~/.aws",
+   "~/.config/gcloud",
+   "~/.kube",
+   "~/.docker/config.json",
+   "~/.netrc",
+   "~/.claude",
+   "~/.config/gh",
+   "~/.password-store",
+   "~/.local/share/keyrings",
+   ".env*",
+   "*.pem",
+   "*.key",
+   "*.p12",
+   "*.kdbx",
+   "*.keystore",
+   "id_*",
+   ".npmrc",
+   ".git-credentials",
+   ".pgpass",
+   ".netrc",
+   "*.keychain",
+   "*.keychain-db",
+   "~/Library/Keychains",
+   "/Library/Keychains",
+   "/System/Library/Keychains",
+   "/private/var/db/SystemKeychain",
+   "~/Library/Mail",
+   "~/Library/Messages",
+   "~/Library/Containers",
+   "~/Library/Group Containers",
+   "~/Library/Cookies",
+   "~/Library/Application Support/1Password",
+   "~/Library/Application Support/Bitwarden",
+   "~/Library/Application Support/KeePassXC",
+   "~/.config/Bitwarden",
+   "~/.config/keepassxc",
+   "~/Library/Preferences/com.agilebits.onepassword*",
+   "~/Library/Preferences/com.1password.1password*",
+   "~/Library/Preferences/com.bitwarden.desktop*",
+   "~/Library/Preferences/org.keepassxc.keepassxc*",
+   "~/Library/Safari",
+   "~/Library/Application Support/Google/Chrome",
+   "~/Library/Application Support/Firefox",
+   "~/Library/Application Support/BraveSoftware",
+   "~/Library/Application Support/Microsoft Edge",
+   "~/Library/Application Support/Arc",
+   "~/Library/Application Support/Chromium",
+   "~/Library/Preferences/com.apple.Safari*",
+   "~/Library/Preferences/com.google.Chrome*",
+   "~/Library/Preferences/org.mozilla.firefox*",
+   "~/Library/Preferences/com.brave.Browser*",
+   "~/Library/Preferences/com.microsoft.edgemac*",
+   "~/Library/Preferences/company.thebrowser.Browser*",
+   "~/Library/Preferences/org.chromium.Chromium*",
+   "~/Library/Application Support/LucyTop"
+  ],
+  "NAME_RULES": "(?i)\\.env\\b|\\.ssh/|keychain|credentials",
+  "TOOLS": {
+   "man_w": [
+    "man",
+    "-w",
+    "PAGE"
+   ],
+   "man": [
+    "man",
+    "PAGE"
+   ],
+   "mandoc": [
+    "mandoc",
+    "-T",
+    "utf8",
+    "/FILE"
+   ],
+   "mdfind": {
+    "recent": [
+     "mdfind",
+     "kMDItemLastUsedDate >= $time.today(-30)",
+     "-onlyin",
+     "/ROOT"
+    ],
+    "used": [
+     "mdfind",
+     "kMDItemUseCount >= 1",
+     "-onlyin",
+     "/ROOT"
+    ]
+   },
+   "mdls": [
+    "mdls",
+    "-name",
+    "kMDItemUseCount",
+    "-name",
+    "kMDItemLastUsedDate",
+    "-name",
+    "kMDItemTextContent",
+    "/FILE"
+   ],
+   "brew": [
+    "brew",
+    "info",
+    "--json=v2",
+    "--installed"
+   ],
+   "git": [
+    "git",
+    "-C",
+    "/REPO",
+    "log",
+    "--name-only",
+    "--since=2000-01-01",
+    "--format="
+   ]
+  }
+ }
 }

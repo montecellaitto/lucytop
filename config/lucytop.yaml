@@ -211,6 +211,10 @@ meta:                         # Meta Prompter drafts (<data folder>/drafts/): wh
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected
   keep_days: 30               # applied and rejected drafts are deleted after this many days
+knowledge:                    # the knowledge library (design 26): limits on what its indexers read and run; the never-read list and the tool list are in code (knowledge/guard.py)
+  max_file_kb: 1024           # files larger than this many KB are never read (listed only)
+  tool_timeout: 30            # seconds at most for one indexer tool call (man, mandoc, mdfind, mdls, brew, git); a caller may ask for less
+  tool_output_kb: 4096        # KB of one tool's output kept; the tool is stopped there
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at

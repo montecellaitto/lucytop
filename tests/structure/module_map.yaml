@@ -21,6 +21,8 @@ lucy_bus.py: src/lucytop/plane/bus.py           # new in plan 19 Task 2 (no flat
 # LLM gateway
 lucy_llm.py: src/lucytop/llm/gateway.py                 # new in plan 19 Task 3 (no flat-layout file): profiles, routes, calls, usage
 lucy_llm_claude.py: src/lucytop/llm/adapters/claude.py  # new in plan 19 Task 3: the claude adapter (its argv is the sandbox flags)
+# knowledge library (plan 29; knowledge/__init__.py stays empty and unmapped)
+lucy_guard.py: src/lucytop/knowledge/guard.py      # new in plan 29 Task 3: the never-read list, the fixed indexer tools, masking
 # collector jobs
 lucy_metrics.py: src/lucytop/jobs/metrics.py
 lucy_storage.py: src/lucytop/jobs/storage.py

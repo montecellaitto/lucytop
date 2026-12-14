@@ -971,5 +971,20 @@
  ],
  "lucy_llm_claude.py": [
   "ClaudeCLI"
+ ],
+ "lucy_guard.py": [
+  "MDLS_NAMES",
+  "NAME_RULES",
+  "NEVER",
+  "QUERIES",
+  "Refused",
+  "SF_DATALESS",
+  "TOOLS",
+  "access_key",
+  "allowed",
+  "clean",
+  "never",
+  "path_text",
+  "run"
  ]
 }

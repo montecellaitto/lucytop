@@ -54,8 +54,9 @@ def surface(file):
 
 def security():
     """The security boundaries as data, so a move can be proven to change none of them."""
-    term, panes, mcp, cfg, secrets, claude = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
-                                                                 "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py"))
+    term, panes, mcp, cfg, secrets, claude, guard = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
+                                                                        "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py",
+                                                                        "lucy_guard.py"))
     tools = sorted(fn.__name__ for fn in mcp.TOOLS)
     return {"CHECKS": {k: list(v) for k, v in term.CHECKS.items()},
             "claude_args": claude.ClaudeCLI().argv("PROMPT", None, cli="CLI"),   # the provider sandbox flags (llm gateway)
@@ -66,7 +67,14 @@ def security():
             "native_tools": sorted(fn.__name__ for fn in mcp.native_tools()),
             "BLOCKED_KEYS": sorted(mcp.BLOCKED_KEYS), "NAMED_KEYS": sorted(mcp.NAMED_KEYS),
             "CONFIRMING": mcp.CONFIRMING.pattern,
-            "SECRET_RULES": [p.pattern for p, _ in secrets.SECRET_RULES]}
+            "SECRET_RULES": [p.pattern for p, _ in secrets.SECRET_RULES],
+            # the knowledge indexers' never-read list and fixed tools (argv built with placeholder arguments)
+            "knowledge.guard": {"NEVER": list(guard.NEVER), "NAME_RULES": guard.NAME_RULES.pattern,
+                                "TOOLS": {"man_w": guard.TOOLS["man_w"]("PAGE"), "man": guard.TOOLS["man"]("PAGE"),
+                                          "mandoc": guard.TOOLS["mandoc"]("/FILE"),
+                                          "mdfind": {q: guard.TOOLS["mdfind"]("/ROOT", q) for q in sorted(guard.QUERIES)},
+                                          "mdls": guard.TOOLS["mdls"]("/FILE"), "brew": guard.TOOLS["brew"](),
+                                          "git": guard.TOOLS["git"]("/REPO", "2000-01-01")}}}
 
 
 def scratch_env(home):
