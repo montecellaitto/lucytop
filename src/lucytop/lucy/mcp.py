@@ -1709,6 +1709,7 @@ def dismiss_ask(id: str) -> str:
 STACK_NOTES = "## Notes from {voice}"
 STACK_ROUTE = ('propose it instead: propose("stack", "{ref}", <the whole page body>, why) files a draft the owner '
                'approves in Decisions')
+APPEND_ONLY = ("people",)   # stack kinds a voice only appends to (a dated note), whatever the page's cloud opt-in says
 STACK_WRITES = "stacks.writes"   # store meta: the voices' write stamps over the last hour (stacks.writes_per_hour)
 STACK_HOUR = 3600
 
@@ -1747,6 +1748,21 @@ def _hidden(ref, page):
     return not st.cloud_ok(ref+".md", meta) or (page is not None and st.fenced(page.body))
 
 
+def _append_only(ref, page):
+    """True when a voice may only add a note to the page: an APPEND_ONLY kind (people/, even with cloud: allowed), or a
+    page whose body it can't see."""
+    return ref.split("/")[0] in APPEND_ONLY or _hidden(ref, page)
+
+
+def _owners(page):
+    """True when the page counts as the owner's (fail closed): created by the owner, or by no known author (a page
+    made by hand), or last updated by the owner."""
+    st = _stacks()
+    stamp = lambda f: page.meta.get(f) if isinstance(page.meta.get(f), dict) else {}
+    made = stamp("created").get("by")
+    return made == st.OWNER or made not in st.AUTHORS or stamp("updated").get("by") == st.OWNER
+
+
 def _by(meta):
     for field in ("updated", "created"):
         got = meta.get(field) if isinstance(meta, dict) else None
@@ -1767,8 +1783,7 @@ def _cohere(ref, page, body):
     st = _stacks()
     if page is None:
         return
-    created = page.meta.get("created") if isinstance(page.meta.get("created"), dict) else {}
-    if created.get("by") == st.OWNER:
+    if _owners(page):
         raise st.Refused(f"{ref} is the owner's page: a voice changes it only by a draft; propose")
     share = max(0.0, min(1.0, float(lucy_config.number("stacks.cohere.max_shrink", 0.5))))
     old, new = len(page.body.strip()), len(body.strip())
@@ -1855,8 +1870,11 @@ def _stack_gate(voice):
     return " on my own initiative"
 
 
+STACK_JOURNALED = ("stack.write", "stack.archive")   # acts that change a page: journaled as well as published
+
+
 def _stack_act(voice, topic, ref, why="", own="", **extra):
-    """The act: one lucy-claude journal entry (the narration, keyed by this pane) and the voice's bus event."""
+    """The act: one lucy-claude journal entry (the narration, keyed by this pane) for a change, and the voice's bus event."""
     import lucytop.knowledge.grammar as lucy_grammar
     import lucytop.plane.journal as lucy_journal
     import lucytop.plane.store as lucy_store
@@ -1864,7 +1882,7 @@ def _stack_act(voice, topic, ref, why="", own="", **extra):
     pane = os.environ.get("LUCY_PANE") or None
     with lucy_store.connect() as db:
         with db:
-            if topic != "stack.read":
+            if topic in STACK_JOURNALED:
                 lucy_journal.record_now(db, "lucy-claude", "action", lucy_grammar.say(topic, record), key=pane,
                                         refs={"stack": ref, "act": topic, "voice": voice, **({"pane": pane} if pane else {})})
             lucy_store.publish(db, topic, voice, record, commit=False)
@@ -1903,8 +1921,11 @@ def _stack_write(voice, ref, write, why, topic="stack.write", **extra):
     except BaseException:
         _stack_refund(now)
         raise
-    _stack_act(voice, topic, ref, why, own, **extra)
-    return got
+    try:   # the page is committed: a journal or bus failure only warns (never a retry that writes it twice)
+        _stack_act(voice, topic, ref, why, own, **extra)
+        return got, ""
+    except Exception as exc:
+        return got, f" (warning: saved, but not journaled or published: {type(exc).__name__})"
 
 
 def stack_read(path: str) -> str:
@@ -1950,7 +1971,9 @@ def stack_search(query: str, kind: str = "", k: int = 8) -> str:
 
     def work():
         hits = lucy_recall.recall(q, [st.HIT_KIND], min(lucy_recall.k_max(), k*3 if want else k), agent=voice, local=False)
-        return hits, lucy_recall.notice()
+        hits = [h for h in hits or () if isinstance(h, dict) and st.cloud_ok(h)
+                and (not want or st._path_kind(h.get("ref")) == want)][:k]   # the boundary again, per hit (fail closed)
+        return [(h, _author_of(h)) for h in hits], lucy_recall.notice()
     try:
         done, got = _bounded(work, READ_WAIT)
     except Exception as exc:
@@ -1958,13 +1981,25 @@ def stack_search(query: str, kind: str = "", k: int = 8) -> str:
     if not done:
         return "Error: recall timed out"
     hits, note = got
-    hits = [h for h in hits or () if isinstance(h, dict) and st.cloud_ok(h)
-            and (not want or st._path_kind(h.get("ref")) == want)][:k]   # the boundary again, per hit (fail closed)
     most, lines = int(lucy_config.get("knowledge.hit_chars")), []
-    for h in hits:
-        lines += ["> "+_clean(f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
+    for h, by in hits:
+        lines += ["> "+_clean(f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}, written by {by}", 400).replace("\n", " "),
                   _quoted(h.get("text"), most)]
+    if voice:
+        try:
+            _stack_act(voice, "stack.search", f"search {q[:80]}", query=q[:200], hits=len(hits))
+        except Exception:
+            pass   # the answer stands without its bus act
     return _fenced(f"Stacks: {len(hits)} pages for {q!r}", (lines or ["No pages."])+([note] if note else []))
+
+
+def _author_of(hit):
+    """Who wrote a hit's page (its front matter, read again from the page), or "unknown"."""
+    try:
+        page = _stack_page(_stack_ref(str(hit.get("ref") or "")))
+    except Exception:
+        return "unknown"
+    return _by(page.meta) if page is not None else "unknown"
 
 
 def stack_write(kind: str, slug: str, body: str, meta: dict | None = None, why: str = "") -> str:
@@ -1991,15 +2026,16 @@ def stack_write(kind: str, slug: str, body: str, meta: dict | None = None, why: 
         ref = _stack_ref(ref)
         page = _stack_page(ref)
         reason = (why or "").strip() or f"{voice} wrote {ref}"
-        if _hidden(ref, page):
+        if _append_only(ref, page):   # a note only: no front-matter change (title, tags, status, members stay)
             text = _note(page.body if page else "", voice, body)
-            _stack_write(voice, ref, lambda: st.write(ref+".md", text, dict(meta or {}), author=voice,
-                                                      base=page.sha if page else "", why=reason), reason)
-            return f"OK: noted on {ref} under \"{STACK_NOTES.format(voice=voice.capitalize())}\" (its body stays local)"
+            _, warn = _stack_write(voice, ref, lambda: st.write(ref+".md", text, {}, author=voice,
+                                                                base=page.sha if page else "", why=reason), reason)
+            return (f"OK: noted on {ref} under \"{STACK_NOTES.format(voice=voice.capitalize())}\" (append-only for voices"
+                    f"{'; meta ignored' if meta else ''}){warn}")
         _cohere(ref, page, body)
-        sha = _stack_write(voice, ref, lambda: st.write(ref+".md", body, dict(meta or {}), author=voice,
-                                                        base=page.sha if page else "", why=reason), reason)
-        return f"OK: wrote {ref} (sha {sha})"
+        sha, warn = _stack_write(voice, ref, lambda: st.write(ref+".md", body, dict(meta or {}), author=voice,
+                                                              base=page.sha if page else "", why=reason), reason)
+        return f"OK: wrote {ref} (sha {sha}){warn}"
     out = _stack_run(work, "writing the page")
     return _route(out[len("Error: "):], ref) if out.startswith("Error: ") else out
 
@@ -2021,17 +2057,17 @@ def stack_edit(path: str, old: str, new: str, base: str = "") -> str:
         page = _stack_page(ref)
         if page is None:
             return f"Error: no page {ref}"
-        if _hidden(ref, page):
-            raise st.Refused(f"{ref}'s body is kept local: you never edit a body you can't see; add a note with stack_write")
+        if _append_only(ref, page):
+            raise st.Refused(f"{ref} is append-only for voices: add a note with stack_write")
         if base and base != page.sha:
             return f"Error: stale: {ref} changed since you read it; read it again"
         if not isinstance(old, str) or not old or page.body.count(old) != 1:
             return "Error: old must be exact text found once in the page body"
         body = page.body.replace(old, str(new or ""), 1)
         _cohere(ref, page, body)
-        sha = _stack_write(voice, ref, lambda: st.write(ref+".md", body, {}, author=voice, base=page.sha,
-                                                        why=f"{voice} edited {ref}"), f"edited {ref}")
-        return f"OK: edited {ref} (sha {sha})"
+        sha, warn = _stack_write(voice, ref, lambda: st.write(ref+".md", body, {}, author=voice, base=page.sha,
+                                                              why=f"{voice} edited {ref}"), f"edited {ref}")
+        return f"OK: edited {ref} (sha {sha}){warn}"
     out = _stack_run(work, "editing the page")
     return _route(out[len("Error: "):], _route_ref(ref)) if out.startswith("Error: ") and not out.startswith("Error: stale") else out
 
@@ -2045,7 +2081,7 @@ def _route_ref(ref):
 
 def stack_link(a: str, b: str) -> str:
     """Link page a to b (a page kind/slug, or memory:<id>): the weak reference [[stack:<page id>]] or
-    [[memory:<id>]] is added to a's text (once). On a page kept local it goes into your notes section."""
+    [[memory:<id>]] is added to a's text (once). On an append-only page (people/) it goes into your notes section."""
     try:
         voice = _stack_voice()
     except Exception as exc:
@@ -2059,17 +2095,18 @@ def stack_link(a: str, b: str) -> str:
             return f"Error: no page {ref}"
         target = b.strip() if isinstance(b, str) else ""
         name = st.reference(target if target.startswith("memory:") else _stack_ref(target)+".md")
-        if name in st.wikilinks(page.body):
-            return f"OK: {ref} already names {name}"
         why = f"link {ref} → {name}"
-        if _hidden(ref, page):
+        if _append_only(ref, page):   # always a note: the answer never tells whether the body already names it
             text = _note(page.body, voice, f"[[{name}]]")
             write = lambda: st.write(ref+".md", text, {}, author=voice, base=page.sha, why=why)
         else:
+            _cohere(ref, page, page.body)   # an owner's page: the draft route
+            if name in st.wikilinks(page.body):
+                return f"OK: {ref} → {name}"
             write = lambda: st.link(ref+".md", target if target.startswith("memory:") else _stack_ref(target)+".md",
                                     author=voice, why=why)
-        _stack_write(voice, ref, write, why)
-        return f"OK: {ref} → {name}"
+        _, warn = _stack_write(voice, ref, write, why)
+        return f"OK: {ref} → {name}{warn}"
     out = _stack_run(work, "linking")
     return _route(out[len("Error: "):], _route_ref(a)) if out.startswith("Error: ") else out
 
@@ -2088,15 +2125,14 @@ def stack_archive(path: str, why: str = "") -> str:
         page = _stack_page(ref)
         if page is None:
             return f"Error: no page {ref}"
-        if _hidden(ref, page):
-            raise st.Refused(f"{ref} is kept local: only the owner puts it away")
-        created = page.meta.get("created") if isinstance(page.meta.get("created"), dict) else {}
-        if created.get("by") == st.OWNER:
+        if _append_only(ref, page):
+            raise st.Refused(f"{ref} is append-only for voices: only the owner puts it away")
+        if _owners(page):
             raise st.Refused(f"{ref} is the owner's page: only the owner puts it away (ask in Decisions)")
         reason = (why or "").strip() or f"{voice} archived {ref}"
-        dest = _stack_write(voice, ref, lambda: st.archive(ref+".md", author=voice, why=reason), reason,
-                            topic="stack.archive", to=f"archive/{ref}")
-        return f"OK: archived {ref} (kept as {st.ref(dest)})"
+        dest, warn = _stack_write(voice, ref, lambda: st.archive(ref+".md", author=voice, why=reason), reason,
+                                  topic="stack.archive", to=f"archive/{ref}")
+        return f"OK: archived {ref} (kept as {st.ref(dest)}){warn}"
     out = _stack_run(work, "archiving")
     return _route(out[len("Error: "):], _route_ref(path)) if out.startswith("Error: ") else out
 

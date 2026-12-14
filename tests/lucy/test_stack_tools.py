@@ -17,6 +17,7 @@ import lucytop.llm.tools as tools
 import lucytop.lucy.drafts as lucy_drafts
 import lucytop.lucy.mcp as mcp
 import lucytop.lucy.panes as panes
+import lucytop.plane.actions as actions
 import lucytop.plane.initiative as initiative
 import lucytop.plane.pause as pause
 import lucytop.plane.store as store
@@ -67,42 +68,51 @@ def test_stack_tools_grades_and_roles():
     assert not any(initiative.permits(3, n, "task") for n in STACK)
 
 
-def _w_write():
+def _w_write(mp):
     return lambda: mcp.stack_write("projects", "beta", "the beta plan, longer text", why="plan")
 
 
-def _w_edit():
+def _w_edit(mp):
     mcp.stack_write("projects", "beta", "the beta plan, longer text")
     return lambda: mcp.stack_edit("projects/beta", "beta plan", "beta plan v2")
 
 
-def _w_link():
+def _w_link(mp):
     mcp.stack_write("ideas", "x", "an idea worth keeping")
     mcp.stack_write("projects", "beta", "the beta plan, longer text")
     return lambda: mcp.stack_link("projects/beta", "ideas/x")
 
 
-def _w_archive():
+def _w_archive(mp):
     mcp.stack_write("ideas", "x", "an idea worth keeping")
     return lambda: mcp.stack_archive("ideas/x")
 
 
-def _w_read():
+def _w_read(mp):
     _owner("projects/beta", "the owner's plan")
     return lambda: mcp.stack_read("projects/beta")
 
 
+def _w_search(mp):
+    mcp.stack_write("projects", "beta", "the beta plan, longer text")
+    mp.setattr(lucy_recall, "recall", lambda *a, **k: [{"kind": "stack", "ref": "projects/beta", "title": "beta",
+                                                        "why": "both", "text": "the plan", "stack_kind": "projects"}])
+    return lambda: mcp.stack_search("plans")
+
+
 @pytest.mark.parametrize("act, topic, journaled", [(_w_write, "stack.write", True), (_w_edit, "stack.write", True),
                                                    (_w_link, "stack.write", True), (_w_archive, "stack.archive", True),
-                                                   (_w_read, "stack.read", False)])
-def test_voice_write_journaled_and_narrated(folder, act, topic, journaled):
-    call = act()   # the setup writes first, then the one act counted
+                                                   (_w_read, "stack.read", False), (_w_search, "stack.search", False)])
+def test_voice_write_journaled_and_narrated(folder, monkeypatch, act, topic, journaled):
+    call = act(monkeypatch)   # the setup writes first, then the one act counted
     before = (len(_events(topic)), len(_journal()))
     out = call()
     assert not out.startswith("Error"), out
     events, rows = _events(topic)[before[0]:], _journal()[before[1]:]
     assert len(events) == 1 and events[0][1] == "lucy" and events[0][2]["by"] == "Lucy"   # the voice's own bus act
     assert len(rows) == (1 if journaled else 0)
+    if topic == "stack.search":
+        assert "written by lucy" in out and events[0][2]["hits"] == 1
     if journaled:
         assert rows[0][1].startswith("Lucy ") and json.loads(rows[0][2])["stack"] == events[0][2]["ref"]
         assert len(stackgit.log(events[0][2]["ref"]+".md" if topic != "stack.archive" else None)) >= 1
@@ -131,6 +141,11 @@ def _instructions(folder):
     assert ROUTE in out and not (folder/"instructions"/"always.md").exists()
     draft = mcp.propose("stack", "instructions/always", "always do X", "a standing rule")
     assert draft.startswith("Draft "), draft
+    with store.connect() as db:   # a voice never approves a stack draft (it would be written as the owner)
+        action = db.execute("SELECT id FROM actions WHERE kind='draft' ORDER BY id DESC LIMIT 1").fetchone()[0]
+        with pytest.raises(ValueError, match="Lucy Control"):
+            actions.decide(db, action, "approve", "lucy-prompt")
+    assert not (folder/"instructions"/"always.md").exists()
     lucy_drafts.apply(draft.split()[1], by="control")   # the owner's approval writes it as the owner
     page = stacks.read("instructions/always.md")
     assert page.meta["updated"]["by"] == "owner" and stackgit.log("instructions/always.md")[0].author == "owner"
@@ -147,6 +162,14 @@ def _owner_page(folder):
     assert ROUTE in mcp.stack_edit("projects/mine", "own plan", "plan")
     assert ROUTE in mcp.stack_write("projects", "mine", "rewritten")
     assert mcp.stack_archive("projects/mine").startswith("Error")
+    mcp.stack_write("ideas", "x", "an idea worth keeping")
+    assert ROUTE in mcp.stack_link("projects/mine", "ideas/x")
+    (folder/"projects"/"hand.md").write_text("a page made by hand, no stamps at all\n")   # unknown author: the owner's
+    assert ROUTE in mcp.stack_edit("projects/hand", "by hand", "by Lucy")
+    mcp.stack_write("projects", "shared", "Lucy began it, the owner edited it")
+    stacks.write("projects/shared.md", "Lucy began it, the owner edited it last", {}, author="owner", why="edit")
+    assert ROUTE in mcp.stack_edit("projects/shared", "edited it last", "x")
+    assert "by hand" in (folder/"projects"/"hand.md").read_text() and "last" in stacks.read("projects/shared.md").body
 
 
 def _shrink(folder):
@@ -159,7 +182,8 @@ def _people(folder):
     _owner("people/bob", "Bob prefers short answers. PRIVATE-DETAIL")
     out = mcp.stack_write("people", "bob", "met Bob today")
     assert out.startswith("OK") and "PRIVATE-DETAIL" not in out
-    mcp.stack_link("people/bob", "memory:m:0123abcd")
+    first = mcp.stack_link("people/bob", "memory:m:0123abcd")
+    assert first == mcp.stack_link("people/bob", "memory:m:0123abcd") and first.startswith("OK")   # tells nothing
     body = stacks.read("people/bob.md").body
     assert body.startswith("Bob prefers short answers. PRIVATE-DETAIL")   # the owner's text kept byte for byte
     assert body.count("## Notes from Lucy") == 1 and "met Bob today" in body and "[[memory:m:0123abcd]]" in body
@@ -169,7 +193,13 @@ def _people(folder):
     assert mcp.stack_archive("people/bob").startswith("Error")
     assert "PRIVATE-DETAIL" in stacks.read("people/bob.md").body
     _owner("people/ann", "Ann is fine with the cloud. OPEN-DETAIL", cloud="allowed")
-    assert "OPEN-DETAIL" in mcp.stack_read("people/ann")   # the owner's per-page opt-in
+    assert "OPEN-DETAIL" in mcp.stack_read("people/ann")   # the owner's per-page opt-in: readable, still append-only
+    assert mcp.stack_edit("people/ann", "fine", "not fine").startswith("Error")
+    assert mcp.stack_archive("people/ann").startswith("Error")
+    assert mcp.stack_write("people", "ann", "met Ann", meta={"title": "renamed", "tags": ["x"]}).startswith("OK")
+    ann = stacks.read("people/ann.md")
+    assert ann.body.startswith("Ann is fine with the cloud. OPEN-DETAIL") and "met Ann" in ann.body
+    assert ann.meta["title"] == "ann" and "tags" not in ann.meta and ann.meta["cloud"] == "allowed"
 
 
 def _search(folder, monkeypatch):
@@ -195,6 +225,15 @@ def _budget(folder, settings):
     assert mcp.stack_write("ideas", "b", "two ideas").startswith("OK")
     out = mcp.stack_write("ideas", "c", "three ideas")
     assert "writes_per_hour" in out and not (folder/"ideas"/"c.md").exists()
+
+
+def _act_fails(folder, monkeypatch):
+    def broken(*a, **k):
+        raise OSError("bus down")
+    monkeypatch.setattr(store, "publish", broken)
+    out = mcp.stack_write("ideas", "kept", "saved even when the bus is down")
+    assert out.startswith("OK") and "warning" in out and stacks.read("ideas/kept.md").body.startswith("saved")
+    assert len(stackgit.log("ideas/kept.md")) == 1   # one commit: never retried
 
 
 def _initiative(folder, settings, monkeypatch):
@@ -229,7 +268,8 @@ def _nudger(folder, monkeypatch):
 
 
 RULES = {"instructions": _instructions, "fixed": _fixed, "owner_page": _owner_page, "shrink": _shrink,
-         "people": _people, "search": _search, "budget": _budget, "initiative": _initiative, "nudger": _nudger}
+         "people": _people, "search": _search, "budget": _budget, "initiative": _initiative, "nudger": _nudger,
+         "act_fails": _act_fails}
 
 
 @pytest.mark.parametrize("case", sorted(RULES))

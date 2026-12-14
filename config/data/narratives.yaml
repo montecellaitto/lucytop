@@ -333,6 +333,9 @@ sources:
   bus.stack.archive:
     prose: true
     say: ["archived ${ref}${own}", "archived ${ref}", "archived a Stacks page"]
+  bus.stack.search:
+    prose: true
+    say: ["searched the Stacks for ${query} (${hits} pages)", "searched the Stacks"]
   bus.stack.revert:
     prose: true
     say: ["reverted ${ref}", "reverted a Stacks page"]

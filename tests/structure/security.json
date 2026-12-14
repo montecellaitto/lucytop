@@ -1481,6 +1481,9 @@
   "reembed",
   "install"
  ],
+ "LUCY_REFUSED_DRAFTS": [
+  "stack"
+ ],
  "mcp_keys": {
   "SEQUENCE": "\\[<|\\[\\d+(;\\d*)*[~A-Za-z]",
   "GUARDED": [
