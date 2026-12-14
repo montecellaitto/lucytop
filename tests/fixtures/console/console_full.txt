@@ -1,4 +1,4 @@
- Lucy Control · Decisions                                                  0–8 sections  ↑↓ select  Enter open  F1 help
+ Lucy Control · Decisions                                                                       0–8 sections  ↑↓ select
  0 Decisions     3│3 rows
  1 Running        │▸ row d1
  2 Activity       │  row d2
@@ -27,3 +27,4 @@
                   │
                   │
                   │
+ Enter  open   Space  hold   w  window   Esc  back   F1  help

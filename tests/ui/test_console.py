@@ -443,3 +443,96 @@ def test_failed_input_mark_fails_closed_in_mcp(fresh_config, width):
         for keys in ("Enter", "1", "BSpace"):
             assert "value line" in lucy_mcp.dashboard_key("console", keys), keys
     assert not [a for a in calls if a[0] == "send-keys"]
+
+
+# ---- owner beta B14/B15: every region of the click map has a handler; each kind of region does its action
+def region_center(region):
+    row, c0, c1, action = region
+    return ("mouse", 0, (c0+c1-1)//2, row)
+
+
+def test_click_map_every_region_has_a_handler():
+    import lucytop.ui.sections as lucy_sections
+    real = {s.index: s for s in lucy_sections.registry()}
+    for index, sec in real.items():   # every real section names verbs the grammar binds to a key
+        assert sec.verbs and all(console.verb_key(v) for v in sec.verbs), sec.name
+        assert all(v in keys.VERBS for v in sec.verbs), sec.name
+    c, secs = make(["d1", "d2"])
+    settle(c)
+    console.text(c, 24, 120)
+    kinds = {a.split(":")[0] for *_, a in c.click_map()}
+    assert kinds == {"section", "row", "key"}
+    for row, c0, c1, action in c.click_map():
+        assert 0 <= row < 24 and 0 <= c0 < c1 <= 120, action
+        kind, _, arg = action.partition(":")
+        if kind == "key":   # a hint's key is one the console handles: a verb of the table, or F1
+            assert arg == "F1" or keys.lookup("control", console.KEY_CHARS.get(arg, arg)), arg
+
+
+def test_click_each_kind_of_region():
+    now = [0.0]
+    c, secs = make(["d1", "d2"])
+    c.clock = lambda: now[0]
+    settle(c)
+    console.text(c, 24, 120)
+    sec4 = next(r for r in c.click_map() if r[3] == "section:4")
+    c.key(region_center(sec4))
+    settle(c)
+    assert c.current == 4
+    console.text(c, 24, 120)
+    row1 = next(r for r in c.click_map() if r[3] == "row:1")
+    c.key(region_center(row1))
+    assert c.selected() == "b"
+    now[0] += 0.1
+    c.key(region_center(row1))   # double click: open
+    assert secs[4].acted == [("open", "b")]
+    now[0] += 5
+    console.text(c, 24, 120)
+    hold = next(r for r in c.click_map() if r[3] == "key:Space")
+    c.key(region_center(hold))
+    assert c.held
+    console.text(c, 24, 120)
+    help_ = next(r for r in c.click_map() if r[3] == "key:F1")
+    c.key(region_center(help_))
+    assert c.help
+    console.text(c, 24, 120)
+    back = next(r for r in c.click_map() if r[3] == "key:Esc")
+    c.key(region_center(back))          # closes help first
+    assert not c.help
+    console.text(c, 24, 120)
+    assert c.key(region_center(next(r for r in c.click_map() if r[3] == "key:Esc"))) == "back"
+
+
+def test_footer_hint_of_a_destructive_verb_asks_first():
+    c, secs = make(["d1"])
+    secs[0].verbs = ("open", "approve")
+    settle(c)
+    console.text(c, 24, 120)
+    approve = next(r for r in c.click_map() if r[3] == "key:a")
+    c.key(region_center(approve))
+    assert isinstance(c.confirm, keys.Confirm) and secs[0].acted == []
+    assert console.text(c, 24, 120)[-1].startswith(console.MARK)
+    assert not [r for r in c.click_map() if r[3].startswith("key:")]   # no hints while the ⚠ shows
+    c.key(("mouse", 65, 5, 5))      # the wheel never answers a ⚠
+    assert c.confirm is not None
+    c.key(("mouse", 0, 5, 23))      # a click cancels, as any other key
+    assert c.confirm is None and secs[0].acted == []
+
+
+def test_wheel_moves_the_selection_by_wheel_lines_and_steps(monkeypatch):
+    real = console.lucy_config.get
+    monkeypatch.setattr(console.lucy_config, "get", lambda k, *a: 2 if k == "ui.mouse.wheel_lines" else real(k, *a))
+    c, secs = make([f"d{i}" for i in range(30)])
+    settle(c)
+    console.text(c, 24, 120)
+    c.key(("mouse", 65, 30, 5))
+    assert c.selected() == "d2"
+    import lucytop.cli as cli
+    burst = cli.Wheel(("mouse", 65, 30, 5))
+    burst.steps = 5
+    c.key(burst)
+    assert c.selected() == "d12"
+    c.key(("mouse", 64, 30, 5))
+    assert c.selected() == "d10"
+    c.key(("mouse", 66, 30, 5))     # sideways: nothing here is wider than the pane
+    assert c.selected() == "d10"

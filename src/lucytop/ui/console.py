@@ -33,6 +33,53 @@ TYPED = ("set", "find")            # verbs that open the input line, prefilled f
 BACKSPACE = (curses.KEY_BACKSPACE, "\x7f", "\b", 127, 8)
 SET_TAIL = "Enter saves · Esc cancels"   # the = line's footer tail: MCP reads it on screen when @lucy_input is unset
 MARK_TRIES = 2                     # tries of one @lucy_input/@lucy_confirm write (each bounded by ui.marks_timeout)
+# The footer's key hints (owner beta B14/B15: "the buttons should all do something"): a section lists the verbs its rows
+# act on (its `verbs`, else open only); every section also takes hold and window, Esc goes back and F1 is help. Each
+# hint is a chip a click runs as its key (click_map()), through the same door as the key, so a destructive verb still
+# asks its ⚠ y/n. MCP dashboard_click never reaches the footer row (lucy/mcp.py): a voice presses keys by name only.
+SHARED_VERBS = ("hold", "window")
+LABELS = {"open": "open", "toggle": "on/off", "always_allow": "always", "versions": "versions", "undo": "undo",
+          "hold": "hold", "window": "window", "back": "back", "help": "help"}
+KEY_CHARS = {"Enter": "\n", "Esc": "\x1b", "Space": " ", "Tab": "\t", "F1": curses.KEY_F1}
+WHEEL = {64: -1, 65: 1}            # SGR wheel up / down: rows up / down (ui.mouse.wheel_lines a notch; a coalesced
+                                   # burst from cli.read_key carries .steps notches); 66/67 (sideways): nothing is
+                                   # wider than its pane here, so ignored
+MOUSE_ON, MOUSE_OFF = b"\x1b[?1000h\x1b[?1006h", b"\x1b[?1006l\x1b[?1000l"   # clicks and the wheel, SGR coordinates
+
+
+def verb_key(verb, scope="control"):
+    """The key the table binds to verb (the view's scope first, then common), or None when it is unbound."""
+    table = keys.table()
+    for binds in (table.get(scope, {}), table.get("common", {})):
+        for key, bound in binds.items():
+            if bound == verb:
+                return key
+    return None
+
+
+def chips(verbs, w):
+    """[(key name, text)] of footer hints that fit in w columns: verbs in order, Esc back and F1 help always last."""
+    out = []
+    for verb in verbs:
+        key = verb_key(verb)
+        if key is not None and all(k != key for k, _ in out):
+            out.append((key, f"{key} {LABELS.get(verb, verb)}"))
+    tail = [(verb_key("back") or "Esc", f"{verb_key('back') or 'Esc'} back"), ("F1", "F1 help")]
+    room = w-sum(len(t)+4 for _, t in tail)
+    kept = []
+    for key, text in out:
+        if room-(len(text)+4) < 0:
+            break
+        kept.append((key, text))
+        room -= len(text)+4
+    return kept+tail
+
+
+def wheel_lines():
+    try:
+        return max(1, int(lucy_config.get("ui.mouse.wheel_lines")))
+    except Exception:
+        return 3
 
 
 def _tmux(*args):
@@ -283,6 +330,8 @@ class Console:
         if ch is None:
             return None
         if self.confirm is not None:
+            if isinstance(ch, tuple) and (tuple(ch)+(0, 0))[1] != 0:
+                return None   # the wheel or a drag never answers a ⚠; a click cancels it like any other key
             confirm, self.confirm = self.confirm, None
             try:
                 yes = keys.answer(confirm, ch)
@@ -297,9 +346,8 @@ class Console:
             self._type(ch)
             return None
         self.message = ("", False)
-        if isinstance(ch, tuple):   # mouse: a section in the list, or a row (a second click on it opens it)
-            self._click(ch)
-            return None
+        if isinstance(ch, tuple):   # mouse: a section, a row (a second click opens it), a footer hint, the wheel
+            return self._click(ch)
         if keys.name(ch) == "F1":
             self.help = not self.help
             return None
@@ -325,32 +373,47 @@ class Console:
             self._act(verb, ch)
         return None
 
+    def click_map(self):
+        """[(row, col0, col1, action)] of the last draw: "section:N" (the list), "row:N" (the Nth row of the section),
+        "key:K" (a footer hint: runs key K). The map is the truth: _click dispatches only through it."""
+        return list(self.regions)
+
     def _click(self, ch):
-        """A click: in the section list it opens that section; on a row it selects it (the leaf follows), and a second
-        click on the selected row within ui.mouse.double_click_ms opens it, as Enter does. The map is the last draw's."""
+        """A click on a region of click_map(): a section opens; a row is selected (the leaf follows), and a second
+        click on the selected row within ui.mouse.double_click_ms opens it, as Enter does; a footer hint runs its key.
+        The wheel moves the selection ui.mouse.wheel_lines rows a notch."""
         _, button, x, y = (tuple(ch)+(0, 0, 0, 0))[:4]
-        lw, top, shown = self.drawn
-        if button != 0 or not 1 <= y <= shown:
-            return
-        if x < lw:
-            if y-1 < len(self.order):
-                self.show(self.order[y-1])
-            return
+        if button in WHEEL:
+            self._move(WHEEL[button]*wheel_lines()*max(1, int(getattr(ch, "steps", 1))))
+            return None
+        if button != 0:
+            return None
+        action = next((a for row, c0, c1, a in self.regions if row == y and c0 <= x < c1), None)
+        if action is None:
+            return None
+        kind, _, arg = action.partition(":")
+        if kind == "section":
+            self.show(int(arg))
+            return None
+        if kind == "key":
+            return self._key(KEY_CHARS.get(arg, arg))
         rows = self.rowkeys.get(self.current) or []
-        at = y-1+self.offset-(self.body_len-len(rows))
+        at = int(arg)
         if not 0 <= at < len(rows):
-            return
+            return None
         now, key = self.clock(), rows[at]
         last, when = self.last_click
         self.last_click = (key, now)
         if key == self.selected() and last == key and now-when <= float(lucy_config.get("ui.mouse.double_click_ms"))/1000:
             self.last_click = (None, 0.0)
             self._act("open", "\n")
-            return
+            return None
         self.sel[self.current] = key
         self.follow()
+        return None
 
-    drawn = (0, 0, 0)          # (section list width, first body row, body rows) of the last draw, for clicks
+    regions = ()               # click_map() of the last draw
+    drawn = (0, 0, 0)          # (section list width, first body row, body rows) of the last draw
     body_len = 0               # lines in the current section's body at the last draw
     last_click = (None, 0.0)   # (row key, clock) of the last row click, for the double click
 
@@ -524,12 +587,13 @@ class Console:
         sec = self.sections.get(self.current)
         head = " Lucy Control" + (f" · {sec.name}" if sec else "") + ("  HELD" if self.held else "")
         notice = keys.notice()
-        hint = self.message[0] or notice or "0–8 sections  ↑↓ select  Enter open  F1 help"
+        hint = self.message[0] or notice or "0–8 sections  ↑↓ select"
         hint = fit(hint, max(0, w-len(head)-2))
         out = [(fit(head.ljust(max(0, w-len(hint)))+hint, w), "red" if self.message[1] else "head")]
         body = max(0, h-2)
         lw = min(18, max(12, w//6)) if w >= 50 else 4
         bw = max(1, w-lw-1)
+        regions = []
         if self.help:
             lines = [(t, "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("control", w-2)]
             out += [(" "+t, s) for t, s in lines[:body]]
@@ -541,6 +605,12 @@ class Console:
                 at = max(0, len(right)-len(rows))+rows.index(self.selected())
                 self.offset = min(max(self.offset, at-body+1), at)
             self.offset = max(0, min(self.offset, max(0, len(right)-body)))
+            first = self.offset-(len(right)-len(rows))   # the row index drawn on the body's first line
+            for y in range(body):
+                if y < len(self.order):
+                    regions.append((y+1, 0, lw, f"section:{self.order[y]}"))
+                if 0 <= first+y < len(rows) and y+self.offset < len(right):
+                    regions.append((y+1, lw+1, w, f"row:{first+y}"))
             right = right[self.offset:self.offset+body]
             for y in range(body):
                 left = self._entry(self.order[y], lw) if y < len(self.order) else (" "*lw, "norm")
@@ -551,6 +621,7 @@ class Console:
                 out.append(("".join(p for p, _ in pieces), pieces))
         while len(out) < h-1:
             out.append(("", "norm"))
+        self.regions = tuple(regions)
         if self.input is not None and self.confirm is None:
             verb, key, typed = self.input
             label = f"= {key}: " if verb == "set" else "/ "
@@ -562,9 +633,25 @@ class Console:
         if self.confirm is not None:   # MARK first and never clipped: the MCP guard's text layer always sees it
             foot = MARK+fit(question(self.confirm.text).removeprefix("⚠").strip(), max(0, w-len(MARK)))
         else:
-            foot = ""
+            return out[:h-1]+[self._hints(sec, w, len(out[:h-1]))] if h > 1 else out[:h]
         out.append((foot[:w], "yellow" if foot else "norm"))
         return out[:h]
+
+    def _hints(self, sec, w, row):
+        """The footer's key hints as chips (key in reverse, its label after), each a "key:K" region of click_map()."""
+        verbs = tuple(getattr(sec, "verbs", ("open",)) or ()) if sec is not None else ()
+        pieces, x, regions = [], 0, list(self.regions)
+        for key, text in chips(verbs+SHARED_VERBS, w):
+            name, label = text[:len(key)], text[len(key):]
+            chip = [(" "+name+" ", "select"), (label+"  ", "dim")]
+            width = sum(len(p) for p, _ in chip)
+            if x+width > w:
+                break
+            regions.append((row, x, x+width-2, f"key:{key}"))
+            pieces += chip
+            x += width
+        self.regions = tuple(regions)
+        return ("".join(p for p, _ in pieces), pieces)
 
     def _entry(self, index, lw):
         sec = self.sections[index]
@@ -592,6 +679,7 @@ def view(screen, read_key, con=None, back=None):
     screen.timeout(100)
     con = con or Console()
     styles = lucy_control.palette()
+    _mouse(True)
     try:
         while True:
             con.tick()
@@ -606,4 +694,13 @@ def view(screen, read_key, con=None, back=None):
                 except Exception:
                     pass
     finally:
+        _mouse(False)
         con.close()
+
+
+def _mouse(on):
+    """Ask the terminal (tmux) for clicks and the wheel as SGR reports: without it tmux keeps them to itself."""
+    try:
+        os.write(1, MOUSE_ON if on else MOUSE_OFF)
+    except OSError:
+        pass

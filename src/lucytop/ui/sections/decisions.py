@@ -12,6 +12,7 @@ import lucytop.ui.sources as sources
 
 class Decisions(sources.Base):
     name, index = "Decisions", 0
+    verbs = ('open', 'approve', 'reject', 'edit', 'ask')   # the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def __init__(self):
         super().__init__()

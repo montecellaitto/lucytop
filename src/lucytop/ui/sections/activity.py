@@ -23,6 +23,7 @@ def episodes(items):
 
 class Activity(sources.Base):
     name, index = "Activity", 2
+    verbs = ('open',)   # the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def read(self):
         return {"items": lucy_journal.timeline(0), "now": time.time()}
