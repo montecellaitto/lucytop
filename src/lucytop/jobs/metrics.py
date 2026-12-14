@@ -499,7 +499,7 @@ def app_inventory():
         target = Path(app_inventory.tmp.name)/"apps"
         cache = lucy_config.bin_dir()/"swift-modules"
         try:
-            lucy_config.bin_dir().mkdir(mode=0o700,parents=True,exist_ok=True)   # private, like sensor_helper's
+            lucy_config.private_folder(lucy_config.bin_dir())   # private, like sensor_helper's
             command("swiftc","-module-cache-path",str(cache),str(source),"-o",str(target),timeout=90)
             app_inventory.binary = str(target)
         except (RuntimeError,OSError,subprocess.TimeoutExpired):

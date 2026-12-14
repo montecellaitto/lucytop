@@ -161,7 +161,7 @@ def connect(file=None):
     """A connection to mind.sqlite3 (created when missing) that the caller closes; the folder must be private."""
     file = Path(file) if file else path()
     root = file.parent
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(root)
     if not lucy_store.private_dir(root) or file.is_symlink():
         raise PermissionError("Expected a private LucyTop data directory for the state of mind")
     private(file)
@@ -1560,7 +1560,7 @@ def export(nodes, edges, fmt):
 def write_view(name, text):
     """Write <data_dir>/views/<name> whole (a private 0600 temp file renamed over it), in a private 0700 folder."""
     folder = lucy_config.data_dir()/VIEWS
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(folder)
     if not lucy_store.private_dir(folder):
         raise PermissionError(f"Expected a private folder for the views: {folder}")
     target, tmp = folder/name, folder/f".{name}.{os.getpid()}.tmp"

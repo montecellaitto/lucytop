@@ -482,7 +482,7 @@ def step_swift(ctx, rec):
     if ctx.check:
         ctx.line(CHANGED, f"would compile {', '.join(todo)} into {cache}")
         return True
-    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(cache)
     for name in todo:
         got = ctx.run(["swiftc", "-module-cache-path", cache/"swift-modules", lucy_config.NATIVE/name, "-o", wanted[name]],
                       timeout=float(setting("swift_timeout")))
@@ -699,7 +699,7 @@ def step_model(ctx, rec, kind="minilm"):
                    f"in config/lucytop.yaml) into {folder}? Without it recall is keyword-only", False):
         ctx.line(OK, "knowledge model: not downloaded (keyword-only; rerun ./install.sh and answer y to add it)")
         return True
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(folder)
     wait = float(setting("download_timeout"))
     for name, file in todo:
         fd, tmp = tempfile.mkstemp(prefix=f".{file}.", suffix=".part", dir=folder)   # random name, 0600, O_EXCL

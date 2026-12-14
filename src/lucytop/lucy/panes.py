@@ -84,7 +84,7 @@ def _saved():
 
 def session_id(key, new=False):
     folder = lucy_config.data_dir()
-    folder.mkdir(parents=True, exist_ok=True)
+    lucy_config.private_folder(folder)
     # T, C and CC start together on first launch; serialize the read-modify-write.
     with open(folder/"claude_sessions.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

@@ -52,11 +52,7 @@ def path(plan):
 
 def _private_folder():
     root = folder()
-    lucy_config.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
-    try:
-        os.mkdir(root, 0o700)
-    except FileExistsError:
-        pass
+    lucy_config.private_folder(root)
     if not lucy_store.private_dir(root):
         raise ValueError(f"{root} is not a private folder of this user (or is a link); nothing written")
     return root

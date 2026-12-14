@@ -161,7 +161,7 @@ def collector_window(call,scope):
     (bounded by ui.control.lock_wait) serializes list/new; the window is targeted and extras are killed by #{window_id}."""
     import fcntl
     root=lucy_config.data_dir()
-    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    lucy_config.private_folder(root)
     with open(root/"collector-window.lock","a+") as handle:
         deadline=time.monotonic()+float(lucy_config.get("ui.control.lock_wait"))
         while True:
@@ -242,7 +242,7 @@ def start_collector():
     import lucytop.plane.service as lucy_service
     try:
         log=lucy_service.log_path()
-        log.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        lucy_config.private_folder(log.parent)
         with open(log,"a") as out:
             from lucytop.lazy.baseline import private
             private(log)
@@ -501,7 +501,7 @@ def leaf_start():
     import lucytop.ui.sources as lucy_sources
     path=lucy_config.data_dir()/"views"/"control"/"leaf.md"
     try:
-        lucy_config.data_dir().mkdir(mode=0o700,parents=True,exist_ok=True)
+        lucy_config.private_folder(lucy_config.data_dir())
         lucy_sources.write_view(path,"# Lucy Control\n\nSelect a row: its document shows here, live.\n"
                                 "Enter opens it · e edits it here · w opens it in a new terminal window.\n")
     except OSError:
@@ -572,7 +572,7 @@ def _locked(name,wait,fn):
     """fn() under <data folder>/<name> (flock), so two starts never make two windows."""
     import fcntl
     root=lucy_config.data_dir()
-    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    lucy_config.private_folder(root)
     with open(root/name,"a+") as handle:
         deadline=time.monotonic()+float(wait)
         while True:
@@ -684,7 +684,7 @@ def control_page():
     windows. See _control_page for the repair and the in-place upgrade of an older window."""
     import fcntl
     root=lucy_config.data_dir()
-    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    lucy_config.private_folder(root)
     with open(root/"control.lock","a+") as handle:
         deadline=time.monotonic()+float(lucy_config.get("ui.control.lock_wait"))
         while True:

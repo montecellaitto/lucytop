@@ -40,7 +40,7 @@ def _write(name, text):
     if not name.startswith(PREFIX) or name in LINKED:
         raise ValueError(f"views writes only {PREFIX}* files, never {name}")
     path = folder()/name
-    folder().mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(folder())
     return sources.write_view(path, text)
 
 

@@ -38,7 +38,7 @@ def view_path(section, key):
 
 def write_view(path, text):
     """Write a leaf document, masked, owner-only; returns its path."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(path.parent)
     lucy_config.write_private(path, lucy_store.mask_text(text)[0])
     return path
 

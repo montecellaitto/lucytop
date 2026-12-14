@@ -49,7 +49,7 @@ def disabled():
 
 def set_disabled(flag):
     if flag:
-        marker().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lucy_config.private_folder(marker().parent)
         private(marker())
     else:
         marker().unlink(missing_ok=True)
@@ -180,7 +180,7 @@ def install(run=None, platform=sys.platform, python=None, command=None):
     if refusal():
         return refusal()
     run = run or timed_run
-    lucy_config.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(lucy_config.data_dir())
     path, log = _file(platform), log_path()
     private(log)   # launchd/systemd append to it; created here it stays 0600 (they would create it 0644)
     if _mac(platform):
