@@ -1,0 +1,58 @@
+{
+ "type": "object",
+ "required": [
+  "overview",
+  "entries"
+ ],
+ "properties": {
+  "overview": {
+   "type": "string",
+   "maxLength": 1200
+  },
+  "entries": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "kind",
+     "component",
+     "state",
+     "text",
+     "evidence"
+    ],
+    "properties": {
+     "kind": {
+      "type": "string",
+      "maxLength": 7
+     },
+     "component": {
+      "type": "string",
+      "maxLength": 100
+     },
+     "state": {
+      "type": "string",
+      "maxLength": 7
+     },
+     "text": {
+      "type": "string",
+      "maxLength": 600
+     },
+     "evidence": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      }
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 160
+     },
+     "details": {
+      "type": "string",
+      "maxLength": 180
+     }
+    }
+   }
+  }
+ }
+}

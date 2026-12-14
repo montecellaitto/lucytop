@@ -1381,7 +1381,7 @@ def cli_main():
     parser.add_argument("--lazy",action="store_true",help="Open Lazy Terminal and its live feed")
     parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
     parser.add_argument("--claude-access",choices=("on","off","status"),help="Give plain Claude Code read-only access to LucyTop's state (MCP server plus a SessionStart hook)")
-    parser.add_argument("--scope",choices=("all","service","interactive"),default="all",help="Job scope for --collector run|once")
+    parser.add_argument("--scope",choices=("all","service","interactive","tasks"),default="all",help="Job scope for --collector run|once (tasks: the task runner)")
     parser.add_argument("--journal-hook",metavar="KEY",help=argparse.SUPPRESS)
     lucy_install.add_flags(parser)
     args = parser.parse_args()

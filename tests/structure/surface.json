@@ -341,6 +341,26 @@
   "state",
   "wanted"
  ],
+ "lucy_tasks.py": [
+  "ANSWERS",
+  "DESTINATIONS",
+  "FILE",
+  "OPEN",
+  "Runner",
+  "SCHEMAS",
+  "STATES",
+  "Supervisor",
+  "TRIGGERS",
+  "TYPES",
+  "cancel",
+  "definitions",
+  "problems",
+  "queue",
+  "result",
+  "runs",
+  "task_server",
+  "validate"
+ ],
  "lucy_metrics.py": [
   "JOBS",
   "Samples",

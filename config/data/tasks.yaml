@@ -1,0 +1,13 @@
+# Background tasks the task runner (collector scope `tasks`) runs; nothing here applies a change by itself.
+# Each entry:
+#   name:
+#     prompt: <config/prompts/<name>.md>        profile: <llm.profiles.<name>>        recipe: <context recipe>
+#     trigger: {event: <bus topic pattern>} | {demand: <name>} | {after: <task>} | {every: <seconds, at least 60>}
+#                                              (shipped tasks use event, demand or after only: never a timer)
+#     tools: []                                read tools from the catalog this task may call (never command)
+#     output: {schema: <config/data/schemas/tasks/<name>.json>}
+#     destination: result | draft              draft also needs draft: {kind, target}
+#     budget: {calls_per_day: N, in_bytes_per_day: N}
+#     enabled: true
+# The log summary and the optimizer move here in plan 20 Task 8.
+{}

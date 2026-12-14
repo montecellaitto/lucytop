@@ -38,7 +38,7 @@
 "lucytop.yaml:store.max_mb": {"type": "int", "min": 64, "max": 1048576, "desc": "Hard ceiling of the store's used size in MB; over it the collector evicts lowest priority first", "apply": "live"}
 "lucytop.yaml:store.target_pct": {"type": "int", "min": 10, "max": 100, "desc": "Eviction stops at this percent of max_mb (and of a table's table_max_mb)", "apply": "live"}
 "lucytop.yaml:store.evict_batch": {"type": "int", "min": 10, "max": 1000000, "desc": "Rows deleted per eviction or retention batch, each its own short transaction", "apply": "live"}
-"lucytop.yaml:store.evict_order": {"type": "strlist", "max_length": 20, "desc": "Eviction order, lowest priority first: history, metrics.minute, events, changes, metrics.hourly, metrics.daily, llm_calls, journal, episodes (ended ones only), actions (closed ones only), versions", "apply": "live"}
+"lucytop.yaml:store.evict_order": {"type": "strlist", "max_length": 20, "desc": "Eviction order, lowest priority first: history, metrics.minute, events, changes, metrics.hourly, metrics.daily, llm_calls, journal, episodes (ended ones only), tasks (finished runs only), task_results (never a task's newest), actions (closed ones only), versions", "apply": "live"}
 "lucytop.yaml:store.table_max_mb.*": {"type": "int", "min": 0, "max": 1048576, "desc": "Soft max of this table (with its indexes) in MB, evicted the same way; 0 = none", "apply": "live"}
 "lucytop.yaml:store.pass_seconds": {"type": "int", "min": 1, "max": 600, "desc": "Most seconds one retention pass works; the rest waits for the next pass", "apply": "live"}
 "lucytop.yaml:store.check_seconds": {"type": "int", "min": 5, "max": 86400, "desc": "Seconds between the collector's size checks; over max_mb starts a pass early", "apply": "live"}
@@ -115,6 +115,17 @@
 "lucytop.yaml:actions.ttl_seconds": {"type": "int", "min": 60, "max": 604800, "desc": "Seconds a proposed action waits for the owner before it expires", "apply": "live"}
 "lucytop.yaml:actions.soon_seconds": {"type": "int", "min": 0, "max": 86400, "desc": "A proposed action expiring within this many seconds counts as expiring soon", "apply": "live"}
 "lucytop.yaml:actions.retention_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days closed actions are kept (open ones never go)", "apply": "live"}
+"lucytop.yaml:tasks.enabled": {"type": "bool", "desc": "Run the task runner beside the collector", "apply": "restart"}
+"lucytop.yaml:tasks.concurrency": {"type": "int", "min": 1, "max": 4, "desc": "Task model calls at once", "apply": "live"}
+"lucytop.yaml:tasks.daily_calls": {"type": "int", "min": 0, "max": 100000, "desc": "Model calls all tasks together may make per day", "apply": "live"}
+"lucytop.yaml:tasks.run_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days finished task runs are kept", "apply": "live"}
+"lucytop.yaml:tasks.result_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days task results are kept (each task's newest always)", "apply": "live"}
+"lucytop.yaml:tasks.tool_result_bytes": {"type": "int", "min": 256, "max": 1048576, "desc": "Most bytes of an approved tool call's result handed back to a task", "apply": "live"}
+"lucytop.yaml:tasks.restart_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds before the collector restarts an exited task runner (doubling)", "apply": "live"}
+"lucytop.yaml:tasks.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the task runner", "apply": "live"}
+"data/tasks.yaml:*.enabled": {"type": "bool", "desc": "Run this task", "apply": "live"}
+"data/tasks.yaml:*.budget.calls_per_day": {"type": "int", "min": 0, "max": 100000, "desc": "Model calls this task may make per day", "apply": "live"}
+"data/tasks.yaml:*.budget.in_bytes_per_day": {"type": "int", "min": 0, "max": 10000000000, "desc": "Input bytes this task may send per day", "apply": "live"}
 "lucytop.yaml:lazy.approve_delay": {"type": "float", "min": 0, "max": 5, "desc": "Seconds Lazy waits before an approval keypress counts", "apply": "restart"}
 "lucytop.yaml:limits.log_line": {"type": "int", "min": 100, "max": 100000, "desc": "Characters kept per Lazy Terminal log line", "apply": "live"}
 "lucytop.yaml:limits.run_logs_kept": {"type": "int", "min": 1, "max": 1000, "desc": "Lazy Terminal command run logs kept (older ones are deleted)", "apply": "live"}

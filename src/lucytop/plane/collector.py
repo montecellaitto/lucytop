@@ -27,7 +27,7 @@ import lucytop.core.config as lucy_config
 import lucytop.core.secrets as lucy_secrets
 import lucytop.plane.store as store
 
-SCOPES = ("all", "service", "interactive")
+SCOPES = ("all", "service", "interactive", "tasks")
 
 
 def default_jobs(scope="all"):
@@ -54,6 +54,21 @@ def lock(scope):
         handle.close()
         return None
     return handle
+
+
+def _supervise(stop):
+    """The task runner child of a collector of scope all/service (plane/tasks.py Supervisor), stopped with stop; None
+    when tasks.enabled is false."""
+    if not lucy_config.get("tasks.enabled"):
+        return None
+    import lucytop.plane.service as lucy_service
+    import lucytop.plane.tasks as lucy_tasks
+    child = lucy_tasks.Supervisor(lucy_service.argv("tasks"), stop)
+    child.start()
+    return child
+
+
+SUPERVISE = supervise = _supervise   # tests swap supervise; SUPERVISE keeps the real one
 
 
 def _run(name, fn):
@@ -354,6 +369,8 @@ class Collector:
     def run(self, stop=None):
         stop = stop or threading.Event()
         server = self._bus()
+        done = threading.Event()   # set when this collector stops or leaves: its tasks child goes with it
+        child = supervise(done) if self.scope in ("all", "service") else None
         try:
             while not stop.is_set():
                 try:
@@ -365,6 +382,9 @@ class Collector:
                     break
                 stop.wait(.5)
         finally:
+            done.set()
+            if child is not None:
+                child.join(10)
             if server is not None:   # subscribers fall back to polling the events table
                 server.stop()
         self.close()
@@ -423,6 +443,13 @@ def main(argv, sleep=None, tries=None):
         waited += 1
         held = lock(args.scope)
     if held is None:
+        return 0
+    if args.scope == "tasks":
+        import lucytop.plane.tasks as lucy_tasks
+        try:
+            lucy_tasks.Runner(host).run(stop)
+        finally:
+            held.close()
         return 0
     migrate_settings()
     try:

@@ -48,14 +48,18 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, topic TEXT, s
 CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, kind TEXT, title TEXT, risk TEXT, source TEXT, payload TEXT,
   args_hash TEXT, target_base TEXT, created REAL, expires REAL, state TEXT, decided_at REAL, decided_by TEXT,
   result_ref TEXT, note TEXT);
+CREATE TABLE IF NOT EXISTS task_results(task TEXT, run TEXT, at REAL, body TEXT, PRIMARY KEY(task, run));
 CREATE INDEX IF NOT EXISTS history_host_job_at ON history(host,job,at);
 CREATE INDEX IF NOT EXISTS changes_host_at ON changes(host,at);
 CREATE INDEX IF NOT EXISTS journal_at ON journal(at);
 CREATE INDEX IF NOT EXISTS actions_state_created ON actions(state, created);
+CREATE INDEX IF NOT EXISTS tasks_state_created ON tasks(state, created);
 """
 SCHEMA_NAMES = tuple(sorted({line.split("EXISTS ", 1)[1].split("(", 1)[0].split()[0] for line in SCHEMA.splitlines()
                              if line.startswith("CREATE")}))
 CLOSED = "state NOT IN ('proposed','approved','running')"   # actions an owner no longer waits on (plane/actions.py OPEN)
+RUNS_CLOSED = "state IN ('done','failed','cancelled','skipped')"   # task runs that are over (plane/tasks.py)
+NEWEST_RESULT = "SELECT MAX(rowid) FROM task_results GROUP BY task"   # each task's latest result: never pruned or evicted
 
 
 class ExitRows(list):
@@ -427,6 +431,8 @@ TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest f
     "episodes": ("episodes", "ended IS NOT NULL", "ended, rowid"),
     "llm_calls": ("llm_calls", "1", "id"),
     "actions": ("actions", CLOSED, "created, id"),   # never an open (proposed, approved, running) action
+    "tasks": ("tasks", RUNS_CLOSED, "created, rowid"),   # never a queued, running or waiting run
+    "task_results": ("task_results", f"rowid NOT IN ({NEWEST_RESULT})", "at, rowid"),
 }
 
 
@@ -558,9 +564,10 @@ def _retain(p, now):
     """Time-based retention: thin and drop history, fold and drop metrics, drop old changes, events, expired demand and
     heartbeat rows, versions past versions_keep per kind (never the active one), journal entries and ended episodes
     older than journal.days, llm_calls older than llm.usage_days (skipped while that key is missing), and closed actions
-    created before actions.retention_days."""
+    created before actions.retention_days, closed task runs created before tasks.run_days and task results older than
+    tasks.result_days (each task's newest result always kept)."""
     full, hour, day, m_minute, m_hourly, m_day = _cuts(now)
-    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired", "journal", "episodes", "llm_calls", "actions"), 0)
+    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired", "journal", "episodes", "llm_calls", "actions", "tasks", "task_results"), 0)
     gone["history"] += _thin(p, hour, full, 3600)
     gone["history"] += _thin(p, day, hour, 86400)
     gone["history"] += p.delete("history", f"at<? AND rowid NOT IN ({NEWEST})", (day,), "at, rowid")[0]
@@ -584,6 +591,9 @@ def _retain(p, now):
     if usage is not None:
         gone["llm_calls"] += p.delete("llm_calls", "at<?", (now-usage*86400,), "id")[0]
     gone["actions"] += p.delete("actions", f"{CLOSED} AND created<?", (now-_num("actions.retention_days")*86400,), "created, id")[0]
+    gone["tasks"] += p.delete("tasks", f"{RUNS_CLOSED} AND created<?", (now-_num("tasks.run_days")*86400,), "created, rowid")[0]
+    gone["task_results"] += p.delete("task_results", f"at<? AND rowid NOT IN ({NEWEST_RESULT})",
+                                     (now-_num("tasks.result_days")*86400,), "at, rowid")[0]
     return gone
 
 
