@@ -15,7 +15,7 @@ import lucytop.plane.store as store
 
 SPEC = lucy_config.ROOT/"config"/"summary_spec.yaml"
 TIERS = ("core", "section")
-SOURCES = ("changes", "journal", "logs")   # logs: the log summaries (lucy/log_summary.py summary_lines)
+SOURCES = ("changes", "journal", "logs", "memories")   # logs: the log summaries (lucy/log_summary.py summary_lines); memories: new automatic memories
 LATER_JOBS = ("exit_log",)  # collected outside lucy_metrics.JOBS
 FIELDS = {"name", "tier", "priority", "jobs", "from", "since", "labels", "max_rows", "max_chars"}
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -206,6 +206,12 @@ def _source_lines(db, host, s, now):
     if s["from"] == "logs":
         import lucytop.lucy.log_summary as lucy_log_summary
         return lucy_log_summary.summary_lines(db, since, limit, now)
+    if s["from"] == "memories":   # the automatic memories kept with no Decision since (knowledge/memory.py auto_recent)
+        import lucytop.knowledge.memory as lucy_memory
+        total = db.execute("SELECT COUNT(*) FROM memories WHERE status='active' AND json_extract(hints, '$.auto') IS NOT NULL "
+                           "AND created>=?", (since,)).fetchone()[0]
+        return [f"{r['id']} ({r['why']}): {r['text']} ({_ago(r['created'], now)})"
+                for r in lucy_memory.auto_recent(db, since, limit)], total
     if s["from"] == "changes":
         total = db.execute("SELECT COUNT(*) FROM changes WHERE host=? AND at>=?", (host, since)).fetchone()[0]
         return [_change(c, now) for c in lucy_plane.changes(None, since, host, limit)], total

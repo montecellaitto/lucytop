@@ -412,3 +412,18 @@ def test_personal_spec_section_is_picked_up_and_removing_the_copy_falls_back(see
     assert set(lucy_summary.build("h", seeded_db)) >= {"recent"} and "recent" in docs() and "logs" not in docs()
     path.unlink()
     assert "recent" not in lucy_summary.build("h", seeded_db) and "logs" in docs() and "recent" not in docs()
+
+
+def test_memories_section_lists_new_automatic_memories(seeded_db):
+    """The brief mentions new automatic memories (core section memories, from: memories): kept with no Decision, so the
+    owner sees them; an approved or the owner's own memory is not listed, nor an archived one."""
+    import lucytop.knowledge.memory as lucy_memory
+    mid = lucy_memory.auto_write(seeded_db, "the photo library moved to the Ark disk", "small", sources=["journal:1"])
+    gone = lucy_memory.auto_write(seeded_db, "a forgotten one", "small")
+    lucy_memory.forget(gone, db=seeded_db)
+    lucy_memory.remember("the owner's own", db=seeded_db)
+    spec = lucy_summary.load_spec()
+    assert any(s["name"] == "memories" and s["tier"] == "core" and s["from"] == "memories" for s in spec["sections"])
+    text = lucy_summary.render(seeded_db, "h", spec, time.time())["memories"].text
+    assert f"{mid} (small): the photo library moved to the Ark disk" in text
+    assert "forgotten" not in text and "owner's own" not in text

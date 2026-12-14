@@ -854,6 +854,14 @@ def narratives(source=None):
     return sources if source is None else sources.get(source)
 
 
+def say(source, record) -> str:
+    """The generic narrator: the sentence the narratives source `source` (config/data/narratives.yaml, yours when
+    valid) says about one record, masked and capped; one plain sentence when the source is unknown or can't fill it.
+    The phrasing lives in config, never in the caller."""
+    got = narrate_records([record], narratives(source))
+    return got[0].text if got else plain(record).text
+
+
 def _say(source, records, out):
     """Statements of generated records through the narratives source `source`, appended to out (bounded)."""
     room = limit_of("statements")-len(out)

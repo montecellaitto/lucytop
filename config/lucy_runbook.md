@@ -274,6 +274,12 @@ start and on every resize, so this should be rare.
    forget: tell the commander to type `forget <id>` in Lazy.
 3. The commander remembers or forgets in Lazy: `remember <text>`, `forget <id>` (or `forget <words>` to list ids).
 4. An open "remember this?" ask that should go: `dismiss_ask(id)` (it asks the commander first).
+5. Automatic memories: a small (≤ `memory.auto.max_chars`) or highly unique (best cosine ≤ `memory.auto.max_similar`)
+   novel experience item is kept with no Decision: source `auto`, never pinned, it fades like any other, and its
+   statements are only hypotheses (never act on one). New ones show in the brief (core section `memories`), in
+   `--thoughts` ("remembered: …") and in F8 6 (Knowledge) under New automatic memories: select one, `p` pins it, `F`
+   forgets it (⚠; archived, never deleted). Everything else still waits on the commander as a `memory` Decision. The
+   gate is the owner's alone (`memory.auto.*`, never self-tuned); F12 or `memory.auto.enabled: false` closes it.
 
 ### What am I holding: mind()
 1. Every turn already starts with your Working memory, Focus, Monologue and Pending (fenced as data). Call

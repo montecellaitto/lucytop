@@ -90,7 +90,7 @@ def test_grammar_meanings():
             "a": "approve", "x": "reject", "d": "diff", "v": "versions", "u": "undo", "/": "find", "?": "ask",
             "Space": "hold", "w": "window"}
     assert {k: keys.lookup("control", k) for k in want} == want
-    assert keys.lookup("home", "p") == "pin" and keys.lookup("control", "p") is None
+    assert keys.lookup("home", "p") == "pin" and keys.lookup("control", "p") == "pin"   # Control: pin a memory (Knowledge)
     assert [keys.lookup("control", str(n)) for n in range(9)] == ["section"]*9 and keys.lookup("home", "3") is None
     assert keys.lookup("control", "f") is None and keys.lookup("home", "f") is None   # no refresh key: views refresh on events
     assert keys.lookup("control", "r") is None and keys.lookup("control", "b") is None
@@ -103,7 +103,7 @@ def test_grammar_meanings():
 
 
 def test_destructive_keys_confirm():
-    assert keys.DESTRUCTIVE == frozenset({"approve", "always_allow", "reject", "run", "stop", "undo"})
+    assert keys.DESTRUCTIVE == frozenset({"approve", "always_allow", "reject", "run", "stop", "undo", "forget"})
     assert isinstance(keys.DESTRUCTIVE, frozenset)
     for scope in SCOPES:
         for key, verb in keys.table()[scope].items():
@@ -184,7 +184,7 @@ def test_help_renders_scope_table():
     for want in ("Enter", "open / zoom", "Esc, q", "back", "0–8", "always allow", "A ", "F1", "help", "F12", "pause",
                  "F9", "Luke", "ask Lucy"):
         assert want in text, want
-    assert "pin" not in text   # Home's key, not Control's
+    assert "pin (a zoomed tile; a memory)" in text and "forget" in text   # Control pins and forgets a memory (Knowledge)
     assert any("⚠" in line and "approve" in line for line in lines)        # destructive verbs are marked
     assert "open / zoom ⚠" not in text and "approve ⚠" in text
     home = "\n".join(lucy_help.lines("home", 80))
@@ -231,7 +231,7 @@ def test_shipped_table_matches_builtin_and_no_notice():
 
 def test_dispatch_confirms_before_any_destructive_act():
     for verb in sorted(keys.DESTRUCTIVE):
-        key = next(k for k, v in keys.table()["common"].items() if v == verb)
+        key = next(k for scope in ("common", "control") for k, v in keys.table()[scope].items() if v == verb)
         called = []
         got = keys.dispatch("control", key, lambda v: called.append(v) or "done", confirm_text=f"⚠ {verb}?")
         assert isinstance(got, keys.Confirm) and got.text == f"⚠ {verb}?" and called == []
@@ -241,3 +241,12 @@ def test_dispatch_confirms_before_any_destructive_act():
     called = []
     assert keys.dispatch("control", "e", lambda v: called.append(v) or "edited", confirm_text="unused") == "edited" and called == ["edit"]
     assert keys.dispatch("control", "y", lambda v: called.append(v), confirm_text="x") is None and called == ["edit"]   # unbound: nothing
+
+
+def test_memory_verbs_in_control_no_collision():
+    """Knowledge's New automatic memories rows: p pins, F forgets (destructive, ⚠); no collision with common, and f
+    stays unbound in Control (no refresh key)."""
+    assert keys.lookup("control", "p") == "pin" and keys.lookup("control", "F") == "forget"
+    assert "forget" in keys.DESTRUCTIVE and "pin" not in keys.DESTRUCTIVE
+    assert keys.lookup("control", "f") is None and keys.check() == []
+    assert keys.lookup("home", "F") is None   # control only

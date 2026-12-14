@@ -150,3 +150,31 @@ def until_event(db, limit=5.0):
             return json.loads(row[0])
         time.sleep(.05)
     return None
+
+
+# ---- automatic memories: the New automatic memories rows (Knowledge), the undo ----------------------------------------
+
+def test_new_automatic_memories_rows_pin_and_forget(monkeypatch):
+    import lucytop.core.keys as keys
+    import lucytop.knowledge.memory as lucy_memory
+    librarian(monkeypatch, UP)
+    seed()
+    with lucy_store.connect() as db:
+        mid = lucy_memory.auto_write(db, "the photo library moved to the Ark disk", "small", sources=["journal:1"])
+        lucy_memory.remember("the owner's own memory")
+    s = knowledge.Knowledge()
+    data = loaded(s)
+    rows = s.rows(data)
+    assert knowledge.AUTO in rows and f"auto:{mid}" in rows and rows.index(knowledge.AUTO) < rows.index(f"auto:{mid}")
+    body = text(s.lines(data, 200, None))
+    assert "New automatic memories  1 in 24 h" in body and "photo library moved" in body
+    assert "Ark disk" in s.act("open", f"auto:{mid}").result().read_text()
+    assert s.act("pin", knowledge.AUTO).result().startswith("⊘")          # p and F act on one memory's row
+    assert "forget" in keys.DESTRUCTIVE and s.needs_confirm("forget", f"auto:{mid}")
+    q = s.question("forget", f"auto:{mid}")
+    assert mid in q and "never deleted" in q
+    assert s.act("pin", f"auto:{mid}").result() == f"pinned {mid}"
+    assert s.act("forget", f"auto:{mid}").result() == f"forgot {mid}"      # the owner's forget: even a pinned one
+    with lucy_store.connect() as db:
+        assert lucy_memory.get(db, mid)["status"] == "archived"           # archived, never deleted
+    assert f"auto:{mid}" not in s.rows(loaded(s))

@@ -167,3 +167,8 @@ sources:
   norm.change:             # {job, label, per_day}: one per label, the most frequent first
     prose: true
     say: "${job} · ${label}: changes about ${per_day} times per day."
+  # An automatic memory (knowledge/memory.py auto_write: small or highly unique, kept with no Decision): its journal
+  # line, its thought (--thoughts) and its mention in the brief. prose: true: a plain sentence, never read as a statement.
+  memory.auto:             # {id, text, why}: why is small or unique
+    prose: true
+    say: "remembered: ${text} (${why}, ${id})"

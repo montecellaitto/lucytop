@@ -206,12 +206,15 @@ def _memories(db):
     for (hints,) in _rows(db, "SELECT hints FROM memories WHERE status='active' AND hints LIKE '%\"statements\"%' "
                               "ORDER BY rowid DESC LIMIT ?", (_n("scan"),)):
         try:
-            lines = (json.loads(hints) or {}).get("statements") or []
+            got = json.loads(hints) or {}
+            lines, auto = got.get("statements") or [], got.get("auto")
         except (ValueError, AttributeError):
             continue
         for line in lines[:lucy_grammar.limit_of("statements")]:
             st = lucy_grammar.parse(line)
             if st.formal():
+                if auto:   # an automatic memory (no Decision) only ever holds hypotheses: never may_act
+                    st.status, st.from_ = "hypothesis", "auto"
                 yield st, None, False
 
 

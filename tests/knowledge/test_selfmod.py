@@ -448,3 +448,11 @@ def test_unfreeze_only_from_control_or_the_cli():
     lucy_selfmod.freeze()
     lucy_selfmod.unfreeze(by="control")
     assert lucy_config.get("selfmod.enabled") is True
+
+
+def test_auto_memory_gate_never_in_scope():
+    """memory.auto.* (the automatic-memory gate) is the owner's: on PROTECTED_KEYS, refused as a tunable."""
+    assert "memory.auto.*" in lucy_selfmod.PROTECTED_KEYS
+    for name in ("memory.auto.max_similar", "memory.auto.per_day", "memory.auto.max_chars"):
+        assert name not in lucy_selfmod.TUNABLES
+        assert any("PROTECTED_KEYS" in why for why in lucy_selfmod.violations({"tunables": {name: (0.1, 0.2)}})), name

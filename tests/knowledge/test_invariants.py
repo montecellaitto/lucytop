@@ -190,12 +190,23 @@ class World:
         vec = self.emb.embed([text])[0]
         id = f"j:{self.items}"
         self.engine.add([id], vec[None, :], [{"kind": "journal", "at": self.t, "hard": hard}])
-        before = self.memory_rows() if hard else None
+        before = self.memory_rows()
+        ids = set(self.memories())
         got = lucy_memory.candidate({"id": id, "kind": "journal", "text": text, "vec": vec, "hard": hard, "at": self.t,
                                      "ref": f"journal:{id}", "voice": voice}, db=self.db, engine=self.engine, now=self.t)
         if hard:   # a hard item is never a candidate: refused, nothing written
             assert got is None and self.memory_rows() == before
-        self.synced = self.synced and got != "reinforced"
+        new = set(self.memories())-ids
+        # experience memories need approval (a proposed `memory` action the owner decides), unless the auto gate admits
+        # the item (small or unique): then exactly one memory, soft, unpinned, never may_act (check_auto)
+        if got == "remembered":
+            (mid,) = new
+            r = self.memories()[mid]
+            assert not r["pinned"] and not r["hard"] and not r["explicit"], r
+            assert r["hints"]["auto"] in ("small", "unique") and r["sources"][0] == "auto", r
+        else:
+            assert not new, (got, new)
+        self.synced = self.synced and got not in ("reinforced", "remembered")
         event(f"candidate {got}")
         return got
 
@@ -719,6 +730,23 @@ def check_19(w):
     assert set(seen) == soft, (set(seen) ^ soft)
 
 
+def check_auto(w):
+    """Design 33 §F.3 I-auto: experience memories need approval unless the auto gate admitted them (small or unique),
+    and then they are soft, born unpinned (only the owner pins one later), decay like any other, and none of their
+    statements may act."""
+    for r in w.memories().values():
+        hints = r["hints"] or {}
+        if not hints.get("auto"):
+            continue
+        assert hints["auto"] in ("small", "unique") and not r["hard"] and not r["explicit"], r
+        history, sources = r["history"] or [], r["sources"] or []
+        assert history and history[0]["op"] == "auto" and sources[0] == "auto", r
+        if not r["pinned"]:
+            assert r["half_life"] == lucy_config.get("memory.half_life_days"), r
+        for line in hints.get("statements") or ():
+            assert not lucy_grammar.may_act(lucy_grammar.parse(line)), line
+
+
 # --- K3 (T9) ---
 def check_21(w):
     """I21: every self-applied Θ change is versioned: each SCOPE name's override is exactly what its newest selfmod
@@ -1081,6 +1109,10 @@ class KnowledgeMachine(RuleBasedStateMachine):
     def inv_19(self):
         check_19(self.w)
 
+    @invariant()
+    def inv_auto(self):
+        check_auto(self.w)
+
 
 TestKnowledgeMachine = KnowledgeMachine.TestCase
 TestKnowledgeMachine.settings = bounded(40, steps=40)
@@ -1193,6 +1225,20 @@ def test_inv_6_no_dangling_references(seq):
 def test_inv_7_supersedes_is_a_forest(seq):
     with World(memory__merge_min=2) as w:
         run(w, [("remember", i, False, "owner") for i in range(3)]+seq, check_7)
+
+
+@bounded(20)
+@given(ops("remember", "candidate", "pin", "forget", "decay", "upkeep", "index", "reinforce", min_size=3, max_size=14),
+       st.booleans())
+def test_inv_auto_experience_needs_approval_unless_auto_gate(seq, gate):
+    """Design 33 §F.3 I-auto: a candidate writes a memory only when the auto gate admits it (small or unique), and that
+    memory is soft, born unpinned and never may_act (World.candidate asserts the per-operation half); with the gate off
+    (memory.auto.enabled false) no candidate writes a memory at all."""
+    with World(memory__auto__enabled=gate) as w:
+        w.library()
+        run(w, seq, check_auto)
+        if not gate:
+            assert not [r for r in w.memories().values() if (r["hints"] or {}).get("auto")]
 
 
 @bounded(15)

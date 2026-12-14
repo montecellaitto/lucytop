@@ -9,7 +9,10 @@ Keys as plan 29's Control rows had them, in the R grammar: o turns the librarian
 (Librarian row) or one (an indexer row) behind ⚠, refused while the librarian is not running; x dismisses an ask (⚠).
 Plan 35 T14: the Initialize row (the first baseline: done, the run in hand from the cursor, the MiniLM consent Decision)
 and one row per initialization recipe (its state from the cursor); g runs init.all (Initialize) or the recipe behind ⚠,
-refused while the librarian is not running; Enter shows the recipe."""
+refused while the librarian is not running; Enter shows the recipe.
+Automatic memories (owner: "make small memories or highly unique memories automatic"): the New automatic memories row
+(the last memory.auto.recent_hours, at most memory.auto.recent_rows) and one row per memory under it (auto:<id>), the
+undo: F forgets it (⚠, archived, never deleted), p pins it; Enter shows it."""
 import time
 
 import lucytop.core.text as lucy_layout
@@ -17,6 +20,7 @@ import lucytop.ui.control as control
 import lucytop.ui.sources as sources
 
 MIND_WINDOW = "mind-window"
+AUTO = "auto"   # the New automatic memories row; auto:<memory id> per memory under it
 INIT = "init"   # the Initialize row; init:<recipe> per recipe (plan 35 T14)
 
 
@@ -25,7 +29,7 @@ class Knowledge(sources.Base):
 
     def read(self):
         return {**sources.knowledge_data(), "memories": sources._alone(sources.memories_data), "window": sources.mind_window(),
-                "extra": sources._alone(sources.mind_extra), "spaces": sources._alone(sources.spaces_data), "init": sources._alone(sources.init_data), "now": time.time()}
+                "extra": sources._alone(sources.mind_extra), "spaces": sources._alone(sources.spaces_data), "init": sources._alone(sources.init_data), "now": time.time(), "auto": sources._alone(auto_data)}
 
     def blocks(self, data, w):
         out = [(key, lines+[lucy_layout.fit(sources.mind_extra_line(data.get("extra")), w-2)] if key == "mind" else lines)
@@ -43,10 +47,28 @@ class Knowledge(sources.Base):
             out.append(("memories", [lucy_layout.fit(f"Memories   {mem.get('active', 0)} active · {mem.get('pinned', 0)} pinned"
                                                      f" · {len(asks)} open ask{'' if len(asks) == 1 else 's'} · Enter lists them", w-2)]))
             out += [(a["id"], [lucy_layout.fit(f"  ask      {a['text']} · x dismisses", w-2)]) for a in asks]
+        out += self.auto_blocks(data.get("auto"), w)
         window = data.get("window")
         state = "not built" if window is None else ("open" if window.get("open") else "closed")+" · Enter opens it"
         out.append((MIND_WINDOW, [lucy_layout.fit(f"Mind window: {state}", w-2)]))
         return out
+
+    @staticmethod
+    def auto_blocks(got, w):
+        if got is None:
+            return []
+        if "error" in got:
+            return [(AUTO, [lucy_layout.fit(f"New automatic memories unavailable: {got['error']}", w-2)])]
+        rows = got.get("rows") or []
+        state = "" if got.get("enabled") else " · gate off (memory.auto.enabled)"
+        out = [(AUTO, [lucy_layout.fit(f"New automatic memories  {len(rows)} in {got.get('hours', 24):g} h{state}"
+                                       " · p pins · F forgets (⚠) · Enter lists them", w-2)])]
+        out += [(f"{AUTO}:{r['id']}", [lucy_layout.fit(f"  ✦ {r.get('why') or '?':<6} {r['text']}"+(" · pinned" if r.get("pinned") else ""), w-2)])
+                for r in rows]
+        return out
+
+    def auto_row(self, key):
+        return next((r for r in ((self.data or {}).get("auto") or {}).get("rows") or () if f"{AUTO}:{r['id']}" == key), None)
 
     @staticmethod
     def init_blocks(got, w):
@@ -118,6 +140,13 @@ class Knowledge(sources.Base):
     def step(self, verb, key, value=None):
         data = self.data or {}
         key = str(key)
+        if verb in ("forget", "pin"):
+            r = self.auto_row(key)
+            if r is None:
+                return self.refuse("p and F act on a New automatic memories row (one memory)")
+            if verb == "pin":
+                return sources.done(f"{r['id']} is pinned already") if r.get("pinned") else sources.Run(lambda: pin_memory(r["id"]))
+            return self.confirm(f"Forget automatic memory {r['id']} “{r['text']}”? (archived, never deleted)", forget_memory, r["id"])
         if verb == "toggle" and key == "librarian":
             return self.confirm(sources.librarian_question(data), sources.set_librarian, sources.librarian_on(data))
         if verb == "run" and (key == "librarian" or key.startswith("index:")):
@@ -163,6 +192,8 @@ class Knowledge(sources.Base):
             return self.show(key, lambda: f"# Ask {ask.get('id', key)} · {ask.get('voice') or 'any voice'}\n\n{ask.get('text', '')}\n\nx dismisses it.\n")
         if key == "norms":
             return self.show(key, sources.norms_view)
+        if key == AUTO or key.startswith(AUTO+":"):
+            return self.show(key, lambda: auto_view(data.get("auto")))
         if key == INIT or key.startswith(INIT+":"):
             name = None if key == INIT or key.startswith(INIT+":refused:") else key[len(INIT)+1:]
             return self.show(key, lambda: sources.init_view(name, data.get("init")))
@@ -181,6 +212,50 @@ class Knowledge(sources.Base):
         if got.get("switch"):
             lines += ["", f"Open switch: Decision #{got['switch'].get('action')} ({got['switch'].get('state')})"]
         return "\n".join(lines)+"\n"
+
+
+def auto_data():
+    """The New automatic memories row: {enabled, hours, rows: active automatic memories of the last
+    memory.auto.recent_hours, newest first, at most memory.auto.recent_rows}; empty before the store exists."""
+    import lucytop.core.config as lucy_config
+    import lucytop.knowledge.memory as lucy_memory
+    import lucytop.plane.store as lucy_store
+    hours, most = float(lucy_config.get("memory.auto.recent_hours")), int(lucy_config.get("memory.auto.recent_rows"))
+    got = {"enabled": bool(lucy_config.get("memory.auto.enabled")), "hours": hours, "rows": []}
+    if not lucy_store.path().exists():   # never create the store just to show it
+        return got
+    with lucy_store.connect() as db:
+        rows = lucy_memory.auto_recent(db, time.time()-hours*3600, most)
+    got["rows"] = [{**r, "text": lucy_store.mask_text(r["text"] or "")[0]} for r in rows]
+    return got
+
+
+def auto_view(got):
+    if not got or "error" in got:
+        return "# New automatic memories\n\nunavailable.\n"
+    lines = [f"# New automatic memories · the last {got.get('hours', 24):g} h", "",
+             "Kept with no Decision because they were small or highly unique (owner ruling). Soft, never pinned, they"
+             " decay and are archived like any other memory; their statements are only hypotheses. p pins one, F forgets it"
+             " (⚠, archived, never deleted).", ""]
+    lines += [f"- {r['id']} · {r.get('why')} · {time.strftime('%m-%d %H:%M', time.localtime(r['created']))}"
+              + (" · pinned" if r.get("pinned") else "")+f"\n  {r['text']}" for r in got.get("rows") or ()]
+    return "\n".join(lines if got.get("rows") else lines+["None in this window."])+"\n"
+
+
+def forget_memory(id):
+    """F on an automatic memory's row, after its ⚠: the owner's forget (archives, never deletes)."""
+    import lucytop.knowledge.memory as lucy_memory
+    import lucytop.plane.store as lucy_store
+    with lucy_store.connect() as db:
+        return f"forgot {id}" if lucy_memory.forget(id, db=db, source="owner") else f"{id} was not active"
+
+
+def pin_memory(id):
+    """p on an automatic memory's row: the owner's pin (it never decays after)."""
+    import lucytop.knowledge.memory as lucy_memory
+    import lucytop.plane.store as lucy_store
+    with lucy_store.connect() as db:
+        return f"pinned {id}" if lucy_memory.pin(id, db=db, source="owner") else f"{id} was pinned already"
 
 
 SECTION = Knowledge()

@@ -31,6 +31,7 @@ class SoftWriter:
 
 
 def test_doc_to_recall_to_memory_to_mind_to_dreaming(fake_embedder, monkeypatch, settings):
+    settings(memory__auto__enabled=False)   # the Decision path end to end (the auto gate has its own tests in test_memory.py)
     lib = lucy_librarian.Librarian("h", registry={"manuals": SoftWriter(fake_embedder)}, embedder=fake_embedder)
     kdb = lucy_library.connect()
     db = lucy_store.open_db()

@@ -1183,8 +1183,8 @@ class Loop(threading.Thread):
     """The mind loop in the librarian: follows the bus, ingests, ticks on events and every mind.tick_seconds, polls the
     perceived metric jobs (workloads) at most once a tick, resyncs after a bus gap, prunes to the cap."""
     PATTERNS = ("state.changed.*", "journal.*", "episode.ended", "action.*", "task.finished", "mind.share", "mind.working_set",
-                "dream.step", "dream.state", "memory.novel")
-    THOUGHTS = ("mind.share", "mind.working_set", "dream.step", "dream.state", "memory.novel")   # rewrite views/thoughts.md
+                "dream.step", "dream.state", "memory.novel", "memory.auto")
+    THOUGHTS = ("mind.share", "mind.working_set", "dream.step", "dream.state", "memory.novel", "memory.auto")   # rewrite views/thoughts.md
 
     def __init__(self, stop, similar=None):
         super().__init__(name="lucytop-mind", daemon=True)
