@@ -246,9 +246,11 @@ command for anything the summary answers.
   "bus down" means slower delivery, not lost events.
 - No loss holds within the events table's retention (`history.events_keep`, `history.events_days`): a subscriber resuming from
   an id older than the oldest kept event gets one `bus.gap` event (`{"after": …, "oldest": …}`) and continues from the oldest.
-- "bus down" with a running collector: look for `collector bus not started: OSError: AF_UNIX path too long` in
-  `<data folder>/collector.log` (macOS allows about 104 bytes for `<data folder>/bus.sock`; a deep scratch HOME passes it).
-  Subscribers still poll the table, so nothing is lost.
+- "bus down" with a running collector: look for `collector bus not started:` in `<data folder>/collector.log`. When
+  `<data folder>/bus.sock` is over the AF_UNIX limit (about 104 bytes on macOS, 108 on Linux) the server binds in a private
+  folder under the per-user `$TMPDIR` (macOS) or `$XDG_RUNTIME_DIR` (Linux), never a shared /tmp, logs "bus socket path too
+  long … bound at …" once and records the path in `<data folder>/bus.sock.path` (0600) for clients. A fallback folder that is
+  not ours and 0700 is refused ("not private"). Subscribers still poll the table, so nothing is lost.
 
 ### Read the timeline (journal)
 - `python3 lucytop.py --journal --since 10m` prints entries oldest first, grouped under `── episode <source>|<key>|<start> ──`

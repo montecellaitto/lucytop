@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import sqlite3
+import stat
 import time
 from contextlib import closing, contextmanager
 from functools import lru_cache
@@ -116,6 +117,15 @@ def _open(file):
         raise
 
 
+def private_dir(root):
+    """True when the folder is ours alone: a real directory (not a symlink), owned by this uid, no group/other bits."""
+    try:
+        st = os.lstat(root)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
+
+
 def open_db(file=None, create=True):
     """A store connection the caller closes. Each helper commits its own work, so it holds no transaction between calls.
     create=False never makes the data folder (the journal writer, for a folder that has since gone): FileNotFoundError."""
@@ -125,7 +135,7 @@ def open_db(file=None, create=True):
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
     elif not root.is_dir():
         raise FileNotFoundError(str(root))
-    if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077 or file.is_symlink():
+    if not private_dir(root) or file.is_symlink():
         raise PermissionError("Expected private LucyTop data directory")
     private(file)
     try:

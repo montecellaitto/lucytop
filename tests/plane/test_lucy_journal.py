@@ -198,9 +198,39 @@ def test_bad_writes_dropped_and_writer_keeps_going(capsys):
     lucy_journal.record("lazy", "request", "later still")
     assert lucy_journal.flush(5) == 0
     texts = col("SELECT text FROM journal ORDER BY id")
-    assert texts[:2] == ["before", "after"] and "journal: 2 entries dropped" in texts and texts[-1] == "later still"
-    err = capsys.readouterr().err
-    assert "no such table" in err and err.count("no such table") == 1
+    assert texts[:2] == ["before", "after"] and texts[-1] == "later still"
+    assert any(t.startswith("journal: 2 entries dropped (") for t in texts)
+    assert capsys.readouterr() == ("", "")
+
+
+def test_unwritable_store_is_silent_and_reason_kept(capfd, tmp_path):
+    lucy_store.open_db().close()
+    folder = lucy_store.path().parent
+    folder.chmod(0o755)
+    try:
+        lucy_journal.record("dashboard", "action", "lost")
+        lucy_journal.flush(2)
+        assert lucy_journal._dropped[lucy_store.path()][0] == 1 and "private" in lucy_journal.last_error
+    finally:
+        folder.chmod(0o700)
+    lucy_journal.record("dashboard", "action", "next")
+    assert lucy_journal.flush(2) == 0
+    texts = col("SELECT text FROM journal ORDER BY id")
+    assert "next" in texts and any(t.startswith("journal: 1 entries dropped (") and "private" in t for t in texts)
+    assert capfd.readouterr() == ("", "")
+
+
+def test_unexpected_batch_error_keeps_writer_alive(monkeypatch, capfd):
+    real = lucy_journal._batch
+    monkeypatch.setattr(lucy_journal, "_batch", lambda db, items: (_ for _ in ()).throw(RuntimeError("boom")))
+    lucy_journal.record("dashboard", "action", "lost")
+    assert lucy_journal.flush(2) == 0
+    assert lucy_journal._writer.is_alive() and lucy_journal.last_error == "boom"
+    monkeypatch.setattr(lucy_journal, "_batch", real)
+    lucy_journal.record("dashboard", "action", "kept")
+    assert lucy_journal.flush(2) == 0
+    assert "kept" in col("SELECT text FROM journal")
+    assert capfd.readouterr() == ("", "")
 
 
 def test_evict_llm_calls_tier(settings):
@@ -338,11 +368,12 @@ def launch_hook(args, payload=b"", env=None, stdin=None):
     t = time.monotonic()
     proc = subprocess.Popen([sys.executable, str(REPO/"lucytop.py"), *args], stdin=stdin or subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=REPO, env={**os.environ, **(env or {})})
-    if stdin is None:
-        proc.stdin.write(payload)
-        proc.stdin.close()
-    out = proc.stdout.read()
-    proc.wait(timeout=30)
+    try:
+        out, _ = proc.communicate(payload if stdin is None else None, timeout=30)   # stderr drained too; bounded
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise
     return proc.returncode, out, time.monotonic()-t
 
 

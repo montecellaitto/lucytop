@@ -287,6 +287,8 @@ def journal_line(extra,width,now=None):
             parts.append(f"{got['open']} open episode{'' if got['open']==1 else 's'}")
         if got["last"] is not None:
             parts.append(f"last {age_text(max(0,now-got['last']))} ago")
+        if got.get("dropped"):
+            parts.append(f"dropped: {got['dropped']}")
         text=" · ".join([("on" if got["enabled"] else "off")]+parts)
     return lucy_layout.fit(f"Journal    {text}",width)
 
@@ -1624,7 +1626,7 @@ def journal_row():
         counts={r[0]:r[1] for r in db.execute("SELECT source,COUNT(*) FROM journal WHERE at>=? GROUP BY source",(since,))}
         opened=db.execute("SELECT COUNT(*) FROM episodes WHERE ended IS NULL").fetchone()[0]
         last=db.execute("SELECT MAX(at) FROM journal").fetchone()[0]
-    return {"enabled":bool(lucy_config.get("journal.enabled")),"counts":counts,"open":opened,"last":last}
+    return {"enabled":bool(lucy_config.get("journal.enabled")),"counts":counts,"open":opened,"last":last,"dropped":lucy_journal.last_error}
 
 
 def bus_row():
