@@ -2099,16 +2099,14 @@ def mind_view():
 
 def thoughts_view():
     """Enter on the Thoughts row: `lucytop.py --thoughts --since THOUGHTS_SINCE` (the stream of consciousness, design 32
-    §10; it never calls a model) run as a child bounded by THOUGHTS_WAIT, as text for leaf. A build without the flag
-    says so."""
+    §10; it never calls a model) run as a child bounded by THOUGHTS_WAIT, as text for leaf; a failed run says its last
+    error line."""
     argv=[sys.executable,str(lucy_service.REPO/"lucytop.py"),"--thoughts","--since",THOUGHTS_SINCE]
     try:
         got=subprocess.run(argv,capture_output=True,text=True,stdin=subprocess.DEVNULL,timeout=THOUGHTS_WAIT)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"the thoughts stream took over {THOUGHTS_WAIT:.0f}s; try lucytop.py --thoughts") from None
     if got.returncode!=0:
-        if "unrecognized arguments" in got.stderr:
-            raise RuntimeError("the thoughts stream is not available in this build (lucytop.py --thoughts)")
         last=(got.stderr.strip().splitlines() or [f"exit {got.returncode}"])[-1]
         raise RuntimeError("thoughts: "+lucy_store.mask_text(last)[0][:200])
     text=lucy_store.mask_text(got.stdout)[0]

@@ -257,6 +257,13 @@ def hook(key, payload):
                           else data.encode(), capture_output=True, cwd=REPO, timeout=30)
 
 
+def prompt_context(stdout):
+    """The additionalContext a UserPromptSubmit hook printed (plan 29 Task 11: only that JSON object on stdout)."""
+    got = json.loads(stdout)
+    assert list(got) == ["hookSpecificOutput"] and got["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
+    return got["hookSpecificOutput"]["additionalContext"]
+
+
 def transcript(path, *texts):
     lines = [{"type": "user", "message": {"role": "user", "content": "hi"}}]
     for text in texts:
@@ -271,18 +278,20 @@ def test_hook_prompt_then_stop_one_episode(tmp_path):
     lucy_store.open_db().close()
     talk = transcript(tmp_path/"t.jsonl", "first answer", "the final answer")
     got = hook("CC", {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "transcript_path": talk, "prompt": "is docker up"})
-    assert (got.returncode, got.stdout) == (0, b"")
+    assert got.returncode == 0 and prompt_context(got.stdout) == "working memory unavailable — librarian not running"
     got = hook("CC", {"hook_event_name": "Stop", "session_id": "s1", "transcript_path": talk, "stop_hook_active": False})
     assert (got.returncode, got.stdout) == (0, b"")
     with lucy_store.connect() as db:
         rows = [dict(r) for r in db.execute("SELECT source, kind, text, episode, refs FROM journal ORDER BY id")]
         ended = db.execute("SELECT ended FROM episodes WHERE id=?", (rows[0]["episode"],)).fetchone()[0]
     assert [(r["source"], r["kind"], r["text"]) for r in rows] == [("lucy-claude", "request", "is docker up"),
+                                                                   ("lucy-claude", "finding", "the final answer"),
                                                                    ("lucy-claude", "reply", "the final answer")]
-    assert rows[0]["episode"] == rows[1]["episode"] and rows[0]["episode"].startswith("lucy-claude|CC|") and ended
+    assert rows[0]["episode"] == rows[1]["episode"] == rows[2]["episode"] and rows[0]["episode"].startswith("lucy-claude|CC|") and ended
     assert json.loads(rows[0]["refs"]) == {"pane": "CC", "session": "s1"}
+    assert json.loads(rows[1]["refs"])["monologue"] == "shared"   # plan 29 Task 11: the reply's head joins the monologue
     hook("CC", {"hook_event_name": "Stop", "session_id": "s1", "transcript_path": talk, "stop_hook_active": True})
-    assert len(col("SELECT id FROM journal")) == 2
+    assert len(col("SELECT id FROM journal")) == 3
 
 
 @pytest.mark.slow
@@ -290,7 +299,7 @@ def test_hook_masks_prompt():
     lucy_store.open_db().close()
     secret = "ghp_" + "a"*36
     got = hook("C", {"hook_event_name": "UserPromptSubmit", "session_id": "s2", "prompt": f"use token={secret} please"})
-    assert (got.returncode, got.stdout) == (0, b"")
+    assert got.returncode == 0 and secret.encode() not in got.stdout and prompt_context(got.stdout)
     texts = col("SELECT text FROM journal")
     assert len(texts) == 1 and secret not in texts[0]
     got = hook("C", {"hook_event_name": "UserPromptSubmit", "session_id": "s2", "prompt": "deploy with AKIA" + "Q"*16})
@@ -353,7 +362,7 @@ def test_hook_in_process_is_bounded(monkeypatch, settings):
     t = time.monotonic()
     payload = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "held"})
     assert lucy_panes.journal_hook("C", io.BytesIO(payload.encode()), out) == 0
-    assert time.monotonic()-t < 1.6 and out.getvalue() == ""
+    assert time.monotonic()-t < 1.6 and prompt_context(out.getvalue()) == "working memory unavailable — librarian not running"
     hold.rollback()
     hold.close()
     assert col("SELECT text FROM journal") == []

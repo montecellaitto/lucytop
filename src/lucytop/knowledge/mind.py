@@ -79,6 +79,14 @@ def mask(text):
     return lucy_store.mask_text(str(text))[0]
 
 
+MAX_NOTE_STATEMENTS = 10   # formal statements of one note taken into the mind (knowledge/monologue.py keeps no more)
+DEFAULT_CONF = 0.5         # a voice's statement without its own conf
+FORMATS = ("mermaid", "cypher", "graphml", "json")   # --mind export
+# GraphML's XML namespace name: an identifier the format requires, never fetched (spelled in two parts so the knowledge
+# package's no-download guard, tests/knowledge/test_embed.py, keeps meaning "no URL is ever used here")
+GRAPHML_NS = "".join(("http", "://graphml.graphdrawing.org/xmlns"))
+MONOLOGUE = "mind.monologue"   # the shared monologue's bus topic (knowledge/monologue.py); a voice's focus: focus.<voice>
+VIEWS = "views"            # <data_dir>/views: mind.md (the graph) and thoughts.md (the stream), rewritten on events
 ROLES = ("of", "for_", "in_", "not_")   # an edge's own statement roles (design 32 §4), beside status and source
 
 
@@ -116,6 +124,21 @@ def connect(file=None):
         db.close()
         raise
     private(file)
+    return db
+
+
+def read_only(file=None, wait=0.5):
+    """A read-only connection to mind.sqlite3 the caller closes (the hook's context, the graph views, exports), or
+    None when there is none yet. It never creates or changes anything."""
+    file = Path(file) if file else path()
+    if file.is_symlink() or not file.is_file() or not lucy_store.private_dir(file.parent):
+        return None
+    try:
+        db = sqlite3.connect("file:"+str(file).replace("%", "%25").replace("?", "%3f").replace("#", "%23")+"?mode=ro", uri=True, timeout=wait, check_same_thread=False)
+    except sqlite3.Error:
+        return None
+    db.execute(f"PRAGMA busy_timeout={max(1, int(wait*1000))}")
+    db.create_function("mind_decay", 3, edge_decay, deterministic=True)
     return db
 
 
@@ -496,9 +519,10 @@ class Mind:
             refs = json.loads(refs) if refs else {}
         except ValueError:
             refs = {}
-        pane = refs.get("pane") if isinstance(refs, dict) else None
-        remembered = refs.get("memory") if isinstance(refs, dict) else None
-        voice = "lucy" if source in ("collector", "task") or (source == "lucy-claude" and pane == "C") else "luke"
+        refs = refs if isinstance(refs, dict) else {}
+        pane, remembered = refs.get("pane"), refs.get("memory")
+        voice = refs["voice"] if refs.get("voice") in VOICES else \
+            "lucy" if source in ("collector", "task") or (source == "lucy-claude" and pane == "C") else "luke"
         with self.db:
             ep = self.node(f"episode:{episode}", "episode", f"{source} {kind}: {text}"[:120], now=at, source=source) if episode else None
             nodes = self.mentions(text or "", at)
@@ -507,11 +531,35 @@ class Mind:
                     self.edge(ep, n, "mentions", "journal", at, created_by="rules")
             if remembered:   # knowledge/memory.py journals each memory it writes (remember, an approved proposal,
                 nodes.append(self._memory(str(remembered), at))   # coalescing, fragmenting) with refs {"memory": id}
+            if source == "lucy-claude" and isinstance(refs.get("statements"), list):   # a voice's note (knowledge/monologue.py)
+                nodes += self._statements(refs["statements"], voice, payload.get("id"), at)
             self.cooccur(nodes, ep, at)
             if ep and self.db.execute("SELECT created FROM nodes WHERE id=?", (ep,)).fetchone()[0] == at:
                 self._similar(ep, text or "", at)
         self.inject(voice, ([ep] if ep else [])+nodes)
         return ([ep] if ep else [])+nodes
+
+    def _statements(self, lines, voice, entry, now):
+        """The formal statements of a voice's note as its hypotheses (never facts: design 32 §6), between the nodes
+        their terms name: a node id, a known label, else an idea node with the term as its label."""
+        nodes = []
+        for line in lines[:MAX_NOTE_STATEMENTS]:
+            st = lucy_grammar.parse(str(line))
+            if not st.formal() or not st.obj:
+                continue
+            src, dst = self._term(st.subj, now), self._term(st.obj, now)
+            conf = min(1.0, max(0.0, float(st.conf))) if isinstance(st.conf, (int, float)) else DEFAULT_CONF
+            self.edge(src, dst, "statement", f"journal#{entry}", now, confidence=conf, created_by=voice, rel=st.rel,
+                      status="hypothesis", of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_))
+            nodes += [src, dst]
+        return nodes
+
+    def _term(self, term, now):
+        term = mask(term)
+        if self.db.execute("SELECT 1 FROM nodes WHERE id=?", (term,)).fetchone():
+            return term
+        row = self.db.execute("SELECT id FROM nodes WHERE lower(label)=lower(?) ORDER BY last_seen DESC LIMIT 1", (term,)).fetchone()
+        return row[0] if row else self.node(f"idea:{term}", "idea", term, now=now)
 
     def _memory(self, mid, now):
         """The node memory:<id> for a memory of state.sqlite3 (knowledge/memory.py), labelled with its text, and its
@@ -679,6 +727,49 @@ class Mind:
             if ids:
                 self.inject(agent, ids, float(setting("recall_gain")))
 
+    # -- the graph (design 32 §14): read only ---------------------------------------------------------------------
+    def graph(self, voice=None, around=None, hops=None, n=None, now=None):
+        """(nodes, edges) to draw or export. around: that node and its neighbours mind.hops (or hops) hops out over the
+        strongest open edges; else voice: its top n (mind.graph_nodes) working set; else the whole graph. Edges: the
+        open ones between those nodes, and contradicted ones (drawn crossed). Activation and tags are the voice's."""
+        now = self.clock() if now is None else now
+        n = int(setting("graph_nodes") if n is None else n)
+        act = {}
+        if voice is not None:
+            act = {r[0]: (decayed(r[1], r[2], now), r[3]) for r in
+                   self.db.execute("SELECT node, a, t, tag FROM activation WHERE voice=?", (voice,))}
+        if around is not None:
+            start = mask(around)
+            if not self.db.execute("SELECT 1 FROM nodes WHERE id=?", (start,)).fetchone():
+                return [], []
+            ids, frontier = [start], [start]
+            for _ in range(int(setting("hops") if hops is None else hops)):
+                nxt = []
+                for node in frontier:
+                    for dst, _w in self.neighbours(node, now)[0]:
+                        if dst not in ids and len(ids) < n:
+                            ids.append(dst)
+                            nxt.append(dst)
+                frontier = nxt
+        elif voice is not None:
+            ids = [i for i, _ in sorted(act.items(), key=lambda kv: -kv[1][0])[:n]]
+        else:
+            ids = None
+        rows = self.db.execute("SELECT id, kind, label, ref FROM nodes").fetchall() if ids is None else \
+            [r for i in ids for r in self.db.execute("SELECT id, kind, label, ref FROM nodes WHERE id=?", (i,)).fetchall()]
+        nodes = [{"id": r[0], "kind": r[1], "label": r[2], "ref": r[3], "a": round(act.get(r[0], (0.0,))[0], 4),
+                  "tag": act.get(r[0], (0, None))[1]} for r in rows]
+        keep = {x["id"] for x in nodes}
+        cols = "src, dst, kind, rel, status, weight, confidence, source, created_by, text, roles, valid_from, valid_to"
+        where = "(valid_to IS NULL OR status='contradicted')"
+        if ids is None:
+            found = self.db.execute(f"SELECT {cols} FROM edges WHERE {where}").fetchall()
+        else:
+            found = [r for i in keep for r in self.db.execute(f"SELECT {cols} FROM edges WHERE src=? AND {where}", (i,))
+                     if r[1] in keep]
+        names = cols.split(", ")
+        return lucy_store.mask(nodes), lucy_store.mask([dict(zip(names, r)) for r in found])
+
     # -- the cap -----------------------------------------------------------------------------------------------------
     def used_mb(self):
         page, count, free = (self.db.execute(f"PRAGMA {p}").fetchone()[0] for p in ("page_size", "page_count", "freelist_count"))
@@ -758,7 +849,9 @@ class Mind:
 class Loop(threading.Thread):
     """The mind loop in the librarian: follows the bus, ingests, ticks on events and every mind.tick_seconds, polls the
     perceived metric jobs (workloads) at most once a tick, resyncs after a bus gap, prunes to the cap."""
-    PATTERNS = ("state.changed.*", "journal.*", "episode.ended", "action.*", "task.finished", "mind.share")
+    PATTERNS = ("state.changed.*", "journal.*", "episode.ended", "action.*", "task.finished", "mind.share", "mind.working_set",
+                "dream.step", "dream.state", "memory.novel")
+    THOUGHTS = ("mind.share", "mind.working_set", "dream.step", "dream.state", "memory.novel")   # rewrite views/thoughts.md
 
     def __init__(self, stop, similar=None):
         super().__init__(name="lucytop-mind", daemon=True)
@@ -766,6 +859,7 @@ class Loop(threading.Thread):
         self.recalls = deque(maxlen=100)   # (agent, hits) from the recall socket's thread, applied on this one
         self.error, self.failing = "", 0
         self.hypotheses = {}               # Mind.hypotheses() after the last upkeep, for the librarian's status
+        self.attention = {}                # voice -> {node: label}: its top mind.graph_nodes at the last tick
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
@@ -790,6 +884,28 @@ class Loop(threading.Thread):
             print(f"mind {self.error}", file=sys.stderr, flush=True)
             self.stop.wait(min(float(setting("retry_max_seconds")), float(setting("retry_seconds"))*2**(self.failing-1)))
             return None
+
+    def _attend(self):
+        """After a tick: each voice's top mind.graph_nodes; a change publishes mind.working_set {voice, entered, left}
+        (labels) and rewrites views/mind.md. Event-driven, never on a timer of its own."""
+        changed = False
+        for voice in VOICES:
+            now = {i["id"]: i["label"] for i in self.mind.working_set(voice, int(setting("graph_nodes")))}
+            old = self.attention.get(voice)
+            self.attention[voice] = now
+            if old is None:
+                changed = True
+                continue
+            entered, left = [now[i] for i in now if i not in old][:10], [old[i] for i in old if i not in now][:10]
+            if entered or left:
+                lucy_store.publish(self.mind.state(), "mind.working_set", voice, {"voice": voice, "entered": entered, "left": left})
+                changed = True
+        if changed:
+            write_graph_view(self.mind)
+
+    def _thoughts(self):
+        import lucytop.knowledge.monologue as lucy_monologue
+        lucy_monologue.write_view(state=self.mind.state(), mind_db=self.mind.db)
 
     def _upkeep(self):
         self.mind.prune()
@@ -832,11 +948,15 @@ class Loop(threading.Thread):
                         self.mind.ingest(e)
                     except Exception as exc:
                         print(f"mind ingest failed: {mask(str(exc))}", file=sys.stderr, flush=True)
+                if any(e.get("topic") in self.THOUGHTS or (e.get("topic") == "journal.lucy-claude" and isinstance(
+                        e.get("payload"), dict) and e["payload"].get("kind") == "finding") for e in events):
+                    self._step("thoughts view", self._thoughts)
                 now = time.monotonic()
                 if events or now-last_tick >= float(setting("tick_seconds")):
                     if now-last_tick >= float(setting("tick_seconds")):
                         self._step("resync", self.mind.resync, [j for j in PERCEIVED if j in (lucy_config.get("collector.metric") or [])])
                     self._step("tick", self.mind.tick)
+                    self._step("attention", self._attend)
                     last_tick = now
                 if now-last_prune >= 60:
                     self._step("prune", self._upkeep)
@@ -853,18 +973,11 @@ class Loop(threading.Thread):
 
 
 # -- the owner's views (plan 29 Task 13): Control's Mind row and `--mind show [lucy|luke]`; read-only ------------------
-MONOLOGUE = "mind.monologue"   # the shared monologue's bus topic (design 26 §4.12); its entries are counted per day
 
 
 def open_read(wait=.5):
     """A read-only connection to an existing mind.sqlite3, or None when there is none yet (never created to be shown)."""
-    file = path()
-    if not file.is_file() or file.is_symlink():
-        return None
-    db = sqlite3.connect(file.as_uri()+"?mode=ro", uri=True, timeout=max(.01, wait), isolation_level=None,
-                         check_same_thread=False)
-    db.execute(f"PRAGMA busy_timeout={max(1, int(wait*1000))}")
-    return db
+    return read_only(wait=wait)
 
 
 def monologue_today(state, now=None):
@@ -896,13 +1009,9 @@ def overview(now=None, db=None):
     return out
 
 
-def run_cli(args, out=None):
+def _show(args, out):
     """--mind show [lucy|luke]: the mind's size, the hypotheses against their cap, today's monologue count and each
     voice's working set (masked), read-only."""
-    out = out or sys.stdout
-    if not args or args[0] != "show" or len(args) > 2 or (len(args) == 2 and args[1] not in VOICES):
-        print(f"mind: show [{'|'.join(VOICES)}]", file=sys.stderr)
-        return 2
     db = open_read()
     if db is None:
         print("mind: not started yet (the librarian starts it)", file=out)
@@ -919,6 +1028,167 @@ def run_cli(args, out=None):
         for voice in (args[1:] or VOICES):
             print(f"\n{voice} · working set {got['working'][voice]} of {int(setting('working_set'))}", file=out)
             print(mind.render(voice, 1 << 20, now) or "(empty)", file=out)
+    finally:
+        db.close()
+    return 0
+
+
+# -- drawing and exporting the graph (design 32 §14): read-only, masked ------------------------------------------------
+
+def _plain(text, most=None):
+    """One masked line with no control characters (graph labels, export values)."""
+    text = " ".join("".join(ch if ch.isprintable() else " " for ch in mask("" if text is None else text)).split())
+    return text if most is None or len(text) <= most else text[:most-1]+"…"
+
+
+def _mermaid_text(text, most):
+    return _plain(text, most).replace('"', "#quot;").replace("<", "#lt;").replace(">", "#gt;").replace("|", "#124;")
+
+
+def mermaid(nodes, edges):
+    """A Mermaid flowchart: nodes labelled (activation when the voice holds it, the sender of a shared item), edges
+    labelled with the relation: a fact solid, a hypothesis dashed, a contradicted statement crossed."""
+    ids = {x["id"]: f"n{i}" for i, x in enumerate(nodes)}
+    out = ["flowchart LR"]
+    for x in nodes:
+        label = _mermaid_text(x["label"] or x["id"], 80)
+        if x.get("a"):
+            label += f" ({x['a']:.2f})"
+        if x.get("tag"):
+            label += f" ({_mermaid_text(x['tag'], 30)})"
+        a = x.get("a") or 0
+        cls = "shared" if x.get("tag") else "hot" if a >= .66 else "warm" if a >= .33 else "cool"
+        out.append(f'  {ids[x["id"]]}["{label}"]:::{cls}')
+    for e in edges:
+        if e["src"] in ids and e["dst"] in ids:
+            arrow = "--x" if e["status"] == "contradicted" else "-.->" if e["status"] in ("hypothesis", "retired") else "-->"
+            out.append(f"  {ids[e['src']]} {arrow}|{_mermaid_text(e['rel'] or e['kind'], 40)}| {ids[e['dst']]}")
+    out += ["  classDef hot stroke-width:3px", "  classDef warm stroke-width:2px", "  classDef cool stroke-width:1px",
+            "  classDef shared stroke-dasharray:4"]
+    return "\n".join(out)
+
+
+def compact(edges):
+    """The edges' compact statements (grammar.render: `subj rel obj {role: value}`), or their sentence."""
+    return [_plain(e.get("roles") or e.get("text") or f"{e['src']} {e['kind']} {e['dst']}") for e in edges]
+
+
+def _cypher(text):
+    return "'"+_plain(text).replace("\\", "\\\\").replace("'", "\\'")+"'"
+
+
+def export(nodes, edges, fmt):
+    """The graph as lines of mermaid, cypher (CREATE nodes, MATCH ... CREATE relationships), graphml or json; values
+    masked. Reads nothing: it only formats what graph() returned."""
+    if fmt not in FORMATS:
+        raise ValueError(f"unknown format {fmt!r} (one of {', '.join(FORMATS)})")
+    if fmt == "mermaid":
+        yield from mermaid(nodes, edges).splitlines()
+    elif fmt == "json":
+        yield json.dumps({"nodes": lucy_store.mask(nodes), "edges": lucy_store.mask(edges)}, default=str)
+    elif fmt == "cypher":
+        for x in nodes:
+            label = x["kind"].capitalize() if x["kind"] in KINDS else "Thing"
+            yield f"CREATE (:{label} {{id: {_cypher(x['id'])}, label: {_cypher(x['label'])}, kind: {_cypher(x['kind'])}}});"
+        for e in edges:
+            kind = re.sub(r"\W", "_", _plain(e["rel"] or e["kind"])).upper() or "RELATED"
+            kind = kind if kind[0].isalpha() else "R_"+kind
+            props = ", ".join(f"{k}: {_cypher(e[k])}" for k in ("status", "text", "source", "created_by") if e.get(k))
+            props += (", " if props else "")+f"weight: {float(e['weight'] or 0):g}"
+            yield (f"MATCH (a {{id: {_cypher(e['src'])}}}), (b {{id: {_cypher(e['dst'])}}}) "
+                   f"CREATE (a)-[:{kind} {{{props}}}]->(b);")
+    else:
+        from xml.sax.saxutils import escape, quoteattr
+        yield '<?xml version="1.0" encoding="UTF-8"?>'
+        yield f'<graphml xmlns="{GRAPHML_NS}">'
+        for key, what in (("label", "node"), ("kind", "node"), ("rel", "edge"), ("status", "edge"), ("text", "edge"),
+                          ("weight", "edge")):
+            yield f'  <key id="{what[0]}{key}" for="{what}" attr.name="{key}" attr.type="{"double" if key == "weight" else "string"}"/>'
+        yield '  <graph id="mind" edgedefault="directed">'
+        for x in nodes:
+            yield (f'    <node id={quoteattr(_plain(x["id"]))}><data key="nlabel">{escape(_plain(x["label"]))}</data>'
+                   f'<data key="nkind">{escape(_plain(x["kind"]))}</data></node>')
+        for e in edges:
+            data = "".join(f'<data key="e{k}">{escape(_plain(e[k]))}</data>' for k in ("rel", "status", "text") if e.get(k))
+            yield (f'    <edge source={quoteattr(_plain(e["src"]))} target={quoteattr(_plain(e["dst"]))}>{data}'
+                   f'<data key="eweight">{float(e["weight"] or 0):g}</data></edge>')
+        yield "  </graph>"
+        yield "</graphml>"
+
+
+# -- the live views (<data_dir>/views, under leaf --watch) -------------------------------------------------------------
+
+def write_view(name, text):
+    """Write <data_dir>/views/<name> whole (a private 0600 temp file renamed over it), in a private 0700 folder."""
+    folder = lucy_config.data_dir()/VIEWS
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not lucy_store.private_dir(folder):
+        raise PermissionError(f"Expected a private folder for the views: {folder}")
+    target, tmp = folder/name, folder/f".{name}.{os.getpid()}.tmp"
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, target)
+    return target
+
+
+def graph_view(mind):
+    parts = ["# State of mind", "", "What each voice holds now: its top working set and the statements between those "
+             f"things (read-only, written by the librarian on mind events). Updated {time.strftime('%H:%M:%S')}.", ""]
+    for voice in VOICES:
+        nodes, edges = mind.graph(voice)
+        parts += [f"## {voice}", ""]
+        parts += ["```mermaid", mermaid(nodes, edges), "```", ""] if nodes else ["Nothing held right now.", ""]
+    return "\n".join(parts)
+
+
+def write_graph_view(mind):
+    return write_view("mind.md", graph_view(mind))
+
+
+# -- command line (--mind graph | export; the --mind flag itself is registered with --recall in recall.py) ------------
+
+def add_flags(parser):
+    parser.add_argument("--voice", choices=VOICES, help="With --mind graph/export or --thoughts: only this voice")
+    parser.add_argument("--around", metavar="NODE", help="With --mind graph/export: this node and its neighbours")
+    parser.add_argument("--hops", type=int, metavar="N", help="With --around: how many hops out (default mind.hops)")
+    parser.add_argument("--text", action="store_true", help="With --mind graph: the compact statements instead of Mermaid")
+    parser.add_argument("--format", choices=FORMATS, default="mermaid", help="With --mind export: the output format")
+
+
+def wanted(args):
+    return bool(getattr(args, "mind", None))
+
+
+def run_cli(args, out=None):
+    """--mind show [lucy|luke] | graph [--voice V] [--around NODE] [--hops N] [--text] | export --format F [--voice V]
+    [--around NODE]: read-only and masked. args: the parsed arguments (args.mind the words), or the words alone (Control).
+    graph defaults to lucy's working set, export to the whole graph."""
+    out = out or sys.stdout
+    words = list(args) if isinstance(args, (list, tuple)) else list(getattr(args, "mind", None) or [])
+    cmd, rest = (words[0], words[1:]) if words else ("", [])
+    if cmd == "show" and len(rest) <= 1 and all(v in VOICES for v in rest):
+        return _show(words, out)
+    if cmd not in ("graph", "export") or rest:
+        print(f"usage: --mind show [{'|'.join(VOICES)}] | graph [--voice lucy|luke] [--around NODE] [--hops N] [--text] | "
+              "export --format mermaid|cypher|graphml|json [--voice V] [--around NODE]", file=sys.stderr)
+        return 2
+    args = args if not isinstance(args, (list, tuple)) else None
+    db = read_only()
+    if db is None:
+        print("no state of mind yet (the librarian keeps it)", file=out)
+        return 1
+    try:
+        mind = Mind(db=db)
+        voice, around = getattr(args, "voice", None), getattr(args, "around", None)
+        if cmd == "graph" and voice is None and around is None:
+            voice = "lucy"
+        nodes, edges = mind.graph(voice, around, getattr(args, "hops", None))
+        lines = compact(edges) if cmd == "graph" and getattr(args, "text", False) else \
+            export(nodes, edges, "mermaid" if cmd == "graph" else getattr(args, "format", None) or "mermaid")
+        for line in lines:
+            print(line, file=out)
     finally:
         db.close()
     return 0

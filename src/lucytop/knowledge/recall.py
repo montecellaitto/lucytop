@@ -537,7 +537,7 @@ def add_flags(parser):
     parser.add_argument("--kinds", nargs="+", metavar="KIND", help="With --recall: only these kinds (manual, app, ...)")
     parser.add_argument("-k", type=int, default=10, metavar="N", help="With --recall: at most N hits (default 10)")
     parser.add_argument("--knowledge", nargs="+", metavar="CMD", help="The knowledge library: status | reindex [NAME]")
-    parser.add_argument("--mind", nargs="+", metavar="CMD", help="The state of mind: show [lucy|luke]")
+    parser.add_argument("--mind", nargs="+", metavar="CMD", help="The state of mind (read-only): show [lucy|luke] | graph | export")
 
 
 def wanted(args):
@@ -547,12 +547,12 @@ def wanted(args):
 def run_cli(args, out=None):
     import sys
     out = out or sys.stdout
+    if getattr(args, "mind", None):
+        import lucytop.knowledge.mind as lucy_mind
+        return lucy_mind.run_cli(args, out)
     if getattr(args, "knowledge", None):
         import lucytop.knowledge.librarian as lucy_librarian
         return lucy_librarian.run_cli(args.knowledge, out)
-    if getattr(args, "mind", None):
-        import lucytop.knowledge.mind as lucy_mind
-        return lucy_mind.run_cli(args.mind, out)
     try:
         hits = recall(args.recall, args.kinds, max(1, min(K_MAX, int(args.k))))
     except ValueError as exc:

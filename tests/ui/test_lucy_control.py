@@ -2092,11 +2092,11 @@ def test_thoughts_row_opens_the_stream(monkeypatch, leaf):
     assert argv[-3:] == ["--thoughts", "--since", "24h"] and kw["timeout"] and kw["stdin"] == ctl.subprocess.DEVNULL
     run, = leaf.runs()
     assert run["mode"] == 0o400 and "disk is_a full" in run["text"]
-    # A build without the stream (the flag unknown): said plainly, no leaf.
+    # A failing run: its last error line said plainly (masked), no leaf.
     monkeypatch.setattr(ctl.subprocess, "run", lambda argv, **kw: ctl.subprocess.CompletedProcess(
-        argv, 2, "", "lucytop.py: error: unrecognized arguments: --thoughts") if "--thoughts" in argv else real(argv, **kw))
+        argv, 1, "", "store is locked") if "--thoughts" in argv else real(argv, **kw))
     c.key("\n"); c.tick()
-    assert c.leaf_job is None and "not available" in c.message[0]
+    assert c.leaf_job is None and "thoughts: store is locked" in c.message[0]
 
 
 def test_cli_mind_show_and_status(monkeypatch):
