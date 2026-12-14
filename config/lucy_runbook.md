@@ -88,15 +88,22 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   drawing, measured to fit the pane, else one line per statement), i every machine fact (m/i again or Esc: back); f
   focuses the graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke).
   Thinking and Happening open as a chat (HH:MM, who said it, a sentence wrapped under itself, at most 2 lines then
-  "… more (Enter)"; one name per run, repeats "× n since HH:MM"), T the raw view. Plan 44 T3: Thinking is a dialogue
+  "… more (Enter)"; one name per run, repeats "× n since HH:MM"), T the detail dial (Calm, Normal: every kind in
+  Happening, Everything: the internals and the raw lines; remembered). Plan 44 T3: Thinking is a dialogue
   of Lucy's (flush left), Luke's (indented) and the librarian's (dim italic) streams, with your steering and focus
   moves as lines, in the diary voice (narratives `thought.*`); Happening is the librarian's Collector lines, Lucy's and
   Luke's acts (▸), what waits on you (⚖) and You, never raw events or the streams. Every line in Attention, Thinking
   and Happening is selectable: ↑↓ pick, a click selects, Enter or a double click opens its card whole (where it was
   said, how often, as written; on Happening the topic and masked JSON too), Esc returns.
-  Thoughts: / voice filter. Bus: one sentence per event (narratives `bus.<topic>`), coloured by kind, repeats `× n`;
-  routine collector readings hidden (`bus.default_filter`), * shows every event; / topic filter (fnmatch, e.g.
-  `mind.*`; default `*`), ↑↓ select a line, Enter its raw topic and masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
+  Plan 44 T4, the owner's keys (never yours: dashboard_key refuses them, `keys.VOICE_REFUSED`; the Mind window is
+  read-only for you anyway): on the selected line f focuses the voice on it, + keeps it in mind, - lets it go (never
+  deletes), C / W confirm an idea or call it wrong (the owner's statement through the hypothesis path), S ignores its
+  kind for that voice (`mind.attenuate.<voice>`); a "Tell Lucy ›" line over the footer (> or a click; ? starts it
+  "about <the selected line>: ") is typed into the voice's input without Enter (the owner sends it there); V or a
+  click on a header voice switches the voice; / filters text in every pane (Thinking's voice is V standalone).
+  Bus: one sentence per event (narratives `bus.<topic>`), coloured by kind, repeats `× n`;
+  routine collector readings hidden (`bus.default_filter`), * shows every event; / filter (a topic pattern, e.g.
+  `mind.*`, or a word the line says; default `*`), ↑↓ select a line, Enter its raw topic and masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
 - Clicks: a tile or a row selects it; a second click zooms the tile or opens the row; a section name opens it;
   the status line's `⚖ n` opens Decisions, `⏸ PAUSED` resumes (as F12), `Lucy …`/`Luke …` show that voice in the
   column; an AI column title swaps the voice; a click in any pane focuses it. The console's and the Mind window's

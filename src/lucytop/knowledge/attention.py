@@ -19,7 +19,10 @@
   record; each list keeps the newest mind.working_set) and lasting until the owner changes them: the next assembly honours them (honour(): a let-go item is left out,
   a kept one comes first; keep is not a memory pin), and a focus reaches the voice in its next turn's context, never
   mid-turn (the hook reads marks when a turn starts). Marks that cannot be read fail closed: the turn's context has one
-  notice line instead of its Working memory, and attention() says attention is unavailable."""
+  notice line instead of its Working memory, and attention() says attention is unavailable.
+  Plan 44 T4 adds the owner's verdicts through the same door (VERDICTS, no marks): confirm / wrong on an idea record
+  the owner's statement on its hypotheses (the hypothesis path: confirmed, or contradicted with valid_to), and ignore
+  adds a kind of thing to `mind.attenuate.<voice>` (lucy_settings; attenuated, never deleted)."""
 import fnmatch
 import importlib.util
 import json
@@ -37,6 +40,7 @@ import lucytop.plane.store as lucy_store
 
 OWNER = "owner"
 VERBS = ("focus", "keep", "let_go")
+VERDICTS = ("confirm", "wrong", "ignore")   # plan 44 T4: the owner's verdicts on an idea or a kind (no marks: the mind and settings keep them)
 TOPIC = "mind.steer"            # the owner's steering act on the bus
 SET_ASIDE = "mind.working_set"  # the mind loop's working-set changes (their `left` labels are what was set aside)
 MARKS = "attention.marks"       # store meta attention.marks.<voice>: the owner's standing marks (focus, keep, let_go)
@@ -461,18 +465,22 @@ def _resolve(mind_db, item):
 
 
 def steer(voice, verb, item, by=OWNER, *, db=None, mind_db=None) -> dict:
-    """The owner steers a voice's attention: verb focus (item "" clears it), keep or let_go. Writes one "You" line into
-    the voice's stream and one `mind.steer` bus act; deletes nothing; refused (Refused) unless by is the owner and the
-    caller is not a voice's pane. The voice gets it in its next turn's context. {voice, verb, item, ref, text,
-    journal, event}."""
+    """The owner steers a voice's attention: verb focus (item "" clears it), keep or let_go; or gives a verdict (plan 44
+    T4, VERDICTS): confirm or wrong on an idea (item: its id; the owner's statement through the hypothesis path,
+    _judge) or ignore a kind of thing for this voice (item: a mind.attenuate pattern such as `process:*`, written
+    through lucy_settings). Writes one "You" line into the voice's stream and one `mind.steer` bus act; deletes nothing;
+    refused (Refused) unless by is the owner and the caller is not a voice's pane. The voice gets it in its next turn's
+    context. {voice, verb, item, ref, text, journal, event}."""
     if by != OWNER or lucy_monologue.in_voice_pane():
         raise Refused("steering attention is the owner's act")
     lucy_monologue._voice(voice)
-    if verb not in VERBS:
-        raise ValueError(f"unknown steering verb {verb!r} (one of {', '.join(VERBS)})")
+    if verb not in VERBS+VERDICTS:
+        raise ValueError(f"unknown steering verb {verb!r} (one of {', '.join(VERBS+VERDICTS)})")
     item = lucy_monologue.clean(item, lucy_config.number("mind.task_chars", lucy_monologue.TASK_CHARS), lines=False)
     if not item and verb != "focus":
-        raise ValueError("nothing named to keep or let go")
+        raise ValueError("nothing named to keep or let go" if verb in VERBS else f"nothing named to {verb}")
+    if verb in VERDICTS:
+        return _verdict(voice, verb, item, db, mind_db)
     own_mind = mind_db is None
     mind_db = lucy_mind.read_only() if own_mind else mind_db
     try:
@@ -481,6 +489,12 @@ def steer(voice, verb, item, by=OWNER, *, db=None, mind_db=None) -> dict:
         if own_mind and mind_db is not None:
             mind_db.close()
     text = words(f"attention.steer.{verb}" if item else "attention.steer.clear", voice, item=item)
+    return _act(voice, verb, item, ref, text, db, mark=True)
+
+
+def _act(voice, verb, item, ref, text, db, mark):
+    """The owner's act recorded: the "You" line in the voice's stream, the `mind.steer` bus act and (mark) the standing
+    marks, in one transaction of the store."""
     pane = lucy_monologue.PANE_OF[voice]
     refs = {"voice": voice, "pane": pane, "monologue": lucy_monologue.STREAM, "from": OWNER, "steer": verb, "item": item,
             **({"ref": ref} if ref else {})}
@@ -491,11 +505,12 @@ def steer(voice, verb, item, by=OWNER, *, db=None, mind_db=None) -> dict:
         entry = lucy_journal.record_now(d, "user", "finding", text, key=pane, refs=refs)
         event = lucy_store.publish(d, TOPIC, OWNER, {"voice": voice, "verb": verb, "item": item, "ref": ref, "by": OWNER,
                                                      "text": text, "journal": entry}, commit=False)
-        current = marks(d, voice)
-        if current is None:   # unreadable or broken marks: the owner's act starts them afresh (the bus keeps the record)
-            current = EMPTY
-        d.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (_marks_key(voice), json.dumps(lucy_store.mask(
-            _marked(current, {"verb": verb, "item": item, "ref": ref, "at": time.time()})))))
+        if mark:
+            current = marks(d, voice)
+            if current is None:   # unreadable or broken marks: the owner's act starts them afresh (the bus keeps the record)
+                current = EMPTY
+            d.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (_marks_key(voice), json.dumps(lucy_store.mask(
+                _marked(current, {"verb": verb, "item": item, "ref": ref, "at": time.time()})))))
         if commit:
             d.commit()
     except BaseException:
@@ -506,3 +521,55 @@ def steer(voice, verb, item, by=OWNER, *, db=None, mind_db=None) -> dict:
         if own:
             d.close()
     return {"voice": voice, "verb": verb, "item": item, "ref": ref, "text": text, "journal": entry, "event": event}
+
+
+# -- the owner's verdicts (plan 44 T4, B52) ------------------------------------------------------------------------------
+
+def kind_pattern(id, kind=None):
+    """The kind of thing a mind node is, as a `mind.attenuate.<voice>` pattern: its id's prefix (`process:*`,
+    `entity:cpu:*`), else its attention kind."""
+    head, sep, _ = str(id or "").rpartition(":")
+    return f"{head}:*" if sep and head else str(kind or id or "")
+
+
+def _judge(mind_db, idea, verb, now):
+    """confirm / wrong on an idea: the owner's statement on each of its open hypotheses through the existing hypothesis
+    path (Mind.edge with a fact from the owner, grammar.ACTORS: the same statement confirms it, the negated one makes it
+    contradicted, closed with valid_to and kept), and the idea's own status. Returns the idea's label."""
+    row = mind_db.execute("SELECT kind, label FROM nodes WHERE id=?", (idea,)).fetchone()
+    if row is None or row[0] != "idea":
+        raise ValueError("confirm and wrong are for an idea")
+    mind = lucy_mind.Mind(db=mind_db, clock=lambda: now)
+    with mind_db:
+        for src, dst, kind, rel in mind_db.execute("SELECT src, dst, kind, rel FROM edges WHERE src=? AND status='hypothesis' "
+                                                   "AND valid_to IS NULL", (idea,)).fetchall():
+            mind.edge(src, dst, kind, OWNER, now, created_by=OWNER, status="fact", rel=rel,
+                      **({"not_": True} if verb == "wrong" else {}))
+        mind.node(idea, "idea", row[1], now=now, status="confirmed" if verb == "confirm" else "contradicted", by=OWNER)
+    return row[1]
+
+
+def _ignore(voice, pattern):
+    """ignore this kind: the pattern joins `mind.attenuate.<voice>` (the owner's settings, versioned; nothing deleted)."""
+    import lucytop.lucy.settings as lucy_settings
+    now = [str(p) for p in lucy_config.get(f"mind.attenuate.{voice}") or ()]
+    if pattern not in now:
+        lucy_settings.set_value(f"lucytop.yaml:mind.attenuate.{voice}", now+[pattern])
+
+
+def _verdict(voice, verb, item, db, mind_db):
+    if verb == "ignore":
+        _ignore(voice, item)
+        said, ref = item, None
+    else:
+        own = mind_db is None
+        if own:
+            if not lucy_mind.path().exists():
+                raise ValueError("there is no state of mind yet")
+            mind_db = lucy_mind.connect()
+        try:
+            said, ref = _judge(mind_db, item, verb, time.time()), item
+        finally:
+            if own:
+                mind_db.close()
+    return _act(voice, verb, item, ref, words(f"attention.steer.{verb}", voice, item=said), db, mark=False)

@@ -270,6 +270,7 @@ ui:
     count: "${shown} of ${total}"   # repo only: In mind's count ("8 of 40")
     empty:                    # repo only: what a pane (or an Attention section) says before it has anything, never a blank
       loading: "Reading the mind…"
+      filtered: "Nothing here says “${text}” · / changes the filter, / then Enter on an empty line clears it"
       in_mind: "Nothing in mind yet. What ${name} notices, and what you ask ${her} to focus on, shows here."
       brought_back: "Nothing brought back yet. Memories ${name} recalls show here."
       thinking: "No thoughts yet. Lucy's, Luke's and the librarian's lines show here as they think."
@@ -291,7 +292,19 @@ ui:
     acts: [Lucy, Luke]        # Happening: whose events are acts, marked with marks.act
     marks: {act: "▸", waiting: "⚖"}   # repo only: Happening's marks: an act of Lucy's or Luke's, something waiting on you
     waiting: {states: [proposed], topics: [task.waiting]}   # repo only: an event waits on you (⚖) when its payload state is one of states or its topic matches one of topics
-    card_keys: [confirm, wrong, ignore, ask]   # repo only: the verbs a detail card (Enter) names, each only once the key table binds it in scope mind
+    card_keys: [focus, keep, let_go, confirm, wrong, ignore, ask]   # repo only: the verbs a detail card (Enter) names, each only once the key table binds it in scope mind (confirm and wrong on ideas only)
+    detail_default: calm      # plan 44 T4: the detail dial's level until you turn it (T; remembered in <data folder>/ui_state.json): calm (the human layer), normal (+ every kind in Happening), everything (+ the internals and the raw lines)
+    detail: {calm: Calm, normal: Normal, everything: Everything}   # repo only: the dial's words, in its order (T cycles them)
+    tell:                     # repo only: the talk-back line over the footer (plan 44 T4); ${name}: the voice it goes to
+      prompt: "Tell ${name} › "
+      idle: ["> to type · ? about the selected line · typed into ${name}'s input, you press Enter there", "> to type · ? about the selected line", "> to type"]   # the longest that fits whole shows
+      typing: ["Enter types it into ${name}'s input (you send it there) · Esc cancels", "Enter types it · Esc cancels", "Esc cancels"]
+      about: "about ${item}: "
+      typed: "typed into ${name}'s input: press Enter there to send it"
+    steer:                    # repo only: what the steering keys say when they can't act
+      none: "select a line first (↑↓ or a click)"
+      ideas: "confirm and wrong are for an idea: select one under Ideas in Attention"
+      kinds: "ignore this kind works on a thing in Attention"
     card:                     # repo only: the detail card's words (Enter on any line; Esc returns)
       thought: "${name} · ${time}"
       said_in: "Said in"
@@ -316,7 +329,7 @@ ui:
     common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, "!": run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window, O: start_service, X: stop_service, E: restart_service, g: top, G: bottom}   # every view (Home and Lucy Control); O/X/E start, stop, restart the selected launchd service (the services view, Control's Running service rows; ⚠, never from a voice); ! runs (⚠); g/G go to the top/bottom in every scrolling view (B8; PgUp/PgDn page, Home/End top/bottom too); w pops the thing under focus out in a new terminal window (B9)
     home: {p: pin, D: dashboard, M: monitor, I: inspect, H: tree, t: terminate, K: kill, h: guide}   # Home only: D the classic dashboard (the original overview, its seven system panels on one page), M the Monitor (ports, processes, services, report), I the Inspector on the selected tile, H the process tree; t / K stop (SIGTERM) / kill (SIGKILL) the selected process in the Inspector, each behind ⚠; h shows or hides the first-steps strip (remembered)
     control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, p: pin, F: forget, r: revert, R: restore}   # Lucy Control only: digits switch sections; p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows); r/R revert a self-modified version / restore a checkpoint (Self-modification rows, ⚠; R, not c: c closes a pane in the Mind window)
-    mind: {z: zoom, c: close, f: focus, m: graph, "*": all, i: facts, T: raw, Tab: next_pane}  # the Mind window's three panes (Attention, Thinking, Happening): Tab moves to the next one, z zooms one, c closes it alone, f focuses the Mind graph on a thing, m shows the graph (again: the working sets), i every machine fact; * in the Bus pane shows every event (again: bus.default_filter); T in Thoughts and Bus the raw view (again: the chat)
+    mind: {z: zoom, c: close, f: focus, m: graph, "*": all, i: facts, T: detail, Tab: next_pane, "+": keep, "-": let_go, C: confirm, W: wrong, S: ignore, ">": tell, V: voice}  # the Mind window's three panes (Attention, Thinking, Happening): Tab moves to the next one, z zooms one, c closes it alone, m shows the graph (again: the working sets), i every machine fact; * in the Bus pane shows every event (again: bus.default_filter); T the detail dial (Calm, Normal, Everything: Everything is the raw view and the internals); V switches the voice (Lucy / Luke). The owner's steering (plan 44 T4; never from a voice: core/keys.py VOICE_REFUSED) acts on the selected line: f focuses the voice on it (nothing selected in Attention: focus the graph on a thing), + keeps it in mind, - lets it go (never deletes), C / W confirm an idea or call it wrong (your statement), S ignores its kind for this voice (mind.attenuate), > opens the "Tell <voice> ›" line (? opens it about the selected line); typed into the voice's input without Enter
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F10: mind, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key; F10 the Mind window (keys.free_fkeys() lists what is left: F11)
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
     min_tile_w: 24            # narrowest tile in columns; fewer columns below that, then one line per tile

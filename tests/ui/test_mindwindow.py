@@ -415,12 +415,13 @@ def test_chat_and_raw_views(kind):
     assert named == speakers and set(named) <= names                                  # one name per run of one speaker
     assert len(chat) == 3 and "× 3" in chat[0][0] and raw_mark not in "\n".join(t for t, _ in chat)
     assert any(p.strip() == speakers[0] and st == mw.speaker_tone(speakers[0]) for p, st in chat[0][1])   # coloured per speaker
-    feed.key("T")   # B32: T, since t terminates a process on Home
-    raw = body_lines(feed)
-    assert len(raw) == 5 and raw_mark in raw[0][0]                                      # nothing folded, as written
+    feed.key("T")   # plan 44 T4: T is the detail dial (B32: T, since t terminates a process on Home); Everything is raw
     feed.key("T")
-    assert body_lines(feed) == chat
-    assert keys.lookup("mind", "T") == "raw" and keys.check() == []
+    raw = body_lines(feed)
+    assert feed.level == "everything" and len(raw) == 5 and raw_mark in raw[0][0]      # nothing folded, as written
+    feed.key("T")
+    assert feed.level == "calm" and body_lines(feed) == chat
+    assert keys.lookup("mind", "T") == "detail" and keys.check() == []
 
 
 def test_bus_default_filter_and_errors():
@@ -436,11 +437,10 @@ def test_bus_default_filter_and_errors():
         shown = body_lines(feed)
         assert len(shown) == 2 and any(st == "tone:error" for _, st in shown[-1][1]), shown
         assert shown[0][0].split()[1] == "Collector" and "2 listeners opened by postgres and node" in shown[0][0]
-    raw_key = keys.key_for("mind", "raw")
-    assert raw_key not in [k for k, _ in feed.hints()]                                  # raw: off the footer
-    feed.key(raw_key)
+    assert keys.key_for("mind", "raw") is None                                          # raw: the dial's Everything (plan 44 T4)
+    feed.set_detail("everything")
     assert any("state.changed.cpu" in t for t, _ in body_lines(feed))                   # debugging only
-    feed.key(raw_key)
+    feed.set_detail("calm")
     feed.key("\n")                                                                     # Enter: the raw topic and JSON
     assert '"topic": "llm.call"' in "\n".join(mw.text(feed, 40, 120))
 
@@ -558,7 +558,7 @@ def test_pane_order_and_stacking_by_width(width, mode):
                 mw.text(win, 40, width)
                 assert [r[0] for r in win.rects] == [name]
                 footer = [a for *_, a in win.click_map() if a.startswith("key:")]
-                assert "key:"+keys.key_for("mind", "raw") not in footer and "key:F1" in footer   # debug toggles stay off
+                assert "key:"+keys.key_for("mind", "tell") in footer and "key:F1" in footer   # never cut: dropped by priority
         if mode != "one":
             win.key("z")
             mw.text(win, 40, width)
@@ -787,11 +787,9 @@ def test_happening_filters_raw(topic, source, payload, shown):
         assert not any(f"#{payload.get('id')}" in t for t, _ in chat)                    # ids only on Enter
         marks = mw.setting("marks")
         assert (marks[mark] in line.split()[2:3]) if mark else not any(m in line for m in marks.values())
-    raw = keys.key_for("mind", "raw")
-    assert raw not in [k for k, _ in feed.hints()]
-    feed.key(raw)
-    assert any(topic in t for t, _ in body_lines(feed, 80))                             # raw: debugging only
-    feed.key(raw)
+    feed.set_detail("everything")                                                      # raw: the dial's Everything only
+    assert any(topic in t for t, _ in body_lines(feed, 80))
+    feed.set_detail("calm")
     if shown is not None:
         feed.key("\n")
         card = "\n".join(mw.text(feed, 40, 80))
@@ -852,5 +850,164 @@ def test_draw_is_bounded_with_2000_lines(measure):
             mw.text(win, 50, 200)
             change = time.perf_counter()-start
             assert max(frames) < 0.05 and change < 0.25 and first < 2.0, (max(frames), change, first)
+    finally:
+        win.close()
+
+
+# ---- plan 44 T4: interactions (steering, talk-back, Tab, V, the dial, /) -------------------------------------------
+
+def steer_window():
+    """The view with a known Attention card for both voices (a thing in mind, an idea) and a real idea in the mind
+    whose hypothesis an owner's verdict confirms or contradicts; one Thinking line."""
+    m = lucy_mind.Mind(state=store.open_db())
+    m.node("entity:svc:1", "entity", "svc1")
+    m.node("idea:new:abc", "idea", "svc1 may be slow", status="open")
+    m.edge("idea:new:abc", "entity:svc:1", "about", "bridge", created_by="librarian", status="hypothesis", confidence=0.6)
+    m.db.commit()
+    m.close()
+    lucy_monologue.note("lucy", "the disk is filling up")
+    win = window()
+    win.legend = False
+    card = {"focus": [{"kind": "empty", "text": "nothing"}], "in_mind": [{"id": "entity:svc:1", "kind": "thing", "label": "svc1",
+                                                                         "text": "svc1 is running"}],
+            "ideas": [{"id": "idea:new:abc", "text": "svc1 may be slow", "supports": 0, "contradicts": 0}], "total": 1}
+    win.feeds["attention"].got = {v: dict(card) for v in lucy_mind.VOICES}
+    win.feeds["attention"].bump()
+    return win
+
+
+@pytest.mark.parametrize("key, verb, pane, sel", [("f", "focus", "attention", ("in_mind", 0)), ("+", "keep", "attention", ("in_mind", 0)),
+                                                  ("-", "let_go", "thinking", 0), ("C", "confirm", "attention", ("ideas", 0)),
+                                                  ("W", "wrong", "attention", ("ideas", 0)), ("S", "ignore", "attention", ("in_mind", 0)),
+                                                  ("C", None, "attention", ("in_mind", 0)), ("f", None, "thinking", None),
+                                                  (">", "tell", "attention", None), ("?", "tell", "attention", ("in_mind", 0))])
+def test_steering_keys_reach_steer_as_the_owner(key, verb, pane, sel):
+    """The steering keys act on the focused pane's selected line through knowledge/attention.steer, by the owner (no
+    other writer), on the pool: f focus, + keep, - let go, C / W an idea's verdict (the owner's statement through the
+    hypothesis path: confirmed, or contradicted and closed with valid_to), S the thing's kind into mind.attenuate; a
+    key that doesn't fit the selection (or no selection) says why and writes nothing. The talk-back line (> or ?) types
+    into the voice through ui/column.ask without Enter."""
+    import lucytop.knowledge.attention as lucy_attention
+    import lucytop.ui.column as lucy_column
+    win = steer_window()
+    try:
+        while win.focus != pane:
+            win.key("\t")
+        mw.text(win, 40, 200)
+        feed = win.pane_feed(pane)
+        if sel is not None:
+            feed.sel = sel if pane == "attention" else feed.entry_keys()[sel]
+        assert keys.lookup("mind", key) == ("ask" if key == "?" else verb or keys.lookup("mind", key))
+        with mock.patch.object(lucy_attention, "steer", wraps=lucy_attention.steer) as steer, \
+                mock.patch.object(lucy_column, "ask", return_value="typed") as ask:
+            win.key(key)
+            if verb == "tell":
+                out = mw.text(win, 40, 200)
+                row = next(r for r, _, _, a in win.click_map() if a == "tell")
+                assert out[row].startswith(win.tell.prompt()) and win.input is not None
+                if key == "?":
+                    assert win.tell.text == mw._say(mw.setting("tell")["about"], item="svc1")
+                for ch in "f+hi":
+                    win.key(ch)
+                assert win.tell.text.endswith("f+hi")   # the line takes every key, a steering key too
+                win.key("\n")
+            settle(win)
+        if verb == "tell":
+            about = mw._say(mw.setting("tell")["about"], item="svc1") if key == "?" else ""
+            assert ask.call_args.args == (win.voice, about+"f+hi")
+            assert win.tell.text is None and not steer.called
+            return
+        if verb is None:   # nothing fits: said on the pane's title, nothing written
+            assert not steer.called and feed.message[1] and feed.message[0] in mw.setting("steer").values()
+            return
+        (voice, called, arg), kw = steer.call_args
+        assert (voice, called) == ("lucy", verb) and "by" not in kw and not feed.message[1], feed.message   # the default: the owner
+        db = store.open_db()
+        try:
+            topic, source, payload = db.execute("SELECT topic, source, payload FROM events ORDER BY id DESC LIMIT 1").fetchone()
+            line = db.execute("SELECT source, text FROM journal WHERE source='user' ORDER BY id DESC LIMIT 1").fetchone()
+        finally:
+            db.close()
+        assert (topic, source, json.loads(payload)["verb"]) == ("mind.steer", "owner", verb) and line[1] == feed.message[0]
+        if verb in ("confirm", "wrong"):
+            mdb = lucy_mind.read_only()
+            try:
+                status, valid_to = mdb.execute("SELECT status, valid_to FROM edges WHERE src='idea:new:abc' AND status!='fact'").fetchone()
+                idea = json.loads(mdb.execute("SELECT meta FROM nodes WHERE id='idea:new:abc'").fetchone()[0])
+            finally:
+                mdb.close()
+            want = "confirmed" if verb == "confirm" else "contradicted"
+            assert status == want and (valid_to is None) == (verb == "confirm") and idea["status"] == want
+        if verb == "ignore":
+            assert arg == "entity:svc:*" and arg in lucy_config.get("mind.attenuate.lucy")
+    finally:
+        win.close()
+
+
+@pytest.mark.parametrize("verb", list(mw.STEERS)+["tell"])
+def test_a_voice_never_steers(verb, monkeypatch):
+    """Steering and talking back are the owner's: each verb is in VOICE_REFUSED (security.json, add-only), so MCP
+    dashboard_key never sends its key in any view (nor reaches the Mind window, read-only through read_pane), and
+    steer itself refuses a voice's writer or a voice's pane."""
+    import lucytop.knowledge.attention as lucy_attention
+    from tests.lucy.test_lucy_mcp import guard_tmux
+    key = keys.key_for("mind", verb)
+    assert verb in keys.VOICE_REFUSED and key in keys.voice_refused_keys() and keys.check() == []
+    calls = []
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(calls=calls)), mock.patch("time.sleep"):
+        for view in ("console", "Home", "window"):
+            assert lucy_mcp.dashboard_key(view, key).startswith("Error"), view
+            assert lucy_mcp.dashboard_click(view, "x").startswith("Error") or view != "window"
+    assert not [a for a in calls if a[0] == "send-keys"]
+    if verb in mw.STEERS:
+        with pytest.raises(lucy_attention.Refused):
+            lucy_attention.steer("lucy", verb, "svc1", by="lucy")
+        monkeypatch.setenv("LUCY_PANE", "C")
+        with pytest.raises(lucy_attention.Refused):
+            lucy_attention.steer("lucy", verb, "svc1")
+
+
+@pytest.mark.parametrize("width", [200, 80])
+def test_tab_and_voice_cycling(width):
+    """Tab moves to the next pane and wraps; V switches the voice (Attention, its title, the talk-back line), and a
+    click on a header voice does too; T turns the detail dial Calm → Normal → Everything → Calm in every pane and is
+    remembered; / filters text in every pane. No line is wider than the window, at 200 and 80 columns."""
+    win = steer_window()
+    try:
+        seen = []
+        for _ in range(len(mw.PANES)+1):
+            seen.append(win.focus)
+            win.key("\t")
+        assert seen == [*mw.PANES, mw.PANES[0]]
+        V = keys.key_for("mind", "voice")
+        for want in ("luke", "lucy"):
+            win.key(V)
+            out = mw.text(win, 40, width)
+            assert win.voice == want == win.tell.target and win.tell.prompt() in "\n".join(out)
+            assert any(st == "tone:"+want and want.capitalize() in p for row in win.render(40, width)[:2] for p, st in row[1])
+        win.key(("mouse", 0, 2, 1))   # a click on Luke's header line
+        assert win.voice == "luke"
+        T = keys.key_for("mind", "detail")
+        for want in (*mw.LEVELS[1:], mw.LEVELS[0]):
+            win.key(T)
+            settle(win)
+            assert win.level == want and all(f.level == want for f in win.feeds.values())
+            assert win.feeds["happening"].all == (want != "calm") and win.feeds["thinking"].internals == (want == "everything")
+            assert mw.ui_state("mind_detail") == want
+        win.key(T)
+        settle(win)
+        again = window()
+        assert again.level == mw.LEVELS[1]
+        again.close()
+        for pane, word, gone in (("attention", "slow", "svc1 is running"), ("thinking", "disk", None)):
+            while win.focus != pane:
+                win.key("\t")
+            win.key("/")
+            for ch in word+"\n":
+                win.key(ch)
+            body = "\n".join(mw.text(win, 40, width))
+            assert word in body and (gone is None or gone not in body)
+        out = mw.text(win, 40, width)
+        assert all(mw.cells(x) <= width-1 for x in out) and any(a == "tell" for *_, a in win.click_map())
     finally:
         win.close()

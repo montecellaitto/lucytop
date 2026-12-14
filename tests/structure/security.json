@@ -1195,16 +1195,23 @@
    "y"
   ],
   "VOICE_REFUSED": [
+   "confirm",
    "edit",
+   "focus",
+   "ignore",
+   "keep",
    "kill",
+   "let_go",
    "restart_service",
    "restore",
    "revert",
    "set",
    "start_service",
    "stop_service",
+   "tell",
    "terminate",
-   "window"
+   "window",
+   "wrong"
   ],
   "MCP_NAMED_KEYS": [
    "BSpace",

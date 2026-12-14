@@ -11,8 +11,9 @@ Every feed is driven by bus events (lucy_bus.subscribe, whose poll fallback is t
 model calls. Reads run on the subscriber thread (or the feed's one-worker pool after a filter change), never on the
 curses thread: key() and render() do no I/O. The same feeds render off-screen for MCP read_pane("mind" | "thoughts" |
 "bus") (offscreen()), and the bus feed is what Lucy Control's Running → Event bus row opens in the leaf pane.
-Keys: the grammar's scope `mind` (z zooms this pane, c closes it alone, f focuses the Mind graph), falling back to the
-common keys; F1 help.
+Keys: the grammar's scope `mind` (z zooms this pane, c closes it alone, T the detail dial, V the voice; plan 44 T4 the
+owner's steering keys f + - C W S on the selected line and > the "Tell <voice> ›" line), falling back to the common
+keys; F1 help.
 F12 and ⏸ are the session's (the status line shows in every window)."""
 import curses
 import fnmatch
@@ -51,6 +52,18 @@ def setting(key):
     return lucy_config.get("ui.mind_window."+key)
 
 
+LEVELS = ("calm", "normal", "everything")   # the detail dial (plan 44 T4), in T's order; words: ui.mind_window.detail
+
+
+def default_level():
+    level = str(setting("detail_default") or LEVELS[0])
+    return level if level in LEVELS else LEVELS[0]
+
+
+def dial_word(level):
+    return str((setting("detail") or {}).get(level) or level)
+
+
 def _tmux(*args):
     import lucytop.ui.control as lucy_control
     return lucy_control.tmux_call(*args, timeout=float(lucy_config.get("ui.marks_timeout")))
@@ -84,7 +97,9 @@ class Feed:
         self.help = False
         self.error = None       # why the feed could not be read, shown in place of the items
         self.closable = None    # c (close) only in the Mind window's own panes, never in Control's leaf (seam 5 R-1)
-        self.raw = str(lucy_config.get("ui.mind_chat.view")) == "raw"   # t: the raw form, again: the chat (B18)
+        self.raw = str(lucy_config.get("ui.mind_chat.view")) == "raw"   # the raw form (B18; plan 44 T4: the dial's Everything)
+        self.level = "everything" if self.raw else default_level()   # the detail dial (T): calm, normal, everything
+        self.in_window = False   # a region of the Mind window's one view (its steering keys work there)
         self.busy = lucy_busy.Busy(f"reading {TITLES.get(self.kind, self.kind).split(' · ')[0].lower()}")   # B10
 
     def keep(self):
@@ -166,6 +181,11 @@ class Feed:
                 self.raw, self.offset = not self.raw, 0
                 raw_key = keys.key_for("mind", "raw") or "?"   # the key from the table (B32: one meaning per key)
                 self.message = (f"raw: as written · {raw_key} again: the chat" if self.raw else f"the chat · {raw_key} again: raw", False)
+        elif verb == "detail":   # the detail dial (plan 44 T4): Calm, Normal, Everything
+            self.set_detail(LEVELS[(LEVELS.index(self.level)+1) % len(LEVELS)] if self.level in LEVELS else LEVELS[0])
+            self.message = (dial_word(self.level), False)
+        elif verb == "voice":
+            self.next_voice()
         elif verb == "all":
             self.message = ("* shows every event in the Bus pane", False)
         elif verb in ("graph", "facts"):
@@ -277,6 +297,20 @@ class Feed:
 
     def move(self, step):
         self.offset = max(0, self.offset+step)
+
+    def set_detail(self, level):
+        """The detail dial (plan 44 T4): everything shows the raw lines (the old raw toggle); a feed adds its own."""
+        self.level = level if level in LEVELS else LEVELS[0]
+        self.raw, self.offset = self.level == "everything", 0
+
+    def next_voice(self):
+        self.message = (f"{keys.key_for('mind', 'voice') or '?'}: switches the voice in Thinking and the Mind window", False)
+
+    def card_skip(self, section=None):
+        """The card_keys verbs a card leaves out here: an idea's verdicts off ideas, the steering keys outside the Mind
+        window's view (they act only there)."""
+        skip = {"confirm", "wrong", "ignore"}
+        return skip if self.in_window else skip | {"focus", "keep", "let_go"}
 
     def pick(self, step):
         """↑ (step 1) / ↓ (-1): a feed with selectable entries moves its selection (Picks); else it scrolls."""
@@ -461,7 +495,7 @@ def chat_entry(name, at, said, width, n=1, since=None, indent=0, mark="", limit=
     return out
 
 
-def card_lines(title, body, rows, width, style="head"):
+def card_lines(title, body, rows, width, style="head", skip=()):
     """A detail card (Enter): its title, the text whole (wrapped, never cut), then (label, value) rows, the keys it
     takes (ui.mind_window.card_keys bound in scope mind) and how to go back. [(text, style)]."""
     from lucytop.core.text import flow
@@ -475,7 +509,7 @@ def card_lines(title, body, rows, width, style="head"):
     import lucytop.ui.console as lucy_console
     chips = []
     for verb in setting("card_keys") or ():
-        key = lucy_console.verb_key(verb, "mind")
+        key = lucy_console.verb_key(verb, "mind") if verb not in skip else None
         if key is not None:
             chips.append(f"{key} {keys.VERBS.get(verb, verb).split(' (')[0].split(' / ')[0]}")
     tail = " · ".join(x for x in chips+[str(words.get("back") or "")] if x)
@@ -496,11 +530,18 @@ class Picks:
     owners = ()         # each listed line's entry key, at the last draw
     width = 80          # the width of the last draw (key() works on what was drawn)
 
+    needle = ""         # / : the text filter (plan 44 T4: every pane), case-insensitive, over each entry's lines
+
     def stamp(self):
         return (self.version, self.held is None, self.raw)
 
     def entries(self, w):
         return []
+
+    def text_filter(self, text):
+        self.needle, self.sel, self.detail, self.offset = " ".join(str(text or "").split()), None, None, 0
+        self.bump()
+        return f"filter: {self.needle}" if self.needle else "filter cleared"
 
     def card(self, w):
         return []
@@ -508,11 +549,16 @@ class Picks:
     def built(self, w=None):
         """The entries for width w (the last draw's when None), worked out once per change."""
         w = self.width if w is None else w
-        key = (self.stamp(), w)
+        key = (self.stamp(), w, self.needle)
         cached = getattr(self, "_built", None)
         if cached is not None and cached[0] == key:
             return cached[1]
         got = self.entries(w)
+        if self.needle:   # / : only the entries whose lines say it (once per change, like the entries)
+            from lucytop.core.text import flow
+            n = self.needle.casefold()
+            got = [e for e in got if e[0] is not None and n in " ".join(t for t, _ in e[1]).casefold()] or \
+                [(None, [(x, "dim") for x in flow(_say((setting("empty") or {}).get("filtered"), text=self.needle), w)])]
         self._built = (key, got)
         return got
 
@@ -745,7 +791,7 @@ class BusFeed(Picks, Feed):
     sentence whole, who and when, then the raw topic and masked JSON."""
     kind = "bus"
     verbs = ("open", "all", "find", "hold", "back", "zoom", "window", "close")   # raw (t) still works, off the footer: debugging only
-    labels = {"open": "open", "raw": "raw", "all": "all", "find": "topic", "window": "⧉ pop out"}
+    labels = {"open": "open", "raw": "raw", "all": "all", "find": "filter", "window": "⧉ pop out"}
 
     def __init__(self, tmux=None, pane=None, pattern="*"):
         super().__init__(tmux, pane)
@@ -788,6 +834,11 @@ class BusFeed(Picks, Feed):
     def kinds(self):
         return [str(k) for k in bus_setting("default_filter") or ()]
 
+    def set_detail(self, level):
+        """Calm: bus.default_filter's kinds; Normal: every kind (as *); Everything: the raw lines too."""
+        super().set_detail(level)
+        self.all, self.sel, self.detail = self.level != "calm", None, None
+
     def filter_text(self):
         return self.pattern
 
@@ -797,14 +848,17 @@ class BusFeed(Picks, Feed):
                 raise ValueError("a topic pattern is at most 200 characters")
         self.pattern = " ".join(patterns_of(text))
         self.sel, self.offset = None, 0
-        return f"topic filter: {self.pattern}"
+        return f"filter: {self.pattern}"
 
     def visible(self):
         """The events shown: the topic filter, and bus.default_filter's kinds unless * shows all; the chat never shows
         bus.chat_hidden's kinds (the collector's raw events: the librarian's summary lines speak for them), raw does."""
         pats, kinds = patterns_of(self.pattern), None if self.all else set(self.kinds())
         hidden = set() if self.raw else {str(k) for k in bus_setting("chat_hidden") or ()}
-        return [e for e in self.shown() if any(fnmatch.fnmatchcase(str(e.get("topic")), p) for p in pats)
+        words = [p.casefold() for p in pats if not any(c in p for c in "*?[")]   # / text (plan 44 T4): a plain word matches what a line says too
+        said = lambda e: f"{e.get('said') or ''} {e.get('topic') or ''}".casefold()
+        return [e for e in self.shown() if (any(fnmatch.fnmatchcase(str(e.get("topic")), p) for p in pats) or
+                                            any(w in said(e) for w in words))
                 and (kinds is None or (e.get("kind") or kind_of(e)[0]) in kinds) and (e.get("kind") or kind_of(e)[0]) not in hidden]
 
     def stamp(self):
@@ -907,7 +961,7 @@ class BusFeed(Picks, Feed):
         name = lucy_monologue.speaker(chat_source(d))[0]
         top = card_lines(_say(words.get("thought"), name=name, time=_clock(d.get("at"))), d.get("said") or d.get("topic", ""),
                          [(words.get("seen") or "Seen", repeat_note(g["n"], _hhmm(g["since"]) if g["since"] else None))],
-                         w, speaker_tone(name))
+                         w, speaker_tone(name), skip=self.card_skip())
         return top+[("", "norm"), (fit(f"#{d.get('id')} · {d.get('kind_name', 'Event')} · {d.get('topic', '')} · full JSON (masked)", w), "dim"),
                     (fit(event_line(d, w), w), "dim")]+[(fit(line, w), "norm") for line in event_json(d).splitlines()]
 
@@ -945,7 +999,7 @@ class ThoughtsFeed(Picks, Feed):
     kind = "thoughts"
     patterns = ("mind.*", "focus.*", "stream.*", "dream.*", "memory.*", "episode.ended", "journal.librarian", "journal.user")
     verbs = ("open", "find", "hold", "zoom", "window", "close")   # raw (T) still works, off the footer: debugging only
-    labels = {"open": "open", "raw": "raw", "find": "voice", "window": "⧉ pop out"}
+    labels = {"open": "open", "raw": "raw", "find": "filter", "window": "⧉ pop out"}
     internals = False   # T4's dial (Everything) shows the plumbing too
 
     def __init__(self, tmux=None, pane=None, voice=None):
@@ -985,18 +1039,30 @@ class ThoughtsFeed(Picks, Feed):
             self.bump()
 
     def filter_text(self):
-        return self.voice or ""
+        return self.needle
 
     def set_filter(self, text):
+        """/ : the text filter (plan 44 T4: the same in every pane; the voice moved to V)."""
+        return self.text_filter(text)
+
+    def set_voice(self, voice):
+        """V (standalone Thinking): whose streams show, both or one voice; read again on the pool."""
         import lucytop.knowledge.mind as lucy_mind
-        voice = text.lower().strip() or None
-        if voice in ("all", "both", "*"):
-            voice = None
         if voice is not None and voice not in lucy_mind.VOICES:
-            raise ValueError(f"voice: {' or '.join(lucy_mind.VOICES)} (empty: both)")
+            raise ValueError(f"voice: {' or '.join(lucy_mind.VOICES)} (None: both)")
         self.voice, self.offset, self.sel, self.detail = voice, 0, None, None
         self.pool.submit(self._reload)
         return f"voice: {voice or 'both'}"
+
+    def next_voice(self):
+        import lucytop.knowledge.mind as lucy_mind
+        order = [None, *lucy_mind.VOICES]
+        self.message = (self.set_voice(order[(order.index(self.voice)+1) % len(order)] if self.voice in order else None), False)
+
+    def set_detail(self, level):
+        """Everything shows the plumbing (a collector's fact, a pid) and the lines as written."""
+        super().set_detail(level)
+        self.internals, self.sel, self.detail = self.level == "everything", None, None
 
     def _reload(self):
         self.busy.start()
@@ -1068,7 +1134,7 @@ class ThoughtsFeed(Picks, Feed):
         return card_lines(_say(words.get("thought"), name=name, time=_clock(t.get("at"))), t.get("said"),
                           [(words.get("said_in") or "Said in", _say(place, name=name, task=where.partition(": ")[2])),
                            (words.get("seen") or "Seen", repeat_note(g["n"], _hhmm(g["since"]) if g["since"] else None)),
-                           (words.get("written") or "As written", t.get("line"))], w, speaker_tone(name))
+                           (words.get("written") or "As written", t.get("line"))], w, speaker_tone(name), skip=self.card_skip())
 
 
 # ---- the state of mind: a Mermaid slice of the graph, drawn in the terminal by leaf ---------------------------------
@@ -1737,9 +1803,10 @@ class AttentionFeed(Picks, Feed):
     both voices (the header needs each one's line) on the feed's pool, coalesced: one read per burst of events."""
     kind = "attention"
     patterns = ("mind.*", "stream.*", "focus.*", "journal.lucy-claude", "journal.user", "journal.librarian", "episode.ended")
-    verbs = ("open", "graph", "focus", "zoom", "window", "close")
-    labels = {"open": "open", "graph": "graph", "focus": "focus", "window": "⧉ pop out"}
+    verbs = ("open", "graph", "focus", "find", "zoom", "window", "close")
+    labels = {"open": "open", "graph": "graph", "focus": "focus", "find": "filter", "window": "⧉ pop out"}
     from_top = True   # the card reads from the top
+    internals = False   # the dial's Everything: raw process entities too (attention(include_internals=True))
 
     def __init__(self, tmux=None, pane=None, voice=None):
         super().__init__(tmux, pane)
@@ -1751,7 +1818,7 @@ class AttentionFeed(Picks, Feed):
     def load(self):
         import lucytop.knowledge.attention as lucy_attention
         import lucytop.knowledge.mind as lucy_mind
-        got = {v: lucy_attention.attention(v).as_dict() for v in lucy_mind.VOICES}
+        got = {v: lucy_attention.attention(v, include_internals=self.internals).as_dict() for v in lucy_mind.VOICES}
         with self.lock:
             self.got = got
         self.error = None
@@ -1776,13 +1843,27 @@ class AttentionFeed(Picks, Feed):
         finally:
             self.busy.stop()
 
+    def filter_text(self):
+        return self.needle
+
+    def set_filter(self, text):
+        return self.text_filter(text)
+
+    def set_detail(self, level):
+        """Everything lists the internals too (read again on the pool when that changes)."""
+        before = self.internals
+        Feed.set_detail(self, level)
+        self.raw, self.internals = False, self.level == "everything"
+        if self.internals != before:
+            self.event({})
+
     def header(self, voice):
         """The voice's one header line (attention.header), masked; None before the first read."""
         got = self.got.get(voice)
         return _masked(got.get("header")) if got else None
 
     def stamp(self):
-        return (self.version, self.voice)
+        return (self.version, self.voice, self.internals)
 
     SECTIONS = ("focus", "in_mind", "ideas", "concepts", "brought_back", "set_aside")   # top to bottom
 
@@ -1866,7 +1947,9 @@ class AttentionFeed(Picks, Feed):
                 out += [(x, "norm") for x in flow(self.item_text(got["section"], i), w, lead="  • ")]
             return out+[("", "norm"), (str(words.get("back") or ""), "dim")]
         i = got["item"]
-        kind = i.get("kind") or {"in_mind": "thing", "set_aside": "set_aside"}.get(got["section"], got["section"])
+        skip = set(self.card_skip()) - ({"confirm", "wrong"} if got["section"] == "ideas" else set()) - \
+            ({"ignore"} if i.get("id") and self.in_window else set())
+        kind = i.get("kind") or {"in_mind": "thing", "set_aside": "set_aside", "ideas": "hypothesis", "concepts": "concept"}.get(got["section"], got["section"])
         if got["section"] == "set_aside":
             kind = "set_aside"
         marks = {str(v): k for k, v in (lucy_config.get("mind.attention.trends") or {}).items()}
@@ -1881,10 +1964,70 @@ class AttentionFeed(Picks, Feed):
         if i.get("pending"):
             rows.append(("", _say(words.get("pending"), **who)))
         text = self.item_text(got["section"], i) if got["section"] == "set_aside" else _masked(i.get("text"))
-        return card_lines(title, text, rows, w, "tone:"+self.voice)
+        return card_lines(title, text, rows, w, "tone:"+self.voice, skip=skip)
 
     def move(self, step):
         self.offset = max(0, self.offset-step)
+
+
+class TalkLine:
+    """The talk-back line over the Mind window's footer (plan 44 T4, B47): "Tell <voice> ›". What the owner types goes
+    into the voice's own input without Enter (ui/column.ask: its pane checks, never retyped), so the owner sends it
+    there. One input component: plan 44 T4b widens the target to a group ("Say to everyone ›", @voice addressing) by
+    giving it a group target and a router for send; the view only calls open(), key(), line() and target."""
+
+    def __init__(self, target):
+        self.target = target    # the voice it goes to (V and a header click change it with the view's voice)
+        self.text = None        # None: closed (the idle line shows); else what is typed so far
+
+    def words(self):
+        return setting("tell") or {}
+
+    def name(self):
+        return _voice_words(self.target)["name"]
+
+    def prompt(self):
+        return _say(self.words().get("prompt"), name=self.name())
+
+    def open(self, start=""):
+        self.text = str(start or "")
+
+    def key(self, ch):
+        """A key while the line is open: "send" (Enter on some text: the caller sends self.text and closes it),
+        "cancel" (Esc), else None (typed, or Backspace)."""
+        n = keys.name(ch)
+        if n == "Esc":
+            self.text = None
+            return "cancel"
+        if n == "Enter":
+            return "send" if self.text and self.text.strip() else None
+        if ch in BACKSPACE:
+            self.text = self.text[:-1]
+        elif isinstance(ch, str) and len(ch) == 1 and ch.isprintable():
+            self.text += ch
+        return None
+
+    def line(self, width):
+        """[(text, style)] pieces of the line for a row this wide: the prompt, then what is typed (its end kept when
+        long) or the idle hint."""
+        from lucytop.core.text import cells
+        prompt = self.prompt()
+
+        def hint(key, room, lead=""):   # the longest of the configured wordings that fits whole, else none (never cut)
+            got = self.words().get(key)
+            for text in ([got] if isinstance(got, str) else got or ()):
+                text = lead+_say(text, name=self.name())
+                if cells(text) <= room:
+                    return [(text, "dim")]
+            return []
+        if self.text is None:
+            return [(prompt, "tone:"+self.target)]+hint("idle", width-cells(prompt))
+        room = max(1, width-cells(prompt)-1)
+        typed = self.text if cells(self.text) <= room else "…"+self.text[-(room-1):]   # the end of what is typed
+        return [(prompt, "tone:"+self.target), (typed+"▏", "yellow")]+hint("typing", width-cells(prompt)-cells(typed)-1, "  ")
+
+
+STEERS = ("focus", "keep", "let_go", "confirm", "wrong", "ignore")   # the owner's steering keys (VOICE_REFUSED)
 
 
 class MindWindow(Feed):
@@ -1911,14 +2054,43 @@ class MindWindow(Feed):
         self.mode = "side"
         self.offline = False        # B48: the voices' provider unavailable: one banner line under the header
         self.presence_reads = True  # False off-screen (MCP read_pane): no tmux, the dots stay unknown
+        self.tell = TalkLine(self.voice)   # the talk-back line (plan 44 T4)
+        for f in self.feeds.values():
+            f.in_window = True
+        self.set_detail(self.level)
+
+    @property
+    def input(self):   # the talk-back line's text while it is open (None: closed): the view's one input
+        tell = self.__dict__.get("tell")
+        return tell.text if tell is not None else None
+
+    @input.setter
+    def input(self, value):
+        tell = self.__dict__.get("tell")
+        if tell is not None:
+            tell.text = value
 
     @property
     def voice(self):
         return self.feeds["attention"].voice
 
     def set_voice(self, voice):
+        """V or a click on a voice's header line: Attention and the talk-back line follow that voice."""
         if voice in self.voices:
-            self.feeds["attention"].voice, self.feeds["attention"].offset = voice, 0
+            a = self.feeds["attention"]
+            if a.voice != voice:
+                a.voice, a.offset, a.sel, a.detail = voice, 0, None, None
+            self.tell.target = voice
+
+    def next_voice(self):
+        self.set_voice(self.voices[(self.voices.index(self.voice)+1) % len(self.voices)])
+
+    def set_detail(self, level):
+        """The detail dial (plan 44 T4, T): every region at one level, remembered by the caller."""
+        Feed.set_detail(self, level)
+        self.raw = False
+        for f in self.feeds.values():
+            f.set_detail(self.level)
 
     def pane_feed(self, name):
         """The Feed filling a named region (T3, T7 fill them)."""
@@ -1942,6 +2114,12 @@ class MindWindow(Feed):
             self.legend = not ui_state("mind_legend_seen")
         except Exception:
             self.legend = False
+        try:   # the dial as the owner last left it (T), else ui.mind_window.detail_default
+            level = ui_state("mind_detail")
+        except Exception:
+            level = None
+        if level in LEVELS and level != self.level:
+            self.set_detail(level)
         self.offline = read_offline()
         self._presence()
         self.bump()
@@ -2048,7 +2226,11 @@ class MindWindow(Feed):
             return None
         feed = self.pane_feed(self.focus)
         if isinstance(ch, tuple):
-            return None if feed.input is not None else self._click(ch)
+            return None if feed.input is not None or self.tell.text is not None else self._click(ch)
+        if self.tell.text is not None:   # the talk-back line takes every key until Enter or Esc
+            if self.tell.key(ch) == "send":
+                self.send(self.tell.text)
+            return None
         if feed.input is not None:
             return feed.key(ch)
         self.seen_legend()
@@ -2063,6 +2245,24 @@ class MindWindow(Feed):
                 return None
         if verb == "next_pane":
             self.next_pane()
+        elif verb == "voice":
+            self.next_voice()
+        elif verb == "detail":
+            self.set_detail(LEVELS[(LEVELS.index(self.level)+1) % len(LEVELS)])
+            level = self.level
+            feed.message = (dial_word(level), False)
+            self.pool.submit(lambda: ui_state("mind_detail", level))   # remembered, off the curses thread
+        elif verb == "tell":
+            self.tell.open()
+        elif verb == "ask":   # ? : the talk-back line, about the selected line
+            got = self.selection()
+            what = (got or {}).get("item") or {}
+            name = what.get("label") or what.get("text")
+            self.tell.open(_say(self.tell.words().get("about"), item=_masked(name)) if name else "")
+        elif verb == "focus" and (self.focus == "attention" and self.left == "graph" or self.selection() is None and self.focus == "attention"):
+            self.show_graph(ch)   # the graph's own focus (T7's seam), or nothing selected: focus the graph on a thing
+        elif verb in STEERS:
+            self.steer(verb)
         elif verb == "zoom":
             self.zoom = not self.zoom
         elif verb == "close":
@@ -2079,6 +2279,75 @@ class MindWindow(Feed):
         else:
             feed.key(ch)
         return None
+
+    def selection(self):
+        """The focused pane's selected line as {section, item}: Attention's item (section focus, in_mind, ideas, ...),
+        else {section: thinking | happening, item: {text: the sentence}}; None when nothing (or a title) is selected."""
+        feed = self.pane_feed(self.focus)
+        if not isinstance(feed, Picks) or feed.sel is None:
+            return None
+        if isinstance(feed, AttentionFeed):
+            got = feed.selected()
+            item = (got or {}).get("item")
+            return got if isinstance(item, dict) and item.get("kind") not in ("empty", "unavailable") else None
+        if isinstance(feed, (ThoughtsFeed, BusFeed)):
+            g = next((g for g in feed.groups() if g["id"] == feed.sel), None)
+            said = ((g or {}).get("t") or (g or {}).get("e") or {}).get("said")
+            return {"section": self.focus, "item": {"text": _masked(said)}} if said else None
+        return None
+
+    def steer(self, verb):
+        """f + - C W S: the owner's act on the selected line, written on the pool (knowledge/attention.steer, by the
+        owner; refused from a voice's pane); what it did, or why not, shows on the pane's title."""
+        words, feed = setting("steer") or {}, self.pane_feed(self.focus)
+        got = self.selection()
+        item = (got or {}).get("item") or {}
+        if got is None:
+            feed.message = (str(words.get("none") or ""), True)
+            return
+        if verb in ("confirm", "wrong"):
+            if got["section"] != "ideas" or not item.get("id"):
+                feed.message = (str(words.get("ideas") or ""), True)
+                return
+            arg = item["id"]
+        elif verb == "ignore":
+            if not item.get("id"):
+                feed.message = (str(words.get("kinds") or ""), True)
+                return
+            arg = (item["id"], item.get("kind"))   # its kind's pattern, worked out on the pool
+        else:
+            arg = item.get("label") or item.get("text")
+        voice = self.voice
+
+        def job():
+            import lucytop.knowledge.attention as lucy_attention   # imports and writes off the curses thread
+            try:
+                what = lucy_attention.kind_pattern(*arg) if verb == "ignore" else arg
+                feed.message = (str(lucy_attention.steer(voice, verb, what)["text"]), False)
+            except Exception as exc:
+                feed.message = (lucy_plain.say(exc, "mind"), True)
+            feed.bump()
+            self.bump()
+        self.pool.submit(job)
+
+    def send(self, text):
+        """Enter on the talk-back line: typed into the target voice's input without Enter (ui/column.ask), on the pool.
+        A failure says why and gives the text back to the line (nothing is retyped by itself)."""
+        target, feed, words = self.tell.target, self.pane_feed(self.focus), self.tell.words()
+        self.tell.text = None
+
+        def job():
+            import lucytop.ui.column as lucy_column   # its tmux calls, bounded, on the pool
+            try:
+                lucy_column.ask(target, text)
+                feed.message = (_say(words.get("typed"), name=_voice_words(target)["name"]), False)
+            except Exception as exc:
+                feed.message = (lucy_plain.say(exc, "mind"), True)
+                if self.tell.text is None:
+                    self.tell.text = text
+            feed.bump()
+            self.bump()
+        self.pool.submit(job)
 
     def show_graph(self, ch):
         """m / i / f in the attention region: the graph takes it (T7's seam), read on its pool; m or i again: the card."""
@@ -2137,6 +2406,8 @@ class MindWindow(Feed):
             return self.key(lucy_console.KEY_CHARS.get(arg, arg))
         if kind == "voice":
             self.set_voice(arg)
+        elif kind == "tell":   # a click on the talk-back line opens it
+            self.tell.open()
         elif kind == "legend":
             pass
         elif kind == "pane":
@@ -2156,7 +2427,7 @@ class MindWindow(Feed):
     def render(self, h, w):
         from lucytop.core.text import cells, elide, flow, fit_hints
         W = max(1, w-1)   # curses never writes the last column
-        self.size = (h, W)
+        self.size = (h-1, W)   # the panes' share: the talk-back line takes the row over the key bar
         canvas = [[] for _ in range(max(0, h))]   # per row: [(x, text, style)]
         regions = []
 
@@ -2197,7 +2468,7 @@ class MindWindow(Feed):
                 put(top, W-cells(close), close, "select", cells(close))
                 regions.append((top, W-cells(close), W, "legend:close"))
             self.legend_rows = len(lines)
-        lay = layout(h, W, self.focus, self.zoom, self.hidden, self.top())
+        lay = layout(h-1, W, self.focus, self.zoom, self.hidden, self.top())
         self.mode = mode_for(W, max(0, lay["footer"]-lay["top"]))
         self.rects = tuple(lay["panes"])
         colour = "tone:"+self.voice
@@ -2217,9 +2488,15 @@ class MindWindow(Feed):
                     style = colour if self.focus in (name, left) else "dim"
                     for y in range(py, py+rows):
                         put(y, px-1, "│", style, 1)
+        # the talk-back line (plan 44 T4): "Tell <voice> ›", a click opens it
+        if lay["footer"] < h-1:
+            x = 0
+            for piece, style in self.tell.line(W):
+                x += put(lay["footer"], x, piece, style, W-x)
+            regions.append((lay["footer"], 0, W, "tell"))
         # the footer: the focused pane's input line, else its key hints (never cut: dropped by priority, F1 kept)
         feed = self.pane_feed(self.focus)
-        foot = lay["footer"]
+        foot = h-1
         if feed.input is not None:
             what = "f focus on: " if getattr(feed, "typing", None) == "focus" else "/ "
             put(foot, 0, what+feed.input+"▏  Enter keeps · Esc cancels", "yellow", W)
@@ -2236,21 +2513,27 @@ class MindWindow(Feed):
         return [self._compose(row, W) for row in canvas]
 
     def footer_verbs(self, feed):
-        """[(key, word)] of the footer: Tab first, then the focused feed's verbs bound in scope mind."""
+        """[(key, word)] of the footer: Tab and the talk-back key first, then the focused feed's verbs (a list's
+        steering keys among them), the voice and the dial (its level), each bound in scope mind."""
         import lucytop.ui.console as lucy_console
         out = []
-        for verb in ("next_pane", *feed.verbs):
+        steer = ("focus", "keep", "let_go") if isinstance(feed, Picks) else ()
+        labels = {**feed.labels, "keep": "keep", "let_go": "let go", "tell": "tell", "voice": "voice",
+                  "detail": dial_word(self.level)}
+        for verb in ("next_pane", "tell", *[v for v in feed.verbs if v == "open"], *steer,
+                     *[v for v in feed.verbs if v not in ("open", *steer)], "voice", "detail"):
             if verb == "close" and (self.zoom or self.mode == "one"):
                 continue   # one pane shows: nothing to close
             if verb in DEBUG_VERBS:
                 continue   # raw and debug toggles work, but stay off the footer (Global Constraints)
             key = lucy_console.verb_key(verb, "mind")
             if key is not None and all(k != key for k, _ in out):
-                out.append((key, feed.labels.get(verb) or keys.VERBS.get(verb, verb).split(" (")[0].split(" / ")[0]))
+                out.append((key, labels.get(verb) or keys.VERBS.get(verb, verb).split(" (")[0].split(" / ")[0]))
         return out
 
     def draw_pane(self, put, regions, name, py, px, rows, cols, colour, lay):
         """One region: its title rule (all three as tabs when one pane shows), then its feed's body."""
+        from lucytop.core.text import cells
         titles = setting("titles") or {}
         word = lambda n: _say(titles.get(n) or n.upper(), name=_voice_words(self.voice)["name"])
         focused = name == self.focus
@@ -2265,6 +2548,9 @@ class MindWindow(Feed):
                 x += got
                 if n != tabs[-1]:
                     x += put(py, x, "│", "dim", px+cols-x)
+            text, _ = self.pane_feed(name).message   # what a key did (a steering act), after the tabs when it fits whole
+            if text and cells(" · "+text) <= px+cols-x:
+                put(py, x, " · "+text, "dim", px+cols-x)
         else:
             mark = self.pane_feed(name).busy.text() or self.busy.text()   # B10: a spinner while the region reads
             label = f"─ {word(name)} " + (f"{mark} " if mark else "")

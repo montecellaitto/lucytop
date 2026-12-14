@@ -2061,7 +2061,12 @@
   "view",
   "waiting",
   "write_focus",
-  "write_mind_view"
+  "write_mind_view",
+  "LEVELS",
+  "STEERS",
+  "TalkLine",
+  "default_level",
+  "dial_word"
  ],
  "lucy_column.py": [
   "DEFAULT",
@@ -2083,7 +2088,8 @@
   "state",
   "swap",
   "title",
-  "width"
+  "width",
+  "ask"
  ],
  "lucy_panes.py": [
   "ALLOWED",
@@ -2561,7 +2567,9 @@
   "steer",
   "title",
   "trend",
-  "words"
+  "words",
+  "VERDICTS",
+  "kind_pattern"
  ],
  "lucy_scroll.py": [
   "TRACKER",

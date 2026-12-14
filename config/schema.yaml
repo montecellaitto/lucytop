@@ -141,6 +141,7 @@
 "lucytop.yaml:ui.mind_window.tones": {"type": "strmap", "max_length": 30, "desc": "A speaker's ui.palette role in the Mind window's Thinking and Happening panes", "apply": "restart"}
 "lucytop.yaml:ui.mind_window.tone_text": {"type": "strlist", "max_length": 30, "desc": "Speakers whose sentence takes their colour too, not only their name, in Thinking and Happening", "apply": "live"}
 "lucytop.yaml:ui.mind_window.acts": {"type": "strlist", "max_length": 30, "desc": "Speakers whose events are acts in the Mind window's Happening pane (marked ▸)", "apply": "live"}
+"lucytop.yaml:ui.mind_window.detail_default": {"type": "choice", "choices": ["calm", "normal", "everything"], "desc": "The Mind window's detail dial until you turn it (T, then remembered): calm (the human layer), normal (+ every kind in Happening), everything (+ internals and raw lines)", "apply": "live"}
 "lucytop.yaml:ui.mind_window.bus_backlog": {"type": "int", "min": 0, "max": 1000, "desc": "Events the Mind window's bus feed (and the Event bus row's live feed) shows from before it opened", "apply": "restart"}
 "lucytop.yaml:ui.mind_window.bus_keep": {"type": "int", "min": 100, "max": 20000, "desc": "Events the bus feed keeps (the oldest are dropped)", "apply": "restart"}
 "lucytop.yaml:ui.mind_window.thoughts_keep": {"type": "int", "min": 100, "max": 20000, "desc": "Thought lines the Thoughts pane keeps (the oldest are dropped)", "apply": "restart"}

@@ -416,6 +416,15 @@ sources:
   attention.steer.let_go:
     prose: true
     say: "let go of ${item}"
+  attention.steer.confirm:   # {item}: an idea the owner confirmed (an owner statement through the hypothesis path)
+    prose: true
+    say: "${item}: right (you confirmed it)"
+  attention.steer.wrong:     # {item}: an idea the owner called wrong (contradicted, kept with its end)
+    prose: true
+    say: "${item}: wrong (you said so)"
+  attention.steer.ignore:    # {item}: a kind of thing the owner asked the voice to attenuate (mind.attenuate.<voice>)
+    prose: true
+    say: "less of ${item} for ${name} (you asked to ignore this kind)"
   attention.context.focus:   # {item}: the first line of the Focus section of the voice's next turn
     prose: true
     say: "the owner asked you to focus on ${item}"

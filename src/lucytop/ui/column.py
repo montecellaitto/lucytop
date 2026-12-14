@@ -192,3 +192,14 @@ def ask_lucy(text, window, tmux=None):
     without Enter, after the pane checks (plane.handoff.type_into). Returns "typed"; raises as type_into does."""
     _bring(window, "lucy", tmux)
     return lucy_handoff.type_into(tmux or lucy_handoff._tmux, VOICES["lucy"], text, enter=False)
+
+
+def ask(voice, text, tmux=None):
+    """The Mind window's "Tell <voice> ›" (plan 44 T4) and `?`: bring the voice into the window whose column shows it
+    now (else its default window: Lucy Home, Luke Lucy Control) and type text into its input without Enter, after the
+    pane checks ask_lucy makes (plane.handoff.type_into: title, alive, a real launcher, not waiting on a question;
+    nothing is typed when they fail, and a typing timeout is never retyped). Returns "typed"."""
+    _check("home", voice)
+    window = _where(pane(voice, tmux), tmux) or next(w for w, v in DEFAULT.items() if v == voice)
+    _bring(window, voice, tmux)
+    return lucy_handoff.type_into(tmux or lucy_handoff._tmux, VOICES[voice], text, enter=False)
