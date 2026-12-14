@@ -3,7 +3,7 @@
 # install.toolchain.* and knowledge.models.* (where links go, what they point at, what is downloaded; knowledge.models.* is
 # also denied in code), the plan 20 tool chain caps (chains.max_steps, max_depth, max_iterations, max_seconds, max_cond_depth, similar_threshold, match_seconds, max_text_bytes; chains.max_terms, max_pattern and similar_chars are editable) and ui.icons / ui.icons_ascii (the action icons; ui.ascii_icons
 # switches between them), ui.keys.fkeys (the tmux root F-keys), ui.home.tiles (the Home tiles: panels and sources). Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
-# timeouts, Lucy Claude name/banner/runbook), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
+# timeouts, Lucy Claude name/banner/runbook, Lucy's shell sandbox claude.lucy.sandbox/sandbox_domains: owner only, in the repo file), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
 # ui.panels, ui.groups, panes.*, llm.profiles.*.role|needs|timeout, models.light_free_mb_min; in data/: lazy_route careful (destructive commands), connections telemetry, sharing_ports,
 # sensors and tailscale_app (privacy/safety judgements and a program path). Tools, MCP command, Claude flags, CHECKS and redaction live in code.
 # Types: strlist (list of text, replaced whole), strmap (mapping of text to text, replaced whole), regex (must compile).

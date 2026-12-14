@@ -184,6 +184,40 @@
   "--permission-mode",
   "default"
  ],
+ "voice_shell_ask": [
+  "Bash(*tmux*)",
+  "Bash(*lucytop.py*)",
+  "Bash(*lucytop *)",
+  "Bash(lazy*)",
+  "Bash(*/lazy*)",
+  "Bash(* lazy*)",
+  "Bash(*PYTHON*)",
+  "Bash(*osascript*)",
+  "Bash(dangerouslyDisableSandbox:true)"
+ ],
+ "voice_sandbox": {
+  "strict": {
+   "enabled": true,
+   "failIfUnavailable": true,
+   "allowUnsandboxedCommands": false
+  },
+  "keys": {
+   "filesystem": [
+    "denyRead",
+    "denyWrite"
+   ],
+   "network": [
+    "allowedDomains"
+   ],
+   "top": [
+    "allowUnsandboxedCommands",
+    "enabled",
+    "failIfUnavailable",
+    "filesystem",
+    "network"
+   ]
+  }
+ },
  "luke_tools": [
   "approve",
   "brief",

@@ -1,5 +1,7 @@
+import fnmatch
 import json
 import os
+import re
 import shlex
 import sys
 import tempfile
@@ -277,3 +279,54 @@ def test_post_tool_use_through_the_hook_process():
     with lucy_store.connect() as db:
         (a,) = actions.listing(db, states=None)
     assert (a.kind, a.state, a.payload["pane"]) == ("tool", "failed", "CC")
+
+
+
+@pytest.mark.parametrize("key,mode", [("C", "strict"), ("C", "off"), ("CC", "strict")])
+def test_voice_shell_always_asks(key, mode, monkeypatch, tmp_path):
+    """Hotfix: a voice's shell call into tmux, LucyTop, Lazy, the project python or osascript always prompts the owner
+    (an ask rule in --settings beats any inherited allow rule or bypass mode); no voice pre-allows a shell; Luke has none.
+    Lucy's strict sandbox denies tmux's socket folder with no unix-socket allow; off (or Luke) carries no sandbox block."""
+    get = lucy_config.get
+    over = {"claude.lucy.sandbox": mode, "claude.lucy.sandbox_domains": ["pypi.org"]}
+    monkeypatch.setattr(lucy_config, "get", lambda k, *a, **kw: over[k] if k in over else get(k, *a, **kw))
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
+    args = lucy_panes.claude_args_for(key)
+    raw = args[args.index("--settings")+1]
+    settings = json.loads(raw)
+    ask = settings["permissions"]["ask"]
+    assert set(lucy_panes.VOICE_SHELL_ASK) <= set(ask) and f"Bash(*{sys.executable}*)" in ask
+    globs = [r[5:-1] for r in ask if ":" not in r]
+    hits = lambda cmd: any(fnmatch.fnmatchcase(cmd, g) for g in globs)
+    assert all(map(hits, ("tmux send-keys -t main:Mind x", "python3 lucytop.py --pause on", "./lazy doctor", "lazy",
+                          "cd /x && ~/.local/bin/lazy", f"{sys.executable} -c 1", "osascript -e 'tell app'")))
+    assert not hits("git status")
+    # only LucyTop's own MCP tools (lazy_feed is one); never a native tool or a Bash rule naming tmux, lucytop or lazy
+    allowed = args[args.index("--allowedTools")+1].split(",")
+    names = [a.removeprefix("mcp__lucytop__") for a in allowed]
+    assert all(a.startswith("mcp__lucytop__") and n.isidentifier() and not re.search("bash|tmux|lucytop", n, re.I)
+               for a, n in zip(allowed, names)), allowed
+    # the MCP server and the journal hooks run outside the shell sandbox: unchanged by it, no allow needed
+    assert settings["hooks"] == lucy_panes.journal_hooks(key)
+    assert "--mcp-config" not in args or args[args.index("--mcp-config")+1] == lucy_panes.mcp_json(key)
+    assert "allowUnixSockets" not in raw and "allowAllUnixSockets" not in raw and "excludedCommands" not in raw
+    if key == "CC":
+        assert args[args.index("--tools")+1] == "" and "Bash" in args[args.index("--disallowedTools")+1].split(",")
+    if key == "CC" or mode == "off":
+        assert "sandbox" not in settings
+        return
+    folder = os.path.join(os.path.realpath(tmp_path), f"tmux-{os.getuid()}")
+    assert settings["sandbox"] == {**lucy_panes.SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": [folder]},
+                                   "network": {"allowedDomains": ["pypi.org"]}}
+
+
+@pytest.mark.parametrize("key", ["claude.lucy.sandbox", "claude.lucy.sandbox_domains"])
+def test_voice_sandbox_is_owner_only(key):
+    """No voice, setting, draft or self-modification changes Lucy's sandbox: the owner edits lucytop.yaml."""
+    import lucytop.knowledge.selfmod as selfmod
+    import lucytop.lucy.settings as lucy_settings
+    assert lucy_settings.spec(f"lucytop.yaml:{key}") is None
+    with pytest.raises(ValueError):
+        lucy_settings.check_value(f"lucytop.yaml:{key}", "off")
+    assert any(fnmatch.fnmatchcase(key, p) for p in selfmod.PROTECTED_KEYS)
+    assert selfmod.violations({"tunables": {key: [0, 1]}})

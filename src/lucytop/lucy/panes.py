@@ -9,6 +9,7 @@ if __name__ == "__main__" and not __package__:
     _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
 import fcntl
 import json
+import os
 import shlex
 import signal
 import subprocess
@@ -44,6 +45,37 @@ NATIVE_TOOLS = ("Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write",
 # (the user's other servers could carry shell or file tools), every native name disallowed, and the default permission
 # mode, so a bypass mode in the user's settings never skips the heavy tools' prompt.
 LUKE_FLAGS = ("--strict-mcp-config", "--tools", "", "--disallowedTools", ",".join(NATIVE_TOOLS), "--permission-mode", "default")
+# Shell calls a voice may never run unprompted (hotfix: voice shell), an ask rule in each voice's --settings. Lucy keeps
+# her native Bash and inherits the owner's ~/.claude mode and allow rules; an explicit ask rule prompts in every mode
+# (bypassPermissions and auto included) and fires on any subcommand of a compound command, so typing into tmux panes
+# (past dashboard_key's guards), running LucyTop or Lazy, the project python or osascript keystrokes always shows the
+# owner the command. The python entry is this interpreter's absolute path (sys.executable, as launched), fixed at import.
+# Rules can't see indirection (a script, bash -c with another spelling, a symlinked binary): those stay the owner's call.
+VOICE_SHELL_ASK = ("Bash(*tmux*)", "Bash(*lucytop.py*)", "Bash(*lucytop *)",
+                   "Bash(lazy*)", "Bash(*/lazy*)", "Bash(* lazy*)",
+                   f"Bash(*{sys.executable}*)", "Bash(*osascript*)",
+                   "Bash(dangerouslyDisableSandbox:true)")   # an unsandboxed retry always asks too (docs: settings reference)
+# Lucy's shell sandbox (claude.lucy.sandbox strict, the default; repo-file only: claude.* is DENIED and PROTECTED_KEYS):
+# no unsandboxed retries, no start without a working sandbox, tmux's socket folder neither readable nor writable, network
+# only to claude.lucy.sandbox_domains. No unix-socket allow and no excludedCommands, ever (tests and security.json pin it).
+SANDBOX_STRICT = {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}
+
+
+def tmux_socket_dir():
+    """tmux's per-user socket folder, as tmux finds it at this launch: $TMUX_TMPDIR (else /tmp)/tmux-<uid>, real path."""
+    return os.path.join(os.path.realpath(os.environ.get("TMUX_TMPDIR") or "/private/tmp"), f"tmux-{os.getuid()}")
+
+
+def sandbox_settings():
+    """Lucy's --settings sandbox block, or None when the owner set claude.lucy.sandbox: off (any other value is strict)."""
+    if lucy_config.get("claude.lucy.sandbox") == "off":
+        return None
+    folder = tmux_socket_dir()
+    domains = [d for d in (lucy_config.get("claude.lucy.sandbox_domains") or ()) if isinstance(d, str) and d]
+    return {**SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": [folder]},
+            "network": {"allowedDomains": domains}}
+
+
 # A resume that fails this quickly means the saved Claude session is gone; start a new one.
 RESUME_WINDOW = lucy_config.get("claude.resume_window")
 
@@ -373,8 +405,13 @@ def branding(key=LUCY):
     name = CONTROL_NAME if key == CONTROL else lucy["name"]
     mark = lambda text: text.replace(lucy["name"], name, 1)
     settings = {"companyAnnouncements": [lucy["control_announcement"] if key == CONTROL else lucy["announcement"]],
-                "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(mark(lucy["status_line"]))}}
+                "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(mark(lucy["status_line"]))},
+                # Luke has no Bash (LUKE_FLAGS); his copy is belt and braces, harmless without the tool.
+                "permissions": {"ask": list(VOICE_SHELL_ASK)}}
     settings.setdefault("hooks", {}).update(journal_hooks(key))
+    sandbox = sandbox_settings() if key != CONTROL else None   # Luke has no shell to sandbox
+    if sandbox:
+        settings["sandbox"] = sandbox
     return ["--name", name, "--settings", json.dumps(settings)]
 
 

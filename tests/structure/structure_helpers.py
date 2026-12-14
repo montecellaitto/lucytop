@@ -65,6 +65,13 @@ def security():
             "ALLOWED": list(panes.ALLOWED),
             "LUKE_ALLOWED": list(panes.LUKE_ALLOWED),   # plan 36 T5: Luke (CC), owner-approved = Lucy's list
             "luke_flags": list(panes.LUKE_FLAGS),       # plan 36 T5: Luke's sandbox flags (no native tools)
+            # hotfix: shell calls a voice never runs unprompted (ask rules in --settings); this interpreter shown as PYTHON
+            "voice_shell_ask": [r.replace(sys.executable, "PYTHON") for r in panes.VOICE_SHELL_ASK],
+            # hotfix: Lucy's strict shell sandbox: what must hold, and which keys exist (no unix-socket allow, no exclusions)
+            "voice_sandbox": {"strict": dict(panes.SANDBOX_STRICT),
+                              "keys": {k: sorted(v) if isinstance(v, dict) else v
+                                       for k, v in sorted((panes.sandbox_settings() or {}).items())
+                                       if k in ("filesystem", "network")} | {"top": sorted(panes.sandbox_settings() or {})}},
             "luke_tools": sorted(fn.__name__ for fn in mcp.luke_tools()),
             "DENIED": list(cfg.DENIED),
             "always_ask": [n for n in tools if "mcp__lucytop__"+n not in panes.ALLOWED],
