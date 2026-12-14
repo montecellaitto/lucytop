@@ -95,7 +95,7 @@ brief() ─▶ summary core + changes since its cursor + relevant memories
 
 | Process | Started by | Lifetime |
 |---|---|---|
-| `lucytop.py --collector run` | launchd LaunchAgent / systemd user unit (on by default), or a hidden tmux window when the service is off | Always / while the dashboard is open |
+| `lucytop.py --collector run` (scopes `all`/`service` also serve the event bus on `<data_dir>/bus.sock` and end quiet journal episodes) | launchd LaunchAgent / systemd user unit (on by default), or a hidden tmux window when the service is off | Always / while the dashboard is open |
 | Dashboard viewers (Home, Rail, Connections, Logs) | `main_page()` / `restore_main()` | tmux session |
 | Lazy relay + zsh + helper | `--lazy` | tmux session or standalone `lazy` |
 | Lucy operator agent + `lucy_mcp` (stdio) | `lucy_panes.py --launch C` | tmux session; its conversation is resumed |
@@ -105,6 +105,8 @@ brief() ─▶ summary core + changes since its cursor + relevant memories
 | Native assistants (opt-in) | The user's own Claude Code / Codex / Gemini, with the read-only plane server registered by `--claude-access on` | The user's session |
 
 Modules added in stage 2: `lucy_summary.py` builds the state summary (spec, core and sections, rebuilt by the collector after state changes) and serves `--summary`; `lucy_access.py` implements `--claude-access on|off|status` (the read-only `lucy_mcp.py --profile native` server and a SessionStart hook for the user's Claude Code); `lucy_plane.py` gained the history readers behind `--changes`, `--history` and `--metrics`. The collector writes `history`, `changes` and `metrics`; Control (F8) manages the summary spec, the store and the access.
+
+Modules added in stage 3, part 1 (plan 19; names per doc 21): `plane/journal.py` (`lucy_journal`) records masked, size-capped entries into `journal`, grouped into `episodes` by a request key (Lazy's request id, a Lucy pane's turn) or a time gap; UI processes write through a bounded background queue (`record`), hooks and the collector write in their own transaction (`record_now`); `--journal [--since --source --episode]` prints the timeline. Sources: dashboard (views, selections, confirmed actions), lazy (requests, native commands and output, replies, model calls), lucy-claude (per-launch `UserPromptSubmit`/`Stop` hooks via `--journal-hook`, every MCP tool call), collector (one change-reference finding per step that changed rows), control (settings). `plane/bus.py` (`lucy_bus`): the `events` table stays the record; the collector's `Server` tails it and pushes matching topics to subscribers over `bus.sock` (non-blocking `selectors`; a slow client is dropped and resumes by id); with no server a subscriber polls the table, with no loss or duplicates; `--bus status|tail`, Lucy's read-only `events()`. `llm/gateway.py` (`lucy_llm`) with `llm/adapters/claude.py`: profiles in `llm.profiles` (role, provider, model, fallbacks, needs, timeout, byte caps) pick the adapter; every prompt and payload is masked and refused over `max_in_bytes`; each call is accounted in `llm_calls` (task = the Lazy request id), journaled and published as `llm.call`; `start()` returns a pollable handle. Lazy's answer and classify calls, the Logs summary and the optimizer go through it; Lucy's interactive panes and `lucy_access` do not (not stateless calls). Control's Services & Tasks gains Journal (`o` toggles recording, Enter opens the timeline) and Event bus rows; the AI view (AI Wiring) is plan 20.
 
 ## 5. Interaction roles (LLM-agnostic)
 

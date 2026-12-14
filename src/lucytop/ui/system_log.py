@@ -469,10 +469,10 @@ def view(screen, read_key, return_focus=None, summarize=False):
                 for n, (kind, text) in enumerate(lines[detail_offset:detail_offset+room]):
                     putx(state_top+1+n, 2, text, styles.get(kind, 0), width-5)
             elif layout:
-                busy = summaries.status.startswith("Summarizing")
+                busy = summaries.status.startswith(("Summarizing", "Queued"))
                 box(state_top, list_top-1, "State", PANEL_TITLES["State"].upper(),
                     [(f"⚠ {len(active)} need attention", chip_for(curses.COLOR_RED)) if active else ("✓ nominal", chip_for(curses.COLOR_GREEN)),
-                     ("Claude off", chip_for(curses.COLOR_RED)) if not summaries.enabled else ("", 0)],
+                     ("Summary off", chip_for(curses.COLOR_RED)) if not summaries.enabled else (summaries.age(), gray)],
                     f"{overview_offset+1}–{min(len(overview_lines),overview_offset+ov_rows)}/{len(overview_lines)}" if overview_max else "")
                 for n, entry in enumerate(active[-att_rows:] if att_rows else []):
                     extra = f"  +{len(active)-att_rows} more" if n==0 and len(active)>att_rows else ""
@@ -501,7 +501,7 @@ def view(screen, read_key, return_focus=None, summarize=False):
                 begin = summary_max-summary_offset
                 box(list_top, summary_end+1, "Summary", PANEL_TITLES["Summary"].upper(),
                     [(summaries.status, chip_for(curses.COLOR_YELLOW) if busy else
-                      chip_for(curses.COLOR_RED) if "retry" in summaries.status or "unavailable" in summaries.status else gray),
+                      chip_for(curses.COLOR_RED) if any(w in summaries.status for w in ("unavailable", "off", "paused")) else gray),
                      (f"{summaries.pending} pending" if summaries.pending else "", gray),
                      (f"{len(items)} entries", chip_for(curses.COLOR_CYAN))],
                     (f"{begin+1}–{min(len(items),begin+capacity)}/{len(items)}" if len(items)>capacity else "")
@@ -518,7 +518,7 @@ def view(screen, read_key, return_focus=None, summarize=False):
                     if not chosen:
                         paint(y, 2, 8, gray)
                 if not items:
-                    putx(list_top+1, 3, "No summaries yet." if summaries.enabled else "Live summary is off. C turns it on.", curses.A_DIM, width-6)
+                    putx(list_top+1, 3, ("No summaries yet." if summaries.status in ("Collecting",) or busy else summaries.status) if summaries.enabled else "Live summary is off. C turns it on.", curses.A_DIM, width-6)
             if layout:
                 live = "PAUSED" if first is not None else "STREAM ENDED" if ended and files is None else "LIVE"
                 box(raw_top, raw_end, "Raw", PANEL_TITLES["Raw"].upper(),
@@ -557,7 +557,7 @@ def view(screen, read_key, return_focus=None, summarize=False):
                                          | curses.A_BOLD)
             if summaries:
                 bar_spans = draw_chips(at, height-1, [
-                    ("C", "Claude off" if summaries.enabled else "Claude on", "c"),
+                    ("C", "Summary off" if summaries.enabled else "Summary on", "c"),
                     ("Tab", "focus "+PANEL_TITLES.get(focus, focus).lower(), "\t"), ("Enter", "details", "\r"),
                     ("↑↓", "move", None), ("←→", "pan", None), ("Space", "pause", " "), ("Esc", "back", "\x1b")],
                     width-1, keys_style, gray_, 0)

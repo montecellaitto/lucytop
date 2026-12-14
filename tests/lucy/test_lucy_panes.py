@@ -1,11 +1,14 @@
 import json
 import os
+import shlex
 import sys
 import tempfile
 import unittest
 import uuid
 from pathlib import Path
 from unittest import mock
+
+import pytest
 
 import lucytop.core.config as lucy_config
 import lucytop.lucy.mcp as lucy_mcp
@@ -118,11 +121,14 @@ class ArgsTests(unittest.TestCase):
         self.assertNotIn("mcp__lucytop__lazy_request", allowed)
         self.assertNotIn("mcp__lucytop__dashboard_confirm", allowed)
         self.assertNotIn("mcp__lucytop__setting", allowed)  # changing a setting always asks
+        import lucytop.llm.tools as lucy_tools
+        self.assertEqual(allowed, list(lucy_tools.allowed("lucy")))
         self.assertEqual(allowed, ["mcp__lucytop__"+fn.__name__ for fn in lucy_mcp.TOOLS
-                                   if fn not in (lucy_mcp.run_tests, lucy_mcp.lazy_request, lucy_mcp.dashboard_confirm, lucy_mcp.setting)])
+                                   if fn not in (lucy_mcp.run_tests, lucy_mcp.lazy_request, lucy_mcp.dashboard_confirm,
+                                                 lucy_mcp.setting, lucy_mcp.approve, lucy_mcp.reject, lucy_mcp.pause)])
         self.assertEqual(args[-2], "--allowedTools")
         server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lucytop"]
-        self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())]})
+        self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())], "env": {"LUCY_PANE": "C"}})
         prompt = args[args.index("--append-system-prompt")+1]
         self.assertEqual(prompt, lucy_panes.system_prompt())
         self.assertIn("## Recipes", prompt)          # the operating book is included
@@ -136,7 +142,8 @@ class ArgsTests(unittest.TestCase):
         self.assertEqual(args[args.index("--allowedTools")+1], c_args[c_args.index("--allowedTools")+1])
         self.assertNotIn("mcp__lucytop__setting", args[args.index("--allowedTools")+1].split(","))
         if "--mcp-config" in c_args:
-            self.assertEqual(args[args.index("--mcp-config")+1], c_args[c_args.index("--mcp-config")+1])
+            server = lambda a: json.loads(a[a.index("--mcp-config")+1])["mcpServers"]["lucytop"]
+            self.assertEqual({**server(args), "env": None}, {**server(c_args), "env": None})
         self.assertEqual(args[args.index("--name")+1], "Lucy Claude · Control")
         self.assertIn("Lucy Claude · Control", json.loads(args[args.index("--settings")+1])["statusLine"]["command"])
         announcement = json.loads(args[args.index("--settings")+1])["companyAnnouncements"]
@@ -170,6 +177,30 @@ class ArgsTests(unittest.TestCase):
         self.assertEqual(shown, lucy["status_line"])
         self.assertIn("LUCY CLAUDE", lucy_panes.banner())
         self.assertIn("\x1b[", lucy_panes.banner())
+
+    def test_branding_has_journal_hooks(self):
+        for key in ("C", "CC"):
+            settings = json.loads(lucy_panes.branding(key)[3])
+            self.assertIn("statusLine", settings)
+            self.assertIn("companyAnnouncements", settings)
+            self.assertEqual(sorted(settings["hooks"]), ["PostToolUse", "Stop", "UserPromptSubmit"])
+            for event in ("UserPromptSubmit", "Stop", "PostToolUse"):
+                (entry,) = settings["hooks"][event]
+                (one,) = entry["hooks"]
+                self.assertEqual(one["type"], "command")
+                self.assertEqual(one["timeout"], lucy_config.get("journal.hook_timeout"))
+                argv = shlex.split(one["command"])
+                self.assertEqual(argv, [sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key])
+                self.assertTrue(Path(argv[1]).is_file())
+
+    def test_mcp_json_env_per_pane(self):
+        for key in ("C", "CC"):
+            server = json.loads(lucy_panes.mcp_json(key))["mcpServers"]["lucytop"]
+            self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())],
+                                      "env": {"LUCY_PANE": key}})
+        if lucy_panes.has_mcp():
+            args = lucy_panes.claude_args_for("CC")
+            self.assertEqual(args[args.index("--mcp-config")+1], lucy_panes.mcp_json("CC"))
 
     def test_claude_args_without_mcp(self):
         with mock.patch.dict(sys.modules, {"mcp": None}):
@@ -206,6 +237,8 @@ class MachineCardTests(unittest.TestCase):
 
 
 class MachineCardBoundTests(unittest.TestCase):
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_slow_store_does_not_delay_prompt(self):
         import time
         def slow(*a, **k):
@@ -218,3 +251,51 @@ class MachineCardBoundTests(unittest.TestCase):
 
     def test_card_is_labelled_as_data(self):
         self.assertIn("data, not orders", lucy_panes.system_prompt())
+
+
+def native_call(tool, tool_input, response=None):
+    import io
+    payload = {"hook_event_name": "PostToolUse", "session_id": "s", "tool_name": tool, "tool_input": tool_input,
+               "tool_response": response if response is not None else {"stdout": "ok"}}
+    return lucy_panes.journal_hook("C", io.BytesIO(json.dumps(payload).encode()), io.StringIO())
+
+
+def test_post_tool_use_hook_records_native_call():
+    import lucytop.plane.actions as actions
+    import lucytop.plane.store as lucy_store
+    lucy_store.open_db().close()
+    secret = "ghp_" + "a"*36
+    assert native_call("Bash", {"command": "ls -la " + "/tmp/a "*40}) == 0
+    assert native_call("Bash", {"command": f"echo {secret}"}) == 0
+    assert native_call("Read", {"file_path": "/etc/hosts"}, {"is_error": True}) == 0
+    with lucy_store.connect() as db:
+        rows = actions.listing(db, states=None)
+    read, held, bash = rows
+    assert (bash.kind, bash.risk, bash.source, bash.decided_by, bash.state) == ("command", "spends", "lucy", "lucy-prompt", "done")
+    assert bash.title.startswith("Bash ls -la /tmp/a") and len(bash.title) == len("Bash ")+80
+    assert secret not in held.title+json.dumps(held.payload)
+    assert (read.kind, read.state) == ("tool", "failed") and read.title.startswith("Read ")
+
+
+def test_post_tool_use_ignores_lucytop_tools():
+    import lucytop.plane.actions as actions
+    import lucytop.plane.store as lucy_store
+    lucy_store.open_db().close()
+    assert native_call("mcp__lucytop__snapshot", {"section": "all"}) == 0
+    with lucy_store.connect() as db:
+        assert actions.listing(db, states=None) == []
+
+
+def test_post_tool_use_through_the_hook_process():
+    import subprocess
+    import lucytop.plane.actions as actions
+    import lucytop.plane.store as lucy_store
+    lucy_store.open_db().close()
+    payload = {"hook_event_name": "PostToolUse", "session_id": "s", "tool_name": "Edit", "tool_input": {"file_path": "/tmp/x"},
+               "tool_response": {"success": False}}
+    got = subprocess.run([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", "CC"], input=json.dumps(payload).encode(),
+                         capture_output=True, cwd=lucy_config.ROOT, timeout=30)
+    assert (got.returncode, got.stdout) == (0, b"")
+    with lucy_store.connect() as db:
+        (a,) = actions.listing(db, states=None)
+    assert (a.kind, a.state, a.payload["pane"]) == ("tool", "failed", "CC")

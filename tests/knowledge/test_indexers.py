@@ -445,6 +445,7 @@ def roff(name, body):
     return f'.TH {name.upper()} 1\n.SH NAME\n{name} \\- a page\n.SH DESCRIPTION\n{body}\n'
 
 
+@pytest.mark.slow
 @pytest.mark.real_tools("mandoc")
 def test_man_includes_never_reach_outside_the_root(box, fake_embedder, monkeypatch):
     """Real mandoc, scratch pages: a .so to a sibling page inside the man root is inlined (through the guard); a .so to
@@ -610,6 +611,7 @@ PROBES = {   # each makes real mandoc inline sec.txt from its working folder whe
 }
 
 
+@pytest.mark.slow
 @pytest.mark.real_tools("mandoc")
 @pytest.mark.parametrize("probe", sorted(PROBES))
 def test_roff_safe_stands_alone_against_expansion(tmp_path, probe):
@@ -712,6 +714,7 @@ default configuration
 """
 
 
+@pytest.mark.slow
 @pytest.mark.real_tools("mandoc")
 @pytest.mark.parametrize("kind,page,parts", [
     ("man", MAN_PAGE, ["mytool - frobnicate the widgets", "mytool [-v] [-o file] input...", "reads each input and frobnicates",
@@ -736,6 +739,7 @@ def test_roff_safe_keeps_real_world_pages(tmp_path, kind, page, parts):
     assert SECRET not in out
 
 
+@pytest.mark.slow
 @pytest.mark.real_tools("mandoc")
 def test_roff_safe_keeps_a_common_page_with_strings(tmp_path):
     """User-defined strings are gone (.ds is not allowlisted): a page still renders its text, and mandoc's own strings
@@ -765,6 +769,7 @@ NORMALISE = {   # name: (page bytes, whether raw mandoc leaks it)
 }
 
 
+@pytest.mark.slow
 @pytest.mark.real_tools("mandoc")
 @pytest.mark.parametrize("name", sorted(NORMALISE))
 def test_roff_safe_normalises_before_classifying(tmp_path, name):

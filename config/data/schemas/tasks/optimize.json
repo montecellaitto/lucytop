@@ -1,0 +1,43 @@
+{
+ "type": "object",
+ "required": [
+  "recipes"
+ ],
+ "properties": {
+  "recipes": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "title",
+     "patterns",
+     "guidance",
+     "sources"
+    ],
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 100
+     },
+     "patterns": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "maxLength": 150
+      }
+     },
+     "guidance": {
+      "type": "string",
+      "maxLength": 900
+     },
+     "sources": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   }
+  }
+ }
+}

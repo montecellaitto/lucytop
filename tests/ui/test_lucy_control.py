@@ -2,7 +2,7 @@ import os
 import stat
 import threading
 import time
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
 
 import pytest
 import yaml
@@ -55,6 +55,49 @@ def ticks_until(c, check, timeout=3.0):
             return True
         time.sleep(.02)
     return check()
+
+
+def settled(c, timeout=3.0):
+    """Wait (bounded, on the futures themselves) until every background job the pane started has finished."""
+    wait([future for future, _ in c.pending.values()], timeout)
+
+
+class StopView(Exception):
+    pass
+
+
+def drive_view(c, keys, kind=None, rounds=50):
+    """Run ctl.view on a fake screen with read_key fed from keys. None stands for no key: the pane's background jobs
+    settle first, then read_key times out (curses.error) so the loop ticks. After the last key the loop keeps ticking
+    while jobs are pending (bounded by rounds), then stops. Returns the screen."""
+    import curses
+    from unittest.mock import patch
+    keys, left = iter(keys), [rounds]
+
+    def read(scr):
+        try:
+            key = next(keys)
+        except StopIteration:
+            if not c.pending or left[0] <= 0:
+                raise StopView
+            left[0] -= 1
+            key = None
+        if key is None:
+            settled(c)
+            raise curses.error()
+        return key
+
+    screen = Screen()
+    with patch.object(ctl.curses, "curs_set", create=True):
+        with pytest.raises(StopView):
+            ctl.view(screen, kind or c.kind, read, None, c)
+    return screen
+
+
+def leaf_key(c, key):
+    """Press key, then run the leaf job it queued (curses suspended) on a fake screen."""
+    c.key(key)
+    c.run_leaf_job(Screen())
 
 
 def type_in(c, text):
@@ -201,6 +244,8 @@ def test_confirm_prompts_use_warning_form(monkeypatch):
     assert p.confirm is None
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_collector_off_runs_in_background_and_shows_working(monkeypatch):
     gate = threading.Event()
     calls = []
@@ -225,6 +270,8 @@ def test_collector_off_runs_in_background_and_shows_working(monkeypatch):
     c.pool.shutdown(wait=True)
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_slow_status_does_not_block_tick(monkeypatch):
     gate = threading.Event()
     monkeypatch.setattr(lucy_service, "status", lambda *a, **k: gate.wait(5) and {"alive": False})
@@ -370,41 +417,8 @@ def test_restore_refuses_redacted_version():
 
 
 def test_view_drives_edit_with_fake_read_key():
-    import curses
-
-    class Screen:
-        def __init__(s): s.text = []
-        def erase(s): s.text = []
-        def getmaxyx(s): return (12, 80)
-        def addnstr(s, y, x, t, n, *a): s.text.append(t)
-        def refresh(s): pass
-        def timeout(s, ms): pass
-
-    class Stop(Exception):
-        pass
-
-    keys = iter([None, None, "/", *"floor_seconds", "\n", "=", *["\x7f"]*5, *"zz", "\n", None, None])
-    screen = Screen()
-
-    def read(scr):
-        try:
-            key = next(keys)
-        except StopIteration:
-            time.sleep(.05)
-            if getattr(read, "n", 0) > 20:
-                raise Stop
-            read.n = getattr(read, "n", 0)+1
-            raise curses.error()
-        if key is None:
-            time.sleep(.2)
-            raise curses.error()
-        return key
-
-    from unittest.mock import patch
-    with patch.object(ctl.curses, "curs_set", create=True):
-        c = ctl.Control("settings")
-        with pytest.raises(Stop):
-            ctl.view(screen, "settings", read, None, c)
+    c = ctl.Control("settings")
+    screen = drive_view(c, [None, None, "/", *"floor_seconds", "\n", "=", *["\x7f"]*5, *"zz", "\n", None, None])
     c.pool.shutdown(wait=True)
     assert "whole number" in "\n".join(screen.text)
     assert overrides() is None
@@ -415,19 +429,29 @@ FAKE_LEAF = """#!{python}
 import json, os, sys, time
 plan = json.load(open(os.environ["FAKE_LEAF_PLAN"]))
 path = sys.argv[-1]
+def saves():
+    return len(open(plan["saves"]).read().splitlines()) if os.path.exists(plan["saves"]) else 0
+def await_save(n):   # until the pane's watcher has handed the n-th write of this run to on_save (bounded)
+    deadline = time.monotonic()+5
+    while saves() < start+n and time.monotonic() < deadline:
+        time.sleep(.005)
+start = saves()
 with open(plan["log"], "a") as f:
     f.write(json.dumps({{"argv": sys.argv[1:], "mode": os.stat(path).st_mode & 0o777, "text": open(path).read()}})+"\\n")
-for text in plan.get("writes", []):
-    time.sleep(plan.get("pause", .3))
+for n, text in enumerate(plan.get("writes", []), 1):
+    time.sleep(plan.get("pause", 0))
     with open(path, "w") as f:
         f.write(text)
+    await_save(n)   # each write is saved while leaf still runs, as when the user saves and keeps editing
 for kind, value in plan.get("steps", []):   # in-place saves as editors do them: truncate, then write
     if kind == "sleep":
         time.sleep(value)
+    elif kind == "await_save":
+        await_save(value)
     else:
         with open(path, "w" if kind == "write" else "a") as f:
             f.write(value)
-time.sleep(plan.get("pause", .3))
+time.sleep(plan.get("pause", 0))
 sys.exit(plan.get("code", 0))
 """
 
@@ -460,17 +484,29 @@ def leaf(monkeypatch, tmp_path):
     exe.write_text(FAKE_LEAF.format(python=sys.executable))
     exe.chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
-    log, plan_file = tmp_path/"leaf.log", tmp_path/"plan.json"
+    log, plan_file, saves = tmp_path/"leaf.log", tmp_path/"plan.json", tmp_path/"saves.log"
     curses_calls = []
     for name in ("def_prog_mode", "endwin", "reset_prog_mode"):
         monkeypatch.setattr(ctl.curses, name, lambda n=name: curses_calls.append(n), raising=False)
-    monkeypatch.setattr(lucy_config, "get", lambda key, _real=lucy_config.get: .05 if key == "ui.control.edit_watch" else _real(key))
+    monkeypatch.setattr(lucy_config, "get", lambda key, _real=lucy_config.get: .02 if key == "ui.control.edit_watch" else _real(key))
+    real_run_leaf = ctl.run_leaf
+
+    def run_leaf(screen, path, editor, on_save, watch, mouse=None):
+        """ctl.run_leaf with each on_save call noted in saves.log as it starts, so the fake leaf waits on the
+        watcher's save (an event) instead of sleeping."""
+        if on_save is not None:
+            def on_save(text, _inner=on_save):
+                with open(saves, "a") as f:
+                    f.write("save\n")
+                return _inner(text)
+        return real_run_leaf(screen, path, editor, on_save, watch, mouse)
+    monkeypatch.setattr(ctl, "run_leaf", run_leaf)
 
     class Leaf:
         exe = str(folder/"leaf")
         calls = curses_calls
-        def plan(self, writes=(), code=0, pause=.3, steps=()):
-            plan_file.write_text(json.dumps({"log": str(log), "writes": list(writes), "code": code, "pause": pause,
+        def plan(self, writes=(), code=0, pause=0, steps=()):
+            plan_file.write_text(json.dumps({"log": str(log), "saves": str(saves), "writes": list(writes), "code": code, "pause": pause,
                                              "steps": [list(x) for x in steps]}))
         def runs(self):
             return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -526,8 +562,7 @@ def test_edit_saves_on_each_write(leaf, monkeypatch):
     monkeypatch.setattr(lucy_settings, "set_prompt", lambda n, t: saved.append(t) or real(n, t))
     leaf.plan(writes=[base+"\nONE.", base+"\nTWO."])
     c = prompts_pane()
-    c.key("e")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "e")
     run, = leaf.runs()
     assert run["mode"] == 0o600 and run["text"] == lucy_config.prompt_layers("lazy_agent")["base"]
     assert saved == [base+"\nONE.", base+"\nTWO."]
@@ -540,8 +575,7 @@ def test_edit_saves_on_each_write(leaf, monkeypatch):
 def test_invalid_save_message_and_copy_kept(leaf):
     leaf.plan(writes=["no placeholders here"])
     c = prompts_pane()
-    c.key("e")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "e")
     path = leaf.runs()[0]["argv"][-1]
     assert c.message[1] and "placeholders must stay the same" in c.message[0] and f"unsaved copy kept in {path}" in c.message[0]
     assert open(path).read() == "no placeholders here"
@@ -552,7 +586,7 @@ def test_invalid_save_message_and_copy_kept(leaf):
 def test_leaf_crash_restores_and_keeps_copy(leaf, tmp_path):
     path = lucy_config.data_dir()/"crash.md"
     lucy_config.write_private(path, "start")
-    leaf.plan(writes=["bad"], code=1, pause=.1)
+    leaf.plan(writes=["bad"], code=1)
     def check(text):
         raise ValueError("refused")
     screen = Screen()
@@ -569,7 +603,7 @@ def test_watcher_never_saves_a_write_in_progress(leaf, first):
     path = lucy_config.data_dir()/"inplace.md"
     lucy_config.write_private(path, "start")
     full = "half of the new text"
-    leaf.plan(steps=[("sleep", .2), ("write", first), ("sleep", .075), ("append", full[len(first):]), ("sleep", .3)], pause=0)
+    leaf.plan(steps=[("sleep", .05), ("write", first), ("sleep", .075), ("append", full[len(first):]), ("await_save", 1)])
     got = []
     message = ctl.run_leaf(Screen(), path, "nano", lambda text: got.append(text) or "saved", .05)
     assert got == [full] and message == "saved"
@@ -606,7 +640,7 @@ def test_unsettled_save_keeps_the_copy(leaf, monkeypatch):
     path = lucy_config.data_dir()/"slow.md"
     lucy_config.write_private(path, "start")
     gate = threading.Event()
-    leaf.plan(steps=[("write", "new"), ("sleep", .3)], pause=0)
+    leaf.plan(steps=[("write", "new"), ("await_save", 1)])
     monkeypatch.setattr(ctl, "SAVE_WAIT", .2)
     message = ctl.run_leaf(Screen(), path, "nano", lambda t: gate.wait(3) and "saved", .05)
     gate.set()
@@ -628,8 +662,7 @@ def test_settings_enter_opens_file_and_equals_inline(leaf):
     for _ in range(4):
         c.tick()
     select(c, "collector.floor_seconds")
-    c.key("\n")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "\n")
     run, = leaf.runs()
     assert run["mode"] == 0o400 and "e edits" in run["text"] and "```yaml" in run["text"] and "floor_seconds: 300" in run["text"]
     c.key("=")
@@ -637,8 +670,7 @@ def test_settings_enter_opens_file_and_equals_inline(leaf):
     c.key("\x1b")
     text = lucy_settings.file_text("lucytop.yaml")
     leaf.plan(writes=[text.replace("floor_seconds: 300", "floor_seconds: 120", 1)])
-    c.key("e")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "e")
     assert c.message[0].startswith("saved v1 · lucytop.yaml") and not c.message[1]
     assert lucy_config.get("collector.floor_seconds") == 120
     assert not (lucy_config.data_dir()/"config_edit"/"lucytop.yaml").exists()
@@ -651,14 +683,12 @@ def test_file_view_bad_yaml_is_red_and_copy_kept(leaf):
     c.key("F")
     c.sel = c.files().index("lucytop.yaml")
     leaf.plan(writes=["intervals: [unclosed"])
-    c.key("e")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "e")
     path = lucy_config.data_dir()/"config_edit"/"lucytop.yaml"
     assert c.message[1] and "YAML" in c.message[0] and f"unsaved copy kept in {path}" in c.message[0]
     assert path.exists() and overrides() is None
     leaf.plan(writes=[lucy_settings.file_text("lucytop.yaml").replace("tmux_socket:", "tmux_socket: evil #", 1)])
-    c.key("e")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "e")
     assert c.message[1] and "paths.tmux_socket" in c.message[0] and overrides() is None
 
 
@@ -671,8 +701,7 @@ def test_versions_enter_views_in_leaf_r_restores(leaf):
     c.key("v")
     c.tick()
     c.key("j")
-    c.key("\n")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "\n")
     assert leaf.runs()[0]["text"] == base+" more" and leaf.runs()[0]["mode"] == 0o400
     assert c.versions is not None
     c.key("r")
@@ -697,14 +726,12 @@ def test_no_split_window_called(leaf):
     c = prompts_pane()
     tmux = c.tmux
     for key in ("\n", "e"):
-        c.key(key)
-        c.run_leaf_job(Screen())
+        leaf_key(c, key)
     s = ctl.Control("settings", pool=Inline(), tmux=tmux)
     for _ in range(4):
         s.tick()
     for key in ("\n", "e"):
-        s.key(key)
-        s.run_leaf_job(Screen())
+        leaf_key(s, key)
     assert len(leaf.runs()) == 4 and tmux.calls == []
     assert not hasattr(ctl, "open_leaf") and not hasattr(ctl, "pane_state")
 
@@ -928,8 +955,7 @@ def test_enter_draft_opens_diff_in_leaf(leaf):
     d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
     c = meta_pane(leaf=True)
     pick(c, "draft")
-    c.key("\n")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "\n")
     run, = leaf.runs()
     assert run["mode"] == 0o400
     assert "say more" in run["text"] and run["text"].count("```diff") == 1 and "+MORE." in run["text"]
@@ -937,8 +963,7 @@ def test_enter_draft_opens_diff_in_leaf(leaf):
     assert f"\n-{last}\n\\ No newline at end of file\n+{last}\n+MORE.\n\\ No newline at end of file\n" in run["text"]
     assert not os.path.exists(run["argv"][-1])
     pick(c, "meta", lambda item: item[1] == "meta_prompter")
-    c.key("\n")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "\n")
     assert leaf.runs()[1]["mode"] == 0o400 and leaf.runs()[1]["text"] == lucy_config.prompt_layers("meta_prompter")["effective"]
     assert lucy_drafts.load(d.id).text == d.text
 
@@ -984,23 +1009,20 @@ def test_edit_draft_revalidates(leaf):
     leaf.plan(writes=["no placeholders here"])
     c = meta_pane(leaf=True)
     pick(c, "draft")
-    c.key("e")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "e")
     path = leaf.runs()[0]["argv"][-1]
     assert leaf.runs()[0]["text"] == d.text and leaf.runs()[0]["mode"] == 0o600
     assert c.message[1] and "placeholders" in c.message[0] and f"unsaved copy kept in {path}" in c.message[0]
     assert lucy_drafts.load(d.id).text == d.text
     leaf.plan(writes=[base_text()+"\nREVISED."])
-    c.key("e")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "e")
     again = lucy_drafts.load(d.id)
     assert again.text == base_text()+"\nREVISED." and again.base_hash == d.base_hash and again.why == d.why
     assert not c.message[1] and d.id in c.message[0]
     # e on a meta prompt: Context & Prompts' edit path (saves through lucy_settings).
     leaf.plan(writes=[lucy_config.prompt_layers("meta_prompter")["base"]+"\nTUNED."])
     pick(c, "meta", lambda item: item[1] == "meta_prompter")
-    c.key("e")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "e")
     assert lucy_config.prompt_layers("meta_prompter")["yours"].endswith("TUNED.")
 
 
@@ -1074,12 +1096,20 @@ def test_enter_not_sent_is_not_retyped():
     assert c.buf == ""
 
 
+def later(seconds, fn, *args):
+    """fn(*args) with lucy_drafts reading a clock `seconds` ahead (a fake clock in place of a real sleep)."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    clock = SimpleNamespace(time=lambda: time.time()+seconds, localtime=time.localtime, strftime=time.strftime)
+    with patch.object(lucy_drafts, "time", clock):
+        return fn(*args)
+
+
 def test_selection_follows_the_draft_not_the_row():
     a = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nAAA.", "first idea")
     c = meta_pane()
     pick(c, "draft", lambda item: item[1].id == a.id)
-    time.sleep(1.05)   # ids and created order by the second
-    b = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nBBB.", "second idea")
+    b = later(1.05, lucy_drafts.create, "prompt", "lazy_agent", base_text()+"\nBBB.", "second idea")   # ids and created order by the second
     c.need = True; c.tick(); c.tick()
     assert [i[1].id for i in c.items() if i[0] == "draft"] == [b.id, a.id]   # B is now first
     assert c.item()[1].id == a.id
@@ -1179,8 +1209,7 @@ def test_context_lists_summary_spec(leaf):
     assert c.names[-1] == SPEC_DOC and c.names[:-1] == sorted(c.names[:-1])
     assert lucy_settings.doc_kind(SPEC_DOC) == "spec" and lucy_settings.doc_kind("lazy_agent") == "prompt"
     assert c.layers[SPEC_DOC]["base"] == lucy_summary.SPEC.read_text() and c.layers[SPEC_DOC]["yours"] is None
-    c.key("\n")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "\n")
     run, = leaf.runs()
     assert run["mode"] == 0o400 and "```yaml" in run["text"] and "sections:" in run["text"]
 
@@ -1188,8 +1217,7 @@ def test_context_lists_summary_spec(leaf):
 def test_spec_edit_saves_through_save_spec(leaf):
     leaf.plan(writes=[spec_variant(7)])
     c = prompts_pane(SPEC_DOC)
-    c.key("e")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "e")
     run, = leaf.runs()
     assert run["argv"][-1].endswith(".yaml") and run["text"] == lucy_summary.SPEC.read_text()
     assert lucy_summary.spec_path().read_text() == spec_variant(7)
@@ -1201,8 +1229,7 @@ def test_spec_save_invalid_keeps_file(leaf):
     bad = spec_variant(7).replace("jobs: [hardware]", "jobs: [nosuchjob]", 1)
     leaf.plan(writes=[bad])
     c = prompts_pane(SPEC_DOC)
-    c.key("e")
-    c.run_leaf_job(Screen())
+    leaf_key(c, "e")
     assert "unknown job nosuchjob" in c.message[0] and c.message[1] and ctl.KEPT in c.message[0]
     assert lucy_summary.spec_path().read_text() == spec_variant(7)
     assert len(lucy_settings.doc_versions(SPEC_DOC)) == 1
@@ -1330,7 +1357,7 @@ def test_services_selection_marks_each_row(monkeypatch):
         marked = [t for t, s in c.render(40, 69) if t.startswith("▶ ")]
         assert len(marked) == 1
         assert marked[0][2:].startswith({"collector": "Collector", "summary": "Summary", "store": "Store", "access": "Claude Code access",
-                                         "install": "Install"}[label])
+                                         "journal": "Journal", "bus": "Event bus", "install": "Install"}[label])
 
 
 def test_install_row_shows_versions(monkeypatch):
@@ -1472,3 +1499,125 @@ def test_turn_off_sets_the_marker_when_removed(monkeypatch):
     import lucytop.plane.service as lucy_service
     monkeypatch.setattr(lucy_service, "remove", lambda *a, **k: "Removed x")
     assert ctl._turn_off() == "Removed x" and lucy_service.disabled()
+
+
+import lucytop.plane.bus as lucy_bus
+import lucytop.plane.journal as lucy_journal
+
+
+def quiet_bus(monkeypatch, status=None):
+    monkeypatch.setattr(lucy_bus, "status", lambda wait=None: status or {"up": False, "reason": "no bus server answers on x"})
+
+
+def test_services_rows_journal_and_bus(monkeypatch):
+    quiet_bus(monkeypatch, {"up": True, "pid": 77, "clients": 3, "last_id": 412, "started": time.time()-9})
+    with lucy_store.connect() as db, db:
+        lucy_journal.record_now(db, "lazy", "request", "is docker running")
+        lucy_journal.record_now(db, "lazy", "reply", "yes")
+        lucy_journal.record_now(db, "dashboard", "action", "opened F4")
+    c = services_pane(monkeypatch)
+    lines = [t for t, s in c.render(40, 140)]
+    text = "\n".join(lines)
+    journal = next(l for l in lines if "Journal" in l)
+    assert "on" in journal and "lazy 2" in journal and "dashboard 1" in journal and "open" in journal and "last" in journal
+    assert "Event bus  up · pid 77 · 3 subscribers · last #412" in text
+    assert text.index("Claude Code access") < text.index("Journal") < text.index("Event bus") < text.index("Install")
+    assert ctl.MANAGED[-3:] == ("journal", "bus", "install")
+
+
+def test_journal_row_off_and_empty():
+    assert ctl.journal_line({"journal": {"enabled": False, "counts": {}, "open": 0, "last": None}}, 100, now=100.0) == "Journal    off · no entries in 24 h"
+    assert ctl.journal_line({}, 80) == "Journal    checking…"
+
+
+def test_journal_toggle_confirms(monkeypatch):
+    calls = []
+    monkeypatch.setattr(lucy_settings, "set_value", lambda key, value: calls.append((key, value)) or {"key": key, "value": value})
+    quiet_bus(monkeypatch)
+    c = services_pane(monkeypatch)
+    c.row = ctl.MANAGED.index("journal")
+    c.key("o")
+    assert c.confirm[0].startswith("⚠ Stop recording the journal?") and lucy_mcp.CONFIRMING.search(c.confirm[0]) and calls == []
+    c.key("n")
+    assert calls == []
+    c.key("o")
+    c.key("y")
+    c.tick()
+    assert calls == [("lucytop.yaml:journal.enabled", False)]
+    c.extra["journal"]["enabled"] = False
+    c.key("o")
+    assert c.confirm[0].startswith("⚠ Start recording the journal?")
+
+
+def test_journal_enter_opens_timeline_view_only(leaf, monkeypatch):
+    quiet_bus(monkeypatch)
+    with lucy_store.connect() as db, db:
+        lucy_journal.record_now(db, "lazy", "request", "is docker running", key="r1", end=True)
+        lucy_journal.record_now(db, "dashboard", "action", "opened F4")
+    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": False, "server": False, "hook": False})
+    monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
+    c = ctl.Control("services", pool=Inline())
+    for _ in range(4):
+        c.tick()
+    c.row = ctl.MANAGED.index("journal")
+    c.key("\n")
+    c.tick()
+    assert c.leaf_job is not None
+    c.run_leaf_job(Screen())
+    run, = leaf.runs()
+    assert run["mode"] == 0o400 and "── episode" in run["text"] and "is docker running" in run["text"]
+
+
+def test_bus_enter_opens_events_view_only(leaf, monkeypatch):
+    quiet_bus(monkeypatch)
+    with lucy_store.connect() as db:
+        lucy_store.publish(db, "demo.topic", "tester", {"n": 1})
+    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": False, "server": False, "hook": False})
+    monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
+    c = ctl.Control("services", pool=Inline())
+    for _ in range(4):
+        c.tick()
+    c.row = ctl.MANAGED.index("bus")
+    c.key("\n")
+    c.tick()
+    c.run_leaf_job(Screen())
+    run, = leaf.runs()
+    assert run["mode"] == 0o400 and "demo.topic tester" in run["text"] and run["text"].count("#") >= 1
+
+
+def test_enter_without_leaf_says_so(monkeypatch):
+    quiet_bus(monkeypatch)
+    c = services_pane(monkeypatch)
+    c.row = ctl.MANAGED.index("bus")
+    c.key("\n")
+    c.tick()
+    assert c.leaf_job is None and "leaf" in c.message[0]
+
+
+def test_bus_down_row_says_polling():
+    line = ctl.bus_line({"bus": {"up": False, "reason": "no bus server answers on /x/bus.sock"}}, 200)
+    assert line == "Event bus  down — no bus server answers on /x/bus.sock (subscribers poll the store)"
+    assert ctl.bus_line({}, 80) == "Event bus  checking…"
+
+
+def test_rows_fail_alone(monkeypatch):
+    def boom():
+        raise RuntimeError("store locked")
+    monkeypatch.setattr(ctl, "journal_row", boom)
+    quiet_bus(monkeypatch)
+    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": False, "server": False, "hook": False})
+    rows = ctl.load_rows(True)
+    assert rows["journal"] == {"error": "store locked"} and rows["bus"]["up"] is False
+    assert "Journal    unavailable: store locked" == ctl.journal_line(rows, 100)
+    assert ctl.bus_line(rows, 200).startswith("Event bus  down")
+
+
+def test_leaf_views_are_masked_and_hint_lists_the_rows():
+    secret = "sk-ant-api03-" + "A"*40
+    with lucy_store.connect() as db, db:
+        db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,?,?,?)",
+                   (time.time(), "h", "lazy", "request", "ep "+secret, "ok", None))
+        db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (time.time(), "t. "+secret, "src "+secret, '{"k":"%s"}' % secret))
+    assert secret not in ctl.journal_view() and secret not in ctl.bus_view()
+    assert "t." in ctl.bus_view()
+    assert "Journal" in ctl.HINTS["services"] and "Enter" in ctl.HINTS["services"]

@@ -54,9 +54,9 @@ def surface(file):
 
 def security():
     """The security boundaries as data, so a move can be proven to change none of them."""
-    term, panes, mcp, cfg, secrets, claude, guard = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
-                                                                        "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py",
-                                                                        "lucy_guard.py"))
+    term, panes, mcp, cfg, secrets, claude, cat, guard = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
+                                                                             "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py",
+                                                                             "lucy_tools.py", "lucy_guard.py"))
     tools = sorted(fn.__name__ for fn in mcp.TOOLS)
     return {"CHECKS": {k: list(v) for k, v in term.CHECKS.items()},
             "claude_args": claude.ClaudeCLI().argv("PROMPT", None, cli="CLI"),   # the provider sandbox flags (llm gateway)
@@ -68,6 +68,9 @@ def security():
             "BLOCKED_KEYS": sorted(mcp.BLOCKED_KEYS), "NAMED_KEYS": sorted(mcp.NAMED_KEYS),
             "CONFIRMING": mcp.CONFIRMING.pattern,
             "SECRET_RULES": [p.pattern for p, _ in secrets.SECRET_RULES],
+            "catalog": {t.name: [t.grade, sorted(t.roles)] for t in cat.CATALOG.values()},   # the tool catalog's grades
+            "catalog_deletes": sorted(cat.DELETES),
+            "task_tools": [fn.__name__ for fn in mcp.task_tools((), "r")],
             # the knowledge indexers' never-read list and fixed tools (argv built with placeholder arguments)
             "knowledge.guard": {"NEVER": list(guard.NEVER), "NAME_RULES": guard.NAME_RULES.pattern,
                                 "ROFF_REQUESTS": sorted(guard.ROFF_REQUESTS), "BENIGN_ESCAPES": guard.BENIGN_ESCAPES,
@@ -107,7 +110,9 @@ def run(argv, home, timeout=60, columns=None):
 def collected(timeout=180):
     """Collected test node ids, the file part normalised to its module name (tests/x/test_a.py -> test_a)."""
     got = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "tests"],
-                         cwd=REPO, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+                         cwd=REPO, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
+                         env={**{k: v for k, v in os.environ.items() if not k.startswith("PYTEST_XDIST")},
+                              "LUCYTOP_FULL_TESTS": "1"})   # every test, slow ones too, even from an xdist worker
     ids = set()
     for line in got.stdout.splitlines():
         if "::" in line and line.startswith("tests/"):

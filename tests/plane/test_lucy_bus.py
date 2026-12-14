@@ -4,6 +4,7 @@ import stat
 import threading
 import time
 from concurrent.futures import Future
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +16,7 @@ import lucytop.plane.store as lucy_store
 @pytest.fixture(autouse=True)
 def fast(settings):
     settings(**{"bus.poll_seconds": .05, "bus.reconnect_seconds": .2, "bus.hello_seconds": 1.0})
+    lucy_store.open_db().close()   # the server never makes the data folder: the collector's store is already there
     return settings
 
 
@@ -81,6 +83,8 @@ def lines_until_eof(s, timeout=3):
         data += chunk
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_server_delivers_matching_live(server):
     pub("warmup")
     sink = Sink(["settings.*"])
@@ -123,9 +127,10 @@ def test_subscriber_falls_back_and_resumes():
     assert not bus.status()["up"]
     d = pub("t.d")
     assert until(lambda: sink.ids() == [a, b, c, d])
-    time.sleep(.3)
+    e = pub("t.e")   # delivered in order: once e is in, nothing before it can still arrive twice
+    assert until(lambda: sink.ids()[-1:] == [e])
     sink.close()
-    assert sink.ids() == [a, b, c, d]
+    assert sink.ids() == [a, b, c, d, e]
 
 
 @pytest.mark.parametrize("live", [False, True])
@@ -138,16 +143,19 @@ def test_gap_marker_when_after_is_pruned(live, request):
         request.getfixturevalue("server")
     sink = Sink(["t.*"], after=ids[0])
     assert until(lambda: len(sink.got) >= 3)
-    time.sleep(.2)
+    end = pub("t.end")   # delivered in order: once it is in, no second gap marker or repeat can still arrive
+    assert until(lambda: sink.ids()[-1:] == [end])
     sink.close()
-    gap, *rest = sink.got
+    gap, *rest = sink.got[:-1]
     assert gap["topic"] == "bus.gap" and gap["payload"] == {"after": ids[0], "oldest": ids[3]}
     assert [e["id"] for e in rest] == ids[3:] and [e["topic"] for e in sink.got].count("bus.gap") == 1
 
 
 def test_stale_socket_replaced_live_one_kept():
     path = bus.socket_path()
-    path.write_text("left over")
+    stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    stale.bind(str(path))
+    stale.close()   # left behind by a server that died: a socket nobody answers on
     first = bus.Server()
     assert first.start() and stat.S_ISSOCK(path.stat().st_mode)
     second = bus.Server()
@@ -210,12 +218,16 @@ def test_socket_mode_0600(server):
     assert st["up"] and st["pid"] > 0 and "last_id" in st and "started" in st
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_status_down_is_bounded():
     t0 = time.monotonic()
     assert bus.status()["up"] is False and "reason" in bus.status()
     assert time.monotonic()-t0 < 1.0
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_mcp_events_tool_bounded(monkeypatch, settings):
     import lucytop.lucy.mcp as lucy_mcp
     a = pub("settings.changed", {"key": "ui.x"}, "control")
@@ -299,6 +311,8 @@ def test_control_meta_refreshes_on_follower(monkeypatch):
     c.close()
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_max_clients_and_silent_hello_closed(server, settings):
     settings(**{"bus.max_clients": 1, "bus.hello_seconds": .3})
     first = raw({"topics": ["*"], "after": None})
@@ -314,6 +328,8 @@ def test_max_clients_and_silent_hello_closed(server, settings):
     assert lines_until_eof(quiet)[1] and time.monotonic()-t0 < 2   # no hello within hello_seconds
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_follower_drains_without_blocking_and_cli(server, capsys):
     import argparse
     import io
@@ -340,3 +356,161 @@ def test_follower_drains_without_blocking_and_cli(server, capsys):
     out = io.StringIO()
     assert bus.run_cli(argparse.Namespace(bus=["status"]), out) == 1 and out.getvalue().startswith("bus down:")
     assert bus.run_cli(argparse.Namespace(bus=["nope"]), io.StringIO()) == 2
+
+
+def test_store_unopenable_no_spin_and_subscribers_poll(monkeypatch):
+    calls = []
+    real = lucy_store.open_db
+
+    def failing(file=None, create=True):
+        if threading.current_thread().name == "lucytop-bus":
+            calls.append(1)
+            raise PermissionError("no store")
+        return real(file, create)
+    monkeypatch.setattr(lucy_store, "open_db", failing)
+    s = bus.Server()
+    assert s.start()
+    sink = Sink(["t.*"])
+    began = time.monotonic()
+    assert until(lambda: len(calls) >= 3)   # it keeps trying (each poll_seconds), never in a busy loop
+    assert len(calls) <= (time.monotonic()-began)/.05+3
+    a = pub("t.fallback")
+    assert until(lambda: sink.ids() == [a], .05*4+.5)
+    assert bus.status()["up"]   # status hellos are still answered
+    sink.close()
+    s.stop()
+
+
+def test_store_unopenable_server_loop_waits(monkeypatch):
+    """With no store, each pass of the server loop waits up to poll_seconds: passes are bounded, not a busy loop."""
+    import selectors
+    passes = []
+
+    class Counting(selectors.DefaultSelector):
+        def select(self, timeout=None):
+            if threading.current_thread().name == "lucytop-bus":
+                passes.append(timeout)
+            return super().select(timeout)
+    monkeypatch.setattr(bus.selectors, "DefaultSelector", Counting)
+    monkeypatch.setattr(lucy_store, "open_db", lambda file=None, create=True: (_ for _ in ()).throw(PermissionError("no")))
+    s = bus.Server()
+    began = time.monotonic()
+    assert s.start()
+    assert until(lambda: len(passes) >= 3)
+    s.stop()
+    took = time.monotonic()-began
+    assert 3 <= len(passes) <= took/.05+5, (len(passes), took)
+
+
+def test_server_never_makes_the_data_folder():
+    import shutil
+    folder = lucy_store.path().parent
+    shutil.rmtree(folder)
+    tries, real = [], lucy_store.open_db
+
+    def counted(*a, **k):
+        if threading.current_thread().name == "lucytop-bus":
+            tries.append(1)
+        return real(*a, **k)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(lucy_store, "open_db", counted)
+        s = bus.Server()
+        assert s.start()
+        assert until(lambda: len(tries) >= 3)   # several open tries, each one free to make the folder
+        s.stop()
+    assert not folder.exists()
+
+
+def test_socket_folder_not_private_refused():
+    path = bus.socket_path()
+    path.parent.chmod(0o755)
+    try:
+        s = bus.Server()
+        assert s.start() is False and "not private" in s.error
+        assert not path.exists()
+    finally:
+        path.parent.chmod(0o700)
+
+
+def test_regular_file_at_socket_path_kept():
+    path = bus.socket_path()
+    path.write_text("mine")
+    s = bus.Server()
+    assert s.start() is False and "not a socket" in s.error
+    assert path.read_text() == "mine"
+
+
+def long_path(tmp_path):
+    deep = tmp_path/("d"*60)/("e"*60)
+    deep.mkdir(parents=True, mode=0o700)
+    return deep/"bus.sock"
+
+
+def test_short_path_binds_where_asked(tmp_path):
+    s = bus.Server()
+    assert s.start() and s.path == bus.socket_path() and s.pointer is None
+    assert not bus.pointer(bus.socket_path()).exists()
+    s.stop()
+
+
+@pytest.fixture
+def run():
+    import shutil
+    import tempfile
+    folder = Path(tempfile.mkdtemp(prefix="lt-run-"))   # short, like a per-user $TMPDIR
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_long_path_binds_in_private_fallback_and_clients_find_it(tmp_path, monkeypatch, capfd, run):
+    want = long_path(tmp_path)
+    monkeypatch.setattr(bus, "socket_path", lambda: want)
+    monkeypatch.setenv("XDG_RUNTIME_DIR" if bus.sys.platform.startswith("linux") else "TMPDIR", str(run))
+    assert not bus.fits(want)
+    s = bus.Server()
+    assert s.start(), s.error
+    assert s.path.parent.parent == run and stat.S_ISSOCK(s.path.lstat().st_mode)
+    assert stat.S_IMODE(s.path.parent.stat().st_mode) == 0o700 and stat.S_IMODE(s.path.lstat().st_mode) == 0o600
+    note = bus.pointer(want)
+    assert note.read_text() == str(s.path) and stat.S_IMODE(note.stat().st_mode) == 0o600
+    assert "bus socket path too long" in capfd.readouterr().err
+    assert bus.client_path(want) == s.path and bus.status()["up"]
+    sink = Sink(["t.*"])
+    assert until(lambda: bus.status()["clients"] == 1)
+    a = pub("t.long")
+    assert until(lambda: sink.ids() == [a])
+    sink.close()
+    s.stop()
+    assert not s.path.exists() and not note.exists()
+
+
+def test_long_path_fallback_not_private_refused_and_polls(tmp_path, monkeypatch, run):
+    want = long_path(tmp_path)
+    monkeypatch.setattr(bus, "socket_path", lambda: want)
+    monkeypatch.setenv("XDG_RUNTIME_DIR" if bus.sys.platform.startswith("linux") else "TMPDIR", str(run))
+    folder, _ = bus.fallback_dir(want)
+    folder.chmod(0o755)
+    s = bus.Server()
+    assert s.start() is False and "not private" in s.error and not (folder/"bus.sock").exists()
+    assert bus.client_path(want) is None and not bus.status()["up"]
+    sink = Sink(["t.*"], after=0)   # from the start: a poller's first read would otherwise race the publish
+    a = pub("t.polled")
+    assert until(lambda: sink.ids() == [a])
+    sink.close()
+
+
+def test_long_path_fallback_never_shared_tmp(tmp_path, monkeypatch):
+    want = long_path(tmp_path)
+    monkeypatch.setattr(bus, "socket_path", lambda: want)
+    monkeypatch.setenv("XDG_RUNTIME_DIR" if bus.sys.platform.startswith("linux") else "TMPDIR", "/tmp")
+    s = bus.Server()
+    assert s.start() is False and "shared" in s.error
+
+
+def test_client_ignores_pointer_to_folder_not_private(tmp_path, monkeypatch):
+    want = long_path(tmp_path)
+    other = tmp_path/"open"
+    other.mkdir(mode=0o755)
+    other.chmod(0o755)
+    bus.pointer(want).write_text(str(other/"bus.sock"))
+    assert bus.client_path(want) is None

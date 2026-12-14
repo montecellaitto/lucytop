@@ -134,6 +134,10 @@ def publish(panel,**fields):
         data={}
     elif "PID" in fields or "container" in fields:
         data["identity"]=identity(fields)
+    if panel!="Cleared":
+        import lucytop.plane.journal as lucy_journal
+        who=fields.get("Name") or fields.get("name") or data.get("identity")
+        lucy_journal.action(panel,f"selected {who}" if who else "selected")
     try:
         sp.run(["tmux","set-option","-t","main","@lazy_context",json.dumps(data)[:lucy_config.get("limits.lazy_context")]],
                timeout=.5,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
@@ -188,6 +192,10 @@ def proposal(text):
     return "Review",text
 
 
+LOG_KINDS={"Plan":"finding","Check":"command","Result":"output","Finding":"finding","Local draft":"reply",
+           "Claude":"error","Timeout":"error","Retry":"error","Cancelled":"action"}   # Session.log kinds the journal records
+
+
 class Session:
     def __init__(self,folder):
         self.folder=Path(folder)
@@ -213,6 +221,8 @@ class Session:
     def log(self,kind,text):
         if kind in ("Plan","Finding","Check","Result","Retry","Cancelled","Timeout","Context"):
             self.trace.workflow.append((kind,catalog.sample(str(text),400)))
+        if kind in LOG_KINDS:
+            catalog.note(self.trace.rid,LOG_KINDS[kind],clean(text)[:lucy_config.get("limits.log_line")])
         self.entry+=1
         line=f"{self.entry:03d} {time.strftime('%H:%M:%S')}  {kind}  {clean(text)[:lucy_config.get('limits.log_line')]}"
         self.events.append(line)
@@ -536,7 +546,7 @@ def classify(line,folder,turns,trace):
         payload["previous_turn"]=turns[-1]
     encoded=json.dumps(payload)
     trace.begin("classify",len(encoded.encode())+len(INTENT.encode()))
-    result=lucy_llm.call("lazy_classify",INTENT,encoded,model=os.getenv("LAZY_CLASSIFY_MODEL") or None,cwd=folder,source="lazy")
+    result=lucy_llm.call("lazy_classify",INTENT,encoded,model=os.getenv("LAZY_CLASSIFY_MODEL") or None,cwd=folder,source="lazy",task=trace.rid)
     if result.outcome=="failed":
         raise sp.CalledProcessError(1,"lazy_classify",stderr=result.error)
     if result.outcome=="timeout":
@@ -645,14 +655,10 @@ def helper(args):
         try:
             print(lazy_optimize.operate(args[1:],folder))
         except BlockingIOError:
-            print("Another optimization is running.")
+            print("Another optimization is being queued or applied. Try again in a moment.")
             return 1
-        except sp.CalledProcessError as exc:
-            print(f"Claude exited with status {exc.returncode}. No changes applied.")
-            return 1
-        except (OSError,ValueError,sp.TimeoutExpired,baseline.sqlite3.Error) as exc:
-            print(exc if str(exc).startswith("Optimization unavailable") else
-                  f"Optimization unavailable {exc if not isinstance(exc,sp.TimeoutExpired) else 'Claude timed out'}")
+        except (OSError,ValueError,baseline.sqlite3.Error) as exc:
+            print(exc if str(exc).startswith("Optimization unavailable") else f"Optimization unavailable: {exc}")
             return 1
         return 0
     if args[0]=="--catalog":
@@ -680,6 +686,11 @@ def helper(args):
             try:
                 trace.publish(folder)
             except OSError:
+                pass
+            try:
+                import lucytop.plane.journal as lucy_journal
+                lucy_journal.flush(lucy_config.get("journal.flush_wait"))
+            except Exception:
                 pass
 
 

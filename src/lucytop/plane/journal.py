@@ -15,18 +15,18 @@ from pathlib import Path
 import lucytop.core.config as lucy_config
 import lucytop.plane.store as lucy_store
 
-SOURCES = ("dashboard", "lazy", "lucy-claude", "collector", "user", "control", "claude-code")
+SOURCES = ("dashboard", "lazy", "lucy-claude", "collector", "user", "control", "claude-code", "task")
 KINDS = ("action", "command", "output", "request", "reply", "finding", "approval", "error", "setting")
 
 _cv = threading.Condition()
-_queue = deque()      # (file, home, write, source): write(db) runs inside the writer's batch transaction
+_queue = deque()      # (file, home, write, source, folder existed): write(db) runs inside the writer's batch transaction
 _inflight = 0         # items the writer has taken and not yet committed; they count toward journal.queue_max
-_dropped = {}         # store file -> [entries dropped, source of the newest dropped entry]
+_dropped = {}         # store file -> [entries dropped, source of the newest dropped entry, newest error text | None]
 _last = {}            # (store file, source) -> (kind, text, time) of the newest entry, for dedupe
 _writer = None
 _indexed = set()
 _atexit = []
-_reported = set()   # error texts already logged
+last_error = None   # masked text of the newest error that dropped an entry (never printed: panes are curses)
 
 
 def _num(key):
@@ -69,7 +69,7 @@ def _ensure_index(db):
 def _episode(db, source, key, host, at):
     """The open episode this entry joins, or a new one (inserted)."""
     if key is not None:
-        prefix = f"{source}|{key}|"
+        prefix = f"{source}|{lucy_store.mask_text(str(key))[0].replace('|', '/')[:100]}|"
         row = db.execute("SELECT id FROM episodes WHERE ended IS NULL AND substr(id,1,?)=? ORDER BY started DESC LIMIT 1",
                          (len(prefix), prefix)).fetchone()
     else:
@@ -134,15 +134,28 @@ def record(source, kind, text, *, key=None, end=False, refs=None, host=None, at=
     _enqueue(file, lambda db: _write(db, source, kind, text, refs, key, end, host, at), source)
 
 
+def action(view, text, target=None, ok=True):
+    """One dashboard entry "<view>: <text>" on the queue: an action, or an error when it failed. Held to Lazy's catalog
+    rule: text it would blank (SENSITIVE) is stored as its omit marker, and so is such a target value. Never raises."""
+    try:
+        import lucytop.lazy.catalog as lazy_catalog
+        held = lambda value: lazy_catalog.OMIT if lazy_catalog.SENSITIVE.search(str(value)) else value
+        target = {k: held(v) for k, v in target.items()} if target else None
+        record("dashboard", "action" if ok else "error", f"{view}: {held(str(text))}", refs={"target": target} if target else None)
+    except Exception:
+        pass
+
+
 def later(write):
     """Queue a small write(db) for the background writer (llm_calls accounting); same queue and bounds as record."""
     _enqueue(lucy_store.path(), write, None)
 
 
-def _drop(file, source):
-    got = _dropped.setdefault(file, [0, None])
+def _drop(file, source, why=None):
+    got = _dropped.setdefault(file, [0, None, None])
     got[0] += 1
     got[1] = source or got[1]
+    got[2] = why or got[2]
 
 
 def _enqueue(file, write, source):
@@ -155,7 +168,7 @@ def _enqueue(file, write, source):
         if len(_queue)+_inflight >= most:   # every slot is in the writer's batch
             _drop(file, source)
             return
-        _queue.append((file, Path.home(), write, source))
+        _queue.append((file, Path.home(), write, source, file.parent.is_dir()))
         if _writer is None or not _writer.is_alive():
             _writer = threading.Thread(target=_run, name="lucy-journal", daemon=True)
             _writer.start()
@@ -169,13 +182,19 @@ def _busy(exc):
 
 
 def _lost(file, source, exc):
-    """Count one item that cannot be written (it lands in the next "N entries dropped" row); each error logged once."""
+    """Count one item that cannot be written (it lands in the next "N entries dropped" row, with the newest reason).
+    Nothing is printed: the writer runs inside curses panes and the Lazy relay."""
+    global last_error
     with _cv:
-        _drop(file, source)
-    text = lucy_store.mask(str(exc) or type(exc).__name__)
-    if text not in _reported:
-        _reported.add(text)
-        print(f"journal: an entry could not be written and was dropped: {text}", file=sys.stderr)
+        last_error = lucy_store.mask_text(str(exc) or type(exc).__name__)[0][:200]
+        _drop(file, source, last_error)
+
+
+def _gone(items):
+    """The data folder these entries were recorded for no longer exists: drop them, counted, without a word."""
+    with _cv:
+        for item in items:
+            _drop(item[0], item[3])
 
 
 def _batch(db, items):
@@ -198,15 +217,16 @@ def _batch(db, items):
                     raise
                 _lost(item[0], item[3], one)
     with _cv:
-        n, source = _dropped.pop(items[0][0], [0, None])
+        n, source, why = _dropped.pop(items[0][0], [0, None, None])
     if n:
         try:
             with db:
-                _write(db, source or "collector", "error", f"journal: {n} entries dropped", None, None, False,
-                       lucy_store.local_host(), time.time())
+                why = f" ({why})" if why else ""
+                _write(db, source or "collector", "error", _clean(f"journal: {n} entries dropped{why}", None)[0], None,
+                       None, False, lucy_store.local_host(), time.time())
         except sqlite3.Error:
             with _cv:
-                _dropped.setdefault(items[0][0], [0, source])[0] += n
+                _dropped.setdefault(items[0][0], [0, source, None])[0] += n
 
 
 def _run():
@@ -222,24 +242,41 @@ def _run():
             while _queue and _queue[0][0] == items[0][0] and len(items) < 200:
                 items.append(_queue.popleft())
             _inflight = len(items)
-        file, home = items[0][0], items[0][1]
-        while True:
-            if not Path(home).is_dir():   # the HOME it was recorded under is gone (a finished test): never recreate it
-                break
-            try:
-                with closing(lucy_store.open_db(file)) as db:
-                    _batch(db, items)
-                break
-            except Exception as exc:
-                if _busy(exc):
-                    time.sleep(_num("collector.busy_timeout_ms")/1000)
-                    continue
-                for item in items:
+        try:
+            _take(items)
+        except Exception as exc:   # anything unexpected drops this batch, counted; the writer lives on
+            for item in items:
+                try:
                     _lost(item[0], item[3], exc)
-                break
-        with _cv:
-            _inflight = 0
-            _cv.notify_all()
+                except Exception:
+                    pass
+        finally:
+            with _cv:
+                _inflight = 0
+                _cv.notify_all()
+
+
+def _take(items):
+    """One batch: retried while the store is busy (each try bounded by its busy timeout), else written or dropped."""
+    file, home = items[0][0], items[0][1]
+    while True:
+        if not Path(home).is_dir():   # the HOME it was recorded under is gone (a finished test): never recreate it
+            _gone(items)
+            break
+        try:
+            with closing(lucy_store.open_db(file, create=not items[0][4])) as db:   # a folder that existed is never remade
+                _batch(db, items)
+            break
+        except FileNotFoundError:
+            _gone(items)
+            break
+        except Exception as exc:
+            if _busy(exc):
+                time.sleep(_num("collector.busy_timeout_ms")/1000)
+                continue
+            for item in items:
+                _lost(item[0], item[3], exc)
+            break
 
 
 def flush(wait):
@@ -256,10 +293,12 @@ def flush(wait):
 
 def reset():
     """Forget queued entries, drop counts and dedupe state (tests, between scratch homes)."""
+    global last_error
     with _cv:
         _queue.clear()
         _dropped.clear()
         _last.clear()
+        last_error = None
 
 
 def sweep(db, now):

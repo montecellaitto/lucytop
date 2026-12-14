@@ -1,17 +1,21 @@
-"""Serial Claude summaries (the Live summary panel) of the events received by the F7 Logs pane."""
+"""The Live summary panel of the F7 Logs pane: the pane publishes its new lines as logs.batch events and shows the
+log_summary task's newest result (the task runner makes the model call; this pane never does)."""
 from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass, field as datafield
 import json
-from pathlib import Path
-import sqlite3
-import tempfile
+import threading
 import time
 
 import lucytop.core.config as lucy_config
-import lucytop.llm.gateway as lucy_llm
 from lucytop.lazy.catalog import sample
 
 PROMPT = lucy_config.prompt("log_summary")
+TASK = "log_summary"
+RUNNER_OFF = "Live summary off — the task runner isn't running"
+PAUSED = "paused (F12)"
+STATES = ("START", "STOP", "CHANGE", "RETRY", "FAIL", "RECOVER", "INFO")
 
 
 def evidence_label(refs):
@@ -110,22 +114,75 @@ def attention(history):
 RAW_KEEP = lucy_config.get("limits.log_lines_kept")
 
 
+def ago(seconds):
+    seconds = max(0, int(seconds))
+    return f"{seconds}s" if seconds < 60 else f"{seconds//60}m" if seconds < 3600 else f"{seconds//3600}h" if seconds < 86400 \
+        else f"{seconds//86400}d"
+
+
+def entries(body, ids, label):
+    """The result's entries whose evidence lies in ids (this pane's lines), grouped by their text; warnings for the rest."""
+    found, errors = {}, []
+    for index, entry in enumerate(body.get("entries") or [], 1):
+        try:
+            if not isinstance(entry, dict):
+                raise ValueError("expected an object")
+            kind = entry["kind"]
+            if kind not in ("event", "anomaly"):
+                raise ValueError("kind must be event or anomaly")
+            component = field(entry["component"], 100, "component")
+            state = entry["state"]
+            if state not in STATES:
+                raise ValueError("unsupported state " + ascii(state)[:48])
+            refs = entry["evidence"]
+            if not isinstance(refs, list) or not refs or not all(type(i) is int and i in ids for i in refs):
+                raise ValueError(f"evidence must list integer IDs in {label}")
+            message = field(entry["text"], 600, "text")
+            extra = []
+            for name, limit in (("description", 160), ("details", 180)):
+                value = field(entry[name], limit, name) if name in entry else ""
+                extra.append("" if value == message else value)
+            found.setdefault((kind, component, state, message, *extra), set()).update(refs)
+        except (ValueError, KeyError) as exc:
+            reason = f"missing {exc.args[0]}" if isinstance(exc, KeyError) else str(exc)
+            errors.append(f"Entry {index} (batch {label}) skipped: {reason}")
+    return found, errors
+
+
+def overview_text(value):
+    try:
+        field(value, 1200, "overview")
+        return "\n".join(field(line, 1200, "overview") if line.strip() else "" for line in value.strip().splitlines())[:1200]
+    except ValueError:
+        return "No valid overview supplied for this batch."
+
+
 class Summaries:
+    """The pane side. add() and the attributes the UI reads live on the UI thread; tick() hands the store work (sync:
+    publish a batch, read the runner, pause and the newest result) to one worker thread and applies what it found on a
+    later tick, so the pane never waits on the store."""
+
     def __init__(self):
-        self.folder = tempfile.TemporaryDirectory(prefix="lucytop-log-summary-")
-        self.db = sqlite3.connect(Path(self.folder.name)/"pending.db")
-        self.db.execute("CREATE TABLE pending(id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT)")
         self.enabled = True
         self.last_id = 0
         self.overview = "Waiting for the first summary."
-        self.pending = 0
-        self.child = None
+        self.result_at = None
         self.history = deque(maxlen=240)
         self.raw = OrderedDict()  # log id -> raw line, the newest RAW_KEEP lines
         self.previous = None
         self.status = "Collecting"
-        self.ready = time.monotonic()+5
-        self.failures = 0
+        self.lock = threading.Lock()
+        self.queue = deque(maxlen=RAW_KEEP)   # (id, line) not published yet
+        self.sent = {}           # logs.batch event id -> the line ids it carried (worker thread only)
+        self.sent_at = float("-inf")
+        self.seen = None         # the newest result's run already applied
+        self.pool = ThreadPoolExecutor(1, thread_name_prefix="lucytop-log-summary")
+        self.job = None
+        self.next_sync = 0
+
+    @property
+    def pending(self):
+        return len(self.queue)
 
     def add(self, lines):
         records = []
@@ -138,133 +195,157 @@ class Summaries:
                 if self.enabled:
                     records.append((self.last_id, sample(line, 4096)))
         if records:
-            with self.db:
-                self.db.executemany("INSERT INTO pending(id,message) VALUES(?,?)", records)
-            self.pending += len(records)
+            with self.lock:
+                self.queue.extend(records)
 
     def toggle(self):
         self.enabled = not self.enabled
         if self.enabled:
-            self.ready = time.monotonic() + 5
             self.status = "Collecting"
             return
-        self.stop_child()
-        with self.db:
-            self.db.execute("DELETE FROM pending")
-        self.pending = self.failures = 0
+        with self.lock:
+            self.queue.clear()
         self.previous = None
-        self.status = "Claude off"
+        self.status = "Live summary off"
 
-    def retry(self, reason, now):
-        self.failures += 1
-        delay = min(120, 10 * min(12,self.failures))
-        self.ready = now + delay
-        self.status = f"{reason} · retry in {delay}s"
+    def age(self, now=None):
+        return "" if self.result_at is None else f"updated {ago((time.time() if now is None else now)-self.result_at)} ago"
 
     def tick(self):
-        if not self.enabled:
-            return
+        if self.job is not None and self.job.done():
+            try:
+                self.apply(self.job.result())
+            except Exception as exc:
+                self.status = f"Summary unavailable — {type(exc).__name__}"
+            self.job = None
         now = time.monotonic()
-        if self.child is not None:
-            result = self.child.poll()
-            if result is None and now-self.started < 90:
-                return
-            if result is None:
-                self.child.cancel()
-            self.child = None
-            if result is None or not result.ok:
-                self.retry("Claude timed out" if result is None or result.outcome == "timeout"
-                           else f"Summary unavailable — {result.error or result.outcome}",now)
-                return
-            try:
-                response = json.loads(result.text)
-                entries = response["entries"]
-                if not isinstance(entries,list) or not 1<=len(entries)<=40:
-                    raise ValueError("expected 1–40 entries")
-            except (ValueError, KeyError, TypeError) as exc:
-                self.retry(f"Invalid summary: {exc}",now)
-                return
-            try:
-                value = response.get("overview")
-                field(value, 1200, "overview")
-                overview = "\n".join(field(line, 1200, "overview") if line.strip() else ""
-                                     for line in value.strip().splitlines())[:1200]
-            except ValueError:
-                overview = "No valid overview supplied for this batch."
-            self.overview = f"#{self.low}–{self.high}  {overview}"
-            result = {}
-            errors = []
-            for index, entry in enumerate(entries, 1):
-                try:
-                    if not isinstance(entry, dict):
-                        raise ValueError("expected an object")
-                    kind = entry["kind"]
-                    if kind not in ("event", "anomaly"):
-                        raise ValueError("kind must be event or anomaly")
-                    component = field(entry["component"], 100, "component")
-                    state = entry["state"]
-                    if state not in ("START","STOP","CHANGE","RETRY","FAIL","RECOVER","INFO"):
-                        raise ValueError("unsupported state " + ascii(state)[:48])
-                    refs = entry["evidence"]
-                    if not isinstance(refs,list) or not refs or not all(
-                            type(i) is int and self.low <= i <= self.high for i in refs):
-                        raise ValueError(f"evidence must list integer IDs in #{self.low}–{self.high}")
-                    message = field(entry["text"], 600, "text")
-                    extra = []
-                    for name, limit in (("description",160), ("details",180)):
-                        value = field(entry[name], limit, name) if name in entry else ""
-                        extra.append("" if value==message else value)
-                    result.setdefault((kind,component,state,message,*extra), set()).update(refs)
-                except (ValueError, KeyError) as exc:
-                    reason = f"missing {exc.args[0]}" if isinstance(exc, KeyError) else str(exc)
-                    errors.append(f"Entry {index} (batch #{self.low}–{self.high}) skipped: {reason}")
-            with self.db:
-                self.db.execute("DELETE FROM pending WHERE id<=?",(self.high,))
-            self.pending -= self.high-self.low+1
-            stamp = time.strftime('%H:%M:%S')
-            for key,refs in sorted(result.items(), key=lambda item:min(item[1])):
-                kind, component, state, message, description, details = key
-                first, last, count = min(refs), max(refs), len(refs)
-                contiguous = last - first + 1 == count
-                if contiguous and self.previous and self.history:
-                    old_key, old_first, old_last = self.previous
-                    if key == old_key and old_last + 1 == first:
-                        merged = self.history[-1]
-                        merged.refs |= refs
-                        merged.count = len(merged.refs)
-                        merged.time = stamp
-                        self.previous = (key,old_first,last)
-                        continue
-                self.previous = (key,first,last) if contiguous else None
-                self.history.append(Entry(stamp,kind,state,component,message,description,details,set(refs),count))
-            if errors:
-                self.previous = None
-                self.history.extend(Entry(stamp,"warning","WARN","summary",error) for error in errors)
-            self.failures = 0
-            self.ready = now+5
-            self.status = "Collecting"
-        if not self.pending or now<self.ready:
-            return
-        records = []
-        size = 0
-        upper = self.high if self.failures else 2**63-1
-        for rid, message in self.db.execute("SELECT id,message FROM pending WHERE id<=? ORDER BY id LIMIT 200",(upper,)):
-            size += len(message.encode())
-            if records and size>24000:
-                break
-            records.append((rid,message))
-        self.low,self.high = records[0][0],records[-1][0]
-        self.child = lucy_llm.start("log_summary",PROMPT,json.dumps(records,ensure_ascii=False),cwd=self.folder.name,
-                                    source="dashboard")
-        self.started = now
-        self.status = f"Summarizing #{self.low}–{self.high}"
+        if self.job is None and now >= self.next_sync:
+            self.next_sync = now+1
+            self.job = self.pool.submit(self._sync_store)
 
-    def stop_child(self):
-        if self.child is not None:
-            self.child.cancel()
-        self.child = None
+    def _sync_store(self):
+        import lucytop.plane.store as lucy_store
+        try:
+            db = lucy_store.open_db(create=False)
+        except (OSError, lucy_store.sqlite3.Error):
+            return {"status": RUNNER_OFF}
+        with closing(db):
+            return self.sync(db, time.time())
+
+    def _batch(self, cap):
+        """The oldest waiting lines, masked, as one logs.batch payload of at most cap JSON bytes; the last line id."""
+        import lucytop.plane.store as lucy_store
+        with self.lock:
+            waiting = list(self.queue)
+        lines, size = [], len(json.dumps({"lines": [], "pending": len(waiting)}))
+        for rid, text in waiting:
+            record = {"id": rid, "text": lucy_store.mask_text(text)[0]}
+            n = len(json.dumps(record))+2
+            if size+n > cap:
+                if lines:
+                    break
+                while record["text"] and size+n > cap:   # one line longer than a batch: cut to fit
+                    record["text"] = record["text"][:len(record["text"])*3//4]
+                    n = len(json.dumps(record))+2
+            lines.append(record)
+            size += n
+        return {"lines": lines, "pending": len(waiting)-len(lines)}
+
+    def sync(self, db, now):
+        """The store side (worker thread): publish the next batch when due, then report the runner, pause and result."""
+        import lucytop.plane.pause as lucy_pause
+        import lucytop.plane.store as lucy_store
+        import lucytop.plane.tasks as lucy_tasks
+        snap = {}
+        defined = lucy_tasks.definitions().get(TASK)
+        alive = lucy_store.alive(db, lucy_store.local_host(), lucy_config.get("collector.alive_age"), "tasks")
+        paused = lucy_pause.state(db) is not None
+        runs = lucy_tasks.runs(db, TASK, 5)
+        spent = defined is not None and lucy_tasks._spent(db, TASK, defined, now)
+        if (self.enabled and defined and alive and not paused and not spent and self.queue
+                and now-self.sent_at >= float(lucy_config.get("log_summary.min_interval"))
+                and not any(r["state"] == "queued" for r in runs)):
+            cap = int(lucy_config.get("log_summary.batch_bytes"))
+            batch = self._batch(cap)
+            if batch["lines"]:
+                event = lucy_store.publish(db, "logs.batch", "dashboard", batch, limit=cap)
+                self.sent[event] = [line["id"] for line in batch["lines"]]
+                while len(self.sent) > 64:
+                    self.sent.pop(next(iter(self.sent)))
+                self.sent_at = now
+                high = batch["lines"][-1]["id"]
+                with self.lock:
+                    while self.queue and self.queue[0][0] <= high:
+                        self.queue.popleft()
+                runs = lucy_tasks.runs(db, TASK, 5)
+        newest = runs[0] if runs else None
+        if not self.enabled:
+            snap["status"] = "Live summary off"
+        elif defined is None:
+            why = lucy_tasks.problems().get(TASK)
+            snap["status"] = f"Live summary off — {'; '.join(why) if why else 'task log_summary is disabled'}"
+        elif not alive:
+            snap["status"] = RUNNER_OFF
+        elif paused:
+            snap["status"] = PAUSED
+        elif spent:
+            snap["status"] = "Live summary off — today's log_summary budget is spent"
+        elif self.sent and not any(max(self.sent) in (r["input"].get("events") or []) for r in runs):
+            ids = self.sent[max(self.sent)]
+            snap["status"] = f"Queued #{ids[0]}–{ids[-1]}"   # published; the runner has not taken it yet
+        elif newest and newest["state"] in ("queued", "running"):
+            snap["status"] = ("Queued " if newest["state"] == "queued" else "Summarizing ")+self._label(newest)
+        elif newest and newest["state"] == "failed":
+            reason = (newest["output"] or {}).get("reason") if isinstance(newest["output"], dict) else None
+            snap["status"] = f"Summary unavailable — {reason or newest['error']}"[:200]
+        else:
+            snap["status"] = "Collecting"
+        got = lucy_tasks.result(db, TASK)
+        if got and got["run"] != self.seen and isinstance(got["body"], dict):
+            row = db.execute("SELECT input FROM tasks WHERE id=?", (got["run"],)).fetchone()
+            events = (json.loads(row[0]) if row and row[0] else {}).get("events") or []
+            ids = {i for e in events for i in self.sent.get(e, ())}
+            snap["result"] = {"run": got["run"], "at": got["at"], "body": got["body"], "ids": ids}
+        return snap
+
+    def _label(self, run):
+        ids = [i for e in run["input"].get("events") or [] for i in self.sent.get(e, ())]
+        return f"#{min(ids)}–{max(ids)}" if ids else ""
+
+    def apply(self, snap):
+        """On the UI thread: what sync() found."""
+        if "status" in snap:
+            self.status = snap["status"]
+        got = snap.get("result")
+        if not got or got["run"] == self.seen:
+            return
+        self.seen, self.result_at = got["run"], got["at"]
+        ids, body = got["ids"], got["body"]
+        if not ids:   # another pane's (or an earlier) batch: its overview only
+            self.overview = overview_text(body.get("overview"))
+            return
+        label = f"#{min(ids)}–{max(ids)}"
+        self.overview = f"{label}  {overview_text(body.get('overview'))}"
+        found, errors = entries(body, ids, label)
+        stamp = time.strftime("%H:%M:%S", time.localtime(got["at"]))
+        for key, refs in sorted(found.items(), key=lambda item: min(item[1])):
+            kind, component, state, message, description, details = key
+            first, last, count = min(refs), max(refs), len(refs)
+            contiguous = last-first+1 == count
+            if contiguous and self.previous and self.history:
+                old_key, old_first, old_last = self.previous
+                if key == old_key and old_last+1 == first:
+                    merged = self.history[-1]
+                    merged.refs |= refs
+                    merged.count = len(merged.refs)
+                    merged.time = stamp
+                    self.previous = (key, old_first, last)
+                    continue
+            self.previous = (key, first, last) if contiguous else None
+            self.history.append(Entry(stamp, kind, state, component, message, description, details, set(refs), count))
+        if errors:
+            self.previous = None
+            self.history.extend(Entry(stamp, "warning", "WARN", "summary", error) for error in errors)
 
     def close(self):
-        self.stop_child()
-        self.db.close()
-        self.folder.cleanup()
+        self.pool.shutdown(wait=False, cancel_futures=True)

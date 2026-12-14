@@ -5,12 +5,14 @@ polling the outbox while no server answers, so nothing repeats and nothing is sk
 (history.events_keep / events_days): a resume older than the oldest kept event yields one bus.gap marker first.
 Subscriptions are read-only: nothing a client sends after its hello is read, and nothing is ever published here."""
 import fnmatch
+import hashlib
 import json
 import os
 import re
 import selectors
 import socket
 import sqlite3
+import stat
 import sys
 import threading
 import time
@@ -34,6 +36,58 @@ def _num(key):
 
 def socket_path():
     return lucy_config.data_dir()/"bus.sock"
+
+
+def path_max():
+    """Longest AF_UNIX socket path in bytes (sun_path less its NUL): 103 on macOS/BSD, 107 on Linux."""
+    return 107 if sys.platform.startswith("linux") else 103
+
+
+def fits(path):
+    return len(os.fsencode(str(path))) <= path_max()
+
+
+def pointer(path):
+    """The 0600 file beside the preferred socket path naming the socket actually bound (a long data-folder path)."""
+    return Path(path).with_name(Path(path).name+".path")
+
+
+def fallback_dir(path):
+    """A private per-user folder for a socket whose data-folder path is too long: under $TMPDIR (macOS, per user) or
+    $XDG_RUNTIME_DIR (Linux), never a shared /tmp. (folder, None) or (None, reason)."""
+    var = "XDG_RUNTIME_DIR" if sys.platform.startswith("linux") else "TMPDIR"
+    base = os.environ.get(var, "")
+    if not base or not os.path.isabs(base):
+        return None, f"${var} is not set"
+    real = os.path.realpath(base)
+    if real in ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/dev/shm"):
+        return None, f"${var} is the shared {real}"
+    tag = hashlib.sha256(os.fsencode(str(Path(path).parent))).hexdigest()[:10]
+    folder = Path(base)/f"lucytop-{os.getuid()}-{tag}"
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        return None, f"cannot make {folder}: {exc}"
+    if not lucy_store.private_dir(folder):
+        return None, f"bus socket folder is not private: {folder}"
+    return folder, None
+
+
+def client_path(path=None):
+    """The socket a client connects to: the preferred path when it fits, else the one the server recorded (its folder
+    checked private and ours), else None (subscribers poll)."""
+    path = Path(path) if path else socket_path()
+    if fits(path):
+        return path
+    try:
+        named = Path(pointer(path).read_text().strip())
+        if pointer(path).is_symlink() or not named.is_absolute() or not fits(named):
+            return None
+    except (OSError, ValueError):
+        return None
+    return named if lucy_store.private_dir(named.parent) else None
 
 
 def matches(topic, patterns):
@@ -76,6 +130,8 @@ def _line(obj):
 
 
 def _answers(path, wait):
+    if path is None:
+        return False
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(wait)
     try:
@@ -100,7 +156,7 @@ class Server:
 
     def __init__(self, path=None):
         self.path = Path(path) if path else None
-        self.listener = self.thread = self.ino = self.error = self.started = None
+        self.listener = self.thread = self.ino = self.error = self.started = self.pointer = None
         self.stopping = threading.Event()
         self.clients, self.last = {}, 0
         _live.add(self)
@@ -108,22 +164,61 @@ class Server:
     def start(self):
         if self.thread is not None:
             return True
-        path = self.path = self.path or socket_path()
+        want = Path(self.path) if self.path else socket_path()
+        path, self.pointer = want, None
+        if not fits(want):
+            folder, why = fallback_dir(want)
+            if folder is None:
+                self.error = f"socket path too long ({len(os.fsencode(str(want)))} bytes) and no private fallback: {why}"
+                return False
+            path, self.pointer = folder/"bus.sock", pointer(want)
+            if not fits(path):
+                self.error = f"socket path too long ({len(os.fsencode(str(want)))} bytes) and the fallback {path} too"
+                return False
+            print(f"bus socket path too long ({len(os.fsencode(str(want)))} bytes): bound at {path}", file=sys.stderr, flush=True)
+        self.path = path
         if _answers(path, _num("bus.hello_seconds")):
             self.error = "another bus server answers"
             return False
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if path.is_symlink() or path.exists():
-                path.unlink()   # stale: nothing answered on it
-            s.bind(str(path))
-            os.chmod(path, 0o600)
+        except OSError as exc:
+            self.error = f"{type(exc).__name__}: {exc}"
+            return False
+        if not lucy_store.private_dir(path.parent):
+            self.error = f"bus socket folder is not private: {path.parent}"
+            return False
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            st = None
+        except OSError as exc:
+            self.error = f"{type(exc).__name__}: {exc}"
+            return False
+        if st is not None and not stat.S_ISSOCK(st.st_mode):
+            self.error = f"not a socket: {path}"
+            return False
+        s, tmp = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM), path.with_name(f".{os.getpid() % 1000000:x}")
+        try:
+            if st is not None:
+                path.unlink()   # a stale socket: nothing answered on it
+            tmp.unlink(missing_ok=True)
+            s.bind(str(tmp))
+            os.chmod(tmp, 0o600)   # born in a private folder, private before it gets its name
+            os.rename(tmp, path)
             s.listen(64)
             s.setblocking(False)
             self.ino = path.stat().st_ino
+            if self.pointer is not None:
+                note = self.pointer.with_name(self.pointer.name+".t")
+                note.unlink(missing_ok=True)
+                fd = os.open(note, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    f.write(str(path))
+                os.replace(note, self.pointer)
         except OSError as exc:
             s.close()
+            tmp.unlink(missing_ok=True)
             self.error = f"{type(exc).__name__}: {exc}"
             return False
         self.listener, self.file, self.started = s, lucy_store.path(), time.time()
@@ -140,6 +235,8 @@ class Server:
         try:
             if self.ino is not None and self.path.stat().st_ino == self.ino:
                 self.path.unlink()
+                if self.pointer is not None and self.pointer.read_text().strip() == str(self.path):
+                    self.pointer.unlink()
         except OSError:
             pass
         self.ino = None
@@ -180,12 +277,14 @@ class Server:
             c.out += _line({"pid": os.getpid(), "clients": self._subscribers(), "last_id": self.last, "started": self.started})
             c.state = "closing"
             return True
+        if db is None:
+            return False   # no store: refused, so the subscriber polls the outbox itself
         topics, after = (msg.get("topics"), msg.get("after")) if isinstance(msg, dict) else (None, None)
         if not (isinstance(topics, list) and topics and all(isinstance(t, str) for t in topics)
                 and (after is None or isinstance(after, int) and not isinstance(after, bool))):
             return False
         c.patterns, c.cursor = tuple(topics), self.last if after is None else after
-        if after is not None and db is not None:
+        if after is not None:
             oldest = _bounds(db)[0]
             if oldest is not None and after < oldest-1:
                 c.out += _line(_gap(after, oldest))
@@ -215,7 +314,7 @@ class Server:
                 c.cursor = rows[-1]["id"] if len(rows) == BATCH else max(self.last, rows[-1]["id"] if rows else 0)
 
     def _loop(self):
-        sel, db, next_tail = selectors.DefaultSelector(), None, 0.0
+        sel, db, next_tail, next_open = selectors.DefaultSelector(), None, 0.0, 0.0
         sel.register(self.listener, selectors.EVENT_READ, None)
         reported = set()
 
@@ -226,15 +325,19 @@ class Server:
                 print(text, file=sys.stderr, flush=True)
         try:
             while not self.stopping.is_set():
-                if db is None:
+                if db is None and time.monotonic() >= next_open:
+                    next_open = time.monotonic()+_num("bus.poll_seconds")
                     try:
-                        db = lucy_store.open_db(self.file)
+                        db = lucy_store.open_db(self.file, create=False)   # the server never makes the data folder
                         self.last = max(self.last, _bounds(db)[1])
-                    except (sqlite3.Error, OSError) as exc:
+                    except Exception as exc:
+                        if db is not None:
+                            db.close()
                         db = None
                         report("store open", exc)
                 now = time.monotonic()
-                for key, mask in sel.select(timeout=max(0.0, min(next_tail-now, _num("bus.poll_seconds")))):
+                due = next_open if db is None else next_tail   # no store: wait for the next open try, never spin
+                for key, mask in sel.select(timeout=max(0.0, min(due-now, _num("bus.poll_seconds")))):
                     if key.data is None:
                         self._accept(sel)
                     else:
@@ -302,6 +405,8 @@ class Server:
 
 
 def _connect(path, wait):
+    if path is None:
+        return None
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(wait)
     try:
@@ -328,8 +433,11 @@ def status(wait=None):
     """{"up": True, pid, clients, last_id, started} from the server, or {"up": False, "reason": …}; bounded."""
     wait = _num("bus.hello_seconds") if wait is None else float(wait)
     deadline = time.monotonic()+wait
-    path = socket_path()
+    want = socket_path()
+    path = client_path(want)
     try:
+        if path is None:
+            return {"up": False, "reason": f"socket path too long ({len(os.fsencode(str(want)))} bytes) and no server recorded a private one"}
         s = _connect(path, wait)
         if s is None:
             return {"up": False, "reason": f"no bus server answers on {path}"}
@@ -388,7 +496,7 @@ def subscribe(patterns, after=None, stop=None, path=None, file=None):
     try:
         while not stop.is_set():
             if time.monotonic() >= retry_at:
-                sock = _request(path, {"topics": patterns, "after": last}, _num("bus.hello_seconds"))
+                sock = _request(client_path(path), {"topics": patterns, "after": last}, _num("bus.hello_seconds"))
                 if sock is not None:
                     with closing(sock):
                         for msg in _stream(sock, stop):

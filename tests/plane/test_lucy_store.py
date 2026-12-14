@@ -5,6 +5,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 import lucytop.jobs.apps as lucy_apps
 import lucytop.jobs.metrics as lucy_metrics
 import lucytop.plane.store as store
@@ -630,12 +632,12 @@ class RetentionBudgetTests(unittest.TestCase):
         self.db.execute("INSERT INTO latest VALUES('h','j',?,?,?,NULL,NULL,'collector')", (now, now+30, json.dumps([["a", "y"*300000]])))
         self.db.commit()
         self.cfg(store__max_mb=0.1)
-        self.assertFalse(store.paused(self.db))
+        self.assertFalse(store.is_full(self.db))
         got = store.prune(self.db, now)
-        self.assertTrue(got["full"] and store.paused(self.db))
+        self.assertTrue(got["full"] and store.is_full(self.db))
         self.assertEqual(store.budget(self.db)["full"], True)
         self.cfg(store__max_mb=64)
-        self.assertFalse(store.prune(self.db, now)["full"] or store.paused(self.db))
+        self.assertFalse(store.prune(self.db, now)["full"] or store.is_full(self.db))
 
     def test_eviction_records_one_event(self):
         now = self.NOW
@@ -658,6 +660,8 @@ class RetentionBudgetTests(unittest.TestCase):
         self.assertEqual(list(got["evicted"]), ["history"])
         self.assertLessEqual(store.table_sizes(self.db)["history"], 0.5*1024*1024)
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_retention_pass_is_bounded_and_batched(self):
         self.cfg(history__days=1, store__evict_batch=1000, store__pass_seconds=0)
         now = self.NOW

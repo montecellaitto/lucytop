@@ -214,13 +214,22 @@ def test_read_is_checked_opened_and_capped(monkeypatch):
         with pytest.raises(lucy_guard.Refused):
             lucy_guard.read(bad)
     os.mkfifo(home()/"notes/pipe")
+    with pytest.raises(lucy_guard.Refused):
+        lucy_guard.read(home()/"notes/pipe")
+    setting(monkeypatch, **{"knowledge.max_file_kb": 1})
+    with pytest.raises(lucy_guard.Refused):
+        lucy_guard.read(make(home()/"notes/big.txt", "x"*2048))
+
+
+@pytest.mark.slow
+@pytest.mark.serial
+def test_read_refuses_a_fifo_without_blocking():
+    (home()/"notes").mkdir(parents=True, exist_ok=True)
+    os.mkfifo(home()/"notes/pipe")
     start = time.monotonic()
     with pytest.raises(lucy_guard.Refused):
         lucy_guard.read(home()/"notes/pipe")
     assert time.monotonic()-start < 1
-    setting(monkeypatch, **{"knowledge.max_file_kb": 1})
-    with pytest.raises(lucy_guard.Refused):
-        lucy_guard.read(make(home()/"notes/big.txt", "x"*2048))
 
 
 def swap_at_open(monkeypatch, target, swap):
@@ -255,6 +264,8 @@ def test_symlink_swapped_between_check_and_open_is_refused(monkeypatch):
     assert lucy_guard.allowed(doc) == (False, "changed")
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_fifo_swapped_in_before_open_does_not_block(monkeypatch):
     doc = make(home()/"notes/doc.txt", "fine\n")
 
@@ -461,6 +472,8 @@ def test_tool_argv_shapes():
             lucy_guard.TOOLS[bad[0]](*bad[1])
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_run_bounded_timeout(tmp_path, monkeypatch):
     pids = tmp_path/"pids"
     # man (like the real one) starts a child that outlives it: here a sleeping grandchild that holds stdout open.
@@ -491,8 +504,13 @@ def test_run_bounded_timeout(tmp_path, monkeypatch):
     with pytest.raises(TimeoutError):
         lucy_guard.run("man", "ls", timeout=600)
     assert time.monotonic()-start < 4
-    with pytest.raises(lucy_guard.Refused):
-        lucy_guard.run("man", "ls", timeout=0)
+
+
+def test_run_refuses_a_zero_timeout(tmp_path, monkeypatch):
+    bin_with(tmp_path, monkeypatch, "man", 'echo "man $*"')
+    for bad in (0, -1):
+        with pytest.raises(lucy_guard.Refused):
+            lucy_guard.run("man", "ls", timeout=bad)
 
 
 def test_run_caps_output_and_closes_stdin(tmp_path, monkeypatch):

@@ -704,7 +704,7 @@ def heartbeat(wait):
         if db.exists():
             try:
                 with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)) as conn:
-                    if lucy_store.alive(conn, lucy_store.local_host(), float(lucy_config.get("collector.alive_age"))):
+                    if lucy_store.alive(conn, lucy_store.local_host(), float(lucy_config.get("collector.alive_age")), ("all", "service", "interactive")):
                         return True
             except sqlite3.Error:
                 pass

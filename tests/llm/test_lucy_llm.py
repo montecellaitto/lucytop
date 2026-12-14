@@ -51,10 +51,35 @@ def test_claude_argv_matches_legacy():
     assert lucy_llm.ClaudeCLI().argv("P", "haiku", cli="CLI") == legacy+["--model", "haiku"]
 
 
+def test_claude_argv_with_task_server():
+    server = ["/py", "/repo/src/lucytop/lucy/mcp.py", "--profile", "task", "--grant", "summary,events", "--run", "r1"]
+    plain = lucy_llm.ClaudeCLI().argv("P", None, cli="CLI")
+    got = lucy_llm.ClaudeCLI().argv("P", None, cli="CLI", server=server, grant=("summary", "events"))
+    i = got.index("--mcp-config")
+    assert got[:i] == plain[:5] and got[i+4:] == plain[5:]   # the sandbox flags stay; built-in tools stay off
+    assert json.loads(got[i+1]) == {"mcpServers": {"lucytop": {"type": "stdio", "command": "/py", "args": server[1:]}}}
+    assert got[i+2:i+4] == ["--allowedTools", "mcp__lucytop__summary,mcp__lucytop__events,mcp__lucytop__request_tool"]
+
+
+def test_task_server_only_for_task_calls_and_mcp_providers(fake_cli, monkeypatch):
+    server = ["/bin/echo", "x"]
+    for source, grant, srv in (("lazy", (), server), ("task", ("Bad name",), server), ("task", (), []),
+                               ("task", (), ["/bin/echo", 3])):
+        with pytest.raises(ValueError):
+            lucy_llm.start("log_summary", "p", "{}", source=source, grant=grant, server=srv)
+    assert lucy_llm.call("log_summary", "p", "{}", source="task", grant=("summary",), server=server).ok
+    argv = fake_cli.argv.read_text().splitlines()
+    assert "--mcp-config" in argv and argv[argv.index("--allowedTools")+1] == "mcp__lucytop__summary,mcp__lucytop__request_tool"
+    monkeypatch.setattr(lucy_llm.ADAPTERS["claude"], "serves_mcp", False)   # a provider without MCP: a need block instead
+    assert lucy_llm.call("log_summary", "p", "{}", source="task", grant=("summary",), server=server).ok
+    assert "--mcp-config" not in fake_cli.argv.read_text().splitlines()
+
+
 def test_caps_vocabulary_and_claude_caps():
     assert lucy_llm.CAPS == frozenset({"sessions", "tools", "mcp", "json", "stream", "local", "notools", "catalog"})
     claude = lucy_llm.ADAPTERS["claude"]
-    assert claude.name == "claude" and claude.caps == frozenset({"sessions", "tools", "mcp", "json", "stream", "notools"})
+    assert claude.name == "claude" and claude.caps == frozenset({"sessions", "tools", "mcp", "json", "stream", "notools",
+                                                                    "catalog"})   # catalog: it takes the task tool server
     assert all(a.caps <= lucy_llm.CAPS for a in lucy_llm.ADAPTERS.values())
 
 
@@ -117,6 +142,8 @@ def test_bad_model_refused_never_sent(fake_cli):
         lucy_llm.route("lazy_answer", model="-x")
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_start_poll_never_blocks(slow_cli):
     call = lucy_llm.start("lazy_answer", "p", "{}", source="lazy")
     began = time.monotonic()
@@ -127,6 +154,7 @@ def test_start_poll_never_blocks(slow_cli):
     assert result is not None and call.poll() is result
 
 
+@pytest.mark.slow
 def test_timeout_kills_group(slow_cli):
     call = lucy_llm.start("lazy_answer", "p", "{}", source="lazy", timeout=1)
     result = call.wait(6)
@@ -135,12 +163,15 @@ def test_timeout_kills_group(slow_cli):
     assert gone(parent) and gone(child)
 
 
+@pytest.mark.slow
 def test_profile_timeout_used(slow_cli, settings):
     settings(**{"llm.profiles.lazy_answer.timeout": 1})
     result = lucy_llm.call("lazy_answer", "p", "{}", source="lazy")
     assert result.outcome == "timeout"
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_cancel(slow_cli):
     call = lucy_llm.start("lazy_answer", "p", "{}", source="lazy")
     deadline = time.monotonic()+5
@@ -182,6 +213,52 @@ def test_output_capped(fake_cli, settings):
     fake_cli.out.write_text("0123456789abcdef")
     r = lucy_llm.call("lazy_classify", "sys", "x", source="lazy")
     assert r.ok and r.text == "0123456789" and r.usage == {"in_bytes": 4, "out_bytes": 10, "truncated": True}
+
+
+@pytest.mark.slow
+@pytest.mark.serial
+def test_endless_output_bounded_and_stopped(fake_cli, settings):
+    pids = fake_cli.bin.parent/"loop.pid"
+    fake_cli.claude(f'echo $$ > "{pids}"\nwhile :; do printf xxxxxxxxxxxxxxxx; done')
+    settings(**{"llm.profiles.lazy_answer.max_out_bytes": 1024})
+    began = time.monotonic()
+    r = lucy_llm.call("lazy_answer", "p", "{}", source="lazy", timeout=20)
+    assert time.monotonic()-began < 3
+    assert r.outcome == "ok" and r.usage["truncated"] is True and len(r.text.encode()) == 1024
+    assert gone(int(pids.read_text()))
+
+
+@pytest.mark.slow
+@pytest.mark.serial
+def test_child_that_never_reads_stdin_still_bounded(fake_cli, settings):
+    fake_cli.claude("echo early\nsleep 30")
+    began = time.monotonic()
+    r = lucy_llm.call("lazy_answer", "p", "x"*200000, source="lazy", timeout=1)
+    assert r.outcome == "timeout" and time.monotonic()-began < 5
+
+
+def test_accounting_failure_never_strands_the_call(fake_cli, monkeypatch, capfd):
+    monkeypatch.setattr(lucy_llm, "_account", lambda call, result: 1/0)
+    r = lucy_llm.start("lazy_classify", "sys", "x", source="lazy").wait(5)
+    assert r is not None and r.ok
+    assert capfd.readouterr().err == ""
+
+
+def test_provider_masked_everywhere(no_cli):
+    secret = "sk-ant-api03-"+"A"*40
+    r = lucy_llm.start("test", "p", "", provider=secret, source="control").wait(5)
+    assert r.outcome == "unavailable"
+    lucy_journal.flush(2)
+    dumped = dump_tables("llm_calls", "journal", "events")
+    assert secret not in dumped and "A"*40 not in dumped
+
+
+def test_masked_json_payload_still_parses(fake_cli):
+    payload = {"line": "my password is hunter2", "q": "password hunter2", "t": "the token is abc", "k": f"key {SECRET}"}
+    assert lucy_llm.call("lazy_answer", "p", json.dumps(payload), source="lazy").ok
+    seen = json.loads(fake_cli.stdin_seen())
+    assert set(seen) == set(payload) and "hunter2" not in json.dumps(seen) and "ghp_" not in json.dumps(seen)
+    assert seen["line"] == "my password is [redacted]" and seen["t"] == "the token is [redacted]"
 
 
 def test_failed_exit_masks_stderr(fake_cli):
@@ -294,13 +371,13 @@ def test_profile_keys_editable_and_checked():
     key = "lucytop.yaml:llm.profiles.lazy_answer."
     assert lucy_settings.validate(key+"provider", "claude") == "claude"
     with pytest.raises(ValueError):
-        lucy_settings.validate(key+"provider", "codex")
+        lucy_settings.validate(key+"provider", "nobody")   # a registry id (codex, ollama, ...) is a valid choice
     assert lucy_settings.validate(key+"model", "claude-sonnet-4-5[1m]") == "claude-sonnet-4-5[1m]"
     assert lucy_settings.validate(key+"model", None) is None
     with pytest.raises(ValueError):
         lucy_settings.validate(key+"model", "--dangerously-skip-permissions")
     assert lucy_settings.validate(key+"fallbacks", ["claude", "claude:haiku"]) == ["claude", "claude:haiku"]
-    for bad in (["claude:-x"], ["codex"], ["claude:"]):
+    for bad in (["claude:-x"], ["nobody"], ["claude:"]):
         with pytest.raises(ValueError):
             lucy_settings.validate(key+"fallbacks", bad)
     with pytest.raises(ValueError):

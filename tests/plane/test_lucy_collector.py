@@ -6,6 +6,8 @@ import types
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 import lucytop.plane.collector as collector
 import lucytop.core.config as lucy_config
 import lucytop.plane.store as store
@@ -42,11 +44,35 @@ class CollectorTests(unittest.TestCase):
         self.addCleanup(c.pool.shutdown, wait=False, cancel_futures=True)
         self.addCleanup(c.close)
         self.addCleanup(lambda: c.pruning is not None and wait([c.pruning], timeout=10))  # the pass on the pool, before HOME goes
+        self.addCleanup(lambda: c.marking is not None and wait([c.marking], timeout=10))  # the marks refresh opens the store too
         return c
 
     def want(self, *names):
         with store.connect() as db:
             store.want(db, "t", HOST, names, 1000)
+
+    def test_collector_change_reference(self):
+        import json,lucytop.plane.journal as lucy_journal
+        rows = {"n": [("a", "1"), ("b", "1")]}
+        c = self.make({"network": (lambda: rows["n"], 15), "quiet": (lambda: [("q", "1")], 15)})
+        def entries():
+            with store.connect() as db:
+                return db.execute("SELECT source, kind, text, refs FROM journal").fetchall()
+        for t in (0, 301):   # baseline, then the same reading: no change rows, no entry
+            self.clock.t = t
+            c.step()
+        self.assertEqual(entries(), [])
+        rows["n"] = [("a", "2"), ("b", "2")]
+        self.clock.t = 602
+        c.step()
+        got = entries()
+        self.assertEqual([(r["source"], r["kind"], r["text"]) for r in got], [("collector", "finding", "changes: network 2")])
+        refs = json.loads(got[0]["refs"])
+        self.assertEqual(refs["jobs"], {"network": 2})
+        self.assertEqual((refs["since"], refs["until"]), (301, 602))
+        self.clock.t = 903
+        c.step()
+        self.assertEqual(len(entries()), 1)
 
     def test_watched_job_runs_at_interval(self):
         c = self.make({"cpu": (lambda: [("cpu", "1")], 2)})
@@ -101,7 +127,8 @@ class CollectorTests(unittest.TestCase):
         c = self.make({"cpu": (lambda: [("cpu", "1")], 2), "storage": (lambda: [("s", "1")], 15)})
         self.want("cpu")
         c.last_prune = c.last_check = float("inf")  # the retention pass opens its own connection on the pool (tested apart)
-        with patch.object(store, "open_db", wraps=store.open_db) as opened:
+        with patch.object(store, "open_db", wraps=store.open_db) as opened, \
+                patch.object(collector.lucy_marks, "refresh", lambda *a: None):   # so do the tmux marks (test_marks)
             self.assertEqual(sorted(c.step()), ["cpu", "storage"])
             for t in (1, 2.1, 3):
                 self.clock.t = t
@@ -270,6 +297,7 @@ class CollectorTests(unittest.TestCase):
         runner.join(3)
         self.assertFalse(runner.is_alive())
 
+    @pytest.mark.slow
     def test_spawned_collector_yields_to_waiting_service(self):
         """A viewer-spawned `all` collector wins the lock, the viewers stop, and the waiting service takes over."""
         get, real, ran = lucy_config.get, collector.Collector, []
@@ -456,7 +484,7 @@ class CollectorTests(unittest.TestCase):
             c.step()
             self.assertGreater(self.history_rows(), before)
             with store.connect() as db:
-                self.assertFalse(store.paused(db))  # the pass started by the check refreshed the flag Control shows
+                self.assertFalse(store.is_full(db))  # the pass started by the check refreshed the flag Control shows
 
     def test_control_prune_that_frees_space_resumes_within_one_check(self):
         import contextlib
@@ -506,7 +534,7 @@ class CollectorTests(unittest.TestCase):
             value[0] = "2"
             c.step()
         self.assertTrue(c.full)
-        self.assertIn("history and rollups paused", err.getvalue())
+        self.assertIn("history and rollups stopped (store full)", err.getvalue())
         with store.connect() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM history WHERE job='storage'").fetchone()[0], 1)  # the first, before the pass
             self.assertEqual(store.read(db, HOST, ["storage"])["storage"].rows, [["Disk", "2"]])

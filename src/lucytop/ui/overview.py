@@ -499,9 +499,12 @@ def help_lines(h,width):
     return lines
 
 
-def mark_busy(busy):
+def mark_busy(busy,view=None):
     """Publish on this pane whether a sub-view (inspector, logs, monitor) is open.
-    Keys forwarded from the rail or the status bar are only typed when it isn't."""
+    Keys forwarded from the rail or the status bar are only typed when it isn't. Opening a named view is journaled."""
+    if busy and view:
+        import lucytop.plane.journal as lucy_journal
+        lucy_journal.action(view,"opened")
     pane=os.environ.get("TMUX_PANE")
     if pane:
         m.optional("tmux","-L",lucy_config.tmux_socket(),"set-option","-p","-t",pane,
@@ -948,7 +951,7 @@ def overview(screen,args,read_key,open_view=None):
                 if direct and direct.startswith("pid:"):
                     query,direct=direct,None
                 if main_page:
-                    mark_busy(True)
+                    mark_busy(True,"Process tree" if key in ("H","h") else "Inspector")
                 try:
                     result=lucy_explorer.explore(screen,read_key,"tree:" if key in ("H","h") else "" if key=="/" else "app:"+direct if direct else query,key=="/",program=program,workload=workload,allow_pin=not rail)
                 finally:
@@ -981,7 +984,7 @@ def overview(screen,args,read_key,open_view=None):
                             offsets[i]+=3 if button==65 else -3
                         break
             elif key==CONNECTIONS_KEY and open_view:
-                mark_busy(main_page)
+                mark_busy(main_page,"Connections")
                 try:
                     notice=open_view(screen,args,"connections") or ""
                 finally:
@@ -989,7 +992,7 @@ def overview(screen,args,read_key,open_view=None):
             elif key in ("L","m","M","d","D","T","C","B") and open_view and (key!="B" or main_page):
                 busy=main_page and key.upper() in ("L","M","D")
                 if busy:
-                    mark_busy(True)
+                    mark_busy(True,{"L":"Logs","M":"Monitor","D":"Report"}[key.upper()])
                 try:
                     result=open_view(screen,args,key.upper())
                 finally:

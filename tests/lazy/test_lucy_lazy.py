@@ -102,7 +102,48 @@ else:
         self.assertTrue(self.s.history[-1]["local"])
         self.assertEqual(list(self.s.output),[self.s.cwd])
 
+def _marked(mark):
+    """Pids of processes whose environment carries LUCY_TEST_MARK=mark (Linux /proc, else ps -E)."""
+    import os,subprocess,shutil
+    needle=f"LUCY_TEST_MARK={mark}".encode()
+    if Path("/proc/self/environ").exists():
+        found=[]
+        for entry in Path("/proc").iterdir():
+            if entry.name.isdigit():
+                try:
+                    if needle in (entry/"environ").read_bytes():
+                        found.append(int(entry.name))
+                except OSError:
+                    pass
+        return [p for p in found if p!=os.getpid()]
+    ps=shutil.which("ps") or "/bin/ps"
+    try:
+        out=subprocess.run([ps,"-Eww","-ax","-o","pid=,command="],capture_output=True,timeout=5).stdout
+    except (OSError,subprocess.TimeoutExpired):
+        return []
+    return [int(line.split()[0]) for line in out.splitlines() if needle in line and int(line.split()[0])!=os.getpid()]
+
+
+def reap_marked(mark,wait=5):
+    """SIGKILL every marked process until none is left; False if some survive wait seconds."""
+    import os,signal
+    deadline=time.monotonic()+wait
+    while time.monotonic()<deadline:
+        pids=_marked(mark)
+        if not pids:
+            return True
+        for pid in pids:
+            try:
+                os.kill(pid,signal.SIGKILL)
+            except (ProcessLookupError,PermissionError):
+                pass
+        time.sleep(.05)
+    return not _marked(mark)
+
+
 class NativeTerminalTests(unittest.TestCase):
+    """The real Lazy shell (a pty relay, zsh): each test that starts it is marked slow. test_output_excerpt and
+    test_masking_never_changes_routing_or_the_command_run are pure unit tests and run by default."""
     def test_output_excerpt(self):
         self.assertEqual(lazy.output_excerpt(b"\x1b[31merror\x1b[0m\r\ntoken=abc"),"error\ntoken=[redacted]")
         self.assertNotIn("hidden",lazy.output_excerpt(b"\x1b[?1049hhidden"))
@@ -110,31 +151,55 @@ class NativeTerminalTests(unittest.TestCase):
         self.assertTrue(excerpt.endswith("end"))
         self.assertNotIn("start",excerpt)
 
+    def _relay(self, tmp, mark):
+        """Lazy's relay on a pty with HOME=tmp, a fake claude that touches tmp/called, and every descendant marked."""
+        import os,pty,subprocess,sys
+        fake=Path(tmp)/"claude"
+        fake.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nPath({tmp!r},'called').touch()\nprint('NO')\n")
+        fake.chmod(0o700)
+        (Path(tmp)/".zshrc").write_text("unset HISTFILE\n")
+        env=dict(os.environ,HOME=tmp,ZDOTDIR=tmp,TERM="xterm-256color",PATH=tmp+":"+os.environ["PATH"],LUCY_TEST_MARK=mark)
+        for key in ("TMUX","TMUX_PANE","LUCY_DASHBOARD","TERM_PROGRAM","HISTFILE"):
+            env.pop(key,None)
+        fd,slave=pty.openpty()
+        proc=subprocess.Popen([sys.executable,lazy.__file__],env=env,stdin=slave,stdout=slave,stderr=slave)
+        os.close(slave)
+        return proc,fd
+
+    def _until(self, fd, expected, wait=5):
+        import os,select
+        buf=b""
+        deadline=time.monotonic()+wait
+        while expected not in buf and time.monotonic()<deadline:
+            if select.select([fd],[],[],.15)[0]:
+                try:
+                    buf+=os.read(fd,65536)
+                except OSError:
+                    break
+        self.assertIn(expected,buf)
+        return buf
+
+    def _stop(self, proc, fd, mark):
+        """Kill the relay and every process that inherited its mark (zsh in its own session, the helper flushing the
+        journal at exit, a detached Machine refresh), bounded, so nothing writes the temp HOME while it is removed."""
+        import os
+        proc.kill()
+        proc.wait()
+        os.close(fd)
+        self.assertTrue(reap_marked(mark),"descendants of the relay still running")
+
+    @pytest.mark.slow
+    @pytest.mark.real_tools("ps")
     def test_unfinished_command_stays_with_the_shell(self):
         """A line typed at zsh's continuation prompt (dquote> etc.) completes the shell
         command; it is never sent to Lazy as a question."""
-        import os,pty,select,subprocess,sys
+        import os
         if not Path("/bin/zsh").exists() and not __import__("shutil").which("zsh"):
             self.skipTest("Requires zsh")
         with tempfile.TemporaryDirectory() as tmp:
-            fake=Path(tmp)/"claude"
-            fake.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nPath({tmp!r},'called').touch()\nprint('NO')\n")
-            fake.chmod(0o700)
-            (Path(tmp)/".zshrc").write_text("unset HISTFILE\n")
-            env=dict(os.environ,HOME=tmp,ZDOTDIR=tmp,TERM="xterm-256color",PATH=tmp+":"+os.environ["PATH"])
-            for key in ("TMUX","TMUX_PANE","LUCY_DASHBOARD","TERM_PROGRAM","HISTFILE"):
-                env.pop(key,None)
-            fd,slave=pty.openpty()
-            proc=subprocess.Popen([sys.executable,lazy.__file__],env=env,stdin=slave,stdout=slave,stderr=slave)
-            os.close(slave)
-            def until(expected):
-                buf=b""
-                deadline=time.monotonic()+5
-                while expected not in buf and time.monotonic()<deadline:
-                    if select.select([fd],[],[],.15)[0]:
-                        buf+=os.read(fd,65536)
-                self.assertIn(expected,buf)
-                return buf
+            mark=os.urandom(8).hex()
+            proc,fd=self._relay(tmp,mark)
+            until=lambda expected:self._until(fd,expected)
             try:
                 until(b"2004h")
                 os.write(fd,b'echo "start\x1b\r')  # Alt-Enter: run as typed, like an approved draft.
@@ -145,10 +210,85 @@ class NativeTerminalTests(unittest.TestCase):
                 until(b"start\r\nwhat happened here\r\nend")  # The echo ran with all three lines.
                 self.assertFalse((Path(tmp)/"called").exists())
             finally:
-                proc.kill()
-                proc.wait()
-                os.close(fd)
+                self._stop(proc,fd,mark)
 
+    @pytest.mark.slow
+    @pytest.mark.real_tools("git","ps")
+    def test_one_word_commands_run_natively(self):
+        """A one-word line (ls, pwd, git) is classified by its whole first word, so it runs in the shell and is never
+        sent to Lazy or a provider."""
+        import os
+        if not Path("/bin/zsh").exists():
+            self.skipTest("Requires zsh")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/"only-here.txt").write_text("x")
+            mark=os.urandom(8).hex()
+            proc,fd=self._relay(tmp,mark)
+            try:
+                self._until(fd,b"2004h")
+                os.write(fd,b"cd "+tmp.encode()+b"\x1b\r")
+                os.write(fd,b"ls\r")
+                self._until(fd,b"only-here.txt")
+                os.write(fd,b"pwd\r")
+                self._until(fd,os.path.realpath(tmp).encode().split(b"/")[-1]+b"\r\n")
+                os.write(fd,b"git\r")
+                self._until(fd,b"usage: git")
+                self.assertFalse((Path(tmp)/"called").exists())
+            finally:
+                self._stop(proc,fd,mark)
+
+    def test_masking_never_changes_routing_or_the_command_run(self):
+        """Masking is for stored, journaled and model-bound text only: lines that look like secrets route as typed
+        (and run as typed: test_masking_never_changes_the_command_run, in the real shell)."""
+        import lucytop.core.secrets as secrets
+        import lucytop.plane.store as store
+        from lucytop.lazy.route import decide
+        lines=["echo the token is expired",'echo "the token is expired"',"export PASSWORD=x",'echo "P=$PASSWORD" my password is hunter2']
+        self.assertTrue(all(store.mask_text(line)[0]!=line for line in lines))   # each one would be masked if stored
+        routes=[decide(line,"builtin") for line in lines]
+        def boom(*a,**k):
+            raise AssertionError("routing must never mask")
+        with patch.object(secrets,"clean",boom),patch.object(store,"mask_text",boom),patch.object(store,"mask",boom):
+            self.assertEqual([decide(line,"builtin") for line in lines],routes)   # decided on the line as typed
+        self.assertEqual([r[0] for r in routes[1:]],["run","run","run"])
+
+    @pytest.mark.slow
+    @pytest.mark.real_tools("ps")
+    def test_masking_never_changes_the_command_run(self):
+        """The run half of the test above: lines that look like secrets run exactly as typed in the real shell (the
+        pty shows the unmasked output)."""
+        import os
+        if not Path("/bin/zsh").exists():
+            self.skipTest("Requires zsh")
+        with tempfile.TemporaryDirectory() as tmp:
+            mark=os.urandom(8).hex()
+            proc,fd=self._relay(tmp,mark)
+            try:
+                self._until(fd,b"2004h")
+                os.write(fd,b'echo "the token is expired"\r')
+                self._until(fd,b"\r\nthe token is expired\r\n")
+                os.write(fd,b"export PASSWORD=x\r")
+                os.write(fd,b'echo "P=$PASSWORD" my password is hunter2\r')
+                self._until(fd,b"P=x my password is hunter2\r\n")
+                self.assertFalse((Path(tmp)/"called").exists())
+            finally:
+                self._stop(proc,fd,mark)
+
+    @pytest.mark.slow
+    @pytest.mark.real_tools("zsh")
+    def test_first_word_is_the_whole_word(self):
+        import re,shutil,subprocess
+        zsh=shutil.which("zsh")
+        if not zsh:
+            self.skipTest("Requires zsh")
+        source=Path(lazy.__file__).with_name("terminal.zsh").read_text()
+        expr=re.search(r'whence -w -- "(\$\{\$\{\([A-Za-z]+\)BUFFER\}\[1\]\})"',source).group(1)
+        for line,first in [("ls","ls"),("pwd","pwd"),("git","git"),("ls -la","ls"),("what happened here","what"),
+                           ("git status","git"),('echo "a b"',"echo")]:
+            got=subprocess.run([zsh,"-fc",f'BUFFER=$1; print -r -- "{expr}"',"zsh",line],capture_output=True,text=True).stdout
+            self.assertEqual(got,first+"\n",line)
+
+    @pytest.mark.slow
     @pytest.mark.real_tools("zsh")
     def test_incomplete_draft_is_detected(self):
         import shutil,subprocess
@@ -162,6 +302,7 @@ class NativeTerminalTests(unittest.TestCase):
             rc=subprocess.run([zsh,"-fc",func+'\n_lazy_complete "$1"',"zsh",command]).returncode
             self.assertEqual(rc==0,complete,command)
 
+    @pytest.mark.slow
     @pytest.mark.real_tools("seq", "zsh")
     def test_interactive_shell(self):
         import os,pty,select,subprocess,sys
@@ -479,6 +620,8 @@ class SecretFilterTests(unittest.TestCase):
                 once=lazy.clean(text)
                 self.assertEqual(lazy.clean(once),once)
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_long_lines_stay_fast(self):
         start=time.perf_counter()
         for text in ("a"*9000,"a."*4500,"a:"*4500,"x=-"*3000):
@@ -588,6 +731,8 @@ def test_lazy_retry_cancels_the_slow_call_and_asks_again(session, monkeypatch):
     assert any("Retry" in e for e in session.events)
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_lazy_cancel_stops_the_provider_process(tmp_path, monkeypatch, slow_cli):
     monkeypatch.setattr(lazy, "context", lambda: {})
     session = lazy.Session(tmp_path)
@@ -628,10 +773,11 @@ def test_classify_via_gateway(monkeypatch, tmp_path, no_cli):
     seen = []
     monkeypatch.setattr(lucy_llm, "call", lambda *a, **k: seen.append((a, k)) or _result("YES\n"))
     monkeypatch.setenv("LAZY_CLASSIFY_MODEL", "sonnet")
-    assert lazy.classify("ls foo", tmp_path, [{"request": "a"}], lazy.baseline.Trace()) == "YES"
+    trace = lazy.baseline.Trace()
+    assert lazy.classify("ls foo", tmp_path, [{"request": "a"}], trace) == "YES"
     (name, prompt, payload), k = seen[0]
     assert (name, prompt, json.loads(payload)) == ("lazy_classify", lazy.INTENT, {"line": "ls foo", "previous_turn": {"request": "a"}})
-    assert k == {"model": "sonnet", "cwd": tmp_path, "source": "lazy"}
+    assert k == {"model": "sonnet", "cwd": tmp_path, "source": "lazy", "task": trace.rid}
     monkeypatch.setattr(lucy_llm, "call", lambda *a, **k: _result("maybe"))
     with pytest.raises(ValueError):
         lazy.classify("ls foo", tmp_path, [], lazy.baseline.Trace())
@@ -647,3 +793,214 @@ def test_classify_payload_fits_its_cap():
     encoded = json.dumps({"line": wide*4096, "previous_turn": turn})
     n = len(encoded.encode())+len(lazy.INTENT.encode())
     assert n <= lucy_llm.profile("lazy_classify")["max_in_bytes"], n
+
+
+# The journal (the record) beside the catalog trace: one Lazy request is one episode.
+import io
+import sqlite3
+import sys
+import threading
+
+import lucytop.plane.journal as lucy_journal
+import lucytop.plane.store as lucy_store
+import lucytop.lazy.baseline as baseline
+
+
+def _rows(*sql_args):
+    lucy_journal.flush(3)
+    with lucy_store.connect() as db:
+        return db.execute("SELECT source, kind, episode, text FROM journal ORDER BY id").fetchall()
+
+
+def _draft(monkeypatch, tmp_path, replies, request="list the files here"):
+    monkeypatch.setenv("LUCY_SESSION", str(tmp_path))
+    monkeypatch.setattr(lazy, "context", lambda: {})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(request+"\n"))
+    queue = list(replies)
+    monkeypatch.setattr(lucy_llm, "start", lambda *a, **k: FakeCall(_result(queue.pop(0))))
+    return lazy.helper(["--draft"])
+
+
+def test_lazy_request_is_one_episode(tmp_path, monkeypatch, no_cli):
+    recorder = baseline.Recorder(tmp_path)
+    recorder.mark("S")
+    code = _draft(monkeypatch, tmp_path, ["PLAN Look at the folder\nREADY", "FINDING Listing is simple\nCOMMAND ls"])
+    assert code == 0
+    # the relay's marks use the rid the helper published
+    recorder.mark("D")
+    assert recorder.active and recorder.active[1] == "draft"
+    (tmp_path/"running.json").write_text(json.dumps({"command": "ls"}))
+    (tmp_path/"exit-code").write_text("0")
+    recorder.mark("B")
+    recorder.mark("E", excerpt="a.txt\nb.txt")
+    rows = _rows()
+    assert [r["kind"] for r in rows] == ["request", "finding", "finding", "reply", "approval", "command", "output"]
+    assert {r["source"] for r in rows} == {"lazy"} and len({r["episode"] for r in rows}) == 1
+    assert rows[0]["text"] == "list the files here" and rows[3]["text"] == "draft: ls"
+    assert rows[4]["text"] == "approved: ls" and rows[5]["text"] == "ls → exit 0" and rows[6]["text"] == "a.txt\nb.txt"
+    with lucy_store.connect() as db:
+        assert db.execute("SELECT ended FROM episodes WHERE id=?", (rows[0]["episode"],)).fetchone()[0] is not None
+
+
+def test_lazy_note_outcome_ends_the_episode(tmp_path, monkeypatch, no_cli):
+    _draft(monkeypatch, tmp_path, ["PLAN Look\nREADY", "FINDING Done\nNOTE It is fine"])
+    rows = _rows()
+    assert rows[-1]["kind"] == "reply" and rows[-1]["text"].startswith("answer:")
+    with lucy_store.connect() as db:
+        assert db.execute("SELECT ended FROM episodes WHERE id=?", (rows[0]["episode"],)).fetchone()[0] is not None
+
+
+def test_native_command_journaled_with_exit(tmp_path):
+    recorder = baseline.Recorder(tmp_path)
+    recorder.mark("S")
+    (tmp_path/"metrics.json").write_text(json.dumps(["command", [], 0, None, "rid-native", []]))
+    recorder.mark("D")
+    (tmp_path/"running.json").write_text(json.dumps({"command": "git status"}))
+    (tmp_path/"exit-code").write_text("3")
+    recorder.mark("B")
+    recorder.mark("E", excerpt="fatal: not a repo")
+    rows = _rows()
+    assert [(r["kind"], r["text"]) for r in rows] == [("command", "git status → exit 3"), ("output", "fatal: not a repo")]
+    assert rows[0]["episode"] == rows[1]["episode"] and "rid-native" in rows[0]["episode"]
+    with lucy_store.connect() as db:
+        assert db.execute("SELECT ended FROM episodes WHERE id=?", (rows[0]["episode"],)).fetchone()[0] is not None
+
+
+def test_catalog_still_written(tmp_path, monkeypatch, no_cli):
+    _draft(monkeypatch, tmp_path, ["PLAN Look\nREADY", "FINDING Done\nCOMMAND ls"])
+    with baseline.connect(catalog=True) as db:
+        row = db.execute("SELECT ask, status FROM examples").fetchone()
+    assert row["ask"] == "list the files here" and row["status"] == "draft"
+
+
+@pytest.mark.slow
+@pytest.mark.serial
+def test_relay_mark_never_blocks(tmp_path, monkeypatch):
+    recorder = baseline.Recorder(tmp_path)
+    recorder.mark("S")
+    (tmp_path/"metrics.json").write_text(json.dumps(["command", [], 0, None, "rid-lock", []]))
+    recorder.mark("D")
+    (tmp_path/"running.json").write_text(json.dumps({"command": "sleep 1"}))
+    (tmp_path/"exit-code").write_text("0")
+    recorder.mark("B")
+    with lucy_store.connect():
+        pass
+    blocker = sqlite3.connect(lucy_store.path(), timeout=1, isolation_level=None)
+    blocker.execute("BEGIN EXCLUSIVE")
+    try:
+        start = time.perf_counter()
+        recorder.mark("E", excerpt="x")
+        assert time.perf_counter()-start < .05
+    finally:
+        blocker.execute("ROLLBACK")
+        blocker.close()
+    assert len(_rows()) == 2
+
+
+def test_lazy_switch_off(tmp_path, monkeypatch, no_cli, settings):
+    settings(**{"journal.sources.lazy": False})
+    _draft(monkeypatch, tmp_path, ["PLAN Look\nREADY", "FINDING Done\nCOMMAND ls"])
+    assert _rows() == []
+    with baseline.connect(catalog=True) as db:
+        assert db.execute("SELECT count(*) FROM examples").fetchone()[0] == 1
+
+
+# The journal holds Lazy to the catalog's own sensitivity rule: what the catalog blanks is stored as the omit marker.
+import lucytop.lazy.catalog as lazy_catalog
+
+SENSITIVE_LINES = ["my token is abc123def456", "the secret is swordfish", "cat ~/.ssh/id_rsa"]
+
+
+def _assert_omitted(secret, rows, kinds):
+    got = {r["kind"]: r["text"] for r in rows}
+    for kind in kinds:
+        assert got[kind] == lazy_catalog.OMIT, (kind, got)
+    assert all(secret not in r["text"] for r in rows)
+
+
+@pytest.mark.parametrize("line", SENSITIVE_LINES)
+def test_journal_omits_sensitive_request_and_reply(line, tmp_path, monkeypatch, no_cli):
+    lazy_catalog.start("rid-sens", "s", line)
+    lazy_catalog.complete("rid-sens", "answer", [], "all done")
+    rows = _rows()
+    assert rows[0]["text"] == lazy_catalog.OMIT and rows[1]["kind"] == "reply" and rows[1]["text"] == lazy_catalog.OMIT
+
+
+@pytest.mark.parametrize("line", SENSITIVE_LINES)
+def test_journal_omits_sensitive_check(line, tmp_path, monkeypatch, no_cli):
+    monkeypatch.setattr(lazy, "context", lambda: {})
+    s = lazy.Session(tmp_path)
+    try:
+        s.log("Check", line)
+        s.log("Result", line)
+    finally:
+        s.close()
+    rows = _rows()
+    assert [r["kind"] for r in rows] == ["command", "output"] and all(r["text"] == lazy_catalog.OMIT for r in rows)
+
+
+@pytest.mark.parametrize("line", SENSITIVE_LINES)
+def test_journal_omits_sensitive_command_and_output(line, tmp_path):
+    for command, excerpt in ((line, "fine"), ("ls", line)):
+        recorder = baseline.Recorder(tmp_path)
+        recorder.mark("S")
+        (tmp_path/"metrics.json").write_text(json.dumps(["command", [], 0, None, "rid-"+str(len(command)), []]))
+        recorder.mark("D")
+        (tmp_path/"running.json").write_text(json.dumps({"command": command}))
+        (tmp_path/"exit-code").write_text("0")
+        recorder.mark("B")
+        recorder.mark("E", excerpt=excerpt)
+        rows = [r for r in _rows() if f"|rid-{len(command)}|" in r["episode"]]
+        assert [r["kind"] for r in rows] == ["command", "output"]
+        assert rows[0]["text"] == (lazy_catalog.OMIT if command == line else "ls → exit 0")
+        assert rows[1]["text"] == lazy_catalog.OMIT
+        assert not any(w in r["text"] for r in rows for w in ("abc123def456", "swordfish", "id_rsa"))
+
+
+def test_journal_writer_never_recreates_a_gone_folder(tmp_path, monkeypatch, capsys):
+    folder = tmp_path/"data"
+    folder.mkdir(mode=0o700)
+    monkeypatch.setattr(lucy_store, "path", lambda: folder/"state.sqlite3")
+    with lucy_store.connect():
+        pass
+    import shutil
+    with lucy_journal._cv:   # the writer cannot take the entry until the folder is gone
+        lucy_journal.record("lazy", "request", "hello")
+        shutil.rmtree(folder)
+    lucy_journal.flush(3)
+    assert not folder.exists()
+    assert capsys.readouterr().err == ""
+    assert lucy_journal._dropped.get(folder/"state.sqlite3", [0])[0] == 1
+
+
+def test_lazy_model_calls_join_the_request_episode(tmp_path, monkeypatch, fake_cli):
+    """Through the real gateway and a fake claude: classify, plan and answer rows share the request's one episode."""
+    import lucytop.lazy.route as lazy_route
+    n = tmp_path/"calls"
+    fake_cli.claude(f'cat > /dev/null\nc=$(cat "{n}" 2>/dev/null || echo 0)\necho $((c+1)) > "{n}"\n'
+                    'case $c in 0) echo NO;; 1) printf "PLAN Look\\nREADY\\n";; *) printf "FINDING Done\\nNOTE It is fine\\n";; esac')
+    monkeypatch.setattr(lazy_route, "decide", lambda *a: ("classify", "unsure"))
+    monkeypatch.setenv("LUCY_SESSION", str(tmp_path))
+    monkeypatch.setattr(lazy, "context", lambda: {})
+    monkeypatch.setattr(sys, "stdin", io.StringIO("what is going on here\n"))
+    lazy.helper(["--draft"])
+    rows = _rows()
+    llm = [r for r in rows if r["text"].startswith("llm ")]
+    assert any(r["text"].startswith("llm lazy_classify ") for r in llm) and any(r["text"].startswith("llm lazy_answer ") for r in llm)
+    episodes = {r["episode"] for r in rows if r["source"] == "lazy"}
+    assert len(episodes) == 1 and next(iter(episodes)).startswith("lazy|") and not next(iter(episodes)).startswith("lazy||")
+    episode = next(iter(episodes))
+    with lucy_store.connect() as db:
+        assert db.execute("SELECT ended FROM episodes WHERE id=?", (episode,)).fetchone()[0] is not None
+        ended = [json.loads(r[0]) for r in db.execute("SELECT payload FROM events WHERE topic='episode.ended'")]
+        assert not db.execute("SELECT count(*) FROM episodes WHERE id LIKE 'lazy||%'").fetchone()[0]
+    assert [e["entries"] for e in ended if e["id"] == episode] == [len(rows)]
+
+
+def test_episode_key_masked():
+    secret = "sk-ant-api03-"+"A"*40
+    with lucy_store.connect() as db:
+        with db:
+            lucy_journal.record_now(db, "lazy", "request", "x", key=secret)
+        ident = db.execute("SELECT id FROM episodes").fetchone()[0]
+    assert "A"*40 not in ident and ident.startswith("lazy|")

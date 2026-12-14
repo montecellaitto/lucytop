@@ -1189,7 +1189,7 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
         pass
     screen.keypad(False)
     screen.timeout(200)
-    import lucytop.plane.readers as lucy_plane
+    import lucytop.plane.readers as lucy_plane,lucytop.plane.journal as lucy_journal
     samples=lucy_plane.StoreSamples([connections],reader="connections") if samples is None else samples
     side=ThreadPoolExecutor(max_workers=2)  # details and actions, never blocking the sample loop
     seen=None              # the stored reading last shown (its rows object)
@@ -1207,6 +1207,7 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
     panel_offset=0
     confirm=None           # (label, run) awaiting y/n
     job,message=None,""
+    acted=None             # (label, target) of the confirmed action job runs, for the journal
     fresh_selection=False
     def open_panel(row):
         nonlocal panel,fetch,panel_offset,confirm,message
@@ -1249,7 +1250,9 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
                     message=said if said==CHANGED else "✓ "+said
                 except Exception as exc:
                     message="✗ "+(str(exc).splitlines()[0] if str(exc) else type(exc).__name__)
-                job=None
+                if acted:
+                    lucy_journal.action("Connections",f"{acted[0]} → {message}",acted[1],ok=message.startswith("✓"))
+                job=acted=None
                 samples.due.clear()  # ask the collector for a new reading now
             height,width=screen.getmaxyx()
             body=(layout(rows,list(changes),width-1,show_all,collapsed,expanded) if rows
@@ -1419,9 +1422,11 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
             if confirm:
                 if key in ("y","Y"):
                     job=side.submit(confirm[1])
+                    acted=(confirm[0],{"group":panel[0],"name":panel[1].strip()} if panel else None)
                     message="Working…"
                     confirm=None
                 elif key in ("n","N","\x1b","q","Q"):
+                    lucy_journal.action("Connections",f"{confirm[0]} cancelled")
                     confirm,message=None,"Cancelled"
                 continue
             if panel:

@@ -1,0 +1,347 @@
+"""The action lifecycle: one row in the store's actions table for everything that waits on the owner (drafts, tool and
+command elevations, rollbacks, optimizer proposals), plus rows recorded already decided (Lucy's native tool calls,
+dashboard_confirm answers). Payloads are masked before they are stored, hashed, published or journaled. Only an owner
+door (DOORS) decides; every transition publishes action.<verb> and journals kind approval."""
+import hashlib
+import json
+import time
+from contextlib import contextmanager
+from typing import Callable, NamedTuple
+
+import lucytop.core.config as lucy_config
+import lucytop.core.marks as lucy_marks
+import lucytop.plane.journal as lucy_journal
+import lucytop.plane.pause as lucy_pause
+import lucytop.plane.store as lucy_store
+
+KINDS = ("draft", "tool", "model", "command", "rollback", "shortcut", "optimizer")
+RISKS = ("safe", "spends", "deletes")
+OPEN = ("proposed", "approved", "running")
+STATES = OPEN+("rejected", "expired", "stale", "done", "failed", "unknown")
+DOORS = ("control", "lucy-prompt", "lazy", "cli")
+JOURNAL_SOURCE = {"control": "control", "lucy-prompt": "lucy-claude", "lazy": "lazy", "cli": "user"}
+
+
+class Action(NamedTuple):
+    id: int
+    kind: str
+    title: str
+    risk: str
+    source: str
+    payload: dict
+    args_hash: str
+    target_base: str | None
+    created: float
+    expires: float
+    state: str
+    decided_at: float | None
+    decided_by: str | None
+    result_ref: str | None
+    note: str | None
+
+
+def _now():
+    return time.time()
+
+
+def _blocked(db):
+    return lucy_pause.blocks(db, "action")
+
+
+@contextmanager
+def _write(db):
+    """One transaction; once it commits, the tmux status marks are refreshed (bounded, best-effort)."""
+    with db:
+        yield
+    lucy_marks.refresh(db)
+
+
+def digest(payload):
+    """sha256 of the masked payload as sorted JSON: what an approval binds to."""
+    return hashlib.sha256(json.dumps(lucy_store.mask(payload), sort_keys=True).encode()).hexdigest()
+
+
+def _text(value):
+    return lucy_store.mask_text(str(value))[0]
+
+
+def _row(r):
+    return None if r is None else Action(*(json.loads(r["payload"] or "{}") if k == "payload" else r[k] for k in Action._fields))
+
+
+def get(db, id):
+    return _row(db.execute("SELECT * FROM actions WHERE id=?", (id,)).fetchone())
+
+
+def listing(db, states=OPEN, kinds=None, limit=200):
+    """Newest first; states=None or kinds=None means all."""
+    sql, args = "SELECT * FROM actions WHERE 1", []
+    for col, values in (("state", states), ("kind", kinds)):
+        if values is not None:
+            values = (values,) if isinstance(values, str) else tuple(values)
+            sql, args = sql+f" AND {col} IN ({','.join('?'*len(values))})", args+list(values)
+    return [_row(r) for r in db.execute(sql+" ORDER BY created DESC, id DESC LIMIT ?", (*args, int(limit)))]
+
+
+def _log(db, a, verb, source, payload=None):
+    """Inside the caller's transaction: the action.<verb> event and one journal approval entry."""
+    lucy_store.publish(db, f"action.{verb}", source, {"id": a.id, "kind": a.kind, "risk": a.risk, "state": a.state,
+                                                       "title": a.title, **(payload or {})}, commit=False)
+    lucy_journal.record_now(db, source, "approval", f"{verb} {a.kind} #{a.id}: {a.title}", refs={"action": a.id})
+
+
+def _check(kind, risk, by=None):
+    if kind not in KINDS:
+        raise ValueError(f"unknown action kind {kind!r}")
+    if risk not in RISKS:
+        raise ValueError(f"unknown action risk {risk!r}")
+    if by is not None and by not in DOORS:
+        raise ValueError(f"not an owner door: {by!r}")
+
+
+def _insert(db, kind, title, risk, source, payload, target_base, created, expires, state, decided_at=None, decided_by=None):
+    payload = lucy_store.mask(payload)
+    return db.execute("INSERT INTO actions(kind,title,risk,source,payload,args_hash,target_base,created,expires,state,"
+                      "decided_at,decided_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                      (kind, _text(title), risk, _text(source), json.dumps(payload, sort_keys=True), digest(payload),
+                       None if target_base is None else _text(target_base), created, expires, state, decided_at,
+                       decided_by)).lastrowid
+
+
+def propose(db, kind, title, risk, source, payload: dict, *, target_base: str | None = None, ttl: float | None = None) -> int:
+    _check(kind, risk)
+    now = _now()
+    with _write(db):
+        i = _insert(db, kind, title, risk, source, payload, target_base, now,
+                    now+float(ttl or lucy_config.get("actions.ttl_seconds")), "proposed")
+        _log(db, get(db, i), "proposed", "control")
+    return i
+
+
+def _move(db, id, frm, to, verb, by=None, note=None, where="", args=(), strict=True, **cols):
+    """One guarded transition inside the caller's transaction: only from a state in frm (and the extra `where`).
+    Returns the updated Action; a row that is gone or already moved raises ValueError, or returns None (strict=False)."""
+    sets = {"state": to, **cols, **({"note": _text(note)} if note is not None else {})}
+    if db.execute(f"UPDATE actions SET {', '.join(k+'=?' for k in sets)} WHERE id=? AND state IN ({','.join('?'*len(frm))})"
+                  + where, (*sets.values(), id, *frm, *args)).rowcount != 1:
+        if not strict:
+            return None
+        raise _moved(db, id)
+    a = get(db, id)
+    _log(db, a, verb, JOURNAL_SOURCE.get(by, "control"))
+    return a
+
+
+def _moved(db, id):
+    a = get(db, id)
+    return ValueError("no such action" if a is None else f"action #{id} is {a.state}")
+
+
+def _expired(db, id, by):
+    with _write(db):
+        _move(db, id, ("proposed",), "expired", "expired", by, strict=False)
+    return ValueError("expired")
+
+
+def _stale(db, id, frm, by, reason):
+    reason = _text(reason)
+    with _write(db):
+        if _move(db, id, frm, "stale", "stale", by, note=reason, strict=False) is None:
+            raise _moved(db, id)
+    return ValueError(reason)
+
+
+def approve(db, id, by, check: Callable[[Action], str | None] | None = None) -> Action:
+    """Only from proposed and only through an owner door. Past its expiry (also when check() outlasts it) it turns
+    expired; a check reason turns it stale (note = the reason, masked). Both raise ValueError. Approval is not the
+    last gate: start() takes the same check before an action runs, and a draft's apply re-checks its base hash."""
+    if by not in DOORS:
+        raise ValueError(f"not an owner door: {by!r}")
+    a = get(db, id)
+    if a is None or a.state != "proposed":
+        raise _moved(db, id)
+    if _now() > a.expires:
+        raise _expired(db, id, by)
+    reason = check(a) if check else None
+    if reason:
+        raise _stale(db, id, ("proposed",), by, reason)
+    now = _now()
+    with _write(db):
+        a = _move(db, id, ("proposed",), "approved", "approved", by, where=" AND expires>=?", args=(now,), strict=False,
+                  decided_at=now, decided_by=by)
+    if a is not None:
+        return a
+    a = get(db, id)
+    if a is not None and a.state == "proposed":
+        raise _expired(db, id, by)
+    raise _moved(db, id)
+
+
+def reject(db, id, by) -> Action:
+    if by not in DOORS:
+        raise ValueError(f"not an owner door: {by!r}")
+    with _write(db):
+        return _move(db, id, ("proposed", "approved"), "rejected", "rejected", by, decided_at=_now(), decided_by=by)
+
+
+def _ids(db, sql, args=()):
+    return [r[0] for r in db.execute(sql, args)]
+
+
+def expire(db, now) -> int:
+    """Every proposed action past its expiry -> expired. Rows decided meanwhile are skipped. Returns rows moved."""
+    ids = _ids(db, "SELECT id FROM actions WHERE state='proposed' AND expires<?", (now,))
+    if not ids:
+        return 0
+    with _write(db):
+        return sum(_move(db, i, ("proposed",), "expired", "expired", where=" AND expires<?", args=(now,), strict=False)
+                   is not None for i in ids)
+
+
+def start(db, id, check: Callable[[Action], str | None] | None = None) -> bool:
+    """approved -> running; False while actions are paused or the row is not approved. A check reason (the target or
+    arguments changed since approval) turns it stale instead, and it never runs."""
+    if _blocked(db):
+        return False
+    return _begin(db, id, check)
+
+
+def _begin(db, id, check=None):
+    """approved -> running with start()'s re-check but no pause gate: an owner door carrying out its own approval
+    (an optimizer proposal applied from the CLI)."""
+    a = get(db, id)
+    if a is None or a.state != "approved":
+        return False
+    reason = check(a) if check else None
+    if reason:
+        try:
+            _stale(db, id, ("approved",), None, reason)
+        except ValueError:
+            pass
+        return False
+    with _write(db):
+        return _move(db, id, ("approved",), "running", "started", strict=False) is not None
+
+
+def finish(db, id, ok: bool, result_ref=None, note="") -> None:
+    with _write(db):
+        _move(db, id, ("running",), "done" if ok else "failed", "finished", note=note,
+              result_ref=None if result_ref is None else _text(result_ref))
+
+
+def record_decided(db, kind, title, risk, source, payload, by, ok: bool) -> int:
+    """A row born closed (done/failed): Lucy's native tool calls, dashboard_confirm answers."""
+    _check(kind, risk, by)
+    now = _now()
+    with db:
+        i = _insert(db, kind, title, risk, source, payload, None, now, now, "done" if ok else "failed", now, by)
+        _log(db, get(db, i), "recorded", JOURNAL_SOURCE[by])
+    return i
+
+
+def reconcile(db) -> int:
+    """Every running action (its runner died) -> unknown, note "interrupted"; never retried."""
+    ids = _ids(db, "SELECT id FROM actions WHERE state='running'")
+    if not ids:
+        return 0
+    with _write(db):
+        return sum(_move(db, i, ("running",), "unknown", "finished", note="interrupted", strict=False) is not None
+                   for i in ids)
+
+
+def counts(db, now) -> dict:
+    """{"open", "soon" (proposed, expiring within actions.soon_seconds), "deletes" (open with risk deletes)}."""
+    soon = now+float(lucy_config.get("actions.soon_seconds"))
+    r = db.execute("SELECT COUNT(*), SUM(state='proposed' AND expires>=? AND expires<=?), SUM(risk='deletes') FROM actions "
+                   f"WHERE state IN ({','.join('?'*len(OPEN))})", (now, soon, *OPEN)).fetchone()
+    return {"open": r[0] or 0, "soon": r[1] or 0, "deletes": r[2] or 0}
+
+
+VERBS = ("approve", "reject")
+AT_ONCE = ("draft", "optimizer", "command")   # carried out by the deciding door itself; tool/model by the task runner
+OWNER = ("draft", "command", "optimizer")   # the owner's own act at an owner door: never paused (a draft or an optimizer
+# proposal applies, a command goes to Lazy); F12 pauses background AI work only
+WAITING = "paused (F12): waiting for resume"
+
+
+def _command_text(a):
+    args = a.payload.get("args")
+    text = args.get("cmd") if isinstance(args, dict) else a.payload.get("command")
+    if not isinstance(text, str) or not text:
+        raise ValueError(f"action #{a.id} holds no command")
+    return text
+
+
+def _carry(db, a):
+    """Run an approved draft/optimizer/command action now (start -> finish); ValueError (failed) when it cannot."""
+    check = _draft_check if a.kind == "draft" else None
+    if not (_begin(db, a.id, check) if a.kind in OWNER else start(db, a.id, check)):
+        raise _moved(db, a.id) if get(db, a.id).state != "approved" else ValueError(WAITING)
+    try:
+        if a.kind == "draft":
+            import lucytop.lucy.drafts as lucy_drafts
+            out, note = lucy_drafts.carry(a.payload.get("draft"), "apply"), ""
+        elif a.kind == "optimizer":
+            import lucytop.lazy.optimize as lazy_optimize
+            out, note = lazy_optimize.operate(["apply", str(int(a.payload.get("version")))], None), ""
+        else:
+            import lucytop.lucy.mcp as lucy_mcp
+            out = lucy_mcp.lazy_put(_command_text(a))
+            if out.startswith("Error"):
+                raise ValueError(out.removeprefix("Error: "))
+            out, note = "handed to Lazy: the owner's Enter runs it", "handed to Lazy"
+    except Exception as exc:
+        finish(db, a.id, False, note=f"{type(exc).__name__}: {exc}" if not isinstance(exc, ValueError) else str(exc))
+        raise ValueError(str(exc)) from None
+    finish(db, a.id, True, note=note)
+    return out
+
+
+def _draft_check(a):
+    import lucytop.lucy.drafts as lucy_drafts
+    try:
+        d = lucy_drafts.load(a.payload.get("draft"))
+    except ValueError as exc:
+        return str(exc)
+    return lucy_drafts.CHANGED if lucy_drafts.changed(d) else None
+
+
+def decide(db, id, verb, by) -> str:
+    """The one function every owner door calls. approve: a draft is applied (its target unchanged), an optimizer
+    proposal applied, a command typed into Lazy without Enter (never approved through Lucy: by lucy-prompt is refused);
+    tool/model rows are only approved, the task runner carries them out (it waits while F12 pauses). Drafts, optimizer
+    proposals and commands (OWNER) are the owner's own act and are never paused. reject: the row is rejected and its
+    draft or optimizer proposal withdrawn.
+    Returns a one-line outcome; ValueError with the reason when refused."""
+    if verb not in VERBS:
+        raise ValueError(f"verb must be one of {', '.join(VERBS)}")
+    if by not in DOORS:
+        raise ValueError(f"not an owner door: {by!r}")
+    a = get(db, id)
+    if a is None:
+        raise ValueError("no such action")
+    if verb == "reject":
+        reject(db, id, by)
+        if a.kind == "draft":
+            import lucytop.lucy.drafts as lucy_drafts
+            try:
+                return lucy_drafts.carry(a.payload.get("draft"), "reject")
+            except ValueError:
+                pass
+        elif a.kind == "optimizer":
+            import lucytop.lazy.optimize as lazy_optimize
+            try:
+                lazy_optimize.operate(["rollback", str(int(a.payload.get("version")))], None)
+            except (ValueError, TypeError):
+                pass
+        return f"rejected #{id} {a.kind}: {a.title}"
+    if a.kind == "command" and by == "lucy-prompt":
+        raise ValueError("approve commands in Lucy Control")
+    if a.kind in AT_ONCE:
+        if a.kind not in OWNER and _blocked(db):
+            raise ValueError(WAITING)
+        return _carry(db, approve(db, id, by, _draft_check if a.kind == "draft" else None))
+    if a.kind in ("tool", "model"):
+        approve(db, id, by)
+        return f"approved #{id} {a.kind}: " + (WAITING if _blocked(db) else "the task runner carries it out")
+    raise ValueError(f"{a.kind} actions are not decided yet")

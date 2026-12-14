@@ -6,7 +6,12 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["PyYAML", "mcp", "numpy", "onnxruntime", "tokenizers"]
 
+[project.optional-dependencies]
+test = ["pytest", "pytest-xdist"]   # xdist optional: without it the suite runs serially
+
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
 testpaths = ["tests"]
 markers = ["needs_model: uses the real MiniLM files from LUCYTOP_TEST_MODEL_DIR (skipped when unset; never downloads)"]
+faulthandler_timeout = 120
+addopts = ["-m", "not slow"]   # LUCYTOP_FULL_TESTS=1 runs everything (tests/conftest.py)

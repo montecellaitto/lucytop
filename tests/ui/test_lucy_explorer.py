@@ -244,6 +244,25 @@ class StoreBackedTests(unittest.TestCase):
         self.assertTrue(text.startswith("As of "))
         self.assertIn("PORT  TCP/5432",text)
 
+    def test_explorer_kill_journaled_or_error(self):
+        from unittest.mock import patch
+        import lucytop.ui.explorer as ex,lucytop.plane.journal as lucy_journal,lucytop.plane.store as store
+        def refused(*a):
+            raise PermissionError("Operation not permitted")
+        with patch.object(ex,"still_same",return_value=True),patch.object(ex.os,"kill",lambda *a:None):
+            ex.signal_process("42","worker","SIGTERM")
+        with patch.object(ex,"still_same",return_value=False):
+            ex.signal_process("43","other","SIGKILL")
+        with patch.object(ex,"still_same",return_value=True),patch.object(ex.os,"kill",refused):
+            with self.assertRaises(PermissionError):
+                ex.signal_process("44","stuck","SIGTERM")
+        self.assertEqual(lucy_journal.flush(2),0)
+        with store.connect() as db:
+            rows=[tuple(r) for r in db.execute("SELECT kind,text FROM journal WHERE source='dashboard' ORDER BY id")]
+        self.assertEqual(rows,[("action","Inspector: SIGTERM worker (42) → Sent SIGTERM to 42"),
+                               ("error","Inspector: SIGKILL other (43) → Process changed since last reading — refreshed"),
+                               ("error","Inspector: SIGTERM stuck (44) → Operation not permitted")])
+
     def test_action_rechecks_pid(self):
         from unittest.mock import patch
         import lucytop.ui.explorer as ex

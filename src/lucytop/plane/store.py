@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import sqlite3
+import stat
 import time
 from contextlib import closing, contextmanager
 from functools import lru_cache
@@ -44,10 +45,21 @@ CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY, kind TEXT, ref TEXT, h
 CREATE TABLE IF NOT EXISTS chunks(doc TEXT, seq INTEGER, text TEXT, PRIMARY KEY(doc,seq));
 CREATE TABLE IF NOT EXISTS vectors(kind TEXT, ref TEXT, model TEXT, dim INTEGER, vec BLOB, PRIMARY KEY(kind,ref,model));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, topic TEXT, source TEXT, payload TEXT);
+CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, kind TEXT, title TEXT, risk TEXT, source TEXT, payload TEXT,
+  args_hash TEXT, target_base TEXT, created REAL, expires REAL, state TEXT, decided_at REAL, decided_by TEXT,
+  result_ref TEXT, note TEXT);
+CREATE TABLE IF NOT EXISTS task_results(task TEXT, run TEXT, at REAL, body TEXT, PRIMARY KEY(task, run));
 CREATE INDEX IF NOT EXISTS history_host_job_at ON history(host,job,at);
 CREATE INDEX IF NOT EXISTS changes_host_at ON changes(host,at);
 CREATE INDEX IF NOT EXISTS journal_at ON journal(at);
+CREATE INDEX IF NOT EXISTS actions_state_created ON actions(state, created);
+CREATE INDEX IF NOT EXISTS tasks_state_created ON tasks(state, created);
 """
+SCHEMA_NAMES = tuple(sorted({line.split("EXISTS ", 1)[1].split("(", 1)[0].split()[0] for line in SCHEMA.splitlines()
+                             if line.startswith("CREATE")}))
+CLOSED = "state NOT IN ('proposed','approved','running')"   # actions an owner no longer waits on (plane/actions.py OPEN)
+RUNS_CLOSED = "state IN ('done','failed','cancelled','skipped')"   # task runs that are over (plane/tasks.py)
+NEWEST_RESULT = "SELECT MAX(rowid) FROM task_results GROUP BY task"   # each task's latest result: never pruned or evicted
 
 
 class ExitRows(list):
@@ -91,7 +103,12 @@ def _current(db):
         if "no such table" in str(exc):
             return False
         raise
-    return row is not None and row[0] == str(SCHEMA_VERSION)
+    if row is None or row[0] != str(SCHEMA_VERSION):
+        return False
+    # a table or index added to SCHEMA later (no column changed, so no version bump) is created on the next open
+    found = db.execute(f"SELECT COUNT(*) FROM sqlite_master WHERE name IN ({','.join('?'*len(SCHEMA_NAMES))})",
+                       SCHEMA_NAMES).fetchone()[0]
+    return found >= len(SCHEMA_NAMES)
 
 
 def _open(file):
@@ -116,12 +133,25 @@ def _open(file):
         raise
 
 
-def open_db(file=None):
-    """A store connection the caller closes. Each helper commits its own work, so it holds no transaction between calls."""
+def private_dir(root):
+    """True when the folder is ours alone: a real directory (not a symlink), owned by this uid, no group/other bits."""
+    try:
+        st = os.lstat(root)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
+
+
+def open_db(file=None, create=True):
+    """A store connection the caller closes. Each helper commits its own work, so it holds no transaction between calls.
+    create=False never makes the data folder (the journal writer, for a folder that has since gone): FileNotFoundError."""
     file = file or path()
     root = file.parent
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077 or file.is_symlink():
+    if create:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    elif not root.is_dir():
+        raise FileNotFoundError(str(root))
+    if not private_dir(root) or file.is_symlink():
         raise PermissionError("Expected private LucyTop data directory")
     private(file)
     try:
@@ -400,6 +430,9 @@ TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest f
     "journal": ("journal", "1", "id"),
     "episodes": ("episodes", "ended IS NOT NULL", "ended, rowid"),
     "llm_calls": ("llm_calls", "1", "id"),
+    "actions": ("actions", CLOSED, "created, id"),   # never an open (proposed, approved, running) action
+    "tasks": ("tasks", RUNS_CLOSED, "created, rowid"),   # never a queued, running or waiting run
+    "task_results": ("task_results", f"rowid NOT IN ({NEWEST_RESULT})", "at, rowid"),
 }
 
 
@@ -445,14 +478,14 @@ def table_sizes(db, names=None):
     return out
 
 
-def paused(db):
+def is_full(db):
     """True while the store is over max_mb with nothing left to evict: the collector writes latest only."""
     return bool(_get_meta(db, "store.full"))
 
 
 def budget(db):
     """The budget as Control shows it: used and max bytes, full, the last pass and the last eviction (meta)."""
-    return {"used": used_bytes(db), "max": int(_num("store.max_mb")*MB), "full": paused(db),
+    return {"used": used_bytes(db), "max": int(_num("store.max_mb")*MB), "full": is_full(db),
             "last": _get_meta(db, "store.pass"), "evicted": _get_meta(db, "store.evicted")}
 
 
@@ -530,9 +563,11 @@ def _cuts(now):
 def _retain(p, now):
     """Time-based retention: thin and drop history, fold and drop metrics, drop old changes, events, expired demand and
     heartbeat rows, versions past versions_keep per kind (never the active one), journal entries and ended episodes
-    older than journal.days, and llm_calls older than llm.usage_days (skipped while that key is missing)."""
+    older than journal.days, llm_calls older than llm.usage_days (skipped while that key is missing), and closed actions
+    created before actions.retention_days, closed task runs created before tasks.run_days and task results older than
+    tasks.result_days (each task's newest result always kept)."""
     full, hour, day, m_minute, m_hourly, m_day = _cuts(now)
-    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired", "journal", "episodes", "llm_calls"), 0)
+    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired", "journal", "episodes", "llm_calls", "actions", "tasks", "task_results"), 0)
     gone["history"] += _thin(p, hour, full, 3600)
     gone["history"] += _thin(p, day, hour, 86400)
     gone["history"] += p.delete("history", f"at<? AND rowid NOT IN ({NEWEST})", (day,), "at, rowid")[0]
@@ -555,6 +590,10 @@ def _retain(p, now):
         usage = None
     if usage is not None:
         gone["llm_calls"] += p.delete("llm_calls", "at<?", (now-usage*86400,), "id")[0]
+    gone["actions"] += p.delete("actions", f"{CLOSED} AND created<?", (now-_num("actions.retention_days")*86400,), "created, id")[0]
+    gone["tasks"] += p.delete("tasks", f"{RUNS_CLOSED} AND created<?", (now-_num("tasks.run_days")*86400,), "created, rowid")[0]
+    gone["task_results"] += p.delete("task_results", f"at<? AND rowid NOT IN ({NEWEST_RESULT})",
+                                     (now-_num("tasks.result_days")*86400,), "at, rowid")[0]
     return gone
 
 
@@ -697,9 +736,10 @@ def alive(db, host, max_age, scope="all"):
     return db.execute(sql, args).fetchone() is not None
 
 
-def publish(db, topic, source, payload, commit=True):
-    """Append an event (masked, size-capped). commit=False joins the caller's open transaction instead."""
-    limit = int(lucy_config.get("collector.event_bytes"))
+def publish(db, topic, source, payload, commit=True, limit=None):
+    """Append an event (masked, size-capped at limit, default collector.event_bytes). commit=False joins the caller's
+    open transaction instead."""
+    limit = int(limit or lucy_config.get("collector.event_bytes"))
     text = json.dumps(mask(payload))
     if len(text.encode()) > limit:
         keep = text[:limit]

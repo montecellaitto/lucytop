@@ -90,7 +90,7 @@ class StoreSamples:
             if want:
                 store.want(db, self.reader, self.host, list(self._byname), ttl)
             got = store.read(db, self.host, list(self._byname), since)
-            return got, store.alive(db, self.host, lucy_config.get("collector.alive_age"))
+            return got, store.alive(db, self.host, lucy_config.get("collector.alive_age"), ("all", "service", "interactive"))
 
     def _apply(self, got, alive):
         for name, reading in got.items():
