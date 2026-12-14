@@ -276,6 +276,9 @@
 "lucytop.yaml:tasks.gate.text_chars": {"type": "int", "min": 50, "max": 2000, "desc": "Novelty gate: characters of each item embedded", "apply": "live"}
 "lucytop.yaml:tasks.gate.subject_window": {"type": "int", "min": 1, "max": 64, "desc": "Novelty gate: recent input vectors kept per subject (a task whose gate names a subject)", "apply": "live"}
 "lucytop.yaml:tasks.gate.subjects": {"type": "int", "min": 1, "max": 4096, "desc": "Novelty gate: subject rings kept per task (least recently used dropped)", "apply": "live"}
+"lucytop.yaml:tasks.gate.max_skips": {"type": "int", "min": 1, "max": 10, "desc": "Novelty gate: most consecutive skips per task before one real call (at least one real call a day is kept in code)", "apply": "live"}
+"lucytop.yaml:tasks.gate.identity": {"type": "strlist", "max_length": 32, "desc": "Novelty gate: identity fields; an input like a recent one still runs when one of these changed (the same line, a different port)", "apply": "live"}
+"lucytop.yaml:tasks.gate.norm": {"type": "str", "max_length": 80, "desc": "Novelty gate: the item key naming its collector job; a numeric field outside that job's norm p10-p90 runs (empty: off)", "apply": "live"}
 "lucytop.yaml:tasks.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the task runner", "apply": "live"}
 "lucytop.yaml:log_summary.min_interval": {"type": "int", "min": 5, "max": 86400, "desc": "Least seconds between two Logs batches sent to the log summary task", "apply": "live"}
 "lucytop.yaml:log_summary.batch_bytes": {"type": "int", "min": 1024, "max": 49152, "desc": "Largest Logs batch (masked lines, JSON bytes) sent to the log summary task", "apply": "live"}

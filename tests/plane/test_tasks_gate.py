@@ -1,6 +1,7 @@
 """The local embedding gate before background model calls (plan 35, execution correction 10): a gated task's input is
 embedded in the librarian's fast space and compared with the task's ring of recent inputs; an unchanged one is
 skipped (the previous result kept, llm_calls outcome `skipped: not novel`, no budget spent); fail open."""
+import json
 import math
 
 import pytest
@@ -218,3 +219,32 @@ def test_gate_new_line_outside_the_sample_runs(setup, db, monkeypatch):
     step(r, db, 2)
     assert all(len(a) <= 4 for a in emb.asked)
     assert [x["state"] for x in tasks.runs(db, "summ")] == ["done", "done"] and len(gw.calls) == 2
+
+
+SAME = "listening on port 8080"
+
+
+@pytest.mark.parametrize("inputs, states, sigma", [
+    ([SAME, SAME], ["done", "skipped"], 1.0),                                       # a pure repeat is skipped
+    ([SAME, "listening on port 8081"], ["done", "done"], 1.0),                      # same line, different port: passes
+    ([{"job": "cpu", "load": 0.5}, {"job": "cpu", "load": 9.0}], ["done", "done"], 1.0),   # outside the norm p10-p90
+    ([SAME]*12, ["done"]+["skipped"]*10+["done"], 0.0),                             # at most 10 consecutive skips
+    ([SAME, SAME, (25, SAME)], ["done", "skipped", "done"], 0.0),                   # at least one real call a day
+], ids=["repeat", "port", "norm", "cap", "day"])
+def test_gate_passes_surprise(setup, db, monkeypatch, inputs, states, sigma):
+    """Plan 46 T10a (design 45a §3 #4): like a recent input by cosine, yet surprising (a changed identity field, a
+    value outside its job's norm) or overdue (the skip cap, the daily call): the model is called; σ rides on
+    task.finished and scales the attention gain g_base·(0.3 + 0.7·σ)."""
+    r, gw = setup({"summ": gated(field="text")}, [SUMMARY]*len(inputs))
+    monkeypatch.setattr(tasks, "_embed", Embed())   # every text embeds alike: only surprise or the guards let it through
+    monkeypatch.setattr(tasks, "_norms", lambda now: {"cpu": {"load": {"p10": 0.2, "p90": 1.0}}})
+    for i, x in enumerate(inputs):
+        hours, x = x if isinstance(x, tuple) else (0, x)
+        r.now[0] += hours*3600
+        publish(db, {"id": i, **(x if isinstance(x, dict) else {"text": x})})
+        step(r, db, 2)
+    assert [x["state"] for x in reversed(tasks.runs(db, "summ", limit=50))] == states
+    told = [json.loads(p)["surprise"] for p, in db.execute("SELECT payload FROM events WHERE topic='task.finished' "
+                                                            "AND json_extract(payload,'$.state')='done' ORDER BY id")]
+    assert told[-1] == sigma and told[0] == 1.0          # the first run: nothing like it, full surprise
+    assert tasks.surprise_gain(1.0, told[-1]) == pytest.approx(0.3+0.7*told[-1])
