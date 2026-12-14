@@ -1929,6 +1929,7 @@ test_mindwindow::test_header_is_always_present[80-offline]
 test_mindwindow::test_header_is_always_present[80-zoom]
 test_mindwindow::test_knowledge_mind_window_row_opens_it
 test_mindwindow::test_labels_are_short
+test_mindwindow::test_legend_lists_every_glyph_used
 test_mindwindow::test_mind_focus_ego_graph
 test_mindwindow::test_mind_pane_first_shows_what_they_think_about
 test_mindwindow::test_mind_pane_reads_from_the_top_and_redraws_on_resize

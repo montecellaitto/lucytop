@@ -291,7 +291,7 @@ ui:
       unknown: {dot: "◌", word: "", tone: dim}
     legend:                   # repo only: shown on the first open (until a key or ✕; remembered in <data folder>/ui_state.json) and in F1
       - "Attention: what the voice holds in mind now. Thinking: what Lucy, Luke and the librarian say. Happening: the machine and the voices' acts."
-      - "● a fact the machine reported · ○ a memory · ◌ an idea (unconfirmed) · ◆ a concept · ▲ rising · ▼ fading"
+      - "● a fact the machine reported · ○ a memory · ▤ a page · ◌ an idea (unconfirmed) · ◆ a concept · ▲ rising · ▼ fading · ◎ the focus (m: the graph)"
       - "Tab moves between panes · F1 shows this again"
     luke_indent: 4            # plan 44 T3: the Thinking pane is a dialogue: Lucy's lines sit flush left, Luke's this many columns in
     name_width: 9             # columns for the speaker's name in Thinking and Happening (Librarian, Collector fit)

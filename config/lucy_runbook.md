@@ -20,7 +20,7 @@ have to work it out again.
 ## Panes, tiles and sections
 
 Three windows: Home (F2) and Lucy Control (F8), each with an AI column on the right showing one voice: Lucy (F4) or
-Luke (F9), and the Mind window (F10: Mind, Thoughts and Bus side by side, no AI column). F4/F9 bring that voice into the column of the window you are on; the other voice moves to the other
+Luke (F9), and the Mind window (F10: the voices' now over Attention, Thinking and Happening, no AI column). F4/F9 bring that voice into the column of the window you are on; the other voice moves to the other
 window; nothing restarts. A click on the column's title swaps the voice. Window → pane → tile or section. Tools take the key.
 
 | Key | F-key | Pane | Notes |
@@ -79,8 +79,8 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   R restore a checkpoint, each `⚠`). AI (3) also lists the model tiers. Settings (7): = set one value, e edit the whole file,
   u undo.
 - The Mind window (F10; also Knowledge's Mind window row, `--mind-window`; the owner's keys; plan 44 T2): one view, a
-  line per voice on top (Lucy, then Luke: a presence dot, thinking / idle / not running, and what the voice works on;
-  click one to show that voice), then Attention (the focus card, In mind n of m, Brought back), Thinking and Happening,
+  line per voice on top (Lucy, then Luke: a presence dot, thinking / idle / not running, and "now:" the voice's focus,
+  `mind.now`, also on the status line and the AI column's title; click one to show that voice), then Attention (the focus card, In mind n of m, Brought back), Thinking and Happening,
   left to right; below 150 columns they stack, below 100 one shows at a time. Tab moves to the next pane (a click on a
   title too; the focused one's border takes its voice's colour); z zooms the focused pane, c closes it (Esc brings it
   back); the legend shows on the first open and in F1. In each pane: Esc leaves the window (back to where you were, else Home; inside a detail or the graph it first steps back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: first what Lucy
@@ -98,9 +98,15 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   Plan 44 T4, the owner's keys (never yours: dashboard_key refuses them, `keys.VOICE_REFUSED`; the Mind window is
   read-only for you anyway): on the selected line f focuses the voice on it, + keeps it in mind, - lets it go (never
   deletes), C / W confirm an idea or call it wrong (the owner's statement through the hypothesis path), S ignores its
-  kind for that voice (`mind.attenuate.<voice>`); a "Tell Lucy ›" line over the footer (> or a click; ? starts it
-  "about <the selected line>: ") is typed into the voice's input without Enter (the owner sends it there); V or a
+  kind for that voice (`mind.attenuate.<voice>`); the "Say to everyone ›" line over the footer (> or a click; ? starts
+  it "about <the selected line>: "; @lucy/@luke for one) is the owner's group chat (plan 44 T4b: you get it as
+  "[the owner]: …"; "plan: <id>" / the other voice's "agree: <id> because: … but: …" → "✓ agreed"); V or a
   click on a header voice switches the voice; / filters text in every pane (Thinking's voice is V standalone).
+  Plan 44 T7, the graph (m in Attention; m again or Esc: the card): the voice's attention in box lines, the focus ◎
+  in the middle, what is in mind in rings by link distance, solid lines facts and links, dashed (┄ ┆) similarity and
+  unconfirmed ideas; a click selects a node (f + - ? act on it; twice or Enter: its card), a click on an edge says its
+  statement; past `mind.graph_max_draw` a list; z zooms, w (⧉ Mermaid) the Mermaid export. Legend marks: ● fact,
+  ○ memory, ▤ page, ◌ idea, ◆ concept, ▲ rising, ▼ fading, ◎ the focus.
   Bus: one sentence per event (narratives `bus.<topic>`), coloured by kind, repeats `× n`;
   routine collector readings hidden (`bus.default_filter`), * shows every event; / filter (a topic pattern, e.g.
   `mind.*`, or a word the line says; default `*`), ↑↓ select a line, Enter its raw topic and masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.

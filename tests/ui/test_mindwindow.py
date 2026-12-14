@@ -1087,3 +1087,12 @@ def test_say_line_decides_only_through_the_card(case):
         assert state() == {"approve": ("approved", "owner-chat"), "x": ("rejected", "owner-chat"), "cancel": ("proposed", None)}[case]
     finally:
         win.close()
+
+
+def test_legend_lists_every_glyph_used():
+    """Plan 44 T6: every mark the Mind window draws for a thing (mind.attention.glyphs), a trend and the graph's focus is
+    named in the legend (ui.mind_window.legend), so no glyph goes unexplained when the config adds one."""
+    legend = " ".join(lucy_config.get("ui.mind_window.legend"))
+    used = {*lucy_config.get("mind.attention.glyphs").values(), *lucy_config.get("mind.attention.trends").values(),
+            lucy_config.get("ui.mind_window.graph.center")}
+    assert {g for g in used if g not in legend} == set()
