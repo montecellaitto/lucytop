@@ -303,6 +303,8 @@ dream:                        # dreaming (knowledge/dream.py, design 26 §4.11):
   wake_ms: 500                # inside a long step, idleness is re-checked at most this often; dreaming stops between steps once the owner is back
   calls_per_hour: 20          # memory_coalesce runs dreaming queues per hour at most (each also counts against the task's daily budget)
   archive_batch: 200          # faded memories archived per step at most
+  step_seconds: 3             # time budget of one step: it stops between its units when spent (a cluster recompute resumes in the next step)
+  group_max: 50               # members of one cluster examined for coalescing at most (the nearest to its centroid)
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at

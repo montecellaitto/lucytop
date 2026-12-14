@@ -239,3 +239,5 @@
 "lucytop.yaml:dream.wake_ms": {"type": "int", "min": 50, "max": 10000, "desc": "Inside a long dreaming step, idleness is re-checked at most this often (milliseconds)", "apply": "live"}
 "lucytop.yaml:dream.calls_per_hour": {"type": "int", "min": 0, "max": 1000, "desc": "memory_coalesce runs dreaming queues per hour at most", "apply": "live"}
 "lucytop.yaml:dream.archive_batch": {"type": "int", "min": 1, "max": 100000, "desc": "Faded memories archived per dreaming step at most", "apply": "live"}
+"lucytop.yaml:dream.step_seconds": {"type": "float", "min": 0.05, "max": 60, "desc": "Time budget of one dreaming step; it stops between its units when spent (a cluster recompute resumes in the next step)", "apply": "live"}
+"lucytop.yaml:dream.group_max": {"type": "int", "min": 3, "max": 500, "desc": "Members of one cluster examined for coalescing at most (the nearest to its centroid)", "apply": "live"}

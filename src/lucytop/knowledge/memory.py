@@ -42,7 +42,9 @@ CLUSTER = "memory.cluster."     # state meta, one row per cluster: {"c": centroi
 MERGE = "memory.merge"          # state meta: cluster ids noted as merge candidates (dreaming looks at them first)
 DIRTY = "memory.clusters_dirty"  # state meta: set when members left their clusters; dreaming recomputes the centroids
 MAX_SOURCES = 50                # newest sources kept per memory
-LINK_DISCOUNT = 0.5             # a linked memory's score in expand(): its hit's score times the link weight times this
+LINK_DISCOUNT = 0.5
+FIELD_CHARS = 200
+PAGE = 500                      # memories read per page by archive_decayed               # longest id, kind or ref of an item in a memory.novel event             # a linked memory's score in expand(): its hit's score times the link weight times this
 
 
 def _cfg(key):
@@ -291,6 +293,14 @@ def _unit(vec):
     return vec/n if n else vec
 
 
+def _dot(a, b):
+    """a @ b with Accelerate's spurious floating-point flags on unit rows silenced (as engine.search); a non-finite
+    result counts as no similarity."""
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        out = np.asarray(a @ b)
+    return np.where(np.isfinite(out), out, -np.inf)
+
+
 def _save(db, cid, centroid, members):
     if members:
         db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (CLUSTER+cid, json.dumps(
@@ -359,18 +369,76 @@ def index(db, engine, embedder, now=None) -> int:
     return len(new)
 
 
+class Recluster:
+    """Leader clustering of every active memory (dreaming's "recompute centroids"), resumable in slices: `run(db, stop)`
+    computes in memory with no transaction held, checking stop() between slices of SLICE memories, and returns False
+    when stopped (call again to go on). Once computed, the clusters are written in WRITE_BATCH-row transactions (new rows
+    first, then the old ones deleted), so no writer waits on more than one short batch. The dirty mark is cleared only when
+    the active memories did not change meanwhile."""
+    SLICE, WRITE_BATCH = 256, 200
+
+    def __init__(self, db, engine):
+        self.engine = engine
+        self.ids = [r[0] for r in db.execute("SELECT id FROM memories WHERE status='active' ORDER BY created, rowid")]
+        self.pos, self.cents, self.members = 0, np.zeros((0, engine.dim), dtype=np.float32), []
+        self.written = None
+
+    def run(self, db, stop=lambda: False) -> bool:
+        join = float(_cfg("join"))
+        while self.pos < len(self.ids):
+            if stop():
+                return False
+            for mid in self.ids[self.pos:self.pos+self.SLICE]:
+                vec = self.engine.vector(PREFIX+mid)
+                if vec is None:
+                    continue
+                vec = _unit(vec).astype(np.float32)
+                k = len(self.members)
+                scores = _dot(self.cents[:k], vec) if k else np.zeros(0)
+                best = int(np.argmax(scores)) if k else -1
+                if best >= 0 and scores[best] >= join:
+                    n = len(self.members[best])
+                    self.cents[best] = _unit(self.cents[best]*n+vec)
+                    self.members[best].append(mid)
+                else:
+                    if k == len(self.cents):
+                        self.cents = np.vstack([self.cents, np.zeros((max(16, k), self.engine.dim), dtype=np.float32)])
+                    self.cents[k] = vec
+                    self.members.append([mid])
+            self.pos += self.SLICE
+        if self.written is None:
+            self.written = [(secrets.token_hex(4), self.cents[i], m) for i, m in enumerate(self.members)]
+            self.old = [r[0] for r in db.execute("SELECT key FROM meta WHERE key LIKE ?", (CLUSTER+"%",))]
+        while self.written:
+            if stop():
+                return False
+            batch, self.written = self.written[:self.WRITE_BATCH], self.written[self.WRITE_BATCH:]
+            with db:
+                for cid, c, m in batch:
+                    _save(db, cid, c, m)
+        while self.old:
+            if stop():
+                return False
+            batch, self.old = self.old[:self.WRITE_BATCH], self.old[self.WRITE_BATCH:]
+            with db:
+                db.executemany("DELETE FROM meta WHERE key=?", [(k,) for k in batch])
+        now = [r[0] for r in db.execute("SELECT id FROM memories WHERE status='active' ORDER BY created, rowid")]
+        if now == self.ids:
+            with db:
+                _set_meta(db, DIRTY, None)
+        return True
+
+    @property
+    def count(self):
+        return len(self.members)
+
+
 def recluster(db, engine) -> int:
-    """Recompute every cluster from the active memories' vectors (dreaming). Returns the number of clusters."""
-    rows = [r[0] for r in db.execute("SELECT id FROM memories WHERE status='active' ORDER BY created, rowid")]
-    with db:
-        db.execute("DELETE FROM meta WHERE key LIKE ?", (CLUSTER+"%",))
-        groups = {}
-        for mid in rows:
-            vec = engine.vector(PREFIX+mid)
-            if vec is not None:
-                _join(db, groups, mid, vec)
-        _set_meta(db, DIRTY, None)
-    return len(groups)
+    """Recompute every cluster from the active memories' vectors at once (Recluster run to the end). Returns the number
+    of clusters."""
+    r = Recluster(db, engine)
+    r.run(db)
+    return r.count
 
 
 # Candidates --------------------------------------------------------------------------------------------------------
@@ -415,6 +483,34 @@ def candidate(item, *, db, engine, now=None) -> str | None:
     return "reinforced"
 
 
+def _size(payload):
+    return len(json.dumps(lucy_store.mask(payload)).encode())
+
+
+def fit(payload, limit) -> dict:
+    """The memory.novel payload cut to fit the event cap (`store.publish` would otherwise replace it with a truncated
+    string): every key stays, the near memories' texts are cut first, then the item's text, measured as the masked JSON
+    the event stores (non-ASCII counts as its escapes)."""
+    payload = {**payload, "near": [dict(n) for n in payload.get("near") or []]}
+    for _ in range(64):
+        over = _size(payload)-limit
+        if over <= 0:
+            return payload
+        texts = [n for n in payload["near"] if n.get("text")]
+        if texts:   # the longest near text loses its share of the excess (escapes count up to 6 bytes a character)
+            n = max(texts, key=lambda x: len(x["text"]))
+            n["text"] = n["text"][:max(0, len(n["text"])-max(16, over//2))]
+        elif payload.get("text"):
+            payload["text"] = payload["text"][:max(0, len(payload["text"])-max(16, over//2))]
+        elif payload["near"]:
+            payload["near"].pop()
+        else:
+            break
+    while payload["near"] and _size(payload) > limit:
+        payload["near"].pop()
+    return payload
+
+
 def _propose(db, engine, item, text, vec):
     """Publish the item as memory.novel and add it to the queued memory_propose run (one queued run at most)."""
     import lucytop.plane.tasks as lucy_tasks
@@ -425,9 +521,10 @@ def _propose(db, engine, item, text, vec):
         r = get(db, eid[len(PREFIX):])
         if r and r["status"] == "active":
             shown.append({"id": r["id"], "text": r["text"]})
-    payload = {"id": str(item.get("id")), "kind": item.get("kind"), "ref": item.get("ref"), "at": item.get("at"),
+    payload = {"id": _clean(item.get("id"))[:FIELD_CHARS], "kind": _clean(item.get("kind") or "")[:FIELD_CHARS],
+               "ref": _clean(item.get("ref") or item.get("id"))[:FIELD_CHARS], "at": item.get("at"),
                "text": text[:int(_cfg("item_chars"))], "near": shown}
-    event = lucy_store.publish(db, "memory.novel", "librarian", payload)
+    event = lucy_store.publish(db, "memory.novel", "librarian", fit(payload, int(lucy_config.get("collector.event_bytes"))))
     try:
         lucy_tasks.queue(db, "memory_propose", "memory.novel", event=event)
     except ValueError:
@@ -554,14 +651,20 @@ def coalesce(db, ids, text, form=None, now=None) -> str:
     return new
 
 
-def archive_decayed(db, now=None, limit=200) -> int:
+def archive_decayed(db, now=None, limit=200, stop=lambda: False) -> int:
     """Dreaming: archive at most `limit` active memories (never pinned or hard) whose strength fell under
-    memory.archive_floor. Returns how many."""
+    memory.archive_floor, oldest use first, reading PAGE rows at a time and checking stop() between pages. Returns how
+    many."""
     now = time.time() if now is None else now
-    floor = float(_cfg("archive_floor"))
-    rows = [_row(r) for r in db.execute("SELECT * FROM memories WHERE status='active' AND COALESCE(pinned,0)=0 AND "
-                                         "COALESCE(hard,0)=0 ORDER BY COALESCE(last_used, created), rowid")]
-    gone = [r["id"] for r in rows if strength(r, now) < floor][:int(limit)]
+    floor, gone, after = float(_cfg("archive_floor")), [], ""
+    while len(gone) < int(limit) and not stop():
+        rows = [_row(r) for r in db.execute("SELECT * FROM memories WHERE status='active' AND COALESCE(pinned,0)=0 AND "
+                                             "COALESCE(hard,0)=0 AND id>? ORDER BY id LIMIT ?", (after, PAGE))]
+        if not rows:
+            break
+        after = rows[-1]["id"]
+        gone += [r["id"] for r in rows if strength(r, now) < floor]
+    gone = gone[:int(limit)]
     if gone:
         with db:
             db.executemany("UPDATE memories SET status='archived' WHERE id=? AND status='active'", [(i,) for i in gone])

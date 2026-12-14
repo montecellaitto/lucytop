@@ -259,3 +259,65 @@ def test_dream_tunables_are_in_schema_and_readme():
     for key, value in lucy_config.get("dream").items():
         assert lucy_config.validate_value(schema[f"lucytop.yaml:dream.{key}"], value) == value, key
         assert f"`{key}`" in readme, key
+
+
+@pytest.mark.slow
+@pytest.mark.serial
+def test_big_memory_set_bounded_steps_and_writers_not_blocked(db, settings):
+    """Review I4: thousands of memories. Recomputing the clusters resumes across several steps, each within
+    dream.step_seconds (plus slack), never holding the store's write lock long (another writer waits < 1 s); a big
+    cluster is examined only up to dream.group_max members, and the coalesce step stays bounded too."""
+    import sqlite3
+    import threading
+    import numpy as np
+    settings(**{"dream.step_seconds": 0.05})
+    rng, n, dim = np.random.default_rng(7), 3000, 384
+    engine = NumpyEngine("fake-384", dim)
+    vecs = rng.normal(size=(n, dim)).astype(np.float32)
+    base = rng.normal(size=dim).astype(np.float32)
+    vecs[:300] = base+rng.normal(scale=0.01, size=(300, dim))   # one big cluster of near duplicates
+    ids, now = [f"m:{i:05d}" for i in range(n)], time.time()
+    with db:
+        db.executemany("INSERT INTO memories(id,text,form,hard,pinned,explicit,strength,half_life,uses,successes,failures,"
+                       "maturity,status,sources,created,last_used,history) VALUES(?,?,'episode',0,0,0,1,30,0,0,0,"
+                       "'unverified','active','[]',?,?,'[]')", [(i, f"memory {i}", now, now) for i in ids])
+        db.execute("INSERT OR REPLACE INTO meta VALUES(?, 'true')", (memory.DIRTY,))
+    engine.add(["memory:"+i for i in ids], vecs, [{"kind": "memory", "at": now}]*n)
+    waits, done = [], threading.Event()
+
+    def writer():
+        other = sqlite3.connect(lucy_store.path(), timeout=10, isolation_level=None)
+        while not done.is_set():
+            began = time.monotonic()
+            other.execute("BEGIN IMMEDIATE")
+            waits.append(time.monotonic()-began)
+            other.execute("INSERT INTO hosts VALUES('w','w','w','w',?)", (time.time(),))
+            other.execute("DELETE FROM hosts WHERE id='w'")
+            other.execute("COMMIT")
+            done.wait(.005)
+        other.close()
+    t = threading.Thread(target=writer)
+    t.start()
+    d, steps, spans = dream.Dreamer(engine=engine), [], []
+    try:
+        for _ in range(500):
+            began = time.monotonic()
+            name = d.step(db)
+            spans.append(time.monotonic()-began)
+            steps.append(name)
+            if name != "centroids" or not memory._meta(db, memory.DIRTY, None):
+                break
+        assert steps.count("centroids") >= 2 and not memory._meta(db, memory.DIRTY, None)
+        groups = memory.clusters(db)
+        assert sum(len(c["members"]) for c in groups.values()) == n
+        assert max(len(c["members"]) for c in groups.values()) >= 300
+        began = time.monotonic()
+        assert d.step(db) == "coalesce"
+        spans.append(time.monotonic()-began)
+        (run,) = tasks.runs(db, "memory_coalesce")
+        assert 3 <= len(run["input"]["input"]["members"]) <= 50
+    finally:
+        done.set()
+        t.join(30)
+    assert max(spans) < 1.5, spans
+    assert waits and max(waits) < 1.0, max(waits)

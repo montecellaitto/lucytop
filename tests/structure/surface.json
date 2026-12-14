@@ -1171,7 +1171,8 @@
   "reconcile",
   "record_decided",
   "reject",
-  "start"
+  "start",
+  "LUCY_REFUSED"
  ],
  "lucy_pause.py": [
   "JOURNAL_SOURCE",
@@ -1277,6 +1278,7 @@
   "LINKS",
   "MATURITY",
   "PREFIX",
+  "Recluster",
   "STATUS",
   "accept",
   "archive_decayed",
@@ -1287,6 +1289,7 @@
   "coalesce",
   "dismiss_ask",
   "expand",
+  "fit",
   "forget",
   "get",
   "index",

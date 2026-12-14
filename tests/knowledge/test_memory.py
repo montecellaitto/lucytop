@@ -289,3 +289,33 @@ def test_memory_tunables_are_in_schema_and_readme():
         assert lucy_config.validate_value(entry, value) == value, key
         assert f"`{key}`" in readme, key
     assert math.isclose(lucy_config.get("memory.novel"), 0.72) and lucy_config.get("memory.novel_min_neighbours") == 3
+
+
+def test_novel_event_fits_the_event_cap_with_every_key(db, engine, fake_embedder):
+    """Review I2: a maximal item (item_chars of non-ASCII text) with context_memories long near memories still publishes
+    a whole {id, kind, ref, text, at, near} object under collector.event_bytes, and the model gets those keys."""
+    for i in range(lucy_config.get("memory.context_memories")):
+        memory.remember(" ".join(f"m{i}w{j}" for j in range(240))[:1200])
+    memory.index(db, engine, fake_embedder)
+    text = " ".join(f"ünï{j}çødé" for j in range(400))[:lucy_config.get("memory.item_chars")]
+    assert len(text) == lucy_config.get("memory.item_chars")
+    assert memory.candidate(item(engine, fake_embedder, "big", text, ref="journal:big"), db=db, engine=engine) == "novel"
+    raw = db.execute("SELECT payload FROM events WHERE topic='memory.novel'").fetchone()[0]
+    assert len(raw.encode()) <= lucy_config.get("collector.event_bytes")
+    payload = json.loads(raw)
+    assert set(payload) == {"id", "kind", "ref", "text", "at", "near"} and payload["ref"] == "journal:big"
+    assert payload["text"] and text.startswith(payload["text"]) and all(set(n) == {"id", "text"} for n in payload["near"])
+    (run,) = runs(db, "memory_propose")
+    (got,) = tasks._input(db, run["input"])["input"]
+    assert set(got) == {"id", "kind", "ref", "text", "at", "near"}
+
+
+def test_memory_actions_only_at_owner_doors_never_through_lucy(db):
+    """Review I3: like commands, a memory proposal is never approved through Lucy's approve (door lucy-prompt)."""
+    a = actions.propose(db, "memory", "remember: x", "safe", "task:memory_propose",
+                        {"op": "add", "text": "model-written text", "form": "episode", "links": [], "sources": []})
+    with pytest.raises(ValueError, match="approve memories in Lucy Control"):
+        actions.decide(db, a, "approve", "lucy-prompt")
+    assert actions.get(db, a).state == "proposed" and db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 0
+    actions.decide(db, a, "approve", "lazy")                 # an owner door
+    assert db.execute("SELECT text FROM memories").fetchone()[0] == "model-written text"

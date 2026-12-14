@@ -702,6 +702,7 @@ def _v1(rows=()):
     file = store.path()
     file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     db = sqlite3.connect(file)
+    db.execute("PRAGMA journal_mode=WAL")   # as every store is
     db.executescript(V1)
     for sql in rows:
         db.execute(sql)
@@ -786,3 +787,55 @@ def test_memory_tiers_are_evictable_in_order():
 def lucy_config_get(key):
     import lucytop.core.config as lucy_config
     return lucy_config.get(key)
+
+
+def test_migration_races_two_openers_both_succeed_no_rows_lost():
+    """Review I1: openers that saw the old store before another migrated it queue on the write lock, re-read inside it,
+    and find the work done; racing threads all open, and no rows are lost."""
+    import sqlite3
+    import threading
+    _v1(["INSERT INTO vectors VALUES('k','r','m',1,x'00')", "INSERT INTO memories(id, situation_text) VALUES('old', 'kept')"])
+    stale = sqlite3.connect(store.path(), isolation_level=None)
+    assert stale.execute("SELECT value FROM meta").fetchone()[0] == "1"    # its view: the old store
+    with store.connect() as db:
+        assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "2"
+    stale.row_factory = sqlite3.Row
+    store._migrate(stale)                                                 # the second opener: nothing to do, no error
+    stale.close()
+    _v1_reset()
+    holder = sqlite3.connect(store.path(), isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")                                    # both openers start while the lock is held
+    entered, errors, real = [], [], store._migrate
+
+    def migrate(db):
+        entered.append(threading.get_ident())
+        return real(db)
+
+    def opener():
+        try:
+            store.open_db().close()
+        except Exception as exc:
+            errors.append(exc)
+    with patch.object(store, "_migrate", migrate):
+        threads = [threading.Thread(target=opener) for _ in range(2)]
+        for t in threads:
+            t.start()
+        deadline = time.monotonic()+10
+        while len(entered) < 2 and time.monotonic() < deadline:
+            threading.Event().wait(.01)
+        holder.execute("ROLLBACK")
+        holder.close()
+        for t in threads:
+            t.join(30)
+    assert not errors
+    with store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM vectors").fetchone()[0] == 1
+        assert db.execute("SELECT situation_text FROM memories_v1").fetchone()[0] == "kept"
+        assert "text" in _cols(db, "memories")
+
+
+def _v1_reset():
+    """A fresh v1 file with rows in its legacy tables (the previous one set aside)."""
+    for ext in ("", "-wal", "-shm"):
+        store.path().with_name(store.path().name+ext).unlink(missing_ok=True)
+    _v1(["INSERT INTO vectors VALUES('k','r','m',1,x'00')", "INSERT INTO memories(id, situation_text) VALUES('old', 'kept')"])

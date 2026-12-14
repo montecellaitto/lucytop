@@ -1,5 +1,6 @@
 """Dreaming (design 26 §4.11, plan 29 Task 9): memory upkeep while the owner and the machine are idle, never on a timer
-of its own. The librarian calls `Dreamer.dream(stop)` from its loop; it works through small steps in priority order and
+of its own. Every step has a time budget (`dream.step_seconds`) and checks it, F12 and (while dreaming) the owner's
+return between its units; a recompute of the clusters resumes across steps. The librarian calls `Dreamer.dream(stop)` from its loop; it works through small steps in priority order and
 stops between steps as soon as `idle()` says no (inside a long step, `awake()` checks at most every `dream.wake_ms`).
 
 Steps (each a few seconds or one task queued): coalesce one cluster (≥ `memory.merge_min` members at least
@@ -105,17 +106,17 @@ def idle(now=None, db=None) -> tuple[bool, str]:
 
 # Seams: the librarian (Task 7) and file summaries (Task 6) plug these in; until then they have nothing to do -----------
 
-def catch_up(awake):
+def catch_up(stop):
     """One catch-up indexing batch (the librarian's indexers). Returns a result line, or None with nothing done."""
     return None
 
 
-def resummarise(awake):
+def resummarise(stop):
     """Queue re-summaries of changed, still-used files (knowledge/summaries.py). Returns a result line or None."""
     return None
 
 
-def archive_chunks(awake):
+def archive_chunks(stop):
     """Archive faded soft chunks in knowledge.sqlite3 (the librarian owns that file and the per-kind half-lives)."""
     return None
 
@@ -126,7 +127,8 @@ class Dreamer:
         self.engine, self.clock, self.monotonic = engine, clock, monotonic
         self.seams = {"catch_up": catch_up, "resummarise": resummarise, "archive_chunks": archive_chunks}
         self.state, self.woken, self._last = None, False, monotonic()
-        self.db = None
+        self.db, self.deadline, self.dreaming = None, float("inf"), False
+        self._recluster, self._cursor, self._looked = None, 0, {}
 
     def _seam(self, name):
         return self.seams[name] or globals()[name]
@@ -138,6 +140,12 @@ class Dreamer:
         if state != self.state:
             self.state = state
             self._publish(db, "dream.state", {"state": state, **({"why": why} if why else {})})
+
+    def stop(self) -> bool:
+        """Between units of a step: the step's dream.step_seconds are spent, F12 paused, or (while dreaming) the owner
+        is back (awake(), at most every dream.wake_ms)."""
+        return self.monotonic() >= self.deadline or (self.db is not None and lucy_pause.blocks(self.db, "task")) or \
+            (self.dreaming and self.awake())
 
     def awake(self) -> bool:
         """Inside a long step: True once the owner is back. idle() runs at most every dream.wake_ms."""
@@ -157,7 +165,13 @@ class Dreamer:
             with lucy_store.connect() as own:
                 return self.dream(stop, own)
         done = []
-        self.woken = False
+        self.woken, self.dreaming = False, True
+        try:
+            return self._dream(stop, db, done)
+        finally:
+            self.dreaming = False
+
+    def _dream(self, stop, db, done):
         while not stop():
             ok, why = idle(self.clock(), db)
             if not ok:
@@ -176,7 +190,7 @@ class Dreamer:
         if db is None:
             with lucy_store.connect() as own:
                 return self.step(own)
-        self.db = db
+        self.db, self.deadline = db, self.monotonic()+float(_cfg("step_seconds"))
         for name in STEPS:
             result = getattr(self, "_"+name)(db)
             if result:
@@ -188,8 +202,9 @@ class Dreamer:
 
     def _coalesce(self, db):
         import lucytop.plane.tasks as lucy_tasks
-        if self.engine is None or lucy_pause.blocks(db, "task") or TASK not in lucy_tasks.definitions():
-            return None
+        if self.engine is None or self._recluster is not None or lucy_pause.blocks(db, "task") or \
+                TASK not in lucy_tasks.definitions():
+            return None   # (not while a cluster recompute is half written)
         if db.execute("SELECT 1 FROM tasks WHERE name=? AND state IN ('queued','running','waiting')", (TASK,)).fetchone() \
                 or db.execute("SELECT 1 FROM actions WHERE kind='memory' AND state IN ('proposed','approved','running') AND "
                               "json_extract(payload,'$.op')='coalesce'").fetchone():
@@ -212,29 +227,46 @@ class Dreamer:
         return f"queued {run} ({len(group)} memories)"
 
     def _group(self, db, seen):
-        """Members of one cluster (merge candidates first) that are all pairwise at least memory.merge_similarity alike,
-        at least memory.merge_min of them, not sent before."""
+        """Members of one cluster (merge candidates first, then the rest from where the last step stopped) that are all
+        pairwise at least memory.merge_similarity alike, at least memory.merge_min of them, not sent before. Only the
+        dream.group_max members nearest the centroid are examined, a cluster unchanged since it was last examined is
+        skipped, and stop() is checked between clusters."""
         groups = lucy_memory.clusters(db)
         noted = [c for c in lucy_memory._meta(db, lucy_memory.MERGE, []) if c in groups]
+        rest = sorted(c for c in groups if c not in noted)
+        self._cursor %= max(1, len(rest))
+        order = noted+rest[self._cursor:]+rest[:self._cursor]
         alike, least = float(lucy_config.get("memory.merge_similarity")), int(lucy_config.get("memory.merge_min"))
-        for cid in noted+[c for c in groups if c not in noted]:
-            members = [m for m in groups[cid]["members"]
-                       if (r := lucy_memory.get(db, m)) is not None and r["status"] == "active"]
-            vecs = [self.engine.vector(lucy_memory.PREFIX+m) for m in members]
-            members = [m for m, v in zip(members, vecs) if v is not None]
-            if len(members) < least:
+        most = int(_cfg("group_max"))
+        active = {r[0] for r in db.execute("SELECT id FROM memories WHERE status='active'")}
+        examined, places = 0, {c: i for i, c in enumerate(rest)}
+        for cid in order:
+            members = [m for m in groups[cid]["members"] if m in active]
+            looked = _key(members)
+            if len(members) < least or self._looked.get(cid) == looked:
+                continue   # too small or unchanged since examined: not a unit of work
+            if examined and self.stop():
+                break
+            examined += 1
+            if cid in places:
+                self._cursor = (places[cid]+1) % max(1, len(rest))
+            self._looked[cid] = looked
+            pairs = [(m, v) for m in members if (v := self.engine.vector(lucy_memory.PREFIX+m)) is not None]
+            if len(pairs) < least:
                 continue
-            m = np.array([v for v in vecs if v is not None], dtype=np.float32)
-            sims = m @ m.T
+            vecs = np.array([v for _, v in pairs], dtype=np.float32)
+            near = np.argsort(-lucy_memory._dot(vecs, groups[cid]["centroid"]), kind="stable")[:most]
+            vecs, names = vecs[near], [pairs[i][0] for i in near]
+            sims = lucy_memory._dot(vecs, vecs.T)
             best = []
-            for i in range(len(members)):
+            for i in range(len(names)):
                 pick = [i]
-                for j in range(len(members)):
-                    if j != i and all(sims[j, k] >= alike for k in pick):
-                        pick.append(j)
+                for j in np.argsort(-sims[i], kind="stable"):
+                    if j != i and sims[j, pick].min() >= alike:
+                        pick.append(int(j))
                 if len(pick) > len(best):
                     best = pick
-            group = sorted(members[i] for i in best)
+            group = sorted(names[i] for i in best)
             if len(group) >= least and _key(group) not in seen:
                 with db:
                     lucy_memory._set_meta(db, lucy_memory.MERGE, [c for c in noted if c != cid] or None)
@@ -242,22 +274,30 @@ class Dreamer:
         return None
 
     def _centroids(self, db):
+        """Recompute the clusters when members left them: resumable across steps (Recluster), within the step's budget."""
         if self.engine is None or not lucy_memory._meta(db, lucy_memory.DIRTY, None):
+            self._recluster = None
             return None
-        return f"{lucy_memory.recluster(db, self.engine)} clusters"
+        if self._recluster is None:
+            self._recluster = lucy_memory.Recluster(db, self.engine)
+        r = self._recluster
+        if not r.run(db, self.stop):
+            return f"reclustering: {min(r.pos, len(r.ids))}/{len(r.ids)} memories"
+        self._recluster = None
+        return f"{r.count} clusters"
 
     def _archive(self, db):
-        n = lucy_memory.archive_decayed(db, self.clock(), int(_cfg("archive_batch")))
-        chunks = self._seam("archive_chunks")(self.awake)
+        n = lucy_memory.archive_decayed(db, self.clock(), int(_cfg("archive_batch")), self.stop)
+        chunks = self._seam("archive_chunks")(self.stop)
         if not n and not chunks:
             return None
         return "; ".join(x for x in (f"{n} memories archived" if n else "", str(chunks or "")) if x)
 
     def _catch_up(self, db):
-        return self._seam("catch_up")(self.awake)
+        return self._seam("catch_up")(self.stop)
 
     def _resummarise(self, db):
-        return self._seam("resummarise")(self.awake)
+        return self._seam("resummarise")(self.stop)
 
 
 def _key(group):

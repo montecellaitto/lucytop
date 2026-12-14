@@ -119,27 +119,33 @@ LEGACY = ("chunks", "vectors", "knowledge_fts")   # moved to knowledge.sqlite3 (
 
 
 def _migrate(db):
-    """The one migration to SCHEMA_VERSION 2 (plan 29 correction 5), in one write transaction, re-checked inside it so two
-    openers never both run it: the legacy chunks, vectors and knowledge_fts tables are dropped when empty (kept
-    otherwise); memories is dropped and recreated by SCHEMA when empty, renamed memories_v1 when it holds rows."""
-    names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if "meta" not in names:
-        return
+    """Bring the file to SCHEMA_VERSION in ONE write transaction (BEGIN IMMEDIATE first, so concurrent openers queue on
+    the lock): the table list and the version are read inside it, the one migration to 2 (plan 29 correction 5) runs only
+    from version 1, SCHEMA is created and the version written before COMMIT. An opener that finds the work done by
+    another just commits. Version 1 -> 2: the legacy chunks, vectors and knowledge_fts tables are dropped when empty
+    (kept otherwise); memories is dropped and recreated by SCHEMA when empty, renamed memories_v1 when it holds rows."""
     db.execute("BEGIN IMMEDIATE")
     try:
-        row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        if row is not None and row[0] == "1":
-            for table in LEGACY:
-                if table in names and not db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
-                    db.execute(f"DROP TABLE {table}")
-            if "memories" in names and "text" not in {r[1] for r in db.execute("SELECT * FROM pragma_table_info('memories')")}:
-                if db.execute("SELECT 1 FROM memories LIMIT 1").fetchone():
-                    db.execute("ALTER TABLE memories RENAME TO memories_v1")
-                else:
-                    db.execute("DROP TABLE memories")
+        if not _current(db):
+            names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone() if "meta" in names else None
+            if row is not None and row[0] == "1":
+                for table in LEGACY:
+                    if table in names and not db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                        db.execute(f"DROP TABLE {table}")
+                if "memories" in names and "text" not in {r[1] for r in db.execute("SELECT * FROM pragma_table_info('memories')")}:
+                    if db.execute("SELECT 1 FROM memories LIMIT 1").fetchone():
+                        db.execute("ALTER TABLE memories RENAME TO memories_v1")
+                    else:
+                        db.execute("DROP TABLE memories")
+            for statement in SCHEMA.split(";"):
+                if statement.strip():
+                    db.execute(statement)
+            db.execute("INSERT OR REPLACE INTO meta VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
         db.execute("COMMIT")
     except BaseException:
-        db.execute("ROLLBACK")
+        if db.in_transaction:
+            db.execute("ROLLBACK")
         raise
 
 
@@ -157,9 +163,6 @@ def _open(file):
             db.execute("PRAGMA journal_mode=WAL")
         if not _current(db):  # readers must not take the write lock just to open
             _migrate(db)
-            db.executescript(SCHEMA)
-            db.execute("INSERT OR REPLACE INTO meta VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
-            db.commit()
         return db
     except BaseException:
         db.close()
