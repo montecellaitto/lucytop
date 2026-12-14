@@ -1,4 +1,5 @@
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -43,9 +44,11 @@ BASE_TOOLS = ("sh", "bash", "env", "cat", "echo", "printf", "sleep", "ls", "mkdi
               "basename", "true", "false", "test", "[", "kill", "mktemp", "tee", "xargs", "find", "readlink", "id", "uname",
               "stat", "expr", "pwd", "which")
 ORIGINAL_PATH = os.environ.get("PATH", os.defpath)
-REAL_PROVIDERS = {os.path.realpath(p) for name in PROVIDERS  # resolved: a versioned binary behind a link counts too
-                  for d in ORIGINAL_PATH.split(os.pathsep)+[os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
-                  if d and os.path.isfile(p := os.path.join(d, name))}
+# Where test-made fakes live (the sandbox, tmp_path, TemporaryDirectory, the scratch HOME): a provider-named binary
+# there is a fake; anywhere else it is real. A path component such as claude, claude-code or ollama marks a provider
+# binary, so a versioned or auto-updated one (~/.local/share/claude/versions/2.1.346) counts too.
+TEMP_ROOTS = tuple(sorted({os.path.realpath(tempfile.gettempdir())+os.sep, os.path.realpath("/tmp")+os.sep}))
+PROVIDER_PART = re.compile(r"(%s)(-[\w.-]*)?" % "|".join(PROVIDERS))
 REAL_HITS = []
 
 
@@ -98,18 +101,42 @@ def write_sandbox():
     link_real(BASE, "python3")
 
 
-def real_provider(args):
-    """The real provider CLI a launch would start (argv[0], or a word of an sh -c line), else None."""
-    words = [str(w) for w in (args if isinstance(args, (list, tuple)) else [args])]
-    tokens = []
-    for word in words:
-        try:
-            tokens += shlex.split(word) if " " in word else [word]
-        except ValueError:
-            tokens += word.split()
+def _text(value):
+    return os.fsdecode(value) if isinstance(value, (bytes, bytearray, os.PathLike)) else str(value)
+
+
+def _tokens(word):
+    """A launch word split like a shell line: on spaces and on ; & | ( ) < >, so "x;/path/claude" yields the path."""
+    try:
+        lex = shlex.shlex(word, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        return list(lex)
+    except ValueError:
+        return re.split(r"[\s;&|()<>]+", word)
+
+
+def real_provider(args, executable=None, env=None):
+    """The real provider CLI a launch would start, resolved at launch time against the launch's own executable= and
+    env PATH (else this process's): argv[0] or any word of the line (an sh -c line, env, xargs). None when every
+    provider-named target is a test-made fake under TEMP_ROOTS or does not exist."""
+    words = [_text(w) for w in (args if isinstance(args, (list, tuple)) else [args])]
+    path = None
+    if env is not None:
+        path = next((_text(v) for k, v in env.items() if _text(k) == "PATH"), os.defpath)
+    tokens = ([_text(executable)] if executable is not None else [])+[t for word in words for t in _tokens(word)]
     for token in tokens:
-        found = token if os.sep in token else shutil.which(token) if token in PROVIDERS else None
-        if found and os.path.realpath(found) in REAL_PROVIDERS:
+        if os.sep in token:
+            found = token
+        elif PROVIDER_PART.fullmatch(token):
+            found = shutil.which(token, path=path)
+        else:
+            continue
+        if not found or not os.path.exists(found):
+            continue
+        real = os.path.realpath(found)
+        if real.startswith(TEMP_ROOTS):
+            continue
+        if any(PROVIDER_PART.fullmatch(part) for part in Path(found).parts+Path(real).parts):
             return found
     return None
 ACTIVE = True  # the in-process launch guard; only the shim test turns it off
@@ -144,7 +171,7 @@ def guarded_execute(self, args, *a, **k):
     why = refusal(args) if ACTIVE else None
     if why:
         raise AssertionError(why)
-    real = real_provider(args)
+    real = real_provider(args, a[0] if a else k.get("executable"), a[5] if len(a) > 5 else k.get("env"))
     if real:
         REAL_HITS.append(real)
         raise AssertionError(f"test tried to run a real provider CLI: {real}")

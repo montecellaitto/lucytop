@@ -1,9 +1,11 @@
 import os
+import re
 import shutil
 import subprocess
 import sys
 
 import pytest
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 import conftest
@@ -108,25 +110,67 @@ def test_a_tmux_collector_counts_as_live_too():
     assert not conftest.owner_collector_live("x", fake(False, False))
 
 
+# The "no LLM call outside the gateway" guard. A provider CLI named as a string (argv element, which()), the claude
+# adapter or its package, the old helpers, or the --system-prompt flag, anywhere in src/lucytop outside llm/.
+PROVIDER_CALL = re.compile(r"""["'](claude|codex|gemini|opencode|ollama)["']|\bClaudeCLI\b|llm\.adapters|"""
+                           r"""from\s+lucytop\.llm\s+import\s+adapters|claude_cli\(|claude_args|["']--system-prompt["']""")
+GATEWAY_EXEMPT = {"lucy/panes.py": "Lucy Claude's interactive panes are not stateless calls",
+                  "plane/access.py": "Claude Code access registers the MCP server and hook (owner-run)",
+                  "cli.py": "the layout starts the panes and names the Control pane kind 'claude'"}
+# (module, exact snippet on the line): why it is not a provider call. Each entry is one known line.
+GATEWAY_ALLOWED = {
+    ("core/config.py", "def claude_cli("): "the CLI lookup's own definition",
+    ("core/config.py", 'return (shutil.which("claude", path=os.pathsep.join(dirs)) if dirs else None) or shutil.which("claude")'):
+        "the CLI lookup's own body (finds the path, runs nothing)",
+    ("core/install.py", 'found = {name: shutil.which(name) for name in ("swiftc", "claude")}'):
+        "installer preflight: reports whether the CLI is on PATH, never runs it",
+    ("core/install.py", 'notes.append("claude: " + (found["claude"]'): "the preflight note's text and key",
+    ("core/measure.py", "WHERE stage='claude'"): "a Lazy trace stage name in SQL",
+    ("lazy/baseline.py", 'if s[0] in ("classify","claude")'): "Lazy trace stage names",
+    ("lazy/terminal.py", 'self.trace.begin("claude",'): "a Lazy trace stage name",
+    ("lucy/mcp.py", '"CC": "claude"'): "the Control pane kind of Lucy Claude · Control",
+    ("ui/control.py", 'return command in ("claude","node")'): "checks which process a pane runs, starts nothing",
+    ("jobs/metrics.py", '("Claude Code", ["claude","--version"])'):
+        "toolchains job: a version probe with no prompt and no model call (flagged for a ruling: gateway or not)",
+}
+
+
+def provider_calls(rel, text):
+    """'file:line: text' for each line of text (the module at rel, relative to src/lucytop) that calls a provider
+    outside the gateway."""
+    if rel.startswith("llm/") or rel in GATEWAY_EXEMPT:
+        return []
+    return [f"{rel}:{number}: {line.strip()}" for number, line in enumerate(text.splitlines(), 1)
+            if PROVIDER_CALL.search(line) and not any(rel == f and snippet in line for f, snippet in GATEWAY_ALLOWED)]
+
+
 def test_no_provider_calls_outside_gateway():
-    """Only the LLM gateway (llm/) builds a provider argv or calls a provider CLI. Lucy Claude's interactive panes
-    (lucy/panes.py), Claude Code access (plane/access.py) and the layout (cli.py) are not stateless calls; core/config.py
-    may only define claude_cli()."""
-    from pathlib import Path
+    """Only the LLM gateway (llm/) builds a provider argv or calls a provider CLI."""
     repo = Path(__file__).resolve().parent.parent
     package = repo/"src"/"lucytop"
-    exempt = {"lucy/panes.py", "plane/access.py", "cli.py"}
     found = []
     for path in sorted([*package.rglob("*.py"), repo/"lucytop.py"]):
         rel = path.relative_to(package).as_posix() if package in path.parents else path.name
-        if rel.startswith("llm/") or rel in exempt:
-            continue
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if rel == "core/config.py" and line.startswith("def claude_cli("):
-                continue
-            if any(word in line for word in ("claude_cli(", '"--system-prompt"', "claude_args")):
-                found.append(f"{rel}:{number}: {line.strip()}")
+        found += provider_calls(rel, path.read_text(encoding="utf-8"))
     assert not found, "LLM calls outside the gateway:\n"+"\n".join(found)
+
+
+@pytest.mark.parametrize("line", [
+    'sp.run(["claude","-p","--tools",""],input=x)', "sp.Popen([shutil.which('claude'),'-p'])", 'which("codex")',
+    "subprocess.run(['gemini', prompt])", 'argv=["ollama","run",m]', "args=ClaudeCLI().argv(prompt,None)",
+    "from lucytop.llm.adapters.claude import ClaudeCLI", "import lucytop.llm.adapters as a",
+    "from lucytop.llm import adapters", "[cli,'-p','--system-prompt',p]", '[cli,"-p","--system-prompt",p]',
+    "cli=lucy_config.claude_cli()", "claude_args(cli,p)", 'shutil.which("opencode")'])
+def test_gateway_guard_catches_direct_provider_calls(line):
+    assert provider_calls("jobs/new.py", f"x = 1\n{line}\n") == [f"jobs/new.py:2: {line}"]
+
+
+def test_gateway_guard_exemptions_are_explicit():
+    assert provider_calls("llm/gateway.py", 'sp.run(["claude"])') == []
+    assert provider_calls("cli.py", 'kind = "claude"') == []
+    assert provider_calls("core/config.py", "def claude_cli():") == []
+    assert provider_calls("core/config.py", "x = claude_cli()") != []
+    assert provider_calls("jobs/x.py", 'get("claude.search_paths"); lucy_claude = "Lucy Claude"') == []
 
 
 def test_tool_sandbox_fakes_providers_and_records_calls():
@@ -140,11 +184,49 @@ def test_tool_sandbox_fakes_providers_and_records_calls():
     got = subprocess.run(["claude", "-p", "sandbox-check"], capture_output=True, text=True, timeout=10)
     assert got.returncode != 0 and "not available here" in got.stderr
     assert conftest.fake_calls("claude")[before:] == ["claude -p sandbox-check"]
-    for real in sorted(conftest.REAL_PROVIDERS):
-        with pytest.raises(AssertionError, match="real provider CLI"):
-            subprocess.Popen([real, "--version"])
-        conftest.REAL_HITS.remove(real)   # refused, as intended: not a leak
     assert shutil.which("git") is None and shutil.which("sh") == str(conftest.BASE/"sh")
+
+
+def _installed_providers():
+    """Provider CLIs installed on this machine (the session's original PATH and the owner's ~/.local/bin), unresolved."""
+    home = conftest.REAL.parents[1]
+    dirs = conftest.ORIGINAL_PATH.split(os.pathsep)+[str(home/".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+    return sorted({os.path.join(d, name) for d in dirs for name in conftest.PROVIDERS if d and os.path.isfile(os.path.join(d, name))})
+
+
+def test_provider_guard_resolves_each_launch(tmp_path, monkeypatch):
+    """The in-process guard resolves the target at launch time: argv[0], executable=, the launch's own env PATH, bytes,
+    a word of an sh -c line glued to ; or &&, and a versioned binary behind a link. Nothing is ever started here: the
+    real launcher is replaced by one that fails the test if reached for a real provider."""
+    import inspect
+    names = list(inspect.signature(conftest._real_execute).parameters)
+    assert names[2:8] == ["executable", "preexec_fn", "close_fds", "pass_fds", "cwd", "env"]   # guarded_execute's a[0], a[5]
+    launched = []
+
+    def stub(self, args, *a, **k):
+        launched.append(args)
+        raise RuntimeError("launch reached the system")
+    monkeypatch.setattr(conftest, "_real_execute", stub)
+    fake = conftest.fake_tool(tmp_path/"bin", "claude")
+    with pytest.raises(RuntimeError, match="reached the system"):   # a test-made fake passes the guard
+        subprocess.Popen([str(fake), "-p"])
+    with pytest.raises(RuntimeError, match="reached the system"):   # so does the sandbox's own fake, by name
+        subprocess.Popen(["claude", "-p"])
+    installed = _installed_providers()
+    if not installed:
+        pytest.skip("no provider CLI installed on this machine")
+    for link in installed:
+        real, folder = os.path.realpath(link), os.path.dirname(link)
+        name = os.path.basename(link)
+        for args, kw in (([link, "--version"], {}), ([real, "--version"], {}), ([name, "--version"], {"env": {"PATH": folder}}),
+                         ([name, "--version"], {"env": {b"PATH": folder.encode()}}), (["x"], {"executable": link}),
+                         ([link.encode(), b"--version"], {}), (["/bin/sh", "-c", f"true;{link} --version"], {}),
+                         (["/bin/sh", "-c", f"cd /tmp&&{real} --version"], {}), (["env", name], {"env": {"PATH": folder}})):
+            before = len(launched)
+            with pytest.raises(AssertionError, match="real provider CLI"):
+                subprocess.Popen(args, **kw)
+            assert len(launched) == before, (args, kw)
+        conftest.REAL_HITS.clear()   # refused, as intended: not a leak
 
 
 def test_fake_tool_helper(tmp_path, real_tools):

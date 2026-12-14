@@ -6,10 +6,26 @@ test_apply_flags::test_layout_shares_are_read_at_each_resize
 test_apply_flags::test_lazy_models_are_read_per_request_and_limits_at_start
 test_apply_flags::test_module_constants_are_restart
 test_guards::test_fake_tool_helper
+test_guards::test_gateway_guard_catches_direct_provider_calls[[cli,"-p","--system-prompt",p]]
+test_guards::test_gateway_guard_catches_direct_provider_calls[[cli,'-p','--system-prompt',p]]
+test_guards::test_gateway_guard_catches_direct_provider_calls[args=ClaudeCLI().argv(prompt,None)]
+test_guards::test_gateway_guard_catches_direct_provider_calls[argv=["ollama","run",m]]
+test_guards::test_gateway_guard_catches_direct_provider_calls[claude_args(cli,p)]
+test_guards::test_gateway_guard_catches_direct_provider_calls[cli=lucy_config.claude_cli()]
+test_guards::test_gateway_guard_catches_direct_provider_calls[from lucytop.llm import adapters]
+test_guards::test_gateway_guard_catches_direct_provider_calls[from lucytop.llm.adapters.claude import ClaudeCLI]
+test_guards::test_gateway_guard_catches_direct_provider_calls[import lucytop.llm.adapters as a]
+test_guards::test_gateway_guard_catches_direct_provider_calls[shutil.which("opencode")]
+test_guards::test_gateway_guard_catches_direct_provider_calls[sp.Popen([shutil.which('claude'),'-p'])]
+test_guards::test_gateway_guard_catches_direct_provider_calls[sp.run(["claude","-p","--tools",""],input=x)]
+test_guards::test_gateway_guard_catches_direct_provider_calls[subprocess.run(['gemini', prompt])]
+test_guards::test_gateway_guard_catches_direct_provider_calls[which("codex")]
+test_guards::test_gateway_guard_exemptions_are_explicit
 test_guards::test_import_bound_run_through_sh_refused
 test_guards::test_launchctl_print_is_allowed
 test_guards::test_no_provider_calls_outside_gateway
 test_guards::test_popen_launchctl_bootstrap_refused
+test_guards::test_provider_guard_resolves_each_launch
 test_guards::test_scratch_socket_is_set_and_allowed
 test_guards::test_shell_string_and_systemctl_refused
 test_guards::test_shim_refuses_mutations_in_children
