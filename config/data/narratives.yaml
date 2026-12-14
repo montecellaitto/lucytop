@@ -345,7 +345,7 @@ sources:
     say: ["${job}: ${count} changed (${names})", "${job} changed"]
   digest.store.evicted:
     prose: true
-    say: ["store trimmed ${count} times (${used_mb} MB used)", "store trimmed"]
+    say: ["store trimmed (${used_mb} MB used)", "store trimmed"]
   digest.logs.batch:
     prose: true
     say: "${count} batches of new system log lines"

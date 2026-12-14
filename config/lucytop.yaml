@@ -456,13 +456,14 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
     - {kind: plan, name: Plan, style: head, topics: [plan.*]}
     - {kind: memory, name: Memory, style: green, topics: [memory.*]}
     - {kind: summary, name: Collector, style: grey, topics: [librarian.summary*]}
-    - {kind: mind, name: Mind, style: norm, topics: [mind.*, focus.*, stream.*, dream.*, selfmod.*]}
+    - {kind: stream, name: Stream, style: dim, topics: [stream.*, focus.*, mind.monologue]}   # the voices' own streams and task focus: the Thoughts pane's, never the Bus chat's (chat_hidden)
+    - {kind: mind, name: Mind, style: norm, topics: [mind.*, dream.*, selfmod.*]}
     - {kind: collector, name: Collector, style: grey, topics: [state.changed.*, summary.*, logs.batch, store.*, journal.*, episode.ended, knowledge.*, settings.changed]}
     - {kind: other, name: Event, style: dim, topics: ["*"]}
   error_values: [error, failed, timeout, unavailable, refused]   # an event whose payload state or outcome starts with one of these is an Error, whatever its topic
   collapse_window: 4          # the Bus pane collapses an event saying what one of its last this-many lines says into that line (× n), moved down to the newest
   default_filter: [summary, error, decision, pause, task, ai, plan, memory, mind]   # kinds the Bus pane shows until `*` shows all (routine collector readings hidden; they stay on the bus and in the mind)
-  chat_hidden: [collector]    # kinds the Bus chat never shows, not even with `*` (owner: "raw is not really shown"): the librarian's summary lines (kind summary) say what the collector did; the raw events stay for debugging only (--bus tail, the raw view's toggle)
+  chat_hidden: [collector, stream]   # kinds the Bus chat never shows, not even with `*` (owner: "raw is not really shown"; "the stream is the narrative voice ... doing action is Lucy and Luke on the bus"): the librarian's summary lines (kind summary) say what the collector did, the Thoughts pane shows the streams; the raw events stay for debugging only (--bus tail, the raw view's toggle)
   summary:                    # the librarian's readable lines of collector activity for the Bus chat (knowledge/digest.py, a thread of the librarian process; phrasing: config/data/narratives.yaml digest.*; rule-based, never a model)
     enabled: true             # false: no summary lines (the collector's raw events are still on the bus)
     topics: [state.changed.*, store.evicted, logs.batch]   # collector topics coalesced (fnmatch); a topic with no digest.<topic> narrator says nothing
