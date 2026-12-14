@@ -161,6 +161,18 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
   created. The voices' tools (plan 42 T5): the author is the calling voice (`LUCY_PANE`), never an argument;
   `instructions/` and fixed text only by a `stack` draft the owner approves (written as owner); a page kept local
   (`people/`) is append-only for a voice, a dated line under `## Notes from <Voice>`, and its body never comes back.
+- `stacks.index_coalesce_ms` 2000 (plan 42 T4a): after a `stack.write`/`archive`/`revert`/`adopt` event the librarian
+  waits this long, then runs the `stacks` indexer once; only chunks whose hash changed are re-embedded, and the mtime
+  sweep (`knowledge.sweep_hours`) is the backstop for edits made by hand. Every page kind and every memory is in the
+  library (chunks, FTS, `fast`; `long` when `knowledge.route.stack` sends pages there) and in one fused recall;
+  `knowledge.archived_weight` 0.5 multiplies an archived page's or memory's score (found, ranked down, never dropped).
+- `stacks.index.max_depth` 8, `stacks.index.max_pages` 20000: the `stacks` indexer walks each kind's folder (and its
+  archive) at most this deep, never through a symlink (the kind folder itself included) or a dot name, and reads at
+  most this many pages a pass (past it the pass is incomplete and nothing indexed is removed). Fixed text is an owner
+  fact only where an owner door (the CLI, the console: `stacks.write(..., door=)` or a revert, author owner)
+  recorded its hash in the store (meta `stacks.fixed.<path>`); git authorship proves nothing, and anything else
+  (plain file access, the MCP, a voice) is a hypothesis. A page
+  `stacks.cloud_ok` refuses (people/) is indexed `local_only`; its statements, facts and Decisions stay local.
 - `stacks.log_like.min_lines` 8, `max_share` 0.5 (owner: "stacks are like books and journals and projects not logs"):
   a body of at least `min_lines` non-blank lines is refused when more than `max_share` of them look like machine
   history (a timestamp first, a JSON object, key=value pairs, a `label · value` reading row). This holds for every

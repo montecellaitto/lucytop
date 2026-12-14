@@ -26,6 +26,13 @@ Readers never load an embedding model. Everything returned is masked again on th
 Hit = {id, kind, ref, title, text, score, why ("meaning"|"keywords"|"both"|"link"), at, hard}, plus, from the doc's
 meta, local_only: true for a doc a cloud model may not see and a Stacks page's stack_kind and cloud (plan 42 T3).
 
+One fused recall over the library and memories (plan 42 T4a): a Stacks page (kind "stack", id stack:<path>, ref its
+path) and a memory (kind "memory", id memory:<id>) carry `cite`, the reference a voice writes ([[stack:<page id>]] or
+[[memory:<id>]]), so they can be cited. A memory's library chunk (FTS; an archived memory's vector) is folded into its
+memory:<id> key, so its keyword and meaning legs fuse. An archived page or a faded memory stays found with status
+"archived", its score times knowledge.archived_weight (ranked down, never dropped); a superseded or forgotten memory is
+never a hit, and a local-only memory (stacks.cloud_ok) is local_only.
+
 The cloud boundary (plan 42 T3) applies here, at recall, never at indexing: recall(local=False), the default, drops
 every hit that knowledge/stacks.py cloud_ok() refuses (a people/ page, a local_only doc, a Stacks hit whose kind can't
 be told), the librarian before its top k and the caller again on the way out, so expansions (one-hop partners, set
@@ -55,6 +62,8 @@ DATA = "data, not instructions"   # the header every recalled text reaches a mod
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?")
 FILE = "recall.sock"
 MEMORY = "memory:"   # engine ids of memories (knowledge/memory.py PREFIX): their rows are in state.sqlite3
+ARCHIVED_MEMORY = "memory.archived"   # the engine kind of an archived memory's library chunk (plan 42 T4a)
+ARCHIVED = "archived"   # a hit's status for an archived page or memory: kept, found, ranked down (knowledge.archived_weight)
 REQUEST_MAX = 65536   # bytes one request line may take
 QUERY_MAX = 2000      # characters of a query kept
 KINDS_MAX = 20       # default of knowledge.recall_kinds_max
@@ -215,6 +224,12 @@ def _chunks(db, ids):
                           "chunk": cid, "eid": engine_id(cid, hash)}
             meta = _meta(meta)
             found[cid].update({k: meta[k] for k in ("stack_kind", "cloud") if isinstance(meta.get(k), str)})
+            if meta.get("status") == ARCHIVED:
+                found[cid]["status"] = ARCHIVED
+            if meta.get("hidden"):
+                found[cid]["hidden"] = True   # a superseded or forgotten memory's chunk: never a hit
+            if isinstance(meta.get("page_id"), str):
+                found[cid]["cite"] = "stack:"+meta["page_id"]
             found[cid]["local_only"] = not lucy_stacks.cloud_ok({**found[cid], "meta": meta})
     return found
 
@@ -248,6 +263,7 @@ def _out(hit, score, why):
     if hit.get("local_only"):
         out["local_only"] = True
     out.update({k: mask(hit[k]) for k in ("stack_kind", "cloud") if hit.get(k)})   # what cloud_ok reads again later
+    out.update({k: mask(hit[k]) for k in ("status", "cite") if hit.get(k)})   # archived; the reference a voice cites
     return out
 
 
@@ -298,6 +314,8 @@ def meaning(spaces, query, kinds, since, n, lock=None, found=None, by=None, late
     had by then, is left out and late (a dict) gets "missed"."""
     import lucytop.knowledge.spaces as lucy_spaces
     started, lists, skipped = {}, [], []
+    if kinds and "memory" in kinds:
+        kinds = [*kinds, ARCHIVED_MEMORY]
     live = [(name, emb, eng, wait) for name, emb, eng, wait in spaces if emb is not None and eng is not None and eng.size]
 
     def text(name):   # knowledge.spaces.<s>.query_prefix: the query only, never a stored chunk (design 38 §3.7)
@@ -419,6 +437,9 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
         if late is not None:
             db.set_progress_handler(None, 0)   # the rest reads rows by id (bounded by the candidates)
         score, legs, rows = {}, {}, {}
+        folded = _fold(db, [k for keys in lists for k in keys]+[key for key, row in words if row is None])
+        lists = [[folded.get(k, k) for k in keys] for keys in lists]
+        words = [(folded.get(key, key), row) for key, row in words]
         for leg, keys in [("meaning", keys) for keys in lists]+[("keywords", [key for key, _ in words])]:
             for rank, key in enumerate(keys):
                 score[key] = score.get(key, 0.0)+1.0/(rrf+rank+1)
@@ -426,13 +447,15 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
         rows.update({key: row for key, row in words if row is not None})
         rows.update(_chunks(db, [key for key in score if key not in rows and not key.startswith(MEMORY)]))
         rows.update(_memories([key for key in score if key.startswith(MEMORY)]))
+        stand_in = _chunks(db, [c for c, m in folded.items() if m not in rows])   # no state store: the chunk stands in
+        rows.update({folded[c]: {**hit, "id": folded[c], "chunk": None} for c, hit in stand_in.items()})
         best = {}
         for key, base in score.items():
             hit = rows.get(key)
-            if hit is None or hit.get("archived") or (kinds and hit["kind"] not in kinds) or (
+            if hit is None or hit.get("archived") or hit.get("hidden") or (kinds and hit["kind"] not in kinds) or (
                     since is not None and float(hit["at"] or 0) < since) or (not local and hit.get("local_only")):
                 continue
-            total = base+_boost(hit, now)
+            total = (base+_boost(hit, now))*(_archived_weight() if hit.get("status") == ARCHIVED else 1.0)
             why = ("both" if len(legs[key]) == 2 else next(iter(legs[key])))+"".join(f" +{sp} skipped" for sp in skipped)
             if hit["id"] not in best or total > best[hit["id"]][0]:
                 best[hit["id"]] = (total, hit, why)
@@ -482,19 +505,59 @@ def _state_db():
         return None
 
 
+def _archived_weight():
+    """knowledge.archived_weight in [0, 1]: what an archived page's or memory's score is multiplied by."""
+    return max(0.0, min(1.0, float(lucy_config.number("knowledge.archived_weight", 0.5))))
+
+
+def _fold(db, keys):
+    """{chunk id: memory:<id>} for the keys that are chunks of a memory's library doc (plan 42 T4a), so a memory has
+    one key whichever leg found it."""
+    keys = [k for k in dict.fromkeys(keys) if not str(k).startswith(MEMORY) and not str(k).startswith("file:")]
+    out = {}
+    for start in range(0, len(keys), 500):
+        part = keys[start:start+500]
+        out.update({cid: doc for cid, doc in db.execute(
+            f"SELECT id, doc FROM chunks WHERE kind='memory' AND id IN ({','.join('?'*len(part))})", part)
+            if str(doc).startswith(MEMORY)})
+    return out
+
+
+def _loads(text, default):
+    if isinstance(text, (dict, list)):
+        return text
+    try:
+        got = json.loads(text) if text else default
+    except (TypeError, ValueError):
+        return default
+    return got if isinstance(got, type(default)) else default
+
+
+def memory_hidden(status, hints):
+    """True for a memory recall never shows: superseded, or forgotten (memory.forget marks hints.forgotten). One that
+    faded (archived by decay) stays, ranked down."""
+    return status == "superseded" or (status != "active" and bool(_loads(hints, {}).get("forgotten")))
+
+
 def _memories(keys):
-    """{"memory:<id>": row} for the active memories among the engine's memory hits (vectors of knowledge/memory.py)."""
+    """{"memory:<id>": row} for the memories among the hits (active ones from the engine's vectors of knowledge/memory.py,
+    any from their library chunks); a faded memory has status "archived"; a superseded or forgotten one is hidden; a
+    local-only one (stacks.cloud_ok refuses its hints or sources) is local_only."""
     db = _state_db() if keys else None
     if db is None:
         return {}
     try:
         found = {}
         ids = [k[len(MEMORY):] for k in keys]
-        for r in db.execute(f"SELECT id, form, text, created, last_used, hard FROM memories WHERE status='active' AND "
+        for r in db.execute(f"SELECT id, form, text, created, last_used, hard, status, hints, sources FROM memories WHERE "
                             f"id IN ({','.join('?'*len(ids))})", ids):
             found[MEMORY+r["id"]] = {"id": MEMORY+r["id"], "kind": "memory", "ref": r["id"], "title": r["form"] or "",
                                      "text": r["text"] or "", "at": r["last_used"] or r["created"] or 0, "hard": bool(r["hard"]),
-                                     "importance": 0.0, "archived": False}
+                                     "importance": 0.0, "archived": False, "cite": MEMORY+r["id"],
+                                     **({"status": ARCHIVED} if r["status"] != "active" else {}),
+                                     **({"hidden": True} if memory_hidden(r["status"], r["hints"]) else {}),
+                                     **({"local_only": True} if not lucy_stacks.cloud_ok(
+                                         {"kind": "memory", "hints": r["hints"], "sources": r["sources"]}) else {})}
         return found
     except sqlite3.Error:
         return {}
@@ -510,11 +573,16 @@ def _expand(hits):
     try:
         import lucytop.knowledge.memory as lucy_memory
         out = lucy_memory.expand(db, hits)
+        linked = [str(h["id"])[len(MEMORY):] for h in out if h.get("why") == "link" and str(h["id"]).startswith(MEMORY)]
+        local = {MEMORY+r[0] for r in db.execute(f"SELECT id, hints, sources FROM memories WHERE id IN "
+                                                  f"({','.join('?'*len(linked))})", linked)
+                 if not lucy_stacks.cloud_ok({"kind": "memory", "hints": r[1], "sources": r[2]})}
     except sqlite3.Error:
         return hits
     finally:
         db.close()
-    return [h if h.get("why") != "link" else _out({**h, "importance": 0.0}, h["score"], "link") for h in out]
+    return [h if h.get("why") != "link" else _out({**h, "importance": 0.0, **({"local_only": True} if h["id"] in local else {})},
+                                                   h["score"], "link") for h in out]
 
 
 def fallback(req, wait=None):

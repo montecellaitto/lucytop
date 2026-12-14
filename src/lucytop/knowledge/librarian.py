@@ -42,9 +42,15 @@ import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
-ORDER = ("manuals", "apps", "settings", "lucytop", "filemap", "usage", "summaries")
+ORDER = ("manuals", "apps", "settings", "lucytop", "stacks", "memories", "filemap", "usage", "summaries")
+FRESH = ("stacks", "memories")  # queued at every start (versioned: cheap when nothing changed), before any sweep
+STACK_TOPICS = ("stack.write", "stack.archive", "stack.revert", "stack.adopt")   # a page changed: re-index, coalesced
+# by stacks.index_coalesce_ms (plan 42 T4a); the mtime sweep stays the backstop for the owner's own edits
+# An active memory's vector is the engine's memory:<id> row (knowledge/memory.py index); its library chunk only feeds FTS.
+# An archived memory's chunk vector joins the fast engine under its own kind, so memory.py never mistakes it for one.
+_NOT_ACTIVE_MEMORY = "NOT (c.kind='memory' AND COALESCE(json_extract(d.meta,'$.status'),'active')='active')"
 SNAPSHOT = "knowledge-vectors.npz"
-TOPICS = ("knowledge.reindex", "task.finished", "init.run")   # init.run: an initialization recipe (knowledge/init.py)
+TOPICS = ("knowledge.reindex", "task.finished", "init.run", *STACK_TOPICS)   # init.run: an initialization recipe (knowledge/init.py)
 SUMMARY_TASK = "file_summary"   # its answers are stored here (knowledge/summaries.py apply), never by the task runner
 CANDIDATES = 50                 # soft items handed to memory.candidate() per call at most
 MEMORY_SECONDS = 5.0            # between memory upkeeps (embed new memories, candidates) while idle
@@ -126,6 +132,7 @@ class Librarian:
         self.contexts = {}                # voice -> {token: {section: text}}, its last turns' contexts (design 37 R7)
         self.dirty, self.monotonic = set(), time.monotonic   # spaces whose engine changed since its snapshot was saved
         self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
+        self.stacks_due = None            # when the coalesced Stacks pass is due after a stack.* event (plan 42 T4a)
 
     # -- state store (main thread) -----------------------------------------------------------------------------------
     def _state(self):
@@ -228,11 +235,12 @@ class Librarian:
     def _sync(self, kdb, space, engine, model, save):
         longs = sorted(self.served)
         if space == "fast":
-            sql, args = ("" if not longs else f" WHERE c.kind NOT IN ({','.join('?'*len(longs))})"), longs
+            sql, args = ("" if not longs else f" AND c.kind NOT IN ({','.join('?'*len(longs))})"), longs
         else:
-            sql, args = f" WHERE c.kind IN ({','.join('?'*len(longs)) or 'NULL'})", longs
+            sql, args = f" AND c.kind IN ({','.join('?'*len(longs)) or 'NULL'})", longs
         want = {lucy_recall.engine_id(c, h): c for c, h in
-                kdb.execute("SELECT c.id, c.hash FROM chunks c JOIN vecs v ON v.hash=c.hash AND v.model=?"+sql, (model, *args))}
+                kdb.execute("SELECT c.id, c.hash FROM chunks c JOIN vecs v ON v.hash=c.hash AND v.model=? LEFT JOIN docs d ON "
+                            f"d.id=c.doc WHERE {_NOT_ACTIVE_MEMORY}"+sql, (model, *args))}
         with self.lock:   # memories' vectors (memory:<id>) are kept by knowledge/memory.py index(), not here
             have = {i for i in engine.ids() if not i.startswith(lucy_recall.MEMORY)}
         gone, new = have-set(want), sorted(set(want)-have)
@@ -247,7 +255,8 @@ class Librarian:
                 vecs = np.array([np.frombuffer(r[6], dtype=np.float32) for r in rows])
                 with self.lock:
                     engine.add([lucy_recall.engine_id(r[0], r[1]) for r in rows], vecs,
-                               [{"kind": r[2], "at": r[3], "archived": r[4], "hard": r[5]} for r in rows])
+                               [{"kind": lucy_recall.ARCHIVED_MEMORY if r[2] == "memory" else r[2], "at": r[3],
+                                 "archived": r[4], "hard": r[5]} for r in rows])
         if save and (gone or new):
             self._save(space)
         return len(new), len(gone)
@@ -476,7 +485,24 @@ class Librarian:
             lucy_library.set_meta(kdb, f"pass.{name}", json.dumps({"at": self.clock(), **counts}))
         self.progress(name, counts, final=True)
         self.sync(kdb)
+        if name == "stacks":
+            try:
+                self.fixed_truths(kdb)
+            except Exception as exc:
+                self.report("fixed truths", exc)
         return True
+
+    def fixed_truths(self, kdb):
+        """The owner facts of the Stacks pages' fixed text (library meta owner_facts) into the state of mind, hard and
+        pinned (Mind.fixed); a page whose fixed text went away has its facts closed, kept. Returns the facts held."""
+        pages = {}
+        for doc, meta in kdb.execute("SELECT id, meta FROM docs WHERE source='stacks'"):
+            try:
+                facts = (json.loads(meta or "{}") or {}).get("owner_facts") or []
+            except ValueError:
+                facts = []
+            pages[doc] = [f for f in facts if isinstance(f, str)]
+        return self._with_mind(lambda m: m.fixed(pages))
 
     # -- file summaries, memories and dreaming (Tasks 6, 8, 9) ---------------------------------------------------------
     def _summaries(self, kdb):
@@ -563,6 +589,27 @@ class Librarian:
         if stored and self.engine is not None:
             self.sync(kdb)
         return stored
+
+    def stack_event(self, topic):
+        """A bus event: a Stacks change (STACK_TOPICS) starts the coalescing window (stacks.index_coalesce_ms) unless one
+        is open, so a burst of writes is one pass."""
+        if topic in STACK_TOPICS and self.stacks_due is None:
+            self.stacks_due = self.monotonic()+max(0.0, float(lucy_config.number("stacks.index_coalesce_ms", 2000)))/1000
+
+    def stacks_ready(self):
+        """True once when the coalescing window has passed (not while F12 pauses: the pass waits for the resume)."""
+        if self.stacks_due is None or self.monotonic() < self.stacks_due or self.paused():
+            return False
+        self.stacks_due = None
+        return True
+
+    def memory_mark(self):
+        """The memories table's fingerprint (knowledge/indexers/stacks.py memory_signature), or None."""
+        from lucytop.knowledge.indexers.stacks import memory_signature
+        try:
+            return memory_signature(self._state())
+        except Exception:
+            return None
 
     def idle(self):
         """The dreaming gate (dream.idle: the owner and the machine idle, on AC unless dream.on_battery); a failing
@@ -758,6 +805,8 @@ class Librarian:
                 self.report("init", exc)
                 initial = False
             queue = self.queue = [] if first or initial else list(ORDER)
+            queue += [n for n in FRESH if n not in queue]
+            memory_mark = None
             last_sweep = float(lucy_library.meta(kdb, "sweep.at") or first or 0)
             last_flush = last_memory = last_dream = time.monotonic()
 
@@ -776,9 +825,12 @@ class Librarian:
                             self.init.start(payload.get("name"), payload.get("by") or "?")
                         except Exception as exc:
                             self.report("init", exc)
+                    self.stack_event(e.get("topic"))
                     if e.get("topic") == "knowledge.reindex":
                         name = (e.get("payload") or {}).get("name") if isinstance(e.get("payload"), dict) else None
                         queue += [n for n in ([name] if name in ORDER else ORDER) if n not in queue]
+                if self.stacks_ready() and "stacks" not in queue:
+                    queue.append("stacks")
                 if queue and not self.paused():
                     full = len(queue) == len(ORDER) or not self.first_done.is_set()
                     try:
@@ -835,6 +887,11 @@ class Librarian:
                         self.memories(kdb)
                     except Exception as exc:
                         self.report("memories", exc)
+                    mark = self.memory_mark()   # a memory written, pinned or forgotten: into chunks and FTS too
+                    if mark is not None and mark != memory_mark:
+                        if memory_mark is not None and "memories" not in queue:
+                            queue.append("memories")
+                        memory_mark = mark
                     try:
                         self.spaces_step(kdb, halt)
                     except Exception as exc:

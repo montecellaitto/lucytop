@@ -390,4 +390,9 @@ def revert(path, rev, *, by):
             _commit(root, [rel], owner, f"keep the edit to {rel[:-3]} before a revert")
         _run(root, "cat-file", rev=rev, path=rel)   # refused here when the page did not exist at rev
         _run(root, "checkout", rev=rev, path=rel)
-        return _commit(root, [rel], owner, f"revert {rel[:-3]} to {rev[:12]}")
+        made = _commit(root, [rel], owner, f"revert {rel[:-3]} to {rev[:12]}")
+    try:   # the owner put this text back through an owner door: its fixed text is the owner's (stacks.record_fixed)
+        lucy_stacks.record_fixed(rel, root.joinpath(*parts).read_bytes(), by)
+    except OSError:
+        pass
+    return made

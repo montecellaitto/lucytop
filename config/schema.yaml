@@ -378,6 +378,7 @@
 "lucytop.yaml:knowledge.rrf_k": {"type": "float", "min": 1, "max": 1000, "desc": "Reciprocal rank fusion constant", "apply": "live"}
 "lucytop.yaml:knowledge.w_recency": {"type": "float", "min": 0, "max": 10, "desc": "Weight of the recency boost of soft recall hits", "apply": "live"}
 "lucytop.yaml:knowledge.w_importance": {"type": "float", "min": 0, "max": 10, "desc": "Weight of an item's importance in recall's score", "apply": "live"}
+"lucytop.yaml:knowledge.archived_weight": {"type": "float", "min": 0, "max": 1, "desc": "Multiplier on an archived Stacks page's or memory's recall score (ranked down, never dropped)", "apply": "live"}
 "lucytop.yaml:knowledge.half_life_days.*": {"type": "float", "min": 0.01, "max": 3650, "desc": "Recency half-life in days for this item kind (default: the rest)", "apply": "live"}
 "lucytop.yaml:knowledge.hit_chars": {"type": "int", "min": 80, "max": 10000, "desc": "Characters of a hit's text recall returns", "apply": "live"}
 "lucytop.yaml:knowledge.rerank.top": {"type": "int", "min": 1, "max": 100, "desc": "Hits recall with rerank re-scores at most (the best after fusion)", "apply": "live"}
@@ -545,6 +546,9 @@
 "lucytop.yaml:stacks.max_page_kb": {"type": "int", "min": 1, "max": 512, "desc": "Largest Stacks page in KB after masking (cap 512 in code)", "apply": "live"}
 "lucytop.yaml:stacks.writes_per_hour": {"type": "int", "min": 0, "max": 120, "desc": "Stacks writes per hour by the voices' stack_* tools and the other autonomous writers, all together (cap 120 in code)", "apply": "live"}
 "lucytop.yaml:stacks.git_timeout": {"type": "int", "min": 1, "max": 60, "desc": "Seconds one git call in the Stacks repo may take (cap 60 in code)", "apply": "live"}
+"lucytop.yaml:stacks.index_coalesce_ms": {"type": "int", "min": 0, "max": 60000, "desc": "Milliseconds the librarian waits after a Stacks change event before re-indexing the Stacks once", "apply": "live"}
+"lucytop.yaml:stacks.index.max_depth": {"type": "int", "min": 1, "max": 32, "desc": "Folders below a Stacks kind's folder the indexer walks at most", "apply": "live"}
+"lucytop.yaml:stacks.index.max_pages": {"type": "int", "min": 1, "max": 1000000, "desc": "Stacks pages one index pass reads at most (past it the pass is incomplete; nothing indexed is removed)", "apply": "live"}
 "lucytop.yaml:stacks.lock_wait": {"type": "float", "min": 0.1, "max": 30, "desc": "Seconds a Stacks write waits for the folder's lock before it is refused (cap 30 in code)", "apply": "live"}
 "lucytop.yaml:stacks.log_like.min_lines": {"type": "int", "min": 1, "max": 10000, "desc": "A page body with at least this many non-blank lines is checked for being a log", "apply": "live"}
 "lucytop.yaml:stacks.log_like.max_share": {"type": "float", "min": 0, "max": 1, "desc": "A page is refused as a log when more than this share of its lines look like machine readings or event lines", "apply": "live"}

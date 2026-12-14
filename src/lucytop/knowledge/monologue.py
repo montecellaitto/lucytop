@@ -40,6 +40,7 @@ import time
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 
@@ -332,6 +333,8 @@ def _anticipated(voice, mind_db):
     except sqlite3.Error:   # a mind file from before anticipation
         return []
     most = int(setting("line_chars"))
+    mind = lucy_mind.Mind(db=mind_db)
+    rows = [r for r in rows if mind.cloud_node(r[0])]   # the one boundary: never a people/ page node or its terms
     return [(ref, label or ref, f"prediction ({float(score or 0):.2f}, unconfirmed): {clean(label or ref, most, False)}"
              + (f" [{clean(ref, 120, False)}]" if label and label != ref else "")) for ref, score, label in rows]
 
@@ -662,7 +665,8 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
         if topic == "mind.share":
             if voice and voice not in (p.get("from"), p.get("to")):
                 continue
-            things = ", ".join(_label(mind_db, n) for n in (p.get("nodes") or [])[:8])
+            seen = lucy_mind.Mind(db=mind_db).cloud_node if mind_db is not None else (lambda n: lucy_stacks.cloud_ok({"src": n}))
+            things = ", ".join(_label(mind_db, n) for n in (p.get("nodes") or [])[:8] if seen(str(n)))   # the one boundary
             out.append((at, _thought(at, p.get("from"), f"shares with {p.get('to')}: {things} because {p.get('reason')}", "mind.share")))
         elif topic == "mind.working_set":
             if voice and p.get("voice") != voice:
@@ -687,13 +691,17 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
                                    (cursors["edges"], since, limit)).fetchall()
             for rowid, at, by, roles, text, source in rows:
                 cursors["edges"] = max(cursors["edges"], rowid)
+                if lucy_stacks.STACK_REF in str(source or "") and not lucy_stacks.cloud_ok({"source": source}):
+                    continue   # the one boundary: a people/ page's fact never reaches the stream
                 if not voice or by == voice:
                     out.append((at, _thought(at, by, roles or text, source, said=text)))
             top = cursors["closed"]
-            for at, by, roles, text, status in mind_db.execute(
-                    "SELECT valid_to, created_by, roles, text, status FROM edges WHERE status IN ('contradicted','retired') "
-                    "AND valid_to>? AND valid_to>=? ORDER BY valid_to DESC LIMIT ?", (top, since, limit)).fetchall():
+            for at, by, roles, text, status, source in mind_db.execute(
+                    "SELECT valid_to, created_by, roles, text, status, source FROM edges WHERE status IN ('contradicted',"
+                    "'retired') AND valid_to>? AND valid_to>=? ORDER BY valid_to DESC LIMIT ?", (top, since, limit)).fetchall():
                 cursors["closed"] = max(cursors["closed"], at)
+                if lucy_stacks.STACK_REF in str(source or "") and not lucy_stacks.cloud_ok({"source": source}):
+                    continue
                 if not voice or by == voice:
                     out.append((at, _thought(at, by, roles or text, status, said=text)))
         except sqlite3.Error:

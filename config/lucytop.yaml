@@ -537,6 +537,7 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   rrf_k: 60                   # reciprocal rank fusion constant: score = sum of 1/(rrf_k + rank)
   w_recency: 0.01             # weight of the recency boost of soft items (halved every half_life_days of the item's kind; hard items none)
   w_importance: 0.01          # weight of an item's importance (0..1) in recall's score
+  archived_weight: 0.5        # an archived Stacks page's or memory's recall score is multiplied by this (0..1): kept and found, ranked down, never dropped
   half_life_days: {default: 30, episode: 7, memory: 60}   # recency half-life in days per item kind (default for the rest)
   hit_chars: 600              # characters of a hit's text returned by recall
   rerank:                     # recall(rerank=True), plan 35 T2: Lucy's and Luke's own recall re-scored on the hits' stored vectors (no re-embedding; tasks and routing never ask for it)
@@ -790,6 +791,10 @@ stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py)
   writes_per_hour: 30         # page writes per hour by the voices' stack_* tools (explicit or on their own initiative) and the other autonomous writers, all together; never above 120 (stacks.CAPS)
   git_timeout: 10             # seconds one git call may take (off the UI thread); never above 60 (stacks.CAPS)
   lock_wait: 5                # seconds a write waits for the Stacks folder's lock before it is refused; never above 30 (stacks.CAPS)
+  index_coalesce_ms: 2000     # after a stack.write/archive/revert/adopt event the librarian waits this long, then re-indexes the Stacks once (a burst of writes is one pass; only changed chunks are re-embedded; the sweep is the backstop)
+  index:                      # the stacks indexer's walk (plan 42 T4a)
+    max_depth: 8              # folders below a kind's folder walked at most (symlinks and dot names never followed)
+    max_pages: 20000          # pages one pass reads at most; past it the pass is incomplete (nothing indexed is removed)
   log_like:                   # owner: "stacks are like books and journals and projects not logs": write() refuses a page that is mostly machine readings or event lines (any author, the owner too)
     min_lines: 8              # only a body with at least this many non-blank lines is judged
     max_share: 0.5            # refused when more than this share of its lines look like log lines (a timestamp first, a JSON object, key=value pairs, a "label · value" reading row)

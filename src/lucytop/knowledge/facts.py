@@ -7,6 +7,9 @@ already are, never a new store and never a write.
   status and validity), memories (`memory_links.roles`, a memory's `hints.statements` in state.sqlite3).
 - **find(pattern)** is the read tool `facts(pattern)`: statements matching a role pattern (grammar.match), masked,
   bounded per source (SCAN rows) and in total (limit). Stores are opened read-only and never created.
+  A statement from a Stacks page that stacks.cloud_ok refuses (its doc, an edge's source or ends, a from field naming
+  stack:<path>), or from a local-only memory, is never read here (stacks.cloud_ok, the one boundary): facts reach the
+  cloud voices.
 - **Facts** answers the chain grammar operators (kind_of, part_of: bounded closure over `is_a`/`part_of` and `same_as`,
   at most HOPS hops; has; possession `x's attr`; about) only from statements that may act (grammar.may_act: a fact or
   confirmed statement from the collector, an index or the owner), and only on resolved terms: a value that is not the
@@ -23,6 +26,7 @@ import sqlite3
 
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.grammar as lucy_grammar
+import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.store as lucy_store
 
 SOURCES = ("tools", "recipes", "docs", "mind", "memories")
@@ -169,19 +173,23 @@ def recipe_statements(state=None):
 
 
 def _docs(db):
-    for (meta,) in _rows(db, "SELECT meta FROM docs WHERE meta LIKE '%\"statements\"%' LIMIT ?", (_n("scan"),)):
+    for id, kind, ref, meta in _rows(db, "SELECT id, kind, ref, meta FROM docs WHERE meta LIKE '%\"statements\"%' "
+                                         "ORDER BY id LIMIT ?", (_n("scan"),)):
         try:
-            lines = (json.loads(meta) or {}).get("statements") or []
+            got = json.loads(meta) or {}
+            lines = got.get("statements") or []
         except (ValueError, AttributeError):
             continue
+        if not lucy_stacks.cloud_ok({"id": id, "kind": kind, "ref": ref, "meta": got}):
+            continue   # a doc no cloud model may see (a people/ page, a local_only doc): its statements neither
         for line in lines[:lucy_grammar.limit_of("statements")]:
             st = lucy_grammar.parse(line)
-            if st.formal():
+            if st.formal() and lucy_stacks.cloud_ok({"from": st.from_}):
                 yield st, None, False
 
 
 def _mind(db, rel=None, subj=None, of=None):
-    sql = ("SELECT e.src, e.dst, e.roles, e.status, e.valid_to FROM edges e WHERE e.roles IS NOT NULL "
+    sql = ("SELECT e.src, e.dst, e.roles, e.status, e.valid_to, e.source FROM edges e WHERE e.roles IS NOT NULL "
            "AND COALESCE(e.status, '') != 'retired'")
     args = []
     if rel is not None:
@@ -191,20 +199,26 @@ def _mind(db, rel=None, subj=None, of=None):
         args += [subj, subj]
     if of is not None:
         sql, args = sql+" AND e.roles LIKE ?", args+[f"%of: {of}%"]
-    for src, dst, roles, status, valid_to in _rows(db, sql+" ORDER BY e.rowid DESC LIMIT ?", args+[_n("scan")]):
+    for src, dst, roles, status, valid_to, source in _rows(db, sql+" ORDER BY e.rowid DESC LIMIT ?", args+[_n("scan")]):
         st = lucy_grammar.parse(roles)
-        if st.formal():
+        if st.formal() and lucy_stacks.cloud_ok({"source": source, "from": st.from_, "src": src, "dst": dst}):
             st.status = status or st.status
             yield st, (src, dst), valid_to is not None
 
 
 def _memories(db):
-    for (roles,) in _rows(db, "SELECT roles FROM memory_links WHERE roles IS NOT NULL ORDER BY rowid DESC LIMIT ?", (_n("scan"),)):
+    for roles, ah, asrc, bh, bsrc in _rows(db, "SELECT l.roles, a.hints, a.sources, b.hints, b.sources FROM memory_links l "
+                                               "LEFT JOIN memories a ON a.id=l.src LEFT JOIN memories b ON b.id=l.dst WHERE "
+                                               "l.roles IS NOT NULL ORDER BY l.rowid DESC LIMIT ?", (_n("scan"),)):
+        if not (lucy_stacks.cloud_ok({"hints": ah, "sources": asrc}) and lucy_stacks.cloud_ok({"hints": bh, "sources": bsrc})):
+            continue
         st = lucy_grammar.parse(roles)
         if st.formal():
             yield st, None, False
-    for (hints,) in _rows(db, "SELECT hints FROM memories WHERE status='active' AND hints LIKE '%\"statements\"%' "
-                              "ORDER BY rowid DESC LIMIT ?", (_n("scan"),)):
+    for hints, sources in _rows(db, "SELECT hints, sources FROM memories WHERE status='active' AND hints LIKE "
+                                    "'%\"statements\"%' ORDER BY rowid DESC LIMIT ?", (_n("scan"),)):
+        if not lucy_stacks.cloud_ok({"hints": hints, "sources": sources}):
+            continue   # a local-only memory's statements stay local
         try:
             got = json.loads(hints) or {}
             lines, auto = got.get("statements") or [], got.get("auto")

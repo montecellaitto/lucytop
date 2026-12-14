@@ -15,7 +15,7 @@ from typing import Callable, Iterable, Protocol
 import lucytop.knowledge.embed as lucy_embed
 import lucytop.knowledge.guard as lucy_guard
 import lucytop.knowledge.library as lucy_library
-from lucytop.knowledge.indexers import apps, filemap, lucytop_docs, manuals, settings, usage
+from lucytop.knowledge.indexers import apps, filemap, lucytop_docs, manuals, settings, stacks, usage
 from lucytop.knowledge.indexers.base import setting, stopper
 from lucytop.plane.store import mask_text
 
@@ -38,7 +38,7 @@ class Pass(Protocol):
 
 
 REGISTRY = {ix.name: ix for ix in (manuals.Manuals(), apps.Apps(), settings.Settings(), lucytop_docs.LucytopDocs(),
-                                    filemap.Filemap(), usage.Usage())}
+                                    stacks.Stacks(), stacks.Memories(), filemap.Filemap(), usage.Usage())}
 
 # What a read may raise and still leave the pass going: anything but the guard's refusal (and BaseExceptions such as
 # KeyboardInterrupt). The source is counted as an error and its stored doc kept: one bad file never ends a pass.
@@ -96,7 +96,8 @@ def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None"
         doc = {"id": id, "ref": src.get("ref"), "version": src.get("version"), "source": name,
                "hard": int(bool(getattr(ix, "hard", True))), **doc}
         try:
-            pending += lucy_library.upsert_doc(db, doc, texts, model=model)
+            vectorless = isinstance(doc.get("meta"), dict) and doc["meta"].get("vectorless")
+            pending += lucy_library.upsert_doc(db, doc, texts, model=None if vectorless else model)
         except ValueError:   # an id or ref that masking would change: never stored
             continue
         seen.add(id)

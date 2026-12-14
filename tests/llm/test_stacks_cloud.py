@@ -7,7 +7,18 @@ import threading
 
 import pytest
 
+import time
+
+import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.guard as lucy_guard
+import lucytop.knowledge.indexers as lucy_indexers
+import lucytop.knowledge.indexers.stacks as lucy_index_stacks
+import lucytop.knowledge.memory as lucy_memory
+import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.monologue as lucy_monologue
+import lucytop.lucy.mcp as lucy_mcp
+import lucytop.plane.store as lucy_store
+import lucytop.plane.summary as lucy_summary
 import lucytop.knowledge.library as lucy_library
 import lucytop.knowledge.recall as lucy_recall
 import lucytop.knowledge.stacks as lucy_stacks
@@ -69,11 +80,78 @@ def _hit(kind, ref, **extra):
             "at": 0, "hard": False, **extra}
 
 
-@pytest.mark.parametrize("source", ["recall", "stacks"])
+SURFACES = ["facts", "mind", "recall_tool", "brief", "context", "memories", "pane_mind", "pane_thoughts", "pane_bus",
+            "window"]   # every voice-facing read (plan 42 T4a)
+
+
+@pytest.mark.parametrize("source", ["recall", "stacks", *SURFACES])
 def test_recipe_drops_excluded_kinds_for_cloud_profile(source, fake_server, settings, monkeypatch):
     """A cloud-bound profile's payload never carries an excluded page, whatever recall returns (a direct hit, a one-hop
     partner, a set member, a stale opt-in, a page indexed under another library kind); a local profile carries it under
-    LOCAL_FENCE, and that payload is refused on claude. The route is the payload's own profile, not the recipe name."""
+    LOCAL_FENCE, and that payload is refused on claude. The route is the payload's own profile, not the recipe name.
+    The surfaces: a people/ page holding a statement (and its fixed fact, page node, gist and memory) never reaches a
+    voice through facts, mind, recall, brief, the turn's context or the memories recipe; a projects/ one does."""
+    if source in SURFACES:
+        pages = {"people/owner.md": "zqana lives_in zqquito", "projects/beta.md": "zqbeta runs_on zqshed"}
+        for rel, line in pages.items():
+            kind, slug = rel[:-3].split("/")
+            lucy_stacks.write(lucy_stacks.page_path(kind, slug), f"zq{slug} {line.split()[-1]} zqfamily\n\n```statements\n{line}\n```\n",
+                              {"title": f"zq{slug} page"}, author="owner", why="test")
+        db = lucy_library.connect()
+        try:
+            lucy_indexers.run("stacks", db, None, None)
+        finally:
+            db.close()
+        state = lucy_store.open_db()
+        mids = []
+        for rel, line in pages.items():
+            lucy_memory.auto_write(state, f"gist {line}", "small", sources=[f"stack:{rel}"])
+            mids.append(lucy_memory.carry(state, {"text": f"noted {line}", "form": "episode",
+                                                  "sources": [f"stack:{rel}"]}).split()[-1])
+        settings(thought__functional=["lives_in"])
+        mind = lucy_mind.Mind(state=state)
+        mind.fixed({f"stack:{rel}": [lucy_grammar.render(st) for st in lucy_index_stacks._owner_facts([line], f"stack:{rel}")]
+                    for rel, line in pages.items()})
+        with mind.db:
+            for rel in pages:
+                mind.page({"id": f"stack:{rel}", "kind": "stack", "title": f"zq{rel[:-3].split('/')[1]} page", "ref": rel, "text": ""})
+            for mid in mids:
+                mind._memory(mid, time.time())   # a memory node: its label is the memory's text
+        terms = [x for row in mind.db.execute("SELECT src, dst FROM edges WHERE kind='statement'") for x in row]
+        assert len(terms) == 4   # each page's fact: its subject and object terms
+        with mind.db:   # a collector reading against the people/ fixed truth: one Decision, kept local
+            mind.node("zqelsewhere", "entity", "zqelsewhere")
+            mind.edge(terms[0] if "zqana" in terms[0] else terms[2], "zqelsewhere", "lives_in", "collector:ports")
+        nodes = [*terms, *(f"stack:{rel}" for rel in pages), *(f"memory:{m}" for m in mids)]
+        mind.inject("lucy", nodes, 1.0)
+        mind.share("lucy", "luke", nodes, "zqshed and friends")
+        mind.close()
+        if source == "facts":
+            out = lucy_mcp.facts("{rel: lives_in}")+lucy_mcp.facts("{rel: runs_on}")
+        elif source == "mind":
+            out = lucy_mcp.mind("lucy")
+        elif source == "recall_tool":
+            out = lucy_mcp.recall("zqfamily")
+        elif source == "brief":
+            out = "\n".join(line for f in ("memories", "journal") for line in lucy_summary._source_lines(
+                state, lucy_store.local_host(), {"from": f, "max_rows": 50, "since": ""}, time.time())[0])
+        elif source == "context":
+            out = lucy_monologue.build("lucy")
+        elif source.startswith("pane_"):   # read_pane on the Mind window's panes, rendered off-screen
+            out = lucy_mcp.read_pane(source[len("pane_"):], 200)+lucy_mcp.decisions("all")
+        elif source == "window":   # the window's documents: views/mind.md and views/thoughts.md
+            db = lucy_mind.read_only()
+            try:
+                out = lucy_mind.graph_view(lucy_mind.Mind(db=db))+lucy_monologue.view_text(state, db)
+            finally:
+                db.close()
+        else:
+            monkeypatch.setattr(recipes, "recipe", lambda name: {"budget_bytes": 100000, "sources": [
+                {"source": "memories", "field": "f", "max_bytes": 8192, "k": 50}]})
+            out = recipes.assemble("lazy_answer", "who is family")["f"]
+        state.close()
+        assert "zqshed" in out and "zqquito" not in out and "zqowner" not in out, out
+        return
     seen = []
     lucy_stacks.write(lucy_stacks.page_path("people", "ana"), "Ana's page", {"title": "Ana", "cloud": "allowed"},
                       author="owner", why="test")
