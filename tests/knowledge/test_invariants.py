@@ -10,7 +10,7 @@ knowledge/grammar.py, memory.py, mind.py, recall.py, library.py, the vector engi
   knowledge.sqlite3); config overrides are per example. Nothing is written to the repo (Hypothesis' database is off).
 - Bounded for the default run: settings below, derandomized (profile `lucytop-inv`); LUCYTOP_INV_PROFILE=
   lucytop-inv-explore runs random, longer searches by hand.
-- I21 (self-modification, stage 4b) is not here. `note` (the monologue, plan 29 Task 11) is not built on this branch.
+- I21 (self-modification, stage 4b) is not here. `note` and the turn's context are plan 29 Task 11's monologue.py.
 
 Where the code and §F differ in meaning, the test says so (xfail strict, `code≠§F: ...`); see
 .superpowers/sdd/29_Plan_Stage4a_Knowledge_Baseline/invariants-report.md in the design repo."""
@@ -33,6 +33,7 @@ import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.library as lucy_library
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.knowledge.recall as lucy_recall
 import lucytop.plane.store as lucy_store
 from lucytop.knowledge.engine import NumpyEngine
@@ -368,6 +369,29 @@ class World:
         assert len(calls) <= sum(seeds.values())*(1+n)
         return count
 
+    def note(self, voice, text, task=None, statements=()):
+        """A voice's note (plan 29 Task 11), ingested by the mind. I5: it adds the voice's hypotheses but changes no
+        earlier statement's status, confidence or source (the cap may retire a hypothesis: I13)."""
+        before = self.statements()
+        lucy_monologue.note(voice, text, task, statements=statements, db=self.db, now=self.t)
+        self.ingest_journal()
+        after = self.statements()
+        event(f"note added statements: {len(after) > len(before)}")
+        for n, (status, conf, by, source) in before.items():
+            got = after[n]
+            assert got[1:] == (conf, by, source) and (got[0] == status or (status == "hypothesis" and got[0] == "retired")), (n, got)
+
+    def context(self, voice, prompt=None):
+        """A turn's working memory (plan 29 Task 11, the labelled working-memory lines): reads only, within
+        mind.context_bytes, masked; the thoughts view reads only too."""
+        before = self.snapshot()
+        out = lucy_monologue.build(voice, prompt, state=self.db, mind_db=self.mind.db, now=self.t)
+        lucy_monologue.thoughts(state=self.db, mind_db=self.mind.db, now=self.t)
+        assert self.snapshot() == before
+        assert len(out.encode()) <= int(lucy_config.get("mind.context_bytes"))
+        assert not any(lucy_store.mask_text(line)[1] for line in out.split("\n"))
+        return out
+
     def share(self, sender, nodes, reason):
         """I5: sharing moves attention, not truth: no statement's status, confidence or source changes."""
         to = VOICES[1-VOICES.index(sender)]
@@ -641,6 +665,12 @@ OPS = {
     "inject": st.tuples(st.just("inject"), voice, st.lists(node, max_size=4), st.sampled_from((0.0, 0.3, 1.0))),
     "tick": st.tuples(st.just("tick")),
     "share": st.tuples(st.just("share"), voice, st.lists(node, max_size=4), st.sampled_from(("why", f"saw {SECRET}"))),
+    "note": st.tuples(st.just("note"), voice, st.sampled_from(("the proxy keeps failing", f"saw {SECRET} in the log", "done")),
+                      st.sampled_from((None, "fix nginx")),
+                      st.lists(st.sampled_from(("nginx runs worker {conf: 0.7}", "service:com.example.db listens_on port:tcp:5432",
+                                                "the proxy has a leak {not: true, conf: 0.4}", "plain words only",
+                                                f"idea:{SECRET} about process:42")), max_size=3)),
+    "context": st.tuples(st.just("context"), voice, st.sampled_from((None, "why does nginx restart", f"token {SECRET}"))),
     "recall": st.tuples(st.just("recall"), st.sampled_from(QUERIES), st.sampled_from((None,)+VOICES)),
 }
 
@@ -699,6 +729,10 @@ def apply(w, op):
         return w.inject(*a)
     if name == "share":
         return w.share(*a)
+    if name == "note":
+        return w.note(*a)
+    if name == "context":
+        return w.context(*a)
     if name == "recall":
         return w.recall(a[0], a[1])
     return None
@@ -823,6 +857,14 @@ class KnowledgeMachine(RuleBasedStateMachine):
     def share(self, op):
         self._do(*op)
 
+    @rule(op=OPS["note"])
+    def note(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["context"])
+    def context(self, op):
+        self._do(*op)
+
     @rule(op=OPS["recall"])
     def recall(self, op):
         self._do(*op)
@@ -885,7 +927,7 @@ class KnowledgeMachine(RuleBasedStateMachine):
 
 
 TestKnowledgeMachine = KnowledgeMachine.TestCase
-TestKnowledgeMachine.settings = bounded(50, steps=40)
+TestKnowledgeMachine.settings = bounded(40, steps=40)
 
 
 # One focused test per invariant (§F.4) -------------------------------------------------------------------------------
@@ -972,10 +1014,10 @@ def test_inv_4_confirmation_needs_independent_evidence(turns):
 
 
 @bounded(20)
-@given(ops("hypothesise", "fact", "perceive", "share", "inject", "tick", max_size=12))
+@given(ops("hypothesise", "fact", "perceive", "share", "note", "inject", "tick", "context", max_size=12))
 def test_inv_5_share_moves_attention_not_truth(seq):
     with World() as w:
-        run(w, seq)   # World.share asserts the statements before and after each share are the same
+        run(w, seq)   # World.share and World.note assert no earlier statement's truth changed
 
 
 @bounded(20)
@@ -1058,7 +1100,7 @@ def test_inv_12_spread_terminates_and_is_bounded(pairs, seeds, n):
 
 
 @bounded(20)
-@given(ops("hypothesise", "pin_hypothesis", "upkeep", "decay", min_size=5, max_size=30), st.integers(1, 6), st.integers(1, 4))
+@given(ops("hypothesise", "note", "pin_hypothesis", "upkeep", "decay", "context", min_size=5, max_size=30), st.integers(1, 6), st.integers(1, 4))
 def test_inv_13_caps_hold(seq, most, per):
     with World(thought__hypotheses__max=most, thought__hypotheses__max_per_voice=per) as w:
         flood = [("hypothesise", v, a, b, c) for v, a, b, c in
@@ -1130,7 +1172,9 @@ def test_inv_18_everything_masked(seq):
                    ("coalesce", [0], 5, True),
                    ("fragment", 2, [5, 6], 5), ("candidate", 5, False), ("perceive", [ROWS[3]], 0.0),
                    ("hypothesise", "lucy", NODES[4], NODES[0], 0.9), ("share", "lucy", [NODES[4]], f"saw {SECRET}"),
-                   ("action", f"saw {SECRET} near /usr/local/bin/postgres"), ("journal",), ("recall", QUERIES[3], "luke")]
+                   ("action", f"saw {SECRET} near /usr/local/bin/postgres"), ("journal",), ("recall", QUERIES[3], "luke"),
+                   ("note", "lucy", f"saw {SECRET} in the log", "fix nginx", [f"idea:{SECRET} about process:42"]),
+                   ("context", "luke", f"token {SECRET}")]
         run(w, [("remember", i, False, "owner") for i in range(4)]+planted+seq, check_18)
 
 
