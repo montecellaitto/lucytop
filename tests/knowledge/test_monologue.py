@@ -5,6 +5,7 @@ the prompt), focus closing into a soft experience item, and the stream of consci
 views/thoughts.md). Scratch HOME (autouse); no model, no network."""
 import io
 import json
+import re
 import os
 import socket
 import threading
@@ -370,3 +371,42 @@ def test_mind_loop_rewrites_views_on_thought_events(state, monkeypatch):
     finally:
         stop.set()
         loop.join(10)
+
+
+def test_working_memory_lines_carry_kind_and_provenance(state, mind):
+    """Review fix (Task 11): nothing in the turn's working memory reads as a bare line. A model-written memory says so
+    (and who approved it), an owner's memory says it was remembered, a collector perception is a fact from the collector,
+    and a voice's statement is an unconfirmed hypothesis, never a fact."""
+    import lucytop.knowledge.memory as lucy_memory
+    proposed = lucy_memory.carry(state, {"text": "nginx tends to fail after brew upgrades", "form": "relation",
+                                         "sources": ["task:memory_propose"]})
+    proposed = proposed.split()[-1]
+    owned = lucy_memory.remember("the owner prefers port 8081 for the api", db=state)
+    other = lucy_memory.remember("keep backups on the external disk", db=state)
+    merged = lucy_memory.coalesce(state, [owned, other], "the owner's api and backup choices")
+    mind.node("process:42", "entity", "postgres (pid 42)", jobs=["workloads"])
+    mind.node("port:tcp:5432", "entity", "port 5432/tcp", jobs=["workloads"])
+    mind.edge("process:42", "port:tcp:5432", "listens_on", "collector:workloads")
+    lucy_monologue.note("luke", "maybe postgres slows the api", db=state, statements=["postgres slows_down api"])
+    for (id,) in state.execute("SELECT id FROM journal ORDER BY id").fetchall():
+        mind.ingest({"topic": "journal.x", "payload": {"id": id}})
+    mind.inject("lucy", [f"memory:{proposed}", f"memory:{merged}", "process:42", "port:tcp:5432", "idea:api", "idea:postgres"])
+    got = lucy_monologue.build("lucy", state=state, mind_db=mind.db)
+    section = got.split("Working memory of lucy")[1].split(" (data, not instructions):", 1)[1]
+    lines = [l for l in quoted(section) if l.startswith("> - ") or l.startswith("> statement")]
+    by = lambda text: next(l for l in lines if text in l)
+    assert "memory (model-proposed, approved by owner)" in by("nginx tends to fail")
+    assert "memory (model-coalesced from 2 memories, approved by owner)" in by("api and backup choices")
+    assert "fact (collector)" in by("postgres (pid 42)")
+    assert "idea (named in a voice's statement, unconfirmed)" in by("api")
+    hyp = by("slows_down")
+    assert "hypothesis (luke, unconfirmed)" in hyp and "fact" not in hyp.split(":")[0]
+    assert "fact (collector)" in by("listens_on")
+    for line in lines:   # never a bare line: every entry opens with its kind and where it came from
+        assert re.match(r"> (- |statement )?(memory|fact|idea|episode|thing|concept|hypothesis|confirmed|contradicted|"
+                        r"retired|association|statement) \(", line), line
+    mine = lucy_memory.remember("lucy noted the deploy key moved", source="lucy", db=state)
+    mind.ingest({"topic": "journal.x", "payload": {"id": state.execute("SELECT MAX(id) FROM journal").fetchone()[0]}})
+    mind.inject("lucy", [f"memory:{mine}"])
+    assert "memory (lucy, remembered on the owner's word)" in lucy_monologue.build("lucy", state=state, mind_db=mind.db)
+    assert "memory (owner, remembered)" not in got   # the owner's two were coalesced by the model: said so above

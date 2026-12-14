@@ -192,17 +192,87 @@ def _quote(entry):
     return "\n".join("> "+line for line in entry.split("\n"))
 
 
-def _working(voice, mind_db, prompt, now):
+def _memory_origin(state, mid):
+    """Where a memory came from, in plain words (knowledge/memory.py: remember is explicit, an approved proposal is not,
+    coalescing and fragmenting keep the op in history)."""
+    try:
+        row = state.execute("SELECT explicit, pinned, status, sources, history FROM memories WHERE id=?", (mid,)).fetchone()
+    except sqlite3.Error:
+        row = None
+    if row is None:
+        return "origin unknown"
+    explicit, pinned, status, sources, history = row
+    try:
+        sources, history = json.loads(sources or "[]"), json.loads(history or "[]")
+    except ValueError:
+        sources, history = [], []
+    op = next((h for h in reversed(history) if isinstance(h, dict) and h.get("op")), None)
+    if op and op["op"] == "coalesce":
+        said = f"model-coalesced from {len(op.get('from') or [])} memories, approved by owner"
+    elif op and op["op"] == "fragment":
+        said = "model-split from a longer memory, approved by owner"
+    elif explicit:
+        who = next((str(x) for x in sources if x), "owner")
+        said = "owner, remembered" if who == "owner" else f"{clean(who, 40, False)}, remembered on the owner's word"
+    else:
+        said = "model-proposed, approved by owner"
+    return said+(", pinned" if pinned else "")+("" if status in (None, "active") else f", {status}")
+
+
+def _node_kind(item, mind_db, state):
+    """The kind and provenance a working-set line opens with, e.g. `memory (owner, remembered)`, `fact (collector)`."""
+    kind, id = item["kind"], item["id"]
+    if kind == "memory":
+        return f"memory ({_memory_origin(state, id.split(':', 1)[1])})"
+    if kind == "episode":
+        return "episode (journal)"
+    if kind == "idea":
+        return "idea (named in a voice's statement, unconfirmed)"
+    if kind == "concept":
+        return "concept (mind)"
+    try:
+        meta = json.loads(mind_db.execute("SELECT meta FROM nodes WHERE id=?", (id,)).fetchone()[0] or "{}")
+    except (TypeError, ValueError, sqlite3.Error):
+        meta = {}
+    if meta.get("jobs"):
+        return "fact (collector)"+(", gone now" if meta.get("gone") else "")
+    return "thing (named in the journal)"
+
+
+def _statement_kind(edge):
+    """How sure a statement is and who said it, in plain words: a hypothesis never reads as a fact."""
+    status, by = edge.get("status"), clean(edge.get("created_by") or "?", 40, False)
+    if status in ("fact", "confirmed"):
+        return f"{status} ({by})"
+    if status == "hypothesis":
+        return f"hypothesis ({by}, unconfirmed)"
+    if status in ("contradicted", "retired"):
+        return f"{status} ({by}, not to act on)"
+    return f"association ({by}, not a fact)"
+
+
+def _working(voice, mind_db, prompt, now, state=None):
+    """The working set as lines that each open with their kind and provenance (review fix: never a bare line, so
+    model-written memory text never reads as a fact), then the compact statements between those things."""
     if mind_db is None:
         return []
     mind = lucy_mind.Mind(db=mind_db)
-    lines = [l for l in mind.render(voice, 1 << 20, now=now).split("\n") if l]
+    lines = []
+    for item in mind.working_set(voice, now=now):
+        line = f"- {_node_kind(item, mind_db, state)}: {item['label']}"
+        if item["line"] != item["label"]:
+            line += f": {item['line']}"
+        if item["pointers"]:
+            line += f" [{', '.join(item['pointers'])}]"
+        if item["tag"]:
+            line += f" ({item['tag']})"
+        lines.append(line)
     words = {w for w in re.findall(r"\w{4,}", (prompt or "").casefold())}
     if words:   # what the prompt names goes first, so it survives the budget
         lines.sort(key=lambda l: not any(w in l.casefold() for w in words))
     _, edges = mind.graph(voice, n=int(setting("working_set")), now=now)
-    statements = [f"statement: {s}" for e, s in zip(edges, lucy_mind.compact(edges)) if e.get("roles")]
-    return [clean(l, int(setting("line_chars"))+100, lines=False) for l in lines+statements]
+    statements = [f"statement {_statement_kind(e)}: {s}" for e, s in zip(edges, lucy_mind.compact(edges)) if e.get("roles")]
+    return [clean(l, int(setting("line_chars"))+160, lines=False) for l in lines+statements]
 
 
 def _monologue(db, voice, now):
@@ -295,7 +365,7 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None) -> str:
         parts = {"pending": ("Pending", _pending(state, voice, now)),
                  "focus": (f"Focus: {clean(focus[0], TASK_CHARS, False)}" if focus else "Focus",
                            [f"{_stamp(e['at'])} {clean(e['text'])}" for e in focus[1]] if focus else []),
-                 "working": (f"Working memory of {voice}", _working(voice, mind_db, prompt, now)),
+                 "working": (f"Working memory of {voice}", _working(voice, mind_db, prompt, now, state)),
                  "monologue": ("Monologue", _monologue(state, voice, now))}
         shares = {k: max(0, int(setting(f"context_pct_{k}"))) for k in parts}
         total = sum(shares.values()) or 1

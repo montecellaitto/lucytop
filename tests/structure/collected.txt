@@ -1426,6 +1426,7 @@ test_monologue::test_thoughts_cli_and_follow
 test_monologue::test_thoughts_stream_lines
 test_monologue::test_thoughts_view_written_private
 test_monologue::test_voice_of_a_pane
+test_monologue::test_working_memory_lines_carry_kind_and_provenance
 test_optimize::OptimizationTests::test_queued_refresh
 test_optimize::OptimizationTests::test_reference
 test_optimize::OptimizationTests::test_validation
