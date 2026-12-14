@@ -693,8 +693,45 @@ def test_lucy_decisions_approve_reject():
         assert (actions.get(db, t).decided_by, actions.get(db, t).state) == ("lucy-prompt", "approved")
         assert actions.get(db, c).state == "rejected"
     assert f"#{t}" not in lucy_mcp.decisions("proposed") and f"#{c}" in lucy_mcp.decisions("all")
-    for name in ("tasks", "providers", "preview"):
-        assert "not available yet" in (getattr(lucy_mcp, name)("x") if name == "preview" else getattr(lucy_mcp, name)())
+    assert "not available yet" in lucy_mcp.tasks()   # plan 20 Task 6 (the runner) lands later
+
+
+def test_lucy_providers_lists_registry_bounded(monkeypatch):
+    import lucytop.llm.gateway as lucy_llm
+    out = lucy_mcp.providers()
+    lines = out.splitlines()
+    assert [l.split()[0] for l in lines] == list(lucy_llm.ADAPTERS)
+    assert all("billing: " in l and "canary: " in l and "caps: " in l for l in lines)
+    http = [pid for pid, a in lucy_llm.ADAPTERS.items() if a.http]
+    assert http and all("unavailable — " in l for l in lines if l.split()[0] in http)   # closed loopback port (conftest)
+    gate = threading.Event()
+    slow = next(iter(lucy_llm.ADAPTERS))
+    real = lucy_mcp._provider_line
+    def line(pid):
+        if pid == slow:
+            gate.wait(10)
+        return real(pid)
+    monkeypatch.setattr(lucy_mcp, "_provider_line", line)
+    monkeypatch.setattr(lucy_mcp, "READ_WAIT", 0.05)
+    monkeypatch.setattr(lucy_config, "get", lambda key, _get=lucy_config.get: 0.01 if key == "llm.probe_seconds" else _get(key))
+    started = time.monotonic()
+    out = lucy_mcp.providers()
+    gate.set()
+    assert time.monotonic()-started < 2 and f"{slow}  no answer within" in out
+
+
+def test_lucy_preview_masked_and_capped(monkeypatch):
+    import lucytop.llm.recipes as lucy_recipes
+    text = "# Context preview: x\n" + "ghp_" + "c"*36 + "\n" + "y"*5000
+    monkeypatch.setattr(lucy_recipes, "preview", lambda profile, request=None: text)
+    real = lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda key: 1000 if key == "claude.lucytop.preview_bytes" else real(key))
+    out = lucy_mcp.preview("x")
+    assert "ghp_" not in out and len(out.encode()) <= 1000 and "cut at 1000 bytes" in out
+    assert lucy_mcp.preview("").startswith("Error")
+    monkeypatch.undo()
+    assert "Invalid: no context recipe for 'nobody'" in lucy_mcp.preview("nobody")
+    assert lucy_mcp.preview("lazy_answer").startswith("# Context preview: lazy_answer")
 
 
 def test_dashboard_confirm_records_action():

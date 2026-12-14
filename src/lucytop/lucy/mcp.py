@@ -859,14 +859,61 @@ def task_cancel(run: str) -> str:
     return _later("task_cancel", 6)
 
 
+def _provider_line(pid):
+    import lucytop.llm.gateway as lucy_llm
+    import lucytop.llm.plugins as lucy_plugins
+    ok, why, canary = lucy_llm._state(pid)
+    caps = ",".join(sorted(lucy_llm._caps(pid, None))) if ok else "-"
+    if isinstance(lucy_llm.ADAPTERS.get(pid), lucy_plugins.CLIPlugin):
+        canary = "passed" if ok and canary is None else canary or "not run"
+    else:
+        canary = "n/a"
+    return (f"{pid}  {'available' if ok else 'unavailable — '+(why or '?')}  caps: {caps}  billing: "
+            f"{lucy_llm.billing(pid)}  canary: {canary}")
+
+
 def providers() -> str:
-    """The LLM providers: id, available or why not, capabilities, billing and the no-tools canary."""
-    return _later("providers", 3)
+    """The LLM providers: id, available or why not, capabilities, billing and the no-tools canary. Read-only: each
+    provider is checked on its own thread (cached for llm.availability_seconds), and one that does not answer in time
+    is listed as still checking."""
+    import lucytop.llm.gateway as lucy_llm
+    import lucytop.plane.store as lucy_store
+    try:
+        ids = list(lucy_llm.ADAPTERS)
+        wait = 2*float(lucy_config.get("llm.probe_seconds"))+READ_WAIT
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    box, threads = {}, []
+    def check(pid):
+        try:
+            box[pid] = _provider_line(pid)
+        except Exception as exc:
+            box[pid] = f"{pid}  unavailable — {type(exc).__name__}: {exc}"
+    for pid in ids:
+        threads.append(threading.Thread(target=check, args=(pid,), daemon=True))
+        threads[-1].start()
+    end = time.monotonic()+wait
+    for thread in threads:
+        thread.join(max(0.0, end-time.monotonic()))
+    lines = [box.get(pid) or f"{pid}  no answer within {wait:g}s (still checking; ask again)" for pid in ids]
+    return lucy_store.mask_text("\n".join(lines) or "No providers registered.")[0]
 
 
 def preview(profile: str) -> str:
-    """What a profile's context recipe would send: each field with its size, the total against the budget, the text."""
-    return _later("preview", 7)
+    """What a profile's context recipe would send now: each field with its source and bytes, the total against the
+    budget, then the masked text (cut at claude.lucytop.preview_bytes). Read-only."""
+    import lucytop.llm.recipes as lucy_recipes
+    import lucytop.llm.tools as lucy_tools
+    name = str(profile or "").strip()
+    if not name:
+        return "Error: profile is required (a name in llm.profiles)"
+    try:
+        done, text = _bounded(lambda: lucy_recipes.preview(name), READ_WAIT)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    if not done:
+        return "Error: preview timed out"
+    return lucy_tools.cap(text, int(lucy_config.get("claude.lucytop.preview_bytes")))
 
 
 TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, events, read_pane, lazy_feed, focus, zoom, dashboard_key,

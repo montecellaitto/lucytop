@@ -164,3 +164,16 @@ def test_preview_shows_sizes(monkeypatch):
     assert f"Total: {size} of 184000 bytes" in text and "3 containers" in text and "ghp_" not in text
     recipe_with(monkeypatch, {"source": "nowhere", "field": "x", "max_bytes": 10})
     assert "unknown source 'nowhere'" in recipes.preview("x")
+
+
+def test_tool_source_runs_task_read_tools_through_the_catalog(monkeypatch):
+    import lucytop.llm.tools as lucy_tools
+    one = lambda source: recipes.validate({"budget_bytes": 1000, "sources": [{"source": source, "field": "t", "max_bytes": 500}]})
+    assert one("tool:journal_slice") == [] and one("tool:summary") == []
+    for name in ("read_pane", "preview", "providers", "read_file", "run_command", "setting", "nope"):
+        assert one(f"tool:{name}") == [f"source 1: tool:{name} is not a read tool the task role holds in the catalog"], name
+    monkeypatch.setitem(lucy_tools.CATALOG, "summary", lucy_tools.CATALOG["summary"]._replace(
+        fn=lambda **kw: "sections ghp_" + "d"*36 + "\n" + "z"*400))
+    recipe_with(monkeypatch, {"source": "tool:summary", "field": "sections", "max_bytes": 200})
+    out = recipes.assemble("x")["sections"]
+    assert "ghp_" not in out and len(out.encode()) <= 200 and out.startswith("sections ")

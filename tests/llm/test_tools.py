@@ -117,7 +117,7 @@ def test_dispatch_masks_and_caps(monkeypatch, settings):
 
 
 def test_later_tools_say_not_available():
-    for name in ("tasks", "task_run", "task_cancel", "providers", "task_result"):
+    for name in ("tasks", "task_run", "task_cancel", "task_result"):
         role = "task" if "task" in tools.CATALOG[name].roles else "lucy"
         args = {"name": "x"} if name == "task_run" else {"run": "x"} if name == "task_cancel" else {}
         assert "not available yet" in tools.dispatch(name, args, role=role), name

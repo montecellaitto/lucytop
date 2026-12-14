@@ -176,7 +176,9 @@ def _catalog():
 
 
 def _tool(ctx, arg, entry):
-    return str(_catalog()[arg].fn())
+    """A catalog read tool the task role holds, run as a task would run it (masked and capped by tools.dispatch)."""
+    import lucytop.llm.tools as lucy_tools
+    return lucy_tools.dispatch(arg, {}, role="task")
 
 
 SOURCES = {"summary.core": _core, "summary.section": _section, "summary.matched": _matched, "journal.slice": _journal,
@@ -234,8 +236,8 @@ def validate(recipe):
         elif kind == "tool":
             catalog = _catalog()
             tool = None if catalog is None else catalog.get(arg)
-            if tool is None or tool.grade != "read":
-                out.append(f"source {i}: tool:{arg} is not a read tool in the catalog")
+            if tool is None or tool.grade != "read" or "task" not in tool.roles:
+                out.append(f"source {i}: tool:{arg} is not a read tool the task role holds in the catalog")
         field = entry.get("field")
         if not (isinstance(field, str) and FIELD.fullmatch(field)):
             out.append(f"source {i}: field must be a lowercase name")
