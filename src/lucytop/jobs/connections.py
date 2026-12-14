@@ -1137,8 +1137,11 @@ def stale_note(samples, gap=0):
     return f" · {int(age)}s old" if age<60 else f" · {int(age//60)}m old"
 
 
-def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval"], samples=None):
+def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval"], samples=None, initial=None):
     """Live pane. Esc/q/Backspace close the details panel, then hand focus back.
+    Opening never waits: it paints the stored reading at once (initial = (rows, collected_at) the caller already
+    holds, the Home grid's on a zoom; else the store, read on the pool and polled every ui.busy.poll_ms until it is in)
+    with a "refreshing…" mark until the collector's next reading lands (ui/busy.py past ui.busy.notice_ms).
     Mouse: wheel scrolls the region under the pointer; click a row to open its
     details and actions, a heading to fold it, a summary item to jump to its group,
     any [button] to press it. Keys: ↑↓ select, Enter details, PgUp/PgDn scroll."""
@@ -1190,8 +1193,14 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
         pass
     screen.keypad(False)
     screen.timeout(200)
-    import lucytop.plane.readers as lucy_plane,lucytop.plane.journal as lucy_journal
+    import lucytop.plane.readers as lucy_plane,lucytop.plane.journal as lucy_journal,lucytop.ui.busy as lucy_busy
     samples=lucy_plane.StoreSamples([connections],reader="connections") if samples is None else samples
+    if initial:
+        samples.seed(connections,*initial)
+    busy=lucy_busy.Busy("reading connections")
+    busy.start()
+    waiting_since=samples.collected.get(connections)  # the reading shown when the refresh was asked; a newer one ends it
+    polling=None           # the screen timeout in use (ui.busy.poll_ms until the first reading, then 200 ms)
     side=ThreadPoolExecutor(max_workers=2)  # details and actions, never blocking the sample loop
     seen=None              # the stored reading last shown (its rows object)
     gaps=deque(maxlen=5)
@@ -1223,6 +1232,12 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
         while True:
             samples.tick()
             reading=samples.values.get(connections)
+            if busy.active and reading is not None and samples.collected.get(connections)!=waiting_since:
+                busy.stop()
+            poll=200 if reading is not None else int(lucy_config.get("ui.busy.poll_ms"))
+            if poll!=polling:
+                polling=poll
+                screen.timeout(poll)
             if reading is not None and reading is not seen and not paused:
                 seen=reading
                 rows=stored(reading) or [("Probe","Collection","Error","the stored reading has no rows")]
@@ -1255,6 +1270,9 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
                     lucy_journal.action("Connections",f"{acted[0]} → {message}",acted[1],ok=message.startswith("✓"))
                 job=acted=None
                 samples.due.clear()  # ask the collector for a new reading now
+                waiting_since=samples.collected.get(connections)
+                busy.stop()
+                busy.start()
             height,width=screen.getmaxyx()
             body=(layout(rows,list(changes),width-1,show_all,collapsed,expanded) if rows
                   else [("note",samples.rows(connections)[0][1].replace("Sampling…","Sampling connections…"),None)])
@@ -1290,7 +1308,9 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
             at(0,0,title,chip("heading"))
             x=len(title)+1
             old=stale_note(samples,max(gaps,default=0))
+            pending=busy.text("refreshing…") if not paused else ""
             for text,style in ((f" {live} ",chip("idle" if paused else "good")),(f" {stamp}{old} ",chip("idle") if old else palette["gray"]),
+                               (f" {pending} " if pending else "",chip("idle") if "slow" in pending else palette["gray"]),
                                (f" ↓{offset} " if offset else "",palette["gray"])):
                 if text:
                     at(0,x,text,style)
@@ -1451,6 +1471,9 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
             elif key in ("r","R","f","F"):
                 paused=False
                 samples.due.clear()
+                waiting_since=samples.collected.get(connections)
+                busy.stop()
+                busy.start()
             elif key==" ":
                 paused=not paused
             elif key in ("e","E"):

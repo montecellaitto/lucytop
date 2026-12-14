@@ -91,7 +91,8 @@ def test_enter_zooms_esc_returns():
     assert h.zoomed is None and any("┌" in line or "┏" in line for line in home.text(h, 30, 110))
     h.zoom("connections")   # Logs and Connections zoom into their unchanged views, run by the view loop
     import lucytop.jobs.connections as lc
-    assert h.modal is lc.view
+    assert h.modal.func is lc.view   # with the grid's stored reading, painted at once (B6)
+    assert h.modal.keywords["initial"] == (h.samples.values.get(lc.connections), getattr(h.samples, "collected", {}).get(lc.connections))
     h.modal = None
     h.zoom("logs")
     from lucytop.ui import system_log
@@ -118,7 +119,7 @@ def test_fkeys_leave_a_modal_zoom_and_f7_works_after_connections():
     ran, keypad = [], []
 
     def modal(name):
-        def run(screen, read_key):   # a modal view: keypad off (as Connections), keys until its own Esc
+        def run(screen, read_key, **kw):   # a modal view: keypad off (as Connections), keys until its own Esc
             ran.append(name)
             screen.keypad(False)
             while True:

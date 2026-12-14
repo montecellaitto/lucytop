@@ -222,8 +222,9 @@ class Home:
         if source == "logs":
             self.modal = logs_zoom
         elif source == "connections":
-            import lucytop.jobs.connections as lucy_connections
-            self.modal = lucy_connections.view
+            import functools,lucytop.jobs.connections as lucy_connections
+            job = lucy_connections.connections   # the view paints the grid's stored reading at once, then refreshes
+            self.modal = functools.partial(lucy_connections.view, initial=(getattr(self.samples, "values", {}).get(job), getattr(self.samples, "collected", {}).get(job)))
 
     def unzoom(self):
         self.zoomed, self.pinned, self.offset = None, False, 0
