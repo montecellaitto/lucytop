@@ -191,3 +191,31 @@ def test_grid_golden_full_laptop_narrow(size):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(got)
     assert got == path.read_text()
+
+
+def test_f3_f7_zoom_their_tiles_f6_grid_and_ask_types_into_lucy(monkeypatch):
+    """Plan 36 T10: the root F3/F7 bindings send the key to the grid, which zooms Connections/Logs; F6 goes back to the
+    grid; ? asks Lucy about the focused tile through ui/column.ask_lucy on the pool (never on the UI thread)."""
+    import lucytop.ui.column as column
+    from concurrent.futures import Future
+    h = make()
+    h.key(curses.KEY_F3)
+    assert h.zoomed == "connections"
+    h.modal = None
+    h.key(curses.KEY_F7)
+    assert h.zoomed == "logs"
+    h.modal = None
+    h.key(curses.KEY_F6)
+    assert h.zoomed is None
+    asked = []
+    monkeypatch.setattr(column, "ask_lucy", lambda text, where: asked.append((text, where)))
+    class Pool:
+        def submit(self, fn, *a):
+            f = Future()
+            f.set_result(fn(*a))
+            return f
+    h.pool = Pool()
+    h.focus = "network"
+    h.key("?")
+    assert asked == [("about the network tile: ", "home")]
+    assert "ask" in h.pending

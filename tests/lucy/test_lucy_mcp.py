@@ -59,15 +59,15 @@ class McpReadTests(unittest.TestCase):
             calls.append(a)
             return "%3\n" if a[0] == "show-options" else "text\n"
         with mock.patch("lucytop.lucy.mcp.tmux", side_effect=fake):
-            self.assertEqual(lucy_mcp.read_pane("Logs", 99999), "text\n")
-        self.assertEqual(calls[0], ("show-options", "-qv", "-t", "main", "@lucy_Logs"))
+            self.assertEqual(lucy_mcp.read_pane("B", 99999), "text\n")
+        self.assertEqual(calls[0], ("show-options", "-qv", "-t", "main", "@lucy_B"))
         self.assertEqual(calls[1], ("capture-pane", "-p", "-J", "-t", "%3", "-S", "-5000"))
 
     def test_read_pane_not_found(self):
         with mock.patch("lucytop.lucy.mcp.tmux", return_value="\n"):
-            self.assertTrue(lucy_mcp.read_pane("Logs").startswith("Error:"))
+            self.assertTrue(lucy_mcp.read_pane("B").startswith("Error:"))
         with mock.patch("lucytop.lucy.mcp.tmux", side_effect=OSError("no tmux")):
-            self.assertTrue(lucy_mcp.read_pane("Logs").startswith("Error:"))
+            self.assertTrue(lucy_mcp.read_pane("B").startswith("Error:"))
 
     def test_layout_lists_panes(self):
         def fake(*a):
@@ -77,7 +77,9 @@ class McpReadTests(unittest.TestCase):
         self.assertIn("Logs: %7 Logs title", out)
 
     def test_read_pane_control_keys(self):
-        options = {"@lucy_ctl_settings": "%41", "@lucy_ctl_services": "%42", "@lucy_ctl_prompts": "%43", "@lucy_ctl_claude": "%44"}
+        """Lucy Control's panes: console, leaf and CC (Luke) are captured; the old keys settings, services, prompts and
+        meta are the console's sections, rendered off-screen (no tmux); none of them takes keys but the console."""
+        options = {"@lucy_ctl_console": "%41", "@lucy_ctl_leaf": "%42", "@lucy_ctl_claude": "%44", "@lucy_ctl_meta": "%41"}
         calls = []
         def fake(*a):
             calls.append(a)
@@ -87,17 +89,19 @@ class McpReadTests(unittest.TestCase):
                 return "title of " + a[a.index("-t")+1] + "\n"
             return "screen of " + a[a.index("-t")+1]
         with mock.patch("lucytop.lucy.mcp.tmux", side_effect=fake):
-            for key, pane in (("settings", "%41"), ("services", "%42"), ("prompts", "%43"), ("CC", "%44")):
+            for key, pane in (("console", "%41"), ("leaf", "%42"), ("CC", "%44")):
                 self.assertEqual(lucy_mcp.read_pane(key, 5), "screen of " + pane)
-            self.assertTrue(lucy_mcp.read_pane("meta").startswith("Error:"))
-            self.assertIn(("show-options", "-qv", "-t", "main", "@lucy_ctl_meta"), calls)
+            calls.clear()
+            for key, head in (("settings", "7 Settings"), ("services", "1 Running"), ("prompts", "5 Context"), ("meta", "0 Decisions")):
+                self.assertTrue(lucy_mcp.read_pane(key, 400).startswith(head), key)
+            self.assertFalse([c for c in calls if c[0] == "capture-pane"])
             out = lucy_mcp.layout()
-            for key in ("settings", "services", "prompts", "CC"):
-                self.assertIn(f"{key}: {options['@lucy_ctl_'+('claude' if key == 'CC' else key)]} title of", out)
-            self.assertIn("meta: (not open)", out)
+            self.assertIn("CC: %44 title of", out)
+            self.assertIn("meta: %41 title of %41 (alias: section 0 Decisions)", out)
+            self.assertIn("settings: (not open)", out)
             self.assertIn("Home: (not open)", out)
             calls.clear()
-            for key in ("settings", "services", "prompts", "meta", "CC"):
+            for key in ("settings", "services", "prompts", "meta", "CC", "leaf"):
                 self.assertTrue(lucy_mcp.dashboard_key(key, ["1"]).startswith("Error:"), key)
                 self.assertTrue(lucy_mcp.dashboard_click(key, "x").startswith("Error:"), key)
             self.assertEqual(calls, [])
@@ -266,13 +270,12 @@ class McpControlTests(unittest.TestCase):
                 self.assertEqual(lucy_mcp._shell_idle("10"), idle, table)
 
     def test_connections_reachable(self):
+        """T (F3's old key) is the grid now: keys go to the grid pane (F3 zooms its Connections tile)."""
         self.assertIn("connections", lucy_mcp.SECTIONS)
-        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=["%2\n", "Connections     F3\n", ""]) as tmux:
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=["%2\n", ""]) as tmux:
             self.assertTrue(lucy_mcp.dashboard_key("T", ["A"]).startswith("OK"))
+        self.assertEqual(tmux.call_args_list[0].args, ("show-options", "-qv", "-t", "main", "@lucy_T"))
         self.assertEqual(tmux.call_args_list[-1].args, ("send-keys", "-t", "%2", "-l", "A"))
-        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=["%2\n", "Terminal     F3\n"]) as tmux:
-            self.assertTrue(lucy_mcp.dashboard_key("T", ["1"]).startswith("Error"))
-        self.assertEqual(len(tmux.call_args_list), 2)
 
     def test_runbook_save_adds_replaces_and_looks_up(self):
         with tempfile.TemporaryDirectory() as tmp:

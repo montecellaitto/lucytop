@@ -24,7 +24,13 @@ LUCYTOP = Path(__file__).resolve().parents[3]/"lucytop.py"   # the root launcher
 SECTIONS = ("all", "resources", "info", "docker", "access", "network", "storage", "apps", "connections")
 PANE_KEYS = ("Home", "T", "C", "B", "Rail", "Logs", "feed", "header")
 # Lucy Control (F8) panes, read-only for Lucy: the commander drives them. Key -> session option @lucy_ctl_<kind>.
-CONTROL_KEYS = {"settings": "settings", "services": "services", "prompts": "prompts", "meta": "meta", "CC": "claude"}
+# console is the console view; settings, services, prompts and meta are old keys for its sections (read off-screen).
+CONTROL_KEYS = {"settings": "settings", "services": "services", "prompts": "prompts", "meta": "meta", "CC": "claude",
+                "console": "console", "leaf": "leaf"}
+# Old keys of panes the rebuild replaced (plan 36 T10; design 28 §4.2): read_pane renders their tile or section
+# off-screen, never changing what the owner sees. Rail is the whole grid; the others one tile or one section.
+TILE_KEYS = {"T": "connections", "Logs": "logs", "Rail": None}
+SECTION_KEYS = {"meta": 0, "services": 1, "prompts": 5, "settings": 7}
 MAX_LINES = lucy_config.get("limits.read_pane_lines")
 
 
@@ -170,15 +176,20 @@ def _any_pane(key):
     return pane
 
 
+ALIASES = {"T": "the Connections tile", "Logs": "the Logs tile", "Rail": "the grid", "settings": "section 7 Settings",
+           "services": "section 1 Running", "prompts": "section 5 Context", "meta": "section 0 Decisions"}
+
+
 def layout():
-    """List the panes: key, tmux pane id and title. Home window first (key Home is the Dashboard pane), then
-    Lucy Control (F8): settings, services, prompts, meta (Command & Decisions) and CC (Lucy Claude · Control)."""
+    """List the panes: key, tmux pane id and title. Home window first (Home is the grid, C Lucy, B Lazy), then Lucy
+    Control (F8): console, leaf and CC (Luke). The old keys of the replaced panes are listed as aliases of the grid or
+    the console (read_pane renders their tile or section)."""
     rows = []
     for key in (*PANE_KEYS, *CONTROL_KEYS):
         try:
             pane = _any_pane(key)
             title = tmux("display-message", "-p", "-t", pane, "#{@lucy_title}").strip()
-            rows.append(f"{key}: {pane} {title}".rstrip())
+            rows.append(f"{key}: {pane} {title}".rstrip() + (f" (alias: {ALIASES[key]})" if key in ALIASES else ""))
         except (LookupError, OSError, subprocess.SubprocessError):
             rows.append(f"{key}: (not open)")
     return "\n".join(rows)
@@ -299,14 +310,103 @@ def changes(job: str = "", since: str = "") -> str:
     return text if done else "Error: store read timed out"
 
 
+def _sections():
+    import lucytop.ui.sections as lucy_sections
+    return {sec.index: sec for sec in lucy_sections.discover()[0]}
+
+
+def _section_index(key):
+    """The console section an old key, a section name or a digit names, else None."""
+    if key in SECTION_KEYS:
+        return SECTION_KEYS[key]
+    if str(key).isdigit() and len(str(key)) == 1:
+        return int(key)
+    want = str(key).strip().lower()
+    return next((i for i, sec in _sections().items() if str(sec.name).lower() == want), None)
+
+
+def _tile_name(key):
+    """(True, tile name or None for the whole grid) for an old Home key or a tile name, else (False, None)."""
+    if key in TILE_KEYS:
+        return True, TILE_KEYS[key]
+    import lucytop.ui.home as lucy_home
+    name = next((t["name"] for t in lucy_home.tiles() if key.strip().lower() in (t["name"].lower(), t["title"].lower())), None)
+    return (True, name) if name else (False, None)
+
+
+def _samples(specs):
+    import lucytop.plane.readers as lucy_plane
+    import lucytop.ui.home as lucy_home
+    samples = lucy_plane.StoreSamples({j for t in specs for j in lucy_home.tile_jobs(t)}, reader="mcp")
+    try:
+        samples._apply(*samples._cycle(False))   # one read, no demand registered: read-only
+    finally:
+        samples.pool.shutdown(wait=False)
+    return samples
+
+
+def render_tile(name, height=40, width=100):
+    """A Home tile's zoom view (or, name None, the whole grid) rendered off-screen from the store, as text lines."""
+    import lucytop.ui.home as lucy_home
+    specs = lucy_home.tiles()
+    if name is None:
+        home = lucy_home.Home(samples=_samples(specs), specs=specs)
+        try:
+            home.logs = lucy_home.read_logs()
+            return lucy_home.text(home, height, width)
+        finally:
+            home.pool.shutdown(wait=False)
+    spec = next(t for t in specs if t["name"] == name)
+    head = f"{spec['title']} (the Home tile, zoomed)"
+    if spec["source"] == "logs":
+        return [head, *lucy_home.read_logs()["lines"]]
+    samples = _samples([spec])
+    if spec["source"] == "connections":
+        return [head, *lucy_home.tile_lines(name, samples, width, height, None, specs)]
+    return [head, *(text for text, _ in lucy_home.zoom_lines(name, samples, width, specs))]
+
+
+def render_section(index, width=100):
+    """A Lucy Control section rendered off-screen (its own load on a private pool), as text lines."""
+    from concurrent.futures import ThreadPoolExecutor
+    sec = _sections().get(index)
+    if sec is None:
+        raise LookupError(f"no Lucy Control section {index}")
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        data = sec.load(pool).result(READ_WAIT)
+    finally:
+        pool.shutdown(wait=False)
+    out = [f"{index} {sec.name} (Lucy Control section)"]
+    for item in sec.lines(data, width, None):
+        text, style = item if isinstance(item, tuple) else (str(item), "norm")
+        out.append("".join(p for p, _ in style) if isinstance(style, list) else str(text))
+    return out
+
+
 def read_pane(key: str, lines: int = 0):
-    """Return the last N lines of a pane by key (Home=Dashboard F2, T=Connections F3, C=Lucy Claude F4, B=Lazy Terminal F5, Rail F6, Logs F7, feed, header;
-    Lucy Control F8: settings, services, prompts, meta, CC). Lucy Control panes are the commander's: read them, then propose()."""
+    """Return the last N lines of a pane by key: Home (the grid, F2), C (Lucy, F4), B (Lazy Terminal, F5), feed, header;
+    Lucy Control (F8): console, leaf, CC (Luke). Old keys of the replaced panes render off-screen without changing the
+    screen: T (the Connections tile), Logs (the Logs tile), Rail (the whole grid), and the sections settings (7),
+    services (1 Running), prompts (5 Context), meta (0 Decisions); a tile name (e.g. network) or a section name or digit
+    works too. Lucy Control is the commander's: read it, then propose()."""
     try:
         n = _count(lines or None, lucy_config.get("claude.lucytop.tail_lines"))
+        key = str(key)
+        if key not in ("Home", "C", "B", "feed", "header", "CC", "console", "leaf"):
+            index = _section_index(key)
+            if index is not None:
+                done, got = _bounded(lambda: render_section(index), READ_WAIT*2)
+                return "\n".join(got[:n]) if done else "Error: section read timed out"
+            tile, name = _tile_name(key)
+            if tile:
+                done, got = _bounded(lambda: render_tile(name), READ_WAIT*2)
+                return "\n".join(got[:n]) if done else "Error: store read timed out"
         return tmux("capture-pane", "-p", "-J", "-t", _any_pane(key), "-S", f"-{n}")
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
 
 
 def lazy_feed(lines: int = 50):
@@ -346,7 +446,7 @@ def zoom(key):
     return _view(key, ("select-pane",), ("resize-pane", "-Z"))
 
 
-DASHBOARD_PANES = ("Home", "Rail", "Logs", "T")
+DASHBOARD_PANES = ("Home", "Rail", "Logs", "T", "console")   # the grid (Rail, Logs and T are its old keys) and the console
 NAMED_KEYS = frozenset({"Space", "Up", "Down", "Left", "Right", "Enter", "Escape", "Tab", "BTab", "BSpace",
                         "PageUp", "PageDown", "Home", "End", "C-v"})
 # Q quits LucyTop. Other keys are safe in these viewers except y/Y, which answers a confirmation.
@@ -357,13 +457,35 @@ BUTTONS = {"left": 0, "middle": 1, "right": 2, "wheel_up": 64, "wheel_down": 65}
 
 
 def _viewer(key):
-    """The tmux pane of a dashboard viewer, or raise. F3 must really be the Connections viewer."""
+    """The tmux pane of a viewer (the grid, by Home or an old key, or the console), or raise."""
     if key not in DASHBOARD_PANES:
         raise ValueError("pane must be one of " + ", ".join(DASHBOARD_PANES))
-    pane = _pane(key)
-    if key == "T" and not tmux("display-message", "-p", "-t", pane, "#{@lucy_title}").startswith("Connections"):
-        raise LookupError("F3 is not the Connections viewer yet; restart LucyTop to upgrade the layout")
-    return pane
+    return _any_pane(key)
+
+
+def _views():
+    """The panes of both views (the grid and the console) that are open."""
+    out = []
+    for key in ("Home", "console"):
+        try:
+            out.append(_any_pane(key))
+        except (LookupError, ValueError, OSError, subprocess.SubprocessError):
+            continue
+    return out
+
+
+def _confirming_any(pane, settle=0.25):
+    """A ⚠ y/n question on screen in pane or in any other view (the grid or the console), else ""."""
+    question = _confirming(pane, settle)
+    for other in _views():
+        if question:
+            break
+        if other != pane:
+            try:
+                question = _confirming(other, settle=0)
+            except (OSError, subprocess.SubprocessError):
+                continue
+    return question
 
 
 def _screen(pane):
@@ -392,17 +514,18 @@ def _tokens(keys):
 
 
 def dashboard_key(key: str, keys: list[str] | str):
-    """Press keys in a viewer pane, by key: Home (F2 Dashboard), Rail (F6), Logs (F7) or T (F3 Connections).
+    """Press keys in a viewer pane, by key: Home (the grid, F2; Rail, Logs and T are its old keys) or console (Lucy
+    Control's console, F8).
     keys is a list or a space-separated string. Each item is a named key (Up Down Left Right Enter Escape
     Tab BTab BSpace Space PageUp PageDown Home End C-v), one character (any panel key such as 4, Z, e, /,
     [, a), or a word typed literally (e.g. after / to search). Q is refused. While a y/n confirmation is
-    on screen, y is refused: use dashboard_confirm, which asks the commander."""
+    on screen in either view, y is refused: use dashboard_confirm, which asks the commander."""
     try:
         items = _tokens(keys)
         pane = _viewer(key)
         for k in items:
             if "y" in k.lower() and k not in NAMED_KEYS:
-                question = _confirming(pane)
+                question = _confirming_any(pane)
                 if question:
                     return f"Error: a confirmation is on screen ({question}). Use dashboard_confirm, or press n / Escape to cancel."
             if k in NAMED_KEYS:
@@ -427,7 +550,7 @@ def _find(lines, text, occurrence):
 
 
 def dashboard_click(key: str, target: str, button: str = "left", occurrence: int = 1):
-    """Click in a viewer pane (key Home = Dashboard, Rail, Logs or T = Connections) the way the commander would with
+    """Click in a viewer pane (key Home = the grid, or its old keys Rail, Logs, T; console = Lucy Control) as the commander would with
     the mouse. target is visible text to click (e.g. a panel title, a row, a [button] label; the
     occurrence-th match, counting top to bottom) or "x,y" pane coordinates from 0. button: left, middle,
     right, wheel_up or wheel_down (scrolls the region under the target). Read the pane first to see what
@@ -438,7 +561,7 @@ def dashboard_click(key: str, target: str, button: str = "left", occurrence: int
         return "Error: target must be visible text or x,y"
     try:
         pane = _viewer(key)
-        question = _confirming(pane, settle=0)
+        question = _confirming_any(pane, settle=0)
         if question:
             return f"Error: a confirmation is on screen ({question}). Use dashboard_confirm, or press n / Escape to cancel."
         lines = _screen(pane)
@@ -487,18 +610,18 @@ def _confirmed(key, question, out):
     return out
 
 
-RESTART = {"Home": [sys.executable, str(LUCYTOP), "--overview", "--main-pane"],
-           "Rail": [sys.executable, str(LUCYTOP), "--overview", "--main-pane", "--rail"],
-           "Logs": [sys.executable, str(LUCYTOP), "--system-log-pane"],
-           "T": [sys.executable, str(LUCYTOP), "--connections-pane"]}
+GRID = [sys.executable, str(LUCYTOP), "--home"]
+# Home is the grid; Rail, Logs and T are its old keys (plan 36 T10); console is Lucy Control's console.
+RESTART = {"Home": GRID, "Rail": GRID, "Logs": GRID, "T": GRID, "console": [sys.executable, str(LUCYTOP), "--console"]}
 
 
 def restart_pane(key):
-    """Respawn a dead Dashboard (key Home), Rail, Logs or Connections (key T) pane with its usual command. Live panes are left alone."""
+    """Respawn a dead grid (key Home, or its old keys Rail, Logs, T) or Lucy Control console (key console) with its
+    usual command. Live panes are left alone."""
     if key not in RESTART:
         return "Error: pane must be one of " + ", ".join(RESTART)
     try:
-        pane = _pane(key)
+        pane = _any_pane(key)
         if tmux("display-message", "-p", "-t", pane, "#{pane_dead}").strip() != "1":
             return f"Error: {key} is still running; nothing restarted"
         tmux("respawn-pane", "-t", pane, *RESTART[key])

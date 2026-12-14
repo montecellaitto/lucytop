@@ -10,6 +10,7 @@ call on the pool."""
 import curses
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
 
 import lucytop.core.config as lucy_config
 import lucytop.core.keys as keys
@@ -34,8 +35,9 @@ def question(text):
 
 class Console:
     """State and keys for the console. tick() and key() never wait on I/O."""
-    def __init__(self, pool=None, clock=time.monotonic, tmux=_tmux, sections=None):
+    def __init__(self, pool=None, clock=time.monotonic, tmux=_tmux, sections=None, leaf=None):
         self.pool, self.clock, self.tmux = pool or ThreadPoolExecutor(max_workers=2), clock, tmux
+        self.leaf = leaf            # the leaf pane (ui/leafpane.Leaf): follows the selected row's document; None in tests
         problems = []
         if sections is None:
             import lucytop.ui.sections as lucy_sections
@@ -46,6 +48,7 @@ class Console:
         self.data, self.errors, self.rowkeys, self.sel, self.due = {}, {}, {}, {}, {}
         self.pending = {}           # slot -> (future, done)
         self.confirm = None         # a keys.Confirm on screen
+        problems += keys.check()    # once, at this view's start: collisions and the like (keys.notice() shows too)
         self.message = ("; ".join(problems), True) if problems else ("", False)
         self.held = self.help = False
         self.offset, self.work = 0, 0
@@ -165,6 +168,18 @@ class Console:
             return
         at = rows.index(self.selected()) if self.selected() in rows else -1
         self.sel[self.current] = rows[max(0, min(len(rows)-1, at+step))]
+        self.follow()
+
+    def follow(self, path=None):
+        """Show path (default: the selected row's document) in the leaf pane, debounced there. Never does I/O here."""
+        if self.leaf is None or self.current is None:
+            return
+        try:
+            path = path or self.sections[self.current].doc(self.selected())
+        except Exception:
+            return
+        if path:
+            self.leaf.follow(path)
 
     # ---- keys
     def key(self, ch):
@@ -204,6 +219,8 @@ class Console:
         elif verb == "hold":
             self.held = not self.held
             self.message = ("held: no refresh until Space", False) if self.held else ("", False)
+        elif verb == "window" and self.current is not None:
+            self._window()
         elif verb is not None and self.current is not None:
             self._act(verb, ch)
         return None
@@ -221,7 +238,7 @@ class Console:
                     self.confirm = got
                     return got
                 got = got.action()    # the owner already said y to this verb's ⚠
-            self._took(got)
+            self._took(got, verb, sec, key)
             return got
         try:
             text = lucy_sections.question(sec, verb, key) if asks else ""
@@ -238,17 +255,46 @@ class Console:
         if isinstance(out, keys.Confirm):
             self.confirm = out
 
-    def _took(self, got):
+    def _window(self):
+        """w: the selected row's document in a new terminal window (ui/leafpane.open_window), on the pool."""
+        import lucytop.ui.leafpane as lucy_leafpane
+        try:
+            path = self.sections[self.current].doc(self.selected())
+        except Exception as exc:
+            self.message = (f"{type(exc).__name__}: {exc}", True)
+            return
+        def opened(result, error):
+            self.message = (f"{type(error).__name__}: {error}", True) if error else (str(result), False)
+        self.submit("window", lambda: lucy_leafpane.open_window(path) if path.exists() else "Enter first: nothing to open yet", opened)
+
+    def _took(self, got, verb=None, sec=None, key=None):
         if isinstance(got, Future):
             self.work += 1
             index = self.current
             def done(result, error):
                 self.message = (f"{type(error).__name__}: {error}", True) if error else (str(result) if isinstance(result, str) else "done", False)
                 self.due[index] = 0.0
+                if error is None and isinstance(result, Path) and self.leaf is not None:
+                    self._leaf(result, verb, sec, key)
             self.pending[("work", self.work)] = (got, done)
         elif isinstance(got, str):
             self.message = (got, False)
             self.reload()
+
+    def _leaf(self, path, verb, sec, key):
+        """A row's document came back: the leaf pane shows it; for e, an edit copy the leaf pane edits, saved through
+        the section's save (lucy_settings) by the stable-save watch."""
+        if verb == "edit" and sec is not None and hasattr(sec, "save"):
+            def save(text):
+                got = sec.save(key, text)
+                return got.result(float(lucy_config.get("ui.control.lock_wait"))) if isinstance(got, Future) else got
+            try:
+                self.leaf.edit(path, save)
+                self.message = (f"editing {path.name} in the leaf pane: saved when it settles", False)
+            except Exception as exc:
+                self.message = (f"{type(exc).__name__}: {exc}", True)
+        else:
+            self.leaf.follow(path)
 
     # ---- drawing: rows of (text, style) or (text, [(piece, style)]) for control.draw
     def _body(self, w):

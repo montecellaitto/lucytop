@@ -167,7 +167,7 @@ class Home:
         self.offset = 0
         self.logs, self.logs_due = None, 0.0
         self.modal = None           # fn(screen, read_key) the view loop runs next (Logs, Connections, the explorer)
-        self.message = ""
+        self.message = "; ".join(keys.check())   # once, at this view's start (keys.notice() shows in the header too)
 
     def close(self):
         for pool in {self.pool, getattr(self.samples, "pool", None)} - {None}:
@@ -235,7 +235,20 @@ class Home:
         if self.help:
             self.help = False
             return True
+        fkey = keys.lookup("fkeys", ch) if keys.name(ch) in keys.FKEYS else None
+        if fkey in ("connections", "logs"):   # F3 / F7 (sent by the root binding): zoom that tile
+            name = next((t["name"] for t in self.specs if t["source"] == fkey), None)
+            if name:
+                self.unzoom()
+                self.zoom(name)
+            return True
+        if fkey == "grid":                     # F6: the grid (a pinned zoom stays)
+            self.grid()
+            return True
         verb = keys.lookup("home", ch)
+        if verb == "ask":                      # ?: ask Lucy about the focused tile, typed into her input (no Enter)
+            self.ask(f"about the {self.zoomed or self.focus} tile: ")
+            return True
         if self.zoomed:
             if verb == "back":
                 self.unzoom()
@@ -261,6 +274,16 @@ class Home:
         elif ch in ("\t", curses.KEY_RIGHT, curses.KEY_LEFT, curses.KEY_DOWN, curses.KEY_UP) and self.names:
             self._move(ch)
         return True
+
+    def ask(self, text):
+        """`?`: bring Lucy into Home's AI column and type text into her input without Enter (ui/column.ask_lucy, after
+        her pane checks), on the pool; the outcome comes back as the message."""
+        import lucytop.ui.column as lucy_column
+
+        def done(got, error):
+            self.message = f"not sent: {error}" if error else "typed into Lucy (no Enter): finish the question there"
+        if "ask" not in self.pending:
+            self.pending["ask"] = (self.pool.submit(lucy_column.ask_lucy, text, "home"), done)
 
     def _find(self):
         def explore(screen, read_key):

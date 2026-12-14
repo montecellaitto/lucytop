@@ -56,6 +56,10 @@ NO_CLAUDE=f"Claude Code is not running in {lucy_panes.CONTROL_NAME}"
 MAYBE_TYPED=f"may have been typed into {lucy_panes.CONTROL_NAME} — check there before pressing ? again"
 WAITING=f"{lucy_panes.CONTROL_NAME} is waiting for an answer — answer it there first"
 TYPED=f"typed into {lucy_panes.CONTROL_NAME} (no Enter): finish the question there"
+# `?` asks Lucy (plan 36 T10; ui/column.ask_lucy): she comes into Lucy Control's AI column; the CC pane is Luke.
+ASK={"typed":"typed into Lucy (no Enter): finish the question there","open":"Lucy is not open — reattach LucyTop to reopen her",
+     "notclaude":"Claude Code is not running in Lucy's pane","waiting":"Lucy is waiting for an answer — answer it there first",
+     "maybe":"may have been typed into Lucy — check there before pressing ? again"}
 # Claude Code showing a question or permission dialog: typed text and Enter could answer it.
 QUESTION=re.compile(r"Do you want to|❯\s*\d+\.")
 QUESTION_LINES=15   # last non-blank lines of the Lucy Claude · Control pane checked for one
@@ -1336,24 +1340,24 @@ class Control:
         self.external=run
 
     def ask(self,a):
-        """? on a row: type "about decision #<id>: " into Lucy Claude · Control without Enter (send_request), on the pool;
-        the owner finishes the question there."""
+        """? on a row: bring Lucy into Lucy Control's AI column and type "about decision #<id>: " into her input without
+        Enter (ui/column.ask_lucy, after her pane checks), on the pool; the owner finishes the question there."""
+        import lucytop.ui.column as lucy_column
         def done(result,error):
             self.working=""
             if error is None:
-                self.message=(TYPED,False)
+                self.message=(ASK["typed"],False)
             elif isinstance(error,Waiting):
-                self.message=(WAITING,True)
+                self.message=(ASK["waiting"],True)
             elif isinstance(error,NotClaude):
-                self.message=(NO_CLAUDE,True)
+                self.message=(ASK["notclaude"],True)
             elif isinstance(error,MaybeTyped):
-                self.message=(MAYBE_TYPED,True)
+                self.message=(ASK["maybe"],True)
             elif isinstance(error,LookupError):
-                self.message=(NOT_OPEN,True)
-                self.submit("heal",self.heal,lambda result,error:None)
+                self.message=(ASK["open"],True)
             else:
                 self.message=(f"not sent: {error}",True)
-        self.work(lambda:send_request(self.tmux,f"about decision #{a.id}: "),done,"asking Lucy…")
+        self.work(lambda:lucy_column.ask_lucy(f"about decision #{a.id}: ","control",self.tmux),done,"asking Lucy…")
 
     def _prompt_done(self,name):
         def done(result,error):

@@ -219,3 +219,30 @@ def test_console_golden_sizes(size):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(got)
     assert got == path.read_text()
+
+
+def test_leaf_follows_selection_and_takes_enter_and_edit_results():
+    """Plan 36 T10: moving the selection makes the leaf pane follow the row's document; a verb whose result is a
+    document (Enter) shows it there; e edits it there, saved through the section."""
+    class Leaf:
+        def __init__(self):
+            self.followed, self.edits = [], []
+        def follow(self, path):
+            self.followed.append(path)
+        def edit(self, path, save):
+            self.edits.append((path, save))
+    leaf = Leaf()
+    secs = [FakeSection(i, n, ["a", "b", "c"]) for i, n in enumerate(NAMES)]
+    c = console.Console(clock=lambda: 0.0, tmux=Tmux(), sections=secs, leaf=leaf)
+    settle(c)
+    c.key(curses.KEY_DOWN)
+    assert leaf.followed == [Path("/dev/null")]
+    for verb, answer in (("\n", Path("/tmp/view.md")), ("e", Path("/tmp/edit.md"))):
+        done = Future()
+        secs[0].answer = done
+        secs[0].save = lambda key, text: "saved"
+        c.key(verb)
+        done.set_result(answer)
+        settle(c)
+    assert leaf.followed[-1] == Path("/tmp/view.md")
+    assert [p for p, _ in leaf.edits] == [Path("/tmp/edit.md")] and leaf.edits[0][1]("x") == "saved"

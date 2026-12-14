@@ -55,6 +55,9 @@ class Leaf:
 
     def follow(self, path):
         """Show path in the leaf pane after ui.leaf.debounce_ms without another follow(). Never blocks."""
+        if getattr(self, "editing", None) is not None and str(path) != self.shown:
+            self.editing.set()   # leaving an edit: its watch ends (a save already made stays)
+            self.editing = None
         with self.lock:
             self.wanted = str(path)
             if self.timer is not None:
@@ -72,7 +75,7 @@ class Leaf:
     def _show(self):
         with self.lock:
             path, self.timer = self.wanted, None
-            if path is None or path == self.shown:
+            if path is None or path == self.shown or not os.path.exists(path):   # a row whose document isn't written yet
                 return
             self.shown = path
         try:
@@ -80,6 +83,13 @@ class Leaf:
         except Exception:
             with self.lock:
                 self.shown = None
+
+    def edit(self, path, save, stop=None):
+        """Put an edit copy in this leaf pane and watch it (module edit()); a later follow() ends the watch."""
+        if getattr(self, "editing", None) is not None:
+            self.editing.set()
+        self.editing = stop or threading.Event()
+        return edit(path, save, self.tmux, self.which, self.editing)
 
     def pane(self):
         got = str(self.tmux("show-options", "-qv", "-t", "main", OPTION, timeout=_wait()) or "").strip()

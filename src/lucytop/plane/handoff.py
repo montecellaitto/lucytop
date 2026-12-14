@@ -336,7 +336,7 @@ def type_into(tmux, key, text, enter=False):
         raise LookupError(f"{voice_title(key)} is not open")
     if not lucy_control.runs_claude(command) or not re.search(rf"--launch {key}(?![\w-])", start):
         raise lucy_control.NotClaude(f"Claude Code is not running in {voice_title(key)}")
-    line = _one_line(text)
+    line = _one_line(text) + (" " if not enter and str(text).endswith(" ") else "")   # `?` leaves a space to type after
     for _ in range(2):   # the evidence, then once more immediately before the keys go in
         seen = _screen(tmux, pane, wait)
         if seen == "question":
