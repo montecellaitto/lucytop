@@ -9,13 +9,17 @@
   in `mind.attenuate.<voice>`) are attenuated: listed after the rest, at most `routine_most`. Pages (▤) show only once
   Stacks exist (plan 42). Every sentence comes from config/data/narratives.yaml (sources `attention.*`), every glyph
   and bound from lucytop.yaml `mind.attention.*`. Nothing read is proportional to history: the working set (at most
-  mind.working_set), at most `event_scan` newest bus events, LIMITs per query.
+  mind.working_set), id ranges from MAX(id) (at most `event_scan` newest bus events and journal entries, and the
+  stream and focus readers' `mind.journal_window`), primary-key reads (the marks, the handoffs) and a LIMIT per query.
+  Focus is the owner's focus, the open task focus and, for Luke, his open plan (the newest handoff still open).
 - **steer(voice, verb, item, by="owner")**: focus, keep and let_go are the owner's acts, never a voice's (refused when by
   is not the owner or the caller runs in a voice's pane). Each writes one "You" line into the voice's stream (journal
   source user, refs from owner) and one bus act `mind.steer` (source owner), and deletes nothing. They are
-  attention-level marks (marks()): the next assembly honours them (honour(): a let-go item is left out, a kept one comes
-  first; keep is not a memory pin), and a focus reaches the voice in its next turn's context, never mid-turn (the hook
-  reads marks when a turn starts)."""
+  attention-level marks (marks()), kept in the store's meta per voice in the same transaction (the bus acts stay the
+  record) and lasting until the owner changes them: the next assembly honours them (honour(): a let-go item is left out,
+  a kept one comes first; keep is not a memory pin), and a focus reaches the voice in its next turn's context, never
+  mid-turn (the hook reads marks when a turn starts). Marks that cannot be read fail closed: the turn's context has one
+  notice line instead of its Working memory, and attention() says attention is unavailable."""
 import fnmatch
 import importlib.util
 import json
@@ -35,14 +39,15 @@ OWNER = "owner"
 VERBS = ("focus", "keep", "let_go")
 TOPIC = "mind.steer"            # the owner's steering act on the bus
 SET_ASIDE = "mind.working_set"  # the mind loop's working-set changes (their `left` labels are what was set aside)
+MARKS = "attention.marks"       # store meta attention.marks.<voice>: the owner's standing marks (focus, keep, let_go)
 Refused = lucy_monologue.Refused
 
 
 @dataclass
 class Attention:
     """A voice's attention, each list bounded by `mind.attention.*`:
-    focus [{kind: owner|task|empty, text, at, ref, pending}] (at most focus_max; pending: the owner's focus waits for
-    the voice's next turn); in_mind [{id, kind, glyph, trend, text, label, kept, routine}] (at most in_mind, of total);
+    focus [{kind: owner|task|plan|empty|unavailable, text, at, ref, pending}] (at most focus_max; pending: no turn of
+    the voice has started since the owner's focus); in_mind [{id, kind, glyph, trend, text, label, kept, routine}] (at most in_mind, of total);
     total: the working set's items that could be listed; brought_back [{id, kind, glyph, text, at}]; ideas [{id, glyph,
     trend, text, supports, contradicts}]; concepts [{id, glyph, text}]; set_aside [{text, at, by: mind|owner}];
     header: one line ("Lucy · working on: X · 8 in mind · thought 1m ago")."""
@@ -163,21 +168,42 @@ def _key(act):
     return act.get("ref") or str(act.get("item") or "").casefold()
 
 
-def marks(state, voice, recent=None):
-    """The owner's standing marks for voice from its newest steering acts (the newest act per item wins):
-    {focus: act | None, keep: [act], let_go: [act]}, each act {verb, item, ref, at}, newest first."""
-    focus, keep, let_go = None, {}, {}
-    for _, at, topic, source, p in (recent if recent is not None else _recent(state, (TOPIC,))):
-        if topic != TOPIC or source != OWNER or p.get("by") != OWNER or p.get("voice") != voice:
-            continue
-        act = {"verb": p.get("verb"), "item": str(p.get("item") or ""), "ref": p.get("ref"), "at": at}
-        if act["verb"] == "focus":
-            focus = act if act["item"] else None
-        elif act["verb"] in ("keep", "let_go") and act["item"]:
-            (keep if act["verb"] == "keep" else let_go)[_key(act)] = act
-            (let_go if act["verb"] == "keep" else keep).pop(_key(act), None)
-    newest = lambda d: sorted(d.values(), key=lambda a: -a["at"])
-    return {"focus": focus, "keep": newest(keep), "let_go": newest(let_go)}
+EMPTY = {"focus": None, "keep": [], "let_go": []}
+
+
+def _marks_key(voice):
+    return f"{MARKS}.{voice}"
+
+
+def marks(state, voice):
+    """The owner's standing marks for voice: {focus: act | None, keep: [act], let_go: [act]}, each act {verb, item,
+    ref, at}, newest first. They live in the store's meta (one row per voice, written with each steering act; the bus
+    acts stay the record) and last until the owner changes them, whatever the bus does. None when they cannot be read
+    (the caller fails closed)."""
+    if state is None:
+        return None
+    try:
+        row = state.execute("SELECT value FROM meta WHERE key=?", (_marks_key(voice),)).fetchone()
+        got = json.loads(row[0]) if row else EMPTY
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+    if not isinstance(got, dict) or not isinstance(got.get("keep", []), list) or not isinstance(got.get("let_go", []), list):
+        return None
+    return {"focus": got.get("focus") if isinstance(got.get("focus"), dict) else None,
+            "keep": [a for a in got.get("keep") or [] if isinstance(a, dict)],
+            "let_go": [a for a in got.get("let_go") or [] if isinstance(a, dict)]}
+
+
+def _marked(current, act):
+    """The marks after one steering act (the newest act per item wins; a focus with no item clears it)."""
+    out = {"focus": current["focus"], "keep": list(current["keep"]), "let_go": list(current["let_go"])}
+    if act["verb"] == "focus":
+        out["focus"] = act if act["item"] else None
+        return out
+    mine, other = ("keep", "let_go") if act["verb"] == "keep" else ("let_go", "keep")
+    out[other] = [a for a in out[other] if _key(a) != _key(act)]
+    out[mine] = [act]+[a for a in out[mine] if _key(a) != _key(act)]
+    return out
 
 
 def _matches(item, act):
@@ -247,14 +273,44 @@ def _ago(seconds):
         else f"{seconds//86400}d"
 
 
-def _replied_since(state, voice, at):
-    """Whether the voice's pane replied (a turn ended) after at, among the newest `event_scan` journal entries."""
+def _turn_since(state, voice, at):
+    """Whether a turn of the voice STARTED after at (its pane's prompt: journal kind request), among the newest
+    `event_scan` journal entries: only such a turn's context carried the owner's act."""
     try:
         top = state.execute("SELECT COALESCE(MAX(id), 0) FROM journal").fetchone()[0]
-        return state.execute("SELECT 1 FROM journal WHERE id>? AND at>? AND source='lucy-claude' AND kind='reply' AND key=? LIMIT 1",
-                             (top-_n("event_scan"), at, lucy_monologue.PANE_OF[voice])).fetchone() is not None
+        prefix = f"lucy-claude|{lucy_monologue.PANE_OF[voice]}|"   # the pane's turns are its journal episodes
+        return state.execute("SELECT 1 FROM journal WHERE id>? AND at>? AND source='lucy-claude' AND kind='request' AND "
+                             "substr(episode, 1, ?)=? LIMIT 1", (top-_n("event_scan"), at, len(prefix), prefix)).fetchone() is not None
     except sqlite3.Error:
         return False
+
+
+def _plan(state, voice):
+    """Luke's plan focus: the newest handoff he made (the handoffs table, newest `plans.max_held` rows by key) whose step
+    is still open (handed or running, store meta plan:<name>), or with no step, not yet delivered or answered. None for
+    Lucy or when there is none."""
+    if voice != "luke":
+        return None
+    try:
+        rows = state.execute("SELECT h.id, h.at, h.state, e.payload FROM handoffs h JOIN events e ON e.id=h.id "
+                             "ORDER BY h.id DESC LIMIT ?", (int(lucy_config.get("plans.max_held")),)).fetchall()
+        for id, at, held, payload in rows:
+            body = json.loads(payload or "{}")
+            if not isinstance(body, dict) or not body.get("plan"):
+                continue
+            step = body.get("step")
+            if step is not None:
+                states = lucy_store._get_meta(state, f"plan:{body['plan']}") or {}
+                open_ = (states.get(str(step)) if isinstance(states, dict) else None) in ("handed", "running")
+            else:
+                open_ = held in ("pending", "delivering", "delivered", "typed")
+            if open_:
+                return {"plan": str(body["plan"]), "what": lucy_monologue.clean(body.get("what"), None, False),
+                        "step": None if step is None else str(step), "at": float(at or 0)}
+            return None
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+    return None
 
 
 def _focus(state, mind_db, voice, mark, now):
@@ -271,13 +327,17 @@ def _focus(state, mind_db, voice, mark, now):
             text = words("attention.focus.owner", voice, item=act["item"],
                          line=lucy_mind.Mind(db=mind_db)._line(act["ref"], row[1]))
         out.append({"kind": "owner", "text": text, "at": act["at"], "ref": act.get("ref"),
-                    "pending": state is not None and not _replied_since(state, voice, act["at"])})
+                    "pending": state is not None and not _turn_since(state, voice, act["at"])})
     task = lucy_monologue.open_focus(state, voice, now) if state is not None else None
     if task:
         last = task[1][-1]
         out.append({"kind": "task", "text": words("attention.focus.task", voice, task=lucy_monologue.clean(task[0], None, False),
                                                   last=lucy_monologue.clean(last["text"].split("\n")[0], None, False)),
                     "at": last["at"], "ref": None, "pending": False})
+    plan = _plan(state, voice) if state is not None else None
+    if plan:
+        out.append({"kind": "plan", "text": words("attention.focus.plan", voice, **plan), "at": plan["at"], "ref": None,
+                    "pending": False})
     if not out:
         out.append({"kind": "empty", "text": words("attention.focus.empty", voice), "at": None, "ref": None, "pending": False})
     return out[:max(1, _n("focus_max"))]
@@ -302,8 +362,12 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
     own_state, own_mind = state is None, mind_db is None
     state, mind_db = _open(state, mind_db)
     try:
-        recent = _recent(state, (TOPIC, SET_ASIDE, lucy_monologue.stream_topic(voice)))
-        mark = marks(state, voice, recent)
+        recent = _recent(state, (SET_ASIDE, lucy_monologue.stream_topic(voice)))
+        mark = marks(state, voice)
+        if mark is None:   # the owner's marks can't be read: fail closed, never a view that ignores them
+            return Attention(focus=[{"kind": "unavailable", "text": words("attention.focus.unavailable", voice), "at": None,
+                                     "ref": None, "pending": False}], in_mind=[], total=0, brought_back=[], ideas=[],
+                             concepts=[], set_aside=[], header=words("attention.header", voice, count="0"))
         mind = lucy_mind.Mind(db=mind_db, clock=lambda: now) if mind_db is not None else None
         try:
             items = honour(mind, voice, mind.working_set(voice, now=now), mark) if mind else []
@@ -411,7 +475,7 @@ def steer(voice, verb, item, by=OWNER, *, db=None, mind_db=None) -> dict:
     finally:
         if own_mind and mind_db is not None:
             mind_db.close()
-    text = words(f"attention.steer.{verb}" if item else "attention.steer.clear", voice, item=item) or f"{verb} {item}".strip()
+    text = words(f"attention.steer.{verb}" if item else "attention.steer.clear", voice, item=item)
     pane = lucy_monologue.PANE_OF[voice]
     refs = {"voice": voice, "pane": pane, "monologue": lucy_monologue.STREAM, "from": OWNER, "steer": verb, "item": item,
             **({"ref": ref} if ref else {})}
@@ -422,6 +486,11 @@ def steer(voice, verb, item, by=OWNER, *, db=None, mind_db=None) -> dict:
         entry = lucy_journal.record_now(d, "user", "finding", text, key=pane, refs=refs)
         event = lucy_store.publish(d, TOPIC, OWNER, {"voice": voice, "verb": verb, "item": item, "ref": ref, "by": OWNER,
                                                      "text": text, "journal": entry}, commit=False)
+        current = marks(d, voice)
+        if current is None:   # unreadable or broken marks: the owner's act starts them afresh (the bus keeps the record)
+            current = EMPTY
+        d.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (_marks_key(voice), json.dumps(lucy_store.mask(
+            _marked(current, {"verb": verb, "item": item, "ref": ref, "at": time.time()})))))
         if commit:
             d.commit()
     except BaseException:

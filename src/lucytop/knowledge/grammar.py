@@ -795,6 +795,24 @@ def _file_stamp(path):
         return (str(path), None)
 
 
+SHIPPED_FALLBACK = ("attention.", "context.", "digest.", "bus.mind.steer")   # sources a personal copy may lack (newer
+# than the copy): each missing one is read from the shipped file, so the views never show a blank sentence
+
+
+def _with_shipped(data, shipped):
+    """data with each SHIPPED_FALLBACK source it lacks taken from the shipped narratives (one log line naming them)."""
+    text = _read_text(shipped)
+    got = check_narratives(text)[0] if text is not None else None
+    mine = data.get("sources") or {}
+    missing = {k: v for k, v in ((got or {}).get("sources") or {}).items()
+               if k.startswith(SHIPPED_FALLBACK) and k not in mine}
+    if not missing:
+        return data
+    lucy_config.warn(f"narratives: yours lacks {len(missing)} newer sentences ({', '.join(sorted(missing)[:4])}"
+                     f"{', …' if len(missing) > 4 else ''}); using the shipped ones")
+    return {**data, "sources": {**mine, **missing}}
+
+
 def narratives_loaded(fresh=False):
     """(the effective narratives, "yours" | "shipped" | "none", [why yours or the shipped file was refused]). Re-read at
     most once a second, and only when a file changed. While a file is being checked: ({}, "none", [])."""
@@ -820,6 +838,8 @@ def narratives_loaded(fresh=False):
                 data, which = got, name
                 break
             refused += [f"{name}: {w}" for w in why]
+        if which == "yours":   # a personal copy from before a source was shipped: that source falls back to the shipped one
+            data = _with_shipped(data, shipped)
         if refused and refused != _NARR["refused"]:
             lucy_config.warn("narratives refused (" + "; ".join(refused[:4]) + ")" +
                              (f"; using the {which} file" if which != "none" else "; plain narratives only"))

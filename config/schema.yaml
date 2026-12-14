@@ -141,6 +141,8 @@
 "lucytop.yaml:mind.graph_label_chars": {"type": "int", "min": 6, "max": 80, "desc": "Longest node label the Mind pane draws (a trailing parenthesis goes first, then cut with …; its text list allows twice this)", "apply": "live"}
 "lucytop.yaml:mind.graph_max_draw.nodes": {"type": "int", "min": 2, "max": 500, "desc": "Past this many things the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
 "lucytop.yaml:mind.graph_max_draw.edges": {"type": "int", "min": 1, "max": 1000, "desc": "Past this many statements the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
+"lucytop.yaml:mind.monologue_min_each": {"type": "int", "min": 0, "max": 50, "desc": "Each speaker's own newest stream lines always in a turn's Streams tail", "apply": "live"}
+"lucytop.yaml:mind.journal_window": {"type": "int", "min": 100, "max": 10000000, "desc": "Newest journal entries the stream and focus readers look through", "apply": "live"}
 "lucytop.yaml:mind.attention.focus_max": {"type": "int", "min": 1, "max": 10, "desc": "Focus sentences the Mind window shows at most (the owner's focus, the open task)", "apply": "live"}
 "lucytop.yaml:mind.attention.in_mind": {"type": "int", "min": 1, "max": 100, "desc": "Things listed under In mind at most, of the working set's total", "apply": "live"}
 "lucytop.yaml:mind.attention.brought_back": {"type": "int", "min": 0, "max": 50, "desc": "Things brought back lately listed at most", "apply": "live"}

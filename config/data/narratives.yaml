@@ -385,6 +385,12 @@ sources:
   attention.focus.unknown:   # {item}: the owner's focus on something the mind has never seen
     prose: true
     say: "Nothing in mind about ${item} yet"
+  attention.focus.plan:      # {plan, what, step}: Luke's open plan (his newest handoff still open)
+    prose: true
+    say: ["step ${step} of ${plan}: ${what}", "${plan}: ${what}", "the plan ${plan}"]
+  attention.focus.unavailable:   # the owner's marks can't be read
+    prose: true
+    say: "${name}'s attention can't be read right now"
   attention.focus.task:      # {task, last}: the voice's open task focus and its newest step
     prose: true
     say: ["${task}: ${last}", "${task}"]
@@ -407,6 +413,9 @@ sources:
   attention.context.focus:   # {item}: the first line of the Focus section of the voice's next turn
     prose: true
     say: "the owner asked you to focus on ${item}"
+  attention.context.unavailable:   # instead of the Working memory section when the owner's marks can't be read
+    prose: true
+    say: "attention unavailable this turn"
   context.streams:           # the turn's Streams section: the tail of every stream
     prose: true
     say: "Streams of Lucy, Luke and the librarian"

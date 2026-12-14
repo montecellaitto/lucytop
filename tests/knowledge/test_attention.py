@@ -3,14 +3,18 @@ existing activation decay, the owner's steering (a "You" stream line and a bus a
 next turn's context) refused to anyone else, and the streams everyone listens to (the librarian's written only by the
 librarian). Scratch HOME (autouse); no model, no network."""
 import json
+import threading
 import time
 
 import pytest
+import yaml
 
+import conftest
 import lucytop.knowledge.attention as lucy_attention
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.monologue as lucy_monologue
+import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as store
 
 
@@ -36,10 +40,19 @@ def _counts(state, mind):
 @pytest.mark.parametrize("voice", ["lucy", "luke"])
 def test_empty_mind_speaks_from_config(voice, state, mind, monkeypatch):
     """Review Focus 1: an empty mind has every list empty and a focus that says what the voice does; the sentence and
-    the header are the narratives' (a changed template changes them), never code."""
+    the header are the narratives' (a changed template changes them), never code. A personal narratives copy that
+    lacks the newer sentences falls back to the shipped ones, never a blank."""
     got = lucy_attention.attention(voice, state=state, mind_db=mind.db)
     assert (got.in_mind, got.total, got.brought_back, got.ideas, got.concepts, got.set_aside) == ([], 0, [], [], [], [])
     assert [f["kind"] for f in got.focus] == ["empty"] and got.focus[0]["text"] and got.header
+    shipped = yaml.safe_load((lucy_grammar.lucy_config.ROOT/lucy_grammar.NARRATIVES).read_text(encoding="utf-8"))
+    shipped["sources"] = {k: v for k, v in shipped["sources"].items() if not k.startswith(("attention.", "context."))}
+    lucy_grammar.personal_narratives().write_text(yaml.safe_dump(shipped, allow_unicode=True), encoding="utf-8")
+    assert lucy_grammar.narratives_loaded(fresh=True)[1] == "yours"
+    again = lucy_attention.attention(voice, state=state, mind_db=mind.db)
+    assert (again.focus[0]["text"], again.header) == (got.focus[0]["text"], got.header)
+    lucy_grammar.personal_narratives().unlink()
+    lucy_grammar.narratives_loaded(fresh=True)
     data, which, refused = lucy_grammar.narratives_loaded()
     mine = json.loads(json.dumps(data))
     mine["sources"]["attention.focus.empty"]["say"] = "${name} idles; ${she} waits"
@@ -84,12 +97,14 @@ def test_kind_and_trend_table(id, kind, meta, minutes, internals, where, glyph, 
         assert (entry["supports"], entry["contradicts"]) == (1, 0)
 
 
-@pytest.mark.parametrize("case", ["focus", "keep", "let_go", "listen", "tail", "no_nudge"])
-def test_steering_and_listening(case, state, mind):
+@pytest.mark.parametrize("case", ["focus", "keep", "let_go", "unreadable", "plan", "listen", "tail", "no_nudge"])
+def test_steering_and_listening(case, state, mind, settings):
     """steer: one "You" line in the voice's stream and one mind.steer act from the owner, nothing deleted, honoured
-    by the next assembly (focus in the next turn's Focus, a let-go thing out, a kept one first). Everyone listens: a
-    Luke line raises Lucy's activation of its subject at share gain; the turn's tail carries all three streams,
-    labelled; a stream line alone publishes no more than itself (no nudge, no wake-up)."""
+    by the next assembly (focus in the next turn's Focus, a let-go thing out, a kept one first) for as long as the
+    owner leaves it (the bus may forget the act); marks that can't be read fail closed. Luke's open plan is his focus.
+    Everyone listens: a Luke line raises Lucy's activation of its subject at share gain; the turn's tail carries all
+    three streams, labelled, each speaker's newest lines kept; a stream line alone, through the mind loop's read path,
+    publishes no more than itself and the mind's own working-set note (no nudge, no wake-up, no pane touched)."""
     t = time.time()
     with mind.db:
         for i in range(3):
@@ -106,18 +121,39 @@ def test_steering_and_listening(case, state, mind):
         assert (topic, source) == ("mind.steer", "owner")
         after = _counts(state, mind)
         assert after[1] == before[1] and all(after[0][k] >= v for k, v in before[0].items())   # nothing deleted
+        with state:   # the bus moves on: the act scrolls away, the mark stays
+            state.execute("DELETE FROM events WHERE topic='mind.steer'")
         context = lucy_monologue.build("lucy", state=state, mind_db=mind.db, now=t)
         working = context.split("Working memory of lucy", 1)[1].split("\n\n")[0].split(lucy_monologue.FENCE, 2)[1]
         seen = lucy_attention.attention("lucy", state=state, mind_db=mind.db, now=t)
         if case == "focus":
             assert seen.focus[0]["kind"] == "owner" and seen.focus[0]["pending"]   # waits for her next turn
             assert lucy_attention.words("attention.context.focus", "lucy", item="svc2") in context
+            for kind, pending in (("reply", True), ("request", False)):   # only a turn that STARTED after it clears it
+                with state:
+                    lucy_journal.record_now(state, "lucy-claude", kind, kind, key="C", at=time.time()+1)
+                assert lucy_attention.attention("lucy", state=state, mind_db=mind.db).focus[0]["pending"] is pending
         elif case == "keep":
             assert seen.in_mind[0]["id"] == "entity:svc:2" and seen.in_mind[0]["kept"]
             assert working.split("\n")[1].endswith("svc2")
         else:
             assert "entity:svc:2" not in [e["id"] for e in seen.in_mind] and seen.set_aside[0]["by"] == "owner"
             assert "svc2" not in working
+    elif case == "unreadable":
+        with state:
+            state.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (f"{lucy_attention.MARKS}.lucy", "{not json"))
+        context = lucy_monologue.build("lucy", state=state, mind_db=mind.db, now=t)
+        assert "Working memory" not in context and lucy_attention.words("attention.context.unavailable", "lucy") in context
+        assert [f["kind"] for f in lucy_attention.attention("lucy", state=state, mind_db=mind.db, now=t).focus] == ["unavailable"]
+    elif case == "plan":
+        import lucytop.plane.handoff as lucy_handoff
+        lucy_handoff.save("disk", "- [ ] find the big folders\n- [ ] clean the cache\n")
+        lucy_handoff.handoff("find the big folders", "the disk is full", "disk", 1, sender="CC")
+        (focus,) = [f for f in lucy_attention.attention("luke", state=state, mind_db=mind.db).focus if f["kind"] == "plan"]
+        assert focus["text"] == lucy_attention.words("attention.focus.plan", "luke", plan="disk", what="find the big folders", step="1")
+        assert not [f for f in lucy_attention.attention("lucy", state=state, mind_db=mind.db).focus if f["kind"] == "plan"]
+        lucy_handoff.result(lucy_handoff.pending(state)[0]["id"], 1, "done", "found them", sender="C")
+        assert not [f for f in lucy_attention.attention("luke", state=state, mind_db=mind.db).focus if f["kind"] == "plan"]
     elif case == "listen":
         lucy_monologue.note("luke", "look at /usr/local/etc/nginx.conf", db=state)
         for (id,) in state.execute("SELECT id FROM journal").fetchall():
@@ -125,20 +161,26 @@ def test_steering_and_listening(case, state, mind):
         a, tag = mind.db.execute("SELECT a, tag FROM activation WHERE voice='lucy' AND node='path:/usr/local/etc/nginx.conf'").fetchone()
         assert tag == "from luke" and a == pytest.approx(float(lucy_mind.setting("share_gain")), rel=0.05)
     elif case == "tail":
-        lucy_monologue.note("lucy", "lucy says a", db=state)
-        lucy_monologue.note("luke", "luke says b", db=state)
-        lucy_monologue.note("librarian", "librarian says c", db=state, writer="librarian")
+        settings(mind__monologue_tail=2, mind__monologue_min_each=1)
+        lucy_monologue.note("luke", "luke says b", db=state, now=t-30)
+        lucy_monologue.note("librarian", "librarian says c", db=state, writer="librarian", now=t-20)
+        for i in range(4):   # Lucy talks a lot; the others' newest lines still make the tail
+            lucy_monologue.note("lucy", "lucy says a" if i == 3 else f"lucy aside {i}", db=state, now=t-10+i)
         context = lucy_monologue.build("luke", state=state, mind_db=mind.db)
         for voice, said in (("lucy", "lucy says a"), ("luke", "luke says b"), ("librarian", "librarian says c")):
             assert f"{lucy_attention.name(voice)}: {said}" in context
     else:
-        top = state.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+        top, panes = state.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0], len(conftest.fake_calls("tmux"))
         lucy_monologue.note("luke", "nothing to do but think", db=state)
         lucy_monologue.note("librarian", "a quiet hour", db=state, writer="librarian")
-        for (id,) in state.execute("SELECT id FROM journal").fetchall():
-            mind.ingest({"topic": "journal.lucy-claude", "payload": {"id": id}})
-        topics = {r[0] for r in state.execute("SELECT topic FROM events WHERE id>?", (top,))}
-        assert topics <= {"journal.lucy-claude", "journal.librarian", "stream.luke", "stream.librarian"}
+        loop = lucy_mind.Loop(threading.Event())
+        loop.mind = mind
+        events = [{"id": i, "at": at, "topic": topic, "payload": json.loads(p)} for i, at, topic, p in
+                  state.execute("SELECT id, at, topic, payload FROM events WHERE id>? ORDER BY id", (top,))]
+        loop.cycle(events, time.monotonic()+3600)
+        mine = top+len(events)
+        topics = {r[0] for r in state.execute("SELECT topic FROM events WHERE id>?", (mine,))}
+        assert loop.turns == set() and topics <= {"mind.working_set"} and len(conftest.fake_calls("tmux")) == panes
 
 
 @pytest.mark.parametrize("call", ["voice_by", "voice_pane", "librarian_no_writer", "librarian_from_pane", "other_stream"])

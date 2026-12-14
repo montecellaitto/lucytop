@@ -149,7 +149,8 @@ def note(voice, text, task=None, *, statements=(), db=None, now=None, source="lu
     task's note (the log summaries), journaled as source task and shown as from the task, never as the voice's words.
     voice "librarian": the librarian's own stream (no task), written only with writer="librarian" and never from a
     voice's pane; any other writer is refused (Refused). writer, when given, must be the stream's own."""
-    if voice == LIBRARIAN:
+    if voice == LIBRARIAN:   # writer is checked in process: the librarian's own code passes it; a voice reaches note() only
+        # through its MCP server, which names the pane's own voice (never this argument), and LUCY_PANE refuses it there
         if writer != LIBRARIAN or in_voice_pane() or task not in (None, ""):
             raise Refused("only the librarian writes the librarian's stream")
         source = LIBRARIAN
@@ -235,11 +236,17 @@ def head(reply):
 STREAM_SOURCES = ("lucy-claude", "task", "librarian", "user")   # journal sources of stream lines: the voices, tasks, the librarian, the owner (steer)
 
 
+def _floor(db):
+    """The lowest journal id the stream and focus readers look past: the newest mind.journal_window entries only (an id
+    range from MAX(id), so a read never grows with the journal's history)."""
+    return db.execute("SELECT COALESCE(MAX(id), 0) FROM journal").fetchone()[0]-lucy_config.number("mind.journal_window", 20000)
+
+
 def _entries(db, where, args, limit):
     marks = ",".join(f"'{s}'" for s in STREAM_SOURCES)
-    rows = db.execute(f"SELECT id, at, text, refs FROM journal WHERE source IN ({marks}) AND kind='finding' AND "
+    rows = db.execute(f"SELECT id, at, text, refs FROM journal WHERE id>? AND source IN ({marks}) AND kind='finding' AND "
                       f"json_extract(refs, '$.monologue') IS NOT NULL AND {where} ORDER BY at DESC, id DESC LIMIT ?",
-                      (*args, int(limit))).fetchall()
+                      (_floor(db), *args, int(limit))).fetchall()
     out = []
     for id, at, text, refs in rows:
         try:
@@ -430,9 +437,16 @@ def _stream(db, voice, now):
     Plus one line on the other voice's open focus (task focus is as before streams)."""
     other = next(v for v in lucy_mind.VOICES if v != voice)
     out = []
-    for e in _entries(db, "(json_extract(refs, '$.monologue')=? OR (json_extract(refs, '$.monologue')=? AND "
-                          "json_extract(refs, '$.task') IS NULL AND (json_extract(refs, '$.voice') IS NOT NULL OR "
-                          "json_extract(refs, '$.pane') IS NOT NULL)))", (STREAM, SHARED), int(setting("monologue_tail"))):
+    tail = _entries(db, "(json_extract(refs, '$.monologue')=? OR (json_extract(refs, '$.monologue')=? AND "
+                        "json_extract(refs, '$.task') IS NULL AND (json_extract(refs, '$.voice') IS NOT NULL OR "
+                        "json_extract(refs, '$.pane') IS NOT NULL)))", (STREAM, SHARED), int(setting("monologue_tail")))
+    least = lucy_config.number("mind.monologue_min_each", 3)   # each speaker's own newest lines are always among them
+    for who in STREAMS:
+        if least > 0 and sum(e.get("voice") == who for e in tail) < least:
+            tail += [e for e in _entries(db, "json_extract(refs, '$.monologue')=? AND json_extract(refs, '$.voice')=?",
+                                         (STREAM, who), least) if e["id"] not in {x["id"] for x in tail}]
+    tail.sort(key=lambda e: (-e["at"], -e["id"]))
+    for e in tail:
         if e.get("from") and e["from"] != "owner":   # a background task's note (the log summaries)
             out.append(f"{_stamp(e['at'])} {e['from']}: {clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)} "
                        f"(see journal {e['id']})")
@@ -521,12 +535,15 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
         focus = open_focus(state, voice, now)
         import lucytop.knowledge.attention as lucy_attention
         marks = lucy_attention.marks(state, voice)   # the owner's steering, read at the turn's start: never mid-turn
-        asked = [lucy_attention.words("attention.context.focus", voice, item=marks["focus"]["item"])] if marks["focus"] else []
+        blind = marks is None   # unreadable: fail closed, never a context that ignores the owner's let-go or focus
+        notice = lucy_attention.words("attention.context.unavailable", voice) if blind else ""
+        left -= len(notice.encode())+1 if blind else 0
+        asked = [lucy_attention.words("attention.context.focus", voice, item=marks["focus"]["item"])] if not blind and marks["focus"] else []
         parts = {"pending": ("Pending", _pending(state, voice, now)),
                  "focus": (f"Focus: {clean(focus[0], lucy_config.number('mind.task_chars', TASK_CHARS), False)}" if focus else "Focus",
                            asked+([f"{_stamp(e['at'])} {clean(e['text'])}" for e in focus[1]] if focus else [])),
-                 "working": (f"Working memory of {voice}", _working(voice, mind_db, prompt, now, state, marks)),
-                 "monologue": (lucy_attention.words("context.streams", voice) or "Streams", _stream(state, voice, now)),
+                 "working": (f"Working memory of {voice}", [] if blind else _working(voice, mind_db, prompt, now, state, marks)),
+                 "monologue": (lucy_attention.words("context.streams", voice), _stream(state, voice, now)),
                  "anticipated": (f"Anticipated for {voice}", [line for _, _, line in _anticipated(voice, mind_db)])}
         shares = {k: max(0, int(setting(f"context_pct_{k}"))) for k in parts}
         total = sum(shares.values()) or 1
@@ -536,6 +553,8 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
             text, size = _fill(*parts[key], room)
             done[key] = text
             slack, left = room-size, left-size
+        if blind:
+            done["working"] = notice
         if refs is not None and prompt:
             refs.extend(used(voice, prompt, mind_db, now))
         if previous is not None:

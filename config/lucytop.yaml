@@ -711,10 +711,12 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   context_pct_pending: 10     # share (percent) of context_bytes for Pending (open handoffs, one memory ask); unused space flows to the next section
   context_pct_focus: 30       # share for the open task's focus monologue
   context_pct_working: 40     # share for the working set (narrative lines, then compact statements)
-  context_pct_monologue: 20   # share for the voice's own stream tail
+  context_pct_monologue: 20   # share for the Streams tail (all three streams, lucy, luke and librarian, labelled)
   context_pct_anticipated: 10 # share for the anticipated tier (what the mind predicts the next turn needs; predictions, never facts)
   focus_tail: 15              # newest entries of the open task's focus monologue in each turn
-  monologue_tail: 12          # newest entries of the voice's own stream in each turn (in full; never the other voice's stream)
+  monologue_tail: 12          # newest entries of all three streams in each turn, interleaved by time (in full; everyone listens)
+  monologue_min_each: 3       # ...plus each speaker's own newest this many, so a quiet voice's recent lines are never crowded out (0 = none)
+  journal_window: 20000       # newest journal entries the stream and focus readers look through (an id range: never the whole history); a focus older than this reads closed
   note_chars: 400             # longest note() entry kept (masked first); longer ones are cut with …
   focus_idle_hours: 8         # a focus with no entry for this many hours closes (as note(voice, "done", task) does) and becomes experience
   graph_nodes: 30             # nodes in the mind graph (views/mind.md, --mind graph): a voice's top working set

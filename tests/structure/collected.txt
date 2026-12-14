@@ -59,7 +59,9 @@ test_attention::test_steering_and_listening[keep]
 test_attention::test_steering_and_listening[let_go]
 test_attention::test_steering_and_listening[listen]
 test_attention::test_steering_and_listening[no_nudge]
+test_attention::test_steering_and_listening[plan]
 test_attention::test_steering_and_listening[tail]
+test_attention::test_steering_and_listening[unreadable]
 test_busy::test_busy_tracks_one_wait_on_its_clock
 test_busy::test_mark_quiet_then_spinner_then_slow
 test_busy::test_mark_reads_config_thresholds
