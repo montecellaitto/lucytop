@@ -742,11 +742,7 @@ def events(topic: str = "*", since: str = "") -> str:
 
 
 def _icon(kind):
-    try:
-        return lucy_config.get("ui.icons").get(kind, "?")
-    except KeyError:   # plan 20 Task 2 adds ui.icons
-        return {"draft": "✎", "tool": "⚙", "model": "⬇", "command": "▶", "rollback": "↺", "shortcut": "★",
-                "optimizer": "◆"}.get(kind, "?")
+    return (lucy_config.get("ui.icons") or {}).get(kind, "?")
 
 
 def decisions(states: str = "open") -> str:

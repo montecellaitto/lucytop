@@ -162,7 +162,7 @@ def _task_result(ctx, arg, entry):
         return ""
     try:
         row = ctx["db"].execute("SELECT body FROM task_results WHERE task=? ORDER BY at DESC LIMIT 1", (arg,)).fetchone()
-    except sqlite3.Error:   # no task_results table yet (plan 20 Task 6)
+    except sqlite3.Error:   # a store from before plan 20 that has not gained task_results yet
         return ""
     return str(row[0]) if row and row[0] else ""
 
