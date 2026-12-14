@@ -19,6 +19,7 @@ log_summary:                   # the Logs pane's (F7) Live summary: one run per 
   output: {schema: log_summary}
   destination: result
   budget: {calls_per_day: 200, in_bytes_per_day: 20000000}
+  gate: {items: lines, field: text}   # the novelty gate (tasks.gate defaults): each batch's log lines; an unchanged batch keeps the previous summary
   priority: high
   enabled: true
 optimize:                      # lazy optimize: proposes recipes from Lazy's filtered examples (each one an optimizer action)
@@ -52,6 +53,7 @@ file_summary:                  # a summary of each frequently used file (the lib
   output: {schema: file_summary}
   destination: result          # the librarian stores the answer (knowledge/summaries.py apply); the runner stores nothing in the library
   budget: {calls_per_day: 50, in_bytes_per_day: 20000000}
+  gate: {field: text}          # the novelty gate (tasks.gate defaults): the file's text; an unchanged one keeps its summary
   priority: low
   enabled: true
 memory_propose:                # plan 29: the librarian queues each novel experience item (memory.novel events join the queued run); each
@@ -63,6 +65,7 @@ memory_propose:                # plan 29: the librarian queues each novel experi
   output: {schema: memory_propose}
   destination: result
   budget: {calls_per_day: 30, in_bytes_per_day: 20000000}
+  gate: {field: text}          # the novelty gate (tasks.gate defaults): each experience item's text
   enabled: true
 memory_coalesce:               # plan 29: dreaming queues one cluster of close memories at a time; the merged text is a proposal the
   prompt: memory_coalesce      # owner approves in Decisions (a memory action); approved, the originals are superseded in one transaction
@@ -93,6 +96,7 @@ mind_reflect:                  # plan 35 T7: reflection on the state of mind (de
   output: {schema: mind_reflect}
   destination: result
   budget: {calls_per_day: 20, in_bytes_per_day: 10000000}
+  gate: {enabled: true}        # the novelty gate (tasks.gate defaults): the subgraph as one text
   priority: low
   enabled: true
 mind_label:                    # plan 35 T7: names one new or changed group of memories (label propagation over the clusters, no model);
@@ -104,5 +108,6 @@ mind_label:                    # plan 35 T7: names one new or changed group of m
   output: {schema: mind_label}
   destination: result
   budget: {calls_per_day: 10, in_bytes_per_day: 5000000}
+  gate: {enabled: true}        # the novelty gate (tasks.gate defaults): the group's members as one text
   priority: low
   enabled: true

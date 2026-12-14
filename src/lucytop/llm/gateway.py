@@ -650,7 +650,7 @@ def usage(since, host=None):
         since = lucy_plane.parse_since(since, time.time())
     with lucy_store.connect() as db:
         rows = db.execute("SELECT provider, model, COUNT(*), SUM(outcome='ok'), AVG(ms), SUM(in_bytes), SUM(out_bytes) "
-                          "FROM llm_calls WHERE at>=? GROUP BY provider, model ORDER BY COUNT(*) DESC, provider, model",
-                          (float(since),)).fetchall()
+                          "FROM llm_calls WHERE at>=? AND COALESCE(outcome,'')<>'skipped: not novel' "   # the task gate's skips: no call
+                          "GROUP BY provider, model ORDER BY COUNT(*) DESC, provider, model", (float(since),)).fetchall()
     return [{"provider": r[0], "model": r[1], "calls": r[2], "ok": r[3] or 0, "failed": r[2]-(r[3] or 0),
              "ms_avg": round(float(r[4] or 0), 1), "in_bytes": r[5] or 0, "out_bytes": r[6] or 0} for r in rows]

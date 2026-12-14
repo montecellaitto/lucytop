@@ -10,11 +10,21 @@ A task may name an approved shortcut (`chain: <name>` with `inputs`) instead of 
 (llm/chains.py) with no model call, recorded as a run like any other; it waits on a chain step's decision the same way.
 chain_run queues an approved shortcut as run name `chain:<name>`.
 
+The novelty gate (plan 35 correction 10, design 37 R1): before the first model call of a task with `gate` in its
+definition (defaults tasks.gate), its input (or, with none, its context) is masked and embedded in the librarian's fast
+space (recall.sock `similar`, bounded by gate.wait) and compared with the task's ring of recent input vectors (store meta
+gate:<task>, at most gate.window, added only when a run ends done). The run is skipped as not novel when the best cosine
+reaches gate.similar, or for a batch when the share of new items is under gate.min_new: the previous result stays, the
+journal says unchanged, llm_calls gets outcome `skipped: not novel` (no budget). Fail open: no librarian, a slow or
+keyword-only one, or any error, and the run is called as before. Demand runs (the owner's) are never gated.
+
 Wiring: _tools is llm/tools.py (the catalog: check_grant, dispatch, CATALOG); _context is llm/recipes.py assemble();
 _start is the gateway call, which hands a task with a grant its task tool server, task_server(grant, run) (lucy/mcp.py
 --profile task --grant a,b --run <id>: the grant plus request_tool, whose request becomes an action through ask())."""
+import base64
 import fnmatch
 import json
+import math
 import os
 import secrets
 import signal
@@ -44,6 +54,9 @@ LOST = {"unknown": "outcome unknown (interrupted)", "running": "outcome unknown 
         "done": "approved and run, but its result was lost (interrupted)", "failed": "failed"}
 NOT_COMMANDS = "not run: commands are handed to the owner"
 CHAIN = "chain:"   # the run name of a shortcut queued by chain_run
+GATE_OUTCOME = "skipped: not novel"     # the llm_calls outcome of a call the gate skipped (counts toward no budget)
+GATE_ERROR = "unchanged input (not novel)"   # the skipped run's error, journaled as "<task> skipped: unchanged ..."
+GATE_PROVIDER = "gate"
 
 import lucytop.llm.tools as _tools   # the tool catalog; tests swap in a fake (CATALOG, check_grant, dispatch)
 
@@ -67,6 +80,12 @@ def _start(d, run, prompt, payload):
     grant = tuple(d.get("tools") or ())
     return lucy_llm.start(d["profile"], prompt, payload, source="task", task=run, grant=grant,
                           server=task_server(grant, run) if grant else None)
+
+
+def _embed(texts, wait):
+    """Fast-space vectors for texts from the librarian ({"model", "vectors"}), or None: absent, slow or keyword-only."""
+    import lucytop.knowledge.recall as lucy_recall
+    return lucy_recall.similar(texts, wait)
 
 
 # Definitions -------------------------------------------------------------------------------------------------------
@@ -138,6 +157,8 @@ def _check(name, d, names):
         why.append("destination draft needs draft: {kind, target}")
     if d.get("priority", "normal") not in PRIORITIES:
         why.append(f"priority must be one of {', '.join(PRIORITIES)}")
+    if not isinstance(d.get("gate", {}), dict):
+        why.append("gate must be a mapping")
     budget = d.get("budget") or {}
     if not all(isinstance(budget.get(k), int) and budget[k] >= 0 for k in ("calls_per_day", "in_bytes_per_day")):
         why.append("budget needs calls_per_day and in_bytes_per_day")
@@ -318,11 +339,93 @@ def _day(now):
 def _spent(db, name, d, now):
     """True when the task's (or all tasks') calls or input bytes today reached their budget."""
     day, budget = _day(now), d.get("budget") or {}
-    calls, inb = db.execute("SELECT COUNT(*), COALESCE(SUM(in_bytes),0) FROM llm_calls WHERE at>=? AND task IN "
-                            "(SELECT id FROM tasks WHERE name=?)", (day, name)).fetchone()
-    total = db.execute("SELECT COUNT(*) FROM llm_calls WHERE at>=? AND task IN (SELECT id FROM tasks)", (day,)).fetchone()[0]
+    calls, inb = db.execute("SELECT COUNT(*), COALESCE(SUM(in_bytes),0) FROM llm_calls WHERE at>=? AND COALESCE(outcome,'')<>? "
+                            "AND task IN (SELECT id FROM tasks WHERE name=?)", (day, GATE_OUTCOME, name)).fetchone()
+    total = db.execute("SELECT COUNT(*) FROM llm_calls WHERE at>=? AND COALESCE(outcome,'')<>? AND task IN (SELECT id FROM tasks)",
+                       (day, GATE_OUTCOME)).fetchone()[0]
     return calls >= budget.get("calls_per_day", 0) or inb >= budget.get("in_bytes_per_day", 0) or \
         total >= int(lucy_config.get("tasks.daily_calls"))
+
+
+# The novelty gate ------------------------------------------------------------------------------------------------------
+
+def _gate_conf(d):
+    """The task's gate settings (tasks.gate defaults under its own `gate` mapping), or None when it is not gated."""
+    own = d.get("gate")
+    if not isinstance(own, dict):
+        return None
+    try:
+        defaults = lucy_config.get("tasks.gate") or {}
+    except KeyError:
+        defaults = {}
+    conf = {**defaults, **own}
+    return conf if conf.get("enabled") is True else None
+
+
+def _gate_texts(conf, value):
+    """The texts the gate compares, masked and cut to gate.text_chars: each element of a list input (a batch), or within
+    each element the list named by gate.items; an item's gate.field when it has one; else the value as one text. At
+    most gate.max_texts, evenly spaced."""
+    path, field, out = conf.get("items") or "", conf.get("field") or "", []
+    for e in value if isinstance(value, list) else [value]:
+        got = e.get(path) if path and isinstance(e, dict) else None
+        for item in got if isinstance(got, list) else [e]:
+            if field and isinstance(item, dict) and field in item:
+                item = item[field]
+            out.append(item if isinstance(item, str) else json.dumps(item, sort_keys=True, ensure_ascii=False, default=str))
+    chars, most = int(conf["text_chars"]), max(1, int(conf["max_texts"]))
+    texts = [lucy_store.mask_text(t)[0][:chars] for t in out if t]
+    return [texts[i*len(texts)//most] for i in range(most)] if len(texts) > most else texts
+
+
+def _unit(v):
+    n = math.sqrt(sum(x*x for x in v))
+    return [x/n for x in v] if n else v
+
+
+def _best(vecs, ring):
+    """The highest cosine each vector reaches against the ring (-1 against an empty one)."""
+    vecs, ring = [_unit(v) for v in vecs], [_unit(w) for w in ring if len(w) == len(vecs[0])]
+    if not ring:
+        return [-1.0]*len(vecs)
+    try:
+        import numpy as np
+        return [float(x) for x in (np.asarray(vecs, dtype=np.float32) @ np.asarray(ring, dtype=np.float32).T).max(axis=1)]
+    except ImportError:
+        return [max(sum(x*y for x, y in zip(v, w)) for w in ring) for v in vecs]
+
+
+def _ring(db, name, model) -> list:
+    """The task's recent input vectors (store meta gate:<task>) for this embedding model; [] for another model."""
+    import array
+    row = db.execute("SELECT value FROM meta WHERE key=?", (f"gate:{name}",)).fetchone()
+    got = _decode(row[0]) if row else None
+    if not isinstance(got, dict) or got.get("model") != model:
+        return []
+    out = []
+    for text in got.get("vecs") or []:
+        a = array.array("f")
+        a.frombytes(base64.b64decode(text))
+        out.append(list(a))
+    return out
+
+
+def _ring_save(db, name, model, vecs, window):
+    import array
+    ring = (_ring(db, name, model)+vecs)[-max(1, int(window)):]
+    value = {"model": model, "vecs": [base64.b64encode(array.array("f", v).tobytes()).decode() for v in ring]}
+    db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (f"gate:{name}", json.dumps(value)))
+
+
+def gate_counts(db, since) -> dict:
+    """{task: {"called", "skipped"}} since a time for the gated tasks (Control's AI section): the model calls they made
+    and the calls the gate skipped as not novel."""
+    out = {name: {"called": 0, "skipped": 0} for name, d in definitions().items() if _gate_conf(d) is not None}
+    for name, skipped, n in db.execute("SELECT t.name, c.outcome=?, COUNT(*) FROM llm_calls c JOIN tasks t ON t.id=c.task "
+                                       "WHERE c.at>=? GROUP BY 1, 2", (GATE_OUTCOME, since)):
+        if name in out:
+            out[name]["skipped" if skipped else "called"] += n
+    return out
 
 
 class Runner:
@@ -337,6 +440,7 @@ class Runner:
         self.parent = os.getppid()
         self.held = {}         # task name -> ids of the events held back by its min interval (oldest first)
         self.seen = {}         # task name -> digest of the newest event payload it was given (an unchanged one is dropped)
+        self.gated = {}        # run id -> (task, model, vectors, window): the gate's ring entries, kept once the run is done
 
     def patterns(self, defs=None):
         defs = definitions() if defs is None else defs
@@ -362,10 +466,13 @@ class Runner:
 
     def _end(self, db, r, state, error=None, output=None):
         now = self.clock()
+        pending = self.gated.pop(r["id"], None)
         with db:
             if not self._set(db, r["id"], state=state, ended=now, error=error,
                              **({"output": output} if output is not None else {})):
                 return   # it ended already (cancelled by the owner): nothing more to say or trigger
+            if pending is not None and state == "done":
+                _ring_save(db, *pending)
             _event(db, "task.finished", r["id"], r["name"], state=state)
             lucy_journal.record_now(db, "task", "error" if state == "failed" else "reply",
                                     f"{r['name']} {state}" + (f": {error}" if error else ""), key=r["id"], end=True)
@@ -541,10 +648,12 @@ class Runner:
 
     def _call(self, db, r, d, now):
         body = r["input"]
+        context, data = _context(d), _input(db, body)
+        if not body.get("calls") and self._gate(db, r, d, data.get("input", context), now):
+            return
         body["calls"] = int(body.get("calls") or 0)+1
         prompt = lucy_config.prompt_layers(d["prompt"])["effective"]
-        payload = json.dumps({"context": _context(d), **_input(db, body), "messages": body.get("messages") or []},
-                             ensure_ascii=False)
+        payload = json.dumps({"context": context, **data, "messages": body.get("messages") or []}, ensure_ascii=False)
         with db:
             self._set(db, r["id"], state="running", started=r["started"] or now, input=body)
             _event(db, "task.started", r["id"], r["name"], calls=body["calls"])
@@ -552,6 +661,35 @@ class Runner:
                 lucy_journal.record_now(db, "task", "request", f"{r['name']} started ({body.get('trigger')})", key=r["id"])
         newest = db.execute("SELECT COALESCE(MAX(id),0) FROM actions").fetchone()[0]   # request_tool asks come after it
         self.inflight[r["id"]] = (_start(d, r["id"], prompt, payload), newest)
+
+    def _gate(self, db, r, d, value, now) -> bool:
+        """The novelty gate before a run's first call (see the module doc): True when the run was skipped as not novel.
+        Runs on this (the runner's) thread, bounded by gate.wait; any failure fails open (False: call as before)."""
+        conf = _gate_conf(d)
+        if conf is None or r["input"].get("trigger") == "demand":
+            return False
+        began = time.monotonic()
+        try:
+            texts = _gate_texts(conf, value)
+            got = _embed(texts, float(conf["wait"])) if texts else None
+            if not got or len(got["vectors"]) != len(texts):
+                return False
+            model, vecs = str(got["model"])[:80], [[float(x) for x in v] for v in got["vectors"]]
+            ring = _ring(db, r["name"], model)
+            new = sum(b < float(conf["similar"]) for b in _best(vecs, ring))/len(vecs)
+            skip = bool(ring) and (new == 0 or (len(vecs) > 1 and new < float(conf["min_new"])))
+            if not skip:
+                self.gated[r["id"]] = (r["name"], model, vecs, int(conf["window"]))
+                return False
+            role = ((lucy_config.get("llm.profiles") or {}).get(d.get("profile")) or {}).get("role")
+            with db:
+                db.execute("INSERT INTO llm_calls(at,role,provider,model,ms,in_bytes,out_bytes,outcome,task) "
+                           "VALUES(?,?,?,?,?,0,0,?,?)", (now, role, GATE_PROVIDER, model, int((time.monotonic()-began)*1000),
+                                                         GATE_OUTCOME, r["id"]))
+        except Exception:
+            return False
+        self._end(db, r, "skipped", GATE_ERROR)
+        return True
 
     def _finished(self, db, r, d, got, began):
         if d is None:

@@ -211,12 +211,24 @@
 "lucytop.yaml:tasks.tool_result_bytes": {"type": "int", "min": 256, "max": 1048576, "desc": "Most bytes of an approved tool call's result handed back to a task", "apply": "live"}
 "lucytop.yaml:tasks.restart_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds before the collector restarts an exited task runner (doubling)", "apply": "live"}
 "lucytop.yaml:tasks.log_summary.min_interval_seconds": {"type": "int", "min": 0, "max": 86400, "desc": "Least seconds between two log summary runs (held Logs batches run once it is over; 0 = every batch)", "apply": "live"}
+"lucytop.yaml:tasks.gate.enabled": {"type": "bool", "desc": "Default for a task's gate: on unless the task sets enabled false (only tasks with a gate mapping are gated)", "apply": "live"}
+"lucytop.yaml:tasks.gate.similar": {"type": "float", "min": 0.5, "max": 1.0, "desc": "Novelty gate: an input item is not new when its cosine with a recent input reaches this", "apply": "live"}
+"lucytop.yaml:tasks.gate.min_new": {"type": "float", "min": 0.0, "max": 1.0, "desc": "Novelty gate: a batch input runs only when at least this share of its items is new", "apply": "live"}
+"lucytop.yaml:tasks.gate.window": {"type": "int", "min": 1, "max": 512, "desc": "Novelty gate: recent input vectors kept per task", "apply": "live"}
+"lucytop.yaml:tasks.gate.wait": {"type": "float", "min": 0.05, "max": 5, "desc": "Novelty gate: most seconds the runner waits for the librarian's vectors (then the call runs)", "apply": "live"}
+"lucytop.yaml:tasks.gate.max_texts": {"type": "int", "min": 1, "max": 64, "desc": "Novelty gate: most items of one input embedded", "apply": "live"}
+"lucytop.yaml:tasks.gate.text_chars": {"type": "int", "min": 50, "max": 2000, "desc": "Novelty gate: characters of each item embedded", "apply": "live"}
 "lucytop.yaml:tasks.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the task runner", "apply": "live"}
 "lucytop.yaml:log_summary.min_interval": {"type": "int", "min": 5, "max": 86400, "desc": "Least seconds between two Logs batches sent to the log summary task", "apply": "live"}
 "lucytop.yaml:log_summary.batch_bytes": {"type": "int", "min": 1024, "max": 49152, "desc": "Largest Logs batch (masked lines, JSON bytes) sent to the log summary task", "apply": "live"}
 "data/tasks.yaml:*.enabled": {"type": "bool", "desc": "Run this task", "apply": "live"}
 "data/tasks.yaml:*.budget.calls_per_day": {"type": "int", "min": 0, "max": 100000, "desc": "Model calls this task may make per day", "apply": "live"}
 "data/tasks.yaml:*.budget.in_bytes_per_day": {"type": "int", "min": 0, "max": 10000000000, "desc": "Input bytes this task may send per day", "apply": "live"}
+"data/tasks.yaml:*.gate.enabled": {"type": "bool", "desc": "Gate this task's model calls on novel input (local embedding)", "apply": "live"}
+"data/tasks.yaml:*.gate.similar": {"type": "float", "min": 0.5, "max": 1.0, "desc": "This task's novelty gate: cosine at which an input item is not new", "apply": "live"}
+"data/tasks.yaml:*.gate.min_new": {"type": "float", "min": 0.0, "max": 1.0, "desc": "This task's novelty gate: least share of new items for a batch to run", "apply": "live"}
+"data/tasks.yaml:*.gate.window": {"type": "int", "min": 1, "max": 512, "desc": "This task's novelty gate: recent input vectors kept", "apply": "live"}
+"data/tasks.yaml:*.gate.wait": {"type": "float", "min": 0.05, "max": 5, "desc": "This task's novelty gate: most seconds waited for the librarian", "apply": "live"}
 "lucytop.yaml:lazy.approve_delay": {"type": "float", "min": 0, "max": 5, "desc": "Seconds Lazy waits before an approval keypress counts", "apply": "restart"}
 "lucytop.yaml:limits.log_line": {"type": "int", "min": 100, "max": 100000, "desc": "Characters kept per Lazy Terminal log line", "apply": "live"}
 "lucytop.yaml:limits.run_logs_kept": {"type": "int", "min": 1, "max": 1000, "desc": "Lazy Terminal command run logs kept (older ones are deleted)", "apply": "live"}
@@ -367,6 +379,7 @@
 "lucytop.yaml:knowledge.query_chars": {"type": "int", "min": 10, "max": 100000, "desc": "Characters of a recall query kept", "apply": "live"}
 "lucytop.yaml:knowledge.recall_kinds_max": {"type": "int", "min": 1, "max": 200, "desc": "Most kinds one recall may name", "apply": "live"}
 "lucytop.yaml:knowledge.recall_k_max": {"type": "int", "min": 1, "max": 1000, "desc": "Most hits one recall may ask for (Lucy's recall tool too)", "apply": "live"}
+"lucytop.yaml:knowledge.similar_max": {"type": "int", "min": 1, "max": 256, "desc": "Most texts one similar request (the task runner's novelty gate) may embed", "apply": "live"}
 "lucytop.yaml:knowledge.max_links": {"type": "int", "min": 1, "max": 256, "desc": "Symlinks an indexer's stat follows before giving up", "apply": "live"}
 "lucytop.yaml:knowledge.plist_depth": {"type": "int", "min": 1, "max": 64, "desc": "Nesting levels of a plist the settings indexer flattens; deeper values are summarised", "apply": "live"}
 "lucytop.yaml:knowledge.project_types": {"type": "int", "min": 1, "max": 200, "desc": "File types (extensions) named in a project doc", "apply": "live"}
