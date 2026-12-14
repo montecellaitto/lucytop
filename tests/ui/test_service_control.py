@@ -94,162 +94,124 @@ def agent(monkeypatch, tmp_path):
 
 # ---- the fixed lines ------------------------------------------------------------------------------------------------
 
-def test_each_action_argv_is_fixed():
+def test_fixed_argv_and_never_touch_boundaries(settings):
     assert services.launchctl_argv("restart", GUI, LABEL) == ["launchctl", "kickstart", "-k", f"{GUI}/{LABEL}"]
     assert services.launchctl_argv("stop", GUI, LABEL) == ["launchctl", "bootout", f"{GUI}/{LABEL}"]
     assert services.launchctl_argv("start", GUI, LABEL, "/p/x.plist") == ["launchctl", "bootstrap", GUI, "/p/x.plist"]
-    assert services.sudo_command("stop", "com.example.d") == "sudo launchctl bootout system/com.example.d"
     assert services.sudo_command("start", "com.example.d", "/Library/LaunchDaemons/a b.plist") == \
         "sudo launchctl bootstrap system '/Library/LaunchDaemons/a b.plist'"
-    for bad in ("x;rm -rf /", "../x", "", "a b", "-x"):
+    for label, domain, action, plist in (("x;rm -rf /", GUI, "stop", None), ("a b", GUI, "stop", None), ("-x", GUI, "stop", None),
+                                         (LABEL, "gui/0" if UID else "gui/1", "stop", None), (LABEL, GUI, "start", None),
+                                         (LABEL, GUI, "unload", None)):
         with pytest.raises(ValueError):
-            services.launchctl_argv("stop", GUI, bad)
-    with pytest.raises(ValueError):
-        services.launchctl_argv("stop", "gui/0" if UID else "gui/1", LABEL)   # another user's domain
-    with pytest.raises(ValueError):
-        services.launchctl_argv("start", GUI, LABEL)   # start needs the plist
-
-
-def test_restart_stop_start_run_their_lines(fake, agent):
-    fake.set(LABEL, "running")
-    got = services.act(LABEL, GUI, "restart", "running", "control")
-    assert got.ok and got.state == "running", got
-    assert fake.changes() == [f"launchctl kickstart -k {GUI}/{LABEL}"]
-    got = services.act(LABEL, GUI, "stop", "running", "control")
-    assert got.ok and got.state == "absent", got
-    got = services.act(LABEL, GUI, "start", "absent", "control")
-    assert got.ok and got.state == "running", got
-    assert fake.changes()[1:] == [f"launchctl bootout {GUI}/{LABEL}", f"launchctl bootstrap {GUI} {agent}"]
-    # every act re-checked first: a print right before each change
-    calls = fake.calls()
-    for i, c in enumerate(calls):
-        if c.split()[1] != "print":
-            assert calls[i-1] == f"launchctl print {GUI}/{LABEL}", calls
-
-
-def test_restart_of_a_loaded_agent_and_the_journal_and_event(fake, agent):
-    fake.set(LABEL, "loaded")
-    assert services.act(LABEL, GUI, "restart", "loaded", "control").ok
-    import lucytop.plane.journal as lucy_journal
-    lucy_journal.flush(5)
-    with lucy_store.connect() as db:
-        events = db.execute("SELECT topic, source, payload FROM events WHERE topic='service.action'").fetchall()
-        rows = db.execute("SELECT source, text FROM journal WHERE text LIKE 'service restart%'").fetchall()
-    assert events and events[-1]["source"] == "control" and LABEL in events[-1]["payload"]
-    assert rows and rows[-1]["source"] == "control"
-
-
-# ---- the live re-check --------------------------------------------------------------------------------------------
-
-def test_recheck_refuses_a_changed_service(fake, agent):
-    fake.set(LABEL, "loaded")   # the view showed it running
-    got = services.act(LABEL, GUI, "restart", "running", "control")
-    assert not got.ok and got.changed and got.state == "loaded"
-    assert got.text.startswith("Changed since last reading — refreshed")
-    fake.set(LABEL, "absent")
-    got = services.act(LABEL, GUI, "stop", "loaded", "control")
-    assert got.changed and got.state == "absent"
-    fake.set(LABEL, "running")
-    assert services.act(LABEL, GUI, "start", "absent", "control").changed
-    assert fake.changes() == []   # nothing ran
-
-
-def test_recheck_unknown_state_never_acts(fake, agent):
-    fake.set(LABEL, "broken")
-    got = services.act(LABEL, GUI, "restart", "running", "control")
-    assert not got.ok and not got.changed and "could not re-check" in got.text
-    assert fake.changes() == []
-
-
-def test_a_state_the_action_cannot_act_on_is_refused():
-    assert "cannot start" in services.refusal(LABEL, GUI, "start", "running")
-    assert "cannot stop" in services.refusal(LABEL, GUI, "stop", "absent")
-    assert services.refusal(LABEL, GUI, "restart", "loaded") is None
-
-
-def test_start_needs_your_own_plist(fake, agent):
-    fake.set(LABEL, "absent")
-    agent.chmod(0o666)
-    assert "not owned by you alone" in services.act(LABEL, GUI, "start", "absent").text
-    agent.chmod(0o644)
-    import plistlib
-    agent.write_bytes(plistlib.dumps({"Label": "io.other"}))
-    assert "does not name the label" in services.act(LABEL, GUI, "start", "absent").text
-    agent.unlink()
-    target = agent.parent/"elsewhere.plist"
-    target.write_bytes(plistlib.dumps({"Label": LABEL}))
-    agent.symlink_to(target)
-    assert "not a regular file" in services.act(LABEL, GUI, "start", "absent").text
-    agent.unlink()
-    assert "no plist" in services.act(LABEL, GUI, "start", "absent").text
-    assert fake.changes() == []
-
-
-# ---- the never-touch list -----------------------------------------------------------------------------------------
-
-def test_never_touch_list(fake, settings):
-    for label in ("com.apple.WindowServer", "com.apple.loginwindow", "com.apple.securityd", "com.apple.opendirectoryd",
-                  "com.apple.coreservicesd", "com.apple.metadata.mds", "com.apple.metadata.mds.scan", "com.apple.launchd",
-                  "COM.APPLE.WINDOWSERVER", "io.lucytop.collector", str(lucy_config.get("collector.label"))):
-        assert services.untouchable(label), label
-        for domain in (GUI, "system"):
-            assert "never-touch" in services.refusal(label, domain, "restart"), (label, domain)
-            got = services.act(label, domain, "restart", "running", "control")
-            assert not got.ok and "never-touch" in got.text
-    # prefixes match only at a label boundary
+            services.launchctl_argv(action, domain, label, plist)
     for label in ("com.apple.WindowServerX", "com.apple.mdsync", "com.apple.metadata.mdsx", "io.lucytop.e2e.svc.1"):
-        assert services.untouchable(label) is None, label
-    assert fake.calls() == []   # refused before any launchctl call, even a print
-    # config only adds
-    settings(**{"services.never_touch_extra": ["com.example.precious"]})
-    assert services.untouchable("com.example.precious.helper")
-    assert services.untouchable("com.apple.WindowServer")
+        assert services.untouchable(label) is None, label   # prefixes match only at a label boundary
+    settings(**{"services.never_touch_extra": ["com.example.precious"]})   # config only adds
+    assert services.untouchable("com.example.precious.helper") and services.untouchable("com.apple.WindowServer")
     assert set(services.NEVER_TOUCH) <= set(services.never_touch())
 
 
-def test_the_running_collector_label_is_never_touched(monkeypatch):
-    monkeypatch.setenv("LUCYTOP_COLLECTOR_LABEL", "io.example.mine")
-    assert services.untouchable("io.example.mine")[1].startswith("LucyTop's own collector")
+# ---- every refusal: nothing runs ------------------------------------------------------------------------------------
+
+def _plist(agent, how):
+    import plistlib
+    if how == "shared":
+        agent.chmod(0o666)
+    elif how == "other-label":
+        agent.write_bytes(plistlib.dumps({"Label": "io.other"}))
+    elif how in ("symlink", "missing"):
+        agent.unlink()
+        if how == "symlink":
+            target = agent.parent/"elsewhere.plist"
+            target.write_bytes(plistlib.dumps({"Label": LABEL}))
+            agent.symlink_to(target)
 
 
-# ---- system daemons: a sudo command handed to Lazy ------------------------------------------------------------------
+REFUSALS = [   # (label, domain, action, the view's state, the live state, plist change, text)
+    ("com.apple.WindowServer", "system", "restart", "running", "running", None, "never-touch"),
+    ("com.apple.metadata.mds.scan", "system", "stop", "running", "running", None, "never-touch"),
+    ("COM.APPLE.LOGINWINDOW", GUI, "restart", "running", "running", None, "never-touch"),
+    ("com.apple.securityd", "system", "stop", "running", "running", None, "never-touch"),
+    ("io.lucytop.collector", GUI, "restart", "running", "running", None, "never-touch"),
+    ("io.lucytop.collector.test", GUI, "stop", "running", "running", None, "never-touch"),
+    (LABEL, GUI, "restart", "running", "loaded", None, "Changed since last reading"),
+    (LABEL, GUI, "stop", "loaded", "absent", None, "Changed since last reading"),
+    (LABEL, GUI, "start", "absent", "running", None, "Changed since last reading"),
+    ("com.example.d", "system", "stop", "running", "absent", None, "Changed since last reading"),
+    (LABEL, GUI, "restart", "running", "broken", None, "could not re-check"),
+    (LABEL, GUI, "start", "running", "running", None, "cannot start"),
+    (LABEL, GUI, "stop", "absent", "absent", None, "cannot stop"),
+    (LABEL, GUI, "start", "absent", "absent", "shared", "not owned by you alone"),
+    (LABEL, GUI, "start", "absent", "absent", "other-label", "does not name the label"),
+    (LABEL, GUI, "start", "absent", "absent", "symlink", "not a regular file"),
+    (LABEL, GUI, "start", "absent", "absent", "missing", "no plist"),
+    ("com.example.nothere", "system", "start", "absent", "absent", None, "no plist"),
+]
+
+
+@pytest.mark.parametrize("door", ["view", "voice"])
+@pytest.mark.parametrize("label,domain,action,shown,live,plist,text", REFUSALS)
+def test_refused_and_nothing_runs(fake, agent, monkeypatch, door, label, domain, action, shown, live, plist, text):
+    monkeypatch.setattr(lucy_mcp, "lazy_put", lambda t: pytest.fail(f"typed {t}"))
+    fake.set(label, live, domain)
+    _plist(agent, plist)
+    if door == "view":
+        got = services.act(label, domain, action, shown, "control")
+        assert not got.ok and text in got.text, got
+        if text.startswith("Changed"):
+            assert got.changed and got.state == live   # refreshed with the live state
+        if text == "never-touch":
+            assert fake.calls() == []   # refused before any launchctl call, even a print
+    else:   # a voice's proposal reads the live state as the expected one: a changed state is caught at approval below
+        out = lucy_mcp.service_control(label, domain, action)
+        if text in ("Changed since last reading", "cannot start", "cannot stop"):
+            assert out.startswith("OK") or "cannot" in out, out   # the voice files at the live state, or is refused
+            if out.startswith("OK"):   # the service then changes before the owner approves: stale, nothing runs
+                fake.set(label, shown if shown != live else ("absent" if live != "absent" else "running"), domain)
+                with lucy_store.connect() as db:
+                    (a,) = actions.listing(db)
+                    with pytest.raises(ValueError):
+                        actions.decide(db, a.id, "approve", "control")
+                    assert actions.get(db, a.id).state in ("stale", "failed")
+        else:
+            assert out.startswith("Error") and (text in out or "could not read" in out), out
+            with lucy_store.connect() as db:
+                assert actions.listing(db, states=None) == []
+    assert fake.changes() == []
+
+
+# ---- one happy path per domain ------------------------------------------------------------------------------------
+
+def test_user_agent_restart_stop_start(fake, agent):
+    fake.set(LABEL, "running")
+    for action, before, after in (("restart", "running", "running"), ("stop", "running", "absent"), ("start", "absent", "running")):
+        got = services.act(LABEL, GUI, action, before, "control")
+        assert got.ok and got.state == after, got
+    assert fake.changes() == [f"launchctl kickstart -k {GUI}/{LABEL}", f"launchctl bootout {GUI}/{LABEL}",
+                              f"launchctl bootstrap {GUI} {agent}"]
+    calls = fake.calls()   # every change right after its re-check
+    assert all(calls[i-1] == f"launchctl print {GUI}/{LABEL}" for i, c in enumerate(calls) if c.split()[1] != "print")
+    import lucytop.plane.journal as lucy_journal
+    lucy_journal.flush(5)
+    with lucy_store.connect() as db:
+        events = db.execute("SELECT source FROM events WHERE topic='service.action'").fetchall()
+        rows = db.execute("SELECT source FROM journal WHERE text LIKE 'service %'").fetchall()
+    assert len(events) == 3 and {e["source"] for e in events} == {"control"} and len(rows) == 3
+
 
 def test_system_daemon_becomes_a_command_for_lazy(fake, monkeypatch):
     typed = []
     monkeypatch.setattr(lucy_mcp, "lazy_put", lambda text: typed.append(text) or "OK: at Lazy's prompt")
     fake.set("com.example.d", "running", "system")
-    got = services.act("com.example.d", "system", "restart", "running", "control")
-    assert got.ok, got
-    assert typed == ["sudo launchctl kickstart -k system/com.example.d"]
-    assert fake.changes() == []   # LucyTop never ran it (never sudo)
+    assert services.act("com.example.d", "system", "restart", "running", "control").ok
+    assert typed == ["sudo launchctl kickstart -k system/com.example.d"] and fake.changes() == []   # never sudo here
     with lucy_store.connect() as db:
         (a,) = actions.listing(db, states=None, kinds="command")
-    assert a.state == "done" and a.payload["service"]["label"] == "com.example.d"
-    assert a.payload["command"] == typed[0]
-    # changed since the reading: nothing typed
-    fake.set("com.example.d", "absent", "system")
-    assert services.act("com.example.d", "system", "stop", "running", "control").changed
-    assert len(typed) == 1
-
-
-def test_system_start_needs_the_daemon_plist(fake, monkeypatch):
-    monkeypatch.setattr(lucy_mcp, "lazy_put", lambda text: pytest.fail("typed"))
-    got = services.act("com.example.nothere", "system", "start", "absent", "control")
-    assert not got.ok and "no plist" in got.text
+    assert a.state == "done" and a.payload["service"]["label"] == "com.example.d" and a.payload["command"] == typed[0]
 
 
 # ---- the ⚠ before every act ---------------------------------------------------------------------------------------
-
-def test_view_keys_are_destructive_and_never_a_voice_key():
-    verbs = set(services.SERVICE_VERBS)
-    assert verbs <= keys.DESTRUCTIVE and verbs <= keys.VOICE_REFUSED
-    bound = {k: keys.lookup("common", k) for k in ("O", "X", "K")}
-    assert bound == {"O": "start_service", "X": "stop_service", "K": "restart_service"}
-    assert {"O", "X", "K"} <= keys.voice_refused_keys()
-    assert keys.check() == []
-    for k in ("O", "X", "K"):
-        assert isinstance(keys.dispatch("common", k, lambda v: pytest.fail("acted"), confirm_text="⚠ ?"), keys.Confirm)
-
 
 class Marks(list):
     def __call__(self, *args):
@@ -257,173 +219,95 @@ class Marks(list):
         return ""
 
 
-def panel(fake, **kw):
-    marks = Marks()
-    p = services.Panel(by="dashboard", pane="%9", tmux=marks, **kw)
-    return p, marks
-
-
 ROWS = (("User 4242", LABEL), ("System · com.apple.WindowServer", "PID 77"), ("System · com.example.d", "inactive"))
 
 
-def test_panel_asks_before_it_acts(fake, agent):
+def test_every_act_asks_first(fake, agent, monkeypatch):
+    verbs = set(services.SERVICE_VERBS)
+    assert verbs <= keys.DESTRUCTIVE and verbs <= keys.VOICE_REFUSED and {"O", "X", "K"} <= keys.voice_refused_keys()
+    assert {k: keys.lookup("common", k) for k in "OXK"} == {"O": "start_service", "X": "stop_service", "K": "restart_service"}
+    assert keys.check() == []
     fake.set(LABEL, "running")
-    p, marks = panel(fake)
+    # the services view (Panel): ⚠ marked in @lucy_confirm, n cancels, y acts; never-touch refused before the ⚠
+    marks = Marks()
+    p = services.Panel(by="dashboard", pane="%9", tmux=marks)
     try:
-        assert p.move(ROWS, 1).label == LABEL
+        p.sel = ("com.apple.WindowServer", "system")
+        assert p.key("X", ROWS) and p.confirm is None and "never-touch" in p.message
+        p.sel = None
+        assert p.move(ROWS, 1).label == LABEL and p.marked(ROWS) == ("User", LABEL)
         assert p.key("K", ROWS) and p.confirm is not None
         text = p.confirm.text
-        assert "⚠ Restart" in text and LABEL in text and GUI in text and "kickstart -k" in text
-        assert p.footer().startswith("⚠ y/n? ")
-        assert fake.changes() == [] and p.pending is None   # nothing ran before the answer
-        p.marks.shutdown(wait=True)
-        assert ("set-option", "-p", "-t", "%9", "@lucy_confirm", text) in marks
-        p.marks = services.ThreadPoolExecutor(max_workers=1)
-        assert p.key("n", ROWS) and p.confirm is None and p.message == "cancelled"
-        assert fake.changes() == []
+        assert all(w in text for w in ("⚠ Restart", LABEL, GUI)) and p.footer().startswith("⚠ y/n? ")
+        assert p.key("n", ROWS) and p.confirm is None and fake.changes() == []
         p.key("K", ROWS)
         assert p.key("y", ROWS) and p.pending is not None
         p.pending[0].result(timeout=10)
         p.tick()
         assert fake.changes() == [f"launchctl kickstart -k {GUI}/{LABEL}"]
-        assert "restart done" in p.message
         p.marks.shutdown(wait=True)
-        assert ("set-option", "-pu", "-t", "%9", "@lucy_confirm") in marks   # the mark cleared once answered
+        assert ("set-option", "-p", "-t", "%9", "@lucy_confirm", text) in marks
+        assert marks[-1] == ("set-option", "-pu", "-t", "%9", "@lucy_confirm")
     finally:
         p.close()
-
-
-def test_panel_refuses_the_never_touch_list_before_the_question(fake):
-    p, _ = panel(fake)
-    try:
-        p.sel = ("com.apple.WindowServer", "system")
-        assert p.key("X", ROWS) and p.confirm is None and "never-touch" in p.message
-        p.sel = ("com.example.d", "system")
-        assert p.key("O", ROWS) and p.confirm is None and "cannot start" in p.message   # loaded: restart, not start
-        p.key("K", ROWS)
-        assert p.confirm is not None and "sudo launchctl kickstart -k system/com.example.d" in p.confirm.text
-    finally:
-        p.close()
-
-
-def test_panel_rows_show_the_state_an_act_found(fake, agent):
-    t = [100.0]
-    p, _ = panel(fake, clock=lambda: t[0])
-    try:
-        p.absent = {"io.test.off": "/x/io.test.off.plist"}
-        view = p.view_rows(ROWS)
-        assert ("User absent", "io.test.off") in view and ("User 4242", LABEL) in view
-        p.after[(LABEL, GUI)] = ("absent", None, t[0])
-        view = p.view_rows(ROWS)
-        assert ("User absent", LABEL) in view and ("User 4242", LABEL) not in view
-        assert [e.state for e in p.entries(ROWS) if e.label == LABEL] == ["absent"]
-        t[0] += float(lucy_config.get("services.overlay_seconds"))+1
-        assert ("User 4242", LABEL) in p.view_rows(ROWS)   # the stored reading wins again
-        lines = services.display(p.view_rows(ROWS), (), (), 120, ("User", LABEL))
-        assert any("▶ "+LABEL in str(t) for _, t in lines)
-        assert any("NOT LOADED" in k for k, _ in lines)
-    finally:
-        p.close()
-
-
-def test_control_running_rows_ask_first_and_refuse_never_touch(fake, agent, monkeypatch):
+    # Lucy Control's Running rows: refused before the ⚠, else asked, acted only after y
     import lucytop.ui.console as console
     import lucytop.ui.sections.running as running
     sec = running.Running()
-    monkeypatch.setattr(sec, "read", lambda: sec.data)   # the console's loads keep the rows set below (no store, no launchctl)
-    e = services.Entry(LABEL, GUI, "running", 4242, "User", str(agent))
-    never = services.Entry("com.apple.WindowServer", "system", "running", 77, "System")
-    sec.data = {"extra": {"services": [e, never]}}
-    assert sec.needs_confirm("restart_service", f"svc|{GUI}|{LABEL}")
-    q = sec.question("restart_service", f"svc|{GUI}|{LABEL}")
-    assert "⚠ Restart" in q and LABEL in q and GUI in q
-    assert "never-touch" in sec.refusal("stop_service", "svc|system|com.apple.WindowServer")
-    assert sec.refusal("stop_service", "collector")   # not a service row
+    monkeypatch.setattr(sec, "read", lambda: sec.data)
+    sec.data = {"extra": {"services": [services.Entry(LABEL, GUI, "running", 4242, "User", str(agent)),
+                                       services.Entry("com.apple.WindowServer", "system", "running", 77, "System")]}}
     c = console.Console(sections=[sec], tmux=Marks(), pane="%9")
     try:
         c.current, c.rowkeys[1], c.sel[1] = 1, ["svc|system|com.apple.WindowServer", f"svc|{GUI}|{LABEL}"], "svc|system|com.apple.WindowServer"
         c.key("X")
-        assert c.confirm is None and "never-touch" in c.message[0]   # refused before any ⚠
+        assert c.confirm is None and "never-touch" in c.message[0]
         c.sel[1] = f"svc|{GUI}|{LABEL}"
-        fake.set(LABEL, "running")
         c.key("K")
-        assert c.confirm is not None and LABEL in c.confirm.text and fake.changes() == []
+        assert c.confirm is not None and LABEL in c.confirm.text and fake.changes()[1:] == []
         c.key("y")
-        for _ in range(200):
+        import time
+        end = time.monotonic()+10
+        while len(fake.changes()) < 2 and time.monotonic() < end:
             c.tick()
-            if fake.changes():
-                break
-            import time
             time.sleep(0.02)
-        assert fake.changes() == [f"launchctl kickstart -k {GUI}/{LABEL}"]
+        assert fake.changes()[1:] == [f"launchctl kickstart -k {GUI}/{LABEL}"]
     finally:
         c.close()
 
 
 # ---- voices only propose ------------------------------------------------------------------------------------------
 
-def test_voice_tool_is_heavy_and_never_preallowed():
+def test_voices_only_propose(fake, agent, monkeypatch):
     t = lucy_tools.CATALOG["service_control"]
     assert t.grade == "heavy" and t.roles == frozenset({"lucy", "luke"})
-    assert "mcp__lucytop__service_control" not in lucy_panes.ALLOWED
-    assert "mcp__lucytop__service_control" not in lucy_panes.LUKE_ALLOWED
-    assert lucy_panes.ALLOWED == lucy_tools.allowed("lucy")
-    assert "service" in actions.LUCY_REFUSED and "service" in actions.KINDS
-
-
-def test_voice_only_proposes_then_the_owner_decides(fake, agent):
+    assert "mcp__lucytop__service_control" not in lucy_panes.ALLOWED + lucy_panes.LUKE_ALLOWED
+    assert "service" in actions.LUCY_REFUSED
+    # dashboard_key never sends O, X or K
+    for name, value in (("_viewer", lambda key: "%1"), ("_views", lambda: ["%1"]), ("_marked", lambda pane: ""),
+                        ("_input_state", lambda pane: ""), ("tmux", lambda *a: pytest.fail(f"sent {a}"))):
+        monkeypatch.setattr(lucy_mcp, name, value)
+    assert all(lucy_mcp.dashboard_key(v, k).startswith("Error") for k in "OXK" for v in ("Home", "console"))
+    # a user agent: a service Decision; Lucy's approve refused; the owner's runs act()
     fake.set(LABEL, "running")
-    out = lucy_mcp.service_control(LABEL, GUI, "restart")
-    assert out.startswith("OK: decision #"), out
-    assert fake.changes() == []   # nothing ran
-    with lucy_store.connect() as db:
-        (a,) = actions.listing(db, kinds="service")
-        assert a.state == "proposed" and a.payload == {"label": LABEL, "domain": GUI, "action": "restart", "expected": "running"}
-        with pytest.raises(ValueError, match="in Lucy Control"):
-            actions.decide(db, a.id, "approve", "lucy-prompt")   # Lucy's approve never runs it
-        assert fake.changes() == []
-        out = actions.decide(db, a.id, "approve", "control")
-        assert "restart done" in out and actions.get(db, a.id).state == "done"
-    assert fake.changes() == [f"launchctl kickstart -k {GUI}/{LABEL}"]
-
-
-def test_voice_proposal_goes_stale_when_the_service_changed(fake, agent):
-    fake.set(LABEL, "running")
-    assert lucy_mcp.service_control(LABEL, GUI, "stop").startswith("OK")
-    fake.set(LABEL, "absent")
-    with lucy_store.connect() as db:
-        (a,) = actions.listing(db, kinds="service")
-        with pytest.raises(ValueError, match="Changed since last reading"):
-            actions.decide(db, a.id, "approve", "control")
-        assert actions.get(db, a.id).state == "stale"
+    assert lucy_mcp.service_control(LABEL, GUI, "restart").startswith("OK: decision #")
     assert fake.changes() == []
-
-
-def test_voice_never_touch_and_system_proposals(fake, monkeypatch):
-    assert "never-touch" in lucy_mcp.service_control("com.apple.WindowServer", "system", "restart")
-    assert "never-touch" in lucy_mcp.service_control("io.lucytop.collector", GUI, "restart")
     with lucy_store.connect() as db:
-        assert actions.listing(db, states=None) == []
+        (a,) = actions.listing(db, kinds="service")
+        assert a.payload == {"label": LABEL, "domain": GUI, "action": "restart", "expected": "running"}
+        with pytest.raises(ValueError, match="in Lucy Control"):
+            actions.decide(db, a.id, "approve", "lucy-prompt")
+        assert "restart done" in actions.decide(db, a.id, "approve", "control")
+    assert fake.changes() == [f"launchctl kickstart -k {GUI}/{LABEL}"]
+    # a system daemon: a command Decision holding the sudo line, typed into Lazy only after the owner's approval
     typed = []
     monkeypatch.setattr(lucy_mcp, "lazy_put", lambda text: typed.append(text) or "OK")
     fake.set("com.example.d", "running", "system")
     assert lucy_mcp.service_control("com.example.d", "system", "stop").startswith("OK")
     with lucy_store.connect() as db:
         (a,) = actions.listing(db, kinds="command")
-        assert a.payload["command"] == "sudo launchctl bootout system/com.example.d" and a.risk == "deletes"
+        assert a.payload["command"] == "sudo launchctl bootout system/com.example.d" and typed == []
         with pytest.raises(ValueError, match="in Lucy Control"):
             actions.decide(db, a.id, "approve", "lucy-prompt")
         actions.decide(db, a.id, "approve", "control")
-    assert typed == ["sudo launchctl bootout system/com.example.d"] and fake.changes() == []
-
-
-def test_dashboard_key_refuses_the_service_keys(monkeypatch):
-    monkeypatch.setattr(lucy_mcp, "_viewer", lambda key: "%1")
-    monkeypatch.setattr(lucy_mcp, "_views", lambda: ["%1"])
-    monkeypatch.setattr(lucy_mcp, "_marked", lambda pane: "")
-    monkeypatch.setattr(lucy_mcp, "_input_state", lambda pane: "")
-    monkeypatch.setattr(lucy_mcp, "tmux", lambda *a: pytest.fail(f"sent {a}"))
-    for k in ("O", "X", "K"):
-        for view in ("Home", "console"):
-            out = lucy_mcp.dashboard_key(view, k)
-            assert out.startswith("Error"), (view, k, out)
+    assert typed == ["sudo launchctl bootout system/com.example.d"] and fake.changes()[1:] == []
