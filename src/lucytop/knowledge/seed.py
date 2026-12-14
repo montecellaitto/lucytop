@@ -155,6 +155,40 @@ def present():
     return all(os.path.lexists(root/rel) or os.path.lexists(root/lucy_stacks.ARCHIVE/rel) for rel, _ in pages())
 
 
+def preview():
+    """(pages, memories) a run would write now, for --install --check: nothing is created or written (the Stacks folder
+    is not made, the store is read immutable: an estimate that may miss what only its WAL holds)."""
+    import sqlite3
+    root, path = lucy_stacks._given(), lucy_store.path()
+    db = None
+    if path.is_file():
+        try:
+            db = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+        except sqlite3.Error:
+            db = None
+    try:
+        n = 0
+        for rel, data in pages():
+            if os.path.lexists(root/lucy_stacks.ARCHIVE/rel):
+                continue
+            if not os.path.lexists(root/rel):
+                n += 1
+                continue
+            try:
+                was = _recorded(db, rel) if db is not None else {}
+                n += hashlib.sha256((root/rel).read_bytes()).hexdigest() == was.get("sha") and was.get("seed") != _sha(data)
+            except (OSError, sqlite3.Error):
+                pass
+        try:
+            m = sum(1 for item in memories() if db is None or not _seeded(db, "seed:"+item["key"]))
+        except sqlite3.Error:
+            m = len(memories())
+        return n, m
+    finally:
+        if db is not None:
+            db.close()
+
+
 def run(door):
     """Seed pages, then memories, through owner door door (install or upgrade). {"pages": {...}, "memories": [ids]}."""
     _door(door)

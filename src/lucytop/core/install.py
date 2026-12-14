@@ -998,10 +998,13 @@ def step_settings(ctx, rec):
 def step_seed(ctx, rec, door="cli"):
     """The owner's seed pages and memories (plan 42 T12, knowledge/seed.py), through the owner door that runs the
     install or upgrade: missing ones written, edits never overwritten. A failure is reported and never fails the install."""
-    if ctx.check:
-        return True
     try:
         import lucytop.knowledge.seed as lucy_seed
+        if ctx.check:   # writes nothing: an estimate from the files and a read-only look at the store
+            pages, memories = lucy_seed.preview()
+            ctx.line(CHANGED if pages or memories else OK, f"seeds: would write {pages} pages, {memories} memories"
+                     if pages or memories else "seeds: in place (edits kept)")
+            return True
         mark = lucy_seed.fingerprint()
         if rec.get("seeds") == mark and lucy_seed.present():
             ctx.line(OK, "seeds: in place (edits kept)")
