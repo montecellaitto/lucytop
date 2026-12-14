@@ -524,7 +524,7 @@ def server():
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     srv.daemon_threads = True
     Handler.seen = []
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": .02}, daemon=True).start()   # quick shutdown()
     yield f"http://127.0.0.1:{srv.server_address[1]}"
     srv.shutdown()
     srv.server_close()
@@ -1010,7 +1010,7 @@ def test_probe_does_not_follow_redirects(server):
                 self.send_header("Location", f"{server}/v1/models")
                 self.end_headers()
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": .02}, daemon=True).start()
     try:
         Handler.seen = []
         assert inst.probe(f"http://127.0.0.1:{srv.server_address[1]}/redir", "data", 1) is None

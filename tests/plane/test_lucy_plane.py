@@ -337,11 +337,15 @@ class PlaneTests(PlaneBase):
         self.assertEqual(out[m.cpu].rows, [["CPU", "5%"]])
 
     def test_fetch_still_alive_after_the_wait_never_collects(self):
-        get = lucy_config.get
+        from types import SimpleNamespace
+        get, now = lucy_config.get, [0.0]
+        clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0]+s), time=time.time)
         with patch("lucytop.plane.collector.collect_once") as once, patch.object(store, "alive", return_value=True), \
-             patch.object(lucy_config, "get", lambda k, *a: .2 if k == "collector.fresh_wait" else get(k, *a)):
+             patch.object(lucy_config, "get", lambda k, *a: .2 if k == "collector.fresh_wait" else get(k, *a)), \
+             patch.object(lucy_plane, "time", clock):   # the bounded wait runs out on a fake clock
             lucy_plane.fetch([m.cpu], host=HOST)
         once.assert_not_called()
+        self.assertGreaterEqual(now[0], .2)
 
     def test_fetch_collect_false_never_runs_jobs(self):
         with patch("lucytop.plane.collector.collect_once") as once, patch.object(store, "alive", return_value=False):

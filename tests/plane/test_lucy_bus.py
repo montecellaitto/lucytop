@@ -127,9 +127,10 @@ def test_subscriber_falls_back_and_resumes():
     assert not bus.status()["up"]
     d = pub("t.d")
     assert until(lambda: sink.ids() == [a, b, c, d])
-    time.sleep(.3)
+    e = pub("t.e")   # delivered in order: once e is in, nothing before it can still arrive twice
+    assert until(lambda: sink.ids()[-1:] == [e])
     sink.close()
-    assert sink.ids() == [a, b, c, d]
+    assert sink.ids() == [a, b, c, d, e]
 
 
 @pytest.mark.parametrize("live", [False, True])
@@ -142,9 +143,10 @@ def test_gap_marker_when_after_is_pruned(live, request):
         request.getfixturevalue("server")
     sink = Sink(["t.*"], after=ids[0])
     assert until(lambda: len(sink.got) >= 3)
-    time.sleep(.2)
+    end = pub("t.end")   # delivered in order: once it is in, no second gap marker or repeat can still arrive
+    assert until(lambda: sink.ids()[-1:] == [end])
     sink.close()
-    gap, *rest = sink.got
+    gap, *rest = sink.got[:-1]
     assert gap["topic"] == "bus.gap" and gap["payload"] == {"after": ids[0], "oldest": ids[3]}
     assert [e["id"] for e in rest] == ids[3:] and [e["topic"] for e in sink.got].count("bus.gap") == 1
 
@@ -369,8 +371,9 @@ def test_store_unopenable_no_spin_and_subscribers_poll(monkeypatch):
     s = bus.Server()
     assert s.start()
     sink = Sink(["t.*"])
-    time.sleep(.5)
-    assert len(calls) <= .5/.05+2
+    began = time.monotonic()
+    assert until(lambda: len(calls) >= 3)   # it keeps trying (each poll_seconds), never in a busy loop
+    assert len(calls) <= (time.monotonic()-began)/.05+3
     a = pub("t.fallback")
     assert until(lambda: sink.ids() == [a], .05*4+.5)
     assert bus.status()["up"]   # status hellos are still answered
@@ -391,20 +394,30 @@ def test_store_unopenable_server_loop_waits(monkeypatch):
     monkeypatch.setattr(bus.selectors, "DefaultSelector", Counting)
     monkeypatch.setattr(lucy_store, "open_db", lambda file=None, create=True: (_ for _ in ()).throw(PermissionError("no")))
     s = bus.Server()
+    began = time.monotonic()
     assert s.start()
-    time.sleep(1.0)
+    assert until(lambda: len(passes) >= 3)
     s.stop()
-    assert 3 <= len(passes) <= 1/.05+5, len(passes)
+    took = time.monotonic()-began
+    assert 3 <= len(passes) <= took/.05+5, (len(passes), took)
 
 
 def test_server_never_makes_the_data_folder():
     import shutil
     folder = lucy_store.path().parent
     shutil.rmtree(folder)
-    s = bus.Server()
-    assert s.start()
-    time.sleep(.5)
-    s.stop()
+    tries, real = [], lucy_store.open_db
+
+    def counted(*a, **k):
+        if threading.current_thread().name == "lucytop-bus":
+            tries.append(1)
+        return real(*a, **k)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(lucy_store, "open_db", counted)
+        s = bus.Server()
+        assert s.start()
+        assert until(lambda: len(tries) >= 3)   # several open tries, each one free to make the folder
+        s.stop()
     assert not folder.exists()
 
 
