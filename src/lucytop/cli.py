@@ -2,6 +2,7 @@
 """Lucy top — read-only macOS process and socket monitor."""
 import argparse
 import lucytop.core.config as lucy_config
+import lucytop.core.marks as lucy_marks
 import lucytop.lucy.panes as lucy_panes
 import curses as c
 import os
@@ -450,10 +451,10 @@ MARKS = "#{@lucy_paused} #{@lucy_decisions} "   # tmux global options kept by co
 
 
 def bind_pause():
-    """ui.pause_key (F12) toggles the global pause in the background on every window (a root binding); the marks
-    lead status-right."""
+    """ui.pause_key (F12) toggles the global pause in the background on every window (a root binding; its output is
+    discarded, since tmux would show it in view mode in the focused pane); the marks lead status-right."""
     main_call("bind-key","-n",str(lucy_config.get("ui.pause_key")),"run-shell","-b",
-              shlex.join([sys.executable,LAUNCHER,"--pause","toggle"]))
+              shlex.join([sys.executable,LAUNCHER,"--pause","toggle"])+" >/dev/null 2>&1")
     main_call("set-option","-t","main","status-right",MARKS)
 
 
@@ -496,6 +497,7 @@ def control_page():
                 time.sleep(.05)
         _control_page()
     bind_pause()
+    lucy_marks.refresh_soon()
 
 
 def _control_page():
@@ -855,6 +857,7 @@ def main_page():
     bind_control()
     bind_pause()
     bottom_bar(compact)
+    lucy_marks.refresh_soon()   # a pause or decisions stored before this start show at once (bounded: ui.marks_timeout)
     try:
         install_resize_hook()
     except RuntimeError as exc:

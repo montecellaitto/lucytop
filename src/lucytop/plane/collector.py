@@ -24,6 +24,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 
 import lucytop.core.config as lucy_config
+import lucytop.core.marks as lucy_marks
 import lucytop.core.secrets as lucy_secrets
 import lucytop.plane.store as store
 
@@ -135,6 +136,7 @@ class Collector:
         # failing store never reads as "no viewer" (which made viewer collectors leave and respawn every 30 s).
         self.quiet_for, self.checked = 0.0, clock()
         self.last_beat = float("-inf")
+        self.marking = None   # the tmux marks refresh running on the pool, at most one
         self.reported = {}  # masked error text -> clock time last written to the log
         self.rollup = Rollup()
         self.rolled = set(lucy_config.get("history.rollup") or [])  # metric jobs whose rows become per-minute series
@@ -221,6 +223,10 @@ class Collector:
             self.last_beat = now
         if store.beat_and_refresh(db, self.host, os.getpid(), self.scope, beat):
             self.last.clear()
+        if beat and self.scope in ("all", "service") and (self.marking is None or self.marking.done()):
+            # the tmux marks follow time too (an action expiring soon) and a restarted tmux server: on the pool, at
+            # most one at a time, and only a call that changes them
+            self.marking = self.pool.submit(lucy_marks.refresh, None, True, store.path())
         watched = store.wanted(db, self.host, now)
         if watched:
             self.quiet_for = 0.0

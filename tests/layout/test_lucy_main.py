@@ -331,7 +331,7 @@ class PauseKeyTests(unittest.TestCase):
         binds=[a for a in calls if a[:3]==("bind-key","-n","F12")]
         self.assertEqual(len(binds),1)
         self.assertEqual(binds[0][3:5],("run-shell","-b"))
-        self.assertTrue(binds[0][5].endswith("lucytop.py --pause toggle"))
+        self.assertTrue(binds[0][5].endswith("lucytop.py --pause toggle >/dev/null 2>&1"))   # never into view mode
         self.assertIn(app.LAUNCHER,binds[0][5])
 
     def test_pause_key_bound_on_both_windows(self):
@@ -347,9 +347,11 @@ class PauseKeyTests(unittest.TestCase):
         with patch.object(app.shutil,"get_terminal_size",return_value=__import__("os").terminal_size((268,52))), \
              patch.object(app.shutil,"which",return_value="/bin/mock"), patch.object(app,"main_call",call), \
              patch.object(app,"restore_main",return_value="%1"), patch.object(app,"reflow_main"), patch.object(app,"add_lazy"), \
-             patch("subprocess.run",return_value=CompletedProcess([],0,"","")), patch("os.execvp"):
+             patch("subprocess.run",return_value=CompletedProcess([],0,"","")), patch("os.execvp"), \
+             patch.object(app.lucy_marks,"refresh_soon") as marked:
             app.main_page()
         self.bound(calls)
+        marked.assert_called_once_with()   # a stored pause or waiting decisions show at once
         right=[a for a in calls if a[:4]==("set-option","-t","main","status-right")]
         self.assertTrue(right and right[-1][-1].startswith(self.MARKS))
         fmt=[a for a in calls if a[:4]==("set-option","-t","main","status-format[0]")]
@@ -363,9 +365,10 @@ class PauseKeyTests(unittest.TestCase):
             if args[0] in ("new-window","split-window"):
                 return next(ids)
             return ""
-        with patch.object(app,"main_call",page):
+        with patch.object(app,"main_call",page), patch.object(app.lucy_marks,"refresh_soon") as marked:
             app.control_page()
         self.bound(calls)
+        marked.assert_called_once_with()
 
 
 class EnsureCollectorTests(unittest.TestCase):

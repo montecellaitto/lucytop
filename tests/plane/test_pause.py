@@ -76,3 +76,36 @@ def test_cli_pause_status():
     got = subprocess.run([sys.executable, os.path.join(app.REPO, "lucytop.py"), "--pause", "status"],
                          capture_output=True, text=True, timeout=60, env={**os.environ, "LUCYTOP_SOCKET": "lt-test-pause"})
     assert got.returncode == 0 and got.stdout.startswith("paused since ") and got.stdout.count("\n") == 1
+
+
+def test_toggle_is_atomic():
+    import threading
+    def flip(n):
+        with lucy_store.connect() as own:
+            for _ in range(n):
+                pause.toggle(own, "cli")
+    with lucy_store.connect() as db:
+        pass
+    threads = [threading.Thread(target=flip, args=(5,)) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    with lucy_store.connect() as db:
+        assert pause.state(db) is None   # ten flips: back where it started, none lost
+        assert db.execute("SELECT COUNT(*) FROM events WHERE topic IN ('pause.on','pause.off')").fetchone()[0] == 10
+
+
+@pytest.mark.parametrize("value", ['"garbage"', "{not json", '{"at": "x", "by": 3}', "null"])
+def test_malformed_pause_fails_closed(db, value, capsys):
+    pause._warned.clear()
+    with db:
+        db.execute("INSERT OR REPLACE INTO meta VALUES('pause',?)", (value,))
+    assert pause.state(db) is not None and pause.blocks(db, "task") and pause.blocks(db, "action")
+    assert not pause.blocks(db, "lazy")
+    pause.state(db)
+    assert capsys.readouterr().err.count("malformed") == 1
+    code, text = run("status")
+    assert code == 0 and "malformed" in text and text.count("\n") == 1
+    pause.off(db, "cli")
+    assert pause.state(db) is None
