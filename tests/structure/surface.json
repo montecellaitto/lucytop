@@ -1196,6 +1196,7 @@
  "lucy_keys.py": [
   "CONFIRM_YES",
   "Confirm",
+  "DEFAULTS",
   "DESTRUCTIVE",
   "FKEYS",
   "FKEY_VERBS",
@@ -1207,9 +1208,11 @@
   "VIEWS",
   "answer",
   "check",
+  "dispatch",
   "guard",
   "lookup",
   "name",
+  "notice",
   "table"
  ],
  "lucy_help.py": [
