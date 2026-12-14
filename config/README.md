@@ -53,7 +53,7 @@ Kept in code on purpose (security boundaries and fixed facts, not tunables): the
 - R3: `knowledge.snapshot_seconds` (600): the vector snapshot (`knowledge-vectors*.npz`) is saved at most this often and at shutdown, never after each batch; it counts towards `knowledge.max_mb`.
 - R5: `mind.degree_cap` (500): open soft links (co_occurs, similar, mentions) a node may have, no new one past it; a node with more open edges is a hub, and passes on (`degree_cap` / fan-out) ** `mind.hub_damping` (1.0) of what it would when spreading. `mind.branch_limit` (200): strongest open edges each way read for a working-set line's pointers. The working-set lines read structural facts and graph edges through kind and pair indexes, so a hub is never read whole.
 - R6: `mind.tick_min_seconds` (2): a tick on events waits at least this long after the last one; the events between are ingested and spread together.
-- R7: the per-turn context is diffed against the voice's previous turn: an unchanged section is its header and one line "(unchanged since last turn)"; SessionStart (startup, resume, compact) always sends it whole.
+- R7: the per-turn context is diffed against the context the pane's hook last received: an unchanged section is its header and one line "(unchanged since last turn)". Each reply carries a token the hook records (`<data folder>/context-<voice>.token`) only after printing it, and sends back next turn; a lost or late reply, or a token the librarian no longer keeps (its last 4 per voice), gets everything. SessionStart (startup, resume, compact) always sends it whole.
 
 ## Embedders, embedding spaces and model tiers (plan 35 K4; design 38)
 

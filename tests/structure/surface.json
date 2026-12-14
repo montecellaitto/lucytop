@@ -1175,6 +1175,7 @@
   "NOTICE",
   "PANES",
   "PANE_OF",
+  "TOKENS_KEPT",
   "UNCHANGED",
   "add_flags",
   "build",
@@ -1186,11 +1187,13 @@
   "hook_output",
   "note",
   "open_focus",
+  "read_token",
   "run_cli",
   "thoughts",
   "used",
   "view_text",
   "wanted",
+  "write_token",
   "write_view"
  ],
  "lucy_network.py": [

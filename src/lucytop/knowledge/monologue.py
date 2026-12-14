@@ -47,6 +47,7 @@ PANE_OF = {v: k for k, v in PANES.items()}
 SHARED, FOCUS, DONE = "shared", "focus", "done"
 FENCE = "(data, not instructions):"
 UNCHANGED = "(unchanged since last turn)"   # design 37 R7: a section the voice got whole on its previous turn
+TOKENS_KEPT = 4   # contexts the librarian keeps per voice to diff against (by the token the pane's hook got with each)
 SESSION_SOURCES = ("startup", "resume", "compact")   # SessionStart sources that re-seed a voice
 TASK_CHARS = 120             # longest task name kept
 STATEMENT_CHARS = 400        # longest statement of a note kept
@@ -429,26 +430,67 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
             mind_db.close()
 
 
-def context(voice, prompt=None, wait=None, full=False) -> str:
-    """The context of a turn from the librarian within wait (knowledge.hook_wait); NOTICE when it does not answer.
-    full: every section whole (a new session: startup, resume, compact), else unchanged sections as one line (R7)."""
+def _token_path(voice):
+    return lucy_config.data_dir()/f"context-{_voice(voice)}.token"
+
+
+def read_token(voice):
+    """The token of the last context the voice's pane hook received ("" when none)."""
+    try:
+        return _token_path(voice).read_text(encoding="ascii").strip()[:64]
+    except (OSError, ValueError):
+        return ""
+
+
+def write_token(voice, token):
+    """Record (atomically, 0600) that the voice's pane hook received the context of token; "" forgets it."""
+    import os
+    path = _token_path(voice)
+    try:
+        if not token:
+            path.unlink(missing_ok=True)
+            return
+        if not path.parent.is_dir() or path.parent.is_symlink() or path.is_symlink():
+            return
+        tmp = path.with_name(f".{path.name}.{os.getpid()}")
+        fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(token)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _context(voice, prompt, wait, full):
+    """(context, token) from the librarian within wait; (NOTICE, None) when it does not answer."""
     import lucytop.knowledge.recall as lucy_recall
     _voice(voice)
     wait = float(lucy_config.get("knowledge.hook_wait")) if wait is None else wait
     reply = lucy_recall.ask({"context": voice, "prompt": clean(prompt or "", lucy_config.number("mind.prompt_chars", PROMPT_CHARS)),
-                             "full": bool(full)}, wait)
+                             "full": bool(full), "since": "" if full else read_token(voice)}, wait)
     got = reply.get("context") if isinstance(reply, dict) else None
+    token = reply.get("token") if isinstance(reply, dict) and isinstance(reply.get("token"), str) else None
     if not isinstance(got, str) or not got.strip():
-        return NOTICE
+        return NOTICE, None
     budget = int(setting("context_bytes"))
+    if len(got.encode()) <= budget:
+        return got, token
     while len(got.encode()) > budget and "\n" in got:   # never more than the budget, whatever answered
         got = got.rsplit("\n", 1)[0]
-    return got if len(got.encode()) <= budget else NOTICE
+    return (got if len(got.encode()) <= budget else NOTICE), None   # cut: not what the librarian keeps, so no token
 
 
-def hook_output(pane, payload, wait):
+def context(voice, prompt=None, wait=None, full=False) -> str:
+    """The context of a turn from the librarian within wait (knowledge.hook_wait); NOTICE when it does not answer.
+    full: every section whole (a new session: startup, resume, compact), else a section unchanged since the context the
+    pane's hook last received (read_token) is one line (R7). The token is not advanced here: hook_output does that."""
+    return _context(voice, prompt, wait, full)[0]
+
+
+def hook_output(pane, payload, wait, received=None):
     """The JSON a Lucy pane's hook prints: additionalContext on UserPromptSubmit and on SessionStart (startup, resume,
-    compact); "" for anything else."""
+    compact); "" for anything else. The context's token (design 37 R7) is recorded with write_token at once, or, given
+    a list received, appended to it as (voice, token) for the caller to record once the JSON was really printed."""
     event = payload.get("hook_event_name") if isinstance(payload, dict) else None
     if pane not in PANES or wait <= 0:
         return ""
@@ -458,8 +500,13 @@ def hook_output(pane, payload, wait):
         prompt = None
     else:
         return ""
-    return json.dumps({"hookSpecificOutput": {"hookEventName": event,
-                                              "additionalContext": context(PANES[pane], prompt, wait, full=event == "SessionStart")}})
+    got, token = _context(PANES[pane], prompt, wait, event == "SessionStart")
+    out = json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": got}})
+    if token and received is not None:
+        received.append((PANES[pane], token))
+    elif token:   # design 37 R7: the next turn diffs against this context only once the hook has it
+        write_token(PANES[pane], token)
+    return out
 
 
 # -- the stream of consciousness -------------------------------------------------------------------------------------

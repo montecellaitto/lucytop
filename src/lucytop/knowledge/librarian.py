@@ -121,7 +121,7 @@ class Librarian:
         self._db, self._sent, self._totals = None, float("-inf"), {}
         self.dreamer, self.finished, self._seamed = None, [], set()   # finished: file_summary runs waiting (paused)
         self.queue = []                   # the indexers waiting for a pass, the one in hand first (status: Control, --knowledge)
-        self.contexts = {}                # voice -> {section: text} its previous turn got (design 37 R7)
+        self.contexts = {}                # voice -> {token: {section: text}}, its last turns' contexts (design 37 R7)
         self.dirty, self.monotonic = set(), time.monotonic   # spaces whose engine changed since its snapshot was saved
         self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
 
@@ -407,15 +407,22 @@ class Librarian:
         if "context" in message:   # a voice's working memory for its turn (knowledge/monologue.py, plan 29 Task 11)
             import lucytop.knowledge.monologue as lucy_monologue
             prompt, refs, voice = message.get("prompt"), [], message["context"]
-            with self.touch_lock:   # design 37 R7: what this voice's previous turn got (a new session: everything)
-                previous = {} if message.get("full") is True else dict(self.contexts.get(voice, {}))
+            since = message.get("since")
+            with self.touch_lock:   # design 37 R7: the context the pane's hook last received, by its token (else everything)
+                kept = self.contexts.get(voice, {})
+                previous = dict(kept.get(since, {})) if isinstance(since, str) and message.get("full") is not True else {}
             got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs, previous=previous)
-            if voice in lucy_monologue.PANE_OF:
+            token = None
+            if voice in lucy_monologue.PANE_OF:   # the hook sends this token back only once it got this context
+                token = os.urandom(8).hex()
                 with self.touch_lock:
-                    self.contexts[voice] = previous
+                    kept = self.contexts.setdefault(voice, {})
+                    kept[token] = previous
+                    while len(kept) > lucy_monologue.TOKENS_KEPT:   # the oldest first (dicts keep insertion order)
+                        kept.pop(next(iter(kept)))
             if refs and self.mind is not None:   # what this turn uses of the voice's mind (mark_used on the mind loop)
                 self.mind.used(voice, refs)
-            return {"context": got}
+            return {"context": got, "token": token}
         touched = set()
         kinds = message.get("kinds")
         got = lucy_recall.answer(message, lucy_library.path(), self.embedder, self.engine, self.lock, touched, self.on_recall,
