@@ -87,7 +87,7 @@ def test_title_shows_other_voice_state(scratch_tmux):
         db.commit()
     assert column.title("control", t) == "Luke · advises (F9) ─ Lucy ●"     # a handoff waits for her
     with store.connect() as db:
-        db.execute("INSERT OR REPLACE INTO meta VALUES('handoff.delivered',?)", (str(i),))
+        db.execute("UPDATE handoffs SET state='delivered' WHERE id=?", (i,))
         db.commit()
     handoff.result(i, 1, "done", "ok", sender="C")
     assert column.title("home", t) == "Lucy · acts (F4) ─ Luke ●"            # a result waits for him

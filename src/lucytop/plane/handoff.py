@@ -2,14 +2,14 @@
 
 A plan is a Markdown file Luke writes under <data folder>/plans/<name>.md (a document, not a change: it needs no
 decision); its checklist lines (`- [ ]`, `- [x]`) are its steps. Luke hands work to Lucy with handoff(): a short brief
-(what, why, the plan, optionally a step) published on the bus as plan.handoff and journaled. deliver() types the
-oldest undelivered handoff into Lucy's pane, as one line plus Enter, only after the same pane checks Control's `?` uses
-(title, alive, launched as `--launch C`, Claude running, no question on screen); while F12 pauses the source handoff it
-holds them all. Lucy answers with result(), published as plan.result, which sets the step's state.
+(what, why, the plan, optionally a step) published on the bus as plan.handoff, journaled and queued (table handoffs,
+state pending; at most plans.max_held). Delivery has one path: Lucy's watcher (watch(), in her MCP server) calls
+deliver(), which claims one handoff atomically and types it into her pane as one line plus Enter, only on positive
+evidence that she is idle at an empty prompt (see deliver); while F12 pauses the source handoff it holds them all. Lucy answers with result(), published as plan.result, which sets the step's state.
 
 A handoff is information for Lucy, never the owner's approval: nothing here decides anything waiting on the owner,
 and the line typed into Lucy's pane says so. Everything Lucy then does still goes through drafts, Decisions and the
-light/heavy grades. Step states live in store meta `plan:<name>`; the delivery cursor in `handoff.delivered`."""
+light/heavy grades. Step states live in store meta `plan:<name>`; delivery states in the table handoffs."""
 import json
 import os
 import re
@@ -27,7 +27,6 @@ STEP = re.compile(r"^\s*[-*]\s+\[( |x|X)\]\s+(.*\S)")
 STATES = ("waiting", "handed", "running", "done", "failed")
 RESULT_STATES = ("running", "done", "failed")   # what Lucy reports
 LUCY_KEY, LUKE_KEY = "C", "CC"
-CURSOR = "handoff.delivered"
 
 
 def folder():
@@ -180,18 +179,39 @@ def handoff(what, why, plan, step=None, *, sender):
                                     refs={"pane": pane, "event": i, "plan": name})
             if n is not None:
                 _set_state(db, name, n, "handed")
+            _table(db)
+            db.execute("INSERT INTO handoffs(id, at, state) VALUES(?,?,'pending')", (i, time.time()))
+            _cap_queue(db)
     return i
 
 
-def _cursor(db):
-    got = lucy_store._get_meta(db, CURSOR)
-    return got if isinstance(got, int) else 0
+HANDOFFS = ("CREATE TABLE IF NOT EXISTS handoffs(id INTEGER PRIMARY KEY, at REAL, state TEXT, done_at REAL, note TEXT)")
+HANDOFF_STATES = ("pending", "delivering", "delivered", "typed", "expired")
+# pending: waits for Lucy to be idle; delivering: claimed by one deliver(); delivered: typed and submitted; typed: in
+# her input without Enter (the screen changed before the Enter: never retyped, never submitted by us); expired: dropped
+# from a full queue (plans.max_held).
+
+
+def _table(db):
+    db.execute(HANDOFFS)
+
+
+def _cap_queue(db):
+    """Keep at most plans.max_held pending handoffs: the oldest beyond it become expired, journaled."""
+    over = db.execute("SELECT id FROM handoffs WHERE state='pending' ORDER BY id DESC LIMIT -1 OFFSET ?",
+                      (_limit("max_held"),)).fetchall()
+    for (i,) in over:
+        db.execute("UPDATE handoffs SET state='expired', done_at=?, note='queue full' WHERE id=? AND state='pending'",
+                   (time.time(), i))
+        lucy_journal.record_now(db, "lucy-claude", "action", f"handoff #{i} expired: more than {_limit('max_held')} "
+                                "held for Lucy", refs={"event": i})
 
 
 def pending(db):
-    """plan.handoff events not yet delivered to Lucy, oldest first: [{id, at, payload}]."""
-    rows = db.execute("SELECT id, at, payload FROM events WHERE topic='plan.handoff' AND id>? ORDER BY id",
-                      (_cursor(db),)).fetchall()
+    """Handoffs waiting for Lucy (state pending), oldest first: [{id, at, payload}]."""
+    _table(db)
+    rows = db.execute("SELECT e.id, e.at, e.payload FROM handoffs h JOIN events e ON e.id=h.id WHERE h.state='pending' "
+                      "ORDER BY h.id").fetchall()
     out = []
     for i, at, payload in rows:
         try:
@@ -200,6 +220,12 @@ def pending(db):
             body = {}
         out.append({"id": i, "at": at, "payload": body if isinstance(body, dict) else {}})
     return out
+
+
+def state_of(db, i):
+    _table(db)
+    row = db.execute("SELECT state FROM handoffs WHERE id=?", (int(i),)).fetchone()
+    return row[0] if row else None
 
 
 def _one_line(text):
@@ -234,10 +260,14 @@ def voice_title(key):
 
 
 BUSY_SCREEN = re.compile(r"esc to interrupt", re.I)   # Claude Code's own line while a turn is running
+# Claude Code's input line with nothing typed in it: ">" alone, inside its box or between its rules. Anything after
+# the ">" (the owner's half-typed text, a placeholder) is not positive evidence of an empty input.
+EMPTY_PROMPT = re.compile(r"^\s*[│|]?\s*>\s*[│|]?\s*$")
+PROMPT_LINE = re.compile(r"^\s*[│|]?\s*>\s?(.*?)\s*[│|]?\s*$")
 
 
 class Busy(Exception):
-    """The voice is mid-turn (its turn is open in the journal, or its screen says it is working); nothing was typed."""
+    """The voice is not provably idle at an empty prompt; nothing was typed and the handoff is held."""
 
 
 def busy(db, key):
@@ -248,21 +278,47 @@ def busy(db, key):
                       (len(prefix), prefix)).fetchone() is not None
 
 
+def turn_ended(db, key):
+    """Positive journal evidence that the voice is between turns: it has had a turn, its newest one has ended (the Stop
+    hook after the last UserPromptSubmit) and none is open. None of its turns yet, or one still open: False."""
+    prefix = f"lucy-claude|{key}|"
+    row = db.execute("SELECT ended FROM episodes WHERE substr(id,1,?)=? ORDER BY started DESC LIMIT 1",
+                     (len(prefix), prefix)).fetchone()
+    return row is not None and row[0] is not None and not busy(db, key)
+
+
+def _last_end(db, key):
+    prefix = f"lucy-claude|{key}|"
+    return db.execute("SELECT MAX(ended) FROM episodes WHERE substr(id,1,?)=?", (len(prefix), prefix)).fetchone()[0] or 0
+
+
 def _screen(tmux, pane, wait):
+    """What the pane shows, from one capture: "question" (a question or permission marker), "busy" (a turn is
+    running), "idle" (Claude Code's input prompt recognised and empty), "typing:<text>" (the prompt with text in it),
+    else "unknown". Only "idle" lets anything be typed."""
     import lucytop.ui.control as lucy_control
     lines = [line for line in tmux("capture-pane", "-p", "-J", "-t", pane, timeout=wait).splitlines() if line.strip()]
     tail = lines[-lucy_control.QUESTION_LINES:]
     if any(lucy_control.QUESTION.search(line) for line in tail):
         return "question"
-    return "busy" if any(BUSY_SCREEN.search(line) for line in tail) else "idle"
+    if any(BUSY_SCREEN.search(line) for line in tail):
+        return "busy"
+    prompts = [line for line in tail if PROMPT_LINE.match(line) and ">" in line]
+    if not prompts:
+        return "unknown"
+    if EMPTY_PROMPT.match(prompts[-1]):
+        return "idle"
+    return "typing:" + PROMPT_LINE.match(prompts[-1]).group(1)
 
 
 def type_into(tmux, key, text, enter=False):
     """Type one line into a voice's pane (C Lucy, CC Luke), only after the pane checks Control's `?` uses: the pane from
     its session option, then one display-message: its @lucy_title, alive, started by `--launch <key>` exactly, running
-    Claude Code or its launcher, and no question in its last lines. LookupError (missing, retitled, dead), NotClaude,
-    Waiting; MaybeTyped when typing timed out (never retyped). enter=True submits it. Each call bounded by
-    collector.call_timeout. Returns "typed"."""
+    Claude Code or its launcher. LookupError (missing, retitled, dead), NotClaude. With enter=True (a handoff) the
+    screen must also show Claude Code's input prompt, empty, with no question or busy marker (Waiting for a question,
+    Busy otherwise: nothing typed), checked again immediately before typing; after typing, the prompt must show
+    exactly this text and nothing else changed, or no Enter is sent (MaybeTyped: the text stays, nothing cleared, never
+    retyped). Each call bounded by collector.call_timeout. Returns "typed"."""
     import lucytop.ui.control as lucy_control
     wait = float(lucy_config.get("collector.call_timeout"))
     pane = str(tmux("show-options", "-qv", "-t", "main", VOICES[key], timeout=wait) or "").strip()
@@ -280,30 +336,60 @@ def type_into(tmux, key, text, enter=False):
         raise LookupError(f"{voice_title(key)} is not open")
     if not lucy_control.runs_claude(command) or not re.search(rf"--launch {key}(?![\w-])", start):
         raise lucy_control.NotClaude(f"Claude Code is not running in {voice_title(key)}")
-    seen = _screen(tmux, pane, wait)
-    if seen == "question":
-        raise lucy_control.Waiting(f"{voice_title(key)} is waiting for an answer")
-    if seen == "busy" and enter:
-        raise Busy(f"{voice_title(key)} is working")
+    line = _one_line(text)
+    for _ in range(2):   # the evidence, then once more immediately before the keys go in
+        seen = _screen(tmux, pane, wait)
+        if seen == "question":
+            raise lucy_control.Waiting(f"{voice_title(key)} is waiting for an answer")
+        if enter and seen != "idle":
+            raise Busy(f"{voice_title(key)} is not idle at an empty prompt ({seen.split(':')[0]})")
+        if not enter:
+            break
     try:
-        tmux("send-keys", "-t", pane, "-l", _one_line(text), timeout=wait)
-        if enter:   # never an Enter onto a prompt that appeared meanwhile: look again first
-            if _screen(tmux, pane, wait) != "idle":
-                raise lucy_control.MaybeTyped(f"typed into {voice_title(key)} without Enter: it is no longer idle")
+        tmux("send-keys", "-t", pane, "-l", line, timeout=wait)
+        if enter:   # before the Enter: the prompt must hold exactly our line, and no marker may have appeared
+            seen = _screen(tmux, pane, wait)
+            got = seen[len("typing:"):] if seen.startswith("typing:") else None
+            if got is None or not line.startswith(got[:40]) or not got:
+                raise lucy_control.MaybeTyped(f"typed into {voice_title(key)} without Enter: the screen changed ({seen.split(':')[0]})")
             tmux("send-keys", "-t", pane, "Enter", timeout=wait)
     except (subprocess.TimeoutExpired, RuntimeError, OSError) as exc:
         raise lucy_control.MaybeTyped(f"may have been typed into {voice_title(key)}: {exc}") from None
     return "typed"
 
 
+def _claim(db, i):
+    """Take handoff #i for delivery: one atomic UPDATE pending -> delivering (BEGIN IMMEDIATE). True only for the one
+    caller that changed the row."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        got = db.execute("UPDATE handoffs SET state='delivering' WHERE id=? AND state='pending'", (i,)).rowcount
+        db.execute("COMMIT")
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    return got == 1
+
+
+def _settle(i, state, note):
+    with lucy_store.connect() as db:
+        with db:
+            db.execute("UPDATE handoffs SET state=?, done_at=?, note=? WHERE id=? AND state='delivering'",
+                       (state, time.time() if state != "pending" else None, note, i))
+            if state != "pending":
+                lucy_journal.record_now(db, "lucy-claude", "action", f"handoff #{i} {state} to Lucy ({note})",
+                                        refs={"pane": LUCY_KEY, "event": i})   # keyless: never opens her turn
+
+
 def deliver(tmux=None):
-    """Type the oldest undelivered handoff into Lucy's pane (type_into, with Enter: a handoff starts Lucy working, and
-    everything she does still goes through Decisions), only while she is provably idle at her prompt. "paused" while
-    F12 holds the source handoff (nothing typed; an unreadable pause flag counts as paused), "busy" while her turn is
-    open (journal) or her screen shows she is working (held; watch() delivers it when her turn ends), "none" when
-    nothing waits, "typed" when one went in. A pane that fails its checks raises and the handoff stays pending; a
-    typing timeout or a screen that stopped being idle before the Enter (MaybeTyped) counts as delivered, never
-    retyped."""
+    """Lucy's watcher's one step: type the oldest pending handoff into Lucy's pane with Enter, only on positive
+    evidence that she is idle: (a) the journal shows her last turn ended and none is open, and no handoff was delivered
+    since that turn ended (one handoff per prompt); (b) her screen shows Claude Code's input prompt, empty; (c) no
+    question, permission or busy marker; (b) and (c) again immediately before typing and before the Enter (type_into).
+    Returns "paused" (F12 holds the source handoff; an unreadable flag counts as paused), "none", "busy" (held),
+    "claimed" (another deliver took it), "typed", or "maybe typed" (in her input without Enter: never retyped). The
+    handoff is claimed atomically first (pending -> delivering), so two callers never type the same one; a refusal
+    puts it back to pending; a pane that fails its checks raises, also back to pending."""
     import lucytop.ui.control as lucy_control
     tmux = tmux or _tmux
     with lucy_store.connect() as db:
@@ -313,23 +399,29 @@ def deliver(tmux=None):
         except Exception:
             return "paused"
         waiting = pending(db)
-        if waiting and busy(db, LUCY_KEY):
+        if not waiting:
+            return "none"
+        _table(db)
+        last = db.execute("SELECT MAX(done_at) FROM handoffs WHERE state IN ('delivered','typed','delivering')").fetchone()[0]
+        if not turn_ended(db, LUCY_KEY) or (last is not None and last >= _last_end(db, LUCY_KEY)):
             return "busy"
-    if not waiting:
-        return "none"
-    event = waiting[0]
+        db.commit()
+        event = waiting[0]
+        if not _claim(db, event["id"]):
+            return "claimed"
     try:
         out = type_into(tmux, LUCY_KEY, message(event), enter=True)
     except Busy:
+        _settle(event["id"], "pending", None)
         return "busy"
-    except lucy_control.MaybeTyped:
-        out = "maybe typed"
-    with lucy_store.connect() as db:
-        with db:
-            db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (CURSOR, json.dumps(max(_cursor(db), event["id"]))))
-            lucy_journal.record_now(db, "lucy-claude", "action", f"handoff #{event['id']} delivered to Lucy ({out})",
-                                    refs={"pane": LUCY_KEY, "event": event["id"]})   # keyless: never opens her turn
-    return "typed" if out == "typed" else out
+    except lucy_control.MaybeTyped as exc:
+        _settle(event["id"], "typed", str(exc))
+        return "maybe typed"
+    except BaseException:
+        _settle(event["id"], "pending", None)
+        raise
+    _settle(event["id"], "delivered", out)
+    return "typed"
 
 
 def _lucy_turn_ended(event):
@@ -338,16 +430,16 @@ def _lucy_turn_ended(event):
 
 
 def watch(stop, tmux=None, subscribe=None):
-    """Deliver held handoffs as soon as they can go: once at start, then on each end of Lucy's turn (episode.ended for
-    her pane: the idle signal), pause.off and a new plan.handoff, from the bus (polling the outbox when no server
-    answers). Runs until stop is set; Lucy's MCP server runs it on a daemon thread for her pane's life. A pane that is
-    not ready leaves the handoff pending for the next signal."""
+    """The one delivery path: held handoffs go as soon as Lucy is idle, at most one per signal: once at start, then on
+    each end of her turn (episode.ended for her pane), pause.off and a new plan.handoff, from the bus (polling the
+    outbox when no server answers). Runs until stop is set; Lucy's MCP server runs it on a daemon thread for her
+    pane's life. A pane that is not ready leaves the handoff pending for the next signal."""
     import lucytop.plane.bus as lucy_bus
     subscribe = subscribe or lucy_bus.subscribe
 
     def attempt():
         try:
-            deliver(tmux)   # one per signal: she is busy after one, and the next goes when her turn ends
+            deliver(tmux)   # one per signal: one handoff per prompt
         except Exception:
             pass
     attempt()

@@ -1036,8 +1036,8 @@ def plan_save(name: str, text: str) -> str:
 
 
 def plan_handoff(what: str, why: str, plan: str, step: int | None = None) -> str:
-    """Hand work to Lucy: publishes plan.handoff (what, why, the plan's name, optionally a step) and types it into
-    Lucy's pane when it is ready (held while F12 pauses; otherwise it stays pending and goes with the next handoff).
+    """Hand work to Lucy: publishes plan.handoff (what, why, the plan's name, optionally a step) and queues it; Lucy's
+    watcher types it into her pane when she is idle at an empty prompt, one per prompt (held while F12 pauses).
     It is information for Lucy, never the owner's approval: anything needing the owner still goes to Decisions."""
     import lucytop.plane.handoff as lucy_handoff
     try:   # the sender is this server's own pane (LUCY_PANE, set at launch): only Luke's server may hand off
@@ -1046,13 +1046,8 @@ def plan_handoff(what: str, why: str, plan: str, step: int | None = None) -> str
         return f"Error: {exc}"
     except Exception as exc:
         return f"Error: {type(exc).__name__}: {exc}"
-    try:   # one at a time, oldest first, only while Lucy is idle; held ones go when her turn ends (her watcher)
-        out = lucy_handoff.deliver()
-        note = {"typed": "delivered to Lucy", "maybe typed": "delivered to Lucy", "paused": "held: paused (F12)",
-                "busy": "held: Lucy is working; it goes when her turn ends"}.get(out, "pending")
-    except Exception as exc:
-        note = f"pending (Lucy's pane: {exc})"
-    return f"OK: handoff #{i} published; {note}"
+    # One delivery path: Lucy's own watcher types it in when she is idle at an empty prompt (never from here).
+    return f"OK: handoff #{i} published; Lucy receives it when she is idle at her prompt (held while F12 pauses)"
 
 
 def plan_status(plan: str = "") -> str:

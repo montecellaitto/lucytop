@@ -26,7 +26,7 @@ class VoiceTmux:
         self.options = {option: "%7"}
         self.state = {"#{pane_dead}": dead, "#{pane_current_command}": command, "#{pane_start_command}": start,
                       "#{@lucy_title}": lucy_config.get("claude.lucy.title") if title is None else title}
-        self.screen, self.calls, self.timeouts = screen, [], []
+        self.screen, self.calls, self.timeouts, self.input = screen, [], [], ""
     def __call__(self, *args, timeout=None):
         self.calls.append(args)
         self.timeouts.append(timeout)
@@ -40,15 +40,33 @@ class VoiceTmux:
         if args[0] == "capture-pane":   # a list: one screen per capture, the last one repeating
             if isinstance(self.screen, list):
                 return self.screen.pop(0) if len(self.screen) > 1 else self.screen[0]
-            return self.screen
+            return self.screen.replace("│ > \n", f"│ > {self.input}\n", 1)   # what was typed shows in the prompt
+        if args[0] == "send-keys":
+            self.input = "" if args[-1] == "Enter" and "-l" not in args else self.input+args[-1]
         return ""
     def sends(self):
         return [a for a in self.calls if a[0] == "send-keys"]
 
 
+import lucytop.plane.journal as lucy_journal
+
+
+def lucy_turn(end=False):
+    """Lucy's hooks: a UserPromptSubmit (request, opens her turn) or a Stop (reply with end, closes it)."""
+    with store.connect() as db:
+        lucy_journal.record_now(db, "lucy-claude", "reply" if end else "request", "turn", key="C", end=end)
+        db.commit()
+
+
+def lucy_idle():
+    lucy_turn()
+    lucy_turn(end=True)
+
+
 @pytest.fixture
 def plan():
     handoff.save("tidy-logs", PLAN)
+    lucy_idle()   # Lucy has had a turn and it ended: the journal's positive evidence
     return "tidy-logs"
 
 
@@ -186,7 +204,7 @@ def test_plan_mcp_tools(plan, monkeypatch):
     assert lucy_mcp.plan_save("other", "- [ ] a\n").startswith("OK")
     assert lucy_mcp.plan_save("../x", "a").startswith("Error")
     out = lucy_mcp.plan_handoff("read the Logs pane", "noise", plan, 1)
-    assert out.startswith("OK") and "delivered" in out and tmux.sends()
+    assert out.startswith("OK") and tmux.calls == []          # one delivery path: Lucy's watcher, never inline
     (i, _), = events("plan.handoff")
     monkeypatch.setenv("LUCY_PANE", "C")    # Lucy's server
     assert lucy_mcp.plan_result(i, 1, "done", "fine").startswith("OK")
@@ -196,21 +214,13 @@ def test_plan_mcp_tools(plan, monkeypatch):
     monkeypatch.setenv("LUCY_PANE", "CC")
     assert lucy_mcp.plan_handoff("", "w", plan).startswith("Error")
     monkeypatch.setattr(handoff, "_tmux", VoiceTmux(dead="1"))
-    out = lucy_mcp.plan_handoff("again", "w", plan)   # Lucy's plan_result left her turn open: held, not typed
-    assert out.startswith("OK") and ("pending" in out or "held" in out)
+    out = lucy_mcp.plan_handoff("again", "w", plan)
+    assert out.startswith("OK")
 
 
 # Review fixes (set-v-review I-1, I-2, I-3) -----------------------------------------------------------------------
 
-import lucytop.plane.journal as lucy_journal
-
 SECRET = "ghp_" + "a"*36
-
-
-def lucy_turn(end=False):
-    with store.connect() as db:
-        lucy_journal.record_now(db, "lucy-claude", "reply" if end else "request", "turn", key="C", end=end)
-        db.commit()
 
 
 def test_busy_voice_receives_nothing_then_receives_once_idle(plan):
@@ -230,7 +240,7 @@ def test_busy_voice_receives_nothing_then_receives_once_idle(plan):
 def test_no_enter_onto_a_prompt_that_appeared(plan):
     """I-1: a permission prompt showing up after the text is typed gets no Enter; never retyped."""
     handoff.handoff("read the Logs pane", "noise", plan, sender="CC")
-    tmux = VoiceTmux(screen=["│ > \n", "Do you want to proceed?\n❯ 1. Yes\n  2. No"])
+    tmux = VoiceTmux(screen=["│ > \n", "│ > \n", "Do you want to proceed?\n❯ 1. Yes\n  2. No"])
     assert handoff.deliver(tmux) == "maybe typed"
     assert [a for a in tmux.sends() if a[-1] == "Enter"] == [] and len(tmux.sends()) == 1
     with store.connect() as db:
@@ -258,6 +268,7 @@ def test_watch_delivers_when_lucy_turn_ends_and_on_resume(plan):
         lucy_turn(end=True)
         yield {"topic": "episode.ended", "payload": {"id": "lucy-claude|C|1.0"}}     # her turn ended
         assert len(tmux.sends()) == 2
+        lucy_idle()                                                                   # that turn ran and ended
         with store.connect() as db:
             lucy_pause.on(db, "control")
         j = handoff.handoff("next", "w", plan, sender="CC")
@@ -316,3 +327,88 @@ def test_plan_save_refuses_secrets_and_reads_masked(plan):
     handoff.path("hand").write_text(f"- [ ] call the API with {SECRET}\n")    # written by hand, not by save()
     assert SECRET not in json.dumps(handoff.steps("hand"))
     assert SECRET not in lucy_mcp.plan_status("hand") and "call the API" in lucy_mcp.plan_status("hand")
+
+
+# Review round 2: one delivery path, an atomic claim, positive evidence of idle, a capped queue ---------------------
+
+def held(i):
+    with store.connect() as db:
+        return handoff.state_of(db, i)
+
+
+def test_two_concurrent_delivers_type_exactly_once(plan):
+    import threading
+    i = handoff.handoff("read the Logs pane", "noise", plan, sender="CC")
+    tmux, gate, outs = VoiceTmux(), threading.Barrier(4), []
+    def run():
+        gate.wait()
+        outs.append(handoff.deliver(tmux))
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert outs.count("typed") == 1 and len([a for a in tmux.sends() if "-l" in a]) == 1
+    assert held(i) == "delivered"
+    with store.connect() as db:
+        db.execute("INSERT INTO handoffs(id, at, state) VALUES(999999, 0, 'pending')")
+        db.commit()
+        assert handoff._claim(db, 999999) is True and handoff._claim(db, 999999) is False
+
+
+def test_owner_half_typed_input_holds(plan):
+    i = handoff.handoff("read the Logs pane", "noise", plan, sender="CC")
+    tmux = VoiceTmux(screen="╭─\n│ > restart the coll\n╰─\n  ? for shortcuts")
+    assert handoff.deliver(tmux) == "busy" and tmux.sends() == []
+    assert held(i) == "pending"
+
+
+def test_journal_lag_holds(tmp_path):
+    """No Stop yet after the last UserPromptSubmit (or no turn at all yet): held even on an idle-looking screen."""
+    handoff.save("p", "- [ ] one\n")
+    i = handoff.handoff("x", "w", "p", sender="CC")
+    tmux = VoiceTmux()
+    assert handoff.deliver(tmux) == "busy" and tmux.calls == []        # she has never had a turn: no evidence
+    lucy_turn()
+    assert handoff.deliver(tmux) == "busy" and tmux.calls == []        # her prompt went in; the Stop has not come
+    lucy_turn(end=True)
+    assert handoff.deliver(tmux) == "typed" and held(i) == "delivered"
+
+
+def test_unrecognised_screen_holds(plan):
+    i = handoff.handoff("read the Logs pane", "noise", plan, sender="CC")
+    for screen in ("", "Welcome to something else\nloading…", "$ \n", "│ Try \"fix the tests\"\n"):
+        tmux = VoiceTmux(screen=screen)
+        assert handoff.deliver(tmux) == "busy" and tmux.sends() == [], screen
+    assert held(i) == "pending"
+
+
+def test_screen_changes_just_before_typing_holds(plan):
+    i = handoff.handoff("read the Logs pane", "noise", plan, sender="CC")
+    tmux = VoiceTmux(screen=["╭─\n│ > \n╰─", "╭─\n│ > h\n╰─"])     # the owner starts typing between the two looks
+    assert handoff.deliver(tmux) == "busy" and tmux.sends() == []
+    assert held(i) == "pending"
+
+
+def test_normal_idle_prompt_delivered_once_one_per_prompt(plan):
+    i = handoff.handoff("one", "w", plan, sender="CC")
+    j = handoff.handoff("two", "w", plan, sender="CC")
+    tmux = VoiceTmux()
+    assert handoff.deliver(tmux) == "typed"
+    (typed, enter) = tmux.sends()
+    assert f"handoff #{i}" in typed[-1] and enter[-1] == "Enter"
+    assert handoff.deliver(tmux) == "busy" and len(tmux.sends()) == 2   # never two in one prompt: wait for her turn
+    lucy_idle()
+    assert handoff.deliver(tmux) == "typed" and f"handoff #{j}" in tmux.sends()[-2][-1]
+    assert handoff.deliver(tmux) == "none" and (held(i), held(j)) == ("delivered", "delivered")
+
+
+def test_held_queue_capped(plan, monkeypatch):
+    limit = handoff._limit
+    monkeypatch.setattr(handoff, "_limit", lambda key: 2 if key == "max_held" else limit(key))
+    ids = [handoff.handoff(f"n{k}", "w", plan, sender="CC") for k in range(3)]
+    assert [held(i) for i in ids] == ["expired", "pending", "pending"]
+    with store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM journal WHERE text LIKE ?", (f"handoff #{ids[0]} expired%",)).fetchone()[0] == 1
+        assert [e["id"] for e in handoff.pending(db)] == ids[1:]
+    assert lucy_config.get("plans.max_held") == 20

@@ -255,6 +255,7 @@ meta:                         # Meta Prompter drafts (<data folder>/drafts/): wh
 plans:                        # Luke's plans (<data folder>/plans/<name>.md) and the plan.handoff / plan.result between Luke and Lucy
   plan_bytes: 65536           # largest plan Luke may save, in bytes
   brief_chars: 1000           # longest what / why of a handoff and text of a result (longer is cut)
+  max_held: 20                # most handoffs waiting for Lucy; the oldest beyond it expire (journaled)
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at
