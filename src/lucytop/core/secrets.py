@@ -14,7 +14,9 @@ SECRET_RULES=(
     (re.compile(r"(?i)(?<![\w.-])([\w.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)[\w.-]*"
                 r"[\"']?\s*[:=]\s*)(?!\d+(?:[\s,;}\"']|$))"+_VALUE),
      lambda m: m.group(1)+(m.group(2)[0]+"[redacted]"+m.group(2)[0] if m.group(2)[0] in "\"'" else "[redacted]")),
-    (re.compile(r"(?i)\b(password|passwd|passphrase)(\s+)(?!\[redacted\])\S+"),r"\1\2[redacted]"),
+    # Prose: "password hunter2", "password is hunter2"; "the token is X". A closing quote or brace is never taken (JSON).
+    (re.compile(r"(?i)\b(password|passwd|passphrase)((?>(?:\s+(?:is|was|=|:))?)\s+)(?!\[redacted\])[^\s\"',;}]+"),r"\1\2[redacted]"),
+    (re.compile(r"(?i)\b(secret|token|api[_ -]?key)(\s+(?:is|was)\s+)(?!\[redacted\])[^\s\"',;}]+"),r"\1\2[redacted]"),
     # Credentials embedded in URLs.
     (re.compile(r"(?i)((?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^\s/:@]+:)[^\s/@]+@"),r"\1[redacted]@"),
     # Recognizable token shapes.

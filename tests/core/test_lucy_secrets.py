@@ -21,3 +21,27 @@ class SecretsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_prose_password_masked_and_json_kept():
+    import json
+    from lucytop.plane.store import mask_text
+    assert mask_text("my password is hunter2")[0] == "my password is [redacted]"
+    assert mask_text("passwd hunter2")[0] == "passwd [redacted]"
+    assert mask_text("password")[0] == "password"
+    assert mask_text("my password is [redacted]")[0] == "my password is [redacted]"
+    assert json.loads(mask_text(json.dumps({"q": "my password hunter2"}))[0])["q"] == "my password [redacted]"
+    got = json.loads(mask_text(json.dumps({"q": "password is hunter2"}))[0])["q"]
+    assert "hunter2" not in got and got == "password is [redacted]"
+    assert mask_text("the token is abc123")[0] == "the token is [redacted]"
+
+
+def test_masking_is_idempotent():
+    from lucytop.plane.store import mask_text
+    samples = ["my password is hunter2 ok", "passwd hunter2", "password: x", "the token is abc123", "api key was k9",
+               'password="x y"', "GITHUB_TOKEN=ghp_abcdefgh12345678", "Authorization: Bearer abc.def",
+               "postgres://u:pw@db:5432", "secret is swordfish; token was t", '{"q": "my password is hunter2"}',
+               "my password is", "password"]
+    for text in samples:
+        once = mask_text(text)[0]
+        assert mask_text(once)[0] == once, text

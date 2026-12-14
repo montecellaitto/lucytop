@@ -233,6 +233,38 @@ class NativeTerminalTests(unittest.TestCase):
             finally:
                 self._stop(proc,fd,mark)
 
+    @pytest.mark.real_tools("ps")
+    def test_masking_never_changes_routing_or_the_command_run(self):
+        """Masking is for stored, journaled and model-bound text only: lines that look like secrets route as typed and
+        run exactly as typed (the pty shows the unmasked output)."""
+        import os
+        import lucytop.core.secrets as secrets
+        import lucytop.plane.store as store
+        from lucytop.lazy.route import decide
+        lines=["echo the token is expired",'echo "the token is expired"',"export PASSWORD=x",'echo "P=$PASSWORD" my password is hunter2']
+        self.assertTrue(all(store.mask_text(line)[0]!=line for line in lines))   # each one would be masked if stored
+        routes=[decide(line,"builtin") for line in lines]
+        def boom(*a,**k):
+            raise AssertionError("routing must never mask")
+        with patch.object(secrets,"clean",boom),patch.object(store,"mask_text",boom),patch.object(store,"mask",boom):
+            self.assertEqual([decide(line,"builtin") for line in lines],routes)   # decided on the line as typed
+        self.assertEqual([r[0] for r in routes[1:]],["run","run","run"])
+        if not Path("/bin/zsh").exists():
+            self.skipTest("Requires zsh")
+        with tempfile.TemporaryDirectory() as tmp:
+            mark=os.urandom(8).hex()
+            proc,fd=self._relay(tmp,mark)
+            try:
+                self._until(fd,b"2004h")
+                os.write(fd,b'echo "the token is expired"\r')
+                self._until(fd,b"\r\nthe token is expired\r\n")
+                os.write(fd,b"export PASSWORD=x\r")
+                os.write(fd,b'echo "P=$PASSWORD" my password is hunter2\r')
+                self._until(fd,b"P=x my password is hunter2\r\n")
+                self.assertFalse((Path(tmp)/"called").exists())
+            finally:
+                self._stop(proc,fd,mark)
+
     @pytest.mark.real_tools("zsh")
     def test_first_word_is_the_whole_word(self):
         import re,shutil,subprocess

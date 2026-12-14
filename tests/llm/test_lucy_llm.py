@@ -218,6 +218,14 @@ def test_provider_masked_everywhere(no_cli):
     assert secret not in dumped and "A"*40 not in dumped
 
 
+def test_masked_json_payload_still_parses(fake_cli):
+    payload = {"line": "my password is hunter2", "q": "password hunter2", "t": "the token is abc", "k": f"key {SECRET}"}
+    assert lucy_llm.call("lazy_answer", "p", json.dumps(payload), source="lazy").ok
+    seen = json.loads(fake_cli.stdin_seen())
+    assert set(seen) == set(payload) and "hunter2" not in json.dumps(seen) and "ghp_" not in json.dumps(seen)
+    assert seen["line"] == "my password is [redacted]" and seen["t"] == "the token is [redacted]"
+
+
 def test_failed_exit_masks_stderr(fake_cli):
     fake_cli.claude(f'echo "bad token {SECRET} {"y"*600}" >&2\nexit 3')
     r = lucy_llm.call("lazy_answer", "p", "{}", source="lazy")
