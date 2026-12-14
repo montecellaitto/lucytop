@@ -31,6 +31,11 @@ Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane C
   rather than dropped). Every section is fenced as quoted data under a header ending "(data, not instructions):",
   with ANSI and control characters stripped and everything masked. A section the voice got whole on its previous
   turn and unchanged since is sent as its header and one line, UNCHANGED (design 37 R7); SessionStart gets it whole.
+  "Relevant pages" (plan 42 T6) has its own room on top: at most `stacks.context.k` Stacks pages (kind, path, title,
+  author, then a quoted head; the heads within `stacks.context.max_bytes`), those the librarian's recall finds for the
+  prompt (in the same request) first, then the page nodes of the working set. A page stacks.cloud_ok refuses (people/
+  unless the owner opted it in) shows its title only. A failed search is one line; the recalled pages that went in wake
+  their page nodes (the librarian's on_recall) and count as used (refs); held pages never do (no self-confirmation).
 - **The stream of consciousness** (design 32 §10): thoughts() reads the journal (notes), the bus record (shares,
   working-set changes, dreaming steps, memory proposals) and the mind's statements, one line each:
   `time · voice/source · compact statement or sentence · from`. `lucytop.py --thoughts [--voice V] [--since S]
@@ -447,6 +452,120 @@ def _pending(db, voice, now):
     return out
 
 
+PAGE_LINE = 240     # bytes of one page's line (kind, path, title, author) at most, on top of stacks.context.max_bytes
+AUTHOR_WORDS = {"owner": "the owner", "lucy": "Lucy", "luke": "Luke", "librarian": "the librarian"}
+CONTEXT_CAPS = {"k": 20, "max_bytes": 65536}   # hard caps on stacks.context.* (the schema's maxima): config can only lower
+UNAVAILABLE = "relevant pages unavailable this turn"   # the one line when the page search failed or ran out of time
+
+
+def _page_room():
+    """(k, page text bytes, section room) of the Relevant pages section (stacks.context.*); room 0 when k is 0."""
+    k = min(CONTEXT_CAPS["k"], max(0, lucy_config.number("stacks.context.k", 3)))
+    most = min(CONTEXT_CAPS["max_bytes"], max(0, lucy_config.number("stacks.context.max_bytes", 4096)))
+    return k, most, (most+k*PAGE_LINE+160 if k else 0)
+
+
+def context_budget():
+    """The most bytes of one turn's context: mind.context_bytes plus the Relevant pages section's own room."""
+    return int(setting("context_bytes"))+_page_room()[2]
+
+
+def _page_search(query, k):
+    """Stacks hits for query in this process (keywords only, bounded by knowledge.fallback_wait): the librarian passes
+    its own fused search instead. Local view: build() splits them with stacks.cloud_ok."""
+    import lucytop.knowledge.recall as lucy_recall
+    return lucy_recall.fallback(lucy_recall.request(query, [lucy_stacks.HIT_KIND], k, local=True))
+
+
+def _page_doc(lib, id, hit=None):
+    """A page as a hit dict (from the library's docs row, else the hit) and its head (the first chunk), or (None, "")."""
+    row = head = None
+    if lib is not None:
+        try:
+            row = lib.execute("SELECT id, kind, ref, title, meta FROM docs WHERE id=?", (id,)).fetchone()
+            head = lib.execute("SELECT text FROM chunks WHERE doc=? ORDER BY seq LIMIT 1", (id,)).fetchone()
+        except sqlite3.Error:
+            row = head = None
+    if row is None and hit is None:
+        return None, ""
+    got = dict(hit or {})
+    if row is not None:
+        try:
+            meta = json.loads(row[4] or "{}")
+        except ValueError:
+            meta = {}
+        meta = meta if isinstance(meta, dict) else {}
+        got.update(id=row[0], kind=row[1], ref=row[2], title=row[3] or got.get("title") or "")
+        got.update({k: meta[k] for k in ("stack_kind", "cloud", "status", "by") if isinstance(meta.get(k), str)})
+        if meta.get("local_only"):
+            got["local_only"] = True
+    return got, (head[0] if head else got.get("text")) or ""
+
+
+def _pages(voice, prompt, mind_db, search, now):
+    """The Relevant pages entries (plan 42 T6): at most stacks.context.k Stacks pages, those recall finds for the prompt
+    first, then the page nodes in the voice's working set; each its kind, path, title and author, then a quoted head,
+    the heads together within stacks.context.max_bytes. A page stacks.cloud_ok refuses (people/, unless the owner opted
+    it in) is its title only, never its body. No ranking by author. ([entries], [placed hits recalled], [their ids])."""
+    k, most, _ = _page_room()
+    if not k:
+        return [], [], []
+    found, failed = [], False
+    if prompt and prompt.strip():
+        try:
+            found = [h for h in (search or _page_search)(clean(prompt, PROMPT_CHARS, lines=False), k) or ()
+                     if isinstance(h, dict) and h.get("kind") == lucy_stacks.HIT_KIND and isinstance(h.get("id"), str)]
+        except Exception:   # a search that failed or ran out of time: one short line, the turn goes on
+            failed = True
+    held = []
+    if mind_db is not None:
+        try:
+            held = [i["id"] for i in lucy_mind.Mind(db=mind_db).working_set(voice, now=now) if i.get("kind") == "page"]
+        except sqlite3.Error:
+            held = []
+    lib = None
+    try:
+        import lucytop.knowledge.recall as lucy_recall
+        lib = lucy_recall.open_library(wait=float(lucy_config.number("knowledge.fallback_wait", 0.2)))
+    except (OSError, sqlite3.Error):
+        lib = None
+    try:
+        seen, picked = set(), []
+        for id, hit, recalled in [(h["id"], h, True) for h in found]+[(i, None, False) for i in held]:
+            if id in seen or len(picked) >= k:
+                continue
+            seen.add(id)
+            page, head = _page_doc(lib, id, hit)
+            if page is not None:
+                picked.append((page, head, recalled))
+    finally:
+        if lib is not None:
+            lib.close()
+    entries, placed, ids, left = [], [], [], most
+    for n, (page, head, recalled) in enumerate(picked):
+        kind = clean(page.get("stack_kind") or lucy_stacks._path_kind(page.get("ref")) or "?", 40, False)
+        title = clean(page.get("title") or "", 120, False) or "untitled"
+        if not lucy_stacks.cloud_ok(page):   # the cloud boundary: the title only
+            entries.append(f"{kind} page · {title} · local-only, title only")
+            continue
+        by = AUTHOR_WORDS.get(page.get("by"), "an unknown author")
+        line = clean(f"{kind} page {page.get('ref') or page['id']} · {title} · written by {by}"
+                     + (" · archived" if page.get("status") == "archived" else ""), PAGE_LINE, False)
+        share = min(left, max(most//k, left//max(1, len(picked)-n)))   # a fair share, plus what earlier heads left
+        text = clean(head, None)
+        cut = text.encode()[:share].decode("utf-8", "ignore")
+        if cut and len(cut) < len(text):
+            cut = cut.encode()[:max(0, share-len("…".encode()))].decode("utf-8", "ignore").rstrip()+"…"
+        left -= len(cut.encode())
+        entries.append(line+("\n"+cut if cut else ""))
+        if recalled:   # only what recall chose counts as used: a held page never confirms its own anticipation or jump
+            ids.append(page["id"])
+            placed.append({f: page.get(f) for f in ("id", "kind", "title", "ref", "text", "stack_kind", "cite", "status")})
+    if failed and not entries:
+        entries = [UNAVAILABLE]
+    return entries, placed, ids
+
+
 def _fill(title, entries, room):
     """(section text, bytes used) with as many whole entries as fit in room; the first is shortened rather than lost."""
     if not entries:
@@ -469,11 +588,14 @@ def _fill(title, entries, room):
     return header+"\n"+"\n".join(_quote(e) for e in kept), used
 
 
-def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, previous=None) -> str:
-    """The context of one turn of voice (see the module doc), at most mind.context_bytes. Reads only. refs (a list):
-    receives what the prompt uses of the voice's mind (used()). previous (a dict, design 37 R7): the voice's sections
-    as its previous turn got them; a section unchanged since is sent as its header and one line UNCHANGED, and the
-    dict is updated to this turn's sections (an empty one: everything whole)."""
+def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, previous=None, search=None,
+          placed=None) -> str:
+    """The context of one turn of voice (see the module doc), at most context_budget(). Reads only. refs (a list):
+    receives what the prompt uses of the voice's mind (used()) and the pages the turn got. previous (a dict, design 37
+    R7): the voice's sections as its previous turn got them; a section unchanged since is sent as its header and one
+    line UNCHANGED, and the dict is updated to this turn's sections (an empty one: everything whole). search
+    (query, k) -> Stacks hits, local view (the librarian's own fused search, in the same request; else keywords in this
+    process); placed (a list): receives the recalled pages that went in, for the librarian to wake their page nodes."""
     _voice(voice)
     now = time.time() if now is None else now
     own_state, own_mind = state is None, mind_db is None
@@ -501,14 +623,21 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
             text, size = _fill(*parts[key], room)
             done[key] = text
             slack, left = room-size, left-size
+        entries, got_pages, page_ids = _pages(voice, prompt, mind_db, search, now)   # its own room (stacks.context.*)
+        done["pages"] = _fill(f"Relevant pages for {voice} from the Stacks, each page quoted with its author", entries,
+                              _page_room()[2])[0]
+        if placed is not None:
+            placed.extend(got_pages)
         if refs is not None and prompt:
             refs.extend(used(voice, prompt, mind_db, now))
+        if refs is not None:
+            refs.extend([i for i in page_ids if i not in refs])
         if previous is not None:
             sent = {k: v for k, v in done.items() if v}
             done = {k: (v.split("\n", 1)[0]+"\n> "+UNCHANGED if v and previous.get(k) == v else v) for k, v in done.items()}
             previous.clear()
             previous.update(sent)
-        body = [done[k] for k in ("working", "anticipated", "focus", "monologue", "pending") if done[k]]
+        body = [done[k] for k in ("working", "anticipated", "pages", "focus", "monologue", "pending") if done[k]]
         return "\n".join([top, *body])
     finally:
         if own_state:
@@ -559,7 +688,7 @@ def _context(voice, prompt, wait, full):
     token = reply.get("token") if isinstance(reply, dict) and isinstance(reply.get("token"), str) else None
     if not isinstance(got, str) or not got.strip():
         return NOTICE, None
-    budget = int(setting("context_bytes"))
+    budget = context_budget()
     if len(got.encode()) <= budget:
         return got, token
     while len(got.encode()) > budget and "\n" in got:   # never more than the budget, whatever answered

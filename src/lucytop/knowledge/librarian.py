@@ -38,6 +38,7 @@ import lucytop.knowledge.engine as lucy_engine
 import lucytop.knowledge.library as lucy_library
 import lucytop.knowledge.recall as lucy_recall
 import lucytop.knowledge.spaces as lucy_spaces
+import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
@@ -412,6 +413,18 @@ class Librarian:
         return sorted(docs.items(), key=lambda d: -d[1])[:k]
 
     # -- recall ------------------------------------------------------------------------------------------------------
+    def page_search(self, query, k):
+        """Stacks pages for a turn's Relevant pages (knowledge/monologue.py build): this process's fused search within
+        knowledge.recall_deadline, local view (build splits it with stacks.cloud_ok: a refused page is its title only)."""
+        if not lucy_library.path().is_file():
+            return []   # no library yet: no pages, not a failure
+        got = lucy_recall.answer({"query": query, "kinds": [lucy_stacks.HIT_KIND], "k": k, "local": True},
+                                 lucy_library.path(), self.embedder, self.engine, self.lock,
+                                 spaces=self.recall_spaces([lucy_stacks.HIT_KIND]))
+        if "error" in got:
+            raise ValueError(got["error"])
+        return got.get("hits") or []
+
     def answer(self, message):
         if message.get("status") is True:
             return {"pid": os.getpid(), "model": getattr(self.embedder, "model", None), "keyword_only": self.engine is None,
@@ -428,7 +441,11 @@ class Librarian:
             with self.touch_lock:   # design 37 R7: the context the pane's hook last received, by its token (else everything)
                 kept = self.contexts.get(voice, {})
                 previous = dict(kept.get(since, {})) if isinstance(since, str) and message.get("full") is not True else {}
-            got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs, previous=previous)
+            placed = []   # plan 42 T6: the Relevant pages by this process's own search, no second round trip
+            got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs, previous=previous,
+                                       search=self.page_search, placed=placed)
+            if placed and self.on_recall is not None:   # the recalled pages that went in wake their page nodes
+                self.on_recall(voice, placed)
             token = None
             if voice in lucy_monologue.PANE_OF:   # the hook sends this token back only once it got this context
                 token = os.urandom(8).hex()
