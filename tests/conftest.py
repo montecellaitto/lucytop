@@ -435,6 +435,13 @@ def no_real_collector(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_task_child(request, monkeypatch):
+    """A collector of scope all/service starts the task runner as a child; never in a test unless it swaps in its own."""
+    import lucytop.plane.collector as lucy_collector
+    monkeypatch.setattr(lucy_collector, "supervise", lambda stop: None)
+
+
+@pytest.fixture(autouse=True)
 def no_real_service_changes(monkeypatch):
     """No test may load, unload or enable a real LaunchAgent/systemd unit (a default argument once bound the real
     subprocess.run past a test's patch). Read-only queries (launchctl print, systemctl is-active) still pass through."""

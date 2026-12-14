@@ -24,10 +24,11 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 
 import lucytop.core.config as lucy_config
+import lucytop.core.marks as lucy_marks
 import lucytop.core.secrets as lucy_secrets
 import lucytop.plane.store as store
 
-SCOPES = ("all", "service", "interactive")
+SCOPES = ("all", "service", "interactive", "tasks")
 
 
 def default_jobs(scope="all"):
@@ -54,6 +55,21 @@ def lock(scope):
         handle.close()
         return None
     return handle
+
+
+def _supervise(stop):
+    """The task runner child of a collector of scope all/service (plane/tasks.py Supervisor), stopped with stop; None
+    when tasks.enabled is false."""
+    if not lucy_config.get("tasks.enabled"):
+        return None
+    import lucytop.plane.service as lucy_service
+    import lucytop.plane.tasks as lucy_tasks
+    child = lucy_tasks.Supervisor(lucy_service.argv("tasks"), stop)
+    child.start()
+    return child
+
+
+SUPERVISE = supervise = _supervise   # tests swap supervise; SUPERVISE keeps the real one
 
 
 def _run(name, fn):
@@ -120,6 +136,7 @@ class Collector:
         # failing store never reads as "no viewer" (which made viewer collectors leave and respawn every 30 s).
         self.quiet_for, self.checked = 0.0, clock()
         self.last_beat = float("-inf")
+        self.marking = None   # the tmux marks refresh running on the pool, at most one
         self.reported = {}  # masked error text -> clock time last written to the log
         self.rollup = Rollup()
         self.rolled = set(lucy_config.get("history.rollup") or [])  # metric jobs whose rows become per-minute series
@@ -206,6 +223,10 @@ class Collector:
             self.last_beat = now
         if store.beat_and_refresh(db, self.host, os.getpid(), self.scope, beat):
             self.last.clear()
+        if beat and self.scope in ("all", "service") and (self.marking is None or self.marking.done()):
+            # the tmux marks follow time too (an action expiring soon) and a restarted tmux server: on the pool, at
+            # most one at a time, and only a call that changes them
+            self.marking = self.pool.submit(lucy_marks.refresh, None, True, store.path())
         watched = store.wanted(db, self.host, now)
         if watched:
             self.quiet_for = 0.0
@@ -274,7 +295,7 @@ class Collector:
         if not due and now >= self.last_check+float(lucy_config.get("store.check_seconds")):
             self.last_check = now
             over = store.used_bytes(db) > float(lucy_config.get("store.max_mb"))*store.MB
-            if self.full and (not over or not store.paused(db)):
+            if self.full and (not over or not store.is_full(db)):
                 # store.max_mb raised, or a Control pass made room: resume now; the pass started here refreshes the flag
                 self.full = False
                 print("collector: store back under its size budget, history and rollups resume", file=sys.stderr, flush=True)
@@ -305,13 +326,13 @@ class Collector:
             return
         got, was = task.result() or {}, self.full
         self.full = bool(got.get("full"))
-        paused = "nothing left to evict: history and rollups paused"
+        stopped = "nothing left to evict: history and rollups stopped (store full)"
         evicted = {**got.get("evicted", {}), **{f"lazy {k}": v["evicted"] for k, v in (got.get("lazy") or {}).items() if v.get("evicted")}}
         if evicted:
             print("collector: store over its size budget, evicted "+" · ".join(f"{t} {n}" for t, n in evicted.items())
-                  + (f"; {paused}" if self.full else ""), file=sys.stderr, flush=True)
+                  + (f"; {stopped}" if self.full else ""), file=sys.stderr, flush=True)
         elif self.full and not was:
-            print(f"collector: store over store.max_mb, {paused}", file=sys.stderr, flush=True)
+            print(f"collector: store over store.max_mb, {stopped}", file=sys.stderr, flush=True)
         if self.full:
             self.rollup.buckets.clear()
 
@@ -354,6 +375,8 @@ class Collector:
     def run(self, stop=None):
         stop = stop or threading.Event()
         server = self._bus()
+        done = threading.Event()   # set when this collector stops or leaves: its tasks child goes with it
+        child = supervise(done) if self.scope in ("all", "service") else None
         try:
             while not stop.is_set():
                 try:
@@ -365,6 +388,9 @@ class Collector:
                     break
                 stop.wait(.5)
         finally:
+            done.set()
+            if child is not None:
+                child.join(10)
             if server is not None:   # subscribers fall back to polling the events table
                 server.stop()
         self.close()
@@ -394,7 +420,7 @@ def collect_once(names, host=None, source="reader"):
         done = {n: f.result() for n, f in futures.items()}
     metric = set(lucy_config.get("collector.metric") or [])
     with store.connect() as db:
-        full = store.paused(db)   # over store.max_mb with nothing to evict: latest only, like the collector
+        full = store.is_full(db)   # over store.max_mb with nothing to evict: latest only, like the collector
         for n, (rows, error) in done.items():
             store.write(db, host, n, rows, wanted_jobs[n][1], error, source=source,
                         kind="metric" if n in metric else None if full else "state")
@@ -423,6 +449,13 @@ def main(argv, sleep=None, tries=None):
         waited += 1
         held = lock(args.scope)
     if held is None:
+        return 0
+    if args.scope == "tasks":
+        import lucytop.plane.tasks as lucy_tasks
+        try:
+            lucy_tasks.Runner(host).run(stop)
+        finally:
+            held.close()
         return 0
     migrate_settings()
     try:

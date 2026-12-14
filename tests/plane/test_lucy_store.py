@@ -632,12 +632,12 @@ class RetentionBudgetTests(unittest.TestCase):
         self.db.execute("INSERT INTO latest VALUES('h','j',?,?,?,NULL,NULL,'collector')", (now, now+30, json.dumps([["a", "y"*300000]])))
         self.db.commit()
         self.cfg(store__max_mb=0.1)
-        self.assertFalse(store.paused(self.db))
+        self.assertFalse(store.is_full(self.db))
         got = store.prune(self.db, now)
-        self.assertTrue(got["full"] and store.paused(self.db))
+        self.assertTrue(got["full"] and store.is_full(self.db))
         self.assertEqual(store.budget(self.db)["full"], True)
         self.cfg(store__max_mb=64)
-        self.assertFalse(store.prune(self.db, now)["full"] or store.paused(self.db))
+        self.assertFalse(store.prune(self.db, now)["full"] or store.is_full(self.db))
 
     def test_eviction_records_one_event(self):
         now = self.NOW

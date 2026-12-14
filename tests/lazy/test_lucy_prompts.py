@@ -14,9 +14,9 @@ import lucytop.lucy.log_summary as lucy_log_summary
 HASHES = {
     "agent": "ff680063df018c7666d8570b944d3e22b315fba90d2bcd39f93de7469678a77d",
     "intent": "9ab59c152bcfc34a82510ee20daea60b5924b6f45b4fdfbbc843764b6d4aba66",
-    "recipe": "3a0894944deef81d8ae2259f0c96d9d460f70204f1becb3ad392871d681453bc",
-    "sage": "2025267ed3c2675d81941df3298cf54acdb4afbbde247e7907c7c269f5a595b5",
-    "summary": "937b9e7c9cb38f5deba88ba7b4dbeab77e617f7b59fbde17bfcdbb5c53242de8",
+    "recipe": "fc28be510075d533536f836a4065e7e427ba6d0ddd3d6d0ba2a3a9679c53ca19",
+    "sage": "3eb9c3e644ffe582d7f0d6a75d171aa035596c4c8ef5e1d85894ebded89f2807",
+    "summary": "c1395254cd07fb385742178f83c8ebcb9082517b3ee2ae36c74e353bf394c68a",
 }
 
 

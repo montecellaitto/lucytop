@@ -5,6 +5,7 @@
   "DASHBOARD_TITLE",
   "LOGS_TITLE",
   "MAIN",
+  "MARKS",
   "NO_CLAUDE",
   "RAIL_TITLE",
   "RENAMED",
@@ -15,6 +16,7 @@
   "add_lazy",
   "bind_control",
   "bind_focus",
+  "bind_pause",
   "bottom_bar",
   "claude_command",
   "collect",
@@ -143,6 +145,10 @@
   "stat",
   "turns"
  ],
+ "lucy_marks.py": [
+  "refresh",
+  "refresh_soon"
+ ],
  "lucy_store.py": [
   "ExitRows",
   "FIELD_SEP",
@@ -168,7 +174,7 @@
   "mask_text",
   "open_db",
   "path",
-  "paused",
+  "is_full",
   "prune",
   "publish",
   "read",
@@ -327,6 +333,43 @@
   "record_decided",
   "reject",
   "start"
+ ],
+ "lucy_pause.py": [
+  "JOURNAL_SOURCE",
+  "MALFORMED",
+  "PAUSED_SOURCES",
+  "add_flags",
+  "blocks",
+  "off",
+  "on",
+  "run_cli",
+  "state",
+  "toggle",
+  "wanted"
+ ],
+ "lucy_tasks.py": [
+  "AFTER",
+  "ANSWERS",
+  "DESTINATIONS",
+  "FILE",
+  "LOST",
+  "NOT_COMMANDS",
+  "OPEN",
+  "Runner",
+  "SCHEMAS",
+  "STATES",
+  "Supervisor",
+  "TRIGGERS",
+  "TYPES",
+  "ask",
+  "cancel",
+  "definitions",
+  "problems",
+  "queue",
+  "result",
+  "runs",
+  "task_server",
+  "validate"
  ],
  "lucy_metrics.py": [
   "JOBS",
@@ -819,14 +862,21 @@
  "lucy_log_summary.py": [
   "Entry",
   "Folded",
+  "PAUSED",
   "PROMPT",
   "RAW_KEEP",
+  "RUNNER_OFF",
+  "STATES",
   "Summaries",
+  "TASK",
+  "ago",
   "attention",
+  "entries",
   "evidence_label",
   "field",
   "fold",
-  "fold_key"
+  "fold_key",
+  "overview_text"
  ],
  "lazy_terminal.py": [
   "BusyLine",
@@ -914,15 +964,18 @@
  "lazy_optimize.py": [
   "RECIPE",
   "SAGE",
+  "TASKS",
+  "accept",
   "active",
+  "build",
   "display",
   "evidence",
-  "generate",
   "lookup",
   "operate",
   "setup",
   "terms",
-  "validate"
+  "validate",
+  "wait"
  ],
  "lucy_install.py": [
   "CHANGED",
