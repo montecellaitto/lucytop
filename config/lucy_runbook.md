@@ -72,10 +72,14 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   c restore a checkpoint, each `⚠`). AI (3) also lists the model tiers. Settings (7): = set one value, e edit the whole file,
   u undo.
 - The Mind window (F10; also Knowledge's Mind window row, `--mind-window`; the owner's keys): in every pane z zooms it,
-  c closes it alone (F10 brings it back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: f focuses the
-  graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke). Thoughts:
-  / voice filter. Bus: / topic filter (fnmatch, e.g. `mind.*`; default `*`), ↑↓ select an event, Enter its full
-  masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
+  c closes it alone (F10 brings it back), Esc leaves the window (back to where you were, else Home; inside a detail or the graph it first steps back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: first what Lucy
+  and Luke think about (their working sets as short sentences, grouped Lucy / Luke / Shared), m the graph (leaf's
+  drawing, measured to fit the pane, else one line per statement), M every machine fact (m/M again or Esc: back); f
+  focuses the graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke).
+  Thoughts and Bus open as a chat (who said it, HH:MM, a sentence; one name per run, repeats × n), t the raw view.
+  Thoughts: / voice filter. Bus: one sentence per event (narratives `bus.<topic>`), coloured by kind, repeats `× n`;
+  routine collector readings hidden (`bus.default_filter`), * shows every event; / topic filter (fnmatch, e.g.
+  `mind.*`; default `*`), ↑↓ select a line, Enter its raw topic and masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
 - Clicks: a tile or a row selects it; a second click zooms the tile or opens the row; a section name opens it;
   the status line's `⚖ n` opens Decisions, `⏸ PAUSED` resumes (as F12), `Lucy …`/`Luke …` show that voice in the
   column; an AI column title swaps the voice; a click in any pane focuses it. The console's and the Mind window's
@@ -490,6 +494,19 @@ tunables, each step at most `selfmod.max_step` of a range fixed in code. Every c
 ## Learned recipes
 
 <!-- runbook_save adds and updates entries below this line. -->
+
+### Start, stop or restart a service (B16; the owner acts, voices only propose)
+- Never press `O`/`X`/`K` yourself: `dashboard_key` refuses them. Call `service_control(label, domain, action)`
+  instead. `domain` is `gui/<uid>` for the owner's agents or `system` for daemons, and `action` is start, stop or
+  restart. It files a Decision and runs nothing.
+- Refused at once: the never-touch list (launchd, WindowServer, loginwindow, securityd, opendirectoryd,
+  coreservicesd, mds and the like, LucyTop's own collector), another user's domain, or a state the action can't act
+  on (start on a running job: use restart).
+- After the owner approves in Decisions: the label is re-checked live. If it changed, the decision goes stale with
+  "Changed since last reading — refreshed". Otherwise a user agent's launchctl line runs, or a daemon's
+  `sudo launchctl …` line is typed into Lazy for the owner.
+- The owner's keys: Running → Services rows (F8 1), or the Users & services zoom (`n`/`b` selects). Then `O` start,
+  `X` stop or `E` restart, each ⚠. Watch `events("service.action")`.
 
 ### Open a terminal the commander can drive from F4
 Order: "open a new terminal / shell I can control from here". No LucyTop tool does this; use Bash + osascript (Terminal.app):

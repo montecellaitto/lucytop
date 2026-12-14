@@ -107,7 +107,7 @@ def test_grammar_meanings():
 
 def test_destructive_keys_confirm():
     assert keys.DESTRUCTIVE == frozenset({"approve", "always_allow", "reject", "run", "stop", "undo", "forget", "revert", "restore",
-                                          "terminate", "kill"})   # t / K: the Inspector's process signals (B12)
+                                          "terminate", "kill", "start_service", "stop_service", "restart_service"})   # t / K: the Inspector's process signals (B12)
     assert isinstance(keys.DESTRUCTIVE, frozenset)
     for scope in SCOPES:
         for key, verb in keys.table()[scope].items():

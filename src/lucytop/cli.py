@@ -1485,6 +1485,7 @@ def monitor(screen, args):
     due = 0
     message = ""
     pool = ThreadPoolExecutor(max_workers=1)
+    svc = None   # view 3's service control (B16, ui/services.py Panel): O start, X stop, E restart the selected row, ⚠
 
     def put(y, x, value, style=0):
         if 0 <= y < height and 0 <= x < width - 1:
@@ -1494,6 +1495,8 @@ def monitor(screen, args):
         os.write(1, b"\x1b[?1000h\x1b[?1006h")
         while True:
             now = time.monotonic()
+            if svc and svc.tick() and svc.pending is None:
+                due = 0   # an act finished: read the services again
             if pending and pending.done() and not paused:
                 cache[source] = (*pending.result(), time.strftime("%H:%M:%S"))
                 pending = None
@@ -1581,8 +1584,11 @@ def monitor(screen, args):
                     put(height-2,x,label,cyan | c.A_REVERSE)
                     buttons.append((height-2,x,x+len(label),action))
                     x+=len(label)+1
-            put(height-1,0,editor+"_" if editor is not None else message or
-                ("[ ] section  r refresh  / filter  b back" if view=="report" else "› click / Enter inspect PID   H tree   / filter   ↑↓ move   "+("Esc back" if embedded else "Q quit")),accent | c.A_REVERSE)
+            svc_line = svc.footer() if svc and (view=="services" or svc.confirm is not None) else ""
+            put(height-1,0,editor+"_" if editor is not None else svc_line or message or
+                ("[ ] section  r refresh  / filter  b back" if view=="report" else "› click / Enter inspect PID   H tree   / filter   ↑↓ move   "+
+                 ("O start · X stop · E restart (⚠)   " if view=="services" else "")+("Esc back" if embedded else "Q quit")),
+                (yellow if svc and svc.confirm is not None else accent) | c.A_REVERSE)
             screen.refresh()
             try:
                 key = read_key(screen)
@@ -1590,6 +1596,18 @@ def monitor(screen, args):
                     continue
             except c.error:
                 continue
+            if svc and svc.confirm is not None:   # the ⚠ takes the next key: y acts, any other key cancels
+                if key != c.KEY_RESIZE and not (isinstance(key, tuple) and key[1] in (64, 65)):
+                    svc.key(key if not isinstance(key, tuple) else "", ())
+                continue
+            if view == "services" and editor is None and isinstance(key, str) and selected:
+                import lucytop.ui.services as lucy_services
+                svc = svc or lucy_services.Panel(by="dashboard")
+                if lucy_services.keys.lookup("common", key) in lucy_services.SERVICE_VERBS:
+                    pid = int(selected[0]) if selected[0].isdigit() else None
+                    svc.key(key, (), entry=lucy_services.Entry(selected[3], lucy_services.user_domain(),
+                                                                "running" if pid else "loaded", pid))
+                    continue
             if confirm_quit and key != c.KEY_RESIZE:
                 confirm_quit = False
                 message = ""
@@ -1742,6 +1760,8 @@ def monitor(screen, args):
     finally:
         os.write(1, b"\x1b[?1006l\x1b[?1000l")
         pool.shutdown(wait=False)
+        if svc:
+            svc.close()
 
 
 def main(argv=None):

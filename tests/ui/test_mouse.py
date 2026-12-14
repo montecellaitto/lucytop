@@ -31,6 +31,7 @@ def build(kind):
                    **({"draw": False} if kind == "mind" else {}))
     feed.calls = calls
     if kind == "bus":
+        feed.all = True   # * every event: t.* is no routine reading, but not in bus.default_filter's kinds either
         mw.run(feed, threading.Event(), events_from(*(ev(i, f"t.{i}", {"n": i}) for i in range(1, 4))))
     else:
         feed.items.extend(f"line {i}" for i in range(100))
@@ -51,6 +52,10 @@ def restore(view, draw):
         view.key(curses.KEY_F1)
     if view.held:
         view.key(" ")
+    if getattr(view, "raw", False):        # t: the raw view, back to the chat
+        view.key("t")
+    if getattr(view, "all", True) is False:   # *: the bus as built (every event)
+        view.key("*")
     if getattr(view, "detail", None) is not None:
         view.key("\x1b")
     draw()
@@ -108,7 +113,7 @@ def test_click_map_every_region_acts(kind, tmp_path, monkeypatch):
     elif kind == "bus":
         first = next(a for *_, a in regions if a.startswith("row:"))
         view.key(at(view, first))
-        assert view.sel == view.visible()[int(first[4:])]["id"] and view.detail is None
+        assert view.sel == view.groups()[int(first[4:])]["id"] and view.detail is None
         view.key(at(view, first))   # the second click: Enter, the event's JSON
         assert view.detail is not None and "full JSON" in "\n".join(draw())
         view.key(at(view, "key:Esc"))
@@ -135,10 +140,11 @@ def test_wheel_scrolls_every_view(kind, monkeypatch):
         view, draw, _ = build(kind)
         if kind == "bus":
             mw.run(view, threading.Event(), events_from(*(ev(i, f"t.{i}", {}) for i in range(4, 60))))
-            pos = lambda: -(view.visible().index(next(e for e in view.visible() if e["id"] == view.sel))
-                            if view.sel is not None else len(view.visible()))
+            pos = lambda: -([g["id"] for g in view.groups()].index(view.sel) if view.sel is not None else len(view.groups()))
         else:
             pos = lambda: -view.offset
+            if kind == "mind":
+                view.key(curses.KEY_END)   # the Mind pane reads from the top: the wheel scrolls back up from the end
     draw()
     start = pos()
     view.key(("mouse", 65 if kind == "console" else 64, 30, 5))

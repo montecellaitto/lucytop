@@ -506,6 +506,10 @@ class Console:
                 return
         destructive = verb in keys.DESTRUCTIVE
         import lucytop.ui.sections as lucy_sections
+        refused = lucy_sections.refusal(sec, verb, key)   # refused before any ⚠ (service control's never-touch list)
+        if refused:
+            self.message = (refused, True)
+            return
         asks = destructive or lucy_sections.needs_confirm(sec, verb, key)   # a state-changing row act asks like a destructive verb
 
         def act(*_):

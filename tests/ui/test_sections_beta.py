@@ -51,6 +51,8 @@ def test_mind_row_reads_stage_4b(monkeypatch):
     seed()
     s = knowledge.Knowledge()
     body = text(s.lines(loaded(s), 200, None))
+    assert "ideas 1 open" not in body                                   # one line per row: Stage 4b is the Mind row's Enter
+    body = s.act("open", "mind").result().read_text()
     assert "ideas 1 open" in body and "reflections 2/20 today" in body and "labels 1/10 today" in body
     assert "anticipation 25%" in body and "norms 1" in body
     rows = s.rows(s.data)

@@ -1770,15 +1770,27 @@ test_mind::test_tick_rate_capped
 test_mind::test_tick_under_50ms_at_10k_nodes
 test_mind::test_used_jump_becomes_similar_edge
 test_mind::test_working_set_per_voice_differs
+test_mindwindow::test_bus_default_filter_and_errors
 test_mindwindow::test_bus_feed_enter_shows_json
 test_mindwindow::test_bus_feed_live_filter_and_mask
+test_mindwindow::test_bus_frames_do_no_work_between_events
+test_mindwindow::test_chat_and_raw_views[bus]
+test_mindwindow::test_chat_and_raw_views[thoughts]
 test_mindwindow::test_close_only_in_the_mind_window_never_the_leaf
+test_mindwindow::test_draw_graph_measures_before_showing
+test_mindwindow::test_esc_leaves_the_mind_window[Control-True-want2]
+test_mindwindow::test_esc_leaves_the_mind_window[Mind-False-want1]
+test_mindwindow::test_esc_leaves_the_mind_window[Mind-True-want0]
 test_mindwindow::test_event_bus_row_opens_live_feed
 test_mindwindow::test_knowledge_mind_window_row_opens_it
+test_mindwindow::test_labels_are_short
 test_mindwindow::test_mind_focus_ego_graph
+test_mindwindow::test_mind_pane_first_shows_what_they_think_about
+test_mindwindow::test_mind_pane_reads_from_the_top_and_redraws_on_resize
 test_mindwindow::test_mind_view_edge_styles
 test_mindwindow::test_mind_view_falls_back_to_adjacency
 test_mindwindow::test_mind_view_slice_and_subgraphs
+test_mindwindow::test_pane_fits_every_width_and_falls_back
 test_mindwindow::test_read_pane_mind_thoughts_bus
 test_model_actions::test_allowed_gains_exactly_models_load_unload
 test_model_actions::test_approved_pull_streams_progress
@@ -2011,6 +2023,47 @@ test_servers::test_ollama_load_unload_keep_alive
 test_servers::test_ollama_pull_streams_progress_and_stops
 test_servers::test_openai_compat_lists_only
 test_servers::test_replies_masked
+test_service_control::test_every_act_asks_first
+test_service_control::test_fixed_argv_and_never_touch_boundaries
+test_service_control::test_refused_and_nothing_runs[COM.APPLE.LOGINWINDOW-gui/501-restart-running-running-None-never-touch-view]
+test_service_control::test_refused_and_nothing_runs[COM.APPLE.LOGINWINDOW-gui/501-restart-running-running-None-never-touch-voice]
+test_service_control::test_refused_and_nothing_runs[com.apple.WindowServer-system-restart-running-running-None-never-touch-view]
+test_service_control::test_refused_and_nothing_runs[com.apple.WindowServer-system-restart-running-running-None-never-touch-voice]
+test_service_control::test_refused_and_nothing_runs[com.apple.metadata.mds.scan-system-stop-running-running-None-never-touch-view]
+test_service_control::test_refused_and_nothing_runs[com.apple.metadata.mds.scan-system-stop-running-running-None-never-touch-voice]
+test_service_control::test_refused_and_nothing_runs[com.apple.securityd-system-stop-running-running-None-never-touch-view]
+test_service_control::test_refused_and_nothing_runs[com.apple.securityd-system-stop-running-running-None-never-touch-voice]
+test_service_control::test_refused_and_nothing_runs[com.example.d-system-stop-running-absent-None-Changed since last reading-view]
+test_service_control::test_refused_and_nothing_runs[com.example.d-system-stop-running-absent-None-Changed since last reading-voice]
+test_service_control::test_refused_and_nothing_runs[com.example.nothere-system-start-absent-absent-None-no plist-view]
+test_service_control::test_refused_and_nothing_runs[com.example.nothere-system-start-absent-absent-None-no plist-voice]
+test_service_control::test_refused_and_nothing_runs[io.lucytop.collector-gui/501-restart-running-running-None-never-touch-view]
+test_service_control::test_refused_and_nothing_runs[io.lucytop.collector-gui/501-restart-running-running-None-never-touch-voice]
+test_service_control::test_refused_and_nothing_runs[io.lucytop.collector.test-gui/501-stop-running-running-None-never-touch-view]
+test_service_control::test_refused_and_nothing_runs[io.lucytop.collector.test-gui/501-stop-running-running-None-never-touch-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-restart-running-broken-None-could not re-check-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-restart-running-broken-None-could not re-check-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-restart-running-loaded-None-Changed since last reading-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-restart-running-loaded-None-Changed since last reading-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-missing-no plist-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-missing-no plist-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-other-label-does not name the label-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-other-label-does not name the label-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-shared-not owned by you alone-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-shared-not owned by you alone-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-symlink-not a regular file-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-symlink-not a regular file-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-running-None-Changed since last reading-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-running-None-Changed since last reading-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-running-running-None-cannot start-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-running-running-None-cannot start-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-stop-absent-absent-None-cannot stop-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-stop-absent-absent-None-cannot stop-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-stop-loaded-absent-None-Changed since last reading-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-stop-loaded-absent-None-Changed since last reading-voice]
+test_service_control::test_system_daemon_becomes_a_command_for_lazy
+test_service_control::test_user_agent_restart_stop_start
+test_service_control::test_voices_only_propose
 test_snapshot::test_snapshot_capped_per_day
 test_snapshot::test_snapshot_of_an_empty_mind_writes_nothing
 test_snapshot::test_snapshot_on_each_notable_reason

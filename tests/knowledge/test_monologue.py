@@ -324,14 +324,17 @@ def test_thoughts_cli_and_follow(state, capsys, monkeypatch):
     lucy_monologue.note("lucy", "first thought", db=state)
     args = parser.parse_args(["--thoughts", "--since", "10m"])
     assert lucy_monologue.wanted(args) and lucy_monologue.run_cli(args) == 0
-    assert "first thought" in capsys.readouterr().out
+    chat = capsys.readouterr().out
+    assert "first thought" in chat and chat.split()[0] == lucy_monologue.speaker("lucy")[0]   # B18: the chat by default
+    assert lucy_monologue.run_cli(parser.parse_args(["--thoughts", "--since", "10m", "--raw"])) == 0
+    assert capsys.readouterr().out.strip().endswith("first thought · monologue")              # --raw: as written
     stop, out, ready = threading.Event(), io.StringIO(), threading.Event()
-    gather = lucy_monologue._gather
+    gather = lucy_monologue._gather_items
 
     def gathered(*a, **k):   # follow has taken its "from now" cursors before its first gather
         ready.set()
         return gather(*a, **k)
-    monkeypatch.setattr(lucy_monologue, "_gather", gathered)
+    monkeypatch.setattr(lucy_monologue, "_gather_items", gathered)
     args = parser.parse_args(["--thoughts", "--follow", "--voice", "luke"])
     worker = threading.Thread(target=lucy_monologue.run_cli, args=(args, out, stop), daemon=True)
     worker.start()

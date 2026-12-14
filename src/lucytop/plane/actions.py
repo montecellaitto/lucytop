@@ -14,7 +14,7 @@ import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
-KINDS = ("draft", "tool", "model", "command", "rollback", "shortcut", "optimizer", "memory")
+KINDS = ("draft", "tool", "model", "command", "rollback", "shortcut", "optimizer", "memory", "service")   # service: B16 (ui/services.py)
 RISKS = ("safe", "spends", "deletes")
 OPEN = ("proposed", "approved", "running")
 STATES = OPEN+("rejected", "expired", "stale", "done", "failed", "unknown")
@@ -275,14 +275,15 @@ def counts(db, now) -> dict:
 
 
 VERBS = ("approve", "reject")
-AT_ONCE = ("draft", "optimizer", "command", "shortcut", "memory")   # carried out by the deciding door itself; tool/model by
+AT_ONCE = ("draft", "optimizer", "command", "shortcut", "memory", "service")   # carried out by the deciding door itself; tool/model by
 # the task runner
-OWNER = ("draft", "command", "optimizer", "shortcut", "memory")   # the owner's own act at an owner door: never paused (a draft
+OWNER = ("draft", "command", "optimizer", "shortcut", "memory", "service")   # the owner's own act at an owner door: never paused (a draft
 # or an optimizer proposal applies, a command goes to Lazy, a shortcut is stored, a model's memory proposal is written);
 # F12 pauses background AI work only
-LUCY_REFUSED = ("command", "memory", "model")   # approved only at the owner's own doors, never through Lucy's approve (lucy-prompt):
+LUCY_REFUSED = ("command", "memory", "model", "service")   # approved only at the owner's own doors, never through Lucy's approve (lucy-prompt):
 # a command runs on the machine; a memory's model-written text would enter every voice's context; a model action spends
-# the machine's memory or deletes (models/actions.py: Lucy files them, the owner decides)
+# the machine's memory or deletes (models/actions.py: Lucy files them, the owner decides); a service action starts, stops or
+# restarts a launchd service (B16, ui/services.py: a voice only proposes, the owner decides)
 WAITING = "paused (F12): waiting for resume"
 
 
@@ -314,6 +315,10 @@ def _carry(db, a):
             import lucytop.knowledge.memory as lucy_memory
             out = lucy_memory.carry(db, a.payload)
             note = out
+        elif a.kind == "service":   # a user agent: ui/services.py act() (live re-check, the fixed launchctl line, journal)
+            import lucytop.ui.services as lucy_services
+            out = lucy_services.carry(a.payload, "control")
+            note = out
         else:
             import lucytop.lucy.mcp as lucy_mcp
             out = lucy_mcp.lazy_put(_command_text(a))
@@ -340,6 +345,10 @@ def _check_for(db, a):
     if a.kind == "memory":
         import lucytop.knowledge.memory as lucy_memory
         return lambda x: lucy_memory.stale(db, x.payload)
+    if a.kind == "service" or (a.kind == "command" and "service" in a.payload):   # B16: never-touch list, live re-check
+        import lucytop.ui.services as lucy_services
+        return lambda x: ("arguments changed since approval" if x.args_hash != digest(x.payload) else
+                          lucy_services.stale(x.payload, x.kind))
     return None
 
 
@@ -401,7 +410,7 @@ def decide(db, id, verb, by) -> str:
                 pass
         return f"rejected #{id} {a.kind}: {a.title}"
     if a.kind in LUCY_REFUSED and by == "lucy-prompt":
-        raise ValueError("approve " + {"command": "commands", "memory": "memories", "model": "model actions"}[a.kind] + " in Lucy Control")
+        raise ValueError("approve " + {"command": "commands", "memory": "memories", "model": "model actions", "service": "service actions"}[a.kind] + " in Lucy Control")
     if a.kind in AT_ONCE:
         if a.kind not in OWNER and _blocked(db):
             raise ValueError(WAITING)
