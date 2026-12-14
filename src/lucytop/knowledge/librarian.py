@@ -58,6 +58,8 @@ FOCUS_CHUNK, FOCUS_CHUNKS = 1500, 8   # characters per chunk of a closed focus, 
 DREAM_SECONDS = 30.0            # between dream() calls while idle (dreaming itself checks the owner and the machine)
 CHECK_SECONDS, CHECK_FLOOR = 120, 30   # stacks.index.check_seconds default; never more often than the floor (in code)
 CHECK_BUDGET = 5.0              # seconds one stat-only check may walk the Stacks tree (then it stops: no pass asked)
+VOICE_SET_MAX = 50              # part_of hypotheses one set not the owner's resolves into, at most (one big voice set
+# can't crowd the mind); the owner's sets are bounded by the indexer's REFS_MAX only
 LINKS = "stacks.links"          # library meta: {doc id: fingerprint} of the docs whose references are in the mind
 ACCESS_PATH = "System Settings › Privacy & Security › Files and Folders"   # where the owner grants a refused folder
 LOAD = object()   # Librarian(embedder=LOAD): load the configured model at start
@@ -549,7 +551,9 @@ class Librarian:
             members = [] if meta.get("page_id") in cyclic else \
                 [t for t in dict.fromkeys(resolve(m) for m in meta.get("members") or [] if isinstance(m, str)) if t]
             owner = bool(meta.get("owner_set")) and meta.get("status") != "archived"
-            mark[id] = json.dumps([version, refs, members, owner])
+            members = members if owner else members[:VOICE_SET_MAX]
+            sets = [docs[t][3] for t in refs if isinstance(docs[t][4].get("members"), list)]   # a referenced set changed:
+            mark[id] = json.dumps([version, refs, members, owner, sets])   # re-assert this doc's mention of it too
             if seen.get(id) == mark[id]:
                 continue
             out.append({"id": id, "refs": refs, "members": members, "owner": owner,
@@ -557,6 +561,7 @@ class Librarian:
             for end in [id, *refs, *members]:
                 k, t, r = docs[end][:3]
                 nodes[end] = ("memory" if k == "memory" else "page", t if k != "memory" else None, r)
+        out.sort(key=lambda d: not d["members"])   # sets first: a member's own mention of its set is written after
         gone = [d for d in seen if d not in mark]
         if out or gone:
             for end, (k, t, r) in list(nodes.items()):

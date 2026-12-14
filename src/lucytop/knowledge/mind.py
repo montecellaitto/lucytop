@@ -54,6 +54,11 @@ from lucytop.lazy.baseline import private
 FILE = "mind.sqlite3"
 VOICES = ("lucy", "luke")
 PRUNABLE = "COALESCE(status, '') NOT IN ('hypothesis', 'retired')"   # pruning never deletes hypotheses: the cap retires them
+# An owner's set membership (plan 42 T4b, Mind.references): a soft `part_of` fact from the owner, open only while the
+# owner door's recorded members hash matches (links() turns it into a hypothesis, or closes it, when it no longer does).
+# Its weight fades like any soft edge's, but weight pruning never deletes it: the owner's set holds until the owner
+# changes it. Cheaper than re-asserting every membership on each links pass (no writes at all).
+OWNER_SET = "NOT (kind='mentions' AND rel='part_of' AND created_by='owner' AND status='fact' AND valid_to IS NULL)"
 SOFT = ("co_occurs", "similar", "mentions")   # soft statements: their weight fades (mind.edge_half_life_days) and they are pruned
 KINDS = ("entity", "episode", "memory", "concept", "idea", "page")   # page: a Stacks page (plan 42 T4a), stack:<path>
 FIXED = "stack:"   # the source of an owner fact from a Stacks page's fixed text (Mind.fixed): pinned, hard, never closed by
@@ -1204,31 +1209,29 @@ class Mind:
                 return None
             kind, label, ref = nodes[id]
             return self.node(id, kind, str(label or id)[:200], ref, now, **({"memory": ref} if kind == "memory" else {}))
-        with self.db:
+        with self.db:   # what a doc no longer lists is closed first, so a pair another doc still names is written anew
+            for doc in [*docs, *({"id": g} for g in gone)]:
+                src = mask(doc["id"])
+                keep = {(src, mask(t)) for t in doc.get("refs") or () if t in nodes} | \
+                    {(mask(m), src) for m in doc.get("members") or () if m in nodes}
+                for rowid, a, b in self.db.execute("SELECT rowid, src, dst FROM edges WHERE source=? AND kind='mentions' AND "
+                                                   "created_by IN ('librarian', 'owner') AND valid_to IS NULL", (src,)).fetchall():
+                    if (a, b) not in keep:
+                        self.db.execute("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (now, rowid))
             for doc in docs:
                 src = end(doc["id"])
                 if src is None:
                     continue
-                keep = set()
                 for target in doc.get("refs") or ():
                     dst = end(target)
                     if dst is not None and dst != src:
                         self.edge(src, dst, "mentions", src, now, created_by="librarian")
                         made += 1
-                        keep.add((src, dst))
                 for member in doc.get("members") or ():
                     one = end(member)
                     if one is not None and one != src:
                         made += 1
                         self._member(one, src, bool(doc.get("owner")), doc.get("conf"), now)
-                        keep.add((one, src))
-                for rowid, a, b in self.db.execute("SELECT rowid, src, dst FROM edges WHERE source=? AND kind='mentions' AND "
-                                                   "created_by IN ('librarian', 'owner') AND valid_to IS NULL", (src,)).fetchall():
-                    if (a, b) not in keep:
-                        self.db.execute("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (now, rowid))
-            for doc in gone:
-                self.db.execute("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE source=? AND kind='mentions' AND "
-                                "created_by IN ('librarian', 'owner') AND valid_to IS NULL", (now, mask(doc)))
         return made
 
     def _member(self, member, set_node, owner, conf, now):
@@ -1381,13 +1384,15 @@ class Mind:
         now = self.clock() if now is None else now
         soft = ",".join(f"'{k}'" for k in SOFT)
         weak = float(setting("prune_weight"))
-        dropped = self._batches(f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND mind_decay(weight, seen, ?)<? AND {PRUNABLE}",
+        dropped = self._batches(f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND mind_decay(weight, seen, ?)<? AND {PRUNABLE} "
+                                f"AND {OWNER_SET}",
                                 (now, weak))
         keep = self._exempt_nodes()
         dropped += self._batches(f"SELECT id FROM nodes WHERE json_extract(meta,'$.gone')<? AND {keep}",
                                  (now-86400*float(setting("gone_days")),), nodes=True, now=now)
         steps = ((f"SELECT rowid FROM edges WHERE valid_to IS NOT NULL AND {PRUNABLE} ORDER BY valid_to", (), False),
-                 (f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND {PRUNABLE} ORDER BY mind_decay(weight, seen, ?), seen", (now,), False),
+                 (f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND {PRUNABLE} AND {OWNER_SET} ORDER BY mind_decay(weight, "
+                  "seen, ?), seen", (now,), False),
                  (f"SELECT id FROM nodes WHERE kind='episode' AND json_extract(meta,'$.ended')<? AND {keep} ORDER BY last_seen",
                   (now-86400*float(setting("episode_days")),), True),
                  (f"SELECT id FROM nodes WHERE {keep} AND NOT (kind='entity' AND json_extract(meta,'$.gone') IS NULL AND "

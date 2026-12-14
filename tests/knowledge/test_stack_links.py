@@ -50,8 +50,8 @@ def open_edges(mind, rel):
 
 
 @pytest.mark.parametrize("case", ["page reference", "memory reference", "reference removed", "voice set", "owner set",
-                                  "cycle", "people", "like", "example_of"])
-def test_references_and_sets_into_the_mind(lib, case):
+                                  "voice set capped", "set drops member", "cycle", "people", "like", "example_of"])
+def test_references_and_sets_into_the_mind(lib, monkeypatch, case):
     """References become soft mention edges (source the doc, no link table); a set's members `part_of` statements, a
     hypothesis unless an owner door recorded the members (then a fact the chain operators use); a hand-made cycle gives
     none; a people/ page is never an end; `like` and `example_of` are always hypotheses."""
@@ -72,6 +72,9 @@ def test_references_and_sets_into_the_mind(lib, case):
         page("ideas", "shed", f"The shed is near [[stack:{target}|projects/barn]].")
     elif case == "memory reference":
         page("ideas", "shed", f"See [[memory:{mid}]].")
+    elif case == "set drops member":   # the member names its set too; the set later drops it
+        tools = page("sets", "tools", "Tool places", members=[f"stack:{target}"])
+        page("projects", "barn", f"The barn holds the tractor. [[stack:{tools}]]")
     elif case == "cycle":   # sets edited by hand (write() refuses a cycle): a ↔ b
         a, b = page("sets", "a", "set a"), page("sets", "b", "set b")
         root = lucy_stacks.folder()
@@ -79,7 +82,9 @@ def test_references_and_sets_into_the_mind(lib, case):
             path = root/"sets"/f"{name}.md"
             path.write_text(path.read_text().replace("---\n", f"---\nmembers: [set:{other}, stack:{target}]\n", 1))
     else:
-        page("sets", "tools", "Tool places", author="lucy" if case == "voice set" else "owner",
+        if case == "voice set capped":
+            monkeypatch.setattr(lucy_librarian, "VOICE_SET_MAX", 1)   # one big voice set can't crowd the mind
+        page("sets", "tools", "Tool places", author="owner" if case == "owner set" else "lucy",
              members=[f"stack:{target}", f"memory:{mid}"])
     index(lib, kdb)
     mind = lucy_mind.Mind(state=lib._state())
@@ -100,6 +105,16 @@ def test_references_and_sets_into_the_mind(lib, case):
         assert not mentions and not parts
     elif case == "cycle":
         assert not parts
+    elif case == "voice set capped":
+        assert parts == {("stack:projects/barn.md", "stack:sets/tools.md"): ("hypothesis", "librarian")}
+    elif case == "set drops member":
+        assert set(parts) == {("stack:projects/barn.md", "stack:sets/tools.md")} and not mentions
+        mind.close()
+        page("sets", "tools", "Tool places", members=None)
+        index(lib, kdb)   # the set changed: the member's own reference to it comes back as a mention
+        mind = lucy_mind.Mind(state=lib._state())
+        assert not open_edges(mind, "part_of") and set(open_edges(mind, "mentions")) == {
+            ("stack:projects/barn.md", "stack:sets/tools.md")}
     else:
         owner = case == "owner set"
         want = ("fact", "owner") if owner else ("hypothesis", "librarian")
@@ -110,12 +125,15 @@ def test_references_and_sets_into_the_mind(lib, case):
             assert facts.part_of("barn", "tools") is owner   # chains' part_of/any/all/count act on the owner's sets only
         finally:
             facts.close()
+        mind.prune(now=lib.clock()+10*365*86400)   # long faded: the owner's set holds, a voice's hypotheses are capped
+        assert set(open_edges(mind, "part_of")) == set(parts)
     assert all(k in lucy_mind.SOFT for (k,) in mind.db.execute("SELECT DISTINCT kind FROM edges WHERE source LIKE 'stack:%' "
                                                                "AND created_by IN ('librarian','owner') AND pinned=0"))
     mind.close()
 
 
-@pytest.mark.parametrize("case", ["reference", "set", "bounded", "people partner", "local memory member"])
+@pytest.mark.parametrize("case", ["reference", "set", "bounded", "tries", "expand one hop", "people partner",
+                                  "local memory member"])
 def test_recall_expands_one_hop_and_one_set_below_direct_hits(lib, settings, case):
     """Recall adds what its direct hits reference and a direct set's members, one hop and one set level, bounded by
     stacks.recall.link_max/set_max, each below every direct hit with `via`; a people/ partner or a local-only memory
@@ -129,12 +147,24 @@ def test_recall_expands_one_hop_and_one_set_below_direct_hits(lib, settings, cas
         mid = lucy_memory.remember("Ana keeps the spare key", source="stack:people/ana.md", db=lib._state())
     if case in ("set", "local memory member"):
         page("sets", "zqplaces", "zqplaces of the farm", members=[f"stack:{one}", f"memory:{mid}"])
+    elif case == "tries":   # unresolvable references first: past TRIES x (link_max + set_max) candidates it stops
+        bogus = " ".join(f"[[stack:nope-{i}]]" for i in range(lucy_recall.TRIES*(3+lucy_recall.SET_MAX)))
+        page("ideas", "zqplaces", f"zqplaces: {bogus} [[stack:{one}]]")
+    elif case == "expand one hop":   # a memory_links "link" hit is never a parent: its own reference stays out
+        far = lucy_memory.remember(f"zqfar [[stack:{two}]]", db=lib._state())
+        mid = lucy_memory.remember("zqplaces zqplaces the shed key", db=lib._state())
+        lucy_memory.link(mid, far, "about", db=lib._state())
     else:
         page("ideas", "zqplaces", f"zqplaces: [[stack:{one}]] and [[stack:{two}]] and [[memory:{mid}]]")
     index(lib, kdb)
     for local in (True, False):
-        hits = lucy_recall.search(kdb, "zqplaces", lib.embedder, lib.engine, k=1, lock=lib.lock, local=local)
+        hits = lucy_recall.search(kdb, "zqplaces", lib.embedder, lib.engine, k=1, lock=lib.lock, local=local,
+                                  expand=int(case == "expand one hop"))
         direct, extra = hits[0], hits[1:]
+        if case == "expand one hop":
+            assert direct["id"] == f"memory:{mid}" and [h["why"] for h in extra] == ["link"]
+            assert "stack:projects/mill.md" not in [h["id"] for h in hits]
+            continue
         assert direct["ref"].endswith("zqplaces.md") and all(h["score"] < direct["score"] for h in extra)
         assert all(h["via"] == direct["cite"] and h["why"] == ("set" if "set" in direct["ref"] else "link") for h in extra)
         got = [h["id"] for h in extra]
@@ -142,6 +172,9 @@ def test_recall_expands_one_hop_and_one_set_below_direct_hits(lib, settings, cas
             assert got == ["stack:projects/barn.md", "stack:projects/mill.md", f"memory:{mid}"]
         elif case == "bounded":
             assert got == ["stack:projects/barn.md"]
+        elif case == "tries":
+            assert got == []
+            assert lucy_recall._linked(kdb, [direct], by=float("-inf")) == []   # past the deadline: what it has
         elif case == "set":
             assert got == ["stack:projects/barn.md", f"memory:{mid}"]
         elif case == "people partner":

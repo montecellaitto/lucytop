@@ -484,12 +484,12 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
             ranked = again if again is not None else [(t, hit, why+SKIPPED) for t, hit, why in ranked]
         ranked = ranked[:k]
         hits = [_out(hit, total, why) for total, hit, why in ranked]
+        if expand:   # memory_links first: their "link" hits are never parents of _linked (one hop, never two)
+            hits = _expand(hits)
         try:
-            hits += _linked(db, hits, kinds, local)
+            hits += _linked(db, hits, kinds, local, by)
         except sqlite3.Error:   # interrupted at the deadline, or an older library: the direct hits alone
             pass
-        if expand:
-            hits = _expand(hits)
         if not local:
             hits = cloud_safe(hits)
     finally:
@@ -573,52 +573,65 @@ def _memories(keys):
 
 
 LINK_MAX, SET_MAX = 3, 5   # defaults of stacks.recall.link_max / set_max
+LINK_CAP, SET_CAP = 20, 50   # never more than these, whatever config says (the schema's maxima, in code)
+TRIES = 4                  # candidates looked at: at most TRIES x (link_max + set_max), then it stops
 LINK_SHARE = 0.5          # an expanded hit's score: this share of the lowest direct hit's, then less for each next one
 
 
-def _linked(db, hits, kinds=None, local=False):
+def _linked(db, hits, kinds=None, local=False, by=None):
     """One hop and one set level (plan 42 T4b): the docs the direct Stacks and memory hits reference ([[memory:<id>]],
     [[stack:<page id>]]; why "link") and the members of a direct set hit (why "set"), at most stacks.recall.link_max and
-    set_max, each once and never a direct hit again, each carrying `via` (the hit it came through) and scored below
-    every direct hit. References only: no similarity, no second hop, no nested set's members. Every one is checked as
-    any hit (stacks.cloud_ok: a people/ page or a local-only memory never reaches a cloud recall; hidden memories never
-    show; archived ones ranked down), and only a hit a cloud recall may see is expanded there."""
-    most = {"link": max(0, int(lucy_config.number("stacks.recall.link_max", LINK_MAX))),
-            "set": max(0, int(lucy_config.number("stacks.recall.set_max", SET_MAX)))}
-    parents = [h for h in hits if (h.get("kind") in (lucy_stacks.HIT_KIND, "memory")) and (local or not h.get("local_only"))]
+    set_max (capped in code by LINK_CAP/SET_CAP), each once and never a direct hit again, each carrying `via` (the hit
+    it came through) and scored below every direct hit. References only: no similarity, no second hop (a hit that came
+    by a link is never a parent), no nested set's members. Bounded: at most TRIES x (link_max + set_max) candidates,
+    read in one query per kind (pages, first chunks, memories), and by (a time on _clock): past it, what was found so
+    far. Every one is checked as any hit (stacks.cloud_ok: a people/ page or a local-only memory never reaches a cloud
+    recall; hidden memories never show; archived ones ranked down), and only a hit a cloud recall may see is expanded."""
+    most = {"link": max(0, min(LINK_CAP, int(lucy_config.number("stacks.recall.link_max", LINK_MAX)))),
+            "set": max(0, min(SET_CAP, int(lucy_config.number("stacks.recall.set_max", SET_MAX))))}
+    parents = [h for h in hits if h.get("kind") in (lucy_stacks.HIT_KIND, "memory") and h.get("why") not in ("link", "set")
+               and (local or not h.get("local_only"))]
     if not parents or not any(most.values()):
         return []
-    metas = {}
+    late = lambda: by is not None and _clock() > by
     ids = [h["id"] for h in parents]
-    for id, meta in db.execute(f"SELECT id, meta FROM docs WHERE id IN ({','.join('?'*len(ids))})", ids):
-        metas[id] = _meta(meta)
-    wanted, have = [], {h["id"] for h in hits}
+    metas = {id: _meta(meta) for id, meta in db.execute(f"SELECT id, meta FROM docs WHERE id IN ({','.join('?'*len(ids))})", ids)}
+    have, wanted, tries = {h["id"] for h in hits}, [], TRIES*(most["link"]+most["set"])
     for h in parents:
         meta = metas.get(h["id"]) or {}
         for why, names in (("link", meta.get("refs")), ("set", meta.get("members"))):
-            for name in names if isinstance(names, list) else []:
-                if isinstance(name, str) and ":" in name:
+            for name in (names if isinstance(names, list) and most[why] else [])[:tries]:
+                if isinstance(name, str) and ":" in name and len(wanted) < tries:
                     wanted.append((why, name, h))
-    pages = [n.split(":", 1)[1] for _, n, _ in wanted if not n.startswith(MEMORY)]
+    if not wanted or late():
+        return []
+    pages = list(dict.fromkeys(n.split(":", 1)[1] for _, n, _ in wanted if not n.startswith(MEMORY)))
     found = {}
-    for start in range(0, len(pages), 500):
-        part = pages[start:start+500]
+    if pages:
         for id, pid, status in db.execute(
                 "SELECT id, json_extract(meta,'$.page_id'), json_extract(meta,'$.status') FROM docs WHERE source='stacks' "
-                f"AND json_extract(meta,'$.page_id') IN ({','.join('?'*len(part))})", part):
+                f"AND json_extract(meta,'$.page_id') IN ({','.join('?'*len(pages))})", pages):
             if pid not in found or status != ARCHIVED:
                 found[pid] = id
+    docs = list(dict.fromkeys(d for d in (n if n.startswith(MEMORY) else found.get(n.split(":", 1)[1]) for _, n, _ in wanted)
+                              if d and d not in have))
+    if late():
+        return []
+    pagedocs = [d for d in docs if not d.startswith(MEMORY)]
+    first = dict(db.execute(f"SELECT doc, id FROM (SELECT doc, id, MIN(seq) FROM chunks WHERE doc IN "
+                            f"({','.join('?'*len(pagedocs))}) GROUP BY doc)", pagedocs).fetchall()) if pagedocs else {}
+    got = _chunks(db, list(first.values())) if first else {}
+    rows = {doc: got.get(cid) for doc, cid in first.items()}
+    rows.update(_memories([d for d in docs if d.startswith(MEMORY)]))
     lowest = min((float(h["score"]) for h in hits), default=1.0)
     picked, counts = [], {"link": 0, "set": 0}
     for why, name, parent in wanted:
+        if late():
+            break
         doc = name if name.startswith(MEMORY) else found.get(name.split(":", 1)[1])
         if doc is None or doc in have or counts[why] >= most[why]:
             continue
-        if doc.startswith(MEMORY):
-            row = _memories([doc]).get(doc)
-        else:
-            first = db.execute("SELECT id FROM chunks WHERE doc=? ORDER BY seq LIMIT 1", (doc,)).fetchone()
-            row = _chunks(db, [first[0]]).get(first[0]) if first else None
+        row = rows.get(doc)
         if row is None or row.get("hidden") or row.get("archived") or (kinds and row["kind"] not in kinds) or (
                 not local and (row.get("local_only") or not lucy_stacks.cloud_ok(row))):
             continue
