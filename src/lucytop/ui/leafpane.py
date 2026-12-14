@@ -32,9 +32,10 @@ def _wait():
 
 
 def command(path, which=shutil.which):
-    """The pane's command for a document: leaf --watch, else less -R (view only)."""
+    """The pane's command for a document: leaf --watch, else less with ui.leaf.less (view only; its prompt never shows
+    the file's path or "(END)", B34)."""
     leaf = which("leaf")
-    return [leaf, "--watch", str(path)] if leaf else ["less", "-R", str(path)]
+    return [leaf, "--watch", str(path)] if leaf else ["less", *[str(o) for o in lucy_config.get("ui.leaf.less")], str(path)]
 
 
 def edit_command(path, which=shutil.which, env=None):

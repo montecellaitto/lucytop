@@ -10,5 +10,5 @@
  8  │
     │
     │
-    │
+ Enter shows a plain summary in the leaf (agai…
  Enter  open   Esc  back   F1  help

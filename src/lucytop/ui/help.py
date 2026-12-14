@@ -1,7 +1,7 @@
 """F1 help: the key grammar (core/keys.py, ui.keys) for one scope, as plain lines the view draws in its own colours."""
 import lucytop.core.config as lucy_config
 import lucytop.core.keys as keys
-from lucytop.core.text import fit
+from lucytop.core.text import fit, wrap
 
 TITLES = {"common": "every view", "home": "Home", "control": "Lucy Control", "fkeys": "F-keys"}
 
@@ -35,7 +35,25 @@ def _block(entries, width):
         half = (len(cells)+1)//2
         left, right = cells[:half], cells[half:]
         return [fit((a.ljust(cell)+"   "+(right[i] if i < len(right) else "")).rstrip(), width) for i, a in enumerate(left)]
-    return [fit(c, width) for c in cells]
+    keyw += 2   # one column: a long meaning wraps under itself, never cut (B34)
+    return [line for k, m in entries for line in _hang(k.ljust(keyw-2)+"  ", m, width)]
+
+
+def _hang(head, text, width):
+    """head then text wrapped to width, the following lines indented under the text."""
+    room = max(8, width-len(head))
+    parts = wrap(text, room)
+    return [fit(head+parts[0], width)]+[fit(" "*len(head)+p, width) for p in parts[1:]]
+
+
+def empty(name, default):
+    """A list's empty state (B5, ui.empty.<name>: what will appear there and how), indented as a dim row; default when
+    an older config lacks it."""
+    try:
+        text = (lucy_config.get("ui.empty") or {}).get(name) or default
+    except Exception:
+        text = default
+    return "  "+str(text)
 
 
 def lines(scope, width):
@@ -48,13 +66,13 @@ def lines(scope, width):
     out += _block(_entries(binds, keys.VERBS), width)
     out += ["", fit("F-keys", width)] + _block(_entries(table["fkeys"], keys.FKEY_VERBS), width)
     try:   # a view's own lines (ui.home.help); a missing config never breaks help
-        extra = lucy_config.get(f"ui.{scope}.help") if scope == "home" else None
+        extra = lucy_config.get({"home": "ui.home.help", "control": "ui.console.help"}[scope]) if scope in ("home", "control") else None
     except Exception:
         extra = None
-    out += ([""]+[fit(str(t), width) for t in extra] if extra else [])
+    out += ([""]+[p for t in extra for p in wrap(str(t), width)] if extra else [])   # wrapped, never cut (B34)
     try:   # never worded like a pending ⚠ question (beta B21); a missing config never breaks help
         note = str(lucy_config.get("ui.help_note"))
     except Exception:
         note = ""
-    out += ["", fit(note, width)] if note else []
+    out += [""]+wrap(note, width) if note else []
     return out

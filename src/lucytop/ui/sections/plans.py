@@ -3,6 +3,7 @@ design docs and plans (docs/design/*Plan*). A Luke plan's document is its live p
 design doc's is the file itself."""
 from pathlib import Path
 
+import lucytop.ui.help as lucy_help
 import lucytop.ui.sources as sources
 
 
@@ -36,7 +37,7 @@ class Plans(sources.Base):
                 tail = f"  {steps_text(p['steps'])}" if kind == "luke" else ""
                 out.append(sources.pick(f"{p['name']}{tail}", str(p["path"]) == sel, w))
             if not found:
-                out.append(("  (none yet)", "dim"))
+                out.append((lucy_help.empty("plans_"+kind, "(none yet)"), "dim"))
         return out
 
     def doc(self, key):

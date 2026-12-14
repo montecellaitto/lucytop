@@ -167,8 +167,142 @@ sources:
   norm.change:             # {job, label, per_day}: one per label, the most frequent first
     prose: true
     say: "${job} · ${label}: changes about ${per_day} times per day."
+  # A decision's "What:" line (ui/sections/decisions.py summary, B27): one record per action {id, kind, title, risk,
+  # source, payload, args (payload.args as "name value" words), new (a draft's short new text)}; decision.<kind> by the action's kind, else `decision`. prose: plain sentences; a line is kept only
+  # when every path finds something.
+  decision:
+    prose: true
+    say: "${title}"
+  decision.draft:          # payload {draft, kind, target}; new: the draft's text when short and one line
+    prose: true
+    say: ["Change the ${payload.kind} ${payload.target}.", "New value: ${new}."]
+  decision.tool:           # payload {tool, args, why, run}
+    prose: true
+    say: ["Run the tool ${payload.tool} once.", "With: ${args}."]
+  decision.command:        # payload {tool, args, ...} (a task's command tool) or {command, service} (a system daemon)
+    prose: true
+    say: ["Put this command into Lazy for you to run: ${payload.command}", "Run the command tool ${payload.tool} with: ${args}."]
+  decision.memory:         # payload {op, text, form, links, sources}
+    prose: true
+    say: "Remember: ${payload.text}"
+  decision.shortcut:       # payload {name, chain, why, base}
+    prose: true
+    say: "Store the shortcut ${payload.name}."
   # An automatic memory (knowledge/memory.py auto_write: small or highly unique, kept with no Decision): its journal
   # line, its thought (--thoughts) and its mention in the brief. prose: true: a plain sentence, never read as a statement.
   memory.auto:             # {id, text, why}: why is small or unique
     prose: true
     say: "remembered: ${text} (${why}, ${id})"
+  # The Bus pane (Mind window, ui/mindwindow.py BusFeed; owner: "its not readable"): one plain sentence per event. The
+  # source is bus.<topic>, else its shorter prefixes (bus.task.finished, bus.task, bus), the first template whose
+  # ${path}s all find something wins. A record is the event's payload fields (empty ones left out) plus topic, source
+  # (who published it; the chat shows it as the speaker, so a sentence need not repeat it), last (the topic's last part: state.changed.cpu -> cpu) and payload (the payload, short).
+  # prose: true: plain sentences, never statements; masked and capped like every narration.
+  bus.state.changed:
+    prose: true
+    say: "${last} reading changed (${count} rows)"
+  bus.summary.built:
+    prose: true
+    say: ["state summary rebuilt (${sections} sections)", "state summary rebuilt"]
+  bus.summary.spec:
+    prose: true
+    say: "the state summary's spec changed"
+  bus.logs.batch:
+    prose: true
+    say: "new system log lines for the log summary"
+  bus.store.evicted:
+    prose: true
+    say: ["store trimmed: ${rows} old rows evicted (${used_mb} MB used)", "store trimmed"]
+  bus.journal:
+    prose: true
+    say: ["${source} journaled a ${kind}", "${source} journaled an entry"]
+  bus.episode.ended:
+    prose: true
+    say: ["${source} episode ended (${entries} entries)", "${source} episode ended"]
+  bus.knowledge.progress:
+    prose: true
+    say: ["indexing ${indexer}: ${done} of ${total}", "the librarian made progress"]
+  bus.knowledge.reindex:
+    prose: true
+    say: ["re-check of ${name} asked", "re-check of every indexer asked"]
+  bus.knowledge.summary_wanted:
+    prose: true
+    say: "a file summary is wanted"
+  bus.settings.changed:
+    prose: true
+    say: ["setting ${key} changed", "settings changed"]
+  bus.draft:
+    prose: true
+    say: ["draft ${last}: ${kind} ${target}", "draft ${last}"]
+  bus.action:
+    prose: true
+    say: ["Decision #${id} ${last}: ${title}", "Decision #${id} ${last}"]
+  bus.task.started:
+    prose: true
+    say: "${name} started"
+  bus.task.waiting:
+    prose: true
+    say: ["${name} waits on Decision #${action}", "${name} waits"]
+  bus.task.finished:
+    prose: true
+    say: ["${name} ${state} (${why})", "${name} ${state}"]
+  bus.llm.call:
+    prose: true
+    say: ["${profile} asked ${provider} ${model}: ${outcome} in ${ms} ms", "${profile} asked ${provider}: ${outcome}"]
+  bus.pause.on:
+    prose: true
+    say: ["everything paused by ${by}", "everything paused"]
+  bus.pause.off:
+    prose: true
+    say: ["resumed by ${by}", "resumed"]
+  bus.plan.handoff:
+    prose: true
+    say: ["${source} hands off ${plan} step ${step}: ${what}", "${source} hands off a plan step"]
+  bus.plan.result:
+    prose: true
+    say: ["${source} reports on ${plan} step ${step}", "${source} reports on a plan step"]
+  bus.chain.saved:
+    prose: true
+    say: ["shortcut ${name} saved", "a shortcut was saved"]
+  bus.init.run:
+    prose: true
+    say: ["initialization ${name} asked by ${by}", "initialization asked"]
+  bus.models.pull:
+    prose: true
+    say: ["pulling ${model} on ${server}: ${fraction} done", "pulling a model"]
+  bus.memory.auto:
+    prose: true
+    say: ["remembered: ${text}", "remembered something"]
+  bus.memory.novel:
+    prose: true
+    say: ["new to remember? ${text}", "something new to remember"]
+  bus.mind.working_set:
+    prose: true
+    say: ["now thinking about ${entered}", "let go of ${left}", "working set moved"]
+  bus.mind.share:
+    prose: true
+    say: ["shares ${nodes} with ${to}: ${reason}", "shares with ${to}"]
+  bus.mind.focus:
+    prose: true
+    say: ["focus on ${focus}", "focus cleared: the working set"]
+  bus.mind.monologue:
+    prose: true
+    say: ["${text}", "noted something"]
+  bus.focus:
+    prose: true
+    say: ["on the task: ${text}", "noted on the task"]
+  bus.dream.state:
+    prose: true
+    say: ["dreaming ${state} (${why})", "dreaming ${state}"]
+  bus.dream.step:
+    prose: true
+    say: ["dreaming step ${name}: ${result}", "dreaming step ${name}"]
+  bus.selfmod:
+    prose: true
+    say: ["self-modification ${last}: ${name}", "self-modification ${last}"]
+  bus.bus.gap:
+    prose: true
+    say: "some events were missed (older than the bus keeps)"
+  bus:
+    prose: true
+    say: ["${topic}: ${payload}", "${topic}"]

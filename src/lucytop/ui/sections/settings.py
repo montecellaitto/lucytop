@@ -1,5 +1,6 @@
 """Section 7, Settings (design 28 §2.2): today's Settings list, the fallback for everything. = quick-edits one value and
-u undoes the last change, both through lucy_settings; / finds; Enter shows the setting's whole file and e edits a copy
+u undoes the last change, both through lucy_settings; / finds; each row says what the setting is, its unit and range
+(B29); Enter shows the setting (its whole value, a regex or JSON too) above its whole file and e edits a copy
 the leaf pane saves through lucy_settings.set_file. Rows are setting keys (<file>:<dotted path>)."""
 from string import Template
 
@@ -76,7 +77,7 @@ class Settings(sources.Base):
                                 control.restart_now, target)
         if verb == "open":
             name = e["file"]
-            return self.show(key, lambda: f"# {name}\n\nView only · e edits\n\n"+control.fenced("yaml", lucy_settings.file_text(name)))
+            return self.show(key, lambda: control.setting_detail(e, lucy_settings.file_text(name)))
         if verb == "edit":
             return self.submit(lambda: sources.write_view(control.edit_copy_path("file", e["file"]), lucy_settings.file_text(e["file"])))
         return None

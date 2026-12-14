@@ -14,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 VIEWS = {
-    "ports": ("PID", "PROCESS", "UID", "FD", "PROTO", "FAMILY", "LOCAL → PEER"),
+    "ports": ("PID", "PROCESS", "UID", "FD", "PROTO", "FAMILY", "STATE", "LOCAL → PEER"),
     "processes": ("PID", "STATE", "USER", "CPU%", "MEM%", "COMMAND"),
     "services": ("PID", "STATE", "LAST EXIT", "LAUNCHD LABEL"),
     "report": ("LINE", "DIAGNOSTIC REPORT"),
@@ -98,16 +98,33 @@ def run(*args):
 
 
 def sockets(lines):
-    fields = {}
+    """lsof -F pcufPtnT records -> (pid, command, uid, fd, proto, family, state, name). state: the TCP state (TST=),
+    UDP's ui.monitor.udp_state (UDP has none)."""
+    proc, fields = {}, {}
+    def row():
+        state = fields.get("T") or (str(lucy_config.get("ui.monitor.udp_state")) if fields.get("P") == "UDP" else "-")
+        return tuple(proc.get(k, fields.get(k, "-")) for k in "pcufPt")+(state, fields.get("n", "-"))
     for line in lines:
         key, value = line[:1], line[1:]
-        if key == "p":
+        if key in ("p", "f") and "n" in fields:
+            yield row()
             fields = {}
-        if key == "f":
-            fields = {k: fields[k] for k in "pcu" if k in fields}
-        fields[key] = value
-        if key == "n":
-            yield tuple(fields.get(k, "-") for k in "pcufPtn")
+        if key == "p":
+            proc, fields = {"p": value}, {}
+        elif key in ("c", "u"):
+            proc[key] = value
+        elif key == "T":
+            if value.startswith("ST="):
+                fields["T"] = value[3:]
+        else:
+            fields[key] = value
+    if "n" in fields:
+        yield row()
+
+
+def listening(row):
+    """A ports row that waits for others: a TCP socket in LISTEN, or a UDP socket bound with no peer."""
+    return row[6] == "LISTEN" or (row[4] == "UDP" and "->" not in row[7])
 
 
 def collect(view):
@@ -115,8 +132,7 @@ def collect(view):
         if view == "report":
             return [(str(i),line) for i,line in enumerate(report(),1)], ""
         if view == "ports":
-            rows = list(sockets(run("lsof", "-nP", "-iTCP", "-sTCP:LISTEN",
-                                    "-iUDP", "-FpcuPnt")))
+            rows = list(sockets(run("lsof", "-nP", "-iTCP", "-iUDP", "-FpcuPntT")))
         elif view == "processes":
             from lucytop.ui.explorer import process_state
             rows = [(p[0],process_state(p[1]),*p[2:]) for line in
@@ -277,7 +293,7 @@ OLD_HOME = {"Home":(DASHBOARD_TITLE,"LucyTop     F2"),"T":(CONNECTIONS_TITLE,),"
             "Rail":(RAIL_TITLE,"System   F6")}
 OLD_CONTROL = ("Settings     F8","Services & Tasks","Context & Prompts","Command & Decisions","Meta Prompter")
 OLD_CC = ("Lucy Claude · Control",)   # the CC pane before Luke (plan 36 T5): respawned as Luke, a new conversation
-FKEY_SENT = {"F3":"connections","F6":"grid","F7":"logs"}   # F-keys the grid handles itself (zoom a tile, back to the grid)
+FKEY_SENT = {"F2":"home","F3":"connections","F6":"grid","F7":"logs"}   # F-keys the grid handles itself (zoom a tile, back to the grid; F2 Home: always the grid, B32)
 # The Mind window (main:Mind, Track K; ui/mindwindow.py): three panes side by side, found by title (KINDS, TITLES):
 # mind (the live state of mind), thoughts (the live stream of thought) and bus (the live event feed); session options
 # @lucy_mind_<kind>. Opened by F10 (ui.keys.fkeys mind), Knowledge's Mind window row and --mind-window.
@@ -295,18 +311,26 @@ def title(pane,text):
     main_call("set-option","-p","-t",pane,"@lucy_title",text)
 
 
-def home_geometry(width,height):
+def home_geometry(width,height,state="ready"):
     """(AI column width, Lazy rows) for a window this size: the column is ui.layout.ai_share of the width (at most 100
-    columns); below ui.layout.grid_min columns for the grid it narrows first, down to ui.layout.ai_min. Lazy takes
-    ui.layout.lazy_rows_share of the height under the grid; when the grid would get fewer than grid_min_rows, Lazy's
-    height gives way next, down to lazy_min_rows."""
+    columns); below ui.layout.grid_min columns for the grid it narrows first, down to ui.layout.ai_min. Lazy is one
+    compact pane of ui.layout.lazy_rows under the grid, grown to lazy_rows_share of the height while its state (the
+    session option @lucy_lazy_state) is answering, review or reply (always that share with ui.lazy.companions on);
+    when the grid would get fewer than grid_min_rows, Lazy's height gives way next, down to lazy_min_rows."""
+    import lucytop.lazy.header as lazy_header
     import lucytop.ui.column as lucy_column
     lay=lucy_config.get("ui.layout")
     full=lucy_column.width(width)
     ai=max(min(full,int(lay["ai_min"])),min(full,width-int(lay["grid_min"])-1))
-    lazy=round(height*float(lay["lazy_rows_share"]))
-    lazy=max(int(lay["lazy_min_rows"]),min(lazy,height-int(lay["grid_min_rows"])-1))
-    return ai,max(1,min(lazy,height-3))
+    return ai,lazy_header.rows(height,state or "ready")
+
+
+def lazy_state():
+    """Lazy's state for the layout (lazy/header.STATES; the session option the Lazy pane sets), "ready" when unset."""
+    try:
+        return main_call("show-options","-qv","-t","main","@lucy_lazy_state") or "ready"
+    except RuntimeError:
+        return "ready"
 
 
 def control_geometry(width,height):
@@ -344,10 +368,12 @@ def voice_action(voice):
 def fkey_actions(home,lazy=""):
     """The tmux command each F-key runs (bound as root keys and used by the status bar's buttons)."""
     grid="select-window -t main:LucyTop ; "+shlex.join(["select-pane","-t",home])
-    out={"F2":grid,"F5":"select-window -t main:LucyTop ; "+shlex.join(["select-pane","-t",lazy or home]),"F8":control_action(),
+    focus_lazy="select-window -t main:LucyTop ; "+shlex.join(["select-pane","-t",lazy or home])
+    # F5 in Lazy itself zooms its pane to the whole window and back (B19; as ui.lazy.zoom_key does in the shell)
+    f5=shlex.join(["if-shell","-F","#{==:#{pane_id},"+lazy+"}",shlex.join(["resize-pane","-Z","-t",lazy]),focus_lazy]) if lazy else focus_lazy
+    out={"F5":f5,"F8":control_action(),
          "F4":voice_action("lucy"),"F9":voice_action("luke"),
-         "F1":shlex.join(["if-shell","-F","#{@lucy_view}","send-keys F1",
-                          shlex.join(["display-popup","-E","-w","90%","-h","80%",shlex.join([sys.executable,LAUNCHER,"--keys-help"])])])}
+         "F1":shlex.join(["if-shell","-F","#{@lucy_view}","send-keys F1",help_popup(lazy)])}
     for key in FKEY_SENT:
         out[key]=grid+" ; "+shlex.join(["send-keys","-t",home,key])
     import lucytop.core.keys as lucy_keys
@@ -355,6 +381,13 @@ def fkey_actions(home,lazy=""):
     if mind and mind not in out:
         out[mind]=mind_action()
     return out
+
+
+def help_popup(lazy=""):
+    """F1 outside the views: a popup with the key grammar; in Lazy, Lazy's own keys first (B5, ui.lazy.help)."""
+    def popup(*scope):
+        return shlex.join(["display-popup","-E","-w","90%","-h","80%",shlex.join([sys.executable,LAUNCHER,"--keys-help",*scope])])
+    return shlex.join(["if-shell","-F","#{==:#{pane_id},"+lazy+"}",popup("lazy"),popup()]) if lazy else popup()
 
 
 TITLE_CLICK = "#{||:#{==:#{mouse_pane},#{@lucy_C}},#{==:#{mouse_pane},#{@lucy_ctl_claude}}}"   # the AI column's title
@@ -397,8 +430,9 @@ def mouse_actions():
 
 
 def add_lazy(width,height):
-    """Lazy under the grid, across the grid's width (its feed and header companions are its own)."""
-    _,lazy=home_geometry(width,height)
+    """Lazy under the grid, across the grid's width (its feed and header companions, when ui.lazy.companions is on,
+    are its own)."""
+    _,lazy=home_geometry(width,height,lazy_state())
     main_call("set-option","-t","main","history-limit","100000")
     pane = option("B")
     if not pane:
@@ -409,6 +443,9 @@ def add_lazy(width,height):
     elif main_call("display-message","-p","-t",pane,"#{pane_dead}")=="1":
         main_call("respawn-pane","-t",pane)
     title(pane,LAZY_TITLE)
+    import lucytop.lazy.header as lazy_header
+    if not lazy_header.companions():   # the one-line header on its border (a Lazy from an older layout gets it now)
+        main_call("set-option","-p","-t",pane,lazy_header.LIVE_TITLE,lazy_header.title(lazy_state()))
     return pane
 
 
@@ -442,6 +479,7 @@ def bottom_bar(compact):
         main_call("set-option","-t","main","@bar_"+name,bar)
     if not main_call("show-options","-gqv",lucy_statusline.WIDTH_OPTION).strip().isdigit():
         main_call("set-option","-g",lucy_statusline.WIDTH_OPTION,"0")   # until the status line sets it (never unset: a number)
+    main_call("set-option","-g",lucy_statusline.WIDE_WIDTH_OPTION,"9999")   # words only once the status line set them (B26)
     main_call("set-option","-t","main","status-format[0]",status_format(tiers))
     commands=[shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.DECISIONS+"}",lucy_statusline.click_action()])]
     for key,_,_,action in buttons:
@@ -481,9 +519,11 @@ def status_format(tiers):
     # host, ⚖ n, tasks, voices, ⏸) sits at the right end.
     # A tier is chosen only when the status line (@lucy_status_w, its drawn width) fits beside it, so ⏸ and the voice
     # marks at its end are never cut off (and stay clickable).
-    room=lambda n:"#{e|>=:#{client_width},#{e|+:"+str(n)+",#{"+lucy_statusline.WIDTH_OPTION+"}}}"
+    # B26: beside the long bar, when both fit, the status line with ⚖ n in words (@lucy_status_wide); else ⚖ n.
+    room=lambda n,option=lucy_statusline.WIDTH_OPTION:"#{e|>=:#{client_width},#{e|+:"+str(n)+",#{"+option+"}}}"
     return ("#{?"+room(tiers["long"][0])+",#{E:@bar_long},"
-            "#{?"+room(tiers["short"][0])+",#{E:@bar_short},#{E:@bar_tiny}}}"+STATUS)
+            "#{?"+room(tiers["short"][0])+",#{E:@bar_short},#{E:@bar_tiny}}}"+STATUS_ALIGN+
+            "#{?"+room(tiers["long"][0],lucy_statusline.WIDE_WIDTH_OPTION)+",#{"+lucy_statusline.WIDE_OPTION+"},#{@lucy_status}} ")
 
 
 # Scripts that moved into src/lucytop (Task 14; the root shims went in Stage 3). A pane whose start command still names
@@ -505,7 +545,8 @@ def upgrade_command(start):
     return new if new!=words else None
 
 
-STATUS = "#[align=right,default]#{@lucy_status} "   # the status line kept by plane/statusline.py (host, ⚖ n, tasks, voices, ⏸ PAUSED)
+STATUS_ALIGN = "#[align=right,default]"
+STATUS = STATUS_ALIGN+"#{@lucy_status} "   # the status line kept by plane/statusline.py (host, ⚖ n, tasks, voices, ⏸ PAUSED)
 
 
 def lucy_title():
@@ -844,7 +885,12 @@ def _window_size(window):
         return size.columns,size.lines
 
 
-BORDER_FORMAT="#{?#{@lucy_column_title},#{@lucy_column_title},#{@lucy_title}}"   # ui/column.TITLE on a shown voice
+# A pane's border title (B4, B19): the shown voice's column title (ui/column.TITLE), else a live title (Lazy's one-line
+# header, lazy/header.LIVE_TITLE), else @lucy_title; cut to the pane's width with "…" so it never wraps or spills, and
+# it starts with the voice's (or pane's) name, so the name is what always stays. The border is tmux's, fixed at the
+# top of the pane: it never scrolls with the pane's output.
+BORDER_FORMAT=(" #{=/#{e|-:#{pane_width},5}/…:#{?#{@lucy_column_title},#{@lucy_column_title},"
+               "#{?#{@lucy_live_title},#{@lucy_live_title},#{@lucy_title}}}} ")
 
 
 def border_options():
@@ -853,7 +899,7 @@ def border_options():
     focus=lucy_config.get("ui.focus")
     title=str(focus["active_title"]).replace(","," ")
     return {"pane-border-style":str(focus["border"]),"pane-active-border-style":str(focus["active_border"]),
-            "pane-border-format":f"#{{?pane_active,#[{title}] {BORDER_FORMAT} #[default], {BORDER_FORMAT} }}"}
+            "pane-border-format":f"#{{?pane_active,#[{title}]{BORDER_FORMAT}#[default],{BORDER_FORMAT}}}"}
 
 
 def restore_main():
@@ -887,9 +933,15 @@ def restore_main():
         if current!=saved and key not in HOME_ALIASES:
             set_option(key,current)
         found[key]=current
+    import lucytop.lazy.header as lazy_header
+    keep=lazy_header.companions()
     for part in ("header","feed"):
         panel=found[part]
-        if panel and panes[panel][0]=="1":
+        if panel and not keep:   # ui.lazy.companions off: an older layout's banner and feed close (Lazy itself stays)
+            main_call("kill-pane","-t",panel)
+            main_call("set-option","-u","-t","main","@lucy_"+part)
+            found[part]=""
+        elif panel and panes[panel][0]=="1":
             if found["B"] and panes[found["B"]][0]=="0":
                 start=main_call("display-message","-p","-t",panel,"#{pane_start_command}") if part=="header" else ""
                 main_call("respawn-pane","-t",panel,*(upgrade_command(start) or ()))
@@ -997,7 +1049,7 @@ def header_height(width,room):
 def size_main(width,height,home,lazy,voice,feed="",header=""):
     """Only adjust existing splits: the AI column's width, the grid's height (Lazy's area is the rest), then Lazy's
     companions inside that area."""
-    ai,rows=home_geometry(width,height)
+    ai,rows=home_geometry(width,height,lazy_state())
     changes=[(voice,"-x",ai),(home,"-y",max(1,height-rows-1))]
     feed_rows=feed_height(rows) if feed else 0
     if feed:
@@ -1184,13 +1236,17 @@ def voice_key(voice,window):
     return 0
 
 
-def keys_help():
-    """--keys-help (F1 outside the views): the key grammar, then waits for Enter."""
+def keys_help(scope="views"):
+    """--keys-help [lazy] (F1 outside the views): the key grammar (in Lazy: Lazy's keys, ui.lazy.help, then the
+    F-keys), then waits for Enter."""
     import lucytop.core.keys as lucy_keys
     import lucytop.ui.help as lucy_help
     width=max(40,shutil.get_terminal_size().columns-2)
     notice=lucy_keys.notice()
-    lines=([notice,""] if notice else [])+[*lucy_help.lines("home",width),"",*lucy_help.lines("control",width)]
+    if scope=="lazy":
+        lines=["Lazy Terminal (F5)",*[str(t) for t in lucy_config.get("ui.lazy.help") or []],"",*lucy_help.lines("fkeys",width)]
+    else:
+        lines=([notice,""] if notice else [])+[*lucy_help.lines("home",width),"",*lucy_help.lines("control",width)]
     print("\n".join(lines))
     try:
         input("\nEnter closes this help.")
@@ -1469,6 +1525,8 @@ def monitor(screen, args):
     message = ""
     pool = ThreadPoolExecutor(max_workers=1)
     svc = None   # view 3's service control (B16, ui/services.py Panel): O start, X stop, E restart the selected row, ⚠
+    listen_key = str(lucy_config.get("ui.monitor.listening_key"))   # B25: ports view, listening only <-> every socket
+    listen_only = bool(lucy_config.get("ui.monitor.listening_only"))
 
     def put(y, x, value, style=0):
         if 0 <= y < height and 0 <= x < width - 1:
@@ -1488,7 +1546,8 @@ def monitor(screen, args):
                 source = view
                 pending = pool.submit(collect, view)
             data, error, stamp = cache.get(view, ([], "", "loading"))
-            rows = [r for r in data if query.casefold() in " ".join(r).casefold()]
+            rows = [r for r in data if query.casefold() in " ".join(r).casefold()
+                    and not (view == "ports" and listen_only and not listening(r))]
             def sort_key(row):
                 try:
                     return (0, float(row[column]))
@@ -1518,12 +1577,14 @@ def monitor(screen, args):
                 controls = [("4 Report","4"),("Prev","["),("Next","]"),("Refresh","r"),("Filter","/"),("Back","b")]
             if view!="report":
                 controls.insert(1,("H Tree","H"))
+            if view=="ports":
+                controls.insert(2,(listen_key+" "+str(lucy_config.get("ui.monitor.labels."+("all" if listen_only else "listening"))),listen_key))
             for label, action in controls:
                 put(0, x, " "+label+" ", accent | c.A_REVERSE if action == str(list(VIEWS).index(view)+1) else white | c.A_BOLD | c.A_UNDERLINE)
                 buttons.append((0, x, x+len(label)+2, action))
                 x += len(label)+3
             mode = "SNAPSHOT" if view=="report" else ("PAUSED" if paused else f"LIVE {interval:g}s")
-            put(1, 0, f"Lucy {index+1 if rows else 0}/{len(rows)}  {stamp}  {mode}  {len(rows)}/{len(data)}  filter {query or '—'}"+(f"  →+{offset}" if offset else ""), yellow if paused else green)
+            put(1, 0, f"{lucy_config.get('ui.monitor.labels.row')} {index+1 if rows else 0}/{len(rows)}  {stamp}  {mode}  {len(rows)}/{len(data)}  filter {query or '—'}"+(f"  →+{offset}" if offset else ""), yellow if paused else green)
             headers = VIEWS[view]
             sizes = [min(256, max([len(h)+2]+[len(r[i]) for r in rows]))+2
                      for i,h in enumerate(headers)]
@@ -1558,12 +1619,13 @@ def monitor(screen, args):
                     buttons.append((height-2,x,x+len(label),action))
                     x += len(label)+1
             elif not embedded:
-                put(height-2,0,message or {"report":"[ ] section   r refresh snapshot   b back","ports":"TCP listeners and UDP sockets visible to your account",
+                put(height-2,0,message or {"report":"[ ] section   r refresh snapshot   b back","ports":str(lucy_config.get("ui.monitor.labels."+("listening_hint" if listen_only else "all_hint"))),
                 "services":"Running jobs in your launchctl domain","processes":"Processes visible to ps"}[view])
             if embedded and editor is None:
                 x=0
                 put(height-2,0," "*max(0,width-1))
-                for label,action in [(" Esc Back ","\x1b"),(" R Refresh ","R"),(" D Report ","D"),(" M Monitor ","M")]:
+                report=(" 4 Report ","4") if getattr(args,"home",False) else (" D Report ","D")   # B32: on Home, D is the Dashboard
+                for label,action in [(" Esc Back ","\x1b"),(" R Refresh ","R"),report,(" M Monitor ","M")]:
                     put(height-2,x,label,cyan | c.A_REVERSE)
                     buttons.append((height-2,x,x+len(label),action))
                     x+=len(label)+1
@@ -1652,6 +1714,10 @@ def monitor(screen, args):
                         continue
                     key = action
             message = ""
+            if view == "ports" and key == listen_key:
+                listen_only = not listen_only
+                offset, index, start, selected = 0, 0, 0, None
+                continue
             if key=="H" or (key in ("inspect","\n","\r",c.KEY_ENTER) and selected and view!="report"):
                 import lucytop.ui.explorer as lucy_explorer
                 result=lucy_explorer.explore(screen,getattr(args,"read_key",None) or read_key,"tree:" if key=="H" else "pid:"+selected[0])
@@ -1666,6 +1732,9 @@ def monitor(screen, args):
                 return
             if not args.dashboard_pane and key=="Q":
                 return "quit"
+            if key=="D" and getattr(args,"home",False) and view!="report":
+                message=str(lucy_config.get("ui.home.report_hint"))   # B32: D is the Dashboard on Home; the Report is 4
+                continue
             if key in ("R","P","D","M") and not args.dashboard_pane:
                 key={"R":"r","P":" ","D":"4","M":"1"}[key]
             if args.dashboard_pane and key == "Q":
@@ -1792,7 +1861,7 @@ def cli_main():
     parser.add_argument("--mind-pane",choices=("mind","thoughts","bus"),help=argparse.SUPPRESS)
     parser.add_argument("--column-voice",choices=("lucy","luke","swap"),help=argparse.SUPPRESS)   # F4/F9, an AI title click (--voice is --mind/--thoughts')
     parser.add_argument("--window",default="",help=argparse.SUPPRESS)
-    parser.add_argument("--keys-help",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--keys-help",nargs="?",const="views",default=None,help=argparse.SUPPRESS)
     parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--main-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--workspace", action="store_true", help="Open the optional multi-window tmux workspace")
@@ -1888,7 +1957,7 @@ def cli_main():
         ensure_tmux_path()
         raise SystemExit(voice_key(args.column_voice,args.window))
     if args.keys_help:
-        raise SystemExit(keys_help())
+        raise SystemExit(keys_help(args.keys_help))
     if args.snapshot=="connections":
         import lucytop.jobs.connections as lucy_connections
         lucy_connections.snapshot(fresh=args.fresh)

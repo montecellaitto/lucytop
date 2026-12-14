@@ -35,7 +35,7 @@ def runner(monkeypatch):
 def options(argv, every=False):
     """{option: value} of the set-option -g commands in one tmux call (the marks; every=True adds @lucy_status)."""
     got = {argv[i+2]: argv[i+3] for i, w in enumerate(argv) if w == "set-option" and argv[i+1] == "-g"}
-    return got if every else {k: v for k, v in got.items() if k not in ("@lucy_status", "@lucy_status_w")}
+    return got if every else {k: v for k, v in got.items() if k not in ("@lucy_status", "@lucy_status_w", marks.WIDE_OPTION, marks.WIDE_WIDTH_OPTION)}
 
 
 def test_marks_refresh_sets_options(db, runner, monkeypatch):
@@ -280,3 +280,17 @@ def test_status_width_leaves_room_for_the_marks(db, runner, monkeypatch):
     cli.bottom_bar(False)
     assert not [a for a in calls if a[0] == "set-option" and marks.WIDTH_OPTION in a]
     assert any(a[:4] == ("set-option", "-t", "main", "status-format[0]") for a in calls)
+
+
+def test_decisions_in_words_only_beside_the_long_bar(db, runner, monkeypatch):
+    """B26: the status line carries ⚖ n in words (ui.status.decisions_words) as @lucy_status_wide; the bar's format
+    shows it only when the long bar and it fit, else ⚖ n (@lucy_status); F8's @lucy_decisions stays the short mark."""
+    import lucytop.cli as app
+    monkeypatch.setenv("LUCYTOP_SOCKET", "lt-test-marks")
+    actions.propose(db, "tool", "y", "safe", "lucy", {})
+    marks.refresh(db)
+    got = options(runner[-1][0], every=True)
+    assert got["@lucy_decisions"] == "⚖ 1" and "⚖ 1 to approve (F8)" in got[marks.WIDE_OPTION]
+    assert "to approve" not in got["@lucy_status"] and int(got[marks.WIDE_WIDTH_OPTION]) > int(got["@lucy_status_w"])
+    form = app.status_format({"long": (100, ""), "short": (50, ""), "tiny": (20, "")})
+    assert form.endswith("#{?#{e|>=:#{client_width},#{e|+:100,#{@lucy_status_wide_w}}},#{@lucy_status_wide},#{@lucy_status}} ")

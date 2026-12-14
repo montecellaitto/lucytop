@@ -18,11 +18,14 @@ VERBS = {"open": "open / zoom", "back": "back", "edit": "edit", "set": "set a va
          "pin": "pin (a zoomed tile; a memory)", "forget": "forget (archive, never delete)", "section": "sections", "zoom": "zoom this pane (again: back)",
          "close": "close this pane (the others stay)", "focus": "focus the Mind graph on a thing (empty: the working set)",
          "revert": "revert a self-modified version", "restore": "restore a self-modification checkpoint",
-         "dashboard": "the classic dashboard (all seven panels)", "monitor": "Monitor: ports, processes, services, report",
+         "dashboard": "the classic dashboard (the older one-page view, before the tiles)", "monitor": "Monitor: ports, processes, services, report",
          "inspect": "Inspector on the selected tile", "tree": "process tree",
          "terminate": "stop a process (SIGTERM, Inspector)", "kill": "kill a process (SIGKILL, Inspector)",
          "start_service": "start the selected service", "stop_service": "stop the selected service",
-         "restart_service": "restart the selected service"}
+         "restart_service": "restart the selected service",
+         "graph": "the Mind graph (again: the working sets)", "all": "every event (again: the default filter)",
+         "facts": "every machine fact (again: the working sets)", "raw": "raw view (again: the chat)",
+         "guide": "first steps: show / hide the strip"}
 FKEY_VERBS = {"help": "help: this table", "home": "Home", "connections": "Connections tile (zoomed)",
               "lucy": "Lucy in the AI column", "lazy": "Lazy", "grid": "the grid", "logs": "Logs tile (zoomed)",
               "control": "Lucy Control", "luke": "Luke in the AI column", "pause": "pause / resume everything",
@@ -52,9 +55,10 @@ DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit",
                        "s": "stop", "a": "approve", "A": "always_allow", "x": "reject", "d": "diff", "v": "versions",
                        "u": "undo", "/": "find", "?": "ask", "Space": "hold", "w": "window",
                        "O": "start_service", "X": "stop_service", "E": "restart_service"},
-            "home": {"p": "pin", "D": "dashboard", "M": "monitor", "I": "inspect", "H": "tree", "t": "terminate", "K": "kill"},
-            "control": {**{str(n): "section" for n in range(9)}, "p": "pin", "F": "forget", "r": "revert", "c": "restore"},
-            "mind": {"z": "zoom", "c": "close", "f": "focus"},
+            "home": {"p": "pin", "D": "dashboard", "M": "monitor", "I": "inspect", "H": "tree", "t": "terminate", "K": "kill",
+                     "G": "guide"},
+            "control": {**{str(n): "section" for n in range(9)}, "p": "pin", "F": "forget", "r": "revert", "R": "restore"},
+            "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "*": "all", "i": "facts", "T": "raw"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
                       "F7": "logs", "F8": "control", "F9": "luke", "F10": "mind", "F12": "pause"}}
 FKEYS = tuple(f"F{n}" for n in range(1, 13))
@@ -153,7 +157,8 @@ def lookup(scope, key):
 
 
 def check():
-    """Problems with the key table (collisions within a scope, reserved keys, unknown verbs, the pause key); run once at start."""
+    """Problems with the key table (collisions within a scope, reserved keys, unknown verbs, the pause key, and a key with
+    different verbs in two scopes a user moves between: crossings()); run once at start."""
     problems = list(_scanned()[1])
     try:
         pause = str(lucy_config.get("ui.pause_key"))
@@ -162,7 +167,37 @@ def check():
     bound = _scanned()[0]["fkeys"].get(pause)
     if bound not in (None, "pause"):
         problems.append(f"ui.pause_key {pause} collides with ui.keys.fkeys ({pause} is {bound})")
-    return problems
+    return problems+crossings()
+
+
+JOURNEYS = (("home", "control"), ("home", "mind"), ("control", "mind"))   # scopes a user moves between (F2, F8, F10):
+# the shipped fallback of ui.key_journeys; one key keeps one meaning across each pair (B32)
+
+
+def crossings(clean=None):
+    """Keys bound to different verbs in two scopes a user moves between (ui.key_journeys), each as a problem line."""
+    clean = clean or _scanned()[0]
+    try:
+        pairs = [tuple(p) for p in lucy_config.get("ui.key_journeys") if len(p) == 2]
+    except Exception:
+        pairs = list(JOURNEYS)
+    out = []
+    for a, b in pairs:
+        left, right = clean.get(a, {}), clean.get(b, {})
+        for key in sorted(set(left) & set(right)):
+            if left[key] != right[key]:
+                out.append(f"ui.keys: {key!r} is {left[key]} in {a} but {right[key]} in {b} (one key, one meaning)")
+    return out
+
+
+def key_for(scope, verb):
+    """The key the table binds to verb in scope (a view scope falls back to common), or None."""
+    clean = _scanned()[0]
+    for table_ in ((clean.get(scope, {}), clean["common"]) if scope in VIEWS else (clean.get(scope, {}),)):
+        found = next((k for k, v in table_.items() if v == verb), None)
+        if found:
+            return found
+    return None
 
 
 def fkey(verb):

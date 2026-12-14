@@ -251,6 +251,12 @@ if [[ -n $TMUX ]]; then
     _lazy_page() { command tmux copy-mode -u -t "$TMUX_PANE" }
     zle -N _lazy_page
     bindkey '^[[5~' _lazy_page
+    if [[ -n $LUCY_ZOOM_KEY ]]; then
+        # ui.lazy.zoom_key: zoom this pane to the whole window and back (B19)
+        _lazy_zoom() { command tmux resize-pane -Z -t "$TMUX_PANE" }
+        zle -N _lazy_zoom
+        bindkey "$LUCY_ZOOM_KEY" _lazy_zoom
+    fi
 fi
 _lazy_highlight() {
     local pattern='^([[:space:]]*)(lazy)($|[[:space:]]+)([[:alnum:]_-]*)'

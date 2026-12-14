@@ -44,7 +44,7 @@ def test_follow_debounced(tmp_path, settings):
 
 def test_no_leaf_falls_back_to_less(tmp_path):
     doc = tmp_path/"x.md"
-    assert leafpane.command(doc, which=lambda tool: None) == ["less", "-R", str(doc)]
+    assert leafpane.command(doc, which=lambda tool: None) == ["less", *lucy_config.get("ui.leaf.less"), str(doc)]
     assert leafpane.command(doc, which=lambda tool: "/opt/leaf") == ["/opt/leaf", "--watch", str(doc)]
     assert leafpane.edit_command(doc, which=lambda tool: None, env={"EDITOR": "vim"})[0] == "vim"
     assert leafpane.edit_command(doc, which=lambda tool: "/opt/leaf", env={})[:2] == ["/opt/leaf", str(doc)]

@@ -145,6 +145,22 @@ def publish(panel,**fields):
         pass
 
 
+def target_words(target,now=None):
+    """The dashboard selection a question carries, said in words (lazy.context.target_words), never as JSON: which
+    view, what (Name, PID or container, as publish() stores them) and how long ago it was selected."""
+    now=time.time() if now is None else now
+    words=lucy_config.get("lazy.context.target_words")
+    what=next((str(target[k]) for k in ("Name","name","container") if target.get(k)),"")
+    pid=target.get("PID") or target.get("pid")
+    what=(what+(f" (PID {pid})" if pid else "")).strip() or str(target.get("identity") or "")
+    age=max(0,int(now-float(target.get("time") or now)))
+    try:
+        return str(words).format(view=target.get("panel") or "-",what=what or "-",age=f"{age}s" if age<60 else f"{age//60}m",
+                                 minutes=lucy_config.get("lazy.context.selection_minutes"))
+    except (KeyError,IndexError,ValueError,AttributeError):
+        return what or "-"
+
+
 def context():
     if os.getenv("TMUX"):
         try:
@@ -221,6 +237,8 @@ class Session:
     def log(self,kind,text):
         if kind in ("Plan","Finding","Check","Result","Retry","Cancelled","Timeout","Context"):
             self.trace.workflow.append((kind,catalog.sample(str(text),400)))
+        if kind in ("Plan","Check","Finding") and self.busy is not None:   # B19: the plan inline, on the busy line
+            self.busy.detail=f"{kind}: "+" ".join(clean(str(text)).split())
         if kind in LOG_KINDS:
             catalog.note(self.trace.rid,LOG_KINDS[kind],clean(text)[:lucy_config.get("limits.log_line")])
         self.entry+=1
@@ -262,7 +280,7 @@ class Session:
             self.target={}
             facts["selection"]={}
         if self.target:
-            self.log("Target",json.dumps(self.target,ensure_ascii=False))
+            self.log("Target",target_words(self.target))   # B34: the context that goes with the question, in words
         if re.search(r"\b(that|its?|previous|last|again|why|failed|error|those|them|earlier)\b",request,re.I) and self.history and not self.history[-1].get("local"):
             facts["recent"]=[x for x in list(self.history)[-2:] if not x.get("local")]
             self.log("Context","Using recent entries "+" ".join(str(x["entry"]) for x in facts["recent"]))
@@ -573,6 +591,7 @@ class BusyLine:
         self.cancelled=False
         self.editing=False
         self.label=label
+        self.detail=""   # the newest plan, check or finding (Session.log), shown after the label
         self.t0=time.monotonic()
         self.worker=threading.Thread(target=self.animate,daemon=True)
 
@@ -596,8 +615,10 @@ class BusyLine:
                     line=notice
                 else:
                     elapsed=int(time.monotonic()-self.t0)
-                    line=(frames[i%len(frames)]+"  "+self.label+(f"  {elapsed}s" if elapsed>=2 else "")
-                          +"   ^C cancel"+("  ^T advice" if fd is not None else ""))
+                    keys="   ^C cancel"+("  ^T advice" if fd is not None else "")
+                    line=frames[i%len(frames)]+"  "+self.label+(f"  {elapsed}s" if elapsed>=2 else "")
+                    room=max(0,width-1-len(line)-len(keys)-3)
+                    line+=(" · "+self.detail[:room] if self.detail and room>8 else "")+keys
                 color="36" if editing is not None else "2;37"
                 os.write(2,("\r\033[2K\033["+color+"m"+line[:max(0,width-1)]+"\033[0m").encode())
                 i+=1
@@ -682,9 +703,12 @@ def helper(args):
             print("Baseline unavailable:",exc)
         return 0
     trace=baseline.Trace()
+    rc=None
     try:
-        return process(args,trace)
+        rc=process(args,trace)
+        return rc
     finally:
+        _state_after(args,rc,folder)
         if args[0]=="--draft":
             try:
                 catalog.complete(trace.rid,trace.outcome,trace.workflow,getattr(trace,"reply",""))
@@ -699,6 +723,18 @@ def helper(args):
                 lucy_journal.flush(lucy_config.get("journal.flush_wait"))
             except Exception:
                 pass
+
+
+def _state_after(args,rc,folder):
+    """The compact pane's state once a helper call ends (B19; lazy/header.announce, best-effort): a drafted command
+    waits for review (0), a question waits for the answer (12), an answer, a kept context or a cancel is ready again
+    (1, 13); a command run natively (10) changes nothing. A command starting (Local, Approved), ending (Exit) and Ctrl-G
+    (--clear) are ready. The helper's exit codes are never changed here."""
+    state={0:"review",12:"reply",1:"ready",13:"ready",None:"ready"}.get(rc) if args[0]=="--draft" else \
+        "ready" if args[0]=="--clear" or args[0]=="--event" and args[1:2] and args[1] in ("Local","Approved","Exit") else None
+    if state:
+        import lucytop.lazy.header as lazy_header
+        lazy_header.announce(state,folder)
 
 
 def memory_path():
@@ -860,6 +896,8 @@ def process(args,trace):
               "Press Enter to retry, start the line with ? to ask Lazy, or Alt-Enter to run it as typed.")
         return 13
     trace.begin("context")
+    import lucytop.lazy.header as lazy_header
+    lazy_header.announce("answering",folder)   # B19: the header says so and the pane grows while Lazy works
     if os.isatty(2):
         os.write(2,("Ask  "+clean(request)+"\n").encode())
     request=request.lstrip("?").strip() if request.startswith("?") else request
@@ -1054,8 +1092,13 @@ def native(folder):
             env["LUCY_REPLYING"]="1"
     feed=None
     pane=os.getenv("TMUX_PANE")
+    import lucytop.lazy.header as lazy_header
+    extra=lazy_header.companions() or not os.getenv("LUCY_DASHBOARD")   # B19: the banner and feed panes are optional
+    env["LUCY_ZOOM_KEY"]=str(lucy_config.get("ui.lazy.zoom_key") or "")
     if pane and os.getenv("LUCY_DASHBOARD"):
         sp.run(["tmux","set-option","-p","-t",pane,"@lucy_session_dir",str(root)],capture_output=True)
+        lazy_header.announce("ready",root,pane)   # the one-line header, at lazy_rows
+    if pane and os.getenv("LUCY_DASHBOARD") and extra:
         try:
             feed=sp.check_output(["tmux","split-window","-d","-v","-l","14%","-t",pane,
                 "-P","-F","#{pane_id}","tail","-n",str(lucy_config.get("limits.feed_tail")),"-F",str(root/"activity.log")],
@@ -1064,10 +1107,11 @@ def native(folder):
             sp.run(["tmux","set-option","-p","-t",feed,"@lucy_title","Activity Feed"],capture_output=True)
         except (OSError,sp.SubprocessError):
             feed=None
-    import lucytop.lazy.header as lazy_header
-    header=lazy_header.pin(pane,root) if pane else None
+    header=lazy_header.pin(pane,root) if pane and extra else None
     if header:
         env["LUCY_HEADER"]=header
+    elif pane and not extra:
+        env["LUCY_HEADER"]="border"   # the header is the pane's border title: no banner printed into the shell
     old=signal.signal(signal.SIGINT,signal.SIG_IGN)
     try:
         return terminal_relay(root,env)

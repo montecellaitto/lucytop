@@ -39,6 +39,10 @@ test_apply_flags::test_job_intervals_are_read_when_a_process_starts
 test_apply_flags::test_layout_shares_are_read_at_each_resize
 test_apply_flags::test_lazy_models_are_read_per_request_and_limits_at_start
 test_apply_flags::test_module_constants_are_restart
+test_busy::test_busy_tracks_one_wait_on_its_clock
+test_busy::test_mark_quiet_then_spinner_then_slow
+test_busy::test_mark_reads_config_thresholds
+test_busy::test_spinner_turns_with_time
 test_chains::test_about_never_sole_guard_on_heavy_step
 test_chains::test_act_gate_only_trusted_facts_act
 test_chains::test_cancel_stops_running_chain
@@ -175,6 +179,16 @@ test_console::test_input_line_marks_the_pane_option
 test_console::test_key_notice_shown
 test_console::test_leaf_follows_selection_and_takes_enter_and_edit_results
 test_console::test_registry_discovers_section_modules
+test_console::test_row_regions_follow_headings_and_groups
+test_console::test_selected_row_hint_is_plain_and_never_a_question[0]
+test_console::test_selected_row_hint_is_plain_and_never_a_question[1]
+test_console::test_selected_row_hint_is_plain_and_never_a_question[2]
+test_console::test_selected_row_hint_is_plain_and_never_a_question[3]
+test_console::test_selected_row_hint_is_plain_and_never_a_question[4]
+test_console::test_selected_row_hint_is_plain_and_never_a_question[5]
+test_console::test_selected_row_hint_is_plain_and_never_a_question[6]
+test_console::test_selected_row_hint_is_plain_and_never_a_question[7]
+test_console::test_selected_row_hint_is_plain_and_never_a_question[8]
 test_console::test_selection_bound_by_key_after_reload
 test_console::test_settings_find_filters_rows_and_esc_clears
 test_console::test_settings_quick_edit_end_to_end
@@ -416,8 +430,10 @@ test_handoff::test_two_concurrent_delivers_type_exactly_once
 test_handoff::test_unrecognised_screen_holds
 test_handoff::test_watch_delivers_when_lucy_turn_ends_and_on_resume
 test_handoff::test_watcher_start_recovers_stuck_delivering
-test_home::test_click_map_covers_every_drawn_region_and_each_action_has_a_handler
-test_home::test_click_on_a_title_zooms_a_click_in_a_body_selects
+test_home::test_click_map_is_exactly_what_looks_clickable[size0-True]
+test_home::test_click_map_is_exactly_what_looks_clickable[size1-False]
+test_home::test_click_map_is_exactly_what_looks_clickable[size2-True]
+test_home::test_click_map_is_exactly_what_looks_clickable[size3-True]
 test_home::test_click_selects_tile_double_click_zooms
 test_home::test_d_m_i_h_reach_the_stage1_views[apps-app:]
 test_home::test_d_m_i_h_reach_the_stage1_views[compute-pid:]
@@ -437,8 +453,8 @@ test_home::test_each_tile_zooms_its_panel_and_its_keys_reach_the_detail_views[us
 test_home::test_enter_zooms_esc_returns_in_view_loop
 test_home::test_enter_zooms_into_the_original_overview_and_returns
 test_home::test_f3_f7_zoom_their_tiles_f6_grid_and_ask_types_into_lucy
+test_home::test_first_steps_strip_is_remembered
 test_home::test_fkeys_leave_a_modal_zoom_and_f7_works_after_connections
-test_home::test_footer_buttons_press_their_keys
 test_home::test_grid_golden_full_laptop_narrow[full]
 test_home::test_grid_golden_full_laptop_narrow[laptop]
 test_home::test_grid_golden_full_laptop_narrow[narrow]
@@ -855,6 +871,9 @@ test_lucy_connections::StoreBackedTests::test_connections_confirmed_action_journ
 test_lucy_connections::StoreBackedTests::test_connections_job_keeps_rate_state
 test_lucy_connections::StoreBackedTests::test_connections_job_rows_and_records
 test_lucy_connections::StoreBackedTests::test_kill_rechecks_command
+test_lucy_connections::StoreBackedTests::test_open_paints_held_reading_at_once_with_refreshing_mark
+test_lucy_connections::StoreBackedTests::test_open_to_first_paint_within_150ms
+test_lucy_connections::StoreBackedTests::test_open_without_reading_never_waits
 test_lucy_connections::StoreBackedTests::test_stale_note_steady_state
 test_lucy_connections::StoreBackedTests::test_tailscale_cli_mode_without_terminal
 test_lucy_connections::StoreBackedTests::test_view_reads_store_not_collect
@@ -1020,6 +1039,17 @@ test_lucy_explorer::test_t_and_K_signal_the_selected_process_behind_a_marked_con
 test_lucy_header::HeaderTests::test_pinned_above_target
 test_lucy_header::HeaderTests::test_render
 test_lucy_header::NarrowHeaderTests::test_rows_fit_without_cutting_words
+test_lucy_header::test_companions_are_optional[False]
+test_lucy_header::test_companions_are_optional[True]
+test_lucy_header::test_state_follows_the_helper_exit_codes[args0-0-review]
+test_lucy_header::test_state_follows_the_helper_exit_codes[args1-12-reply]
+test_lucy_header::test_state_follows_the_helper_exit_codes[args2-1-ready]
+test_lucy_header::test_state_follows_the_helper_exit_codes[args3-13-ready]
+test_lucy_header::test_state_follows_the_helper_exit_codes[args4-10-None]
+test_lucy_header::test_state_follows_the_helper_exit_codes[args5-0-ready]
+test_lucy_header::test_state_follows_the_helper_exit_codes[args6-0-ready]
+test_lucy_header::test_state_follows_the_helper_exit_codes[args7-0-ready]
+test_lucy_header::test_state_follows_the_helper_exit_codes[args8-0-None]
 test_lucy_install::test_backup_never_overwrites_an_earlier_one
 test_lucy_install::test_brew_prefix_not_writable_is_not_used
 test_lucy_install::test_check_changes_nothing
@@ -1274,7 +1304,6 @@ test_lucy_main::EnsureCollectorTests::test_status_marks_a_timed_out_call_unknown
 test_lucy_main::EnsureCollectorTests::test_timed_out_launchctl_is_unknown_never_a_reinstall
 test_lucy_main::EnsureCollectorTests::test_timed_run_has_timeout
 test_lucy_main::MainPageTests::test_create_then_attach
-test_lucy_main::MainPageTests::test_full_column_at_all_sizes
 test_lucy_main::MainPageTests::test_reflow_leaves_fresh_lazy_companions_alone
 test_lucy_main::MainPageTests::test_repair_missing_and_dead
 test_lucy_main::MainPageTests::test_resize_hook
@@ -1285,9 +1314,7 @@ test_lucy_main::MainPageTests::test_restore_finds_panes_by_title
 test_lucy_main::MainPageTests::test_restore_keeps_a_swapped_voice
 test_lucy_main::MainPageTests::test_restore_keeps_live_persistent
 test_lucy_main::MainPageTests::test_restore_new_titles_are_stable
-test_lucy_main::MainPageTests::test_restore_old_titles_found_without_saved_ids
 test_lucy_main::MainPageTests::test_restore_respawns_nonpersistent_live
-test_lucy_main::MainPageTests::test_restore_retitle_does_not_restart_persistent_panes
 test_lucy_main::MainPageTests::test_restore_retitles_old_dashboard_and_logs
 test_lucy_main::MainPageTests::test_restore_retitles_old_rail_in_place
 test_lucy_main::MainPageTests::test_restore_t_never_adopts_a_logs_pane
@@ -1352,6 +1379,7 @@ test_lucy_mcp::test_a_verb_then_y_in_one_call_is_refused_and_q_never_sent
 test_lucy_mcp::test_approve_shows_what_it_binds_to
 test_lucy_mcp::test_approve_tool_is_not_preallowed
 test_lucy_mcp::test_broken_catalog_import_never_breaks_a_tool
+test_lucy_mcp::test_console_footer_hints_are_not_clickable_by_a_voice
 test_lucy_mcp::test_console_set_edit_window_refused
 test_lucy_mcp::test_dashboard_confirm_records_action
 test_lucy_mcp::test_long_approve_question_refused_at_any_width[100]
@@ -1743,15 +1771,27 @@ test_mind::test_tick_rate_capped
 test_mind::test_tick_under_50ms_at_10k_nodes
 test_mind::test_used_jump_becomes_similar_edge
 test_mind::test_working_set_per_voice_differs
+test_mindwindow::test_bus_default_filter_and_errors
 test_mindwindow::test_bus_feed_enter_shows_json
 test_mindwindow::test_bus_feed_live_filter_and_mask
+test_mindwindow::test_bus_frames_do_no_work_between_events
+test_mindwindow::test_chat_and_raw_views[bus]
+test_mindwindow::test_chat_and_raw_views[thoughts]
 test_mindwindow::test_close_only_in_the_mind_window_never_the_leaf
+test_mindwindow::test_draw_graph_measures_before_showing
+test_mindwindow::test_esc_leaves_the_mind_window[Control-True-want2]
+test_mindwindow::test_esc_leaves_the_mind_window[Mind-False-want1]
+test_mindwindow::test_esc_leaves_the_mind_window[Mind-True-want0]
 test_mindwindow::test_event_bus_row_opens_live_feed
 test_mindwindow::test_knowledge_mind_window_row_opens_it
+test_mindwindow::test_labels_are_short
 test_mindwindow::test_mind_focus_ego_graph
+test_mindwindow::test_mind_pane_first_shows_what_they_think_about
+test_mindwindow::test_mind_pane_reads_from_the_top_and_redraws_on_resize
 test_mindwindow::test_mind_view_edge_styles
 test_mindwindow::test_mind_view_falls_back_to_adjacency
 test_mindwindow::test_mind_view_slice_and_subgraphs
+test_mindwindow::test_pane_fits_every_width_and_falls_back
 test_mindwindow::test_read_pane_mind_thoughts_bus
 test_model_actions::test_allowed_gains_exactly_models_load_unload
 test_model_actions::test_approved_pull_streams_progress
@@ -1793,6 +1833,20 @@ test_monologue::test_thoughts_stream_lines
 test_monologue::test_thoughts_view_written_private
 test_monologue::test_voice_of_a_pane
 test_monologue::test_working_memory_lines_carry_kind_and_provenance
+test_mouse::test_click_map_every_region_acts[bus]
+test_mouse::test_click_map_every_region_acts[console]
+test_mouse::test_click_map_every_region_acts[mind]
+test_mouse::test_click_map_every_region_acts[thoughts]
+test_mouse::test_mouse_bindings_keep_the_wheel_out_of_voices_and_shells
+test_mouse::test_read_key_coalesces_wheel_bursts[\x1b[<0;10;5M\x1b[<0;10;5m\x1b[<0;10;5M-16-want3]
+test_mouse::test_read_key_coalesces_wheel_bursts[\x1b[<65;10;5M\x1b[<64;10;5M-16-want2]
+test_mouse::test_read_key_coalesces_wheel_bursts[\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M-0-want4]
+test_mouse::test_read_key_coalesces_wheel_bursts[\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<64;10;5M\x1b[<64;10;5M\x1b[<67;10;5M\x1b[<67;10;5M\x1b[<67;10;5M-16-want1]
+test_mouse::test_read_key_coalesces_wheel_bursts[\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5M\x1b[<65;10;5Mq-16-want0]
+test_mouse::test_wheel_scrolls_every_view[bus]
+test_mouse::test_wheel_scrolls_every_view[console]
+test_mouse::test_wheel_scrolls_every_view[mind]
+test_mouse::test_wheel_scrolls_every_view[thoughts]
 test_norms::test_fold_archives_covered_old_changes
 test_norms::test_norm_masks_and_bounds
 test_norms::test_norm_text_reads_the_narratives
@@ -1840,11 +1894,19 @@ test_prompts_markdown::test_prompt_meta_flag
 test_prompts_markdown::test_set_prompt_writes_md
 test_prompts_markdown::test_voice_prompts_describe_the_rebuilt_layout
 test_prompts_markdown::test_yaml_override_migrates_once
+test_rebuild::test_column_and_lazy_headers_hold_at_the_top[100]
+test_rebuild::test_column_and_lazy_headers_hold_at_the_top[40]
+test_rebuild::test_column_and_lazy_headers_hold_at_the_top[60]
 test_rebuild::test_dashboard_key_guard_on_new_views
 test_rebuild::test_fresh_layout_home_and_control
+test_rebuild::test_home_geometry_column_then_compact_lazy[False-answering]
+test_rebuild::test_home_geometry_column_then_compact_lazy[False-ready]
+test_rebuild::test_home_geometry_column_then_compact_lazy[False-reply]
+test_rebuild::test_home_geometry_column_then_compact_lazy[False-review]
+test_rebuild::test_home_geometry_column_then_compact_lazy[True-answering]
+test_rebuild::test_home_geometry_column_then_compact_lazy[True-ready]
 test_rebuild::test_mind_window_heals_missing_pane
 test_rebuild::test_mind_window_three_panes
-test_rebuild::test_narrow_ai_column_then_lazy
 test_rebuild::test_read_pane_old_keys_map
 test_rebuild::test_reattach_keeps_voices_and_lazy
 test_rebuild::test_views_never_block
@@ -1962,6 +2024,47 @@ test_servers::test_ollama_load_unload_keep_alive
 test_servers::test_ollama_pull_streams_progress_and_stops
 test_servers::test_openai_compat_lists_only
 test_servers::test_replies_masked
+test_service_control::test_every_act_asks_first
+test_service_control::test_fixed_argv_and_never_touch_boundaries
+test_service_control::test_refused_and_nothing_runs[COM.APPLE.LOGINWINDOW-gui/501-restart-running-running-None-never-touch-view]
+test_service_control::test_refused_and_nothing_runs[COM.APPLE.LOGINWINDOW-gui/501-restart-running-running-None-never-touch-voice]
+test_service_control::test_refused_and_nothing_runs[com.apple.WindowServer-system-restart-running-running-None-never-touch-view]
+test_service_control::test_refused_and_nothing_runs[com.apple.WindowServer-system-restart-running-running-None-never-touch-voice]
+test_service_control::test_refused_and_nothing_runs[com.apple.metadata.mds.scan-system-stop-running-running-None-never-touch-view]
+test_service_control::test_refused_and_nothing_runs[com.apple.metadata.mds.scan-system-stop-running-running-None-never-touch-voice]
+test_service_control::test_refused_and_nothing_runs[com.apple.securityd-system-stop-running-running-None-never-touch-view]
+test_service_control::test_refused_and_nothing_runs[com.apple.securityd-system-stop-running-running-None-never-touch-voice]
+test_service_control::test_refused_and_nothing_runs[com.example.d-system-stop-running-absent-None-Changed since last reading-view]
+test_service_control::test_refused_and_nothing_runs[com.example.d-system-stop-running-absent-None-Changed since last reading-voice]
+test_service_control::test_refused_and_nothing_runs[com.example.nothere-system-start-absent-absent-None-no plist-view]
+test_service_control::test_refused_and_nothing_runs[com.example.nothere-system-start-absent-absent-None-no plist-voice]
+test_service_control::test_refused_and_nothing_runs[io.lucytop.collector-gui/501-restart-running-running-None-never-touch-view]
+test_service_control::test_refused_and_nothing_runs[io.lucytop.collector-gui/501-restart-running-running-None-never-touch-voice]
+test_service_control::test_refused_and_nothing_runs[io.lucytop.collector.test-gui/501-stop-running-running-None-never-touch-view]
+test_service_control::test_refused_and_nothing_runs[io.lucytop.collector.test-gui/501-stop-running-running-None-never-touch-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-restart-running-broken-None-could not re-check-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-restart-running-broken-None-could not re-check-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-restart-running-loaded-None-Changed since last reading-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-restart-running-loaded-None-Changed since last reading-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-missing-no plist-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-missing-no plist-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-other-label-does not name the label-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-other-label-does not name the label-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-shared-not owned by you alone-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-shared-not owned by you alone-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-symlink-not a regular file-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-absent-symlink-not a regular file-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-running-None-Changed since last reading-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-absent-running-None-Changed since last reading-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-running-running-None-cannot start-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-start-running-running-None-cannot start-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-stop-absent-absent-None-cannot stop-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-stop-absent-absent-None-cannot stop-voice]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-stop-loaded-absent-None-Changed since last reading-view]
+test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-stop-loaded-absent-None-Changed since last reading-voice]
+test_service_control::test_system_daemon_becomes_a_command_for_lazy
+test_service_control::test_user_agent_restart_stop_start
+test_service_control::test_voices_only_propose
 test_snapshot::test_snapshot_capped_per_day
 test_snapshot::test_snapshot_of_an_empty_mind_writes_nothing
 test_snapshot::test_snapshot_on_each_notable_reason
@@ -1982,6 +2085,7 @@ test_statusline::test_changed_only_skips_same_marks
 test_statusline::test_collector_tick_refreshes_marks_coalesced
 test_statusline::test_decisions_click_binding
 test_statusline::test_events_retitle_the_ai_columns
+test_statusline::test_every_status_range_has_a_click_handler
 test_statusline::test_failed_tmux_call_is_retried_by_the_tick
 test_statusline::test_marks_fail_closed_off_the_live_socket[None-False]
 test_statusline::test_marks_fail_closed_off_the_live_socket[io.lucytop.collector.test-False]
@@ -1995,6 +2099,7 @@ test_statusline::test_marks_yellow_when_soon
 test_statusline::test_pause_and_action_changes_refresh
 test_statusline::test_refresh_on_events_only
 test_statusline::test_status_line_values_and_colours
+test_statusline::test_status_width_leaves_room_for_the_marks
 test_structure::test_app_inventory_makes_a_private_bin_folder
 test_structure::test_collected_tests_not_fewer
 test_structure::test_config_prompt_and_data_files_load
@@ -2023,6 +2128,7 @@ test_structure::test_public_surface_kept[lucy_account.py]
 test_structure::test_public_surface_kept[lucy_actions.py]
 test_structure::test_public_surface_kept[lucy_apps.py]
 test_structure::test_public_surface_kept[lucy_bus.py]
+test_structure::test_public_surface_kept[lucy_busy.py]
 test_structure::test_public_surface_kept[lucy_chains.py]
 test_structure::test_public_surface_kept[lucy_collector.py]
 test_structure::test_public_surface_kept[lucy_column.py]

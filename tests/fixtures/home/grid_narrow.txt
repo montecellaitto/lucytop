@@ -10,5 +10,5 @@
 ▸ Logs …           12:01 sshd accepted                     
 
 
-
+ Compute & processes: Enter or a click on its ▸ title open…
  Enter Zoom   D Dashboard   M Monitor   I Inspect   H Tree…

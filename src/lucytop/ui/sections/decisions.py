@@ -1,8 +1,14 @@
 """Section 0, Decisions (design 28 §2.2): everything waiting on the owner (plan 20 actions, drafts, Lucy's y/n, native
 tool calls), then the last closed ones. Rows are action ids. a/x go through actions.decide at the control door after a
 ⚠ confirmation repeating id, kind, title, risk and h: tag; A (always allow) is refused for the beta, since a task's
-grant is locked in the schema; ? asks Lucy about the row."""
+grant is locked in the schema; ? asks Lucy about the row. Enter shows a readable summary (what, why, risk, what
+approving does: narrated from the kind and payload by config/data/narratives.yaml `decision.<kind>`, words from
+ui.decisions); Enter again on the same row the raw details (payload JSON, a draft's diff). After a/x the outcome is said
+in words (B27)."""
 import time
+
+import lucytop.core.config as lucy_config
+import lucytop.ui.plain as lucy_plain
 
 import lucytop.lucy.drafts as lucy_drafts
 import lucytop.plane.store as lucy_store
@@ -17,6 +23,7 @@ class Decisions(sources.Base):
     def __init__(self):
         super().__init__()
         self.looked = set()   # action ids the cursor has rested on (no longer marked new)
+        self.summarized = None   # the action id whose summary Enter showed last: Enter again shows its raw details
 
     def read(self):
         return control.load_meta()
@@ -42,7 +49,8 @@ class Decisions(sources.Base):
         if a is None:
             return self.refuse("no decision selected") if verb in ("approve", "reject", "always_allow") else sources.done("no decision selected")
         if verb == "open":
-            return self.show(key, lambda: control.decision_detail(a))
+            raw, self.summarized = self.summarized == a.id, None if self.summarized == a.id else a.id
+            return self.show(key, (lambda: control.decision_detail(a)) if raw else (lambda: summary(a)))
         if verb == "ask":
             return self.submit(sources.ask_lucy, f"about decision #{a.id}: ")
         if verb in ("approve", "reject"):
@@ -64,7 +72,7 @@ class Decisions(sources.Base):
             return self.refuse(f"stale: {stale}")
         if verb == "approve" and time.time() > a.expires:
             return self.refuse(f"#{a.id} expired: it can't be approved")
-        return self.confirm(f"{verb.capitalize()} {self.describe(a)}?", control._decide, a.id, verb)
+        return self.confirm(f"{verb.capitalize()} {self.describe(a)}?", outcome, a, verb)
 
     def always(self, a):
         """A: always allow needs a grant draft on data/tasks.yaml:<task>.tools, which the schema keeps locked (a
@@ -91,3 +99,68 @@ class Decisions(sources.Base):
 
 
 SECTION = Decisions()
+
+
+def _words(name):
+    return lucy_config.get("ui.decisions."+name)
+
+
+def _done_words(a, which="approve_does"):
+    """What approving a does (approve_does) or did (done), in words by kind (ui.decisions; {draft}: a draft's kind)."""
+    does = _words(which)
+    return str(does.get(a.kind) or does.get("other") or "").format(draft=(a.payload or {}).get("kind") or "change")
+
+
+def summary(a, now=None):
+    """The readable summary Enter shows first: what (narrated), why, risk, what approving and rejecting do."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    now = time.time() if now is None else now
+    payload = a.payload or {}
+    args = payload.get("args")
+    record = {"id": a.id, "kind": a.kind, "title": " ".join(str(a.title).split()), "risk": a.risk, "source": a.source,
+              "payload": payload,   # args as "name value" words (no JSON braces); a draft's new text when it is short
+              "args": "; ".join(f"{k} {v}" for k, v in args.items()) if isinstance(args, dict) else args}
+    if a.kind == "draft":
+        try:
+            new = lucy_drafts.load(payload.get("draft")).text.strip()
+            record["new"] = new if len(new) <= int(_words("new_max")) and "\n" not in new else None
+        except (OSError, ValueError, TypeError):
+            pass
+    try:
+        mapping = lucy_grammar.narratives(f"decision.{a.kind}") or lucy_grammar.narratives("decision")
+        what = [st.text for st in lucy_grammar.narrate_records([record], mapping)] if mapping else []
+    except Exception:
+        what = []
+    why = (a.payload or {}).get("why") or a.note
+    if a.kind == "draft":
+        try:
+            why = why or lucy_drafts.load(a.payload.get("draft")).why
+        except (OSError, ValueError, TypeError):
+            pass
+    label = _words("labels")
+    risk = _words("risk").get(a.risk, a.risk)
+    left = a.expires-now
+    out = [f"# {label['title'].format(id=a.id, kind=a.kind, state=a.state)}", "",
+           f"{label['what']} "+(" ".join(what) or record["title"]), "",
+           f"{label['why']} "+(" ".join(str(why).split()) if why else label["no_why"]), "",
+           f"{label['risk']} {risk}", "",
+           f"{label['approve']} {_done_words(a)}", "",
+           f"{label['reject']} {_words('reject_does')}", "",
+           label["from"].format(source=a.source, left=control.age_text(left) if left > 0 else label["expired"]), "",
+           label["keys"]]
+    return "\n".join(out)
+
+
+def outcome(a, verb):
+    """a / x after the ⚠: actions.decide at the control door, its outcome said in words (ui.decisions.outcome)."""
+    import lucytop.plane.actions as lucy_actions
+    said = _words("outcome")
+    try:
+        got = str(control._decide(a.id, verb))
+    except Exception as exc:
+        reason = lucy_plain.say(exc, "decisions")   # ValueError keeps its own words (ui.errors)
+        return said["failed"].format(verb=verb, why=reason or said["unknown"])
+    if verb == "reject":
+        return said["rejected"]
+    text = said["approved"].format(done=_done_words(a, "done"))
+    return text+(" "+said["waiting"] if lucy_actions.WAITING in got else "")

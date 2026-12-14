@@ -36,6 +36,32 @@ def _setting(path, default):
         return default
 
 
+STATE_FILE = "ui_state.json"   # <data folder>/ui_state.json: the views' small private state (the first-steps strip)
+
+
+def guide_shown():
+    """Whether the first-steps strip shows (B5): until the owner hides it (✕ or G); read on the pool."""
+    import json
+    try:
+        return not json.loads((lucy_config.data_dir()/STATE_FILE).read_text()).get("guide_hidden", False)
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def remember_guide(shown):
+    """Keep the strip's state in <data folder>/ui_state.json (owner-only, atomic: lucy_config.write_private); on the pool."""
+    import json
+    path = lucy_config.data_dir()/STATE_FILE
+    try:
+        state = json.loads(path.read_text())
+        state = state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        state = {}
+    state["guide_hidden"] = not shown
+    lucy_config.write_private(path, json.dumps(state)+"\n")
+    return shown
+
+
 def tiles():
     """[{name, title, panels, source, first}] from ui.home.tiles; unknown panels are dropped, never guessed."""
     out = []
@@ -158,7 +184,7 @@ def tile_lines(name, samples, w, h, logs=None, specs=None):
         out += [fit(line, w) for line in str(logs.get("overview") or "").splitlines() if line.strip()]
         lines = logs.get("lines") or []
         out += [fit(t, w) for t in lines[-max(0, h-len(out)):]] if h > len(out) else []
-        return (out or [fit(logs.get("status") or "No journal entries yet", w)])[:h]
+        return (out or [fit(logs.get("status") or _setting("ui.home.empty_logs", "No log lines yet"), w)])[:h]
     return ["".join(p for p, _ in row).rstrip() for row in tile_rows(name, samples, w, h, logs, specs)]   # the cards
 
 
@@ -214,7 +240,8 @@ def zoom_lines(name, samples, w, specs=None):
         rows = overview.panel_rows(samples, panel, True)
         if panel == "resources":
             got = overview.resource_grid(samples.rows(m.cpu, m.memory, m.gpu), w, 40, True)
-            got = [(k, t) for k, t in got] + list(services.render_tables(services.process_table(samples.rows(m.workloads)), w))
+            tables = list(services.render_tables(services.process_table(samples.rows(m.workloads)), w))
+            got = tables+[("", "")]+got if lucy_config.get("ui.home.zoom_leaders_first") and tables else got+tables   # B24
         elif panel == "network":
             got = lucy_network.display(tuple(rows), w)
         elif panel == "docker":
@@ -260,7 +287,9 @@ def panel_zoom(panel):
     Connections, M/D the monitor and report, L logs, I / H the Inspector, Enter on a row, clicks on its links); C (a
     second Claude in this pane) is refused: F4 shows Lucy. Leaving the zoom (Esc, q, a click on its title) returns."""
     def run(screen, read_key):
-        return overview.overview(screen, _stage1_args(panel=panel, modal=True), read_key, _open_view)
+        return overview.overview(screen, _stage1_args(panel=panel, modal=True,
+                                                      leaders_first=bool(lucy_config.get("ui.home.zoom_leaders_first"))),
+                                 read_key, _open_view)
     run.panel = panel
     run.label = f"the {overview.PANELS[panel][0]} zoom"
     return run
@@ -270,7 +299,7 @@ def _stage1_args(**more):
     """The argparse namespace the stage-1 views (overview, cli.open_view, cli.monitor) read, standalone (never the
     old main-pane mode, which drove the Rail and other panes)."""
     import argparse
-    return argparse.Namespace(**{"panel": None, "main_pane": False, "rail": False, "verbose": False, "dashboard_pane": False,
+    return argparse.Namespace(**{"panel": None, "main_pane": False, "rail": False, "verbose": False, "dashboard_pane": False, "home": True,
                                  "view": "ports", "filter": "", "interval": lucy_config.get("intervals.default_refresh"), **more})
 
 
@@ -279,12 +308,14 @@ def _open_view(screen, args, key):
     import lucytop.cli as lucy_cli
     if key in ("C", "B"):
         return "F4 shows Lucy in the AI column" if key == "C" else "F5 goes to Lazy"
+    if key == "D":   # B32: D is the Dashboard on Home, never the Report inside its views (M, then 4)
+        return str(lucy_config.get("ui.home.report_hint"))
     return lucy_cli.open_view(screen, args, key)
 
 
 def classic_dashboard(pinned=None):
     """D: the classic dashboard, the unchanged stage-1 overview with all seven panels and every stage-1 key (1-7, Z,
-    V, S, R, [ ], M monitor 1-4, D report, L logs, N connections, I / H the Inspector, clicks on its links), in this
+    V, S, R, [ ], M monitor 1-4 (4 the report; D is the Dashboard on Home), L logs, N connections, I / H the Inspector, clicks on its links), in this
     terminal; q returns to the grid. pinned: a program pinned from Home's Inspector (F)."""
     def run(screen, read_key):
         return overview.overview(screen, _stage1_args(pinned=pinned), read_key, _open_view)
@@ -328,6 +359,8 @@ class Home:
         self.modal = None           # fn(screen, read_key) the view loop runs next (Logs, Connections, the explorer)
         self.scroll = {}            # tile -> first card row shown (the wheel over a tile with "+N more")
         self.message = "; ".join(keys.check())   # once, at this view's start (keys.notice() shows in the header too)
+        self.guide = None           # the first-steps strip: None until read (on the pool), then shown or not
+        self.pending["guide"] = (self.pool.submit(guide_shown), self._guide)
 
     def close(self):
         for pool in {self.pool, getattr(self.samples, "pool", None)} - {None}:
@@ -356,6 +389,17 @@ class Home:
     def _pause(self, got, error):
         if error is None:
             self.paused = bool(got)
+
+    def _guide(self, got, error):
+        self.guide = bool(got) if error is None else self.guide
+
+    def toggle_guide(self):
+        """G or the strip's ✕: show or hide the first-steps strip, remembered on the pool (never on the key)."""
+        self.guide = not self.guide
+        shown = self.guide
+        if "guide_save" not in self.pending:
+            self.pending["guide_save"] = (self.pool.submit(remember_guide, shown),
+                                          lambda got, error: setattr(self, "message", f"not remembered: {error}") if error else None)
 
     def _logs(self, got, error):
         if error is None:
@@ -418,6 +462,9 @@ class Home:
         if fkey == "grid":                     # F6: the grid (a pinned zoom stays)
             self.grid()
             return True
+        if fkey == "home":                     # F2 Home: always the grid, a pinned zoom too (B32)
+            self.unzoom()
+            return True
         verb = keys.lookup("home", ch)
         if verb == "ask":                      # ?: ask Lucy about the focused tile, typed into her input (no Enter)
             self.ask(f"about the {self.zoomed or self.focus} tile: ")
@@ -436,7 +483,9 @@ class Home:
             elif verb == "find":
                 self._find()
             return True
-        if verb == "open" and self.focus:
+        if verb == "guide":
+            self.toggle_guide()
+        elif verb == "open" and self.focus:
             self.zoom(self.focus)
         elif verb == "hold":
             self.held = not self.held
@@ -510,6 +559,7 @@ class Home:
         return (name, kind == "zoom") if kind in ("zoom", "select") else (None, False)
 
     hits = ()                 # (tile name, top, left, height, width, title width) on screen, from the last draw
+    titles = {}               # tile name -> (row, col0, col1) of its drawn ▸ title, from the last draw
     _map = ()                 # click_map() of the last draw
     last_click = (None, 0.0)  # (tile, clock) of the last click, for the double click
     list_top = 0              # first tile shown when the tiles are one line each and do not all fit
@@ -553,13 +603,21 @@ class Home:
             hint = self.message or "Esc back  p pin  ↑↓ scroll  / find  F1 help"
         else:
             head, hint = f" Home  {state}", self.message or keys.notice() or ""
-            if self.paused:   # what F12 paused and what still works (beta B33)
-                head += "  "+str(lucy_config.get("ui.pause_words.banner"))
         head, hint = overview.fit_header(head, hint, w+1, back=False)
         out = [(head.ljust(max(0, w-len(hint)))+hint, "head")]
-        self._map, self.hits = (), ()
+        self._map, self.hits, self.titles = (), (), {}
         foot = self._footer(w) if h >= 3 and not self.zoomed else None
-        body = h-1-(foot is not None)
+        strip = self._strip(w) if self.guide and not self.zoomed and not self.help and h >= 8 else None
+        tip = self._tip(w) if foot is not None and h >= int(_setting("ui.home.hint_min_rows", 10) or 10) else None
+        banner = self.paused and not self.zoomed and h >= 8   # what F12 paused and what still works (beta B33)
+        body = h-1-(foot is not None)-(strip is not None)-(tip is not None)-bool(banner)
+        extra = ()
+        if banner:   # its own line under the header, above the first-steps strip
+            out.append((fit(" "+str(lucy_config.get("ui.pause_words.banner")), w), "warn"))
+        if strip is not None:   # the first-steps strip under the header: plain text, and its ✕ button (key:G)
+            text, pieces, (c0, c1, name) = strip
+            extra = ((len(out), c0, c1, "key:"+name),)
+            out.append((text, pieces))
         if self.help:
             notice = keys.notice()
             out += [(fit("  "+t, w), "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("home", w-2)][:body]
@@ -568,19 +626,48 @@ class Home:
             self.offset = max(0, min(self.offset, len(lines)-body))
             out += [(" "+t, s) for t, s in lines[self.offset:self.offset+body]]
         else:
+            shift = len(out)-1   # the grid starts under the header (and the strip)
             out += self._grid(body, w)
-            self._map = tuple((top+r, left, left+tw, ("zoom:" if r == 0 and th > 1 else "select:")+name)
-                              for name, top, left, th, tw, _ in self.hits for r in range(th)) + \
-                tuple((top, left, left+title_w, "zoom:"+name) for name, top, left, th, tw, title_w in self.hits if th == 1)
-            # one-line tiles: the title column zooms (listed first: the first match wins), the rest selects
-            self._map = tuple(sorted(self._map, key=lambda r: r[3].startswith("select:")))
+            self.hits = tuple((name, top+shift, left, th, tw, title_w) for name, top, left, th, tw, title_w in self.hits)
+            self.titles = {name: (row+shift, c0, c1) for name, (row, c0, c1) in self.titles.items()}
+            # What looks clickable is what clicks (B3): a tile's ▸ title (exactly its drawn span) zooms it, listed first
+            # so the first match wins; the rest of the tile (its border, age and body) selects it.
+            self._map = tuple((row, c0, c1, "zoom:"+name) for name, (row, c0, c1) in self.titles.items()) + \
+                tuple((top+r, left, left+tw, "select:"+name) for name, top, left, th, tw, _ in self.hits for r in range(th))
         if foot is not None:
-            while len(out) < h-1:
+            while len(out) < h-1-(tip is not None):
                 out.append(("", "norm"))
             text, pieces, buttons = foot
-            out = out[:h-1]+[(text, pieces)]
+            out = out[:h-1-(tip is not None)]+([tip] if tip is not None else [])+[(text, pieces)]
             self._map += tuple((h-1, c0, c1, "key:"+name) for c0, c1, name in buttons)
+        self._map = extra+self._map
         return out[:h]
+
+    def _strip(self, w):
+        """The first-steps strip (B5, ui.home.guide): (text, pieces, (col0, col1, key name)); only its ✕ button acts."""
+        name = next((k for k, v in {**keys.table().get("common", {}), **keys.table().get("home", {})}.items() if v == "guide"), None)
+        label = f" {_setting('ui.home.guide_button', '✕ hide')} "
+        if not name or w < len(label)+8:
+            return None
+        text = fit(" "+str(_setting("ui.home.guide", "")), w-len(label)-1).ljust(w-len(label)-1)+" "
+        return text+label, [(text, "yellow"), (label, "button")], (len(text), len(text)+len(label), name)
+
+    def _tip(self, w):
+        """The dim line over the footer naming what the selected tile does (B3, ui.home.hint); plain, never clickable."""
+        spec = _spec(self.focus, self.specs) if self.focus in self.names else None
+        if spec is None:
+            return None
+        binds = keys.table()
+        mine = {**binds.get("common", {}), **binds.get("home", {})}
+        key = lambda verb: next((k for k, v in mine.items() if v == verb), "?")
+        fkey = keys.fkey(spec["source"]) if spec["source"] else None
+        try:
+            also = str(_setting("ui.home.hint_fkey", "")).format(fkey=fkey) if fkey else ""
+            text = str(_setting("ui.home.hint", "")).format(title=spec["title"], open=key("open"), inspect=key("inspect"),
+                                                            ask=key("ask"), also=also)
+        except (KeyError, IndexError, ValueError):
+            text = spec["title"]
+        return (fit(" "+text, w), "dim")
 
     def _footer(self, w):
         """The footer's buttons, one per Home verb in ui.home.buttons with the key the table binds to it (F1 for
@@ -617,6 +704,7 @@ class Home:
             shown = self.specs[self.list_top:self.list_top+h]
             tw = self._title_w(w)
             self.hits = tuple((t["name"], 1+i, 0, 1, w, tw) for i, t in enumerate(shown))
+            self.titles = {t["name"]: (1+i, 0, tw) for i, t in enumerate(shown)}
             return [self._line(t, w, tw) for t in shown]
         widths = [w//cols+(1 if c < w % cols else 0) for c in range(cols)]
         self.hits = tuple((t["name"], 1+r*th, sum(widths[:c]), th, widths[c], widths[c])
@@ -624,6 +712,11 @@ class Home:
         out = []
         for r in range(rows):
             boxes = [self._box(t, widths[c], th) for c, t in enumerate(self.specs[r*cols:(r+1)*cols])]
+            for c, t in enumerate(self.specs[r*cols:(r+1)*cols]):   # the ▸ title's drawn span (its piece in the top border)
+                top = boxes[c][0]
+                if len(top) == 3:
+                    x0 = sum(widths[:c])+len(top[0][0])
+                    self.titles[t["name"]] = (1+r*th, x0, x0+len(top[1][0]))
             for y in range(th):
                 segments = [seg for box in boxes for seg in box[y]]
                 out.append(("".join(p for p, _ in segments), segments))
@@ -672,7 +765,7 @@ def text(home, h, w):
     return [t for t, _ in home.render(h, w)]
 
 
-LEAVES = ("grid", "connections", "logs")   # F6, F3, F7 inside a modal zoom: leave it, then act as on the grid
+LEAVES = ("home", "grid", "connections", "logs")   # F2, F6, F3, F7 inside a modal zoom: leave it, then act as on the grid
 
 
 class _Leave(BaseException):

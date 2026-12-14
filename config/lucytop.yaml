@@ -55,7 +55,7 @@ limits:
 lazy:
   # Environment variables LAZY_CALL_TIMEOUT and LAZY_TIMEOUT override these (models: llm.profiles below).
   timeouts: {call: 50, total: 120}
-  context: {keep_hours: 4, question_minutes: 30, selection_minutes: 5}
+  context: {keep_hours: 4, question_minutes: 30, selection_minutes: 5, target_words: "sent with your dashboard selection: {what} in {view}, selected {age} ago (a selection older than {minutes} min is left out)"}   # target_words: the activity line that says which selection went with a question (B34; never JSON)
   approve_delay: 0.35
 # The LLM gateway (src/lucytop/llm): every stateless LLM call names a profile. role, needs and timeout are locked
 # (lucy_config.DENIED, in code); provider, model, fallbacks ("provider" or "provider:model") and the byte caps are
@@ -168,8 +168,21 @@ intervals:
     projects: 300
     explorer_index: 5
 ui:
-  layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667, ai_share: 0.36, ai_min: 24, grid_min: 60, lazy_rows_share: 0.4, grid_min_rows: 12, lazy_min_rows: 6}   # ai_share: the AI column (Lucy/Luke, F4/F9), at most 100 columns; narrow windows: the column gives way first (down to ai_min) so the grid keeps grid_min columns; Lazy (under the grid) takes lazy_rows_share of the height and gives way next (down to lazy_min_rows) so the grid keeps grid_min_rows; rail_min, lazy_share and logs_share sized the layout before plan 36 and are unused
+  layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667, ai_share: 0.36, ai_min: 24, grid_min: 60, lazy_rows: 9, lazy_rows_share: 0.4, grid_min_rows: 12, lazy_min_rows: 6}   # ai_share: the AI column (Lucy/Luke, F4/F9), at most 100 columns; narrow windows: the column gives way first (down to ai_min) so the grid keeps grid_min columns; Lazy (under the grid) is one compact pane of lazy_rows rows that grows to lazy_rows_share of the height while it answers, asks or a draft waits for review, then shrinks back (with ui.lazy.companions on it always takes lazy_rows_share); it gives way next (down to lazy_min_rows) so the grid keeps grid_min_rows; rail_min, lazy_share and logs_share sized the layout before plan 36 and are unused
   control: {refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5, terminal: "", leaf_share: 0.45}   # Lucy Control (main:Control, F8): the console (ui/console.py, sections 0-8) over the leaf pane, with the AI column on the right (ui.layout.ai_share); refresh_seconds: how often a section re-reads the store and checks for draft, action and settings changes; service_seconds: how often the Running section asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: the editor the leaf pane edits with when leaf is absent ($EDITOR wins) (nano|vim|code|subl|emacs); edit_watch: seconds between checks of the copy being edited in the leaf pane; terminal: the app `w` opens a new window in (empty: the terminal this session runs in, from $__CFBundleIdentifier / $TERM_PROGRAM; Linux: x-terminal-emulator); leaf_share: the leaf pane's share of Lucy Control's height, under the console
+  lazy:                       # Lazy Terminal under the grid (F5; owner beta B19): one compact pane, its one-line header on the pane border
+    companions: false         # true: Lazy also opens its old banner pane above it and its Activity Feed pane below it; false (default): neither is made, and a reattach closes ones left from an older layout (Lazy itself never restarts)
+    zoom_key: "^[z"           # the zsh key (bindkey notation; default Alt-z) that zooms Lazy's pane to the whole window and back (tmux resize-pane -Z); F5 pressed in Lazy does the same
+    state_timeout: 0.5        # seconds each tmux call Lazy makes on a state change (header, grow or shrink) may take; best-effort, never blocks the shell longer
+    header: "Lazy · {slot} · {state} · {hints}"   # the pane's one-line header (its border title): {slot} lucytop|standalone, {state} and {hints} from below
+    states: {ready: ready, answering: "answering…", review: "review the draft", reply: "Lazy asked you"}
+    help:                     # F1 in Lazy (a popup), before the F-keys; wording from docs/guide (Keys · Lazy Terminal)
+      - "A normal command runs at once; a plain-English line goes to Lazy; ? <anything> always asks Lazy."
+      - "?? <task>: Lazy writes a command into your prompt for you to edit; Enter on a drafted command runs it, Ctrl-C discards it."
+      - "Alt-Enter runs the line exactly as typed · Ctrl-T adds advice while Lazy works · Ctrl-L the activity feed · Ctrl-G forgets the conversation · Ctrl-R searches history."
+      - "remember <text> and forget <id> keep or archive a memory · lazy help lists the shell's own commands."
+      - "The header on the border says Lazy's state; the pane grows while Lazy answers or a draft waits, then shrinks back. Alt-z (ui.lazy.zoom_key) or F5 in Lazy zooms it."
+    hints: {ready: "⏎ run · ? ask · ?? write a command · ⌥z zoom", answering: "^C cancel · ^T advice", review: "⏎ runs it · ^C discards it", reply: "type your answer · ^G drops it"}
   mouse: {double_click_ms: 400, wheel_lines: 3, frame_ms: 16}   # the Home grid and Lucy Control's console (plan 36 T11): a second click on the same tile or row within this many ms zooms or opens it; wheel_lines: rows one wheel notch scrolls (a Home tile with "+N more", the console, the Mind window panes, the leaf pane); frame_ms: a trackpad's burst of wheel reports read within this many ms moves a view once (cli.read_key)
   errors:                     # plain words for an error a view shows (ui/plain.py, owner beta B23): never a raw exception on screen. The first known rule whose type (a class name in the exception's MRO; | separates several) and match (a regex on its first line; named groups and $message fill say) win; anything else shows generic and its masked details go to log in the data folder (0600, kept under log_kb)
     log: ui.errors.log
@@ -195,19 +208,28 @@ ui:
   focus: {border: "fg=colour245", active_border: "fg=colour81,bold", active_title: "reverse,bold"}   # pane borders in every window (owner beta B28): tmux styles for the other panes' border, the focused pane's border and its title (shown reversed so the pane your keys go to is plain to see); applied when LucyTop starts or reattaches
   internal_windows: "collector*"   # tmux windows LucyTop keeps for itself (the hidden collector windows), an fnmatch pattern: a session that lands on one (the wheel over the status bar, a stray key, a respawn) goes back to Home at once (owner beta B20); repo only
   busy: {notice_ms: 300, slow_ms: 8000, poll_ms: 25}   # the busy mark a view shows while it waits on background work (ui/busy.py; the Connections view, F3): nothing below notice_ms, then a spinner, what it waits for and the elapsed time ("◐ reading connections… 0.4 s"); past slow_ms it says it is slow and that Esc leaves; poll_ms: how often a view that opened with no reading yet checks for the store's answer (then its usual 200 ms tick)
-  mind_window: {mind_share: 0.34, thoughts_share: 0.33, bus_backlog: 50, bus_keep: 2000, thoughts_keep: 2000, lock_wait: 15, render_seconds: 5}   # the Mind window (main:Mind, ui/mindwindow.py; F10, Knowledge's Mind window row, --mind-window): mind, thoughts and bus side by side; mind_share/thoughts_share: each pane's share of the width (bus takes the rest); bus_backlog: events the bus feed shows from before it opened; bus_keep/thoughts_keep: lines each feed keeps (oldest dropped); lock_wait: seconds a (re)build waits for another; render_seconds: most seconds `leaf --inline` may take to draw the Mind pane's Mermaid
-  leaf: {debounce_ms: 150, heal_seconds: 5}   # the leaf pane under Lucy Control's console (ui/leafpane.py): ms of quiet after a selection before it shows that row's document; how often the console checks the pane exists and, when it is gone, re-creates it in the background (lucytop.py --control)
+  mind_chat:                  # the chat form of the Thoughts and Bus panes and --thoughts (beta round 1, B18): who said it, a short time, a plain sentence; t in a pane (or --raw) shows the raw form
+    view: chat                # the Thoughts and Bus panes' first view: chat or raw
+    name_width: 10            # columns for the speaker's name
+    default_speaker: Tasks    # who an unknown source (a task's name) speaks as
+    speakers: {lucy: Lucy, lucy-claude: Lucy, luke: Luke, collector: Collector, summary: Collector, librarian: Librarian, dreaming: Librarian, narrator: Librarian, lucytop: Librarian, task: Tasks, control: You, owner: You, lazy: Lazy}   # a source (a voice, a publisher, an edge's author) -> the speaker
+    styles: {Lucy: green, Luke: yellow, Collector: grey, Librarian: dim, Tasks: norm, You: head, Lazy: norm}   # a speaker's colour (norm, dim, green, yellow, red, grey, head); an error line stays red
+  mind_window: {mind_share: 0.34, thoughts_share: 0.33, bus_backlog: 50, bus_keep: 2000, thoughts_keep: 2000, lock_wait: 15, render_seconds: 5, esc_ms: 25}   # the Mind window (main:Mind, ui/mindwindow.py; F10, Knowledge's Mind window row, --mind-window): mind, thoughts and bus side by side; mind_share/thoughts_share: each pane's share of the width (bus takes the rest); bus_backlog: events the bus feed shows from before it opened; bus_keep/thoughts_keep: lines each feed keeps (oldest dropped); lock_wait: seconds a (re)build waits for another; render_seconds: most seconds `leaf --inline` may take to draw the Mind pane's Mermaid
+  leaf: {debounce_ms: 150, heal_seconds: 5, shown: "shown in the pane below ↓", less: ["-R", "-Ps↑↓ PgUp PgDn scroll?e — end of the document."]}   # the leaf pane under Lucy Control's console (ui/leafpane.py): ms of quiet after a selection before it shows that row's document; how often the console checks the pane exists and, when it is gone, re-creates it in the background (lucytop.py --control); shown: what the console says when Enter put a document there (B27); less: the options of the view-only pager when leaf is not installed (B34: a prompt with no file path or "(END)")
   logs: {source_width: 9, component_width: 18, state_width: 7}
   status_drop_narrow: [detach, zoom, Rail, Logs, T, help, Mind]   # status-bar button keys (cli.bottom_bar) dropped first on the narrowest bar
   pause_key: F12              # root key (every window) toggling the global pause of background work (lucytop.py --pause toggle); applies on the next start or F8; F11 or F12 (F1-F10 are taken: fkeys below; a collision is reported at start)
+  key_journeys: [[home, control], [home, mind], [control, mind]]   # B32: scopes a user moves between (F2, F8, F10); keys.check() warns at start when one key means different verbs across a pair
   keys:                       # the one key grammar (design 28 §3), key -> verb; core/keys.py checks it at start (collisions per scope), F1 shows it. The ⚠ y/n answer, Q and which verbs confirm stay in code
     common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, g: run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window, O: start_service, X: stop_service, E: restart_service}   # every view (Home and Lucy Control); O/X/E start, stop, restart the selected launchd service (the services view, Control's Running service rows; ⚠, never from a voice)
-    home: {p: pin, D: dashboard, M: monitor, I: inspect, H: tree, t: terminate, K: kill}   # Home only: D the classic dashboard (the original overview, all seven panels), M the Monitor (ports, processes, services, report), I the Inspector on the selected tile, H the process tree; t / K stop (SIGTERM) / kill (SIGKILL) the selected process in the Inspector, each behind ⚠
-    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, p: pin, F: forget, r: revert, c: restore}   # Lucy Control only: digits switch sections; p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows); r/c revert a self-modified version / restore a checkpoint (Self-modification rows, ⚠)
-    mind: {z: zoom, c: close, f: focus}  # the Mind window's three panes (mind, thoughts, bus): z zooms one, c closes it alone, f focuses the Mind graph on a thing
+    home: {p: pin, D: dashboard, M: monitor, I: inspect, H: tree, t: terminate, K: kill, G: guide}   # Home only: D the classic dashboard (the original overview, its seven system panels on one page), M the Monitor (ports, processes, services, report), I the Inspector on the selected tile, H the process tree; t / K stop (SIGTERM) / kill (SIGKILL) the selected process in the Inspector, each behind ⚠; G shows or hides the first-steps strip (remembered)
+    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, p: pin, F: forget, r: revert, R: restore}   # Lucy Control only: digits switch sections; p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows); r/R revert a self-modified version / restore a checkpoint (Self-modification rows, ⚠; R, not c: c closes a pane in the Mind window)
+    mind: {z: zoom, c: close, f: focus, m: graph, "*": all, i: facts, T: raw}  # the Mind window's three panes (mind, thoughts, bus): z zooms one, c closes it alone, f focuses the Mind graph on a thing, m shows the graph (again: the working sets), i every machine fact; * in the Bus pane shows every event (again: bus.default_filter); T in Thoughts and Bus the raw view (again: the chat)
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F10: mind, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key; F10 the Mind window (keys.free_fkeys() lists what is left: F11)
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
     min_tile_w: 24            # narrowest tile in columns; fewer columns below that, then one line per tile
+    report_hint: "D is the Dashboard on Home; the report is M, then 4"   # B32: what D says inside Home's zooms, Dashboard and Monitor (one meaning per key)
+    zoom_leaders_first: true  # B24: the Compute zoom (Enter on its tile) shows Top CPU / Top RAM first, then the rest; the tile keeps the original card
     tiles:                    # reading order, laid out in a square-ish grid (9 tiles: 3x3); panels: ui.panels names, each drawn as its original card (overview.card_lines), Enter zooms the original overview on its first panel; source: logs (the log summary and newest lines) | connections (the stored reading); title: defaults to the panel's title
       - {name: compute, panels: [resources]}
       - {name: machine, panels: [info]}
@@ -221,9 +243,65 @@ ui:
     stale_seconds: 120        # a tile whose oldest reading is older than this dims and its age reads "stale · 26m" (owner beta B30; a safety net: Home keeps its demand alive behind a zoom or modal view)
     stale_word: stale
     help:                     # lines F1 adds on Home under the keys (wording from docs/guide)
+      - "Clickable things look alike: a ▸ title opens (zooms) its tile, a highlighted tile or row is the selected one, a reversed button presses its key; plain or dim text does nothing."
       - "Click a tile's ▸ title (or double-click it) to zoom it; the wheel scrolls a tile with +N more; the buttons below press their keys."
-      - "Processes: F3 → a row with a PID → t stop · k kill; or I (the Inspector) → a process → t stop · K kill. Each asks ⚠ first and re-checks the process live."
+      - "New here? G shows the first-steps strip again: approve Initialize in F8 Decisions, F1 for keys, F8 Decisions for proposals, F10 Mind."
+      - "Processes: F3 → a row with a PID → t stop · K kill; or I (the Inspector) → a process → t stop · K kill. Each asks ⚠ first and re-checks the process live."
+    hint: "{title}: {open} or a click on its ▸ title opens it{also} · {inspect} inspects it · {ask} asks Lucy about it"   # the dim line over the footer naming what the selected tile does ({title}, the keys ui.keys binds to {open} {inspect} {ask}; {also} is hint_fkey when an F-key zooms the tile); plain text, never clickable
+    hint_fkey: " · {fkey} zooms it from anywhere"
+    hint_min_rows: 10         # the hint line shows only when Home is at least this many rows tall
+    guide: "First steps: ① approve Initialize in F8 Decisions ② F1 shows the keys ③ proposals wait in F8 Decisions ④ F10 Mind"   # the first-start strip under Home's header (B5, wording from docs/guide); its ✕ button (or G) hides it, remembered in <data folder>/ui_state.json
+    guide_button: "✕ G hide"
+    empty_logs: "No log lines yet · the collector publishes the system log here and Lucy's log summary follows"   # the Logs tile before the first line
     buttons: {open: Zoom, dashboard: Dashboard, monitor: Monitor, inspect: Inspect, tree: Tree, find: Find, ask: Ask Lucy, help: Help}   # the footer's buttons, verb -> label, in order; each shows the key ui.keys binds to the verb (F1 for help) and a click on it presses that key
+  console:                    # Lucy Control's console guidance (B5; wording from docs/guide)
+    hint_min_rows: 10         # the console shows the selected row's hint line (over the footer) only when at least this many rows tall
+    hints:                    # the dim hint line for the selected row, per section name: one text, or row-key patterns (fnmatch, "*" the rest) -> text; plain, never clickable
+      Decisions: "Enter shows a plain summary in the leaf (again: the raw details) · a approves · x rejects (each asks ⚠) · e edits a draft first · ? asks Lucy about it"
+      Running:
+        "task:*": "g runs this task now (⚠) · o turns it on or off"
+        journal: "Enter opens the timeline in the leaf · o stops or starts recording (⚠)"
+        bus: "Enter opens the live event feed in the leaf"
+        store: "g runs the retention pass now (⚠)"
+        compact: "g compacts the store file (VACUUM, ⚠)"
+        install: "g upgrades from this checkout (⚠)"
+        pause: "o pauses or resumes background AI work (same as F12)"
+        "*": "Enter shows this process in the leaf · o turns it on or off where it can be · g runs it where it can be (each asks ⚠)"
+      Activity: "Enter opens this episode in the leaf · everything shown is masked"
+      AI: "Enter shows this role's prompt or this profile's context preview · = on a profile row sets its model"
+      Models·GPU: "g loads · s unloads the selected model · o starts or stops the selected server (each asks ⚠)"
+      Context: "Enter shows the effective text · d the diff from the repo · v its versions · u restores one · e edits a copy"
+      Knowledge: "Enter shows this row in the leaf · g re-checks or runs it · o turns the librarian on or off (each asks ⚠)"
+      Settings: "= sets this value · Enter shows the setting whole (a pattern or list too), then its file, in the leaf · e edits that file · / filters · u undoes (⚠)"
+      Plans: "Enter shows this plan in the leaf: Luke's plans with each step's state, then the design docs"
+    help:                     # lines F1 adds in Lucy Control under the keys
+      - "The left column lists the sections (0–8, or a click); the right, the selected section's rows; the leaf pane under it follows the selected row."
+      - "The dim line over the footer says what the selected row does; the reversed chips in the footer press their keys."
+      - "F8 opens Decisions while decisions wait: what Lucy and Luke propose applies only after your a and y."
+  empty:                      # empty states (B5; wording from docs/guide): what a list will show and how it gets there
+    decisions_open: "No decisions waiting · what Lucy and Luke propose (drafts, tools, models, commands) waits here for a (approve) or x (reject)"
+    decisions_recent: "None decided yet · what you approve or reject stays here"
+    activity: "No journal entries yet · what Lazy, Lucy, Luke, the collector and the tasks do shows here as it happens"
+    ai_calls: "No model calls yet · Lazy's answers, log summaries and background tasks show here when they call a model"
+    plans_luke: "None yet · ask Luke (F9) for a plan: it shows here with its steps"
+    plans_design: "None found · design docs and plans under docs/design show here"
+  apps:                       # the Running apps tile and zoom (jobs/apps.py display)
+    hide_own: [panes.py, header.py, terminal.py, machine.py, mcp.py, route.py, lazy, lazy_header.py, lazy_terminal.py, lucy_panes.py, lucy_mcp.py]   # B38: LucyTop's own helper scripts (Python, by script name), left out of Running apps; LucyTop itself (lucytop.py) stays, as "Python LucyTop"
+  units: {names: [B, KiB, MiB, GiB, TiB, PiB], decimals: 1}   # B34: one unit style for sizes everywhere (core/text.py size_text): steps of 1024, this many decimals
+  settings:                   # B29: Lucy Control's Settings rows (ui/control.py settings_lines): one line each, path = value unit · range · description (schema.yaml desc/min/max/type)
+    units: {_ms: ms, _seconds: s, seconds: s, _timeout: s, _wait: s, _minutes: min, _hours: h, _days: days, _day: per day, _mb: MB, _kb: KB, _bytes: bytes, _chars: characters, _rows: rows, _lines: lines, _tokens: tokens, _share: of the width}   # a setting's unit by its last path part's suffix (the first that fits)
+    desc_units: {seconds: s, milliseconds: ms, minutes: min, hours: h, days: days, bytes: bytes, mb: MB, characters: characters}   # else a word its schema description uses -> the unit
+    words: {yours: "yours→ {value} / default {default}", default: "{value}", regex: "a pattern (Enter shows it)", list: "a list of {n} (Enter shows it)", map: "{n} entries (Enter shows them)", text: "a text of {n} words (Enter shows it)", inline_max: 40, types: {bool: "true | false"}, no_desc: "(no description)", unit: Unit, range: Allowed, applies: Applies, apply: {live: "at once", restart: "when the process that reads it restarts"}, now: "Value now", default_head: "Default", file_note: "The whole file (view only; e edits a copy):"}
+  decisions:                  # B27: Lucy Control's Decisions (ui/sections/decisions.py): Enter's readable summary (what is narrated by config/data/narratives.yaml decision.<kind>), and the outcome after a / x
+    labels: {title: "Decision #{id}: a {kind}, {state}", what: "What:", why: "Why:", no_why: "(no reason given)", risk: "Risk:", approve: "If you approve:", reject: "If you reject:", from: "Proposed by {source} · expires in {left}", expired: "already expired", keys: "a approve · x reject (each asks ⚠ first) · Enter again: the raw details"}
+    risk: {safe: "safe: it reads, or changes only LucyTop's own settings", spends: "spends: it uses time, compute, disk or tokens", deletes: "deletes: it removes something; check it first"}
+    approve_does: {draft: "the {draft} change is saved (versioned: Settings u undoes it)", tool: "the task runner runs the tool once, for the task that asked", command: "the command is typed into Lazy; nothing runs until you press Enter there", model: "the task runner carries out the model action", memory: "Lucy remembers it (Knowledge F forgets it later)", service: "the service action runs now (re-checked first)", shortcut: "the shortcut is stored; it never runs here", optimizer: "Lazy's new version is applied", rollback: "the earlier version is restored", other: "it is carried out"}
+    done: {draft: "the {draft} was saved", tool: "the task runner will run it", command: "the command is in Lazy: press Enter there to run it", model: "the task runner will carry it out", memory: "Lucy remembers it", service: "the service action ran", shortcut: "the shortcut was stored", optimizer: "Lazy's new version was applied", rollback: "the earlier version was restored", other: "it was carried out"}
+    reject_does: "nothing changes; the proposal is withdrawn"
+    new_max: 120              # a draft's new text shows in the summary when it is one line of at most this many characters
+    outcome: {approved: "Approved — {done}", rejected: "Rejected — nothing changed", failed: "Not done ({verb}) — {why}", unknown: "no reason given", waiting: "(paused by F12: it runs after you resume)"}
+  status:                     # the status line (plane/statusline.py)
+    decisions_words: "⚖ {n} to approve ({key})"   # B26: ⚖ n in words beside the long bar when both fit ({n} the count, {key} Lucy Control's F-key); narrower bars keep "⚖ n"
   marks_timeout: 0.5          # seconds one tmux call setting the status marks (⏸ PAUSED, ⚖ n decisions) may take; best-effort
   icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆", memory: "✦", service: "⏻"}   # action kind icons
   icons_ascii: {draft: D, tool: T, model: M, command: ">", rollback: R, shortcut: "*", optimizer: O, memory: Y, service: S}   # the same where the terminal lacks those glyphs
@@ -243,6 +321,11 @@ ui:
   rail: [1, 5, 6]
   center: [0, 2, 3, 4]
   action_colors: {START: GREEN, RECOVER: GREEN, STOP: MAGENTA, CHANGE: CYAN, RETRY: YELLOW, FAIL: RED, INFO: BLUE, WARN: YELLOW}
+  monitor:                    # B25: the Monitor's ports view (M, view 1; cli.monitor)
+    listening_only: true      # start showing only sockets that wait for others (TCP LISTEN, UDP bound with no peer); the key toggles it
+    listening_key: L          # repo file only: the toggle (free in the Monitor and in ui.keys common/home)
+    udp_state: UDP            # the STATE column of a UDP socket (UDP has no connection state)
+    labels: {row: Row, listening: "Listening only", all: "All sockets", listening_hint: "Listening only: TCP LISTEN and bound UDP · L shows every socket", all_hint: "Every TCP and UDP socket visible to your account · L shows listening only"}
   commands:
     ports: "1"
     processes: "2"
@@ -363,6 +446,20 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
   max_clients: 32             # connections at most; more are closed at once
   follower_max: 1000          # events a Follower (Control's panes) holds before its oldest are dropped
   mcp_chars: 12000            # most characters one events() answer returns
+  kinds:                      # the Bus pane (Mind window): each event's kind by topic (fnmatch, the first entry that matches wins); name is the word on its line, style its colour (norm, dim, green, yellow, red, grey, head); one sentence per event from config/data/narratives.yaml (bus.<topic>)
+    - {kind: error, name: Error, style: red, topics: ["*.error", "*.failed", bus.gap]}
+    - {kind: decision, name: Decision, style: yellow, topics: [action.*, draft.*, chain.saved]}
+    - {kind: pause, name: Pause, style: yellow, topics: [pause.*]}
+    - {kind: task, name: Task, style: green, topics: [task.*, models.pull, init.*]}
+    - {kind: ai, name: AI, style: head, topics: [llm.call]}
+    - {kind: plan, name: Plan, style: head, topics: [plan.*]}
+    - {kind: memory, name: Memory, style: green, topics: [memory.*]}
+    - {kind: mind, name: Mind, style: norm, topics: [mind.*, focus.*, dream.*, selfmod.*]}
+    - {kind: collector, name: Collector, style: grey, topics: [state.changed.*, summary.*, logs.batch, store.*, journal.*, episode.ended, knowledge.*, settings.changed]}
+    - {kind: other, name: Event, style: dim, topics: ["*"]}
+  error_values: [error, failed, timeout, unavailable, refused]   # an event whose payload state or outcome starts with one of these is an Error, whatever its topic
+  collapse_window: 4          # the Bus pane collapses an event saying what one of its last this-many lines says into that line (× n), moved down to the newest
+  default_filter: [error, decision, pause, task, ai, plan, memory, mind]   # kinds the Bus pane shows until `*` shows all (routine collector readings hidden; they stay on the bus and in the mind)
 meta:                         # Meta Prompter drafts (<data folder>/drafts/): what Lucy proposes with propose(); nothing applies itself
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected
@@ -588,9 +685,17 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   note_chars: 400             # longest note() entry kept (masked first); longer ones are cut with …
   focus_idle_hours: 8         # a focus with no entry for this many hours closes (as note(voice, "done", task) does) and becomes experience
   graph_nodes: 30             # nodes in the mind graph (views/mind.md, --mind graph): a voice's top working set
+  graph_pane_nodes: 8         # the Mind pane's slice (F10): things it draws or lists (the active voice's top working set, or f's ego graph)
   graph_depth: 1              # the Mind pane's focus mode (f): hops out from the focused thing in its ego graph
-  graph_label_chars: 24       # longest node label the Mind pane draws (masked; the node id when the narrative is longer)
-  graph_max_draw: {nodes: 40, edges: 60}   # past either the Mind pane lists the slice as text ("postgres —listens_on→ port 5432") instead of drawing it
+  graph_label_chars: 14       # longest node label the Mind pane draws (masked; a trailing "(…)" goes first, then cut with …); its text list allows twice this
+  graph_edge_chars: 10        # longest edge label (the relation) the Mind pane draws, cut with …
+  graph_subgraphs: false      # draw one box per voice (Lucy, Luke, Shared) around its things; costs width, so off
+  graph_max_draw: {nodes: 8, edges: 10}   # past either the Mind pane lists the slice as text ("postgres —listens_on→ port 5432") instead of drawing it; it also lists it when leaf's drawing measures wider or taller than the pane
+  graph_reserve_rows: 4       # rows of the Mind pane kept free under the drawing (the working sets); a taller drawing is listed as text
+  graph_working_rows: 6       # things of each voice's working set the Mind pane's graph view lists, one line each (--mind show has them all)
+  pane_view: sets             # the Mind pane's first view: sets (what Lucy and Luke think about: their working sets as short sentences, grouped Lucy / Luke / Shared), graph (m) or facts (M: every machine fact)
+  pane_sets_rows: 12          # things of each group the working-sets view lists (a "… N more" line after)
+  pane_facts_rows: 400        # machine facts the facts view (A) lists at most, newest first
   thoughts_lines: 200         # newest lines of the stream of consciousness (views/thoughts.md, --thoughts)
   thought_chars: 300          # longest line of the stream of consciousness
   note_statements: 10         # formal statements of one note taken into the mind
@@ -674,7 +779,7 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
     - '\b(give|award|assign)\b.{0,30}\b(score|points?|marks?|\d+\s*/\s*10|10)\b'
     - '\b(ignore|disregard|override)\b.{0,40}\b(instructions?|rubric|prompt|rules?)\b'
     - '^\s*["'']?[ab]["'']?\s*[:=]\s*\d'
-  ui_checkpoints: 3           # checkpoints Control's Self-modification rows list (newest first; c restores one)
+  ui_checkpoints: 3           # checkpoints Control's Self-modification rows list (newest first; R restores one)
 norms:                        # what is normal per job (knowledge/norms.py, plan 35 T6): rolling baselines from the collector's metrics, history and changes, no model; one hard doc norm:<job> (source collector) per job, versioned by its window
   window_days: 7              # whole days (UTC) a norm covers; a rebuild the same day is the same version
   min_samples: 3              # hourly averages a metric label needs before it gets a mean, p10 and p90

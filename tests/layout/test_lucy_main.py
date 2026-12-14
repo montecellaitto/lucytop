@@ -142,6 +142,17 @@ class MainPageTests(unittest.TestCase):
                 self.assertIn(key, binds)
 
     def test_sizing_and_global_bar(self):
+        """The AI column and the grid keep their minimums at every size; Lazy goes under the grid at every size (never a
+        full-height column of its own: that is the AI column's), its split the size home_geometry gives; the bar."""
+        for width, height in [(80, 24), (140, 36), (180, 42), (268, 52)]:
+            t = LayoutTmux([("%1", "LucyTop", "0", app.HOME_TITLE)], {"@lucy_Home": "%1"}, (width, height))
+            with patch.object(app, "main_call", t):
+                app.add_lazy(width, height)
+            split, = t.ops("split-window")
+            self.assertIn("-v", split)
+            self.assertNotIn("-f", split)
+            self.assertEqual(split[split.index("-l")+1], str(app.home_geometry(width, height)[1]))
+            self.assertNotIn("-Z", str(t.calls))
         for width, height in [(80, 24), (138, 35), (150, 44), (222, 44), (260, 64)]:
             ai, rows = app.home_geometry(width, height)
             self.assertGreaterEqual(ai, min(app.lucy_config.get("ui.layout.ai_min"), width))
@@ -152,18 +163,6 @@ class MainPageTests(unittest.TestCase):
             args = [c.args for c in call.call_args_list]
             self.assertIn(('set-option', '-t', 'main', 'status-position', 'bottom'), args)
             self.assertIn('MouseDown1Status', args[-1])
-
-    def test_full_column_at_all_sizes(self):
-        """Lazy goes under the grid at every size (never a full-height column of its own: that is the AI column's)."""
-        for width, height in [(80, 24), (140, 36), (180, 42), (268, 52)]:
-            t = LayoutTmux([("%1", "LucyTop", "0", app.HOME_TITLE)], {"@lucy_Home": "%1"}, (width, height))
-            with patch.object(app, "main_call", t):
-                app.add_lazy(width, height)
-            split, = t.ops("split-window")
-            self.assertIn("-v", split)
-            self.assertNotIn("-f", split)
-            self.assertEqual(split[split.index("-l")+1], str(app.home_geometry(width, height)[1]))
-            self.assertNotIn("-Z", str(t.calls))
 
     def test_repair_missing_and_dead(self):
         # The grid dead, Lazy dead, Lucy gone (her saved id names nothing): the grid and Lazy respawned, Lucy re-made.
@@ -185,19 +184,29 @@ class MainPageTests(unittest.TestCase):
 
     def test_restore_upgrades_old_layouts_once(self):
         """Today's layout, upgraded in place on reattach: the Dashboard pane becomes the grid, Rail, Connections and Logs
-        close after it, Lucy and Lazy (with its companions) are never restarted; once upgraded, nothing more happens."""
+        close after it, Lucy and Lazy are never restarted (B19: Lazy's banner and feed stay with ui.lazy.companions on and
+        close with it off); panes are found by their old titles without saved ids too; once upgraded, nothing more
+        happens."""
+        for on in (True, False):
+            with patch.object(app.lucy_config, "get", side_effect=lambda k, g=app.lucy_config.get: on if k == "ui.lazy.companions" else g(k)):
+                for ids in (OLD_IDS, None):
+                    _, t = self.restore(OLD, ids)
+                    self.assertEqual(sorted(t.target("kill-pane")), ["%2", "%5", "%7"]+([] if on else ["%8", "%9"]))
+                    self.assertFalse({"%3", "%4", "%8", "%9"} & set(t.target("respawn-pane")))
+                    self.assertEqual((t.options["@lucy_Home"], t.options["@lucy_C"], t.options["@lucy_B"]), ("%1", "%3", "%4"))
+                    self.assertEqual(("set-option", "-u", "-t", "main", "@lucy_feed") in t.calls, not on)
         home, t = self.restore(OLD, OLD_IDS)
         self.assertEqual(home, "%1")
         self.assertEqual(t.target("respawn-pane"), ["%1"])
         grid = t.calls.index(t.ops("respawn-pane")[0])
         self.assertEqual(t.ops("respawn-pane")[0][-1], "--home")
-        self.assertEqual(sorted(t.target("kill-pane")), ["%2", "%5", "%7"])
-        self.assertTrue(all(t.calls.index(k) > grid for k in t.ops("kill-pane")))   # closed only once the grid is up
+        self.assertEqual(sorted(t.target("kill-pane")), ["%2", "%5", "%7", "%8", "%9"])   # ui.lazy.companions off: banner, feed
+        self.assertTrue(all(t.calls.index(k) > grid for k in t.ops("kill-pane") if k[-1] not in ("%8", "%9")))
         self.assertEqual(t.panes["%1"]["title"], app.HOME_TITLE)
         for key in ("T", "Rail", "Logs"):
             self.assertEqual(t.options["@lucy_"+key], "%1")
         self.assertEqual(t.options["@lucy_upgraded"], "1")
-        self.assertEqual(set(t.panes), {"%1", "%3", "%4", "%8", "%9"})
+        self.assertEqual(set(t.panes), {"%1", "%3", "%4"})
         # F4 still plain Claude Code (an older layout): replaced once; the saved conversation resumes.
         _, t2 = self.restore([*NEW[:1], ("%3", "LucyTop", "0", "Claude Code     F4"), NEW[2]], NEW_IDS)
         lucy, = [a for a in t2.ops("respawn-pane") if "%3" in a]
@@ -244,18 +253,6 @@ class MainPageTests(unittest.TestCase):
         self.assertEqual(t.target("kill-pane"), ["%5"])
         self.assertEqual(t.target("respawn-pane"), ["%1"])   # the Dashboard pane becomes the grid in place
         self.assertFalse(t.ops("split-window"))
-
-    def test_restore_old_titles_found_without_saved_ids(self):
-        _, t = self.restore(OLD)
-        self.assertEqual(sorted(t.target("kill-pane")), ["%2", "%5", "%7"])
-        self.assertEqual((t.options["@lucy_Home"], t.options["@lucy_C"], t.options["@lucy_B"]), ("%1", "%3", "%4"))
-
-    def test_restore_retitle_does_not_restart_persistent_panes(self):
-        # Lucy and Lazy (and Lazy's banner and feed) are never restarted for the upgrade.
-        _, t = self.restore(OLD, OLD_IDS)
-        for pane in ("%3", "%4", "%8", "%9"):
-            self.assertNotIn(pane, t.target("respawn-pane"))
-            self.assertNotIn(pane, t.target("kill-pane"))
 
     def test_restore_new_titles_are_stable(self):
         with patch.object(app.lucy_panes, "persistent", return_value=True):
@@ -406,7 +403,7 @@ class PauseKeyTests(unittest.TestCase):
         right=[a for a in calls if a[:4]==("set-option","-t","main","status-right")]
         self.assertTrue(right and self.STATUS in right[-1][-1])
         fmt=[a for a in calls if a[:4]==("set-option","-t","main","status-format[0]")]
-        self.assertTrue(fmt and fmt[-1][-1].endswith(self.STATUS+" ") and "@lucy_decisions" not in fmt[-1][-1])
+        self.assertTrue(fmt and fmt[-1][-1].endswith(self.STATUS+"} ") and "@lucy_decisions" not in fmt[-1][-1])   # B26: words or ⚖ n
         calls.clear()
         ids=iter(["%20","%21","%22","%23","%24"])
         def page(*args):

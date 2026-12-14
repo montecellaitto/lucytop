@@ -1024,7 +1024,7 @@ def actions(row):
                 os.kill(pid,getattr(signal,sig))
                 return f"Sent {sig} to {pid}: {word}"
             return run
-        found+=[("t","Stop process",signal_("SIGTERM","asked to quit")),("k","Force kill",signal_("SIGKILL","killed"))]
+        found+=[("t","Stop process",signal_("SIGTERM","asked to quit")),("K","Force kill",signal_("SIGKILL","killed"))]   # K, as the Inspector's kill (B32: k is never kill)
     elif group=="Wi-Fi":
         turn="on" if state=="Off" else "off"
         found.append(("w",f"Turn Wi-Fi {turn}",rechecked(row,lambda s:s!="Off",
@@ -1380,7 +1380,7 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
                 if message:
                     put(height-2,message,palette.get("bad" if message.startswith("✗") else "good",0)|curses.A_BOLD)
             from lucytop.core.text import draw_chips
-            danger={"t","k"}
+            danger={"t","K"}
             def key_style(action):
                 return chip("bad" if action in danger or action=="y" else "idle" if action in ("w","v","u") else "heading")
             if confirm:

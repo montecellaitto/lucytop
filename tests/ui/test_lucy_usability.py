@@ -79,3 +79,18 @@ class HeaderNameTests(unittest.TestCase):
         self.assertEqual(ui.header_name(False), "LucyTop")   # single-pane mode outside tmux is the whole app
         import inspect
         self.assertNotIn('f" LucyTop   {', inspect.getsource(ui.overview))
+
+
+import pytest
+
+
+@pytest.mark.parametrize("lsof,want", [
+    ("p7\ncweb\nu501\nf3\ntIPv4\nPTCP\nn*:8080\nTST=LISTEN\nTQR=0", [("TCP", "LISTEN", True)]),
+    ("p7\nf4\ntIPv4\nPTCP\nn10.0.0.2:5000->1.2.3.4:443\nTST=ESTABLISHED", [("TCP", "ESTABLISHED", False)]),
+    ("p8\nf5\ntIPv6\nPUDP\nn*:5353\nf6\ntIPv4\nPUDP\nn10.0.0.2:51231->8.8.8.8:443", [("UDP", "UDP", True), ("UDP", "UDP", False)]),
+])
+def test_ports_rows_carry_state_and_the_listening_filter(lsof, want):
+    """B25: the ports view's rows carry the TCP state (UDP shown as UDP); listening() keeps TCP LISTEN and bound UDP."""
+    rows = list(app.sockets(lsof.splitlines()))
+    assert all(len(r) == len(app.VIEWS["ports"]) for r in rows)
+    assert [(r[4], r[6], app.listening(r)) for r in rows] == want

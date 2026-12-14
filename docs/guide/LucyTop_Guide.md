@@ -493,8 +493,13 @@ summary 12:05 · 2 items · FAIL: backupd could not reach the destination volume
 
 ### Lazy Terminal (F5)
 
-Lazy runs full width under the grid. It's a real zsh. Two small **companion panes** sit with it: the **banner**
-(header) and the **feed** (Lazy's activity). F5 focuses Lazy.
+Lazy runs full width under the grid, in one compact pane (about nine rows, `ui.layout.lazy_rows`). It's a real
+zsh. Its one-line **header** sits on the pane's border: the slot, Lazy's state (`ready`, `answering…`, `review the
+draft`, `Lazy asked you`) and the keys that matter now. The pane **grows** while Lazy answers, asks you something or
+a drafted command waits for review, then shrinks back; Lazy's plan and checks show on its busy line and its answer
+inline. **Alt-z** (`ui.lazy.zoom_key`), or F5 pressed while you're in Lazy, zooms it to the whole window and back.
+F5 focuses Lazy; F1 in Lazy shows its keys. The old banner and Activity Feed panes are optional
+(`ui.lazy.companions`, off by default); Ctrl-L shows the whole activity log either way.
 
 ```text
 you type:   why is port 5432 busy?
@@ -674,7 +679,7 @@ The librarian and what it knows:
   `✦ unique`). `p` pins one; `F` forgets it (⚠, archived); Enter lists them.
 - **Self-modification**: enabled or FROZEN, the trial in progress, the last promotion; `o` freezes or unfreezes (⚠),
   Enter shows the versions with diffs. Under it, one row per changed name (`r` reverts its newest version, ⚠) and
-  per recent checkpoint (`c` restores it, ⚠). These rows are yours only; Lucy can't operate them.
+  per recent checkpoint (`R` restores it, ⚠). These rows are yours only; Lucy can't operate them.
 
 #### 7 · Settings
 
@@ -759,8 +764,15 @@ host · ⚖ 2 · tasks 1▸ 0… · Lucy idle · Luke busy · ⏸ PAUSED
 
 ### F1 help
 
-F1 shows the keys for the view you're in (Home or Lucy Control), then the F-keys and the ⚠ rule. Outside those views
-it opens the same table in a popup. It reflects any keys you remapped.
+F1 shows the keys for the view you're in (Home or Lucy Control), then the F-keys and the ⚠ rule, and a few lines on
+how that view works. In Lazy it opens a popup with Lazy's keys; elsewhere the same table in a popup. It reflects any
+keys you remapped.
+
+Guidance on screen: on Home a **first-steps strip** under the header lists what to do first (approve Initialize in F8
+Decisions, F1, F8 Decisions, F10 Mind); its ✕ button or `G` hides it (remembered; `G` shows it again). A dim line over
+Home's footer says what the selected tile does, and one over Lucy Control's footer what the selected row does. An
+empty list says what will show there and how. What can be clicked looks alike everywhere: a `▸` title opens, the
+selected tile or row is highlighted, a reversed button presses its key; plain or dim text does nothing.
 
 ---
 
@@ -853,7 +865,7 @@ In the input line that `=` and `/` open: Enter saves (or keeps the filter), Esc 
 | 3 AI | Enter prompt or context preview, `=` set a profile's model |
 | 4 Models·GPU | `g` load ⚠, `s` unload ⚠ (model rows); `o` start/stop ⚠ (server rows) |
 | 5 Context | Enter effective text, `d` diff, `v` versions, `u` restore ⚠, `e` edit |
-| 6 Knowledge | `o` librarian on/off ⚠, `g` re-check / run a recipe ⚠, `x` dismiss an ask ⚠, `=` set a route, `p` pin / `F` forget ⚠ an automatic memory, `o` freeze/unfreeze ⚠, `r` revert ⚠, `c` restore ⚠ (Self-modification), Enter details |
+| 6 Knowledge | `o` librarian on/off ⚠, `g` re-check / run a recipe ⚠, `x` dismiss an ask ⚠, `=` set a route, `p` pin / `F` forget ⚠ an automatic memory, `o` freeze/unfreeze ⚠, `r` revert ⚠, `R` restore ⚠ (Self-modification), Enter details |
 | 7 Settings | `=` set, `e` edit the file, `u` undo ⚠, `/` find, Enter view the file |
 | 8 Plans | Enter view, `w` new window |
 
@@ -1319,7 +1331,8 @@ Lazy learns from your examples, but only through you:
 
 ### The activity feed
 
-In LucyTop, a small **Activity Feed** pane under Lazy shows its log live; Ctrl-L opens the whole log. Each line is
+Ctrl-L opens Lazy's whole activity log (with `ui.lazy.companions` on, a small **Activity Feed** pane under Lazy
+also shows it live). Each line is
 numbered and timed:
 
 ```text
@@ -2284,7 +2297,7 @@ In F8 → 6:
 ```text
 Self-modification enabled · trial memory_propose v4 · day 1.6 · 5/11 candidate runs · 6 held-out pairs · last promote mind_label v2 12-12 09:14 · o freezes · Enter versions
   mind_label v2 promote 12-12 09:14 · r reverts v2
-  checkpoint cp-0003 12-12 09:14 · c restores it
+  checkpoint cp-0003 12-12 09:14 · R restores it
 ```
 
 `o` freezes or unfreezes, Enter shows each version with its diff, `r` reverts a name's newest version, `c` restores a

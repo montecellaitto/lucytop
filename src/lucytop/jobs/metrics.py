@@ -228,14 +228,15 @@ def memory():
     used = sum(pages[k] for k in ("Pages active","Pages wired down","Pages occupied by compressor"))
     swap=optional("sysctl","-n","vm.swapusage")
     usage=re.search(r"used\s*=\s*([\d.]+[A-Za-z]+)",swap)
-    return [("RAM estimate",100*used/total),("Active+wired+zip",f"{used/2**30:.1f} / {total/2**30:.1f} GiB"),
-            ("Compressed",f"{pages['Pages occupied by compressor']/2**30:.2f} GiB"),
-            ("Active",f"{pages['Pages active']/2**30:.2f} GiB"),
-            ("Wired",f"{pages['Pages wired down']/2**30:.2f} GiB"),
-            ("Inactive",f"{pages['Pages inactive']/2**30:.2f} GiB"),
-            ("Free RAM",f"{pages['Pages free']/2**30:.2f} GiB"),
-            ("Swap used",usage[1] if usage else "Unavailable"),
-            ("Swap",swap or "Unavailable")]
+    from lucytop.core.text import same_units, size_text   # one unit style (B34)
+    return [("RAM estimate",100*used/total),("Active+wired+zip",f"{size_text(used)} / {size_text(total)}"),
+            ("Compressed",size_text(pages['Pages occupied by compressor'])),
+            ("Active",size_text(pages['Pages active'])),
+            ("Wired",size_text(pages['Pages wired down'])),
+            ("Inactive",size_text(pages['Pages inactive'])),
+            ("Free RAM",size_text(pages['Pages free'])),
+            ("Swap used",same_units(usage[1]) if usage else "Unavailable"),
+            ("Swap",same_units(swap) if swap else "Unavailable")]
 
 
 def gpu():

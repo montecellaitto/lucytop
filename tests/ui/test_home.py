@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
+import lucytop.core.config as lucy_config
 import lucytop.jobs.metrics as m
 import lucytop.plane.store as store
 import lucytop.ui.home as home
@@ -123,7 +124,7 @@ def test_enter_zooms_into_the_original_overview_and_returns():
                                         ("apps", "apps"), ("users", "access"), ("docker", "docker")])
 def test_each_tile_zooms_its_panel_and_its_keys_reach_the_detail_views(tile, panel):
     """B12: each tile zooms the overview on its own panel; inside it the stage-1 keys reach the same detail views
-    through cli.open_view (M monitor: ports/processes/services, D report, L logs, N connections), and C (a second
+    through cli.open_view (M monitor: ports/processes/services and 4 the report, L logs, N connections), and C (a second
     Claude in the Home pane) is refused."""
     import lucytop.cli as cli
     h = make()
@@ -137,7 +138,8 @@ def test_each_tile_zooms_its_panel_and_its_keys_reach_the_detail_views(tile, pan
             patch.object(cli, "open_view", lambda screen, args, key: f"opened {key}"):
         h.modal("screen", "read")
     assert got == [panel]
-    assert opened[:4] == [("M", "opened M"), ("D", "opened D"), ("L", "opened L"), ("connections", "opened connections")]
+    assert opened[:4] == [("M", "opened M"), ("D", lucy_config.get("ui.home.report_hint")), ("L", "opened L"),
+                          ("connections", "opened connections")]   # B32: D is the Dashboard on Home, never the Report
     assert opened[4] == ("C", "F4 shows Lucy in the AI column")
 
 
@@ -475,71 +477,80 @@ def test_views_ask_tmux_for_the_mouse_and_again_after_a_modal(monkeypatch):
     assert sent == []   # not a terminal (a test, a pipe): nothing written
 
 
-def test_click_on_a_title_zooms_a_click_in_a_body_selects():
-    """B7/B3: what looks clickable is: a tile's ▸ title (its top border row) zooms at once; a click in its body selects
-    it (a double click zooms); in the one-line list the title column zooms and the rest selects; off every tile
-    nothing happens."""
-    h = make()
-    home.text(h, 40, 160)
-    name, top, left, th, tw, _ = next(hit for hit in h.hits if hit[0] == "users")
-    assert h.hit(("mouse", 0, left+5, top)) == ("users", True)
-    assert h.hit(("mouse", 0, left+5, top+2)) == ("users", False)
-    assert h.hit(("mouse", 0, 3, 0)) == (None, False)            # the header line
-    h.key(("mouse", 0, left+5, top+2))
-    assert h.focus == "users" and h.zoomed is None
-    h.key(("mouse", 0, left+5, top))
-    assert h.zoomed == "users" and h.modal.panel == "access"
-    h.modal_done()
-    lines = home.text(h, 8, 60)                                    # one line per tile
-    y = next(i for i, line in enumerate(lines) if "Users & serv" in line)
-    assert lines[y].startswith("▸ ")
-    h.focus = "compute"
-    h.key(("mouse", 0, 40, y))
-    assert h.focus == "users" and h.zoomed is None
-    h.key(("mouse", 0, 2, y))
-    assert h.zoomed == "users"
-
-
-def test_click_map_covers_every_drawn_region_and_each_action_has_a_handler():
-    """B14: click_map() is the truth: every tile title zooms, every tile body row selects, every footer button presses
-    its key; each action names a handler Home has (select/zoom a tile it lists, a key its table binds); nothing
-    else on screen is in the map."""
+@pytest.mark.parametrize("size,guide", [((40, 160), True), ((40, 160), False), ((30, 110), True), ((14, 60), True)])
+def test_click_map_is_exactly_what_looks_clickable(size, guide):
+    """B3/B14: click_map() is the truth, and it is exactly what is drawn as clickable: every ▸ title (its drawn span,
+    title style) zooms its tile; the rest of a tile selects it; every button (the footer's, the first-steps strip's ✕)
+    presses a key Home binds; plain and dim text (the header, the strip's words, the hint line) is on no region."""
     import lucytop.core.keys as keys
     h = make()
-    lines = home.text(h, 40, 160)
+    h.guide = guide
+    rows = h.render(*size)
     regions = h.click_map()
     names = set(h.names)
     bound = {**keys.table()["common"], **keys.table()["home"], keys.fkey("help"): "help"}
+    styled = {}   # (row, col0, col1) -> style of every drawn piece
+    for y, (text, style) in enumerate(rows):
+        x = 0
+        for piece, st in (style if isinstance(style, list) else [(text, style)]):
+            styled[y, x, x+len(piece)] = st
+            x += len(piece)
+    clickable = {k for k, st in styled.items() if st in ("title", "title_on", "button")}
+    zooms = {(r, c0, c1) for r, c0, c1, a in regions if not a.startswith("select:")}
     for row, c0, c1, action in regions:
         kind, _, arg = action.partition(":")
-        assert kind in ("select", "zoom", "key") and c0 < c1 and 0 <= row < 40, action
+        assert kind in ("select", "zoom", "key") and c0 < c1 and 0 <= row < size[0], action
         assert (arg in names) if kind != "key" else (arg in bound), action
-    for name in names:   # every tile has its title and its body on the map
+    assert {(r, c0, c1) for r, c0, c1 in clickable} == zooms   # every title and button is a region, and nothing else
+    for name in names - {n for n in names if size == (14, 60) and n not in [t for t, *_ in h.hits]}:
         assert any(a == "zoom:"+name for *_, a in regions) and any(a == "select:"+name for *_, a in regions)
-    foot = [(c0, c1, a) for row, c0, c1, a in regions if row == 39]
-    assert [a for *_, a in foot] == ["key:Enter", "key:D", "key:M", "key:I", "key:H", "key:/", "key:?", "key:F1"]
-    for c0, c1, a in foot:   # each button is drawn where its region is
-        assert lines[39][c0:c1].strip().startswith(a[4:])
-    assert all(row != 0 for row, *_ in regions)   # the header is not clickable and is not drawn as a button
+    assert any(a == "key:G" for *_, a in regions) == guide           # the strip's ✕ hides it (G)
+    assert all(row != 0 for row, *_ in regions)                      # the header is plain
+    if size[0] >= 10:   # the hint line over the footer names the selected tile, and is on no region
+        assert rows[-2][0].strip().startswith(h.specs[0]["title"]) and not [r for r in regions if r[0] == size[0]-2]
+    foot = [a for row, c0, c1, a in regions if row == size[0]-1]
+    if size == (40, 160):
+        assert foot == ["key:Enter", "key:D", "key:M", "key:I", "key:H", "key:/", "key:?", "key:F1"]
+    # and every region does what it looks like: a title zooms its tile, a body selects it, a button presses its key
+    # (D the classic dashboard, M the Monitor, I the Inspector, F1 help, the strip's ✕ hides the strip)
+    effects = {"key:D": lambda: h.modal.label == "the classic dashboard", "key:M": lambda: h.modal is home.monitor_view,
+               "key:I": lambda: h.modal.label == "the Inspector", "key:H": lambda: h.modal.label == "the process tree",
+               "key:F1": lambda: h.help, "key:G": lambda: h.guide is False, "key:Enter": lambda: h.zoomed == h.focus}
+    for row, c0, c1, action in [r for r in regions if not r[3].startswith(("key:/", "key:?"))]:
+        h.modal, h.help, h.zoomed, h.pinned, h.guide, h.last_click = None, False, None, False, guide, (None, 0.0)
+        h.render(*size)
+        h.key(("mouse", 0, c1-1, row))
+        kind, _, arg = action.partition(":")
+        if kind == "zoom":
+            assert h.zoomed == arg and h.focus == arg, action
+        elif kind == "select":
+            assert h.focus == arg and h.zoomed is None or (row, c1-1) in [(r, x) for r, x0, x1, a in regions
+                                                                           if a.startswith("zoom:") for x in range(x0, x1)], action
+        else:
+            assert effects[action](), action
+    h.modal, h.help, h.zoomed = None, False, None
+    h.render(*size)
+    h.key(("mouse", 0, 3, 0))                                        # the header: nothing happens
+    assert h.zoomed is None and h.modal is None
 
 
-def test_footer_buttons_press_their_keys():
-    """A click on a footer button does what its key does: D the classic dashboard, M the Monitor, I the Inspector on
-    the selected tile, H the tree, F1 help."""
+def test_first_steps_strip_is_remembered():
+    """B5: the first-steps strip's ✕ hides it, remembered in the data folder (on the pool); G brings it back."""
     h = make()
+    h.pending.pop("guide")[0].result(5)
+    h.guide = True
     home.text(h, 40, 160)
-    spot = {a[4:]: (c0, row) for row, c0, c1, a in h.click_map() if a.startswith("key:")}
-    h.key(("mouse", 0, *spot["D"]))
-    assert h.modal.label == "the classic dashboard"
-    h.modal = None
-    h.key(("mouse", 0, *spot["M"]))
-    assert h.modal is home.monitor_view
-    h.modal = None
-    h.key(("mouse", 0, *spot["I"]))
-    assert h.modal.label == "the Inspector"
-    h.modal = None
-    h.key(("mouse", 0, *spot["F1"]))
-    assert h.help
+    row, c0, c1, _ = next(r for r in h.click_map() if r[3] == "key:G")
+    h.key(("mouse", 0, c0, row))
+    h.pending["guide_save"][0].result(5)
+    assert h.guide is False and home.guide_shown() is False
+    again = make()
+    again.pending["guide"][0].result(5)
+    again.tick()
+    assert again.guide is False and not [r for r in (home.text(again, 40, 160) and again.click_map()) if r[3] == "key:G"]
+    again.key("G")
+    again.pending["guide_save"][0].result(5)
+    assert again.guide and home.guide_shown()
 
 
 @pytest.mark.parametrize("tile,query", [("compute", "pid:"), ("machine", "app:"), ("network", "port:"), ("users", "service:"),
@@ -636,3 +647,15 @@ def test_no_raw_exception_reaches_a_footer(exc, monkeypatch, tmp_path):
     assert shown and type(exc).__name__ not in shown and "internal_key" not in shown and "Errno" not in shown
     known = isinstance(exc, (LookupError, PermissionError)) and not isinstance(exc, KeyError)
     assert (plain.path().exists() and type(exc).__name__ in plain.path().read_text()) == (not known)
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_compute_zoom_puts_top_cpu_first_only_when_asked(monkeypatch, first):
+    """B24: ui.home.zoom_leaders_first puts Top CPU / Top RAM ahead of the CPU grid in the zoom (the tile keeps its card)."""
+    real = lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda k, *a: first if k == "ui.home.zoom_leaders_first" else real(k, *a))
+    h = make({**readings(), m.workloads: [("Processes", "412"), ("Top CPU", "41.0% python · me · PID 77")]})
+    text = [t for t, _ in home.zoom_lines("compute", h.samples, 100)]
+    top = next(i for i, t in enumerate(text) if "TOP CPU" in t.upper())
+    cpu = next(i for i, t in enumerate(text) if t.startswith("CPU"))
+    assert (top < cpu) is first

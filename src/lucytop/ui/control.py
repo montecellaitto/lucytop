@@ -29,6 +29,7 @@ import lucytop.ui.plain as lucy_plain
 import lucytop.core.install as lucy_install
 import lucytop.lucy.drafts as lucy_drafts
 import lucytop.core.text as lucy_layout
+import lucytop.ui.help as lucy_help
 import lucytop.lucy.panes as lucy_panes
 import lucytop.models.jobs as lucy_model_jobs
 import lucytop.plane.actions as lucy_actions
@@ -158,24 +159,76 @@ def restart_now(target,tmux=None):
     return f"Restarted {target}"
 
 
+def setting_unit(entry):
+    """The unit of a setting, from ui.settings.units (its last path part's suffix -> unit); "" when none fits."""
+    name=entry["path"].rsplit(".",1)[-1]
+    units=lucy_config.get("ui.settings.units") or {}
+    found=next((unit for suffix,unit in units.items() if name==suffix.lstrip("_") or name.endswith(suffix)),"")
+    words=set(re.findall(r"[a-z]+",str(entry.get("desc") or "").lower()))   # else a unit word its description uses
+    return found or next((unit for word,unit in (lucy_config.get("ui.settings.desc_units") or {}).items() if word in words),"")
+
+
+def setting_range(entry):
+    """The allowed values in words, from the schema (min-max, choices, type)."""
+    words=lucy_config.get("ui.settings.words")
+    if "choices" in entry:
+        return " | ".join(map(show,entry["choices"]))
+    if "min" in entry or "max" in entry:
+        return f"{show(entry.get('min','…'))}–{show(entry.get('max','…'))}"
+    return words["types"].get(entry.get("type"),"")
+
+
+def setting_value(entry,value):
+    """A value as one short phrase: a regex, list or mapping goes behind Enter (B29), a number gets its unit."""
+    words=lucy_config.get("ui.settings.words")
+    if entry.get("type")=="regex":
+        return words["regex"]
+    if isinstance(value,(list,dict)):
+        return words["list" if isinstance(value,list) else "map"].format(n=len(value))
+    if isinstance(value,str) and len(value)>int(words["inline_max"]):
+        return words["text"].format(n=len(value.split()))
+    unit=setting_unit(entry) if isinstance(value,(int,float)) and not isinstance(value,bool) else ""
+    return show(value)+(" "+unit if unit else "")
+
+
 def settings_lines(entries,width,filter="",selected=0):
-    """One row per setting: path  yours→ value / default value  [restart]. A locked row shows 🔒 (and why, when selected)."""
+    """One row per setting, cut to the width: path = value unit (yours; default …) · range · description [restart]. A
+    regex, list or mapping value shows as a phrase (Enter shows it whole). A locked row shows 🔒 (and why, when selected)."""
     rows=visible(entries,filter)
     if not rows:
         return [lucy_layout.fit("No settings match"+(f" “{filter}”" if filter else ""),width)]
+    words=lucy_config.get("ui.settings.words")
     out=[]
     for i,e in enumerate(rows):
         mark="▶ " if i==selected else "  "
         tail=("  [restart] g" if i==selected else "  [restart]") if e.get("apply")=="restart" else ""   # g restarts it (B37)
         if not e["editable"]:
-            head=f"{e['path']}  🔒 {show(e['default'])}"+(f"  {lock_reason(e['key'])}" if i==selected else "")
+            head=f"{e['path']}  🔒 {setting_value(e,e['default'])}"+(f"  {lock_reason(e['key'])}" if i==selected else "")
             tail=""
-        elif e["yours"] is not None:
-            head=f"{e['path']}  yours→ {show(e['yours'])} / default {show(e['default'])}"
         else:
-            head=f"{e['path']}  default {show(e['default'])}"
+            head=f"{e['path']} = "+(words["yours"].format(value=setting_value(e,e["yours"]),default=setting_value(e,e["default"]))
+                                    if e["yours"] is not None else words["default"].format(value=setting_value(e,e["default"])))
+            head+="".join(f" · {part}" for part in (setting_range(e),e.get("desc") or "") if part)
         out.append(lucy_layout.fit(mark+head,width-len(tail))+tail)
     return out
+
+
+def setting_detail(entry,file_text):
+    """Enter on a setting (the leaf): what it is, its unit and range, its whole value (a regex or JSON value too), then
+    the file it lives in."""
+    words=lucy_config.get("ui.settings.words")
+    def whole(value):
+        return fenced("json",json.dumps(value,indent=1,ensure_ascii=False)) if isinstance(value,(list,dict)) else f"`{show(value)}`"
+    out=[f"# {entry['path']}","",entry.get("desc") or words["no_desc"],""]
+    for label,value in ((words["unit"],setting_unit(entry)),(words["range"],setting_range(entry)),
+                        (words["applies"],words["apply"].get(entry.get("apply"),""))):
+        if value:
+            out.append(f"- {label}: {value}")
+    out+=["",f"## {words['now']}","",whole(entry["effective"]),""]
+    if entry.get("yours") is not None:
+        out+=[f"## {words['default_head']}","",whole(entry["default"]),""]
+    out+=[f"## {entry['file']}","",words["file_note"],"",fenced("yaml",file_text)]
+    return "\n".join(out)
 
 
 def cadence(name,period,watched,metric,floor):
@@ -393,9 +446,9 @@ def librarian_running(got,now=None):
 
 
 def knowledge_lines(extra,width,now=None):
-    """[(row key, [lines])]: Librarian (alive, embedder or "keyword only: <reason>", vectors, awake | dreaming: <step> |
-    waiting for idle, queue, indexing progress, knowledge.enabled; then one "needs access to <folder>" line per folder
-    macOS refused), one row per indexer (docs, last run, errors), Mind (nodes, open edges, each voice's working-set
+    """[(row key, [lines])], one line per row (owner beta round 1: "over verbosity"; key hints and explanations live in
+    the leaf on Enter): Librarian (alive, embedder or "keyword only: <reason>", vectors, awake | dreaming: <step> |
+    waiting for idle, queue, indexing progress, knowledge.enabled, "needs access: <folders>" macOS refused), one row per indexer (docs, last run, errors), Mind (nodes, open edges, each voice's working-set
     size, monologue entries today, hypotheses against their cap) and Thoughts (Enter opens the stream)."""
     now=time.time() if now is None else now
     got,mind=extra.get("knowledge"),extra.get("mind",UNSEEN)
@@ -421,7 +474,9 @@ def knowledge_lines(extra,width,now=None):
                 p=got.get("progress") or {}
                 parts.append(f"indexing {queue[0]}"+(f" {p.get('done')}/{p.get('total')}" if p.get("indexer")==queue[0] else ""))
         parts.append("on" if got.get("enabled") else "off")
-        out.append(("librarian",["Librarian  "+" · ".join(parts)]+[f"  needs access to {f} ({ACCESS_PATH})" for f in got.get("access") or ()]))
+        if got.get("access"):   # one line per row: the folders here, how to grant them in the leaf (Enter)
+            parts.append("needs access: "+", ".join(got["access"]))
+        out.append(("librarian",["Librarian  "+" · ".join(parts)]))
         for ix in got.get("indexers") or ():
             last,docs=ix.get("last"),ix.get("docs",0)
             count=f"{docs} doc{'' if docs==1 else 's'}"
@@ -430,7 +485,7 @@ def knowledge_lines(extra,width,now=None):
                 body=f"{count} · last {age_text(max(0,now-float(last['at'])))} ago · {errors} error{'' if errors==1 else 's'}"
             else:
                 body=f"{count} · not run yet"
-            out.append((f"index:{ix['name']}",[f"  {ix['name']:<10} {body} · g re-checks"]))
+            out.append((f"index:{ix['name']}",[f"  {ix['name']:<10} {body}"]))
     if mind is UNSEEN:
         text="checking…"
     elif isinstance(mind,dict) and "error" in mind:
@@ -440,10 +495,10 @@ def knowledge_lines(extra,width,now=None):
     else:
         h=st.get("hypotheses") or mind.get("hypotheses") or {}
         working=", ".join(f"{v} {n}" for v,n in (mind.get("working") or {}).items())
-        text=(f"{mind['nodes']} nodes · {mind['edges']} edges · working set {working} · monologue {mind['monologue']} today"
-              +(f" · hypotheses {h['count']}/{h['max']}" if h else "")+" · Enter shows")
+        text=(f"{mind['nodes']} nodes · {mind['edges']} edges · held {working} · {mind['monologue']} notes today"
+              +(f" · hypotheses {h['count']}/{h['max']}" if h else ""))
     out.append(("mind",[f"Mind       {text}"]))
-    out.append(("thoughts",[f"Thoughts   the stream of consciousness · Enter opens the last {THOUGHTS_SINCE}"]))
+    out.append(("thoughts",["Thoughts   the stream of consciousness"]))
     return [(key,[lucy_layout.fit(line,width) for line in lines]) for key,lines in out]
 
 
@@ -551,7 +606,7 @@ def ai_lines(got,width,selected=0,now=None):
               f"{size_text(r['in_bytes'] or 0)}→{size_text(r['out_bytes'] or 0)}")
         out.append((lucy_layout.fit(text,width),"dim" if str(r["outcome"]).startswith("skipped") else "bad" if r["outcome"]!="ok" else "norm",None))
     if not got["calls"]:
-        out.append(("  (no calls yet)","dim",None))
+        out.append((lucy_layout.fit(lucy_help.empty("ai_calls","(no calls yet)"),width),"dim",None))
     return out
 
 
@@ -645,14 +700,14 @@ def meta_lines(data,width,selected=0,now=None,looked=(),icons=None,soon=None):
     for i,(group,a) in enumerate(items):
         if group=="recent" and (i==0 or items[i-1][0]=="open"):
             if not any(g=="open" for g,_ in items):
-                out.append(("  (nothing waiting on you)","dim",None))
+                out.append((lucy_layout.fit(lucy_help.empty("decisions_open","(nothing waiting on you)"),width),"dim",None))
             out.append(("Recent","head",None))
         text,pieces=decision_row(a,width,now,icons,soon,stale.get(a.id),a.state=="proposed" and a.id not in looked,i==selected)
         out.append((text,pieces,i))
     if not any(g=="open" for g,_ in items) and not any(g=="recent" for g,_ in items):
-        out.append(("  (nothing waiting on you)","dim",None))
+        out.append((lucy_layout.fit(lucy_help.empty("decisions_open","(nothing waiting on you)"),width),"dim",None))
     if not any(g=="recent" for g,_ in items):
-        out+=[("Recent","head",None),("  (none yet)","dim",None)]
+        out+=[("Recent","head",None),(lucy_layout.fit(lucy_help.empty("decisions_recent","(none yet)"),width),"dim",None)]
     return out
 
 
@@ -2286,9 +2341,11 @@ def selfmod_data():
 
 
 def selfmod_versions(name=None):
+    import lucytop.core.keys as lucy_keys
     import lucytop.knowledge.selfmod as lucy_selfmod
+    key=lambda verb:lucy_keys.key_for("control",verb) or "?"
     head=f"# Self-modification versions{' · '+name if name else ''}"
-    return f"{head}\n\n```\n{lucy_selfmod.versions_text(name)}\n```\n\nr reverts a name's newest version · c restores a checkpoint · o freezes or unfreezes (each ⚠)\n"
+    return f"{head}\n\n```\n{lucy_selfmod.versions_text(name)}\n```\n\n{key('revert')} reverts a name's newest version · {key('restore')} restores a checkpoint · {key('toggle')} freezes or unfreezes (each ⚠)\n"
 
 
 def selfmod_freeze(on):

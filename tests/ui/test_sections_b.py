@@ -74,7 +74,7 @@ def test_knowledge_rows_and_mind_window_row(monkeypatch):
     rows = s.rows(data)
     assert rows[0] == "librarian" and rows[-1] == "mind-window" and {"mind", "thoughts", "memories"} <= set(rows)
     body = text(s.lines(data, 100, "mind-window"))
-    assert "Mind window: closed · Enter opens it" in body and "Librarian" in body
+    assert "Mind window  closed (F10)" in body and "Librarian" in body
     spawned = []
     monkeypatch.setattr("subprocess.Popen", lambda argv, **kw: spawned.append(argv))
     assert "opening the Mind window" in s.act("open", "mind-window").result()

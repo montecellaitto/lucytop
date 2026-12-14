@@ -76,6 +76,28 @@ def chips(verbs, w):
     return kept+tail
 
 
+def row_hint(sec, key):
+    """The selected row's one-line hint (B5, ui.console.hints.<section name>): its text, or the first row-key pattern
+    (fnmatch) that matches, else "*"; "" without one."""
+    import fnmatch
+    try:
+        hints = (lucy_config.get("ui.console.hints") or {}).get(getattr(sec, "name", ""))
+    except Exception:
+        return ""
+    if isinstance(hints, dict):
+        text = next((t for p, t in hints.items() if p != "*" and fnmatch.fnmatchcase(str(key), str(p))), hints.get("*", ""))
+    else:
+        text = hints or ""
+    return str(text).replace("⚠ ", "⚠")   # a hint never reads as a ⚠ question to MCP's screen guard (CONFIRMING)
+
+
+def hint_rows():
+    try:
+        return int(lucy_config.get("ui.console.hint_min_rows"))
+    except Exception:
+        return 10
+
+
 def wheel_lines():
     try:
         return max(1, int(lucy_config.get("ui.mouse.wheel_lines")))
@@ -532,7 +554,9 @@ class Console:
             self.work += 1
             index = self.current
             def done(result, error):
-                self.message = (lucy_plain.say(error, "console"), True) if error else (str(result) if isinstance(result, str) else "done", False)
+                self.message = (lucy_plain.say(error, "console"), True) if error else (
+                    str(result) if isinstance(result, str) else
+                    str(lucy_config.get("ui.leaf.shown")) if isinstance(result, Path) else "done", False)   # B27: never a bare "done" after Enter
                 self.due[index] = 0.0
                 import lucytop.ui.leafpane as lucy_leafpane
                 if error is None and isinstance(result, lucy_leafpane.Live):   # a live view (the bus feed) in the leaf pane
@@ -595,7 +619,9 @@ class Console:
         hint = self.message[0] or notice or "0–8 sections  ↑↓ select"
         hint = fit(hint, max(0, w-len(head)-2))
         out = [(fit(head.ljust(max(0, w-len(hint)))+hint, w), "red" if self.message[1] else "head")]
-        body = max(0, h-2)
+        tip = row_hint(sec, self.selected()) if sec is not None and not self.help and h >= hint_rows() and \
+            self.input is None and self.confirm is None and self.selected() is not None else ""
+        body = max(0, h-2-bool(tip))
         lw = min(18, max(12, w//6)) if w >= 50 else 4
         bw = max(1, w-lw-1)
         regions = []
@@ -631,8 +657,10 @@ class Console:
                 pieces = [left, ("│", "grey")] + ([(text, style)] if not isinstance(style, list) else
                                                   [(fit(p, bw), s) for p, s in style])
                 out.append(("".join(p for p, _ in pieces), pieces))
-        while len(out) < h-1:
+        while len(out) < h-1-bool(tip):
             out.append(("", "norm"))
+        if tip:   # the selected row's hint over the footer: dim, on no region (B5)
+            out = out[:h-2]+[(fit(" "+tip, w), "dim")]
         self.regions = tuple(regions)
         if self.input is not None and self.confirm is None:
             verb, key, typed = self.input

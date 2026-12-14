@@ -7,6 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 from xml.parsers.expat import ExpatError
+from lucytop.core.text import same_units, size_text
 from lucytop.ui.services import render_tables
 
 
@@ -142,9 +143,13 @@ def summary(rows,verbose=False):
     else:
         result.append(("Disk I/O",data.get("Disk I/O","Sampling…")))
     result.append(("Data SMART",next((v[-1] for v in status if v[0]=="/System/Volumes/Data"),data.get("SMART","Unavailable"))))
-    result.append(("Docker images",next((r[1] for r in docker if r[0]=="Images"),data.get("Docker storage","—"))))
+    result.append(("Docker images",same_units(next((r[1] for r in docker if r[0]=="Images"),data.get("Docker storage","—")))))
     if apps:
-        result.append(("Largest seen" if "App sizes" in data else "Largest app",apps[0][0]+"  "+apps[0][1]+" MiB"))
+        try:
+            largest=size_text(float(apps[0][1])*2**20)   # one unit style (B34)
+        except ValueError:
+            largest=apps[0][1]+" MiB"
+        result.append(("Largest seen" if "App sizes" in data else "Largest app",apps[0][0]+"  "+largest))
     else:
         result.append(("App sizes",data.get("App sizes",data.get("bundle_sizes","Sampling…"))))
     result.append(("External mounts",str(sum(k=="External mount" for k,v in rows)) if "Device" in data else "—"))
