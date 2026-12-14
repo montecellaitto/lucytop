@@ -205,14 +205,17 @@
   "Bash(*import lucytop*)",
   "Bash(*-m lucytop*)",
   "Bash(*PYTHON*)",
-  "Bash(*osascript*)",
   "Bash(dangerouslyDisableSandbox:true)"
  ],
  "voice_protected": {
   "whole_checkout": true,
   "home": [
-   "~/.claude/",
+   "~/.claude/settings*.json",
    "~/.claude.json",
+   "~/.local/bin/lazy"
+  ],
+  "strict_home": [
+   "~/.claude/",
    "~/.local/bin/",
    "~/.zshenv",
    "~/.zshrc",
@@ -250,6 +253,36 @@
     "filesystem",
     "network"
    ]
+  },
+  "default": "guard",
+  "superseded": {
+   "default": "strict"
+  },
+  "guard": {
+   "write": [
+    "/",
+    "~"
+   ],
+   "network": {
+    "allowAllUnixSockets": true
+   },
+   "keys": {
+    "filesystem": [
+     "allowWrite",
+     "denyRead",
+     "denyWrite"
+    ],
+    "network": [
+     "allowAllUnixSockets"
+    ],
+    "top": [
+     "allowUnsandboxedCommands",
+     "enabled",
+     "failIfUnavailable",
+     "filesystem",
+     "network"
+    ]
+   }
   }
  },
  "luke_tools": [

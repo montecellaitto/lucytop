@@ -52,6 +52,30 @@ def surface(file):
     return sorted(n for n in names if not n.startswith("_"))
 
 
+def _sandbox(mode):
+    """Lucy's sandbox block under claude.lucy.sandbox = mode."""
+    panes = load("lucy_panes.py")
+    from unittest import mock
+    get = panes.lucy_config.get
+    with mock.patch.object(panes.lucy_config, "get", lambda k, *a, **kw: mode if k == "claude.lucy.sandbox" else get(k, *a, **kw)):
+        return panes.sandbox_settings() or {}
+
+
+def _sandbox_keys(mode):
+    block = _sandbox(mode)
+    return {k: sorted(v) if isinstance(v, dict) else v for k, v in sorted(block.items())
+            if k in ("filesystem", "network")} | {"top": sorted(block)}
+
+
+def _default_sandbox_mode(panes):
+    """The mode an unset or unknown claude.lucy.sandbox gives, and the one lucytop.yaml ships."""
+    from unittest import mock
+    get = panes.lucy_config.get
+    with mock.patch.object(panes.lucy_config, "get", lambda k, *a, **kw: "?" if k == "claude.lucy.sandbox" else get(k, *a, **kw)):
+        unknown = panes.sandbox_mode()
+    return unknown if unknown == panes.sandbox_mode() else [unknown, panes.sandbox_mode()]
+
+
 def security():
     """The security boundaries as data, so a move can be proven to change none of them."""
     term, panes, mcp, cfg, secrets, claude, cat, guard = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
@@ -67,16 +91,20 @@ def security():
             "luke_flags": list(panes.LUKE_FLAGS),       # plan 36 T5: Luke's sandbox flags (no native tools)
             # hotfix: shell calls a voice never runs unprompted (ask rules in --settings); this interpreter shown as PYTHON
             "voice_shell_ask": [r.replace(panes.PYTHON, "PYTHON") for r in panes.VOICE_SHELL_ASK],
-            # what a voice may not change unprompted (Edit asks; strict: sandbox denyWrite), besides the root launchers,
-            # the venv, the data folder and a worktree's git dirs
+            # what a voice may not change unprompted (Edit asks; guard and strict: sandbox denyWrite), besides the root
+            # launchers, the venv, the data folder and a worktree's git dirs; strict adds strict_home (hotfix 3, owner)
             "voice_protected": {"whole_checkout": panes.protected_paths()[0] == (os.path.realpath(panes.lucy_config.ROOT), True),
-                                "home": list(panes.PROTECTED_HOME)},
-            # hotfix: Lucy's strict shell sandbox: what must hold, and which keys exist (no unix-socket allow, no exclusions)
+                                "home": list(panes.PROTECTED_HOME), "strict_home": list(panes.STRICT_HOME)},
+            # hotfix: Lucy's shell sandbox per mode: what must hold, and which keys exist (no exclusions; strict: no
+            # unix-socket allow). Hotfix 3 (owner): guard is the default, strict was
             "voice_sandbox": {"strict": dict(panes.SANDBOX_STRICT),
-                              "strictAllowlist": (panes.sandbox_settings() or {}).get("network", {}).get("strictAllowlist"),
-                              "keys": {k: sorted(v) if isinstance(v, dict) else v
-                                       for k, v in sorted((panes.sandbox_settings() or {}).items())
-                                       if k in ("filesystem", "network")} | {"top": sorted(panes.sandbox_settings() or {})}},
+                              "strictAllowlist": _sandbox("strict").get("network", {}).get("strictAllowlist"),
+                              "keys": _sandbox_keys("strict"),
+                              "default": _default_sandbox_mode(panes),
+                              "superseded": {"default": "strict"},
+                              "guard": {"write": list(panes.GUARD_WRITE),
+                                        "network": _sandbox("guard").get("network"),
+                                        "keys": _sandbox_keys("guard")}},
             "luke_tools": sorted(fn.__name__ for fn in mcp.luke_tools()),
             "DENIED": list(cfg.DENIED),
             "always_ask": [n for n in tools if "mcp__lucytop__"+n not in panes.ALLOWED],
