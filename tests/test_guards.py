@@ -30,11 +30,12 @@ def test_shell_string_and_systemctl_refused():
         subprocess.check_call(["systemctl", "--user", "daemon-reload"])
 
 
+@pytest.mark.real_tools("launchctl")
 def test_launchctl_print_is_allowed():
     shim = shutil.which("launchctl")
     if shim is None:
         pytest.skip("no launchctl")
-    assert str(conftest.SHIMS) in shim  # children and os.system reach the shim first
+    assert os.path.realpath(shim) == os.path.realpath(conftest.SHIMS/"launchctl")  # an opt-in still gets the refusing shim
     subprocess.run(["launchctl", "print", f"gui/1/{NEVER}"], capture_output=True, timeout=10)  # must not raise
 
 
@@ -126,3 +127,33 @@ def test_no_provider_calls_outside_gateway():
             if any(word in line for word in ("claude_cli(", '"--system-prompt"', "claude_args")):
                 found.append(f"{rel}:{number}: {line.strip()}")
     assert not found, "LLM calls outside the gateway:\n"+"\n".join(found)
+
+
+def test_tool_sandbox_fakes_providers_and_records_calls():
+    """With no opt-in, claude (and every other faked tool) resolves to the sandbox's failing fake, which records the
+    call; a real provider CLI is refused even by absolute path, and no real tool outside the base is reachable."""
+    import lucytop.core.config as lucy_config
+    for name in conftest.FAKED:
+        assert shutil.which(name) == str(conftest.FAKES/name), name
+    assert lucy_config.claude_cli() == str(conftest.FAKES/"claude")
+    before = len(conftest.fake_calls("claude"))
+    got = subprocess.run(["claude", "-p", "sandbox-check"], capture_output=True, text=True, timeout=10)
+    assert got.returncode != 0 and "not available here" in got.stderr
+    assert conftest.fake_calls("claude")[before:] == ["claude -p sandbox-check"]
+    for real in sorted(conftest.REAL_PROVIDERS):
+        with pytest.raises(AssertionError, match="real provider CLI"):
+            subprocess.Popen([real, "--version"])
+        conftest.REAL_HITS.remove(real)   # refused, as intended: not a leak
+    assert shutil.which("git") is None and shutil.which("sh") == str(conftest.BASE/"sh")
+
+
+def test_fake_tool_helper(tmp_path, real_tools):
+    """fake_tool writes a named fake with an exit code and output that records its calls; real_tools opts in."""
+    log = tmp_path/"calls"
+    conftest.fake_tool(tmp_path/"bin", "mdfind", code=0, out="/x\n", err="", log=log)
+    got = subprocess.run([str(tmp_path/"bin"/"mdfind"), "-name", "a b"], capture_output=True, text=True, timeout=10)
+    assert (got.returncode, got.stdout, got.stderr) == (0, "/x\n", "") and log.read_text() == "mdfind -name a b\n"
+    real_tools("git")
+    assert shutil.which("git") and os.path.realpath(shutil.which("git")) == os.path.realpath(conftest._real("git"))
+    with pytest.raises(AssertionError, match="provider"):
+        real_tools("claude")

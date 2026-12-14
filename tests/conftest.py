@@ -2,6 +2,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -27,6 +28,90 @@ def listing(root):
 
 
 SHIMS = Path(tempfile.mkdtemp(prefix="lucytop-tests-bin-"))
+
+# The tool sandbox. Every test runs with PATH = [its opted-in real tools] + FAKES + BASE: failing fakes (each records its
+# call in CALLS) for provider CLIs and tools that reach the network, the keychain, the GUI, login services or tmux, and a
+# minimal base of real tools (sh and the coreutils the code under test needs). Any other real binary is reachable only
+# through @pytest.mark.real_tools("git", ...) or the real_tools fixture. Absolute paths (/bin/zsh) are not PATH lookups;
+# the in-process guard below still refuses a real provider CLI however it is named.
+SANDBOX = Path(tempfile.mkdtemp(prefix="lucytop-tests-sandbox-"))
+FAKES, BASE, CALLS = SANDBOX/"fakes", SANDBOX/"base", SANDBOX/"calls.log"
+PROVIDERS = ("claude", "codex", "gemini", "opencode", "ollama")
+FAKED = PROVIDERS+("curl", "sudo", "launchctl", "systemctl", "security", "defaults", "osascript", "open", "tmux")
+BASE_TOOLS = ("sh", "bash", "env", "cat", "echo", "printf", "sleep", "ls", "mkdir", "rm", "rmdir", "mv", "cp", "ln", "chmod",
+              "touch", "head", "tail", "wc", "grep", "sed", "awk", "tr", "cut", "sort", "uniq", "date", "dirname",
+              "basename", "true", "false", "test", "[", "kill", "mktemp", "tee", "xargs", "find", "readlink", "id", "uname",
+              "stat", "expr", "pwd", "which")
+ORIGINAL_PATH = os.environ.get("PATH", os.defpath)
+REAL_PROVIDERS = {os.path.realpath(p) for name in PROVIDERS  # resolved: a versioned binary behind a link counts too
+                  for d in ORIGINAL_PATH.split(os.pathsep)+[os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+                  if d and os.path.isfile(p := os.path.join(d, name))}
+REAL_HITS = []
+
+
+def fake_tool(folder, name, code=1, out="", err=None, log=None):
+    """Write a fake `name` into folder: it records `name args` in log (default CALLS), prints out, prints err (default a
+    "not available" line) to stderr and exits with code. Plan 29 adds man, mdfind, mdls and brew through this."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    err = f"LucyTop tests: {name} is not available here" if err is None else err
+    path = folder/name
+    path.write_text("#!/bin/sh\n"
+                    f'printf "%s\\n" {shlex.quote(name)}" $*" >> {shlex.quote(str(log or CALLS))}\n'
+                    + (f"printf '%s' {shlex.quote(out)}\n" if out else "")
+                    + (f"printf '%s\\n' {shlex.quote(err)} >&2\n" if err else "")
+                    + f"exit {int(code)}\n")
+    path.chmod(0o755)
+    return path
+
+
+def fake_calls(name=None):
+    """Recorded fake calls (lines "name args"), optionally only one tool's."""
+    lines = CALLS.read_text().splitlines() if CALLS.exists() else []
+    return [line for line in lines if name is None or line.split(" ", 1)[0] == name]
+
+
+def _real(name):
+    """The real binary for name on the PATH the session started with (launchctl/systemctl: the refusing shim)."""
+    if name in CHANGES:
+        return str(SHIMS/name)
+    if name == "python3":
+        return sys.executable
+    return shutil.which(name, path=ORIGINAL_PATH)
+
+
+def link_real(folder, *names):
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        if name in PROVIDERS:
+            raise AssertionError(f"tests never reach a real provider CLI ({name}); use the fake_cli fixture")
+        real, link = _real(name), folder/name
+        if real and not link.exists():
+            link.symlink_to(real)
+
+
+def write_sandbox():
+    for name in FAKED:
+        fake_tool(FAKES, name)
+    link_real(BASE, *BASE_TOOLS)
+    link_real(BASE, "python3")
+
+
+def real_provider(args):
+    """The real provider CLI a launch would start (argv[0], or a word of an sh -c line), else None."""
+    words = [str(w) for w in (args if isinstance(args, (list, tuple)) else [args])]
+    tokens = []
+    for word in words:
+        try:
+            tokens += shlex.split(word) if " " in word else [word]
+        except ValueError:
+            tokens += word.split()
+    for token in tokens:
+        found = token if os.sep in token else shutil.which(token) if token in PROVIDERS else None
+        if found and os.path.realpath(found) in REAL_PROVIDERS:
+            return found
+    return None
 ACTIVE = True  # the in-process launch guard; only the shim test turns it off
 LIVE_SOCKET = "lucytop-main"
 CHANGES = {"launchctl": ("bootstrap", "bootout", "load", "unload", "enable", "disable", "kickstart"),
@@ -59,6 +144,10 @@ def guarded_execute(self, args, *a, **k):
     why = refusal(args) if ACTIVE else None
     if why:
         raise AssertionError(why)
+    real = real_provider(args)
+    if real:
+        REAL_HITS.append(real)
+        raise AssertionError(f"test tried to run a real provider CLI: {real}")
     return _real_execute(self, args, *a, **k)
 
 
@@ -75,6 +164,8 @@ def write_shims():
 def pytest_configure(config):
     subprocess.Popen._execute_child = guarded_execute
     write_shims()
+    write_sandbox()
+    config.addinivalue_line("markers", "real_tools(*names): put these real binaries on the test's sandbox PATH")
     os.environ["PATH"] = str(SHIMS)+os.pathsep+os.environ.get("PATH", os.defpath)
     os.environ.setdefault("LUCYTOP_SOCKET", f"lucytest-pytest-{os.getpid()}")
     config.addinivalue_line("markers", "real_start_collector: keep lucytop.start_collector (its spawn stays stubbed)")
@@ -135,6 +226,11 @@ def pytest_sessionfinish(session, exitstatus):
     if ignored and reporter:
         reporter.write_line("Note: the owner's live collector wrote its store during the run (not a test): "
                             + ", ".join(os.path.basename(p) for p in ignored), yellow=True)
+    if reporter:
+        reporter.write_line(f"Tool sandbox: {len(fake_calls())} fake tool calls, {len(fake_calls('claude'))} to the fake "
+                            f"claude, {len(REAL_HITS)} real provider launches refused")
+    if REAL_HITS:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
     if changed:
         lines = [f"The real data folder {REAL} changed during the test session:"] + [f"  {p}" for p in changed]
         if reporter:
@@ -145,9 +241,28 @@ def pytest_sessionfinish(session, exitstatus):
 def pytest_unconfigure(config):
     subprocess.Popen._execute_child = _real_execute
     shutil.rmtree(SHIMS, ignore_errors=True)
+    shutil.rmtree(SANDBOX, ignore_errors=True)
     # HOME is never set back to the real one: a daemon thread still running after the guard (a collector left by a
     # failing test) would then write the real data folder. The process is ending; the scratch HOME just goes away.
     shutil.rmtree(getattr(config, "_scratch_home", ""), ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def tool_sandbox(request, tmp_path_factory, monkeypatch):
+    """PATH = this test's opted-in real tools + FAKES + BASE (see SANDBOX above)."""
+    real = tmp_path_factory.mktemp("real-tools")
+    for mark in request.node.iter_markers("real_tools"):
+        link_real(real, *mark.args)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(real), str(FAKES), str(BASE)]))
+    import lucytop.llm.gateway as lucy_llm
+    lucy_llm.reset()
+    return real
+
+
+@pytest.fixture
+def real_tools(tool_sandbox):
+    """real_tools("git", "zsh"): put these real binaries on this test's sandbox PATH (never a provider CLI)."""
+    return lambda *names: link_real(tool_sandbox, *names)
 
 
 @pytest.fixture(autouse=True)
@@ -226,18 +341,19 @@ def bus_socket(monkeypatch):
 
 
 class FakeBin:
-    """A scratch bin first on PATH (shbox-style): failing curl, sudo, launchctl and systemctl, an optional fake
-    `claude`, and no real provider CLI (claude, codex, gemini, opencode, ollama) anywhere on PATH."""
+    """A scratch bin first on the sandbox PATH: the sandbox's failing fakes except the provider CLIs, an optional fake
+    `claude` (claude(body)), and no provider CLI (claude, codex, gemini, opencode, ollama) anywhere else on PATH."""
     PROVIDERS = ("claude", "codex", "gemini", "opencode", "ollama")
 
     def __init__(self, folder, monkeypatch):
         self.bin, self.seen = folder/"bin", folder/"stdin.seen"
         self.bin.mkdir()
-        for tool in ("curl", "sudo", "launchctl", "systemctl"):
-            self._script(tool, f'echo "LucyTop tests: {tool} is not available here" >&2\nexit 1')
-        keep = [d for d in ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
-                if not any(os.path.exists(os.path.join(d, p)) for p in self.PROVIDERS)]
-        monkeypatch.setenv("PATH", os.pathsep.join([str(self.bin), *keep]))
+        for tool in FAKED:
+            if tool not in self.PROVIDERS:
+                fake_tool(self.bin, tool)
+        rest = [d for d in os.environ["PATH"].split(os.pathsep)
+                if d and d != str(FAKES) and not any(os.path.exists(os.path.join(d, p)) for p in self.PROVIDERS)]
+        monkeypatch.setenv("PATH", os.pathsep.join([str(self.bin), *rest]))
         import lucytop.llm.gateway as lucy_llm
         lucy_llm.reset()
 

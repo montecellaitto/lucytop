@@ -262,6 +262,7 @@ def test_mcp_setting_not_preallowed():
     assert lucy_mcp.setting("lucytop.yaml:collector.floor_seconds", "1").startswith("Error")
 
 
+@pytest.mark.real_tools("git")
 def test_runtime_never_writes_repo_config():
     root = Path(lucy_config.ROOT)
     def status():

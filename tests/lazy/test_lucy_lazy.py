@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import patch
+import pytest
 from pathlib import Path
 import tempfile
 import time
@@ -70,6 +71,7 @@ else:
                 lazy.proposal(value)
         self.assertEqual(lazy.proposal("ASK Which file?")[0],"Ask")
 
+    @pytest.mark.real_tools("seq")
     def test_feed(self):
         self.s.ask(":printf 'token=abc\\n'; seq 1 500; false")
         self.s.execute(self.s.last)
@@ -147,6 +149,7 @@ class NativeTerminalTests(unittest.TestCase):
                 proc.wait()
                 os.close(fd)
 
+    @pytest.mark.real_tools("zsh")
     def test_incomplete_draft_is_detected(self):
         import shutil,subprocess
         zsh=shutil.which("zsh")
@@ -159,6 +162,7 @@ class NativeTerminalTests(unittest.TestCase):
             rc=subprocess.run([zsh,"-fc",func+'\n_lazy_complete "$1"',"zsh",command]).returncode
             self.assertEqual(rc==0,complete,command)
 
+    @pytest.mark.real_tools("seq", "zsh")
     def test_interactive_shell(self):
         import os,pty,select,subprocess,sys
         if not Path("/bin/zsh").exists():
