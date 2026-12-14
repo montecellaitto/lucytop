@@ -58,6 +58,7 @@ def security():
                                                                              "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py",
                                                                              "lucy_tools.py", "lucy_guard.py"))
     keys = load("lucy_keys.py")
+    selfmod, settings = load("lucy_selfmod.py"), load("lucy_settings.py")
     tools = sorted(fn.__name__ for fn in mcp.TOOLS)
     return {"CHECKS": {k: list(v) for k, v in term.CHECKS.items()},
             "claude_args": claude.ClaudeCLI().argv("PROMPT", None, cli="CLI"),   # the provider sandbox flags (llm gateway)
@@ -89,7 +90,17 @@ def security():
                                           "git": guard.TOOLS["git"]("/REPO", "2000-01-01")}},
             "KEY_GUARD": {"DESTRUCTIVE": sorted(keys.DESTRUCTIVE), "CONFIRM_YES": sorted(keys.CONFIRM_YES),
                           "VOICE_REFUSED": sorted(keys.VOICE_REFUSED), "MCP_NAMED_KEYS": sorted(mcp.NAMED_KEYS),   # plan 36: the key guard
-                          "RESERVED": sorted(keys.RESERVED)}}
+                          "RESERVED": sorted(keys.RESERVED)},
+            # guarded self-modification (plan 35 T9): what it may change, the code ranges, and what it may never touch
+            "knowledge.selfmod": {"PROMPTS": list(selfmod.SCOPE["prompts"]),
+                                  "TUNABLES": {k: list(v) for k, v in sorted(selfmod.SCOPE["tunables"].items())},
+                                  "PROTECTED_PROMPTS": list(selfmod.PROTECTED_PROMPTS),
+                                  "TUNABLE_ROOTS": list(selfmod.TUNABLE_ROOTS),
+                                  "PROTECTED_KEYS": list(selfmod.PROTECTED_KEYS), "MAX_STEP_CAP": selfmod.MAX_STEP_CAP,
+                                  "WRITERS": [w for w in settings.WRITERS],
+                                  "FLAT_FALLBACKS": list(selfmod.FLAT_FALLBACKS), "OWNER_DOORS": list(selfmod.OWNER_DOORS),
+                                  "UNFREEZE_DOORS": list(selfmod.UNFREEZE_DOORS),
+                                  "SELF_APPLIED": list(load("lucy_actions.py").SELF_APPLIED)}}
 
 
 def scratch_env(home):

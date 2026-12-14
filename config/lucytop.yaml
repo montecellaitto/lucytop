@@ -570,6 +570,13 @@ thought:                      # statements the voices think (design 32)
     max_text: 1000            # characters of a statement's sentence
     max_roles: 16             # roles one statement carries
     max_fields: 40            # fields of one record narrated
+selfmod:                      # guarded self-modification (knowledge/selfmod.py, design 26 §4.14, design 33 §13.3): what it may change (selfmod.SCOPE) and the ranges are in code, never here
+  enabled: true               # false freezes it: nothing is self-applied (revert and restore still work); lucytop.py --selfmod freeze / unfreeze
+  max_step: 0.10              # largest move of one tunable per change, as a share of its code range (ruling Dec 14)
+  checkpoint_every: 5         # a checkpoint of every self-modifiable prompt and tunable after this many promotions (plus manual ones)
+  margin: 0.04                # a trial candidate must beat the current version by this share on the probes to be promoted (ruling Dec 14)
+  rollback_margin: 0.02       # a drop past this share after a promotion rolls it back; below margin on purpose (ruling Dec 14)
+  review_threshold: 0.10      # drift in a measure past this share asks the Meta Prompter for a candidate (ruling Dec 14)
 norms:                        # what is normal per job (knowledge/norms.py, plan 35 T6): rolling baselines from the collector's metrics, history and changes, no model; one hard doc norm:<job> (source collector) per job, versioned by its window
   window_days: 7              # whole days (UTC) a norm covers; a rebuild the same day is the same version
   min_samples: 3              # hourly averages a metric label needs before it gets a mean, p10 and p90

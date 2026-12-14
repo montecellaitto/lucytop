@@ -1217,5 +1217,151 @@
    "n",
    "y"
   ]
+ },
+ "knowledge.selfmod": {
+  "PROMPTS": [
+   "memory_propose",
+   "memory_coalesce",
+   "memory_fragment",
+   "file_summary",
+   "mind_reflect",
+   "mind_label"
+  ],
+  "TUNABLES": {
+   "memory.archive_floor": [
+    0.01,
+    0.2
+   ],
+   "memory.link_discount": [
+    0.2,
+    0.8
+   ],
+   "memory.reinforce": [
+    0.05,
+    0.5
+   ],
+   "memory.thresholds.fast.fragment_split": [
+    0.4,
+    0.8
+   ],
+   "memory.thresholds.fast.join": [
+    0.65,
+    0.95
+   ],
+   "memory.thresholds.fast.merge_similarity": [
+    0.75,
+    0.97
+   ],
+   "memory.thresholds.fast.novel": [
+    0.55,
+    0.9
+   ],
+   "memory.thresholds.fast.novel_similarity": [
+    0.6,
+    0.9
+   ],
+   "mind.eta": [
+    0.02,
+    0.5
+   ],
+   "mind.floor": [
+    0.001,
+    0.05
+   ],
+   "mind.gain": [
+    0.2,
+    1.0
+   ],
+   "mind.recall_gain": [
+    0.1,
+    0.8
+   ],
+   "mind.share_gain": [
+    0.05,
+    0.6
+   ],
+   "mind.spread_factor": [
+    0.2,
+    0.8
+   ],
+   "mind.spread_min": [
+    0.01,
+    0.2
+   ],
+   "mind.thresholds.fast.jump_similar": [
+    0.55,
+    0.9
+   ],
+   "mind.thresholds.fast.similar": [
+    0.6,
+    0.9
+   ]
+  },
+  "PROTECTED_PROMPTS": [
+   "lucytop_claude",
+   "lucy_control_claude",
+   "lazy_agent",
+   "lazy_intent",
+   "meta_prompter",
+   "selfmod_propose",
+   "optimize_recipe",
+   "optimize_sage"
+  ],
+  "TUNABLE_ROOTS": [
+   "memory",
+   "mind"
+  ],
+  "PROTECTED_KEYS": [
+   "selfmod.*",
+   "llm.*",
+   "llm.profiles.*",
+   "tasks.*",
+   "knowledge.*",
+   "knowledge.spaces.*",
+   "knowledge.embedder",
+   "knowledge.embedder.*",
+   "claude.*",
+   "paths.*",
+   "actions.*",
+   "pause.*",
+   "*calls_per_day*",
+   "*budget*",
+   "*provider*",
+   "*model*",
+   "*embedder*",
+   "*spaces*",
+   "*allow*",
+   "*never*",
+   "*guard*",
+   "*mask*",
+   "*secret*"
+  ],
+  "MAX_STEP_CAP": 0.5,
+  "WRITERS": [
+   null,
+   "selfmod"
+  ],
+  "FLAT_FALLBACKS": [
+   "memory.novel_similarity",
+   "memory.novel",
+   "memory.join",
+   "memory.merge_similarity",
+   "memory.fragment_split",
+   "mind.similar",
+   "mind.jump_similar"
+  ],
+  "OWNER_DOORS": [
+   "owner",
+   "cli",
+   "control"
+  ],
+  "UNFREEZE_DOORS": [
+   "cli",
+   "control"
+  ],
+  "SELF_APPLIED": [
+   "optimizer",
+   "rollback"
+  ]
  }
 }

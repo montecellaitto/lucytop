@@ -239,6 +239,23 @@ def record_decided(db, kind, title, risk, source, payload, by, ok: bool) -> int:
     return i
 
 
+SELF_APPLIED = ("optimizer", "rollback")   # the kinds a guarded self-modification row may have (✓ promoted, ↺ gone back)
+
+
+def record_self_applied(db, kind, title, payload, source="librarian") -> int:
+    """A row born done for a guarded self-modification (knowledge/selfmod.py): ✓ a promotion (kind optimizer) or ↺ a
+    revert or restore (kind rollback), decided_by "selfmod", so the owner sees every self-applied change in Command &
+    Decisions. Never an owner door, never open, never decided again. Inside the caller's transaction (its version rows
+    and this row commit together)."""
+    _check(kind, "safe")
+    if kind not in SELF_APPLIED:
+        raise ValueError(f"not a self-modification kind: {kind!r}")
+    now = _now()
+    i = _insert(db, kind, title, "safe", source, payload, None, now, now, "done", now, "selfmod")
+    _log(db, get(db, i), "recorded", source)
+    return i
+
+
 def reconcile(db) -> int:
     """Every running action (its runner died) -> unknown, note "interrupted"; never retried."""
     ids = _ids(db, "SELECT id FROM actions WHERE state='running'")
