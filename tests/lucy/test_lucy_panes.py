@@ -8,6 +8,8 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 import lucytop.core.config as lucy_config
 import lucytop.lucy.mcp as lucy_mcp
 import lucytop.lucy.panes as lucy_panes
@@ -232,6 +234,8 @@ class MachineCardTests(unittest.TestCase):
 
 
 class MachineCardBoundTests(unittest.TestCase):
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_slow_store_does_not_delay_prompt(self):
         import time
         def slow(*a, **k):

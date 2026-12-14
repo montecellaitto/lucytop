@@ -5,6 +5,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 import lucytop.jobs.apps as lucy_apps
 import lucytop.jobs.metrics as lucy_metrics
 import lucytop.plane.store as store
@@ -658,6 +660,8 @@ class RetentionBudgetTests(unittest.TestCase):
         self.assertEqual(list(got["evicted"]), ["history"])
         self.assertLessEqual(store.table_sizes(self.db)["history"], 0.5*1024*1024)
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_retention_pass_is_bounded_and_batched(self):
         self.cfg(history__days=1, store__evict_batch=1000, store__pass_seconds=0)
         now = self.NOW

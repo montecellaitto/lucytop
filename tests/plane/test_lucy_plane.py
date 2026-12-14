@@ -9,6 +9,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 import lucytop.core.config as lucy_config
 import lucytop.jobs.metrics as m
 import lucytop.ui.overview as lucy_overview
@@ -139,6 +141,8 @@ class PlaneTests(PlaneBase):
         self.sync(s)
         self.assertEqual(self.spawned.call_count, 1)
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_spawn_check_runs_off_the_curses_thread(self):
         gate = threading.Event()
         self.addCleanup(gate.set)
@@ -297,6 +301,8 @@ class PlaneTests(PlaneBase):
         self.assertEqual(out[m.cpu].source, "collector")
         self.assertEqual(out[m.memory].rows, [["Memory", "1G"]])
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_fetch_wait_on_a_live_collector_is_bounded(self):
         self.seed()
         with store.connect() as db:
@@ -310,6 +316,8 @@ class PlaneTests(PlaneBase):
         once.assert_not_called()
         self.assertEqual(out[m.cpu].rows, [["CPU", "5%"]])  # the stored reading, still marked with its own age
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_fetch_collects_what_is_still_missing_when_the_collector_just_exited(self):
         """A collector that just exited still counts as alive through its heartbeat for up to alive_age. After the
         bounded wait, alive is checked again; if it is gone, only the names still missing are collected here."""
@@ -329,11 +337,15 @@ class PlaneTests(PlaneBase):
         self.assertEqual(out[m.cpu].rows, [["CPU", "5%"]])
 
     def test_fetch_still_alive_after_the_wait_never_collects(self):
-        get = lucy_config.get
+        from types import SimpleNamespace
+        get, now = lucy_config.get, [0.0]
+        clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0]+s), time=time.time)
         with patch("lucytop.plane.collector.collect_once") as once, patch.object(store, "alive", return_value=True), \
-             patch.object(lucy_config, "get", lambda k, *a: .2 if k == "collector.fresh_wait" else get(k, *a)):
+             patch.object(lucy_config, "get", lambda k, *a: .2 if k == "collector.fresh_wait" else get(k, *a)), \
+             patch.object(lucy_plane, "time", clock):   # the bounded wait runs out on a fake clock
             lucy_plane.fetch([m.cpu], host=HOST)
         once.assert_not_called()
+        self.assertGreaterEqual(now[0], .2)
 
     def test_fetch_collect_false_never_runs_jobs(self):
         with patch("lucytop.plane.collector.collect_once") as once, patch.object(store, "alive", return_value=False):
@@ -343,6 +355,8 @@ class PlaneTests(PlaneBase):
             once.assert_not_called()
         self.assertEqual(out[m.cpu].rows, [["CPU", "5%"]])
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_tick_never_blocks_on_the_store(self):
         self.seed()
         s = self.make()

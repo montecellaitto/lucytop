@@ -6,6 +6,8 @@ import types
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 import lucytop.plane.collector as collector
 import lucytop.core.config as lucy_config
 import lucytop.plane.store as store
@@ -293,6 +295,7 @@ class CollectorTests(unittest.TestCase):
         runner.join(3)
         self.assertFalse(runner.is_alive())
 
+    @pytest.mark.slow
     def test_spawned_collector_yields_to_waiting_service(self):
         """A viewer-spawned `all` collector wins the lock, the viewers stop, and the waiting service takes over."""
         get, real, ran = lucy_config.get, collector.Collector, []

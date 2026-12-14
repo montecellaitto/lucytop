@@ -11,8 +11,11 @@ from pathlib import Path
 
 import pytest
 
-# Captured before any test patches HOME: the user's real data folder, which no test may change.
-REAL = Path(os.path.expanduser("~"))/"Library/Application Support/LucyTop"
+# Captured before any test patches HOME: the user's real data folder, which no test may change. An xdist worker starts
+# with the controller's scratch HOME, so the real HOME and PATH travel in the environment the controller sets first.
+os.environ.setdefault("LUCYTOP_TESTS_REAL_HOME", os.path.expanduser("~"))
+os.environ.setdefault("LUCYTOP_TESTS_ORIGINAL_PATH", os.environ.get("PATH", os.defpath))
+REAL = Path(os.environ["LUCYTOP_TESTS_REAL_HOME"])/"Library/Application Support/LucyTop"
 
 
 _cleanup = tempfile.TemporaryDirectory.cleanup
@@ -58,7 +61,7 @@ BASE_TOOLS = ("sh", "bash", "env", "cat", "echo", "printf", "sleep", "ls", "mkdi
               "touch", "head", "tail", "wc", "grep", "sed", "awk", "tr", "cut", "sort", "uniq", "date", "dirname",
               "basename", "true", "false", "test", "[", "kill", "mktemp", "tee", "xargs", "find", "readlink", "id", "uname",
               "stat", "expr", "pwd", "which")
-ORIGINAL_PATH = os.environ.get("PATH", os.defpath)
+ORIGINAL_PATH = os.environ["LUCYTOP_TESTS_ORIGINAL_PATH"]
 # Where test-made fakes live (the sandbox, tmp_path, TemporaryDirectory, the scratch HOME): a provider-named binary
 # there is a fake; anywhere else it is real. A path component such as claude, claude-code or ollama marks a provider
 # binary, so a versioned or auto-updated one (~/.local/share/claude/versions/2.1.346) counts too.
@@ -203,13 +206,95 @@ def write_shims():
         shim.chmod(0o755)
 
 
+FULL = os.environ.get("LUCYTOP_FULL_TESTS") == "1"
+
+
+def _selects_serial(expr):
+    return "serial" in expr and "not serial" not in expr
+
+
+def _parallel(config):
+    """Spread the run over xdist workers (-n auto --dist loadfile) when xdist is importable and nothing asks otherwise:
+    an explicit -n, -p no:xdist, --pdb, --collect-only, LUCYTOP_SERIAL=1, a run that selects the serial tests, or a
+    run of named files or tests only. Never an error without xdist: the run is then serial."""
+    if not config.pluginmanager.hasplugin("xdist") or getattr(config.option, "numprocesses", None) is not None:
+        return False
+    if config.option.usepdb or config.option.collectonly or os.environ.get("LUCYTOP_SERIAL") == "1":
+        return False
+    if _selects_serial(config.option.markexpr or ""):
+        return False
+    args = [a for a in config.args if not a.startswith("-")]
+    return not args or any(os.path.isdir(a.split("::")[0]) for a in args)
+
+
+def _distributed(config):
+    """This run goes on xdist workers: -n auto chosen above, or an explicit -n N (N > 0)."""
+    n = getattr(config.option, "numprocesses", None)
+    return (config.pluginmanager.hasplugin("xdist") and n not in (None, 0) and not config.option.collectonly
+            and not config.option.usepdb)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_cmdline_main(config):
+    """The default run (addopts -m "not slow") skips the slow tests; LUCYTOP_FULL_TESTS=1 runs everything. Under xdist
+    the timing-sensitive tests (marked serial) never run beside the workers: the full run chains a serial pass for them
+    (serial_pass); another parallel run that would select them leaves them out and says so (CLAUDE.md, Commands)."""
+    if hasattr(config, "workerinput"):   # an xdist worker re-parses the command line: take the controller's choice
+        if "LUCYTOP_TESTS_MARKEXPR" in os.environ:
+            config.option.markexpr = os.environ["LUCYTOP_TESTS_MARKEXPR"]
+        return
+    if FULL and config.option.markexpr == "not slow":
+        config.option.markexpr = ""
+    if _parallel(config):
+        config.option.numprocesses, config.option.dist = "auto", "loadfile"
+    if _distributed(config) and config.option.dist == "no":
+        config.option.dist = "loadfile"   # an explicit -n without --dist: whole files per worker, as -n auto
+    expr = config.option.markexpr or ""
+    if _distributed(config) and "not serial" not in expr and "not slow" not in expr and not _selects_serial(expr):
+        config.option.markexpr = f"({expr}) and not serial" if expr else "not serial"
+        config._serial_left = True
+        config._serial_pass = FULL and not expr   # the full run chains the serial pass itself (sessionfinish)
+    # Workers re-parse the command line (addopts brings "not slow" back): they take the controller's expression,
+    # whether this run chose xdist itself or an explicit -n did.
+    os.environ["LUCYTOP_TESTS_MARKEXPR"] = config.option.markexpr or ""
+
+
+def pytest_report_header(config):
+    if getattr(config, "_serial_pass", False):
+        return ["LucyTop: full run on xdist workers; the serial (timing) tests follow in one process at the end"]
+    if getattr(config, "_serial_left", False):
+        return ["LucyTop: serial (timing) tests left out here: LUCYTOP_FULL_TESTS=1 python3 -m pytest -q -m serial"]
+
+
+def serial_pass(config, reporter):
+    """The full run's second pass: the serial tests in one process with no xdist, so their wall-clock asserts never
+    run beside busy workers. Returns its exit code (bounded); "no tests collected" (5) counts as a failure unless a
+    -k filter may rightly match none."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_XDIST") and k != "LUCYTOP_TESTS_MARKEXPR"}
+    keyword = ["-k", config.option.keyword] if config.option.keyword else []
+    argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:xdist", "-m", "serial", *keyword, *config.args]
+    if reporter:
+        reporter.write_line("LucyTop: serial pass (timing tests, one process): " + " ".join(argv[1:]), bold=True)
+        reporter.flush()
+    try:
+        code = subprocess.run(argv, cwd=config.invocation_params.dir, env=env, timeout=900).returncode
+    except subprocess.TimeoutExpired:
+        return 1
+    return 0 if code == 5 and keyword else code
+
+
 def pytest_configure(config):
+    config.addinivalue_line("markers", "slow: an integration test (real bash/zsh/python child processes); "
+                                       "left out of the default run, in the full run (LUCYTOP_FULL_TESTS=1)")
+    config.addinivalue_line("markers", "serial: asserts wall-clock timing; never run beside xdist workers "
+                                       "(always also slow); its own pass: LUCYTOP_FULL_TESTS=1 python3 -m pytest -q -m serial")
     subprocess.Popen._execute_child = guarded_execute
     write_shims()
     write_sandbox()
     config.addinivalue_line("markers", "real_tools(*names): put these real binaries on the test's sandbox PATH")
     os.environ["PATH"] = str(SHIMS)+os.pathsep+os.environ.get("PATH", os.defpath)
-    os.environ.setdefault("LUCYTOP_SOCKET", f"lucytest-pytest-{os.getpid()}")
+    if os.environ.get("LUCYTOP_SOCKET", "lucytest-pytest-").startswith("lucytest-pytest-"):   # one per xdist worker too
+        os.environ["LUCYTOP_SOCKET"] = f"lucytest-pytest-{os.getpid()}"
     config.addinivalue_line("markers", "real_start_collector: keep lucytop.start_collector (its spawn stays stubbed)")
     # The whole session runs under a scratch HOME, so a per-test HOME restore (or a thread that outlives its test)
     # never lands back in the real one. REAL above was captured first.
@@ -258,20 +343,45 @@ def pytest_sessionstart(session):
     session.config._collector_live = owner_collector_live(str(lucy_config.get("collector.label")))
 
 
+WORKER_GUARDS = []   # on the xdist controller: each worker's guard results (pytest_testnodedown)
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    got = getattr(node, "workeroutput", {}).get("lucytop_guard")
+    if got:
+        WORKER_GUARDS.append(got)
+
+
 def pytest_sessionfinish(session, exitstatus):
     deadline = time.monotonic()+5  # let pool threads that outlived their tests finish before comparing
     for thread in threading.enumerate():
         if thread is not threading.current_thread() and not thread.daemon:
             thread.join(max(0.0, deadline-time.monotonic()))
     ignored, changed = explained(session.config._real_before, listing(REAL), session.config._collector_live)
+    hits, fakes, claude = list(REAL_HITS), len(fake_calls()), len(fake_calls("claude"))
+    if hasattr(session.config, "workeroutput"):
+        # An xdist worker's terminal output and exit status never reach the run's result: hand the controller what
+        # this worker's guards saw. The controller also lists the real folder across the whole run itself.
+        session.config.workeroutput["lucytop_guard"] = {"ignored": ignored, "changed": changed, "hits": hits,
+                                                         "fakes": fakes, "claude": claude}
+    for got in WORKER_GUARDS:
+        ignored = sorted(set(ignored) | set(got["ignored"]))
+        changed = sorted(set(changed) | set(got["changed"]))
+        hits += got["hits"]
+        fakes += got["fakes"]
+        claude += got["claude"]
     reporter = session.config.pluginmanager.get_plugin("terminalreporter")
     if ignored and reporter:
         reporter.write_line("Note: the owner's live collector wrote its store during the run (not a test): "
                             + ", ".join(os.path.basename(p) for p in ignored), yellow=True)
     if reporter:
-        reporter.write_line(f"Tool sandbox: {len(fake_calls())} fake tool calls, {len(fake_calls('claude'))} to the fake "
-                            f"claude, {len(REAL_HITS)} real provider launches refused")
-    if REAL_HITS:
+        reporter.write_line(f"Tool sandbox: {fakes} fake tool calls, {claude} to the fake "
+                            f"claude, {len(hits)} real provider launches refused")
+    if hits:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    interrupted = exitstatus == pytest.ExitCode.INTERRUPTED or session.shouldstop or session.shouldfail
+    if getattr(session.config, "_serial_pass", False) and not interrupted and serial_pass(session.config, reporter) != 0:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     if changed:
         lines = [f"The real data folder {REAL} changed during the test session:"] + [f"  {p}" for p in changed]

@@ -98,7 +98,9 @@ def run(argv, home, timeout=60, columns=None):
 def collected(timeout=180):
     """Collected test node ids, the file part normalised to its module name (tests/x/test_a.py -> test_a)."""
     got = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "tests"],
-                         cwd=REPO, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+                         cwd=REPO, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
+                         env={**{k: v for k, v in os.environ.items() if not k.startswith("PYTEST_XDIST")},
+                              "LUCYTOP_FULL_TESTS": "1"})   # every test, slow ones too, even from an xdist worker
     ids = set()
     for line in got.stdout.splitlines():
         if "::" in line and line.startswith("tests/"):

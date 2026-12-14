@@ -142,6 +142,8 @@ def reap_marked(mark,wait=5):
 
 
 class NativeTerminalTests(unittest.TestCase):
+    """The real Lazy shell (a pty relay, zsh): each test that starts it is marked slow. test_output_excerpt and
+    test_masking_never_changes_routing_or_the_command_run are pure unit tests and run by default."""
     def test_output_excerpt(self):
         self.assertEqual(lazy.output_excerpt(b"\x1b[31merror\x1b[0m\r\ntoken=abc"),"error\ntoken=[redacted]")
         self.assertNotIn("hidden",lazy.output_excerpt(b"\x1b[?1049hhidden"))
@@ -186,6 +188,7 @@ class NativeTerminalTests(unittest.TestCase):
         os.close(fd)
         self.assertTrue(reap_marked(mark),"descendants of the relay still running")
 
+    @pytest.mark.slow
     @pytest.mark.real_tools("ps")
     def test_unfinished_command_stays_with_the_shell(self):
         """A line typed at zsh's continuation prompt (dquote> etc.) completes the shell
@@ -209,6 +212,7 @@ class NativeTerminalTests(unittest.TestCase):
             finally:
                 self._stop(proc,fd,mark)
 
+    @pytest.mark.slow
     @pytest.mark.real_tools("git","ps")
     def test_one_word_commands_run_natively(self):
         """A one-word line (ls, pwd, git) is classified by its whole first word, so it runs in the shell and is never
@@ -233,11 +237,9 @@ class NativeTerminalTests(unittest.TestCase):
             finally:
                 self._stop(proc,fd,mark)
 
-    @pytest.mark.real_tools("ps")
     def test_masking_never_changes_routing_or_the_command_run(self):
-        """Masking is for stored, journaled and model-bound text only: lines that look like secrets route as typed and
-        run exactly as typed (the pty shows the unmasked output)."""
-        import os
+        """Masking is for stored, journaled and model-bound text only: lines that look like secrets route as typed
+        (and run as typed: test_masking_never_changes_the_command_run, in the real shell)."""
         import lucytop.core.secrets as secrets
         import lucytop.plane.store as store
         from lucytop.lazy.route import decide
@@ -249,6 +251,13 @@ class NativeTerminalTests(unittest.TestCase):
         with patch.object(secrets,"clean",boom),patch.object(store,"mask_text",boom),patch.object(store,"mask",boom):
             self.assertEqual([decide(line,"builtin") for line in lines],routes)   # decided on the line as typed
         self.assertEqual([r[0] for r in routes[1:]],["run","run","run"])
+
+    @pytest.mark.slow
+    @pytest.mark.real_tools("ps")
+    def test_masking_never_changes_the_command_run(self):
+        """The run half of the test above: lines that look like secrets run exactly as typed in the real shell (the
+        pty shows the unmasked output)."""
+        import os
         if not Path("/bin/zsh").exists():
             self.skipTest("Requires zsh")
         with tempfile.TemporaryDirectory() as tmp:
@@ -265,6 +274,7 @@ class NativeTerminalTests(unittest.TestCase):
             finally:
                 self._stop(proc,fd,mark)
 
+    @pytest.mark.slow
     @pytest.mark.real_tools("zsh")
     def test_first_word_is_the_whole_word(self):
         import re,shutil,subprocess
@@ -278,6 +288,7 @@ class NativeTerminalTests(unittest.TestCase):
             got=subprocess.run([zsh,"-fc",f'BUFFER=$1; print -r -- "{expr}"',"zsh",line],capture_output=True,text=True).stdout
             self.assertEqual(got,first+"\n",line)
 
+    @pytest.mark.slow
     @pytest.mark.real_tools("zsh")
     def test_incomplete_draft_is_detected(self):
         import shutil,subprocess
@@ -291,6 +302,7 @@ class NativeTerminalTests(unittest.TestCase):
             rc=subprocess.run([zsh,"-fc",func+'\n_lazy_complete "$1"',"zsh",command]).returncode
             self.assertEqual(rc==0,complete,command)
 
+    @pytest.mark.slow
     @pytest.mark.real_tools("seq", "zsh")
     def test_interactive_shell(self):
         import os,pty,select,subprocess,sys
@@ -608,6 +620,8 @@ class SecretFilterTests(unittest.TestCase):
                 once=lazy.clean(text)
                 self.assertEqual(lazy.clean(once),once)
 
+    @pytest.mark.slow
+    @pytest.mark.serial
     def test_long_lines_stay_fast(self):
         start=time.perf_counter()
         for text in ("a"*9000,"a."*4500,"a:"*4500,"x=-"*3000):
@@ -717,6 +731,8 @@ def test_lazy_retry_cancels_the_slow_call_and_asks_again(session, monkeypatch):
     assert any("Retry" in e for e in session.events)
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_lazy_cancel_stops_the_provider_process(tmp_path, monkeypatch, slow_cli):
     monkeypatch.setattr(lazy, "context", lambda: {})
     session = lazy.Session(tmp_path)
@@ -857,6 +873,8 @@ def test_catalog_still_written(tmp_path, monkeypatch, no_cli):
     assert row["ask"] == "list the files here" and row["status"] == "draft"
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_relay_mark_never_blocks(tmp_path, monkeypatch):
     recorder = baseline.Recorder(tmp_path)
     recorder.mark("S")

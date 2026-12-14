@@ -88,6 +88,8 @@ def test_dedupe_within_window():
     assert len(col("SELECT id FROM journal WHERE source='control'")) == 2
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_record_never_blocks_on_locked_store(settings):
     settings(journal__queue_max=3, collector__busy_timeout_ms=100)
     lucy_store.open_db().close()
@@ -264,6 +266,7 @@ def transcript(path, *texts):
     return str(path)
 
 
+@pytest.mark.slow
 def test_hook_prompt_then_stop_one_episode(tmp_path):
     lucy_store.open_db().close()
     talk = transcript(tmp_path/"t.jsonl", "first answer", "the final answer")
@@ -282,6 +285,7 @@ def test_hook_prompt_then_stop_one_episode(tmp_path):
     assert len(col("SELECT id FROM journal")) == 2
 
 
+@pytest.mark.slow
 def test_hook_masks_prompt():
     lucy_store.open_db().close()
     secret = "ghp_" + "a"*36
@@ -295,6 +299,7 @@ def test_hook_masks_prompt():
     assert all(secret not in (r or "") for r in col("SELECT refs FROM journal"))
 
 
+@pytest.mark.slow
 def test_hook_bad_input_silent_exit0(tmp_path):
     lucy_store.open_db().close()
     for payload in (b"\xff\x00 not json", "[1,2]", {"hook_event_name": "UserPromptSubmit", "prompt": 7},
@@ -335,6 +340,8 @@ def test_hook_reads_only_the_transcript_tail(tmp_path, settings):
     assert lucy_panes.last_reply(str(talk)) == "plain text reply"
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_hook_in_process_is_bounded(monkeypatch, settings):
     import io
     import lucytop.lucy.panes as lucy_panes
@@ -352,6 +359,7 @@ def test_hook_in_process_is_bounded(monkeypatch, settings):
     assert col("SELECT text FROM journal") == []
 
 
+@pytest.mark.slow
 def test_hook_sensitive_prompt_and_reply_omitted(tmp_path):
     lucy_store.open_db().close()
     for i, text in enumerate(("my token is abc123def456", "the secret is swordfish", "cat ~/.ssh/id_rsa")):
@@ -377,6 +385,7 @@ def launch_hook(args, payload=b"", env=None, stdin=None):
     return proc.returncode, out, time.monotonic()-t
 
 
+@pytest.mark.slow
 def test_hook_failures_before_it_runs_exit0(tmp_path):
     assert launch_hook(["--journal-hook"])[:2] == (0, b"")                       # argparse would exit 2
     assert launch_hook(["--journal-hook", "C", "--no-such-flag"])[:2] == (0, b"")
@@ -390,6 +399,8 @@ def test_hook_failures_before_it_runs_exit0(tmp_path):
     assert launch_hook(["--journal-hook", "C"], payload, {"PYTHONPATH": str(site)})[:2] == (0, b"")
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_hook_bound_starts_at_process_start():
     import subprocess
     lucy_store.open_db().close()
@@ -446,6 +457,8 @@ def test_view_open_journaled(monkeypatch):
     assert col("SELECT text FROM journal WHERE source='dashboard'") == ["Inspector: opened"]
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_viewer_never_blocks_on_journal():
     import lucytop.ui.explorer as ex
     from unittest.mock import patch
