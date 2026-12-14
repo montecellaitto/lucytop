@@ -55,3 +55,29 @@ def log(exc, where=""):
             out.write(line)
     except Exception:
         pass
+
+
+_GLOSSARY = [None, []]   # (the ui.glossary value last compiled, [(pattern, plain)])
+
+
+def words(text):
+    """B45/B65: insider terms in plain words (ui.glossary: [regex, plain] pairs, first to last) for what a card or a
+    list says to the owner; the raw details keep the original words. A bad pattern is skipped, never raised."""
+    import re
+    try:
+        rules = lucy_config.get("ui.glossary") or []
+    except Exception:
+        return str(text)
+    if _GLOSSARY[0] is not rules:
+        compiled = []
+        for rule in rules:
+            try:
+                compiled.append((re.compile(str(rule[0])), str(rule[1])))
+            except (re.error, IndexError, TypeError):
+                continue
+        _GLOSSARY[:] = [rules, compiled]
+    out = str(text)
+    for pattern, plain in _GLOSSARY[1]:
+        out = pattern.sub(plain, out)
+    return re.sub(r"  +", " ", out) if out != text else out
+

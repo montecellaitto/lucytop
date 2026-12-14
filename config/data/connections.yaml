@@ -15,13 +15,20 @@ outbound_buckets: [5, 10, 20, 50]
 states:
   good: [Connected, "On", Running, Online, Active, Default, Sending, Receiving, In use]
   idle: [Paired, Available, Idle, Configured, Offline, Inactive, Open, Reporting]
-  bad: ["Off", Disconnected, Stopped, NeedsLogin, Error, Unavailable, Down]
+  bad: ["Off", Disconnected, Stopped, NeedsLogin, Error, Unavailable, Down, Open network]
   # Hidden until A (show all) is pressed; their count is still shown.
   quiet: [Paired, Offline, Inactive, Available]
 
 # Colour family per group.
 group_kind: {Wi-Fi: net, Wired: net, VPN: net, Tailscale: net, Telemetry: telemetry, Outbound: traffic,
              Bluetooth: device, Input: device, Displays: device, Audio: device, USB: device, Thunderbolt: device}
+
+# B63: joined to a Wi-Fi network without a password (macOS reports its security as one of `securities`, compared
+# without case): the row's state says so in the bad colour and its detail starts with what that means.
+open_wifi:
+  securities: [none, open]
+  state: Open network
+  detail: "Open Wi-Fi, no password. Anyone nearby can join it and may see traffic that is not encrypted (websites with https stay private)"
 
 # Used when `tailscale` is not on PATH.
 tailscale_app: /Applications/Tailscale.app/Contents/MacOS/Tailscale

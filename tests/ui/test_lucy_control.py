@@ -51,8 +51,9 @@ def test_settings_lines():
     assert "🔒" in rows[0] and "locked" in rows[0]
     other = ctl.settings_lines(entries, 200, "paths.", 1)
     assert "🔒" in other[0] and "locked" not in other[0]
-    assert "[restart]" in ctl.settings_lines(entries, 200, "read_pane_lines")[0]
-    assert "[restart]" not in ctl.settings_lines(entries, 200, "rail_min")[0]
+    restart = lucy_config.get("ui.settings.words")["after_restart"]   # B44: in words, not "[restart]"
+    assert restart in ctl.settings_lines(entries, 200, "read_pane_lines")[0]
+    assert restart not in ctl.settings_lines(entries, 200, "rail_min")[0]
     lucy_settings.set_value(FLOOR, 120)
     rows = ctl.settings_lines(lucy_settings.entries(), 200, "floor_seconds")
     assert len(rows) == 1 and "120" in rows[0] and "default 300" in rows[0]

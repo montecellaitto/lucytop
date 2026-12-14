@@ -8,6 +8,7 @@ import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 import lucytop.ui.control as control
 import lucytop.ui.help as lucy_help
+import lucytop.ui.plain as lucy_plain
 import lucytop.ui.sources as sources
 
 
@@ -49,10 +50,11 @@ class Activity(sources.Base):
         for key, items in groups:
             first = items[0]
             when = time.strftime("%H:%M:%S", time.localtime(first["at"]))
-            out.append(sources.pick(f"── {when}  {first['source']}  episode {key} · {len(items)} entr{'y' if len(items) == 1 else 'ies'}",
+            # B65: no raw session ids or hashes here (Enter shows the session whole); insider words in plain words
+            out.append(sources.pick(f"── {when}  {first['source']} · {len(items)} entr{'y' if len(items) == 1 else 'ies'}",
                                     key == sel, w, "head"))
             for line in lucy_journal.format_timeline(items, data["now"])[1:]:
-                out.append((lucy_layout.fit("    "+lucy_store.mask_text(line)[0], w), "norm"))
+                out.append((lucy_layout.fit("    "+lucy_plain.words(lucy_store.mask_text(line)[0]), w), "norm"))
         return out
 
     def step(self, verb, key, value=None):

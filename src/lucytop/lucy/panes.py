@@ -616,32 +616,71 @@ def setup_hint(key):
     return card(key, cause)[3].strip() if cause else ""
 
 
-def _wait_enter():
-    """True once Enter is pressed (retry); False with no terminal (EOF)."""
+def _width():
+    import shutil
+    return max(20, shutil.get_terminal_size((80, 24)).columns)
+
+
+def flowed(text, width=None):
+    """B60: text for this pane wrapped at words (core/text.flow), never split mid-word; a line's leading SGR colour
+    codes (the banner's) are kept on each of its wrapped lines."""
+    import re
+    from lucytop.core.text import flow
+    width = width or _width()
+    out = []
+    for line in str(text).split("\n"):
+        lead = re.match(r"((?:\x1b\[[0-9;]*m)*)", line).group(1)
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        indent = len(plain)-len(plain.lstrip(" "))
+        if not plain.strip():
+            out.append("")
+            continue
+        for part in flow(plain.strip(), width-1, lead=" "*indent):
+            out.append(lead+part+("\x1b[0m" if lead else ""))
+    return "\n".join(out)
+
+
+def _ask(prompt):
+    """B41: the card's input line; the typed text, or None with no terminal (EOF)."""
     try:
-        input()
-        return True
+        return input(prompt)
     except (EOFError, OSError):
-        return False
+        return None
     except KeyboardInterrupt:
-        return True
+        return ""
 
 
 def launch(key):
-    """Run the voice; when it is missing, fails or ends, show its card (never tmux's "Pane is dead") and retry on Enter."""
+    """Run the voice; when it is missing, fails or ends, show its card (never tmux's "Pane is dead") and retry on Enter.
+    B41: the card has an input line; a typed question is kept, never discarded by the retry: Enter on an empty line
+    retries, and the kept question starts the voice's conversation once it runs."""
+    kept = ""
     while True:
         cli = lucy_config.claude_cli()
-        code, last = (127, "") if not cli else (_launch(key, cli), "")
+        code, last = (127, "") if not cli else (_launch(key, cli, kept), "")
         if cli:
             last = last_line(set(banner().splitlines()))
+        if code == 0:
+            kept = ""   # the voice ran: the question was its first message
         cause = "missing" if not cli else "exited" if code == 0 else "error" if signed_in() else "signin"
-        print("\n".join(card(key, cause, last)), flush=True)
+        print(flowed("\n".join(card(key, cause, last))), flush=True)
+        words = lucy_config.get("claude.card")
+        name = words["names"].get(key, key)
+        if kept:
+            print(flowed("  "+str(words["kept"]).replace("$name", name).replace("$text", kept)), flush=True)
         _mark_card(True)   # `?` and handoffs see the card, never type into it (plane/handoff.type_into)
         try:
-            if not _wait_enter():
-                return code
+            while True:
+                typed = _ask(str(words["ask"]).replace("$name", name))
+                if typed is None:
+                    return code
+                if not typed.strip():
+                    break   # Enter on an empty line: retry (the kept question goes with it)
+                kept = " ".join(typed.split())
+                print(flowed("  "+str(words["kept"]).replace("$name", name).replace("$text", kept)), flush=True)
         finally:
             _mark_card(False)
+        print("\x1b[H\x1b[2J", end="", flush=True)   # a retry starts on a clean pane: no banner or card twice (B41)
 
 
 CARD_OPTION = "@lucy_card"   # pane option set while a voice's pane shows its card
@@ -659,27 +698,30 @@ def _mark_card(on):
         pass
 
 
-def _launch(key, cli):
+def _launch(key, cli, first=""):
+    """Run Claude Code for key; first (B41): the owner's kept question, its first message (a leading space keeps it
+    from reading as an option)."""
     if key in PROMPTS:
-        print(banner() if key == LUCY else banner().replace("LUCY CLAUDE", "LUKE · ADVISES", 1), flush=True)
+        print(flowed(banner() if key == LUCY else banner().replace("LUCY CLAUDE", "LUKE · ADVISES", 1)), flush=True)
         if not has_mcp():
             print("LucyTop tools unavailable: install mcp", flush=True)
     args = claude_args_for(key)
+    lead = [(" "+first) if first.startswith("-") else first] if first else []
     import os
     env = {**os.environ, "LUCY_PANE": key}   # its hooks inherit it: the user-scope --summary core hook stays quiet here
     # Ctrl-C belongs to Claude; a Python handler (not SIG_IGN) resets to default in the child.
     old = signal.signal(signal.SIGINT, lambda *_: None)
     try:
         if not persistent(key):
-            return subprocess.call([cli, *args], env=env)
+            return subprocess.call([cli, *lead, *args], env=env)
         slot = SESSIONS.get(key, key)
         saved = _saved().get(slot)
         if saved:
             start = time.monotonic()
-            code = subprocess.call([cli, "--resume", saved, *args], env=env)
+            code = subprocess.call([cli, *lead, "--resume", saved, *args], env=env)
             if code == 0 or time.monotonic()-start >= RESUME_WINDOW:
                 return code
-        return subprocess.call([cli, "--session-id", session_id(slot, new=bool(saved)), *args], env=env)
+        return subprocess.call([cli, *lead, "--session-id", session_id(slot, new=bool(saved)), *args], env=env)
     finally:
         signal.signal(signal.SIGINT, old)
 

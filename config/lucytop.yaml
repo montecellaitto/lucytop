@@ -45,6 +45,8 @@ claude:
     error_hint: "Press Enter to retry. If it keeps failing, run `claude` in a terminal (Lazy, F5) to see why."
     exited: "$name has stopped. Press Enter to start $name again."
     last_chars: 160                 # the failed run's last line is cut to this many characters
+    ask: "  Ask $name › "             # B41: the card's input line (the pane prints the card wrapped at words, B60)
+    kept: "Not sent yet: $name isn't running. Kept your question: “$text”. Press Enter on an empty line to retry; it is sent as soon as $name starts. Type again to replace it."
 limits:
   log_line: 2400
   run_logs_kept: 21
@@ -220,6 +222,9 @@ ui:
       - {type: FileNotFoundError, match: "", say: "Something it needs is missing. Reattach LucyTop (run lucytop) to repair it, then try again."}
       - {type: ValueError, match: ".", say: "$message"}
   pause_words: {pause: Pause, resume: "▶ Resume", banner: "⏸ PAUSED: background AI work waits (tasks, handoffs, approved actions); Lazy, Lucy and Control still work · F12 resumes"}   # the status bar's pause button, which reads resume while paused, and Home's header banner while paused (owner beta B33)
+  quit:                       # B40 (owner ruling): q at the top of Home and Q anywhere ask this ⚠; y detaches the terminal only (tmux detach-client): nothing is closed, `lucytop` reattaches; the status bar's Quit asks the same
+    question: "⚠ Quit LucyTop? Your terminal detaches; LucyTop, Lucy, Luke and the collector keep running (run lucytop to come back)"
+    bar: "Quit LucyTop? Your terminal detaches; everything keeps running (run lucytop to come back). (y/n)"
   restart:                    # g on a Settings row marked [restart] (owner beta B37): restart what reads it now, behind a ⚠ naming it and its effect; panes maps ui/control.restart_target()'s words to a pane's session option (@lucy_<key>) or collector (the login service's kickstart, else its hidden window)
     panes: {"the collector": collector, "Lazy Terminal": B, "Lucy Claude": C, "Lucy Control": ctl_console, "the Logs pane": Home, "the Connections pane": Home, "the dashboard panes": Home}
     effects: {"the collector": "readings pause for a few seconds", "Lazy Terminal": "its shell restarts; a running command stops", "Lucy Claude": "her conversation resumes where it was", "Lucy Control": "this console restarts", "the Logs pane": "the Home grid restarts", "the Connections pane": "the Home grid restarts", "the dashboard panes": "the Home grid restarts (Lucy Control on its next start)"}
@@ -265,7 +270,7 @@ ui:
   pause_key: F12              # root key (every window) toggling the global pause of background work (lucytop.py --pause toggle); applies on the next start or F8; F11 or F12 (F1-F10 are taken: fkeys below; a collision is reported at start)
   key_journeys: [[home, control], [home, mind], [control, mind]]   # B32: scopes a user moves between (F2, F8, F10); keys.check() warns at start when one key means different verbs across a pair
   keys:                       # the one key grammar (design 28 §3), key -> verb; core/keys.py checks it at start (collisions per scope), F1 shows it. The ⚠ y/n answer, Q and which verbs confirm stay in code
-    common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, "!": run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window, O: start_service, X: stop_service, E: restart_service, g: top, G: bottom}   # every view (Home and Lucy Control); O/X/E start, stop, restart the selected launchd service (the services view, Control's Running service rows; ⚠, never from a voice); ! runs (⚠); g/G go to the top/bottom in every scrolling view (B8; PgUp/PgDn page, Home/End top/bottom too); w pops the thing under focus out in a new terminal window (B9)
+    common: {Enter: open, Esc: back, q: quit, e: edit, "=": set, o: toggle, "!": run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window, O: start_service, X: stop_service, E: restart_service, g: top, G: bottom}   # every view (Home and Lucy Control); q (quit, B40) goes back like Esc, and at the top of Home asks ⚠ "Quit LucyTop?" (detaches; Q does the same everywhere; a voice never sends q); O/X/E start, stop, restart the selected launchd service (the services view, Control's Running service rows; ⚠, never from a voice); ! runs (⚠); g/G go to the top/bottom in every scrolling view (B8; PgUp/PgDn page, Home/End top/bottom too); w pops the thing under focus out in a new terminal window (B9)
     home: {p: pin, D: dashboard, M: monitor, I: inspect, H: tree, t: terminate, K: kill, h: guide}   # Home only: D the classic dashboard (the original overview, its seven system panels on one page), M the Monitor (ports, processes, services, report), I the Inspector on the selected tile, H the process tree; t / K stop (SIGTERM) / kill (SIGKILL) the selected process in the Inspector, each behind ⚠; h shows or hides the first-steps strip (remembered)
     control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, p: pin, F: forget, r: revert, R: restore}   # Lucy Control only: digits switch sections; p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows); r/R revert a self-modified version / restore a checkpoint (Self-modification rows, ⚠; R, not c: c closes a pane in the Mind window)
     mind: {z: zoom, c: close, f: focus, m: graph, "*": all, i: facts, T: raw}  # the Mind window's three panes (mind, thoughts, bus): z zooms one, c closes it alone, f focuses the Mind graph on a thing, m shows the graph (again: the working sets), i every machine fact; * in the Bus pane shows every event (again: bus.default_filter); T in Thoughts and Bus the raw view (again: the chat)
@@ -284,20 +289,24 @@ ui:
       - {name: docker, title: Docker, panels: [docker]}
       - {name: connections, title: Connections, source: connections}
       - {name: logs, title: Logs, source: logs}
+    own_seconds: 10           # B57: how often Home's header re-reads LucyTop's own CPU and memory (ps, on the pool; worded by ui.status.own)
+    modal_title: "{view}  · Esc back to Home"   # B69: the pane frame's title while Home shows a view (Logs, Connections, a zoom, the tree); {view} its name
     stale_seconds: 120        # a tile whose oldest reading is older than this dims and its age reads "stale · 26m" (owner beta B30; a safety net: Home keeps its demand alive behind a zoom or modal view)
     stale_word: stale
     help:                     # lines F1 adds on Home under the keys (wording from docs/guide)
       - "Clickable things look alike: a ▸ title opens (zooms) its tile, a highlighted tile or row is the selected one, a reversed button presses its key; plain or dim text does nothing."
       - "Click a tile's ▸ title (or double-click it) to zoom it; the wheel scrolls a tile with +N more; the buttons below press their keys."
-      - "New here? h shows the first-steps strip again: approve Initialize in F8 Decisions, F1 for keys, F8 Decisions for proposals, F10 Mind."
+      - "New here? h shows the first-steps strip again. Who's who: Lucy (F4) acts for you, Luke (F9) plans and advises, Lazy (F5) is your shell; proposals wait in F8 Lucy Control › Decisions; F10 shows Lucy's mind."
+      - "q goes back; at the top of Home q (or Q anywhere) asks ⚠ to quit: your terminal detaches and everything keeps running (run lucytop to come back)."
       - "Processes: F3 → a row with a PID → t stop · K kill; or I (the Inspector) → a process → t stop · K kill. Each asks ⚠ first and re-checks the process live."
     hint: "{title}: {open} or a click on its ▸ title opens it{also} · {inspect} inspects it · {ask} asks Lucy about it"   # the dim line over the footer naming what the selected tile does ({title}, the keys ui.keys binds to {open} {inspect} {ask}; {also} is hint_fkey when an F-key zooms the tile); plain text, never clickable
     hint_fkey: " · {fkey} zooms it from anywhere"
     hint_min_rows: 10         # the hint line shows only when Home is at least this many rows tall
-    guide: "First steps: ① approve Initialize in F8 Decisions ② F1 shows the keys ③ proposals wait in F8 Decisions ④ F10 Mind"   # the first-start strip under Home's header (B5, wording from docs/guide); its ✕ button (or G) hides it, remembered in <data folder>/ui_state.json
+    guide: "First steps: ① Running now, no consent needed: setup reads this Mac (apps, manuals, settings, file names; macOS asks before your folders) so search works by words. Waiting for your yes: the search model download (about 90 MB, search by meaning), in F8 Lucy Control › Decisions ② F1 keys ③ F10 Lucy's mind"   # the first-start strip under Home's header (B5; B56: what runs without consent and what waits), wrapped at words to guide_lines; its ✕ button (or h) hides it, remembered in <data folder>/ui_state.json
+    guide_lines: 4
     guide_button: "✕ h hide"
     empty_logs: "No log lines yet · the collector publishes the system log here and Lucy's log summary follows"   # the Logs tile before the first line
-    buttons: {open: Zoom, dashboard: Dashboard, monitor: Monitor, inspect: Inspect, tree: Tree, find: Find, ask: Ask Lucy, window: ⧉ Pop out, help: Help}   # the footer's buttons, verb -> label, in order; each shows the key ui.keys binds to the verb (F1 for help) and a click on it presses that key
+    buttons: {open: Zoom, dashboard: Dashboard, monitor: Monitor, inspect: Inspect, tree: Tree, find: Find, ask: Ask Lucy, window: ⧉ Pop out, help: Help, quit: Quit…}   # B40: quit asks ⚠ then detaches. The footer's buttons, verb -> label, in order; each shows the key ui.keys binds to the verb (F1 for help) and a click on it presses that key
   console:                    # Lucy Control's console guidance (B5; wording from docs/guide)
     hint_min_rows: 10         # the console shows the selected row's hint line (over the footer) only when at least this many rows tall
     hints:                    # the dim hint line for the selected row, per section name: one text, or row-key patterns (fnmatch, "*" the rest) -> text; plain, never clickable
@@ -335,7 +344,35 @@ ui:
   settings:                   # B29: Lucy Control's Settings rows (ui/control.py settings_lines): one line each, path = value unit · range · description (schema.yaml desc/min/max/type)
     units: {_ms: ms, _seconds: s, seconds: s, _timeout: s, _wait: s, _minutes: min, _hours: h, _days: days, _day: per day, _mb: MB, _kb: KB, _bytes: bytes, _chars: characters, _rows: rows, _lines: lines, _tokens: tokens, _share: of the width}   # a setting's unit by its last path part's suffix (the first that fits)
     desc_units: {seconds: s, milliseconds: ms, minutes: min, hours: h, days: days, bytes: bytes, mb: MB, characters: characters}   # else a word its schema description uses -> the unit
-    words: {yours: "yours→ {value} / default {default}", default: "{value}", regex: "a pattern (Enter shows it)", list: "a list of {n} (Enter shows it)", map: "{n} entries (Enter shows them)", text: "a text of {n} words (Enter shows it)", inline_max: 40, types: {bool: "true | false"}, no_desc: "(no description)", unit: Unit, range: Allowed, applies: Applies, apply: {live: "at once", restart: "when the process that reads it restarts"}, now: "Value now", default_head: "Default", file_note: "The whole file (view only; e edits a copy):"}
+    words: {yours: "{value} (yours; default {default})", default: "{value}", regex: "a pattern (Enter shows it)", list: "a list of {n} (Enter shows it)", map: "{n} entries (Enter shows them)", text: "a text of {n} words (Enter shows it)", inline_max: 40, types: {bool: "true | false"}, no_desc: "(no description)", unit: Unit, range: Allowed, applies: Applies, apply: {live: "at once", restart: "when the process that reads it restarts"}, now: "Value now", default_head: "Default", file_note: "The whole file (view only; e edits a copy):", after_restart: "after restart", after_restart_selected: "after restart · {key} restarts it now", label_max: 48, legend: "Each row: what it is › what it does = its value · allowed values · its key. Most apply at once; “after restart” ones apply when the part that reads them restarts ({key} on that row restarts it now)."}   # B44: plain labels (area › the schema description's first clause), "after restart" in words, and the legend line over the rows
+    areas:                    # B44: the part of LucyTop a setting belongs to (its row's label starts with it): per file, or per top-level key of lucytop.yaml; unlisted: the key's first part in words
+      lucytop.yaml: {collector: Collector, history: History, store: Storage budget, summary: State summary, journal: Activity record, bus: Event feed, intervals: Refresh, ui: Screens, install: Install, meta: Drafts, models: Model servers, knowledge: Knowledge, lazy: Lazy, llm: AI, soak: Daily checks, actions: Decisions, tasks: Background AI, log_summary: Log summary, limits: Limits, memory: Memory, mind: Mind, chains: Shortcuts, selfmod: Self-tuning, thought: Thoughts, services: Services, dream: Dreaming, recall: Search, monitor: Monitor, paths: Folders, claude: Lucy and Luke}
+      data/connections.yaml: Connections
+      data/lazy_route.yaml: Lazy's routing
+      data/network.yaml: Network names
+      data/services.yaml: Service names
+      data/system_logs.yaml: Logs
+      data/tasks.yaml: Background AI
+  glossary:                   # B45/B65 (ui/plain.words): insider terms in plain words, [regex, plain], applied in order to Decisions' summary card (What, Why, who asked) and Activity's lines; the raw details (Enter again) keep the original words
+    - ['\binit init\.all\b', "first-time setup"]
+    - ['\binit\.all\b', "first-time setup"]
+    - ['\binit\.(\w+)\b', 'setup step \1']
+    - ['\binit\b', "setup"]
+    - ['\bjob:collector_pass\b', "a first reading of this Mac"]
+    - ['\bjob:summary_build\b', "the machine summary"]
+    - ['\bjob:machine_md\b', "the machine card"]
+    - ['\bjob:(\w+)', 'step \1']
+    - ['checked against the sha256 pinned in config/lucytop\.yaml', "checked against a known fingerprint"]
+    - ['\bsha256\b', "fingerprint"]
+    - ['\bMiniLM\b', "the search model"]
+    - ['\blibrarian\b', "file index helper"]
+    - ['\brecall\b', "search"]
+    - ['\btask runner\b', "LucyTop's background helper"]
+    - ['\bkeyword-only\b', "word-only"]
+    - ['\bthe leaf\b', "the details pane"]
+    - ['\bm:[0-9a-f]{6,}\b', "a memory"]
+    - ['\s*\bh:[0-9a-f]{6,}\b', ""]
+    - ['\bepisode\b', "session"]
   decisions:                  # B27: Lucy Control's Decisions (ui/sections/decisions.py): Enter's readable summary (what is narrated by config/data/narratives.yaml decision.<kind>), and the outcome after a / x
     labels: {title: "Decision #{id}: a {kind}, {state}", what: "What:", why: "Why:", no_why: "(no reason given)", risk: "Risk:", approve: "If you approve:", reject: "If you reject:", from: "Proposed by {source} · expires in {left}", expired: "already expired", keys: "a approve · x reject (each asks ⚠ first) · Enter again: the raw details"}
     risk: {safe: "safe: it reads, or changes only LucyTop's own settings", spends: "spends: it uses time, compute, disk or tokens", deletes: "deletes: it removes something; check it first"}
@@ -346,6 +383,7 @@ ui:
     outcome: {approved: "Approved — {done}", rejected: "Rejected — nothing changed", failed: "Not done ({verb}) — {why}", unknown: "no reason given", waiting: "(paused by F12: it runs after you resume)"}
   status:                     # the status line (plane/statusline.py)
     work: {collecting: "collecting", stopped: "collector stopped", indexing: "indexing {name}", dreaming: "dreaming", task: "task {name} running", more: " +{n}", model: "model call: {who}", the_task: "the task", recent_seconds: 120, max_cells: 80}   # B10 (owner: "i dont know if its busy"): the background work in plain words left of the status line (plane/statusline.work, bus-driven): the collector, the librarian (indexing / dreaming), the task runner (which task), a model call in flight (Lazy asking, a running task: the_task); shown only when the bar's tier leaves room (never drops a button); recent_seconds: how old an indexing progress or an open Lazy request may be to count; max_cells: the words are cut (last pieces first) to this width
+    own: {seconds: 10, warn_cpu: 50, warn_gb: 2, text: "LucyTop {cpu}% CPU · {mem}", short: "LucyTop {cpu}%", high: " (high)"}   # B57: LucyTop's own use (its processes' summed CPU and memory, one bounded ps read at most every `seconds`) on the status line (short on the narrowest bar) and in Home's header (ui.home.own_seconds); yellow, with `high`, past warn_cpu % or warn_gb
     decisions_words: "⚖ {n} to approve ({key})"   # B26: ⚖ n in words beside the long bar when both fit ({n} the count, {key} Lucy Control's F-key); narrower bars keep "⚖ n"
   marks_timeout: 0.5          # seconds one tmux call setting the status marks (⏸ PAUSED, ⚖ n decisions) may take; best-effort
   icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆", memory: "✦", service: "⏻"}   # action kind icons

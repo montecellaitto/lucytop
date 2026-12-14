@@ -148,13 +148,14 @@ def summary(a, now=None):
     label = _words("labels")
     risk = _words("risk").get(a.risk, a.risk)
     left = a.expires-now
+    plain = lucy_plain.words   # B45: insider words in plain words on the card; Enter again shows the raw details
     out = [f"# {label['title'].format(id=a.id, kind=a.kind, state=a.state)}", "",
-           f"{label['what']} "+(" ".join(what) or record["title"]), "",
-           f"{label['why']} "+(" ".join(str(why).split()) if why else label["no_why"]), "",
+           f"{label['what']} "+plain(" ".join(what) or record["title"]), "",
+           f"{label['why']} "+(plain(" ".join(str(why).split())) if why else label["no_why"]), "",
            f"{label['risk']} {risk}", "",
            f"{label['approve']} {_done_words(a)}", "",
            f"{label['reject']} {_words('reject_does')}", "",
-           label["from"].format(source=a.source, left=control.age_text(left) if left > 0 else label["expired"]), "",
+           label["from"].format(source=plain(a.source), left=control.age_text(left) if left > 0 else label["expired"]), "",
            label["keys"]]
     return "\n".join(out)
 
