@@ -1583,3 +1583,14 @@ def test_rows_fail_alone(monkeypatch):
     assert rows["journal"] == {"error": "store locked"} and rows["bus"]["up"] is False
     assert "Journal    unavailable: store locked" == ctl.journal_line(rows, 100)
     assert ctl.bus_line(rows, 200).startswith("Event bus  down")
+
+
+def test_leaf_views_are_masked_and_hint_lists_the_rows():
+    secret = "sk-ant-api03-" + "A"*40
+    with lucy_store.connect() as db, db:
+        db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,?,?,?)",
+                   (time.time(), "h", "lazy", "request", "ep "+secret, "ok", None))
+        db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (time.time(), "t. "+secret, "src "+secret, '{"k":"%s"}' % secret))
+    assert secret not in ctl.journal_view() and secret not in ctl.bus_view()
+    assert "t." in ctl.bus_view()
+    assert "Journal" in ctl.HINTS["services"] and "Enter" in ctl.HINTS["services"]

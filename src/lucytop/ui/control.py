@@ -36,7 +36,7 @@ import lucytop.plane.summary as lucy_summary
 TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","meta":"Meta Prompter"}
 HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit · r reset · u undo · / filter · Esc clear · F files · q back",
        "files":"↑↓ file · Enter view · e edit the whole file · F keys · q back",
-       "services":"↑↓ row · o on/off (Collector, Claude Code access) · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
+       "services":"↑↓ row · o on/off (Collector, Claude Code access, Journal) · Enter view Journal / Event bus · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
        "prompts":"↑↓ prompt or spec · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
        "versions":"↑↓ version · Enter view · r restore · q back",
        "meta":"↑↓ item · n ask Lucy · Enter view in leaf · a apply · x reject · e edit draft · q back"}
@@ -1644,7 +1644,7 @@ def journal_view():
     """The journal timeline (the newest journal.view_rows entries, an episode per block) as text for leaf."""
     now=time.time()
     lines=lucy_journal.format_timeline(lucy_journal.timeline(0),now)
-    return "# Journal · view only · q returns\n\n"+(fenced("",chr(10).join(lines)) if lines else "No entries.\n")
+    return "# Journal · view only · q returns\n\n"+(fenced("",lucy_store.mask_text(chr(10).join(lines))[0]) if lines else "No entries.\n")
 
 
 def bus_view():
@@ -1658,7 +1658,7 @@ def bus_view():
         except (TypeError,ValueError):
             payload=r["payload"]
         lines.append(lucy_bus.format_event({"id":r["id"],"at":r["at"],"topic":r["topic"],"source":r["source"],"payload":payload}))
-    return f"# Event bus · last {len(lines)} events · view only · q returns\n\n"+(fenced("",chr(10).join(lines)) if lines else "No events.\n")
+    return f"# Event bus · last {len(lines)} events · view only · q returns\n\n"+(fenced("",lucy_store.mask_text(chr(10).join(lines))[0]) if lines else "No events.\n")
 
 
 def _set_journal(on):
