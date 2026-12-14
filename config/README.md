@@ -123,3 +123,9 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
 - `services.wording.*` (repo-only): what the views say: `question`, `how_user`, `how_system`, `changed`,
   `never_touch`, `wrong_state`. Placeholders are `$label`, `$domain`, `$action`, `$why` and `$how`.
 
+
+## New-user fixes (beta B20-B37)
+
+- `ui.internal_windows` (repo-only, default `collector*`): tmux windows LucyTop keeps for itself (the hidden collector
+  windows). A session that lands on one goes straight back to Home (`session-window-changed` hook). The collector window
+  is healed with `respawn-pane`, never `respawn-window`, which makes the window current.

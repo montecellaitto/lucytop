@@ -536,7 +536,8 @@ class EnsureCollectorTests(unittest.TestCase):
             self.assertFalse(any(a[0] in ("new-window","respawn-window") for a in self.calls))
             self.windows="@1 LucyTop 0\n@2 collector 1"
             self.assertEqual(app.ensure_collector(self.call),"window")
-            self.assertIn(("respawn-window","-t","@2"),self.calls)
+            self.assertIn(("respawn-pane","-t","@2"),self.calls)
+            self.assertFalse(any(a[0]=="respawn-window" for a in self.calls))   # B20: respawn-window makes it current
         install.assert_not_called()
 
     def test_interactive_window_with_service(self):

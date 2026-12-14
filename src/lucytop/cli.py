@@ -187,8 +187,8 @@ def _collector_window(call,scope):
     for extra,_ in found[1:]:
         call("kill-window","-t",extra)
     if found:
-        if found[0][1]=="1":
-            call("respawn-window","-t",found[0][0])
+        if found[0][1]=="1":   # respawn-pane, not respawn-window: that one makes the window current (owner beta B20)
+            call("respawn-pane","-t",found[0][0])
         return
     call("new-window","-d","-P","-F","#{window_id}","-t","main:","-n",name,*lucy_service.argv(scope))
 
@@ -368,6 +368,9 @@ def bind_keys(home,lazy=""):
         main_call("bind-key","-n",key,action)
     main_call("bind-key","-n","MouseDown1Border",shlex.join(["if-shell","-F",TITLE_CLICK,voice_action("swap"),"select-pane -t {mouse}"]))
     main_call("set-option","-g","mouse","on")   # every pane of every window: clicks focus, the wheel scrolls
+    # LucyTop's own windows (the hidden collector ones) are never shown: landing on one goes back to Home (beta B20)
+    main_call("set-hook","-t","main","session-window-changed[72]",shlex.join(
+        ["if-shell","-F","#{m:"+str(lucy_config.get("ui.internal_windows"))+",#{window_name}}","select-window -t main:LucyTop"]))
     for key,action in mouse_actions().items():
         main_call("bind-key","-n",key,action)
 
