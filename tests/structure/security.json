@@ -127,6 +127,7 @@
   "lucytop.yaml:llm.profiles.*.role",
   "lucytop.yaml:llm.profiles.*.needs",
   "lucytop.yaml:llm.profiles.*.timeout",
+  "lucytop.yaml:models.light_free_mb_min",
   "data/lazy_route.yaml:careful",
   "data/lazy_route.yaml:careful.*",
   "data/connections.yaml:telemetry",

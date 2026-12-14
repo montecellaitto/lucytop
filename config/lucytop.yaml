@@ -71,6 +71,11 @@ models:                      # local model servers and the GPU (src/lucytop/mode
   action_timeout: 120        # seconds for one model act (load, unload, remove); a pull is bounded per read by it
   pull_seconds: 7200         # most seconds one pull (download) may stream in total
   max_ctx: 131072            # largest context size (num_ctx) a load may ask for
+  discover_seconds: 10       # most seconds one discovery waits for all its probes together (each probe is bounded by probe_timeout)
+  extra_ports: []            # loopback ports also probed for a model server, besides the registry bases (config/data/llm_providers.yaml)
+  process_names: [ollama, llama-server, "LM Studio", lms, vllm]   # listening processes (stored connections reading) whose name contains one of these are probed too
+  free_mb_min: 4096          # free-memory threshold (MB): a load that would leave less than this free (free + inactive) asks the owner first
+  light_free_mb_min: 2048    # the threshold's floor (MB), locked (lucy_config.DENIED): free_mb_min below it counts as this
 tasks:                       # the task runner (collector scope tasks, a child the collector of scope all/service supervises); tasks in config/data/tasks.yaml
   enabled: true              # off: the collector starts no task runner
   concurrency: 1             # task model calls at once
@@ -116,6 +121,8 @@ intervals:
     bundle_sizes: 900
     docker_usage: 120
     toolchains: 3600
+    model_servers: 30
+    model_list: 30
     projects: 300
     explorer_index: 5
 ui:
@@ -202,6 +209,8 @@ history:                      # what the collector keeps beyond the latest readi
     volumes: [Files, Available]
     system_jobs: ["System jobs"]   # the running count: each service's own row already records the transition
     projects: ["* | last commit *", "… | * dirs not checked"]
+    model_servers: ["* | slots *"]   # a llama.cpp server's busy slots
+    model_list: ["* | mem *", "* | keep-alive *"]   # a loaded model's memory and keep-alive expiry
 store:                        # global size budget of state.sqlite3 (used pages, so freed space that SQLite reuses does not count)
   max_mb: 2048                # hard ceiling in MB; over it the collector evicts down to target_pct, lowest priority first
   target_pct: 80              # eviction stops at this percent of max_mb (and of a table's table_max_mb)

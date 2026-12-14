@@ -1205,5 +1205,21 @@
   "adapter",
   "check_opts",
   "identify"
+ ],
+ "lucy_model_jobs.py": [
+  "GIB",
+  "PORT",
+  "PROCESS",
+  "candidates",
+  "discover",
+  "found",
+  "listening",
+  "memory_free",
+  "model_list",
+  "model_servers",
+  "model_value",
+  "server_value",
+  "state",
+  "threshold"
  ]
 }

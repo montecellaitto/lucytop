@@ -65,3 +65,4 @@ LucySensors.swift: src/lucytop/native/LucySensors.swift
 LucyApps.swift: src/lucytop/native/LucyApps.swift
 # model servers and the GPU (plan 34)
 lucy_models.py: src/lucytop/models/servers.py          # new in plan 34 Task 1: the model-server adapters (ollama, openai-compatible)
+lucy_model_jobs.py: src/lucytop/models/jobs.py        # new in plan 34 Task 2: model-server discovery, jobs model_servers/model_list, state()

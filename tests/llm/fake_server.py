@@ -6,7 +6,7 @@ body) in .seen. Behaviour knobs: auth (every route answers 401), hang (chat wait
 close()), probe_hang (the same for the model list, /api/version and /api/show), tools (models whose /api/show lists the
 tools capability), reply (the answer), ollama (False: no /api/* routes, an openai-only server), props (a dict: llama.cpp's
 /props reply; None: 404), slots (llama.cpp's /slots reply), lmstudio (a dict model -> "loaded"/"not-loaded": LM Studio's
-/api/v0/models; None: 404), sizes, quants, ctx, loaded (Ollama's loaded models: name -> size in VRAM), version,
+/api/v0/models; None: 404), sizes, quants, ctx, loaded (Ollama's loaded models: name -> bytes held, all in VRAM), version,
 pull_lines (the NDJSON lines /api/pull streams), pull_gap (seconds between them, or until close())."""
 import json
 import threading
@@ -87,7 +87,7 @@ class FakeServer:
                 if path == "/api/tags":
                     return self._send(200, {"models": [self._tag(m) for m in server.models]})
                 if path == "/api/ps":
-                    return self._send(200, {"models": [{**self._tag(m), "size": server.sizes.get(m, GB), "size_vram": vram,
+                    return self._send(200, {"models": [{**self._tag(m), "size": vram, "size_vram": vram,
                                                         "expires_at": "2026-12-14T10:05:00Z", "context_length": server.ctx.get(m)}
                                                        for m, vram in server.loaded.items()]})
                 if path == "/api/show":
