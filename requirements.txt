@@ -1,2 +1,8 @@
 pyyaml>=6
 mcp>=1
+# The knowledge library; the same as pyproject.toml (no pin or range there either). Optional at runtime: without
+# onnxruntime and tokenizers recall is keyword-only; without numpy the knowledge library and memories are off.
+# Every dependency, with sizes and sources: docs/install-dependencies.md
+numpy
+onnxruntime
+tokenizers

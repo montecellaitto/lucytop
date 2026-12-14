@@ -56,6 +56,7 @@ class Runner:
     def __init__(self, bin_dir, prefix):
         self.bin, self.prefix, self.calls, self.loaded, self.sha = bin_dir, prefix, [], set(), "abc1234"
         self.fail_pip = False
+        self.packages = {"yaml": "6.0.3", "mcp": "1.27.0", "numpy": "2.3.0", "onnxruntime": "1.27.0", "tokenizers": "0.22.2"}
 
     def __call__(self, argv, timeout=None, env=None, **kw):
         argv = [str(a) for a in argv]
@@ -89,6 +90,11 @@ class Runner:
             if argv[1] == "install":
                 script(self.bin, "tmux", "exit 0\n")
                 return done()
+        if tool in ("tmux", "swiftc", "claude") and argv[1:] in (["-V"], ["--version"]):
+            return done(f"{tool} 9.9-fake\n")
+        if argv[1:3] == ["-B", "-c"]:   # the --check package probe: {module: version or null}
+            mods = [a.split("=", 1)[1] for a in argv[4:]]
+            return done(json.dumps({m: self.packages.get(m) for m in mods})+"\n")
         if tool == "swiftc":
             Path(argv[argv.index("-o")+1]).write_text("binary")
             return done()
@@ -223,6 +229,8 @@ def test_check_changes_nothing(box):
     assert tree(box.home) == snap
     assert any("would" in l for l in box.lines)
     for c in box.run.calls:
+        if c[1:] == ["--version"]:
+            continue   # the dependency report reads swiftc's version; it never compiles under --check
         assert c[1:3] not in (["-m", "venv"], ["-m", "pip"]) and os.path.basename(c[0]) not in ("swiftc", "brew", "bash")
         assert not {"bootstrap", "bootout", "enable", "install"} & set(c), c
 
@@ -825,6 +833,91 @@ def test_install_check_reports_the_embedder_switch(box, monkeypatch):
     assert any("man on long" in l and "switch proposed: manual → long (Decision #7)" in l for l in box.lines), box.lines
 
 
+def test_check_reports_every_dependency(box, monkeypatch):
+    """The dependency inventory (docs/install-dependencies.md) under --check: Python packages imported with their
+    versions, tool versions, tools present or absent, the loopback ollama, the MiniLM pin and free disk; nothing written,
+    launchctl only read."""
+    for name in ("leaf", "git", "curl", "claude"):
+        script(box.bin, name, "exit 0\n")
+    box.run.packages.update(onnxruntime=None, mcp=None)
+    monkeypatch.setattr(inst, "tailscale_app", lambda: str(box.home/"no-Tailscale.app"))
+    monkeypatch.setattr(inst, "ollama_probe_url", lambda: f"http://127.0.0.1:{closed_port()}/api/tags")
+    snap = tree(box.home)
+    assert inst.install(box.ctx(check=True)) == 0, box.lines
+    assert tree(box.home) == snap
+    text = "\n".join(box.lines)
+    for want in ("PyYAML: present 6.0.3", "numpy: present 2.3.0", "tokenizers: present 0.22.2",
+                 "onnxruntime: optional-absent", "mcp: missing",
+                 "tmux: present tmux 9.9-fake", "swiftc: present swiftc 9.9-fake", "claude: present claude 9.9-fake",
+                 "leaf: present", "git: present", "curl: present", "docker: optional-absent", "tailscale: optional-absent",
+                 "man: optional-absent", "mandoc: optional-absent", "mdfind: optional-absent", "mdls: optional-absent",
+                 "lsof: missing", "ollama server: optional-absent (nothing answers on 127.0.0.1",
+                 "knowledge model minilm: optional-absent", "pinned to revision", "free disk:", "docs/install-dependencies.md"):
+        assert want in text, (want, text)
+    assert not [c for c in box.run.calls if os.path.basename(c[0]) == "launchctl" and c[1] != "print"]
+    probes = [c for c in box.run.calls if c[1:2] in (["-V"], ["--version"]) or c[1:3] == ["-B", "-c"]]
+    assert len(probes) == 4 and not [c for c in box.run.calls if os.path.basename(c[0]) in ("docker", "leaf", "curl") or c[1:2] == ["log"]]
+
+
+def test_check_dependency_lines_only_under_check(box):
+    assert inst.install(box.ctx(yes=True)) == 0
+    assert not any("docs/install-dependencies.md" in l for l in box.lines)
+    assert not [c for c in box.run.calls if c[1:2] in (["-V"], ["--version"]) or c[1:3] == ["-B", "-c"]]
+
+
+def test_check_reports_minilm_present_and_pinned(box, monkeypatch):
+    pin_model(monkeypatch, MODEL, TOKENIZER)
+    folder = data()/"models"/"minilm"
+    folder.mkdir(parents=True, mode=0o700)
+    (folder/"model.onnx").write_bytes(MODEL)
+    (folder/"tokenizer.json").write_bytes(TOKENIZER)
+    monkeypatch.setattr(inst, "ollama_probe_url", lambda: f"http://127.0.0.1:{closed_port()}/api/tags")
+    assert inst.install(box.ctx(check=True)) == 0
+    assert any("knowledge model minilm: present, sha256 matches the pin" in l for l in box.lines), box.lines
+    (folder/"model.onnx").write_bytes(b"tampered")
+    assert inst.install(box.ctx(check=True)) == 0
+    assert any("knowledge model minilm: missing" in l and "sha256 differs" in l for l in box.lines), box.lines
+
+
+def test_ollama_embed_model_probe_is_loopback_only(server):
+    url = f"{server}/api/tags"   # the fake answers models [{"name": "m"}]
+    assert inst.ollama_models(url, 1) == ["m"]
+    assert inst.has_model(["nomic-embed-text:latest"], "nomic-embed-text") and inst.has_model(["m"], "m")
+    assert not inst.has_model(["nomic-embed-text-v2:latest"], "nomic-embed-text")
+    assert inst.ollama_models(f"http://127.0.0.1:{closed_port()}/api/tags", 1) is None
+    Handler.seen = []
+    assert inst.ollama_models("http://192.0.2.1:11434/api/tags", 1) is None   # not loopback: never asked
+    assert inst.ollama_models("https://example.com/api/tags", 1) is None and not Handler.seen
+
+
+def test_check_reports_ollama_with_the_embedding_model(box, monkeypatch, server):
+    monkeypatch.setattr(inst, "ollama_probe_url", lambda: f"{server}/api/tags")
+    monkeypatch.setattr(inst, "embed_model_name", lambda: "m")
+    assert inst.install(box.ctx(check=True)) == 0
+    assert any("ollama server: present" in l and "m present" in l for l in box.lines), box.lines
+    monkeypatch.setattr(inst, "embed_model_name", lambda: "nomic-embed-text")
+    assert inst.install(box.ctx(check=True)) == 0
+    assert any("ollama server: present" in l and "nomic-embed-text absent" in l for l in box.lines), box.lines
+
+
+def test_check_reports_free_disk_against_the_caps(box, monkeypatch):
+    monkeypatch.setattr(inst, "ollama_probe_url", lambda: f"http://127.0.0.1:{closed_port()}/api/tags")
+    caps = inst.data_caps()
+    assert caps == {"state.sqlite3": 2048, "knowledge.sqlite3": 2048, "mind.sqlite3": 256, "Lazy databases": 512}
+    monkeypatch.setattr(inst.shutil, "disk_usage", lambda p: (10 << 30, 9 << 30, 100 << 20))
+    assert inst.install(box.ctx(check=True)) == 0
+    assert any("free disk: 100 MB" in l and "below" in l and "4864 MB" in l for l in box.lines), box.lines
+
+
+def test_probe_runner_is_bounded(tmp_path):
+    slow = script(tmp_path, "slow", "sleep 30 &\nsleep 30\n")   # a child keeps the pipe open too
+    start = time.monotonic()
+    got = inst._probe([slow], timeout=0.5)
+    assert got.returncode == 124 and time.monotonic()-start < 5
+    assert inst._probe([tmp_path/"nowhere"], timeout=1).returncode == 127
+    assert inst._probe(["/bin/echo", "hi"], timeout=5).stdout == "hi\n"
+
+
 def test_install_model_hash_mismatch_keeps_nothing(box, monkeypatch):
     folder = data()/"models"/"minilm"
     curls = downloader(box, {"model": b"tampered", "tokenizer": TOKENIZER})
@@ -872,7 +965,7 @@ def test_install_tunables_are_in_schema_and_readme():
     schema = lucy_config.schema()
     readme = (REPO/"config/README.md").read_text()
     keys = ("venv_timeout", "pip_timeout", "tool_timeout", "swift_timeout", "verify_timeout", "heartbeat_wait", "git_timeout",
-            "offer_linger", "min_columns", "min_rows", "providers.timeout", "providers.total_seconds")
+            "offer_linger", "min_columns", "min_rows", "providers.timeout", "providers.total_seconds", "probe_timeout")
     for key in keys:
         entry = schema[f"lucytop.yaml:install.{key}"]
         assert lucy_config.validate_value(entry, lucy_config.get("install."+key)) == lucy_config.get("install."+key)

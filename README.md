@@ -20,7 +20,7 @@ python3 lucytop.py --uninstall --purge   # also delete the data folder (asks you
 
 ## Run
 
-Without the installer: Python 3.11+ with PyYAML (`mcp` for Lucy Claude's tools): `python3 -m pip install -r requirements.txt`, and run from the checkout.
+Without the installer: Python 3.11+ with PyYAML (`mcp` for Lucy Claude's tools; numpy, onnxruntime and tokenizers for the knowledge library's vector recall, else keyword-only): `python3 -m pip install -r requirements.txt`, and run from the checkout. Every dependency, download and permission: [docs/install-dependencies.md](docs/install-dependencies.md).
 
 ```sh
 python3 lucytop.py                       # start or reattach the tmux layout

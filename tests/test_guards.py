@@ -134,6 +134,11 @@ GATEWAY_ALLOWED = {
     ("core/install.py", 'found = {name: shutil.which(name) for name in ("swiftc", "claude")}'):
         "installer preflight: reports whether the CLI is on PATH, never runs it",
     ("core/install.py", 'notes.append("claude: " + (found["claude"]'): "the preflight note's text and key",
+    ("core/install.py", 'if entry.get("id") == "ollama":'): "--check's dependency report: finds the registry's ollama probe URL",
+    ("core/install.py", 'swiftc, claude = shutil.which("swiftc"), shutil.which("claude")'):
+        "--check's dependency report: looks the CLIs up on PATH",
+    ("core/install.py", 'rows = [("tmux", tmux, ["-V"], True), ("claude", claude, ["--version"], False)]'):
+        "--check's dependency report: a bounded version probe with no prompt and no model call (as jobs/metrics.py)",
     ("core/measure.py", "WHERE stage='claude'"): "a Lazy trace stage name in SQL",
     ("lazy/baseline.py", 'if s[0] in ("classify","claude")'): "Lazy trace stage names",
     ("lazy/terminal.py", 'self.trace.begin("claude",'): "a Lazy trace stage name",
