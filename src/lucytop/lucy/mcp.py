@@ -172,7 +172,7 @@ def _any_pane(key):
 
 def layout():
     """List the panes: key, tmux pane id and title. Home window first (key Home is the Dashboard pane), then
-    Lucy Control (F8): settings, services, prompts, meta (Meta Prompter) and CC (Lucy Claude · Control)."""
+    Lucy Control (F8): settings, services, prompts, meta (Command & Decisions) and CC (Lucy Claude · Control)."""
     rows = []
     for key in (*PANE_KEYS, *CONTROL_KEYS):
         try:
@@ -663,7 +663,7 @@ def setting(key: str, value: str):
 
 
 def propose(kind: str, target: str, text: str, why: str):
-    """Draft a change for the owner to review in the Meta Prompter; nothing changes until they apply it there.
+    """Draft a change for the owner to review in Command & Decisions; nothing changes until they approve it there.
     kind: "prompt" (target a prompt name, text the whole new body with the same $placeholders), "setting"
     (target "<file>:<dotted.path>" as setting() takes, text the value) or "file" (target a config file such as
     "lucytop.yaml" or "data/services.yaml", text the whole effective YAML) or "spec" (target "summary", text the whole
@@ -676,11 +676,11 @@ def propose(kind: str, target: str, text: str, why: str):
         return f"Error: {exc}"
     except Exception as exc:
         return f"Error: {type(exc).__name__}: {exc}"
-    return f"Draft {draft.id} ready in the Meta Prompter"
+    return f"Draft {draft.id} ready in Command & Decisions"
 
 
 def drafts():
-    """The open drafts waiting for the owner in the Meta Prompter, newest first: id, kind, target and why."""
+    """The open drafts waiting for the owner in Command & Decisions, newest first: id, kind, target and why."""
     import lucytop.lucy.drafts as lucy_drafts
     try:
         rows = lucy_drafts.list_drafts()

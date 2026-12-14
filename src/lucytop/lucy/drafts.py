@@ -1,4 +1,4 @@
-"""Drafts: changes Lucy proposes (propose()) that apply only when the owner applies them in the Meta Prompter.
+"""Drafts: changes Lucy proposes (propose()) that apply only when the owner approves them in Command & Decisions.
 A draft is <data folder>/drafts/<id>.md: front matter (id, kind, target, why, base_hash, created, source), then the
 proposed text. It is validated when made, with the checks the apply path uses, and applied only through
 lucy_settings (versioned, undoable) and only while its target still has the text it was drafted against."""
