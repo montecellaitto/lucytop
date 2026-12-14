@@ -142,12 +142,13 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
   path sets them (DENIED: never a setting; PROTECTED_KEYS: never a self-modification), and in guard or strict Lucy's
   shell can't write this file; with `off` the Edit prompt below is the only guard. `lucy/panes.py` `sandbox_settings`
   puts Claude Code's `sandbox` block in Lucy's per-launch `--settings` (Luke has no shell):
-  - `guard`: Lucy can use your computer; she can't change LucyTop itself or type into its panes. Sandbox on
+  - `guard`: Lucy can use your computer; she can't change LucyTop itself; typing into its panes asks you first. Sandbox on
     (enabled, failIfUnavailable, no unsandboxed retries); writes allowed everywhere (`allowWrite` `/` and `~`) except
     `denyWrite` on the protected paths below and tmux's socket folder (deny wins over allow); tmux's socket folder is
     also `denyRead`, so `tmux -L`/default can't find it; network open (no `allowedDomains`, no `strictAllowlist`: a new
     host goes to the permission mode, so manual mode asks and bypass connects); every unix socket allowed
-    (`allowAllUnixSockets`, since Claude Code has no "all but this folder" form). A sandbox read deny doesn't stop a
+    (`allowAllUnixSockets`, since Claude Code has no "all but this folder" form) and localhost services
+    (`allowLocalBinding`: listen on ports and connect to any localhost port). A sandbox read deny doesn't stop a
     connect to a socket path, so `tmux -S <path>` still reaches tmux: there the `Bash(tmux …)` ask rules are the guard.
   - `strict`: the hotfix-2 sandbox. No network beyond `sandbox_domains` (`strictAllowlist`, refused in every mode), no
     unix sockets, no tmux, writes only in the working folder and temp, and `denyWrite` on the strict paths too.

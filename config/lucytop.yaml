@@ -24,7 +24,7 @@ claude:
     # Operating book Lucy Claude reads at startup and extends with runbook_save (path from the repo folder).
     runbook: config/lucy_runbook.md
     runbook_limits: {recipe_chars: 1500, book_kb: 64}
-    # Lucy can use your computer; she can't change LucyTop itself or type into its panes.
+    # Lucy can use your computer; she can't change LucyTop itself; typing into its panes asks you first.
     # (guard | strict | off; owner only: no voice path sets claude.*, and in guard or strict her shell can't write this
     # file; with off only the Edit prompt guards it. Read at each launch. config/README.md says what each does.)
     sandbox: guard

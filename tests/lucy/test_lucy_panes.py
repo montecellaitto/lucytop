@@ -384,11 +384,11 @@ def test_voice_shell_always_asks(key, mode, command, asks, monkeypatch, tmp_path
         assert "sandbox" not in settings
         return
     if effective == "guard":   # network open (sandbox_domains ignored), every unix socket, writes anywhere but these
-        assert settings["sandbox"] == {**lucy_panes.SANDBOX_STRICT, "network": {"allowAllUnixSockets": True},
+        assert settings["sandbox"] == {**lucy_panes.SANDBOX_STRICT, "network": {"allowAllUnixSockets": True, "allowLocalBinding": True},
                                        "filesystem": {"allowWrite": ["/", "~"], "denyRead": [folder],
                                                       "denyWrite": [folder, *protected]}}
         return
-    assert "allowAllUnixSockets" not in raw
+    assert "allowAllUnixSockets" not in raw and "allowLocalBinding" not in raw
     assert settings["sandbox"] == {**lucy_panes.SANDBOX_STRICT,
                                    "filesystem": {"denyRead": [folder], "denyWrite": [folder, *protected]},
                                    "network": {"allowedDomains": ["pypi.org"], "strictAllowlist": True}}

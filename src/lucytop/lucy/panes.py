@@ -84,7 +84,7 @@ STRICT_HOME = ("~/.claude/", "~/.local/bin/",
 #     environments "denyWrite takes precedence over allowWrite"); tmux's socket folder also denyRead; network open: no
 #     allowedDomains and no strictAllowlist, so each new host goes to the permission mode (sandbox-reference#hosts-
 #     outside-your-allowed-domains; the docs have no "every host" entry); every unix socket (allowAllUnixSockets: the
-#     docs' allowUnixSockets is a list of socket paths with no "all but" form). Seatbelt's denyRead does not stop a
+#     docs' allowUnixSockets is a list of socket paths with no "all but" form); localhost ports (allowLocalBinding). Seatbelt's denyRead does not stop a
 #     connect() to a socket inside that folder: `tmux -L` fails (it can't read the folder) but `tmux -S <path>` connects,
 #     so tmux stays behind the ask rules above, not the sandbox.
 #   strict (hotfix 2): the same flags, no allowWrite, no unix-socket allow, tmux's folder denyRead and denyWrite, the
@@ -154,7 +154,8 @@ def sandbox_settings():
     if mode == "guard":
         # https://code.claude.com/docs/en/settings-reference#sandbox-network-allowallunixsockets
         return {**SANDBOX_STRICT, "filesystem": {"allowWrite": list(GUARD_WRITE), "denyRead": [folder], "denyWrite": deny},
-                "network": {"allowAllUnixSockets": True}}
+                # localhost services too: https://code.claude.com/docs/en/settings-reference#sandbox-network-allowlocalbinding
+                "network": {"allowAllUnixSockets": True, "allowLocalBinding": True}}
     domains = [d for d in (lucy_config.get("claude.lucy.sandbox_domains") or ()) if isinstance(d, str) and d]
     return {**SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": deny},
             # strictAllowlist: hosts off the list are refused, not left to the permission mode (bypass would connect)

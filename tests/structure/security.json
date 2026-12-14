@@ -264,7 +264,8 @@
     "~"
    ],
    "network": {
-    "allowAllUnixSockets": true
+    "allowAllUnixSockets": true,
+    "allowLocalBinding": true
    },
    "keys": {
     "filesystem": [
@@ -273,7 +274,8 @@
      "denyWrite"
     ],
     "network": [
-     "allowAllUnixSockets"
+     "allowAllUnixSockets",
+     "allowLocalBinding"
     ],
     "top": [
      "allowUnsandboxedCommands",
