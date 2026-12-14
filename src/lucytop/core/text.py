@@ -179,16 +179,18 @@ def _text(name, fallback):
 def elide(text, width, how=None):
     """Text within width cells, shortened with "…": how="middle" keeps both ends (paths: ~/Documents/…/output; ids),
     "end" keeps the start (prose); None picks middle for one token, end for text with spaces. A digit run is never
-    shown in part: it is kept whole or left out. A number token too wide for the line is returned whole."""
+    shown in part: it is kept whole or left out, except a number token wider than width, the last resort, which keeps
+    both its ends (127.0…:8080)."""
     text = _clean(text)
     if width <= 0:
         return ""
     if cells(text) <= width:
         return text
-    if _NUMBER.fullmatch(text):
-        return text
     if width == 1:
         return "…"
+    if _NUMBER.fullmatch(text):   # the last resort for a number wider than the line: both ends kept, 127.0…:8080
+        right = (width-1)//2
+        return _head(text, width-1-right)+"…"+_tail(text, right)
     how = how or ("end" if " " in text.strip() else "middle")
     if how == "end":
         head = _head(text, width-1)
@@ -245,7 +247,8 @@ def flow(text, width, lead="", hang=None, limit=None, more=None):
     lines are indented hang cells (default: lead's width), a hanging indent. A word is never split: pids, ports,
     versions, hashes, ids and names stay whole; a path breaks only after "/"; a word wider than the line is shortened
     in its middle (elide); a number (an address, a long count) is never cut: when it is wider than the indented
-    line it starts at the left edge, and one wider than the line keeps a line of its own, whole. Newlines are kept.
+    line it starts at the left edge, and only one wider than the whole line is shortened in its middle (127.0…:8080).
+    No line is ever wider than width. Newlines are kept.
     limit: at most this many lines; the last kept one then ends with more (ui.text.more, "… more (Enter)")."""
     width = max(1, int(width))
     lead = _clean(lead)
@@ -301,7 +304,7 @@ def flow(text, width, lead="", hang=None, limit=None, more=None):
             if _NUMBER.fullmatch(word):
                 if w > width-hang:   # too wide for the indent: it starts at the left edge
                     line, used = [""], 0
-                put(word, True)
+                put(word if w <= width else elide(word, width), True)
             else:
                 put(elide(word, width-used, "middle"), True)
     if not start or not lines:
@@ -312,8 +315,10 @@ def flow(text, width, lead="", hang=None, limit=None, more=None):
         last, keep = lines[-1], (floor if limit == 1 and first else hang)
         while cells(last)+1+cells(more) > width:
             cut = last.rfind(" ", keep)
-            if cut <= keep:
-                last = last[:keep]
+            if cut <= keep:   # one word left: shortened to keep it beside the marker when there is room
+                room = width-cells(last[:keep])-1-cells(more)
+                word = elide(last[keep:].strip(), room) if room >= 2 else ""
+                last = last[:keep]+(word if word.strip("…") else "")
                 break
             last = last[:cut]
         tail = last.rstrip()+" "+more if last[keep:].strip() else last[:keep]+more

@@ -38,23 +38,28 @@ HARD = ["Linked claude (pid 48049) with claude (pid 48580): they appeared togeth
 
 @pytest.mark.parametrize("text", HARD)
 @pytest.mark.parametrize("width,lead,limit", [(8, "", None), (14, "11:52 ", None), (24, "11:52 Lucy ", None),
-                                              (40, "11:52 Lucy ", 2), (80, "", 1)])
+                                              (40, "11:52 Lucy ", 2), (80, "", 1), (30, "11:52 ", 2)])
 def test_flow_never_breaks_a_word_or_cuts_a_number(text, width, lead, limit):
     """Plan 44 T8: flow/elide keep words whole (a path breaks only after "/", a too-wide word is shortened in its
-    middle), never show part of a digit run, and stay within width (only a lone number wider than the line may not)."""
+    middle), never show part of a digit run (only a number wider than the whole line keeps both its ends), stay within
+    width, and a capped item keeps a word beside its marker."""
     import re
     from lucytop.core.text import cells, elide, flow
     words, runs = text.split(), set(re.findall(r"\d+", text))
-    lines = flow(text, width, lead=lead, limit=limit, more="…+")
+    number = re.compile(r"\d[\d.,:]*")
+    lines = flow(text, width, lead=lead, limit=limit, more="… more (Enter)")
     assert 1 <= len(lines) <= (limit or 99)
+    if limit and lines[-1].endswith("… more (Enter)"):
+        assert lines[-1].strip() != "… more (Enter)", lines
     body = [line[len(lead):] if i == 0 and line.startswith(lead) else line for i, line in enumerate(lines)]
     for line in body:
-        assert cells(line) <= width or re.fullmatch(r"\s*\d[\d.,:]*", line), (width, line)
-        assert set(re.findall(r"\d+", line)) <= runs, line
+        assert cells(line) <= width, (width, line)
         for token in line.split():
-            if token in ("…+", "…"):
+            if token in ("…", "more", "(Enter)"):
                 continue
             head, _, tail = token.partition("…")
+            if not (_ and any(number.fullmatch(w) and w.startswith(head) and w.endswith(tail) for w in words)):
+                assert set(re.findall(r"\d+", token)) <= runs, token
             ok = (lambda w: head in w and tail in w[w.index(head)+len(head):]) if _ else \
                  (lambda w: any(w[i:].startswith(token) and (i+len(token) == len(w) or token.endswith("/"))
                                 for i in [0, *[j+1 for j, ch in enumerate(w) if ch == "/"]]))
