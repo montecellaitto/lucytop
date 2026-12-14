@@ -427,7 +427,9 @@ def bottom_bar(compact):
     mind=lucy_keys.fkey("mind")   # the Mind window's button (F10 shipped), when it is bound
     if mind and mind in actions:
         buttons.insert(-1,("Mind",f"{mind} Mind",f"{mind} Mind",actions[mind]))
-    buttons.append(("P",f"{lucy_config.get('ui.pause_key')} Pause","Pause",
+    words=lucy_config.get("ui.pause_words")   # while paused the button reads ▶ Resume (beta B33): a tmux conditional
+    paused=lambda text:"#{?#{@lucy_paused},"+str(words["resume"])+","+text+"}"
+    buttons.append(("P",paused(f"{lucy_config.get('ui.pause_key')} {words['pause']}"),paused(str(words["pause"])),
                     shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--pause","toggle"])+" >/dev/null 2>&1 || true"])))
     buttons.append(("zoom","Zoom","Zoom","resize-pane -Z"))
     buttons.append(("detach","Detach","Detach","detach-client"))
@@ -458,12 +460,18 @@ TINY_DROP=tuple(lucy_config.get("ui.status_drop_narrow"))
 
 def status_tiers(buttons):
     """Return {name: (visible width, tmux markup)} for the long, short and tiny bars."""
+    import re
+    def cells(text):   # a #{?cond,a,b} label: the wider of its two faces
+        got=re.fullmatch(r"#\{\?#\{[^}]*\},(.*),(.*)\}",text)
+        return max(len(got.group(1)),len(got.group(2))) if got else len(text)
     def render(items,short):
         texts=[(key,brief if short else label) for key,label,brief,_ in items]
         markup=" ".join("#[range=user|"+key+",bold,fg=colour232,bg="+
-                        ("colour210" if key=="quit" else "colour81" if key in ("Home","T","Logs","C","B","Rail","Ctl","CC") else "colour252")+
+                        ("colour210" if key=="quit" else "colour81" if key in ("Home","T","Logs","C","B","Rail","Ctl","CC")
+                         else "#{?#{@lucy_paused},colour214,colour252}" if key=="P" else "colour252")+
                         "] "+text+" #[norange,default]" for key,text in texts)
-        return sum(len(text)+2 for _,text in texts)+max(0,len(texts)-1),markup
+        # the status line's ⏸ PAUSED mark is reserved too, so pausing never drops buttons to a shorter tier (B33)
+        return sum(cells(text)+2 for _,text in texts)+max(0,len(texts)-1)+lucy_statusline.PAUSE_CELLS,markup
     return {"long":render(buttons,False),"short":render(buttons,True),
             "tiny":render([b for b in buttons if b[0] not in TINY_DROP],True)}
 

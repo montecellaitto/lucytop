@@ -184,6 +184,7 @@ ui:
       - {type: TimeoutError|TimeoutExpired, match: "", say: "That took too long and was stopped. Try again in a moment."}
       - {type: FileNotFoundError, match: "", say: "Something it needs is missing. Reattach LucyTop (run lucytop) to repair it, then try again."}
       - {type: ValueError, match: ".", say: "$message"}
+  pause_words: {pause: Pause, resume: "▶ Resume", banner: "⏸ PAUSED: background AI work waits (tasks, handoffs, approved actions); Lazy, Lucy and Control still work · F12 resumes"}   # the status bar's pause button, which reads resume while paused, and Home's header banner while paused (owner beta B33)
   help_note: "⚠ marks a key that asks before it acts: its question names what it will do, and only y goes ahead"   # F1's last line (ui/help.py); worded unlike a pending question (no "y/n", no "?"), which a reader or a tool took for a live ⚠ (owner beta B21)
   focus: {border: "fg=colour245", active_border: "fg=colour81,bold", active_title: "reverse,bold"}   # pane borders in every window (owner beta B28): tmux styles for the other panes' border, the focused pane's border and its title (shown reversed so the pane your keys go to is plain to see); applied when LucyTop starts or reattaches
   internal_windows: "collector*"   # tmux windows LucyTop keeps for itself (the hidden collector windows), an fnmatch pattern: a session that lands on one (the wheel over the status bar, a stray key, a respawn) goes back to Home at once (owner beta B20); repo only

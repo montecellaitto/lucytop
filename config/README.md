@@ -150,3 +150,6 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
 - `ui.home.stale_seconds` (editable, live) and `ui.home.stale_word`: a Home tile whose oldest reading is older dims and
   its age reads `stale · 26m`. Behind a zoom or any modal view Home keeps its demand alive from a daemon thread, so the
   collector keeps the tiles fresh and a viewer collector never leaves while Home is open.
+- `ui.pause_words.*` (repo-only): while F12's pause is on, the status bar's pause button reads `resume` (a tmux
+  conditional on `@lucy_paused`, orange) and Home's header shows `banner` (what waits, what still works). The bar's
+  tiers reserve the status line's `⏸ PAUSED` (`statusline.PAUSE_CELLS`), so pausing never drops buttons.

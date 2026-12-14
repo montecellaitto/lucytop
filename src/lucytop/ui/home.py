@@ -71,6 +71,14 @@ def age_text(seconds):
     return f"{seconds}s" if seconds < 60 else f"{seconds//60}m" if seconds < 3600 else f"{seconds//3600}h"
 
 
+def read_pause():
+    """True while the global pause (F12) is on (the store's meta), on the pool."""
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.store as lucy_store
+    with lucy_store.connect() as db:
+        return bool(lucy_pause.state(db))
+
+
 def stale(seconds):
     """True past ui.home.stale_seconds (owner beta B30): the tile dims and its age reads "stale · 26m"."""
     try:
@@ -304,6 +312,7 @@ class Home:
         self.zoomed, self.pinned, self.held, self.help = None, False, False, False
         self.offset = 0
         self.logs, self.logs_due = None, 0.0
+        self.paused = False         # the global pause (F12), read on the pool with the logs: the header's banner (B33)
         self.modal = None           # fn(screen, read_key) the view loop runs next (Logs, Connections, the explorer)
         self.scroll = {}            # tile -> first card row shown (the wheel over a tile with "+N more")
         self.message = "; ".join(keys.check())   # once, at this view's start (keys.notice() shows in the header too)
@@ -328,6 +337,13 @@ class Home:
         if "logs" in self.names and "logs" not in self.pending and now >= self.logs_due:
             self.logs_due = now+float(lucy_config.get("collector.beat_seconds"))
             self.pending["logs"] = (self.pool.submit(self.read), self._logs)
+        if "pause" not in self.pending and now >= getattr(self, "pause_due", 0.0):
+            self.pause_due = now+float(lucy_config.get("collector.beat_seconds"))
+            self.pending["pause"] = (self.pool.submit(read_pause), self._pause)
+
+    def _pause(self, got, error):
+        if error is None:
+            self.paused = bool(got)
 
     def _logs(self, got, error):
         if error is None:
@@ -525,6 +541,8 @@ class Home:
             hint = self.message or "Esc back  p pin  ↑↓ scroll  / find  F1 help"
         else:
             head, hint = f" Home  {state}", self.message or keys.notice() or ""
+            if self.paused:   # what F12 paused and what still works (beta B33)
+                head += "  "+str(lucy_config.get("ui.pause_words.banner"))
         head, hint = overview.fit_header(head, hint, w+1, back=False)
         out = [(head.ljust(max(0, w-len(hint)))+hint, "head")]
         self._map, self.hits = (), ()
