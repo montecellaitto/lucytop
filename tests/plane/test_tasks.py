@@ -43,7 +43,7 @@ class Gateway:
         self.answers, self.calls, self.handles = list(answers), [], []
 
     def __call__(self, d, run, prompt, payload):
-        self.calls.append({"run": run, "payload": json.loads(payload), "profile": d["profile"]})
+        self.calls.append({"run": run, "payload": json.loads(payload), "profile": d["profile"], "prompt": prompt})
         a = self.answers.pop(0)
         if isinstance(a, (str, dict)):
             a = lucy_llm.Result(a if isinstance(a, str) else json.dumps(a), {"in_bytes": len(payload), "out_bytes": 10,
@@ -120,6 +120,8 @@ def test_definitions_report_invalid(setup, db):
 
 def test_shipped_definitions_valid():
     assert tasks.problems() == {}
+    shipped = tasks._raw()   # the librarian's speaking tasks carry the laws' short header
+    assert [n for n, d in shipped.items() if d.get("laws") == "laws_librarian"] == ["collector_digest", "mind_reflect", "mind_label"]
     assert json.loads((tasks.SCHEMAS/"log_summary.json").read_text())["type"] == "object"
 
 
@@ -216,13 +218,15 @@ def test_invalid_output_kept_not_stored(setup, db):
 
 
 def test_result_destination_writes_task_results(setup, db):
-    r, gw = setup({"t": base(trigger={"demand": "t"}), "after": base(trigger={"after": "t"})},
+    r, gw = setup({"t": base(trigger={"demand": "t"}, laws="laws_librarian"), "after": base(trigger={"after": "t"})},
                   [{**SUMMARY, "overview": "token " + SECRET}, SUMMARY])
     run = tasks.queue(db, "t", "demand")
     step(r, db, 2)
     got = tasks.result(db, "t")
     assert got["run"] == run and got["body"]["entries"] == SUMMARY["entries"] and "ghp_" not in got["body"]["overview"]
     assert state(db, run) == "done" and [x["name"] for x in tasks.runs(db) if x["name"] == "after"]
+    laws = lucy_config.prompt("laws_librarian")+"\n\n"   # the laws' header first, only where the task names it
+    assert gw.calls[0]["prompt"].startswith(laws) and not gw.calls[1]["prompt"].startswith(laws)
     topics = [r_[0] for r_ in db.execute("SELECT topic FROM events WHERE topic LIKE 'task.%' ORDER BY id")]
     assert topics[:2] == ["task.started", "task.finished"]
     assert db.execute("SELECT COUNT(*) FROM journal WHERE source='task'").fetchone()[0] >= 2

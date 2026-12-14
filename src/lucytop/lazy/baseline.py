@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import lucytop.core.config as lucy_config
+from lucytop.core.config import private  # the 0600 helper lives in core
 import secrets
 import sqlite3
 import statistics
@@ -17,25 +18,13 @@ def database():
     return lucy_config.data_dir()/"baseline.sqlite3"
 
 
-def private(path):
-    """Create or tighten a data file to owner-only. SQLite copies the mode to -wal and -shm."""
-    if not path.exists():
-        os.close(os.open(path,os.O_CREAT|os.O_WRONLY,0o600))
-    for item in (path,path.with_name(path.name+"-wal"),path.with_name(path.name+"-shm")):
-        try:
-            if item.exists() and not item.is_symlink() and item.stat().st_mode & 0o077:
-                os.chmod(item,0o600)
-        except OSError:
-            pass
-    return path
-
-
 @contextmanager
 def connect(catalog=False):
     path=database().with_name("catalog.sqlite3") if catalog else database()
     root=path.parent
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if root.is_symlink() or root.stat().st_uid!=os.getuid() or root.stat().st_mode & 0o077 or path.is_symlink():
+    import lucytop.plane.store as lucy_store
+    lucy_config.private_folder(root)
+    if not lucy_store.private_dir(root) or path.is_symlink():
         raise PermissionError("Expected private Lazy directory")
     private(path)
     with closing(sqlite3.connect(path,timeout=2)) as db:

@@ -194,10 +194,6 @@ def test_client_messages_ignored(server):
     s.sendall(b'{"publish": {"topic": "evil", "payload": {}}}\n' * 5)
     bad = raw({"publish": {"topic": "evil"}})   # not a hello: closed, nothing published
     assert lines_until_eof(bad)[1]
-    time.sleep(.3)
-    with lucy_store.connect() as db:
-        assert db.execute("SELECT count(*) FROM events").fetchone()[0] == before
-        assert db.execute("SELECT count(*) FROM events WHERE topic='evil'").fetchone()[0] == 0
     a = pub("t.ok")
     s.settimeout(.2)
     got = []
@@ -208,7 +204,10 @@ def test_client_messages_ignored(server):
         except socket.timeout:
             pass
         return any(json.loads(line).get("id") == a for line in b"".join(got).splitlines())
-    assert until(seen)
+    assert until(seen)   # the junk sent first is behind us
+    with lucy_store.connect() as db:
+        assert db.execute("SELECT count(*) FROM events").fetchone()[0] == before+1
+        assert db.execute("SELECT count(*) FROM events WHERE topic='evil'").fetchone()[0] == 0
     s.close()
 
 

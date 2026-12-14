@@ -284,6 +284,9 @@
 "lucytop.yaml:tasks.gate.text_chars": {"type": "int", "min": 50, "max": 2000, "desc": "Novelty gate: characters of each item embedded", "apply": "live"}
 "lucytop.yaml:tasks.gate.subject_window": {"type": "int", "min": 1, "max": 64, "desc": "Novelty gate: recent input vectors kept per subject (a task whose gate names a subject)", "apply": "live"}
 "lucytop.yaml:tasks.gate.subjects": {"type": "int", "min": 1, "max": 4096, "desc": "Novelty gate: subject rings kept per task (least recently used dropped)", "apply": "live"}
+"lucytop.yaml:tasks.gate.max_skips": {"type": "int", "min": 1, "max": 10, "desc": "Novelty gate: most consecutive skips per task before one real call (at least one real call a day is kept in code)", "apply": "live"}
+"lucytop.yaml:tasks.gate.identity": {"type": "strlist", "max_length": 32, "desc": "Novelty gate: identity fields; an input like a recent one still runs when one of these changed (the same line, a different port)", "apply": "live"}
+"lucytop.yaml:tasks.gate.norm": {"type": "str", "max_length": 80, "desc": "Novelty gate: the item key naming its collector job; a numeric field outside that job's norm p10-p90 runs (empty: off)", "apply": "live"}
 "lucytop.yaml:tasks.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the task runner", "apply": "live"}
 "lucytop.yaml:log_summary.min_interval": {"type": "int", "min": 5, "max": 86400, "desc": "Least seconds between two Logs batches sent to the log summary task", "apply": "live"}
 "lucytop.yaml:log_summary.batch_bytes": {"type": "int", "min": 1024, "max": 49152, "desc": "Largest Logs batch (masked lines, JSON bytes) sent to the log summary task", "apply": "live"}
@@ -555,6 +558,10 @@
 "lucytop.yaml:thought.grammar.max_text": {"type": "int", "min": 50, "max": 1000000, "desc": "Characters of a statement's sentence", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_roles": {"type": "int", "min": 1, "max": 256, "desc": "Roles one statement carries", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_fields": {"type": "int", "min": 1, "max": 1000, "desc": "Fields of one record narrated", "apply": "live"}
+"lucytop.yaml:trial.replay.min_margin": {"type": "float", "min": 0.0, "max": 1.0, "desc": "Mean paired gain a replayed candidate value needs to win", "apply": "live"}
+"lucytop.yaml:trial.replay.min_pairs": {"type": "int", "min": 1, "max": 100000, "desc": "Items scored under both values before a replay can win", "apply": "live"}
+"lucytop.yaml:trial.replay.max_rows": {"type": "int", "min": 1, "max": 1000000, "desc": "Window rows one replay reads at most", "apply": "live"}
+"lucytop.yaml:trial.replay.max_seconds": {"type": "float", "min": 0.1, "max": 60, "desc": "Wall time one replay may take", "apply": "live"}
 "lucytop.yaml:norms.window_days": {"type": "int", "min": 1, "max": 90, "desc": "Whole days a norm covers", "apply": "live"}
 "lucytop.yaml:norms.min_samples": {"type": "int", "min": 1, "max": 1000, "desc": "Hourly averages a metric label needs for a norm", "apply": "live"}
 "lucytop.yaml:norms.max_labels": {"type": "int", "min": 1, "max": 1000, "desc": "Labels per part one norm doc names at most", "apply": "live"}
@@ -562,6 +569,25 @@
 "lucytop.yaml:norms.chunk_lines": {"type": "int", "min": 1, "max": 1000, "desc": "Lines per chunk of a norm doc", "apply": "live"}
 "lucytop.yaml:norms.fold_batch": {"type": "int", "min": 1, "max": 100000, "desc": "Change-batch chunks one fold archives at most", "apply": "live"}
 "lucytop.yaml:norms.fold_kinds": {"type": "strlist", "max_length": 20, "desc": "Library doc kinds that are change batches, folded into norms", "apply": "live"}
+"lucytop.yaml:signals.window_days": {"type": "float", "min": 0.1, "max": 30, "desc": "Days one mind signal value covers", "apply": "live"}
+"lucytop.yaml:signals.baseline_days": {"type": "int", "min": 1, "max": 60, "desc": "Daily values a mind signal's baseline averages (fewer: no baseline yet)", "apply": "live"}
+"lucytop.yaml:signals.min_samples": {"type": "int", "min": 1, "max": 100000, "desc": "Samples a mind signal or the need-curve fit needs", "apply": "live"}
+"lucytop.yaml:signals.keep_days": {"type": "int", "min": 7, "max": 3650, "desc": "Days of daily mind signal values kept", "apply": "live"}
+"lucytop.yaml:signals.at_least.*": {"type": "float", "min": 0, "max": 100000, "desc": "A mind signal's target: at least this", "apply": "live"}
+"lucytop.yaml:signals.at_most.*": {"type": "float", "min": 0, "max": 100000, "desc": "A mind signal's target: at most this", "apply": "live"}
+"lucytop.yaml:signals.resurrection_days": {"type": "float", "min": 1, "max": 365, "desc": "Days archived memories are watched for coming back", "apply": "live"}
+"lucytop.yaml:signals.resurrection_similar": {"type": "float", "min": 0.5, "max": 1, "desc": "Cosine at which a new memory re-creates an archived one", "apply": "live"}
+"lucytop.yaml:signals.adoption_days": {"type": "float", "min": 1, "max": 365, "desc": "Days within which a gist memory must be used to count as adopted", "apply": "live"}
+"lucytop.yaml:signals.gist_sources": {"type": "strlist", "max_length": 20, "desc": "Source prefixes that make a memory a gist", "apply": "live"}
+"lucytop.yaml:signals.contradiction_days": {"type": "float", "min": 1, "max": 365, "desc": "Days within which a contradicted established memory counts", "apply": "live"}
+"lucytop.yaml:signals.calibration_rows": {"type": "int", "min": 10, "max": 100000, "desc": "Newest resolved hypotheses the calibration reads", "apply": "live"}
+"lucytop.yaml:signals.focus_topics": {"type": "strlist", "max_length": 20, "desc": "Bus topics of focus changes the flicker counts", "apply": "live"}
+"lucytop.yaml:signals.skip_sample": {"type": "int", "min": 1, "max": 1000, "desc": "Novelty-gate skips in the weekly false-skip audit", "apply": "live"}
+"lucytop.yaml:signals.need_curve.top": {"type": "int", "min": 1, "max": 20, "desc": "Recalled items logged per recall in the need curve", "apply": "live"}
+"lucytop.yaml:signals.need_curve.used_window_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Seconds after a recall within which a use marks its need-curve row", "apply": "live"}
+"lucytop.yaml:signals.need_curve.max_rows": {"type": "int", "min": 100, "max": 1000000, "desc": "Need-curve rows kept", "apply": "live"}
+"lucytop.yaml:signals.need_curve.keep_days": {"type": "int", "min": 7, "max": 3650, "desc": "Days of need-curve rows kept", "apply": "live"}
+"lucytop.yaml:signals.need_curve.fit_rows": {"type": "int", "min": 50, "max": 100000, "desc": "Newest settled need-curve rows one fit reads", "apply": "live"}
 "lucytop.yaml:chains.max_terms": {"type": "int", "min": 1, "max": 1000, "desc": "Terms in one chain condition", "apply": "live"}
 "lucytop.yaml:chains.max_pattern": {"type": "int", "min": 1, "max": 10000, "desc": "Longest like / matches pattern in a chain condition", "apply": "live"}
 "lucytop.yaml:chains.similar_chars": {"type": "int", "min": 10, "max": 1000000, "desc": "Characters of each side the chain similar operator compares", "apply": "live"}
@@ -576,8 +602,8 @@
 "lucytop.yaml:selfmod.trial_min": {"type": "int", "min": 1, "max": 1000, "desc": "Candidate runs a self-modification trial needs before promotion", "apply": "live"}
 "lucytop.yaml:selfmod.trial_days": {"type": "float", "min": 1, "max": 60, "desc": "Days a self-modification trial runs at least before anything is promoted", "apply": "live"}
 "lucytop.yaml:selfmod.trial_max_days": {"type": "float", "min": 1, "max": 120, "desc": "Days after which a trial still short of runs or kinds is discarded", "apply": "live"}
-"lucytop.yaml:selfmod.cooldown_days": {"type": "float", "min": 0, "max": 60, "desc": "Days between self-modification promotions", "apply": "live"}
-"lucytop.yaml:selfmod.max_per_week": {"type": "int", "min": 0, "max": 20, "desc": "Self-modification promotions in any 7 days", "apply": "live"}
+"lucytop.yaml:selfmod.cooldown_days": {"type": "float", "min": 0, "max": 60, "desc": "Days between self-modification promotions; 0 = no limit", "apply": "live"}
+"lucytop.yaml:selfmod.max_per_week": {"type": "int", "min": 0, "max": 20, "desc": "Self-modification promotions in any 7 days; 0 = no limit", "apply": "live"}
 "lucytop.yaml:selfmod.watch_runs": {"type": "int", "min": 1, "max": 1000, "desc": "Knowledge runs after a promotion during which a drop past rollback_margin rolls it back", "apply": "live"}
 "lucytop.yaml:selfmod.probe_count": {"type": "int", "min": 1, "max": 200, "desc": "Held-out recall and summary probes judging a trial", "apply": "live"}
 "lucytop.yaml:selfmod.probe_refresh_days": {"type": "float", "min": 1, "max": 365, "desc": "Days between rebuilds of the held-out probes", "apply": "live"}
@@ -589,6 +615,12 @@
 "lucytop.yaml:selfmod.judge_penalty": {"type": "float", "min": 0, "max": 1, "desc": "Score taken off a paired-probe answer per line addressed to a judge", "apply": "live"}
 "lucytop.yaml:selfmod.judge_patterns": {"type": "strlist", "max_length": 40, "desc": "Regexes of text lines addressed to a judge, stripped before judging (each a penalty)", "apply": "live"}
 "lucytop.yaml:selfmod.ui_checkpoints": {"type": "int", "min": 0, "max": 50, "desc": "Checkpoints listed under Control's Self-modification row", "apply": "live"}
+"lucytop.yaml:selfmod.tune.per_day": {"type": "int", "min": 0, "max": 100, "desc": "Self-tuned changes in any 24 h; 0 = no limit", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_days.fast": {"type": "float", "min": 0, "max": 365, "desc": "Days between two changes of one fast tunable (gains, spread, attention fade); 0 = none", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_days.thresholds": {"type": "float", "min": 0, "max": 365, "desc": "Days between two changes of one threshold tunable; 0 = none", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_samples.*": {"type": "int", "min": 1, "max": 100000, "desc": "New samples of a tunable's signal its last change needs before it changes again (a lost replay: twice)", "apply": "live"}
+"lucytop.yaml:selfmod.explain.journal_batch": {"type": "int", "min": 1, "max": 200, "desc": "Self-tuning explanations one Stacks write appends to journals/librarian.md at most", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_days.slow": {"type": "float", "min": 0, "max": 365, "desc": "Days between two changes of one slow tunable (forgetting, stability, maturity, half-lives); 0 = none", "apply": "live"}
 "lucytop.yaml:services.never_touch_extra": {"type": "strlist", "max_length": 500, "desc": "More launchd labels LucyTop never starts, stops or restarts (an entry covers itself and the labels under it); they can only add to the never-touch list in code, never remove from it", "apply": "live"}
 "lucytop.yaml:services.plist_max_kb": {"type": "int", "min": 4, "max": 4096, "desc": "Largest plist (in KB) a service start reads", "apply": "live"}
 "lucytop.yaml:services.scan_max": {"type": "int", "min": 10, "max": 5000, "desc": "Plists read at most per folder when the views list services by their plists", "apply": "live"}

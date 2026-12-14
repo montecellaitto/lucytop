@@ -547,10 +547,13 @@ def machine_card():
 
 def system_prompt(key=LUCY):
     """Standing orders with the operating book included, so no tool call is spent reading it.
-    Lucy Claude (F4) also gets the machine card; Luke (CC) gets the meta prompting method instead."""
+    Lucy Claude (F4) also gets the machine card; Luke (CC) gets the meta prompting method instead. The Laws of LucyTop
+    (config/prompts/laws.md, owner-only) come first, above the prompt and the book."""
     if key == CONTROL:
-        return lucy_config.prompt(PROMPTS[key], runbook=runbook_text(), meta_prompter=lucy_config.prompt("meta_prompter"))
-    return lucy_config.prompt(PROMPTS[LUCY], runbook=runbook_text(), machine_card=machine_card())
+        text = lucy_config.prompt(PROMPTS[key], runbook=runbook_text(), meta_prompter=lucy_config.prompt("meta_prompter"))
+    else:
+        text = lucy_config.prompt(PROMPTS[LUCY], runbook=runbook_text(), machine_card=machine_card())
+    return lucy_config.prompt("laws")+"\n\n"+text
 
 
 def claude_argv(key):

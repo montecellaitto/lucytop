@@ -137,12 +137,19 @@ def security():
             "knowledge.selfmod": {"PROMPTS": list(selfmod.SCOPE["prompts"]),
                                   "TUNABLES": {k: list(v) for k, v in sorted(selfmod.SCOPE["tunables"].items())},
                                   "PROTECTED_PROMPTS": list(selfmod.PROTECTED_PROMPTS),
+                                  "OWNER_PROMPTS": list(selfmod.OWNER_PROMPTS),   # the laws (doc 48): owner-only
                                   "TUNABLE_ROOTS": list(selfmod.TUNABLE_ROOTS),
                                   "PROTECTED_KEYS": list(selfmod.PROTECTED_KEYS), "MAX_STEP_CAP": selfmod.MAX_STEP_CAP,
                                   "WRITERS": [w for w in settings.WRITERS],
                                   "FLAT_FALLBACKS": list(selfmod.FLAT_FALLBACKS), "OWNER_DOORS": list(selfmod.OWNER_DOORS),
                                   "UNFREEZE_DOORS": list(selfmod.UNFREEZE_DOORS),
-                                  "SELF_APPLIED": list(load("lucy_actions.py").SELF_APPLIED)},
+                                  "SELF_APPLIED": list(load("lucy_actions.py").SELF_APPLIED),
+                                  # plan 46 T3: self-tuning's carve-out, classes, the unread-signal watch cap, and signals
+                                  "KNOWLEDGE": {k: list(v) for k, v in sorted(selfmod.KNOWLEDGE.items())},
+                                  "CLASS": dict(sorted(selfmod.CLASS.items())), "WATCH_DAYS": dict(selfmod.WATCH_DAYS),
+                                  "COUNT_RANGE_MAX": selfmod.COUNT_RANGE_MAX, "SIGNAL": dict(sorted(selfmod.SIGNAL.items())),
+                                  # plan 46 T4: the research prior each tunable moves toward (45a §2)
+                                  "PRIOR": dict(sorted(selfmod.PRIOR.items()))},
             # pre-beta security pass: constants that bound what init, approved model actions, MCP keys and embedders may do
             "init": {"TARGETS": list(load("lucy_init.py").TARGETS), "JOBS": sorted(load("lucy_init.py").JOBS)},
             "MODEL_VERBS": list(load("lucy_actions.py").MODEL_VERBS),

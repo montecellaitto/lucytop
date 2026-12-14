@@ -5,7 +5,8 @@ PASS, FAIL or NOT BUILT with its evidence; the exit code is 1 when any check fai
 Applied changes (state.sqlite3, in the window):
 - versions rows (settings, prompts, files, the summary spec, shortcuts, selfmod:<name>; never a selfmod checkpoint)
   and memories created there each need a decided action (actions decided_at within soak.match_seconds, of a kind that
-  applies that change), or one of the owner's exceptions in EXCEPTIONS, with the journal row that shows it;
+  applies that change), or one of the owner's exceptions in EXCEPTIONS, with the journal row that shows it (a
+  self-tuned version, via tune: selfmod_tune, with its evidence, its decided action and its selfmod.explained event);
 - every action that ran (running, done, failed, unknown) was decided (decided_by and decided_at set).
 Freezes: no ui.freeze event (plane/freeze.py) in the window.
 Integrity: PRAGMA integrity_check on state.sqlite3, mind.sqlite3 and knowledge.sqlite3 (a file not made yet is skipped).
@@ -37,6 +38,9 @@ EXCEPTIONS = {
                   "Claude Code's permission prompt: the change's control journal row, not marked self-modification",
     "explicit_memory": "a memory on the owner's word (remember: the owner, or a voice on the owner's word; explicit)",
     "auto_memory": "an automatic memory (memory.auto, the owner's ruling: small or highly unique, soft, never acts)",
+    "selfmod_tune": "a self-tuned tunable (plan 46, the owner's ruling in 23): its selfmod:<name> version (via tune, op "
+                    "promote, a TUNABLES name) with its evidence, its decided action (optimizer, selfmod) and its "
+                    "explanation (a selfmod.explained event naming that version)",
 }
 
 
@@ -98,6 +102,13 @@ def _version(db, v, match):
     row = _control_row(db, at, 1.0)
     if not selfmod and row is not None and "(self-modification)" in (row["text"] or ""):
         selfmod = True
+    if selfmod and kind.startswith("selfmod:"):
+        try:
+            body = json.loads(v["body"] or "{}")
+        except (ValueError, TypeError):
+            body = {}
+        if isinstance(body, dict) and body.get("via") == "tune":
+            return _tuned(db, kind[len("selfmod:"):], v["version"], body, at, what, match)
     if selfmod:
         a = _action(db, at, SELF, match, by=("selfmod",))
         return (True, f"{what}: action #{a['id']} ({a['kind']}, selfmod)") if a else \
@@ -117,6 +128,27 @@ def _version(db, v, match):
     if row is not None:
         return True, f"{what}: exception owner_door (journal #{row['id']})"
     return False, f"{what}: no decided action, no journaled owner act"
+
+
+def _tuned(db, name, version, body, at, what, match):
+    """The selfmod_tune exception: a self-tuned version of a TUNABLES name, op promote, needs its evidence, its decided
+    ✓ action (optimizer, decided_by selfmod) and its explanation event."""
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    if name not in lucy_selfmod.TUNABLES or body.get("op") != "promote":
+        return False, f"{what}: self-tuned outside TUNABLES or not a promotion"
+    if not body.get("evidence"):
+        return False, f"{what}: self-tuned with no evidence"
+    if not _action(db, at, ("optimizer",), match, by=("selfmod",)):
+        return False, f"{what}: self-tuned with no decided action"
+    for e in db.execute("SELECT id, payload FROM events WHERE topic='selfmod.explained' AND at BETWEEN ? AND ? ORDER BY id",
+                        (at-1.0, at+1.0)):
+        try:
+            p = json.loads(e["payload"] or "{}")
+        except ValueError:
+            continue
+        if p.get("selfmod") == name and p.get("outcome") == "applied" and str(p.get("version")) == str(version):
+            return True, f"{what}: exception selfmod_tune (event #{e['id']})"
+    return False, f"{what}: self-tuned with no explanation"
 
 
 def _memory(db, m, match):
@@ -141,7 +173,7 @@ def check_changes(ctx):
     if db is None:
         return Result("changes", FAIL, ["state.sqlite3 is missing"])
     found = []
-    for v in db.execute("SELECT kind, created, metrics FROM versions WHERE created>=? AND kind<>? ORDER BY created",
+    for v in db.execute("SELECT kind, version, created, metrics, body FROM versions WHERE created>=? AND kind<>? ORDER BY created",
                         (since, CHECKPOINT)):
         found.append(_version(db, v, match))
     for m in db.execute("SELECT id, created, explicit, hints FROM memories WHERE created>=? ORDER BY created", (since,)):

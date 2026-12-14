@@ -1,0 +1,584 @@
+"""How well the mind works (plan 46 T1; design 45 §4, design 45a §2.3 and §3 #1): the signals the librarian's
+self-tuning reads, and the need-curve log it fits its decay models on. Read-only over the stores, except the two
+librarian-only tables below in mind.sqlite3 (written through the librarian's own mind connection). No model is ever
+called; every step is bounded (row caps, LIMITs, a fixed fit grid).
+
+- compute(now) -> {name: Signal}: each signal of NAMES (the existing measures of knowledge/trial.py plus the new ones of
+  45 §4) as {name, value, n, baseline, days, target, ok, reason}. value is over the last `signals.window_days`; n is
+  its sample count, and under `signals.min_samples` the value is None with reason NOT_ENOUGH (never a division by
+  zero). baseline is the mean of the daily values record() kept for the `signals.baseline_days` days before today,
+  None (reason NO_HISTORY) until that many days exist. target is (at least, at most) from config `signals.at_least.*`
+  and `signals.at_most.*`; a signal with neither (reuse, owner_corrections) is judged by its DIRECTION against its
+  baseline within `selfmod.rollback_margin`. ok is True, False, or None when it cannot be judged yet.
+- record(db, now): the librarian keeps today's values in `signal_days(day, name, value, n, at)`, pruned past
+  `signals.keep_days`.
+- The need-curve log (`need_curve(id, at, voice, ref, rank, age, uses, spacing, used)`): one row per top-3 item a voice
+  recalled, with the item's age since its last use (days), its prior uses and their mean spacing (days), read from the
+  log itself, and whether the voice's turn used it. log_recall() and note_used() only queue (no I/O, safe on the
+  recall socket's thread); flush(db) writes the queue on the librarian's mind connection and prunes the table to
+  `signals.need_curve.max_rows` rows and `signals.need_curve.keep_days` days.
+- fit(db) fits P(used) on the settled log rows with three need-odds models, logit P = a + f(age, uses, spacing):
+  exponential (f = ln Σ exp(-t_j/h)), power-law (FSRS retrievability, f = ln (1 + 19/81·t/(S·n))^-0.5) and ACT-R
+  base-level (f = ln Σ t_j^-d), one shape parameter on a fixed grid and the intercept by Newton, compared by
+  log-likelihood. Offline (a dream step) and bounded by `signals.need_curve.fit_rows`.
+- skip_sample(db, now): the week's sample of `signals.skip_sample` novelty-gate skips for the owner's false-skip audit
+  (stable within a week). The owner's verdicts live in state meta SKIP_AUDIT ({run id: true when a false skip}); the
+  false_skips signal reads them."""
+import collections
+import hashlib
+import json
+import math
+import re
+import time
+
+import lucytop.core.config as lucy_config
+import lucytop.plane.store as lucy_store
+
+DAY = 86400.0
+NOT_ENOUGH = "not enough data yet"
+NO_HISTORY = "not enough history yet"
+SKIP_AUDIT = "signals.skip_audit"   # state meta: {task run id: true (a false skip) | false}, the owner's verdicts
+# +1 higher is better, -1 lower is better, 0 a band (its targets only). The first eight exist (knowledge/trial.py).
+DIRECTION = {"anticipation_hit": 1, "working_set_hit": 1, "reuse": 1, "near_duplicate_share": -1, "singleton_share": 0,
+             "owner_corrections": -1, "recall_p95_ms": -1, "tick_p95_ms": -1,
+             "recall_usefulness": 1, "resurrection": -1, "gist_adoption": 1, "hypothesis_calibration": -1,
+             "established_contradictions": -1, "false_skips": -1, "focus_flicker": -1}
+NAMES = tuple(DIRECTION)
+RATES = ("anticipation_hit", "working_set_hit", "reuse", "near_duplicate_share", "singleton_share", "recall_usefulness",
+         "resurrection", "gist_adoption", "hypothesis_calibration", "established_contradictions", "false_skips")
+MODELS = ("exponential", "power", "actr")
+QUEUE_MAX = 2000    # queued recalls and uses between flushes (the oldest drop first)
+TRACES = 50         # past uses one row's model strength sums at most
+T_MIN = 0.01        # days: the youngest trace age a model sees (t^-d stays finite)
+BINS = 5            # confidence bins of the hypothesis calibration
+SCAN = 5000         # rows one signal query reads at most
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS need_curve(id INTEGER PRIMARY KEY, at REAL, voice TEXT, ref TEXT, rank INTEGER, age REAL,
+  uses INTEGER, spacing REAL, used INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS need_curve_ref ON need_curve(ref, used, at);
+CREATE INDEX IF NOT EXISTS need_curve_at ON need_curve(at);
+CREATE TABLE IF NOT EXISTS signal_days(day TEXT, name TEXT, value REAL, n INTEGER, at REAL, PRIMARY KEY(day, name));
+"""
+_queue = collections.deque(maxlen=QUEUE_MAX)   # ("recall"|"used", voice, items, at); deque appends are thread-safe
+TICKS = collections.deque(maxlen=1000)         # (at, ms) of the mind loop's ticks (note_tick)
+
+
+def setting(key):
+    return lucy_config.get("signals."+key)
+
+
+def _mask(text):
+    return lucy_store.mask_text(str(text))[0]
+
+
+def _voices():
+    import lucytop.knowledge.mind as lucy_mind
+    return lucy_mind.VOICES
+
+
+def ensure(db):
+    """The two tables, on a writable mind.sqlite3 connection (the librarian's)."""
+    db.executescript(SCHEMA)
+
+
+def _has(db, table):
+    return db is not None and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+
+
+# -- the need-curve log ---------------------------------------------------------------------------------------------
+
+def log_recall(agent, hits, now=None, db=None):
+    """A recall's top-3 (signals.need_curve.top) hits for a voice, queued (other agents are not turns of a voice);
+    with db, flushed at once. The call site: knowledge/recall.py answer(), beside on_recall."""
+    if agent not in _voices() or not isinstance(hits, (list, tuple)):
+        return
+    top = [(rank, _mask(h["id"]), float(h.get("at") or 0)) for rank, h in
+           enumerate([h for h in hits if isinstance(h, dict) and isinstance(h.get("id"), str)][:int(setting("need_curve.top"))])]
+    if top:
+        _queue.append(("recall", agent, top, time.time() if now is None else float(now)))
+    if db is not None:
+        flush(db, now)
+
+
+def note_used(voice, refs, now=None, db=None):
+    """What a voice's turn used (as Mind.mark_used gets it), queued; with db, flushed at once."""
+    if voice in _voices():
+        refs = [_mask(r) for r in refs if isinstance(r, str)][:QUEUE_MAX]
+        if refs:
+            _queue.append(("used", voice, refs, time.time() if now is None else float(now)))
+    if db is not None:
+        flush(db, now)
+
+
+def note_tick(ms, now=None):
+    """One mind tick's duration (the tick_p95_ms guard)."""
+    TICKS.append((time.time() if now is None else float(now), float(ms)))
+
+
+def _history(db, ref, before):
+    """(uses, last use, mean spacing in days) of a ref from its earlier used rows (newest TRACES)."""
+    ats = [r[0] for r in db.execute("SELECT at FROM need_curve WHERE ref=? AND used=1 AND at<? ORDER BY at DESC LIMIT ?",
+                                    (ref, before, TRACES))]
+    spacing = (ats[0]-ats[-1])/(len(ats)-1)/DAY if len(ats) > 1 else None
+    return len(ats), (ats[0] if ats else None), spacing
+
+
+def flush(db, now=None):
+    """Write the queued recalls and uses (oldest first) on the librarian's mind connection, then prune. Rows written."""
+    ensure(db)
+    window, wrote = float(setting("need_curve.used_window_seconds")), 0
+    with db:
+        while _queue:
+            kind, voice, items, at = _queue.popleft()
+            if kind == "used":
+                for ref in items:
+                    db.execute("UPDATE need_curve SET used=1 WHERE voice=? AND ref=? AND used=0 AND at>=? AND at<=?",
+                               (voice, ref, at-window, at))
+                continue
+            for rank, ref, hit_at in items:
+                uses, last, spacing = _history(db, ref, at)
+                last = max(x for x in (last, hit_at, 0.0) if x is not None) or at
+                db.execute("INSERT INTO need_curve(at, voice, ref, rank, age, uses, spacing, used) VALUES(?,?,?,?,?,?,?,0)",
+                           (at, voice, ref, rank, max(0.0, at-last)/DAY, uses, spacing))
+                wrote += 1
+        prune(db, now)
+    return wrote
+
+
+def prune(db, now=None):
+    """The log kept to its newest signals.need_curve.max_rows rows and keep_days days, the daily values to keep_days."""
+    now = time.time() if now is None else float(now)
+    db.execute("DELETE FROM need_curve WHERE at<?", (now-float(setting("need_curve.keep_days"))*DAY,))
+    db.execute("DELETE FROM need_curve WHERE id<=(SELECT id FROM need_curve ORDER BY id DESC LIMIT 1 OFFSET ?)",
+               (int(setting("need_curve.max_rows")),))
+    db.execute("DELETE FROM signal_days WHERE at<?", (now-float(setting("keep_days"))*DAY,))
+
+
+def _settled(now):
+    return now-float(setting("need_curve.used_window_seconds"))
+
+
+# -- the fit --------------------------------------------------------------------------------------------------------
+
+def _traces(np, rows):
+    """(N, TRACES) trace ages in days (nan past a row's uses) and the use counts: n = max(1, uses) traces at
+    age + j·spacing."""
+    out, counts = np.full((len(rows), TRACES), np.nan), np.zeros(len(rows))
+    for i, (age, uses, spacing, _) in enumerate(rows):
+        n = min(TRACES, max(1, int(uses or 0)))
+        out[i, :n] = np.maximum(T_MIN, float(age or 0)+np.arange(n)*float(spacing or 0))
+        counts[i] = n
+    return out, counts
+
+
+def _intercept(np, f, y):
+    """The intercept a maximising Σ y(a+f) - ln(1+e^(a+f)) (Newton), and that log-likelihood."""
+    a = math.log(max(y.mean(), 1e-6)/max(1-y.mean(), 1e-6))-float(np.mean(f))
+    for _ in range(25):
+        p = 1/(1+np.exp(-np.clip(a+f, -40, 40)))
+        h = float(np.sum(p*(1-p)))
+        if h <= 1e-12:
+            break
+        step = float(np.sum(y-p))/h
+        a += max(-5.0, min(5.0, step))
+        if abs(step) < 1e-9:
+            break
+    z = np.clip(a+f, -40, 40)
+    return a, float(np.sum(y*z-np.logaddexp(0, z)))
+
+
+def _grids(np):
+    return {"exponential": ("h_days", np.geomspace(0.05, 365, 120)), "power": ("s_days", np.geomspace(0.05, 365, 120)),
+            "actr": ("d", np.round(np.arange(0.05, 1.501, 0.01), 2))}
+
+
+def _feature(np, model, x, t, counts):
+    if model == "actr":
+        return np.log(np.nansum(t**-x, axis=1))
+    if model == "exponential":
+        m = np.nan_to_num(-t/x, nan=-np.inf)
+        top = m.max(axis=1)
+        return top+np.log(np.sum(np.exp(m-top[:, None]), axis=1))
+    return -0.5*np.log1p((19/81)*t[:, 0]/(x*counts))
+
+
+def fit(db=None, now=None, rows=None, halt=None):
+    """The need-curve fit (see the module doc): {"n", "models": {model: {"param", "value", "intercept", "loglik"}},
+    "best"}, or {"n", "reason": NOT_ENOUGH} under signals.min_samples settled rows or without both used and unused
+    rows. rows: [(age, uses, spacing, used)] instead of the log. halt() is checked between grid points."""
+    import numpy as np
+    now = time.time() if now is None else float(now)
+    if rows is None:
+        rows = [] if not _has(db, "need_curve") else db.execute(
+            "SELECT age, uses, spacing, used FROM need_curve WHERE at<=? ORDER BY id DESC LIMIT ?",
+            (_settled(now), int(setting("need_curve.fit_rows")))).fetchall()
+    rows = list(rows)[:int(setting("need_curve.fit_rows"))]
+    y = np.array([float(bool(r[3])) for r in rows])
+    if len(rows) < int(setting("min_samples")) or y.min() == y.max():
+        return {"n": len(rows), "reason": NOT_ENOUGH}
+    t, counts = _traces(np, rows)
+    out = {"n": len(rows), "models": {}}
+    for model, (param, grid) in _grids(np).items():
+        best = None
+        for x in grid:
+            if halt is not None and halt():
+                return {"n": len(rows), "reason": "stopped"}
+            a, ll = _intercept(np, _feature(np, model, float(x), t, counts), y)
+            if best is None or ll > best[2]:
+                best = (float(x), a, ll)
+        out["models"][model] = {"param": param, "value": round(best[0], 4), "intercept": round(best[1], 4),
+                                "loglik": round(best[2], 3)}
+    out["best"] = max(out["models"], key=lambda m: out["models"][m]["loglik"])
+    return out
+
+
+# -- the signals ----------------------------------------------------------------------------------------------------
+
+def _share(a, b):
+    return None if not b else round(a/b, 4)
+
+
+def _pct(values, q):
+    values = sorted(values)
+    return round(values[min(len(values)-1, max(0, int(math.ceil(q*len(values)))-1))], 3) if values else None
+
+
+def _existing(state, mind_db, since, now):
+    """{name: (value, n)} of the measures knowledge/trial.py already computes, with their sample counts."""
+    import lucytop.knowledge.mind as lucy_mind
+    import lucytop.knowledge.trial as lucy_trial
+    mind = lucy_mind.Mind(db=mind_db, state=state, clock=lambda: now) if mind_db is not None else None
+    got = lucy_trial.measures(since, now, state, mind) if mind is not None else lucy_trial.measures(since, now, state, _NoMind())
+    active = state.execute("SELECT COUNT(*) FROM memories WHERE status='active'").fetchone()[0]
+    made = 0
+    ws = 0
+    if mind is not None:
+        for v in lucy_mind.VOICES:
+            row = mind_db.execute("SELECT value FROM meta WHERE key=?", (f"anticipated.{v}",)).fetchone()
+            made += int((json.loads(row[0]) if row else {}).get("made", 0))
+            ws += sum(n["id"].startswith("memory:") for n in mind.working_set(v, now=now))
+    decided = state.execute(
+        "SELECT (SELECT COUNT(*) FROM actions WHERE kind='memory' AND state IN ('approved','rejected','done') AND "
+        "decided_at>=?) + (SELECT COUNT(*) FROM journal WHERE at>=? AND (text LIKE 'forgot %' OR text LIKE 'owner forgot %'))",
+        (since, since)).fetchone()[0]
+    import lucytop.knowledge.recall as lucy_recall
+    recalls = sum(1 for at, _ in list(lucy_recall.LATENCIES) if since <= at <= now)
+    ticks = [ms for at, ms in list(TICKS) if since <= at <= now]
+    return {"anticipation_hit": (got.get("anticipation_hit"), made), "working_set_hit": (got.get("working_set_hit"), ws),
+            "reuse": (got.get("reuse"), active), "near_duplicate_share": (got.get("near_duplicate_share"), active),
+            "singleton_share": (got.get("singleton_share"), active),
+            "owner_corrections": (got.get("owner_corrections"), decided),
+            "recall_p95_ms": (got.get("recall_p95_ms"), recalls), "tick_p95_ms": (_pct(ticks, .95), len(ticks))}
+
+
+class _NoMind:
+    """No mind.sqlite3 yet: the mind's measures have no data (trial.measures never creates the file through this)."""
+    def anticipation_rate(self):
+        return None
+
+    def working_set(self, voice, now=None):
+        return []
+
+
+def _usefulness(mind_db, since, now):
+    if not _has(mind_db, "need_curve"):
+        return None, 0
+    n, used = mind_db.execute("SELECT COUNT(*), COALESCE(SUM(used), 0) FROM need_curve WHERE at>=? AND at<=?",
+                              (since, _settled(now))).fetchone()
+    return _share(used, n), n
+
+
+def _used_refs(mind_db, refs, until=None):
+    """The refs among these with a used need-curve row (before until)."""
+    if not refs or not _has(mind_db, "need_curve"):
+        return set()
+    refs = list(refs)[:SCAN]
+    sql = f"SELECT DISTINCT ref FROM need_curve WHERE used=1 AND ref IN ({','.join('?'*len(refs))})"
+    return {r[0] for r in mind_db.execute(sql+(" AND at<=?" if until else ""), refs+([until] if until else []))}
+
+
+def _norm(text):
+    return re.sub(r"\s+", " ", str(text or "")).strip().casefold()
+
+
+def _resurrection(state, mind_db, since, now, similar):
+    """Archived memories last used within signals.resurrection_days before the window that came back: a used top-3
+    recall, an active memory created after with the same text, or (with similar(text, k) -> [(ref, cosine)]) one at
+    least signals.resurrection_similar alike."""
+    days = float(setting("resurrection_days"))*DAY
+    gone = state.execute("SELECT id, text, COALESCE(last_used, created, 0) FROM memories WHERE status='archived' AND "
+                         "COALESCE(last_used, created, 0)>=? ORDER BY 3 DESC LIMIT ?", (since-days, SCAN)).fetchall()
+    if not gone:
+        return None, 0
+    newer = state.execute("SELECT id, text, created FROM memories WHERE status='active' AND created>=? LIMIT ?",
+                          (min(r[2] for r in gone), SCAN)).fetchall()
+    texts, created = {}, {r[0]: float(r[2] or 0) for r in newer}
+    for r in newer:
+        texts.setdefault(_norm(r[1]), []).append(float(r[2] or 0))
+    back = _used_refs(mind_db, ["memory:"+r[0] for r in gone])
+    cos, came = float(setting("resurrection_similar")), 0
+    for mid, text, last in gone:
+        hit = "memory:"+mid in back or any(c > last for c in texts.get(_norm(text), ()))
+        if not hit and similar is not None:
+            try:
+                near = list(similar(text, 5))[:5]
+            except Exception:
+                near = []
+            hit = any(float(s) >= cos and created.get(str(r).removeprefix("memory:"), 0) > last for r, s in near)
+        came += hit
+    return _share(came, len(gone)), len(gone)
+
+
+def _gist(state, mind_db, since, now):
+    """Gist memories (a source starting with one of signals.gist_sources) created within signals.adoption_days: the
+    share recalled-and-used (a use, or a used need-curve row) within adoption_days of their creation."""
+    days = float(setting("adoption_days"))*DAY
+    prefixes = [str(p) for p in setting("gist_sources") or []]
+    if not prefixes:
+        return None, 0
+    likes = " OR ".join("sources LIKE ? ESCAPE '\\'" for _ in prefixes)
+    rows = state.execute(f"SELECT id, created, uses, last_used FROM memories WHERE created>=? AND ({likes}) LIMIT ?",
+                         (now-days, *('%"'+re.sub(r"([\\%_])", r"\\\1", p)+'%' for p in prefixes), SCAN)).fetchall()
+    if not rows:
+        return None, 0
+    back = _used_refs(mind_db, ["memory:"+r[0] for r in rows])
+    adopted = sum(1 for mid, created, uses, last in rows if "memory:"+mid in back or
+                  (int(uses or 0) > 0 and last is not None and float(last) <= float(created or 0)+days))
+    return _share(adopted, len(rows)), len(rows)
+
+
+def _calibration(mind_db, since, now):
+    """Over the newest resolved hypotheses (confirmed or contradicted): the bin-weighted mean of |mean confidence -
+    confirmed rate| over BINS confidence bins."""
+    if mind_db is None:
+        return None, 0
+    rows = mind_db.execute("SELECT confidence, status FROM edges WHERE status IN ('confirmed', 'contradicted') "
+                           "ORDER BY rowid DESC LIMIT ?", (int(setting("calibration_rows")),)).fetchall()
+    bins = {}
+    for conf, status in rows:
+        c = min(1.0, max(0.0, float(0.5 if conf is None else conf)))
+        bins.setdefault(min(BINS-1, int(c*BINS)), []).append((c, status == "confirmed"))
+    if not rows:
+        return None, 0
+    gap = sum(len(b)*abs(sum(c for c, _ in b)/len(b)-sum(ok for _, ok in b)/len(b)) for b in bins.values())
+    return round(gap/len(rows), 4), len(rows)
+
+
+def _contradictions(state, since, now):
+    """Established active memories: the share contradicted (a contradicts link to one) within contradiction_days."""
+    ids = [r[0] for r in state.execute("SELECT id FROM memories WHERE status='active' AND maturity='established' LIMIT ?",
+                                       (SCAN,))]
+    if not ids:
+        return None, 0
+    hit = state.execute(f"SELECT COUNT(DISTINCT dst) FROM memory_links WHERE kind='contradicts' AND at>=? AND "
+                        f"dst IN ({','.join('?'*len(ids))})",
+                        (now-float(setting("contradiction_days"))*DAY, *ids)).fetchone()[0]
+    return _share(hit, len(ids)), len(ids)
+
+
+def _audit(state):
+    row = state.execute("SELECT value FROM meta WHERE key=?", (SKIP_AUDIT,)).fetchone()
+    try:
+        got = json.loads(row[0]) if row else {}
+    except ValueError:
+        got = {}
+    return got if isinstance(got, dict) else {}
+
+
+def _false_skips(state, since, now):
+    """The owner's audited skips (SKIP_AUDIT) among the gate's skips since the window began a week back: the share
+    that were false skips."""
+    audit = _audit(state)
+    if not audit:
+        return None, 0
+    ids = list(audit)[:SCAN]
+    have = {r[0] for r in state.execute(f"SELECT id FROM tasks WHERE created>=? AND id IN ({','.join('?'*len(ids))})",
+                                        (min(since, now-7*DAY), *ids))}
+    verdicts = [bool(audit[i]) for i in ids if i in have]
+    return _share(sum(verdicts), len(verdicts)), len(verdicts)
+
+
+def _flicker(state, since, now):
+    """A→B→A focus changes of one voice within two ticks (mind.tick_seconds), per hour of the window; n is the focus
+    changes seen (events of signals.focus_topics with payload {voice, focus})."""
+    topics = [str(t) for t in setting("focus_topics") or []]
+    if not topics:
+        return None, 0
+    rows = state.execute(f"SELECT at, payload FROM events WHERE at>=? AND at<=? AND topic IN ({','.join('?'*len(topics))}) "
+                         f"ORDER BY at, id LIMIT ?", (since, now, *topics, SCAN)).fetchall()
+    seq = {}
+    for at, payload in rows:
+        try:
+            p = json.loads(payload) if payload else {}
+        except ValueError:
+            continue
+        if isinstance(p, dict) and p.get("focus") is not None:
+            seq.setdefault(str(p.get("voice")), []).append((float(at), str(p["focus"])))
+    n = sum(len(s) for s in seq.values())
+    span = 2*float(lucy_config.get("mind.tick_seconds"))
+    flicks = sum(1 for s in seq.values() for i in range(2, len(s))
+                 if s[i][1] == s[i-2][1] != s[i-1][1] and s[i][0]-s[i-2][0] <= span)
+    return round(flicks/max(1e-9, (now-since)/3600), 4), n
+
+
+def targets(name):
+    """(at least, at most) of a signal from config (None for none)."""
+    lo, hi = (setting("at_least") or {}).get(name), (setting("at_most") or {}).get(name)
+    return (None if lo is None else float(lo)), (None if hi is None else float(hi))
+
+
+def worse(name, base, value):
+    """How much worse value is than base in the signal's direction (rates: the absolute change; others relative to
+    base); 0 when not worse or not comparable."""
+    sign = DIRECTION.get(name, 0)
+    if base is None or value is None or not sign:
+        return 0.0
+    gap = (base-value) if sign > 0 else (value-base)
+    if name not in RATES:
+        gap = gap/max(abs(float(base)), 1.0)
+    return max(0.0, round(float(gap), 4))
+
+
+def _ok(name, value, base):
+    if value is None:
+        return None
+    lo, hi = targets(name)
+    if lo is None and hi is None:
+        return None if base is None else worse(name, base, value) <= float(lucy_config.get("selfmod.rollback_margin"))
+    return (lo is None or value >= lo) and (hi is None or value <= hi)
+
+
+def _day(at):
+    return time.strftime("%Y-%m-%d", time.localtime(at))
+
+
+def baseline(mind_db, name, now=None):
+    """(mean of the recorded daily values of the signals.baseline_days days before today, days found); the mean is None
+    until that many days exist."""
+    now = time.time() if now is None else float(now)
+    want = int(setting("baseline_days"))
+    if not _has(mind_db, "signal_days"):
+        return None, 0
+    days = {_day(now-i*DAY) for i in range(1, want+1)}
+    vals = [r[0] for r in mind_db.execute(f"SELECT value FROM signal_days WHERE name=? AND value IS NOT NULL AND "
+                                          f"day IN ({','.join('?'*len(days))})", (name, *sorted(days)))]
+    return (round(sum(vals)/len(vals), 4) if len(vals) >= want else None), len(vals)
+
+
+def compute(now=None, state=None, mind_db=None, similar=None, names=NAMES) -> dict:
+    """{name: {name, value, n, baseline, days, target, ok, reason}} (see the module doc). state: a state.sqlite3
+    connection (else one is opened); mind_db: a mind.sqlite3 connection (else a read-only one, or none yet)."""
+    if state is None:
+        with lucy_store.connect() as own:
+            return compute(now, own, mind_db, similar, names)
+    own = None
+    if mind_db is None:
+        import lucytop.knowledge.mind as lucy_mind
+        mind_db = own = lucy_mind.read_only()
+    try:
+        return _compute(time.time() if now is None else float(now), state, mind_db, similar, names)
+    finally:
+        if own is not None:
+            own.close()
+
+
+def _compute(now, state, mind_db, similar, names):
+    since = now-float(setting("window_days"))*DAY
+    raw = _existing(state, mind_db, since, now) if set(names) & set(NAMES[:8]) else {}
+    new = {"recall_usefulness": lambda: _usefulness(mind_db, since, now),
+           "resurrection": lambda: _resurrection(state, mind_db, since, now, similar),
+           "gist_adoption": lambda: _gist(state, mind_db, since, now),
+           "hypothesis_calibration": lambda: _calibration(mind_db, since, now),
+           "established_contradictions": lambda: _contradictions(state, since, now),
+           "false_skips": lambda: _false_skips(state, since, now),
+           "focus_flicker": lambda: _flicker(state, since, now)}
+    least, out = int(setting("min_samples")), {}
+    for name in names:
+        value, n = raw[name] if name in raw else new[name]()
+        reason = None
+        if value is None or n < least:
+            value, reason = None, NOT_ENOUGH
+        base, days = baseline(mind_db, name, now)
+        if reason is None and base is None:
+            reason = NO_HISTORY
+        out[name] = {"name": name, "value": value, "n": int(n), "baseline": base, "days": days,
+                     "target": targets(name), "ok": _ok(name, value, base), "reason": reason}
+    return out
+
+
+def _count(db, sql, args):
+    if db is None:
+        return 0
+    return db.execute(f"SELECT COUNT(*) FROM (SELECT {sql} LIMIT {SCAN})", args).fetchone()[0]
+
+
+# The rows that are new evidence for a signal, each with its own timestamp in [since, now] (self-tuning's pacing).
+# compute()'s n is not that: several of its counts are running totals or the whole store. A signal with no timestamped
+# source of its own takes its nearest one; one without any counts 0 (never more than it saw).
+SAMPLES = {
+    # turns: one recall logs up to signals.need_curve.top rows at one time, so a turn is a distinct at (settled)
+    **{n: ("mind", "DISTINCT at FROM need_curve WHERE at>=? AND at<=?", "settled")
+       for n in ("anticipation_hit", "working_set_hit")},
+    "recall_usefulness": ("mind", "1 FROM need_curve WHERE at>=? AND at<=?", "settled"),      # recalled top items
+    "near_duplicate_share": ("state", "1 FROM memories WHERE created>=? AND created<=?", "now"),   # new candidates
+    "singleton_share": ("state", "1 FROM memories WHERE created>=? AND created<=?", "now"),
+    # memories used since, after their creation (a new memory's last_used is its created: not a use)
+    "reuse": ("state", "1 FROM memories WHERE last_used>=? AND last_used<=? AND last_used>created", "now"),
+    "resurrection": ("state", "1 FROM memories WHERE status='archived' AND COALESCE(last_used, created, 0)>=? AND "
+                              "COALESCE(last_used, created, 0)<=?", "now"),               # archived after use since
+    "established_contradictions": ("state", "1 FROM memory_links WHERE kind='contradicts' AND at>=? AND at<=?", "now"),
+}
+
+
+def samples(names, since, now=None, state=None, mind_db=None) -> dict:
+    """{name: rows of new evidence for the signal taken in [since, now]} (SAMPLES; tick_p95_ms: this process's ticks;
+    any other signal 0), each count bounded by SCAN. state / mind_db as compute()."""
+    now = time.time() if now is None else float(now)
+    if state is None:
+        with lucy_store.connect() as own:
+            return samples(names, since, now, own, mind_db)
+    own = None
+    if mind_db is None:
+        import lucytop.knowledge.mind as lucy_mind
+        mind_db = own = lucy_mind.read_only()
+    try:
+        out = {}
+        for name in names:
+            if name == "tick_p95_ms":
+                out[name] = min(SCAN, sum(1 for at, _ in list(TICKS) if since <= at <= now))
+                continue
+            where, sql, until = SAMPLES.get(name, (None, None, None))
+            db = state if where == "state" else mind_db if _has(mind_db, "need_curve") else None
+            out[name] = _count(db, sql, (since, _settled(now) if until == "settled" else now)) if sql else 0
+        return out
+    finally:
+        if own is not None:
+            own.close()
+
+
+def record(db, now=None, values=None, similar=None, state=None):
+    """The librarian keeps today's value of each signal (values: compute()'s, else computed now) in signal_days."""
+    now = time.time() if now is None else float(now)
+    ensure(db)
+    values = values if values is not None else compute(now, state=state, mind_db=db, similar=similar)
+    with db:
+        db.executemany("INSERT OR REPLACE INTO signal_days(day, name, value, n, at) VALUES(?,?,?,?,?)",
+                       [(_day(now), s["name"], s["value"], s["n"], now) for s in values.values()])
+        prune(db, now)
+    return values
+
+
+# -- the false-skip audit -------------------------------------------------------------------------------------------
+
+def skip_sample(db, now=None, n=None):
+    """The week's sample (stable within a week) of at most signals.skip_sample runs the novelty gate skipped in the
+    last 7 days: [{id, name, created, input (masked, cut), verdict (the owner's, or None)}], oldest first."""
+    import lucytop.plane.tasks as lucy_tasks
+    now = time.time() if now is None else float(now)
+    n = int(setting("skip_sample") if n is None else n)
+    week, audit = int(now//(7*DAY)), _audit(db)
+    rows = db.execute("SELECT id, name, created, input FROM tasks WHERE state='skipped' AND error=? AND created>=? "
+                      "AND created<=? ORDER BY created DESC LIMIT ?", (lucy_tasks.GATE_ERROR, now-7*DAY, now, SCAN)).fetchall()
+    pick = sorted(rows, key=lambda r: hashlib.sha256(f"{week}:{r[0]}".encode()).hexdigest())[:max(0, n)]
+    return [{"id": r[0], "name": r[1], "created": r[2], "input": _mask(r[3] or "")[:300],
+             "verdict": audit.get(r[0])} for r in sorted(pick, key=lambda r: (r[2] or 0, r[0]))]
