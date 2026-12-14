@@ -47,7 +47,8 @@ def file_names():
 
 
 def entries():
-    """Every leaf of every config file: {key, file, path, default, yours, effective, editable, desc, apply}.
+    """Every leaf of every config file: {key, file, path, default, yours, effective, editable, desc, apply}, plus the
+    schema's type, min, max and choices when it gives them.
     A strmap setting (a mapping replaced whole) is one row."""
     mine = lucy_config.overrides()
     rows = []
@@ -60,7 +61,8 @@ def entries():
             yours = _lookup(mine.get(name, {}), dotted) if entry else None
             rows.append({"key": key, "file": name, "path": dotted, "default": default, "yours": yours,
                          "effective": _lookup(effective, dotted), "editable": entry is not None,
-                         "desc": entry["desc"] if entry else "", "apply": entry["apply"] if entry else ""})
+                         "desc": entry["desc"] if entry else "", "apply": entry["apply"] if entry else "",
+                         **{f: entry[f] for f in ("type", "min", "max", "choices") if entry and f in entry}})
     return rows
 
 
