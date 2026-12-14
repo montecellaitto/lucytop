@@ -8,6 +8,8 @@ import shutil
 import sys
 
 MINIMUM = (3, 11)
+# Re-execs run the script with -P (3.11+, as every target here is): the script's folder, the checkout, is not put first
+# on sys.path, so a stray file there (json.py) can't shadow the stdlib; lucytop.py puts src/ on sys.path itself.
 VERSIONS = ("python3.14", "python3.13", "python3.12", "python3.11")
 # On PATH first, then the usual install folders, for launches with a minimal PATH.
 CANDIDATES = VERSIONS + tuple(f"{folder}/{name}" for folder in ("/opt/homebrew/bin", "/usr/local/bin")
@@ -173,7 +175,7 @@ def ensure(script=None):
             and usable(probe(venv_python(venv))):
         os.environ[GUARD] = "1"
         target = os.path.realpath(script or sys.argv[0])
-        os.execv(venv_python(venv), [venv_python(venv), target, *sys.argv[1:]])
+        os.execv(venv_python(venv), [venv_python(venv), "-P", target, *sys.argv[1:]])   # -P: safe path (note at MINIMUM)
     if sys.version_info[:2] >= MINIMUM and has_modules():
         os.environ.pop(GUARD, None)
         return
@@ -188,4 +190,4 @@ def ensure(script=None):
                          "Run ./install.sh from the checkout (it never uses sudo), or set LUCY_PYTHON to a suitable Python.")
     os.environ[GUARD] = "1"
     target = os.path.realpath(script or sys.argv[0])
-    os.execv(python, [python, target, *sys.argv[1:]])
+    os.execv(python, [python, "-P", target, *sys.argv[1:]])

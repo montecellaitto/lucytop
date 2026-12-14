@@ -184,6 +184,74 @@
   "--permission-mode",
   "default"
  ],
+ "voice_shell_ask": [
+  "Bash(tmux *)",
+  "Bash(/*/tmux *)",
+  "Bash(/*/tmux)",
+  "Bash(lucytop *)",
+  "Bash(/*/lucytop *)",
+  "Bash(/*/lucytop)",
+  "Bash(~/*/lucytop *)",
+  "Bash(~/*/lucytop)",
+  "Bash(*lucytop.py*)",
+  "Bash(lazy *)",
+  "Bash(/*/lazy *)",
+  "Bash(/*/lazy)",
+  "Bash(./lazy *)",
+  "Bash(./lazy)",
+  "Bash(~/*/lazy *)",
+  "Bash(~/*/lazy)",
+  "Bash(*venv/bin/python*)",
+  "Bash(*import lucytop*)",
+  "Bash(*-m lucytop*)",
+  "Bash(*PYTHON*)",
+  "Bash(*osascript*)",
+  "Bash(dangerouslyDisableSandbox:true)"
+ ],
+ "voice_protected": {
+  "whole_checkout": true,
+  "home": [
+   "~/.claude/",
+   "~/.claude.json",
+   "~/.local/bin/",
+   "~/.zshenv",
+   "~/.zshrc",
+   "~/.zprofile",
+   "~/.zlogin",
+   "~/.bashrc",
+   "~/.bash_profile",
+   "~/.profile",
+   "~/Library/LaunchAgents/",
+   "~/.gitconfig",
+   "~/.config/git/",
+   "~/.ssh/"
+  ]
+ },
+ "voice_sandbox": {
+  "strictAllowlist": true,
+  "strict": {
+   "enabled": true,
+   "failIfUnavailable": true,
+   "allowUnsandboxedCommands": false
+  },
+  "keys": {
+   "filesystem": [
+    "denyRead",
+    "denyWrite"
+   ],
+   "network": [
+    "allowedDomains",
+    "strictAllowlist"
+   ],
+   "top": [
+    "allowUnsandboxedCommands",
+    "enabled",
+    "failIfUnavailable",
+    "filesystem",
+    "network"
+   ]
+  }
+ },
  "luke_tools": [
   "approve",
   "brief",
