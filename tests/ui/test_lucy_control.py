@@ -893,7 +893,7 @@ def test_meta_lines_groups():
     assert [r[0] for r in rows if r[2] is None] == ["Open", "Recent"]
     assert rows[1][2] == 0 and "say more" in rows[1][0] and "drop me" in rows[3][0] and "rejected" in rows[3][0]
     empty = ctl.meta_lines({"open": [], "recent": [], "stale": {}}, 80)
-    assert [r[0] for r in empty] == ["Open", "  (nothing waiting on you)", "Recent", "  (none yet)"]
+    assert [(r[0].strip() != "", r[1]) for r in empty] == [(True, "head"), (True, "dim"), (True, "head"), (True, "dim")]
 
 
 def test_meta_refreshes_on_draft_events():

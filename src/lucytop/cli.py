@@ -295,18 +295,26 @@ def title(pane,text):
     main_call("set-option","-p","-t",pane,"@lucy_title",text)
 
 
-def home_geometry(width,height):
+def home_geometry(width,height,state="ready"):
     """(AI column width, Lazy rows) for a window this size: the column is ui.layout.ai_share of the width (at most 100
-    columns); below ui.layout.grid_min columns for the grid it narrows first, down to ui.layout.ai_min. Lazy takes
-    ui.layout.lazy_rows_share of the height under the grid; when the grid would get fewer than grid_min_rows, Lazy's
-    height gives way next, down to lazy_min_rows."""
+    columns); below ui.layout.grid_min columns for the grid it narrows first, down to ui.layout.ai_min. Lazy is one
+    compact pane of ui.layout.lazy_rows under the grid, grown to lazy_rows_share of the height while its state (the
+    session option @lucy_lazy_state) is answering, review or reply (always that share with ui.lazy.companions on);
+    when the grid would get fewer than grid_min_rows, Lazy's height gives way next, down to lazy_min_rows."""
+    import lucytop.lazy.header as lazy_header
     import lucytop.ui.column as lucy_column
     lay=lucy_config.get("ui.layout")
     full=lucy_column.width(width)
     ai=max(min(full,int(lay["ai_min"])),min(full,width-int(lay["grid_min"])-1))
-    lazy=round(height*float(lay["lazy_rows_share"]))
-    lazy=max(int(lay["lazy_min_rows"]),min(lazy,height-int(lay["grid_min_rows"])-1))
-    return ai,max(1,min(lazy,height-3))
+    return ai,lazy_header.rows(height,state or "ready")
+
+
+def lazy_state():
+    """Lazy's state for the layout (lazy/header.STATES; the session option the Lazy pane sets), "ready" when unset."""
+    try:
+        return main_call("show-options","-qv","-t","main","@lucy_lazy_state") or "ready"
+    except RuntimeError:
+        return "ready"
 
 
 def control_geometry(width,height):
@@ -344,10 +352,12 @@ def voice_action(voice):
 def fkey_actions(home,lazy=""):
     """The tmux command each F-key runs (bound as root keys and used by the status bar's buttons)."""
     grid="select-window -t main:LucyTop ; "+shlex.join(["select-pane","-t",home])
-    out={"F2":grid,"F5":"select-window -t main:LucyTop ; "+shlex.join(["select-pane","-t",lazy or home]),"F8":control_action(),
+    focus_lazy="select-window -t main:LucyTop ; "+shlex.join(["select-pane","-t",lazy or home])
+    # F5 in Lazy itself zooms its pane to the whole window and back (B19; as ui.lazy.zoom_key does in the shell)
+    f5=shlex.join(["if-shell","-F","#{==:#{pane_id},"+lazy+"}",shlex.join(["resize-pane","-Z","-t",lazy]),focus_lazy]) if lazy else focus_lazy
+    out={"F2":grid,"F5":f5,"F8":control_action(),
          "F4":voice_action("lucy"),"F9":voice_action("luke"),
-         "F1":shlex.join(["if-shell","-F","#{@lucy_view}","send-keys F1",
-                          shlex.join(["display-popup","-E","-w","90%","-h","80%",shlex.join([sys.executable,LAUNCHER,"--keys-help"])])])}
+         "F1":shlex.join(["if-shell","-F","#{@lucy_view}","send-keys F1",help_popup(lazy)])}
     for key in FKEY_SENT:
         out[key]=grid+" ; "+shlex.join(["send-keys","-t",home,key])
     import lucytop.core.keys as lucy_keys
@@ -355,6 +365,13 @@ def fkey_actions(home,lazy=""):
     if mind and mind not in out:
         out[mind]=mind_action()
     return out
+
+
+def help_popup(lazy=""):
+    """F1 outside the views: a popup with the key grammar; in Lazy, Lazy's own keys first (B5, ui.lazy.help)."""
+    def popup(*scope):
+        return shlex.join(["display-popup","-E","-w","90%","-h","80%",shlex.join([sys.executable,LAUNCHER,"--keys-help",*scope])])
+    return shlex.join(["if-shell","-F","#{==:#{pane_id},"+lazy+"}",popup("lazy"),popup()]) if lazy else popup()
 
 
 TITLE_CLICK = "#{||:#{==:#{mouse_pane},#{@lucy_C}},#{==:#{mouse_pane},#{@lucy_ctl_claude}}}"   # the AI column's title
@@ -394,8 +411,9 @@ def mouse_actions():
 
 
 def add_lazy(width,height):
-    """Lazy under the grid, across the grid's width (its feed and header companions are its own)."""
-    _,lazy=home_geometry(width,height)
+    """Lazy under the grid, across the grid's width (its feed and header companions, when ui.lazy.companions is on,
+    are its own)."""
+    _,lazy=home_geometry(width,height,lazy_state())
     main_call("set-option","-t","main","history-limit","100000")
     pane = option("B")
     if not pane:
@@ -406,6 +424,9 @@ def add_lazy(width,height):
     elif main_call("display-message","-p","-t",pane,"#{pane_dead}")=="1":
         main_call("respawn-pane","-t",pane)
     title(pane,LAZY_TITLE)
+    import lucytop.lazy.header as lazy_header
+    if not lazy_header.companions():   # the one-line header on its border (a Lazy from an older layout gets it now)
+        main_call("set-option","-p","-t",pane,lazy_header.LIVE_TITLE,lazy_header.title(lazy_state()))
     return pane
 
 
@@ -833,7 +854,12 @@ def _window_size(window):
         return size.columns,size.lines
 
 
-BORDER_FORMAT=" #{?#{@lucy_column_title},#{@lucy_column_title},#{@lucy_title}} "   # ui/column.TITLE on a shown voice
+# A pane's border title (B4, B19): the shown voice's column title (ui/column.TITLE), else a live title (Lazy's one-line
+# header, lazy/header.LIVE_TITLE), else @lucy_title; cut to the pane's width with "…" so it never wraps or spills, and
+# it starts with the voice's (or pane's) name, so the name is what always stays. The border is tmux's, fixed at the
+# top of the pane: it never scrolls with the pane's output.
+BORDER_FORMAT=(" #{=/#{e|-:#{pane_width},5}/…:#{?#{@lucy_column_title},#{@lucy_column_title},"
+               "#{?#{@lucy_live_title},#{@lucy_live_title},#{@lucy_title}}}} ")
 
 
 def restore_main():
@@ -866,9 +892,15 @@ def restore_main():
         if current!=saved and key not in HOME_ALIASES:
             set_option(key,current)
         found[key]=current
+    import lucytop.lazy.header as lazy_header
+    keep=lazy_header.companions()
     for part in ("header","feed"):
         panel=found[part]
-        if panel and panes[panel][0]=="1":
+        if panel and not keep:   # ui.lazy.companions off: an older layout's banner and feed close (Lazy itself stays)
+            main_call("kill-pane","-t",panel)
+            main_call("set-option","-u","-t","main","@lucy_"+part)
+            found[part]=""
+        elif panel and panes[panel][0]=="1":
             if found["B"] and panes[found["B"]][0]=="0":
                 start=main_call("display-message","-p","-t",panel,"#{pane_start_command}") if part=="header" else ""
                 main_call("respawn-pane","-t",panel,*(upgrade_command(start) or ()))
@@ -976,7 +1008,7 @@ def header_height(width,room):
 def size_main(width,height,home,lazy,voice,feed="",header=""):
     """Only adjust existing splits: the AI column's width, the grid's height (Lazy's area is the rest), then Lazy's
     companions inside that area."""
-    ai,rows=home_geometry(width,height)
+    ai,rows=home_geometry(width,height,lazy_state())
     changes=[(voice,"-x",ai),(home,"-y",max(1,height-rows-1))]
     feed_rows=feed_height(rows) if feed else 0
     if feed:
@@ -1165,13 +1197,17 @@ def voice_key(voice,window):
     return 0
 
 
-def keys_help():
-    """--keys-help (F1 outside the views): the key grammar, then waits for Enter."""
+def keys_help(scope="views"):
+    """--keys-help [lazy] (F1 outside the views): the key grammar (in Lazy: Lazy's keys, ui.lazy.help, then the
+    F-keys), then waits for Enter."""
     import lucytop.core.keys as lucy_keys
     import lucytop.ui.help as lucy_help
     width=max(40,shutil.get_terminal_size().columns-2)
     notice=lucy_keys.notice()
-    lines=([notice,""] if notice else [])+[*lucy_help.lines("home",width),"",*lucy_help.lines("control",width)]
+    if scope=="lazy":
+        lines=["Lazy Terminal (F5)",*[str(t) for t in lucy_config.get("ui.lazy.help") or []],"",*lucy_help.lines("fkeys",width)]
+    else:
+        lines=([notice,""] if notice else [])+[*lucy_help.lines("home",width),"",*lucy_help.lines("control",width)]
     print("\n".join(lines))
     try:
         input("\nEnter closes this help.")
@@ -1773,7 +1809,7 @@ def cli_main():
     parser.add_argument("--mind-pane",choices=("mind","thoughts","bus"),help=argparse.SUPPRESS)
     parser.add_argument("--column-voice",choices=("lucy","luke","swap"),help=argparse.SUPPRESS)   # F4/F9, an AI title click (--voice is --mind/--thoughts')
     parser.add_argument("--window",default="",help=argparse.SUPPRESS)
-    parser.add_argument("--keys-help",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--keys-help",nargs="?",const="views",default=None,help=argparse.SUPPRESS)
     parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--main-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--workspace", action="store_true", help="Open the optional multi-window tmux workspace")
@@ -1869,7 +1905,7 @@ def cli_main():
         ensure_tmux_path()
         raise SystemExit(voice_key(args.column_voice,args.window))
     if args.keys_help:
-        raise SystemExit(keys_help())
+        raise SystemExit(keys_help(args.keys_help))
     if args.snapshot=="connections":
         import lucytop.jobs.connections as lucy_connections
         lucy_connections.snapshot(fresh=args.fresh)

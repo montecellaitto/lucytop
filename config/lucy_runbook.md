@@ -143,8 +143,9 @@ layout() to find it, restart_pane(key) for Home (the grid) or console.
 
 ### Layout looks wrong (panes squeezed, Lazy's banner or feed in the wrong column)
 fix_layout(). One call; it returns the new layout. Panes are moved, never restarted. Known cause: on a
-fresh start Lazy can create its banner and feed while F5 is being moved; LucyTop now rejoins them on
-start and on every resize, so this should be rare.
+fresh start Lazy can create its banner and feed while F5 is being moved (only with ui.lazy.companions on; off by
+default, a reattach closes them); LucyTop rejoins them on start and on every resize, so this should be rare. Lazy
+is one compact pane that grows while it answers or a draft waits (@lucy_lazy_state) and shrinks back after.
 
 ### Data looks stale ("stale 3m", "oldest reading ...") or the collector seems down
 1. The commander runs `python3 lucytop.py --collector status`: installed / loaded / alive / beat_age / disabled.

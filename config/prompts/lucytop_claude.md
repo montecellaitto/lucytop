@@ -70,7 +70,7 @@ brings that voice into the window's column (the other moves to the other window;
              Live stream), F6 returns to the grid. The old keys T, Rail and Logs name the grid too.
   C    (F4)  you, in an AI column
   B    (F5)  Lazy Terminal, under the grid: the commander's zsh with an AI helper that investigates with
-             read-only checks and drafts commands. Its Activity Feed (feed) and banner (header) sit with it.
+             read-only checks and drafts commands. One compact pane (its feed and header panes only when ui.lazy.companions is on).
   console (F8)  Lucy Control's console: sections by digit, 0 Decisions, 1 Running, 2 Activity, 3 AI,
              4 Models·GPU, 5 Context, 6 Knowledge, 7 Settings, 8 Plans; rows take the same keys everywhere (Enter
              open, e edit, = set, o on/off, g run, a approve, x reject, d diff, v versions, u undo, w window; the

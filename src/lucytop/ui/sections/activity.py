@@ -7,6 +7,7 @@ import lucytop.core.text as lucy_layout
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 import lucytop.ui.control as control
+import lucytop.ui.help as lucy_help
 import lucytop.ui.sources as sources
 
 
@@ -44,7 +45,7 @@ class Activity(sources.Base):
         out = [sources.pick("Config in motion: the newest settings, prompt, spec and draft changes (live) · Enter opens",
                             sel == CONFIG, w)]
         if not groups:
-            return out+[("  (no journal entries)", "dim")]
+            return out+[(lucy_help.empty("activity", "(no journal entries)"), "dim")]
         for key, items in groups:
             first = items[0]
             when = time.strftime("%H:%M:%S", time.localtime(first["at"]))
