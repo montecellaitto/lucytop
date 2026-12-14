@@ -38,13 +38,16 @@ def _counts(state, mind):
 
 
 @pytest.mark.parametrize("voice", ["lucy", "luke"])
-def test_empty_mind_speaks_from_config(voice, state, mind, monkeypatch):
+def test_empty_mind_speaks_from_config(voice, state, mind, monkeypatch, tmp_path):
     """Review Focus 1: an empty mind has every list empty and a focus that says what the voice does; the sentence and
     the header are the narratives' (a changed template changes them), never code. A personal narratives copy that
     lacks the newer sentences falls back to the shipped ones, never a blank."""
     got = lucy_attention.attention(voice, state=state, mind_db=mind.db)
     assert (got.in_mind, got.total, got.brought_back, got.ideas, got.concepts, got.set_aside) == ([], 0, [], [], [], [])
     assert [f["kind"] for f in got.focus] == ["empty"] and got.focus[0]["text"] and got.header
+    with monkeypatch.context() as m:   # no store at all yet: still the empty mind, never "unavailable"
+        m.setattr(store, "path", lambda: tmp_path/"none"/"state.sqlite3")
+        assert [f["kind"] for f in lucy_attention.attention(voice, mind_db=mind.db).focus] == ["empty"]
     shipped = yaml.safe_load((lucy_grammar.lucy_config.ROOT/lucy_grammar.NARRATIVES).read_text(encoding="utf-8"))
     shipped["sources"] = {k: v for k, v in shipped["sources"].items() if not k.startswith(("attention.", "context."))}
     lucy_grammar.personal_narratives().write_text(yaml.safe_dump(shipped, allow_unicode=True), encoding="utf-8")
@@ -114,6 +117,9 @@ def test_steering_and_listening(case, state, mind, settings):
         before = _counts(state, mind)
         got = lucy_attention.steer("lucy", case, "svc2", db=state, mind_db=mind.db)
         assert got["ref"] == "entity:svc:2"
+        plan = " ".join(r[3] for r in mind.db.execute("EXPLAIN QUERY PLAN SELECT id FROM nodes WHERE lower(label)=lower(?) "
+                                                      "ORDER BY last_seen DESC LIMIT 1", ("svc2",)))
+        assert "nodes_label" in plan   # the label lookup is indexed
         line = state.execute("SELECT source, text, refs FROM journal WHERE id=?", (got["journal"],)).fetchone()
         refs = json.loads(line[2])
         assert line[0] == "user" and line[1] == got["text"] and (refs["monologue"], refs["voice"], refs["from"]) == ("stream", "lucy", "owner")
@@ -136,6 +142,10 @@ def test_steering_and_listening(case, state, mind, settings):
         elif case == "keep":
             assert seen.in_mind[0]["id"] == "entity:svc:2" and seen.in_mind[0]["kept"]
             assert working.split("\n")[1].endswith("svc2")
+            settings(mind__working_set=2)   # the marks row is capped: the oldest keep drops
+            for item in ("svc0", "svc1"):
+                lucy_attention.steer("lucy", "keep", item, db=state, mind_db=mind.db)
+            assert [a["item"] for a in lucy_attention.marks(state, "lucy")["keep"]] == ["svc1", "svc0"]
         else:
             assert "entity:svc:2" not in [e["id"] for e in seen.in_mind] and seen.set_aside[0]["by"] == "owner"
             assert "svc2" not in working
@@ -166,9 +176,15 @@ def test_steering_and_listening(case, state, mind, settings):
         lucy_monologue.note("librarian", "librarian says c", db=state, writer="librarian", now=t-20)
         for i in range(4):   # Lucy talks a lot; the others' newest lines still make the tail
             lucy_monologue.note("lucy", "lucy says a" if i == 3 else f"lucy aside {i}", db=state, now=t-10+i)
+        lucy_attention.steer("lucy", "focus", "svc1", db=state, mind_db=mind.db)   # the owner's line is You's, not Lucy's
         context = lucy_monologue.build("luke", state=state, mind_db=mind.db)
         for voice, said in (("lucy", "lucy says a"), ("luke", "luke says b"), ("librarian", "librarian says c")):
             assert f"{lucy_attention.name(voice)}: {said}" in context
+        assert f"{lucy_monologue.speaker('owner')[0]}: " in context
+        lines, reserved = lucy_monologue._stream(state, "luke", t)   # a budget that holds only the reserved lines
+        room = len(f"x {lucy_monologue.FENCE}".encode())+1+sum(len(("> "+lines[i]).encode())+1 for i in reserved)
+        text, _ = lucy_monologue._fill("x", lines, room, reserved)
+        assert [l[2:] for l in text.split("\n")[1:]] == [lines[i] for i in sorted(reserved)] and len(reserved) == 3
     else:
         top, panes = state.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0], len(conftest.fake_calls("tmux"))
         lucy_monologue.note("luke", "nothing to do but think", db=state)

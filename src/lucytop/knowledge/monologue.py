@@ -245,7 +245,7 @@ def _floor(db):
 def _entries(db, where, args, limit):
     marks = ",".join(f"'{s}'" for s in STREAM_SOURCES)
     rows = db.execute(f"SELECT id, at, text, refs FROM journal WHERE id>? AND source IN ({marks}) AND kind='finding' AND "
-                      f"json_extract(refs, '$.monologue') IS NOT NULL AND {where} ORDER BY at DESC, id DESC LIMIT ?",
+                      f"json_extract(refs, '$.monologue') IS NOT NULL AND {where} ORDER BY id DESC LIMIT ?",
                       (_floor(db), *args, int(limit))).fetchall()
     out = []
     for id, at, text, refs in rows:
@@ -266,7 +266,7 @@ def _closed(entry, now):
 
 
 def open_focus(db, voice, now=None):
-    """(task, entries oldest first) of the voice's newest open focus, or None."""
+    """(task, entries oldest first) of the voice's newest open focus, or None (newest first by id, within _floor)."""
     now = time.time() if now is None else now
     rows = _entries(db, "json_extract(refs, '$.monologue')='focus' AND json_extract(refs, '$.voice')=?", (voice,), lucy_config.number("mind.focus_scan", FOCUS_SCAN))
     seen = set()
@@ -286,7 +286,7 @@ def closed_focus(db, since, now=None):
     [{voice, task, closed, text, last}], text being the whole focus to keep as experience."""
     now = time.time() if now is None else now
     idle = float(setting("focus_idle_hours"))*3600
-    rows = _entries(db, "json_extract(refs, '$.monologue')='focus' AND at>?", (float(since)-idle,), lucy_config.number("mind.focus_close_scan", 5000))
+    rows = _entries(db, "json_extract(refs, '$.monologue')='focus' AND +at>?", (float(since)-idle,), lucy_config.number("mind.focus_close_scan", 5000))
     newest = {}
     for e in rows:
         newest.setdefault((e.get("voice"), e.get("task")), e)
@@ -430,11 +430,17 @@ def used(voice, prompt, mind_db, now=None):
     return list(dict.fromkeys(hits))[:int(setting("max_inputs"))]
 
 
+def _said_by(e):
+    """Who spoke a stream entry: the owner or a task when it says so (from), else its voice or pane."""
+    return e.get("from") or (e.get("voice") if e.get("voice") in STREAMS else PANES.get(e.get("pane")))
+
+
 def _stream(db, voice, now):
-    """The recent tail of every stream (lucy, luke, librarian; owner: "always listening to the stream"), interleaved by
-    time, newest first, each line labelled with its speaker (ui.mind_chat.speakers: Lucy, Luke, Librarian, You for the
-    owner's steering); an unmigrated old shared entry counts by its writer; a task's note is one line with a pointer.
-    Plus one line on the other voice's open focus (task focus is as before streams)."""
+    """(lines, reserved) of the recent tail of every stream (lucy, luke, librarian; owner: "always listening to the
+    stream"), interleaved by time, newest first, each line labelled with its speaker (ui.mind_chat.speakers: Lucy, Luke,
+    Librarian, You for the owner's steering); an unmigrated old shared entry counts by its writer; a task's note is one
+    line with a pointer. Plus one line on the other voice's open focus (task focus is as before streams). reserved: the
+    indexes of each speaker's own newest mind.monologue_min_each lines, which _fill keeps within the budget first."""
     other = next(v for v in lucy_mind.VOICES if v != voice)
     out = []
     tail = _entries(db, "(json_extract(refs, '$.monologue')=? OR (json_extract(refs, '$.monologue')=? AND "
@@ -442,23 +448,28 @@ def _stream(db, voice, now):
                         "json_extract(refs, '$.pane') IS NOT NULL)))", (STREAM, SHARED), int(setting("monologue_tail")))
     least = lucy_config.number("mind.monologue_min_each", 3)   # each speaker's own newest lines are always among them
     for who in STREAMS:
-        if least > 0 and sum(e.get("voice") == who for e in tail) < least:
-            tail += [e for e in _entries(db, "json_extract(refs, '$.monologue')=? AND json_extract(refs, '$.voice')=?",
-                                         (STREAM, who), least) if e["id"] not in {x["id"] for x in tail}]
+        if least > 0 and sum(_said_by(e) == who for e in tail) < least:
+            tail += [e for e in _entries(db, "json_extract(refs, '$.monologue')=? AND json_extract(refs, '$.voice')=? AND "
+                                             "json_extract(refs, '$.from') IS NULL", (STREAM, who), least)
+                     if e["id"] not in {x["id"] for x in tail}]
     tail.sort(key=lambda e: (-e["at"], -e["id"]))
+    focus = open_focus(db, other, now)
+    if focus:
+        last = focus[1][-1]
+        out.append(f"{other} is focused on {clean(focus[0], lucy_config.number('mind.task_chars', TASK_CHARS), False)}: "
+                   f"{clean(last['text'].split(chr(10))[0], int(setting('line_chars')), False)} (see journal {last['id']})")
+    reserved, counts = set(), {}
     for e in tail:
+        who = _said_by(e)
+        if who in STREAMS and counts.get(who, 0) < least:
+            counts[who] = counts.get(who, 0)+1
+            reserved.add(len(out))
         if e.get("from") and e["from"] != "owner":   # a background task's note (the log summaries)
             out.append(f"{_stamp(e['at'])} {e['from']}: {clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)} "
                        f"(see journal {e['id']})")
         else:
-            who = e.get("from") or (e.get("voice") if e.get("voice") in STREAMS else PANES.get(e.get("pane")))
             out.append(f"{_stamp(e['at'])} {speaker(who)[0]}: {clean(e['text'])}")
-    focus = open_focus(db, other, now)
-    if focus:
-        last = focus[1][-1]
-        out.insert(0, f"{other} is focused on {clean(focus[0], lucy_config.number('mind.task_chars', TASK_CHARS), False)}: "
-                      f"{clean(last['text'].split(chr(10))[0], int(setting('line_chars')), False)} (see journal {last['id']})")
-    return out
+    return out, reserved
 
 
 def _pending(db, voice, now):
@@ -493,26 +504,32 @@ def _pending(db, voice, now):
     return out
 
 
-def _fill(title, entries, room):
-    """(section text, bytes used) with as many whole entries as fit in room; the first is shortened rather than lost."""
+def _fill(title, entries, room, reserved=()):
+    """(section text, bytes used) with as many whole entries as fit in room, in their order; the reserved indexes are
+    taken first (each speaker's own newest stream lines), then the rest in order until one no longer fits; the first
+    entry taken is shortened rather than lost."""
     if not entries:
         return "", 0
     header = f"{title} {FENCE}"
-    used, kept = len(header.encode())+1, []
-    for i, entry in enumerate(entries):
+    used, kept = len(header.encode())+1, {}
+    order = [i for i in range(len(entries)) if i in reserved]+[i for i in range(len(entries)) if i not in reserved]
+    for i in order:
+        entry = entries[i]
         size = len(_quote(entry).encode())+1
         if used+size > room:
-            if i == 0 and room-used > 40:   # fit a shortened first entry
+            if not kept and room-used > 40:   # fit a shortened first entry
                 most = room-used-1-len("> ".encode())-len("…".encode())
                 entry = entry.replace("\n", " ").encode()[:most].decode("utf-8", "ignore")+"…"
-                kept.append(entry)
+                kept[i] = entry
                 used += len(_quote(entry).encode())+1
+            if i in reserved:
+                continue   # a reserved line too long for what is left: the next reserved ones may still fit
             break
-        kept.append(entry)
+        kept[i] = entry
         used += size
     if not kept:
         return "", 0
-    return header+"\n"+"\n".join(_quote(e) for e in kept), used
+    return header+"\n"+"\n".join(_quote(kept[i]) for i in sorted(kept)), used
 
 
 def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, previous=None) -> str:
@@ -543,14 +560,14 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
                  "focus": (f"Focus: {clean(focus[0], lucy_config.number('mind.task_chars', TASK_CHARS), False)}" if focus else "Focus",
                            asked+([f"{_stamp(e['at'])} {clean(e['text'])}" for e in focus[1]] if focus else [])),
                  "working": (f"Working memory of {voice}", [] if blind else _working(voice, mind_db, prompt, now, state, marks)),
-                 "monologue": (lucy_attention.words("context.streams", voice), _stream(state, voice, now)),
+                 "monologue": (lucy_attention.words("context.streams", voice), *_stream(state, voice, now)),
                  "anticipated": (f"Anticipated for {voice}", [line for _, _, line in _anticipated(voice, mind_db)])}
         shares = {k: max(0, int(setting(f"context_pct_{k}"))) for k in parts}
         total = sum(shares.values()) or 1
         done, slack = {}, 0
         for key in ("pending", "focus", "working", "monologue", "anticipated"):
             room = min(left, int((budget-len(top.encode())-1)*shares[key]/total)+slack)
-            text, size = _fill(*parts[key], room)
+            text, size = _fill(*parts[key][:2], room, *parts[key][2:])
             done[key] = text
             slack, left = room-size, left-size
         if blind:

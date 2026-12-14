@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS edges(src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT
   confidence REAL, valid_from REAL, valid_to REAL, created_by TEXT, rel TEXT, text TEXT, seen REAL, status TEXT,
   pinned INTEGER DEFAULT 0, roles TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS edges_open ON edges(src, dst, kind) WHERE valid_to IS NULL;
+CREATE INDEX IF NOT EXISTS nodes_label ON nodes(lower(label));
 CREATE INDEX IF NOT EXISTS edges_src ON edges(src, valid_to, weight);
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, valid_to, weight);
 CREATE INDEX IF NOT EXISTS edges_source ON edges(source, valid_to);

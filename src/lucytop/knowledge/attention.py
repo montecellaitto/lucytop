@@ -16,7 +16,7 @@
   is not the owner or the caller runs in a voice's pane). Each writes one "You" line into the voice's stream (journal
   source user, refs from owner) and one bus act `mind.steer` (source owner), and deletes nothing. They are
   attention-level marks (marks()), kept in the store's meta per voice in the same transaction (the bus acts stay the
-  record) and lasting until the owner changes them: the next assembly honours them (honour(): a let-go item is left out,
+  record; each list keeps the newest mind.working_set) and lasting until the owner changes them: the next assembly honours them (honour(): a let-go item is left out,
   a kept one comes first; keep is not a memory pin), and a focus reaches the voice in its next turn's context, never
   mid-turn (the hook reads marks when a turn starts). Marks that cannot be read fail closed: the turn's context has one
   notice line instead of its Working memory, and attention() says attention is unavailable."""
@@ -202,7 +202,7 @@ def _marked(current, act):
         return out
     mine, other = ("keep", "let_go") if act["verb"] == "keep" else ("let_go", "keep")
     out[other] = [a for a in out[other] if _key(a) != _key(act)]
-    out[mine] = [act]+[a for a in out[mine] if _key(a) != _key(act)]
+    out[mine] = ([act]+[a for a in out[mine] if _key(a) != _key(act)])[:int(lucy_config.get("mind.working_set"))]   # oldest dropped
     return out
 
 
@@ -236,13 +236,18 @@ def honour(mind, voice, items, mark=None):
 # -- attention ----------------------------------------------------------------------------------------------------------
 
 def _open(state, mind_db):
+    """(state, mind_db, absent): absent when there is no store at all yet (an empty mind, not an unreadable one); a
+    store that exists is opened, never created."""
+    absent = False
     if state is None:
+        absent = not lucy_store.path().exists()
         try:
-            state = lucy_store.open_db(create=False)
-            state.execute(f"PRAGMA busy_timeout={lucy_config.number('mind.hook_busy_ms', 500)}")
+            state = None if absent else lucy_store.open_db(create=False)
+            if state is not None:
+                state.execute(f"PRAGMA busy_timeout={lucy_config.number('mind.hook_busy_ms', 500)}")
         except (OSError, sqlite3.Error):
             state = None
-    return state, (lucy_mind.read_only() if mind_db is None else mind_db)
+    return state, (lucy_mind.read_only() if mind_db is None else mind_db), absent
 
 
 def _node(mind_db, id):
@@ -279,7 +284,7 @@ def _turn_since(state, voice, at):
     try:
         top = state.execute("SELECT COALESCE(MAX(id), 0) FROM journal").fetchone()[0]
         prefix = f"lucy-claude|{lucy_monologue.PANE_OF[voice]}|"   # the pane's turns are its journal episodes
-        return state.execute("SELECT 1 FROM journal WHERE id>? AND at>? AND source='lucy-claude' AND kind='request' AND "
+        return state.execute("SELECT 1 FROM journal WHERE id>? AND +at>? AND source='lucy-claude' AND kind='request' AND "
                              "substr(episode, 1, ?)=? LIMIT 1", (top-_n("event_scan"), at, len(prefix), prefix)).fetchone() is not None
     except sqlite3.Error:
         return False
@@ -360,10 +365,10 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
     lucy_monologue._voice(voice)
     now = time.time() if now is None else now
     own_state, own_mind = state is None, mind_db is None
-    state, mind_db = _open(state, mind_db)
+    state, mind_db, absent = _open(state, mind_db)
     try:
         recent = _recent(state, (SET_ASIDE, lucy_monologue.stream_topic(voice)))
-        mark = marks(state, voice)
+        mark = EMPTY if absent else marks(state, voice)   # no store yet: the empty mind; an unreadable one: unavailable
         if mark is None:   # the owner's marks can't be read: fail closed, never a view that ignores them
             return Attention(focus=[{"kind": "unavailable", "text": words("attention.focus.unavailable", voice), "at": None,
                                      "ref": None, "pending": False}], in_mind=[], total=0, brought_back=[], ideas=[],
