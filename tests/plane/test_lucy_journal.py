@@ -197,9 +197,9 @@ def test_bad_writes_dropped_and_writer_keeps_going(capsys):
     assert lucy_journal.flush(5) == 0
     lucy_journal.record("lazy", "request", "later still")
     assert lucy_journal.flush(5) == 0
-    texts = col("SELECT text FROM journal ORDER BY id")
-    assert texts[:2] == ["before", "after"] and texts[-1] == "later still"
-    assert any(t.startswith("journal: 2 entries dropped (") for t in texts)
+    texts = col("SELECT text FROM journal ORDER BY id")   # the writer may split the four items over two batches
+    assert [t for t in texts if not t.startswith("journal:")] == ["before", "after", "later still"]
+    assert sum(int(t.split()[1]) for t in texts if t.startswith("journal:")) == 2
     assert capsys.readouterr() == ("", "")
 
 

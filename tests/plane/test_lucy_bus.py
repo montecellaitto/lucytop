@@ -451,7 +451,7 @@ def test_long_path_fallback_not_private_refused_and_polls(tmp_path, monkeypatch,
     s = bus.Server()
     assert s.start() is False and "not private" in s.error and not (folder/"bus.sock").exists()
     assert bus.client_path(want) is None and not bus.status()["up"]
-    sink = Sink(["t.*"])
+    sink = Sink(["t.*"], after=0)   # from the start: a poller's first read would otherwise race the publish
     a = pub("t.polled")
     assert until(lambda: sink.ids() == [a])
     sink.close()
