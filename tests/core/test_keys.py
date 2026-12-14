@@ -10,7 +10,7 @@ import lucytop.core.keys as keys
 import lucytop.lucy.settings as lucy_settings
 import lucytop.ui.help as lucy_help
 
-SCOPES = ("common", "home", "control", "fkeys")
+SCOPES = ("common", "home", "control", "mind", "fkeys")
 
 
 @pytest.fixture(autouse=True)
@@ -159,7 +159,8 @@ def test_config_edit_never_rebinds_the_confirmation(monkeypatch):
 
 def test_fkeys_as_today_plus_f1_f4_f9_f12():
     assert keys.table()["fkeys"] == {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy",
-                                     "F6": "grid", "F7": "logs", "F8": "control", "F9": "luke", "F12": "pause"}
+                                     "F6": "grid", "F7": "logs", "F8": "control", "F9": "luke", "F10": "mind", "F12": "pause"}
+    assert keys.fkey("mind") == "F10" and keys.free_fkeys() == ["F11"]   # F10 picked through the collision check
     assert lucy_config.get("ui.pause_key") == "F12"
     # today's tmux root bindings keep their keys (cli.py binds F2-F8 to these panes)
     import inspect

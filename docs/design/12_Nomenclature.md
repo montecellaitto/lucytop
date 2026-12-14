@@ -13,7 +13,7 @@ Hierarchy: **Window → Pane → Tile or Section** (a tile on Home, a section in
 | Term | Meaning | Today in code / UI | Avoid |
 |---|---|---|---|
 | **LucyTop** | The whole application. | `lucytop.py` | |
-| **Window** | One rendering of the terminal window: all its tmux panes together. LucyTop has two: **Home** and **Lucy Control**. Each has an **AI column** on the right. | tmux windows `main:LucyTop`, `main:Control` | "page", "screen" |
+| **Window** | One rendering of the terminal window: all its tmux panes together. LucyTop has three: **Home** and **Lucy Control**, each with an **AI column** on the right, and the **Mind window**. | tmux windows `main:LucyTop`, `main:Control`, `main:Mind` | "page", "screen" |
 | **Home** | The opening window: the **grid** of live tiles, Lazy Terminal under it, and the AI column (Lucy by default). F2. | `main:LucyTop`, `ui/home.py` | |
 | **Grid** | Home's main pane: tiles read from the store. Enter zooms a tile, Esc returns, `p` pins a zoom; F6 returns to it. | `--home`, `@lucy_Home` | "Dashboard" (the old centre pane) |
 | **Tile** | One live part of the grid (Compute, Network, Logs, Docker, Connections, Storage · Apps). F3 zooms Connections, F7 Logs. | `ui.home.tiles` | "widget", "card", "panel" |
@@ -21,6 +21,7 @@ Hierarchy: **Window → Pane → Tile or Section** (a tile on Home, a section in
 | **Console** | Lucy Control's main pane: the section list and the selected section's rows, one key grammar, `⚠` before anything destructive. | `--console`, `@lucy_ctl_console` | |
 | **Section** | One part of the console, by digit: 0 Decisions, 1 Running, 2 Activity, 3 AI, 4 Models·GPU, 5 Context, 6 Knowledge, 7 Settings, 8 Plans. | `ui/sections/*.py` | "tab", "pane" |
 | **AI column** | The right-hand column of each window, showing one voice: Lucy (F4) or Luke (F9). Pressing a voice's key brings it into the current window's column; the other voice moves to the other window; nothing restarts. A click on the column's title swaps the voice. | `ui/column.py`, `@lucy_voice_home`, `@lucy_voice_control` | |
+| **Mind window** | The third window (Track K, Dec 14): three live panes side by side, **Mind** (the state of mind, a Mermaid slice of the graph drawn in the terminal), **Thoughts** (the stream of thought) and **Bus** (the live event feed). F10, Knowledge's Mind window row, `--mind-window`. No AI column. | `main:Mind`, `ui/mindwindow.py` | "mind page", "bus viewer" |
 | **Pane** | One tmux pane: the grid, the console, the leaf, or a terminal (Lucy, Luke, Lazy). | `@lucy_<key>` | "view", "tab", "panel" |
 | **Panel** | One titled box in the older views a zoomed tile opens (Connections, Logs, the explorer). | `ui.panels` | "widget", "card" |
 | **Logs** | The tile (F7) whose zoom shows three panels: **Summary state**, **Live summary**, **Live stream**. | `lucy_system_log.py`, `lucy_log_summary.py` | "System Logs" |
@@ -39,6 +40,8 @@ The owner's live session finds its panes through these identifiers. The keys of 
 | Lucy Control (window) | tmux window `main:Control`, `--control` | | |
 | Console | `console` (`@lucy_ctl_console`); aliases `settings` (section 7), `services` (1), `prompts` (5), `meta` (0) | `Lucy Control     F8` | the Settings pane, respawned in place; Services & Tasks, Context & Prompts and Command & Decisions close |
 | Leaf pane | `leaf` (`@lucy_ctl_leaf`) | `leaf` | new |
+| Mind window | tmux window `main:Mind`, `--mind-window` | | new (Track K) |
+| Mind, Thoughts, Bus panes | `mind`, `thoughts`, `bus` (`@lucy_mind_<kind>`; MCP read_pane renders them off-screen) | `Mind · state of mind`, `Thoughts · stream`, `Bus · live events` | new (Track K) |
 | Luke | key `CC` (`@lucy_ctl_claude`) | `Luke · advises` | `Lucy Claude · Control` (restarted as Luke: a new conversation) |
 | Status line buttons | `quit`, `Home`, `T`, `C`, `B`, `Rail` (F6 Grid), `Logs`, `Ctl`, `CC`, `help`, `P` (pause), `zoom`, `detach`; range `decisions` (`⚖`) | | |
 

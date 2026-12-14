@@ -1,6 +1,7 @@
 """The one key grammar (design 28 §3): which key means which verb, per scope, from config (ui.keys), plus the key guard.
 
-Scopes: common (every view), home and control (their own keys, falling back to common) and fkeys (the tmux root keys).
+Scopes: common (every view), home, control and mind (their own keys, falling back to common; mind: the Mind window's
+three panes) and fkeys (the tmux root keys).
 Config only chooses keys for verbs; the verbs, which of them are destructive and the ⚠ y/n answer live here, in code:
 a config edit can never bind y, n or Q, invent a verb, or make a destructive verb skip its confirmation."""
 import curses
@@ -14,12 +15,14 @@ VERBS = {"open": "open / zoom", "back": "back", "edit": "edit", "set": "set a va
          "run": "run / test / load", "stop": "stop / unload", "approve": "approve", "always_allow": "always allow (this kind)",
          "reject": "reject", "diff": "diff", "versions": "versions", "undo": "undo (restore a version)", "find": "find",
          "ask": "ask Lucy", "hold": "hold (freeze refresh)", "window": "open in a new terminal window",
-         "pin": "pin a zoomed tile", "section": "sections"}
+         "pin": "pin a zoomed tile", "section": "sections", "zoom": "zoom this pane (again: back)",
+         "close": "close this pane (the others stay)", "focus": "focus the Mind graph on a thing (empty: the working set)"}
 FKEY_VERBS = {"help": "help: this table", "home": "Home", "connections": "Connections tile (zoomed)",
               "lucy": "Lucy in the AI column", "lazy": "Lazy", "grid": "the grid", "logs": "Logs tile (zoomed)",
-              "control": "Lucy Control", "luke": "Luke in the AI column", "pause": "pause / resume everything"}
-SCOPES = ("common", "home", "control", "fkeys")
-VIEWS = ("home", "control")   # scopes that fall back to common
+              "control": "Lucy Control", "luke": "Luke in the AI column", "pause": "pause / resume everything",
+              "mind": "the Mind window (mind, thoughts, bus)"}
+SCOPES = ("common", "home", "control", "mind", "fkeys")
+VIEWS = ("home", "control", "mind")   # scopes that fall back to common
 
 # Security boundary (the key guard), in code on purpose.
 DESTRUCTIVE = frozenset({"approve", "always_allow", "reject", "run", "stop", "undo"})   # always behind the ⚠ y/n
@@ -36,8 +39,9 @@ DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit",
                        "u": "undo", "/": "find", "?": "ask", "Space": "hold", "w": "window"},
             "home": {"p": "pin"},
             "control": {str(n): "section" for n in range(9)},
+            "mind": {"z": "zoom", "c": "close", "f": "focus"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
-                      "F7": "logs", "F8": "control", "F9": "luke", "F12": "pause"}}
+                      "F7": "logs", "F8": "control", "F9": "luke", "F10": "mind", "F12": "pause"}}
 FKEYS = tuple(f"F{n}" for n in range(1, 13))
 
 
@@ -144,6 +148,21 @@ def check():
     if bound not in (None, "pause"):
         problems.append(f"ui.pause_key {pause} collides with ui.keys.fkeys ({pause} is {bound})")
     return problems
+
+
+def fkey(verb):
+    """The F-key the table binds to an fkeys verb (e.g. "mind"), or None when it is unbound."""
+    return next((k for k, v in _scanned()[0]["fkeys"].items() if v == verb), None)
+
+
+def free_fkeys():
+    """F-keys neither the fkeys table nor ui.pause_key binds: where a new root key can go without a collision."""
+    try:
+        pause = str(lucy_config.get("ui.pause_key"))
+    except Exception:
+        pause = None
+    taken = set(_scanned()[0]["fkeys"]) | {pause}
+    return [k for k in FKEYS if k not in taken]
 
 
 def notice():

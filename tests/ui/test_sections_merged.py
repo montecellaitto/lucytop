@@ -23,9 +23,8 @@ def fresh():
     lucy_config.reset()
 
 
-def test_only_track_k_stubs_remain():
-    assert sources.STUBS == ("mind_window", "open_mind_window")
-    assert sources.mind_window() is None and sources.NOT_AVAILABLE in sources.open_mind_window()
+def test_no_stubs_remain():
+    assert sources.STUBS == ()   # Track K's Mind window merged last (ui/mindwindow.py)
 
 
 # ---- 4 Models·GPU (Track M)
@@ -77,7 +76,7 @@ def test_knowledge_rows_and_librarian_keys(monkeypatch):
     assert rows[0] == "librarian" and "index:manuals" in rows and rows.index("mind") < rows.index("thoughts")
     assert rows[-1] == "mind-window" and "memories" in rows
     body = text(s.lines(data, 160, "librarian"))
-    assert "Librarian  " in body and "all-MiniLM-L6-v2" in body and "Mind window: not built" in body
+    assert "Librarian  " in body and "all-MiniLM-L6-v2" in body and "Mind window: closed" in body
     assert s.needs_confirm("toggle", "librarian") and "Turn the librarian" in s.question("toggle", "librarian")
     asks = []
     monkeypatch.setattr(control, "_reindex", lambda name: asks.append(name) or f"re-check {name or 'every indexer'}")

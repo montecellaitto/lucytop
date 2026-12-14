@@ -279,3 +279,66 @@ def test_views_never_block():
     finally:
         gate.set()
         pool.shutdown(wait=False)
+
+
+def mind_panes(t):
+    import lucytop.ui.mindwindow as mw
+    panes = t.panes("Mind")
+    return {k: next((p for p, (_, title, _) in panes.items() if title == mw.TITLES[k]), "") for k in mw.KINDS}, panes
+
+
+@pytest.mark.slow
+def test_mind_window_three_panes(server, monkeypatch):
+    """main:Mind: the Mind, Thoughts and Bus panes side by side (left to right), widths from ui.mind_window, found by
+    title; a second open adds nothing and restarts nothing; F10 is bound (the table's mind key) on every window."""
+    t = server
+    monkeypatch.setattr(app, "mind_command", lambda kind: fake(f"--mind-pane {kind}"))
+    attach(t)
+    found = app.mind_window()
+    kinds, panes = mind_panes(t)
+    assert found == kinds and all(kinds.values()) and len(panes) == 3
+    assert t.fmt("main", "#{window_name}") == "Mind"                         # selected
+    lefts = [t.geometry(kinds[k])[0] for k in ("mind", "thoughts", "bus")]
+    assert lefts == sorted(lefts) and len(set(lefts)) == 3
+    for k, pane in kinds.items():
+        assert f"--mind-pane {k}" in panes[pane][2] and t.opt("mind_"+k) == pane
+        assert t.geometry(pane)[1] == t.geometry(kinds["mind"])[1]            # side by side, same top
+    width = int(t.fmt("main:Mind", "#{window_width}"))
+    m, th, _ = app.mind_widths(width)
+    assert abs(t.geometry(kinds["mind"])[2]-m) <= 1 and abs(t.geometry(kinds["thoughts"])[2]-th) <= 1
+    pids = {p: v[0] for p, v in panes.items()}
+    app.mind_window()
+    _, again = mind_panes(t)
+    assert {p: v[0] for p, v in again.items()} == pids                        # nothing restarted, nothing added
+    assert "--mind-window" in t("list-keys", "-T", "root", "F10")
+    assert t("list-keys", "-T", "root", str(app.lucy_config.get("ui.pause_key")))   # F12 and ⏸ (the status line) everywhere
+
+
+@pytest.mark.slow
+def test_mind_window_heals_missing_pane(server, monkeypatch):
+    """A pane closed alone (c) comes back alone where it was, a dead one is respawned in place; the others keep their
+    processes. restore_main heals an open Mind window and never makes one."""
+    t = server
+    monkeypatch.setattr(app, "mind_command", lambda kind: fake(f"--mind-pane {kind}"))
+    attach(t)
+    assert app.mind_window(select=False, heal_only=True) == {} and "Mind" not in t("list-windows", "-t", "main", "-F", "#{window_name}")
+    app.mind_window()
+    kinds, panes = mind_panes(t)
+    t("kill-pane", "-t", kinds["thoughts"])                                    # closed alone
+    t("respawn-pane", "-k", "-t", kinds["bus"], "sh", "-c", "exit 0")          # dead (remain-on-exit keeps it)
+    deadline = time.monotonic()+5
+    while t.fmt(kinds["bus"], "#{pane_dead}") != "1" and time.monotonic() < deadline:
+        time.sleep(.05)
+    with mock.patch("os.execvp"):
+        app.main_page()                                                        # reattach: restore_main heals it
+    healed, now = mind_panes(t)
+    assert healed["mind"] == kinds["mind"] and now[kinds["mind"]][0] == panes[kinds["mind"]][0]   # never restarted
+    assert healed["thoughts"] and healed["thoughts"] != kinds["thoughts"] and "--mind-pane thoughts" in now[healed["thoughts"]][2]
+    assert healed["bus"] == kinds["bus"] and t.fmt(kinds["bus"], "#{pane_dead}") == "0" and "--mind-pane bus" in now[kinds["bus"]][2]
+    lefts = [t.geometry(healed[k])[0] for k in ("mind", "thoughts", "bus")]
+    assert lefts == sorted(lefts) and len(set(lefts)) == 3                     # back in its place, between the others
+    # the first pane gone too: it comes back on the left of the others
+    t("kill-pane", "-t", healed["mind"])
+    again = app.mind_window(select=False)
+    assert [t.geometry(again[k])[0] for k in ("mind", "thoughts", "bus")] == sorted(t.geometry(again[k])[0] for k in again)
+    assert again["thoughts"] == healed["thoughts"] and again["bus"] == healed["bus"]

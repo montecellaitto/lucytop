@@ -28,16 +28,13 @@ def test_sections_have_names_and_digits():
             assert callable(getattr(s, attr))
 
 
-# ---- the stubbed data interface (Track K's Mind window; the rest is merged: tests/ui/test_sections_merged.py)
+# ---- the data interface (every stub merged; Track K's Mind window last: tests/ui/test_mindwindow.py)
 def test_sources_stub_names_are_stable():
-    assert sources.STUBS == ("mind_window", "open_mind_window")
-    for name in sources.STUBS:
-        assert callable(getattr(sources, name)), name
+    assert sources.STUBS == ()
     assert list(inspect.signature(sources.models_gpu).parameters) == []
     assert list(inspect.signature(sources.mind_window).parameters) == []
     assert list(inspect.signature(sources.plans).parameters) == []
-    assert sources.mind_window() is None and sources.plan_steps("x.md") is None
-    assert sources.NOT_AVAILABLE in sources.open_mind_window()
+    assert sources.mind_window()["open"] is False and sources.plan_steps("x.md") is None   # no tmux in the sandbox: closed
 
 
 # ---- 5 Context
@@ -71,14 +68,17 @@ def test_context_save_goes_through_lucy_settings():
 
 
 # ---- 6 Knowledge
-def test_knowledge_rows_and_mind_window_not_built():
+def test_knowledge_rows_and_mind_window_row(monkeypatch):
     s = knowledge.Knowledge()
     data = loaded(s)
     rows = s.rows(data)
     assert rows[0] == "librarian" and rows[-1] == "mind-window" and {"mind", "thoughts", "memories"} <= set(rows)
     body = text(s.lines(data, 100, "mind-window"))
-    assert "Mind window: not built" in body and "Librarian" in body
-    assert sources.NOT_AVAILABLE in s.act("open", "mind-window").result()
+    assert "Mind window: closed · Enter opens it" in body and "Librarian" in body
+    spawned = []
+    monkeypatch.setattr("subprocess.Popen", lambda argv, **kw: spawned.append(argv))
+    assert "opening the Mind window" in s.act("open", "mind-window").result()
+    assert spawned and spawned[0][-1] == "--mind-window"
 
 
 # ---- 7 Settings

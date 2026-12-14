@@ -2,7 +2,8 @@
 memory and store size and the ⏸ PAUSED banner: collector, librarian, task runner and each task, event bus, journal,
 model servers, then the Summary, Store, Claude Code access, Install and Pause rows. The rows are today's Services &
 Tasks rows (ui/control.py renderers); row keys follow the grammar: g runs (rebuild, prune, compact, upgrade, a task
-now), o turns on/off, Enter opens a view; each destructive one behind ⚠."""
+now), o turns on/off, Enter opens a view (Event bus: the live bus feed in the leaf pane, / filters topics, Space
+holds, Enter shows an event's JSON); each destructive one behind ⚠."""
 import subprocess
 import time
 
@@ -138,8 +139,12 @@ class Running(sources.Base):
         if verb == "toggle":
             return self.toggle(key, extra, running, task)
         if verb == "open":
-            if key in ("journal", "bus"):
-                return self.show(key, control.journal_view if key == "journal" else control.bus_view)
+            if key == "bus":   # the live bus feed (the Mind window's Bus pane) in the leaf pane, not a snapshot
+                import lucytop.ui.leafpane as lucy_leafpane
+                import lucytop.ui.mindwindow as lucy_mindwindow
+                return sources.done(lucy_leafpane.Live(lucy_mindwindow.command("bus"), "the event bus feed"))
+            if key == "journal":
+                return self.show(key, control.journal_view)
             if key == "librarian":
                 return self.show(key, lambda: sources.knowledge_view(key))
             if key == "models":

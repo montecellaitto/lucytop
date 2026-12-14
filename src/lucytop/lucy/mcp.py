@@ -31,6 +31,9 @@ CONTROL_KEYS = {"settings": "settings", "services": "services", "prompts": "prom
 # off-screen, never changing what the owner sees. Rail is the whole grid; the others one tile or one section.
 TILE_KEYS = {"T": "connections", "Logs": "logs", "Rail": None}
 SECTION_KEYS = {"meta": 0, "services": 1, "prompts": 5, "settings": 7}
+# The Mind window's panes (main:Mind, ui/mindwindow.py): read_pane renders each off-screen from the store (one read, no
+# subscription), never through its pane; read-only: dashboard_key/click never act on them.
+MIND_KEYS = ("mind", "thoughts", "bus")
 MAX_LINES = lucy_config.get("limits.read_pane_lines")
 
 
@@ -178,6 +181,7 @@ def _any_pane(key):
 
 ALIASES = {"T": "the Connections tile", "Logs": "the Logs tile", "Rail": "the grid", "settings": "section 7 Settings",
            "services": "section 1 Running", "prompts": "section 5 Context", "meta": "section 0 Decisions"}
+MIND_NAMES = {"mind": "the live state of mind", "thoughts": "the live stream of thought", "bus": "the live event bus feed"}
 
 
 def layout():
@@ -192,6 +196,14 @@ def layout():
             rows.append(f"{key}: {pane} {title}".rstrip() + (f" (alias: {ALIASES[key]})" if key in ALIASES else ""))
         except (LookupError, OSError, subprocess.SubprocessError):
             rows.append(f"{key}: (not open)")
+    for key in MIND_KEYS:   # the Mind window (F10): read_pane renders these off-screen, open or not
+        try:
+            pane = tmux("show-options", "-qv", "-t", "main", f"@lucy_mind_{key}").strip()
+            title = tmux("display-message", "-p", "-t", pane, "#{@lucy_title}").strip() if pane else ""
+        except (LookupError, OSError, subprocess.SubprocessError, RuntimeError):
+            pane = title = ""
+        where = f"{pane} {title}".strip() if pane and title else "(not open)"
+        rows.append(f"{key}: {where} (Mind window: {MIND_NAMES[key]}; read_pane renders it off-screen, read-only)")
     return "\n".join(rows)
 
 
@@ -389,10 +401,14 @@ def read_pane(key: str, lines: int = 0):
     Lucy Control (F8): console, leaf, CC (Luke). Old keys of the replaced panes render off-screen without changing the
     screen: T (the Connections tile), Logs (the Logs tile), Rail (the whole grid), and the sections settings (7),
     services (1 Running), prompts (5 Context), meta (0 Decisions); a tile name (e.g. network) or a section name or digit
-    works too. Lucy Control is the commander's: read it, then propose()."""
+    works too. The Mind window (F10): mind, thoughts and bus render off-screen (read-only). Lucy Control is the commander's: read it, then propose()."""
     try:
         n = _count(lines or None, lucy_config.get("claude.lucytop.tail_lines"))
         key = str(key)
+        if key in MIND_KEYS:   # the Mind window's panes, rendered off-screen (read-only)
+            import lucytop.ui.mindwindow as lucy_mindwindow
+            done, got = _bounded(lambda: lucy_mindwindow.offscreen(key, n), READ_WAIT*2)
+            return "\n".join(got[:n+2]) if done else f"Error: the {key} feed read timed out"
         if key not in ("Home", "C", "B", "feed", "header", "CC", "console", "leaf"):
             index = _section_index(key)
             if index is not None:

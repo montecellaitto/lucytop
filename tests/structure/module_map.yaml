@@ -91,6 +91,7 @@ lucy_section_plans.py: src/lucytop/ui/sections/plans.py           # new in plan 
 lucy_home.py: src/lucytop/ui/home.py          # new in plan 36 Task 2: the Home grid (tiles, zoom, pin)
 lucy_console.py: src/lucytop/ui/console.py    # new in plan 36 Task 3: the Lucy Control console (sections 0-8)
 lucy_leafpane.py: src/lucytop/ui/leafpane.py  # new in plan 36 Task 8: Lucy Control's leaf pane (follow, edit, w)
+lucy_mindwindow.py: src/lucytop/ui/mindwindow.py  # new in Track K: the Mind window (live mind, thoughts and bus feeds)
 lucy_column.py: src/lucytop/ui/column.py      # new in plan 36 Task 7: the AI column (Lucy/Luke swapped by F4/F9)
 # Lucy Claude
 lucy_panes.py: src/lucytop/lucy/panes.py

@@ -434,6 +434,13 @@ class Console:
             def done(result, error):
                 self.message = (f"{type(error).__name__}: {error}", True) if error else (str(result) if isinstance(result, str) else "done", False)
                 self.due[index] = 0.0
+                import lucytop.ui.leafpane as lucy_leafpane
+                if error is None and isinstance(result, lucy_leafpane.Live):   # a live view (the bus feed) in the leaf pane
+                    if self.leaf is None:
+                        self.message = ("the leaf pane is not open", True)
+                    else:
+                        self.leaf.live(result.argv, result.label)
+                        self.message = (str(result), False)
                 if error is None and isinstance(result, Path) and self.leaf is not None:
                     self._leaf(result, verb, sec, key)
             self.pending[("work", self.work)] = (got, done)
