@@ -288,11 +288,35 @@ def test_leader_clustering_joins_close_memories(db, engine, fake_embedder):
 def test_memory_tunables_are_in_schema_and_readme():
     schema = lucy_config.schema()
     readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key, value in lucy_config.get("memory").items():
+    for key, value in lucy_config.leaves(lucy_config.get("memory")):
         entry = schema[f"lucytop.yaml:memory.{key}"]
         assert lucy_config.validate_value(entry, value) == value, key
-        assert f"`{key}`" in readme, key
-    assert math.isclose(lucy_config.get("memory.novel"), 0.72) and lucy_config.get("memory.novel_min_neighbours") == 3
+        assert f"`{key.rsplit('.', 1)[-1]}`" in readme, key
+    assert math.isclose(memory.threshold("novel"), 0.72) and lucy_config.get("memory.novel_min_neighbours") == 3
+
+
+def test_thresholds_read_per_space(db, engine, fake_embedder, settings):
+    """Plan 35 K-c (design 38 §3.3): the cosine thresholds are read per embedding space (`fast`), values unchanged; the
+    old flat keys stay a fallback, so a personal override made before the move keeps working, and the owner's per-space
+    value wins over it."""
+    import lucytop.knowledge.mind as lucy_mind
+    old = {"novel_similarity": 0.75, "novel": 0.72, "join": 0.80, "merge_similarity": 0.85, "fragment_split": 0.6}
+    for name, value in old.items():
+        assert math.isclose(lucy_config.get(f"memory.thresholds.fast.{name}"), value), name
+        assert math.isclose(memory.threshold(name), value), name
+    assert math.isclose(lucy_config.get("mind.thresholds.fast.similar"), 0.75)
+    assert math.isclose(lucy_mind.threshold("similar"), 0.75)
+    assert 0 < lucy_mind.threshold("jump_similar") <= 1
+    settings(**{"memory.join": 0.9, "mind.similar": 0.5})            # an old flat override: still read
+    assert memory.threshold("join") == 0.9 and lucy_mind.threshold("similar") == 0.5
+    settings(**{"memory.thresholds.fast.join": 0.4})                   # the per-space value wins over it
+    assert memory.threshold("join") == 0.4
+    settings(**{"memory.thresholds.fast.join": -1.0, "memory.join": 0.80})
+    a, b = memory.remember(BASE), memory.remember(distinct(1))         # read where used: everything joins one cluster
+    memory.index(db, engine, fake_embedder)
+    assert [sorted(g["members"]) for g in memory.clusters(db).values()] == [sorted([a, b])]
+    with pytest.raises(KeyError):
+        memory.threshold("no_such_threshold")
 
 
 def test_novel_event_fits_the_event_cap_with_every_key(db, engine, fake_embedder):
@@ -323,3 +347,58 @@ def test_memory_actions_only_at_owner_doors_never_through_lucy(db):
     assert actions.get(db, a).state == "proposed" and db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 0
     actions.decide(db, a, "approve", "lazy")                 # an owner door
     assert db.execute("SELECT text FROM memories").fetchone()[0] == "model-written text"
+
+
+# Plan 35 T1: maturity promotion (design 26 §7 item 7, design 33 §F.2 and I16) ------------------------------------------
+
+def test_promote_repeated_then_established(db, engine, fake_embedder, settings):
+    settings(**{"memory.repeat_uses": 2, "memory.established_successes": 2})
+    mid = memory.remember(BASE)
+    assert memory.get(db, mid)["maturity"] == "unverified"
+    memory.reinforce(db, mid, "journal:1")
+    assert memory.get(db, mid)["maturity"] == "unverified"
+    assert memory.succeed(mid, True, db=db) == "unverified"   # a success alone never skips repeated
+    memory.reinforce(db, mid, "journal:2")
+    assert memory.get(db, mid)["maturity"] == "repeated"      # repeat_uses reinforcements
+    assert memory.succeed(mid, False, db=db) == "repeated"    # a failure counts, never promotes
+    assert memory.succeed(mid, True, db=db) == "established"  # established_successes verified successes
+    row = memory.get(db, mid)
+    assert (row["uses"], row["successes"], row["failures"], row["maturity"]) == (2, 2, 1, "established")
+    assert memory.promote({"maturity": "unverified", "uses": 5, "successes": 5}) == "established"
+    assert memory.promote({"maturity": None, "uses": 0, "successes": 0}) == "unverified"
+    assert memory.succeed("nope", True, db=db) is None
+    memory.forget(mid)
+    assert memory.succeed(mid, True, db=db) is None and memory.get(db, mid)["successes"] == 2   # archived: untouched
+
+
+def test_verified_effect_counts_a_success(db, engine, fake_embedder, settings):
+    """An action item that reinforces a memory and whose effect the collector saw (a change on something it mentions,
+    within memory.effect_window) is a verified success of that memory."""
+    settings(**{"memory.repeat_uses": 1, "memory.established_successes": 1})
+    mid = memory.remember(BASE)
+    memory.index(db, engine, fake_embedder)
+    now = time.time()
+    with db:
+        db.execute("INSERT INTO changes(job, at, label, after) VALUES('system_jobs', ?, 'nginx', 'restarted')", (now+5,))
+    it = item(engine, fake_embedder, "a1", variant(1), at=now, action=True)
+    assert memory.candidate(it, db=db, engine=engine, now=now) == "reinforced"
+    row = memory.get(db, mid)
+    assert (row["uses"], row["successes"], row["maturity"]) == (1, 1, "established")
+    it = item(engine, fake_embedder, "a2", variant(2), at=now+10_000, action=True)   # no change after it: no success
+    assert memory.candidate(it, db=db, engine=engine, now=now+10_000) == "reinforced"
+    assert memory.get(db, mid)["successes"] == 1
+
+
+def test_promote_never_demotes(db, settings):
+    settings(**{"memory.repeat_uses": 1, "memory.established_successes": 1})
+    mid = memory.remember(BASE)
+    with db:
+        db.execute("UPDATE memories SET maturity='established' WHERE id=?", (mid,))
+    assert memory.promote(memory.get(db, mid)) == "established"
+    settings(**{"memory.repeat_uses": 100, "memory.established_successes": 100})   # thresholds raised later
+    memory.reinforce(db, mid, "journal:1")
+    assert memory.succeed(mid, False, db=db) == "established"
+    assert memory.get(db, mid)["maturity"] == "established"
+    with db:
+        db.execute("UPDATE memories SET maturity='repeated', uses=0 WHERE id=?", (mid,))
+    assert memory.promote(memory.get(db, mid)) == "repeated"

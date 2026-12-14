@@ -1227,3 +1227,244 @@ def test_inv_20_parameters_within_schema(i, how):
         assert (lucy_config.overrides(fresh=True), lucy_config.get(dotted)) == before   # refused: Θ unchanged
     for k, e in RANGED:   # Θ stays in its domain
         assert lucy_config.validate_value(e, lucy_config.get(k.partition(":")[2])) == lucy_config.get(k.partition(":")[2])
+
+
+# --- K1 (T1, T4) ---
+# Plan 35 Set 1, implementer K1: the 4b operations succeed (T1, maturity promotion) and anticipate / tick with jumps (T4)
+# as conservative extensions (design 33 §F.5): an OPS entry, a World method, an apply branch and an @rule each. The
+# core above is unchanged; `apply` is extended by delegation, so every earlier focused test runs exactly as before.
+
+OPS["succeed"] = st.tuples(st.just("succeed"), pick, st.booleans())
+
+
+def _world_succeed(self, mid, ok):
+    """T1 succeed(m, ok): one more success or failure and promote; a memory that is not active is refused with nothing
+    written; maturity never falls (I16) and rises only by the promotion rule."""
+    before, rows = self.memories()[mid], self.memory_rows()
+    got = lucy_memory.succeed(mid, ok, db=self.db)
+    if before["status"] != "active":
+        assert got is None and self.memory_rows() == rows
+        return None
+    after = self.memories()[mid]
+    key = "successes" if ok else "failures"
+    assert after[key] == int(before[key] or 0)+1 and got == after["maturity"] == lucy_memory.promote(after)
+    assert MATURITY.index(after["maturity"]) >= MATURITY.index(before["maturity"] or "unverified")
+    event(f"succeed -> {got}")
+    return got
+
+
+World.succeed = _world_succeed
+_core_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the K1 operations, then the core's)
+    name, *a = op
+    every = w.ids()
+    if name == "succeed":
+        return w.succeed(at(every, a[0]), a[1]) if every else None
+    return _core_apply(w, op)
+
+
+def _rule_succeed(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.succeed = rule(op=OPS["succeed"])(_rule_succeed)
+
+
+@bounded(20)
+@given(ops("remember", "reinforce", "experience", "coalesce", "candidate", "fragment", "succeed", min_size=3, max_size=16))
+def test_inv_16_maturity_monotone_with_succeed(seq):
+    with World(memory__merge_min=2, memory__repeat_uses=1, memory__established_successes=1) as w:   # promotions happen
+        run(w, seq, check_16)
+
+
+# T4: anticipation and semantic jumps -----------------------------------------------------------------------------------
+CONCEPTS = tuple(f"concept:k{i}" for i in range(8))   # alike labels (shared words), so the engine finds them for jumps
+
+OPS["anticipate"] = st.tuples(st.just("anticipate"), voice)
+OPS["mark_used"] = st.tuples(st.just("mark_used"), voice, st.lists(pick, max_size=4))
+OPS["tick_jumps"] = st.tuples(st.just("tick_jumps"))
+OPS["concepts"] = st.tuples(st.just("concepts"), st.lists(st.tuples(st.integers(0, 7), st.integers(0, 7)), max_size=6))
+
+
+def _world_concepts(self, pairs=()):
+    """Concept nodes whose labels share words, their vectors in the engine (so jumps and anticipation find them), and a
+    few co_occurs links between them (the rest stay unlinked: only a jump reaches them)."""
+    with self.mind.db:
+        for i, id in enumerate(CONCEPTS):
+            self.mind.node(id, "concept", f"proxy cache latency k{i}", now=self.t)
+        for a, b in pairs:
+            if a != b:
+                self.mind.edge(CONCEPTS[a], CONCEPTS[b], "co_occurs", "mind", self.t, created_by="mind", hebbian=True)
+    fresh = [id for id in CONCEPTS if self.engine.vector(id) is None]
+    if fresh:
+        self.engine.add(fresh, self.emb.embed([f"proxy cache latency k{CONCEPTS.index(id)}" for id in fresh]),
+                        [{"kind": "concept", "at": self.t, "hard": False}]*len(fresh))
+
+
+def _bound(n, seeds):
+    """I12 with jumps counted (design 33 §F.5 rule 5): the core spread bound plus jump_nodes · min(5, jump_k) for a voice
+    that had inputs."""
+    jumps = int(lucy_config.get("mind.jump_nodes"))*min(lucy_mind.JUMP_K_MAX, int(lucy_config.get("mind.jump_k")))
+    return seeds*(n+n*n)+(jumps if seeds else 0)
+
+
+def _world_tick_jumps(self):
+    """One tick with semantic jumps; I12: at most |seeds|·(n + n²) + jump_nodes·jump_k activation updates per voice,
+    neighbour reads as before (a jump reads the engine, never neighbours()), and only a voice with inputs jumps."""
+    seeds = {v: len(self.mind.inputs[v]) for v in VOICES}
+    n = int(lucy_config.get("mind.neighbours"))
+    count, real, real_near, calls = {v: 0 for v in VOICES}, self.mind._raise, self.mind.neighbours, []
+
+    def counted(voice, *a, **k):
+        count[voice] += 1
+        return real(voice, *a, **k)
+
+    def near(node, now=None):
+        calls.append(node)
+        return real_near(node, now)
+    before = {v: dict(self.mind.jumps[v]) for v in VOICES}
+    with mock.patch.object(self.mind, "_raise", counted), mock.patch.object(self.mind, "neighbours", near):
+        self.mind.tick(self.t, jumps=True)
+    for v in VOICES:
+        assert count[v] <= _bound(n, seeds[v]), (v, count[v], seeds[v])
+        if not seeds[v]:
+            assert self.mind.jumps[v] == before[v]
+    assert len(calls) <= sum(seeds.values())*(1+n)
+    event(f"jumps kept: {bool(any(self.mind.jumps.values()))}")
+    return count
+
+
+def _world_anticipate(self, voice):
+    """anticipate(v): a prediction, so truth, memories, activation and the graph are unchanged; it reads at most
+    mind.max_inputs nodes' neighbours; the tier keeps its cap (I13) and its scores stay in [0, 1] (I11)."""
+    before = (self.statements(), self.memory_rows(), self.mind.db.execute("SELECT * FROM activation ORDER BY voice, node").fetchall(),
+              self.node_ids())
+    calls, real_near = [], self.mind.neighbours
+
+    def near(node, now=None):
+        calls.append(node)
+        return real_near(node, now)
+    with mock.patch.object(self.mind, "neighbours", near):
+        refs = self.mind.anticipate(voice, now=self.t)
+    assert (self.statements(), self.memory_rows(), self.mind.db.execute("SELECT * FROM activation ORDER BY voice, node").fetchall(),
+            self.node_ids()) == before
+    assert len(calls) <= int(lucy_config.get("mind.max_inputs")) and len(refs) <= int(lucy_config.get("mind.anticipate"))
+    event(f"anticipated {min(len(refs), 3)}+")
+    return refs
+
+
+def _world_mark_used(self, voice, picks):
+    """mark_used(v, refs): counts used items once; a used jump becomes a soft similar edge (engine, never a fact) and no
+    earlier statement's status, confidence or source changes (using moves no truth, as I5)."""
+    pool = [r[0] for r in self.mind.db.execute("SELECT ref FROM anticipated WHERE voice=? ORDER BY ref", (voice,))]
+    pool += sorted(self.mind.jumps[voice])+list(NODES)
+    refs = [at(pool, i) for i in picks]
+    before, edges = self.statements(), {e["n"] for e in self.edges()}
+    open_before = self.mind.db.execute("SELECT COUNT(*) FROM anticipated WHERE voice=? AND used=0", (voice,)).fetchone()[0]
+    hit = self.mind.mark_used(voice, refs, now=self.t)
+    assert 0 <= hit <= open_before
+    after = self.statements()
+    for n, (status, conf, by, source) in before.items():
+        assert after[n][1:] == (conf, by, source) and after[n][0] == status, n
+    for e in self.edges():
+        if e["n"] not in edges:
+            assert (e["kind"], e["created_by"], e["status"]) == ("similar", "engine", None), e
+            event("used jump became a similar edge")
+    return hit
+
+
+def check_k1(w):
+    """The 4b tiers (design 33 §F.5): a voice's anticipated tier holds at most mind.anticipate rows (I13), scores in
+    [0, 1] (I11), the rate in [0, 1]; the jumps a voice keeps stay within mind.jumps_kept."""
+    cap = int(lucy_config.get("mind.anticipate"))
+    for v in VOICES:
+        rows = w.mind.db.execute("SELECT score, used FROM anticipated WHERE voice=?", (v,)).fetchall()
+        assert len(rows) <= cap, (v, len(rows))
+        assert all(unit(s) and u in (0, 1) for s, u in rows)
+        rate = w.mind.anticipation_rate(v)
+        assert rate is None or 0.0 <= rate <= 1.0
+        assert len(w.mind.jumps[v]) <= int(lucy_config.get("mind.jumps_kept"))
+    assert w.mind.db.execute("SELECT COUNT(*) FROM anticipated WHERE voice NOT IN (?, ?)", VOICES).fetchone()[0] == 0
+
+
+World.concepts, World.tick_jumps, World.anticipate, World.mark_used = (_world_concepts, _world_tick_jumps, _world_anticipate,
+                                                                       _world_mark_used)
+_k1_t1_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the T4 operations, then the earlier ones)
+    name, *a = op
+    if name == "concepts":
+        return w.concepts(a[0])
+    if name == "tick_jumps":
+        return w.tick_jumps()
+    if name == "anticipate":
+        return w.anticipate(a[0])
+    if name == "mark_used":
+        return w.mark_used(a[0], a[1])
+    return _k1_t1_apply(w, op)
+
+
+def _rule_concepts(self, op):
+    self._do(*op)
+
+
+def _rule_tick_jumps(self):
+    self.w.tick_jumps()
+
+
+def _rule_anticipate(self, op):
+    self._do(*op)
+
+
+def _rule_mark_used(self, op):
+    self._do(*op)
+
+
+def _inv_k1(self):
+    check_k1(self.w)
+
+
+KnowledgeMachine.concepts = rule(op=OPS["concepts"])(_rule_concepts)
+KnowledgeMachine.tick_jumps = rule()(_rule_tick_jumps)
+KnowledgeMachine.anticipate = rule(op=OPS["anticipate"])(_rule_anticipate)
+KnowledgeMachine.mark_used = rule(op=OPS["mark_used"])(_rule_mark_used)
+KnowledgeMachine.inv_k1 = invariant()(_inv_k1)
+
+
+@bounded(20)
+@given(st.lists(st.tuples(st.integers(0, 7), st.integers(0, 7)), max_size=20), st.lists(st.integers(0, 7), min_size=1, max_size=5),
+       st.integers(1, 4), st.integers(0, 4))
+def test_inv_12_spread_with_jumps_terminates_and_is_bounded(pairs, seeds, n, jump_nodes):
+    """I12 with semantic jumps counted in the bound: random graphs over alike concepts (the unlinked ones reachable only
+    by a jump), every push counted (spread_min 0)."""
+    with World(mind__neighbours=n, mind__spread_min=0.0, mind__jump_nodes=jump_nodes,
+               mind__thresholds__fast__jump_similar=0.3) as w:
+        w.concepts(pairs)
+        w.inject("lucy", [CONCEPTS[i] for i in seeds], 1.0)
+        w.inject("luke", [CONCEPTS[seeds[0]]], 0.3)
+        w.tick_jumps()   # asserts the count; it returns, so it terminated
+        assert w.mind.inputs == {v: {} for v in VOICES}
+        check_11(w)
+        check_k1(w)
+
+
+@bounded(20)
+@given(ops("concepts", "remember", "reinforce", "inject", "action", "tick", "tick_jumps", "anticipate", "mark_used",
+           "hypothesise", "decay", "journal", "share", min_size=4, max_size=18), st.sampled_from(("add", "saturating")))
+def test_inv_11_bounded_with_jumps_and_anticipation(seq, form):
+    with World(mind__inject_form=form, mind__thresholds__fast__jump_similar=0.3) as w:
+        run(w, [("concepts", [(0, 1)]), ("inject", "lucy", list(CONCEPTS[:2]), 1.0)]+seq, check_11, check_k1)
+
+
+@bounded(20)
+@given(ops("hypothesise", "note", "pin_hypothesis", "upkeep", "decay", "context", "concepts", "inject", "tick_jumps",
+           "anticipate", "mark_used", min_size=5, max_size=30), st.integers(1, 6), st.integers(1, 4), st.integers(0, 4))
+def test_inv_13_caps_hold_with_anticipation(seq, most, per, tier):
+    with World(thought__hypotheses__max=most, thought__hypotheses__max_per_voice=per, mind__anticipate=tier,
+               mind__jumps_kept=2, mind__thresholds__fast__jump_similar=0.3) as w:
+        flood = [("hypothesise", v, a, b, c) for v, a, b, c in
+                 zip(VOICES*4, NODES, NODES[1:]+NODES[:1], (0.5, 0.9, 0.3, 0.2, 0.7, 0.4, 1.0))]
+        run(w, flood+[("concepts", [(0, 1)])]+seq, check_13, check_k1)
