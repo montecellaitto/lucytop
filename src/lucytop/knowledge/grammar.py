@@ -519,7 +519,7 @@ def narrate_records(records, mapping):
                     out.append(Statement(text=_cap(text, MAX_TEXT)))
         if len(out) == before:
             out.append(plain(record))
-    return out[:MAX_STATEMENTS]
+    return [st for st in out if st.text][:MAX_STATEMENTS]   # a record with nothing to say gives no statement (never an empty one)
 
 
 def narrate_rows(rows, mapping, context=None):

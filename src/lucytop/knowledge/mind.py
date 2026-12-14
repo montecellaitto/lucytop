@@ -209,16 +209,32 @@ class Mind:
         """Open (or strengthen) the edge src -kind-> dst. hebbian: weight += mind.eta·(1-weight) on an open one.
         The edge is a statement (design 32): roles of, for_, in_, not_ go with it; what the collector perceives is a
         `fact` `from: collector`. status "hypothesis" (a voice's or the model's uncertain belief, created_by the voice):
-        not kept under thought.hypotheses.min_conf, and the cap is checked on write (cap_hypotheses)."""
+        not kept under thought.hypotheses.min_conf, and the cap is checked on write (cap_hypotheses). A `fact` or
+        `confirmed` statement from anyone but the collector, an index or the owner (grammar.ACTORS) is refused
+        (ValueError, nothing written). The ends are masked like every node id."""
         now = self.clock() if now is None else now
         if set(roles)-set(ROLES):
             raise TypeError(f"unknown statement roles {sorted(set(roles)-set(ROLES))}")
         status = status or ("fact" if created_by == "collector" else None)
+        if status in ("fact", "confirmed") and lucy_grammar._source(created_by) not in lucy_grammar.ACTORS:
+            raise ValueError(f"a {status} comes only from {', '.join(lucy_grammar.ACTORS)}, not {created_by!r}")
+        src, dst = mask(src), mask(dst)
+        clip = lambda x: min(1.0, max(0.0, float(x)))   # a cosine can be 1 + float noise: weights and confidences stay in [0, 1]
+        weight, confidence = clip(weight), clip(confidence)
         guess = status == "hypothesis"
         if guess and float(confidence) < float(lucy_config.get("thought.hypotheses.min_conf")):
             return False
-        row = self.db.execute("SELECT rowid, weight, seen FROM edges WHERE src=? AND dst=? AND kind=? AND valid_to IS NULL",
-                              (src, dst, kind)).fetchone()
+        fact = status in ("fact", "confirmed")
+        row = self.db.execute("SELECT rowid, weight, seen, status, roles, valid_from FROM edges WHERE src=? AND dst=? AND "
+                              "kind=? AND valid_to IS NULL", (src, dst, kind)).fetchone()
+        if row is not None and fact and row[3] in ("fact", "confirmed") and \
+                bool(lucy_grammar.parse(row[4] or "").not_) != bool(roles.get("not_")):
+            if now < float(row[5] or 0):
+                return False   # an older reading never overturns a newer one
+            self._contradict([row[0]], now)   # the newer negation supersedes it (design 32 §15, design 33 §7.4)
+            row = None
+        if fact and not self._functional(src, dst, kind, rel, roles, now):
+            return False
         if row is not None:
             if hebbian:   # decayed first, then strengthened: an old link starts again from what is left of it
                 eta, w = float(setting("eta")), edge_decay(row[1], row[2], now)
@@ -238,10 +254,30 @@ class Mind:
             self.cap_hypotheses(now)
         return True
 
+    def _contradict(self, rowids, now):
+        """Older facts a newer one contradicts: status contradicted and closed (valid_to), kept, never deleted."""
+        self.db.executemany("UPDATE edges SET status='contradicted', valid_to=MAX(?, valid_from) WHERE rowid=?",
+                            [(now, r) for r in rowids])
+
+    def _functional(self, src, dst, kind, rel, roles, now):
+        """A relation in thought.functional holds one value at a time per subject (and place, `in`): a newer fact with
+        another object contradicts the open ones (design 33 §7.4). False when one of them is newer than this fact
+        (an older reading never overturns a newer one)."""
+        if (rel or kind) not in set(lucy_config.get("thought.functional") or []):
+            return True
+        place = mask(roles.get("in_")) if roles.get("in_") else None
+        old = [(r[0], float(r[2] or 0)) for r in self.db.execute(
+            "SELECT rowid, roles, valid_from FROM edges WHERE src=? AND kind=? AND dst!=? AND valid_to IS NULL AND "
+            "status IN ('fact', 'confirmed')", (src, kind, dst)).fetchall() if lucy_grammar.parse(r[1] or "").in_ == place]
+        if any(at > now for _, at in old):
+            return False
+        self._contradict([r for r, _ in old], now)
+        return True
+
     def pin(self, src, dst, kind, on=True):
         """Pin (or unpin) the open edge src -kind-> dst: a pinned hypothesis is never retired by the cap."""
         self.db.execute("UPDATE edges SET pinned=? WHERE src=? AND dst=? AND kind=? AND valid_to IS NULL",
-                        (1 if on else 0, src, dst, kind))
+                        (1 if on else 0, mask(src), mask(dst), kind))
 
     # -- the uncertain-belief cap (design 32 §16) ----------------------------------------------------------------------
     def cap_hypotheses(self, now=None):
@@ -350,7 +386,8 @@ class Mind:
             for rowid, s, d, k in self.db.execute("SELECT rowid, src, dst, kind FROM edges WHERE source=? AND valid_to IS NULL",
                                                   (source,)).fetchall():
                 if (s, d, k) not in now_edges:
-                    self.db.execute("UPDATE edges SET valid_to=? WHERE rowid=?", (at, rowid))   # the thing disappeared
+                    self.db.execute("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (at, rowid))   # the thing
+                    # disappeared; a reading older than the edge (out of order) never closes it before it opened
             for s, d, k in sorted(now_edges):
                 self.edge(s, d, k, source, at)
         self.seen[job] = at
@@ -586,7 +623,8 @@ class Mind:
 
     # -- activation --------------------------------------------------------------------------------------------------
     def inject(self, voice, nodes, gain=None, tag=None, now=None):
-        """Raise each node's activation in voice by gain (mind.gain), capped at 1; spread on the next tick."""
+        """Raise each node's activation in voice by gain (mind.gain) in mind.inject_form (add: capped at 1; saturating:
+        a + gain·(1 - a)); spread on the next tick."""
         if voice not in VOICES:
             raise ValueError(f"unknown voice {voice!r}")
         now = self.clock() if now is None else now
@@ -594,13 +632,14 @@ class Mind:
         most = int(setting("max_inputs"))
         with self.db:
             for n in list(dict.fromkeys(mask(x) for x in nodes))[:most]:
-                self._raise(voice, n, gain, now, tag)
+                self._raise(voice, n, gain, now, tag, setting("inject_form"))
                 if len(self.inputs[voice]) < most:
                     self.inputs[voice][n] = max(gain, self.inputs[voice].get(n, 0))
 
-    def _raise(self, voice, node, amount, now, tag=None):
+    def _raise(self, voice, node, amount, now, tag=None, form="add"):
         row = self.db.execute("SELECT a, t, tag FROM activation WHERE voice=? AND node=?", (voice, node)).fetchone()
-        a = min(1.0, (decayed(row[0], row[1], now) if row else 0.0)+amount)
+        a = decayed(row[0], row[1], now) if row else 0.0
+        a = a+amount*(1-a) if form == "saturating" else min(1.0, a+amount)
         self.db.execute("INSERT OR REPLACE INTO activation VALUES(?,?,?,?,?)",
                         (voice, node, a, now, tag if tag is not None else (row[2] if row else None)))
 

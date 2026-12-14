@@ -116,7 +116,7 @@ Already planned for Control: Settings, Services & Tasks, Context & Prompts with 
 
 ## Plan 20 · Task runner placement (owner, Dec 13: "3")
 
-The task runner is **its own process from the same program**: `lucytop.py --collector run --scope tasks`. It reuses the collector's lock, heartbeat, login service and keep-one-alive logic, has its own row and on/off in Services & Tasks, reads the store, runs tasks one at a time through the gateway, and writes validated results. The collector itself still never calls an LLM (10 §2). Rejected: a thread inside the collector (breaks 10 §2, a stuck call can stall collection) and a separately-written service (duplicates Stage 1 lifecycle code).
+*(Superseded in part by "Next phase approved" below: the collector supervises it as a child, no own login service.)* The task runner is **its own process from the same program**: `lucytop.py --collector run --scope tasks`. It reuses the collector's lock, heartbeat, login service and keep-one-alive logic, has its own row and on/off in Services & Tasks, reads the store, runs tasks one at a time through the gateway, and writes validated results. The collector itself still never calls an LLM (10 §2). Rejected: a thread inside the collector (breaks 10 §2, a stuck call can stall collection) and a separately-written service (duplicates Stage 1 lifecycle code).
 
 ## Plan 20 · Background calls on codex and gemini (owner, Dec 13: "1")
 
@@ -146,8 +146,8 @@ The task runner is **its own process from the same program**: `lucytop.py --coll
 
 - The center of Home is **one curses view holding a grid of live tiles** (2×3 at full size): Compute, Network, Logs, Docker, Connections, Storage/Apps (exact set and order in config). Each tile shows a few live lines and a sparkline where it helps, read from the store.
 - **Enter zooms** a tile to the full grid area; **Esc** returns. `p` pins a tile so it stays enlarged.
-- **Lazy** runs full width under the grid; **Lucy** in the right column (one conversation, pending E4).
-- **Status line:** Inbox count, task runner, Lucy busy/idle, global pause (pending E2).
+- **Lazy** runs full width under the grid; the **AI column** on the right holds Lucy by default, switchable to Luke (decided later the same day).
+- **Status line:** Decisions count (`⚖ n`), task runner, Lucy busy/idle, global pause `⏸` (F12).
 - **Narrow terminals:** tiles fall back to one line each; the grid and the shell are never removed.
 - Supersedes the review's single-stage proposal (25 §H) and today's split of Rail, Dashboard, Connections and Logs into separate panes. Internal keys stay valid (25 §H).
 
@@ -224,7 +224,7 @@ Closes 25 E3. Lucy Control becomes **one curses view** with a section list on th
 
 Closes 25 E4.
 - **Lucy** (the operator): one conversation, in the right column of both Home and Lucy Control (the one pane moves with the owner). Lucy is the only AI that acts: MCP action tools, drafts, Decisions.
-- **Planner** (second AI, name to confirm): long conversations, planning, research and questions. **It never executes:** read-only plane tools only (brief, summary, changes, recall, journal, events, Decisions read-only), no action tools, no drafts of its own. Swappable provider like every role.
+- *(Superseded Dec 13: Luke can also execute; see "Self-modification, the two voices, fluid memories" below.)* **Planner** (second AI, name to confirm): long conversations, planning, research and questions. **It never executes:** read-only plane tools only (brief, summary, changes, recall, journal, events, Decisions read-only), no action tools, no drafts of its own. Swappable provider like every role.
 - **Tied through the event bus (plan 19):** the Planner publishes a **handoff** (`plan.handoff`: what to do, why, the plan text, a link to its conversation); Lucy subscribes, receives it as a request in its pane and carries it out under the usual rules (drafts and Decisions for changes, light/heavy for actions). Lucy publishes results back (`plan.result`), so the Planner sees what happened. Both conversations are journaled.
 - *Claude's calls:* a handoff starts Lucy working without a separate approval (everything Lucy then does already goes through Decisions); the old Lucy · Control conversation (`CC`) ends, and its slot and session-id machinery are reused for the Planner.
 - **Names and placement (owner, Dec 13: "Lucy (execution and control) and Luke (management, advice and planning), both selectable from the panes"):**
@@ -266,7 +266,7 @@ Closes 25 E6 and E7.
 - Lucy Control gets a **real leaf pane** (a tmux pane running `leaf`), replacing the read-only detail area under the section list: selecting a row opens it there (`--watch`, so it follows changes live). This reverses plan 14's choice to run leaf inside the Control pane with curses suspended.
 - **What it shows:** the selected item's text: a Decision's diff, a prompt, a setting's file, a config, a context recipe, a task's runs, and **plans**: Luke's plans (Markdown, with each step's state updated from Lucy's `plan.result` events), and the project's design docs and plans.
 - **Editing** happens in the same pane (`e` on the row, or leaf's own edit key). Saves of LucyTop settings, prompts and configs still go only through `lucy_settings` (versioned, all-or-nothing, the existing stable-save watch), never straight to the repo's `config/`. Luke's plans and other plain documents are saved as files.
-- *Claude's calls:* Luke writes plans as Markdown under `<data folder>/plans/` (a plan is a document, not a change, so it needs no Decision; carrying it out goes through Lucy and Decisions as usual). The leaf pane keeps the `@lucy_ctl_leaf` key name if the code still knows it.
+- *Claude's calls:* Luke writes plans as Markdown under `<data folder>/plans/` (a plan is a document, not a change, so it needs no Decision; carrying it out goes through Lucy and Decisions as usual). The leaf pane.
 
 Lucy Control layout, then:
 
@@ -314,3 +314,139 @@ The design partner session (plans, never codes) and the coding session (builds) 
 - **Lucy treats Luke's messages as information, not as the owner's approval.** Anything that needs the owner goes to the owner (in LucyTop: Decisions); Lucy can decline a Luke suggestion that should be the owner's call.
 - **Each keeps its own conversation and memory; the plan documents are the shared record** (in LucyTop: the Plans section, with step state from `plan.result`).
 - **The owner talks to either at any time,** and both keep the owner informed of what they sent and received.
+
+## Design 24 approved (owner, Dec 13: "approved, design 24 with the tools and hook")
+
+Design 24 revision 2 is approved, including:
+- its §7 calls (gateway in `src/lucytop/llm/`, Meta Prompter as the interim Decisions list, and the rest);
+- the new Lucy MCP tools: `tasks`, `decisions`, `providers`, `preview`, `task_run`, `task_cancel` pre-allowed; `approve`, `reject`, `pause` always-ask (widens `ALLOWED`, 11 §3);
+- a **PostToolUse recording hook** in Lucy's launch settings: it records Lucy's native tool calls as already-decided actions and changes nothing Lucy can do.
+
+Next: plan 20 (`20_Plan_Stage3_Tasks_Providers_Context.md`), written from design 24.
+
+## Next phase approved (owner, Dec 13: "yes start plan 19, approve plan 20, collector child")
+
+- **Sequence** (agreed by the design partner, as lead, and the coding session): 0 silent-baseline fix for first history rows → plan 19 → plan 20 → local Linux platform layer (design 26) → Home/Control rebuild (design 27) → model servers & GPU → codex/gemini/opencode plugins.
+- **Plan 19:** go.
+- **Plan 20:** approved as written (`20_Plan_Stage3_Tasks_Providers_Context.md`).
+- **Task runner:** a child process the collector (scopes all/service) starts and supervises, not a second login service (deviation from design 24 §4.7).
+
+## Knowledge library placed after plan 20 (owner, Dec 13: "yes after plan 20")
+
+Stage 4 (vector store, hybrid retrieval / RAG, memories with semantic novelty, `recall`/`remember`/`pin`/`forget`, recipe and memory sources in context recipes) comes right after plan 20, as design 26. New order: 19 → 20 → knowledge library (26) → local Linux platform layer (27) → Home/Control rebuild (28) → model servers & GPU → plugins. Embedder: decided below.
+
+## Embedder (owner, Dec 13: "local MiniLM default, Ollama as a switch")
+
+- Default: local MiniLM (384 dims) inside LucyTop. New Python dependencies allowed for it: `onnxruntime`, `tokenizers`, `numpy`. The model file is downloaded once by the installer (after a yes), pinned by sha256, into the data folder; loaded on demand in the task runner only.
+- Switch: Ollama embeddings (e.g. `nomic-embed-text`, `bge-m3`) selectable in the AI section. Each vector records the model that made it; a switch means one re-embed (a Decision, since it spends time and compute).
+- If the chosen embedder can't load, retrieval falls back to keyword search and says so.
+
+## Knowledge library scope (owner, Dec 13, for design 26)
+
+> "only LucyTop's own experience for now and anything that it has encountered thus far also it should have all the stuff like of the computer in general file system settings folders applications and manuals for all the applications on it so it knows how to use everything on the computer ... on initializing it needs an indexing process thats the baseline that changes over time and then ontop of that it adds from what it has seen ... both lucy and luke and lazy add to this along with collector data but that decays infavor of what baselines looklike and what has recently happened"
+> "summaries of files and files that have been opened manytimes is relevant"
+> "claude but local when not available"
+
+- **Layers:** (1) a machine baseline built by an indexing pass at first start and kept current (file system layout, settings, folders, applications, every application's manual); (2) experience on top (Lucy, Luke, Lazy, collector); (3) decay toward "what normal looks like" and "what happened recently".
+- **Files:** every file in a metadata map with a usage score (Spotlight use count, LucyTop's journal, shell history, recent git changes; Linux: the desktop's recent-files list); frequently used files get a summary and their text indexed. A never-read list in code (keychains, `.ssh`, `.env`, password stores, browser profiles, mail); everything else masked.
+- **Summaries:** written by Claude by default; by a local model when Claude is unavailable (local is not metered, so this fallback is allowed).
+
+## Vector store and "state of mind" (owner, Dec 13, for design 26)
+
+> "B and C the vector store is for rapid recovery of relevant info that might be semantically similar but not directly obvious this is the key to the flexibility we want ... writing sql queries is slow to find what is needed quickly if not directly known C has everything and uses RAG ... run an analysis on how this can be done quickly and efficiently"
+> "there is a constantly changing internal 'state of mind' lucy and luke have that can be thought of as a relational network where they are building and exploring new connections and concepts in the background through inputs from the collectors user output related 'memories' from the vector store and possible new 'ideas' from what is added and taken away from the state of mind and luke and lucy communicate their state of mind with each other if needed to do what needs doing"
+
+- Storage: baseline separate from experience (B), with a real vector engine and RAG over everything (C). Engine choice follows the analysis (in progress).
+- New concept for design 26: the **state of mind**, a living relational network shared by Lucy and Luke, grown in the background.
+- (owner, Dec 13: "this should be another window and exploration to optimize in future development") The state of mind gets **its own window** to watch and explore the network, and is an **exploration track** refined in later development. Design 26 delivers the vector store/RAG and a minimal state-of-mind foundation (what is stored, how it is fed, how Lucy and Luke read it); its window and tuning come as their own design.
+- (owner, Dec 13: "this is the conciousness of the control plane and deserves more research but we are starting with a basic structure that meets the criteria") The state of mind is the control plane's **consciousness**: a research track of its own. Design 26 starts with a basic structure that meets the criteria above, built so it can be studied and improved later without rework.
+- (owner, Dec 13: "yes") **No vector server to start.** Exact numpy search over SQLite BLOBs plus FTS5, fused with reciprocal rank fusion and boosted by recency and importance, behind one `recall()` function, so Qdrant or an ANN index (usearch) can replace the engine later without changing callers. Files: `knowledge.sqlite3` (baseline plus all vectors and the keyword index; rebuildable), `state.sqlite3` (experience; precious), `mind.sqlite3` (state of mind; capped). Research: `26a_Research_Vector_Store_and_State_of_Mind.md`.
+
+## Design 26 answers (owner, Dec 13)
+
+> "B and memories should not be just rules it should be decided by something novel that does not have a lot of similar examples which can be judged by RAG similarity ... memories should be able to be combined to make remembering more efficient and compressed the prompts for these summarizations can be self managed by the meta prompter"
+
+- **Privacy:** per-folder macOS access for Documents, Desktop, Downloads; never Full Disk Access.
+- **Novelty by RAG similarity:** any experience item is a candidate; novel = few similar examples in the vector store. A verified effect raises confidence, it is not a gate.
+- **Memories combine:** close memories are consolidated into one compressed memory; originals archived with `supersedes`, never deleted.
+- **Summarisation prompts** (memory, consolidation, file summary, reflection, episode digest) are `meta: true` prompts the Meta Prompter reviews and improves on its own initiative, **as drafts the owner approves** (drafts only, forever).
+- (owner, Dec 13: "not every night this is a realtime process that is always happening to optimize memory storage but can be done when idle... something akin to dreaming?") **Memory upkeep is continuous, never a nightly batch:** awake work (embed, novelty, linking, merge candidates) in real time; **dreaming** (merging, reclustering, reflection, norms, archiving, re-summaries) in small interruptible steps whenever the owner and the machine are idle, waking at once on activity. Design 26 §4.11.
+- (owner, Dec 13) **State of mind = the dynamic working memory of Lucy and Luke**: always in front, never queried (injected each turn by hook), with **anticipation** (prefetch of what will be needed next), **pointers** to memory clusters and concepts, and **semantic jumps** (spreading over vector neighbours, not only links). Design 26 §4.7.
+- (owner, Dec 13) **Self-talk topics** `self.lucy` / `self.luke` so the context window is not the limit: each turn's context is assembled from working set + anticipated items + self-talk tail; compaction or restart re-seeds from them. Design 26 §4.12.
+- (owner asked "what pubsub are you using ... we might need containers") LucyTop's own bus (plan 19: `events` outbox + Unix-socket server in the collector). Containers (NATS/Redis, Qdrant) are swap points behind the same interfaces, for later scale or Stage 6. Design 26 §4.13.
+- **Open (conflicts with "Drafts only, forever"):** the owner said "the prompts modify themselves ... continually optimizing", with metrics of fragmentation, recall speed and complexity guiding the Meta Prompter. Awaiting the owner's call on whether these memory-process prompts may self-apply.
+- (owner, Dec 13: "like an inner monologue except that lucy and luke are inner monologues for the control plane") **One mind, two voices.** The state of mind belongs to the control plane; Lucy and Luke are its two inner voices, each with its own focus. One monologue stream `mind.monologue` (voice-tagged) that both hear; each turn's context is assembled from focus + monologue tail; two voices agreeing is still not evidence. Supersedes the separate `self.lucy`/`self.luke` topics. Design 26 §4.12.
+
+## Self-modification, the two voices, fluid memories (owner, Dec 13)
+
+> "guarded self-modification for the memory management and state of mind with the ability to revert or start from a checkpoint in case of drift in prompts ... the idea is to learn how to be better ... i can interact unilaterally with either luke or lucy both can plan and both can execute although they have primary roles and a relationship the one monologue is fine between them but they have an inner monologue relevant to their specific function that is more detailed like a focused memory for a task a context monologue so they can stay grounded the librarian has use of the meta prompter to modify how it handles the memories ... memories are not real objects they are text documents from indexing and experience and fluid ... they do not directly relate to the things on the computer that are stored just like my memories are not the same thing as the files on this computer"
+
+- **The one exception to "drafts only, forever": guarded self-modification** of memory-management and state-of-mind prompts and tunables only (list in code). The librarian uses the Meta Prompter; trial on a share of the work, promote only on better measures, automatic rollback on drift, numbered versions and **checkpoints** the owner can revert or restore, and a freeze switch. Everything else stays drafts only. Design 26 §4.14. Resolves the open item above.
+- **Lucy and Luke: both can plan and execute; the owner talks to either directly.** Primary roles (Lucy acts, Luke plans) and a default relationship (Luke hands execution to Lucy), not locks. **Supersedes "Luke never executes / read-only"** in this doc's Lucy and Luke section and the Planner notes; design 28 builds on this.
+- **Two monologues per voice:** the shared `mind.monologue`, plus each voice's private, detailed, per-task **focused monologue** (`focus.lucy` / `focus.luke`) that keeps it grounded.
+- **Memories are fluid text**, reconstructive, from indexing and experience; never objects, files or the current truth about the machine. The 08 §5.5 columns become optional hints.
+- (owner, Dec 13) **Luke generally tells Lucy what to do** and executes himself only when explicitly asked.
+- (owner, Dec 13) **Memories:** hard (true by source, e.g. an app's help pages; versioned, no decay) and soft (from experience; decay, coalesce, fragment). A memory can be an episode, a relation, a hypothesis to test later, a snapshot of a state of mind, or an index pointing to a collection; memories point to memories. Very fluid, like the state of mind.
+- (owner, Dec 13) **The librarian is conservative** when changing memory-management prompts and rules, to avoid overfitting current tasks: held-out probes across history, multi-day trials, small steps, cooldowns, a weekly cap. Design 26 §4.14.
+- (owner, Dec 13: "we can work on this later but we need a baseline build in" / "yes") **Design 26 approved with its §7 calls** (memory tools pre-allowed for both voices; reflection by Claude, local when unavailable). **Build a baseline first (Stage 4a, design 26 §8)**; the refinements (anticipation, reflection, fragmenting, hypothesis testing, guarded self-modification, rerank, Ollama switch, Mind window) follow as Stage 4b.
+- (owner, Dec 13) Stage 4a plan written: `29_Plan_Stage4a_Knowledge_Baseline.md` (after plan 20). **School** TODO for later: `30_TODO_School.md` (learning by reading, experiencing, doing tasks and observing the owner; exams and a report card).
+
+## Linux targets (owner, Dec 13: "both")
+
+Design 27 (local Linux platform layer) targets **both desktops and headless servers**: one platform adapter per OS (approach A); desktop extras (Wi-Fi, Bluetooth, apps, cameras, power) appear only when found.
+- (owner, Dec 13: "yes") First Linux targets: **Ubuntu/Debian and Fedora** (others best effort), **systemd** for the login service (else the tmux collector window), desktops **GNOME and KDE** on Wayland and X11, GPUs **NVIDIA and AMD** (Intel basic). Tests run in Ubuntu and Fedora containers on recorded command output; a real desktop check on a VM or spare machine once per release.
+- (owner, Dec 13: "start a VM yes I approve use ubuntu for dev dont test on every variation") **Design 27 approved**, including the Linux `CHECKS` set and the Linux actions (Wi-Fi, VPN, Tailscale, Copy) behind the y/n guard. **Ubuntu (LTS) is the one Linux target for development and testing**; Fedora, Debian and others are best effort, untested. A local Ubuntu VM is the Linux dev machine (fixture captures, test runs); containers stay for quick suite runs.
+- (owner, Dec 13: "if there are issues with linux we will use it on a real machine later") The Ubuntu VM is enough to build and test design 27; anything the VM can't show (hardware, desktop, GPU) or gets wrong is fixed later on a real Linux machine. It doesn't block the build order.
+
+## Design 28 approved (owner, Dec 13: "yes")
+
+Design 28 (Home and Lucy Control rebuilt) approved as corrected to 23 (owner, Dec 13: "change the panes to what we agreed on, stop drifting"):
+- F-keys stay as today, re-pointed to tiles where panes became tiles; added F4 Lucy, F9 Luke, F1 help, F12 pause; `?` asks Lucy.
+- Lazy keeps its banner and feed companions.
+- The status line keeps the F-key tabs, with Decisions, tasks, voices and pause on its right.
+- Luke is built in this stage: the CC slot, LucyTop catalog tools, no native tools, and the plan.handoff/plan.result handoff.
+
+Its plan (number assigned when written) follows design 27's in the build order.
+
+## Getting to a workable version (owner, Dec 13)
+
+> "start getting us to a workable version" · "ideas are fine just get this thing on the road" · "just merge"
+
+- **Workable version** = plans 19 and 20 merged and running live, with Claude as the only provider. Scope is frozen until then. Track C (plan 29) pauses after the guard fix round. Designs 27 and 28 are approved but get no plans until 19, 20 and 29 have merged.
+- **Plan 19:** T9 (AI view) and T11 (shim removal and its live-pane check) move into plan 20, T11 as plan 20's last task. The owner pre-approved the plan 19 merge once the final review, the fix wave and the suite are green. Its security.json diff is reported to the owner at the merge.
+
+## Beta (owner, Dec 13: "b")
+
+**Beta = plans 19, 20 and 29 (the Stage 4a knowledge baseline) merged and running live**, with Claude as the provider. Designs 27 (Linux) and 28 (rebuild) come after the beta. Needs the owner's yes on the MiniLM model and dependency download before 29 goes live.
+- (owner, Dec 13: "you have permission to download planned downloads and merge without asking") Plans 19, 20 and 29 merge without asking once the review is clean and the suite is green, and the owner sees the security.json diffs afterwards. Planned downloads (MiniLM model and tokenizer, numpy, onnxruntime, tokenizers) are approved, pinned and over HTTPS. Live installs and live-session steps stay with the owner.
+
+## Tool chains with logic (owner, Dec 13)
+
+> "the tools need to allow for logic flow also so conditionals and loops should be involved to make basic tool chains"
+
+- Tools can be composed into **chains** with conditionals and loops. A chain is the natural form of a **shortcut (★)**: an approved chain runs with no model call (16 §9.5, a hard goal). Becoming a shortcut is a Decision.
+- Not yet designed; timing pending the owner's answer (beta or after).
+- (owner, Dec 13: "go in it"; "you need to add fuzzy comparisons like like and negation part-of is and groupings") Tool chains are in the beta as plan 20 Task 12. Conditions support `like`, `similar`, `contains`, `matches`, `in`/`not in`, `is`/`is not`, `not`, and parentheses grouping with and/or.
+
+## An internal grammar of thought (owner, Dec 13: discussion, not yet a design)
+
+> "possession, relation ... a structured language and tools might work ... an internal grammar for thought might be useful" (from the owner's paper *Narrative Databases*, 2025-03-13). On where it applies: "all to all".
+
+- **Direction:** one grammar serves all three uses:
+  - how thoughts are **stored** (memories, mind nodes);
+  - how **chains** express logic;
+  - how **Lucy and Luke talk** to each other.
+- **The model:** every thought has a formal face (a role-tagged statement, case-marked as in the paper) and a narrative face (the sentence that is embedded and read).
+- **Relations:** is-a, has-a, part-of, possession, action, context, and tense.
+- Still under discussion. Not in the beta.
+- (owner, Dec 13: "llms can allow for context and semantics so its all to be used where it fits so like middle") **Relation vocabulary: the middle way.** A fixed formal core that chains and actions rely on (is-a, has-a, part-of, possession, the case roles, context and tense). Open verbs from experience, whose meaning the model supplies from context and semantics. The librarian clusters open verbs toward the core over time. Each part is used where it fits: formal where exactness matters (acting, testing), the model where context and meaning matter (interpreting, connecting).
+- (owner, Dec 13: "go into beta ... everything can always fall back to straight human language ... they dont have to be the exact symbols ... a stream of consciousness should be able to be read now instead of an llm blackbox") Design 32 (grammar of thought) is **in the beta**: plan 29 Task 7b and its additions, plus plan 20 Task 12 operators. Plain language is always valid. The notation is the compact `subject relation object {role: value}`. The plane's stream of thought is readable live (`--thoughts`, a live view, a Control row), never a model summary.
+- (owner, Dec 13: "great this is all pre beta ... lets keep moving ... we can work on graph and network theory for thought optimization and pattern recognition and prediction and abstraction after beta") Design 32 §10–§14 (stream of thought, narrators for any structured source, recipes/Markdown/tools, the mind graph) are in the beta. **After the beta:** graph and network theory applied to the mind, for thought optimisation, pattern recognition, prediction and abstraction.
+- (owner, Dec 13, assessment rebuttals) The grammar is a **lens, not a storage format**. Near-synonyms are handled by recall, not by vocabulary. Identity uses the collector's identity keys and `same_as`. **Clauses** (because, when, if, so_that, after, before) link statements. The **locative** `in` covers host, path, project, container, network, app and perspective. Validity comes from updates (the latest reading wins) and memory decay. Design 32 §15.
+
+## Everything a config option (owner, Dec 14)
+
+> "make everything a config option"
+
+- Every tunable, threshold, cap, weight, folder list and default lives in `config/`, is listed in its README and is editable in Settings. No magic numbers in code. The indexer folder lists stay editable, and the formal model's proposed values are config defaults.
+- **Unchanged:** security boundaries stay in code (never-read built-ins, CHECKS, ALLOWED, SECRET_RULES, the confirmation guard). Config may add protections (`knowledge.guard.extra_never_read`) and never remove one.

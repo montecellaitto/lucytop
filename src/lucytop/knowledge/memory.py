@@ -105,8 +105,10 @@ def _journal_source(source):
 
 
 def _insert(db, text, form, *, pinned=False, explicit=False, sources=(), now, uses=0, successes=0, failures=0,
-            maturity="unverified", strength=1.0, history=(), hints=None):
-    """One active memory inside the caller's transaction (text and sources masked). ValueError past memory.max_rows."""
+            maturity="unverified", strength=None, history=(), hints=None):
+    """One active memory inside the caller's transaction (text and sources masked), its strength memory.initial_strength
+    unless given. ValueError past memory.max_rows."""
+    strength = float(_cfg("initial_strength")) if strength is None else strength
     if db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] >= int(_cfg("max_rows")):
         raise ValueError(f"memory.max_rows ({_cfg('max_rows')}) reached: no new memories")
     id = "m:"+secrets.token_hex(6)
@@ -158,25 +160,43 @@ def remember(text, form="episode", pinned=False, source="owner", links=(), *, as
     return id
 
 
-def _set(id, sql, what, db=None):
+def pin(id, db=None, now=None) -> bool:
+    """Pinned memories never decay and are never archived by upkeep or merged away. The strength is frozen at its
+    decayed value now (design 33 §F.2 pin): pinning never raises it."""
+    now = time.time() if now is None else now
     with _db(db) as d:
         with d:
-            if d.execute(sql, (id,)).rowcount != 1:
-                if d.execute("SELECT 1 FROM memories WHERE id=?", (id,)).fetchone() is None:
-                    raise ValueError(f"no memory {id}")
+            r = get(d, id)
+            if r is None:
+                raise ValueError(f"no memory {id}")
+            if r["pinned"]:
                 return False
-            lucy_journal.record_now(d, "user", "finding", f"{what} {id}", refs={"memory": id})
+            d.execute("UPDATE memories SET pinned=1, strength=? WHERE id=?", (strength(r, now), id))
+            lucy_journal.record_now(d, "user", "finding", f"pinned {id}", refs={"memory": id})
     return True
 
 
-def pin(id, db=None) -> bool:
-    """Pinned memories never decay and are never archived or merged away."""
-    return _set(id, "UPDATE memories SET pinned=1 WHERE id=? AND COALESCE(pinned,0)=0", "pinned", db)
+OWNER = ("owner", "user")   # who `forget` treats as the owner's own word
 
 
-def forget(id, db=None) -> bool:
-    """Archive (never delete) an active memory; True when it changed."""
-    return _set(id, "UPDATE memories SET status='archived' WHERE id=? AND status='active'", "forgot", db)
+def forget(id, db=None, source="owner") -> bool:
+    """Archive (never delete) an active memory; True when it changed. The owner's explicit forget wins over a pin: it
+    archives a pinned memory too, journaled as the owner's. Anyone else's (a voice's, a task's) forget of a pinned
+    memory is refused (ValueError, nothing written) (design 33 §F.2 archive)."""
+    owner = str(source) in OWNER
+    with _db(db) as d:
+        with d:
+            r = get(d, id)
+            if r is None:
+                raise ValueError(f"no memory {id}")
+            if r["pinned"] and not owner:
+                raise ValueError(f"{id} is pinned: only the owner forgets it")
+            if d.execute("UPDATE memories SET status='archived' WHERE id=? AND status='active'", (id,)).rowcount != 1:
+                return False
+            lucy_journal.record_now(d, _journal_source(source), "finding",
+                                    f"forgot {id}" + (" (pinned; the owner's forget)" if r["pinned"] else ""),
+                                    refs={"memory": id})
+    return True
 
 
 def _link(db, src, dst, kind, weight, roles, now):
@@ -540,13 +560,24 @@ def _propose(db, engine, item, text, vec):
         pass   # the task is switched off or not runnable: the item stays an event only
 
 
+def reinforce(db, id, source, now=None) -> None:
+    """Design 33 §F.2 reinforce(m, src): what a non-novel experience item does to its nearest memory (one more use, the
+    source kept, strength raised by memory.reinforce in memory.reinforce_form, the decay clock restarted)."""
+    _reinforce(db, id, {"ref": source}, time.time() if now is None else now)
+
+
+def _raised(s):
+    step = float(_cfg("reinforce"))
+    return s+step*(1-s) if _cfg("reinforce_form") == "saturating" else min(1.0, s+step)
+
+
 def _reinforce(db, mid, item, now):
     with db:
         r = get(db, mid)
         if r is None or r["status"] != "active":
             return
         db.execute("UPDATE memories SET uses=COALESCE(uses,0)+1, strength=?, last_used=?, sources=? WHERE id=?",
-                   (min(1.0, strength(r, now)+float(_cfg("reinforce"))), now,
+                   (_raised(strength(r, now)), now,
                     json.dumps(_sources(r["sources"], [item.get("ref") or item.get("id")])), mid))
         for cid, c in clusters(db).items():
             if mid in c["members"] and len(c["members"]) >= int(_cfg("merge_min")):
@@ -599,6 +630,8 @@ def stale(db, payload) -> str | None:
             r = get(db, mid)
             if r is None or r["status"] != "active":
                 return f"changed since proposed: {mid} is no longer active"
+        if (why := unmergeable(db, payload.get("members") or [])):
+            return f"changed since proposed: {why}"
     elif payload.get("op") == "fragment":
         r = get(db, payload.get("member"))
         if r is None or r["status"] != "active" or r["pinned"] or r["hard"]:
@@ -701,18 +734,43 @@ def splits(text, embedder) -> list | None:
     return groups if len(groups) >= 2 else None
 
 
-def coalesce(db, ids, text, form=None, now=None) -> str:
-    """One new memory from active members, in ONE transaction: counters summed, sources and links united (links between
-    the members dropped), the highest maturity and strength, `history` keeping the originals' texts; the originals are
-    superseded (supersedes = the new id), pinned ones stay active. ValueError (nothing written) when a member is not
-    active. Returns the new id."""
+def unmergeable(db, ids, engine=None) -> str | None:
+    """Why these memories may not be coalesced (design 33 §F.2 coalesce), else None: at least memory.merge_min distinct
+    memories, all active and soft, all members of one cluster, and, where their vectors are at hand (engine), pairwise
+    at least memory.merge_similarity alike (a member without a vector is refused then)."""
+    ids = list(dict.fromkeys(ids))
+    least = int(_cfg("merge_min"))
+    if len(ids) < least:
+        return f"coalesce needs at least {least} memories (memory.merge_min)"
+    for i in ids:
+        r = get(db, i)
+        if r is None or r["status"] != "active" or r["hard"]:
+            return f"{i} is not an active, soft memory"
+    if not any(set(ids) <= set(c["members"]) for c in clusters(db).values()):
+        return "the memories are not in one cluster"
+    if engine is not None:
+        vecs = [engine.vector(PREFIX+i) for i in ids]
+        if any(v is None for v in vecs):
+            return "a member has no vector yet"
+        vecs = np.array([_unit(v) for v in vecs], dtype=np.float32)
+        if float(_dot(vecs, vecs.T).min()) < float(_cfg("merge_similarity")):
+            return "the memories are not all memory.merge_similarity alike"
+    return None
+
+
+def coalesce(db, ids, text, form=None, now=None, engine=None) -> str:
+    """One new memory from the members, in ONE transaction: counters summed, sources and links united (links between
+    the members dropped), the highest maturity, strength the maximum of their decayed strengths, `history` keeping the
+    originals' texts; the originals are superseded (supersedes = the new id), pinned ones stay active. ValueError
+    (nothing written) when the precondition fails (unmergeable: with engine, the pairwise similarity too). Returns the
+    new id."""
     now = time.time() if now is None else now
     text = _text(text)
     ids = list(dict.fromkeys(ids))
     with db:
+        if (why := unmergeable(db, ids, engine)):
+            raise ValueError(why)
         rows = [get(db, i) for i in ids]
-        if len(rows) < 2 or any(r is None or r["status"] != "active" for r in rows):
-            raise ValueError("coalesce needs at least two active memories")
         form = _form(form) if form in FORMS else rows[0]["form"]
         sources = []
         for r in rows:
