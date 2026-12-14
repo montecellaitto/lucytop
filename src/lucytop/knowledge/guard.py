@@ -103,6 +103,10 @@ class Refused(ValueError):
     """A tool, argument or path the guard does not allow."""
 
 
+class UnsafePage(RuntimeError):
+    """A man page whose sanitised text fails its own final check: never handed to a tool (counted as an error)."""
+
+
 # Paths are compared in one canonical form: NFC, and on macOS also case-folded (APFS/HFS+ are case-insensitive by
 # default and fold ſ to s, K to k; str.casefold does too). Folding on a case-sensitive volume only refuses more.
 _FOLD = sys.platform == "darwin"
@@ -493,8 +497,10 @@ def _checked_bytes(path):
         os.close(fd)
 
 
-# What mandoc gets of a man page (preflight F8; review rounds 1-3): an allowlist, never a denylist.
-# 1. Canonical lines first: every form mandoc joins or drops at the input level is resolved here, the same way, and the
+# What mandoc gets of a man page (preflight F8; review rounds 1-4): an allowlist, never a denylist.
+# 0. Normalised before anything is classified (normalise): no BOM, no CR, no control or invisible format character a
+#    formatter could skip in front of a control character, so a line's first visible byte is its first byte.
+# 1. Canonical lines next: every form mandoc joins or drops at the input level is resolved here, the same way, and the
 #    resolved text is what mandoc is handed, so the lines checked are the lines it parses: a backslash-newline joins two
 #    lines, \# drops the rest of the line WITH its newline (joining the next), \" drops the rest of the line. A line
 #    still holding one of these afterwards (or \E, the escape character in copy mode) is dropped.
@@ -583,14 +589,31 @@ def _line_ok(line):
     return _text_head_ok(s)
 
 
+def normalise(data):
+    """The page as text with nothing a formatter might skip or treat as a line break unseen: decoded (utf-8, errors
+    replaced), every BOM / U+FEFF removed, CRLF and lone CR made LF, and every other control character (C0 and C1 but
+    LF and TAB), U+00A0 and every format, line-separator and paragraph-separator character (Cf, Zl, Zp) deleted.
+    Returned as utf-8 bytes; idempotent."""
+    text = bytes(data).decode("utf-8", errors="replace").replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(ch for ch in text if ch in "\n\t" or not _DROPPED(ch)).encode("utf-8")
+
+
+def _DROPPED(ch):
+    o = ord(ch)
+    return o < 0x20 or 0x7f <= o <= 0x9f or o == 0xa0 or unicodedata.category(ch) in ("Cf", "Zl", "Zp")
+
+
 def roff_safe(data, root=None, depth=0, budget=None):
     """roff text with no request that could make the formatter read another file or run anything (see ROFF_REQUESTS).
+    First normalise() (before anything is classified), then canonical(), then each line is kept or dropped.
     A .so naming a page inside root (relative to root as man resolves it, or absolute) is read through this guard (every
     check, the target's kernel path must still be inside root) and inlined, nested up to SO_DEPTH; any other .so is
-    dropped. The whole text stays within knowledge.max_file_kb."""
+    dropped. The whole text stays within knowledge.max_file_kb. Last, the output is checked again as a whole (normalised,
+    canonical, every line kept by the same rules): any line that would now be dropped refuses the whole page
+    (UnsafePage), so a gap in the steps above fails closed."""
     budget = [_cap()] if budget is None else budget
     out = []
-    for line in canonical(data).split(b"\n"):
+    for line in canonical(normalise(data)).split(b"\n"):
         so = _SO.match(line)
         if so:
             if root is not None and depth < SO_DEPTH:
@@ -598,8 +621,12 @@ def roff_safe(data, root=None, depth=0, budget=None):
         elif _line_ok(line):
             out.append(line)
     text = b"\n".join(out)
-    if depth == 0 and len(text) > _cap():
-        raise Refused("page too big with its includes")
+    if depth == 0:
+        if len(text) > _cap():
+            raise Refused("page too big with its includes")
+        if normalise(text) != text or canonical(text) != text or not all(
+                _line_ok(line) and not _SO.match(line) for line in text.split(b"\n")):
+            raise UnsafePage("roff output failed its own check: page dropped")
     return text
 
 

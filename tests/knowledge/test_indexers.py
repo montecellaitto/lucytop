@@ -22,14 +22,11 @@ import lucytop.knowledge.library as lucy_library
 B = "\b"
 
 
-def bold(word):
-    return "".join(ch+B+ch for ch in word)
-
-
 def page(name, sec, sections, footer=True):
-    """A man page as mandoc -T utf8 prints it (bold headings by overstrike, header and footer lines)."""
+    """A man page as mandoc -T utf8 prints it, before the bold (the fake mandoc adds the overstrike), with its header
+    and footer lines."""
     head = f"{name.upper()}({sec})        General Commands Manual        {name.upper()}({sec})\n\n"
-    body = "".join(f"{bold(title)}\n"+"".join(f"     {line}\n" for line in lines)+"\n" for title, lines in sections)
+    body = "".join(f"{title}\n"+"".join(f"     {line}\n" for line in lines)+"\n" for title, lines in sections)
     return head+body+(f"macOS 27.2                 August 31, 2020                 {name.upper()}({sec})\n" if footer else "")
 
 
@@ -79,7 +76,9 @@ def box(tmp_path, monkeypatch):
     for folder in (b.man, b.apps, b.docs, b.prefs, b.config, b.checkout):
         folder.mkdir(parents=True, exist_ok=True)
     script(b.bin, "man", f'echo "man $*" >> {b.log}')
-    script(b.bin, "mandoc", f'echo "mandoc $*" >> {b.log}; cat "$3"')
+    # the fake "renders" like mandoc -T utf8: headings in bold by overstrike (the page files hold the plain text)
+    script(b.bin, "mandoc", f'echo "mandoc $*" >> {b.log}; awk \'/^[A-Z][A-Z ]*$/ {{ s = ""; '
+           f'for (i = 1; i <= length($0); i++) {{ c = substr($0, i, 1); s = s c "\\b" c }}; print s; next }} {{ print }}\' "$3"')
     script(b.brew/"bin", "brew", f'echo "brew $*" >> {b.log}; echo \'{{"formulae": [], "casks": []}}\'')
     monkeypatch.setenv("PATH", os.pathsep.join([str(b.bin), str(b.brew/"bin"), os.environ["PATH"]]))
     monkeypatch.setenv("MANPATH", str(b.man))
@@ -607,6 +606,7 @@ PROBES = {   # each makes real mandoc inline sec.txt from its working folder whe
     "quote comment join": ["'\\#", "so sec.txt"],
     "spaced comment join": [".  \\#", "so sec.txt"],
     "comment join with text": [".\\# a note", "so sec.txt"],
+    "carriage return": ["\r.so sec.txt"],
 }
 
 
@@ -750,4 +750,55 @@ def test_roff_safe_keeps_a_common_page_with_strings(tmp_path):
                    .decode().replace("\b", "").split())
     for part in ("a tool", "Run it with", "care", "now.", "here."):
         assert part in out, (part, out)
+
+
+NORMALISE = {   # name: (page bytes, whether raw mandoc leaks it)
+    "bom at start": (b"\xef\xbb\xbf.so sec.txt\n.TH P 1\n.SH NAME\np \\- probe\n.SH DESCRIPTION\nbefore\nafter\n", True),
+    "crlf page": (b".TH P 1\r\n.SH NAME\r\np \\- probe\r\n.SH DESCRIPTION\r\nbefore\r\n.so sec.txt\r\nafter\r\n", True),
+    "lone cr": (b".TH P 1\n.SH NAME\np \\- probe\n.SH DESCRIPTION\nbefore\n\r.so sec.txt\nafter\n", True),
+    "bom mid-file": (b".TH P 1\n.SH NAME\np \\- probe\n.SH DESCRIPTION\nbefore\n\xef\xbb\xbf.so sec.txt\nafter\n", False),
+    "bom before quote": (b".TH P 1\n.SH NAME\np \\- probe\n.SH DESCRIPTION\nbefore\n\xef\xbb\xbf'so sec.txt\nafter\n", False),
+    "line separator": (b".TH P 1\n.SH NAME\np \\- probe\n.SH DESCRIPTION\nbefore\xe2\x80\xa8.so sec.txt\nafter\n", False),
+    "nul before dot": (b".TH P 1\n.SH NAME\np \\- probe\n.SH DESCRIPTION\nbefore\n\x00.so sec.txt\nafter\n", False),
+    "nbsp, zwsp, nel": (b".TH P 1\n.SH NAME\np \\- probe\n.SH DESCRIPTION\nbefore\n\xc2\xa0\xe2\x80\x8b\xc2\x85.so sec.txt\n"
+                        b"after\n", False),
+}
+
+
+@pytest.mark.real_tools("mandoc")
+@pytest.mark.parametrize("name", sorted(NORMALISE))
+def test_roff_safe_normalises_before_classifying(tmp_path, name):
+    """BOMs, CRs, control and invisible format characters are removed before any line is classified: a .so hiding
+    behind one never reaches mandoc (real mandoc, run in a folder holding the secret); the page still renders."""
+    mandoc = shutil.which("mandoc")
+    if not mandoc or not os.path.islink(mandoc):
+        pytest.skip("no real mandoc on this machine")
+    page, leaks = NORMALISE[name]
+    write(tmp_path/"sec.txt", SECRET+"\n")
+
+    def render(data):
+        write(tmp_path/"p.1", data)
+        return subprocess.run([mandoc, "-T", "utf8", "p.1"], cwd=tmp_path, capture_output=True, timeout=10).stdout.decode()
+    if leaks:
+        assert SECRET in render(page)                                           # the probe is real
+    safe = lucy_guard.roff_safe(page)
+    assert b"\r" not in safe and "﻿".encode() not in safe and b"\x00" not in safe
+    out = render(safe)
+    assert SECRET not in out and "before" in out and "after" in out
+
+
+def test_roff_safe_output_rechecked_fails_closed(tmp_path, monkeypatch):
+    """A gap in the normalising steps is caught by the final check of the output: the whole page is refused."""
+    real, calls = lucy_guard.normalise, []
+
+    def gap(data):   # the first pass lets a CR through; the final check uses the real one
+        calls.append(1)
+        return bytes(data) if len(calls) == 1 else real(data)
+    monkeypatch.setattr(lucy_guard, "normalise", gap)
+    with pytest.raises(lucy_guard.UnsafePage):
+        lucy_guard.roff_safe(b".TH P 1\nbefore\rmore\nok\n")
+    calls.clear()
+    page = write(tmp_path/"home"/"man1/p.1", ".TH P 1\nbefore\rmore\n")
+    with pytest.raises(lucy_guard.UnsafePage):
+        lucy_guard.run("mandoc", str(page), timeout=5)
 
