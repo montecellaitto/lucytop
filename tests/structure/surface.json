@@ -2696,5 +2696,17 @@
   "settle",
   "state",
   "words"
+ ],
+ "lucy_seed.py": [
+  "KEY",
+  "MEMORIES",
+  "META",
+  "PAGES",
+  "WHY",
+  "memories",
+  "pages",
+  "run",
+  "seed_memories",
+  "seed_pages"
  ]
 }

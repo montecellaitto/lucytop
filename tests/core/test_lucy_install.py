@@ -33,10 +33,11 @@ def script(folder, name, body):
 
 
 def tree(root):
-    """{relative path: (mtime_ns, content hash or link target)} for everything under root."""
+    """{relative path: (mtime_ns, content hash or link target)} for everything under root. SQLite's -shm index is left
+    out: verify's read-only heartbeat read of the store (there since the seeds, plan 42 T12) refreshes it."""
     out = {}
     for folder, dirs, files in os.walk(root):
-        for name in dirs+files:
+        for name in [n for n in dirs+files if not n.endswith(".sqlite3-shm")]:
             p = Path(folder)/name
             st = os.lstat(p)
             if p.is_symlink():

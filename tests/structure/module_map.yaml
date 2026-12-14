@@ -60,6 +60,7 @@ lucy_trial.py: src/lucytop/knowledge/trial.py  # new in plan 35 Task 10: self-mo
 lucy_stacks.py: src/lucytop/knowledge/stacks.py  # new in plan 42 Task 1: Stacks pages (front matter, confined paths, masking, owner-only kinds and fields, archive)
 lucy_initiative.py: src/lucytop/plane/initiative.py  # new in plan 42 Task 7: Initiative (owner-set levels, the gate table, budgets under hard caps, event nudges, the turn mark)
 lucy_stackgit.py: src/lucytop/knowledge/stackgit.py  # new in plan 42 Task 2: Stacks versions in git (fixed argv, one repo per folder, adoption, revert)
+lucy_seed.py: src/lucytop/knowledge/seed.py  # new in plan 42 Task 12: the owner's seed pages and memories (install and upgrade, an owner door; never over an edit)
 lucy_norms.py: src/lucytop/knowledge/norms.py  # new in plan 35 Task 6: norms, per-job baselines from the collector's history (no model)
 lucy_snapshot.py: src/lucytop/knowledge/snapshot.py  # new in plan 35 Task 5: state-of-mind snapshots on notable events
 lucy_hypotest.py: src/lucytop/knowledge/hypotest.py  # new in plan 35 Task 8: hypothesis testing against trusted evidence
