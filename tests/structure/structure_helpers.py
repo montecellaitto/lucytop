@@ -100,7 +100,12 @@ def security():
                                   "WRITERS": [w for w in settings.WRITERS],
                                   "FLAT_FALLBACKS": list(selfmod.FLAT_FALLBACKS), "OWNER_DOORS": list(selfmod.OWNER_DOORS),
                                   "UNFREEZE_DOORS": list(selfmod.UNFREEZE_DOORS),
-                                  "SELF_APPLIED": list(load("lucy_actions.py").SELF_APPLIED)}}
+                                  "SELF_APPLIED": list(load("lucy_actions.py").SELF_APPLIED)},
+            # pre-beta security pass: constants that bound what init, approved model actions, MCP keys and embedders may do
+            "init": {"TARGETS": list(load("lucy_init.py").TARGETS), "JOBS": sorted(load("lucy_init.py").JOBS)},
+            "MODEL_VERBS": list(load("lucy_actions.py").MODEL_VERBS),
+            "mcp_keys": {"SEQUENCE": mcp.SEQUENCE.pattern, "GUARDED": sorted(mcp.GUARDED)},
+            "embedding": {"SPACES": dict(load("lucy_spaces.py").SPACES), "RUNTIMES": list(load("lucy_embed.py").RUNTIMES)}}
 
 
 def scratch_env(home):

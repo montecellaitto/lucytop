@@ -1371,5 +1371,45 @@
    "optimizer",
    "rollback"
   ]
+ },
+ "init": {
+  "TARGETS": [
+   "index",
+   "job",
+   "recipe"
+  ],
+  "JOBS": [
+   "collector_pass",
+   "machine_md",
+   "summary_build"
+  ]
+ },
+ "MODEL_VERBS": [
+  "load",
+  "unload",
+  "pull",
+  "remove",
+  "stop",
+  "reembed",
+  "install"
+ ],
+ "mcp_keys": {
+  "SEQUENCE": "\\[<|\\[\\d+(;\\d*)*[~A-Za-z]",
+  "GUARDED": [
+   "Enter",
+   "Y",
+   "y"
+  ]
+ },
+ "embedding": {
+  "SPACES": {
+   "fast": "minilm",
+   "long": "ollama"
+  },
+  "RUNTIMES": [
+   "minilm",
+   "ollama",
+   "none"
+  ]
  }
 }
