@@ -558,3 +558,12 @@ This is an owner-approved exception to "experience becomes a memory only through
   - Lucy's brief mentions new ones.
 - **Self-modification may not change these settings.** They are the owner's.
 - (owner, Dec 14: "start making a plan for external app control via cli, keyboard input and clicking and feedback from screen and process and complete control over all the collector source settings" → "post beta") **Design 39 is drafted:** external app control (app CLI → Accessibility → keys → clicks, with process/AX/screen feedback) and every collector source as a config file managed live from Control. It's after the beta, with open questions for the owner in 39 §C.
+- (owner, Dec 14: "yes it should start and stop system services") **LucyTop can start, stop and restart services.**
+  - **Who acts:**
+    - **The owner only,** from the services view (Home `M` 3 / the Services tile zoom) and Control, each behind ⚠, with a live re-check of the service's label and state and a journal entry.
+    - **Lucy and Luke** can only propose it, as a Decision.
+  - **How it works:**
+    - user agents (`gui/<uid>`) use launchctl `kickstart -k` / `bootout` / `bootstrap`, with fixed argv in code;
+    - system daemons need root, and LucyTop never uses sudo, so they become a `command ▶` with `sudo` handed to Lazy for the owner to run.
+  - **Never-touch list (in code, extend-only by config):** critical macOS services (WindowServer, loginwindow, launchd itself, securityd and the like) and LucyTop's own collector, which keeps its own row.
+  - Linux (`systemctl --user`) comes with design 27.
