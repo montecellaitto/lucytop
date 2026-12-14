@@ -2024,10 +2024,10 @@ def test_access_needed_shown(monkeypatch):
     lines = [t for t, s in c.render(80, 200)]
     text = "\n".join(lines)
     at = text.index("Librarian")
-    for folder in ("Desktop", "Documents"):
-        line = next(l for l in lines if f"needs access to {folder}" in l)
-        assert "System Settings › Privacy & Security › Files and Folders" in line and text.index(line) > at
-    # The access lines belong to the Librarian row: selecting it marks only its first line.
+    line = next(l for l in lines if "Librarian" in l)          # one line per row: the folders on the Librarian row
+    assert "needs access: " in line and "Desktop" in line and "Documents" in line and "Librarian" in line
+    assert not any("needs access to" in l for l in lines)       # how to grant them: the leaf (Enter, --knowledge status)
+    # The Librarian row is one line: selecting it marks only it.
     to_row(c, "librarian")
     marked = [t for t, s in c.render(80, 200) if t.startswith("▶ ")]
     assert len(marked) == 1 and "Librarian" in marked[0]
@@ -2119,7 +2119,7 @@ def test_thoughts_row_opens_the_stream(monkeypatch, leaf):
     c.which = ctl.shutil.which
     monkeypatch.setattr(ctl.subprocess, "run", fake_run)
     to_row(c, "thoughts")
-    assert "Enter" in line_with(c, "Thoughts")
+    assert "Enter" not in line_with(c, "Thoughts")             # one line per row, no key hints in it
     c.key("\n"); c.tick()
     c.run_leaf_job(Screen())
     (argv, kw), = seen

@@ -370,9 +370,9 @@ def librarian_running(got,now=None):
 
 
 def knowledge_lines(extra,width,now=None):
-    """[(row key, [lines])]: Librarian (alive, embedder or "keyword only: <reason>", vectors, awake | dreaming: <step> |
-    waiting for idle, queue, indexing progress, knowledge.enabled; then one "needs access to <folder>" line per folder
-    macOS refused), one row per indexer (docs, last run, errors), Mind (nodes, open edges, each voice's working-set
+    """[(row key, [lines])], one line per row (owner beta round 1: "over verbosity"; key hints and explanations live in
+    the leaf on Enter): Librarian (alive, embedder or "keyword only: <reason>", vectors, awake | dreaming: <step> |
+    waiting for idle, queue, indexing progress, knowledge.enabled, "needs access: <folders>" macOS refused), one row per indexer (docs, last run, errors), Mind (nodes, open edges, each voice's working-set
     size, monologue entries today, hypotheses against their cap) and Thoughts (Enter opens the stream)."""
     now=time.time() if now is None else now
     got,mind=extra.get("knowledge"),extra.get("mind",UNSEEN)
@@ -398,7 +398,9 @@ def knowledge_lines(extra,width,now=None):
                 p=got.get("progress") or {}
                 parts.append(f"indexing {queue[0]}"+(f" {p.get('done')}/{p.get('total')}" if p.get("indexer")==queue[0] else ""))
         parts.append("on" if got.get("enabled") else "off")
-        out.append(("librarian",["Librarian  "+" · ".join(parts)]+[f"  needs access to {f} ({ACCESS_PATH})" for f in got.get("access") or ()]))
+        if got.get("access"):   # one line per row: the folders here, how to grant them in the leaf (Enter)
+            parts.append("needs access: "+", ".join(got["access"]))
+        out.append(("librarian",["Librarian  "+" · ".join(parts)]))
         for ix in got.get("indexers") or ():
             last,docs=ix.get("last"),ix.get("docs",0)
             count=f"{docs} doc{'' if docs==1 else 's'}"
@@ -407,7 +409,7 @@ def knowledge_lines(extra,width,now=None):
                 body=f"{count} · last {age_text(max(0,now-float(last['at'])))} ago · {errors} error{'' if errors==1 else 's'}"
             else:
                 body=f"{count} · not run yet"
-            out.append((f"index:{ix['name']}",[f"  {ix['name']:<10} {body} · g re-checks"]))
+            out.append((f"index:{ix['name']}",[f"  {ix['name']:<10} {body}"]))
     if mind is UNSEEN:
         text="checking…"
     elif isinstance(mind,dict) and "error" in mind:
@@ -418,9 +420,9 @@ def knowledge_lines(extra,width,now=None):
         h=st.get("hypotheses") or mind.get("hypotheses") or {}
         working=", ".join(f"{v} {n}" for v,n in (mind.get("working") or {}).items())
         text=(f"{mind['nodes']} nodes · {mind['edges']} edges · working set {working} · monologue {mind['monologue']} today"
-              +(f" · hypotheses {h['count']}/{h['max']}" if h else "")+" · Enter shows")
+              +(f" · hypotheses {h['count']}/{h['max']}" if h else ""))
     out.append(("mind",[f"Mind       {text}"]))
-    out.append(("thoughts",[f"Thoughts   the stream of consciousness · Enter opens the last {THOUGHTS_SINCE}"]))
+    out.append(("thoughts",["Thoughts   the stream of consciousness"]))
     return [(key,[lucy_layout.fit(line,width) for line in lines]) for key,lines in out]
 
 
