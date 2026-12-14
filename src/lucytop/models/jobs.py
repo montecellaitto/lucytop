@@ -1,0 +1,245 @@
+"""Model-server discovery and the collector jobs model_servers and model_list (state jobs, rows keyed by identity:
+`Server · <id>` and `<server> · <model>`, the full data in their .records), plus state(db), the data API of the
+Models·GPU section (design 28 §2.2 #4): read from the store's latest readings, never probed by a reader.
+
+Discovery probes, never assumes: the HTTP bases of config/data/llm_providers.yaml, models.extra_ports on loopback, and
+the listening ports of processes whose name matches models.process_names in the stored connections reading. Each
+candidate is identified from its replies (servers.identify) on its own thread, every request bounded by
+models.probe_timeout and all of them together by models.discover_seconds. A server that does not answer is a "down"
+row, never a job error."""
+import re
+from concurrent.futures import ThreadPoolExecutor, wait
+from urllib.parse import urlsplit
+
+import lucytop.core.config as lucy_config
+import lucytop.models.servers as servers
+import lucytop.plane.store as lucy_store
+
+GIB = 1 << 30
+PORT = re.compile(r"\bport (\d+)\b")
+PROCESS = re.compile(r"^(.*) \((\d+)\)$")
+
+
+def _entries():
+    """The registry's HTTP model servers: [{id, api, base}] (read-only; tests point them at fakes)."""
+    import lucytop.llm.gateway as lucy_llm
+    return [{"id": e["id"], "api": e["api"], "base": e["base"]} for e in lucy_llm.registry() if e.get("kind") == "http"]
+
+
+def _port(base):
+    parts = urlsplit(base)
+    return parts.port or (443 if parts.scheme == "https" else 80)
+
+
+def _local(base):
+    return (urlsplit(base).hostname or "") in ("127.0.0.1", "localhost", "::1")
+
+
+def listening(db=None):
+    """[(command, pid, port)] of listening processes matching models.process_names (case-insensitive substrings), from
+    the stored connections reading (its Listening records)."""
+    names = [str(n).casefold() for n in lucy_config.get("models.process_names") or [] if str(n).strip()]
+    if not names:
+        return []
+    def read(db):
+        got = lucy_store.read(db, lucy_store.local_host(), ["connections"]).get("connections")
+        return list(getattr(got.rows, "records", None) or []) if got else []
+    if db is None:
+        with lucy_store.connect() as db:
+            records = read(db)
+    else:
+        records = read(db)
+    out = []
+    for r in records:
+        if not isinstance(r, (list, tuple)) or len(r) < 4 or r[0] != "Listening":
+            continue
+        m = PROCESS.match(str(r[1]))
+        if m is None or not any(n in m[1].casefold() for n in names):
+            continue
+        out += [(m[1], int(m[2]), int(p)) for p in PORT.findall(str(r[3]))]
+    return out
+
+
+def candidates(db=None):
+    """[{id, api, base, pid?}]: registry entries, then extra ports, then listening processes; one per local port."""
+    out, ports = [], {}
+    def add(entry):
+        port = _port(entry["base"]) if _local(entry["base"]) else None
+        if port is not None and port in ports:
+            return ports[port]
+        out.append(entry)
+        if port is not None:
+            ports[port] = entry
+        return entry
+    for e in _entries():
+        add(e)
+    for p in lucy_config.get("models.extra_ports") or []:
+        add({"id": f"port-{int(p)}", "api": None, "base": f"http://127.0.0.1:{int(p)}"})
+    try:
+        found = listening(db)
+    except Exception:   # an unreadable store loses only this source
+        found = []
+    for cmd, pid, port in found:
+        slug = re.sub(r"[^a-z0-9]+", "-", cmd.casefold()).strip("-") or "server"
+        add({"id": f"{slug}-{port}", "api": None, "base": f"http://127.0.0.1:{port}"}).setdefault("pid", pid)
+    return out
+
+
+def _identify(entry):
+    a = servers.identify(entry)
+    s = dict(a.server or a.probe())
+    if entry.get("pid"):
+        s["pid"] = entry["pid"]
+    return s, a
+
+
+def found(db=None):
+    """[(Server, adapter)] for every candidate, probed in parallel; one still probing after models.discover_seconds
+    is down ("no answer in time") and its adapter None."""
+    entries = candidates(db)
+    if not entries:
+        return []
+    pool = ThreadPoolExecutor(max_workers=min(8, len(entries)), thread_name_prefix="lucytop-models")
+    try:
+        futures = [pool.submit(_identify, e) for e in entries]
+        wait(futures, timeout=float(lucy_config.get("models.discover_seconds")))
+        out = []
+        for e, f in zip(entries, futures):
+            if f.done() and f.exception() is None:
+                out.append(f.result())
+            else:
+                why = "no answer in time" if not f.done() else f"{type(f.exception()).__name__}: {f.exception()}"
+                out.append((lucy_store.mask({"id": e["id"], "kind": e.get("api") or "unknown", "base": e["base"], "version": None,
+                                             "up": False, "caps": [], "error": why, **({"pid": e["pid"]} if e.get("pid") else {})}), None))
+        return out
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def discover(db=None) -> list:
+    """Every candidate server's probe: [Server]."""
+    return [s for s, _ in found(db)]
+
+
+def _size(n):
+    return "?" if not n else f"{n/GIB:.1f} GB"
+
+
+def server_value(s):
+    if not s["up"]:
+        return f"down · {s['base']} · {s.get('error') or 'no answer'}"
+    parts = [f"up · {s['kind']}"+(f" {s['version']}" if s.get("version") else ""), s["base"],
+             "caps "+(",".join(s["caps"]) or "none")]
+    if s.get("pid"):
+        parts.append(f"pid {s['pid']}")
+    if s.get("slots"):
+        parts.append(f"slots {s['slots'].get('total')} ({s['slots'].get('busy')} busy)")
+    if s.get("error"):
+        parts.append(s["error"])
+    return " · ".join(parts)
+
+
+def model_servers():
+    """Rows `Server · <id>` (up/down, kind, version, base, caps, pid); .records the Server dicts."""
+    got = discover()
+    return lucy_store.Records([(f"Server · {s['id']}", server_value(s)) for s in got], got)
+
+
+def model_value(m):
+    parts = [_size(m.get("size")), m.get("quant") or "?", m.get("family") or "?", f"ctx {m['ctx']}" if m.get("ctx") else "ctx ?",
+             "loaded" if m.get("loaded") else "not loaded"]
+    if m.get("loaded"):
+        parts += [f"mem {_size(m.get('mem_bytes'))}"]+([m["device"]] if m.get("device") else [])
+        if m.get("keep_alive"):
+            parts.append(f"keep-alive {m['keep_alive']}")
+    return " · ".join(parts)
+
+
+def model_list():
+    """Rows `<server> · <model>` (size, quant, family, ctx, loaded, mem, device, keep-alive) of every server that lists
+    models; .records the Model dicts with their server. A server whose list fails is one `<server> · (error)` row."""
+    rows, records = [], []
+    for s, a in found():
+        if a is None or "list" not in s["caps"]:
+            continue
+        try:
+            models = a.models()
+        except Exception as exc:
+            rows.append((f"{s['id']} · (error)", lucy_store.mask_text(f"{type(exc).__name__}: {exc}")[0]))
+            continue
+        for m in models:
+            rows.append((f"{s['id']} · {m['name']}", model_value(m)))
+            records.append({"server": s["id"], **m})
+    return lucy_store.Records(rows, records)
+
+
+def threshold() -> int:
+    """The free-memory threshold in bytes: models.free_mb_min, never below the floor models.light_free_mb_min."""
+    return max(int(lucy_config.get("models.free_mb_min")), int(lucy_config.get("models.light_free_mb_min"))) << 20
+
+
+def _gib(text):
+    m = re.search(r"([\d.]+)\s*GiB\s*$", str(text))
+    return None if m is None else int(float(m[1])*GIB)
+
+
+def memory_free(rows) -> dict:
+    """{total, free} in bytes from a memory reading (jobs/metrics.py memory): free = Free RAM + Inactive (unified memory:
+    what a model may take without pushing the rest out). None for what the reading lacks."""
+    data = dict((r[0], r[1]) for r in rows or () if len(r) >= 2)
+    total = _gib(str(data.get("Active+wired+zip", "")).rpartition("/")[2])
+    free, inactive = _gib(data.get("Free RAM", "")), _gib(data.get("Inactive", ""))
+    return {"total": total, "free": None if free is None or inactive is None else free+inactive}
+
+
+def state(db, host=None) -> dict:
+    """The Models·GPU data (Track R renders it): {servers: [Server], models: [Model + server], gpu: {label: value},
+    memory: {total, free (free + inactive), threshold}} from the latest readings; empty when nothing was collected."""
+    got = lucy_store.read(db, host or lucy_store.local_host(), ["model_servers", "model_list", "gpu", "memory"])
+    def records(job):
+        r = got.get(job)
+        return list(getattr(r.rows, "records", None) or []) if r is not None and r.error is None else []
+    gpu = got.get("gpu")
+    mem = got.get("memory")
+    return {"servers": records("model_servers"), "models": records("model_list"),
+            "gpu": {r[0]: r[1] for r in gpu.rows if len(r) >= 2} if gpu is not None and gpu.error is None else {},
+            "memory": {**memory_free(mem.rows if mem is not None and mem.error is None else ()), "threshold": threshold()}}
+
+
+def gb(n):
+    return "?" if n is None else f"{n/GIB:.1f} GB"
+
+
+def report(got, which="all") -> list:
+    """Text lines for state(): status = servers, GPU and memory; list = models; all = both (Lucy's models())."""
+    lines = []
+    if which in ("all", "status"):
+        lines += [f"{s['id']}  {server_value(s)}" for s in got["servers"]] or ["No model servers collected yet."]
+    if which in ("all", "list"):
+        lines += [f"{'  ' if which == 'all' else ''}{m.get('server')} · {m.get('name')}  {model_value(m)}" for m in got["models"]]
+        if which == "list" and not got["models"]:
+            lines.append("No models listed (no model server up, or none collected yet).")
+    if which in ("all", "status"):
+        if got["gpu"]:
+            lines.append("GPU  "+"  ".join(f"{k} {v}" for k, v in got["gpu"].items()))
+        mem = got["memory"]
+        lines.append(f"Memory  free+inactive {gb(mem['free'])} of {gb(mem['total'])}  load threshold {gb(mem['threshold'])}")
+    return [lucy_store.mask_text(line)[0] for line in lines]
+
+
+def add_flags(parser):
+    parser.add_argument("--models", choices=("status", "list"),
+                        help="Local model servers from the store (read-only): status (servers, GPU, memory) | list (models)")
+
+
+def wanted(args):
+    return bool(getattr(args, "models", None))
+
+
+def run_cli(args, out=None):
+    """Print the stored model-server state; exit 0. Reads the store only (the collector's jobs probe)."""
+    import sys
+    with lucy_store.connect() as db:
+        got = state(db)
+    print("\n".join(report(got, args.models)), file=out or sys.stdout, flush=True)
+    return 0

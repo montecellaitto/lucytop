@@ -805,6 +805,26 @@ def test_install_model_step_asks_and_pins(box, monkeypatch):
     assert inst.upgrade(box.ctx(answer=lambda q: "y")) == 0 and len(curls) == 2   # --upgrade keeps matching files
 
 
+def test_install_check_reports_the_embedder_switch(box, monkeypatch):
+    """plan 35 T3: --check names the embedder and the library's open switch, read-only (never creates the library)."""
+    import json
+    import sqlite3
+    pin_model(monkeypatch, None, None)
+    assert inst.install(box.ctx(check=True)) == 0
+    assert any("knowledge embedder: minilm; no switch open" in l for l in box.lines)
+    assert not (data()/"knowledge.sqlite3").exists()
+    data().mkdir(mode=0o700, parents=True, exist_ok=True)
+    db = sqlite3.connect(data()/"knowledge.sqlite3")
+    db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
+    db.execute("INSERT INTO meta VALUES('embed.switch', ?)", (json.dumps({"action": 7, "state": "proposed", "moves": {"manual": "long"}}),))
+    db.execute("INSERT INTO meta VALUES('embed.active', ?)", (json.dumps({"man": "long"}),))
+    db.commit()
+    db.close()
+    box.lines.clear()
+    assert inst.install(box.ctx(check=True)) == 0
+    assert any("man on long" in l and "switch proposed: manual → long (Decision #7)" in l for l in box.lines), box.lines
+
+
 def test_install_model_hash_mismatch_keeps_nothing(box, monkeypatch):
     folder = data()/"models"/"minilm"
     curls = downloader(box, {"model": b"tampered", "tokenizer": TOKENIZER})

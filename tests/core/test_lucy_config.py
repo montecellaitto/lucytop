@@ -98,7 +98,7 @@ class UiConfigTests(unittest.TestCase):
     def test_jobs_from_yaml(self):
         import lucytop.jobs.metrics as m
         self.assertTrue(m.JOBS[m.cpu] == 2 and m.JOBS[m.hardware] == 600)
-        self.assertEqual(len(m.JOBS), 23+1)  # intervals.jobs (with explorer_index) plus connections (cadence from connections.yaml)
+        self.assertEqual(len(m.JOBS), 25+1)  # intervals.jobs (with explorer_index, model_servers, model_list) plus connections (cadence from connections.yaml)
 
     def test_action_colors(self):
         import curses

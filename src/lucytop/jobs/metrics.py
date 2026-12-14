@@ -188,11 +188,19 @@ def memory():
 
 
 def gpu():
+    """Utilisation (GPU, Renderer, Tiler) and unified memory the GPU holds ("In use system memory", "Alloc system memory")
+    from the IOAccelerator class's PerformanceStatistics (no root), plus iogpu.wired_limit_mb (0 = the default; setting
+    it needs sudo, so LucyTop only shows it). Each value missing is "Unavailable"."""
     raw = command("ioreg","-r","-c","IOAccelerator","-l")
     rows = []
     for label,key in [("GPU","Device"),("Renderer","Renderer"),("Tiler","Tiler")]:
         m = re.search('"'+key+r' Utilization %"\s*=\s*(\d+)',raw)
         rows.append((label,float(m[1]) if m else "Unavailable"))
+    for label,key in [("GPU memory in use","In use system memory"),("GPU memory allocated","Alloc system memory")]:
+        m = re.search('"'+key+r'"\s*=\s*(\d+)',raw)
+        rows.append((label,f"{int(m[1])/2**30:.2f} GiB" if m else "Unavailable"))
+    wired = optional("sysctl","-n","iogpu.wired_limit_mb")
+    rows.append(("Wired limit",("default" if int(wired)==0 else f"{int(wired)} MB") if wired.isdigit() else "Unavailable"))
     return rows
 
 

@@ -27,8 +27,11 @@ DENIED = ("lucytop.yaml:paths.*", "lucytop.yaml:claude.*", "lucytop.yaml:collect
           "lucytop.yaml:ui.panels.*", "lucytop.yaml:ui.groups.*", "lucytop.yaml:panes.*",
           # LLM profiles: what a profile is for, what it needs from a provider and how long it may run stay fixed.
           "lucytop.yaml:llm.profiles.*.role", "lucytop.yaml:llm.profiles.*.needs", "lucytop.yaml:llm.profiles.*.timeout",
+          "lucytop.yaml:models.light_free_mb_min",   # the free-memory threshold's floor: Lucy's free loads never go below it
           # what the installer downloads for the knowledge library (URLs) and the sha256 each file must match.
           "lucytop.yaml:knowledge.models.*",
+          # plan 35 K-e: an embedding space is turned on only by an approved model Decision (knowledge/spaces.py)
+          "lucytop.yaml:knowledge.spaces.*.enabled",
           # data tables: what feeds a safety or privacy judgement stays in the repo file.
           "data/lazy_route.yaml:careful", "data/lazy_route.yaml:careful.*",          # destructive commands (second opinion)
           "data/connections.yaml:telemetry", "data/connections.yaml:telemetry.*",    # what is flagged as telemetry
@@ -536,7 +539,8 @@ def prompt(name, **values):
 def resolve(name):
     import inspect
     import lucytop.jobs.metrics as lucy_metrics, lucytop.jobs.storage as lucy_storage, lucytop.ui.explorer as lucy_explorer
-    for module in (lucy_metrics, lucy_storage, lucy_explorer):
+    import lucytop.models.jobs as lucy_model_jobs
+    for module in (lucy_metrics, lucy_storage, lucy_explorer, lucy_model_jobs):
         fn = vars(module).get(name)
         if inspect.isfunction(fn) and fn.__module__ == module.__name__ and not name.startswith("_"):
             return fn

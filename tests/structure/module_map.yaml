@@ -28,6 +28,7 @@ lucy_llm_claude.py: src/lucytop/llm/adapters/claude.py  # new in plan 19 Task 3:
 # knowledge library (plan 29; knowledge/__init__.py stays empty and unmapped)
 lucy_guard.py: src/lucytop/knowledge/guard.py      # new in plan 29 Task 3: the never-read list, the fixed indexer tools, masking
 lucy_embed.py: src/lucytop/knowledge/embed.py      # new in plan 29 Task 1: the MiniLM embedder over pinned local model files
+lucy_spaces.py: src/lucytop/knowledge/spaces.py    # new in plan 35 K-d/K-e: embedding spaces (fast, long), route(kind), the GPU-free gate
 lucy_library.py: src/lucytop/knowledge/library.py  # new in plan 29 Task 2: knowledge.sqlite3 (docs, chunks, vectors, FTS, file map, budget)
 lucy_engine.py: src/lucytop/knowledge/engine.py    # new in plan 29 Task 2: the numpy vector engine (exact cosine top-k, atomic snapshot)
 lucy_indexers.py: src/lucytop/knowledge/indexers/__init__.py  # new in plan 29 Task 4: the indexer registry and run() (embeds outside write transactions)
@@ -89,3 +90,7 @@ lazy_optimize.py: src/lucytop/lazy/optimize.py
 # Swift helpers
 LucySensors.swift: src/lucytop/native/LucySensors.swift
 LucyApps.swift: src/lucytop/native/LucyApps.swift
+# model servers and the GPU (plan 34)
+lucy_models.py: src/lucytop/models/servers.py          # new in plan 34 Task 1: the model-server adapters (ollama, openai-compatible)
+lucy_model_jobs.py: src/lucytop/models/jobs.py        # new in plan 34 Task 2: model-server discovery, jobs model_servers/model_list, state()
+lucy_model_actions.py: src/lucytop/models/actions.py  # new in plan 34 Task 4: light and heavy model actions, carried out through Decisions

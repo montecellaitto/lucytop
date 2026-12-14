@@ -187,10 +187,7 @@ def test_summaries_decay_when_the_score_falls(lib, store, config):
     assert json.loads(lib.execute("SELECT meta FROM docs").fetchone()[0])["what"] == "A script"   # the summary itself is kept
 
 
-def test_task_is_shipped_valid_and_never_on_a_timer(settings):
-    profiles = dict(lucy_config.get("llm.profiles"))   # plan 35 K-f's memory_judge (mind_reflect, mind_label) is defined in
-    profiles.setdefault("memory_judge", dict(profiles["memory_text"]))   # llm.profiles by another task: registered here
-    settings(**{"llm.profiles": profiles})
+def test_task_is_shipped_valid_and_never_on_a_timer():
     assert tasks.problems() == {}
     d = tasks.definitions()["file_summary"]
     assert d["trigger"] == {"event": TOPIC} and d["profile"] == "memory_text" and d["destination"] == "result"
@@ -201,7 +198,7 @@ def test_task_is_shipped_valid_and_never_on_a_timer(settings):
     assert prompt["meta"] is True and prompt["description"].strip()
     profile = lucy_config.get("llm.profiles.memory_text")
     assert profile["needs"] == ["notools"] and profile["provider"] == "claude"
-    assert profile["fallbacks"] == ["ollama"]   # a local fallback; never a metered one
+    assert profile["fallbacks"] == [{"provider": "ollama", "allow_metered": False}]   # a local fallback; never a metered one (plan 35 K-f)
 
 
 def test_prompt_names_every_payload_key(lib, store):

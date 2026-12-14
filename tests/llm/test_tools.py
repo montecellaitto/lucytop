@@ -15,10 +15,11 @@ TODAY = ("snapshot", "inspect", "report", "layout", "brief", "summary", "changes
 WIDENED = ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview")
 CHAINS = ("chains", "chain_run", "chain_propose")   # plan 20 Task 12 (owner sees the security.json diff)
 MEMORY = ("recall", "mind", "facts", "remember", "pin", "forget", "note")   # plan 29 Task 12 (owner-approved; security.json diff)
+MODELS = ("models", "model_load", "model_unload")   # plan 34 Task 4 (23 §9.3: the owner approved the light model tools)
 
 
 def test_allowed_lucy_exact():
-    want = tuple("mcp__lucytop__"+n for n in TODAY+WIDENED+CHAINS+MEMORY)
+    want = tuple("mcp__lucytop__"+n for n in TODAY+WIDENED+CHAINS+MEMORY+MODELS)
     assert tools.allowed("lucy") == want
     assert lucy_panes.ALLOWED == want
 
@@ -29,7 +30,7 @@ def test_allowed_exact_tuple_updated():
     the task role never get note or remember."""
     before = tuple("mcp__lucytop__"+n for n in TODAY+WIDENED+CHAINS)
     assert lucy_panes.ALLOWED[:len(before)] == before
-    assert lucy_panes.ALLOWED[len(before):] == tuple("mcp__lucytop__"+n for n in MEMORY)
+    assert lucy_panes.ALLOWED[len(before):] == tuple("mcp__lucytop__"+n for n in MEMORY+MODELS)   # plan 34 adds MODELS
     assert "mcp__lucytop__dismiss_ask" not in lucy_panes.ALLOWED and tools.CATALOG["dismiss_ask"].grade == "heavy"
     grades = {n: tools.CATALOG[n].grade for n in MEMORY}
     assert grades == {"recall": "read", "mind": "read", "facts": "read", "remember": "light", "pin": "light",

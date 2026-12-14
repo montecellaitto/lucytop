@@ -242,6 +242,24 @@ start and on every resize, so this should be rare.
 4. `chain_run(name, inputs)` queues an approved one on the task runner (no model call; waits while paused). Its steps
    keep their grades: a heavy step becomes a decision and the run waits on it. Read the outcome with `chains()`.
 
+### Load or unload a local model (Models·GPU)
+1. `models()`: the model servers (up or down, kind, what each can do), their models (size, quantisation, context,
+   loaded, memory, device) and free memory (free + inactive) against the load threshold, from the store. Shell:
+   `python3 lucytop.py --models status|list`. Servers are discovered (registry bases, `models.extra_ports`, listening
+   processes named in `models.process_names`); nothing is assumed running.
+2. `model_load(server, model, options)` loads now (options `num_ctx`, `num_gpu`, `keep_alive`; saved defaults in
+   `models.defaults` apply first). If the model's size is unknown or the load would leave less than `models.free_mb_min`
+   free, it files a ⬇ decision instead and says so: tell the commander. `model_unload(server, model)` frees it. Both
+   refuse while F12 pauses; "not supported by <server>" means its replies did not show that ability (an
+   OpenAI-compatible server only lists).
+3. Heavy acts always ask and only file a decision: `model_pull`, `model_remove` (⬇, the task runner carries them out once
+   approved, re-checking the server live), `server_start` (a ▶ command, the server's fixed start line, typed into Lazy
+   for the commander's Enter; LucyTop never launches a server) and `server_stop` (⬇ only for a server proven started that way: its
+   start record matches the live process's start time, executable and port; else a ▶ `kill` command for the commander).
+4. A standing default for a model is a draft: `propose("setting", "lucytop.yaml:models.defaults", <whole mapping>, why)`
+   with entries like `ollama · llama3: num_ctx=8192 keep_alive=30m`.
+5. The commander's way: Control Services & Tasks, row Models·GPU, Enter; `g` load, `s` unload, `o` start/stop.
+
 ### Find anything: recall()
 1. `recall(query, kinds="", k=8)`: what LucyTop knows, by meaning and keywords: manuals, apps, settings, files and
    their summaries, LucyTop's own docs, tools and recipes, memories, closed focuses. `kinds` narrows it

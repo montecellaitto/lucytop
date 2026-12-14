@@ -8,7 +8,10 @@ best chunk of each doc is its hit. expand=1 follows `memory_links` (state.sqlite
 rerank=True (plan 35 T2, design 38 §3.4 K-b; Lucy's and Luke's own recall, never tasks or routing): the top
 `knowledge.rerank.top` hits are re-scored `final = (1-w)·score/max score + w·cos` (`w` = `knowledge.rerank.weight`),
 where cos is the query vector already computed against each hit's STORED vector in the engine (no hit is re-embedded;
-a hit without a stored vector keeps its normalised score). Past the deadline (`knowledge.recall_wait` from the start of
+a hit without a stored vector keeps its normalised score). Across embedding spaces (design 38) the spaces are fused by
+rank first; then each hit is re-scored only against its own space's query vector in its own space's engine (the space
+that ranked it best), and a space's hits are reordered only among the places they held, so cosines of two spaces are
+never compared. Past the deadline (`knowledge.recall_wait` from the start of
 the search) or without vectors, the order is kept and each hit's why gains "+rerank skipped".
 
 Readers call recall(): one JSON request line to the librarian's `<data_dir>/recall.sock` (0600, a private fallback
@@ -211,40 +214,120 @@ def _out(hit, score, why):
             "score": round(float(score), 6), "why": why, "at": float(hit["at"] or 0), "hard": bool(hit["hard"])}
 
 
-def _rerank(ranked, vec, engine, lock, by):
+_pool, _pool_lock = None, threading.Lock()
+
+
+def _space_pool():
+    """The small pool that embeds a query for the spaces outside this process (ollama over loopback), so a slow one
+    never holds recall: it is waited on for its query_wait only (knowledge.space_threads threads)."""
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+            _pool = ThreadPoolExecutor(max_workers=lucy_config.number("knowledge.space_threads", 2),
+                                       thread_name_prefix="lucytop-space")
+        return _pool
+
+
+def meaning(spaces, query, kinds, since, n, lock=None, found=None):
+    """The vector legs of recall across embedding spaces (design 38 §3.2): ([keys of each space, best first], [spaces
+    skipped]). spaces: [(name, embedder, engine, wait)]; a space with a wait embeds the query on the space pool
+    (started first, so the spaces run in parallel) and is skipped when it does not answer within wait seconds or
+    fails; one with wait None (the in-process CPU space) embeds inline and is never skipped. A space's query_prefix is
+    put before the query (never before a stored chunk). Each space searches only
+    its own engine with the same masks: cosines are never compared across spaces, only ranks are fused. found (a dict)
+    receives {space: (query vector, engine, keys best first)} of each space that answered, for the rerank."""
+    import lucytop.knowledge.spaces as lucy_spaces
+    started, lists, skipped = {}, [], []
+    live = [(name, emb, eng, wait) for name, emb, eng, wait in spaces if emb is not None and eng is not None and eng.size]
+
+    def text(name):   # knowledge.spaces.<s>.query_prefix: the query only, never a stored chunk (design 38 §3.7)
+        return str(lucy_spaces.cfg(name).get("query_prefix") or "")+query
+    for name, emb, eng, wait in live:
+        if wait is not None:
+            started[name] = (_space_pool().submit(emb.embed, [text(name)]), time.monotonic())
+    vecs = {}
+    for name, emb, eng, wait in live:
+        if wait is None:
+            vecs[name] = emb.embed([text(name)])[0]
+    for name, emb, eng, wait in live:
+        if wait is None:
+            continue
+        future, at = started[name]
+        try:
+            vecs[name] = future.result(timeout=max(0.0, float(wait)-(time.monotonic()-at)))[0]
+        except Exception:   # past its wait, or the space failed: the others and the keywords still answer
+            future.cancel()
+            skipped.append(name)
+    for name, emb, eng, wait in live:
+        if name in vecs:
+            try:
+                with lock or nullcontext():
+                    hits = eng.search(vecs[name], n, {"kinds": kinds, "since": since, "archived": False})
+            except ValueError:   # an answer of another size than the engine's: that space is skipped
+                skipped.append(name)
+                continue
+            keys = [eid if eid.startswith(MEMORY) else eid.rsplit(":", 1)[0] for eid, _ in hits]
+            lists.append(keys)
+            if found is not None:
+                found[name] = (vecs[name], eng, keys)
+    return lists, skipped
+
+
+def _rerank(ranked, found, own, lock, by):
     """ranked [(total, hit, why)] best first, re-scored on the hits' stored vectors (see the module doc); None when
-    the deadline `by` (on _clock) passes first, or there is no query vector or engine."""
-    if vec is None or engine is None or not ranked or _clock() > by:
+    the deadline `by` (on _clock) passes first, or there is no query vector. found {space: (query vector, engine)}
+    from meaning(); own(hit) names the hit's own space. Each hit is compared only with its own space's query vector
+    in its own space's engine, and each space's hits are reordered only among the places they held: cosines are never
+    compared across spaces (design 38 §3.2). The scores shown stay in order (a later place never shows more)."""
+    if not found or not ranked or _clock() > by:
         return None
     import numpy as np
-    query = np.asarray(vec, dtype=np.float64).reshape(-1)
-    norm = float(np.linalg.norm(query))
-    if not math.isfinite(norm) or norm < 1e-12:
+    queries = {}
+    for name, (vec, engine) in found.items():
+        if vec is None or engine is None:
+            continue
+        query = np.asarray(vec, dtype=np.float64).reshape(-1)
+        norm = float(np.linalg.norm(query))
+        if math.isfinite(norm) and norm >= 1e-12:
+            queries[name] = (query/norm, engine)
+    if not queries:
         return None
-    query /= norm
     top = max(1, int(setting("rerank.top")))
     w = max(0.0, min(1.0, float(setting("rerank.weight"))))
     head, tail, high = ranked[:top], ranked[top:], max(t for t, _, _ in ranked) or 1.0
-    out = []
-    for total, hit, why in head:
+    groups, out = {}, [None]*len(head)
+    for place, (total, hit, why) in enumerate(head):
         if _clock() > by:
             return None
+        name = own(hit)
+        name = name if name in queries else next(iter(queries))
+        query, engine = queries[name]
         eid = hit.get("eid") or (hit["id"] if str(hit["id"]).startswith(MEMORY) else None)
         with lock or nullcontext():
             row = engine.vector(eid) if eid else None
         base = max(0.0, total/high)
-        cos = None if row is None else float(np.dot(np.asarray(row, dtype=np.float64), query))
-        out.append(((1-w)*base+w*max(0.0, min(1.0, cos)) if cos is not None and math.isfinite(cos) else base, hit, why))
-    out.sort(key=lambda b: -b[0])
-    floor = out[-1][0]
-    return out+[(min(floor, (1-w)*max(0.0, t/high)), hit, why) for t, hit, why in tail]
+        cos = None if row is None or len(row) != len(query) else float(np.dot(np.asarray(row, dtype=np.float64), query))
+        groups.setdefault(name, []).append((place, ((1-w)*base+w*max(0.0, min(1.0, cos)) if cos is not None and
+                                                     math.isfinite(cos) else base, hit, why)))
+    for members in groups.values():
+        for place, scored in zip([p for p, _ in members], sorted((b for _, b in members), key=lambda b: -b[0])):
+            out[place] = scored
+    shown, last = [], math.inf
+    for total, hit, why in out:
+        last = min(last, total)
+        shown.append((last, hit, why))
+    floor = shown[-1][0]
+    return shown+[(min(floor, (1-w)*max(0.0, t/high)), hit, why) for t, hit, why in tail]
 
 
 def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, now=None, lock=None, touched=None,
-           deadline=None, rerank=False):
+           deadline=None, rerank=False, spaces=None):
     """Hybrid search over the library connection db (see the module doc). embedder/engine None: keywords only.
-    touched (a set) receives the chunk ids returned, for the librarian's batched last_access bump. rerank: re-score the
-    top hits on their stored vectors within knowledge.recall_wait (or deadline, when sooner)."""
+    spaces: [(name, embedder, engine, wait)] for recall across embedding spaces (meaning()); None means the one pair
+    embedder/engine. A skipped space adds "+<space> skipped" to every hit's why. touched (a set) receives the chunk ids
+    returned, for the librarian's batched last_access bump. rerank: re-score the top hits on the stored vectors of
+    each hit's own space within knowledge.recall_wait (or deadline, when sooner), after the spaces are fused by rank."""
     now = time.time() if now is None else now
     by = _clock()+float(setting("recall_wait"))
     if deadline is not None:
@@ -253,18 +336,15 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
     n, rrf = int(setting("recall_candidates")), float(setting("rrf_k"))
     _bounded(db, deadline)
     try:
-        meaning, vec = [], None
-        if embedder is not None and engine is not None and engine.size:
-            vec = embedder.embed([query])[0]
-            with lock or nullcontext():
-                found = engine.search(vec, n, {"kinds": kinds, "since": since, "archived": False})
-            meaning = [eid if eid.startswith(MEMORY) else eid.rsplit(":", 1)[0] for eid, _ in found]
+        found = {}
+        lists, skipped = meaning(spaces if spaces is not None else [("fast", embedder, engine, None)], query, kinds, since,
+                                 n, lock, found)
         try:
             words = _keywords(db, query, kinds, since, n)
         except sqlite3.OperationalError:   # interrupted at the deadline, or an unreadable index: no keyword leg
             words = []
         score, legs, rows = {}, {}, {}
-        for leg, keys in (("meaning", meaning), ("keywords", [key for key, _ in words])):
+        for leg, keys in [("meaning", keys) for keys in lists]+[("keywords", [key for key, _ in words])]:
             for rank, key in enumerate(keys):
                 score[key] = score.get(key, 0.0)+1.0/(rrf+rank+1)
                 legs.setdefault(key, set()).add(leg)
@@ -278,12 +358,28 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
                     since is not None and float(hit["at"] or 0) < since):
                 continue
             total = base+_boost(hit, now)
-            why = "both" if len(legs[key]) == 2 else next(iter(legs[key]))
+            why = ("both" if len(legs[key]) == 2 else next(iter(legs[key])))+"".join(f" +{sp} skipped" for sp in skipped)
             if hit["id"] not in best or total > best[hit["id"]][0]:
                 best[hit["id"]] = (total, hit, why)
         ranked = sorted(best.values(), key=lambda b: -b[0])
         if rerank:
-            again = _rerank(ranked, vec, engine, lock, by)
+            owner = {}   # each key's own space: the one that ranked it best (a keyword-only hit: the space storing it)
+            for name, (_, _, keys) in found.items():
+                for rank, key in enumerate(keys):
+                    if key not in owner or rank < owner[key][1]:
+                        owner[key] = (name, rank)
+
+            def own(hit):
+                key = hit["id"] if str(hit["id"]).startswith(MEMORY) else hit.get("chunk")
+                if key in owner:
+                    return owner[key][0]
+                eid = hit.get("eid") or (hit["id"] if str(hit["id"]).startswith(MEMORY) else None)
+                for name, (_, eng, _) in found.items():
+                    with lock or nullcontext():
+                        if eid and eng.vector(eid) is not None:
+                            return name
+                return None
+            again = _rerank(ranked, {name: (vec, eng) for name, (vec, eng, _) in found.items()}, own, lock, by)
             ranked = again if again is not None else [(t, hit, why+SKIPPED) for t, hit, why in ranked]
         ranked = ranked[:k]
         hits = [_out(hit, total, why) for total, hit, why in ranked]
@@ -410,8 +506,8 @@ def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=Fal
     return fallback(req)
 
 
-def answer(message, path, embedder, engine, lock, touched=None, on_recall=None):
-    """The librarian's reply to one request dict (see Server)."""
+def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, spaces=None):
+    """The librarian's reply to one request dict (see Server); spaces: as search()."""
     try:
         req = request(message.get("query"), message.get("kinds"), message.get("k", 10), message.get("since"),
                       message.get("agent"), message.get("expand", 0), message.get("rerank", False))
@@ -420,7 +516,7 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None):
     db = open_library(path, float(setting("fallback_wait")))
     try:
         hits = search(db, req["query"], embedder, engine, req["kinds"], req["k"], req["since"], req["expand"], lock=lock,
-                      touched=touched, rerank=req["rerank"])
+                      touched=touched, rerank=req["rerank"], spaces=spaces)
     finally:
         db.close()
     if on_recall is not None and req["agent"]:

@@ -263,8 +263,9 @@ AT_ONCE = ("draft", "optimizer", "command", "shortcut", "memory")   # carried ou
 OWNER = ("draft", "command", "optimizer", "shortcut", "memory")   # the owner's own act at an owner door: never paused (a draft
 # or an optimizer proposal applies, a command goes to Lazy, a shortcut is stored, a model's memory proposal is written);
 # F12 pauses background AI work only
-LUCY_REFUSED = ("command", "memory")   # approved only at the owner's own doors, never through Lucy's approve (lucy-prompt):
-# a command runs on the machine; a memory's model-written text would enter every voice's context
+LUCY_REFUSED = ("command", "memory", "model")   # approved only at the owner's own doors, never through Lucy's approve (lucy-prompt):
+# a command runs on the machine; a memory's model-written text would enter every voice's context; a model action spends
+# the machine's memory or deletes (models/actions.py: Lucy files them, the owner decides)
 WAITING = "paused (F12): waiting for resume"
 
 
@@ -317,9 +318,27 @@ def _check_for(db, a):
     if a.kind == "shortcut":
         import lucytop.llm.chains as lucy_chains
         return lucy_chains.check
+    if a.kind == "model":
+        return _model_check
     if a.kind == "memory":
         import lucytop.knowledge.memory as lucy_memory
         return lambda x: lucy_memory.stale(db, x.payload)
+    return None
+
+
+MODEL_VERBS = ("load", "unload", "pull", "remove", "stop")   # what an approved model action may carry out (models/actions.py)
+LIBRARIAN_VERBS = ("reembed",)   # model actions the librarian carries out itself (knowledge/embed.py step_switch), never the
+MODEL_VERBS += LIBRARIAN_VERBS   # task runner: a re-embed of one or more kinds (plan 35 T3, design 26 §4.10)
+
+
+def _model_check(a):
+    """A model action at approval and again before it runs: its arguments unchanged since it was proposed and a verb
+    the runner carries out. Whether the server still runs is re-checked live by the runner's carry (failed, never
+    stale: "server not running")."""
+    if a.args_hash != digest(a.payload):
+        return "arguments changed since approval"
+    if a.payload.get("verb") not in MODEL_VERBS:
+        return f"unknown model verb {a.payload.get('verb')!r}"
     return None
 
 
@@ -335,7 +354,7 @@ def _draft_check(a):
 def decide(db, id, verb, by) -> str:
     """The one function every owner door calls. approve: a draft is applied (its target unchanged), an optimizer
     proposal applied, a command typed into Lazy without Enter, a model's memory proposal written (knowledge/memory.py)
-    (commands and memory proposals are never approved through Lucy: by lucy-prompt is refused), a shortcut stored as
+    (commands, memory proposals and model actions are never approved through Lucy: by lucy-prompt is refused), a shortcut stored as
     the document chain:<name> (stale when the approved version moved since; never run here);
     tool/model rows are only approved, the task runner carries them out (it waits while F12 pauses). Drafts, optimizer
     proposals and commands (OWNER) are the owner's own act and are never paused. reject: the row is rejected and its
@@ -364,12 +383,12 @@ def decide(db, id, verb, by) -> str:
                 pass
         return f"rejected #{id} {a.kind}: {a.title}"
     if a.kind in LUCY_REFUSED and by == "lucy-prompt":
-        raise ValueError("approve " + {"command": "commands", "memory": "memories"}[a.kind] + " in Lucy Control")
+        raise ValueError("approve " + {"command": "commands", "memory": "memories", "model": "model actions"}[a.kind] + " in Lucy Control")
     if a.kind in AT_ONCE:
         if a.kind not in OWNER and _blocked(db):
             raise ValueError(WAITING)
         return _carry(db, approve(db, id, by, _check_for(db, a)))
     if a.kind in ("tool", "model"):
-        approve(db, id, by)
+        approve(db, id, by, _check_for(db, a))
         return f"approved #{id} {a.kind}: " + (WAITING if _blocked(db) else "the task runner carries it out")
     raise ValueError(f"{a.kind} actions are not decided yet")

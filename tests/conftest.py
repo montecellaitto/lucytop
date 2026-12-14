@@ -488,6 +488,11 @@ def llm_fresh(monkeypatch):
             monkeypatch.setattr(adapter, "base", CLOSED_BASE)
     for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
         monkeypatch.delenv(key, raising=False)
+    # model-server discovery (models/jobs.py) probes the same registry bases: the closed port too, never the owner's
+    import lucytop.models.jobs as lucy_model_jobs
+    real = lucy_model_jobs._entries
+    monkeypatch.setattr(lucy_model_jobs, "_entries", lambda: [{**e, "base": CLOSED_BASE+("/v1" if e["api"] == "openai" else "")}
+                                                             for e in real()])
     lucy_llm.reset()
     yield
     lucy_llm.reset()

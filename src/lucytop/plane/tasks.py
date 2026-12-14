@@ -331,6 +331,7 @@ class Runner:
     def __init__(self, host, clock=time.time):
         self.host, self.clock = host, clock
         self.inflight = {}     # run id -> (Call, the newest action id when it started)
+        self.model_runs = {}   # action id -> (thread, stop Event): approved standalone model actions being carried out
         self.cursor = 0        # the newest event id step() was given
         self.reported = None
         self.parent = os.getppid()
@@ -434,8 +435,30 @@ class Runner:
                     self._finished(db, r, defs.get(r["name"]), got, began)
         for r in [_run(x) for x in db.execute("SELECT * FROM tasks WHERE state='waiting' ORDER BY created")]:
             self._decided(db, r, paused)
+        self._models(db, lucy_pause.blocks(db, "action"))
         if not paused:
             self._start_next(db, defs, now)
+
+    def _models(self, db, paused):
+        """Approved standalone model actions (models/actions.py: pull, remove, stop, a load over the threshold): each is
+        started (the args-hash re-check) and carried out on its own thread with its own store connection, so a long pull
+        never holds this loop; paused (F12), nothing new starts and a running pull is told to stop."""
+        for aid, (thread, stop) in list(self.model_runs.items()):
+            if not thread.is_alive():
+                del self.model_runs[aid]
+            elif paused:
+                stop.set()
+        if paused:
+            return
+        for a in lucy_actions.listing(db, states=("approved",), kinds=("model",)):
+            if a.id in self.model_runs or a.payload.get("run") or a.payload.get("verb") in lucy_actions.LIBRARIAN_VERBS:
+                continue   # a re-embed is the librarian's (knowledge/embed.py step_switch)
+            if not lucy_actions.start(db, a.id, check=lucy_actions._model_check):
+                continue
+            stop = threading.Event()
+            thread = threading.Thread(target=_carry_model, args=(a, stop), name=f"lucytop-model-{a.id}", daemon=True)
+            self.model_runs[a.id] = (thread, stop)
+            thread.start()
 
     def _start_next(self, db, defs, now):
         most = max(1, int(lucy_config.get("tasks.concurrency")))
@@ -694,9 +717,22 @@ class Runner:
         finally:
             for call, _ in self.inflight.values():
                 call.cancel()
+            for _, stop in self.model_runs.values():
+                stop.set()
             if follower is not None:
                 follower.close()
             db.close()
+
+
+def _carry_model(a, stop):
+    """One approved model action carried out (models/actions.py carry) and finished, on its own connection."""
+    import lucytop.models.actions as lucy_model_actions
+    with lucy_store.connect() as db:
+        try:
+            ok, note = lucy_model_actions.carry(db, a, stop)
+        except Exception as exc:
+            ok, note = False, f"{type(exc).__name__}: {exc}"
+        lucy_actions.finish(db, a.id, ok, note=str(note)[:500])
 
 
 def _definition(defs, name):

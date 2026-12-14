@@ -99,7 +99,7 @@ class HTTPAdapter(Adapter):
 
 
 class Ollama(HTTPAdapter):
-    MODELS, CHAT = "/api/tags", "/api/chat"
+    MODELS, CHAT, EMBED = "/api/tags", "/api/chat", "/api/embed"
 
     def __init__(self, base, name="ollama"):
         super().__init__(base, name)
@@ -145,6 +145,31 @@ class Ollama(HTTPAdapter):
             return tokens(doc.get("prompt_eval_count"), doc.get("eval_count"))
         except (ValueError, AttributeError):
             return None
+
+    def embed(self, texts, model, timeout=None, keep_alive=None):
+        """Vectors for texts from one POST {base}/api/embed (plan 35 T3: the knowledge library's embedder switch).
+        Loopback only: another base is refused before any connection (the texts never leave this machine). Bounded:
+        `timeout` seconds per socket operation (default llm.probe_seconds). ValueError for a refusal or a malformed
+        answer, OSError/HTTPException when the server cannot be reached; never retried here."""
+        if not loopback(self.base):
+            raise ValueError(f"{self.name}: embeddings only from a loopback server, not {self.base}")
+        texts = [str(t) for t in texts]
+        if not texts:
+            return []
+        body = {"model": str(model), "input": texts}
+        if keep_alive is not None:
+            body["keep_alive"] = keep_alive
+        status, data = fetch(self.base+self.EMBED, float(timeout) if timeout else self._probe_seconds(), body)
+        if status in (401, 403):
+            raise ValueError(NEEDS_AUTH)
+        if status != 200:
+            raise ValueError(f"{self.name}: /api/embed answered HTTP {status}")
+        rows = data.get("embeddings") if isinstance(data, dict) else None
+        if not (isinstance(rows, list) and len(rows) == len(texts) and rows and all(
+                isinstance(r, list) and r and len(r) == len(rows[0]) and all(
+                    isinstance(x, (int, float)) and not isinstance(x, bool) for x in r) for r in rows)):
+            raise ValueError(f"{self.name}: not an embeddings answer")
+        return rows
 
 
 class OpenAICompatible(HTTPAdapter):

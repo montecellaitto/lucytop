@@ -4,7 +4,7 @@
 # also denied in code), the plan 20 tool chain caps (chains.max_steps, max_depth, max_iterations, max_seconds, max_cond_depth, similar_threshold, match_seconds, max_text_bytes; chains.max_terms, max_pattern and similar_chars are editable) and ui.icons / ui.icons_ascii (the action icons; ui.ascii_icons
 # switches between them). Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
 # timeouts, Lucy Claude name/banner/runbook), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
-# ui.panels, ui.groups, panes.*, llm.profiles.*.role|needs|timeout; in data/: lazy_route careful (destructive commands), connections telemetry, sharing_ports,
+# ui.panels, ui.groups, panes.*, llm.profiles.*.role|needs|timeout, models.light_free_mb_min; in data/: lazy_route careful (destructive commands), connections telemetry, sharing_ports,
 # sensors and tailscale_app (privacy/safety judgements and a program path). Tools, MCP command, Claude flags, CHECKS and redaction live in code.
 # Types: strlist (list of text, replaced whole), strmap (mapping of text to text, replaced whole), regex (must compile).
 # Descriptions match config/README.md. apply: live = a running process picks it up on its next read (settings.yaml is
@@ -107,6 +107,24 @@
 "lucytop.yaml:knowledge.threads": {"type": "int", "min": 1, "max": 16, "desc": "Intra-op threads the embedding model uses (one ONNX session, in the librarian only)", "apply": "restart"}
 "lucytop.yaml:knowledge.max_tokens": {"type": "int", "min": 16, "max": 512, "desc": "Tokens of one text the embedder reads; the rest is cut off", "apply": "restart"}
 "lucytop.yaml:knowledge.embed_batch": {"type": "int", "min": 1, "max": 512, "desc": "Texts the embedder runs at once; peak memory grows with it (about 400 KB per text at 256 tokens)", "apply": "live"}
+"lucytop.yaml:knowledge.embedder": {"type": "choice", "choices": ["minilm", "ollama", "none"], "desc": "Embedding runtime: minilm (ONNX, CPU), ollama (loopback, knowledge.ollama_model) or none (keyword-only); a change re-embeds only after a model Decision", "apply": "restart"}
+"lucytop.yaml:knowledge.ollama_model": {"type": "str", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$", "desc": "The ollama embedding model (knowledge.embedder ollama and the long space); never pulled by the librarian", "apply": "restart"}
+"lucytop.yaml:knowledge.ollama_timeout": {"type": "float", "min": 1, "max": 600, "desc": "Seconds at most for one ollama /api/embed request (loopback only)", "apply": "live"}
+"lucytop.yaml:knowledge.sort_by_length": {"type": "bool", "desc": "Embed texts sorted by length, so a slice is not padded to one long outlier (rows come back in order)", "apply": "live"}
+"lucytop.yaml:knowledge.truncate.statement": {"type": "int", "min": 8, "max": 512, "desc": "Tokens of a statement the embedder reads", "apply": "live"}
+"lucytop.yaml:knowledge.truncate.change": {"type": "int", "min": 8, "max": 512, "desc": "Tokens of a change batch the embedder reads", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.fast.batch_awake": {"type": "int", "min": 1, "max": 8, "desc": "Texts the fast space embeds per locked step while the owner works (at most 8: the engine lock is held about 70 ms)", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.fast.batch_idle": {"type": "int", "min": 1, "max": 512, "desc": "Texts the fast space embeds per locked step under the dreaming gate", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.fast.query_prefix": {"type": "str", "pattern": "^[^\\n]{0,200}$", "desc": "Text put before a recall query in the fast space (never before a stored chunk): for an instruction-style embedder", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.long.query_prefix": {"type": "str", "pattern": "^[^\\n]{0,200}$", "desc": "Text put before a recall query in the long space (never before a stored chunk): for an instruction-style embedder", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.long.idle_only": {"type": "bool", "desc": "The long space embeds only under the dreaming gate (idle)", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.long.keep_alive": {"type": "int", "min": -1, "max": 86400, "desc": "Seconds ollama keeps the long space's model loaded after a request (-1: pinned)", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.long.query_wait": {"type": "float", "min": 0.01, "max": 1, "desc": "Seconds recall waits for the long space's query embedding before skipping it (+long skipped)", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.long.max_tokens": {"type": "int", "min": 16, "max": 8192, "desc": "Tokens of one text the long space reads", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.long.batch_idle": {"type": "int", "min": 1, "max": 512, "desc": "Texts the long space embeds per step (it builds only while idle)", "apply": "live"}
+"lucytop.yaml:knowledge.route.*": {"type": "choice", "choices": ["fast", "long"], "desc": "The embedding space this kind lives in; a change re-embeds that kind only after a model Decision", "apply": "live"}
+"lucytop.yaml:knowledge.route.memory": {"type": "choice", "choices": ["fast"], "desc": "Memories stay in the fast space for good (clustering compares them with each other)", "apply": "live"}
+"lucytop.yaml:knowledge.space_threads": {"type": "int", "min": 1, "max": 8, "desc": "Threads that embed recall queries for the spaces outside the librarian process", "apply": "restart"}
 "lucytop.yaml:knowledge.idle_unload_s": {"type": "int", "min": 30, "max": 86400, "desc": "Seconds without an embedding before the model is unloaded (loaded again on the next use)", "apply": "live"}
 "lucytop.yaml:knowledge.max_mb": {"type": "int", "min": 64, "max": 1048576, "desc": "Size cap of knowledge.sqlite3 in MB (used pages); over it archived soft chunks are evicted oldest first, hard chunks of present docs never", "apply": "live"}
 "lucytop.yaml:knowledge.target_pct": {"type": "int", "min": 10, "max": 100, "desc": "An eviction pass of knowledge.sqlite3 goes down to this percent of knowledge.max_mb", "apply": "live"}
@@ -159,6 +177,15 @@
 "lucytop.yaml:actions.ttl_seconds": {"type": "int", "min": 60, "max": 604800, "desc": "Seconds a proposed action waits for the owner before it expires", "apply": "live"}
 "lucytop.yaml:actions.soon_seconds": {"type": "int", "min": 0, "max": 86400, "desc": "A proposed action expiring within this many seconds counts as expiring soon", "apply": "live"}
 "lucytop.yaml:actions.retention_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days closed actions are kept (open ones never go)", "apply": "live"}
+"lucytop.yaml:models.probe_timeout": {"type": "float", "min": 0.1, "max": 30, "desc": "Seconds for one HTTP read of a model server (probe, model list, loaded models)", "apply": "live"}
+"lucytop.yaml:models.action_timeout": {"type": "float", "min": 1, "max": 3600, "desc": "Seconds for one model act (load, unload, remove); bounds each read of a pull", "apply": "live"}
+"lucytop.yaml:models.pull_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Most seconds one model pull (download) may stream", "apply": "live"}
+"lucytop.yaml:models.max_ctx": {"type": "int", "min": 512, "max": 1048576, "desc": "Largest context size (num_ctx) a model load may ask for", "apply": "live"}
+"lucytop.yaml:models.discover_seconds": {"type": "float", "min": 0.5, "max": 120, "desc": "Most seconds one model-server discovery waits for all its probes together", "apply": "live"}
+"lucytop.yaml:models.extra_ports": {"type": "list", "item_min": 1, "item_max": 65535, "unique": true, "max_length": 50, "desc": "Loopback ports also probed for a model server, besides the registry bases", "apply": "live"}
+"lucytop.yaml:models.process_names": {"type": "strlist", "max_length": 50, "desc": "Listening processes whose name contains one of these are probed for a model server", "apply": "live"}
+"lucytop.yaml:models.free_mb_min": {"type": "int", "min": 0, "max": 1048576, "desc": "Free-memory threshold (MB, free + inactive): a model load that would leave less asks the owner first", "apply": "live"}
+"lucytop.yaml:models.defaults": {"type": "strmap", "max_length": 200, "desc": "Saved load options per model, \"<server> · <model>\": \"num_ctx=8192 keep_alive=30m num_gpu=99\"", "apply": "live"}
 "lucytop.yaml:tasks.enabled": {"type": "bool", "desc": "Run the task runner beside the collector", "apply": "restart"}
 "lucytop.yaml:tasks.concurrency": {"type": "int", "min": 1, "max": 4, "desc": "Task model calls at once", "apply": "live"}
 "lucytop.yaml:tasks.daily_calls": {"type": "int", "min": 0, "max": 100000, "desc": "Model calls all tasks together may make per day", "apply": "live"}

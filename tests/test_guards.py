@@ -116,7 +116,16 @@ PROVIDER_CALL = re.compile(r"""["'](claude|codex|gemini|opencode|ollama)["']|\bC
                            r"""from\s+lucytop\.llm\s+import\s+adapters|claude_cli\(|claude_args|["']--system-prompt["']""")
 GATEWAY_EXEMPT = {"lucy/panes.py": "Lucy Claude's interactive panes are not stateless calls",
                   "plane/access.py": "Claude Code access registers the MCP server and hook (owner-run)",
-                  "cli.py": "the layout starts the panes and names the Control pane kind 'claude'"}
+                  "cli.py": "the layout starts the panes and names the Control pane kind 'claude'",
+                  # plan 34: model-server management (list, load, unload, pull, remove) names its servers; it never makes
+                  # a model call (test_models_never_chat) and never runs a server (START is handed to the owner in Lazy)
+                  "models/servers.py": "model-server adapters: management requests only, never a chat call",
+                  "models/jobs.py": "model-server discovery and collector jobs: read-only probes",
+                  "models/actions.py": "model actions: a start is a command handed to the owner, never run here",
+                  # plan 35 T3: the knowledge embedder names the ollama runtime and asks its loopback /api/embed for
+                  # vectors (Ollama.embed refuses another base); never a chat call (test_knowledge_embed_never_chats)
+                  "knowledge/embed.py": "embeddings over loopback ollama (/api/embed), never a model chat call",
+                  "knowledge/spaces.py": "names the long space's runtime (fixed in code); embeds only through knowledge/embed.py"}
 # (module, exact snippet on the line): why it is not a provider call. Each entry is one known line.
 GATEWAY_ALLOWED = {
     ("core/config.py", "def claude_cli("): "the CLI lookup's own definition",
@@ -153,6 +162,24 @@ def test_no_provider_calls_outside_gateway():
         rel = path.relative_to(package).as_posix() if package in path.parents else path.name
         found += provider_calls(rel, path.read_text(encoding="utf-8"))
     assert not found, "LLM calls outside the gateway:\n"+"\n".join(found)
+
+
+def test_models_never_chat():
+    """models/ manages model servers; a model call (chat, completion, a prompt) goes only through the gateway."""
+    package = Path(__file__).resolve().parent.parent/"src"/"lucytop"/"models"
+    bad = [f"{p.name}:{n}: {line.strip()}" for p in sorted(package.glob("*.py"))
+           for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+           if re.search(r"/api/chat|chat/completions|/completions\b|[\"']prompt[\"']\s*:", line)]
+    assert not bad, bad
+
+
+def test_knowledge_embed_never_chats():
+    """knowledge/embed.py may ask ollama for embeddings only: no chat, completion or prompt, and only the adapter's
+    loopback-only embed()."""
+    path = Path(__file__).resolve().parent.parent/"src"/"lucytop"/"knowledge"/"embed.py"
+    text = path.read_text(encoding="utf-8")
+    assert not re.search(r"/api/chat|chat/completions|/completions\b|[\"']prompt[\"']\s*:|lucy_llm\.(start|call)\(", text)
+    assert re.findall(r"adapter\.(\w+)\(", text) == ["embed"]
 
 
 @pytest.mark.parametrize("line", [

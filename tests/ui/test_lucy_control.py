@@ -1883,6 +1883,86 @@ def test_services_cursor_stays_on_its_row_when_the_list_changes(monkeypatch):
     assert not hasattr(ctl, "request_line")
 
 
+# ---- plan 34 Task 5: the interim Models·GPU row (Track R renders the section later)
+import lucytop.models.jobs as lucy_model_jobs
+import lucytop.plane.actions as lucy_actions
+
+GB = 1 << 30
+
+
+def store_models(servers=(), models=(), gpu=(("GPU", 37.0), ("GPU memory in use", "6.00 GiB")), free=(20.0, 4.0)):
+    host = lucy_store.local_host()
+    with lucy_store.connect() as db:
+        lucy_store.write(db, host, "model_servers", lucy_store.Records([(f"Server · {s['id']}", "x") for s in servers], list(servers)), 30, kind="state")
+        lucy_store.write(db, host, "model_list", lucy_store.Records([(f"{m['server']} · {m['name']}", "x") for m in models], list(models)), 30, kind="state")
+        lucy_store.write(db, host, "gpu", list(gpu), 2)
+        lucy_store.write(db, host, "memory", [("Active+wired+zip", "24.0 / 48.0 GiB"), ("Inactive", f"{free[1]:.2f} GiB"),
+                                              ("Free RAM", f"{free[0]:.2f} GiB")], 2)
+
+
+MUP = {"id": "ollama", "kind": "ollama", "base": "http://127.0.0.1:11434", "version": "0.5.1", "up": True, "caps": ["list", "loaded", "load"]}
+MDOWN = {"id": "lmstudio", "kind": "openai", "base": "http://127.0.0.1:1234/v1", "version": None, "up": False, "caps": [], "error": "no server"}
+LLAMA = {"server": "ollama", "name": "llama3", "size": 4*GB, "quant": "Q4_K_M", "family": "llama", "ctx": 8192, "loaded": True,
+         "mem_bytes": 5*GB, "device": "gpu", "keep_alive": None}
+QWEN = dict(LLAMA, name="qwen3", loaded=False, mem_bytes=None, device=None)
+
+
+def test_models_row_states(monkeypatch, settings):
+    settings(**{"models.free_mb_min": 4096, "models.light_free_mb_min": 1024})
+    store_models([MUP, MDOWN], [LLAMA, QWEN])
+    c = running_pane(monkeypatch)
+    assert c.managed()[c.managed().index("ai")+1] == "models"
+    row = line_with(c, "Models·GPU")
+    assert "1/2 servers up" in row and "1 loaded (5.0 GB)" in row and "GPU 37%" in row
+    assert "free 24.0 GB" in row and "threshold 4.0 GB" in row and "Enter opens" in row
+    store_models([MUP], [LLAMA], free=(2.0, 1.0))      # under the threshold: said so
+    c.due = 0.0; c.tick(); c.tick()
+    assert "free 3.0 GB < threshold 4.0 GB" in line_with(c, "Models·GPU")
+    to_row(c, "models")
+    c.key("\n"); c.tick()
+    text = "\n".join(t for t, s in c.render(60, 160))
+    assert text.splitlines()[0].startswith("Lucy Control · Services & Tasks · Models·GPU")
+    assert "ollama" in text and "llama3" in text and "loaded" in text and "GPU memory in use      6.00 GiB" in text
+    assert text.splitlines()[-1].startswith("↑↓ server or model · g load · s unload · o start/stop server")
+    c.key("q")
+    assert not c.modelsview
+
+
+def test_models_row_no_servers_yet(monkeypatch):
+    store_models()
+    c = running_pane(monkeypatch)
+    row = line_with(c, "Models·GPU")
+    assert "no model servers yet" in row and "GPU 37%" in row
+
+
+def test_row_heavy_key_creates_decision(monkeypatch):
+    store_models([dict(MUP, up=False, caps=[], error="no server at x")], [])
+    c = running_pane(monkeypatch)
+    to_row(c, "models")
+    c.key("\n"); c.tick()
+    assert c.modelsview and c.models_items()[0][0] == "server"
+    c.key("o")
+    assert c.confirm[0].startswith("⚠ Start model server ollama?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
+    c.key("y"); c.tick()
+    with lucy_store.connect() as db:
+        (a,) = lucy_actions.listing(db)
+    assert a.kind == "command" and a.payload["command"].startswith("nohup ollama serve ") and "#"+str(a.id) in c.message[0]
+    # g and s act on a model row only
+    c.key("g")
+    assert "select a model" in c.message[0]
+
+
+def test_cli_models_status(monkeypatch, capsys):
+    import argparse
+    store_models([MUP, MDOWN], [LLAMA])
+    assert lucy_model_jobs.run_cli(argparse.Namespace(models="status")) == 0
+    out = capsys.readouterr().out
+    assert "ollama  up · ollama 0.5.1" in out and "lmstudio  down" in out and "GPU" in out and "load threshold" in out
+    assert lucy_model_jobs.run_cli(argparse.Namespace(models="list")) == 0
+    out = capsys.readouterr().out
+    assert "ollama · llama3" in out and "loaded" in out and "lmstudio" not in out
+
+
 # ---- Plan 29 Task 13: Librarian, indexer, Mind and Thoughts rows in Services & Tasks; --mind show, --knowledge status
 import io
 import json as _json
@@ -1929,7 +2009,7 @@ def test_librarian_row_states(monkeypatch):
     monkeypatch.setattr(lucy_settings, "set_value", lambda key, value: calls.append((key, value)) or real(key, value))
     c = knowledge_pane(monkeypatch)
     keys = c.managed()
-    assert keys[keys.index("ai")+1:keys.index("ai")+2] == ("librarian",) and keys[-2:] == ("mind", "thoughts")
+    assert keys[keys.index("ai")+1:keys.index("ai")+3] == ("models", "librarian") and keys[-2:] == ("mind", "thoughts")
     row = line_with(c, "Librarian")
     assert "not running" in row and "no heartbeat" in row and row.rstrip().endswith("on")
     # Running: heartbeat, model, vectors, awake, queue; ▶ on its row.
