@@ -528,9 +528,14 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   note_chars: 400             # longest note() entry kept (masked first); longer ones are cut with …
   focus_idle_hours: 8         # a focus with no entry for this many hours closes (as note(voice, "done", task) does) and becomes experience
   graph_nodes: 30             # nodes in the mind graph (views/mind.md, --mind graph): a voice's top working set
+  graph_pane_nodes: 8         # the Mind pane's slice (F10): things it draws or lists (the active voice's top working set, or f's ego graph)
   graph_depth: 1              # the Mind pane's focus mode (f): hops out from the focused thing in its ego graph
-  graph_label_chars: 24       # longest node label the Mind pane draws (masked; the node id when the narrative is longer)
-  graph_max_draw: {nodes: 40, edges: 60}   # past either the Mind pane lists the slice as text ("postgres —listens_on→ port 5432") instead of drawing it
+  graph_label_chars: 14       # longest node label the Mind pane draws (masked; a trailing "(…)" goes first, then cut with …); its text list allows twice this
+  graph_edge_chars: 10        # longest edge label (the relation) the Mind pane draws, cut with …
+  graph_subgraphs: false      # draw one box per voice (Lucy, Luke, Shared) around its things; costs width, so off
+  graph_max_draw: {nodes: 8, edges: 10}   # past either the Mind pane lists the slice as text ("postgres —listens_on→ port 5432") instead of drawing it; it also lists it when leaf's drawing measures wider or taller than the pane
+  graph_reserve_rows: 4       # rows of the Mind pane kept free under the drawing (the working sets); a taller drawing is listed as text
+  graph_working_rows: 6       # things of each voice's working set the Mind pane lists, one line each (--mind show has them all)
   thoughts_lines: 200         # newest lines of the stream of consciousness (views/thoughts.md, --thoughts)
   thought_chars: 300          # longest line of the stream of consciousness
   note_statements: 10         # formal statements of one note taken into the mind

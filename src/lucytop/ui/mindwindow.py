@@ -16,7 +16,6 @@ common keys; F1 help.
 F12 and ⏸ are the session's (the status line shows in every window)."""
 import curses
 import fnmatch
-import io
 import json
 import os
 import re
@@ -240,9 +239,7 @@ class Feed:
                 got = [(fit(f"unavailable — {self.error}", w), "red")]
             else:
                 got = self.lines(w)
-            self.offset = max(0, min(self.offset, max(0, len(got)-body)))
-            end = max(0, len(got)-self.offset)
-            out += got[max(0, end-body):end]
+            out += self.window(got, body)
         while len(out) < h-1:
             out.append(("", "norm"))
         if self.input is not None:
@@ -253,6 +250,12 @@ class Feed:
             foot, style = self.hint if self.closable is not False else self.hint.replace(" · c close", ""), "dim"
         out.append((fit(foot, w), style))
         return out[:h]
+
+    def window(self, got, body):
+        """The body's visible lines: the newest at the bottom, offset lines scrolled back."""
+        self.offset = max(0, min(self.offset, max(0, len(got)-body)))
+        end = max(0, len(got)-self.offset)
+        return got[max(0, end-body):end]
 
     def close(self):
         self.pool.shutdown(wait=False, cancel_futures=True)
@@ -531,14 +534,23 @@ def _clean(text):
     return " ".join(SYNTAX.sub("'", lucy_store.mask(str(text or ""))).split())
 
 
-def label(node):
-    """A node's label for the drawing: its narrative when it fits mind.graph_label_chars, else its id (cut when that
-    is longer too); masked, with nothing Mermaid would read as syntax."""
-    most = int(mind_setting("graph_label_chars"))
-    text = _clean(node.get("label"))
-    if not text or len(text) > most:
-        text = _clean(node.get("id"))
-    return text if len(text) <= most else text[:most-1]+"…"
+PAREN = re.compile(r"\s*\([^()]*\)$")   # a trailing "(pid 42)": dropped first when a label is too long
+
+
+def label(node, most=None):
+    """A node's short label: its narrative, at most mind.graph_label_chars (or most): a trailing parenthesis goes first,
+    then the rest is cut with …; the id only when there is no narrative. Masked, with nothing Mermaid would read as
+    syntax (owner: "shorter labels")."""
+    most = max(4, int(mind_setting("graph_label_chars") if most is None else most))
+    text = _clean(node.get("label")) or _clean(node.get("id"))
+    if len(text) > most:
+        text = PAREN.sub("", text) or text
+    return text if len(text) <= most else text[:most-1].rstrip()+"…"
+
+
+def list_label(node):
+    """A label in the text list (one line per statement): twice mind.graph_label_chars."""
+    return label(node, 2*int(mind_setting("graph_label_chars")))
 
 
 def _resolve(db, name):
@@ -559,19 +571,19 @@ def active_voice(db):
     return row[0] if row and row[0] in lucy_mind.VOICES else lucy_mind.VOICES[0]
 
 
-def mind_slice(db, voice=None, focus=None, now=None):
+def mind_slice(db, voice=None, focus=None, now=None, n=None):
     """(title, nodes, edges, groups {node id: lucy|luke|shared}) of the slice to draw: the ego graph around focus, else
-    the voice's (or the active voice's) working set; at most mind.graph_nodes nodes. Reads only."""
+    the voice's (or the active voice's) working set; at most n (mind.graph_nodes) nodes. Reads only."""
     import lucytop.knowledge.mind as lucy_mind
     now = time.time() if now is None else now
     mind = lucy_mind.Mind(db=db, clock=lambda: now)
-    n = int(mind_setting("graph_nodes"))
+    n = int(mind_setting("graph_nodes") if n is None else n)
     if focus:
         start = _resolve(db, focus)
         if start is None:
             return f"focus {_clean(focus)}: no such thing", [], [], {}
         nodes, edges = mind.graph(None, around=start, hops=int(mind_setting("graph_depth")), n=n, now=now)
-        title = f"around {label(next((x for x in nodes if x['id'] == start), {'id': start}))} · {mind_setting('graph_depth')} hop(s)"
+        title = f"around {list_label(next((x for x in nodes if x['id'] == start), {'id': start}))} · {mind_setting('graph_depth')} hop(s)"
     else:
         voice = voice or active_voice(db)
         nodes, edges = mind.graph(voice, n=n, now=now)
@@ -589,30 +601,37 @@ def dashed(edge):
     return edge.get("status") in ("hypothesis", "retired", "contradicted") or edge.get("kind") in DASHED
 
 
-def relation(edge):
-    return _clean(edge.get("rel") or edge.get("kind"))[:30]
+def relation(edge, most=30):
+    text = _clean(edge.get("rel") or edge.get("kind"))
+    return text if len(text) <= most else text[:most-1]+"…"
 
 
-def mermaid_slice(nodes, edges, groups):
-    """The slice as a Mermaid flowchart: one subgraph per voice (Lucy, Luke, Shared), labelled edges."""
+def mermaid_slice(nodes, edges, groups, subgraphs=None):
+    """The slice as a Mermaid flowchart, labelled edges (at most mind.graph_edge_chars); one subgraph per voice (Lucy,
+    Luke, Shared) when mind.graph_subgraphs (they cost width: off by default)."""
+    subgraphs = bool(mind_setting("graph_subgraphs")) if subgraphs is None else subgraphs
     ids = {x["id"]: f"n{i}" for i, x in enumerate(nodes)}
     out = ["flowchart LR"]
-    for key, name in GROUPS:
-        members = [x for x in nodes if groups.get(x["id"]) == key]
-        if members:
-            out.append(f"  subgraph {name}")
-            out += [f'    {ids[x["id"]]}["{label(x)}"]' for x in members]
-            out.append("  end")
+    if subgraphs:
+        for key, name in GROUPS:
+            members = [x for x in nodes if groups.get(x["id"]) == key]
+            if members:
+                out.append(f"  subgraph {name}")
+                out += [f'    {ids[x["id"]]}["{label(x)}"]' for x in members]
+                out.append("  end")
+    else:
+        out += [f'  {ids[x["id"]]}["{label(x)}"]' for x in nodes]
+    most = int(mind_setting("graph_edge_chars"))
     for e in edges:
         if e["src"] in ids and e["dst"] in ids:
-            out.append(f"  {ids[e['src']]} {'-.->' if dashed(e) else '-->'}|{relation(e)}| {ids[e['dst']]}")
+            out.append(f"  {ids[e['src']]} {'-.->' if dashed(e) else '-->'}|{relation(e, most)}| {ids[e['dst']]}")
     return "\n".join(out)
 
 
 def adjacency(nodes, edges, groups):
     """Too big to draw: one line per edge ("postgres —listens_on→ port 5432"; ┄ for a dashed one), then the nodes
     with no edge in the slice, by group."""
-    names = {x["id"]: label(x) for x in nodes}
+    names = {x["id"]: list_label(x) for x in nodes}
     out, linked = [], set()
     for e in edges:
         if e["src"] in names and e["dst"] in names:
@@ -639,20 +658,145 @@ def mind_view(voice=None, focus=None, now=None):
         title, nodes, edges, groups = mind_slice(db, voice, focus, now)
     finally:
         db.close()
-    big = mind_setting("graph_max_draw") or {}
     drawn = [e for e in edges if e["src"] in groups and e["dst"] in groups]
-    lines = [f"# Mind · {title}", "", f"{len(nodes)} things, {len(drawn)} statements · solid: structural or a trusted fact · "
-             "dashed: a hypothesis or similarity · f focuses on a thing (empty: the working set)", ""]
+    lines = [f"# Mind · {title}", "", f"{len(nodes)} things · {len(drawn)} statements · {LEGEND}", ""]
     if not nodes:
         lines.append("Nothing held right now.")
-    elif len(nodes) > int(big.get("nodes", 40)) or len(drawn) > int(big.get("edges", 60)):
+    elif too_big(nodes, drawn):
         lines += ["Too big to draw: as a list.", ""] + adjacency(nodes, drawn, groups)
     else:
         lines += ["```mermaid", mermaid_slice(nodes, drawn, groups), "```"]
-    buf = io.StringIO()
-    lucy_mind._show(["show"], buf)
-    lines += ["", "## Working sets", "", "```text", buf.getvalue().replace("```", "'"*3).rstrip(), "```", ""]
-    return lucy_store.mask_text("\n".join(lines))[0]
+    lines += ["", "## Working sets", ""] + ["- "+x.strip() if x.startswith("  ") else x for x in working_lines(None, now)]
+    return lucy_store.mask_text("\n".join(lines)+"\n")[0]
+
+
+LEGEND = "─ fact · ┄ hypothesis or similar"
+GRAPH = "mind-graph.md"   # the drawing's own view file: only the Mermaid block, for leaf
+NOT_RENDERED = re.compile(r"not rendered(?:, needs (\d+) columns)?")
+
+
+def too_big(nodes, edges):
+    """Past mind.graph_max_draw (nodes or edges): listed as text, never drawn."""
+    big = mind_setting("graph_max_draw") or {}
+    return len(nodes) > int(big.get("nodes", 8)) or len(edges) > int(big.get("edges", 10))
+
+
+def cells(text):
+    """Terminal columns of a line (wide characters count two, combining marks none)."""
+    import unicodedata
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def unframe(lines):
+    """leaf's drawing without its ┌─ mermaid ─┐ frame (two rows and four columns back for the graph), blank edges
+    dropped; lines left as they are when the frame is not the expected one."""
+    while lines and not lines[0].strip():
+        lines = lines[1:]
+    while lines and not lines[-1].strip():
+        lines = lines[:-1]
+    if len(lines) >= 3 and lines[0].startswith("┌─ mermaid") and lines[-1].startswith("└") and \
+            all(x.startswith("│ ") and x.rstrip().endswith("│") for x in lines[1:-1]):
+        return [x.rstrip()[2:-1].rstrip() for x in lines[1:-1]]
+    return lines
+
+
+def draw_graph(mermaid, width, rows, leaf=None):
+    """(lines, why): leaf's drawing of the Mermaid measured before it is shown: every line within width columns and
+    at most rows lines; else (None, why it does not fit) and the caller lists the slice as text. Never wraps."""
+    import lucytop.knowledge.mind as lucy_mind
+    if rows < 3:
+        return None, f"no room to draw ({max(0, rows)} rows free)"
+    path = lucy_mind.write_view(GRAPH, "```mermaid\n"+mermaid+"\n```\n")
+    got = (leaf or leaf_plain)(path, width+4)   # +4: leaf's frame, taken off again below
+    if got is None:
+        return None, "leaf could not draw it"
+    raw = got.splitlines()
+    head = next((x for x in raw if x.strip()), "")
+    if "not rendered" in head:
+        need = NOT_RENDERED.search(head)
+        return None, f"it needs {int(need.group(1))-4} columns, the pane has {width}" if need and need.group(1) else \
+            f"leaf cannot draw it in {width} columns"
+    lines = unframe(raw)
+    wide = max((cells(x) for x in lines), default=0)
+    if wide > width:
+        return None, f"it needs {wide} columns, the pane has {width}"
+    if len(lines) > rows:
+        return None, f"it needs {len(lines)} rows, {rows} free"
+    return lines, ""
+
+
+def working_lines(db=None, now=None, most=None):
+    """Each voice's working set, one short line per thing (at most mind.graph_working_rows each; --mind show has the
+    rest): "lucy · 11 held", then "  postgres", …, "  … 3 more"."""
+    import lucytop.knowledge.mind as lucy_mind
+    own = db is None
+    db = lucy_mind.read_only() if own else db
+    if db is None:
+        return []
+    try:
+        now = time.time() if now is None else now
+        mind = lucy_mind.Mind(db=db, clock=lambda: now)
+        most = int(mind_setting("graph_working_rows") if most is None else most)
+        out = []
+        for voice in lucy_mind.VOICES:
+            items = mind.working_set(voice, now=now)
+            out.append(f"{voice} · {len(items)} held")
+            out += ["  "+list_label(i) for i in items[:most]]
+            if len(items) > most:
+                out.append(f"  … {len(items)-most} more (--mind show)")
+        return out
+    finally:
+        if own:
+            db.close()
+
+
+def pane_lines(voice=None, focus=None, width=100, rows=40, now=None, leaf=None):
+    """The Mind pane's body, every line within width (owner: "issues with the mermaid render", "over verbosity"): one
+    title line, then the slice (at most mind.graph_pane_nodes things) drawn by leaf when it is within
+    mind.graph_max_draw and the drawing measures within the pane (width, and rows less mind.graph_reserve_rows), else
+    one line per statement; the things with no statement in the slice on one line; each voice's working set one line
+    per thing. Reads only (and writes the drawing's view file)."""
+    import lucytop.knowledge.mind as lucy_mind
+    focus = read_focus().get("focus") if focus is None else focus
+    db = lucy_mind.read_only()
+    if db is None:
+        return ["no state of mind yet (the librarian keeps it)"]
+    try:
+        title, nodes, edges, groups = mind_slice(db, voice, focus, now, n=int(mind_setting("graph_pane_nodes")))
+        working = working_lines(db, now)
+    finally:
+        db.close()
+    drawn = [e for e in edges if e["src"] in groups and e["dst"] in groups]
+    linked = {x for e in drawn for x in (e["src"], e["dst"])}
+    out = [f"{title} · {len(nodes)} thing{'' if len(nodes) == 1 else 's'} · {len(drawn)} statement{'' if len(drawn) == 1 else 's'}"]
+    if not nodes:
+        out.append("nothing held right now")
+    elif drawn:
+        shown = [x for x in nodes if x["id"] in linked]
+        if too_big(shown, drawn):
+            lines, why = None, f"{len(shown)} things, {len(drawn)} statements (past mind.graph_max_draw)"
+        else:
+            room = rows-len(out)-2-int(mind_setting("graph_reserve_rows"))
+            lines, why = draw_graph(mermaid_slice(shown, drawn, groups), width, room, leaf)
+        if lines:
+            out += [LEGEND] + lines
+        else:
+            out += [f"as a list: {why}"] + adjacency(shown, drawn, groups)
+    alone = [list_label(x) for x in nodes if x["id"] not in linked]
+    if alone:
+        out.append("no statement: " + ", ".join(alone))
+    out += [""] + working
+    return [fit_cells(lucy_store.mask_text(x)[0], width) for x in out]
+
+
+def fit_cells(text, width):
+    """fit() by terminal columns: a line never wider than width (cut with …)."""
+    text = "".join(ch if ch.isprintable() else " " for ch in str(text))
+    if cells(text) <= width:
+        return text
+    while text and cells(text) > width-1:
+        text = text[:-1]
+    return text+"…" if width > 0 else ""
 
 
 def write_mind_view(voice=None):
@@ -686,6 +830,7 @@ class MindFeed(Feed):
         super().__init__(tmux, pane)
         self.voice, self.draw = voice, draw
         self.at, self.width, self.drawn_width, self.pending = None, 100, None, False
+        self.rows, self.drawn_rows = 40, None   # the body's height: the drawing must fit it too
         self.focus = None
         self.typing = None   # "focus" or "find" while the input line is open
 
@@ -694,16 +839,15 @@ class MindFeed(Feed):
 
     def load(self):
         self.focus = read_focus().get("focus")
-        width = self.width
-        if self.draw:   # the pane: the view file, drawn by leaf
-            path = write_mind_view(self.voice)
-            text = leaf_plain(path, width) or path.read_text(encoding="utf-8")
+        width, rows = self.width, self.rows
+        if self.draw:   # the pane: the slice drawn by leaf, measured to fit width x rows, else listed; one line each
+            got = pane_lines(self.voice, None, width, rows)
         else:           # off-screen (MCP): the Markdown, nothing written
-            text = mind_view(self.voice)
+            got = lucy_store.mask_text(mind_view(self.voice))[0].splitlines()
         with self.lock:
             self.items.clear()
-            self.items.extend(lucy_store.mask_text(text)[0].splitlines())
-            self.at, self.drawn_width = time.time(), width
+            self.items.extend(got)
+            self.at, self.drawn_width, self.drawn_rows = time.time(), width, rows
         self.error = None
         self.bump()
         return None
@@ -749,9 +893,10 @@ class MindFeed(Feed):
         return f"{TITLES['mind']} · {what}" + (f" · {_clock(self.at)}" if self.at else "")
 
     def render(self, h, w):
-        self.width = max(20, w-1)
-        if self.draw and self.drawn_width is not None and self.drawn_width != self.width and not self.pending:
-            self.pending = True   # a new width: redrawn on the pool, never here
+        self.width, self.rows = max(20, w-1), max(1, h-2)
+        if self.draw and self.drawn_width is not None and (self.drawn_width, self.drawn_rows) != (self.width, self.rows) \
+                and not self.pending:
+            self.pending = True   # a new size: redrawn on the pool, never here
             def job():
                 try:
                     self._reload()
@@ -765,7 +910,19 @@ class MindFeed(Feed):
 
     def lines(self, w):
         got = self.shown()
-        return [(x[:w], "head" if x.startswith("# ") or x.startswith("## ") else "norm") for x in got] if got else [("loading…", "dim")]
+        return [(fit_cells(x, w), "head" if i == 0 or x.startswith(("# ", "## ")) or HELD.match(x) else "norm")
+                for i, x in enumerate(got)] if got else [("loading…", "dim")]
+
+    # the Mind pane reads from the top (the title, then the drawing): offset counts lines scrolled down from it
+    def window(self, got, body):
+        self.offset = max(0, min(self.offset, max(0, len(got)-body)))
+        return got[self.offset:self.offset+body]
+
+    def move(self, step):
+        self.offset = max(0, self.offset-step)
+
+
+HELD = re.compile(r"^(lucy|luke) · \d+ held")
 
 
 FEEDS = {"mind": MindFeed, "thoughts": ThoughtsFeed, "bus": BusFeed}

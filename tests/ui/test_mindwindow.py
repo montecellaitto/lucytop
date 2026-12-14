@@ -3,6 +3,8 @@ Enter for the full JSON), the Event bus row's live feed in the leaf pane, and MC
 import curses
 import json
 import threading
+
+import pytest
 from unittest import mock
 
 import lucytop.core.keys as keys
@@ -191,12 +193,18 @@ def test_mind_view_slice_and_subgraphs():
     assert groups == {"process:42": "lucy", "port:tcp:5432": "shared"}
     _, luke, _, groups = slice_view(voice="luke")
     assert groups["idea:slow"] == "luke" and groups["port:tcp:5432"] == "shared"
-    text = mw.mind_view(voice="luke")
-    block = text[text.index("```mermaid"):text.index("```", text.index("```mermaid")+3)]
+    def block_of(text):
+        return text[text.index("```mermaid"):text.index("```", text.index("```mermaid")+3)]
+    block = block_of(mw.mind_view(voice="luke"))
+    assert "subgraph" not in block                                        # flat by default (mind.graph_subgraphs)
+    real = lucy_config.get
+    with mock.patch.object(lucy_config, "get", lambda key, *d: True if key == "mind.graph_subgraphs" else real(key, *d)):
+        text = mw.mind_view(voice="luke")
+    block = block_of(text)
     assert "subgraph Luke" in block and "subgraph Shared" in block and "subgraph Lucy" not in block
-    assert '["port 5432/tcp"]' in block and LONG not in block and '["idea:slow"]' in block   # too long: the id
-    assert all(len(l.split('["', 1)[1].rstrip('"]')) <= 24 for l in block.splitlines() if '["' in l)
-    assert "## Working sets" in text and "lucy · working set" in text
+    assert '["port 5432/tcp"]' in block and LONG not in block and '["a very long n…"]' in block   # too long: cut
+    assert all(len(l.split('["', 1)[1].rstrip('"]')) <= 14 for l in block.splitlines() if '["' in l)
+    assert "## Working sets" in text and "lucy · 2 held" in text and "- port 5432/tcp" in text
     path = mw.write_mind_view("lucy")
     assert path.name == "mind-window.md" and oct(path.stat().st_mode & 0o777) == "0o600"
 
@@ -220,7 +228,7 @@ def test_mind_view_falls_back_to_adjacency(monkeypatch):
     text = mw.mind_view(focus="postgres")
     assert "```mermaid" not in text and "Too big to draw" in text
     assert "- postgres (pid 42) —listens_on→ port 5432/tcp" in text
-    assert "- postgres (pid 42) ┄slows_down→ idea:slow" in text
+    assert "- postgres (pid 42) ┄slows_down→ a very long narrative about…" in text   # list labels: twice as long
 
 
 def test_mind_focus_ego_graph():
@@ -273,3 +281,86 @@ def test_close_only_in_the_mind_window_never_the_leaf():
         feed.pool.shutdown(wait=True)
         assert not any(a[0] == "kill-pane" for a in calls), calls
         assert "only in the Mind window" in body(feed)
+
+
+# ---- beta round 1, B1/B2 (owner: "issues with the mermaid render", "over verbosity in the mind section"): the drawing is
+# measured against the pane before it shows, never wrapped; past the limits the slice is listed; one line per row.
+
+def framed(*rows, width=None):
+    """leaf's plain output for a drawing: the ┌─ mermaid ─┐ frame around rows."""
+    inner = max(len(r) for r in rows) if width is None else width
+    return "\n".join(["┌─ mermaid "+"─"*(inner-8)+"┐"]+[f"│ {r:<{inner}} │" for r in rows]+["└"+"─"*(inner+2)+"┘"])+"\n"
+
+
+def test_labels_are_short():
+    assert mw.label({"id": "process:42", "label": "postgres (pid 42)"}, 14) == "postgres"           # the parenthesis first
+    assert mw.label({"id": "process:42", "label": "postgres (pid 42)"}, 24) == "postgres (pid 42)"  # it fits: kept whole
+    got = mw.label({"id": "idea:slow", "label": LONG}, 14)
+    assert len(got) <= 14 and got.endswith("…") and got.startswith("a very")
+    assert mw.label({"id": "port:tcp:1", "label": ""}, 14) == "port:tcp:1"                          # no narrative: the id
+    assert mw.relation({"rel": "listens_on_forever"}, 10) == "listens_o…"
+
+
+def test_draw_graph_measures_before_showing():
+    small = framed("┌──────┐", "│ pg   │", "└──────┘")
+    lines, why = mw.draw_graph("flowchart LR", 40, 10, leaf=lambda path, width: small)
+    assert lines == ["┌──────┐", "│ pg   │", "└──────┘"] and why == ""                   # the frame is taken off
+    wide = framed("x"*70)
+    assert mw.draw_graph("flowchart LR", 60, 10, leaf=lambda p, w: wide) == (None, "it needs 70 columns, the pane has 60")
+    tall = framed(*["│"]*12)
+    assert mw.draw_graph("flowchart LR", 60, 10, leaf=lambda p, w: tall) == (None, "it needs 12 rows, 10 free")
+    refused = "┌─ mermaid · not rendered, needs 86 columns, has 64 ┐\n│ 1│ flowchart LR │\n└──┴──┘\n"
+    assert mw.draw_graph("flowchart LR", 60, 10, leaf=lambda p, w: refused) == (None, "it needs 82 columns, the pane has 60")
+    assert mw.draw_graph("flowchart LR", 60, 10, leaf=lambda p, w: None)[0] is None          # no leaf
+    assert mw.draw_graph("flowchart LR", 60, 2, leaf=lambda p, w: small)[0] is None          # no room at all
+    asked = []
+    mw.draw_graph("flowchart LR", 60, 10, leaf=lambda p, w: asked.append(w) or small)
+    assert asked == [64]                                                                     # room for leaf's own frame
+    assert mw.cells("ab界") == 4 and mw.fit_cells("界界界", 4) == "界…"
+
+
+def test_pane_fits_every_width_and_falls_back():
+    small_mind()
+    for width in (60, 90, 130):
+        wide = framed("x"*(width+1))
+        got = mw.pane_lines(focus="postgres", width=width, rows=40, leaf=lambda p, w: wide)
+        assert all(mw.cells(x) <= width for x in got), width                        # never wider than the pane
+        assert any(x.startswith("as a list: it needs") for x in got) and mw.LEGEND not in got
+        assert any("┄slows_down→" in x for x in got)
+    fits = framed("┌───┐", "│ a │", "└───┘")
+    got = mw.pane_lines(focus="postgres", width=90, rows=40, leaf=lambda p, w: fits)
+    assert got[0].startswith("around postgres (pid 42) · 1 hop(s) · 3 things · 2 statements") and mw.LEGEND in got and "│ a │" in got
+    assert "luke · 2 held" in got and "  port 5432/tcp" in got and "  a very long narrative about…" in got                       # working sets: one line per thing
+    assert all("\n" not in x for x in got)
+    # too tall for the pane: listed (rows less mind.graph_reserve_rows)
+    five = framed(*["│"]*5)
+    got = mw.pane_lines(focus="postgres", width=60, rows=10, leaf=lambda p, w: five)   # 10 - title - head/foot - 4 = 3 free
+    assert "as a list: it needs 5 rows, 3 free" in got
+    assert "as a list: no room to draw (2 rows free)" in mw.pane_lines(focus="postgres", width=60, rows=9, leaf=lambda p, w: five)
+    # past mind.graph_max_draw: listed without asking leaf
+    real = lucy_config.get
+    with mock.patch.object(lucy_config, "get", lambda key, *d: {"nodes": 1, "edges": 10} if key == "mind.graph_max_draw" else real(key, *d)):
+        got = mw.pane_lines(focus="postgres", width=60, rows=40, leaf=lambda p, w: pytest.fail("leaf asked"))
+    assert any("past mind.graph_max_draw" in x for x in got)
+    # the slice is mind.graph_pane_nodes things; things with no statement go on one line
+    with mock.patch.object(lucy_config, "get", lambda key, *d: 1 if key == "mind.graph_pane_nodes" else real(key, *d)):
+        got = mw.pane_lines(focus="postgres", width=90, rows=40, leaf=lambda p, w: fits)
+    assert "· 1 thing · 0 statements" in got[0] and any(x.startswith("no statement: ") for x in got)
+
+
+def test_mind_pane_reads_from_the_top_and_redraws_on_resize():
+    small_mind()
+    feed = mw.MindFeed(tmux=lambda *a: "", pane="")
+    sizes = []
+    with mock.patch.object(mw, "pane_lines", lambda voice, focus, width, rows: sizes.append((width, rows)) or [f"line {i}" for i in range(30)]):
+        feed.load()
+        shown = mw.text(feed, 10, 61)
+        assert shown[1] == "line 0" and shown[-2] == "line 7"                     # the top first, not the bottom
+        feed.key(curses.KEY_DOWN)
+        assert mw.text(feed, 10, 61)[1] == "line 1"
+        feed.key(curses.KEY_END)
+        assert mw.text(feed, 10, 61)[-2] == "line 29"
+        feed.key(curses.KEY_HOME)
+        assert mw.text(feed, 10, 61)[1] == "line 0"
+        feed.pool.shutdown(wait=True)
+    assert sizes[0] == (100, 40) and (60, 8) in sizes                              # a new width or height redraws

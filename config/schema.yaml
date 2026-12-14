@@ -104,9 +104,14 @@
 "lucytop.yaml:ui.mind_window.thoughts_keep": {"type": "int", "min": 100, "max": 20000, "desc": "Thought lines the Thoughts pane keeps (the oldest are dropped)", "apply": "restart"}
 "lucytop.yaml:ui.mind_window.render_seconds": {"type": "float", "min": 0.5, "max": 30, "desc": "Most seconds leaf may take to draw the Mind pane's Mermaid in the terminal (leaf --inline)", "apply": "live"}
 "lucytop.yaml:mind.graph_depth": {"type": "int", "min": 1, "max": 4, "desc": "Hops out from the focused thing in the Mind pane's focus mode (f): its ego graph", "apply": "live"}
-"lucytop.yaml:mind.graph_label_chars": {"type": "int", "min": 8, "max": 80, "desc": "Longest node label the Mind pane draws (the node id when the narrative is longer)", "apply": "live"}
-"lucytop.yaml:mind.graph_max_draw.nodes": {"type": "int", "min": 5, "max": 500, "desc": "Past this many things the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
-"lucytop.yaml:mind.graph_max_draw.edges": {"type": "int", "min": 5, "max": 1000, "desc": "Past this many statements the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
+"lucytop.yaml:mind.graph_label_chars": {"type": "int", "min": 6, "max": 80, "desc": "Longest node label the Mind pane draws (a trailing parenthesis goes first, then cut with …; its text list allows twice this)", "apply": "live"}
+"lucytop.yaml:mind.graph_max_draw.nodes": {"type": "int", "min": 2, "max": 500, "desc": "Past this many things the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
+"lucytop.yaml:mind.graph_max_draw.edges": {"type": "int", "min": 1, "max": 1000, "desc": "Past this many statements the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
+"lucytop.yaml:mind.graph_pane_nodes": {"type": "int", "min": 1, "max": 100, "desc": "Things in the Mind pane's slice (drawn or listed)", "apply": "live"}
+"lucytop.yaml:mind.graph_edge_chars": {"type": "int", "min": 4, "max": 40, "desc": "Longest edge label (relation) the Mind pane draws, cut with …", "apply": "live"}
+"lucytop.yaml:mind.graph_subgraphs": {"type": "bool", "desc": "Draw one box per voice (Lucy, Luke, Shared) in the Mind pane's graph (costs width)", "apply": "live"}
+"lucytop.yaml:mind.graph_reserve_rows": {"type": "int", "min": 0, "max": 40, "desc": "Rows of the Mind pane kept free under the drawing; a taller drawing is listed as text", "apply": "live"}
+"lucytop.yaml:mind.graph_working_rows": {"type": "int", "min": 0, "max": 100, "desc": "Things of each voice's working set the Mind pane lists, one line each", "apply": "live"}
 "lucytop.yaml:ui.mouse.double_click_ms": {"type": "int", "min": 100, "max": 1500, "desc": "A second click on the same Home tile or Lucy Control row within this many milliseconds zooms or opens it", "apply": "live"}
 "lucytop.yaml:ui.leaf.debounce_ms": {"type": "int", "min": 0, "max": 2000, "desc": "Milliseconds of quiet after a selection before Lucy Control's leaf pane shows that row's document", "apply": "live"}
 "lucytop.yaml:ui.leaf.heal_seconds": {"type": "float", "min": 1, "max": 600, "desc": "How often Lucy Control's console checks its leaf pane exists (and re-creates a missing one in the background)", "apply": "live"}
