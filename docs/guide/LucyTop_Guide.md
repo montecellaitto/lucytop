@@ -493,8 +493,13 @@ summary 12:05 · 2 items · FAIL: backupd could not reach the destination volume
 
 ### Lazy Terminal (F5)
 
-Lazy runs full width under the grid. It's a real zsh. Two small **companion panes** sit with it: the **banner**
-(header) and the **feed** (Lazy's activity). F5 focuses Lazy.
+Lazy runs full width under the grid, in one compact pane (about nine rows, `ui.layout.lazy_rows`). It's a real
+zsh. Its one-line **header** sits on the pane's border: the slot, Lazy's state (`ready`, `answering…`, `review the
+draft`, `Lazy asked you`) and the keys that matter now. The pane **grows** while Lazy answers, asks you something or
+a drafted command waits for review, then shrinks back; Lazy's plan and checks show on its busy line and its answer
+inline. **Alt-z** (`ui.lazy.zoom_key`), or F5 pressed while you're in Lazy, zooms it to the whole window and back.
+F5 focuses Lazy; F1 in Lazy shows its keys. The old banner and Activity Feed panes are optional
+(`ui.lazy.companions`, off by default); Ctrl-L shows the whole activity log either way.
 
 ```text
 you type:   why is port 5432 busy?
@@ -736,8 +741,15 @@ host · ⚖ 2 · tasks 1▸ 0… · Lucy idle · Luke busy · ⏸ PAUSED
 
 ### F1 help
 
-F1 shows the keys for the view you're in (Home or Lucy Control), then the F-keys and the ⚠ rule. Outside those views
-it opens the same table in a popup. It reflects any keys you remapped.
+F1 shows the keys for the view you're in (Home or Lucy Control), then the F-keys and the ⚠ rule, and a few lines on
+how that view works. In Lazy it opens a popup with Lazy's keys; elsewhere the same table in a popup. It reflects any
+keys you remapped.
+
+Guidance on screen: on Home a **first-steps strip** under the header lists what to do first (approve Initialize in F8
+Decisions, F1, F8 Decisions, F10 Mind); its ✕ button or `G` hides it (remembered; `G` shows it again). A dim line over
+Home's footer says what the selected tile does, and one over Lucy Control's footer what the selected row does. An
+empty list says what will show there and how. What can be clicked looks alike everywhere: a `▸` title opens, the
+selected tile or row is highlighted, a reversed button presses its key; plain or dim text does nothing.
 
 ---
 
@@ -1295,7 +1307,8 @@ Lazy learns from your examples, but only through you:
 
 ### The activity feed
 
-In LucyTop, a small **Activity Feed** pane under Lazy shows its log live; Ctrl-L opens the whole log. Each line is
+Ctrl-L opens Lazy's whole activity log (with `ui.lazy.companions` on, a small **Activity Feed** pane under Lazy
+also shows it live). Each line is
 numbered and timed:
 
 ```text
