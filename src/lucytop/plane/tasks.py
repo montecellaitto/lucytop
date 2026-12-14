@@ -37,6 +37,9 @@ DESTINATIONS = ("result", "draft")
 SCHEMAS = lucy_config.ROOT/"config"/"data"/"schemas"/"tasks"
 FILE = "config/data/tasks.yaml"
 ANSWERS = {"rejected": "not approved", "expired": "not approved in time", "stale": "not approved (changed since asked)"}
+LOST = {"unknown": "outcome unknown (interrupted)", "running": "outcome unknown (interrupted)",
+        "done": "approved and run, but its result was lost (interrupted)", "failed": "failed"}
+NOT_COMMANDS = "not run: commands are handed to the owner"
 
 try:   # SEAM(tools): the tool catalog (plan 20 Set C)
     import lucytop.llm.tools as _tools
@@ -398,18 +401,21 @@ class Runner:
         text = lucy_store.mask_text(got.text)[0]
         body = r["input"]
         body["messages"] = (body.get("messages") or [])+[{"role": "assistant", "text": text}]
-        asked = db.execute("SELECT id FROM actions WHERE state='proposed' AND json_extract(payload,'$.run')=? "
-                           "AND id>? ORDER BY id LIMIT 1", (r["id"], began)).fetchone()
+        asked = [x[0] for x in db.execute("SELECT id FROM actions WHERE json_extract(payload,'$.run')=? AND id>? "
+                                          "ORDER BY id", (r["id"], began))]   # any state: a decision may come first
         try:
             parsed = _parse(got.text)
         except ValueError:
             parsed = None
-        if asked is None and isinstance(parsed, dict) and isinstance(parsed.get("need"), dict):
-            asked = (self._need(db, r, parsed["need"]),)
-        if asked is not None and asked[0] is not None:
-            return self._wait(db, r, body, asked[0])
-        if asked is not None:   # a need block naming no catalog tool
-            return self._resume(db, r, body, "unknown tool", None)
+        if not asked and isinstance(parsed, dict) and isinstance(parsed.get("need"), dict):
+            need = parsed["need"]
+            aid = ask(db, r["id"], r["name"], str(need.get("tool") or ""),
+                      need.get("args") if isinstance(need.get("args"), dict) else {}, str(need.get("why") or ""))
+            if aid is None:   # a need block naming no catalog tool
+                return self._resume(db, r, body, "unknown tool", None)
+            asked = [aid]
+        if asked:
+            return self._wait(db, r, body, asked)
         why = "output cut at max_out_bytes" if got.usage.get("truncated") else None
         if why is None and parsed is None:
             why = "not JSON"
@@ -447,46 +453,55 @@ class Runner:
                              target_base=made.base_hash)
         return None
 
-    def _need(self, db, r, need):
-        """A JSON need block (providers without tool calling): the action request_tool would have made, or None."""
-        tool, args = str(need.get("tool") or ""), need.get("args") if isinstance(need.get("args"), dict) else {}
-        if _tools is None or tool not in _tools.CATALOG:
-            return None
-        command = tool == "run_command"
-        return lucy_actions.propose(db, "command" if command else "tool", f"{tool} {json.dumps(args)[:80]}",
-                                    _risk(tool), f"task:{r['name']}",
-                                    {"tool": tool, "args": args, "why": str(need.get("why") or ""), "run": r["id"]})
+    def _wait(self, db, r, body, ids):
+        body["asked"] = list(ids)
+        self._next(db, r, body)
 
-    def _wait(self, db, r, body, action):
-        a = lucy_actions.get(db, action)
-        if a is not None and a.kind == "command":   # commands go to the owner (Lazy), never run here
-            return self._resume(db, r, body, "handed to the owner", None)
-        body["waiting_action"] = action
-        with db:
-            self._set(db, r["id"], state="waiting", input=body)
-            _event(db, "task.waiting", r["id"], r["name"], action=action)
-            lucy_journal.record_now(db, "task", "approval", f"{r['name']} waits on action #{action}", key=r["id"])
-
-    def _resume(self, db, r, body, text, tool):
-        body["messages"] = (body.get("messages") or [])+[{"role": "tool", **({"tool": tool} if tool else {}), "text": text}]
+    def _next(self, db, r, body):
+        """Wait on the next action the call asked for (a command is answered at once: it goes to the owner); with none
+        left the run is queued for its next call."""
+        while body.get("asked"):
+            aid = body["asked"].pop(0)
+            a = lucy_actions.get(db, aid)
+            if a is not None and a.kind == "command":
+                _say(body, "handed to the owner", None)
+                continue
+            body["waiting_action"] = aid
+            with db:
+                self._set(db, r["id"], state="waiting", input=body)
+                _event(db, "task.waiting", r["id"], r["name"], action=aid)
+                lucy_journal.record_now(db, "task", "approval", f"{r['name']} waits on action #{aid}", key=r["id"])
+            return
         body["waiting_action"] = None
         with db:
             self._set(db, r["id"], state="queued", input=body)
 
+    def _resume(self, db, r, body, text, tool):
+        _say(body, text, tool)
+        self._next(db, r, body)
+
     def _decided(self, db, r, paused):
-        """A waiting run whose action was decided: run the approved tool (never while paused), or resume without it."""
+        """A waiting run whose action was decided: run the approved tool (never while paused, never a command), or
+        resume without it. An action that ended without its result reaching the run (the runner died between start,
+        finish and resume) resumes it once with that outcome: a run never waits forever."""
         body = r["input"]
         a = lucy_actions.get(db, body.get("waiting_action"))
         if a is None:
             return self._resume(db, r, body, "not approved", None)
+        tool = a.payload.get("tool")
         if a.state in ANSWERS:
-            return self._resume(db, r, body, ANSWERS[a.state], a.payload.get("tool"))
+            return self._resume(db, r, body, ANSWERS[a.state], tool)
+        if a.state in LOST:
+            return self._resume(db, r, body, LOST[a.state] if a.state != "failed" else f"failed: {a.note or 'no reason'}", tool)
         if a.state != "approved" or paused:
             return
+        if a.kind != "tool" or _grade(tool) == "command":
+            if lucy_actions.start(db, a.id):
+                lucy_actions.finish(db, a.id, False, result_ref=r["id"], note=NOT_COMMANDS)
+            return self._resume(db, r, body, NOT_COMMANDS, tool)
         if not lucy_actions.start(db, a.id, check=lambda x: None if x.args_hash == lucy_actions.digest(x.payload)
                                   else "arguments changed since approval"):
             return
-        tool = a.payload.get("tool")
         try:
             out, ok = (_tools.dispatch(tool, a.payload.get("args") or {}), True) if _tools is not None else \
                 ("tool catalog not available", False)
@@ -539,10 +554,38 @@ class Runner:
             db.close()
 
 
+def _grade(tool):
+    """SEAM(tools): a tool's catalog grade (read, light, heavy, command), or None for no such tool."""
+    if _tools is None or tool not in _tools.CATALOG:
+        return None
+    entry = _tools.CATALOG[tool]
+    return getattr(entry, "grade", entry)
+
+
 def _risk(tool):
-    """SEAM(tools): the risk of a requested tool from its catalog grade (read -> safe, else spends)."""
-    grade = getattr(_tools.CATALOG.get(tool), "grade", _tools.CATALOG.get(tool)) if _tools is not None else None
-    return "safe" if grade == "read" else "spends"
+    """The risk of a requested tool from its catalog grade (read -> safe, else spends)."""
+    return "safe" if _grade(tool) == "read" else "spends"
+
+
+def _say(body, text, tool):
+    body["messages"] = (body.get("messages") or [])+[{"role": "tool", **({"tool": tool} if tool else {}), "text": text}]
+
+
+def ask(db, run, name, tool, args, why) -> int | None:
+    """A task's request for a catalog tool (a JSON need block; request_tool at integration): the action the run waits
+    on, created once per run, tool and arguments (a repeated request reuses it, whatever its state). A command-grade
+    tool becomes a command action, handed to the owner. None for no such tool."""
+    grade = _grade(tool)
+    if grade is None:
+        return None
+    masked = lucy_store.mask(args)
+    for row in db.execute("SELECT id, payload FROM actions WHERE json_extract(payload,'$.run')=? ORDER BY id", (run,)):
+        p = _decode(row["payload"]) or {}
+        if p.get("tool") == tool and p.get("args") == masked:
+            return row["id"]
+    command = grade == "command"
+    return lucy_actions.propose(db, "command" if command else "tool", f"{tool} {json.dumps(args)[:80]}", _risk(tool),
+                                f"task:{name}", {"tool": tool, "args": args, "why": why, "run": run})
 
 
 class Supervisor(threading.Thread):

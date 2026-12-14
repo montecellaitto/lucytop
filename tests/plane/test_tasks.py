@@ -54,7 +54,7 @@ class Gateway:
 
 class Tools:
     """A stand-in for llm/tools.py (Set C): catalog names, grades, a grant check and dispatch."""
-    CATALOG = {"summary": "read", "read_file": "heavy", "run_command": "command"}
+    CATALOG = {"summary": "read", "read_file": "heavy", "run_command": "command", "shell_exec": "command"}
 
     def __init__(self):
         self.ran = []
@@ -261,6 +261,77 @@ def test_command_request_handed_to_owner(setup, db):
     a = actions.listing(db)[0]
     assert a.kind == "command" and a.state == "proposed" and r.tools.ran == []
     assert gw.calls[1]["payload"]["messages"][-1]["text"] == "handed to the owner" and state(db, run) == "done"
+
+
+@pytest.mark.parametrize("ending", ["unknown", "done", "failed", "running"])
+def test_waiting_run_resumes_after_a_crash_mid_action(setup, db, ending):
+    """The runner died between start, finish and resume: the run resumes once with the outcome, never waits forever."""
+    r, gw = setup({"t": base(trigger={"demand": "t"})}, [need(), SUMMARY])
+    run = tasks.queue(db, "t", "demand")
+    step(r, db, 2)
+    aid = actions.listing(db)[0].id
+    actions.approve(db, aid, "control")
+    actions.start(db, aid)
+    if ending in ("done", "failed"):
+        actions.finish(db, aid, ending == "done", note="boom" if ending == "failed" else "")
+    if ending == "unknown":
+        r.recover(db)   # a new runner: running -> unknown
+    step(r, db, 3)
+    said = gw.calls[1]["payload"]["messages"][-1]["text"]
+    assert said == {"unknown": "outcome unknown (interrupted)", "running": "outcome unknown (interrupted)",
+                    "done": "approved and run, but its result was lost (interrupted)", "failed": "failed: boom"}[ending]
+    assert state(db, run) == "done" and r.tools.ran == []
+
+
+def test_decision_before_the_call_returns_still_drives_the_run(setup, db):
+    r, gw = setup({"t": base(trigger={"demand": "t"})}, [None, SUMMARY])
+    run = tasks.queue(db, "t", "demand")
+    step(r, db)
+    ask = lambda path: actions.propose(db, "tool", f"read_file {path}", "spends", "task:t",
+                                      {"tool": "read_file", "args": {"path": path}, "why": "w", "run": run})
+    first, second = ask("/a"), ask("/b")
+    actions.approve(db, first, "control")   # decided while the call still runs
+    actions.reject(db, second, "control")
+    gw.handles[0].result = lucy_llm.Result("requested", {"in_bytes": 1, "out_bytes": 1, "truncated": False}, "claude",
+                                           None, 1, "ok", "")
+    step(r, db, 4)
+    assert r.tools.ran == [("read_file", {"path": "/a"})] and actions.get(db, first).state == "done"
+    texts = [m["text"] for m in gw.calls[1]["payload"]["messages"] if m["role"] == "tool"]
+    assert "contents" in texts[0] and texts[1] == "not approved" and state(db, run) == "done"
+
+
+def test_a_repeated_request_reuses_its_action(setup, db):
+    r, gw = setup({"t": base(trigger={"demand": "t"})}, [need(), need(), SUMMARY])
+    run = tasks.queue(db, "t", "demand")
+    step(r, db, 2)
+    (a,) = actions.listing(db)
+    actions.reject(db, a.id, "control")
+    step(r, db, 5)
+    assert [x.id for x in actions.listing(db, states=None)] == [a.id]
+    assert [m["text"] for m in gw.calls[2]["payload"]["messages"] if m["role"] == "tool"] == ["not approved"]*2
+    assert state(db, run) == "done"
+
+
+def test_command_rule_is_by_grade(setup, db):
+    r, gw = setup({"t": base(trigger={"demand": "t"})}, [need("shell_exec", {"cmd": "rm -rf /"}), None, None])
+    run = tasks.queue(db, "t", "demand")
+    step(r, db, 3)
+    a = actions.listing(db)[0]
+    assert (a.kind, a.state) == ("command", "proposed") and r.tools.ran == []
+    assert gw.calls[1]["payload"]["messages"][-1]["text"] == "handed to the owner"
+    # an approved tool row naming a command-grade tool is never dispatched by the runner
+    run2 = tasks.queue(db, "t", "demand")
+    with db:
+        db.execute("UPDATE tasks SET state='done' WHERE id=?", (run,))
+    aid = actions.propose(db, "tool", "x", "spends", "task:t", {"tool": "shell_exec", "args": {"cmd": "ls"}, "run": run2})
+    actions.approve(db, aid, "control")
+    body = tasks.runs(db)[0]["input"]
+    body["waiting_action"] = aid
+    with db:
+        db.execute("UPDATE tasks SET state='waiting', input=? WHERE id=?", (json.dumps(body), run2))
+    step(r, db)
+    assert r.tools.ran == [] and actions.get(db, aid).state == "failed"
+    assert tasks.runs(db)[0]["input"]["messages"][-1]["text"] == "not run: commands are handed to the owner"
 
 
 def test_pause_cancels_inflight_task(setup, db):

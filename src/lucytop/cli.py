@@ -451,10 +451,10 @@ MARKS = "#{@lucy_paused} #{@lucy_decisions} "   # tmux global options kept by co
 
 
 def bind_pause():
-    """ui.pause_key (F12) toggles the global pause in the background on every window (a root binding; its output is
-    discarded, since tmux would show it in view mode in the focused pane); the marks lead status-right."""
+    """ui.pause_key (F12) toggles the global pause in the background on every window (a root binding; its output and
+    exit status are discarded, since tmux would show either in view mode in the focused pane); the marks lead status-right."""
     main_call("bind-key","-n",str(lucy_config.get("ui.pause_key")),"run-shell","-b",
-              shlex.join([sys.executable,LAUNCHER,"--pause","toggle"])+" >/dev/null 2>&1")
+              shlex.join([sys.executable,LAUNCHER,"--pause","toggle"])+" >/dev/null 2>&1 || true")
     main_call("set-option","-t","main","status-right",MARKS)
 
 

@@ -331,7 +331,7 @@ class PauseKeyTests(unittest.TestCase):
         binds=[a for a in calls if a[:3]==("bind-key","-n","F12")]
         self.assertEqual(len(binds),1)
         self.assertEqual(binds[0][3:5],("run-shell","-b"))
-        self.assertTrue(binds[0][5].endswith("lucytop.py --pause toggle >/dev/null 2>&1"))   # never into view mode
+        self.assertTrue(binds[0][5].endswith("lucytop.py --pause toggle >/dev/null 2>&1 || true"))   # never into view mode, even when it fails
         self.assertIn(app.LAUNCHER,binds[0][5])
 
     def test_pause_key_bound_on_both_windows(self):
