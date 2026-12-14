@@ -881,7 +881,6 @@
   "lookup",
   "operate",
   "setup",
-  "summary_reference",
   "terms",
   "validate"
  ],
@@ -1017,5 +1016,20 @@
   "run",
   "tool_events",
   "verdict"
+ ],
+ "lucy_llm_recipes.py": [
+  "ARG",
+  "FIELD",
+  "FILE",
+  "MIN_BYTES",
+  "NEEDS_ARG",
+  "SOURCES",
+  "TOPICS",
+  "assemble",
+  "cut",
+  "mask",
+  "preview",
+  "recipe",
+  "validate"
  ]
 }
