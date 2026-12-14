@@ -5,7 +5,8 @@ heartbeat scope `librarian`, which no collector alive() caller counts.
 
 It is the only writer of knowledge.sqlite3 and the only process that embeds: it loads the embedder (or stays
 keyword-only with the reason in library meta `librarian.model`), loads and saves the vector engine snapshot
-(`<data_dir>/knowledge-vectors.npz`, atomic), runs the first-start pass in ORDER, then re-checks on events
+(`<data_dir>/knowledge-vectors.npz`, atomic; at most every `knowledge.snapshot_seconds` and at shutdown, design 37 R3;
+it counts towards `knowledge.max_mb`), runs the first-start pass in ORDER, then re-checks on events
 (`knowledge.reindex {name}`) and sweeps every `knowledge.sweep_hours`; it publishes `knowledge.progress {indexer, done,
 total}` (at most one per `knowledge.progress_seconds`; each indexer's final count always) and answers recall() on
 `<data_dir>/recall.sock` (knowledge/recall.py).
@@ -120,6 +121,9 @@ class Librarian:
         self._db, self._sent, self._totals = None, float("-inf"), {}
         self.dreamer, self.finished, self._seamed = None, [], set()   # finished: file_summary runs waiting (paused)
         self.queue = []                   # the indexers waiting for a pass, the one in hand first (status: Control, --knowledge)
+        self.contexts = {}                # voice -> {section: text} its previous turn got (design 37 R7)
+        self.dirty, self.monotonic = set(), time.monotonic   # spaces whose engine changed since its snapshot was saved
+        self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
 
     # -- state store (main thread) -----------------------------------------------------------------------------------
     def _state(self):
@@ -247,15 +251,28 @@ class Librarian:
         return len(new), len(gone)
 
     def _save(self, space):
-        """Save a space's engine snapshot: a private (0600) temp file, fsynced, then renamed."""
-        engine = self.engines.get(space) or (self.engine if space == "fast" else None)
-        if engine is None:
-            return
-        try:
-            with self.lock:
-                engine.save(lucy_spaces.snapshot(space))
-        except OSError as exc:
-            self.report("snapshot save", exc)
+        """A space's engine changed: its snapshot is saved by save_snapshots() (design 37 R3), never after each batch."""
+        self.dirty.add(space)
+
+    def save_snapshots(self, force=False):
+        """Save the changed spaces' snapshots (a private 0600 temp file, fsynced, then renamed) at most every
+        knowledge.snapshot_seconds, or now (force: at shutdown). Returns the spaces saved."""
+        if not self.dirty or (not force and self.monotonic()-self._saved < float(setting("snapshot_seconds"))):
+            return []
+        saved = []
+        for space in sorted(self.dirty):
+            engine = self.engines.get(space) or (self.engine if space == "fast" else None)
+            if engine is None:
+                continue
+            try:
+                with self.lock:
+                    engine.save(lucy_spaces.snapshot(space))
+                saved.append(space)
+            except OSError as exc:
+                self.report("snapshot save", exc)
+        self.dirty -= set(saved)
+        self._saved = self.monotonic()
+        return saved
 
     # -- the embedding spaces (design 38; plan 35 K-d/K-e) -----------------------------------------------------------
     def kinds(self, kdb):
@@ -389,10 +406,15 @@ class Librarian:
                     "hypotheses": dict(self.mind.hypotheses) if self.mind is not None else {}, "queue": list(self.queue)}
         if "context" in message:   # a voice's working memory for its turn (knowledge/monologue.py, plan 29 Task 11)
             import lucytop.knowledge.monologue as lucy_monologue
-            prompt, refs = message.get("prompt"), []
-            got = lucy_monologue.build(message["context"], prompt if isinstance(prompt, str) else None, refs=refs)
+            prompt, refs, voice = message.get("prompt"), [], message["context"]
+            with self.touch_lock:   # design 37 R7: what this voice's previous turn got (a new session: everything)
+                previous = {} if message.get("full") is True else dict(self.contexts.get(voice, {}))
+            got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs, previous=previous)
+            if voice in lucy_monologue.PANE_OF:
+                with self.touch_lock:
+                    self.contexts[voice] = previous
             if refs and self.mind is not None:   # what this turn uses of the voice's mind (mark_used on the mind loop)
-                self.mind.used(message["context"], refs)
+                self.mind.used(voice, refs)
             return {"context": got}
         touched = set()
         kinds = message.get("kinds")
@@ -777,6 +799,7 @@ class Librarian:
                         self._flush(kdb)
                     except Exception as exc:
                         self.report("last_access", exc)
+                self.save_snapshots()
                 lucy_embed.idle_check()
                 state = self.mind_status()
                 if state != told and not state.startswith("running"):   # said once per change: the owner sees it
@@ -806,6 +829,10 @@ class Librarian:
                 self._flush(kdb)
             except Exception:
                 pass
+            try:
+                self.save_snapshots(force=True)   # at shutdown: what changed since the last save
+            except Exception as exc:
+                self.report("snapshot save", exc)
             kdb.close()
             gone.set()
             keeper.join(lucy_config.number("knowledge.stop_wait", 5))

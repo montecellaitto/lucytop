@@ -311,9 +311,22 @@ def put_vecs(db, model, hashes, vecs):
     return rejected
 
 
+def snapshots_mb():
+    """MB of the vector engine snapshots (knowledge-vectors*.npz in the data folder; design 37 R3: they count towards
+    knowledge.max_mb)."""
+    total = 0
+    for f in lucy_config.data_dir().glob("knowledge-vectors*.npz"):
+        try:
+            total += f.lstat().st_size
+        except OSError:
+            pass
+    return total/(1 << 20)
+
+
 def used_mb(db):
+    """Used MB of the library: its used pages plus the vector snapshots."""
     page, count, free = (db.execute(f"PRAGMA {p}").fetchone()[0] for p in ("page_size", "page_count", "freelist_count"))
-    return (count-free)*page/(1 << 20)
+    return (count-free)*page/(1 << 20)+snapshots_mb()
 
 
 def prune(db, now=None):

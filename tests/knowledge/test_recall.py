@@ -242,3 +242,48 @@ def test_rerank_request_flag():
     assert lucy_recall.request("disk", rerank=True)["rerank"] is True
     with pytest.raises(ValueError):
         lucy_recall.request("disk", rerank="yes")
+
+
+# ---- design 37 R2: the librarian's answer has a hard deadline --------------------------------------------------------
+
+def test_answer_deadline_falls_back_to_keywords(lib, settings, monkeypatch):
+    settings(knowledge__recall_deadline=0.2)
+    emb = ConceptEmbedder()
+    put(lib, emb, "m:df", "df reports disk full on a volume")
+    put(lib, emb, "m:quota", "storage low space")   # meaning only
+    eng = engine_for(lib, emb)
+    clock = [100.0]
+    monkeypatch.setattr(lucy_recall, "_clock", lambda: clock[0])
+    on_time = lucy_recall.answer({"query": "disk full", "k": 5}, lucy_library.path(), emb, eng, threading.Lock())
+    assert "notice" not in on_time and {h["id"] for h in on_time["hits"]} == {"m:df", "m:quota"}
+
+    class Slow(ConceptEmbedder):   # the query embedding takes 1 s (a busy librarian): past the 0.2 s deadline
+        def embed(self, texts):
+            clock[0] += 1.0
+            return super().embed(texts)
+    late = lucy_recall.answer({"query": "disk full", "k": 5}, lucy_library.path(), Slow(), eng, threading.Lock())
+    assert late["notice"] == lucy_recall.LATE
+    assert [h["id"] for h in late["hits"]] == ["m:df"] and all(h["why"] == "keywords" for h in late["hits"])
+    held = threading.Lock()
+    held.acquire()   # an embed batch holds the engine lock past the deadline: the vector leg is not waited for
+    try:
+        clock[0] = 200.0
+        monkeypatch.setattr(lucy_recall, "_wait", lambda by: 0.01)
+        late = lucy_recall.answer({"query": "disk full", "k": 5}, lucy_library.path(), emb, eng, held)
+    finally:
+        held.release()
+    assert late["notice"] == lucy_recall.LATE and [h["id"] for h in late["hits"]] == ["m:df"]
+
+
+def test_recall_notice_per_thread_and_from_the_librarian(lib, monkeypatch):
+    put(lib, None, "m:ls", "ls lists directory contents")
+    monkeypatch.setattr(lucy_recall, "ask", lambda message, wait, path=None: {"hits": [], "notice": lucy_recall.LATE})
+    assert lucy_recall.recall("directory") == [] and lucy_recall.notice() == lucy_recall.LATE
+    seen = []
+    t = threading.Thread(target=lambda: seen.append(lucy_recall.notice()))
+    t.start()
+    t.join()
+    assert seen == [""]   # another thread's last recall said nothing
+    monkeypatch.setattr(lucy_recall, "ask", lambda message, wait, path=None: {"hits": []})
+    lucy_recall.recall("directory")
+    assert lucy_recall.notice() == ""

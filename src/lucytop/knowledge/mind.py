@@ -27,7 +27,10 @@ top `mind.jump_nodes` active nodes jump to unlinked nodes the engine finds alike
 `mind.thresholds.fast.jump_similar`); mark_used() turns a used jump into a `similar` edge through ingest (Hebbian).
 anticipate() predicts, from the current inputs and the last `mind.trajectory` working sets, what the next turn needs and
 keeps the engine's hits for it in `anticipated(voice, ref, score, at, used)`, at most `mind.anticipate` per voice;
-anticipation_rate() is the share of predictions used. prune() keeps the file under `mind.max_mb`. Everything stored is masked; no
+anticipation_rate() is the share of predictions used. Hubs (design 37 R5): a node takes no new soft link past
+`mind.degree_cap`, one with more open edges passes on (degree_cap / fan-out) ** `mind.hub_damping` when spreading, and
+working-set lines read through kind and pair indexes with a LIMIT per branch; the loop ticks on events at most every
+`mind.tick_min_seconds` (R6). prune() keeps the file under `mind.max_mb`. Everything stored is masked; no
 model is ever called here."""
 import json
 import math
@@ -61,6 +64,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS edges_open ON edges(src, dst, kind) WHERE vali
 CREATE INDEX IF NOT EXISTS edges_src ON edges(src, valid_to, weight);
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, valid_to, weight);
 CREATE INDEX IF NOT EXISTS edges_source ON edges(source, valid_to);
+CREATE INDEX IF NOT EXISTS edges_src_kind ON edges(src, kind, valid_from) WHERE valid_to IS NULL;
+CREATE INDEX IF NOT EXISTS edges_dst_kind ON edges(dst, kind, valid_from) WHERE valid_to IS NULL;
 CREATE TABLE IF NOT EXISTS activation(voice TEXT, node TEXT, a REAL, t REAL, tag TEXT, PRIMARY KEY(voice, node));
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS anticipated(voice TEXT, ref TEXT, score REAL, at REAL, used INTEGER DEFAULT 0, PRIMARY KEY(voice, ref));
@@ -284,6 +289,8 @@ class Mind:
                 self.db.execute("UPDATE edges SET weight=MAX(mind_decay(weight, seen, ?), ?), seen=? WHERE rowid=?",
                                 (now, weight, now, row[0]))
             return False
+        if kind in SOFT and (self._degree(src) >= int(setting("degree_cap")) or self._degree(dst) >= int(setting("degree_cap"))):
+            return False   # a hub's soft links stop at mind.degree_cap (design 37 R5); its old ones still strengthen
         rel = rel or (kind if kind in STRUCTURAL+("mentions", "similar") else None)
         st = statement(self.label(src), rel or kind, self.label(dst), from_=created_by, status=status,
                        conf=None if confidence == 1.0 else round(float(confidence), 3), test=test, **roles)
@@ -294,6 +301,12 @@ class Mind:
         if guess:
             self.cap_hypotheses(now)
         return True
+
+    def _degree(self, node):
+        """The node's open soft links, counted up to mind.degree_cap (bounded: never a hub's whole fan-out)."""
+        cap, soft = int(setting("degree_cap")), ",".join(f"'{k}'" for k in SOFT)
+        return sum(self.db.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM edges WHERE {end}=? AND kind IN ({soft}) AND "
+                                   "valid_to IS NULL LIMIT ?)", (node, cap)).fetchone()[0] for end in ("src", "dst"))
 
     def _test(self, src, dst, kind, rel, status, test, now):
         """A hypothesis's proposed test, masked, one line, braces made parentheses, capped; it must come back unchanged
@@ -740,6 +753,12 @@ class Mind:
         self.db.execute("INSERT OR REPLACE INTO activation VALUES(?,?,?,?,?)",
                         (voice, node, a, now, tag if tag is not None else (row[2] if row else None)))
 
+    def damping(self, fan):
+        """How much of a node's activation passes along one edge, by its fan-out: 1/log2(2 + fan), and for a hub (more
+        open edges than mind.degree_cap) also (degree_cap / fan) ** mind.hub_damping (design 37 R5)."""
+        damp, cap = 1.0/math.log2(2+fan), int(setting("degree_cap"))
+        return damp*(cap/fan)**float(setting("hub_damping")) if fan > cap > 0 else damp
+
     def neighbours(self, node, now=None):
         """[(neighbour, weight)] over the top mind.neighbours open edges either way (soft weights decayed to now), and
         the node's fan-out."""
@@ -796,7 +815,7 @@ class Mind:
                         if stopped(src):
                             continue
                         near, fan = self.neighbours(src, now)
-                        damp = 1.0/math.log2(2+fan)
+                        damp = self.damping(fan)
                         for dst, weight in near:
                             push = amount*factor*float(weight or 0)*damp
                             if push < least or stopped(dst):
@@ -882,7 +901,7 @@ class Mind:
             if stopped(src):
                 continue
             near, fan = self.neighbours(src, now)
-            damp = 1.0/math.log2(2+fan)
+            damp = self.damping(fan)
             for dst, weight in near:
                 if not stopped(dst):
                     pred[dst] = max(pred.get(dst, 0.0), w*factor*float(weight or 0)*damp)
@@ -974,17 +993,36 @@ class Mind:
         return lucy_store.mask(out)
 
     def _line(self, node, label):
-        cap = int(setting("line_chars"))
-        facts = [r[0] for r in self.db.execute(
-            "SELECT text FROM edges WHERE (src=? OR dst=?) AND valid_to IS NULL AND kind IN ('runs','listens_on','serves','contains') "
-            "ORDER BY valid_from DESC LIMIT 3", (node, node))]
+        """The node's newest structural facts (each direction its own indexed branch with its own LIMIT: a hub's soft
+        links are never read, design 37 R5), else its label."""
+        cap, kinds = int(setting("line_chars")), ",".join(f"'{k}'" for k in STRUCTURAL)
+        facts = [r[0] for r in self._indexed(
+            f"SELECT text FROM (SELECT text, valid_from FROM (SELECT text, valid_from FROM edges {{src}} WHERE src=? AND kind IN "
+            f"({kinds}) AND valid_to IS NULL ORDER BY valid_from DESC LIMIT 3) UNION ALL SELECT text, valid_from FROM (SELECT "
+            f"text, valid_from FROM edges {{dst}} WHERE dst=? AND kind IN ({kinds}) AND valid_to IS NULL ORDER BY valid_from DESC "
+            "LIMIT 3)) ORDER BY valid_from DESC LIMIT 3", (node, node), src="INDEXED BY edges_src_kind", dst="INDEXED BY edges_dst_kind")]
         line = " · ".join(facts) if facts else label
         return line if len(line) <= cap else line[:cap-1]+"…"
 
+    def _indexed(self, sql, args, **hints):
+        """Rows of sql with its {name} index hints (design 37 R5: the planner, without statistics, would read a hub's
+        whole edges_src range); a mind file without those indexes yet (a read-only open of an older file) runs it plain."""
+        try:
+            return self.db.execute(sql.format(**hints), args).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "no such index" not in str(exc):
+                raise
+            return self.db.execute(sql.format(**{k: "" for k in hints}), args).fetchall()
+
     def _pointers(self, node):
+        """Up to 3 memory or concept nodes linked to node, among its strongest mind.branch_limit open edges each way
+        (design 37 R5: a LIMIT per branch, so a hub is never read whole)."""
+        most = int(setting("branch_limit"))
         return [r[0] for r in self.db.execute(
-            "SELECT DISTINCT n.id FROM edges e JOIN nodes n ON n.id = CASE WHEN e.src=? THEN e.dst ELSE e.src END "
-            "WHERE (e.src=? OR e.dst=?) AND e.valid_to IS NULL AND n.kind IN ('memory','concept') LIMIT 3", (node, node, node))]
+            "SELECT DISTINCT n.id FROM (SELECT * FROM (SELECT dst AS other, weight FROM edges WHERE src=? AND valid_to IS NULL "
+            "ORDER BY weight DESC LIMIT ?) UNION ALL SELECT * FROM (SELECT src AS other, weight FROM edges WHERE dst=? AND "
+            "valid_to IS NULL ORDER BY weight DESC LIMIT ?)) e JOIN nodes n ON n.id=e.other WHERE n.kind IN ('memory','concept') "
+            "ORDER BY e.weight DESC LIMIT 3", (node, most, node, most))]
 
     def render(self, voice, budget_bytes, now=None):
         """The working set as plain lines within budget_bytes (masked; fencing is the hook's job, Task 11)."""
@@ -1056,9 +1094,12 @@ class Mind:
         where = "(valid_to IS NULL OR status='contradicted')"
         if ids is None:
             found = self.db.execute(f"SELECT {cols} FROM edges WHERE {where}").fetchall()
-        else:
-            found = [r for i in keep for r in self.db.execute(f"SELECT {cols} FROM edges WHERE src=? AND {where}", (i,))
-                     if r[1] in keep]
+        else:   # by the pair (edges_open, and the closed rows of src): a hub's other links are never read (R5)
+            marks = ",".join("?"*len(keep))
+            found = [r for i in keep for sql, hint in (
+                (f"SELECT {cols} FROM edges {{h}} WHERE src=? AND dst IN ({marks}) AND valid_to IS NULL", "INDEXED BY edges_open"),
+                (f"SELECT {cols} FROM edges {{h}} WHERE src=? AND valid_to IS NOT NULL AND status='contradicted' AND dst IN ({marks})",
+                 "INDEXED BY edges_src")) for r in self._indexed(sql, (i, *keep), h=hint)]
         names = cols.split(", ")
         return lucy_store.mask(nodes), lucy_store.mask([dict(zip(names, r)) for r in found])
 
@@ -1156,7 +1197,7 @@ class Loop(threading.Thread):
         self.notables = deque(maxlen=100)  # (voice, reason, task) notable events from other threads (a focus closed)
         self.changed = set()               # voices whose working set changed at the last attention (bridges)
         self.turns = set()                 # voices whose turn ended since the last tick (anticipated after it)
-        self.last_tick = 0.0
+        self.last_tick, self.waiting = 0.0, False
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
@@ -1284,7 +1325,8 @@ class Loop(threading.Thread):
 
     def cycle(self, events, now):
         """One pass of the loop over a batch of bus events: recalls and uses applied, events ingested, the thoughts
-        view, then a tick (on events, and every mind.tick_seconds) with attention; after it bridges for the voices
+        view, then a tick (on events, at most every mind.tick_min_seconds, design 37 R6; and every mind.tick_seconds)
+        with attention; after it bridges for the voices
         whose working set changed, anticipation for the voices whose turn ended, and snapshots on notable events."""
         while self.recalls:
             self._step("recall", self._recall, *self.recalls.popleft())
@@ -1302,7 +1344,10 @@ class Loop(threading.Thread):
         self.turns |= turns
         while self.notables:
             notable.append(self.notables.popleft())
-        if events or now-self.last_tick >= float(setting("tick_seconds")):
+        self.waiting = self.waiting or bool(events)   # events since the last tick (design 37 R6: ticks coalesce)
+        if (self.waiting and now-self.last_tick >= float(setting("tick_min_seconds"))) or \
+                now-self.last_tick >= float(setting("tick_seconds")):
+            self.waiting = False
             if now-self.last_tick >= float(setting("tick_seconds")):
                 self._step("resync", self.mind.resync, [j for j in PERCEIVED if j in (lucy_config.get("collector.metric") or [])])
             self._step("tick", self.mind.tick)

@@ -290,7 +290,8 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   route: {memory: fast, episode: fast, journal: fast, change: fast, statement: fast, file_summary: fast, project: fast, settings: fast, lucytop_doc: fast, manual: fast, man: fast}   # the space each kind lives in (fast or long; memories stay in fast for good); a change re-embeds that kind only after a model Decision and swaps when complete
   space_threads: 2            # threads that embed recall queries for the spaces outside this process (a slow one is skipped past its query_wait)
   idle_unload_s: 600          # seconds without an embedding before the model is unloaded (it loads again on the next use)
-  max_mb: 2048                # knowledge.sqlite3 size cap (used pages); over it the librarian evicts archived soft chunks, oldest first (hard chunks of present docs never)
+  max_mb: 2048                # knowledge.sqlite3 size cap (used pages plus the vector snapshots knowledge-vectors*.npz); over it the librarian evicts archived soft chunks, oldest first (hard chunks of present docs never)
+  snapshot_seconds: 600       # the vector snapshot (knowledge-vectors*.npz) is saved at most this often and at shutdown, never after each batch (design 37 R3; a crash only re-adds vectors from the library)
   target_pct: 90              # an eviction pass goes down to this percent of max_mb
   evict_batch: 500            # chunks evicted per short write transaction
   pass_seconds: 5             # most seconds one eviction pass may run (the rest waits for the next pass)
@@ -328,6 +329,7 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   recall_wait: 0.3            # seconds recall() waits for the librarian's answer before searching keywords alone in the caller's process
   hook_wait: 1.0              # seconds Lucy's prompt hook waits for the librarian's working memory (at most 1.5; on timeout it adds one line and the prompt goes on)
   fallback_wait: 0.2          # seconds the keyword-only fallback search may take (it is cut off there)
+  recall_deadline: 0.25       # seconds the librarian's own answer may take (keep it under recall_wait): past it, the keyword leg's result alone, with a notice (design 37 R2)
   max_clients: 8              # recall socket connections served at once; more are closed at once (the caller falls back to keywords)
   client_seconds: 5           # seconds a recall client has to send its request line before it is dropped
   sweep_hours: 24             # hours between the librarian's full re-check of every indexer (unchanged sources are skipped cheaply)
@@ -453,6 +455,10 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   tau_minutes: 30             # activation decays as exp(-minutes / tau_minutes)
   floor: 0.01                 # activations decayed below this are dropped at the next tick
   stoplist: []                # node ids or labels spreading never passes through (hubs that would light everything up)
+  degree_cap: 500             # open soft links (co_occurs, similar, mentions) a node may have; at the cap no new soft link is made to it (its old ones still strengthen and fade); a node with more open edges than this is a hub (design 37 R5)
+  hub_damping: 1.0            # a hub passes on (degree_cap / fan-out) ** hub_damping of what an ordinary node would when spreading (0 = no hub damping)
+  branch_limit: 200           # strongest open edges each way read when a working-set line looks for its memory and concept pointers (a hub is never read whole)
+  tick_min_seconds: 2         # a tick on events waits at least this long after the last one (events between are ingested and spread together; design 37 R6)
   working_set: 40             # nodes in a voice's working set
   inject_form: saturating     # how an input raises activation a by gain g: saturating = a + g*(1 - a) (design 33 §6.3); add = min(1, a + g)
   edge_half_life_days: 7      # a soft link (co_occurs, similar, mentions) loses half its weight every this many days unless seen again; under prune_weight it is dropped

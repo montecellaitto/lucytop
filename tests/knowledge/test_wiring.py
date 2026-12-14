@@ -210,12 +210,12 @@ def test_mind_loop_bridges_on_working_set_change(state, mind, settings):
     settings(**{"mind.bridge_active": 0.5, "mind.bridge_history": 1})
     loop = lucy_mind.Loop(threading.Event())
     loop.mind = mind
-    loop.cycle([], time.monotonic())                       # first attention: the baseline
+    loop.cycle([], 1000.0)                                 # first attention: the baseline
     now = time.time()
     with mind.db:
         mind.node("entity:x:1", "entity", "a brand new thing", now=now)
     mind.inject("lucy", ["entity:x:1"], 1.0, now=now)
-    loop.cycle([{"topic": "mind.share", "payload": {}, "at": now}], time.monotonic())
+    loop.cycle([{"topic": "mind.share", "payload": {}, "at": now}], 1000.0+lucy_config.get("mind.tick_min_seconds"))
     ideas = [r[0] for r in mind.db.execute("SELECT id FROM nodes WHERE kind='idea'")]
     assert ideas and loop.changed == set()
 
