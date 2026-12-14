@@ -563,17 +563,37 @@ def selfmod_restore(values, prompts, note, *, by, also=None):
     return _selfmod_back(values, prompts, note, also)
 
 
-def selfmod_rollback(name, value, note, *, also=None):
-    """The trial watch's automatic going back (selfmod.rollback, plan 35 T10): ONE selfmod.SCOPE name back to value (its
-    exact prior override, None = the repo default), checked like selfmod_restore (scope, code range) and written the same
-    way. selfmod.rollback calls it only for the active self-applied promotion of name; the owner's revert and restore
-    stay on selfmod_restore's doors."""
+def selfmod_rollback(name, version, evidence, *, also=None):
+    """The trial watch's automatic going back (selfmod.rollback, plan 35 T10), narrow on purpose: ONE selfmod.SCOPE name
+    back to the exact prior value recorded by version, and only when version is the most recent version of that name,
+    made by self-modification itself (op promote, active), still in effect (the owner has not changed the name since),
+    and evidence is the watch's (a dict with its why). The value is read here from that version, never passed in.
+    Anything else is refused (ValueError, nothing written): an owner's version or change, an older version, a name
+    outside the scope, no evidence. Allowed while frozen: going back is always safe."""
     sm = _selfmod_scope()
+    if name not in sm.PROMPTS and name not in sm.TUNABLES:
+        raise ValueError(f"{name!r} is outside self-modification's scope")
+    if not isinstance(evidence, dict) or not str(evidence.get("why") or "").strip():
+        raise ValueError("a rollback needs the watch's evidence (its why)")
+    with lucy_store.connect() as db:
+        row = db.execute("SELECT version, active, body FROM versions WHERE kind=? ORDER BY rowid DESC LIMIT 1",
+                         (sm.KIND+name,)).fetchone()
+    if row is None or str(row["version"]) != str(int(version)):
+        raise ValueError(f"{name} v{version} is not its most recent self-modification version; nothing rolled back")
+    body = json.loads(row["body"])
+    if not row["active"] or body.get("op") != "promote":
+        raise ValueError(f"{name} v{version} is not a self-applied promotion; nothing rolled back")
+    mine = body.get("text") if name in sm.PROMPTS else body.get("value")
+    if sm._override(name) != (bool(body.get("set")), mine if body.get("set") else None):
+        raise ValueError(f"{name} changed since v{version} (the owner's value stands); nothing rolled back")
+    prior = body.get("prior") if body.get("prior_set") else None
     if name in sm.PROMPTS:
-        return _selfmod_back({}, {name: value}, note, also)
-    if name in sm.TUNABLES:
-        return _selfmod_back({name: value}, {}, note, also)
-    raise ValueError(f"{name!r} is outside self-modification's scope")
+        return _selfmod_back({}, {name: prior}, _rollback_note(name), also)
+    return _selfmod_back({name: prior}, {}, _rollback_note(name), also)
+
+
+def _rollback_note(name):
+    return f"self-modification: {name} rolled back (watch)"
 
 
 def _selfmod_back(values, prompts, note, also):

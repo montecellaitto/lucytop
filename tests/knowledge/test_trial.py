@@ -202,8 +202,48 @@ def test_rollback_only_of_the_active_promotion():
     import lucytop.lucy.settings as lucy_settings
     with pytest.raises(ValueError, match="only the owner"):   # the owner's going back stays on its doors
         lucy_settings.selfmod_restore({NAME: None}, {}, "x", by="selfmod")
-    with pytest.raises(ValueError, match="scope"):
-        lucy_settings.selfmod_rollback("selfmod.enabled", True, "x")
+
+
+def test_selfmod_rollback_is_narrow():
+    """lucy_settings.selfmod_rollback restores only the exact prior value of the most recent self-made version of one
+    name, only with the watch's evidence; it refuses an owner's version or change, an older version, a name outside the
+    scope and a call without evidence (nothing written); it works while frozen."""
+    import lucytop.lucy.settings as lucy_settings
+    why = {"why": "probes dropped"}
+
+    def state():
+        with lucy_store.connect() as db:
+            return lucy_selfmod._override(NAME), db.execute("SELECT COUNT(*) FROM versions").fetchone()[0]
+    v1 = lucy_selfmod.apply(NAME, candidate(), {"why": "one"})
+    v2 = lucy_selfmod.apply(NAME, candidate(), {"why": "two"})
+    before = state()
+    for name, version, evidence, match in (
+            ("selfmod.enabled", v2, why, "scope"), ("lucytop_claude", v2, why, "scope"), ("mind.eta", v2, why, "most recent"),
+            (NAME, v1, why, "most recent"),        # an older version
+            (NAME, v2, None, "evidence"), (NAME, v2, {}, "evidence"), (NAME, v2, {"why": " "}, "evidence")):
+        with pytest.raises(ValueError, match=match):
+            lucy_settings.selfmod_rollback(name, version, evidence)
+        assert state() == before
+    # the owner changed the name since: the owner's value stands
+    lucy_settings.set_value(f"lucytop.yaml:{NAME}", 0.7)
+    owner = state()
+    with pytest.raises(ValueError, match="changed since"):
+        lucy_settings.selfmod_rollback(NAME, v2, why)
+    assert state() == owner
+    lucy_settings.reset(f"lucytop.yaml:{NAME}")
+    # an owner's version (a revert at the CLI) is never rolled back
+    lucy_config.reset()
+    v3 = lucy_selfmod.apply(NAME, candidate(), {"why": "three"})
+    v4 = lucy_selfmod.revert(NAME, v3, by="cli")
+    with pytest.raises(ValueError, match="not a self-applied promotion"):
+        lucy_settings.selfmod_rollback(NAME, v4, why)
+    # the most recent promotion, still in effect, while frozen: back to its exact prior value
+    v5 = lucy_selfmod.apply(NAME, candidate(), {"why": "five"})
+    here = lucy_selfmod.versions(NAME)[-1]
+    lucy_selfmod.freeze()
+    lucy_selfmod.rollback(NAME, v5, why)
+    assert lucy_selfmod._override(NAME) == ((True, here["prior"]) if here["prior_set"] else (False, None))
+    assert lucy_selfmod.versions(NAME)[-1]["op"] == "rollback" and not lucy_selfmod.enabled()
 
 
 def test_trial_share_routes_variant(setup_tasks):

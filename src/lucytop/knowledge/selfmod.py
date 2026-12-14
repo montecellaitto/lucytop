@@ -331,7 +331,7 @@ def _back(name, version, by, evidence):
                  kind="rollback")
     note = f"self-modification: {name} {'rolled back' if auto else 'reverted'}"
     if auto:
-        lucy_settings.selfmod_rollback(name, prior, note, also=also)
+        lucy_settings.selfmod_rollback(name, int(version), evidence, also=also)
     elif name in PROMPTS:
         lucy_settings.selfmod_restore({}, {name: prior}, note, by=by, also=also)
     else:
