@@ -93,7 +93,7 @@
 "lucytop.yaml:meta.draft_bytes": {"type": "int", "min": 1024, "max": 1048576, "desc": "Largest draft text Lucy may propose, in bytes", "apply": "live"}
 "lucytop.yaml:meta.max_open": {"type": "int", "min": 1, "max": 1000, "desc": "Most open drafts; propose() refuses more until some are applied or rejected", "apply": "live"}
 "lucytop.yaml:meta.keep_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days applied and rejected drafts are kept", "apply": "live"}
-"lucytop.yaml:knowledge.max_file_kb": {"type": "int", "min": 1, "max": 1048576, "desc": "Files larger than this many KB are never read by the knowledge indexers (listed only)", "apply": "live"}
+"lucytop.yaml:knowledge.max_file_kb": {"type": "int", "min": 1, "max": 16384, "desc": "Files larger than this many KB are never read by the knowledge indexers (listed only)", "apply": "live"}
 "lucytop.yaml:knowledge.tool_timeout": {"type": "int", "min": 1, "max": 600, "desc": "Most seconds one knowledge indexer tool call (man, mandoc, mdfind, mdls, brew, git) may run", "apply": "live"}
 "lucytop.yaml:knowledge.tool_output_kb": {"type": "int", "min": 64, "max": 1048576, "desc": "KB of one knowledge indexer tool's output kept; the tool is stopped there", "apply": "live"}
 "lucytop.yaml:ui.order": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "length": 7, "desc": "Order of the seven dashboard panels (each index 0-6 once)", "apply": "restart"}

@@ -1,7 +1,10 @@
 """The guard: the never-read list, the fixed indexer tools and masking (plan 29 Task 3). Every file lives under the
 test's scratch HOME (tmp_path); absolute never-read places are checked lexically only (no syscall on them)."""
 import os
+import shutil
 import socket
+import sys
+import tempfile
 import stat
 import time
 from pathlib import Path
@@ -122,15 +125,15 @@ def test_guard_refuses_special_files_before_open(monkeypatch, tmp_path):
     notes.mkdir()
     os.mkfifo(notes/"pipe")
     assert lucy_guard.allowed(notes/"pipe") == (False, "not a regular file")   # returns at once: never opened
-    sock_path = Path("/tmp")/f"lt-guard-{os.getpid()}.sock"   # AF_UNIX paths are short: the socket lives in /tmp
+    short = Path(tempfile.mkdtemp(prefix="lt-g", dir="/tmp"))   # AF_UNIX paths are short: a scratch folder in /tmp
     sock = socket.socket(socket.AF_UNIX)
     try:
-        sock.bind(str(sock_path))
-        (notes/"sock").symlink_to(sock_path)
+        sock.bind(str(short/"s"))
+        (notes/"sock").symlink_to(short/"s")
         assert lucy_guard.allowed(notes/"sock") == (False, "not a regular file")
     finally:
         sock.close()
-        sock_path.unlink(missing_ok=True)
+        shutil.rmtree(short, ignore_errors=True)
     (notes/"null").symlink_to("/dev/null")
     assert lucy_guard.allowed(notes/"null") == (False, "not a regular file")
     assert lucy_guard.allowed(notes, "read") == (False, "not a regular file")
@@ -161,6 +164,222 @@ def test_guard_eperm_records_access_needed():
     assert got == (False, "access")
     assert meta == {"access.Documents": "needed"}
     assert lucy_guard.access_key(folder/"inner/a.md") == "access.Documents"
+
+
+# Canonical spelling, hard links, check-to-open --------------------------------------------------------------------
+
+def case_insensitive():
+    return sys.platform == "darwin" and os.path.exists(str(home()).upper())
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="APFS folds case and Unicode; other systems compare exactly")
+def test_guard_canonical_spelling_cannot_bypass_never():
+    if not case_insensitive():
+        pytest.skip("the scratch volume is case-sensitive")
+    make(home()/".kube/config", "token: x\n")
+    make(home()/".aws/config", "[default]\n")
+    make(home()/".ssh/id_rsa")
+    make(home()/"Library/Application Support/Google/Chrome/Default/Login Data")
+    upper = Path(str(home()).upper())
+    (home()/"notes").mkdir()
+    (home()/"notes/k").symlink_to(upper/".kube")                       # a link spelling HOME in upper case
+    (home()/"notes/c").symlink_to(upper/"Library/Application Support/Google/Chrome")
+    for path, purpose in ((upper/".kube/config", "read"), (home()/"notes/k/config", "read"), (home()/"notes/k", "list"),
+                          (home()/"notes/c/Default/Login Data", "read"), (home()/".awſ/config", "read"),
+                          (home()/".SSH/id_rsa", "read"), (home()/".KUBE/config", "read"), (home()/".Kube/config", "read")):
+        got = lucy_guard.allowed(path, purpose)
+        assert got[0] is False and got[1].startswith("never"), (path, got)
+    data = lucy_config.data_dir()
+    make(data/"state.sqlite3")
+    assert lucy_guard.allowed(Path(str(data).upper())/"state.sqlite3") == (False, "data folder")
+    assert lucy_guard.allowed(make(upper/"notes/plan.md"))[0] is True
+
+
+def test_guard_refuses_hard_links():
+    key = make(home()/".ssh/id_ed25519", "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n")
+    (home()/"notes").mkdir()
+    os.link(key, home()/"notes/innocent.txt")      # another name for a never-read file, in an indexed folder
+    assert lucy_guard.allowed(home()/"notes/innocent.txt") == (False, "hard link")
+    assert lucy_guard.allowed(home()/"notes/innocent.txt", "list") == (False, "hard link")
+    with pytest.raises(lucy_guard.Refused):
+        lucy_guard.read(home()/"notes/innocent.txt")
+
+
+def test_read_is_checked_opened_and_capped(monkeypatch):
+    ok = make(home()/"notes/plan.md", "plan\n")
+    assert lucy_guard.read(ok) == b"plan\n"
+    make(home()/".ssh/id_rsa")
+    (home()/"notes/keys").symlink_to(home()/".ssh")
+    for bad in (home()/"notes/keys/id_rsa", home()/".ssh/id_rsa", home()/"notes"):
+        with pytest.raises(lucy_guard.Refused):
+            lucy_guard.read(bad)
+    os.mkfifo(home()/"notes/pipe")
+    start = time.monotonic()
+    with pytest.raises(lucy_guard.Refused):
+        lucy_guard.read(home()/"notes/pipe")
+    assert time.monotonic()-start < 1
+    setting(monkeypatch, **{"knowledge.max_file_kb": 1})
+    with pytest.raises(lucy_guard.Refused):
+        lucy_guard.read(make(home()/"notes/big.txt", "x"*2048))
+
+
+def swap_at_open(monkeypatch, target, swap):
+    """Run swap() just before the guard opens target: the race between the check and the open."""
+    real_open, target = os.open, os.path.realpath(target)
+
+    def racing(path, flags, *a, **k):
+        if os.fspath(path) == target:
+            swap()
+        return real_open(path, flags, *a, **k)
+    monkeypatch.setattr(lucy_guard.os, "open", racing)
+
+
+def test_symlink_swapped_between_check_and_open_is_refused(monkeypatch):
+    secret = make(home()/".ssh/id_rsa", "-----BEGIN RSA PRIVATE KEY-----\n")
+    doc = make(home()/"notes/doc.txt", "fine\n")
+
+    def to_link():
+        doc.unlink()
+        doc.symlink_to(secret)
+    swap_at_open(monkeypatch, doc, to_link)
+    with pytest.raises(lucy_guard.Refused, match="changed"):
+        lucy_guard.read(doc)
+    monkeypatch.undo()
+    other = make(home()/"notes/other.txt", "other\n")
+    doc.unlink()
+    make(doc, "fine\n")
+
+    def to_other_file():
+        os.replace(other, doc)                       # a different file under the checked name
+    swap_at_open(monkeypatch, doc, to_other_file)
+    assert lucy_guard.allowed(doc) == (False, "changed")
+
+
+def test_fifo_swapped_in_before_open_does_not_block(monkeypatch):
+    doc = make(home()/"notes/doc.txt", "fine\n")
+
+    def to_fifo():
+        doc.unlink()
+        os.mkfifo(doc)
+    swap_at_open(monkeypatch, doc, to_fifo)
+    start = time.monotonic()
+    with pytest.raises(lucy_guard.Refused):
+        lucy_guard.read(doc)
+    assert time.monotonic()-start < 1
+
+
+def test_run_hands_the_tool_the_checked_path(tmp_path, monkeypatch):
+    bin_with(tmp_path, monkeypatch, "mandoc", 'echo "$*"')
+    real = make(home()/"man/ls.1", ".TH LS 1\n")
+    (home()/"notes").mkdir()
+    (home()/"notes/ls.1").symlink_to(real)
+    got = lucy_guard.run("mandoc", str(home()/"notes/ls.1"), timeout=5).split()
+    assert got[:2] == ["-T", "utf8"] and os.path.samefile(got[2], real) and "notes" not in got[2]
+    bin_with(tmp_path, monkeypatch, "mdls", 'env')
+    monkeypatch.setenv("GIT_DIR", "/elsewhere")
+    env = lucy_guard.run("mdls", str(real), timeout=5)
+    assert "GIT_DIR" not in env and "MANPAGER=cat" in env
+
+
+HOME_ROOTS = [p for p in lucy_guard.NEVER if p.startswith("~/")]
+NAME_PATTERNS = [p for p in lucy_guard.NEVER if not p.startswith(("~/", "/"))]
+
+
+def spellings(text):
+    """Case variants of a path text: all upper, swapped case, and alternate letters upper."""
+    alt = "".join(ch.upper() if i % 2 else ch.lower() for i, ch in enumerate(text))
+    return {text.upper(), text.swapcase(), alt} - {text}
+
+
+@pytest.mark.parametrize("pattern", HOME_ROOTS)
+def test_every_never_root_refused_in_any_case_through_a_symlink(pattern):
+    """Each HOME never-read place, spelled with HOME and the place in other cases, reached through a symlink from an
+    allowed folder: refused. On a case-sensitive volume such a spelling names nothing, so it is skipped there."""
+    rel = concrete(pattern[2:])
+    make(home()/rel/"inner.txt")
+    (home()/"notes").mkdir()
+    tried = 0
+    for i, (h, r) in enumerate((h, r) for h in {str(home()), str(home()).upper()} for r in spellings(rel) | {rel}):
+        variant = Path(h)/r
+        if (h, r) == (str(home()), rel) or not os.path.exists(variant/"inner.txt"):
+            continue   # the spelling as made, or one a case-sensitive volume cannot have
+        link = home()/"notes"/f"link{i}"
+        link.symlink_to(variant)
+        for path, purpose in ((link/"inner.txt", "read"), (link, "list"), (variant/"inner.txt", "read")):
+            got = lucy_guard.allowed(path, purpose)
+            assert got[0] is False and got[1].startswith("never"), (pattern, path, got)
+        tried += 1
+    if not tried:
+        pytest.skip("case-sensitive volume: no other spelling of this place exists")
+
+
+@pytest.mark.parametrize("pattern", NAME_PATTERNS)
+def test_every_never_name_refused_in_any_case(pattern):
+    name = concrete(pattern)
+    (home()/"notes").mkdir()
+    real = make(home()/"proj"/name)
+    tried = 0
+    for i, variant in enumerate(sorted(spellings(name))):
+        path = real.parent/variant
+        if not os.path.exists(path):
+            if sys.platform == "darwin":
+                raise AssertionError(f"APFS should fold {variant}")
+            continue
+        link = home()/"notes"/f"l{i}"
+        link.symlink_to(path)
+        for target in (path, link):
+            got = lucy_guard.allowed(target)
+            assert got[0] is False and got[1].startswith("never"), (pattern, target, got)
+        tried += 1
+    if not tried:
+        pytest.skip("case-sensitive volume: no other spelling of this name exists")
+
+
+def test_absolute_never_places_refused_in_any_case_lexically():
+    for pattern in (p for p in lucy_guard.NEVER if p.startswith("/")):
+        for variant in spellings(concrete(pattern)):
+            if sys.platform == "darwin":
+                assert lucy_guard.never(Path(variant)/"inner"), variant
+
+
+def test_guard_fails_closed(monkeypatch):
+    doc = make(home()/"notes/doc.txt", "fine\n")
+    assert lucy_guard.allowed(doc) == (True, "ok")
+    with monkeypatch.context() as m:   # the kernel cannot name the open file: refused, never read
+        m.setattr(lucy_guard, "_fd_path", lambda fd: None)
+        assert lucy_guard.allowed(doc) == (False, "cannot canonicalise")
+        with pytest.raises(lucy_guard.Refused):
+            lucy_guard.read(doc)
+    with monkeypatch.context() as m:   # realpath itself errors
+        def boom(*a, **k):
+            raise RuntimeError("realpath broke")
+        m.setattr(lucy_guard.os.path, "realpath", boom)
+        assert lucy_guard.allowed(doc) == (False, "cannot canonicalise")
+    with monkeypatch.context() as m:   # the re-check after the open errors
+        real_check, calls = lucy_guard._check, []
+
+        def flaky(text, *a):
+            calls.append(text)
+            if len(calls) >= 3:
+                raise RuntimeError("re-check broke")
+            return real_check(text, *a)
+        m.setattr(lucy_guard, "_check", flaky)
+        assert lucy_guard.allowed(doc) == (False, "check failed")
+        calls.clear()
+        with pytest.raises(lucy_guard.Refused):
+            lucy_guard.read(doc)
+    with monkeypatch.context() as m:   # fstat of the open file errors
+        def bad_fstat(fd):
+            raise OSError(5, "I/O error")
+        m.setattr(lucy_guard.os, "fstat", bad_fstat)
+        assert lucy_guard.allowed(doc)[0] is False
+    with monkeypatch.context() as m:   # HOME or the data folder cannot be resolved: nothing passes
+        lucy_guard._ROOTS.clear()
+        m.setattr(lucy_config, "data_dir", lambda *a: (_ for _ in ()).throw(RuntimeError("no data folder")))
+        assert lucy_guard.allowed(doc) == (False, "check failed")
+        assert lucy_guard.never(doc) == "check failed"
+    lucy_guard._ROOTS.clear()
+    assert lucy_guard.allowed(doc) == (True, "ok")
 
 
 # run() --------------------------------------------------------------------------------------------------------------
@@ -204,7 +423,9 @@ def test_tool_argv_shapes():
     assert lucy_guard.TOOLS["man"](page) == ["man", page]
     assert lucy_guard.TOOLS["mandoc"](file) == ["mandoc", "-T", "utf8", file]
     assert lucy_guard.TOOLS["brew"]() == ["brew", "info", "--json=v2", "--installed"]
-    assert lucy_guard.TOOLS["git"]("/r", "2026-12-01") == ["git", "-C", "/r", "log", "--name-only", "--since=2026-12-01", "--format="]
+    assert lucy_guard.TOOLS["git"]("/r", "2026-12-01") == [
+        "git", "-c", "core.fsmonitor=", "-c", "log.showSignature=false", "-C", "/r", "log", "--no-show-signature",
+        "--no-ext-diff", "--no-textconv", "--name-only", "--since=2026-12-01", "--format="]
     assert lucy_guard.TOOLS["mdls"](file)[:1] == ["mdls"] and lucy_guard.TOOLS["mdls"](file)[-1] == file
     assert lucy_guard.TOOLS["mdfind"]("/r", "used")[-2:] == ["-onlyin", "/r"]
     for bad in (("man", ("--help",)), ("mandoc", ("relative.1",)), ("git", ("/r", "--exec=id")), ("mdls", ("-x",))):
@@ -269,6 +490,11 @@ def test_clean_masks_tokens():
     # man overstrike (bold N\bN, underline _\bx) goes before masking; bytes decode with replacement
     assert lucy_guard.clean("N\bNA\bAM\bME\bE _\bl_\bs") == "NAME ls"
     assert lucy_guard.clean(b"ok \xff password=hunter2") == "ok � password=[redacted]"
+    pem = "before\n-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\nqwerty\n-----END RSA PRIVATE KEY-----\nafter"
+    got = lucy_guard.clean(pem)
+    assert "MIIEpAIBAAKCAQEA" not in got and "qwerty" not in got and got.startswith("before") and got.endswith("after")
+    cut = lucy_guard.clean("x\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n")   # cut before its END line
+    assert "b3BlbnNzaC1rZXk" not in cut and cut.startswith("x")
 
 
 def test_guard_tunables_are_in_schema_and_readme():

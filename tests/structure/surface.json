@@ -976,15 +976,18 @@
   "MDLS_NAMES",
   "NAME_RULES",
   "NEVER",
+  "PRIVATE_KEY",
   "QUERIES",
   "Refused",
   "SF_DATALESS",
   "TOOLS",
   "access_key",
   "allowed",
+  "checked_path",
   "clean",
   "never",
   "path_text",
+  "read",
   "run"
  ]
 }

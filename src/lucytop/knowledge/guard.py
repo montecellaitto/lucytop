@@ -2,8 +2,8 @@
 
 A security list, so it lives in code (never in config; knowledge.* settings only tune sizes and time limits):
 - NEVER: places never read, listed or stored. Patterns starting with ~/ are HOME-relative, with / absolute (each a
-  place and everything under it); any other pattern is a name matched against every path component. Matching is
-  case-insensitive (macOS file systems are). The path parts of Lazy's SENSITIVE (NAME_RULES) and the secret shapes
+  place and everything under it); any other pattern is a name matched against every path component. Paths are
+  compared NFC-normalised and, on macOS, case-folded (APFS is case- and normalisation-insensitive). The path parts of Lazy's SENSITIVE (NAME_RULES) and the secret shapes
   of SECRET_RULES (a path that masking would change) are refused too, reused from their modules, never copied.
 - allowed(path, purpose): (1) lexical check of the path as given (no syscall on it), which the walk also uses on a
   name before any stat; (2) realpath, re-checked with HOME and the data folder resolved too (/var -> /private/var);
@@ -11,8 +11,11 @@ A security list, so it lives in code (never in config; knowledge.* settings only
   "read" at most knowledge.max_file_kb. FIFOs, sockets and devices are refused before anything opens them.
 - TOOLS: the only programs an indexer runs, each an argv builder with fixed argument shapes; run() is the only way
   to start one (own process group, stdin closed, bounded time, capped output, the whole group killed at the end).
-- clean(): decode, strip man overstrike, then store.mask_text, before anything is chunked, embedded or stored."""
+- read(): the one read primitive (checked, opened O_NOFOLLOW|O_NONBLOCK, fstat and the kernel's path re-checked, capped).
+- clean(): decode, strip man overstrike, mask private key blocks, then store.mask_text, before anything is chunked,
+  embedded or stored."""
 import errno
+import fcntl
 import fnmatch
 import os
 import re
@@ -20,7 +23,9 @@ import select
 import signal
 import stat
 import subprocess
+import sys
 import time
+import unicodedata
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
@@ -35,7 +40,8 @@ _VAULTS = ("com.agilebits.onepassword", "com.1password.1password", "com.bitwarde
 NEVER = (
     # keys, tokens and credentials
     "~/.ssh", "~/.gnupg", "~/.aws", "~/.config/gcloud", "~/.kube", "~/.docker/config.json", "~/.netrc", "~/.claude",
-    "~/.config/gh", "~/.password-store", "~/.local/share/keyrings",
+    "~/.config/gh", "~/.password-store", "~/.local/share/keyrings", "~/.pypirc", "~/.azure", "~/.config/op",
+    "~/.vault-token", "~/.oci", "~/.config/doctl",
     ".env*", "*.pem", "*.key", "*.p12", "*.kdbx", "*.keystore", "id_*", ".npmrc", ".git-credentials", ".pgpass",
     ".netrc", "*.keychain", "*.keychain-db",
     # keychains and macOS private stores
@@ -92,14 +98,53 @@ class Refused(ValueError):
     """A tool, argument or path the guard does not allow."""
 
 
-def _homes():
-    home = Path.home()
-    return {str(home), os.path.realpath(home)}
+# Paths are compared in one canonical form: NFC, and on macOS also case-folded (APFS/HFS+ are case-insensitive by
+# default and fold ſ to s, K to k; str.casefold does too). Folding on a case-sensitive volume only refuses more.
+_FOLD = sys.platform == "darwin"
 
 
-def _data():
-    data = lucy_config.data_dir()
-    return {str(data), os.path.realpath(data)}
+def _canon(text):
+    text = unicodedata.normalize("NFC", text)
+    return text.casefold() if _FOLD else text
+
+
+_ROOTS = {}
+
+
+def _roots():
+    """HOME and the data folder, as given and resolved, in canonical form (cached per HOME and data folder)."""
+    home, data = str(Path.home()), str(lucy_config.data_dir())
+    key = (home, data)
+    if key not in _ROOTS:
+        _ROOTS.clear()
+        _ROOTS[key] = ({_canon(home), _canon(_kernel_path(home))}, {_canon(data), _canon(_kernel_path(data))})
+    return _ROOTS[key]
+
+
+def _kernel_path(path):
+    """The path as the kernel spells it (macOS F_GETPATH, Linux /proc/self/fd), else realpath; for HOME and the data
+    folder only (they are opened as folders, never read)."""
+    real = os.path.realpath(path)
+    try:
+        fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_DIRECTORY", 0) | os.O_CLOEXEC)
+    except OSError:
+        return real
+    try:
+        return _fd_path(fd) or real
+    finally:
+        os.close(fd)
+
+
+def _fd_path(fd):
+    if hasattr(fcntl, "F_GETPATH"):
+        try:
+            return os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0])
+        except OSError:
+            return None
+    try:
+        return os.readlink(f"/proc/self/fd/{fd}")
+    except OSError:
+        return None
 
 
 def _under(path, base):
@@ -107,85 +152,174 @@ def _under(path, base):
 
 
 def _prefix(parts, pattern_parts):
-    return len(parts) >= len(pattern_parts) and all(fnmatch.fnmatchcase(p.lower(), q.lower())
-                                                    for p, q in zip(parts, pattern_parts))
+    return len(parts) >= len(pattern_parts) and all(fnmatch.fnmatchcase(p, q) for p, q in zip(parts, pattern_parts))
+
+
+_PATTERNS = [(p, _canon(p)) for p in NEVER]
 
 
 def _check(text, homes, data):
     """Why an absolute, normalised path text is refused, or None. Pure string work: no syscall on the path."""
     if secret_clean(text) != text:
         return "secret in path"
+    text = _canon(text)
     if any(_under(text, d) for d in data):
         return "data folder"
     parts = Path(text).parts[1:]
     rel = [Path(text).relative_to(h).parts for h in homes if _under(text, h) and text != h]
-    for pattern in NEVER:
-        if pattern.startswith("~/"):
-            hit = any(_prefix(r, Path(pattern[2:]).parts) for r in rel)
-        elif pattern.startswith("/"):
-            hit = _prefix(parts, Path(pattern).parts[1:])
+    for pattern, folded in _PATTERNS:
+        if folded.startswith("~/"):
+            hit = any(_prefix(r, Path(folded[2:]).parts) for r in rel)
+        elif folded.startswith("/"):
+            hit = _prefix(parts, Path(folded).parts[1:])
         else:
-            hit = any(fnmatch.fnmatchcase(p.lower(), pattern.lower()) for p in parts)
+            hit = any(fnmatch.fnmatchcase(p, folded) for p in parts)
         if hit:
             return f"never: {pattern}"
-    if NAME_RULES.search(text+"/"):
-        return f"never: {NAME_RULES.search(text+'/').group(0)}"
-    return None
+    found = NAME_RULES.search(text+"/")
+    return f"never: {found.group(0)}" if found else None
 
 
 def never(path):
     """The lexical check alone: why this path (as given, not resolved) is never read, or None. No syscall touches it,
     so a walk calls this on each entry before any stat."""
-    return _check(os.path.abspath(os.fspath(path)), _homes(), _data())
+    try:
+        return _check(os.path.abspath(os.fspath(path)), *_roots())
+    except Exception:   # fail closed: a path that cannot be checked counts as never-read
+        return "check failed"
 
 
 def access_key(path):
     """The meta key recording that macOS refused a folder: access.<first folder under HOME>, else access.<parent>."""
     text = os.path.abspath(os.fspath(path))
-    for home in sorted(_homes(), key=len, reverse=True):
+    for home in sorted({str(Path.home()), os.path.realpath(Path.home())}, key=len, reverse=True):
         if _under(text, home) and text != home:
             return "access."+Path(text).relative_to(home).parts[0]
     return "access."+os.path.dirname(text)
 
 
-def allowed(path, purpose="read", meta=None):
-    """(True, "ok") when an indexer may read (purpose "read") or list/inspect (purpose "list") this path, else
-    (False, reason). Reasons: "never: <pattern>", "data folder", "secret in path", "missing", "access" (macOS refused:
-    meta, when given, gets access.<folder> = "needed"), "not a regular file", "dataless", "too big"."""
-    why = never(path)
-    if why:
-        return False, why
-    try:
-        real = os.path.realpath(os.fspath(path), strict=True)
-    except PermissionError:
-        return _refused_access(path, meta)
-    except (FileNotFoundError, NotADirectoryError):
-        return False, "missing"
-    except OSError as exc:   # a symlink loop and the like
-        return False, "access" if exc.errno in (errno.EPERM, errno.EACCES) else "missing"
-    why = _check(real, _homes(), _data())
-    if why:
-        return False, why
-    try:
-        st = os.lstat(real)
-    except PermissionError:
-        return _refused_access(path, meta)
-    except OSError:
-        return False, "missing"
-    mode = st.st_mode
-    if not (stat.S_ISREG(mode) or (purpose == "list" and stat.S_ISDIR(mode))):
-        return False, "not a regular file"
-    if getattr(st, "st_flags", 0) & SF_DATALESS:
-        return False, "dataless"
-    if purpose == "read" and st.st_size > int(lucy_config.get("knowledge.max_file_kb"))*1024:
-        return False, "too big"
-    return True, "ok"
-
-
 def _refused_access(path, meta):
     if meta is not None:
         meta[access_key(path)] = "needed"
-    return False, "access"
+    return "access"
+
+
+def _vet(path, purpose, meta):
+    """(why, fd, canonical path): why is None when allowed, and then fd is open on the checked file (the caller
+    closes it). Order: lexical check; realpath and re-check; lstat (type, links, dataless) before any open; open with
+    O_NOFOLLOW|O_NONBLOCK (a swapped-in symlink fails, a FIFO cannot block); fstat must be the same file; the
+    kernel's own spelling of the open file is checked once more; then the size cap."""
+    try:
+        roots = _roots()
+        why = _check(os.path.abspath(os.fspath(path)), *roots)
+    except Exception:   # fail closed
+        return "check failed", None, None
+    if why:
+        return why, None, None
+    try:
+        real = os.path.realpath(os.fspath(path), strict=True)
+    except PermissionError:
+        return _refused_access(path, meta), None, None
+    except OSError as exc:   # missing, not a folder, a symlink loop
+        return (_refused_access(path, meta) if exc.errno in (errno.EPERM, errno.EACCES) else "missing"), None, None
+    except Exception:        # fail closed: a path that cannot be resolved is never read
+        return "cannot canonicalise", None, None
+    try:
+        why = _check(real, *roots)
+    except Exception:
+        return "check failed", None, None
+    if why:
+        return why, None, None
+    try:
+        st = os.lstat(real)
+    except PermissionError:
+        return _refused_access(path, meta), None, None
+    except OSError:
+        return "missing", None, None
+    why = _kind(st, purpose)
+    if why:
+        return why, None, None
+    try:
+        fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except PermissionError:
+        return _refused_access(path, meta), None, None
+    except OSError as exc:
+        return ("changed" if exc.errno == errno.ELOOP else "missing"), None, None
+    canon = None
+    try:   # fail closed: anything that goes wrong after the open refuses the file
+        now = os.fstat(fd)
+        if (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):
+            why = "changed"
+        else:
+            why = _kind(now, purpose)
+        if not why:
+            canon = _fd_path(fd)
+            why = _check(canon, *roots) if canon else "cannot canonicalise"
+        if not why and purpose == "read" and now.st_size > _cap():
+            why = "too big"
+    except OSError:
+        why = "missing"
+    except Exception:
+        why = "check failed"
+    if why:
+        os.close(fd)
+        return why, None, None
+    return None, fd, canon
+
+
+def _kind(st, purpose):
+    mode = st.st_mode
+    if not (stat.S_ISREG(mode) or (purpose == "list" and stat.S_ISDIR(mode))):
+        return "not a regular file"
+    if getattr(st, "st_flags", 0) & SF_DATALESS:
+        return "dataless"
+    if stat.S_ISREG(mode) and st.st_nlink > 1:   # another name, maybe in a never-read place, cannot be ruled out
+        return "hard link"
+    if purpose == "read" and st.st_size > _cap():
+        return "too big"
+    return None
+
+
+def _cap():
+    return int(lucy_config.get("knowledge.max_file_kb"))*1024
+
+
+def allowed(path, purpose="read", meta=None):
+    """(True, "ok") when an indexer may read (purpose "read") or list/inspect (purpose "list") this path, else
+    (False, reason). Reasons: "never: <pattern>", "data folder", "secret in path", "missing", "access" (macOS refused:
+    meta, when given, gets access.<folder> = "needed"), "not a regular file", "dataless", "hard link", "too big",
+    "changed" (swapped while being checked), "cannot canonicalise" and "check failed" (fail closed). A verdict only: readers use read(), tools get run()'s checked path."""
+    why, fd, _ = _vet(path, purpose, meta)
+    if fd is not None:
+        os.close(fd)
+    return (False, why) if why else (True, "ok")
+
+
+def checked_path(path, purpose="read", meta=None):
+    """The kernel's spelling of the checked file or folder (what a tool is handed), or Refused."""
+    why, fd, canon = _vet(path, purpose, meta)
+    if why:
+        raise Refused(f"{os.fspath(path)}: {why}")
+    os.close(fd)
+    return canon
+
+
+def read(path, meta=None):
+    """The only way an indexer reads a file: checked and opened in one step (see _vet), then at most
+    knowledge.max_file_kb bytes read from that descriptor. Refused when the guard says no."""
+    why, fd, _ = _vet(path, "read", meta)
+    if why:
+        raise Refused(f"{os.fspath(path)}: {why}")
+    try:
+        cap, out = _cap(), bytearray()
+        while len(out) < cap:
+            chunk = os.read(fd, min(1 << 20, cap-len(out)))
+            if not chunk:
+                break
+            out += chunk
+        return bytes(out)
+    finally:
+        os.close(fd)
 
 
 def path_text(path):
@@ -233,7 +367,9 @@ def _mdls(file):
 def _git(repo, since):
     if not _SINCE.fullmatch(str(since)):
         raise Refused(f"not an ISO date: {since!r}")
-    return ["git", "-C", _abs(repo), "log", "--name-only", f"--since={since}", "--format="]
+    # the repo's own config is not trusted: no signature checks (gpg.program), fsmonitor, external diff or textconv
+    return ["git", "-c", "core.fsmonitor=", "-c", "log.showSignature=false", "-C", _abs(repo), "log", "--no-show-signature",
+            "--no-ext-diff", "--no-textconv", "--name-only", f"--since={since}", "--format="]
 
 
 TOOLS = {
@@ -246,8 +382,9 @@ TOOLS = {
     "git": _git,
 }
 _PATHS = {"mandoc": "read", "mdfind": "list", "mdls": "list", "git": "list"}   # tools whose first argument is a path
-_ENV = {"MANPAGER": "cat", "PAGER": "cat", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0", "HOMEBREW_NO_AUTO_UPDATE": "1",
-        "HOMEBREW_NO_ANALYTICS": "1", "LC_ALL": "C"}
+_ENV = {"MANPAGER": "cat", "PAGER": "cat", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
+        "HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ANALYTICS": "1", "LC_ALL": "C"}
+_KEEP = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "MANPATH")   # all a tool gets from the librarian's environment
 
 
 def run(tool, *args, timeout):
@@ -257,19 +394,18 @@ def run(tool, *args, timeout):
     if tool not in TOOLS:
         raise Refused(f"not an indexer tool: {tool!r}")
     try:
+        TOOLS[tool](*args)   # shape first: nothing is touched for a malformed call
+        if tool in _PATHS:   # the tool gets the checked file's own spelling, never the path as asked
+            args = (checked_path(args[0], _PATHS[tool]), *args[1:])
         argv = TOOLS[tool](*args)
     except TypeError:
         raise Refused(f"{tool}: wrong arguments") from None
-    if tool in _PATHS:
-        ok, why = allowed(args[0], _PATHS[tool])
-        if not ok:
-            raise Refused(f"{tool}: {why}")
     if not isinstance(timeout, (int, float)) or timeout <= 0:
         raise Refused("timeout must be a positive number of seconds")
     limit = min(float(timeout), float(lucy_config.get("knowledge.tool_timeout")))
     cap = int(lucy_config.get("knowledge.tool_output_kb"))*1024
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            start_new_session=True, env={**os.environ, **_ENV})
+                            start_new_session=True, env={**{k: v for k, v in os.environ.items() if k in _KEEP}, **_ENV})
     out, deadline, timed_out = bytearray(), time.monotonic()+limit, False
     try:
         fd = proc.stdout.fileno()
@@ -304,12 +440,14 @@ def run(tool, *args, timeout):
 # Masking -------------------------------------------------------------------------------------------------------------
 
 _OVERSTRIKE = re.compile(r".\x08")
+# A private key block, whole (to its END line, or to the end of the text when cut): store.mask_text has no rule for it.
+PRIVATE_KEY = re.compile(r"-----BEGIN ([A-Z0-9 ]*PRIVATE KEY[A-Z ]*)-----.*?(?:-----END \1-----|\Z)", re.S)
 
 
 def clean(text):
     """What an indexer may keep: bytes decoded (errors replaced), man overstrike removed (as col -b), then masked by
-    store.mask_text. Overstrike goes first: masking turns a backspace into a space."""
+    store.mask_text, private key blocks first. Overstrike goes first: masking turns a backspace into a space."""
     from lucytop.plane.store import mask_text
     if isinstance(text, (bytes, bytearray)):
         text = bytes(text).decode("utf-8", errors="replace")
-    return mask_text(_OVERSTRIKE.sub("", text))[0]
+    return mask_text(PRIVATE_KEY.sub("[redacted private key]", _OVERSTRIKE.sub("", text)))[0]
