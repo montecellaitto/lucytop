@@ -87,6 +87,12 @@ THOUGHTS_SINCE="24h"   # the stream of consciousness the Thoughts row's Enter sh
 THOUGHTS_WAIT=10.0     # seconds that --thoughts run may take before it is stopped
 
 
+def run_key():
+    """The key the grammar binds to run (B8 moved it to ! so g/G mean top/bottom everywhere), for the words a row says."""
+    import lucytop.core.keys as lucy_keys
+    return lucy_keys.key_for("control","run") or "!"
+
+
 def leaf_hint(editor):
     return f"leaf: Ctrl-E edits in {editor} · q returns"
 PROMPT_MODES={"1":"effective","2":"base","3":"yours","4":"diff"}
@@ -201,7 +207,7 @@ def settings_lines(entries,width,filter="",selected=0):
     out=[]
     for i,e in enumerate(rows):
         mark="▶ " if i==selected else "  "
-        tail=("  [restart] g" if i==selected else "  [restart]") if e.get("apply")=="restart" else ""   # g restarts it (B37)
+        tail=(f"  [restart] {run_key()}" if i==selected else "  [restart]") if e.get("apply")=="restart" else ""   # g restarts it (B37)
         if not e["editable"]:
             head=f"{e['path']}  🔒 {setting_value(e,e['default'])}"+(f"  {lock_reason(e['key'])}" if i==selected else "")
             tail=""
@@ -1255,7 +1261,7 @@ class Control:
             self.mode,self.err=None,""
             note=f"saved {entry['path']} = {show(result['value'])}"
             if entry.get("apply")=="restart":
-                note+=f" · g restarts {restart_target(entry)} to apply it"
+                note+=f" · {run_key()} restarts {restart_target(entry)} to apply it"
             self.message=(note,False)
             self.need=True
             self.ai_due=0.0   # the AI view shows a model it just saved
@@ -2507,7 +2513,7 @@ def _compact():
 
 def _reset(entry):
     lucy_settings.reset(entry["key"])
-    return f"{entry['path']} reset to default"+(f" · g restarts {restart_target(entry)} to apply it" if entry.get("apply")=="restart" else "")
+    return f"{entry['path']} reset to default"+(f" · {run_key()} restarts {restart_target(entry)} to apply it" if entry.get("apply")=="restart" else "")
 
 
 def _turn_off():

@@ -70,6 +70,11 @@ def lines(scope, width):
     except Exception:
         extra = None
     out += ([""]+[p for t in extra for p in wrap(str(t), width)] if extra else [])   # wrapped, never cut (B34)
+    try:   # B8/B9: moving and popping out, the same in every view
+        nav = str(lucy_config.get("ui.help_nav") or "")
+    except Exception:
+        nav = ""
+    out += [""]+wrap(nav, width) if nav else []
     try:   # never worded like a pending ⚠ question (beta B21); a missing config never breaks help
         note = str(lucy_config.get("ui.help_note"))
     except Exception:

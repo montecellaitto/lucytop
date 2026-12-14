@@ -5,10 +5,10 @@ Stage 4b (plan 35): under Mind its ideas open, reflections and labels today agai
 rate and the norms count; a Norms row (Enter lists them); the embedding spaces (fast always on; long off until an
 approved `model` Decision turns it on, never toggled here) and one route row per kind (= sets knowledge.route.<kind>
 through lucy_settings; the librarian then files the `model` Decision that re-embeds the kind).
-Keys as plan 29's Control rows had them, in the R grammar: o turns the librarian on/off (⚠), g re-checks every indexer
+Keys as plan 29's Control rows had them, in the R grammar: o turns the librarian on/off (⚠), ! (run) re-checks every indexer
 (Librarian row) or one (an indexer row) behind ⚠, refused while the librarian is not running; x dismisses an ask (⚠).
 Plan 35 T14: the Initialize row (the first baseline: done, the run in hand from the cursor, the MiniLM consent Decision)
-and one row per initialization recipe (its state from the cursor); g runs init.all (Initialize) or the recipe behind ⚠,
+and one row per initialization recipe (its state from the cursor); ! (run) runs init.all (Initialize) or the recipe behind ⚠,
 refused while the librarian is not running; Enter shows the recipe.
 Automatic memories (owner: "make small memories or highly unique memories automatic"): the New automatic memories row
 (the last memory.auto.recent_hours, at most memory.auto.recent_rows) and one row per memory under it (auto:<id>), the
@@ -249,7 +249,7 @@ class Knowledge(sources.Base):
             return self.confirm(f"Ask the librarian to run {name} now? (nice 10, F12 holds it, heavy steps wait for idle; "
                                 "unchanged sources are skipped)", sources.run_init, name)
         if verb == "run":
-            return self.refuse("g re-checks on the Librarian (every indexer) or an indexer row")
+            return self.refuse(f"{control.run_key()} re-checks on the Librarian (every indexer) or an indexer row")
         if verb == "toggle" and key.startswith("space:"):
             return self.refuse("a space is never toggled here: = long on a route row, then approve the model Decision"
                                " the librarian files (it re-embeds the kind and turns the space on)")
