@@ -91,7 +91,8 @@ def security():
             "KEY_GUARD": {"DESTRUCTIVE": sorted(keys.DESTRUCTIVE), "CONFIRM_YES": sorted(keys.CONFIRM_YES),
                           "VOICE_REFUSED": sorted(keys.VOICE_REFUSED), "MCP_NAMED_KEYS": sorted(mcp.NAMED_KEYS),   # plan 36: the key guard
                           "RESERVED": sorted(keys.RESERVED),
-                          "OWNER_ROW_REFUSED": sorted(keys.OWNER_ROW_REFUSED)},   # hotfix: approve/reject on owner-only rows
+                          "OWNER_ROW_REFUSED": sorted(keys.OWNER_ROW_REFUSED),   # hotfix: approve/reject on owner-only rows
+                          "CONFIRM_ARGS": list(__import__("inspect").signature(mcp.dashboard_confirm).parameters)},   # hotfix: expect names the ⚠
             # guarded self-modification (plan 35 T9): what it may change, the code ranges, and what it may never touch
             "knowledge.selfmod": {"PROMPTS": list(selfmod.SCOPE["prompts"]),
                                   "TUNABLES": {k: list(v) for k, v in sorted(selfmod.SCOPE["tunables"].items())},

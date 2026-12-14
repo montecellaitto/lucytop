@@ -134,7 +134,7 @@ match="<interface or word>") for addresses and routes; report("Listening TCP por
    or move with Up/Down, then Enter.
 2. Press the action letter with dashboard_key; a y/n question appears. (`w` Wi-Fi and `e` expand are the window and
    edit keys, refused to you: ask the commander to press them.)
-3. Tell the commander what will happen; dashboard_confirm("Home") only with their go. Otherwise "n".
+3. Tell the commander what will happen; dashboard_confirm("Home", "<the exact ⚠ question>") only with their go. Otherwise "n".
 
 ### Recent problems in the system log
 summary("logs"): the log summary's state and the newest summaries (overview and every entry), read-only; the

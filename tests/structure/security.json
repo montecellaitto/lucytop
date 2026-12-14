@@ -1247,6 +1247,10 @@
    "approve",
    "reject",
    "toggle"
+  ],
+  "CONFIRM_ARGS": [
+   "key",
+   "expect"
   ]
  },
  "knowledge.selfmod": {
