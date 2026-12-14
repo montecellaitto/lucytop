@@ -79,6 +79,7 @@ llm:
   usage_days: 30             # llm_calls rows kept (store retention)
   plugins: []               # agent-CLI plugin ids to load (llm/plugins.py); none ship in plan 20
   canary_seconds: 86400      # a CLI plugin's no-tools canary verdict is trusted this long (and while its --version holds)
+  token_estimate: 4          # characters per token for --tokens' estimates: a call whose provider reported no token counts (llm_calls bytes), and Lucy/Luke turns whose transcript usage could not be read (journal text)
 actions:                     # the action lifecycle (actions table): everything that waits on the owner's approval
   ttl_seconds: 3600          # a proposed action not decided within this many seconds expires (a proposer may pass its own)
   soon_seconds: 600          # a proposed action expiring within this many seconds counts as expiring soon
@@ -168,6 +169,7 @@ intervals:
     projects: 300
     explorer_index: 5
 ui:
+  freeze_ms: 5000            # the freeze log (design 43a B-16, plane/freeze.py): a view frame, tick or key handling (Home, its modal views, the console, the Mind panes) longer than this many ms writes one journal row (dashboard, error) and one ui.freeze event naming the view and phase; measured only, nothing changes in the view
   layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667, ai_share: 0.36, ai_min: 24, grid_min: 60, lazy_rows: 9, lazy_rows_share: 0.4, grid_min_rows: 12, lazy_min_rows: 6}   # ai_share: the AI column (Lucy/Luke, F4/F9), at most 100 columns; narrow windows: the column gives way first (down to ai_min) so the grid keeps grid_min columns; Lazy (under the grid) is one compact pane of lazy_rows rows that grows to lazy_rows_share of the height while it answers, asks or a draft waits for review, then shrinks back (with ui.lazy.companions on it always takes lazy_rows_share); it gives way next (down to lazy_min_rows) so the grid keeps grid_min_rows; rail_min, lazy_share and logs_share sized the layout before plan 36 and are unused
   control: {refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5, terminal: "", leaf_share: 0.45}   # Lucy Control (main:Control, F8): the console (ui/console.py, sections 0-8) over the leaf pane, with the AI column on the right (ui.layout.ai_share); refresh_seconds: how often a section re-reads the store and checks for draft, action and settings changes; service_seconds: how often the Running section asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: the editor the leaf pane edits with when leaf is absent ($EDITOR wins) (nano|vim|code|subl|emacs); edit_watch: seconds between checks of the copy being edited in the leaf pane; terminal: the app `w` opens a new window in (empty: the terminal this session runs in, from $__CFBundleIdentifier / $TERM_PROGRAM; Linux: x-terminal-emulator); leaf_share: the leaf pane's share of Lucy Control's height, under the console
   lazy:                       # Lazy Terminal under the grid (F5; owner beta B19): one compact pane, its one-line header on the pane border
@@ -447,7 +449,7 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
   follower_max: 1000          # events a Follower (Control's panes) holds before its oldest are dropped
   mcp_chars: 12000            # most characters one events() answer returns
   kinds:                      # the Bus pane (Mind window): each event's kind by topic (fnmatch, the first entry that matches wins); name is the word on its line, style its colour (norm, dim, green, yellow, red, grey, head); one sentence per event from config/data/narratives.yaml (bus.<topic>)
-    - {kind: error, name: Error, style: red, topics: ["*.error", "*.failed", bus.gap]}
+    - {kind: error, name: Error, style: red, topics: ["*.error", "*.failed", bus.gap, ui.freeze]}
     - {kind: decision, name: Decision, style: yellow, topics: [action.*, draft.*, chain.saved]}
     - {kind: pause, name: Pause, style: yellow, topics: [pause.*]}
     - {kind: task, name: Task, style: green, topics: [task.*, models.pull, init.*]}
@@ -788,6 +790,11 @@ norms:                        # what is normal per job (knowledge/norms.py, plan
   chunk_lines: 40             # lines per chunk of a norm doc
   fold_kinds: [change]        # library doc kinds that are change batches (their meta names the job); folding archives them, never deletes
   fold_batch: 500             # change-batch chunks one fold call archives at most
+soak:                         # the beta-exit soak (design 43 Phase 2): lucytop.py --audit (the daily read-only audit) and --tokens (tokens per day); both only read
+  audit_hours: 24             # hours back --audit looks for applied changes (--since overrides)
+  match_seconds: 120          # seconds between an applied change and the decided action (or the owner's own journaled act) that explains it
+  tokens_days: 7              # days --tokens shows when --days is not given
+
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at
