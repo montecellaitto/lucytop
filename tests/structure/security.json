@@ -234,6 +234,7 @@
   "runbook_save",
   "server_start",
   "server_stop",
+  "service_control",
   "setting",
   "snapshot",
   "summary",
@@ -281,6 +282,7 @@
   "run_tests",
   "server_start",
   "server_stop",
+  "service_control",
   "setting"
  ],
  "tools": [
@@ -333,6 +335,7 @@
   "runbook_save",
   "server_start",
   "server_stop",
+  "service_control",
   "setting",
   "snapshot",
   "summary",
@@ -772,6 +775,13 @@
     "luke"
    ]
   ],
+  "service_control": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
   "approve": [
    "heavy",
    [
@@ -1169,10 +1179,13 @@
    "approve",
    "forget",
    "reject",
+   "restart_service",
    "restore",
    "revert",
    "run",
+   "start_service",
    "stop",
+   "stop_service",
    "undo"
   ],
   "CONFIRM_YES": [
@@ -1181,9 +1194,12 @@
   ],
   "VOICE_REFUSED": [
    "edit",
+   "restart_service",
    "restore",
    "revert",
    "set",
+   "start_service",
+   "stop_service",
    "window"
   ],
   "MCP_NAMED_KEYS": [
@@ -1411,5 +1427,135 @@
    "ollama",
    "none"
   ]
+ },
+ "service_control": {
+  "ACTIONS": [
+   "start",
+   "stop",
+   "restart"
+  ],
+  "VERBS": {
+   "start_service": "start",
+   "stop_service": "stop",
+   "restart_service": "restart"
+  },
+  "LAUNCHCTL": {
+   "restart": [
+    "launchctl",
+    "kickstart",
+    "-k",
+    "{domain}/{label}"
+   ],
+   "start": [
+    "launchctl",
+    "bootstrap",
+    "{domain}",
+    "{plist}"
+   ],
+   "stop": [
+    "launchctl",
+    "bootout",
+    "{domain}/{label}"
+   ]
+  },
+  "PRINT": [
+   "launchctl",
+   "print",
+   "{domain}/{label}"
+  ],
+  "SUDO": [
+   "sudo"
+  ],
+  "PLIST_DIRS": {
+   "gui": [
+    "~/Library/LaunchAgents"
+   ],
+   "system": [
+    "/Library/LaunchDaemons"
+   ]
+  },
+  "NEEDS": {
+   "restart": [
+    "running",
+    "loaded"
+   ],
+   "start": [
+    "absent"
+   ],
+   "stop": [
+    "running",
+    "loaded"
+   ]
+  },
+  "NEVER_TOUCH": [
+   "launchd",
+   "com.apple.launchd",
+   "com.apple.xpc.launchd",
+   "com.apple.xpc.smd",
+   "com.apple.WindowServer",
+   "com.apple.loginwindow",
+   "com.apple.SecurityAgent",
+   "com.apple.securityd",
+   "com.apple.securityd_service",
+   "com.apple.secd",
+   "com.apple.trustd",
+   "com.apple.authd",
+   "com.apple.tccd",
+   "com.apple.sandboxd",
+   "com.apple.syspolicyd",
+   "com.apple.MobileFileIntegrity",
+   "com.apple.endpointsecurity",
+   "com.apple.opendirectoryd",
+   "com.apple.coreservicesd",
+   "com.apple.coreservices",
+   "com.apple.lsd",
+   "com.apple.metadata.mds",
+   "com.apple.metadata.mds_stores",
+   "com.apple.mds",
+   "com.apple.mds_stores",
+   "com.apple.logd",
+   "com.apple.syslogd",
+   "com.apple.notifyd",
+   "com.apple.configd",
+   "com.apple.cfprefsd",
+   "com.apple.distnoted",
+   "com.apple.diskarbitrationd",
+   "com.apple.fseventsd",
+   "com.apple.apfsd",
+   "com.apple.kextd",
+   "com.apple.kernelmanagerd",
+   "com.apple.powerd",
+   "com.apple.watchdogd",
+   "com.apple.runningboardd",
+   "com.apple.mDNSResponder",
+   "com.apple.UserEventAgent-System",
+   "com.apple.UserEventAgent-Aqua",
+   "com.apple.UserEventAgent-LoginWindow"
+  ],
+  "LABEL_RULE": "[A-Za-z0-9][A-Za-z0-9._@-]{0,254}",
+  "argv": {
+   "start": [
+    "launchctl",
+    "bootstrap",
+    "gui/UID",
+    "/PLIST"
+   ],
+   "stop": [
+    "launchctl",
+    "bootout",
+    "gui/UID/LABEL"
+   ],
+   "restart": [
+    "launchctl",
+    "kickstart",
+    "-k",
+    "gui/UID/LABEL"
+   ]
+  },
+  "sudo": {
+   "start": "sudo launchctl bootstrap system /PLIST",
+   "stop": "sudo launchctl bootout system/LABEL",
+   "restart": "sudo launchctl kickstart -k system/LABEL"
+  }
  }
 }
