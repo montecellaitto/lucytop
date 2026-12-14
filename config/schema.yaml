@@ -385,6 +385,18 @@
 "lucytop.yaml:mind.jump_nodes": {"type": "int", "min": 0, "max": 50, "desc": "Top active nodes of a voice with new inputs that jump each tick to unlinked alike nodes (0 = no jumps)", "apply": "live"}
 "lucytop.yaml:mind.jump_k": {"type": "int", "min": 1, "max": 5, "desc": "Engine nearest neighbours (at most 5) looked at per jumping node", "apply": "live"}
 "lucytop.yaml:mind.jumps_kept": {"type": "int", "min": 0, "max": 10000, "desc": "Jumps remembered per voice until a turn uses one (then a similar edge); oldest dropped", "apply": "live"}
+"lucytop.yaml:mind.bridge_max": {"type": "int", "min": 0, "max": 50, "desc": "New idea nodes one bridges() call makes at most (no model)", "apply": "live"}
+"lucytop.yaml:mind.bridge_active": {"type": "float", "min": 0, "max": 1, "desc": "A working-set entrant this active with little history becomes an idea", "apply": "live"}
+"lucytop.yaml:mind.bridge_history": {"type": "int", "min": 0, "max": 1000, "desc": "Most edges a node may have to count as having little history", "apply": "live"}
+"lucytop.yaml:mind.reflect_queue": {"type": "int", "min": 1, "max": 1000, "desc": "Open ideas not yet reflected on that make the mind want a reflection", "apply": "live"}
+"lucytop.yaml:mind.reflect_importance": {"type": "float", "min": 0, "max": 1000, "desc": "Summed activation of open unreflected ideas that makes the mind want a reflection", "apply": "live"}
+"lucytop.yaml:mind.reflect_nodes": {"type": "int", "min": 1, "max": 500, "desc": "Nodes of the working subgraph sent to mind_reflect at most", "apply": "live"}
+"lucytop.yaml:mind.reflect_bytes": {"type": "int", "min": 256, "max": 131072, "desc": "Bytes of the working subgraph sent to mind_reflect at most", "apply": "live"}
+"lucytop.yaml:mind.reflections_per_day": {"type": "int", "min": 0, "max": 1000, "desc": "mind_reflect runs queued per day at most", "apply": "live"}
+"lucytop.yaml:mind.labels_per_day": {"type": "int", "min": 0, "max": 1000, "desc": "mind_label runs queued per day at most", "apply": "live"}
+"lucytop.yaml:mind.label_min": {"type": "int", "min": 1, "max": 1000, "desc": "Memories a group needs before it is named (mind_label)", "apply": "live"}
+"lucytop.yaml:mind.label_rounds": {"type": "int", "min": 1, "max": 50, "desc": "Rounds of label propagation over the memory clusters and links", "apply": "live"}
+"lucytop.yaml:mind.label_members": {"type": "int", "min": 1, "max": 100, "desc": "Member texts sent to mind_label and about edges its concept gets, at most", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_records": {"type": "int", "min": 1, "max": 1000000, "desc": "Records one narrate call reads", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_statements": {"type": "int", "min": 1, "max": 1000000, "desc": "Statements one narrate call returns (it visits at most 4x this many templates)", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_depth": {"type": "int", "min": 1, "max": 64, "desc": "Nesting levels of a JSON path or record walked", "apply": "live"}

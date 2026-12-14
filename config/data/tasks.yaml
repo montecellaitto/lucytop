@@ -84,3 +84,25 @@ memory_fragment:               # plan 29: dreaming queues one memory whose parts
   destination: result
   budget: {calls_per_day: 10, in_bytes_per_day: 10000000}
   enabled: true
+mind_reflect:                  # plan 35 T7: reflection on the state of mind (design 26 §4.7); the mind queues it on a full idea queue, their
+  prompt: mind_reflect         # importance, or idle. At most 3 concepts or ideas citing EXISTING node ids, written only as hypotheses
+  profile: memory_judge        # created_by model (knowledge/reflect.py); one unknown id rejects the whole answer (counted). Its daily cap
+  recipe: mind_reflect         # is also mind.reflections_per_day
+  trigger: {demand: mind_reflect}
+  tools: []
+  output: {schema: mind_reflect}
+  destination: result
+  budget: {calls_per_day: 20, in_bytes_per_day: 10000000}
+  priority: low
+  enabled: true
+mind_label:                    # plan 35 T7: names one new or changed group of memories (label propagation over the clusters, no model);
+  prompt: mind_label           # the answer is the group's concept node with about hypotheses to its members, created_by model. Its daily
+  profile: memory_judge        # cap is also mind.labels_per_day
+  recipe: mind_label
+  trigger: {demand: mind_label}
+  tools: []
+  output: {schema: mind_label}
+  destination: result
+  budget: {calls_per_day: 10, in_bytes_per_day: 5000000}
+  priority: low
+  enabled: true

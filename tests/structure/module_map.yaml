@@ -46,6 +46,7 @@ lucy_recall.py: src/lucytop/knowledge/recall.py  # new in plan 29 Task 7: recall
 lucy_mind.py: src/lucytop/knowledge/mind.py  # new in plan 29 Task 10: the state of mind (mind.sqlite3: perceptions, links, activation, working sets)
 lucy_monologue.py: src/lucytop/knowledge/monologue.py  # new in plan 29 Task 11: monologues, the working memory in every turn, the stream of consciousness
 lucy_norms.py: src/lucytop/knowledge/norms.py  # new in plan 35 Task 6: norms, per-job baselines from the collector's history (no model)
+lucy_reflect.py: src/lucytop/knowledge/reflect.py  # new in plan 35 Task 7: bridge ideas (no model), reflection and concept labels (tasks mind_reflect, mind_label)
 lucy_llm_http.py: src/lucytop/llm/adapters/http.py      # new in plan 20 Task 3: the ollama and openai-compatible adapters
 lucy_llm_plugins.py: src/lucytop/llm/plugins.py         # new in plan 20 Task 4: the agent-CLI plugin contract and loader
 lucy_llm_canary.py: src/lucytop/llm/canary.py           # new in plan 20 Task 4: the no-tools canary for CLI plugins

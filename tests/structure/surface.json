@@ -1565,5 +1565,33 @@
   "render",
   "setting",
   "window"
+ ],
+ "lucy_reflect.py": [
+  "BRIDGE",
+  "ITEM_KINDS",
+  "LABEL",
+  "LABELLED",
+  "LABEL_CHARS",
+  "LAST",
+  "MAX_ITEMS",
+  "MODEL",
+  "REFLECT",
+  "REJECTED",
+  "RELS",
+  "SEEN_WS",
+  "TEXT_CHARS",
+  "TUNABLES",
+  "accept",
+  "accept_label",
+  "accept_reflection",
+  "bridges",
+  "labels",
+  "mask",
+  "propagate",
+  "queue_reflection",
+  "rejected_citations",
+  "setting",
+  "subgraph",
+  "want_reflection"
  ]
 }
