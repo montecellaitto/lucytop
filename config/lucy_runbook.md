@@ -324,14 +324,15 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
    gate is the owner's alone (`memory.auto.*`, never self-tuned); F12 or `memory.auto.enabled: false` closes it.
 
 ### What am I holding: mind()
-1. Every turn already starts with your Working memory, Focus, Monologue and Pending (fenced as data). Call
+1. Every turn already starts with your Working memory, Focus, your own Stream and Pending (fenced as data). Call
    `mind(voice="")` only for the full working set (lucy for pane C, luke for pane CC; the other voice by name).
 2. The whole graph: `--mind graph` or `views/mind.md`; the stream of consciousness: `--thoughts --since 1h`, or the
    Thoughts row in F8 section 6 (Knowledge).
 
 ### Write to your focus: note(task=…)
 1. `note(text, task="name")` writes one line to your focus on that task; `note("done", task="name")` closes it (it
-   becomes experience). Without a task the line goes to the monologue you share with the other voice.
+   becomes experience). Without a task the line goes to your own stream: only you read it (the Thoughts pane shows
+   both streams to the owner). Talk to the other voice on the bus (handoffs, shares), not in your stream.
 2. Add `statements="subject relation object {role: value}"` lines when the note states something checkable; they are
    kept as your hypotheses.
 

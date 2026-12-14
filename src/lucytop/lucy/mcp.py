@@ -1664,11 +1664,12 @@ def _monologue():
 
 
 def note(text: str, task: str = "", statements: str = "") -> str:
-    """Write one line to your monologue: with task, to that task's focus (note "done" with the task closes it); without,
-    to the monologue you and the other voice share. statements: optional compact lines, kept as your hypotheses."""
+    """Write one line to your own stream: with task, to that task's focus (note "done" with the task closes it); without,
+    to your stream (only you read it; talk to the other voice on the bus). statements: optional compact lines, kept as
+    your hypotheses."""
     m = _monologue()
     if m is None or not hasattr(m, "note"):
-        return "Error: the monologue is not available"
+        return "Error: the stream is not available"
     body = text.strip() if isinstance(text, str) else ""
     if not body:
         return "Error: text is required"
@@ -1678,7 +1679,7 @@ def note(text: str, task: str = "", statements: str = "") -> str:
 
     def work():
         m.note(voice, body, task=name or None, statements=lines)
-        return f"OK: noted in {'focus '+name if name else 'the monologue'}"
+        return f"OK: noted in {'focus '+name if name else 'your stream'}"
     return _store_bounded(work, "noting")
 
 

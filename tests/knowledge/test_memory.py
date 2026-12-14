@@ -437,7 +437,7 @@ def test_auto_small_kept_without_decision(db, engine, fake_embedder):
     assert db.execute("SELECT COUNT(*) FROM events WHERE topic='memory.novel'").fetchone()[0] == 0
     said, refs = db.execute("SELECT text, refs FROM journal WHERE source='librarian' AND kind='finding'").fetchone()
     assert said.startswith("remembered: the owner moved") and f"(small, {row['id']})" in said and SECRET not in said
-    assert json.loads(refs)["memory"] == row["id"] and json.loads(refs)["monologue"] == "shared"
+    assert json.loads(refs)["memory"] == row["id"] and json.loads(refs)["monologue"] == "narrator"
     assert any("remembered: the owner moved" in t for t in lucy_monologue.thoughts(state=db, mind_db=None))
     assert memory.auto_recent(db, 0)[0]["id"] == row["id"]
     assert db.execute("SELECT COUNT(*) FROM events WHERE topic='memory.auto'").fetchone()[0] == 1

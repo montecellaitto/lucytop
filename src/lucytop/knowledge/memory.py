@@ -867,7 +867,7 @@ def auto_write(db, text, why, *, form="episode", sources=(), links=(), now=None,
                 pass   # its target went away: kept without that link
         said = lucy_grammar.say("memory.auto", {"id": id, "text": text, "why": why})
         lucy_journal.record_now(db, "librarian", "finding", said,
-                                refs={"memory": id, "auto": why, "narrator": "memory", "monologue": "shared"}, at=now)
+                                refs={"memory": id, "auto": why, "narrator": "memory", "monologue": "narrator"}, at=now)
         lucy_store.publish(db, "memory.auto", "librarian", {"id": id, "why": why, "text": text[:int(_cfg("auto.max_chars")) or 200]},
                            commit=False)
     return id

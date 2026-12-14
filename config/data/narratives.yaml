@@ -291,6 +291,12 @@ sources:
   bus.mind.monologue:
     prose: true
     say: ["${text}", "noted something"]
+  bus.stream:              # a voice's own stream (stream.<voice>)
+    prose: true
+    say: ["${text}", "noted something"]
+  bus.librarian.summary:   # the librarian's readable line of collector activity (knowledge/digest.py); its model line too
+    prose: true
+    say: ["${text}", "the collector was busy"]
   bus.focus:
     prose: true
     say: ["on the task: ${text}", "noted on the task"]
@@ -309,3 +315,40 @@ sources:
   bus:
     prose: true
     say: ["${topic}: ${payload}", "${topic}"]
+  # The librarian's readable lines of collector activity for the Bus chat (knowledge/digest.py compose; owner: "the
+  # collector announces on bus but librarian writes summaries"). One window's change rows are grouped by job, label
+  # group (a label's first part: "Listening · postgres (412)" -> listening; a label of one part has none) and kind
+  # (added, removed, changed); the most specific of digest.<job>.<group>.<kind>, digest.<group>.<kind>,
+  # digest.<job>.<kind>, digest.<kind> that says something wins. A record is {job, group, kind, count, names ("postgres
+  # and node", at most bus.summary.max_names)}. Any other collector topic: digest.<topic>, {topic, count, and the newest
+  # payload's fields}; a topic no source names says nothing. The parts join into one line (bus.summary.joiner).
+  digest.listening.added:
+    prose: true
+    say: ["${count} listeners opened by ${names}", "listeners opened"]
+  digest.listening.removed:
+    prose: true
+    say: ["${count} listeners closed by ${names}", "listeners closed"]
+  digest.container.changed:
+    prose: true
+    say: ["docker changed ${count} containers (${names})", "docker changed containers"]
+  digest.container.added:
+    prose: true
+    say: ["docker started ${count} containers (${names})", "docker started containers"]
+  digest.container.removed:
+    prose: true
+    say: ["docker stopped ${count} containers (${names})", "docker stopped containers"]
+  digest.added:
+    prose: true
+    say: ["${job}: ${count} new (${names})", "${job}: new rows"]
+  digest.removed:
+    prose: true
+    say: ["${job}: ${count} gone (${names})", "${job}: rows gone"]
+  digest.changed:
+    prose: true
+    say: ["${job}: ${count} changed (${names})", "${job} changed"]
+  digest.store.evicted:
+    prose: true
+    say: ["store trimmed (${used_mb} MB used)", "store trimmed"]
+  digest.logs.batch:
+    prose: true
+    say: "${count} batches of new system log lines"
