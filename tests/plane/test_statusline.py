@@ -295,22 +295,3 @@ def test_decisions_in_words_only_beside_the_long_bar(db, runner, monkeypatch):
     form = app.status_format({"long": (100, ""), "short": (50, ""), "tiny": (20, "")})
     assert form.endswith("#{?#{e|>=:#{client_width},#{e|+:100,#{@lucy_status_wide_w}}},#{@lucy_status_wide},#{@lucy_status}} ")
 
-
-@pytest.mark.parametrize("case", ["available", "down", "answered since"])
-def test_views_say_when_the_ai_is_offline(db, case):
-    """B48: the voices' provider unavailable reads "Lucy offline" (not idle), F8 AI says unavailable (not ready); an ok
-    call to it afterwards (Lazy, a probe) ends that."""
-    import time
-    import lucytop.llm.offline as lucy_offline
-    import lucytop.ui.control as control
-    if case != "available":
-        with db:
-            lucy_offline.mark(db, "claude", "not signed in")
-    if case == "answered since":
-        with db:
-            db.execute("INSERT INTO llm_calls(at,provider,outcome) VALUES(?,?,?)", (time.time()+1, "claude", "ok"))
-    down = case == "down"
-    line = marks.line(db)
-    assert ("Lucy offline" in line, "Lucy idle" in line, lucy_offline.down(db)) == (down, not down, down)
-    state = control.role_state([], lucy_offline.state(db))
-    assert state.startswith("unavailable — not signed in · paused until") if down else state == "available"

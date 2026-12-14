@@ -16,6 +16,14 @@ import pytest
 os.environ.setdefault("LUCYTOP_TESTS_REAL_HOME", os.path.expanduser("~"))
 os.environ.setdefault("LUCYTOP_TESTS_ORIGINAL_PATH", os.environ.get("PATH", os.defpath))
 REAL = Path(os.environ["LUCYTOP_TESTS_REAL_HOME"])/"Library/Application Support/LucyTop"
+# Leftovers (owner: "make sure old processes are killed when done"): every real tmux server a test starts lives under this
+# run's own TMUX_TMPDIR (short, under /tmp: a socket path stays under the AF_UNIX limit), and every process the run starts
+# carries LUCYTOP_TESTS_RUN; the session end fails on a server or collector still alive (leftovers()). The first process
+# (the controller) makes both; xdist workers and the serial pass inherit them.
+OWN_TMUX = "LUCYTOP_TESTS_TMUX_TMPDIR" not in os.environ
+os.environ.setdefault("LUCYTOP_TESTS_TMUX_TMPDIR", tempfile.mkdtemp(prefix="lt-tmux-", dir="/tmp") if OWN_TMUX else "")
+os.environ["TMUX_TMPDIR"] = os.environ["LUCYTOP_TESTS_TMUX_TMPDIR"]
+os.environ.setdefault("LUCYTOP_TESTS_RUN", f"{os.getpid()}-{time.time_ns()}")
 
 
 _cleanup = tempfile.TemporaryDirectory.cleanup
@@ -347,6 +355,45 @@ def explained(before, after, live):
     return ignored, [p for p in changed if p not in ignored]
 
 
+def tmux_leftovers(folder) -> list:
+    """Sockets under this run's TMUX_TMPDIR that a tmux server still answers (a connect, never a tmux call); a stale
+    socket file is no server. Only this run's folder is ever looked at."""
+    import socket
+    out = []
+    for path in sorted(Path(folder).glob("tmux-*/*")) if folder else []:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(1)
+            try:
+                s.connect(str(path))
+            except OSError:
+                continue
+        out.append(str(path))
+    return out
+
+
+def collector_leftovers(run_id, real_home, run=subprocess.run) -> list:
+    """Collector processes this run started that are still alive: `ps -E` (own processes, bounded, read-only) lines with
+    --collector whose environment carries this run's LUCYTOP_TESTS_RUN and a HOME that is not the real one. Nothing
+    else is acted on; the owner's processes never match."""
+    try:
+        got = run(["/bin/ps", "-E", "-x", "-o", "pid=,command="], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    out = []
+    for line in str(getattr(got, "stdout", "") or "").splitlines():
+        if "--collector" not in line or f"LUCYTOP_TESTS_RUN={run_id} " not in line+" ":
+            continue
+        home = re.search(r"(?:^|\s)HOME=(\S+)", line)
+        if home and home.group(1) != real_home:
+            out.append(line.strip()[:200])
+    return out
+
+
+def leftovers() -> list:
+    return [f"tmux server: {s}" for s in tmux_leftovers(os.environ.get("LUCYTOP_TESTS_TMUX_TMPDIR"))] + \
+        [f"collector: {p}" for p in collector_leftovers(os.environ["LUCYTOP_TESTS_RUN"], os.environ["LUCYTOP_TESTS_REAL_HOME"])]
+
+
 def pytest_sessionstart(session):
     session.config._real_before = listing(REAL)
     import lucytop.core.config as lucy_config
@@ -393,6 +440,13 @@ def pytest_sessionfinish(session, exitstatus):
     interrupted = exitstatus == pytest.ExitCode.INTERRUPTED or session.shouldstop or session.shouldfail
     if getattr(session.config, "_serial_pass", False) and not interrupted and serial_pass(session.config, reporter) != 0:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    if not hasattr(session.config, "workeroutput"):   # the controller (or a run without xdist), after every pass
+        left = leftovers()
+        if left:
+            if reporter:
+                reporter.write_line("\n".join(["Processes the test run started are still alive (a real-tool test must "
+                                               "stop them in its teardown):"]+[f"  {x}" for x in left]), red=True)
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
     if changed:
         lines = [f"The real data folder {REAL} changed during the test session:"] + [f"  {p}" for p in changed]
         if reporter:
@@ -404,6 +458,8 @@ def pytest_unconfigure(config):
     subprocess.Popen._execute_child = _real_execute
     shutil.rmtree(SHIMS, ignore_errors=True)
     shutil.rmtree(SANDBOX, ignore_errors=True)
+    if OWN_TMUX:   # this run's TMUX_TMPDIR (sockets of servers already gone)
+        shutil.rmtree(os.environ.get("LUCYTOP_TESTS_TMUX_TMPDIR", ""), ignore_errors=True)
     # HOME is never set back to the real one: a daemon thread still running after the guard (a collector left by a
     # failing test) would then write the real data folder. The process is ending; the scratch HOME just goes away.
     shutil.rmtree(getattr(config, "_scratch_home", ""), ignore_errors=True)

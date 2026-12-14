@@ -479,6 +479,8 @@ def test_unavailable_provider_backs_off_then_resumes(setup, db, settings):
     """B48 root cause: a provider that cannot answer (not signed in) made every background run fail at once, and the
     failure itself re-triggered reflection: ~6 calls in 2 minutes. Now the run waits queued, doubling, and resumes."""
     import lucytop.llm.offline as lucy_offline
+    import lucytop.plane.statusline as lucy_statusline
+    import lucytop.ui.control as control
     assert lucy_llm._signed_out("AI is not signed in on this test machine") and not lucy_llm._signed_out("exit 1")
     settings(llm__unavailable_backoff_seconds=60, llm__unavailable_backoff_max_seconds=1800)
     down = lucy_llm.Result("", {"in_bytes": 1, "out_bytes": 0, "truncated": False}, "claude", None, 5, "unavailable",
@@ -487,11 +489,17 @@ def test_unavailable_provider_backs_off_then_resumes(setup, db, settings):
     run = tasks.queue(db, "refl", "dream")   # a background trigger, as dreaming queues mind_reflect
     step(r, db, 4)
     assert state(db, run) == "queued" and len(gw.calls) == 1 and tasks.queue(db, "refl", "dream") is None
+    views = lambda: (lucy_statusline.line(db), control.role_state([], lucy_offline.state(db, now=r.now[0]), now=r.now[0]))
+    line, said = views()   # the views say so: "Lucy offline", never idle; F8 AI never "ready"
+    assert "Lucy offline" in line and "Lucy idle" not in line and said.startswith("unavailable — AI is not signed in · paused until")
     for wait, calls in ((61, 2), (61, 2), (60, 3)):   # held 60 s, then 120 s (doubled), then the probe answers
         r.now[0] += wait
         step(r, db, 2)
         assert len(gw.calls) == calls
     assert state(db, run) == "done" and lucy_offline.entries(db) == {}
+    with db:   # the probe's ok call (the gateway accounts it): the voices are back
+        db.execute("INSERT INTO llm_calls(at,provider,outcome) VALUES(?,?,?)", (r.now[0], "claude", "ok"))
+    assert "Lucy idle" in views()[0] and views()[1] == "available"
     topics = [e["topic"] for e in lucy_bus.events_since(db, 0, ["llm.*"])]
     assert topics == ["llm.offline", "llm.offline", "llm.online"]
     assert db.execute("SELECT COUNT(*) FROM journal WHERE source='task' AND kind='error'").fetchone()[0] == 1
