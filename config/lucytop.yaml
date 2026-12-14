@@ -319,6 +319,8 @@ memory:                       # fluid memories (state.sqlite3 memories, memory_l
   fragment_split: 0.6         # dreaming splits a memory whose sentences fall into two or more groups below this cosine...
   fragment_min_chars: 400     # ...when it has at least this many characters (task memory_fragment; pinned memories never split)
   reinforce: 0.2              # strength a reinforcing item adds (strength is at most 1)
+  reinforce_form: add         # add: min(1, s + reinforce); saturating: s + reinforce*(1 - s) (design 33 §3 Proposal, for the owner to choose)
+  initial_strength: 1.0       # a new memory's strength s0 (design 33 §F.2 Proposal)
   half_life_days: 30          # a memory's strength halves after this many days without use (read-time decay; pinned and hard: none)
   explicit_half_life_days: 180   # the same for memories the owner asked for (remember)
   archive_floor: 0.05         # dreaming archives memories whose strength fell below this (never pinned, never deleted)
@@ -364,6 +366,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   floor: 0.01                 # activations decayed below this are dropped at the next tick
   stoplist: []                # node ids or labels spreading never passes through (hubs that would light everything up)
   working_set: 40             # nodes in a voice's working set
+  inject_form: add            # how an input raises activation a by gain g: add = min(1, a + g); saturating = a + g*(1 - a) (design 33 §6.3 Proposal, for the owner to choose)
   edge_half_life_days: 7      # a soft link (co_occurs, similar, mentions) loses half its weight every this many days unless seen again; under prune_weight it is dropped
   gone_days: 7                # a thing the collector has not shown for this many days is dropped with its links and activation
   retry_seconds: 1            # after a failed step the mind loop waits this long, doubling up to retry_max_seconds (a success resets it)
@@ -374,6 +377,7 @@ thought:                      # statements the voices think (design 32)
     max: 2000                 # open hypotheses kept in all
     max_per_voice: 1000       # open hypotheses kept per voice (lucy, luke)
     min_conf: 0.2             # a hypothesis under this confidence is not kept at all
+  functional: []             # relations that hold one value at a time (a newer fact with another object contradicts the older); design 33 §7.4 Proposal: none
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at

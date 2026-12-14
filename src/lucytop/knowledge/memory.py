@@ -105,8 +105,10 @@ def _journal_source(source):
 
 
 def _insert(db, text, form, *, pinned=False, explicit=False, sources=(), now, uses=0, successes=0, failures=0,
-            maturity="unverified", strength=1.0, history=(), hints=None):
-    """One active memory inside the caller's transaction (text and sources masked). ValueError past memory.max_rows."""
+            maturity="unverified", strength=None, history=(), hints=None):
+    """One active memory inside the caller's transaction (text and sources masked), its strength memory.initial_strength
+    unless given. ValueError past memory.max_rows."""
+    strength = float(_cfg("initial_strength")) if strength is None else strength
     if db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] >= int(_cfg("max_rows")):
         raise ValueError(f"memory.max_rows ({_cfg('max_rows')}) reached: no new memories")
     id = "m:"+secrets.token_hex(6)
@@ -540,13 +542,24 @@ def _propose(db, engine, item, text, vec):
         pass   # the task is switched off or not runnable: the item stays an event only
 
 
+def reinforce(db, id, source, now=None) -> None:
+    """Design 33 §F.2 reinforce(m, src): what a non-novel experience item does to its nearest memory (one more use, the
+    source kept, strength raised by memory.reinforce in memory.reinforce_form, the decay clock restarted)."""
+    _reinforce(db, id, {"ref": source}, time.time() if now is None else now)
+
+
+def _raised(s):
+    step = float(_cfg("reinforce"))
+    return s+step*(1-s) if _cfg("reinforce_form") == "saturating" else min(1.0, s+step)
+
+
 def _reinforce(db, mid, item, now):
     with db:
         r = get(db, mid)
         if r is None or r["status"] != "active":
             return
         db.execute("UPDATE memories SET uses=COALESCE(uses,0)+1, strength=?, last_used=?, sources=? WHERE id=?",
-                   (min(1.0, strength(r, now)+float(_cfg("reinforce"))), now,
+                   (_raised(strength(r, now)), now,
                     json.dumps(_sources(r["sources"], [item.get("ref") or item.get("id")])), mid))
         for cid, c in clusters(db).items():
             if mid in c["members"] and len(c["members"]) >= int(_cfg("merge_min")):

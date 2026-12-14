@@ -228,9 +228,7 @@ class Librarian:
         with self.touch_lock:
             ids, self.touched = list(self.touched), set()
         if ids:
-            now = self.clock()
-            with lucy_library.write(kdb):
-                kdb.executemany("UPDATE chunks SET last_access=? WHERE id=?", [(now, i) for i in ids])
+            lucy_library.touch(kdb, ids, self.clock())
 
     # -- indexing ----------------------------------------------------------------------------------------------------
     def _index(self, kdb, name, halt):

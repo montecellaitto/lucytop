@@ -538,7 +538,8 @@ class Mind:
 
     # -- activation --------------------------------------------------------------------------------------------------
     def inject(self, voice, nodes, gain=None, tag=None, now=None):
-        """Raise each node's activation in voice by gain (mind.gain), capped at 1; spread on the next tick."""
+        """Raise each node's activation in voice by gain (mind.gain) in mind.inject_form (add: capped at 1; saturating:
+        a + gain·(1 - a)); spread on the next tick."""
         if voice not in VOICES:
             raise ValueError(f"unknown voice {voice!r}")
         now = self.clock() if now is None else now
@@ -546,13 +547,14 @@ class Mind:
         most = int(setting("max_inputs"))
         with self.db:
             for n in list(dict.fromkeys(mask(x) for x in nodes))[:most]:
-                self._raise(voice, n, gain, now, tag)
+                self._raise(voice, n, gain, now, tag, setting("inject_form"))
                 if len(self.inputs[voice]) < most:
                     self.inputs[voice][n] = max(gain, self.inputs[voice].get(n, 0))
 
-    def _raise(self, voice, node, amount, now, tag=None):
+    def _raise(self, voice, node, amount, now, tag=None, form="add"):
         row = self.db.execute("SELECT a, t, tag FROM activation WHERE voice=? AND node=?", (voice, node)).fetchone()
-        a = min(1.0, (decayed(row[0], row[1], now) if row else 0.0)+amount)
+        a = decayed(row[0], row[1], now) if row else 0.0
+        a = a+amount*(1-a) if form == "saturating" else min(1.0, a+amount)
         self.db.execute("INSERT OR REPLACE INTO activation VALUES(?,?,?,?,?)",
                         (voice, node, a, now, tag if tag is not None else (row[2] if row else None)))
 

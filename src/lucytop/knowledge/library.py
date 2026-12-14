@@ -244,6 +244,16 @@ def upsert_doc(db, doc, chunks, model=None):
     return list(dict.fromkeys(h for h in hashes if h not in have))
 
 
+def touch(db, ids, now=None):
+    """recall's batched access bump (design 33 §F.2 touch): only the chunks' last_access changes, in one short
+    committed transaction."""
+    ids = list(ids)
+    if ids:
+        now = time.time() if now is None else now
+        with _write(db):
+            db.executemany("UPDATE chunks SET last_access=? WHERE id=?", [(now, i) for i in ids])
+
+
 def remove_doc(db, id):
     """Remove a doc with its chunks, FTS rows and the vectors no other chunk shares; returns the removed chunk ids
     (for the engine). One short committed transaction."""

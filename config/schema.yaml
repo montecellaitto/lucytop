@@ -230,6 +230,8 @@
 "lucytop.yaml:memory.fragment_split": {"type": "float", "min": 0, "max": 1, "desc": "Cosine under which a memory's sentence groups are split apart while dreaming", "apply": "live"}
 "lucytop.yaml:memory.fragment_min_chars": {"type": "int", "min": 50, "max": 100000, "desc": "Characters a memory needs before dreaming may split it", "apply": "live"}
 "lucytop.yaml:memory.reinforce": {"type": "float", "min": 0, "max": 1, "desc": "Strength a reinforcing item adds to a memory (strength is at most 1)", "apply": "live"}
+"lucytop.yaml:memory.reinforce_form": {"type": "choice", "choices": ["add", "saturating"], "desc": "How reinforcing raises a memory's strength: add (min(1, s + reinforce)) or saturating (s + reinforce x (1 - s))", "apply": "live"}
+"lucytop.yaml:memory.initial_strength": {"type": "float", "min": 0.01, "max": 1, "desc": "A new memory's strength", "apply": "live"}
 "lucytop.yaml:memory.half_life_days": {"type": "float", "min": 0.1, "max": 36500, "desc": "Days after which an unused memory's strength halves (pinned and hard memories never decay)", "apply": "live"}
 "lucytop.yaml:memory.explicit_half_life_days": {"type": "float", "min": 0.1, "max": 36500, "desc": "The same for memories the owner asked for with remember", "apply": "live"}
 "lucytop.yaml:memory.archive_floor": {"type": "float", "min": 0, "max": 1, "desc": "Dreaming archives unpinned memories whose strength fell below this (never deletes them)", "apply": "live"}
@@ -289,6 +291,7 @@
 "lucytop.yaml:mind.tau_minutes": {"type": "float", "min": 0.1, "max": 10080, "desc": "Activation decay time constant in minutes", "apply": "live"}
 "lucytop.yaml:mind.floor": {"type": "float", "min": 0, "max": 1, "desc": "Activations decayed below this are dropped", "apply": "live"}
 "lucytop.yaml:mind.working_set": {"type": "int", "min": 1, "max": 500, "desc": "Nodes in a voice's working set", "apply": "live"}
+"lucytop.yaml:mind.inject_form": {"type": "choice", "choices": ["add", "saturating"], "desc": "How an input raises a node's activation: add (min(1, a + gain)) or saturating (a + gain x (1 - a))", "apply": "live"}
 "lucytop.yaml:mind.line_chars": {"type": "int", "min": 40, "max": 2000, "desc": "Characters of one working-set line", "apply": "live"}
 "lucytop.yaml:mind.stoplist": {"type": "strlist", "max_length": 200, "desc": "Node ids or labels spreading never passes through", "apply": "live"}
 "lucytop.yaml:mind.edge_half_life_days": {"type": "float", "min": 0.01, "max": 3650, "desc": "Days for a soft mind link to lose half its weight", "apply": "live"}
@@ -297,4 +300,5 @@
 "lucytop.yaml:mind.retry_max_seconds": {"type": "float", "min": 0.01, "max": 86400, "desc": "Longest wait between mind loop retries", "apply": "live"}
 "lucytop.yaml:thought.hypotheses.max": {"type": "int", "min": 1, "max": 1000000, "desc": "Open hypotheses kept in all; over it the weakest are retired", "apply": "live"}
 "lucytop.yaml:thought.hypotheses.max_per_voice": {"type": "int", "min": 1, "max": 1000000, "desc": "Open hypotheses kept per voice", "apply": "live"}
+"lucytop.yaml:thought.functional": {"type": "strlist", "max_length": 100, "desc": "Relations that hold one value at a time: a newer fact with another object contradicts the older one", "apply": "live"}
 "lucytop.yaml:thought.hypotheses.min_conf": {"type": "float", "min": 0, "max": 1, "desc": "A hypothesis under this confidence is not kept", "apply": "live"}
