@@ -717,7 +717,7 @@ def test_headings_name_lucy_control():
     import lucytop.ui.control as lucy_control
     c = lucy_control.Control("services")
     assert c.render(10, 80)[0][0].startswith("Lucy Control · Services & Tasks")
-    assert lucy_control.restart_target({"path": "ui.control.prompts_share"}) == "Lucy Control"
+    assert lucy_control.restart_target({"path": "ui.control.leaf_share"}) == "Lucy Control"
     # tmux titles stay as they are, so a running Lucy Control window is found and kept on reattach
     assert lucy_control.TITLES["settings"] == "Settings     F8"
 
