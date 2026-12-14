@@ -339,17 +339,22 @@ class Runner:
                 db.execute("UPDATE tasks SET state='failed', ended=?, error='interrupted' WHERE id=?", (self.clock(), r[0]))
                 _event(db, "task.finished", r[0], r[1], state="failed")
 
-    def _set(self, db, run, **cols):
+    def _set(self, db, run, **cols) -> bool:
+        """Update an open run (queued, running, waiting); a run that already ended (an owner's cancel landing while
+        the runner worked on it) is never overwritten. True when the run was still open."""
         if "input" in cols:
             cols["input"] = json.dumps(lucy_store.mask_lines(cols["input"]))
         if "output" in cols:
             cols["output"] = json.dumps(lucy_store.mask_lines(cols["output"]))
-        db.execute(f"UPDATE tasks SET {', '.join(k+'=?' for k in cols)} WHERE id=?", (*cols.values(), run))
+        return db.execute(f"UPDATE tasks SET {', '.join(k+'=?' for k in cols)} WHERE id=? AND state IN "
+                          f"({','.join('?'*len(OPEN))})", (*cols.values(), run, *OPEN)).rowcount == 1
 
     def _end(self, db, r, state, error=None, output=None):
         now = self.clock()
         with db:
-            self._set(db, r["id"], state=state, ended=now, error=error, **({"output": output} if output is not None else {}))
+            if not self._set(db, r["id"], state=state, ended=now, error=error,
+                             **({"output": output} if output is not None else {})):
+                return   # it ended already (cancelled by the owner): nothing more to say or trigger
             _event(db, "task.finished", r["id"], r["name"], state=state)
             lucy_journal.record_now(db, "task", "error" if state == "failed" else "reply",
                                     f"{r['name']} {state}" + (f": {error}" if error else ""), key=r["id"], end=True)
@@ -534,11 +539,10 @@ class Runner:
             text = body["text"] if isinstance(body, dict) else None
             if not isinstance(text, str):
                 return "draft output needs a text string"
-            made = lucy_drafts.create(kind, target, text, body.get("why") or f"task {r['name']}", source=f"task:{r['name']}")
+            lucy_drafts.create(kind, target, text, body.get("why") or f"task {r['name']}", source=f"task:{r['name']}",
+                               run=r["id"])   # create opens the draft's one action (linked to this run)
         except ValueError as exc:
             return f"draft refused: {exc}"
-        lucy_actions.propose(db, "draft", f"{kind} {target}", "safe", f"task:{r['name']}", {"draft": made.id, "run": r["id"]},
-                             target_base=made.base_hash)
         return None
 
     def _wait(self, db, r, body, ids):

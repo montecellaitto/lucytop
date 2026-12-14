@@ -67,6 +67,17 @@ def meta(key):
         return lucy_store._get_meta(db, key)
 
 
+@pytest.fixture(autouse=True)
+def private_tmp(tmp_path, monkeypatch):
+    """This test's own temp folder for the gateway's and the canary's scratch: another xdist worker's calls never show
+    up in leftovers()."""
+    import tempfile
+    folder = tmp_path/"tmp"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
 def leftovers():
     import tempfile
     return list(Path(tempfile.gettempdir()).glob("lucytop-llm-*"))
