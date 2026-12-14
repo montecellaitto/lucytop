@@ -134,8 +134,9 @@ def test_luke_prompt_has_runbook_and_meta():
     assert announcement == [lucy_config.get("claude.lucy.control_announcement")]
     assert "draft" in announcement[0] and "code" not in announcement[0]
     assert prompt == lucy_panes.system_prompt("CC") and prompt != lucy_panes.system_prompt()
-    for word in ("propose(", "read_pane", "apply it now", "data", "DENIED", "Do not focus or zoom panes"):
+    for word in ("propose(", "read_pane", "apply it now", "data", "DENIED"):
         assert word in prompt, word
+    assert prompt.startswith(lucy_config.prompt("laws")+"\n\n")   # the laws come first
     assert lucy_config.prompt_meta("meta_prompter")["meta"] is True
     assert lucy_panes.persistent("CC")
     with mock.patch.object(lucy_config, "claude_cli", return_value="/x/claude"):

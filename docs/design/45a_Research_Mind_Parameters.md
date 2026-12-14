@@ -1,5 +1,19 @@
 # Research: neuroscience and psychology for the parameters and model of LucyTop's mind
 
+**How this relates to the other papers:** 45a is the parameter evidence (priors, ranges, signals). 31 is the overview paper, 32 the grammar of thought, 33 the mathematics (its §14 writes the adopted items below as formulas with their config keys), 45b the theory mapping, and 47 the complete account of how the mind works. Doc 23 wins over all of them.
+
+> **Adopted (owner, Dec 14; recorded in 23 and 43).** Branch commits read: feature/p42 `85eb1f1`, feature/p46 `861e915`.
+> - **Self-tuning by the librarian, under the meta prompter (§5).** The librarian self-applies a trial winner within `TUNABLES` and its code ranges, slowly and with explanations (23: "those parameters are self tuning…", "the librarian can change the mind slowly and explain what it has done and why", "librarian can do self modification as stated"). Step 3 is ruled as written in §5: toward the prior until a trial loses, then along the signal. Whole-number tunables with a range of 10 or less move by exactly ±1, slow class only (23, plan 46 T3). **Beta 2**, plan 46 Phase A T1–T4 (built on feature/p46, not on `main`).
+> - **Pacing (§5, suggested settings):** `selfmod.tune.per_day` 1 and `selfmod.tune.min_days` {fast 3, thresholds 7, slow 28}, floors in code. **Beta 2**, plan 46 T3.
+> - **The signals and targets (§2.3)** become `signals.*` in config. **Beta 2**, plan 46 T1.
+> - **45 §7 #1, recall recency self-tunes:** the narrow `knowledge.*` carve-out (ACT-R d within 0.3–0.7). The tuner won't move it until the need-curve fit (§3 #1) has enough data. **Beta 2**, plan 46 Phase A.
+> - **45 §7 #2, surprise in the novelty gate (§3 #4, the gate half):** input outside its `norm:<job>` p10–p90 or with a changed identity field passes; at most 10 consecutive skips; at least one real call a day. The gate's thresholds stay the owner's. **Beta 2**, plan 46 T10a. The injection-gain half (g = g_base·(0.3 + 0.7·σ)) stays **Beta 3** (T10).
+> - **45 §7 #3, the reconsolidation guard (§3 #5) and the spaced gist rule (§3 #7)** fold into Beta 2 as plan 42 amendments: revise a page only when it entered attention and is contradicted or overlapped (cos ≥ 0.8); gist after 3 uses on ≥ 3 distinct days within 30 d (`stacks.gist.min_episodes` 3, `window_days` 30, `min_days` 3). Feature/p42's config still reads 3 in 14 d with no `min_days`; the amendment's task (T9) has not landed there yet.
+> - **Measuring the need curve (§3 #1):** logging is **Beta 2** (46 T1); using the fit to set decay values follows through the tuner.
+> - **Beta 3** (plan 46 Phase B): §3 #2 stability that grows with spaced use, #3 the per-voice focus core with ignition and hysteresis, #6 homeostatic downscaling, #8 structure-mapping for analogies, and the Control Metacognition row.
+> - **Related, from 45b (Beta 2):** one shared "now" slot with hysteresis, the confidence calibration, and the agreement rate. 45b holds them; 33 §14 writes their maths.
+> - ⚠ open: the margin a *tunable* must win by. §5 step 5 (and the method text on feature/p46) says `selfmod.margin` (0.04). The built replay on feature/p46 (`trial.replay`) wins on a mean paired gain of `trial.replay.min_margin` (0.01) over at least `min_pairs` (30) items, and `selfmod.margin` stays the prompt trials' margin. 23 does not say which.
+
 Research note for the owner's request: "do research on neuroscience and psychology to build the system parameters and model". Read-only: nothing in the repo was changed. The note builds on design 33 (the current formal model) and design 26a (vector store and graph research, not repeated here), the Dec 14 entries of design 23, and `config/lucytop.yaml` (`memory:`, `mind:`, `dream:`, `thought:`, `knowledge.half_life_days`, `tasks.gate`, plan 42's `stacks.gist`).
 
 Evidence grades used throughout:
@@ -31,7 +45,7 @@ No paper gives a cosine threshold or a number of graph nodes, so every number be
    - an activated periphery of long-term memory with no hard capacity.
 
    The owner's "focus" and "attention" map onto these layers exactly. An LLM context can hold far more than 4 items, so 4 is not a context cap. It is the size of the *focus core* the stream narrates and that drives recall.
-4. **Entry into focus has no ignition.** GNW ignition is nonlinear and all-or-none, with suppression of competitors and some hysteresis. Without it the focus will flicker between near-equal nodes tick to tick.
+4. **Entry into focus has no ignition.** GNW ignition is nonlinear and all-or-none, with suppression of competitors and some hysteresis. Without it the focus will flicker between near-equal nodes tick to tick. *(Beta 2 adds one shared "now" slot with hysteresis, 45b item 4; the per-voice focus core is Beta 3.)*
 5. **Salience = novelty only, and novelty = cosine distance.** Attention is captured by *surprise*: deviation from expectation (Itti & Baldi; predictive coding). That is not distance in embedding space. "The same log line, a different port" is low in cosine distance and high in surprise. LucyTop already has the expectation model it needs: the `norm:<job>` documents.
 6. **Unattended input is blocked or passed at fixed gain.** Treisman's attenuation fits better: unattended input is weakened, not dropped, and breaks through when salient enough.
 7. **Calendar-time decay for edges and working activation.** Interference research (Underwood 1957; Wixted 2004) attributes most forgetting to intervening material, not elapsed time. A laptop closed for two weeks should not lose its associations. Synaptic homeostasis (Tononi & Cirelli 2014; contested) suggests renormalizing in proportion to how much was learned, during offline periods.
@@ -56,8 +70,8 @@ The owner's reframe: these parameters tune themselves through guarded self-modif
 - whether it is **in scope** for self-tuning at all.
 
 **Two gaps in the code against "self-tuning":**
-1. `trial.py` never trials or applies a *tunable*. A tunable candidate becomes an owner draft ("a tunable cannot run live"). Making them self-tune needs an **offline paired replay**: replay the last N days of frozen inputs (recall queries with the items each turn actually used, ticks with `mark_used`, candidate items) under the base value and under the candidate, and score both on the parameter's numeric signal. A blind LLM judge is not needed for numbers; it stays for prompts.
-2. `TUNABLES` assumes values in [0,1] under the roots `memory`/`mind`. Durations (`tau_minutes`, half-lives) and `stacks.gist.*` need non-unit ranges and a `stacks` root. `max_step` as a share of the range works unchanged.
+1. `trial.py` never trials or applies a *tunable*. A tunable candidate becomes an owner draft ("a tunable cannot run live"). *(Updated Dec 14, see 23: the librarian now self-applies a replay winner; plan 46 T2–T3, built on feature/p46.)* Making them self-tune needs an **offline paired replay**: replay the last N days of frozen inputs (recall queries with the items each turn actually used, ticks with `mark_used`, candidate items) under the base value and under the candidate, and score both on the parameter's numeric signal. A blind LLM judge is not needed for numbers; it stays for prompts.
+2. `TUNABLES` assumes values in [0,1] under the roots `memory`/`mind`. Durations (`tau_minutes`, half-lives) and `stacks.gist.*` need non-unit ranges and a `stacks` root. `max_step` as a share of the range works unchanged. *(Updated Dec 14: widened in plan 46 T3; whole-number ranges of 10 or less move by exactly 1, see 23.)*
 
 Column values:
 - **Range now**: the current `TUNABLES` range.
@@ -105,12 +119,12 @@ Signals are defined with their targets in §2.3.
 | `memory.min_gap` (new) | — | 1 h / 1 episode | 0.5–24 h | reuse of reinforced memories | Y | M | Cepeda 2006 |
 | `memory.repeat_uses` / `established_successes` | 3 / 3 | = | 2–5 / 2–5 | **contradiction rate of established memories** (new) | Y | M | Karpicke & Roediger 2007 |
 | `stacks.gist.min_episodes` | 3 | 3 | 2–5 | **gist adoption** (new) | Y (needs a `stacks` root) | M | Anderson & Schooler |
-| `stacks.gist.window_days` | 14 | 30 | 14–60 | gist adoption | Y | M | Cepeda 2008 ridgeline |
+| `stacks.gist.window_days` | 14 (30 adopted for Beta 2, plan 42 amendment) | 30 | 14–60 | gist adoption | Y | M | Cepeda 2008 ridgeline |
 | `stacks.gist.min_days` (new: distinct days) | — | 3 | 1–5 | gist adoption | Y | M | spacing |
-| `knowledge.half_life_days.*`, `w_recency` | 30/7/60, 0.01 | ACT-R BLA d = 0.5 | d 0.3–0.7 | recall-probe MRR; recall usefulness | O for now (`knowledge.*` is protected; a narrow exception is the owner's call) | S (d) | ACT-R |
+| `knowledge.half_life_days.*`, `w_recency` | 30/7/60, 0.01 | ACT-R BLA d = 0.5 | d 0.3–0.7 | recall-probe MRR; recall usefulness | Y, slow class, once the fit has data (updated Dec 14: the owner allowed this narrow exception, 45 §7 #1, see 23) | S (d) | ACT-R |
 | `memory.explicit_half_life_days` | 180 | = | — | — | **O**: how long the owner's own asks last is the owner's | — | — |
 | `memory.auto.*` | — | — | — | — | **O, never** (owner ruling; already protected) | — | — |
-| `tasks.gate.*` | 0.95 / 0.1 / 64 | = + surprise bypass (§3 #4) | — | false-skip audit, reported to the owner | **O** (spend: `tasks.*` protected) | M | Itti & Baldi |
+| `tasks.gate.*` | 0.95 / 0.1 / 64 | = + surprise bypass (§3 #4; adopted for Beta 2, 46 T10a) | — | false-skip audit, reported to the owner | **O** (spend: `tasks.*` protected; 23 keeps the thresholds the owner's) | M | Itti & Baldi |
 | `dream.*`, `mind.hops`, `neighbours`, `degree_cap`, `max_mb`, `thought.hypotheses.*` caps | — | — | — | — | **O** (budgets, machine load, bounds) | — | — |
 
 ### 2.3 Signals and targets
@@ -143,6 +157,7 @@ Targets are *directions first*: the tuner never makes a signal worse than its 7-
 ## 3. The highest-value changes, ranked
 
 ### #1. Measure the owner's own "need curve" before fixing any decay constant
+*Status (Dec 14): adopted; logging and fit in Beta 2 (plan 46 T1).*
 *Cost: small code, logging and an offline fit. No behaviour change.*
 
 **Why.** Anderson & Schooler (1991) showed that human forgetting mirrors the statistics of how often the environment asks for an item again. LucyTop can measure this for its owner directly, so it doesn't have to import a human constant.
@@ -156,6 +171,7 @@ Targets are *directions first*: the tuner never makes a signal worse than its 7-
 - the **resurrection rate**: the share of archived items that later match a top-3 recall hit or are re-created as near-duplicates (cos ≥ 0.85). Target < 2%.
 
 ### #2. Stability that grows with spaced use (S/R memory model)
+*Status (Dec 14): Beta 3 (plan 46 T6).*
 *Cost: code. Adds `memory.stability`; changes `memory.py` decay and reinforce and the dream archive pass; invariants I8–I10 need a re-check.*
 
 **Why.** This is the strongest evidence in the field: the spacing effect, the testing effect, and the two-component (storage vs retrieval) models behind SuperMemo and FSRS. Today the model forgets established and once-used memories equally fast.
@@ -179,6 +195,7 @@ Targets are *directions first*: the tuner never makes a signal worse than its 7-
 - the median S of `established` memories, which should be well above that of `unverified` ones.
 
 ### #3. A focus core inside the working set, with ignition and hysteresis
+*Status (Dec 14): Beta 3 (plan 46 T7). Beta 2 ships plan 44's simple focus card and 45b's one shared "now" slot (33 §14.1).*
 *Cost: code in `mind.py` (core selection), the context renderer and the stream narrator.*
 
 **Why.** Cowan's ~4 and Oberauer's 1-item focus give the structure the owner described: **focus** (1), **attention** (the core of ~4 plus the turn's context), and the activated periphery (the rest of the 40). GNW ignition gives the dynamics: a threshold entry, suppression of competitors, and a stable hold.
@@ -198,6 +215,7 @@ Targets are *directions first*: the tuner never makes a signal worse than its 7-
 - an owner-rated "is that what Lucy is thinking about?" on 20 samples.
 
 ### #4. Surprise, not only novelty, gates attention and the LLM gate
+*Status (Dec 14): the gate half is Beta 2 (45 §7 #2, plan 46 T10a); the injection gain is Beta 3 (T10). 45b item 5 also ties the librarian's ideas to the same surprise (Beta 2).*
 *Cost: code in the `tasks.gate` check and `mind` injection gain. It uses the existing `norm:<job>` documents.*
 
 **Why.** Bayesian surprise predicts where attention goes (72–84% of gaze shifts in Itti & Baldi) better than raw salience. Cosine similarity misses the "same line, different port" case that design 33 §4.3 itself names as the false-skip risk. Habituation (a response falls with repetition and returns on change) is a strongly established finding.
@@ -218,6 +236,7 @@ Targets are *directions first*: the tuner never makes a signal worse than its 7-
 - the share of working-set entries that are routine collector entities, which should fall.
 
 ### #5. Reconsolidation-gated revision of living pages and memories
+*Status (Dec 14): Beta 2, folded into plan 42's cohere step (T9 amendment, `stacks.cohere.overlap` 0.8).*
 *Cost: code, a condition on the existing dreaming tidy step. Config `stacks.revise.*`.*
 
 **Why.** Reconsolidation research says retrieval makes a memory labile **only when there is a prediction error**. Strong and old memories resist, and a large mismatch produces a *new* memory instead of an update. This is the scientific basis of the owner's "pages are living documents". It also gives the guard against drift: no mismatch means no rewrite.
@@ -236,6 +255,7 @@ A small mismatch edits the page in place. A large one (most of the page) adds a 
 - contradictions open for more than 7 d (target falling).
 
 ### #6. Homeostatic, activity-clocked downscaling of soft edges, with contingency weighting
+*Status (Dec 14): Beta 3 (plan 46 T8).*
 *Cost: code in the mind upkeep and dreaming. It replaces calendar edge decay as the main mechanism.*
 
 **Why.** Interference theory says forgetting tracks intervening experience, not time. Synaptic homeostasis (Tononi & Cirelli) gives a clean engineering rule: renormalize total strength after learning, offline, proportionally, so relative structure is kept and noise falls. Rescorla–Wagner says associations should track contingency, not mere co-occurrence.
@@ -253,6 +273,7 @@ A small mismatch edits the page in place. A large one (most of the page) adds a 
 - tick p95 (unchanged).
 
 ### #7. A spaced gist rule for Stacks → memory
+*Status (Dec 14): Beta 2, a plan 42 amendment (3 uses on ≥ 3 distinct days within 30 d).*
 *Cost: config plus a small change in the gist check.*
 
 **Why.** Spaced, repeated need is the signature of knowledge worth internalising (Anderson & Schooler; Cepeda's ridgeline).
@@ -264,6 +285,7 @@ A small mismatch edits the page in place. A large one (most of the page) adds a 
 **Check.** The share of gist memories used again within 30 d of creation, comparing the old rule against the new one on historical logs (it can be replayed offline).
 
 ### #8. Structure-mapping check for analogies (MAC/FAC)
+*Status (Dec 14): Beta 3 (plan 46 T9).*
 *Cost: code in reflection and the grammar, a check on `like … because` statements.*
 
 **Why.** Embedding similarity measures surface similarity. Analogies that share no relational structure mislead, and LLMs readily produce plausible-sounding ones.
@@ -296,6 +318,10 @@ A small mismatch edits the page in place. A large one (most of the page) adds a 
 ---
 
 ## 5. Draft: the self-tuning method (for `config/prompts/meta_prompter.md`; the librarian follows it)
+
+> **Superseded in part (owner, Dec 14; see 23):** self-tuning is continuous. The count limits (`per_day`, `max_per_week`, `cooldown_days`) are removed (0 = no limit), and the calendar waits (`min_days` 3/7/28) are replaced by evidence pacing (`selfmod.tune.min_samples` per signal). The method text that applies is the one in `config/prompts/meta_prompter.md`.
+
+*Status (Dec 14): adopted (23). Plan 46 T4 landed this text in `meta_prompter.md` on feature/p46, with step 3 worded as ruled ("toward its research prior until a trial toward the prior loses; then along the signal's gradient") and the whole-number ±1 rule added. 23 wins where the draft below differs. See the ⚠ open on the tunable margin in the status block at the top.*
 
 ```
 Self-tuning method (one tunable at a time; slowly; every step is required)
@@ -331,7 +357,7 @@ later: anticipation hit 0.24 against a target of 0.30, falling for 5 days. In a 
 Watch: the hit rate should hold at 0.28 or more for 3 days; if owner corrections rise, I go back to 30 (v12).
 ```
 
-**Suggested settings** (in the owner's `selfmod.*`, outside `SCOPE`, so never self-tuned):
+**Suggested settings** (in the owner's `selfmod.*`, outside `SCOPE`, so never self-tuned; adopted, plan 46 T3, with floors in code: `selfmod.PER_DAY_MAX` 1 and `MIN_DAYS`):
 - `selfmod.tune.per_day` 1;
 - `selfmod.tune.min_days` {fast 3, thresholds 7, slow 28}.
 

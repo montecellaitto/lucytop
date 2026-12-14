@@ -204,16 +204,20 @@ def read_only(file=None, wait=0.5):
     return db
 
 
-def edge_decay(weight, seen, now):
-    """A soft edge's weight now: halved every mind.edge_half_life_days since it was last seen (reinforced)."""
+def edge_decay(weight, seen, now, half_life_days=None):
+    """A soft edge's weight now: halved every mind.edge_half_life_days (or half_life_days: a trial replay's value) since
+    it was last seen (reinforced)."""
     if weight is None:
         return 0.0
     age = max(0.0, float(now)-float(seen or 0))
-    return float(weight)*0.5**(age/(86400*float(setting("edge_half_life_days"))))
+    days = setting("edge_half_life_days") if half_life_days is None else half_life_days
+    return float(weight)*0.5**(age/(86400*float(days)))
 
 
-def decayed(a, t, now):
-    return float(a)*math.exp(-max(0.0, now-float(t))/(60*float(setting("tau_minutes"))))
+def decayed(a, t, now, tau_minutes=None):
+    """Activation a set at t, decayed to now by mind.tau_minutes (or tau_minutes: a trial replay's value)."""
+    tau = setting("tau_minutes") if tau_minutes is None else tau_minutes
+    return float(a)*math.exp(-max(0.0, now-float(t))/(60*float(tau)))
 
 
 class Mind:
@@ -633,7 +637,8 @@ class Mind:
             with self.db:
                 nodes = self.mentions(text, now)
                 self.cooccur(nodes, now=now)
-            self.inject("lucy", nodes)
+            import lucytop.plane.tasks as lucy_tasks   # a gated run's surprise σ scales its gain (plan 46 T10a; none: mind.gain)
+            self.inject("lucy", nodes, lucy_tasks.surprise_gain(setting("gain"), payload.get("surprise")))
             return nodes
         if topic == "mind.jump":   # a used semantic jump (mark_used): a soft similar edge, Hebbian (plan 35 T4)
             src, dst = mask(str(payload.get("src") or "")), mask(str(payload.get("dst") or ""))
@@ -1221,6 +1226,7 @@ class Loop(threading.Thread):
         self.turns = set()                 # voices whose turn ended since the last tick (anticipated after it)
         self.last_tick, self.waiting = 0.0, False
         self.ideas = None                  # knowledge/ideas.py: ideas on the fly from stream lines and surprises (plan 44 T4c)
+        self.on_samples = None             # called (on this thread; it must not block) when T1 wrote new samples
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
@@ -1229,7 +1235,10 @@ class Loop(threading.Thread):
     def used(self, voice, refs):
         """What a voice's turn used (the prompt hook, plan 35 T11): marked on this thread (Mind.mark_used)."""
         if voice in VOICES:
-            self.uses.append((voice, [r for r in refs if isinstance(r, str)][:int(setting("max_inputs"))]))
+            refs = [r for r in refs if isinstance(r, str)][:int(setting("max_inputs"))]
+            self.uses.append((voice, refs))
+            import lucytop.knowledge.signals as lucy_signals
+            lucy_signals.note_used(voice, refs)   # plan 46: the need-curve log; queued only, flushed at the tick
 
     def notable(self, voice, reason, task=None):
         """A notable event seen elsewhere (the librarian's closed focus): a snapshot on this thread."""
@@ -1379,7 +1388,9 @@ class Loop(threading.Thread):
             self.waiting = False
             if now-self.last_tick >= float(setting("tick_seconds")):
                 self._step("resync", self.mind.resync, [j for j in perceived() if j in (lucy_config.get("collector.metric") or [])])
+            began = time.monotonic()
             self._step("tick", self.mind.tick)
+            self._signals(began)
             self._step("attention", self._attend)
             self.last_tick = now
             for voice in sorted(self.changed):
@@ -1415,7 +1426,34 @@ class Loop(threading.Thread):
                                                      float(lucy_ideas.setting("breach_factor"))*usual):
                     self.ideas.surprise(lucy_ideas.words("breach", job=job, count=count, usual=f"{usual:.3g}"))
 
+    def _signals(self, began):
+        """Plan 46 (knowledge/signals.py): the tick's duration (the tick_p95_ms guard), then the queued recalls and uses
+        written to the need-curve log on this thread's connection (bounded: signals.QUEUE_MAX); new rows call
+        on_samples (the librarian's event-driven self-tuning, selfmod.kick)."""
+        import lucytop.knowledge.signals as lucy_signals
+        lucy_signals.note_tick((time.monotonic()-began)*1000)
+        if self._step("need curve", lucy_signals.flush, self.mind.db):
+            self._sampled()
+
+    def _sampled(self):
+        """on_samples, outside _step: its success must not reset the loop's failure count for other steps."""
+        if self.on_samples is not None:
+            try:
+                self.on_samples()
+            except Exception as exc:
+                why = mask(f"{type(exc).__name__}: {exc}")[:200]
+                print(f"mind self-tuning kick: {why}", file=sys.stderr, flush=True)
+
+    def _day(self):
+        """Plan 46: today's signal values kept once a day (signals.record; the baseline self-tuning compares with)."""
+        import lucytop.knowledge.signals as lucy_signals
+        lucy_signals.ensure(self.mind.db)
+        if not self.mind.db.execute("SELECT 1 FROM signal_days WHERE day=? LIMIT 1", (lucy_signals._day(time.time()),)).fetchone():
+            lucy_signals.record(self.mind.db, state=self.mind.state())
+            self._sampled()
+
     def _upkeep(self):
+        self._step("signals", self._day)
         self.mind.prune()
         with self.mind.db:
             self.mind.cap_hypotheses()

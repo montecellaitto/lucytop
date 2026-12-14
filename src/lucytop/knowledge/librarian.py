@@ -781,6 +781,9 @@ class Librarian:
             import lucytop.knowledge.mind as lucy_mind
             mind = self.mind = lucy_mind.Loop(mind_stop, self.similar)
             self.on_recall = mind.recalled
+            import lucytop.knowledge.selfmod as lucy_selfmod   # plan 46: self-tuning on new samples, not only dreaming
+            mind.on_samples = lambda: lucy_selfmod.kick(
+                stop=lambda: stop.is_set() or gone.is_set() or mind_stop.is_set())
             mind.start()
             told = ""
             first = lucy_library.meta(kdb, "first_pass")
