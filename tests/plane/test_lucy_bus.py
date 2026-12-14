@@ -368,6 +368,25 @@ def test_store_unopenable_no_spin_and_subscribers_poll(monkeypatch):
     s.stop()
 
 
+def test_store_unopenable_server_loop_waits(monkeypatch):
+    """With no store, each pass of the server loop waits up to poll_seconds: passes are bounded, not a busy loop."""
+    import selectors
+    passes = []
+
+    class Counting(selectors.DefaultSelector):
+        def select(self, timeout=None):
+            if threading.current_thread().name == "lucytop-bus":
+                passes.append(timeout)
+            return super().select(timeout)
+    monkeypatch.setattr(bus.selectors, "DefaultSelector", Counting)
+    monkeypatch.setattr(lucy_store, "open_db", lambda file=None, create=True: (_ for _ in ()).throw(PermissionError("no")))
+    s = bus.Server()
+    assert s.start()
+    time.sleep(1.0)
+    s.stop()
+    assert 3 <= len(passes) <= 1/.05+5, len(passes)
+
+
 def test_server_never_makes_the_data_folder():
     import shutil
     folder = lucy_store.path().parent

@@ -45,3 +45,19 @@ def test_masking_is_idempotent():
     for text in samples:
         once = mask_text(text)[0]
         assert mask_text(once)[0] == once, text
+
+
+def test_masked_json_strings_stay_valid():
+    import json
+    from lucytop.plane.store import mask_text
+    for line, secret in [('echo "my password is hunter2"', "hunter2"), ("the token is abc123", "abc123"),
+                         ('my password "hunter2"', "hunter2"), ("my password 'hunter2' ok", "hunter2"),
+                         ('password is "two words" here', "two words")]:
+        for doc in (json.dumps({"q": line, "k": "it's"}), json.dumps([line, "x"]), json.dumps({"q": {"deep": line}})):
+            out = mask_text(doc)[0]
+            parsed = json.loads(out)
+            assert secret not in out and "[redacted]" in out, (line, out)
+            assert mask_text(out)[0] == out
+            assert json.dumps(parsed) == out or json.loads(out) == parsed
+    assert mask_text('my password "hunter2"')[0] == 'my password "[redacted]"'
+    assert mask_text('{"q": "my password ", "k": "v"}')[0] == '{"q": "my password ", "k": "v"}'

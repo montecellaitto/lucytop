@@ -336,7 +336,8 @@ class Server:
                         db = None
                         report("store open", exc)
                 now = time.monotonic()
-                for key, mask in sel.select(timeout=max(0.0, min(next_tail-now, _num("bus.poll_seconds")))):
+                due = next_open if db is None else next_tail   # no store: wait for the next open try, never spin
+                for key, mask in sel.select(timeout=max(0.0, min(due-now, _num("bus.poll_seconds")))):
                     if key.data is None:
                         self._accept(sel)
                     else:
