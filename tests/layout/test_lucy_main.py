@@ -287,7 +287,8 @@ class MainPageTests(unittest.TestCase):
         with patch.object(app, "main_call", call):
             app.bottom_bar(False)
         bars = " ".join(a[-1] for a in calls if a[:3] == ("set-option", "-t", "main") and a[3].startswith("@bar_"))
-        for text in ("F2 Home", "F3 Connections", "F5 Lazy", "F6 Grid", "F7 Logs", "F8 Lucy Control", "F8 Ctl", "F9 Luke", "F1 Help"):
+        for text in ("F2 Home", "F3 Connections", "F5 Lazy", "F6 Grid", "F7 Logs", "F8 Lucy Control", "F8 Ctl", "F9 Luke", "F1 Help",
+                     "F10 Mind"):
             self.assertIn(" "+text+" ", bars)
         self.assertNotIn("F2 Dashboard", bars)
         self.assertNotIn("F6 Rail", bars)
