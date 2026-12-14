@@ -203,3 +203,35 @@ def test_events_retitle_the_ai_columns(db, runner, monkeypatch):
     monkeypatch.setattr(column, "retitle", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("tmux gone")))
     marks.subscribe(threading.Event(), subscribe=events({"id": 3, "topic": "plan.result"}), initial=False)   # never raises
     assert column.TITLE in inspect.getsource(cli)   # the border shows it over @lucy_title when set
+
+
+@pytest.mark.parametrize("label, home_is_login", [("io.lucytop.collector.test", True), (None, False), ("io.lucytop.collector.test", False)])
+def test_marks_fail_closed_off_the_live_socket(db, runner, monkeypatch, label, home_is_login):
+    """Without LUCYTOP_SOCKET, a copy under a non-default label or a scratch HOME never writes the default socket
+    (lucytop-main): no tmux call at all, for refresh and redraw."""
+    import pwd as _pwd
+    monkeypatch.delenv("LUCYTOP_SOCKET", raising=False)
+    if label:
+        monkeypatch.setenv("LUCYTOP_COLLECTOR_LABEL", label)
+    else:
+        monkeypatch.delenv("LUCYTOP_COLLECTOR_LABEL", raising=False)
+    login = os.path.expanduser("~") if home_is_login else "/nonexistent-login-home"
+    monkeypatch.setattr(marks.pwd, "getpwuid", lambda uid: type("P", (), {"pw_dir": login})())
+    assert marks.target_socket() is None
+    marks.refresh(db)
+    marks.refresh(db, changed_only=True)
+    marks.redraw()
+    assert runner == []
+
+
+def test_marks_follow_the_copy_socket_or_the_login_default(db, runner, monkeypatch):
+    """LUCYTOP_SOCKET always wins (even under a test label); the default socket only from the login HOME and label."""
+    import lucytop.core.config as lucy_config
+    monkeypatch.setenv("LUCYTOP_SOCKET", "lt-e2e-copy")
+    monkeypatch.setenv("LUCYTOP_COLLECTOR_LABEL", "io.lucytop.collector.test")
+    marks.refresh(db)
+    assert runner[-1][0][1:3] == ["-L", "lt-e2e-copy"]
+    monkeypatch.delenv("LUCYTOP_SOCKET")
+    monkeypatch.delenv("LUCYTOP_COLLECTOR_LABEL")
+    monkeypatch.setattr(marks.pwd, "getpwuid", lambda uid: type("P", (), {"pw_dir": os.path.expanduser("~")})())
+    assert marks.target_socket() == lucy_config.tmux_socket()

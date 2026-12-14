@@ -66,7 +66,20 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(plist["ProcessType"], "Background")
         self.assertEqual(plist["Nice"], 10)
         self.assertEqual(plist["EnvironmentVariables"]["HOME"], self.tmp.name)
-        self.assertEqual(set(plist["EnvironmentVariables"]) - {"HOME", "PATH"}, set())
+        self.assertEqual(set(plist["EnvironmentVariables"]) - {"HOME", "PATH", "LUCYTOP_SOCKET", "LUCYTOP_COLLECTOR_LABEL"}, set())
+        self.assertEqual(plist["EnvironmentVariables"]["LUCYTOP_COLLECTOR_LABEL"], "io.lucytop.test")
+
+    def test_service_env_carries_the_copy_isolation(self):
+        """A test-label copy's collector keeps its socket, label, HOME and data folder: never the live lucytop-main."""
+        with patch.dict(os.environ, LUCYTOP_SOCKET="lucytop-e2e-1", XDG_DATA_HOME="/tmp/scratch-xdg"):
+            env = plistlib.loads(service.launch_agent("io.lucytop.test", service.argv("service"), Path(self.tmp.name)/"c.log"))["EnvironmentVariables"]
+            unit = service.systemd_unit(service.argv("service"), Path(self.tmp.name)/"c.log")
+        self.assertEqual(env["LUCYTOP_SOCKET"], "lucytop-e2e-1")
+        self.assertEqual(env["LUCYTOP_COLLECTOR_LABEL"], "io.lucytop.test")
+        self.assertEqual(env["XDG_DATA_HOME"], "/tmp/scratch-xdg")
+        self.assertEqual(env["HOME"], self.tmp.name)
+        self.assertIn('Environment="LUCYTOP_SOCKET=lucytop-e2e-1"', unit)
+        self.assertIn('Environment="LUCYTOP_COLLECTOR_LABEL=io.lucytop.test"', unit)
 
     def test_install_remove_macos_calls(self):
         path = Path(self.tmp.name)/"Library/LaunchAgents/io.lucytop.test.plist"

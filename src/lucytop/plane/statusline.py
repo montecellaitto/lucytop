@@ -11,6 +11,8 @@ Who refreshes: subscribe() (a daemon thread in the Home view's process) on bus e
 bar redraws at once; the pause and action changes themselves (plane/pause.py, plane/actions.py); and the collector's
 beat (changed_only), because an action that comes to expire soon is a change of time, not an event. The subscriber
 also retitles the AI columns (ui/column.retitle) on the same events."""
+import os
+import pwd
 import subprocess
 import threading
 import time
@@ -68,6 +70,25 @@ def write(db, marks=None):
     return text
 
 
+def target_socket():
+    """The tmux socket the marks go to, or None (fail closed: no tmux call). LUCYTOP_SOCKET wins; without it the
+    default socket is the owner's live session, refused to a copy running under a non-default collector label or a
+    HOME that is not the login home (a scratch copy whose collector lost its socket must never write lucytop-main)."""
+    explicit = os.environ.get("LUCYTOP_SOCKET")
+    if explicit:
+        return explicit
+    label = os.environ.get("LUCYTOP_COLLECTOR_LABEL")
+    if label and label != str(lucy_config.get("collector.label")):
+        return None
+    try:
+        login = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        return None
+    if os.path.realpath(os.path.expanduser("~")) != os.path.realpath(login):
+        return None
+    return lucy_config.tmux_socket()
+
+
 _last = {}   # tmux socket -> the values it was last given (changed_only skips a call that would set the same)
 
 
@@ -84,7 +105,9 @@ def refresh(db=None, changed_only=False, file=None) -> None:
             marks = _values(db)
             text = write(db, marks)
         values = (*marks, text)
-        socket = lucy_config.tmux_socket()
+        socket = target_socket()
+        if socket is None:
+            return None
         if changed_only and _last.get(socket) == values:
             return None
         got = _run([lucy_config.tmux(), "-L", socket, "set-option", "-g", "@lucy_paused", values[0], ";",
@@ -112,7 +135,10 @@ def refresh_soon():
 def redraw():
     """`refresh-client -S` on every attached client (each call bounded by ui.marks_timeout); best-effort."""
     wait = float(lucy_config.get("ui.marks_timeout"))
-    base = [lucy_config.tmux(), "-L", lucy_config.tmux_socket()]
+    socket = target_socket()
+    if socket is None:
+        return None
+    base = [lucy_config.tmux(), "-L", socket]
     try:
         got = _run([*base, "list-clients", "-F", "#{client_name}"], capture_output=True, text=True,
                    stdin=subprocess.DEVNULL, timeout=wait)

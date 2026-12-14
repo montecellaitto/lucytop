@@ -1,6 +1,7 @@
 """Login service for the collector: a per-user LaunchAgent (macOS) or systemd user unit (Linux).
 
-Runs as the user, never root. Nothing secret is written: the definition holds the command, HOME and PATH."""
+Runs as the user, never root. Nothing secret is written: the definition holds the command, HOME and PATH, and the isolation a scratch copy was
+installed with (LUCYTOP_SOCKET, LUCYTOP_COLLECTOR_LABEL, XDG_DATA_HOME), so its collector never reaches the live session."""
 import os
 import plistlib
 import pwd
@@ -54,10 +55,18 @@ def set_disabled(flag):
         marker().unlink(missing_ok=True)
 
 
+ISOLATION = ("LUCYTOP_SOCKET", "LUCYTOP_COLLECTOR_LABEL", "XDG_DATA_HOME")   # carried into the service environment
+
+
 def _env():
     env = {"HOME": str(_home())}
     if os.environ.get("PATH"):  # taken from the installing shell so tmux and swiftc stay reachable
         env["PATH"] = os.environ["PATH"]
+    for name in ISOLATION:   # a test-label copy's collector keeps the copy's socket, label and data folder
+        if os.environ.get(name):
+            env[name] = os.environ[name]
+    if label() != str(lucy_config.get("collector.label")):
+        env["LUCYTOP_COLLECTOR_LABEL"] = label()
     return env
 
 
