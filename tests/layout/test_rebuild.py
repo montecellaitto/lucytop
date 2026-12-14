@@ -350,3 +350,20 @@ def test_mind_window_heals_missing_pane(server, monkeypatch):
     again = app.mind_window(select=False)
     assert [t.geometry(again[k])[0] for k in ("mind", "thoughts", "bus")] == sorted(t.geometry(again[k])[0] for k in again)
     assert again["thoughts"] == healed["thoughts"] and again["bus"] == healed["bus"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("width", [40, 60, 100])
+def test_column_and_lazy_headers_hold_at_the_top(server, monkeypatch, width):
+    """B4/B19: Lucy's column header and Lazy's one-line header are tmux border titles (pane-border-status top: fixed,
+    never scrolled by the pane's output), cut to the pane's width, always starting with the voice's (or Lazy's) name."""
+    import lucytop.ui.column as lucy_column
+    t = server
+    monkeypatch.setattr(app.shutil, "get_terminal_size", lambda *a: os.terminal_size((width, 30)))
+    attach(t)
+    assert t("show-options", "-gv", "pane-border-status") == "top"
+    lucy, lazy = t.opt("C"), t.opt("B")
+    t("set-option", "-p", "-t", lucy, lucy_column.TITLE, "Lucy · acts (F4) ─ Luke busy ●")
+    for pane, name in ((lucy, "Lucy"), (lazy, "Lazy")):
+        shown = t.fmt(pane, t("show-options", "-gv", "pane-border-format")).strip()
+        assert shown.startswith(name) and len(shown) <= int(t.fmt(pane, "#{pane_width}")), (pane, shown)
