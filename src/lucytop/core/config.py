@@ -27,6 +27,8 @@ DENIED = ("lucytop.yaml:paths.*", "lucytop.yaml:claude.*", "lucytop.yaml:collect
           "lucytop.yaml:ui.panels.*", "lucytop.yaml:ui.groups.*", "lucytop.yaml:panes.*",
           # LLM profiles: what a profile is for, what it needs from a provider and how long it may run stay fixed.
           "lucytop.yaml:llm.profiles.*.role", "lucytop.yaml:llm.profiles.*.needs", "lucytop.yaml:llm.profiles.*.timeout",
+          # what the installer downloads for the knowledge library (URLs) and the sha256 each file must match.
+          "lucytop.yaml:knowledge.models.*",
           # data tables: what feeds a safety or privacy judgement stays in the repo file.
           "data/lazy_route.yaml:careful", "data/lazy_route.yaml:careful.*",          # destructive commands (second opinion)
           "data/connections.yaml:telemetry", "data/connections.yaml:telemetry.*",    # what is flagged as telemetry

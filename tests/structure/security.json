@@ -118,6 +118,7 @@
   "lucytop.yaml:llm.profiles.*.role",
   "lucytop.yaml:llm.profiles.*.needs",
   "lucytop.yaml:llm.profiles.*.timeout",
+  "lucytop.yaml:knowledge.models.*",
   "data/lazy_route.yaml:careful",
   "data/lazy_route.yaml:careful.*",
   "data/connections.yaml:telemetry",

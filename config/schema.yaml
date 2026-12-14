@@ -1,6 +1,6 @@
 # Which settings the owner may change from the dashboard or Lucy Claude (personal overrides in <data folder>/settings.yaml).
 # Only keys listed here are editable. Not listed (repo file only): install.bin_dir, install.commands, install.modules and
-# install.toolchain.* (where links go, what they point at, what is downloaded). Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
+# install.toolchain.* and knowledge.models.* (where links go, what they point at, what is downloaded; knowledge.models.* is also denied in code). Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
 # timeouts, Lucy Claude name/banner/runbook), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
 # ui.panels, ui.groups, panes.*, llm.profiles.*.role|needs|timeout; in data/: lazy_route careful (destructive commands), connections telemetry, sharing_ports,
 # sensors and tailscale_app (privacy/safety judgements and a program path). Tools, MCP command, Claude flags, CHECKS and redaction live in code.
@@ -96,6 +96,9 @@
 "lucytop.yaml:knowledge.max_file_kb": {"type": "int", "min": 1, "max": 16384, "desc": "Files larger than this many KB are never read by the knowledge indexers (listed only)", "apply": "live"}
 "lucytop.yaml:knowledge.tool_timeout": {"type": "int", "min": 1, "max": 600, "desc": "Most seconds one knowledge indexer tool call (man, mandoc, mdfind, mdls, brew, git) may run", "apply": "live"}
 "lucytop.yaml:knowledge.tool_output_kb": {"type": "int", "min": 64, "max": 1048576, "desc": "KB of one knowledge indexer tool's output kept; the tool is stopped there", "apply": "live"}
+"lucytop.yaml:knowledge.threads": {"type": "int", "min": 1, "max": 16, "desc": "Intra-op threads the embedding model uses (one ONNX session, in the librarian only)", "apply": "restart"}
+"lucytop.yaml:knowledge.max_tokens": {"type": "int", "min": 16, "max": 512, "desc": "Tokens of one text the embedder reads; the rest is cut off", "apply": "restart"}
+"lucytop.yaml:knowledge.idle_unload_s": {"type": "int", "min": 30, "max": 86400, "desc": "Seconds without an embedding before the model is unloaded (loaded again on the next use)", "apply": "live"}
 "lucytop.yaml:ui.order": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "length": 7, "desc": "Order of the seven dashboard panels (each index 0-6 once)", "apply": "restart"}
 "lucytop.yaml:ui.rail": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "max_length": 7, "desc": "Panel indexes shown in the rail", "apply": "restart"}
 "lucytop.yaml:ui.center": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "max_length": 7, "desc": "Panel indexes shown in the center", "apply": "restart"}
@@ -132,8 +135,8 @@
 "lucytop.yaml:install.offer_linger": {"type": "bool", "desc": "Linux: print the loginctl enable-linger line (never run) so the collector runs while logged out", "apply": "restart"}
 "lucytop.yaml:install.min_columns": {"type": "int", "min": 20, "max": 1000, "desc": "Terminal columns the installer's preflight asks for", "apply": "restart"}
 "lucytop.yaml:install.min_rows": {"type": "int", "min": 10, "max": 1000, "desc": "Terminal rows the installer's preflight asks for", "apply": "restart"}
-"lucytop.yaml:install.download_connect_timeout": {"type": "int", "min": 1, "max": 300, "desc": "Seconds install.sh allows curl to connect for the micromamba download", "apply": "restart"}
-"lucytop.yaml:install.download_timeout": {"type": "int", "min": 10, "max": 7200, "desc": "Seconds install.sh allows for the whole micromamba download", "apply": "restart"}
+"lucytop.yaml:install.download_connect_timeout": {"type": "int", "min": 1, "max": 300, "desc": "Seconds curl may take to connect for the micromamba (install.sh) and knowledge model downloads", "apply": "restart"}
+"lucytop.yaml:install.download_timeout": {"type": "int", "min": 10, "max": 7200, "desc": "Seconds allowed for one whole download (micromamba, or one knowledge model file)", "apply": "restart"}
 "lucytop.yaml:install.providers.timeout": {"type": "float", "min": 0.1, "max": 10, "desc": "Seconds for each read-only LLM provider probe (one GET, no prompt, no credentials)", "apply": "restart"}
 "lucytop.yaml:install.providers.total_seconds": {"type": "float", "min": 0.5, "max": 60, "desc": "Seconds for all LLM provider probes together", "apply": "restart"}
 "data/connections.yaml:groups": {"type": "strlist", "max_length": 100, "desc": "Display order of Connections groups (others follow)", "apply": "restart"}

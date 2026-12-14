@@ -989,5 +989,18 @@
   "path_text",
   "read",
   "run"
+ ],
+ "lucy_embed.py": [
+  "Embedder",
+  "FILES",
+  "MAX_FILE",
+  "MiniLM",
+  "folder",
+  "idle_check",
+  "last_used",
+  "load",
+  "pins",
+  "reason",
+  "unload"
  ]
 }

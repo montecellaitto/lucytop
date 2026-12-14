@@ -215,6 +215,11 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   max_file_kb: 1024           # files larger than this many KB are never read (listed only)
   tool_timeout: 30            # seconds at most for one indexer tool call (man, mandoc, mdfind, mdls, brew, git); a caller may ask for less
   tool_output_kb: 4096        # KB of one tool's output kept; the tool is stopped there
+  threads: 2                  # intra-op threads for the embedding model (one ONNX session, in the librarian only)
+  max_tokens: 256             # tokens of one text the embedder reads; the rest is cut off
+  idle_unload_s: 600          # seconds without an embedding before the model is unloaded (it loads again on the next use)
+  models:                     # repo-only (denied in code): the embedding model files and the sha256 each must match; downloaded only by the installer after a yes, into <data folder>/models/<name>/; an empty pin = never downloaded (keyword-only)
+    minilm: {url_model: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/onnx/model.onnx", url_tokenizer: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/tokenizer.json", sha256_model: "", sha256_tokenizer: ""}
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at
@@ -229,8 +234,8 @@ install:                      # lucytop.py --install | --upgrade | --uninstall a
   offer_linger: true          # Linux: print the `loginctl enable-linger` line (never run) so the collector runs while logged out
   min_columns: 100            # terminal columns the preflight asks for
   min_rows: 30                # terminal rows the preflight asks for
-  download_connect_timeout: 20 # seconds install.sh allows curl to connect for the micromamba download
-  download_timeout: 300       # seconds install.sh allows for the whole micromamba download
+  download_connect_timeout: 20 # seconds curl may take to connect for the micromamba (install.sh) and knowledge model downloads
+  download_timeout: 300       # seconds allowed for one whole download (micromamba, or one knowledge model file)
   toolchain:                  # the user-space toolchain (no root): pinned micromamba, then pinned python and tmux from conda-forge into <data folder>/tools/env
     version: "2.10.0-0"       # micromamba release; change it together with sha256 below
     url: "https://github.com/mamba-org/micromamba-releases/releases/download/{version}/micromamba-{platform}"   # HTTPS only
