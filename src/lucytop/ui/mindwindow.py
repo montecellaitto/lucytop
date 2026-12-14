@@ -493,9 +493,19 @@ def said_line(group, w=200):
                + (f" × {n}" if n > 1 else ""), w)
 
 
+def chat_source(e):
+    """Who an event speaks as in the Bus chat: ui.mind_chat.topic_speakers' first topic pattern that matches (the
+    librarian's summary lines speak as the Collector), else its publisher."""
+    topic = str(e.get("topic") or "")
+    for pattern, who in (lucy_config.get("ui.mind_chat.topic_speakers") or {}).items():
+        if fnmatch.fnmatchcase(topic, str(pattern)):
+            return str(who)
+    return e.get("source")
+
+
 class BusFeed(Feed):
     kind = "bus"
-    verbs = ("open", "raw", "all", "find", "hold", "back", "zoom", "window", "close")
+    verbs = ("open", "all", "find", "hold", "back", "zoom", "window", "close")   # raw (t) still works, off the footer: debugging only
     labels = {"open": "JSON", "raw": "raw", "all": "all", "find": "topic", "window": "⧉ pop out"}
     rows = True
 
@@ -552,17 +562,19 @@ class BusFeed(Feed):
         return f"topic filter: {self.pattern}"
 
     def visible(self):
-        """The events shown: the topic filter, and bus.default_filter's kinds unless * shows all."""
+        """The events shown: the topic filter, and bus.default_filter's kinds unless * shows all; the chat never shows
+        bus.chat_hidden's kinds (the collector's raw events: the librarian's summary lines speak for them), raw does."""
         pats, kinds = patterns_of(self.pattern), None if self.all else set(self.kinds())
+        hidden = set() if self.raw else {str(k) for k in bus_setting("chat_hidden") or ()}
         return [e for e in self.shown() if any(fnmatch.fnmatchcase(str(e.get("topic")), p) for p in pats)
-                and (kinds is None or (e.get("kind") or kind_of(e)[0]) in kinds)]
+                and (kinds is None or (e.get("kind") or kind_of(e)[0]) in kinds) and (e.get("kind") or kind_of(e)[0]) not in hidden]
 
     def groups(self):
         """The visible events with repeats collapsed: an event saying what one of the last bus.collapse_window lines
         says joins it (× n), and that line moves down to the newest: [{id: the newest one's id, e: it, n}]."""
         # worked out once per change, never per frame (owner beta B35: re-reading every kind each frame froze the pane)
         stamp = (self.version, self.held is None, self.all, self.raw, self.pattern, tuple(self.kinds()),
-                 bus_setting("collapse_window"))
+                 bus_setting("collapse_window"), tuple(bus_setting("chat_hidden") or ()))
         cached = getattr(self, "_groups", None)
         if cached is not None and cached[0] == stamp:
             return cached[1]
@@ -645,14 +657,14 @@ class BusFeed(Feed):
         if not rows:
             if self.pattern != "*":
                 return [(f"no events match {self.pattern} yet", "dim")]
-            return [("no events yet" if self.all else "nothing yet beyond routine readings · * shows every event", "dim")]
+            return [("no events yet" if self.all else "nothing yet beyond routine readings · * shows every kind", "dim")]
         if self.raw:   # as before B13: time, topic, source, short payload; every event the filters let through, unfolded
             return [(event_line(g["e"], w), "select" if g["id"] == self.sel else "norm") for g in rows]
         import lucytop.knowledge.monologue as lucy_monologue
         out, last = [], None
         for g in rows:   # the chat: who published it (ui.mind_chat.speakers), grouped; an Error stays red
             e = g["e"]
-            name, style = lucy_monologue.speaker(e.get("source"))
+            name, style = lucy_monologue.speaker(chat_source(e))
             out.append((lucy_monologue.chat_line("" if name == last else name, e.get("at"), e.get("said") or e.get("topic", ""), g["n"], w),
                         "select" if g["id"] == self.sel else ("red" if e.get("kind") == "error" else style)))
             last = name
@@ -675,7 +687,7 @@ class BusFeed(Feed):
 
 class ThoughtsFeed(Feed):
     kind = "thoughts"
-    patterns = ("mind.*", "focus.*", "dream.*", "memory.*", "episode.ended")
+    patterns = ("mind.*", "focus.*", "stream.*", "dream.*", "memory.*", "episode.ended")
     verbs = ("raw", "find", "hold", "zoom", "window", "close")
     labels = {"raw": "raw", "find": "voice", "window": "⧉ pop out"}
 
@@ -1409,16 +1421,19 @@ def view(screen, read_key, feed, stop=None, subscribe=None):
     threading.Thread(target=run, args=(feed, stop, subscribe), name=f"lucytop-mind-{feed.kind}", daemon=True).start()
     styles = lucy_control.palette()
     import lucytop.ui.console as lucy_console
+    import lucytop.plane.freeze as lucy_freeze
     lucy_console._mouse(True)
     try:
         while True:
-            lucy_control.draw(screen, feed, styles)
+            with lucy_freeze.watch(f"mind:{feed.kind}", "draw"):   # the freeze log (B-16): measured and recorded only
+                lucy_control.draw(screen, feed, styles)
             lucy_console.dump_clicks(feed, feed.kind)
             try:
                 key = read_key(screen)
             except curses.error:
                 continue
-            feed.key(key)
+            with lucy_freeze.watch(f"mind:{feed.kind}", "key"):
+                feed.key(key)
     finally:
         lucy_console._mouse(False)
         stop.set()

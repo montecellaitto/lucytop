@@ -123,6 +123,19 @@ work. The status line shows `⏸ PAUSED`. Press F12 again to resume.
 
 The collector keeps reading your machine, and Lazy, Lucy and Luke keep working when you talk to them.
 
+Pausing is quick: background model calls are cancelled, approved actions stopped and handoffs held within 2 seconds.
+
+#### The beta soak: a daily audit and the cost per day
+
+Before the beta ends, LucyTop runs three days without changes while you check it once a day. Both commands only read:
+
+- `lucytop --audit` prints PASS or FAIL for each check, with the evidence: every change that was applied has a
+  decision behind it (or is one of your own edits, an explicit memory or an automatic memory), no screen froze for more
+  than 5 seconds (`ui.freeze_ms`), and the databases pass SQLite's integrity check. Checks for the Stacks say NOT BUILT
+  until the Stacks exist. A FAIL sets a non-zero exit code.
+- `lucytop --tokens --days 3` shows the tokens spent each day by background tasks, Lucy and Luke, and whether each
+  number was measured or estimated.
+
 #### Knowledge and memories
 
 The **librarian** is a background process that builds a **library** of what's on your machine: manual pages, app
@@ -2771,6 +2784,8 @@ built 14 sections; core 5 812 characters (~1 453 tokens)
 | `--bus tail [PATTERN …]` | live events until Ctrl-C (`'*'`, `'state.changed.*'`, `'action.*'` …) |
 | `--pause status` | paused or not, since when and by whom |
 | `--pause on` / `off` / `toggle` | pause or resume background AI work (same as F12) |
+| `--audit [--since S]` | the beta soak's daily read-only audit: PASS, FAIL or NOT BUILT per check with evidence; exit 1 on any FAIL |
+| `--tokens [--days N]` | tokens per day by source (background tasks, Lucy, Luke), measured or estimated; read-only |
 
 ```text
 example output (--bus tail 'action.*')

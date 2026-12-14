@@ -836,6 +836,7 @@ def text(con, h, w):
 def view(screen, read_key, con=None, back=None):
     """The console pane loop: tick, draw, one key. back() runs on Esc/q with nothing to close; con is injectable."""
     import lucytop.ui.control as lucy_control
+    import lucytop.plane.freeze as lucy_freeze
     try:
         curses.curs_set(0)
     except curses.error:
@@ -846,14 +847,18 @@ def view(screen, read_key, con=None, back=None):
     mouse = _mouse(True)   # B7: clicks reach this view only once it asks tmux for mouse reports
     try:
         while True:
-            con.tick()
-            lucy_control.draw(screen, con, styles)
+            with lucy_freeze.watch("console", "tick"):   # the freeze log (B-16): measured and recorded only
+                con.tick()
+            with lucy_freeze.watch("console", "draw"):
+                lucy_control.draw(screen, con, styles)
             dump_clicks(con, "console")
             try:
                 key = read_key(screen)
             except curses.error:
                 continue
-            if con.key(key) == "back" and back:
+            with lucy_freeze.watch("console", "key"):
+                verb = con.key(key)
+            if verb == "back" and back:
                 try:
                     back()
                 except Exception:

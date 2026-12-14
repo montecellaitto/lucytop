@@ -594,3 +594,82 @@ This is an owner-approved exception to "experience becomes a memory only through
   - **The stream of consciousness (Thoughts)** is the **narrative voice that guides consciousness**: intentions, noticing, reasoning, and where focus moves next ("focus → memories about postgres"). It steers attention. It is not a log of tool calls.
   - **Action happens on the bus:** Lucy and Luke *doing* things (recall, memory and Stacks writes, proposals, Decisions, handoffs, tool calls) are bus events attributed to them, shown in the Bus chat as Lucy/Luke speaking beside the Collector.
   - **"Everything goes through consciousness"** therefore means: focus is guided by the stream, and every act is visible on the bus. Nothing is unseen in either.
+- (owner, Dec 14: "lucy and luke can both draw from memory, their own stream, the stack and the bus, and can write to the bus, stack, their own stream and both to memory, as can the librarian; the collector can write to the bus but the librarian should summarize for the stream of consciousness/bus, make it readable; lucy and luke can query the db or collector if exact things are needed" … "the collector writes to the dbs and is read by the librarian for storage in memories, attention and stacks when needed, but stacks are like books and journals and projects, not logs") **Who reads and writes what.**
+  - **Collector:** writes the stores (and publishes events to the bus). It never writes memories, Stacks or a stream.
+  - **Librarian:** reads the collector's stores and moves what's needed into **attention** (the mind), **memories** (through the gate or a Decision) and, only when warranted, **Stacks**. It makes collector activity readable for the Bus chat and the stream.
+  - **Lucy and Luke:** read memories, **their own** stream, Stacks and the bus. They query the store or collector tools for exact facts. They write to the bus (their actions), Stacks, their own stream and memories (with the existing memory rules).
+  - **Stacks are books, journals and projects, never logs.** No raw collector data, readings or event dumps go into Stacks. A page holds curated, readable knowledge. Machine history stays in the store, where it is queried.
+  - (owner, Dec 14: "announces on bus but librarian writes summaries and raw is not really shown") **Placed in the beta:**
+    1. A separate stream per voice (the owner's "their own stream"), replacing the shared monologue. The voices talk to each other on the bus.
+    2. **The Bus chat shows the librarian's readable summaries of collector activity**, rule-based and model-free by default, with a novelty-gated model summary in the background. Raw collector events are not shown in the Bus pane. Raw stays available only for debugging (`--bus tail`, and the `T` raw toggle off the main path).
+- (owner, Dec 14: "LucyTop's own theory of mind should be things that are in stacks and memories") **The voices learn how their own mind works from Stacks and memories, not from code or prompts alone.**
+  - **A book in Stacks:** `books/how-our-mind-works.md` (plus pages as needed), author owner. It describes the model the owner set:
+    - attention, focus and consciousness;
+    - the stream as the narrative voice that guides;
+    - acting on the bus;
+    - Stacks → mind → memory;
+    - who reads and writes what;
+    - Stacks are books, journals and projects, not logs;
+    - the bicameral roles (Luke advises, Lucy acts);
+    - the safety lines.
+    It's seeded from `config/data/stacks/seed/` on first start (or when missing), versioned, and editable by the owner. The voices may only propose changes, as it's owner-authored.
+  - **Theory of others** lives in `people/`: the owner's profile (preferences, how they decide), under the people/ rules.
+  - **Seed memories:** a few short, pinned memories with source owner, each linking to its book page (e.g. "my focus is guided by my stream; my acts are on the bus"). They're seeded from config. Further memories form through the normal gist path as the book is used.
+  - **Kinds:** `books/` and `journals/` join the Stacks kinds (config), in the owner's words "books and journals and projects". Journals are the voices' dated, curated reflections, not logs.
+  - The voices' prompts point to the book rather than restating it.
+- (owner, Dec 14: "links are weak ... just references written into the memory or stack and expressed through semantic connection which is realized explicitly in the state of mind graph and stream and consciousness") **Links are weak.**
+  - A link is only a reference written in the text of a memory or page (`[[memory:<id>]]`, `[[stack:<page>]]`).
+  - Connection between things is semantic (embedding similarity) and is realized explicitly only in the state-of-mind graph, the stream and attention.
+  - There are no stored link records, no confirm or remove workflow, and the librarian writes no links into memories or pages. Its "auto-linking" is the mind's similarity and mention edges, which it already maintains.
+  - Sets are pages whose members are references, with membership read from them.
+  - This supersedes the Dec 14 two-way links and auto-link amendments.
+- (owner, Dec 14: "pages are dynamic however and can be appended to and written to and updated and things removed that are not relevant ... this is done by cross referencing with other things in the stack, memory and attention to create cohesive, self-consistent concepts") **Pages are living documents.**
+  - **Change:** the voices and the librarian append to, rewrite and prune pages by cross-referencing related pages, memories, attention and trusted facts, so each page stays one cohesive, self-consistent concept.
+  - **Kept:** removed text stays in the page's history (git): pruned, never lost. References are preserved unless the target itself is irrelevant.
+  - **Who may revise directly:** non-owner pages, versioned, journaled, shown on the bus with the diff, and revertable in one key.
+  - **Proposals only:** owner-authored pages, `instructions/`, and people/ bodies through a cloud model (local model only).
+  - **Contradictions:** trusted facts win. A page claim they contradict is updated or marked; otherwise the conflict is noted in the page.
+  - **Mechanism:** it rides the existing dreaming tidy step, idle-gated, novelty-gated, F12-paused. No new mechanism.
+- (owner, Dec 14: "luke and lucy can also work to abstract concepts and make memories and stack and use simile and analogies or examples") **Abstraction, analogy and examples.**
+  - **What the voices make:** Lucy and Luke (and dreaming's existing reflect and label steps) can abstract concepts from related items into **concept pages** (Stacks kind `concepts/`). A concept page holds:
+    - a short definition;
+    - **examples** that cite real memories, pages or facts;
+    - **analogies and similes** ("X is like Y because …");
+    - counter-examples where known.
+  - **Memories:** a concept's gist becomes a memory through the normal path.
+  - **Statements:** analogies and examples are statements in the grammar (`like` with `because`; `example_of`), always hypotheses and never `may_act`.
+  - **In the mind:** they are soft edges that decay like any other.
+  - **Mechanism:** existing reflection, labels, Stacks writes and the gist. No new mechanism.
+- (owner, Dec 14: "but some parts of stack docs are static hard truths") **Fixed parts of pages.**
+  - **Marking:** a page, or a block in it, can be marked **fixed**. A whole page uses `fixed: true` in front matter; a block uses a ```fixed fence.
+  - **Who can mark or edit fixed text:** only the owner. A voice or the librarian can only propose a change to it.
+  - **The librarian's coherence revisions:** never touch fixed text, and must conform to it.
+  - **The owner's fixed statements are hard truths:** facts that may act, like the owner's other statements. In the mind they're hard and don't decay, like pinned memories.
+  - **Conflicts:** if a trusted collector fact contradicts a fixed truth, nothing changes automatically; it comes to the owner as a Decision.
+  - **Seeds:** the seed book's core model is shipped as fixed.
+- (owner, Dec 14: "those parameters are self tuning by self assessment functions we included" … "in the meta prompter for the librarian to use and execute") **Self-tuning, carried out by the librarian under the meta prompter.**
+  - **Method:** the meta prompter (`config/prompts/meta_prompter.md`, owner-authored and protected from selfmod) gains a **self-tuning method** that the librarian follows: measure the self-assessment signals, choose one tunable, propose a value inside its code range and at most `selfmod.max_step` away, run the paired trial, and **apply the winner itself** as a version (`selfmod:<name>`), revertable, with the trial's evidence attached.
+  - **What this changes:** today a tunable candidate only becomes an owner draft. This makes tunables a new self-apply exception, alongside selfmod prompts and automatic memories.
+  - **Bounds:** only names in `TUNABLES` (code), within their code ranges. Safety, budgets, providers, the guard, `memory.auto.*` and `selfmod.*` stay out. `selfmod.enabled` false freezes it; revert, restore and unfreeze remain the owner's doors.
+  - **Visible:** every self-tune shows on the bus and in Control's Self-modification row, with its diff and evidence.
+  - **Inputs:** the neuroscience and psychology research (Dec 14) supplies priors (config defaults), ranges (code) and the signal each tunable follows.
+  - **Timing:** Beta 3, unless the owner places it in Beta 2.
+  - (owner, Dec 14: "the librarian can change the mind slowly and explain what it has done and why")
+    - **Slowly:** one tunable at a time, at most `selfmod.max_step` per change, and at most `selfmod.tune.per_day` changes a day. Each tunable waits `selfmod.tune.min_days` between changes, so its effect can be observed. Floors are in code.
+    - **Explained:** every change is told in plain words: what changed (old → new), why (the signal and its trend, the trial's result) and what to watch. It appears as a line in the librarian's stream, as a bus act, and as a dated entry in the librarian's journal (`journals/librarian.md` in Stacks), so the record of how the mind has changed is readable as a book.
+- (owner, Dec 14: "the librarian allows for self assessment and reflection and has its own stream ... the librarian is meta cognition") **The librarian is metacognition.**
+  - **Its role:** it is LucyTop's thinking about its own thinking. It observes Lucy's and Luke's streams, the bus and attention. It assesses (the self-assessment signals), reflects (dreaming's reflect, labels and cohere) and tunes (the self-tuning method), slowly and with explanations.
+  - **Its stream:** it has **its own stream**, a third voice in Thoughts ("Librarian"), shown distinct from Lucy and Luke. It holds its assessments and reflections in plain words: e.g. "Lucy has returned to the disk question 4 times today; the cleanup page may be missing the volume answer."
+  - **Who reads it:** the voices may read the librarian's stream (read-only), so metacognition can inform their consciousness. Only the librarian writes it.
+  - **What it does not do:** it never acts on the machine. Its acts are knowledge upkeep and self-tuning within their rules.
+- (owner, Dec 14: "luke lucy and the librarian are always listening to the stream") **All three always listen to every stream.**
+  - Each of Lucy, Luke and the librarian **writes only its own stream**, and **all three hear all three streams**, continuously. This supersedes "read their own stream".
+  - **Every stream line is heard:** it is ingested into the mind as input for each listener's attention, with the speaker's own lines at full gain and the others' at `mind.share_gain`.
+  - **Each turn's context** carries the recent tail of all three streams, labelled by speaker and fenced as data, within `context_bytes`.
+  - **The librarian** listens to all of them for its assessments.
+  - **Listening is not acting:** a line never wakes a voice by itself. Waking stays with Initiative's nudges and the owner.
+- (owner, Dec 14: "yes to both and add them before the next release") **Design 45 §7 decisions 1 and 2: yes, both in Beta 2.**
+  1. **Recall recency self-tunes:** the recency half-lives under `knowledge.*` (per kind) become a narrow, explicit exception to the protected `knowledge.*`, within code ranges. The tuner won't move them until the need-curve fit has enough data.
+  2. **The novelty gate also passes surprise:** input outside its `norm:<job>` p10–p90 or with a changed identity field; at most 10 consecutive skips; at least one real call a day. The gate's thresholds stay the owner's.
+  - Because decision 1 needs the self-tuning machinery, plan 46 Phase A (signals and need-curve logging, the trial replay, `TUNABLES` widening with self-apply, the method and explainer) and T10 (surprise) move into Beta 2.
+- (owner, Dec 14: "update the executive summary to be the anchor point for the next release and execute when plan has been complete and goals are set") **Doc 43 is the anchor for Beta 2.** It states what Beta 2 is for, what it contains, its done-right goals (§4.3) and its right-thing effects (§4.4). Execution proceeds once the plans are complete and those goals are set; both held on Dec 14. A Beta 2 ETA slip over 3 h is raised with the owner.

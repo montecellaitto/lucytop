@@ -45,7 +45,7 @@ HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit
        "files":"↑↓ file · Enter view · e edit the whole file · F keys · q back",
        "services":"↑↓ row · o on/off (Collector, Claude Code access, Journal, Task runner, a task, Pause, Librarian) · g run task now / re-index · Enter view Journal / Event bus / AI / Models·GPU / Librarian / Mind / Thoughts · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
        "ai":"↑↓ profile · Enter context preview · = model · q back",
-       "models":"↑↓ server or model · g load · s unload · o start/stop server (a Decision or a command for Lazy) · q back",
+       "models":"↑↓ server or model · ! load · s unload · o start/stop server (a Decision or a command for Lazy) · q back",
        "prompts":"↑↓ prompt or spec · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
        "versions":"↑↓ version · Enter view · r restore · q back",
        "meta":"↑↓ item · Enter detail in leaf · a approve · x reject · e edit draft · ? ask Lucy · q back"}
@@ -207,7 +207,7 @@ def settings_lines(entries,width,filter="",selected=0):
     out=[]
     for i,e in enumerate(rows):
         mark="▶ " if i==selected else "  "
-        tail=(f"  [restart] {run_key()}" if i==selected else "  [restart]") if e.get("apply")=="restart" else ""   # g restarts it (B37)
+        tail=(f"  [restart] {run_key()}" if i==selected else "  [restart]") if e.get("apply")=="restart" else ""   # ! restarts it (B37)
         if not e["editable"]:
             head=f"{e['path']}  🔒 {setting_value(e,e['default'])}"+(f"  {lock_reason(e['key'])}" if i==selected else "")
             tail=""
@@ -1360,7 +1360,7 @@ class Control:
             else:
                 self.work(lambda:_reindex(name),self._finished(),f"asking the librarian to re-check {name or 'every indexer'}…")
         elif key=="g":
-            self.message=("g runs a task now or re-indexes: select a task, the Librarian or an indexer row",False)
+            self.message=("! runs a task now or re-indexes: select a task, the Librarian or an indexer row",False)
         elif key=="o" and here=="librarian":
             got=self.extra.get("knowledge")
             if got is None or "error" in got:
@@ -1431,7 +1431,7 @@ class Control:
         return models_items(self.extra.get("models"))
 
     def on_models(self,key):
-        """The Models·GPU view: ↑↓ server or model; g loads and s unloads the selected model now (as the owner: a load
+        """The Models·GPU view: ↑↓ server or model; ! loads and s unloads the selected model now (as the owner: a load
         that would leave too little memory becomes a Decision); o starts a stopped server (a command typed into Lazy for
         your Enter) or stops a running one (a Decision, or a command), after a ⚠ confirmation; q back. On the pool."""
         items=self.models_items()

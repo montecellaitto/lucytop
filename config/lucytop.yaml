@@ -79,6 +79,7 @@ llm:
   usage_days: 30             # llm_calls rows kept (store retention)
   plugins: []               # agent-CLI plugin ids to load (llm/plugins.py); none ship in plan 20
   canary_seconds: 86400      # a CLI plugin's no-tools canary verdict is trusted this long (and while its --version holds)
+  token_estimate: 4          # characters per token for --tokens' estimates: a call whose provider reported no token counts (llm_calls bytes), and Lucy/Luke turns whose transcript usage could not be read (journal text)
 actions:                     # the action lifecycle (actions table): everything that waits on the owner's approval
   ttl_seconds: 3600          # a proposed action not decided within this many seconds expires (a proposer may pass its own)
   soon_seconds: 600          # a proposed action expiring within this many seconds counts as expiring soon
@@ -138,7 +139,7 @@ log_summary:                 # log summaries: the collector (scope all/service) 
   level: default             # the unified log level the publisher streams (log stream --level: default, info or debug)
   nice: 10                   # nice value the publisher's log stream runs at (0: normal priority)
   history_runs: 20           # newest summaries the Logs zoom loads as its history when it opens
-  note: true                 # each new summary is noted to the thought stream (a shared monologue entry, journal source task)
+  note: true                 # each new summary is noted to Lucy's own stream (journal source task, shown as from the task)
 intervals:
   default_refresh: 2
   jobs:
@@ -168,6 +169,7 @@ intervals:
     projects: 300
     explorer_index: 5
 ui:
+  freeze_ms: 5000            # the freeze log (design 43a B-16, plane/freeze.py): a view frame, tick or key handling (Home, its modal views, the console, the Mind panes) longer than this many ms writes one journal row (dashboard, error) and one ui.freeze event naming the view and phase; measured only, nothing changes in the view
   layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667, ai_share: 0.36, ai_min: 24, grid_min: 60, lazy_rows: 9, lazy_rows_share: 0.4, grid_min_rows: 12, lazy_min_rows: 6}   # ai_share: the AI column (Lucy/Luke, F4/F9), at most 100 columns; narrow windows: the column gives way first (down to ai_min) so the grid keeps grid_min columns; Lazy (under the grid) is one compact pane of lazy_rows rows that grows to lazy_rows_share of the height while it answers, asks or a draft waits for review, then shrinks back (with ui.lazy.companions on it always takes lazy_rows_share); it gives way next (down to lazy_min_rows) so the grid keeps grid_min_rows; rail_min, lazy_share and logs_share sized the layout before plan 36 and are unused
   control: {refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5, terminal: "", leaf_share: 0.45}   # Lucy Control (main:Control, F8): the console (ui/console.py, sections 0-8) over the leaf pane, with the AI column on the right (ui.layout.ai_share); refresh_seconds: how often a section re-reads the store and checks for draft, action and settings changes; service_seconds: how often the Running section asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: the editor the leaf pane edits with when leaf is absent ($EDITOR wins) (nano|vim|code|subl|emacs); edit_watch: seconds between checks of the copy being edited in the leaf pane; terminal: the app `w` opens a new window in (empty: the terminal this session runs in, from $__CFBundleIdentifier / $TERM_PROGRAM; Linux: x-terminal-emulator); leaf_share: the leaf pane's share of Lucy Control's height, under the console
   lazy:                       # Lazy Terminal under the grid (F5; owner beta B19): one compact pane, its one-line header on the pane border
@@ -220,8 +222,9 @@ ui:
     view: chat                # the Thoughts and Bus panes' first view: chat or raw
     name_width: 10            # columns for the speaker's name
     default_speaker: Tasks    # who an unknown source (a task's name) speaks as
-    speakers: {lucy: Lucy, lucy-claude: Lucy, luke: Luke, collector: Collector, summary: Collector, librarian: Librarian, dreaming: Librarian, narrator: Librarian, lucytop: Librarian, task: Tasks, control: You, owner: You, lazy: Lazy}   # a source (a voice, a publisher, an edge's author) -> the speaker
-    styles: {Lucy: green, Luke: yellow, Collector: grey, Librarian: dim, Tasks: norm, You: head, Lazy: norm}   # a speaker's colour (norm, dim, green, yellow, red, grey, head); an error line stays red
+    speakers: {lucy: Lucy, lucy-claude: Lucy, luke: Luke, before: Shared, collector: Collector, summary: Collector, librarian: Librarian, dreaming: Librarian, narrator: Librarian, lucytop: Librarian, task: Tasks, control: You, owner: You, lazy: Lazy}   # a source (a voice, a publisher, an edge's author) -> the speaker
+    styles: {Lucy: green, Luke: yellow, Collector: grey, Librarian: dim, Tasks: norm, You: head, Lazy: norm, Shared: dim}   # a speaker's colour (norm, dim, green, yellow, red, grey, head); an error line stays red
+    topic_speakers: {"librarian.summary*": collector}   # a topic (fnmatch) -> the source it speaks as in the Bus chat, whoever published it (the librarian's summary lines are the Collector's activity); before: the old shared monologue's entries with no known writer ("shared (before streams)")
   mind_window: {mind_share: 0.34, thoughts_share: 0.33, bus_backlog: 50, bus_keep: 2000, thoughts_keep: 2000, lock_wait: 15, render_seconds: 5, esc_ms: 25}   # the Mind window (main:Mind, ui/mindwindow.py; F10, Knowledge's Mind window row, --mind-window): mind, thoughts and bus side by side; mind_share/thoughts_share: each pane's share of the width (bus takes the rest); bus_backlog: events the bus feed shows from before it opened; bus_keep/thoughts_keep: lines each feed keeps (oldest dropped); lock_wait: seconds a (re)build waits for another; render_seconds: most seconds `leaf --inline` may take to draw the Mind pane's Mermaid
   leaf: {debounce_ms: 150, heal_seconds: 5, shown: "shown in the pane below ↓", less: ["-R", "-Ps↑↓ PgUp PgDn scroll?e — end of the document."]}   # the leaf pane under Lucy Control's console (ui/leafpane.py): ms of quiet after a selection before it shows that row's document; how often the console checks the pane exists and, when it is gone, re-creates it in the background (lucytop.py --control); shown: what the console says when Enter put a document there (B27); less: the options of the view-only pager when leaf is not installed (B34: a prompt with no file path or "(END)")
   logs: {source_width: 9, component_width: 18, state_width: 7}
@@ -456,19 +459,35 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
   follower_max: 1000          # events a Follower (Control's panes) holds before its oldest are dropped
   mcp_chars: 12000            # most characters one events() answer returns
   kinds:                      # the Bus pane (Mind window): each event's kind by topic (fnmatch, the first entry that matches wins); name is the word on its line, style its colour (norm, dim, green, yellow, red, grey, head); one sentence per event from config/data/narratives.yaml (bus.<topic>)
-    - {kind: error, name: Error, style: red, topics: ["*.error", "*.failed", bus.gap]}
+    - {kind: error, name: Error, style: red, topics: ["*.error", "*.failed", bus.gap, ui.freeze]}
     - {kind: decision, name: Decision, style: yellow, topics: [action.*, draft.*, chain.saved]}
     - {kind: pause, name: Pause, style: yellow, topics: [pause.*]}
     - {kind: task, name: Task, style: green, topics: [task.*, models.pull, init.*]}
     - {kind: ai, name: AI, style: head, topics: [llm.call]}
     - {kind: plan, name: Plan, style: head, topics: [plan.*]}
     - {kind: memory, name: Memory, style: green, topics: [memory.*]}
-    - {kind: mind, name: Mind, style: norm, topics: [mind.*, focus.*, dream.*, selfmod.*]}
+    - {kind: summary, name: Collector, style: grey, topics: [librarian.summary*]}
+    - {kind: stream, name: Stream, style: dim, topics: [stream.*, focus.*, mind.monologue]}   # the voices' own streams and task focus: the Thoughts pane's, never the Bus chat's (chat_hidden)
+    - {kind: mind, name: Mind, style: norm, topics: [mind.*, dream.*, selfmod.*]}
     - {kind: collector, name: Collector, style: grey, topics: [state.changed.*, summary.*, logs.batch, store.*, journal.*, episode.ended, knowledge.*, settings.changed]}
     - {kind: other, name: Event, style: dim, topics: ["*"]}
   error_values: [error, failed, timeout, unavailable, refused]   # an event whose payload state or outcome starts with one of these is an Error, whatever its topic
   collapse_window: 4          # the Bus pane collapses an event saying what one of its last this-many lines says into that line (× n), moved down to the newest
-  default_filter: [error, decision, pause, task, ai, plan, memory, mind]   # kinds the Bus pane shows until `*` shows all (routine collector readings hidden; they stay on the bus and in the mind)
+  default_filter: [summary, error, decision, pause, task, ai, plan, memory, mind]   # kinds the Bus pane shows until `*` shows all (routine collector readings hidden; they stay on the bus and in the mind)
+  chat_hidden: [collector, stream]   # kinds the Bus chat never shows, not even with `*` (owner: "raw is not really shown"; "the stream is the narrative voice ... doing action is Lucy and Luke on the bus"): the librarian's summary lines (kind summary) say what the collector did, the Thoughts pane shows the streams; the raw events stay for debugging only (--bus tail, the raw view's toggle)
+  summary:                    # the librarian's readable lines of collector activity for the Bus chat (knowledge/digest.py, a thread of the librarian process; phrasing: config/data/narratives.yaml digest.*; rule-based, never a model)
+    enabled: true             # false: no summary lines (the collector's raw events are still on the bus)
+    topics: [state.changed.*, store.evicted, logs.batch]   # collector topics coalesced (fnmatch); a topic with no digest.<topic> narrator says nothing
+    window_seconds: 30        # a window opens with its first collector event and is summarised this many seconds later (one line per window that said something)
+    poll_seconds: 1.0         # seconds between the digest thread's looks at its bus follower
+    lag_seconds: 5            # change rows written up to this many seconds before a window's first event still count (a job's rows are stamped when it read)
+    max_rows: 2000            # change rows one window reads at most
+    max_parts: 4              # parts of one line at most (the biggest first)
+    max_names: 3              # names one part lists at most ("postgres, node and 2 more")
+    skip_jobs: []             # collector jobs never summarised
+    joiner: " · "             # between the parts of one line
+    topic: librarian.summary  # the event a line is published as (source librarian; the model line: <topic>.model)
+    model: false              # true: when the task collector_digest (config/data/tasks.yaml, enable it there too) ends done, its novelty-gated model line is published as <topic>.model; it never delays a rule line
 meta:                         # Meta Prompter drafts (<data folder>/drafts/): what Lucy proposes with propose(); nothing applies itself
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected
@@ -530,7 +549,7 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   summary_retry_s: 3600       # seconds before a file whose summary was asked for and never came back is asked for again
   half_life:                  # days a soft doc's weight halves once its source stops being used (the library's prune then evicts it)
     file_summary: 30          # a file summary, once its file's score falls under half the summary_threshold
-  enabled: true               # run the librarian (collector scope librarian, started beside the task runner): indexing, embedding and the recall socket; off = keyword search over what is already indexed. F8 Knowledge (6): the Librarian row (o on/off, g re-index, Enter status), one row per indexer (g re-checks it), Mind and Thoughts; lucytop.py --knowledge status, --mind show [lucy|luke]
+  enabled: true               # run the librarian (collector scope librarian, started beside the task runner): indexing, embedding and the recall socket; off = keyword search over what is already indexed. F8 Knowledge (6): the Librarian row (o on/off, g re-index, Enter status), one row per indexer (! re-checks it), Mind and Thoughts; lucytop.py --knowledge status, --mind show [lucy|luke]
   recall_wait: 0.3            # seconds recall() waits for the librarian's answer before searching keywords alone in the caller's process
   hook_wait: 1.0              # seconds Lucy's prompt hook waits for the librarian's working memory (at most 1.5; on timeout it adds one line and the prompt goes on)
   fallback_wait: 0.2          # seconds the keyword-only fallback search may take (it is cut off there)
@@ -687,10 +706,10 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   context_pct_pending: 10     # share (percent) of context_bytes for Pending (open handoffs, one memory ask); unused space flows to the next section
   context_pct_focus: 30       # share for the open task's focus monologue
   context_pct_working: 40     # share for the working set (narrative lines, then compact statements)
-  context_pct_monologue: 20   # share for the shared monologue tail
+  context_pct_monologue: 20   # share for the voice's own stream tail
   context_pct_anticipated: 10 # share for the anticipated tier (what the mind predicts the next turn needs; predictions, never facts)
   focus_tail: 15              # newest entries of the open task's focus monologue in each turn
-  monologue_tail: 12          # newest shared monologue entries in each turn (own in full, the other voice's as one line)
+  monologue_tail: 12          # newest entries of the voice's own stream in each turn (in full; never the other voice's stream)
   note_chars: 400             # longest note() entry kept (masked first); longer ones are cut with …
   focus_idle_hours: 8         # a focus with no entry for this many hours closes (as note(voice, "done", task) does) and becomes experience
   graph_nodes: 30             # nodes in the mind graph (views/mind.md, --mind graph): a voice's top working set
@@ -797,6 +816,11 @@ norms:                        # what is normal per job (knowledge/norms.py, plan
   chunk_lines: 40             # lines per chunk of a norm doc
   fold_kinds: [change]        # library doc kinds that are change batches (their meta names the job); folding archives them, never deletes
   fold_batch: 500             # change-batch chunks one fold call archives at most
+soak:                         # the beta-exit soak (design 43 Phase 2): lucytop.py --audit (the daily read-only audit) and --tokens (tokens per day); both only read
+  audit_hours: 24             # hours back --audit looks for applied changes (--since overrides)
+  match_seconds: 120          # seconds between an applied change and the decided action (or the owner's own journaled act) that explains it
+  tokens_days: 7              # days --tokens shows when --days is not given
+
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at

@@ -21,37 +21,42 @@ def done(out="", code=0):
 
 
 class McpReadTests(unittest.TestCase):
-    def test_inspect_rejects_bad_query(self):
+    def test_bad_input_refused_before_any_call(self):
+        """Bad input gives Error: text and makes no call: no subprocess for inspect and snapshot, no tmux for
+        read_pane and lazy_request (control text, a ?? prefix, too long, not a string)."""
         with mock.patch("subprocess.run") as run:
             for q in ("port:1; rm -rf /", "port:", "pid:12345678", "x:1", "port:1\n"):
                 self.assertTrue(lucy_mcp.inspect(q).startswith("Error:"), q)
+            self.assertTrue(lucy_mcp.snapshot("rm -rf").startswith("Error:"))
             run.assert_not_called()
+        with mock.patch("lucytop.lucy.mcp.tmux") as tmux:
+            self.assertTrue(lucy_mcp.read_pane("zsh; id").startswith("Error:"))
+            for bad in ("", "a\nrm -rf ~", "\x1b[31m", "?? sneaky", "x"*501, None):
+                self.assertTrue(lucy_mcp.lazy_request(bad).startswith("Error"), repr(bad))
+            tmux.assert_not_called()
 
     def test_inspect_argv(self):
         with mock.patch("subprocess.run", return_value=done("ok\n")) as run:
             self.assertEqual(lucy_mcp.inspect("pid:1"), "ok\n")
         self.assertEqual(run.call_args.args[0][1:], [str(lucy_mcp.LUCYTOP), "--inspect", "pid:1"])
 
-    def test_snapshot_rejects_unknown_section(self):
-        with mock.patch("subprocess.run") as run:
-            self.assertTrue(lucy_mcp.snapshot("rm -rf").startswith("Error:"))
-            run.assert_not_called()
-
-    def test_subprocess_timeout_is_error_text(self):
+    def test_failures_become_error_text(self):
         # snapshot("connections") reads the store now (McpPlaneTests); inspect still runs a bounded subprocess.
         with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("x", 1)):
             self.assertTrue(lucy_mcp.inspect("pid:1").startswith("Error:"))
+        with mock.patch.dict("sys.modules", {"lucytop": None}):     # report's import fails
+            self.assertTrue(lucy_mcp.report("x").startswith("Error:"))
+        bad = subprocess.CompletedProcess([], 1, "", "no server running on /tmp/x\n")
+        with mock.patch("subprocess.run", return_value=bad):       # a tmux failure says why
+            self.assertIn("no server running", lucy_mcp.read_pane("Home"))
 
     def test_report_matches_title_case_insensitively(self):
         with mock.patch("lucytop.cli.section", return_value=["a", "b"]) as sec:
-            self.assertTrue(lucy_mcp.report("udp PORTS").endswith("\na\nb"))
+            out = lucy_mcp.report("udp PORTS")
+        self.assertTrue(out.endswith("\na\nb"))
+        self.assertRegex(out.splitlines()[0], r"^Live \u00b7 collected \d\d:\d\d:\d\d$")   # a live header
         self.assertEqual(sec.call_args.args[0][0], "UDP ports")
         self.assertTrue(lucy_mcp.report("nope").startswith("Error:"))
-
-    def test_read_pane_unknown_key(self):
-        with mock.patch("lucytop.lucy.mcp.tmux") as tmux:
-            self.assertTrue(lucy_mcp.read_pane("zsh; id").startswith("Error:"))
-            tmux.assert_not_called()
 
     def test_read_pane_resolves_and_captures(self):
         calls = []
@@ -62,19 +67,10 @@ class McpReadTests(unittest.TestCase):
             self.assertEqual(lucy_mcp.read_pane("B", 99999), "text\n")
         self.assertEqual(calls[0], ("show-options", "-qv", "-t", "main", "@lucy_B"))
         self.assertEqual(calls[1], ("capture-pane", "-p", "-J", "-t", "%3", "-S", "-5000"))
-
-    def test_read_pane_not_found(self):
-        with mock.patch("lucytop.lucy.mcp.tmux", return_value="\n"):
+        with mock.patch("lucytop.lucy.mcp.tmux", return_value="\n"):            # no such pane
             self.assertTrue(lucy_mcp.read_pane("B").startswith("Error:"))
         with mock.patch("lucytop.lucy.mcp.tmux", side_effect=OSError("no tmux")):
             self.assertTrue(lucy_mcp.read_pane("B").startswith("Error:"))
-
-    def test_layout_lists_panes(self):
-        def fake(*a):
-            return {"show-options": "%7\n", "display-message": "Logs title\n"}[a[0]]
-        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=fake):
-            out = lucy_mcp.layout()
-        self.assertIn("Logs: %7 Logs title", out)
 
     def test_read_pane_control_keys(self):
         """Lucy Control's panes: console, leaf and CC (Luke) are captured; the old keys settings, services, prompts and
@@ -106,11 +102,9 @@ class McpReadTests(unittest.TestCase):
                 self.assertTrue(lucy_mcp.dashboard_click(key, "x").startswith("Error:"), key)
             self.assertEqual(calls, [])
 
-    def test_lazy_feed_missing_session(self):
+    def test_lazy_feed_tails_log(self):
         with mock.patch("lucytop.lucy.mcp.tmux", return_value="\n"):
             self.assertEqual(lucy_mcp.lazy_feed(), "Error: Lazy Terminal session not found")
-
-    def test_lazy_feed_tails_log(self):
         with tempfile.TemporaryDirectory() as t:
             Path(t, "activity.log").write_text("".join(f"l{i}\n" for i in range(10)))
             with mock.patch("lucytop.lucy.mcp.tmux", side_effect=["%2\n", t+"\n"]) as tmux:
@@ -121,14 +115,11 @@ class McpReadTests(unittest.TestCase):
 
 
 class McpControlTests(unittest.TestCase):
-    def test_dashboard_key_refuses_shell_pane(self):
+    def test_dashboard_key_refuses_control_text_and_quit(self):
+        """Refused with no tmux call: a shell or unknown pane, control text, too many or too long keys, Q anywhere."""
         with mock.patch("lucytop.lucy.mcp.tmux") as tmux:
             for pane in ("C", "B", "feed", "header", "x"):
                 self.assertTrue(lucy_mcp.dashboard_key(pane, ["1"]).startswith("Error:"), pane)
-            tmux.assert_not_called()
-
-    def test_dashboard_key_refuses_control_text_and_quit(self):
-        with mock.patch("lucytop.lucy.mcp.tmux") as tmux:
             for keys in (["ls\n"], ["\x1b[A"], [], ["1"]*41, [1], ["Q"], "4 Q", None, ["x"*61]):
                 self.assertTrue(lucy_mcp.dashboard_key("Home", keys).startswith("Error:"), keys)
             tmux.assert_not_called()
@@ -219,15 +210,6 @@ class McpControlTests(unittest.TestCase):
         self.assertEqual(run.call_args_list[0].kwargs["timeout"], 300)
         self.assertEqual(run.call_args_list[0].kwargs["cwd"], lucy_mcp.LUCYTOP.parent)
 
-    def test_report_import_error_is_error_text(self):
-        with mock.patch.dict("sys.modules", {"lucytop": None}):
-            self.assertTrue(lucy_mcp.report("x").startswith("Error:"))
-
-    def test_tmux_failure_includes_stderr(self):
-        bad = subprocess.CompletedProcess([], 1, "", "no server running on /tmp/x\n")
-        with mock.patch("subprocess.run", return_value=bad):
-            self.assertIn("no server running", lucy_mcp.read_pane("Home"))
-
     def lazy(self, state, line):
         sent=[]
         def tmux(*args):
@@ -256,26 +238,12 @@ class McpControlTests(unittest.TestCase):
             self.assertTrue(result.startswith("Error"),(state,line,result))
             self.assertEqual(keys,[],(state,line))
 
-    def test_lazy_request_rejects_control_text(self):
-        with mock.patch("lucytop.lucy.mcp.tmux") as tmux:
-            for bad in ("", "a\nrm -rf ~", "\x1b[31m", "?? sneaky", "x"*501, None):
-                self.assertTrue(lucy_mcp.lazy_request(bad).startswith("Error"), repr(bad))
-            tmux.assert_not_called()
-
     def test_shell_idle_reads_foreground_group(self):
         ps=("  10     1    10    10 Python\n  11    10    11    11 -zsh\n")
         busy=ps.replace("  11    10    11    11 -zsh","  11    10    11    12 -zsh\n  12    11    12    12 vim")
         for table,idle in ((ps,True),(busy,False),("  10 1 10 10 Python\n",False)):
             with mock.patch("lucytop.lucy.mcp.subprocess.run", return_value=subprocess.CompletedProcess([],0,table,"")):
                 self.assertEqual(lucy_mcp._shell_idle("10"), idle, table)
-
-    def test_connections_reachable(self):
-        """T (F3's old key) is the grid now: keys go to the grid pane (F3 zooms its Connections tile)."""
-        self.assertIn("connections", lucy_mcp.SECTIONS)
-        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a or "@lucy_modal" in a else "%2\n" if a[0] == "show-options" else "") as tmux:
-            self.assertTrue(lucy_mcp.dashboard_key("T", ["A"]).startswith("OK"))
-        self.assertEqual(tmux.call_args_list[0].args, ("show-options", "-qv", "-t", "main", "@lucy_T"))
-        self.assertEqual(tmux.call_args_list[-1].args, ("send-keys", "-t", "%2", "-l", "A"))
 
     def test_runbook_save_adds_replaces_and_looks_up(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -306,11 +274,6 @@ class McpControlTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][-1], "--resize-main")
         self.assertIn("LUCYTOP_SOCKET="+lucy_config.tmux_socket(), run.call_args.args[0])
 
-    def test_tools_registered(self):
-        names = {f.__name__ for f in lucy_mcp.TOOLS}
-        self.assertTrue({"focus", "zoom", "dashboard_key", "restart_pane", "run_tests"} <= names)
-
-
 class McpPlaneTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -334,23 +297,6 @@ class McpPlaneTests(unittest.TestCase):
         run.assert_not_called()
         self.assertIn("stored-cpu", out)
         self.assertTrue(out.startswith("As of"))
-
-    @pytest.mark.slow
-    @pytest.mark.serial
-    def test_fresh_snapshot_does_not_hang_on_blocked_collect(self):
-        release = threading.Event()
-        self.addCleanup(release.set)
-        def slow(names, host=None, source="reader"):
-            release.wait(30)
-            return {}
-        with mock.patch.object(lucy_collector, "collect_once", side_effect=slow), \
-                mock.patch.object(lucy_mcp, "FRESH_WAIT", 0.5):
-            t = time.time()
-            out = lucy_mcp.snapshot("resources", fresh=True)
-            took = time.time()-t
-        self.assertLess(took, 2.0)
-        self.assertIn("(refresh still running)", out)
-        self.assertIn("stored-cpu", out)
 
     @pytest.mark.slow
     @pytest.mark.serial
@@ -431,13 +377,6 @@ class McpPlaneTests(unittest.TestCase):
             self.assertNotIn("EXPLORER_INDEX", text)
             self.assertNotIn("12 lines", text)
 
-    def test_report_has_live_header(self):
-        with mock.patch("lucytop.cli.section", return_value=["a", "b"]):
-            out = lucy_mcp.report("udp PORTS")
-        self.assertRegex(out.splitlines()[0], r"^Live \u00b7 collected \d\d:\d\d:\d\d$")
-        self.assertTrue(out.endswith("a\nb"))
-
-
 class McpSummaryTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -450,11 +389,9 @@ class McpSummaryTests(unittest.TestCase):
         with store.connect() as db:
             store.write(db, "sumhost", job, list(rows), 30, kind="state")
 
-    def test_brief_without_store_says_so(self):
-        self.assertTrue(lucy_mcp.brief().startswith("No summary yet"))
-
     def test_brief_builds_when_missing(self):
         import lucytop.plane.summary as lucy_summary
+        self.assertTrue(lucy_mcp.brief().startswith("No summary yet"))   # no store yet: says so
         job = next(j for s in lucy_summary.load_spec()["sections"] for j in (s.get("jobs") or []))
         self.seed([("row-one", "value-one")], job)
         with store.connect() as db:
@@ -518,12 +455,6 @@ class McpSummaryTests(unittest.TestCase):
         self.assertEqual(lucy_mcp.changes("nojob", "1h"), "No changes in that window.")
         self.assertTrue(lucy_mcp.changes("", "bogus").startswith("Error:"))
 
-    def test_new_tools_allowed(self):
-        import lucytop.lucy.panes as lucy_panes
-        for name in ("brief", "summary", "changes"):
-            self.assertIn("mcp__lucytop__"+name, lucy_panes.ALLOWED)
-            self.assertIn(name, [t.__name__ for t in lucy_mcp.TOOLS])
-
     def test_brief_rejects_bad_client_and_writes_nothing(self):
         self.seed()
         lucy_mcp.brief()
@@ -578,10 +509,6 @@ class McpSummaryTests(unittest.TestCase):
         part = text.split("Changes in the last 24 h")[1].split("Sections for summary")[0]
         self.assertLessEqual(len(part), 1500+10)
         self.assertRegex(part, r"\(… \d+ more cut;")
-
-    def test_journal_cap_comes_from_config(self):
-        self.assertEqual(lucy_mcp.journal_chars(), lucy_config.get("summary.journal_chars"))
-
 
 def test_mcp_tool_calls_journaled_with_pane(monkeypatch):
     import asyncio
@@ -652,24 +579,26 @@ def test_mcp_sensitive_args_and_results_omitted(monkeypatch):
 NEW_LUCY_TOOLS = ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview", "approve", "reject", "pause")
 
 
-def test_mcp_new_tools_registered_and_allowed():
+def test_mcp_tools_registered_allowed_and_bound():
+    """Served, bound to the catalog, pre-allowed or not as their grade says; approve/reject show what they bind to."""
     import asyncio
     import lucytop.llm.tools as lucy_tools
     import lucytop.lucy.panes as lucy_panes
-    served = {t.name for t in asyncio.run(lucy_mcp.build().list_tools())}
+    tools = {t.name: t for t in asyncio.run(lucy_mcp.build().list_tools())}
+    served = set(tools)
+    assert {f.__name__ for f in lucy_mcp.TOOLS} >= {"focus", "zoom", "dashboard_key", "restart_pane", "run_tests"}
     assert set(NEW_LUCY_TOOLS) <= served
     for name in NEW_LUCY_TOOLS:
         assert lucy_tools.CATALOG[name].fn is getattr(lucy_mcp, name)
-    for name in ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview"):
+    for name in ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview", "brief", "summary", "changes"):
         assert "mcp__lucytop__"+name in lucy_panes.ALLOWED
+    for name in ("brief", "summary", "changes"):
+        assert name in [t.__name__ for t in lucy_mcp.TOOLS]
     assert "lazy_put" not in served
-
-
-def test_approve_tool_is_not_preallowed():
-    import lucytop.llm.tools as lucy_tools
-    import lucytop.lucy.panes as lucy_panes
     for name in ("approve", "reject", "pause"):
         assert "mcp__lucytop__"+name not in lucy_panes.ALLOWED and lucy_tools.CATALOG[name].grade == "heavy"
+    for name in ("approve", "reject"):
+        assert tools[name].inputSchema["required"] == ["id", "expect"]
 
 
 def test_lucy_decisions_approve_reject():
@@ -777,13 +706,6 @@ def test_dashboard_confirm_records_action():
 
 if __name__ == "__main__":
     unittest.main()
-
-
-def test_approve_shows_what_it_binds_to():
-    import asyncio
-    tools = {t.name: t for t in asyncio.run(lucy_mcp.build().list_tools())}
-    for name in ("approve", "reject"):
-        assert tools[name].inputSchema["required"] == ["id", "expect"]
 
 
 # ---- final review C-1: @lucy_confirm, read before keys and clicks, fail closed

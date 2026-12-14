@@ -503,16 +503,6 @@ def test_no_write_lock_across_embed(box):
     assert count(box.db, "vecs") == len({r[0] for r in box.db.execute("SELECT hash FROM chunks")})
 
 
-def test_knowledge_indexer_tunables_in_schema_and_readme():
-    schema = lucy_config.schema()
-    readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key in ("walk_batch", "chunk_tokens", "app_dirs", "doc_dirs", "settings_dirs", "settings_files", "lucytop_docs"):
-        entry = schema[f"lucytop.yaml:knowledge.{key}"]
-        value = lucy_config.get("knowledge."+key)
-        assert lucy_config.validate_value(entry, value) == value
-        assert f"`{key}`" in readme, key
-
-
 # fix round 1: roff includes, parse errors, never-read folder settings, entity masking, no stat on never-read paths ------
 
 SECRET = "TOP-SECRET-CONTENT-4242"

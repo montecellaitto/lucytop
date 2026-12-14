@@ -314,6 +314,8 @@ LIVE_DIRS = tuple(str(REAL/"Lazy"/name)+os.sep for name in ("views",))
 # A folder's own mtime moves when a live atomic write (temp file + rename) passes through it; an entry that stays new
 # or removed is listed on its own and still fails.
 LIVE_FILES += (str(REAL/"Lazy"),)
+# A live atomic write's own temp file (`.status.line.<pid>…tmp`) can be caught mid-rename: new or gone, ignored while live.
+LIVE_TEMPS = tuple(str(REAL/"Lazy"/("."+name+".")) for name in ("status.line",))
 
 
 def collector_running(label, run=subprocess.run):
@@ -343,7 +345,8 @@ def owner_collector_live(label, run=subprocess.run):
 def explained(before, after, live):
     """(ignored, changed): store files that only changed in place while the owner's collector runs, and the rest."""
     changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
-    ignored = [p for p in changed if live and (p in LIVE_FILES or p.startswith(LIVE_DIRS)) and p in before and p in after]
+    ignored = [p for p in changed if live and ((p in LIVE_FILES or p.startswith(LIVE_DIRS)) and p in before and p in after
+                                               or p.startswith(LIVE_TEMPS) and p.endswith("tmp"))]
     return ignored, [p for p in changed if p not in ignored]
 
 

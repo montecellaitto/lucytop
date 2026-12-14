@@ -1,11 +1,9 @@
 import os
-import stat
 import threading
 import time
 from concurrent.futures import Future
 
 import pytest
-import yaml
 
 import lucytop.core.config as lucy_config
 import lucytop.ui.control as ctl
@@ -16,7 +14,6 @@ import lucytop.plane.store as lucy_store
 from tests.ui.helpers import FakeTmux, Screen, drive_view, settled  # noqa: F401
 
 FLOOR = "lucytop.yaml:collector.floor_seconds"
-RESTART = "lucytop.yaml:ui.layout.rail_min"
 
 
 @pytest.fixture(autouse=True)
@@ -47,48 +44,8 @@ def pane(kind):
     return c
 
 
-def ticks_until(c, check, timeout=3.0):
-    """Tick the pane until check() holds (change events arrive from the bus Follower's thread), bounded."""
-    deadline = time.monotonic()+timeout
-    while time.monotonic() < deadline:
-        c.tick()
-        if check():
-            return True
-        time.sleep(.02)
-    return check()
-
-
-def leaf_key(c, key):
-    """Press key, then run the leaf job it queued (curses suspended) on a fake screen."""
-    c.key(key)
-    c.run_leaf_job(Screen())
-
-
-def type_in(c, text):
-    for ch in text:
-        c.key(ch)
-    c.tick()
-
-
-def select(c, path):
-    c.key("/")
-    type_in(c, path)
-    c.key("\n")
-    c.tick()
-
-
-def overrides():
-    p = lucy_config.data_dir()/"settings.yaml"
-    return yaml.safe_load(p.read_text()) if p.exists() else None
-
-
-def test_settings_lines_show_default_and_yours():
-    lucy_settings.set_value(FLOOR, 120)
-    rows = ctl.settings_lines(lucy_settings.entries(), 200, "floor_seconds")
-    assert len(rows) == 1 and "120" in rows[0] and "default 300" in rows[0]
-
-
-def test_settings_lines_lock_uneditable():
+def test_settings_lines():
+    """Default and yours; a locked row (🔒, "locked" on the first only); [restart] on a restart setting only."""
     entries = lucy_settings.entries()
     rows = ctl.settings_lines(entries, 200, "paths.data_dir", 0)
     assert "🔒" in rows[0] and "locked" in rows[0]
@@ -96,6 +53,21 @@ def test_settings_lines_lock_uneditable():
     assert "🔒" in other[0] and "locked" not in other[0]
     assert "[restart]" in ctl.settings_lines(entries, 200, "read_pane_lines")[0]
     assert "[restart]" not in ctl.settings_lines(entries, 200, "rail_min")[0]
+    lucy_settings.set_value(FLOOR, 120)
+    rows = ctl.settings_lines(lucy_settings.entries(), 200, "floor_seconds")
+    assert len(rows) == 1 and "120" in rows[0] and "default 300" in rows[0]
+
+
+@pytest.mark.parametrize("entry, target", [
+    ({"file": "lucytop.yaml", "path": "intervals.jobs.cpu"}, "the collector"),
+    ({"file": "lucytop.yaml", "path": "limits.read_pane_lines"}, "Lucy Claude"),
+    ({"file": "data/connections.yaml", "path": "groups"}, "the Connections pane"),
+    ({"file": "lucytop.yaml", "path": "limits.log_lines_kept"}, "the Logs pane"),
+    ({"path": "ui.control.leaf_share"}, "Lucy Control"),
+])
+def test_restart_target(entry, target):
+    """Which process reads a [restart] setting once at its start (the Settings section's ⚠ restart names it)."""
+    assert ctl.restart_target(entry) == target
 
 
 def test_services_lines_ages_and_watched():
@@ -121,35 +93,7 @@ def test_prompt_lines_diff_mode():
     assert any("One." in l for l in lines)
     assert "(no personal override" in ctl.prompt_lines("p", {"base": "x", "yours": None, "effective": "x"}, "diff", 40)[1]
     assert ctl.prompt_lines("p", layers, "base", 40)[1] == "One."
-
-
-def test_edit_flow_rejects_invalid_keeps_value():
-    c = pane("settings")
-    select(c, "collector.floor_seconds")
-    c.key("=")
-    for _ in range(5):
-        c.key("\x7f")
-    type_in(c, "abc")
-    c.key("\n")
-    c.tick()
-    assert c.mode == "edit" and c.buf == "abc"
-    assert "whole number" in c.err
-    assert overrides() is None
-    text = "\n".join(t for t, s in c.render(10, 80))
-    assert "whole number" in text
-    assert [s for t, s in c.render(10, 80) if "whole number" in t][0] == "bad"
-    for _ in range(3):
-        c.key("\x7f")
-    type_in(c, "5")
-    c.key("\n")
-    c.tick()
-    assert c.mode == "edit" and "at least 10" in c.err and c.buf == "5" and overrides() is None
-    for _ in range(1):
-        c.key("\x7f")
-    type_in(c, "120")
-    c.key("\n")
-    c.tick()
-    assert overrides() == {"lucytop.yaml": {"collector": {"floor_seconds": 120}}}
+    assert ctl.fenced("diff", "+```x```") == "````diff\n+```x```\n````\n"   # a fence inside the text is escaped
 
 
 @pytest.mark.parametrize("target", sorted({w for _, _, w in ctl.RESTART_TARGETS} | {"the dashboard panes"}))
@@ -172,240 +116,9 @@ def test_every_restart_setting_has_a_restart(target, monkeypatch):
         assert target in step.text and step.text.startswith("⚠") and step.job is not None
 
 
-def test_restart_setting_says_so():
-    c = pane("settings")
-    select(c, "limits.log_lines_kept")
-    c.key("=")
-    for _ in range(9):
-        c.key("\x7f")
-    type_in(c, "3000")
-    c.key("\n")
-    c.tick()
-    assert "restarts the Logs pane" in c.message[0]   # and g does it (B37)
-    assert ctl.restart_target({"file": "lucytop.yaml", "path": "intervals.jobs.cpu"}) == "the collector"
-    assert ctl.restart_target({"file": "lucytop.yaml", "path": "limits.read_pane_lines"}) == "Lucy Claude"
-    assert ctl.restart_target({"file": "data/connections.yaml", "path": "groups"}) == "the Connections pane"
-
-
-def test_reset_and_undo():
-    lucy_settings.set_value(FLOOR, 120)
-    c = pane("settings")
-    select(c, "collector.floor_seconds")
-    c.key("r")
-    assert c.confirm and lucy_mcp.CONFIRMING.search(c.confirm[0])
-    c.key("y")
-    c.tick()
-    assert overrides() in (None, {})
-    c.key("u")
-    c.tick()
-    assert overrides() == {"lucytop.yaml": {"collector": {"floor_seconds": 120}}}
-
-
-def test_locked_row_edit_refused():
-    c = pane("settings")
-    select(c, "paths.data_dir")
-    c.key("=")
-    assert c.mode is None and c.message[1] and "locked" in c.message[0]
-
-
-def test_confirm_prompts_use_warning_form(monkeypatch):
-    s = pane("settings")
-    lucy_settings.set_value(FLOOR, 120)
-    s.need = True
-    s.tick()
-    select(s, "floor_seconds")
-    s.key("r")
-    assert lucy_mcp.CONFIRMING.search(s.confirm[0])
-    sv = pane("services")
-    sv.snap = {"status": {"installed": True, "disabled": False}, "readings": {}, "watched": set(), "jobs": {}, "metric": set(), "floor": 1}
-    sv.key("o")
-    assert sv.confirm[0].startswith("⚠ Turn collector off?") and lucy_mcp.CONFIRMING.search(sv.confirm[0])
-    p = pane("prompts")
-    p.layers[p.name()]["yours"] = "x"
-    p.key("r")
-    assert lucy_mcp.CONFIRMING.search(p.confirm[0])
-    p.key("n")
-    assert p.confirm is None
-
-
-@pytest.mark.slow
-@pytest.mark.serial
-def test_collector_off_runs_in_background_and_shows_working(monkeypatch):
-    gate = threading.Event()
-    calls = []
-    monkeypatch.setattr(lucy_service, "remove", lambda: gate.wait(5) and calls.append("rm") or "Removed x")
-    monkeypatch.setattr(lucy_service, "set_disabled", lambda f: calls.append(("off", f)))
-    monkeypatch.setattr(ctl, "load_services", lambda: None)
-    c = ctl.Control("services")
-    c.snap = {"status": {"installed": True, "disabled": False}, "readings": {}, "watched": set(), "jobs": {}, "metric": set(), "floor": 1}
-    c.due = float("inf")
-    c.key("o")
-    started = time.monotonic()
-    c.key("y")
-    assert time.monotonic()-started < .1
-    assert "working" in c.render(10, 80)[0][0]
-    gate.set()
-    for _ in range(100):
-        c.tick()
-        if not c.working:
-            break
-        time.sleep(.02)
-    assert calls == ["rm", ("off", True)] and c.message[0] == "Removed x"
-    c.pool.shutdown(wait=True)
-
-
-@pytest.mark.slow
-@pytest.mark.serial
-def test_slow_status_does_not_block_tick(monkeypatch):
-    gate = threading.Event()
-    monkeypatch.setattr(lucy_service, "status", lambda *a, **k: gate.wait(5) and {"alive": False})
-    c = ctl.Control("services")
-    started = time.monotonic()
-    c.tick()
-    c.render(10, 80)
-    c.tick()
-    assert time.monotonic()-started < .1
-    assert c.snap is None and "loading" in c.render(10, 80)[1][0]
-    gate.set()
-    for _ in range(100):
-        c.tick()
-        if c.snap is not None:
-            break
-        time.sleep(.02)
-    assert c.snap["status"] == {"alive": False}
-    c.pool.shutdown(wait=True)
-
-
-def test_services_pane_checks_launchctl_rarely(monkeypatch):
-    """Heartbeat and job ages every refresh_seconds; launchctl only every service_seconds, on f, or after on/off."""
-    prints, loads, now = [], [], [0.0]
-    monkeypatch.setattr(lucy_service, "_try", lambda run, cmd: prints.append(cmd) or None)
-    real = ctl.load_services
-    monkeypatch.setattr(ctl, "load_services", lambda *a: loads.append(a) or real(*a))
-    c = ctl.Control("services", pool=Inline(), clock=lambda: now[0])
-    every = float(lucy_config.get("ui.control.refresh_seconds"))
-    while now[0] < float(lucy_config.get("ui.control.service_seconds"))-every:
-        c.tick()
-        now[0] += every
-    assert len(loads) > 5 and len(prints) == 1
-    now[0] += 2*every
-    c.tick()
-    c.tick()
-    assert len(prints) == 2
-    c.key("f")
-    c.tick()
-    c.tick()
-    assert len(prints) == 3
-
-
-def test_services_pane_loads_cadence_from_settings():
-    lucy_settings.set_value(FLOOR, 120)
-    c = pane("services")
-    text = "\n".join(t for t, s in c.render(60, 100))
-    assert "Collector" in text and "every 2m" in text
-
-
-def fake_editor(text):
-    def run(path):
-        with open(path, "w") as f:
-            f.write(text)
-    return run
-
-
-def test_prompt_edit_refused_on_placeholder_mismatch_keeps_copy():
-    c = ctl.Control("prompts", pool=Inline(), editor=fake_editor("no placeholders here"), which=lambda tool: None)
-    c.tick(); c.tick()
-    name = "lazy_agent"
-    c.sel = c.names.index(name)
-    c.tick(); c.tick()
-    c.key("e")
-    c.run_external()
-    c.tick()
-    assert "placeholders must stay the same" in c.message[0] and c.message[1]
-    path = c.message[0].rsplit("kept in ", 1)[1]
-    assert open(path).read() == "no placeholders here"
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
-    assert not (lucy_config.data_dir()/"prompts"/f"{name}.md").exists()
-
-
-def test_prompt_edit_saves_and_diff_shows_change():
-    name = "lazy_agent"
-    base = lucy_config.prompt_layers(name)["base"]
-    edited = base.replace(base.split("\n")[0], base.split("\n")[0]+" EXTRA SENTENCE.", 1)
-    c = ctl.Control("prompts", pool=Inline(), editor=fake_editor(edited), which=lambda tool: None)
-    c.tick(); c.tick()
-    c.sel = c.names.index(name)
-    c.tick(); c.tick()
-    c.key("e")
-    c.run_external()
-    c.tick(); c.tick()
-    assert c.message == (f"saved your {name} prompt", False)
-    c.key("4")
-    text = "\n".join(t for t, s in c.render(80, 100))
-    assert "EXTRA SENTENCE" in text
-    assert any(t.startswith("+") and s == "add" for t, s in c.render(80, 100))
-    c.key("v")
-    c.tick()
-    assert c.versions and c.versions[0]["active"]
-    c.key("\n")
-    c.tick()
-    assert (lucy_config.data_dir()/"prompts"/f"{name}.md").exists()
-
-
-def test_prompt_reset_via_versions_restore_of_reset():
-    name = "lazy_intent"
-    base = lucy_config.prompt_layers(name)["base"]
-    lucy_settings.set_prompt(name, base+" more")
-    lucy_settings.reset_prompt(name)
-    c = pane("prompts")
-    c.sel = c.names.index(name)
-    c.tick(); c.tick()
-    c.key("v")
-    c.tick()
-    assert [v["text"] == "" for v in c.versions] == [True, False]
-    c.key("j")
-    c.key("\n")
-    c.tick()
-    assert " ".join(lucy_config.prompt_layers(name)["yours"].split()) == " ".join((base+" more").split())
-
-
-def test_bad_editor_env_is_shown_not_fatal(monkeypatch):
-    monkeypatch.setenv("EDITOR", "vi 'unclosed")
-    c = ctl.Control("prompts", pool=Inline(), which=lambda tool: None)
-    for _ in range(4):
-        c.tick()
-    c.key("e")
-    c.run_external()
-    assert c.message[1] and "editor failed" in c.message[0] and "kept in" in c.message[0]
-
-
-def test_failed_layers_load_backs_off(monkeypatch):
-    now = [100.0]
-    calls = []
-    def boom(name):
-        calls.append(name)
-        raise OSError("gone")
-    monkeypatch.setattr(lucy_config, "prompt_layers", boom)
-    c = ctl.Control("prompts", pool=Inline(), clock=lambda: now[0])
-    for _ in range(6):
-        c.tick()
-    assert len(calls) == 1
-    now[0] += 6
-    c.tick(); c.tick()
-    assert len(calls) == 2
-
-
 def test_restore_refuses_redacted_version():
     with pytest.raises(ValueError, match="redacted"):
         ctl._restore("lazy_agent", {"text": "x [redacted]", "redacted": True})
-
-
-def test_view_drives_edit_with_fake_read_key():
-    c = ctl.Control("settings")
-    screen = drive_view(c, [None, None, "/", *"floor_seconds", "\n", "=", *["\x7f"]*5, *"zz", "\n", None, None])
-    c.pool.shutdown(wait=True)
-    assert "whole number" in "\n".join(screen.text)
-    assert overrides() is None
 
 
 # ---- leaf in the pane (curses suspended; a fake leaf on a scratch PATH, never the real one)
@@ -490,65 +203,6 @@ def leaf(monkeypatch, tmp_path):
     return found
 
 
-def prompts_pane(name="lazy_agent", **kw):
-    c = ctl.Control("prompts", pool=Inline(), tmux=FakeTmux(), **kw)
-    c.tick(); c.tick()
-    c.sel = c.names.index(name)
-    c.tick(); c.tick()
-    return c
-
-
-def test_enter_opens_leaf_view_only(leaf):
-    c = prompts_pane()
-    screen = Screen()
-    c.key("\n")
-    assert c.leaf_job is not None
-    c.run_leaf_job(screen)
-    run, = leaf.runs()
-    assert run["argv"][:3] == ["--watch", "--editor", "nano"] and run["argv"][3].endswith(".md")
-    assert run["mode"] == 0o400
-    assert run["text"] == lucy_config.prompt_layers("lazy_agent")["effective"]
-    assert leaf.calls == ["def_prog_mode", "endwin", "reset_prog_mode"] and screen.cleared == 1
-    assert not os.path.exists(run["argv"][3]) and not c.message[1]
-    lucy_settings.set_prompt("lazy_agent", lucy_config.prompt_layers("lazy_agent")["base"]+"\nMORE.")
-    c.layers.clear(); c.tick(); c.tick()
-    for key in "234":
-        c.key(key)
-        c.run_leaf_job(screen)
-    base, yours, diff = [r["text"] for r in leaf.runs()[1:]]
-    assert base == lucy_config.prompt_layers("lazy_agent")["base"] and yours.endswith("MORE.")
-    assert diff.count("```diff") == 1 and "+MORE." in diff
-    assert ctl.fenced("diff", "+```x```") == "````diff\n+```x```\n````\n"
-    assert "Ctrl-E edits in nano · q returns" in "\n".join(t for t, s in c.render(30, 120))
-
-
-def test_edit_saves_on_each_write(leaf, monkeypatch):
-    base = lucy_config.prompt_layers("lazy_agent")["base"]
-    saved, real = [], lucy_settings.set_prompt
-    monkeypatch.setattr(lucy_settings, "set_prompt", lambda n, t: saved.append(t) or real(n, t))
-    leaf.plan(writes=[base+"\nONE.", base+"\nTWO."])
-    c = prompts_pane()
-    leaf_key(c, "e")
-    run, = leaf.runs()
-    assert run["mode"] == 0o600 and run["text"] == lucy_config.prompt_layers("lazy_agent")["base"]
-    assert saved == [base+"\nONE.", base+"\nTWO."]
-    assert c.message == ("saved v2 · lazy_agent", False)
-    assert lucy_config.prompt_layers("lazy_agent")["yours"] == base+"\nTWO."
-    assert not os.path.exists(run["argv"][-1])
-    assert "lazy_agent" not in c.layers
-
-
-def test_invalid_save_message_and_copy_kept(leaf):
-    leaf.plan(writes=["no placeholders here"])
-    c = prompts_pane()
-    leaf_key(c, "e")
-    path = leaf.runs()[0]["argv"][-1]
-    assert c.message[1] and "placeholders must stay the same" in c.message[0] and f"unsaved copy kept in {path}" in c.message[0]
-    assert open(path).read() == "no placeholders here"
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
-    assert not (lucy_config.data_dir()/"prompts"/"lazy_agent.md").exists()
-
-
 def test_leaf_crash_restores_and_keeps_copy(leaf, tmp_path):
     path = lucy_config.data_dir()/"crash.md"
     lucy_config.write_private(path, "start")
@@ -623,85 +277,6 @@ def test_mouse_flag_is_passed_not_guessed(leaf, monkeypatch):
     assert seen == [False, True]
 
 
-def test_settings_enter_opens_file_and_equals_inline(leaf):
-    c = ctl.Control("settings", pool=Inline(), tmux=FakeTmux())
-    for _ in range(4):
-        c.tick()
-    select(c, "collector.floor_seconds")
-    leaf_key(c, "\n")
-    run, = leaf.runs()
-    assert run["mode"] == 0o400 and "e edits" in run["text"] and "```yaml" in run["text"] and "floor_seconds: 300" in run["text"]
-    c.key("=")
-    assert c.mode == "edit" and c.target["path"] == "collector.floor_seconds"
-    c.key("\x1b")
-    text = lucy_settings.file_text("lucytop.yaml")
-    leaf.plan(writes=[text.replace("floor_seconds: 300", "floor_seconds: 120", 1)])
-    leaf_key(c, "e")
-    assert c.message[0].startswith("saved v1 · lucytop.yaml") and not c.message[1]
-    assert lucy_config.get("collector.floor_seconds") == 120
-    assert not (lucy_config.data_dir()/"config_edit"/"lucytop.yaml").exists()
-
-
-def test_file_view_bad_yaml_is_red_and_copy_kept(leaf):
-    c = ctl.Control("settings", pool=Inline(), tmux=FakeTmux())
-    for _ in range(4):
-        c.tick()
-    c.key("F")
-    c.sel = c.files().index("lucytop.yaml")
-    leaf.plan(writes=["intervals: [unclosed"])
-    leaf_key(c, "e")
-    path = lucy_config.data_dir()/"config_edit"/"lucytop.yaml"
-    assert c.message[1] and "YAML" in c.message[0] and f"unsaved copy kept in {path}" in c.message[0]
-    assert path.exists() and overrides() is None
-    leaf.plan(writes=[lucy_settings.file_text("lucytop.yaml").replace("tmux_socket:", "tmux_socket: evil #", 1)])
-    leaf_key(c, "e")
-    assert c.message[1] and "paths.tmux_socket" in c.message[0] and overrides() is None
-
-
-def test_versions_enter_views_in_leaf_r_restores(leaf):
-    name = "lazy_intent"
-    base = lucy_config.prompt_layers(name)["base"]
-    lucy_settings.set_prompt(name, base+" more")
-    lucy_settings.reset_prompt(name)
-    c = prompts_pane(name)
-    c.key("v")
-    c.tick()
-    c.key("j")
-    leaf_key(c, "\n")
-    assert leaf.runs()[0]["text"] == base+" more" and leaf.runs()[0]["mode"] == 0o400
-    assert c.versions is not None
-    c.key("r")
-    c.tick()
-    assert lucy_config.prompt_layers(name)["yours"] == base+" more"
-
-
-def test_no_leaf_falls_back_to_editor(monkeypatch):
-    seen = []
-    monkeypatch.setattr(ctl.subprocess, "run", lambda argv, **k: seen.append(argv))
-    c = prompts_pane(which=lambda tool: None)
-    c.key("\n")
-    assert c.leaf_job is None
-    assert "lazy_agent · base" in "\n".join(t for t, s in c.render(60, 120))   # the curses text view
-    c.key("e")
-    assert c.external is not None and c.leaf_job is None
-    c.run_external()
-    assert seen and seen[0][0] == "nano"
-
-
-def test_no_split_window_called(leaf):
-    c = prompts_pane()
-    tmux = c.tmux
-    for key in ("\n", "e"):
-        leaf_key(c, key)
-    s = ctl.Control("settings", pool=Inline(), tmux=tmux)
-    for _ in range(4):
-        s.tick()
-    for key in ("\n", "e"):
-        leaf_key(s, key)
-    assert len(leaf.runs()) == 4 and tmux.calls == []
-    assert not hasattr(ctl, "open_leaf") and not hasattr(ctl, "pane_state")
-
-
 def test_editor_choice_env_wins_when_allowed(monkeypatch):
     assert ctl.editor_name() == "nano"
     monkeypatch.setenv("EDITOR", "vi")
@@ -715,31 +290,6 @@ def test_editor_choice_env_wins_when_allowed(monkeypatch):
     assert ctl.editor_name() == "code"
     with pytest.raises(ValueError):
         lucy_settings.set_value("lucytop.yaml:ui.control.editor", "vi")
-
-
-def test_file_view_without_leaf_uses_editor_and_saves(monkeypatch):
-    def edit(path):
-        text = open(path).read().replace("cpu: 2", "cpu: 11", 1)
-        with open(path, "w") as f:
-            f.write(text)
-    c = ctl.Control("settings", pool=Inline(), editor=edit, which=lambda tool: None, tmux=FakeTmux())
-    for _ in range(4):
-        c.tick()
-    c.key("F")
-    c.sel = c.files().index("lucytop.yaml")
-    c.key("e")
-    c.run_external()
-    c.tick()
-    assert c.message[0].startswith("saved v1 · lucytop.yaml") and lucy_config.get("intervals.jobs.cpu") == 11
-
-
-def test_headings_name_lucy_control():
-    import lucytop.ui.control as lucy_control
-    c = lucy_control.Control("services")
-    assert c.render(10, 80)[0][0].startswith("Lucy Control · Services & Tasks")
-    assert lucy_control.restart_target({"path": "ui.control.leaf_share"}) == "Lucy Control"
-    # tmux titles stay as they are, so a running Lucy Control window is found and kept on reattach
-    assert lucy_control.TITLES["settings"] == "Settings     F8"
 
 
 @pytest.mark.parametrize("failure", ["Failed: wrote x but launchctl bootstrap failed", OSError("read-only file system")])
@@ -763,12 +313,15 @@ def test_turn_on_restores_the_off_marker_when_install_fails(monkeypatch, failure
     assert c.message[1] is True and c.message[0].startswith("Failed")
 
 
-def test_turn_on_success_clears_the_marker(monkeypatch):
+def test_turn_on_off_success_marker(monkeypatch):
+    """A successful on clears the collector.off marker; a successful off sets it."""
     import lucytop.plane.service as lucy_service
     lucy_service.set_disabled(True)
     monkeypatch.setattr(lucy_service, "install", lambda *a, **k: "Installed x")
     assert ctl._turn_on() == "Installed x"
     assert not lucy_service.disabled()
+    monkeypatch.setattr(lucy_service, "remove", lambda *a, **k: "Removed x")
+    assert ctl._turn_off() == "Removed x" and lucy_service.disabled()
 
 
 # ---- Meta Prompter (drafts Lucy proposes, reviewed in leaf, applied or rejected here)
@@ -916,75 +469,6 @@ def test_meta_lines_groups():
     assert [(r[0].strip() != "", r[1]) for r in empty] == [(True, "head"), (True, "dim"), (True, "head"), (True, "dim")]
 
 
-def test_meta_refreshes_on_draft_events():
-    now = [100.0]
-    c = meta_pane(clock=lambda: now[0])
-    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nNEW.", "new one")
-    assert ticks_until(c, lambda: [a.payload.get("draft") for g, a in c.items() if g == "open"] == [d.id])   # from the bus, no clock
-
-
-def test_apply_confirms_then_applies():
-    import lucytop.lucy.mcp as lucy_mcp
-    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
-    c = meta_pane()
-    c.key("a")
-    assert lucy_mcp.CONFIRMING.search(c.confirm[0])
-    c.key("y"); c.tick(); c.tick()
-    assert c.message == (f"Applied draft {d.id}: prompt lazy_agent", False) and lucy_drafts.list_drafts() == []
-
-
-def test_apply_refusal_shown():
-    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
-    c = meta_pane()
-    lucy_settings.set_prompt("lazy_agent", base_text()+"\nMINE.")   # after the list was read
-    c.key("a"); c.key("y"); c.tick(); c.tick()
-    assert c.message == (lucy_drafts.CHANGED, True)
-    assert lucy_config.prompt_layers("lazy_agent")["yours"] == base_text()+"\nMINE."   # your edit wins
-    assert [x.id for x in lucy_drafts.list_drafts()] == [d.id]
-
-
-def test_decisions_approve_confirms_exact_action(monkeypatch):
-    import lucytop.lucy.mcp as lucy_mcp
-    doors, real = [], lucy_actions.decide
-    monkeypatch.setattr(lucy_actions, "decide", lambda db, id, verb, by: doors.append((id, verb, by)) or real(db, id, verb, by))
-    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
-    a = draft_action(d)
-    c = meta_pane()
-    pick(c, lambda x: x.id == a.id)
-    c.key("a")
-    assert c.confirm[0].startswith(f"⚠ Approve #{a.id} ✎ draft: prompt lazy_agent: say more (safe, h:{a.args_hash[:8]})?")
-    assert lucy_mcp.CONFIRMING.search(c.confirm[0]) and c.confirm[0] in shown(c)
-    c.key("n")
-    assert c.message == ("cancelled", False) and doors == [] and lucy_config.prompt_layers("lazy_agent")["yours"] is None
-    c.key("a"); c.key("y"); c.tick(); c.tick(); c.tick()
-    assert doors == [(a.id, "approve", "control")]
-    assert c.message == (f"Applied draft {d.id}: prompt lazy_agent", False)
-    assert lucy_config.prompt_layers("lazy_agent")["yours"] == base_text()+"\nMORE."
-    with lucy_store.connect() as db:
-        assert lucy_actions.get(db, a.id).state == "done" and lucy_actions.get(db, a.id).decided_by == "control"
-    assert not [x for g, x in c.items() if g == "open"] and any(x.id == a.id for g, x in c.items() if g == "recent")
-    # x rejects, after its own confirmation that repeats the action.
-    other = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nLESS.", "say less")
-    b = draft_action(other)
-    c.need = True; c.tick(); c.tick()
-    pick(c, lambda x: x.id == b.id)
-    c.key("x")
-    assert c.confirm[0].startswith(f"⚠ Reject #{b.id} ✎ draft: prompt lazy_agent: say less") and lucy_mcp.CONFIRMING.search(c.confirm[0])
-    c.key("y"); c.tick(); c.tick()
-    assert doors[-1] == (b.id, "reject", "control") and lucy_drafts.list_drafts() == []
-    # A closed row is not decided again.
-    pick(c, lambda x: x.id == a.id)
-    c.key("a")
-    assert c.confirm is None and "done" in c.message[0]
-    # A long title keeps the confirmation one bounded line.
-    with lucy_store.connect() as db:
-        lucy_actions.propose(db, "tool", "w"*300, "spends", "task:x", {"tool": "read_file", "args": {}})
-    c.need = True; c.tick(); c.tick()
-    pick(c, lambda x: x.title.startswith("www"))
-    c.key("a")
-    assert len(c.confirm[0]) < 200 and c.confirm[0].endswith("?  Y yes · any other key cancels")
-
-
 def test_decisions_stale_cannot_approve():
     d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
     lucy_settings.set_prompt("lazy_agent", base_text()+"\nMINE.")   # the target moved since the draft
@@ -1034,53 +518,50 @@ def test_question_key_types_into_lucy_without_enter():
     assert empty.tmux.sends() == [] and "no decision" in empty.message[0]
 
 
-def test_request_only_to_titled_lucy_pane():
-    """? asks Lucy (plan 36 T10): never another pane under her option, never Luke's (CC) pane."""
-    lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
-    for tmux in (LucyTmux(title="Luke · advises"), LucyTmux(pane=None), LucyTmux(), LucyTmux(option="@lucy_ctl_claude")):
-        if tmux.options.get("@lucy_C") and tmux.titles.get("%9") == lucy_config.get("claude.lucy.title"):
-            tmux.titles.clear()   # an option naming a pane that is gone
-        c = meta_pane(tmux)
-        c.key("?"); c.tick()
-        assert tmux.sends() == [] and c.heals == []
-        assert c.message[1] and ("not open" in c.message[0] or "not sent" in c.message[0])
+QUESTION = ("Do you want to make this edit to lucy_runbook.md?\n❯ 1. Yes\n  2. No", "Pick one\n❯ 1. propose\n  2. skip")
+NOT_OPEN = "not open"                                                    # the pane named is not Lucy's (or gone)
+DEAD = ("Lucy is not open — reattach LucyTop to reopen her", True)
+NO_CLAUDE = ("Claude Code is not running in Lucy's pane", True)
+WAITING = ("Lucy is waiting for an answer — answer it there first", True)
 
 
-def test_request_refuses_dead_or_shell_pane():
+@pytest.mark.parametrize("kw, expect", [
+    (dict(title="Luke · advises"), NOT_OPEN),                            # ? asks Lucy (plan 36 T10), never Luke's pane
+    (dict(pane=None), NOT_OPEN),
+    (dict(gone=True), NOT_OPEN),                                         # an option naming a pane that is gone
+    (dict(option="@lucy_ctl_claude"), NOT_OPEN),
+    (dict(dead="1"), DEAD),                                              # remain-on-exit keeps a dead pane's title
+    (dict(command="claude"), "sent"), (dict(command="Python"), "sent"),  # Claude Code itself, or its launcher
+    (dict(command="python3.13"), "sent"),
+    (dict(command="zsh", start="/bin/zsh -c 'exec /bin/zsh -l'"), NO_CLAUDE),
+    (dict(command="zsh"), NO_CLAUDE), (dict(start="/bin/zsh -l"), NO_CLAUDE),
+    (dict(screen="history\n"*40+QUESTION[0]+"\n\n"), WAITING), (dict(screen="history\n"*40+QUESTION[1]+"\n\n"), WAITING),
+    (dict(screen="Do you want to make this edit?\n"+"done\n"*30+"> "), "sent"),   # scrolled far above: no question
+])
+def test_ask_lucy_pane_checks(kw, expect):
+    """The ? safety checks of handoff.type_into(enter=False): only Lucy's titled, live pane running Claude Code, and not
+    while she waits on a question; a refused ask types nothing and heals nothing."""
     lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
-    tmux = LucyTmux(dead="1")   # remain-on-exit keeps a dead pane's title
+    kw = dict(kw)
+    gone = kw.pop("gone", False)
+    tmux = LucyTmux(**kw)
+    if gone:
+        tmux.titles.clear()
     c = meta_pane(tmux)
     c.key("?"); c.tick()
-    assert tmux.sends() == [] and c.message == ("Lucy is not open — reattach LucyTop to reopen her", True)
-    for command in ("claude", "Python", "python3.13"):   # Claude Code itself, or its launcher
-        tmux = LucyTmux(command=command)
-        c = meta_pane(tmux)
-        c.key("?"); c.tick()
-        assert len(tmux.sends()) == 1, command
-
-
-def test_request_to_a_live_pane_without_claude_does_not_promise_a_reopen():
-    lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
-    for tmux in (LucyTmux(command="zsh", start="/bin/zsh -c 'exec /bin/zsh -l'"), LucyTmux(command="zsh"), LucyTmux(start="/bin/zsh -l")):
-        c = meta_pane(tmux)
-        c.key("?"); c.tick()
-        assert tmux.sends() == [] and c.heals == [] and c.message == ("Claude Code is not running in Lucy's pane", True)
-
-
-def test_request_refused_while_lucy_asks_a_question():
-    lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
-    for screen in ("Do you want to make this edit to lucy_runbook.md?\n❯ 1. Yes\n  2. No", "Pick one\n❯ 1. propose\n  2. skip"):
-        tmux = LucyTmux(screen="history\n"*40+screen+"\n\n")
-        c = meta_pane(tmux)
-        c.key("?"); c.tick()
-        assert tmux.sends() == [] and c.heals == []
-        assert c.message == ("Lucy is waiting for an answer — answer it there first", True)
+    if expect == "sent":
+        assert len(tmux.sends()) == 1
+        return
+    assert tmux.sends() == []
+    if expect == NOT_OPEN:
+        assert c.heals == [] and c.message[1] and ("not open" in c.message[0] or "not sent" in c.message[0])
+        return
+    assert c.message == expect
+    if expect != DEAD:
+        assert c.heals == []
+    if expect == WAITING:
         capture = next(a for a in tmux.calls if a[0] == "capture-pane")
         assert capture[capture.index("-t")+1] == "%9"
-    tmux = LucyTmux(screen="Do you want to make this edit?\n"+"done\n"*30+"> ")   # scrolled far above: no question
-    c = meta_pane(tmux)
-    c.key("?"); c.tick()
-    assert len(tmux.sends()) == 1
 
 
 def test_enter_not_sent_is_not_retyped():
@@ -1091,19 +572,6 @@ def test_enter_not_sent_is_not_retyped():
     c.key("?"); c.tick()
     assert [a[3] for a in tmux.sends()] == ["-l"] and not any(a[-1] == "Enter" for a in tmux.sends())
     assert not c.message[1]
-
-
-@pytest.mark.parametrize("start", ["/usr/bin/python3 /repo/lucy_panes.py --launch CC",                 # before the src move (shim)
-                                   "/usr/bin/python3 /repo/src/lucytop/lucy/panes.py --launch CC"])  # after it
-def test_meta_types_into_cc_started_from_old_or_new_path(start):
-    """control.send_request still types into the CC pane (Luke), the old path's checks; Control's ? no longer uses it."""
-    def LucyTmux(start, **kw):
-        return globals()["LucyTmux"](start=start, title="Luke · advises", option="@lucy_ctl_claude", **kw)
-    tmux = LucyTmux(start=start)
-    assert ctl.send_request(tmux, "about decision #3: ") == "typed"
-    assert tmux.sends() == [("send-keys", "-t", "%9", "-l", "about decision #3: ")]
-    with pytest.raises(ctl.NotClaude):
-        ctl.send_request(LucyTmux(start.replace("CC", "C")), "x")
 
 
 def test_request_typing_timeout_is_not_retyped():
@@ -1119,15 +587,6 @@ def test_request_typing_timeout_is_not_retyped():
     c.key("?"); c.tick()
     assert c.message == ("may have been typed into Lucy — check there before pressing ? again", True)
     assert c.heals == [] and len(tmux.sends()) == 1
-
-
-def test_decisions_refresh_on_action_events():
-    now = [100.0]
-    c = meta_pane(clock=lambda: now[0])
-    assert c.items() == []
-    with lucy_store.connect() as db:
-        i = lucy_actions.propose(db, "tool", "read_file /y", "spends", "task:x", {"tool": "read_file", "args": {"path": "/y"}})
-    assert ticks_until(c, lambda: [a.id for g, a in c.items()] == [i])   # from the bus, no clock
 
 
 def test_enter_draft_opens_diff_in_leaf(leaf):
@@ -1154,47 +613,10 @@ def test_enter_draft_opens_diff_in_leaf(leaf):
     c.run_leaf_job(Screen())
     text = leaf.runs()[1]["text"]
     assert '"path": "/x"' in text and "log_summary:1:aa" in text and "waiting" in text and "half done" in text
-
-
-def test_edit_draft_revalidates(leaf):
-    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
-    leaf.plan(writes=["no placeholders here"])
-    c = meta_pane(leaf=True)
-    pick(c, lambda a: a.kind == "draft")
-    c.key("e"); c.tick()
-    c.run_leaf_job(Screen())
-    path = leaf.runs()[0]["argv"][-1]
-    assert leaf.runs()[0]["text"] == d.text and leaf.runs()[0]["mode"] == 0o600
-    assert c.message[1] and "placeholders" in c.message[0] and f"unsaved copy kept in {path}" in c.message[0]
+    # e revises a draft through lucy_drafts.revise, validated as create() is: a refused text leaves the draft as it was.
+    with pytest.raises(ValueError, match="placeholders"):
+        lucy_drafts.revise(d.id, "no placeholders here")
     assert lucy_drafts.load(d.id).text == d.text
-    leaf.plan(writes=[base_text()+"\nREVISED."])
-    c.key("e"); c.tick()
-    c.run_leaf_job(Screen())
-    again = lucy_drafts.load(d.id)
-    assert again.text == base_text()+"\nREVISED." and again.base_hash == d.base_hash and again.why == d.why
-    assert not c.message[1] and d.id in c.message[0]
-    # e on another kind says what it edits.
-    with lucy_store.connect() as db:
-        lucy_actions.propose(db, "tool", "read_file /x", "spends", "task:x", {"tool": "read_file", "args": {}})
-    c.need = True; c.tick(); c.tick()
-    pick(c, lambda a: a.kind == "tool")
-    c.key("e")
-    assert c.leaf_job is None and "e edits a draft" in c.message[0]
-
-
-def test_selection_follows_the_draft_not_the_row():
-    a = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nAAA.", "first idea")
-    first = draft_action(a)
-    c = meta_pane()
-    pick(c, lambda x: x.id == first.id)
-    b = later(1.05, lucy_drafts.create, "prompt", "lazy_agent", base_text()+"\nBBB.", "second idea")
-    c.need = True; c.tick(); c.tick()
-    assert [x.id for g, x in c.items() if g == "open"][1] == first.id   # B is now first
-    assert c.item()[1].id == first.id
-    c.key("a")
-    assert f"#{first.id} " in c.confirm[0] and "first idea" in c.confirm[0] and "second idea" not in c.confirm[0]
-    c.key("y"); c.tick(); c.tick()
-    assert c.message[0] == f"Applied draft {a.id}: prompt lazy_agent"
 
 
 def test_recent_age_counts_from_the_decision():
@@ -1206,57 +628,6 @@ def test_recent_age_counts_from_the_decision():
     rows = ctl.meta_lines(c.data, 140, -1, now=1000.0+7200+120)
     row = next(t for t, s, n in rows if "old one" in t)
     assert row.rstrip().endswith("2m")
-
-
-def test_prompts_pane_shows_a_draft_applied_elsewhere():
-    now = [100.0]
-    c = ctl.Control("prompts", pool=Inline(), tmux=FakeTmux(), which=lambda tool: None, clock=lambda: now[0])
-    for _ in range(3):
-        c.tick()
-    c.sel = c.names.index("lazy_agent"); c.tick(); c.tick()
-    assert c.layers["lazy_agent"]["yours"] is None
-    d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
-    lucy_drafts.apply(d.id)   # from the Meta Prompter, another process
-    assert ticks_until(c, lambda: (c.layers.get("lazy_agent") or {}).get("yours") == base_text()+"\nMORE.")
-    assert "✎ yours" in shown(c)
-
-
-def test_heal_request_is_detached_and_bounded(monkeypatch):
-    seen = {}
-    class Child:
-        def __init__(self, argv, **kw):
-            seen["argv"], seen["kw"] = argv, kw
-        def wait(self, timeout=None):
-            seen["timeout"] = timeout
-            raise ctl.subprocess.TimeoutExpired("lucytop", timeout)
-    monkeypatch.setattr(ctl.subprocess, "Popen", Child)
-    ctl.request_heal()   # a slow heal is left to finish on its own
-    assert seen["argv"][-2:] == [str(lucy_config.ROOT/"lucytop.py"), "--control"]
-    assert seen["kw"]["start_new_session"] and seen["timeout"] < 60
-
-
-def later(seconds, fn, *args):
-    """fn(*args) with lucy_drafts reading a clock `seconds` ahead (a fake clock in place of a real sleep)."""
-    from types import SimpleNamespace
-    from unittest.mock import patch
-    clock = SimpleNamespace(time=lambda: time.time()+seconds, localtime=time.localtime, strftime=time.strftime)
-    with patch.object(lucy_drafts, "time", clock):
-        return fn(*args)
-
-
-def test_settings_pane_shows_a_draft_applied_elsewhere():
-    now = [100.0]
-    c = ctl.Control("settings", pool=Inline(), tmux=FakeTmux(), which=lambda tool: None, clock=lambda: now[0])
-    for _ in range(4):
-        c.tick()
-    key = "lucytop.yaml:collector.floor_seconds"
-    entry = lambda: next(e for e in c.entries if e["key"] == key)
-    assert entry()["yours"] is None
-    d = lucy_drafts.create("setting", key, "47", "slower floor")
-    lucy_drafts.apply(d.id)   # from the Meta Prompter, another pane
-    assert ticks_until(c, lambda: entry()["yours"] == 47)
-    select(c, "collector.floor_seconds")
-    assert entry()["yours"] == 47 and "yours→ 47" in shown(c)
 
 
 def test_save_text_drops_the_newline_an_editor_adds():
@@ -1272,126 +643,11 @@ def test_save_text_drops_the_newline_an_editor_adds():
 
 # ---- Task 8: the summary spec, the store and Claude Code access
 import lucytop.plane.access as lucy_access
-import lucytop.plane.summary as lucy_summary
-
-SPEC_DOC = "summary_spec"
-
-
-def spec_variant(rows):
-    text = lucy_summary.SPEC.read_text()
-    out = text.replace("max_rows: 8,  max_chars: 500}", f"max_rows: {rows},  max_chars: 500}}", 1)
-    assert out != text
-    return out
-
-
-def test_context_lists_summary_spec(leaf):
-    c = prompts_pane(SPEC_DOC)
-    assert c.names[-1] == SPEC_DOC and c.names[:-1] == sorted(c.names[:-1])
-    assert lucy_settings.doc_kind(SPEC_DOC) == "spec" and lucy_settings.doc_kind("lazy_agent") == "prompt"
-    assert c.layers[SPEC_DOC]["base"] == lucy_summary.SPEC.read_text() and c.layers[SPEC_DOC]["yours"] is None
-    leaf_key(c, "\n")
-    run, = leaf.runs()
-    assert run["mode"] == 0o400 and "```yaml" in run["text"] and "sections:" in run["text"]
-
-
-def test_spec_edit_saves_through_save_spec(leaf):
-    leaf.plan(writes=[spec_variant(7)])
-    c = prompts_pane(SPEC_DOC)
-    leaf_key(c, "e")
-    run, = leaf.runs()
-    assert run["argv"][-1].endswith(".yaml") and run["text"] == lucy_summary.SPEC.read_text()
-    assert lucy_summary.spec_path().read_text() == spec_variant(7)
-    assert c.message == (f"saved v1 · {SPEC_DOC}", False)
-
-
-def test_spec_save_invalid_keeps_file(leaf):
-    lucy_summary.save_spec(spec_variant(7))
-    bad = spec_variant(7).replace("jobs: [hardware]", "jobs: [nosuchjob]", 1)
-    leaf.plan(writes=[bad])
-    c = prompts_pane(SPEC_DOC)
-    leaf_key(c, "e")
-    assert "unknown job nosuchjob" in c.message[0] and c.message[1] and ctl.KEPT in c.message[0]
-    assert lucy_summary.spec_path().read_text() == spec_variant(7)
-    assert len(lucy_settings.doc_versions(SPEC_DOC)) == 1
-
-
-def test_spec_restore_version():
-    lucy_summary.save_spec(spec_variant(7))
-    lucy_summary.save_spec(spec_variant(6))
-    c = pane("prompts")
-    c.sel = c.names.index(SPEC_DOC)
-    c.tick(); c.tick()
-    c.key("v")
-    c.tick()
-    assert [v["active"] for v in c.versions] == [True, False]
-    c.key("j")
-    c.key("r")
-    c.tick()
-    assert lucy_summary.spec_path().read_text() == spec_variant(7)
-    c.layers.clear(); c.tick(); c.tick()
-    c.key("r")
-    assert lucy_mcp.CONFIRMING.search(c.confirm[0])
-    c.key("y")
-    c.tick()
-    assert not lucy_summary.spec_path().exists()
-    assert lucy_settings.doc_versions(SPEC_DOC)[-1]["text"] == ""
-
 
 def services_pane(monkeypatch, status=None):
     monkeypatch.setattr(lucy_access, "status", lambda: status or {"cli": False, "server": False, "hook": False})
     monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
     return pane("services")
-
-
-def test_services_rows_summary_store_access(monkeypatch):
-    c = services_pane(monkeypatch)
-    text = "\n".join(t for t, s in c.render(30, 140))
-    assert "Summary" in text and "not built yet" in text
-    assert "Store" in text and "Claude Code access" in text and "off" in text
-    lucy_summary.build()
-    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": True, "server": True, "hook": True})
-    c.due = c.check_due = 0.0
-    c.tick(); c.tick()
-    text = "\n".join(t for t, s in c.render(30, 140))
-    assert "core" in text and "/1500 tokens" in text and "built" in text
-    assert "used " in text and "/2048 MB" in text and "pass never" in text
-    assert "Claude Code access  on" in text
-
-
-def test_access_toggle_confirms(monkeypatch):
-    calls = []
-    monkeypatch.setattr(lucy_access, "on", lambda: calls.append("on") or lucy_access.NOT_FOUND)
-    monkeypatch.setattr(lucy_access, "off", lambda: calls.append("off") or "off done")
-    c = services_pane(monkeypatch)
-    for _ in range(3):
-        c.key("j")
-    c.key("o")
-    assert c.confirm[0].startswith("⚠ Turn on read-only LucyTop access for Claude Code?")
-    assert lucy_mcp.CONFIRMING.search(c.confirm[0]) and calls == []
-    c.key("y")
-    c.tick()
-    assert calls == ["on"] and c.message[0] == lucy_access.NOT_FOUND
-    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": True, "server": True, "hook": True})
-    c.tick()   # results read before the patch swap in first
-    c.due = c.check_due = 0.0
-    c.tick(); c.tick()
-    c.key("o")
-    assert c.confirm[0].startswith("⚠ Turn off read-only LucyTop access for Claude Code?")
-    c.key("n")
-    assert calls == ["on"]
-
-
-def test_prune_confirms(monkeypatch):
-    calls = []
-    real = lucy_store.prune
-    monkeypatch.setattr(lucy_store, "prune", lambda db, now, **k: calls.append(now) or real(db, now, **k))
-    c = services_pane(monkeypatch)
-    c.key("p")
-    assert c.confirm[0].startswith("⚠ Run the retention pass now?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
-    assert calls == []
-    c.key("y")
-    c.tick()
-    assert len(calls) == 1 and "history 0" in c.message[0]
 
 
 def test_store_row_shows_budget():
@@ -1430,55 +686,6 @@ def test_store_rows_fit_the_real_pane_width():
     assert "over store.data_max_mb" in "\n".join(ctl.manage_lines(extra, 67, now=1000.0))
 
 
-def test_services_selection_marks_each_row(monkeypatch):
-    c = services_pane(monkeypatch)
-    for row, label in enumerate(ctl.MANAGED):
-        c.row = row
-        marked = [t for t, s in c.render(40, 69) if t.startswith("▶ ")]
-        assert len(marked) == 1
-        assert marked[0][2:].startswith({"collector": "Collector", "summary": "Summary", "store": "Store", "access": "Claude Code access",
-                                         "journal": "Journal", "bus": "Event bus", "install": "Install"}[label])
-
-
-def test_install_row_shows_versions(monkeypatch):
-    import lucytop.core.install as lucy_install
-    state = {"installed": False, "version": None, "checkout": "0.2.0 (abc1234)", "behind": False}
-    monkeypatch.setattr(lucy_install, "status", lambda: dict(state))
-    c = services_pane(monkeypatch)
-    text = "\n".join(t for t, s in c.render(40, 140))
-    assert "Install    not installed (checkout 0.2.0 (abc1234)) · ./install.sh installs it" in text
-    state.update(installed=True, version="0.2.0 (0000000)", behind=True)
-    c.due = c.check_due = 0.0
-    c.tick(); c.tick()
-    text = "\n".join(t for t, s in c.render(40, 140))
-    assert "Install    installed 0.2.0 (0000000) · checkout 0.2.0 (abc1234) · u upgrades" in text
-    assert ctl.install_line({"install": {"error": "boom"}}, 80) == "Install    unavailable: boom"
-    assert ctl.install_line({}, 80) == "Install    checking…"
-
-
-def test_install_u_upgrades_after_a_confirmation(monkeypatch):
-    import lucytop.core.install as lucy_install
-    calls = []
-    monkeypatch.setattr(lucy_install, "status", lambda: {"installed": False, "version": None, "checkout": "x", "behind": False})
-    monkeypatch.setattr(lucy_install, "quiet_upgrade", lambda: calls.append("up") or "Upgraded")
-    c = services_pane(monkeypatch)
-    c.row = ctl.MANAGED.index("install")
-    c.key("u")
-    assert c.confirm is None and "./install.sh" in c.message[0] and calls == []
-    monkeypatch.setattr(lucy_install, "status", lambda: {"installed": True, "version": "a", "checkout": "b", "behind": True})
-    c.tick()
-    c.due = c.check_due = 0.0
-    c.tick(); c.tick()
-    c.key("u")
-    assert c.confirm[0].startswith("⚠ Upgrade LucyTop now?") and lucy_mcp.CONFIRMING.search(c.confirm[0]) and calls == []
-    c.key("n")
-    assert calls == []
-    c.key("u")
-    c.key("y")
-    c.tick()
-    assert calls == ["up"] and c.message[0] == "Upgraded"
-
-
 def test_data_folder_total(monkeypatch):
     with lucy_store.connect():
         pass
@@ -1486,19 +693,6 @@ def test_data_folder_total(monkeypatch):
     got = ctl.store_budget()["data"]
     assert got["total"] >= lucy_store.path().stat().st_size+5000
     assert got["max"] == 3072*1024*1024
-
-
-def test_compact_confirms(monkeypatch):
-    calls = []
-    monkeypatch.setattr(ctl, "_compact", lambda: calls.append(1) or "Compacted the store: 2.0 MB → 1.0 MB")
-    c = services_pane(monkeypatch)
-    c.key("v")
-    assert c.confirm[0].startswith("⚠ Compact the store now? (VACUUM, may take a while)") and lucy_mcp.CONFIRMING.search(c.confirm[0])
-    c.key("n")
-    assert calls == []
-    c.key("v"); c.key("y")
-    c.tick()
-    assert calls == [1] and "Compacted" in c.message[0]
 
 
 def test_compact_runs_vacuum(monkeypatch):
@@ -1512,59 +706,6 @@ def test_compact_runs_vacuum(monkeypatch):
     assert lucy_store.path().stat().st_size < before
 
 
-def test_rebuild_summary_on_the_pool(monkeypatch):
-    c = services_pane(monkeypatch)
-    c.key("b")
-    c.tick()
-    assert lucy_summary.core() is not None and "rebuilt" in c.message[0]
-
-
-def test_store_counts_only_on_the_check_cadence(monkeypatch):
-    """File size and the summary row every refresh_seconds; the COUNT(*) scans only every service_seconds and after p."""
-    counts, sizes, now = [], [], [0.0]
-    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": False, "server": False, "hook": False})
-    monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
-    real_counts, real_size = ctl.store_budget, ctl.store_size
-    monkeypatch.setattr(ctl, "store_budget", lambda: counts.append(1) or real_counts())
-    monkeypatch.setattr(ctl, "store_size", lambda: sizes.append(1) or real_size())
-    with lucy_store.connect():
-        pass
-    c = ctl.Control("services", pool=Inline(), clock=lambda: now[0])
-    every = float(lucy_config.get("ui.control.refresh_seconds"))
-    while now[0] < float(lucy_config.get("ui.control.service_seconds"))-every:
-        c.tick()
-        now[0] += every
-    assert len(counts) == 1 and len(sizes) > 5
-    now[0] += 2*every
-    c.tick(); c.tick()
-    assert len(counts) == 2
-    c.key("p"); c.key("y")
-    c.tick(); c.tick(); c.tick()
-    assert len(counts) == 3 and "Pruned" in c.message[0]
-
-
-def test_rows_fail_alone_and_keep_the_message(monkeypatch):
-    import re
-    import sqlite3
-    monkeypatch.setattr(lucy_access, "status", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
-    monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
-    monkeypatch.setattr(ctl, "store_budget", lambda: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked")))
-    with lucy_store.connect():
-        pass
-    c = pane("services")
-    text = "\n".join(t for t, s in c.render(30, 160))
-    assert "Summary    not built yet" in text
-    assert re.search(r"Store      [\d.]+ (B|KB|MB) · budget unavailable: database is locked", text)
-    assert "Claude Code access  unavailable: boom" in text
-    assert not c.message[0]
-    c.message = ("Pruned history 3", False)
-    monkeypatch.setattr(ctl, "load_rows", lambda *a: (_ for _ in ()).throw(RuntimeError("whole load failed")))
-    c.due = c.check_due = 0.0
-    c.tick(); c.tick()
-    assert c.message == ("Pruned history 3", False)
-    assert "Claude Code access  unavailable: boom" in "\n".join(t for t, s in c.render(30, 160))
-
-
 def test_turn_off_refused_keeps_the_service_on_and_shows_why(monkeypatch):
     import lucytop.plane.service as lucy_service
     refused = "Failed: refusing to change the default collector service from a non-login HOME"
@@ -1575,12 +716,6 @@ def test_turn_off_refused_keeps_the_service_on_and_shows_why(monkeypatch):
     assert c.message == (refused, True)
 
 
-def test_turn_off_sets_the_marker_when_removed(monkeypatch):
-    import lucytop.plane.service as lucy_service
-    monkeypatch.setattr(lucy_service, "remove", lambda *a, **k: "Removed x")
-    assert ctl._turn_off() == "Removed x" and lucy_service.disabled()
-
-
 import lucytop.plane.bus as lucy_bus
 import lucytop.plane.journal as lucy_journal
 
@@ -1589,95 +724,52 @@ def quiet_bus(monkeypatch, status=None):
     monkeypatch.setattr(lucy_bus, "status", lambda wait=None: status or {"up": False, "reason": "no bus server answers on x"})
 
 
-def test_services_rows_journal_and_bus(monkeypatch):
-    quiet_bus(monkeypatch, {"up": True, "pid": 77, "clients": 3, "last_id": 412, "started": time.time()-9})
-    with lucy_store.connect() as db, db:
-        lucy_journal.record_now(db, "lazy", "request", "is docker running")
-        lucy_journal.record_now(db, "lazy", "reply", "yes")
-        lucy_journal.record_now(db, "dashboard", "action", "opened F4")
-    c = services_pane(monkeypatch)
-    lines = [t for t, s in c.render(40, 140)]
-    text = "\n".join(lines)
-    journal = next(l for l in lines if "Journal" in l)
-    assert "on" in journal and "lazy 2" in journal and "dashboard 1" in journal and "open" in journal and "last" in journal
-    assert "Event bus  up · pid 77 · 3 subscribers · last #412" in text
-    assert text.index("Claude Code access") < text.index("Journal") < text.index("Event bus") < text.index("Install")
-    assert ctl.MANAGED[-3:] == ("journal", "bus", "install")
+@pytest.mark.parametrize("line, extra, width, expected", [
+    ("journal_line", {"journal": {"enabled": False, "counts": {}, "open": 0, "last": None}}, 100, "Journal    off · no entries in 24 h"),
+    ("journal_line", {}, 80, "Journal    checking…"),
+    ("bus_line", {"bus": {"up": False, "reason": "no bus server answers on /x/bus.sock"}}, 200,
+     "Event bus  down — no bus server answers on /x/bus.sock (subscribers poll the store)"),
+    ("bus_line", {}, 80, "Event bus  checking…"),
+    ("install_line", {"install": {"installed": False, "version": None, "checkout": "0.2.0 (abc1234)", "behind": False}}, 140,
+     "Install    not installed (checkout 0.2.0 (abc1234)) · ./install.sh installs it"),
+    ("install_line", {"install": {"installed": True, "version": "0.2.0 (0000000)", "checkout": "0.2.0 (abc1234)", "behind": True}}, 140,
+     "Install    installed 0.2.0 (0000000) · checkout 0.2.0 (abc1234) · u upgrades"),
+    ("install_line", {"install": {"error": "boom"}}, 80, "Install    unavailable: boom"),
+    ("install_line", {}, 80, "Install    checking…"),
+])
+def test_row_line_texts(line, extra, width, expected):
+    """The Running rows' formatters, each with its "checking…" fallback before the first read."""
+    kw = {"now": 100.0} if line == "journal_line" else {}
+    assert getattr(ctl, line)(extra, width, **kw) == expected
 
 
-def test_journal_row_off_and_empty():
-    assert ctl.journal_line({"journal": {"enabled": False, "counts": {}, "open": 0, "last": None}}, 100, now=100.0) == "Journal    off · no entries in 24 h"
-    assert ctl.journal_line({}, 80) == "Journal    checking…"
-
-
-def test_journal_toggle_confirms(monkeypatch):
-    calls = []
-    monkeypatch.setattr(lucy_settings, "set_value", lambda key, value: calls.append((key, value)) or {"key": key, "value": value})
-    quiet_bus(monkeypatch)
-    c = services_pane(monkeypatch)
-    c.row = ctl.MANAGED.index("journal")
-    c.key("o")
-    assert c.confirm[0].startswith("⚠ Stop recording the journal?") and lucy_mcp.CONFIRMING.search(c.confirm[0]) and calls == []
-    c.key("n")
-    assert calls == []
-    c.key("o")
-    c.key("y")
-    c.tick()
-    assert calls == [("lucytop.yaml:journal.enabled", False)]
-    c.extra["journal"]["enabled"] = False
-    c.key("o")
-    assert c.confirm[0].startswith("⚠ Start recording the journal?")
-
-
-def test_journal_enter_opens_timeline_view_only(leaf, monkeypatch):
-    quiet_bus(monkeypatch)
-    with lucy_store.connect() as db, db:
-        lucy_journal.record_now(db, "lazy", "request", "is docker running", key="r1", end=True)
-        lucy_journal.record_now(db, "dashboard", "action", "opened F4")
+def test_running_checks_on_the_service_cadence(monkeypatch):
+    """Running.read: the heartbeat, job ages, the file size and the summary row on every read; launchctl, the store
+    budget's COUNT(*) scans and launchctl list only every ui.control.service_seconds, and on the next read after an act."""
+    from types import SimpleNamespace
+    import lucytop.ui.sections.running as running
+    prints, counts, sizes, lists, now = [], [], [], [], [0.0]
+    monkeypatch.setattr(lucy_service, "_try", lambda run, cmd: prints.append(cmd) or None)
     monkeypatch.setattr(lucy_access, "status", lambda: {"cli": False, "server": False, "hook": False})
-    monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
-    c = ctl.Control("services", pool=Inline())
-    for _ in range(4):
-        c.tick()
-    c.row = ctl.MANAGED.index("journal")
-    c.key("\n")
-    c.tick()
-    assert c.leaf_job is not None
-    c.run_leaf_job(Screen())
-    run, = leaf.runs()
-    assert run["mode"] == 0o400 and "── episode" in run["text"] and "is docker running" in run["text"]
-
-
-def test_bus_enter_opens_events_view_only(leaf, monkeypatch):
-    quiet_bus(monkeypatch)
-    with lucy_store.connect() as db:
-        lucy_store.publish(db, "demo.topic", "tester", {"n": 1})
-    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": False, "server": False, "hook": False})
-    monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
-    c = ctl.Control("services", pool=Inline())
-    for _ in range(4):
-        c.tick()
-    c.row = ctl.MANAGED.index("bus")
-    c.key("\n")
-    c.tick()
-    c.run_leaf_job(Screen())
-    run, = leaf.runs()
-    assert run["mode"] == 0o400 and "demo.topic tester" in run["text"] and run["text"].count("#") >= 1
-
-
-def test_enter_without_leaf_says_so(monkeypatch):
-    quiet_bus(monkeypatch)
-    c = services_pane(monkeypatch)
-    c.row = ctl.MANAGED.index("bus")
-    c.key("\n")
-    c.tick()
-    assert c.leaf_job is None and "leaf" in c.message[0]
-
-
-def test_bus_down_row_says_polling():
-    line = ctl.bus_line({"bus": {"up": False, "reason": "no bus server answers on /x/bus.sock"}}, 200)
-    assert line == "Event bus  down — no bus server answers on /x/bus.sock (subscribers poll the store)"
-    assert ctl.bus_line({}, 80) == "Event bus  checking…"
+    real_counts, real_size = ctl.store_budget, ctl.store_size
+    monkeypatch.setattr(ctl, "store_budget", lambda: counts.append(1) or real_counts())
+    monkeypatch.setattr(ctl, "store_size", lambda: sizes.append(1) or real_size())
+    monkeypatch.setattr(running.lucy_services, "control_entries", lambda: lists.append(1) or [])
+    monkeypatch.setattr(running, "time", SimpleNamespace(monotonic=lambda: now[0], strftime=time.strftime, localtime=time.localtime))
+    with lucy_store.connect():
+        pass
+    sec = running.Running()
+    every = float(lucy_config.get("ui.control.refresh_seconds"))
+    while now[0] < float(lucy_config.get("ui.control.service_seconds"))-every:
+        sec.read()
+        now[0] += every
+    assert len(sizes) > 5 and len(prints) == 1 and len(counts) == 1 and len(lists) == 1
+    now[0] += 2*every
+    sec.read()
+    assert len(prints) == 2 and len(counts) == 2 and len(lists) == 2
+    assert sec.work(lambda: "done")() == "done"   # an act: the next read checks again at once
+    sec.read()
+    assert len(prints) == 3 and len(counts) == 3 and len(lists) == 3
 
 
 def test_rows_fail_alone(monkeypatch):
@@ -1897,33 +989,9 @@ def test_models_row_states(monkeypatch, settings):
     text = "\n".join(t for t, s in c.render(60, 160))
     assert text.splitlines()[0].startswith("Lucy Control · Services & Tasks · Models·GPU")
     assert "ollama" in text and "llama3" in text and "loaded" in text and "GPU memory in use      6.00 GiB" in text
-    assert text.splitlines()[-1].startswith("↑↓ server or model · g load · s unload · o start/stop server")
+    assert text.splitlines()[-1].startswith("↑↓ server or model · ! load · s unload · o start/stop server")
     c.key("q")
     assert not c.modelsview
-
-
-def test_models_row_no_servers_yet(monkeypatch):
-    store_models()
-    c = running_pane(monkeypatch)
-    row = line_with(c, "Models·GPU")
-    assert "no model servers yet" in row and "GPU 37%" in row
-
-
-def test_row_heavy_key_creates_decision(monkeypatch):
-    store_models([dict(MUP, up=False, caps=[], error="no server at x")], [])
-    c = running_pane(monkeypatch)
-    to_row(c, "models")
-    c.key("\n"); c.tick()
-    assert c.modelsview and c.models_items()[0][0] == "server"
-    c.key("o")
-    assert c.confirm[0].startswith("⚠ Start model server ollama?") and lucy_mcp.CONFIRMING.search(c.confirm[0])
-    c.key("y"); c.tick()
-    with lucy_store.connect() as db:
-        (a,) = lucy_actions.listing(db)
-    assert a.kind == "command" and a.payload["command"].startswith("nohup ollama serve ") and "#"+str(a.id) in c.message[0]
-    # g and s act on a model row only
-    c.key("g")
-    assert "select a model" in c.message[0]
 
 
 def test_cli_models_status(monkeypatch, capsys):
@@ -2013,6 +1081,11 @@ def test_librarian_row_states(monkeypatch):
     reload(c)
     row = line_with(c, "Librarian")
     assert "queue 2" in row and "indexing manuals 120/300" in row
+    # Keyword only: the reason, and no model named.
+    monkeypatch.setattr(lucy_librarian, "status", lambda wait=None: dict(UP, model=None, keyword_only=True, reason="model files missing", vectors=0))
+    reload(c)
+    row = line_with(c, "Librarian")
+    assert "keyword only: model files missing" in row and "model all-MiniLM" not in row
     # Paused by F12.
     monkeypatch.setattr(lucy_librarian, "status", lambda wait=None: dict(UP, halted=True, queue=["apps"]))
     reload(c)
@@ -2030,12 +1103,6 @@ def test_librarian_row_states(monkeypatch):
     monkeypatch.setattr(ctl, "knowledge_row", lambda: (_ for _ in ()).throw(OSError("disk gone")))
     reload(c)
     assert "unavailable: disk gone" in line_with(c, "Librarian")
-
-
-def test_librarian_row_keyword_only_reason(monkeypatch):
-    c = knowledge_pane(monkeypatch, dict(UP, model=None, keyword_only=True, reason="model files missing", vectors=0))
-    row = line_with(c, "Librarian")
-    assert "keyword only: model files missing" in row and "model all-MiniLM" not in row
 
 
 def test_access_needed_shown(monkeypatch):

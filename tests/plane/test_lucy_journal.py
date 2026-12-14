@@ -289,7 +289,7 @@ def test_hook_prompt_then_stop_one_episode(tmp_path):
                                                                    ("lucy-claude", "reply", "the final answer")]
     assert rows[0]["episode"] == rows[1]["episode"] == rows[2]["episode"] and rows[0]["episode"].startswith("lucy-claude|CC|") and ended
     assert json.loads(rows[0]["refs"]) == {"pane": "CC", "session": "s1"}
-    assert json.loads(rows[1]["refs"])["monologue"] == "shared"   # plan 29 Task 11: the reply's head joins the monologue
+    assert json.loads(rows[1]["refs"])["monologue"] == "stream"   # the reply's head joins that voice's own stream
     hook("CC", {"hook_event_name": "Stop", "session_id": "s1", "transcript_path": talk, "stop_hook_active": True})
     assert len(col("SELECT id FROM journal")) == 3
 

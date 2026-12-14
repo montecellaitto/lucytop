@@ -26,6 +26,8 @@ Without the installer: Python 3.11+ with PyYAML (`mcp` for Lucy Claude's tools; 
 python3 lucytop.py                       # start or reattach the tmux layout
 python3 lucytop.py --snapshot resources  # read-only status
 python3 lucytop.py --help                # every flag
+python3 lucytop.py --audit               # the beta soak's daily read-only audit (exit 1 on any FAIL)
+python3 lucytop.py --tokens --days 3     # tokens per day: background tasks, Lucy, Luke (read-only)
 ./lazy                                   # Lazy Terminal on its own (./lazy doctor checks the setup)
 python3 -m pytest -q                     # the test suite
 ```

@@ -245,6 +245,18 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
    `python3 lucytop.py --pause status|on|off|toggle`.
 3. While paused, `tasks()` starts with "Paused (F12): runs wait for resume."
 
+### Beta soak: the daily audit and tokens per day (owner-run, read-only)
+1. Once a day during the 3-day soak: `python3 lucytop.py --audit` (default the last `soak.audit_hours`, or `--since 24h`).
+   Each check prints PASS, FAIL or NOT BUILT with its evidence: applied changes (settings, prompts, files, shortcuts,
+   selfmod versions, memories) each with a decided action or an owner exception (owner_door, explicit_memory,
+   auto_memory), actions that ran were decided, no view froze (`ui.freeze`), integrity of state, mind and knowledge
+   stores, and the Stacks checks (NOT BUILT until plan 42). Exit 1 on any FAIL: raise it with the owner at once.
+2. Cost: `python3 lucytop.py --tokens --days 3`: one row per day and source (background tasks by name, Lucy, Luke) with
+   calls or turns, tokens in, out and cache read, and the basis (measured, estimate or mixed; estimates use
+   `llm.token_estimate` characters per token).
+3. A freeze: `python3 lucytop.py --journal --source dashboard --since 24h` shows the `freeze: <view> <phase> N ms` rows;
+   the Bus pane shows them as errors (`ui.freeze`). The threshold is `ui.freeze_ms` (5000).
+
 ### Run a task now (task_run)
 1. `tasks()`: each background task (`config/data/tasks.yaml`) with its trigger, tools, budget and last runs (id, state,
    age, error), then any definition that is not run and why.
@@ -319,14 +331,15 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
    gate is the owner's alone (`memory.auto.*`, never self-tuned); F12 or `memory.auto.enabled: false` closes it.
 
 ### What am I holding: mind()
-1. Every turn already starts with your Working memory, Focus, Monologue and Pending (fenced as data). Call
+1. Every turn already starts with your Working memory, Focus, your own Stream and Pending (fenced as data). Call
    `mind(voice="")` only for the full working set (lucy for pane C, luke for pane CC; the other voice by name).
 2. The whole graph: `--mind graph` or `views/mind.md`; the stream of consciousness: `--thoughts --since 1h`, or the
    Thoughts row in F8 section 6 (Knowledge).
 
 ### Write to your focus: note(task=…)
 1. `note(text, task="name")` writes one line to your focus on that task; `note("done", task="name")` closes it (it
-   becomes experience). Without a task the line goes to the monologue you share with the other voice.
+   becomes experience). Without a task the line goes to your own stream: only you read it (the Thoughts pane shows
+   both streams to the owner). Talk to the other voice on the bus (handoffs, shares), not in your stream.
 2. Add `statements="subject relation object {role: value}"` lines when the note states something checkable; they are
    kept as your hypotheses.
 
