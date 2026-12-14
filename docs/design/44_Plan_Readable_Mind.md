@@ -219,3 +219,16 @@ T2 and T3 implementers read the report and its mockup first. The mockup is the l
 - **T6 (B53):** no CLI flags in the UI. "more…" opens the full list.
 - **To track fw3, not this plan:** B48 (the offline banner, model steps backing off and pausing while the provider is unavailable, true role states, "Lucy offline") and B54 (the Bus attributing the librarian's proposals to "You").
 - **Tests:** folded as parametrized cases. The cap goes from 18 to 20 for confirm/wrong (an owner statement) and the voice refusal of the new keys.
+
+## Amendment: everyone listens to every stream (Dec 14; owner: "luke lucy and the librian are always listening to the stream"; this supersedes "voices read only their own stream")
+
+This goes into T1, within the cap.
+
+- **Writes are unchanged:** lucy, luke and librarian each write only their own stream.
+- **Listening:** every stream line feeds each listener's activation through the mind loop's existing share path. The speaker's own lines use `mind.gain`; other speakers' lines use `mind.share_gain`. It is event-driven through the bus subscription, with no new process or timer.
+- **Context:** the turn's monologue section becomes the recent tail of all three streams, interleaved by time, labelled Lucy / Luke / Librarian, fenced as data, within `context_pct_monologue`. The librarian's assessments read the same tail.
+- **No wake-ups:** a stream line never wakes or nudges a voice by itself. Only Initiative's nudges and the owner do.
+- **Tests:** cases folded into T1's tests:
+  - a Luke line raises Lucy's activation of its subject at share gain;
+  - the context tail carries all three streams, labelled;
+  - a stream line alone causes no nudge.
