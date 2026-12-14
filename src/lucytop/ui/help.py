@@ -52,5 +52,9 @@ def lines(scope, width):
     except Exception:
         extra = None
     out += ([""]+[fit(str(t), width) for t in extra] if extra else [])
-    out += ["", fit(str(lucy_config.get("ui.help_note")), width)]   # never worded like a pending ⚠ question (beta B21)
+    try:   # never worded like a pending ⚠ question (beta B21); a missing config never breaks help
+        note = str(lucy_config.get("ui.help_note"))
+    except Exception:
+        note = ""
+    out += ["", fit(note, width)] if note else []
     return out

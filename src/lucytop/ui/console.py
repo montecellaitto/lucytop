@@ -16,6 +16,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
+import lucytop.ui.plain as lucy_plain
 import lucytop.core.keys as keys
 import lucytop.ui.help as lucy_help
 from lucytop.core.text import fit
@@ -234,7 +235,7 @@ class Console:
         try:
             future = sec.load(self.pool)
         except Exception as exc:
-            self.errors[index] = f"{type(exc).__name__}: {exc}"
+            self.errors[index] = lucy_plain.say(exc, "console")
             self.due[index] = self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
             return True
         self.pending[("load", index)] = (future, lambda got, error: self._loaded(index, got, error))
@@ -244,14 +245,14 @@ class Console:
     def _loaded(self, index, got, error):
         self.due[index] = self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
         if error is not None:
-            self.errors[index] = f"{type(error).__name__}: {error}"
+            self.errors[index] = lucy_plain.say(error, "console")
             return
         self.errors.pop(index, None)
         old = self.rowkeys.get(index, [])
         try:
             new = list(self.sections[index].rows(got))
         except Exception as exc:
-            self.errors[index] = f"{type(exc).__name__}: {exc}"
+            self.errors[index] = lucy_plain.say(exc, "console")
             return
         self.data[index], self.rowkeys[index] = got, new
         self.sel[index] = self._rebind(self.sel.get(index), old, new)
@@ -336,7 +337,7 @@ class Console:
             try:
                 yes = keys.answer(confirm, ch)
             except Exception as exc:
-                self.message = (f"{type(exc).__name__}: {exc}", True)
+                self.message = (lucy_plain.say(exc, "console"), True)
                 return None
             if yes:
                 self.reload()
@@ -444,7 +445,7 @@ class Console:
             try:
                 self._took(sec.act(verb, key, text), verb, sec, key)
             except Exception as exc:
-                self.message = (f"{type(exc).__name__}: {exc}", True)
+                self.message = (lucy_plain.say(exc, "console"), True)
             return
         if ch in BACKSPACE:
             text = text[:-1]
@@ -469,7 +470,7 @@ class Console:
                 self.sel[index] = self._rebind(self.sel.get(index), old, new)
                 self.offset = 0
         except Exception as exc:
-            self.message = (f"{type(exc).__name__}: {exc}", True)
+            self.message = (lucy_plain.say(exc, "console"), True)
 
     def _act(self, verb, ch):
         sec, key = self.sections[self.current], self.selected()
@@ -509,7 +510,7 @@ class Console:
         try:
             out = keys.dispatch("control", keys.name(ch) or ch, act, confirm_text=text)
         except Exception as exc:
-            self.message = (f"{type(exc).__name__}: {exc}", True)
+            self.message = (lucy_plain.say(exc, "console"), True)
             return
         if isinstance(out, keys.Confirm):
             self.confirm = out
@@ -520,10 +521,10 @@ class Console:
         try:
             path = self.sections[self.current].doc(self.selected())
         except Exception as exc:
-            self.message = (f"{type(exc).__name__}: {exc}", True)
+            self.message = (lucy_plain.say(exc, "console"), True)
             return
         def opened(result, error):
-            self.message = (f"{type(error).__name__}: {error}", True) if error else (str(result), False)
+            self.message = (lucy_plain.say(error, "console"), True) if error else (str(result), False)
         self.submit("window", lambda: lucy_leafpane.open_window(path) if path.exists() else "Enter first: nothing to open yet", opened)
 
     def _took(self, got, verb=None, sec=None, key=None):
@@ -531,7 +532,7 @@ class Console:
             self.work += 1
             index = self.current
             def done(result, error):
-                self.message = (f"{type(error).__name__}: {error}", True) if error else (str(result) if isinstance(result, str) else "done", False)
+                self.message = (lucy_plain.say(error, "console"), True) if error else (str(result) if isinstance(result, str) else "done", False)
                 self.due[index] = 0.0
                 import lucytop.ui.leafpane as lucy_leafpane
                 if error is None and isinstance(result, lucy_leafpane.Live):   # a live view (the bus feed) in the leaf pane
@@ -558,7 +559,7 @@ class Console:
                 self.leaf.edit(path, save)
                 self.message = (f"editing {path.name} in the leaf pane: saved when it settles", False)
             except Exception as exc:
-                self.message = (f"{type(exc).__name__}: {exc}", True)
+                self.message = (lucy_plain.say(exc, "console"), True)
         else:
             self.leaf.follow(path)
 
@@ -574,7 +575,7 @@ class Console:
         try:
             got = self.sections[index].lines(self.data[index], w, self.selected())
         except Exception as exc:
-            return [(fit(f"{type(exc).__name__}: {exc}", w), "red")]
+            return [(fit(lucy_plain.say(exc, "console"), w), "red")]
         out = []
         for item in got:
             if isinstance(item, tuple):

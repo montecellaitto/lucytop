@@ -17,6 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 import lucytop.core.config as lucy_config
+import lucytop.ui.plain as lucy_plain
 import lucytop.core.keys as keys
 from lucytop.core.config import load
 from lucytop.core.text import wrap
@@ -939,7 +940,7 @@ class Panel:
             try:
                 got = future.result()
             except Exception as exc:
-                got = Outcome(False, f"{type(exc).__name__}: {exc}")
+                got = Outcome(False, lucy_plain.say(exc, "services"))
             self.message = got.text
             if got.state:
                 self.after[(entry.label, entry.domain)] = (got.state, got.pid, self.clock())

@@ -141,3 +141,9 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
   (claude not found), `signin` (no API key, `~/.claude.json` account or credentials file: checked without network),
   `error` (`$last`: the failed run's last line on screen, masked, cut to `last_chars`) with `error_hint`, `exited`.
   Enter retries. Lazy's failed answers add the `missing`/`signin` line under the name `names.lazy`.
+- `ui.errors.*` (repo-only; `ui/plain.py`): plain words for an error a view shows, never a raw exception. `known` rules
+  (exception `type` names, `|` for several, matched anywhere in its class's MRO; `match` a regex on the first line whose
+  named groups and `$message` fill `say`) map known errors (a voice not open, permission, timeout, a missing file, a
+  validation message); anything else shows `generic` (`$log` = the log's path) and its masked details are appended to
+  `log` in the data folder (0600, trimmed under `log_kb`). Home's `?`, the console, Lucy Control and the services view
+  use it; the Mind window is left to its own rework.

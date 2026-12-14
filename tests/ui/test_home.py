@@ -604,3 +604,35 @@ def test_view_marks_the_pane_while_a_modal_runs(monkeypatch):
     drive_view(h, ["D", None], view=lambda s, r: home.view(s, r, h))
     assert ("set-option", "-p", "-t", "%9", "@lucy_modal", "the classic dashboard") in calls
     assert calls[-1] == ("set-option", "-p", "-t", "%9", "-u", "@lucy_modal")
+
+
+@pytest.mark.parametrize("exc", [LookupError("Lucy Claude     F4 is not open"), LookupError("Luke · advises is not open"),
+                                 KeyError("internal_key"), RuntimeError("tmux display-message — no server"),
+                                 PermissionError(13, "Permission denied")])
+def test_no_raw_exception_reaches_a_footer(exc, monkeypatch, tmp_path):
+    """Beta B23: ? ask (and every view's footer, through ui/plain.say) shows plain words, never "LookupError: …";
+    an unknown error shows the generic line and its details go to the log only."""
+    import lucytop.ui.column as column
+    import lucytop.ui.plain as plain
+    from concurrent.futures import Future
+    import lucytop.core.config as lucy_config
+    monkeypatch.setattr(lucy_config, "data_dir", lambda *a: tmp_path)
+    def fail(*a):
+        raise exc
+    monkeypatch.setattr(column, "ask_lucy", fail)
+    class Pool:
+        def submit(self, fn, *a):
+            f = Future()
+            try:
+                f.set_result(fn(*a))
+            except Exception as e:
+                f.set_exception(e)
+            return f
+    h = make()
+    h.pool = Pool()
+    h.key("?")
+    h.tick()
+    shown = str(h.message)
+    assert shown and type(exc).__name__ not in shown and "internal_key" not in shown and "Errno" not in shown
+    known = isinstance(exc, (LookupError, PermissionError)) and not isinstance(exc, KeyError)
+    assert (plain.path().exists() and type(exc).__name__ in plain.path().read_text()) == (not known)

@@ -13,6 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import lucytop.core.config as lucy_config
+import lucytop.ui.plain as lucy_plain
 import lucytop.core.keys as keys
 import lucytop.jobs.metrics as m
 import lucytop.ui.help as lucy_help
@@ -404,7 +405,7 @@ class Home:
         import lucytop.ui.column as lucy_column
 
         def done(got, error):
-            self.message = f"not sent: {error}" if error else "typed into Lucy (no Enter): finish the question there"
+            self.message = lucy_plain.say(error, "home") if error else "typed into Lucy (no Enter): finish the question there"
         if "ask" not in self.pending:
             self.pending["ask"] = (self.pool.submit(lucy_column.ask_lucy, text, "home"), done)
 
@@ -658,7 +659,7 @@ def view(screen, read_key, home=None):
                 except _Leave as got:
                     leave = got.key
                 except Exception as exc:
-                    home.message = f"{type(exc).__name__}: {exc}"
+                    home.message = lucy_plain.say(exc, "home")
                 finally:
                     if home.zoomed:
                         home.modal_done()

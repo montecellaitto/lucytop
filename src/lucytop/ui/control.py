@@ -25,6 +25,7 @@ import lucytop.plane.access as lucy_access
 import lucytop.plane.bus as lucy_bus
 import lucytop.plane.journal as lucy_journal
 import lucytop.core.config as lucy_config
+import lucytop.ui.plain as lucy_plain
 import lucytop.core.install as lucy_install
 import lucytop.lucy.drafts as lucy_drafts
 import lucytop.core.text as lucy_layout
@@ -969,7 +970,7 @@ class Control:
 
     def _entries(self,result,error):
         if error:
-            self.message=(f"Unavailable: {error}",True)
+            self.message=(lucy_plain.say(error,"control"),True)
         else:
             self.entries=result
             self.sel=min(self.sel,max(0,len(visible(result,self.filter))-1))
@@ -977,7 +978,7 @@ class Control:
     def _services(self,result,error):
         self.due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
         if error:
-            self.message=(f"Unavailable: {error}",True)
+            self.message=(lucy_plain.say(error,"control"),True)
         else:
             self.snap,self.loaded=result,result["status"].get("loaded")
 
@@ -994,7 +995,7 @@ class Control:
     def _meta(self,result,error):
         self.due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
         if error:
-            self.message=(f"Unavailable: {error}",True)
+            self.message=(lucy_plain.say(error,"control"),True)
             return
         was=item_key(self.item())   # the selection follows its draft (or prompt), not its row
         self.data,self.seen=result,result["event"]
@@ -1025,12 +1026,12 @@ class Control:
     def _names(self,result,error):
         self.names=result if not error else []
         if error:
-            self.message=(f"Unavailable: {error}",True)
+            self.message=(lucy_plain.say(error,"control"),True)
 
     def _layers(self,result,error):
         if error:
             self.retry[self.name() or ""]=self.clock()+5.0
-            self.message=(f"Unavailable: {error}",True)
+            self.message=(lucy_plain.say(error,"control"),True)
         else:
             self.layers[result[0]]=result[1]
 
@@ -1547,7 +1548,7 @@ class Control:
             elif isinstance(error,LookupError):
                 self.message=(ASK["open"],True)
             else:
-                self.message=(f"not sent: {error}",True)
+                self.message=(lucy_plain.say(error,"control"),True)
         self.work(lambda:lucy_column.ask_lucy(f"about decision #{a.id}: ","control",self.tmux),done,"asking Lucy…")
 
     def _prompt_done(self,name):
@@ -1559,7 +1560,7 @@ class Control:
 
     def _versions(self,result,error):
         if error:
-            self.message=(f"Unavailable: {error}",True)
+            self.message=(lucy_plain.say(error,"control"),True)
         else:
             self.versions,self.vsel=list(reversed(result)),0
 
@@ -1617,7 +1618,7 @@ class Control:
         try:
             lucy_config.write_private(path,text() if callable(text) else text)
         except (OSError,ValueError) as exc:
-            self.message=(f"leaf failed: {exc}",True)
+            self.message=(lucy_plain.say(exc,"control"),True)
             return
         try:
             watch=float(lucy_config.get("ui.control.edit_watch"))
@@ -2579,7 +2580,7 @@ def view(screen,kind,read_key,back,ctl=None):
                 try:
                     ctl.run_leaf_job(screen)
                 except Exception as exc:
-                    ctl.message=(f"{type(exc).__name__}: {exc}",True)
+                    ctl.message=(lucy_plain.say(exc, "control"),True)
             if ctl.external:
                 if mouse:
                     mouse_mode(False)
@@ -2588,7 +2589,7 @@ def view(screen,kind,read_key,back,ctl=None):
                 try:
                     ctl.run_external()
                 except Exception as exc:
-                    ctl.message=(f"{type(exc).__name__}: {exc}",True)
+                    ctl.message=(lucy_plain.say(exc, "control"),True)
                 finally:
                     curses.reset_prog_mode()
                     screen.refresh()
