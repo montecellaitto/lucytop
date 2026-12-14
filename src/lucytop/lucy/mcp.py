@@ -602,8 +602,8 @@ def dashboard_key(key: str, keys: list[str] | str):
                 except Unreadable as exc:
                     return f"Error: whether the selected row is the owner's could not be read ({exc}); {k} refused"
                 if owner:
-                    return ("Error: the selected row is the commander's (self-modification): a voice never freezes or "
-                            "unfreezes it. Tell the commander the exact key or the --selfmod command")
+                    return ("Error: the selected row is the commander's (self-modification): a voice never freezes it or turns "
+                            "it back on. Tell the commander the exact key or the --selfmod command")
             if not named and not text:   # each character is a key here
                 bad = next((ch for ch in k if ch in refused), None)
                 if bad is not None:

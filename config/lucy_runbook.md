@@ -163,9 +163,10 @@ start and on every resize, so this should be rare.
 1. `python3 lucytop.py --selfmod status` (or F8, 6, the Self-modification row): enabled or FROZEN, the trial in progress
    with its numbers, the last promotion, draft, discard or rollback. `--selfmod versions [NAME]` lists every self-applied
    version with its diff. Cost: cheap (store reads).
-2. Only a PROMPT candidate (it runs live on `selfmod.trial_share` of the knowledge runs) is self-applied after a passed
-   trial. A TUNABLE candidate never runs live, so a passed one is never self-applied: it arrives as an ordinary `draft`
-   Decision (F8, 0) carrying its numbers, for the owner to approve or reject.
+2. Only a PROMPT candidate (it runs live on `selfmod.trial_share` of its own task's runs) is self-applied, after a
+   passed trial whose paired probes (base and candidate on the same frozen held-out inputs, judged blind) beat the
+   base. A TUNABLE candidate never runs live, so it is never self-applied: it arrives as an ordinary `draft` Decision
+   (F8, 0) marked not trialled, for the owner to approve or reject. Probe calls today: F8, 3 (AI).
 3. Revert, restore and unfreeze are the owner's alone: `--selfmod revert NAME V`, `restore LABEL`, `unfreeze`, or in
    Control `r`, `c`, `o` (each behind the ⚠). No voice, task or chain can reach them, and `dashboard_confirm` refuses a
    self-modification question: tell the owner the exact command instead.

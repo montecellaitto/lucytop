@@ -52,9 +52,10 @@ def test_selfmod_row_and_keys_confirm():
     now = time.time()
     with lucy_store.connect() as db, db:
         lucy_trial._put(db, lucy_trial.TRIAL, {"id": "t1", "name": "mind.eta", "kind": "tunable", "candidate": 0.12,
-                                               "current": 0.1, "started": now-DAY, "probe_base": 0.42, "measures": {},
-                                               "runs": [{"id": "a", "task": "memory_propose", "variant": "candidate", "ok": True},
-                                                        {"id": "b", "task": "mind_reflect", "variant": "current", "ok": True}]})
+                                               "current": 0.1, "started": now-DAY, "measures": {}, "pairs": [{}, {}, {}],
+                                               "runs": [{"id": "a", "task": "mind.eta", "variant": "candidate", "used": True,
+                                                         "ok": True},
+                                                        {"id": "b", "task": "mind.eta", "variant": "current", "ok": True}]})
         lucy_trial._put(db, lucy_trial.LAST, {"op": "promoted", "name": NAME, "version": v, "at": now})
     s = knowledge.Knowledge()
     rows = s.rows(loaded(s))
@@ -62,7 +63,7 @@ def test_selfmod_row_and_keys_confirm():
     body = text(s.lines(s.data, 300, None))
     line = dict(s.blocks(s.data, 300))["selfmod"][0]
     assert "Self-modification enabled" in line and "trial mind.eta 0.1→0.12" in line and "1/2 candidate runs" in line
-    assert "probe base 0.42" in line and f"last promoted {NAME} v{v}" in line and "o freezes" in line
+    assert "3 held-out pairs" in line and f"last promoted {NAME} v{v}" in line and "o freezes" in line
     assert f"{NAME} v{v} promote" in body and "checkpoint before-trial" in body
 
     # every acting key asks first; the questions name self-modification (so a voice's dashboard_confirm refuses them)

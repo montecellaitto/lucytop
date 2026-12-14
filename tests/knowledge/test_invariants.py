@@ -2208,7 +2208,7 @@ def test_inv_19_two_spaces(seq):
 import lucytop.knowledge.trial as lucy_trial   # noqa: E402
 
 PROBE = {"kind": "recall", "query": "nginx restarts", "expect": "memory:probe", "ref": "probe"}
-OPS["trial"] = st.tuples(st.just("trial"), st.sampled_from(tuple(lucy_selfmod.TUNABLES)[:6]+("memory_propose", "memory_coalesce")),
+OPS["trial"] = st.tuples(st.just("trial"), st.sampled_from(tuple(lucy_selfmod.TUNABLES)[:3]+("memory_propose",)*3),
                          st.sampled_from((-1.0, 0.5, 1.0, 2.0)), st.booleans())
 OPS["watch"] = st.tuples(st.just("watch"), st.booleans())
 
@@ -2217,11 +2217,27 @@ def _probe_search(rank):
     return lambda query, k: [{"id": f"memory:other{i}"} for i in range(rank-1)] + [{"id": PROBE["expect"]}]
 
 
+def _probe_ask(candidate, better):
+    """A fake gateway for the paired probes: valid answers; the judge scores the candidate's 9 (better) or 5, the base 5."""
+    import json as _json
+    import lucytop.llm.gateway as lucy_llm
+
+    def ask(profile, prompt, payload, tag):
+        if prompt == lucy_config.prompt_layers(lucy_trial.JUDGE)["effective"]:
+            body = _json.loads(payload)
+            pick = lambda t: (9 if better else 5) if "CAND" in t else 5
+            return lucy_llm.Result(_json.dumps({"a": pick(body["A"]), "b": pick(body["B"])}), {}, "x", None, 1, "ok", "")
+        who = "CAND" if prompt == candidate else "BASE"
+        return lucy_llm.Result(_json.dumps({"memories": [], "who": who}), {}, "x", None, 1, "ok", "")
+    return ask
+
+
 def _world_trial(self, name, share, better):
-    """A trial four days old with enough runs over two kinds, decided with probes that are (better) or are not better
-    than its base. A prompt candidate (it ran live on trial_share of runs) is promoted only when better and not held by
-    the cooldown or the weekly cap; a tunable candidate (share x max_step away; it never ran live) is never self-applied:
-    when it passes it becomes the owner's draft. Anything not promoted leaves Θ unchanged."""
+    """A trial four days old with enough runs of its own task that used the candidate, decided with paired probes on
+    which the candidate is (better) or is not better than the base. A prompt candidate is promoted only when better and
+    not held by the cooldown or the weekly cap; a tunable candidate (share x max_step away; it cannot run live) is never
+    self-applied: it becomes the owner's draft. Anything not promoted leaves Θ unchanged."""
+    import lucytop.plane.tasks as lucy_tasks
     self._selfmod_home()
     lucy_config.reset()
     before, now = self.theta(), __import__("time").time()
@@ -2232,15 +2248,20 @@ def _world_trial(self, name, share, better):
     else:
         lo, hi = lucy_selfmod.TUNABLES[name]
         value = round(before[0][name] + share*lucy_selfmod.step_share()*(hi-lo), 6)
-    runs = [{"id": f"r{i}", "task": ("memory_propose", "mind_reflect")[i % 2], "variant": "candidate", "ok": True,
-             "invalid": False, "cited": False} for i in range(int(lucy_config.get("selfmod.trial_min"))+2)]
+    runs = [{"id": f"r{i}", "task": name, "variant": "candidate", "used": True, "ok": True, "invalid": False,
+             "cited": False} for i in range(int(lucy_config.get("selfmod.trial_min"))+2)]
     trial = {"id": f"t{now}", "name": name, "kind": "prompt" if prompt else "tunable", "candidate": value,
-             "current": None if prompt else before[0][name], "started": now-4*86400, "probe_base": 0.5, "measures": {},
-             "runs": runs}
+             "current": None if prompt else before[0][name], "started": now-4*86400, "measures": {}, "drift": {},
+             "runs": runs, "pairs": [{"run": f"p{i}", "data": {"input": {"i": i}}} for i in range(4)] if prompt else []}
     with lucy_store.connect() as db, db:
         lucy_trial._put(db, lucy_trial.TRIAL, trial)
         lucy_trial._put(db, lucy_trial.PROBES, {"at": now, "items": [PROBE]})
-    verdict, numbers = lucy_trial.decide(trial, now, _probe_search(1 if better else 2))
+    context = lucy_tasks._context
+    lucy_tasks._context = lambda d: {}
+    try:
+        verdict, numbers = lucy_trial.decide(trial, now, _probe_search(1), ask=_probe_ask(value, better))
+    finally:
+        lucy_tasks._context = context
     if verdict == "promoted":
         assert better and prompt
         assert lucy_config.prompt_layers(name)["effective"] == value
@@ -2248,7 +2269,7 @@ def _world_trial(self, name, share, better):
         event("trial promoted")
     else:
         assert verdict in ("discarded", "drafted") and self.theta() == before
-        assert verdict == "discarded" or (better and not prompt)
+        assert verdict == "discarded" or not prompt
         event(f"trial {verdict}: " + str(numbers.get("why", ""))[:20])
     with lucy_store.connect() as db:
         assert lucy_trial.current(db) is None

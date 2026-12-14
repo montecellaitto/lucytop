@@ -229,6 +229,9 @@ AFTER = {"optimize": "lucytop.lazy.optimize:accept", "optimize_sage": "lucytop.l
          "log_summary": "lucytop.lucy.log_summary:accept", "selfmod_propose": "lucytop.knowledge.trial:accept"}
 
 
+CODE_QUEUED = frozenset({"selfmod_propose"})   # queued only by their code with a meta (knowledge/trial.py review): no demand runs
+
+
 def _after(name):
     """The code that takes a task's valid output further (AFTER, in code, never config): handler(db, run, body, result)
     returns a reason to reject the output, or None; it may add keys to body before it is stored."""
@@ -316,6 +319,8 @@ def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None
 def queue_demand(db, name, now=None) -> str | None:
     """One run now (Lucy's task_run, Control's g): trigger demand. An event task is refused (ValueError): its input is
     the events that trigger it, so a demand run would have none."""
+    if name in CODE_QUEUED:
+        raise ValueError(f"{name} is queued only by its own review (its handler needs that review's data), never on demand")
     d = definitions().get(name)
     topic = (d or {}).get("trigger", {}).get("event")
     if topic is not None:

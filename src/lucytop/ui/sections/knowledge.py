@@ -89,7 +89,7 @@ class Knowledge(sources.Base):
             what = f"{t['current']}→{t['candidate']}" if t["kind"] == "tunable" else t["candidate"]
             days = (time.time()-float(t["started"]))/86400
             parts.append(f"trial {t['name']} {what} · day {days:.1f} · {t['candidate_runs']}/{t['runs']} candidate runs"
-                         f" · {t['kinds']} kinds · probe base {t['probe_base']}")
+                         f" · {t.get('pairs', 0)} held-out pairs")
         else:
             parts.append("no trial")
         wt = got.get("watch")

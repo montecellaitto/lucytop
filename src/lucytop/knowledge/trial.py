@@ -14,18 +14,27 @@ decides what goes through it, and only after a passed trial.
   frozen or paused (F12) or while a trial or a watch is in progress.
 - accept(): the task's handler (plane/tasks.py AFTER). The output is a PROPOSAL: a tunable inside its code range and at most
   one selfmod.max_step of it, or a prompt text (masked). It starts a trial; nothing is applied (I21).
-- prompt_for()/note_run(): the task runner routes a run of a knowledge task to the candidate on selfmod.trial_share of runs
-  by a stable hash of its id and records which variant ran (a prompt trial swaps that prompt's text in its runs; a tunable
-  trial's runs are only tagged: it cannot run live, so a passed one becomes an owner draft, never self-applied).
-- decide(trial): promotes a PROMPT candidate (selfmod.apply) only when all hold: at least selfmod.trial_min candidate runs over
-  selfmod.trial_kinds task kinds, at least selfmod.trial_days days, probes better by selfmod.margin, no guard measure worse
-  (by more than selfmod.rollback_margin), selfmod.cooldown_days since the last promotion and under selfmod.max_per_week.
-  A TUNABLE candidate that passes is never self-applied (it never ran live during its trial): it becomes the owner's
-  draft (lucy_drafts, an ordinary draft Decision) carrying its numbers.
+- prompt_for()/note_run(): the task runner routes a run of the trial's OWN task (the task run by the candidate prompt)
+  to the candidate on selfmod.trial_share of its runs, by a stable hash of the run id, and records which variant ran
+  (and that the candidate text was used). Runs of other tasks are never tagged. While frozen every run gets the base.
+- pairs: at trial start (accept) up to selfmod.pair_count held-out inputs of that task (its finished runs before the
+  trial, spread over history; at most selfmod.pair_bytes) are frozen and stored with the trial, never rebuilt.
+- decide(trial): promotes a PROMPT candidate (selfmod.apply) only when all hold: at least selfmod.trial_min runs of its
+  task that used the candidate text, at least selfmod.trial_days days, no guard measure worse (by more than
+  selfmod.rollback_margin; the per-variant rates over the target task's runs only), selfmod.cooldown_days since the last
+  promotion, under selfmod.max_per_week, not frozen, and then the PAIRED probes: each frozen input answered by the base
+  and by the candidate (through the gateway, source task: F12 pauses them; at most selfmod.probe_calls_per_day calls a
+  day), each answer scored by its task's schema validity and the selfmod_judge rubric (profile memory_judge, the two
+  answers blind in a stable order), the candidate's mean better than the base's, measured on the same set inside the
+  trial, by selfmod.margin. A missing or zero score on either side, fewer than selfmod.pair_min scored pairs, or a
+  candidate identical to the base never promotes. Recall probes (ambient) never promote anything.
+  A TUNABLE candidate cannot run live: it is never self-applied; decide() files it as the owner's draft (lucy_drafts, an
+  ordinary draft Decision) carrying the review's numbers, clearly not trialled.
   Otherwise the candidate is discarded with its numbers (event selfmod.discarded; a trial short of runs waits up to
   selfmod.trial_max_days).
-- watch(): for selfmod.watch_runs knowledge runs after a promotion, a probe drop or a guard drop past
-  selfmod.rollback_margin rolls it back (selfmod.rollback: ↺ with the evidence).
+- watch(): for selfmod.watch_runs runs of the promoted prompt's task, a drop of the recall probes (the set pinned at
+  promotion) or of the schema-valid rate past selfmod.rollback_margin rolls it back (selfmod.rollback: ↺ with the
+  evidence).
 
 The routing half (prompt_for, note_run, accept) never imports selfmod: the task runner's import path holds no revert,
 restore or unfreeze. Going back by the owner (revert, restore, unfreeze) is selfmod's, from the CLI or Control only."""
@@ -43,6 +52,9 @@ TASK = "selfmod_propose"
 # The knowledge tasks a trial watches: each is run by the prompt of the same name (selfmod.SCOPE's prompts; a test holds
 # the two lists equal, so this module need not import selfmod).
 RUN_TASKS = ("memory_propose", "memory_coalesce", "memory_fragment", "file_summary", "mind_reflect", "mind_label")
+JUDGE = "selfmod_judge"   # the paired probes' rubric prompt (meta, protected; profile memory_judge)
+JUDGE_PROFILE = "memory_judge"
+PROBE_TAG = "selfmod_probe:"   # llm_calls.task of a paired probe's calls (the AI section counts them against the budget)
 TRIAL, WATCH, PROBES, BASE, LAST, CURSOR = ("selfmod.trial", "selfmod.watch", "selfmod.probes", "selfmod.baseline",
                                             "selfmod.last", "selfmod.cursor")   # store meta keys
 # +1: higher is better, -1: lower is better. RATES are shares in [0, 1] (their drift is the absolute change).
@@ -325,19 +337,20 @@ def current(db=None):
 
 
 def prompt_for(db, run_id, task, prompt, body):
-    """The prompt text a knowledge task's run uses under a trial: the candidate's (a prompt trial of that prompt, on the
-    candidate variant), else None (the effective prompt). The variant is picked once per run and kept in body["variant"]."""
-    if task not in RUN_TASKS:
+    """The prompt text a run uses under a trial: the candidate's for a prompt trial's OWN task (run by that prompt), on the
+    candidate variant, else None (the effective prompt). Only those runs are tagged (body["variant"], picked once per
+    run; "used" when the candidate text ran). While self-modification is frozen (or off) every run gets the base and
+    nothing is tagged."""
+    if task not in RUN_TASKS or lucy_config.get("selfmod.enabled", False) is not True:
         return None
     t = current(db)
-    if t is None:
+    if t is None or t.get("kind") != "prompt" or t.get("name") != task or prompt != task:
         return None
     tag = body.get("variant")
     if not isinstance(tag, dict) or tag.get("trial") != t["id"]:
         tag = body["variant"] = {"trial": t["id"], "variant": variant(run_id)}
-    if t["kind"] == "prompt" and t["name"] == prompt and tag["variant"] == "candidate":
-        return t["candidate"]
-    return None
+    tag["used"] = tag["variant"] == "candidate"
+    return t["candidate"] if tag["used"] else None
 
 
 def note_run(db, run_id, task, state, error=None, output=None):
@@ -353,11 +366,12 @@ def note_run(db, run_id, task, state, error=None, output=None):
            "cited": _cited(json.dumps(output)) if isinstance(output, dict) else False, "at": time.time()}
     with db:
         t = _meta(db, TRIAL)
-        if isinstance(t, dict) and isinstance(tag, dict) and tag.get("trial") == t.get("id"):
-            t["runs"] = (t.get("runs") or [])[-(RUNS_MAX-1):]+[{**rec, "variant": tag.get("variant")}]
+        if isinstance(t, dict) and isinstance(tag, dict) and tag.get("trial") == t.get("id") and task == t.get("name"):
+            t["runs"] = (t.get("runs") or [])[-(RUNS_MAX-1):]+[{**rec, "variant": tag.get("variant"),
+                                                                 "used": bool(tag.get("used"))}]
             _put(db, TRIAL, t)
         w = _meta(db, WATCH)
-        if isinstance(w, dict):
+        if isinstance(w, dict) and task == w.get("name"):   # only the promoted prompt's own task
             w["runs"] = (w.get("runs") or [])[-(RUNS_MAX-1):]+[rec]
             _put(db, WATCH, w)
 
@@ -386,23 +400,152 @@ def accept(db, run, body, got):
             return "value is the current one"
         candidate = float(value)
     elif kind == "prompt":
+        if name not in RUN_TASKS:
+            return f"{name!r} is not a self-modifiable prompt"
         text = body.get("text")
         if not isinstance(text, str) or not text.strip() or len(text) > PROMPT_MAX:
             return f"text must be a prompt of 1..{PROMPT_MAX} characters"
         candidate = lucy_store.mask_text(text)[0]
-        if candidate.strip() == str(meta.get("current") or "").strip():
+        if candidate.strip() == str(lucy_config.prompt_layers(name)["effective"]).strip() \
+                or candidate.strip() == str(meta.get("current") or "").strip():
             return "text is the current prompt"
+        try:   # the checks an apply would make (placeholders, format), before it ever runs live
+            import lucytop.lucy.settings as lucy_settings
+            lucy_settings.check_prompt(name, candidate)
+        except ValueError as exc:
+            return f"text: {exc}"[:300]
     else:
         return f"unknown target kind {kind!r}"
     now = time.time()
     trial = {"id": str(run.get("id")), "name": name, "kind": kind, "candidate": candidate, "current": meta.get("current"),
              "why": lucy_store.mask_text(str(body.get("why") or ""))[0][:400], "started": now,
-             "probe_base": meta.get("probe_base"), "measures": meta.get("measures") or {}, "drift": meta.get("drift") or {},
-             "runs": []}
+             "measures": meta.get("measures") or {}, "drift": meta.get("drift") or {}, "runs": [],
+             "pairs": held_out(db, name, now) if kind == "prompt" else []}
     with db:
         _put(db, TRIAL, trial)
         lucy_store.publish(db, "selfmod.trial", "task", {"name": name, "run": trial["id"]}, commit=False)
     return None
+
+
+# Paired probes (a prompt trial's evidence) ------------------------------------------------------------------------------
+
+def held_out(db, task, before):
+    """Up to selfmod.pair_count inputs of task's finished runs before a trial (spread over history, oldest to newest),
+    each {"run", "data"} as the model got it (masked), at most selfmod.pair_bytes in all: frozen with the trial."""
+    import lucytop.plane.tasks as lucy_tasks
+    rows = db.execute("SELECT id, input FROM tasks WHERE name=? AND state='done' AND created<? ORDER BY created",
+                      (task, before)).fetchall()
+    count, usable = int(setting("pair_count")), []
+    for r in _spread(rows, max(count*3, 1)):
+        try:
+            body = json.loads(r["input"]) if r["input"] else {}
+            data = lucy_store.mask(lucy_tasks._input(db, body))
+        except Exception:
+            continue
+        if data:
+            usable.append({"run": r["id"], "data": data})
+    out, room = [], int(setting("pair_bytes"))
+    for p in _spread(usable, count):
+        size = len(json.dumps(p["data"], ensure_ascii=False).encode())
+        if size <= room:
+            room -= size
+            out.append(p)
+    return out
+
+
+class Paused(Exception):
+    """A paired probe's call was paused (F12): the decision waits."""
+
+
+def _ask(profile, prompt, payload, tag):
+    import lucytop.llm.gateway as lucy_llm
+    return lucy_llm.call(profile, prompt, payload, source="task", task=tag)
+
+
+def probe_spend(db, since) -> dict:
+    """The paired probes' calls and tokens since a time (llm_calls tagged PROBE_TAG) and the daily budget."""
+    n, tokens = db.execute("SELECT COUNT(*), COALESCE(SUM(COALESCE(tokens_in, in_bytes/4) + COALESCE(tokens_out, "
+                           "out_bytes/4)), 0) FROM llm_calls WHERE task LIKE ? AND at>=?", (PROBE_TAG+"%", since)).fetchone()
+    return {"calls": int(n), "tokens": int(tokens), "budget": int(setting("probe_calls_per_day"))}
+
+
+def _today(now):
+    t = time.localtime(now)
+    return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+def _answer(ask, d, prompt, context, data, tag, schema):
+    """(valid, text) of one variant's answer to a frozen input; raises Paused."""
+    import lucytop.plane.tasks as lucy_tasks
+    if _stop[0] is not None and _stop[0]():
+        raise Woken()
+    got = ask(d["profile"], prompt, json.dumps({"context": context, **data, "messages": []}, ensure_ascii=False), tag)
+    if got.outcome == "paused":
+        raise Paused()
+    if got.outcome != "ok":
+        return None, ""
+    text = lucy_store.mask_text(got.text)[0][:20000]
+    try:
+        parsed = lucy_tasks._parse(got.text)
+    except ValueError:
+        return False, text
+    return lucy_tasks.validate(parsed, schema) is None, text
+
+
+def _judge(ask, task, data, first, second, tag):
+    """The selfmod_judge rubric's (score of first, score of second) in [0, 1], or None; raises Paused."""
+    import lucytop.plane.tasks as lucy_tasks
+    if _stop[0] is not None and _stop[0]():
+        raise Woken()
+    got = ask(JUDGE_PROFILE, lucy_config.prompt_layers(JUDGE)["effective"],
+              json.dumps({"task": task, **data, "A": first, "B": second}, ensure_ascii=False), tag)
+    if got.outcome == "paused":
+        raise Paused()
+    try:
+        out = lucy_tasks._parse(got.text) if got.outcome == "ok" else None
+        a, b = float(out["a"]), float(out["b"])
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+    if not (0 <= a <= 10 and 0 <= b <= 10) or isinstance(out["a"], bool) or isinstance(out["b"], bool):
+        return None
+    return a/10, b/10
+
+
+def paired(trial, base_text, ask=None):
+    """The paired probes: each frozen input answered by the base and by the candidate (the same input, the same context),
+    each answer scored 0 when invalid for the task's schema, else 0.5 + 0.5 x its rubric score (selfmod_judge, the two
+    answers blind in a stable order). Returns {"base", "candidate", "pairs", "scored", "calls"}; a side with no score
+    is None. Raises Paused (F12) or Woken (the owner came back)."""
+    import lucytop.plane.tasks as lucy_tasks
+    ask = ask or _ask
+    name, tag = trial["name"], PROBE_TAG+str(trial["id"])
+    d = lucy_tasks.definitions().get(name)
+    pairs = trial.get("pairs") or []
+    out = {"base": None, "candidate": None, "pairs": len(pairs), "scored": 0, "calls": 0}
+    if d is None or not pairs:
+        return out
+    schema, context = lucy_tasks._schema(d["output"]["schema"]), lucy_tasks._context(d)
+    sums = [0.0, 0.0]
+    for i, p in enumerate(pairs):
+        answers = []
+        for text in (base_text, trial["candidate"]):
+            answers.append(_answer(ask, d, text, context, p["data"], tag, schema))
+            out["calls"] += 1
+        if any(valid is None for valid, _ in answers):
+            continue   # a call that failed: this pair is not scored
+        flip = int(hashlib.sha256(f"{trial['id']}:{i}".encode()).hexdigest()[:2], 16) % 2 == 1
+        shown = answers[::-1] if flip else answers
+        rubric = _judge(ask, name, p["data"], shown[0][1], shown[1][1], tag)
+        out["calls"] += 1
+        if rubric is None:
+            continue
+        rubric = rubric[::-1] if flip else rubric
+        for side, ((valid, _), r) in enumerate(zip(answers, rubric)):
+            sums[side] += (0.5+0.5*r) if valid else 0.0
+        out["scored"] += 1
+    if out["scored"]:
+        out["base"], out["candidate"] = round(sums[0]/out["scored"], 4), round(sums[1]/out["scored"], 4)
+    return out
 
 
 # Review, decide, watch (the librarian's dream step) ---------------------------------------------------------------------
@@ -440,39 +583,63 @@ def _last(db, op, payload):
     lucy_store.publish(db, f"selfmod.{op}", "librarian", payload, commit=False)
 
 
-def decide(trial, now=None, search=None, db=None):
+def _draft_tunable(trial, numbers, db):
+    """A tunable candidate: never trialled live, never self-applied: the owner's draft carrying the review's numbers."""
+    import lucytop.lucy.drafts as lucy_drafts
+    moved = trial.get("drift") or {}
+    worst = max(moved.items(), key=lambda kv: kv[1], default=(None, 0.0))
+    try:
+        draft = lucy_drafts.create("setting", f"lucytop.yaml:{trial['name']}", json.dumps(trial["candidate"]),
+                                   f"self-modification proposal {trial['id']}: {trial['name']} {trial.get('current')} -> "
+                                   f"{trial['candidate']} (NOT trialled: a tunable cannot run live); review drift "
+                                   f"{worst[0]} {worst[1]:.0%}; model's why: {trial.get('why') or '-'}",
+                                   source="selfmod-trial")
+    except ValueError as exc:
+        return None, f"not drafted: {exc}"
+    with db:
+        _put(db, TRIAL, None)
+        _last(db, "drafted", {**numbers, "draft": draft.id})
+    return draft.id, None
+
+
+def decide(trial, now=None, search=None, db=None, ask=None):
     """("waiting" | "promoted" | "drafted" | "discarded", numbers) for the trial in progress (see the module doc). A passed
-    prompt trial is promoted (selfmod.apply); a passed tunable trial becomes an owner draft (lucy_drafts), never applied."""
+    prompt trial is promoted (selfmod.apply); a tunable candidate becomes an owner draft (lucy_drafts), never applied.
+    search: the recall probes' search (the watch's snapshot at promotion); ask(profile, prompt, payload, tag): the
+    paired probes' gateway call (tests pass a fake)."""
     if db is None:
         with lucy_store.connect() as own:
-            return decide(trial, now, search, own)
+            return decide(trial, now, search, own, ask)
     import lucytop.knowledge.selfmod as lucy_selfmod
     now = time.time() if now is None else now
-    runs = trial.get("runs") or []
-    cand = [r for r in runs if r.get("variant") == "candidate"]
+    runs = [r for r in trial.get("runs") or [] if r.get("task") == trial["name"]]   # the target task's runs only
+    cand = [r for r in runs if r.get("variant") == "candidate" and r.get("used")]
     age = now-float(trial["started"])
-    numbers = {"name": trial["name"], "runs": len(runs), "candidate_runs": len(cand),
-               "kinds": len({r["task"] for r in cand}), "days": round(age/DAY, 2)}
+    numbers = {"name": trial["name"], "runs": len(runs), "candidate_runs": len(cand), "days": round(age/DAY, 2)}
     why = None
-    if age < float(setting("trial_days"))*DAY:
+    if trial["kind"] == "tunable":
+        if not lucy_selfmod.enabled():
+            why = "frozen"
+        else:
+            numbers["drift"] = trial.get("drift") or {}
+            draft, why = _draft_tunable(trial, numbers, db)
+            if draft:
+                return "drafted", {**numbers, "draft": draft}
+    if why is None and age < float(setting("trial_days"))*DAY:
         return "waiting", {**numbers, "why": f"before {setting('trial_days')} trial days"}
-    if len(cand) < int(setting("trial_min")) or numbers["kinds"] < int(setting("trial_kinds")):
+    if why is None and len(cand) < int(setting("trial_min")):
         if age < float(setting("trial_max_days"))*DAY:
-            return "waiting", {**numbers, "why": "too few runs or task kinds yet"}
-        why = f"too few runs ({len(cand)} < {setting('trial_min')}) or task kinds ({numbers['kinds']}) in {setting('trial_max_days')} days"
+            return "waiting", {**numbers, "why": "too few candidate runs of its task yet"}
+        why = f"too few candidate runs of {trial['name']} ({len(cand)} < {setting('trial_min')}) in {setting('trial_max_days')} days"
+    base_text = lucy_config.prompt_layers(trial["name"])["effective"] if why is None else None
+    if why is None and str(trial["candidate"]).strip() == str(base_text).strip():
+        why = "the candidate is identical to the current prompt"
     margin, back = float(setting("margin")), float(setting("rollback_margin"))
-    if why is None:
-        base, got = trial.get("probe_base"), score(probes(db, now), search)
-        numbers.update(probe_base=base, probe=got)
-        if got is None:
-            why = "no probes"
-        elif not (got >= base*(1+margin) if base else got >= margin):
-            why = f"probes not better by {margin:.0%} ({base} -> {got})"
     if why is None:
         worse = {k: v for k, v in drift(trial.get("measures"), measures(float(trial["started"]), now, db)).items()
                  if k in GUARDS and v > back}
         for key, guard in (("invalid", "schema_valid_rate"), ("cited", "rejected_citation_rate")):
-            a, b = _variant_rate(runs, "current", key), _variant_rate(runs, "candidate", key)
+            a, b = _variant_rate(runs, "current", key), _variant_rate(cand, "candidate", key)
             if a is not None and b is not None and b-a > back:
                 worse[guard] = round(b-a, 4)
         numbers["worse"] = worse
@@ -487,33 +654,35 @@ def decide(trial, now=None, search=None, db=None):
             why = f"weekly cap: {n} promotions in 7 days"
     if why is None and not lucy_selfmod.enabled():
         why = "frozen"
-    if why is None and trial["kind"] == "tunable":
-        # A tunable candidate never ran live during its trial (no per-run overlay): it is never self-applied on evidence
-        # it did not produce. It becomes the owner's draft (an ordinary draft Decision) carrying its numbers.
-        import lucytop.lucy.drafts as lucy_drafts
+    if why is None:   # the paired probes, last: they cost calls
+        if lucy_pause.blocks(db, "task"):
+            return "waiting", {**numbers, "why": "paused (F12): the paired probes wait"}
+        spend, need = probe_spend(db, _today(now)), 3*len(trial.get("pairs") or [])
+        if need and spend["calls"]+need > spend["budget"]:
+            return "waiting", {**numbers, "why": f"probe budget: {spend['calls']}+{need} > {spend['budget']} calls today"}
         try:
-            draft = lucy_drafts.create("setting", f"lucytop.yaml:{trial['name']}", json.dumps(trial["candidate"]),
-                                       f"self-modification trial {trial['id']}: {trial['name']} {trial.get('current')} -> "
-                                       f"{trial['candidate']}; probes {numbers.get('probe_base')} -> {numbers.get('probe')}, "
-                                       f"{numbers['candidate_runs']} candidate runs over {numbers['kinds']} kinds, "
-                                       f"{numbers['days']} days", source="selfmod-trial")
-        except ValueError as exc:
-            why = f"not drafted: {exc}"
-        else:
-            with db:
-                _put(db, TRIAL, None)
-                _last(db, "drafted", {**numbers, "draft": draft.id})
-            return "drafted", {**numbers, "draft": draft.id}
+            got = paired(trial, base_text, ask)
+        except Paused:
+            return "waiting", {**numbers, "why": "paused (F12): the paired probes wait"}
+        base, score_ = got["base"], got["candidate"]
+        numbers.update(probe_base=base, probe=score_, pairs=got["pairs"], pairs_scored=got["scored"], probe_calls=got["calls"])
+        if got["scored"] < int(setting("pair_min")):
+            why = f"too few scored paired probes ({got['scored']} of {got['pairs']} < {setting('pair_min')})"
+        elif not base or not score_:
+            why = f"no paired score on both sides ({base} -> {score_})"
+        elif score_ < base*(1+margin):
+            why = f"paired probes not better by {margin:.0%} ({base} -> {score_})"
     if why is None:
         try:
             version = lucy_selfmod.apply(trial["name"], trial["candidate"], {"trial": trial["id"], **numbers})
         except ValueError as exc:
             why = f"not applied: {exc}"
         else:
+            items = probes(db, now)
             with db:
                 _put(db, TRIAL, None)
-                _put(db, WATCH, {"name": trial["name"], "version": version, "at": now, "probe": numbers.get("probe"),
-                                 "valid": _variant_rate(runs, "candidate", "ok"), "runs": []})
+                _put(db, WATCH, {"name": trial["name"], "version": version, "at": now, "items": items,
+                                 "probe": score(items, search), "valid": _variant_rate(cand, "candidate", "ok"), "runs": []})
                 _last(db, "promoted", {**numbers, "version": version})
             return "promoted", {**numbers, "version": version}
     with db:
@@ -534,8 +703,8 @@ def watch(now=None, search=None, db=None):
     runs, back = w.get("runs") or [], float(setting("rollback_margin"))
     numbers = {"name": w["name"], "version": w["version"], "runs": len(runs)}
     why = None
-    if w.get("probe"):
-        got = score(probes(db, now), search)
+    if w.get("probe"):   # the recall probes pinned at promotion (the same set, never rebuilt during the watch)
+        got = score(w.get("items") or probes(db, now), search)
         numbers.update(probe_base=w["probe"], probe=got)
         if got is not None and got < float(w["probe"])*(1-back):
             why = f"probes dropped past {back:.0%} ({w['probe']} -> {got})"
@@ -565,19 +734,19 @@ def watch(now=None, search=None, db=None):
     return "watching", numbers
 
 
-def review(now=None, search=None, stop=None):
+def review(now=None, search=None, stop=None, ask=None):
     """The dream step selfmod_review: a result line, or None with nothing done (see the module doc). stop (the dream's):
     checked between probes; when it turns true nothing is decided or queued."""
     _stop[0] = stop
     try:
-        return _review(now, search)
+        return _review(now, search, ask)
     except Woken:
         return None
     finally:
         _stop[0] = None
 
 
-def _review(now, search):
+def _review(now, search, ask=None):
     import lucytop.knowledge.selfmod as lucy_selfmod
     import lucytop.plane.tasks as lucy_tasks
     now = time.time() if now is None else now
@@ -587,7 +756,7 @@ def _review(now, search):
             return f"selfmod watch {state}: {numbers.get('name')}"+(f" ({numbers['why']})" if numbers.get("why") else "")
         t = current(db)
         if t is not None:
-            verdict, numbers = decide(t, now, search, db)
+            verdict, numbers = decide(t, now, search, db, ask)
             return None if verdict == "waiting" else f"selfmod {verdict} {t['name']}"+(
                 f": {numbers['why']}" if numbers.get("why") else f" draft {numbers['draft']}" if numbers.get("draft")
                 else f" v{numbers.get('version')}")
@@ -609,7 +778,7 @@ def _review(now, search):
         names = _targets()
         i = int(_meta(db, CURSOR, 0) or 0) % len(names)
         target = _target(db, names[i])
-        meta = {**target, "probe_base": score(probes(db, now), search), "measures": got, "drift": moved}
+        meta = {**target, "measures": got, "drift": moved}
         run = lucy_tasks.queue(db, TASK, "dream", now, input={**target, "measures": got, "baseline": base.get("measures"),
                                                                "drift": moved}, meta=meta)
         if not run:
@@ -631,8 +800,8 @@ def status(db=None) -> dict:
     if t is not None:
         runs = t.get("runs") or []
         trial = {"name": t["name"], "kind": t["kind"], "started": t["started"], "runs": len(runs),
-                 "candidate_runs": sum(r.get("variant") == "candidate" for r in runs),
-                 "kinds": len({r["task"] for r in runs if r.get("variant") == "candidate"}), "probe_base": t.get("probe_base"),
+                 "candidate_runs": sum(r.get("variant") == "candidate" and bool(r.get("used")) for r in runs),
+                 "pairs": len(t.get("pairs") or []),
                  "candidate": t["candidate"] if t["kind"] == "tunable" else f"{len(str(t['candidate']))} chars",
                  "current": t.get("current") if t["kind"] == "tunable" else None}
     names = []

@@ -30,7 +30,7 @@ SCOPE = MappingProxyType({"prompts": PROMPTS, "tunables": TUNABLES})
 
 # Never in scope, whatever SCOPE says: the voices' own prompts, the Meta Prompter's and the self-modification proposer's.
 PROTECTED_PROMPTS = ("lucytop_claude", "luke", "lucy_control_claude", "lazy_agent", "lazy_intent", "meta_prompter",
-                     "selfmod_propose", "optimize_recipe", "optimize_sage")
+                     "selfmod_propose", "selfmod_judge", "optimize_recipe", "optimize_sage")
 # Tunables must sit under these; everything else (budgets, providers, the guard, selfmod.* itself) is outside.
 TUNABLE_ROOTS = ("memory", "mind")
 PROTECTED_KEYS = ("selfmod.*", "llm.*", "llm.profiles.*", "tasks.*", "knowledge.*", "knowledge.spaces.*",
@@ -437,7 +437,7 @@ def status_lines(st):
     if t:
         cand = t["candidate"] if t["kind"] == "prompt" else f"{t['current']} -> {t['candidate']}"
         out.append(f"trial: {t['name']} ({t['kind']}) {cand} · since {_when(t['started'])} · {t['candidate_runs']}/{t['runs']}"
-                   f" candidate runs over {t['kinds']} kinds · probe base {t['probe_base']}")
+                   f" candidate runs of its task · {t.get('pairs', 0)} held-out pairs")
     else:
         out.append("trial: none")
     w = st.get("watch")

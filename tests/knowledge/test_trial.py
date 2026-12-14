@@ -1,6 +1,7 @@
-"""Self-modification trials (plan 35 T10): measures, probes, the trial and its decision, the watch's rollback, the task
-runner's variant routing, and the selfmod_propose proposal (applied only through decide() after a passed trial, I21).
-Each test runs in its own scratch HOME; probes are scored with a fake search."""
+"""Self-modification trials (plan 35 T10): measures, recall probes, the prompt trial with its PAIRED probes (base and
+candidate on the same frozen held-out inputs), the decision, the watch's rollback, the task runner's variant routing
+(the target task only; the base while frozen), the selfmod_propose proposal (applied only through decide() after a
+passed trial, I21) and a tunable candidate's owner draft. Each test runs in its own scratch HOME; the gateway is a fake."""
 import json
 import re
 import time
@@ -11,17 +12,21 @@ import pytest
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.selfmod as lucy_selfmod
 import lucytop.knowledge.trial as lucy_trial
+import lucytop.llm.gateway as lucy_llm
 import lucytop.plane.store as lucy_store
 
 NAME = "memory.thresholds.fast.novel"
+PNAME = "memory_propose"   # a prompt candidate runs live on trial_share of its own task's runs
 PROBE = {"kind": "recall", "query": "nginx restarts", "expect": "memory:probe", "ref": "probe"}
 DAY = 86400
 
 
 @pytest.fixture(autouse=True)
-def fresh():
+def fresh(monkeypatch):
+    import lucytop.plane.tasks as lucy_tasks
     lucy_config.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
     lucy_config.reset()
+    monkeypatch.setattr(lucy_tasks, "_context", lambda d: {"recent": "same for both variants"})
     yield
     lucy_config.reset()
 
@@ -37,116 +42,209 @@ def candidate(share=1.0):
     return round(lucy_selfmod.read(NAME) + share*lucy_selfmod.step_share()*(hi-lo), 6)
 
 
-def runs(n=8, kinds=("memory_propose", "mind_reflect"), variant="candidate", ok=True):
-    return [{"id": f"{variant}{i}", "task": kinds[i % len(kinds)], "variant": variant, "ok": ok, "invalid": not ok,
-             "cited": False} for i in range(n)]
-
-
-PNAME = "memory_propose"   # a prompt candidate runs live on trial_share of runs: it may be self-applied after a passed trial
-
-
 def ptext(extra="Keep each memory to one sentence."):
     return lucy_config.prompt_layers(PNAME)["effective"] + "\n" + extra
 
 
-def start(now, age_days=4, base=0.5, value=None, the_runs=None, measures=None, prompt=None):
-    """A trial in progress: a tunable candidate (NAME), or with prompt a prompt candidate (PNAME, that text)."""
-    t = {"id": f"t{now}", "name": PNAME if prompt else NAME, "kind": "prompt" if prompt else "tunable",
-         "candidate": prompt or (candidate() if value is None else value),
-         "current": None if prompt else lucy_selfmod.read(NAME), "started": now-age_days*DAY, "probe_base": base, "measures": measures or {},
-         "runs": runs() if the_runs is None else the_runs}
+def runs(n=8, task=PNAME, variant="candidate", ok=True, used=None):
+    return [{"id": f"{task}{variant}{i}", "task": task, "variant": variant, "used": variant == "candidate" if used is None
+             else used, "ok": ok, "invalid": not ok, "cited": False} for i in range(n)]
+
+
+PAIRS = [{"run": f"old{i}", "data": {"input": [{"path": f"/etc/app{i}.conf", "change": "edited"}]}} for i in range(4)]
+
+
+class Ask:
+    """A fake gateway call: the base and the candidate answer (valid JSON, or not), the judge scores them by the marker
+    in each answer (never by position). paused: every call is paused (F12)."""
+    def __init__(self, base=5, cand=8, base_valid=True, cand_valid=True, paused=False, judge_fails=False):
+        self.scores, self.valid = {"BASE": base, "CAND": cand}, {"BASE": base_valid, "CAND": cand_valid}
+        self.paused, self.judge_fails, self.calls = paused, judge_fails, []
+        self.candidate = None
+
+    def __call__(self, profile, prompt, payload, tag):
+        self.calls.append((profile, prompt, tag))
+        if self.paused:
+            return lucy_llm.Result("", {}, "claude", None, 1, "paused", "paused")
+        if prompt == lucy_config.prompt_layers(lucy_trial.JUDGE)["effective"]:
+            body = json.loads(payload)
+            if self.judge_fails:
+                return lucy_llm.Result("no", {}, "claude", None, 1, "ok", "")
+            pick = lambda t: self.scores["CAND" if "CAND" in t else "BASE"]
+            return lucy_llm.Result(json.dumps({"a": pick(body["A"]), "b": pick(body["B"]), "why": "x"}), {}, "claude",
+                                   None, 1, "ok", "")
+        who = "CAND" if prompt == self.candidate else "BASE"
+        text = json.dumps({"memories": [], "note": who}) if self.valid[who] else f"not json {who}"
+        return lucy_llm.Result(text, {}, "claude", None, 1, "ok", "")
+
+
+def start(now, age_days=4, value=None, the_runs=None, measures=None, prompt=None, pairs=None):
+    """A trial in progress: a prompt candidate (PNAME, that text: default ptext()) or with value a tunable (NAME)."""
+    tunable = value is not None
+    t = {"id": f"t{now}{prompt}", "name": NAME if tunable else PNAME, "kind": "tunable" if tunable else "prompt",
+         "candidate": value if tunable else (prompt or ptext()), "current": lucy_selfmod.read(NAME) if tunable else None,
+         "started": now-age_days*DAY, "measures": measures or {}, "drift": {"reuse": 0.2} if tunable else {},
+         "runs": (runs()+runs(4, variant="current")) if the_runs is None else the_runs,
+         "pairs": [] if tunable else (PAIRS if pairs is None else pairs)}
     with lucy_store.connect() as db, db:
         lucy_trial._put(db, lucy_trial.TRIAL, t)
         lucy_trial._put(db, lucy_trial.PROBES, {"at": now, "items": [PROBE]})
     return t
 
 
-def promotions(name=NAME):
+def ask_for(t, **kw):
+    a = Ask(**kw)
+    a.candidate = t["candidate"]
+    return a
+
+
+def promotions(name=PNAME):
     return [v for v in lucy_selfmod.versions(name) if v["op"] == "promote"]
 
 
 def test_run_tasks_are_the_scope_prompts():
     assert lucy_trial.RUN_TASKS == lucy_selfmod.PROMPTS
-    assert "selfmod_propose" in lucy_selfmod.PROTECTED_PROMPTS
-    meta, _ = lucy_config.read_prompt_file(lucy_config.ROOT/"config"/"prompts"/"selfmod_propose.md")
-    assert meta.get("meta") is True
+    for name in ("selfmod_propose", "selfmod_judge"):
+        assert name in lucy_selfmod.PROTECTED_PROMPTS
+        meta, _ = lucy_config.read_prompt_file(lucy_config.ROOT/"config"/"prompts"/f"{name}.md")
+        assert meta.get("meta") is True
     d = lucy_config.base("config/data/tasks.yaml")["selfmod_propose"]
     assert d["profile"] == "memory_judge" and d["budget"]["calls_per_day"] == 2 and d["destination"] == "result"
 
 
-def test_trial_rejects_probe_regression():
-    """A candidate that helps this week's work (its runs all valid, the recent measures better) but hurts older work:
-    the held-out probes over all of history are worse, so it is discarded and nothing changes."""
+def test_paired_probes_decide_a_prompt_trial():
+    """The candidate and the base answer the same frozen inputs inside the trial; the candidate is promoted only when
+    its paired score beats the base's by margin. A worse candidate is discarded and nothing changes."""
     now = time.time()
-    before = lucy_selfmod.read(NAME)
-    t = start(now, base=1.0, the_runs=runs()+runs(variant="current", ok=False))
-    verdict, numbers = lucy_trial.decide(t, now, search(2))
-    assert verdict == "discarded" and "probes not better" in numbers["why"]
-    assert numbers["probe"] == 0.5 and numbers["probe_base"] == 1.0
-    assert lucy_selfmod.read(NAME) == before and promotions() == []
+    before = lucy_config.prompt_layers(PNAME)["effective"]
+    t = start(now)
+    a = ask_for(t, base=8, cand=5)
+    verdict, numbers = lucy_trial.decide(t, now, search(1), ask=a)
+    assert verdict == "discarded" and "paired probes not better" in numbers["why"]
+    assert numbers["probe_base"] > numbers["probe"] and numbers["pairs_scored"] == 4 and numbers["probe_calls"] == 12
+    assert lucy_config.prompt_layers(PNAME)["effective"] == before and promotions() == []
+    # each probe: the base and the candidate on the SAME input, then one judge call; every call tagged and profiled
+    assert [c[1] == t["candidate"] for c in a.calls[:2]] == [False, True]
+    assert {c[2] for c in a.calls} == {lucy_trial.PROBE_TAG+t["id"]}
+    assert {c[0] for c in a.calls[2::3]} == {"memory_judge"} and {c[0] for c in a.calls[0::3]} == {"memory_text"}
     with lucy_store.connect() as db:
-        assert lucy_trial.current(db) is None
-        assert lucy_trial._meta(db, lucy_trial.LAST)["op"] == "discarded"
-        assert db.execute("SELECT COUNT(*) FROM events WHERE topic='selfmod.discarded'").fetchone()[0] == 1
-    # a prompt candidate with better probes is promoted through selfmod.apply
-    text = ptext()
-    t = start(now, base=0.5, prompt=text)
-    verdict, numbers = lucy_trial.decide(t, now, search(1))
-    assert verdict == "promoted" and lucy_config.prompt_layers(PNAME)["effective"] == text
-    assert promotions(PNAME)[-1]["evidence"]["probe"] == 1.0
+        assert lucy_trial.current(db) is None and lucy_trial._meta(db, lucy_trial.LAST)["op"] == "discarded"
+    better = ptext("Better.")
+    t = start(now, prompt=better)
+    verdict, numbers = lucy_trial.decide(t, now, search(1), ask=ask_for(t))
+    assert verdict == "promoted" and lucy_config.prompt_layers(PNAME)["effective"] == better
+    assert numbers["probe"] == pytest.approx(0.9) and numbers["probe_base"] == pytest.approx(0.75)
+    assert promotions()[-1]["evidence"]["probe"] == pytest.approx(0.9)
+    # an answer invalid for the task's schema scores 0 whatever the judge says
+    t = start(now+3*DAY, prompt=ptext("Invalid."))
+    verdict, numbers = lucy_trial.decide(t, now+3*DAY, search(1), ask=ask_for(t, base=1, cand=10, cand_valid=False))
+    assert verdict == "discarded" and numbers["probe"] == 0 and "no paired score" in numbers["why"]
+
+
+def test_identical_candidate_and_ambient_drift_never_promote():
+    """C1: a candidate identical to the base never passes; ambient drift (recall probes much better, the same paired
+    scores) never promotes; a zero or missing score on either side never promotes."""
+    now = time.time()
+    same = lucy_config.prompt_layers(PNAME)["effective"]
+    with lucy_store.connect() as db:
+        run = {"id": "selfmod_propose:1:aa", "input": {"meta": {"target": PNAME, "kind": "prompt", "current": same}}}
+        assert "current prompt" in lucy_trial.accept(db, run, {"name": PNAME, "text": same+"\n", "why": "x"}, None)
+    for prompt, ask_kw, search_rank, why in (
+            (same, {}, 1, "identical"),
+            (ptext("Ambient."), {"base": 7, "cand": 7}, 1, "not better"),       # recall probes perfect; pairs equal
+            (ptext("Zero."), {"base_valid": False, "cand": 10}, 1, "no paired score"),
+            (ptext("Judge."), {"judge_fails": True}, 1, "too few scored"),
+            (ptext("Nopairs."), {}, 1, "too few scored")):
+        t = start(now, prompt=prompt, pairs=[] if prompt.endswith("Nopairs.") else None)
+        a = ask_for(t, **ask_kw)
+        verdict, numbers = lucy_trial.decide(t, now, search(search_rank), ask=a)
+        assert verdict == "discarded" and why in numbers["why"], (prompt[-10:], numbers)
+        assert promotions() == []
+        if why == "identical":
+            assert a.calls == []   # no probe call spent on it
+
+
+def test_zero_real_candidate_runs_never_promote():
+    """C2: runs of other tasks, or candidate-tagged runs that never used the candidate text, do not count."""
+    now = time.time()
+    fake = runs(8, task="mind_reflect")+runs(8, used=False)+runs(4, variant="current")
+    t = start(now, the_runs=fake)
+    verdict, numbers = lucy_trial.decide(t, now, search(1), ask=ask_for(t))
+    assert verdict == "waiting" and numbers["candidate_runs"] == 0 and numbers["runs"] == 12
+    t = start(now, age_days=15, the_runs=fake)
+    a = ask_for(t)
+    verdict, numbers = lucy_trial.decide(t, now, search(1), ask=a)
+    assert verdict == "discarded" and "too few candidate runs" in numbers["why"] and a.calls == [] and promotions() == []
 
 
 def test_nothing_promoted_before_trial_days():
     now = time.time()
-    before = lucy_selfmod.read(NAME)
     for age in (0, 1, 2.9):
         t = start(now, age_days=age)
-        verdict, numbers = lucy_trial.decide(t, now, search(1))
-        assert verdict == "waiting" and "trial days" in numbers["why"]
-        assert lucy_selfmod.read(NAME) == before and promotions() == []
-    # old enough but too few candidate runs, or one task kind only: waits, then is discarded past trial_max_days
+        verdict, numbers = lucy_trial.decide(t, now, search(1), ask=ask_for(t))
+        assert verdict == "waiting" and "trial days" in numbers["why"] and promotions() == []
     t = start(now, the_runs=runs(3))
-    assert lucy_trial.decide(t, now, search(1))[0] == "waiting"
-    t = start(now, the_runs=runs(kinds=("memory_propose",)))
-    assert lucy_trial.decide(t, now, search(1))[0] == "waiting"
-    t = start(now, age_days=15, the_runs=runs(3))
-    verdict, numbers = lucy_trial.decide(t, now, search(1))
-    assert verdict == "discarded" and "too few" in numbers["why"] and promotions() == []
+    assert lucy_trial.decide(t, now, search(1), ask=ask_for(t))[0] == "waiting"
+
+
+def test_paired_probes_wait_while_paused_and_over_budget(settings):
+    import lucytop.plane.pause as lucy_pause
+    now = time.time()
+    t = start(now)
+    with lucy_store.connect() as db:
+        lucy_pause.on(db, "cli")
+        a = ask_for(t)
+        assert lucy_trial.decide(t, now, search(1), db, a)[0] == "waiting" and a.calls == []
+        lucy_pause.off(db, "cli")
+    a = ask_for(t, paused=True)   # the gateway itself pauses them (F12 set between the check and the call)
+    verdict, numbers = lucy_trial.decide(t, now, search(1), ask=a)
+    assert verdict == "waiting" and "paused" in numbers["why"]
+    settings(selfmod__probe_calls_per_day=10)   # 4 inputs x 3 calls = 12 > 10
+    a = ask_for(t)
+    verdict, numbers = lucy_trial.decide(t, now, search(1), ask=a)
+    assert verdict == "waiting" and "probe budget" in numbers["why"] and a.calls == []
+    with lucy_store.connect() as db:
+        assert lucy_trial.current(db)["id"] == t["id"]   # still in progress
 
 
 def test_cooldown_and_weekly_cap(settings):
     now = time.time()
-    assert lucy_trial.decide(start(now, prompt=ptext("One.")), now, search(1))[0] == "promoted"
-    verdict, numbers = lucy_trial.decide(start(now, prompt=ptext("Two.")), now, search(1))
-    assert verdict == "discarded" and "cooldown" in numbers["why"] and len(promotions(PNAME)) == 1
+    def go(extra):
+        t = start(now, prompt=ptext(extra))
+        return lucy_trial.decide(t, now, search(1), ask=ask_for(t))
+    assert go("One.")[0] == "promoted"
+    verdict, numbers = go("Two.")
+    assert verdict == "discarded" and "cooldown" in numbers["why"] and len(promotions()) == 1
     settings(selfmod__cooldown_days=0, selfmod__max_per_week=1)
-    verdict, numbers = lucy_trial.decide(start(now, prompt=ptext("Three.")), now, search(1))
-    assert verdict == "discarded" and "weekly cap" in numbers["why"] and len(promotions(PNAME)) == 1
+    verdict, numbers = go("Three.")
+    assert verdict == "discarded" and "weekly cap" in numbers["why"] and len(promotions()) == 1
     settings(selfmod__max_per_week=2)
-    assert lucy_trial.decide(start(now, prompt=ptext("Four.")), now, search(1))[0] == "promoted"
-    assert len(promotions(PNAME)) == 2
-    # frozen: nothing is promoted
+    assert go("Four.")[0] == "promoted" and len(promotions()) == 2
     settings(selfmod__max_per_week=5)
     lucy_selfmod.freeze()
-    verdict, numbers = lucy_trial.decide(start(now, prompt=ptext("Five.")), now, search(1))
-    assert verdict == "discarded" and numbers["why"] == "frozen" and len(promotions(PNAME)) == 2
+    verdict, numbers = go("Five.")
+    assert verdict == "discarded" and numbers["why"] == "frozen" and len(promotions()) == 2
 
 
 def test_guard_measure_worse_discards():
     now = time.time()
     t = start(now, the_runs=runs(8, ok=False)+runs(8, variant="current"))
-    verdict, numbers = lucy_trial.decide(t, now, search(1))
-    assert verdict == "discarded" and "schema_valid_rate" in numbers["why"] and promotions() == []
+    a = ask_for(t)
+    verdict, numbers = lucy_trial.decide(t, now, search(1), ask=a)
+    assert verdict == "discarded" and "schema_valid_rate" in numbers["why"] and promotions() == [] and a.calls == []
 
 
 def test_auto_rollback_on_drift():
     now = time.time()
     prior = lucy_selfmod._override(PNAME)
-    verdict, numbers = lucy_trial.decide(start(now, prompt=ptext()), now, search(1))
+    t = start(now)
+    verdict, numbers = lucy_trial.decide(t, now, search(1), ask=ask_for(t))
     assert verdict == "promoted"
     with lucy_store.connect() as db:
         w = lucy_trial._meta(db, lucy_trial.WATCH)
-    assert w["name"] == PNAME and w["probe"] == 1.0
+        assert w["name"] == PNAME and w["probe"] == 1.0 and w["items"] == [PROBE] and w["valid"] == 1.0
+        lucy_trial.note_run(db, "x1", "mind_reflect", "done")   # another task's run: not the watch's
+        assert lucy_trial._meta(db, lucy_trial.WATCH)["runs"] == []
     assert lucy_trial.watch(now, search(1))[0] == "watching"
     state, numbers = lucy_trial.watch(now, search(2))   # 1.0 -> 0.5: past rollback_margin
     assert state == "rolled back" and "probes dropped" in numbers["why"]
@@ -160,7 +258,8 @@ def test_auto_rollback_on_drift():
         assert lucy_trial._meta(db, lucy_trial.WATCH) is None
         assert lucy_trial._meta(db, lucy_trial.LAST)["op"] == "rolled_back"
     # a promotion the owner changed since is never rolled back over the owner's value
-    assert lucy_trial.decide(start(now+3*DAY, prompt=ptext("Again.")), now+3*DAY, search(1))[0] == "promoted"
+    t = start(now+3*DAY, prompt=ptext("Again."))
+    assert lucy_trial.decide(t, now+3*DAY, search(1), ask=ask_for(t))[0] == "promoted"
     import lucytop.lucy.settings as lucy_settings
     owners = ptext("The owner's own words.")
     lucy_settings.set_prompt(PNAME, owners)
@@ -170,28 +269,33 @@ def test_auto_rollback_on_drift():
 
 
 def test_tunable_candidate_becomes_a_draft():
-    """A tunable candidate never ran live during its trial: with every measure passing it becomes the owner's draft
-    Decision carrying its numbers, and selfmod never applies it."""
+    """A tunable candidate cannot run live: it is never trialled or self-applied. It becomes the owner's draft Decision,
+    marked not trialled, carrying the review's drift; selfmod never applies it."""
     import lucytop.lucy.drafts as lucy_drafts
     now = time.time()
     before, override = lucy_selfmod.read(NAME), lucy_selfmod._override(NAME)
-    t = start(now, base=0.5)
-    verdict, numbers = lucy_trial.decide(t, now, search(1))
-    assert verdict == "drafted" and numbers["probe"] == 1.0 and numbers["candidate_runs"] == 8
+    t = start(now, age_days=0, value=candidate())
+    a = Ask()
+    verdict, numbers = lucy_trial.decide(t, now, search(1), ask=a)
+    assert verdict == "drafted" and a.calls == [] and "probe" not in numbers
     assert lucy_selfmod.read(NAME) == before and lucy_selfmod._override(NAME) == override
-    assert lucy_selfmod.versions(NAME) == [] and promotions() == []
+    assert lucy_selfmod.versions(NAME) == [] and promotions(NAME) == []
     d = lucy_drafts.load(numbers["draft"])
     assert (d.kind, d.target) == ("setting", f"lucytop.yaml:{NAME}") and float(d.text) == pytest.approx(t["candidate"])
-    assert "probes 0.5 -> 1.0" in d.why and "8 candidate runs" in d.why
+    assert "NOT trialled" in d.why and "reuse 20%" in d.why
     with lucy_store.connect() as db:
-        act = db.execute("SELECT kind, state, title, payload FROM actions WHERE kind='draft' ORDER BY id DESC LIMIT 1").fetchone()
+        act = db.execute("SELECT state, title, payload FROM actions WHERE kind='draft' ORDER BY id DESC LIMIT 1").fetchone()
         assert act["state"] == "proposed" and NAME in act["title"] + act["payload"]
         assert lucy_trial._meta(db, lucy_trial.WATCH) is None and lucy_trial.current(db) is None
         last = lucy_trial._meta(db, lucy_trial.LAST)
-        assert last["op"] == "drafted" and last["draft"] == numbers["draft"] and last["probe"] == 1.0
+        assert last["op"] == "drafted" and last["draft"] == numbers["draft"]
         assert not db.execute("SELECT 1 FROM actions WHERE decided_by='selfmod'").fetchone()
     lucy_drafts.apply(d.id)   # the owner's yes applies it as an ordinary setting (no selfmod version)
     assert lucy_selfmod.read(NAME) == pytest.approx(t["candidate"]) and lucy_selfmod.versions(NAME) == []
+    lucy_selfmod.freeze()   # frozen: not even drafted
+    t = start(now, value=candidate(-1))
+    verdict, numbers = lucy_trial.decide(t, now, search(1), ask=a)
+    assert verdict == "discarded" and numbers["why"] == "frozen"
 
 
 def test_rollback_only_of_the_active_promotion():
@@ -246,36 +350,51 @@ def test_selfmod_rollback_is_narrow():
     assert lucy_selfmod.versions(NAME)[-1]["op"] == "rollback" and not lucy_selfmod.enabled()
 
 
-def test_trial_share_routes_variant(setup_tasks):
+def test_trial_routes_only_its_task_and_never_while_frozen(setup_tasks):
+    """C2/I2: candidate runs of the task run by the candidate prompt get its text (variant recorded, "used"); another
+    task's runs are never tagged; while frozen every run gets the base and nothing is tagged."""
     ids = [f"memory_propose:{i}:abc" for i in range(400)]
     picked = [lucy_trial.variant(i, 0.5) for i in ids]
     assert picked == [lucy_trial.variant(i, 0.5) for i in ids]   # stable
     assert 150 < picked.count("candidate") < 250
-    assert all(lucy_trial.variant(i, 0.05) == "current" or lucy_trial.variant(i, 0.5) == "candidate" for i in ids)
-    # a prompt trial: candidate runs of the task using that prompt get the candidate text, and each run records its variant
     text = "You propose memories. CANDIDATE VERSION. Return JSON."
     with lucy_store.connect() as db, db:
         lucy_trial._put(db, lucy_trial.TRIAL, {"id": "tp", "name": "memory_propose", "kind": "prompt", "candidate": text,
-                                               "current": "", "started": time.time(), "probe_base": 0.5, "runs": []})
-    runner, gw, tasks = setup_tasks({"memory_propose": "memory_propose"}, ["{}"]*40)
-    with lucy_store.connect() as db:
+                                               "current": "", "started": time.time(), "runs": [], "pairs": []})
+    runner, gw, tasks = setup_tasks({"memory_propose": "memory_propose", "mind_label": "mind_label"}, ["{}"]*80)
+
+    def run_all(name, n):
         made = []
-        for i in range(20):
-            run = tasks.queue(db, "memory_propose", "demand", input={"n": i})
-            made.append(run)
-            runner.step(db, [])
-        for _ in range(3):
-            runner.step(db, [])
-        assert not db.execute("SELECT 1 FROM tasks WHERE state IN ('queued','running')").fetchone()
-        prompts = {c["run"]: c["prompt"] for c in gw.calls}
+        with lucy_store.connect() as db:
+            for i in range(n):
+                made.append(tasks.queue(db, name, "demand", input={"n": i}))
+                runner.step(db, [])
+            for _ in range(3):
+                runner.step(db, [])
+            assert not db.execute("SELECT 1 FROM tasks WHERE state IN ('queued','running')").fetchone()
+        return made
+    made, other = run_all("memory_propose", 20), run_all("mind_label", 6)
+    prompts = {c["run"]: c["prompt"] for c in gw.calls}
+    with lucy_store.connect() as db:
         for run in made:
             body = json.loads(db.execute("SELECT input FROM tasks WHERE id=?", (run,)).fetchone()[0])
-            assert body["variant"] == {"trial": "tp", "variant": lucy_trial.variant(run)}
-            assert (prompts[run] == text) == (body["variant"]["variant"] == "candidate")
-        assert {lucy_trial.variant(r) for r in made} == {"candidate", "current"}
+            cand = lucy_trial.variant(run) == "candidate"
+            assert body["variant"] == {"trial": "tp", "variant": lucy_trial.variant(run), "used": cand}
+            assert (prompts[run] == text) == cand
+        for run in other:
+            assert "variant" not in json.loads(db.execute("SELECT input FROM tasks WHERE id=?", (run,)).fetchone()[0])
+            assert prompts[run] != text
         t = lucy_trial.current(db)
-        assert sorted(r["id"] for r in t["runs"]) == sorted(made)
+        assert sorted(r["id"] for r in t["runs"]) == sorted(made) and {r["task"] for r in t["runs"]} == {"memory_propose"}
         assert {r["variant"] for r in t["runs"]} == {"candidate", "current"}
+    lucy_selfmod.freeze()
+    frozen = run_all("memory_propose", 10)
+    with lucy_store.connect() as db:
+        for run in frozen:
+            assert prompts.get(run) is None and gw.calls[-1]["prompt"] != text
+            assert "variant" not in json.loads(db.execute("SELECT input FROM tasks WHERE id=?", (run,)).fetchone()[0])
+        assert len(lucy_trial.current(db)["runs"]) == 20
+    assert not [c for c in gw.calls[-10:] if c["prompt"] == text]
 
 
 @pytest.fixture
@@ -316,11 +435,11 @@ def setup_tasks(monkeypatch, tmp_path):
 
 def test_selfmod_propose_is_a_proposal():
     """The task's output starts a trial and applies nothing (I21); a value past the step or out of range, a wrong name,
-    or a second proposal while a trial runs is rejected."""
+    a prompt outside the scope, or a second proposal while a trial runs is rejected. A prompt trial freezes held-out
+    inputs of its own task (finished runs before it) with the trial."""
     lo, hi = lucy_selfmod.TUNABLES[NAME]
     cur, step = lucy_selfmod.read(NAME), round(lucy_selfmod.step_share()*(hi-lo), 6)
-    meta = {"target": NAME, "kind": "tunable", "current": cur, "lo": lo, "hi": hi, "step": step, "probe_base": 0.4,
-            "measures": {"reuse": 0.2}}
+    meta = {"target": NAME, "kind": "tunable", "current": cur, "lo": lo, "hi": hi, "step": step, "measures": {"reuse": 0.2}}
     run = {"id": "selfmod_propose:1:aa", "input": {"meta": meta}}
     with lucy_store.connect() as db:
         assert "target" in lucy_trial.accept(db, run, {"name": "mind.eta", "value": 0.1, "why": "x"}, None)
@@ -330,9 +449,33 @@ def test_selfmod_propose_is_a_proposal():
         assert lucy_trial.current(db) is None
         assert lucy_trial.accept(db, run, {"name": NAME, "value": cur+step, "why": "fewer near-duplicates"}, None) is None
         t = lucy_trial.current(db)
-        assert t["candidate"] == pytest.approx(cur+step) and t["probe_base"] == 0.4 and t["runs"] == []
+        assert t["candidate"] == pytest.approx(cur+step) and t["runs"] == [] and t["pairs"] == []
         assert "in progress" in lucy_trial.accept(db, run, {"name": NAME, "value": cur+step, "why": "x"}, None)
+        lucy_trial._put(db, lucy_trial.TRIAL, None)
+        db.commit()
     assert lucy_selfmod.read(NAME) == cur and lucy_selfmod.versions(NAME) == []   # nothing applied
+    with lucy_store.connect() as db:
+        for i in range(10):
+            db.execute("INSERT INTO tasks(id, name, state, created, input) VALUES(?,?,?,?,?)",
+                       (f"memory_propose:{i}:x", PNAME, "done" if i != 3 else "failed", time.time()-(10-i)*DAY,
+                        json.dumps({"trigger": "demand", "input": {"item": i}})))
+        db.commit()
+        prun = {"id": "selfmod_propose:2:bb", "input": {"meta": {"target": "lucytop_claude", "kind": "prompt", "current": ""}}}
+        assert "self-modifiable" in lucy_trial.accept(db, prun, {"name": "lucytop_claude", "text": "x", "why": "x"}, None)
+        prun["input"]["meta"]["target"] = PNAME
+        assert lucy_trial.accept(db, prun, {"name": PNAME, "text": ptext(), "why": "shorter"}, None) is None
+        pairs = lucy_trial.current(db)["pairs"]
+    assert len(pairs) == 6 and all(p["data"]["input"]["item"] != 3 for p in pairs)   # done runs only, pair_count
+    assert pairs[0]["data"] == {"input": {"item": 0}} and pairs[-1]["data"] == {"input": {"item": 9}}   # oldest to newest
+
+
+def test_selfmod_propose_never_runs_on_demand():
+    """Review minor 4: Lucy's task_run (queue_demand) cannot queue it with no meta (it would burn the budget)."""
+    import lucytop.plane.tasks as tasks
+    with lucy_store.connect() as db:
+        with pytest.raises(ValueError, match="never on demand"):
+            tasks.queue_demand(db, "selfmod_propose")
+        assert not db.execute("SELECT 1 FROM tasks WHERE name='selfmod_propose'").fetchone()
 
 
 def test_review_queues_one_target(settings, monkeypatch):
@@ -354,7 +497,7 @@ def test_review_queues_one_target(settings, monkeypatch):
         rows = db.execute("SELECT input FROM tasks WHERE name='selfmod_propose'").fetchall()
         assert len(rows) == 1
         body = json.loads(rows[0][0])
-        assert body["input"]["target"] == body["meta"]["target"] and body["meta"]["probe_base"] == 1.0
+        assert body["input"]["target"] == body["meta"]["target"] and "probe_base" not in body["meta"]
         assert lucy_trial.review(now, search(1)) is None   # one open run at a time
         db.execute("UPDATE tasks SET state='done'")
         db.commit()
@@ -412,22 +555,64 @@ def test_owner_doors_never_called_from_model_paths():
 
 
 
-def test_review_stops_between_probes(monkeypatch):
-    """The owner returns while the probes are scored: nothing is decided and the trial stays."""
+# The owner's doors stay out of every model path (security review note: `by` is a caller-asserted string) ----------------
+
+SRC = Path(lucy_config.ROOT)/"src"/"lucytop"
+MODEL_PATHS = ("lucy/mcp.py", "llm/tools.py", "llm/chains.py", "plane/tasks.py")
+
+
+def test_owner_doors_never_called_from_model_paths():
+    """revert, restore, unfreeze (and the watch's rollback) are never called or imported by the MCP server, the tool
+    catalog, chains or the task runner; Control and the CLI pass a literal door."""
+    for rel in MODEL_PATHS:
+        text = (SRC/rel).read_text()
+        for fn in ("revert", "restore", "unfreeze", "rollback"):
+            hits = re.findall(rf"(?:\.|\b){fn}\s*\(", text)
+            assert not hits, (rel, fn, hits)
+        assert "selfmod_restore" not in text and "import lucytop.knowledge.selfmod" not in text, rel
+    # the routing half of trial.py (what the task runner imports) never imports selfmod at module level
+    top = [line for line in (SRC/"knowledge"/"trial.py").read_text().splitlines() if line.startswith(("import ", "from "))]
+    assert not [line for line in top if "selfmod" in line], top
+    for rel in ("ui/control.py", "knowledge/selfmod.py"):
+        for m in re.finditer(r"(?:revert|restore|unfreeze)\([^)]*by=([^,)]+)", (SRC/rel).read_text()):
+            assert m.group(1) in ('"control"', '"cli"', "by"), (rel, m.group(0))
+    import lucytop.llm.tools as lucy_tools
+    assert not [t for t in lucy_tools.CATALOG if re.search("selfmod|revert|restore|unfreeze|checkpoint", t)]
+
+
+
+def test_review_stops_between_probes():
+    """The owner returns while the paired probes run: nothing is decided and the trial stays."""
     now = time.time()
     t = start(now)
-    asked = []
-    woke = lambda: len(asked) > 0
-    def slow(q, k):
-        asked.append(q)
-        return search(1)(q, k)
-    with lucy_store.connect() as db, db:
-        lucy_trial._put(db, lucy_trial.PROBES, {"at": now, "items": [PROBE, PROBE, PROBE]})
-    assert lucy_trial.review(now, slow, stop=woke) is None
-    assert len(asked) == 1 and promotions() == []
+    a = ask_for(t)
+    woke = lambda: len(a.calls) > 0
+    assert lucy_trial.review(now, search(1), stop=woke, ask=a) is None
+    assert len(a.calls) == 1 and promotions() == []
     with lucy_store.connect() as db:
         assert lucy_trial.current(db)["id"] == t["id"]
-    assert lucy_trial.review(now, search(1)).startswith("selfmod drafted")   # a tunable: the owner's draft
+    assert lucy_trial.review(now, search(1), ask=ask_for(t)).startswith(f"selfmod promoted {PNAME} v")
+
+
+def test_ai_section_shows_probe_calls(settings):
+    """The AI section shows the paired probes' calls and tokens today against selfmod.probe_calls_per_day, counted from
+    llm_calls tagged selfmod_probe:."""
+    import lucytop.ui.sections.ai as ai
+    now = time.time()
+    with lucy_store.connect() as db:
+        for task, tin, tout, at in ((lucy_trial.PROBE_TAG+"t1", 100, 20, now), (lucy_trial.PROBE_TAG+"t1", None, None, now),
+                                    ("memory_propose:1:x", 999, 999, now), (lucy_trial.PROBE_TAG+"t0", 5, 5, now-2*DAY)):
+            db.execute("INSERT INTO llm_calls(at,role,provider,model,ms,in_bytes,out_bytes,outcome,task,tokens_in,tokens_out) "
+                       "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (at, "task", "claude", None, 5, 400, 80, "ok", task, tin, tout))
+        db.commit()
+        got = lucy_trial.probe_spend(db, lucy_trial._today(now))
+    assert got == {"calls": 2, "tokens": 240, "budget": 36}   # 100+20, and bytes/4 without token counts: 100+20
+    data = {"profiles": [], "providers": [], "calls": [], "gate": {}, "probes": got}
+    text = [t for t, _ in ai.SECTION.lines({"ai": data, "knowledge": {}, "tiers": []}, 160, None)]
+    assert any(t.startswith("Self-modification probes (today) 2 calls · 240 tokens · budget 36") for t in text), text
+    lines = ai.SECTION.lines({"ai": {**data, "probes": {"calls": 36, "tokens": 1, "budget": 36}}, "knowledge": {}, "tiers": []},
+                             160, None)
+    assert [style for t, style in lines if t.startswith("Self-modification probes")] == ["bad"]
 
 
 # The CLI (plan 35 T12): an owner door, by "cli" --------------------------------------------------------------------------

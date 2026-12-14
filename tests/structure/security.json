@@ -1309,6 +1309,7 @@
    "lazy_intent",
    "meta_prompter",
    "selfmod_propose",
+   "selfmod_judge",
    "optimize_recipe",
    "optimize_sage"
   ],

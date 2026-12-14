@@ -2340,7 +2340,12 @@ def ai_data():
         calls=[dict(r) for r in db.execute("SELECT at,role,provider,model,ms,in_bytes,out_bytes,outcome FROM llm_calls "
                                            "ORDER BY id DESC LIMIT ?",(AI_CALLS,))]
         gate=lucy_tasks.gate_counts(db,time.mktime((t.tm_year,t.tm_mon,t.tm_mday,0,0,0,0,0,-1)))
-    return {"profiles":profiles,"providers":providers,"calls":calls,"gate":gate}
+        try:   # the self-modification paired probes' calls and tokens today against their budget (knowledge/trial.py)
+            import lucytop.knowledge.trial as lucy_trial
+            probes=lucy_trial.probe_spend(db,time.mktime((t.tm_year,t.tm_mon,t.tm_mday,0,0,0,0,0,-1)))
+        except Exception as exc:
+            probes={"error":lucy_secrets.clean(str(exc) or type(exc).__name__)}
+    return {"profiles":profiles,"providers":providers,"calls":calls,"gate":gate,"probes":probes}
 
 
 def _preview(name):
