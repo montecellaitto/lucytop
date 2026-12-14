@@ -11,8 +11,9 @@
   is set only when the collector no longer sees a thing; the closed edge is kept, never deleted (until pruned for the
   cap). There is no belief revision: soft edges fade through pruning, facts through newer readings.
   `rel` and `text` are an edge's statement roles (design 32 §4): an optional relation and its plain narrative face.
-  GRAMMAR SEAM: statement() makes the narrative today; at integration knowledge/grammar.py's render()/parse() plug in
-  there (and in edge_statement()), with no change to the tables (a lens, not a storage format: design 32 §15);
+  Each edge is a grammar Statement (knowledge/grammar.py, statement()): `text` its narrative face, `roles` its compact
+  form (`subj rel obj {of, for, in, not, from, status, conf}`); perceptions are `fact`s `from: collector`, a voice's
+  uncertain beliefs `hypothesis` (capped: thought.hypotheses.*, design 32 §16);
 - `activation(voice, node, a, t, tag)`: per voice (`lucy`, `luke`), decayed lazily `a·exp(-Δt/τ)` (`mind.tau_minutes`).
 
 ingest(event) turns bus events into perceptions, episodes, mentions and co-occurrences and seeds the voices: `lucy`
@@ -35,6 +36,7 @@ from collections import deque
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
+import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.plane.store as lucy_store
 from lucytop.lazy.baseline import private
 
@@ -49,7 +51,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY, kind TEXT, label TEXT, ref TEXT, created REAL, last_seen REAL, meta TEXT);
 CREATE TABLE IF NOT EXISTS edges(src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT NOT NULL, weight REAL, source TEXT,
   confidence REAL, valid_from REAL, valid_to REAL, created_by TEXT, rel TEXT, text TEXT, seen REAL, status TEXT,
-  pinned INTEGER DEFAULT 0);
+  pinned INTEGER DEFAULT 0, roles TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS edges_open ON edges(src, dst, kind) WHERE valid_to IS NULL;
 CREATE INDEX IF NOT EXISTS edges_src ON edges(src, valid_to, weight);
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, valid_to, weight);
@@ -77,10 +79,17 @@ def mask(text):
     return lucy_store.mask_text(str(text))[0]
 
 
-def statement(subj, rel, obj):
-    """The narrative face of an edge: "subj rel obj". GRAMMAR SEAM (design 32, plan 29 Task 7b): at integration this
-    renders grammar.Statement(subj=..., rel=..., obj=..., from_=...) through grammar.render()/narrate()."""
-    return f"{subj} {rel.replace('_', ' ')} {obj}"
+ROLES = ("of", "for_", "in_", "not_")   # an edge's own statement roles (design 32 §4), beside status and source
+
+
+def statement(subj, rel, obj, **roles):
+    """An edge as a grammar Statement (knowledge/grammar.py, design 32): subject, relation, object and roles (of, for_,
+    in_, not_, from_, status, conf). Its narrative face (grammar.narrate) is the edge's text; its compact form
+    (grammar.render) the edge's roles column."""
+    st = lucy_grammar.Statement(text="", subj=subj, rel=rel, obj=obj, **{k: v for k, v in roles.items() if v not in (None, "")})
+    st.text = lucy_grammar.narrate(lucy_grammar.Statement(text="", subj=subj, rel=rel, obj=obj,
+                                                          **{k: v for k, v in roles.items() if k in ROLES and v}))
+    return st
 
 
 def connect(file=None):
@@ -97,7 +106,8 @@ def connect(file=None):
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
         have = {r[1] for r in db.execute("PRAGMA table_info(edges)")}   # files made before soft decay and the cap
-        for column, kind in (("seen", "REAL"), ("status", "TEXT"), ("pinned", "INTEGER DEFAULT 0")):
+        for column, kind in (("seen", "REAL"), ("status", "TEXT"), ("pinned", "INTEGER DEFAULT 0"),
+                             ("roles", "TEXT")):
             if column not in have:
                 db.execute(f"ALTER TABLE edges ADD COLUMN {column} {kind}")
         db.execute("CREATE INDEX IF NOT EXISTS edges_status ON edges(status, valid_to)")
@@ -156,10 +166,15 @@ class Mind:
             renamed = self.db.execute("SELECT label FROM nodes WHERE id=?", (id,)).fetchone()[0] != label
             self.db.execute("UPDATE nodes SET label=?, last_seen=?, meta=? WHERE id=?", (label, now, json.dumps(merged), id))
             if renamed:   # the narrative of its open edges follows the better name (the latest reading wins)
-                for rowid, src, dst, kind, rel in self.db.execute("SELECT rowid, src, dst, kind, rel FROM edges WHERE "
-                                                                  "(src=? OR dst=?) AND valid_to IS NULL", (id, id)).fetchall():
-                    self.db.execute("UPDATE edges SET text=? WHERE rowid=?",
-                                    (mask(statement(self.label(src), rel or kind, self.label(dst))), rowid))
+                for rowid, src, dst, kind, rel, roles, by, status, conf in self.db.execute(
+                        "SELECT rowid, src, dst, kind, rel, roles, created_by, status, confidence FROM edges WHERE "
+                        "(src=? OR dst=?) AND valid_to IS NULL", (id, id)).fetchall():
+                    old = lucy_grammar.parse(roles or "")
+                    st = statement(self.label(src), rel or kind, self.label(dst), from_=by, status=status,
+                                   conf=None if conf in (None, 1.0) else round(float(conf), 3),
+                                   **({k: getattr(old, k) for k in ROLES} if old.formal() else {}))
+                    self.db.execute("UPDATE edges SET text=?, roles=? WHERE rowid=?",
+                                    (mask(st.text), mask(lucy_grammar.render(st)), rowid))
         return id
 
     def label(self, id):
@@ -167,11 +182,15 @@ class Mind:
         return row[0] if row else id
 
     def edge(self, src, dst, kind, source, now=None, weight=1.0, confidence=1.0, created_by="collector", rel=None, hebbian=False,
-             status=None):
+             status=None, **roles):
         """Open (or strengthen) the edge src -kind-> dst. hebbian: weight += mind.eta·(1-weight) on an open one.
-        status "hypothesis" (a voice's or the model's uncertain belief, created_by the voice): not kept under
-        thought.hypotheses.min_conf, and the cap is checked on write (cap_hypotheses)."""
+        The edge is a statement (design 32): roles of, for_, in_, not_ go with it; what the collector perceives is a
+        `fact` `from: collector`. status "hypothesis" (a voice's or the model's uncertain belief, created_by the voice):
+        not kept under thought.hypotheses.min_conf, and the cap is checked on write (cap_hypotheses)."""
         now = self.clock() if now is None else now
+        if set(roles)-set(ROLES):
+            raise TypeError(f"unknown statement roles {sorted(set(roles)-set(ROLES))}")
+        status = status or ("fact" if created_by == "collector" else None)
         guess = status == "hypothesis"
         if guess and float(confidence) < float(lucy_config.get("thought.hypotheses.min_conf")):
             return False
@@ -186,11 +205,12 @@ class Mind:
                                 (now, weight, now, row[0]))
             return False
         rel = rel or (kind if kind in STRUCTURAL+("mentions", "similar") else None)
-        text = mask(statement(self.label(src), rel or kind, self.label(dst)))
+        st = statement(self.label(src), rel or kind, self.label(dst), from_=created_by, status=status,
+                       conf=None if confidence == 1.0 else round(float(confidence), 3), **roles)
         self.db.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, "
-                        "text, seen, status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "text, seen, status, roles) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (src, dst, kind, float(setting("eta")) if hebbian else weight, source, confidence, now, None,
-                         created_by, rel, text, now, status))
+                         created_by, rel, mask(st.text), now, status, mask(lucy_grammar.render(st))))
         if guess:
             self.cap_hypotheses(now)
         return True
@@ -458,12 +478,6 @@ class Mind:
                 self.cooccur(nodes, now=now)
             self.inject("lucy", nodes)
             return nodes
-        if topic.startswith("memory.") and payload.get("id"):
-            with self.db:
-                id = self.node(f"memory:{payload['id']}", "memory", str(payload.get("text") or payload["id"])[:200],
-                               now=now, memory=str(payload["id"]))
-                self._similar(id, str(payload.get("text") or ""), now)
-            return [id]
         if topic == "mind.share":
             to, sender = payload.get("to"), payload.get("from")
             if to in VOICES and sender in VOICES and to != sender:
@@ -483,6 +497,7 @@ class Mind:
         except ValueError:
             refs = {}
         pane = refs.get("pane") if isinstance(refs, dict) else None
+        remembered = refs.get("memory") if isinstance(refs, dict) else None
         voice = "lucy" if source in ("collector", "task") or (source == "lucy-claude" and pane == "C") else "luke"
         with self.db:
             ep = self.node(f"episode:{episode}", "episode", f"{source} {kind}: {text}"[:120], now=at, source=source) if episode else None
@@ -490,11 +505,22 @@ class Mind:
             for n in nodes:
                 if ep:
                     self.edge(ep, n, "mentions", "journal", at, created_by="rules")
+            if remembered:   # knowledge/memory.py journals each memory it writes (remember, an approved proposal,
+                nodes.append(self._memory(str(remembered), at))   # coalescing, fragmenting) with refs {"memory": id}
             self.cooccur(nodes, ep, at)
             if ep and self.db.execute("SELECT created FROM nodes WHERE id=?", (ep,)).fetchone()[0] == at:
                 self._similar(ep, text or "", at)
         self.inject(voice, ([ep] if ep else [])+nodes)
         return ([ep] if ep else [])+nodes
+
+    def _memory(self, mid, now):
+        """The node memory:<id> for a memory of state.sqlite3 (knowledge/memory.py), labelled with its text, and its
+        similar edges."""
+        row = self.state().execute("SELECT text, form FROM memories WHERE id=?", (mid,)).fetchone()
+        text = (row[0] if row else "") or mid
+        id = self.node(f"memory:{mid}", "memory", text[:200], mid, now, memory=mid, form=row[1] if row else None)
+        self._similar(id, text, now)
+        return id
 
     def _similar(self, id, text, now):
         """similar edges from the engine's top mind.similar_k at cosine >= mind.similar (memory and episode nodes)."""
@@ -732,7 +758,7 @@ class Mind:
 class Loop(threading.Thread):
     """The mind loop in the librarian: follows the bus, ingests, ticks on events and every mind.tick_seconds, polls the
     perceived metric jobs (workloads) at most once a tick, resyncs after a bus gap, prunes to the cap."""
-    PATTERNS = ("state.changed.*", "journal.*", "episode.ended", "action.*", "task.finished", "mind.share", "memory.*")
+    PATTERNS = ("state.changed.*", "journal.*", "episode.ended", "action.*", "task.finished", "mind.share")
 
     def __init__(self, stop, similar=None):
         super().__init__(name="lucytop-mind", daemon=True)

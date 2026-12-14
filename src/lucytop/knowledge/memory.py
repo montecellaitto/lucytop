@@ -17,7 +17,8 @@ pointer to a file or the current truth about the machine (the collector and the 
   (`memory.cluster.<id>`: centroid and members); dreaming recomputes them (`recluster`) and coalesces close members.
 - **Decay** is computed when read (`strength`): `strength·exp(-Δt·ln2/half_life)` from the last use; pinned and hard none.
 
-Link statement roles (design 32) are kept as plain masked text in `memory_links.roles` until the grammar is wired in."""
+A link is a statement (design 32, knowledge/grammar.py): `memory_links.roles` holds its compact form
+`src kind dst {role: value, ...}` (masked); roles that are not in the compact form are kept after it as text."""
 import json
 import math
 import re
@@ -185,11 +186,19 @@ def _link(db, src, dst, kind, weight, roles, now):
         raise ValueError(f"no such memory pair {src} -> {dst}")
     if db.execute("SELECT 1 FROM memory_links WHERE src=? AND dst=? AND kind=?", (src, dst, kind)).fetchone() is None:
         db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,?,?,?,?)",
-                   (src, dst, kind, float(weight), now, _clean(roles or "")))
+                   (src, dst, kind, float(weight), now, link_statement(src, kind, dst, roles)))
+
+
+def link_statement(src, kind, dst, roles=""):
+    """The link as a grammar statement in its compact form, masked: roles ("{in: docker}") join it when they parse."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    roles = _clean(roles or "").strip()
+    st = lucy_grammar.parse(f"{src} {kind} {dst} {roles}".strip())
+    return _clean(lucy_grammar.render(st) if st.formal() and st.rel == kind else f"{src} {kind} {dst} {roles}".strip())
 
 
 def link(src, dst, kind, weight=1.0, roles="", db=None, now=None) -> None:
-    """src -kind-> dst between two memories; roles: the statement roles as plain text (masked), e.g. "{in: docker}"."""
+    """src -kind-> dst between two memories; roles: the statement's roles, e.g. "{in: docker}" (link_statement)."""
     with _db(db) as d:
         with d:
             _link(d, src, dst, kind, weight, roles, time.time() if now is None else now)
@@ -635,7 +644,8 @@ def _repoint(db, olds, new, now, keep=()):
         if src != dst and not db.execute("SELECT 1 FROM memory_links WHERE src=? AND dst=? AND kind=?",
                                          (src, dst, l["kind"])).fetchone():
             db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,?,?,?,?)",
-                       (src, dst, l["kind"], l["weight"], now, l["roles"]))
+                       (src, dst, l["kind"], l["weight"], now,   # the statement names its new ends
+                        (l["roles"] or "").replace(l["src"], src).replace(l["dst"], dst)))
 
 
 def fragment(db, id, parts, index, now=None) -> str:
@@ -658,7 +668,8 @@ def fragment(db, id, parts, index, now=None) -> str:
                       **common)
         for text, form in parts:
             part = _insert(db, text, form or r["form"], **common)
-            db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,'part_of',1,?,'')", (part, top, now))
+            db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,'part_of',1,?,?)",
+                       (part, top, now, link_statement(part, "part_of", top)))
         db.execute("UPDATE memories SET status='superseded', supersedes=? WHERE id=? AND status='active'", (top, id))
         _repoint(db, [id], top, now)
         _set_meta(db, DIRTY, True)

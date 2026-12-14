@@ -9,8 +9,9 @@ applied by `memory.coalesce` in one transaction) → fragment one memory whose p
 `memory.fragment_min_chars`, its sentences in two or more groups at `memory.fragment_split` → task `memory_fragment`, its
 parts proposed the same way and applied by `memory.fragment`: parts, an `index` memory, links re-pointed; pinned never
 split) → recompute centroids (when members left) → archive faded memories (and,
-through the librarian's seam, soft chunks) → a catch-up indexing batch → re-summaries. The last three are seams the
-librarian (Task 7) and file summaries (Task 6) plug in; until then they do nothing.
+through the librarian's seam, soft chunks) → the uncertain-belief cap (design 32 §16) → a catch-up indexing batch →
+re-summaries. Chunk archiving and the last three are seams the librarian (Task 7) plugs in (with the mind's cap and file
+summaries, Task 6); without them they do nothing.
 
 Model calls: only `memory_coalesce` and `memory_fragment` through the task runner (daily budget there, F12 pauses it), never while paused, at most
 `dream.calls_per_hour`. Publishes `dream.state {state}` (awake | dreaming | waiting) on change only and `dream.step
@@ -29,7 +30,7 @@ import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
 STATES = ("awake", "dreaming", "waiting")
-STEPS = ("coalesce", "fragment", "centroids", "archive", "catch_up", "resummarise")
+STEPS = ("coalesce", "fragment", "centroids", "archive", "hypotheses", "catch_up", "resummarise")
 OWNER_SOURCES = ("user", "lazy", "lucy-claude")   # journal sources that mean the owner (or a voice's turn) is active
 TASK = "memory_coalesce"
 FRAGMENT = "memory_fragment"
@@ -126,11 +127,18 @@ def archive_chunks(stop):
     return None
 
 
+def hypotheses(stop):
+    """The uncertain-belief cap (design 32 §16) over the state of mind: mind.Mind.cap_hypotheses (the librarian plugs
+    it in). Returns a result line when it retired any, else None."""
+    return None
+
+
 class Dreamer:
-    def __init__(self, engine=None, *, embedder=None, catch_up=None, resummarise=None, archive_chunks=None, clock=time.time,
-                 monotonic=time.monotonic):
+    def __init__(self, engine=None, *, embedder=None, catch_up=None, resummarise=None, archive_chunks=None, hypotheses=None,
+                 clock=time.time, monotonic=time.monotonic):
         self.engine, self.embedder, self.clock, self.monotonic = engine, embedder, clock, monotonic
-        self.seams = {"catch_up": catch_up, "resummarise": resummarise, "archive_chunks": archive_chunks}
+        self.seams = {"catch_up": catch_up, "resummarise": resummarise, "archive_chunks": archive_chunks,
+                      "hypotheses": hypotheses}
         self.state, self.woken, self._last = None, False, monotonic()
         self.db, self.deadline, self.dreaming = None, float("inf"), False
         self._recluster, self._cursor, self._looked, self._split_after = None, 0, {}, ""
@@ -354,6 +362,9 @@ class Dreamer:
         if not n and not chunks:
             return None
         return "; ".join(x for x in (f"{n} memories archived" if n else "", str(chunks or "")) if x)
+
+    def _hypotheses(self, db):
+        return self._seam("hypotheses")(self.stop)
 
     def _catch_up(self, db):
         return self._seam("catch_up")(self.stop)

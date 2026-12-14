@@ -266,7 +266,10 @@ def test_links_followed_by_recall_expand(db):
     assert [h["id"] for h in hits] == ["memory:"+a, "memory:"+b]
     assert hits[1]["why"] == "link" and hits[1]["text"] == "bridge net 172.18" and hits[1]["score"] < 0.9
     (l,) = memory.links(db, a, active=False)[:1]
-    assert l["roles"].startswith("{in: docker}") and SECRET not in l["roles"]
+    assert l["roles"].startswith(f"{a} part_of {b} {{in: docker}}") and SECRET not in l["roles"]   # a statement
+    import lucytop.knowledge.grammar as lucy_grammar
+    st = lucy_grammar.parse(memory.links(db, b)[0]["roles"])
+    assert st.formal() and (st.subj, st.rel, st.obj) == (b, "follows", c)
     with pytest.raises(ValueError):
         memory.link(a, b, "likes")
     with pytest.raises(ValueError):

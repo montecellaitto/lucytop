@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as store
@@ -50,7 +51,10 @@ def test_perceptions_from_collector_rows(mind, state):
     assert label["process:42"] == "postgres (pid 42)" and label["port:tcp:5432"] == "port 5432/tcp"
     assert label["service:com.example.db"] == "com.example.db" and "service:com.example.idle" in label
     edges = open_edges(mind)
-    assert edges[("service:com.example.db", "process:42", "runs")] == ("runs", "com.example.db runs postgres (pid 42)")
+    assert edges[("service:com.example.db", "process:42", "runs")] == ("runs", "com.example.db runs postgres (pid 42).")
+    roles, status = mind.db.execute("SELECT roles, status FROM edges WHERE kind='runs'").fetchone()   # a grammar statement:
+    st = lucy_grammar.parse(roles)                                                                     # a fact from the collector
+    assert status == "fact" and (st.rel, st.status, st.from_) == ("runs", "fact", "collector")
     assert ("process:42", "port:tcp:5432", "listens_on") in edges and ("process:42", "port:tcp:5433", "listens_on") in edges
     assert ("port:tcp:5432", "service:com.example.db", "serves") in edges
     assert {r[0] for r in mind.db.execute("SELECT source FROM edges WHERE kind IN ('runs','listens_on','serves')")} == \
@@ -265,7 +269,8 @@ def test_tick_under_50ms_at_10k_nodes(mind):
     with mind.db:
         mind.db.executemany("INSERT INTO nodes VALUES(?,?,?,?,?,?,?)",
                             [(f"n{i}", "entity", f"node {i}", "", now, now, "{}") for i in range(10_000)])
-        mind.db.executemany("INSERT OR IGNORE INTO edges VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        mind.db.executemany("INSERT OR IGNORE INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, "
+                            "created_by, rel, text, seen, status, pinned) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             [(f"n{rnd.randrange(10_000)}", f"n{rnd.randrange(10_000)}", "co_occurs", rnd.random(), "test", 1.0,
                               now, None, "test", None, "", now, None, 0) for _ in range(30_000)])
     mind.inject("lucy", [f"n{i}" for i in range(10)], now=now)

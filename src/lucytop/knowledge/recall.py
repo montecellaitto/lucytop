@@ -32,6 +32,7 @@ import lucytop.plane.store as lucy_store
 
 NOTICE = "keyword search only — the librarian isn't running"
 FILE = "recall.sock"
+MEMORY = "memory:"   # engine ids of memories (knowledge/memory.py PREFIX): their rows are in state.sqlite3
 REQUEST_MAX = 65536   # bytes one request line may take
 QUERY_MAX = 2000      # characters of a query kept
 KINDS_MAX = 20
@@ -203,7 +204,7 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
             vec = embedder.embed([query])[0]
             with lock or nullcontext():
                 found = engine.search(vec, n, {"kinds": kinds, "since": since, "archived": False})
-            meaning = [eid.rsplit(":", 1)[0] for eid, _ in found]
+            meaning = [eid if eid.startswith(MEMORY) else eid.rsplit(":", 1)[0] for eid, _ in found]
         try:
             words = _keywords(db, query, kinds, since, n)
         except sqlite3.OperationalError:   # interrupted at the deadline, or an unreadable index: no keyword leg
@@ -214,7 +215,8 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
                 score[key] = score.get(key, 0.0)+1.0/(rrf+rank+1)
                 legs.setdefault(key, set()).add(leg)
         rows.update({key: row for key, row in words if row is not None})
-        rows.update(_chunks(db, [key for key in score if key not in rows]))
+        rows.update(_chunks(db, [key for key in score if key not in rows and not key.startswith(MEMORY)]))
+        rows.update(_memories([key for key in score if key.startswith(MEMORY)]))
         best = {}
         for key, base in score.items():
             hit = rows.get(key)
@@ -228,7 +230,7 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
         ranked = sorted(best.values(), key=lambda b: -b[0])[:k]
         hits = [_out(hit, total, why) for total, hit, why in ranked]
         if expand:
-            hits += _expand(db, ranked, {h["id"] for h in hits})
+            hits = _expand(hits)
     finally:
         db.set_progress_handler(None, 0)
     if touched is not None:
@@ -236,43 +238,52 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
     return hits
 
 
-def _links(ids):
-    """{memory id: [linked memory ids]} one hop through state.sqlite3 memory_links (Task 8), when the table exists."""
+def _state():
+    """A read-only state.sqlite3 connection (memories live there, Task 8), or None."""
     file = lucy_store.path()
-    if not ids or not file.is_file():
-        return {}
+    if not file.is_file():
+        return None
     try:
         db = sqlite3.connect(file.as_uri()+"?mode=ro", uri=True, timeout=.2)
+        db.row_factory = sqlite3.Row
+        return db
     except sqlite3.Error:
+        return None
+
+
+def _memories(keys):
+    """{"memory:<id>": row} for the active memories among the engine's memory hits (vectors of knowledge/memory.py)."""
+    db = _state() if keys else None
+    if db is None:
         return {}
     try:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='memory_links'").fetchone():
-            return {}
-        out = {}
-        for mid in ids:
-            out[mid] = [r[0] for r in db.execute("SELECT dst FROM memory_links WHERE src=? UNION SELECT src FROM memory_links "
-                                                 "WHERE dst=?", (mid, mid))]
-        return out
+        found = {}
+        ids = [k[len(MEMORY):] for k in keys]
+        for r in db.execute(f"SELECT id, form, text, created, last_used, hard FROM memories WHERE status='active' AND "
+                            f"id IN ({','.join('?'*len(ids))})", ids):
+            found[MEMORY+r["id"]] = {"id": MEMORY+r["id"], "kind": "memory", "ref": r["id"], "title": r["form"] or "",
+                                     "text": r["text"] or "", "at": r["last_used"] or r["created"] or 0, "hard": bool(r["hard"]),
+                                     "importance": 0.0, "archived": False}
+        return found
     except sqlite3.Error:
         return {}
     finally:
         db.close()
 
 
-def _expand(db, ranked, have):
-    links = _links([hit["id"].split(":", 1)[1] for _, hit, _ in ranked if str(hit["id"]).startswith("memory:")])
-    out = []
-    for total, hit, _ in ranked:
-        for other in links.get(str(hit["id"]).split(":", 1)[-1], []):
-            doc = f"memory:{other}"
-            if doc in have:
-                continue
-            row = db.execute("SELECT id FROM chunks WHERE doc=? AND archived=0 ORDER BY seq LIMIT 1", (doc,)).fetchone()
-            got = _chunks(db, [row[0]]).get(row[0]) if row else None
-            if got:
-                have.add(doc)
-                out.append(_out(got, total/2, "link"))
-    return out
+def _expand(hits):
+    """expand=1: knowledge/memory.py expand() (one hop over memory_links, discounted, never twice), masked and capped."""
+    db = _state() if any(str(h["id"]).startswith(MEMORY) for h in hits) else None
+    if db is None:
+        return hits
+    try:
+        import lucytop.knowledge.memory as lucy_memory
+        out = lucy_memory.expand(db, hits)
+    except sqlite3.Error:
+        return hits
+    finally:
+        db.close()
+    return [h if h.get("why") != "link" else _out({**h, "importance": 0.0}, h["score"], "link") for h in out]
 
 
 def fallback(req, wait=None):

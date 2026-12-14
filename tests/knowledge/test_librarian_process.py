@@ -93,9 +93,9 @@ def test_first_start_order_and_progress_events():
     finally:
         stop.set()
         t.join(10)
-    assert log == ["manuals", "apps", "settings", "lucytop", "filemap", "usage"]   # summaries: not registered yet
+    assert log == ["manuals", "apps", "settings", "lucytop", "filemap", "usage"]   # summaries: the librarian's own step
     done = [e for e in events("knowledge.progress") if e["done"] == e["total"]]
-    assert [e["indexer"] for e in done] == log
+    assert [e["indexer"] for e in done] == log+["summaries"]
     with store.connect() as db:
         assert store.alive(db, "h", 60, "librarian")
     with lucy_library.connect() as kdb:
