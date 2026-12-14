@@ -1,6 +1,7 @@
 """Login service for the collector: a per-user LaunchAgent (macOS) or systemd user unit (Linux).
 
-Runs as the user, never root. Nothing secret is written: the definition holds the command, HOME and PATH."""
+Runs as the user, never root. Nothing secret is written: the definition holds the command, HOME and PATH, and the isolation a scratch copy was
+installed with (LUCYTOP_SOCKET, LUCYTOP_COLLECTOR_LABEL, XDG_DATA_HOME), so its collector never reaches the live session."""
 import os
 import plistlib
 import pwd
@@ -48,16 +49,24 @@ def disabled():
 
 def set_disabled(flag):
     if flag:
-        marker().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lucy_config.private_folder(marker().parent)
         private(marker())
     else:
         marker().unlink(missing_ok=True)
+
+
+ISOLATION = ("LUCYTOP_SOCKET", "LUCYTOP_COLLECTOR_LABEL", "XDG_DATA_HOME")   # carried into the service environment
 
 
 def _env():
     env = {"HOME": str(_home())}
     if os.environ.get("PATH"):  # taken from the installing shell so tmux and swiftc stay reachable
         env["PATH"] = os.environ["PATH"]
+    for name in ISOLATION:   # a test-label copy's collector keeps the copy's socket, label and data folder
+        if os.environ.get(name):
+            env[name] = os.environ[name]
+    if label() != str(lucy_config.get("collector.label")):
+        env["LUCYTOP_COLLECTOR_LABEL"] = label()
     return env
 
 
@@ -171,7 +180,7 @@ def install(run=None, platform=sys.platform, python=None, command=None):
     if refusal():
         return refusal()
     run = run or timed_run
-    lucy_config.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(lucy_config.data_dir())
     path, log = _file(platform), log_path()
     private(log)   # launchd/systemd append to it; created here it stays 0600 (they would create it 0644)
     if _mac(platform):

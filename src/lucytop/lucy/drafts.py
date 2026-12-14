@@ -185,7 +185,7 @@ def diff(draft):
 
 def _move(path, sub):
     dest = folder(sub, os.path.basename(path))
-    dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(dest.parent)
     os.replace(path, dest)
     os.utime(dest)  # keep_days counts from the decision
     return dest

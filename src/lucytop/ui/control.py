@@ -1647,9 +1647,9 @@ class Control:
         """Runs with curses suspended (user-driven): edit a copy of your prompt in $EDITOR, then save through lucy_settings."""
         layers=self.layers.get(name) or lucy_settings.doc_layers(name)
         start=layers["yours"] if layers["yours"] is not None else layers["base"]
-        lucy_config.data_dir().mkdir(mode=0o700,parents=True,exist_ok=True)
+        lucy_config.private_folder(lucy_config.data_dir())
         folder=lucy_config.data_dir()/"edit"
-        folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+        lucy_config.private_folder(folder)
         fd,path=tempfile.mkstemp(prefix=f"{name}-",suffix=".txt",dir=folder)   # mode 0600
         with os.fdopen(fd,"w",encoding="utf-8") as f:
             f.write(start)

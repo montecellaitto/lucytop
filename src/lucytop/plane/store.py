@@ -188,7 +188,7 @@ def open_db(file=None, create=True):
     file = file or path()
     root = file.parent
     if create:
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lucy_config.private_folder(root)
     elif not root.is_dir():
         raise FileNotFoundError(str(root))
     if not private_dir(root) or file.is_symlink():

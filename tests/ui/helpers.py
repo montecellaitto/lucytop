@@ -51,6 +51,7 @@ class Screen:
     def addnstr(s, y, x, t, n, *a): s.text.append(t)
     def refresh(s): pass
     def timeout(s, ms): pass
+    def keypad(s, flag): s.keypad_on = flag
 
 
 def settled(c, timeout=3.0):

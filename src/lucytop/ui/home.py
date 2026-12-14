@@ -419,9 +419,30 @@ def text(home, h, w):
     return [t for t, _ in home.render(h, w)]
 
 
+LEAVES = ("grid", "connections", "logs")   # F6, F3, F7 inside a modal zoom: leave it, then act as on the grid
+
+
+class _Leave(BaseException):
+    """An F-key in LEAVES read inside a modal zoom (BaseException: a view's own `except Exception` never keeps it)."""
+    def __init__(self, key):
+        super().__init__(key)
+        self.key = key
+
+
+def modal_keys(read_key):
+    """read_key for a modal zoom: F6 (the grid), F3 and F7 leave the modal view (raising _Leave)."""
+    def read(screen):
+        key = read_key(screen)
+        if keys.name(key) in keys.FKEYS and keys.lookup("fkeys", key) in LEAVES:
+            raise _Leave(key)
+        return key
+    return read
+
+
 def view(screen, read_key, home=None):
     """The Home pane loop: tick, draw, one key; a modal zoom (Logs, Connections, the explorer) runs in this
-    terminal and returns to the grid. home is injectable for tests."""
+    terminal and returns to the grid (its own Esc/q, or F6; F3/F7 leave it for that tile's zoom). The terminal's
+    keypad mode is restored after it (Connections turns it off). home is injectable for tests."""
     import lucytop.ui.control as lucy_control
     try:
         curses.curs_set(0)
@@ -439,16 +460,24 @@ def view(screen, read_key, home=None):
             except curses.error:
                 continue
             home.key(key)
-            if home.modal:
-                job, home.modal = home.modal, None
+            while home.modal:
+                job, home.modal, leave = home.modal, None, None
                 try:
-                    job(screen, read_key)
+                    job(screen, modal_keys(read_key))
+                except _Leave as got:
+                    leave = got.key
                 except Exception as exc:
                     home.message = f"{type(exc).__name__}: {exc}"
                 finally:
                     if home.zoomed and _spec(home.zoomed, home.specs)["source"]:
                         home.modal_done()
+                    try:
+                        screen.keypad(True)
+                    except curses.error:
+                        pass
                     screen.timeout(200)
                     screen.clear()
+                if leave is not None:
+                    home.key(leave)   # F6: the grid; F3/F7: that tile's zoom (the next modal)
     finally:
         home.close()

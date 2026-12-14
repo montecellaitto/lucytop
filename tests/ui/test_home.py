@@ -111,6 +111,49 @@ def test_enter_zooms_esc_returns_in_view_loop():
     assert ran == ["logs"] and h.zoomed is None   # the modal view returned: back to the grid
 
 
+def test_fkeys_leave_a_modal_zoom_and_f7_works_after_connections():
+    """e2e: F3 → F6 → Esc → F7 left the grid dead (Connections turns keypad off; F-keys then came raw). F6 now leaves
+    a modal zoom for the grid, F3/F7 leave it for their tile, Esc keeps working, and F7 opens Logs after any path."""
+    import lucytop.jobs.connections as lc
+    ran, keypad = [], []
+
+    def modal(name):
+        def run(screen, read_key):   # a modal view: keypad off (as Connections), keys until its own Esc
+            ran.append(name)
+            screen.keypad(False)
+            while True:
+                try:
+                    key = read_key(screen)
+                except curses.error:
+                    continue
+                if key == "\x1b":
+                    return
+        return run
+    F = {n: curses.KEY_F1+n-1 for n in range(1, 13)}
+    with patch.object(lc, "view", modal("connections")), patch.object(home, "logs_zoom", modal("logs")):
+        h = make()
+        screen = drive_view(h, [F[3], F[6], F[3], "\x1b", F[7], "\x1b", F[3], F[7], F[6], None],
+                            view=lambda s, r: home.view(s, r, h))
+    assert ran == ["connections", "connections", "logs", "connections", "logs"]
+    assert h.zoomed is None and h.modal is None and screen.keypad_on is True   # back on the grid, keypad restored
+
+
+def test_read_key_decodes_raw_fkeys():
+    """With keypad off (Connections) tmux's F-key sequences still decode to curses.KEY_F*."""
+    import lucytop.cli as cli
+
+    class Raw:
+        def __init__(self, text): self.chars = list(text)
+        def get_wch(self):
+            if not self.chars:
+                raise curses.error()
+            return self.chars.pop(0)
+        def timeout(self, ms): pass
+    for text, n in (("\x1b[18~", 7), ("\x1b[17~", 6), ("\x1b[13~", 3), ("\x1bOP", 1), ("\x1b[24~", 12), ("\x1b[21~", 10)):
+        assert cli.read_key(Raw(text)) == curses.KEY_F1+n-1, text
+    assert cli.read_key(Raw("\x1b[A")) == curses.KEY_UP and cli.read_key(Raw("\x1b")) == "\x1b"
+
+
 def test_pin_survives_refresh():
     h = make()
     h.zoom("docker")

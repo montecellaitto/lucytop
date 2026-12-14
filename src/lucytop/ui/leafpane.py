@@ -270,7 +270,7 @@ def open_window(path, env=None, spawn=subprocess.Popen, which=shutil.which, syst
     if found is None:
         return "no terminal to open a window in: set ui.control.terminal"
     folder = lucy_config.data_dir()/"views"/"windows"
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(folder)
     script = folder/f"{os.path.basename(str(path))}.command"
     fd = os.open(script, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o700)
     with os.fdopen(fd, "w") as f:

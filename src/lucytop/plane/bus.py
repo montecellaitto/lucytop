@@ -181,7 +181,7 @@ class Server:
             self.error = "another bus server answers"
             return False
         try:
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            lucy_config.private_folder(path.parent)
         except OSError as exc:
             self.error = f"{type(exc).__name__}: {exc}"
             return False

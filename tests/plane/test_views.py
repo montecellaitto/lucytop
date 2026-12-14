@@ -101,3 +101,51 @@ def test_plan_29_views_are_linked_never_written():
     assert graph.as_uri() in text and stream.as_uri() in text and "not written yet" not in text
     written = {p.relative_to(views.folder()).parts[0] for p in views.folder().rglob("*") if p.is_file()}
     assert written - {"mind.md", "thoughts.md"} <= {"console-config.md", "console-system.md", "console-mind.md", "console-plans"}
+
+
+def mode(path):
+    return stat.S_IMODE(os.lstat(path).st_mode)
+
+
+def test_views_folder_born_private_then_mind_views_write():
+    """e2e: console-plans/<plan>.md made views/ as a 0755 parent, so the librarian's mind and thoughts views failed
+    with "Expected a private folder". Every folder on the way is now born 0700 through lucy_config.private_folder."""
+    import lucytop.knowledge.mind as mind
+    import lucytop.ui.sources as sources
+    lucy_config.private_folder(lucy_config.data_dir())
+    sources.write_view(views.folder()/"console-plans"/"tidy.md", "x")   # views/ is a parent here (was born 0755)
+    lucy_config.private_folder(views.folder()/"windows")                 # as leafpane's view windows
+    handoff.save("tidy", PLAN)
+    with store.connect() as db:
+        views.write_plans(db)
+    assert mode(views.folder()) == 0o700 and mode(views.folder()/"console-plans") == 0o700
+    assert mind.write_view("mind.md", "# mind\n").read_text() == "# mind\n"
+
+
+def test_a_loose_views_folder_of_ours_is_repaired_a_symlink_is_not(tmp_path):
+    """An existing 0755 views/ (a real folder of this uid, inside the data folder) is tightened to 0700; a symlinked
+    views/ is never followed nor changed, and the mind view still refuses it."""
+    import pytest
+    import lucytop.knowledge.mind as mind
+    data = lucy_config.private_folder(lucy_config.data_dir())
+    loose = data/"views"
+    loose.mkdir(mode=0o755)
+    os.chmod(loose, 0o755)
+    (data/"prompts").mkdir(mode=0o755)
+    os.chmod(data/"prompts", 0o755)
+    assert mind.write_view("thoughts.md", "t\n").exists() and mode(loose) == 0o700
+    lucy_config.write_private(data/"prompts"/"edit"/"x.md", "x")
+    assert mode(data/"prompts") == 0o700 and mode(data/"prompts"/"edit") == 0o700
+    for p in sorted(loose.iterdir()):
+        p.unlink()
+    loose.rmdir()
+    elsewhere = tmp_path/"elsewhere"
+    elsewhere.mkdir(mode=0o755)
+    os.chmod(elsewhere, 0o755)
+    loose.symlink_to(elsewhere)
+    with pytest.raises(PermissionError):
+        mind.write_view("mind.md", "m\n")
+    assert mode(elsewhere) == 0o755 and loose.is_symlink() and not (elsewhere/"mind.md").exists()
+    outside = tmp_path/"outside"/"deep"
+    lucy_config.private_folder(outside)   # outside the data folder: created 0700, an existing folder never touched
+    assert mode(outside) == 0o700 and mode(outside.parent) == 0o700 and mode(tmp_path) != 0 and mode(elsewhere) == 0o755

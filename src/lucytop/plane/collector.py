@@ -50,7 +50,7 @@ def lock(scope):
     """Hold the collector lock for a scope for the life of the returned file; None if someone else has it.
     "service" and "all" collect the same state, so they share one lock."""
     root = lucy_config.data_dir()
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(root)
     handle = open(root/f"collector-{'all' if scope == 'service' else scope}.lock", "a+")
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -414,6 +414,8 @@ class Collector:
                 stop.wait(.5)
         finally:
             done.set()
+            import lucytop.jobs.metrics as lucy_metrics
+            lucy_metrics.kill_compiles()   # Swift helper compiles in flight never outlive the collector (bounded)
             for child in children or ():
                 child.join(10)
             if logs is not None:

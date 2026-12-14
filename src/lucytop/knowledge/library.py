@@ -87,7 +87,7 @@ def connect(file=None):
     0700 (created 0700); a damaged file is set aside (`.corrupt-<time>`) and a fresh one started: it is rebuildable."""
     file = Path(file) if file else path()
     root = file.parent
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(root)
     if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077 or file.is_symlink():
         raise PermissionError("Expected a private LucyTop data directory for the knowledge library")
     private(file)

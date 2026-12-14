@@ -706,7 +706,7 @@ def save_history(path,data):
     tmp.replace(path)
     try:
         keep=memory_path()
-        keep.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        lucy_config.private_folder(keep.parent)
         temp=keep.with_name(f".{keep.stem}.{os.getpid()}.tmp")
         fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
         with os.fdopen(fd,"w") as stream:

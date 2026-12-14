@@ -465,11 +465,42 @@ def read_prompt_file(path):
     return meta, raw[:-1] if raw.endswith("\n") else raw
 
 
+def private_folder(path):
+    """Make folder path private (0700) and return it: every missing folder on the way is created 0700 (Path.mkdir with
+    parents=True leaves the parents at the umask's 0755), and a folder of LucyTop's own inside the data folder that a
+    looser create left open is repaired to 0700: only a real directory (never a symlink) owned by this uid. Anything
+    else (a symlink, another owner's folder) is left as found for the caller's private check to refuse."""
+    import stat
+    path = Path(path)
+    missing, p = [], path
+    while not os.path.lexists(p) and p != p.parent:
+        missing.append(p)
+        p = p.parent
+    for p in reversed(missing):
+        try:
+            os.mkdir(p, 0o700)
+        except FileExistsError:
+            pass
+    root = data_dir()
+    try:
+        inside = path.relative_to(root)
+    except ValueError:
+        return path
+    for p in [root.joinpath(*inside.parts[:n]) for n in range(len(inside.parts), 0, -1)]:
+        try:
+            st = os.lstat(p)
+            if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and st.st_mode & 0o077:
+                os.chmod(p, 0o700, **({"follow_symlinks": False} if os.chmod in os.supports_follow_symlinks else {}))
+        except (OSError, NotImplementedError):
+            continue
+    return path
+
+
 def write_private(path, text):
     """Atomic, owner-only write (0600 file in a 0700 data folder); text is written byte-exact."""
     from lucytop.lazy.baseline import private
-    data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)  # the store insists on a private folder
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_folder(data_dir())  # the store insists on a private folder
+    private_folder(path.parent)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
     try:

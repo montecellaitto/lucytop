@@ -22,6 +22,57 @@ def command(*args, timeout=5, env=None, merge=False):
     return (p.stdout.strip() or p.stderr.strip()) if merge else p.stdout.strip()
 
 
+_compiles = set()   # the Swift helper compiles running now (Popen), each the leader of its own process group
+
+
+def compile_swift(*args, timeout=90):
+    """Run a swiftc command (args) in its own process group, so kill_compiles() can stop it with its swift-frontend
+    children when the collector stops. Raises RuntimeError on failure, TimeoutExpired (group killed) on timeout."""
+    import threading
+    p = subprocess.Popen(args, text=True, errors="replace", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, start_new_session=True, env=dict(os.environ, LC_ALL="C"))
+    _compiles.add(p)
+    try:
+        try:
+            out, err = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _stop_group(p, 1.0)
+            raise
+    finally:
+        _compiles.discard(p)
+    if p.returncode:
+        raise RuntimeError((err.strip() or f"{args[0]} exited {p.returncode}").splitlines()[0])
+    return out.strip()
+
+
+def _stop_group(p, wait):
+    import signal
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(p.pid, sig)
+        except OSError:
+            return
+        try:
+            p.wait(wait)
+            os.killpg(p.pid, 0)   # the leader is gone; a child left in the group still gets the KILL
+        except subprocess.TimeoutExpired:
+            continue
+        except OSError:
+            return
+
+
+def kill_compiles(wait=None):
+    """Stop every running Swift helper compile and its process group: TERM, then KILL after wait seconds
+    (collector.compile_kill_wait). Bounded; never raises."""
+    import lucytop.core.config as lucy_config
+    wait = float(lucy_config.get("collector.compile_kill_wait")) if wait is None else wait
+    for p in list(_compiles):
+        try:
+            _stop_group(p, wait)
+        except Exception:
+            pass
+
+
 def optional(*args, timeout=5, **kwargs):
     try:
         return command(*args, timeout=timeout, **kwargs)
@@ -499,8 +550,8 @@ def app_inventory():
         target = Path(app_inventory.tmp.name)/"apps"
         cache = lucy_config.bin_dir()/"swift-modules"
         try:
-            lucy_config.bin_dir().mkdir(mode=0o700,parents=True,exist_ok=True)   # private, like sensor_helper's
-            command("swiftc","-module-cache-path",str(cache),str(source),"-o",str(target),timeout=90)
+            lucy_config.private_folder(lucy_config.bin_dir())   # private, like sensor_helper's
+            compile_swift("swiftc","-module-cache-path",str(cache),str(source),"-o",str(target),timeout=90)
             app_inventory.binary = str(target)
         except (RuntimeError,OSError,subprocess.TimeoutExpired):
             app_inventory.binary = None

@@ -141,7 +141,7 @@ def folder():
     path = lucy_config.data_dir()/"models"
     if path.is_symlink():
         raise ValueError(f"{path} is a symlink; refused")
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(path)
     os.chmod(path, 0o700)
     return path
 
