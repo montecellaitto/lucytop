@@ -1167,6 +1167,7 @@
   "DESTRUCTIVE": [
    "always_allow",
    "approve",
+   "forget",
    "reject",
    "run",
    "stop",
@@ -1335,7 +1336,8 @@
    "*never*",
    "*guard*",
    "*mask*",
-   "*secret*"
+   "*secret*",
+   "memory.auto.*"
   ],
   "MAX_STEP_CAP": 0.5,
   "WRITERS": [

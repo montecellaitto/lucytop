@@ -1,7 +1,7 @@
 # The state summary spec (design 08 §5.6): which store readings make each summary section, its tier, priority and size.
 # tier core: always loaded, trimmed (lowest priority first, rows then characters) to fit summary.core_tokens.
 # tier section: fetched on demand by name. A section reads jobs (latest readings) or one source: from changes | journal,
-# with since (30m, 6h, 2d). Optional labels: [...] keeps only rows whose label contains one of them.
+# with since (30m, 6h, 2d); from: memories lists the new automatic memories. Optional labels: [...] keeps only rows whose label contains one of them.
 # A personal copy at <data folder>/knowledge/summary_spec.yaml wins; `lucytop.py --summary validate` checks it.
 version: 1
 sections:
@@ -19,3 +19,4 @@ sections:
   - {name: connections, tier: section, priority: 12, jobs: [connections],            max_rows: 60, max_chars: 5000}
   - {name: activity,  tier: section, priority: 13, from: journal, since: 24h,        max_rows: 20, max_chars: 2000}
   - {name: logs,      tier: section, priority: 14, from: logs, since: 24h,           max_rows: 30, max_chars: 3000}
+  - {name: memories,  tier: core,    priority: 15, from: memories, since: 24h,       max_rows: 5,  max_chars: 600}   # new automatic memories (kept with no Decision; Control → Knowledge undoes them)

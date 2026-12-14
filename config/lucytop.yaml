@@ -162,7 +162,7 @@ ui:
   keys:                       # the one key grammar (design 28 §3), key -> verb; core/keys.py checks it at start (collisions per scope), F1 shows it. The ⚠ y/n answer, Q and which verbs confirm stay in code
     common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, g: run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window}   # every view (Home and Lucy Control)
     home: {p: pin}            # Home only
-    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section}   # Lucy Control only: digits switch sections
+    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, p: pin, F: forget}   # Lucy Control only: digits switch sections; p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows)
     mind: {z: zoom, c: close, f: focus}  # the Mind window's three panes (mind, thoughts, bus): z zooms one, c closes it alone, f focuses the Mind graph on a thing
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F10: mind, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key; F10 the Mind window (keys.free_fkeys() lists what is left: F11)
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
@@ -460,6 +460,13 @@ memory:                       # fluid memories (state.sqlite3 memories, memory_l
       join: 0.80
       merge_similarity: 0.85
       fragment_split: 0.6
+  auto:                       # automatic memories (owner: "make small memories or highly unique memories automatic"; knowledge/memory.py auto_verdict). Owner-only: never in selfmod's scope. A novel experience item is kept with no Decision when it is small or highly unique; everything else is a memory Decision as before. An automatic memory is soft, source auto, never pinned, decays and is archived like any other (never deleted), its statements only hypotheses; F12 holds the gate; Control → Knowledge lists the last 24 h (F forgets ⚠, p pins)
+    enabled: true             # false: every novel item goes to the memory Decision path
+    max_chars: 200            # small: an item this short (masked) is kept as it is, with no model call and no embedding needed
+    max_similar: 0.5          # highly unique: its best cosine (fast space) to any memory and any other soft item is at most this; a long one is written by memory_propose and kept directly. No librarian or embedder: never unique
+    per_day: 0                # automatic memories at most per day; 0 = unlimited (owner: "no cap on memories"). Past a non-zero cap items go to the Decision path
+    recent_hours: 24          # Control → Knowledge's New automatic memories row lists the ones written in the last this many hours (the undo: F forgets ⚠, p pins); the brief's memories section has its own since (config/summary_spec.yaml)
+    recent_rows: 20           # ...at most this many, newest first
 dream:                        # dreaming (knowledge/dream.py, design 26 §4.11): memory upkeep in small steps while the owner and the machine are idle, never on a timer
   idle_minutes: 5             # no owner input (LucyTop's tmux clients, the journal's user, lazy and lucy-claude entries) for this many minutes
   cpu_max: 30                 # and system CPU under this percent (the collector's cpu reading, else the load average per core)

@@ -398,3 +398,18 @@ def test_cli_core_quiet_silent_in_a_lucy_pane(seeded_db, capsys, monkeypatch):
     monkeypatch.setenv("LUCY_PANE", "C")
     assert lucy_summary.run_cli(parser.parse_args(["--summary", "core", "--quiet"])) == 0
     assert capsys.readouterr().out == ""
+
+
+def test_memories_section_lists_new_automatic_memories(seeded_db):
+    """The brief mentions new automatic memories (core section memories, from: memories): kept with no Decision, so the
+    owner sees them; an approved or the owner's own memory is not listed, nor an archived one."""
+    import lucytop.knowledge.memory as lucy_memory
+    mid = lucy_memory.auto_write(seeded_db, "the photo library moved to the Ark disk", "small", sources=["journal:1"])
+    gone = lucy_memory.auto_write(seeded_db, "a forgotten one", "small")
+    lucy_memory.forget(gone, db=seeded_db)
+    lucy_memory.remember("the owner's own", db=seeded_db)
+    spec = lucy_summary.load_spec()
+    assert any(s["name"] == "memories" and s["tier"] == "core" and s["from"] == "memories" for s in spec["sections"])
+    text = lucy_summary.render(seeded_db, "h", spec, time.time())["memories"].text
+    assert f"{mid} (small): the photo library moved to the Ark disk" in text
+    assert "forgotten" not in text and "owner's own" not in text
