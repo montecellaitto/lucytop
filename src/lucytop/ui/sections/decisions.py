@@ -41,6 +41,15 @@ class Decisions(sources.Base):
             self.looked.add(sel)
         return out
 
+    def owner_only(self, key):
+        """A row only the owner approves (plan 42 T5): an action kind in actions.LUCY_REFUSED (command, memory, model,
+        service) or a draft of a kind in actions.LUCY_REFUSED_DRAFTS (a stack draft is written as the owner). The console
+        marks @lucy_owner_only while it is selected, so MCP refuses a voice's a and dashboard_confirm there."""
+        import lucytop.plane.actions as lucy_actions
+        a = self.find(key)
+        return a is not None and (a.kind in lucy_actions.LUCY_REFUSED or
+                                  (a.kind == "draft" and a.payload.get("kind") in lucy_actions.LUCY_REFUSED_DRAFTS))
+
     def find(self, key):
         return next((a for _, a in control.meta_items(self.data) if a.id == key), None)
 

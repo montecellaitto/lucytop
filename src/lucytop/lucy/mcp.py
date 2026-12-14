@@ -667,8 +667,8 @@ def dashboard_key(key: str, keys: list[str] | str):
                 except Unreadable as exc:
                     return f"Error: whether the selected row is the owner's could not be read ({exc}); {k} refused"
                 if owner:
-                    return ("Error: the selected row is the commander's (self-modification): a voice never freezes it or turns "
-                            "it back on. Tell the commander the exact key or the --selfmod command")
+                    return ("Error: the selected row is the commander's (self-modification, or a decision only the commander "
+                            "approves): a voice never presses that key there. Tell the commander the exact key or command")
             if not named and not text:   # each character is a key here
                 bad = next((ch for ch in k if ch in refused), None)
                 if bad is not None:
@@ -780,7 +780,8 @@ def dashboard_confirm(key: str):
         if owner or any(OWNER_ONLY in q.casefold() for q in [marked, *shown]):
             # the owner's going-back and on/off questions: answered at the console only (a clipped footer or an
             # earlier ⚠ row on screen never hides the marked question)
-            return _confirmed(key, question, "Error: a self-modification question is the commander's to answer at the console")
+            return _confirmed(key, question, "Error: this question (self-modification, or a decision only the commander "
+                                             "approves) is the commander's to answer at the console")
         tmux("send-keys", "-t", pane, "-l", "y")
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return _confirmed(key, None, f"Error: {exc}")

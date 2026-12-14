@@ -267,7 +267,39 @@ def _nudger(folder, monkeypatch):
         os.close(mcp._NUDGERS.pop("lucy")[0])
 
 
-RULES = {"instructions": _instructions, "fixed": _fixed, "owner_page": _owner_page, "shrink": _shrink,
+def _owner_row(kind, payload, owner=True):
+    """A Decisions row only the owner approves is marked owner-only; through MCP a voice's a and its ⚠ are refused there."""
+    from unittest import mock
+    import lucytop.ui.sections.decisions as decisions
+    from tests.lucy.test_lucy_mcp import guard_tmux, sent_keys
+
+    def case(folder):
+        with store.connect() as db:
+            i = actions.propose(db, kind, f"a {kind} row", "spends", "lucy", payload)
+        s = decisions.Decisions()
+        s.data = s.read()
+        assert s.owner_only(i) is owner and not s.owner_only(-1)
+        if not owner:
+            return
+        calls = []
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(owner="1", calls=calls)), mock.patch("time.sleep"):
+            out = mcp.dashboard_key("console", "a")
+            assert out.startswith("Error") and "commander" in out, out
+        tmux = guard_tmux(f"⚠ Approve #{i} {kind}?", f"⚠ y/n? Approve #{i} {kind}?\n", owner="1", calls=calls)
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=tmux), mock.patch("time.sleep"):
+            out = mcp.dashboard_confirm("console")
+            assert out.startswith("Error") and "commander" in out, out
+        assert [k for k in sent_keys(calls) if k in ("a", "y")] == []
+    return case
+
+
+OWNER_ROWS = {"owner_row_command": _owner_row("command", {"command": "ls"}),
+              "owner_row_memory": _owner_row("memory", {"text": "a model-worded memory"}),
+              "owner_row_model": _owner_row("model", {"verb": "pull"}),
+              "owner_row_service": _owner_row("service", {"label": "x"}),
+              "owner_row_stack_draft": _owner_row("draft", {"draft": "d", "kind": "stack", "target": "projects/x"}),
+              "owner_row_prompt_draft": _owner_row("draft", {"draft": "d", "kind": "prompt", "target": "x"}, owner=False)}
+RULES = {**OWNER_ROWS, "instructions": _instructions, "fixed": _fixed, "owner_page": _owner_page, "shrink": _shrink,
          "people": _people, "search": _search, "budget": _budget, "initiative": _initiative, "nudger": _nudger,
          "act_fails": _act_fails}
 

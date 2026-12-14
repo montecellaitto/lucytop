@@ -1307,6 +1307,10 @@
    "Y",
    "n",
    "y"
+  ],
+  "OWNER_ROW_REFUSED": [
+   "approve",
+   "toggle"
   ]
  },
  "knowledge.selfmod": {

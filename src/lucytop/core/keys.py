@@ -45,9 +45,10 @@ RESERVED = frozenset({"y", "Y", "n", "N", "Q"})   # never bindable: the ⚠ answ
 # service_control (a Decision), it never presses O/X/E in a view.
 VOICE_REFUSED = frozenset({"edit", "set", "window", "revert", "restore", "terminate", "kill", "start_service", "stop_service",
                            "restart_service"})
-# Verbs a voice never sends on an owner-only row (the Self-modification row's o: freeze/unfreeze, plan 35 T12): the
-# console marks @lucy_owner_only while such a row is selected and MCP dashboard_key refuses these (fail closed).
-OWNER_ROW_REFUSED = frozenset({"toggle"})
+# Verbs a voice never sends on an owner-only row (the Self-modification row's o: freeze/unfreeze, plan 35 T12; a Decisions
+# row only the owner approves: a: approve, plan 42 T5): the console marks @lucy_owner_only while such a row is selected
+# and MCP dashboard_key refuses these (fail closed); dashboard_confirm refuses any ⚠ there too.
+OWNER_ROW_REFUSED = frozenset({"toggle", "approve"})
 NAMED = ("Enter", "Esc", "Space", "Tab")
 # The shipped grammar (config/lucytop.yaml ui.keys), used only when ui.keys or one of its scopes is missing or malformed:
 # the views then fail closed to these keys with a notice, never to an empty table or an exception.
