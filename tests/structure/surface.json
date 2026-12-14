@@ -1372,5 +1372,33 @@
   "state",
   "title",
   "width"
+ ],
+ "lucy_views.py": [
+  "COLOURS",
+  "RECENT",
+  "TOPICS",
+  "config_text",
+  "folder",
+  "mind_text",
+  "plan_text",
+  "rewrite",
+  "start",
+  "subscribe",
+  "system_text",
+  "write",
+  "write_all",
+  "write_plans"
+ ],
+ "lucy_leafpane.py": [
+  "Leaf",
+  "OPTION",
+  "command",
+  "edit",
+  "edit_command",
+  "follow",
+  "open_window",
+  "stamp",
+  "terminal",
+  "watch_edit"
  ]
 }
