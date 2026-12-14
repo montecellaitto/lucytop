@@ -294,9 +294,9 @@ OLD_HOME = {"Home":(DASHBOARD_TITLE,"LucyTop     F2"),"T":(CONNECTIONS_TITLE,),"
 OLD_CONTROL = ("Settings     F8","Services & Tasks","Context & Prompts","Command & Decisions","Meta Prompter")
 OLD_CC = ("Lucy Claude · Control",)   # the CC pane before Luke (plan 36 T5): respawned as Luke, a new conversation
 FKEY_SENT = {"F2":"home","F3":"connections","F6":"grid","F7":"logs"}   # F-keys the grid handles itself (zoom a tile, back to the grid; F2 Home: always the grid, B32)
-# The Mind window (main:Mind, Track K; ui/mindwindow.py): three panes side by side, found by title (KINDS, TITLES):
-# mind (the live state of mind), thoughts (the live stream of thought) and bus (the live event feed); session options
-# @lucy_mind_<kind>. Opened by F10 (ui.keys.fkeys mind), Knowledge's Mind window row and --mind-window.
+# The Mind window (main:Mind, Track K, plan 44 T2; ui/mindwindow.py): one pane, the window's view (LAYOUT, found by
+# title), whose regions are attention, thinking (the stream of thought) and happening (the event feed); session options
+# @lucy_mind_window and, for read_pane, @lucy_mind_<kind> (the same pane). Opened by F10 (ui.keys.fkeys mind), Knowledge's Mind window row and --mind-window.
 
 
 def option(key):
@@ -668,9 +668,9 @@ def _locked(name,wait,fn):
 
 
 def mind_window(select=True,heal_only=False):
-    """Window main:Mind: the Mind, Thoughts and Bus panes side by side (ui/mindwindow.py), serialized by mind.lock.
-    Panes are found by title; a dead one is respawned, a missing one recreated alone beside its neighbours, the others
-    never restarted. heal_only: only an existing window is repaired (restore_main); none is made. Returns {kind: pane}."""
+    """Window main:Mind: one view (ui/mindwindow.py MindWindow: the voices' header over Attention, Thinking and
+    Happening), serialized by mind.lock. Its pane is found by title; a dead one is respawned. heal_only: only an
+    existing window is repaired (restore_main); none is made. Returns {"window": pane}."""
     import lucytop.ui.mindwindow as lucy_mindwindow
     found=_locked("mind.lock",lucy_config.get("ui.mind_window.lock_wait"),lambda: _mind_window(heal_only))
     if found and select:
@@ -682,8 +682,11 @@ def mind_window(select=True,heal_only=False):
 
 
 def _mind_window(heal_only=False):
+    """One pane (plan 44 T2): the Mind window's view (--mind-pane window), titled TITLES["window"]. An older window with
+    the three side-by-side panes is upgraded in place: its first pane restarts as the view, the others close."""
     import lucytop.ui.mindwindow as lucy_mindwindow
-    kinds,titles=lucy_mindwindow.KINDS,lucy_mindwindow.TITLES
+    kind=lucy_mindwindow.LAYOUT
+    name=lucy_mindwindow.TITLES[kind]
     found_windows=_windows(lucy_mindwindow.WINDOW)
     for extra in found_windows[1:]:
         main_call("kill-window","-t",extra)
@@ -694,32 +697,22 @@ def _mind_window(heal_only=False):
         window=None
     if not window and heal_only:
         return {}
-    widths=mind_widths(_window_size(window or "main")[0])
-    found={k:next((p for p,(_,t) in panes.items() if t==titles[k]),"") for k in kinds}
+    pane=next((p for p,(_,t) in panes.items() if t==name),"")
     if not window:
-        found["mind"]=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n",lucy_mindwindow.WINDOW,*mind_command("mind"))
-    for i,kind in enumerate(kinds):
-        pane=found[kind]
-        if pane:
-            if panes.get(pane,("0",))[0]=="1":
-                main_call("respawn-pane","-t",pane,*mind_command(kind))
-            continue
-        left=next((found[k] for k in reversed(kinds[:i]) if found[k]),"")
-        right=next((found[k] for k in kinds[i+1:] if found[k]),"")
-        side=["-t",left] if left else ["-b","-t",right]
-        found[kind]=main_call("split-window","-d","-h","-l",str(widths[i]),"-P","-F","#{pane_id}",*side,*mind_command(kind))
-    for kind,pane in found.items():
-        title(pane,titles[kind])
-        set_option("mind_"+kind,pane)
-        main_call("set-option","-p","-t",pane,"@lucy_view","1")   # F1 is the pane's own help
-    commands=[]
-    for kind,width in zip(kinds[:2],widths[:2]):
-        commands+=([";"] if commands else [])+["resize-pane","-t",found[kind],"-x",str(width)]
-    try:
-        main_call(*commands)
-    except RuntimeError:
-        pass
-    return found
+        pane=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n",lucy_mindwindow.WINDOW,*mind_command(kind))
+    elif not pane:   # the older three panes: the first one becomes the view
+        pane=next(iter(panes))
+        main_call("respawn-pane","-k","-t",pane,*mind_command(kind))
+    elif panes[pane][0]=="1":
+        main_call("respawn-pane","-t",pane,*mind_command(kind))
+    for other in panes:
+        if other!=pane:
+            main_call("kill-pane","-t",other)
+    title(pane,name)
+    for key in (kind,*lucy_mindwindow.KINDS):   # read_pane's mind, thoughts and bus are regions of this one pane
+        set_option("mind_"+key,pane)
+    main_call("set-option","-p","-t",pane,"@lucy_view","1")   # F1 is the pane's own help
+    return {kind:pane}
 
 
 def mind_pane(screen,kind):
@@ -1861,7 +1854,7 @@ def cli_main():
     parser.add_argument("--home",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--console",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--mind-window",action="store_true",help="Open the Mind window: the live state of mind, thoughts and event bus side by side")
-    parser.add_argument("--mind-pane",choices=("mind","thoughts","bus"),help=argparse.SUPPRESS)
+    parser.add_argument("--mind-pane",choices=("window","mind","thoughts","bus"),help=argparse.SUPPRESS)
     parser.add_argument("--column-voice",choices=("lucy","luke","swap"),help=argparse.SUPPRESS)   # F4/F9, an AI title click (--voice is --mind/--thoughts')
     parser.add_argument("--window",default="",help=argparse.SUPPRESS)
     parser.add_argument("--keys-help",nargs="?",const="views",default=None,help=argparse.SUPPRESS)

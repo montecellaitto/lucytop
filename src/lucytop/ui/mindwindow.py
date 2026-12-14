@@ -1313,7 +1313,621 @@ HELD = re.compile(r"^(lucy|luke) · \d+ held")
 GROUP = re.compile(r"^(Lucy|Luke|Shared) · \d+ things?$")
 
 
-FEEDS = {"mind": MindFeed, "thoughts": ThoughtsFeed, "bus": BusFeed}
+# ---- the readable mind (plan 44 T2): one view, a header per voice over Attention, Thinking and Happening -------------
+# The Mind window is one curses view (kind "window", `--mind-pane window`): the voices' header (Lucy, then Luke, each a
+# presence dot moved by bus events) on top, then three named pane regions left to right: attention (the voice's focus
+# card, In mind n of m, Brought back; T7's graph takes this region on m), thinking (the streams, T3) and happening (the
+# bus, T3). Each region is filled by a Feed (pane_feed(name)); the window only lays them out, draws their title rules
+# and borders (the focused one in its voice's colour, ui.palette), routes keys to the focused one and clicks through
+# click_map: "voice:<v>" (a header line), "pane:<name>" (a title), "pane:<name>:row:N" (a selectable row), "legend:close"
+# and "key:K". Narrow rules (layout()): below ui.mind_window.stack_cols the panes stack, below one_pane_cols one shows and
+# Tab moves on; the header always shows. Every read is on the subscriber thread or a pool, never on the curses thread.
+
+LAYOUT = "window"                                 # the Mind window's one view (--mind-pane window)
+PANES = ("attention", "thinking", "happening")    # left to right (stacked: top to bottom)
+TITLES[LAYOUT] = "Mind"
+PRESENCE = ("journal.lucy-claude", "episode.ended")   # a voice's turn opening (each step) and closing: the dot moves
+
+
+def mode_for(width, body=None, panes=3):
+    """side (by side), stack (top to bottom) or one (one pane at a time) for a window this wide (and body rows tall)."""
+    if width < int(setting("one_pane_cols")):
+        return "one"
+    if width < int(setting("stack_cols")):
+        return "stack" if body is None or body >= panes*int(setting("pane_min_rows")) else "one"
+    return "side"
+
+
+def _split(total, names, gaps=0):
+    """[(name, start, size)]: total cells shared by ui.mind_window.mind_share / thoughts_share (the last the rest)."""
+    shares = {"attention": float(setting("mind_share")), "thinking": float(setting("thoughts_share"))}
+    shares["happening"] = max(0.05, 1-sum(shares.values()))
+    room = max(len(names), total-gaps*(len(names)-1))
+    whole = sum(shares[n] for n in names)
+    sizes = [max(1, int(room*shares[n]/whole)) for n in names]
+    sizes[-1] = max(1, room-sum(sizes[:-1]))
+    out, at = [], 0
+    for n, size in zip(names, sizes):
+        out.append((n, at, size))
+        at += size+gaps
+    return out
+
+
+def layout(h, w, focus="attention", zoom=False, hidden=(), top=2):
+    """The window's regions for h x w cells: {mode, header: rows, top: first body row, footer: its row,
+    panes: [(name, y, x, rows, cols)]} (a pane's first row is its title rule). top: the header's rows (and the legend's)."""
+    footer = max(top, h-1)
+    body = max(0, footer-top)
+    mode = mode_for(w, body)
+    if zoom or mode == "one":
+        shown = [focus]
+    else:
+        shown = [n for n in PANES if n not in hidden or n == focus]
+    if mode == "side" and len(shown) > 1:
+        panes = [(n, top, x, body, cols) for n, x, cols in _split(w, shown, gaps=1)]
+    elif mode == "stack" and len(shown) > 1:
+        panes = [(n, top+y, 0, rows, w) for n, y, rows in _split(body, shown)]
+    else:
+        panes = [(shown[0], top, 0, body, w)]
+    return {"mode": "one" if len(shown) == 1 and mode != "side" else mode, "top": top, "footer": footer,
+            "panes": [p for p in panes if p[3] > 0]}
+
+
+def ui_state(key, value=None):
+    """A small remembered UI fact in <data folder>/ui_state.json (owner-only, atomic): read when value is None, else
+    written. Off the curses thread only."""
+    path = lucy_config.data_dir()/"ui_state.json"
+    try:
+        state = json.loads(path.read_text())
+        state = state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        state = {}
+    if value is None:
+        return state.get(key)
+    state[key] = value
+    lucy_config.write_private(path, json.dumps(state)+"\n")
+    return value
+
+
+def _say(template, **values):
+    import string
+    return string.Template(str(template or "")).safe_substitute(**values)
+
+
+def _voice_words(voice):
+    """{name, she, her} of a voice for the window's own texts (mind.attention.pronouns)."""
+    import lucytop.knowledge.attention as lucy_attention
+    who = (lucy_config.get("mind.attention.pronouns") or {}).get(voice) or {}
+    return {"name": lucy_attention.name(voice), **(who if isinstance(who, dict) else {})}
+
+
+def _masked(text):
+    return " ".join(lucy_store.mask_text(str(text or ""))[0].split())
+
+
+class AttentionFeed(Feed):
+    """The attention region: the voice's focus card, In mind n of m and Brought back (knowledge/attention.py), read for
+    both voices (the header needs each one's line) on the feed's pool, coalesced: one read per burst of events."""
+    kind = "attention"
+    patterns = ("mind.*", "stream.*", "focus.*", "journal.lucy-claude", "journal.user", "journal.librarian", "episode.ended")
+    verbs = ("graph", "focus", "zoom", "close")
+    labels = {"graph": "graph", "focus": "focus"}
+
+    def __init__(self, tmux=None, pane=None, voice=None):
+        super().__init__(tmux, pane)
+        import lucytop.knowledge.mind as lucy_mind
+        self.voice = voice if voice in lucy_mind.VOICES else lucy_mind.VOICES[0]
+        self.got = {}          # {voice: Attention.as_dict()}, masked; {} until the first read
+        self.dirty = False     # a read is queued
+
+    def load(self):
+        import lucytop.knowledge.attention as lucy_attention
+        import lucytop.knowledge.mind as lucy_mind
+        got = {v: lucy_attention.attention(v).as_dict() for v in lucy_mind.VOICES}
+        with self.lock:
+            self.got = got
+        self.error = None
+        self.bump()
+        return None
+
+    def event(self, e):
+        with self.lock:
+            if self.dirty:
+                return
+            self.dirty = True
+        self.pool.submit(self._refresh)
+
+    def _refresh(self):
+        with self.lock:
+            self.dirty = False
+        try:
+            self.load()
+        except Exception as exc:
+            self.fail(exc)
+
+    def header(self, voice):
+        """The voice's one header line (attention.header), masked; None before the first read."""
+        got = self.got.get(voice)
+        return _masked(got.get("header")) if got else None
+
+    def lines(self, w):
+        import lucytop.knowledge.attention as lucy_attention
+        from lucytop.core.text import flow
+        got = self.got.get(self.voice)
+        empty = setting("empty") or {}
+        who = _voice_words(self.voice)
+        if not got:
+            return [(x, "dim") for x in flow(_say(empty.get("loading"), **who), w)]
+        out = [(lucy_attention.title("focus", self.voice), "head")]
+        for f in got["focus"]:
+            out += [(x, "norm" if f.get("kind") not in ("empty", "unavailable") else "dim")
+                    for x in flow(_masked(f.get("text")), w, lead="  • ", limit=2)]
+        shown, total = len(got["in_mind"]), int(got["total"])
+        out += [("", "norm"), (lucy_attention.title("in_mind", self.voice)+" · "+_say(setting("count"), shown=shown, total=total), "head")]
+        for i in got["in_mind"]:
+            mark = " ".join(x for x in (i.get("glyph"), i.get("trend")) if x) or "·"
+            out += [(x, "dim" if i.get("routine") else "norm") for x in flow(_masked(i.get("text")), w, lead=f"  {mark} ", limit=2)]
+        if not got["in_mind"]:
+            out += [(x, "dim") for x in flow(_say(empty.get("in_mind"), **who), w, lead="  ")]
+        out += [("", "norm"), (lucy_attention.title("brought_back", self.voice), "head")]
+        for b in got["brought_back"]:
+            out += [(x, "norm") for x in flow(_masked(b.get("text")), w, lead=f"  {b.get('glyph') or '·'} ", limit=2)]
+        if not got["brought_back"]:
+            out += [(x, "dim") for x in flow(_say(empty.get("brought_back"), **who), w, lead="  ")]
+        return out
+
+    # the card reads from the top
+    def window(self, got, body):
+        self.offset = max(0, min(self.offset, max(0, len(got)-body)))
+        self.start = self.offset
+        return got[self.offset:self.offset+body]
+
+    def move(self, step):
+        self.offset = max(0, self.offset-step)
+
+
+class MindWindow(Feed):
+    """The Mind window's one view (see above). load() and event() run on the subscriber thread (or a feed's pool);
+    key() and render() do no I/O."""
+    kind = LAYOUT
+    patterns = ("*",)
+
+    def __init__(self, tmux=None, pane=None, voice=None):
+        super().__init__(tmux, pane)
+        import lucytop.knowledge.mind as lucy_mind
+        self.voices = tuple(lucy_mind.VOICES)
+        self.feeds = {"attention": AttentionFeed(self.tmux, self.pane, voice),
+                      "thinking": ThoughtsFeed(self.tmux, self.pane), "happening": BusFeed(self.tmux, self.pane)}
+        self.graph = None          # T7's seam: the feed that takes the attention region on m (today the Mind graph)
+        self.left = "card"         # what the attention region shows: card (attention) or graph
+        self.focus = "attention"   # the focused pane (keys go to it; its border takes the voice's colour)
+        self.zoom = False          # z: the focused pane alone
+        self.hidden = set()        # c: panes closed in this view (Esc brings them back)
+        self.legend = None         # the legend strip: None until read (first open: shown, until a key or its ✕)
+        self.presence = {v: "unknown" for v in self.voices}   # thinking | idle | off | unknown, from bus events
+        self.pulse = {v: False for v in self.voices}          # flips on each event of a voice's turn (the dot pulses)
+        self.queued = False
+        self.mode = "side"
+
+    @property
+    def voice(self):
+        return self.feeds["attention"].voice
+
+    def set_voice(self, voice):
+        if voice in self.voices:
+            self.feeds["attention"].voice, self.feeds["attention"].offset = voice, 0
+
+    def pane_feed(self, name):
+        """The Feed filling a named region (T3, T7 fill them)."""
+        if name == "attention" and self.left == "graph" and self.graph is not None:
+            return self.graph
+        return self.feeds[name]
+
+    def closeables(self):
+        return [*self.feeds.values(), *([self.graph] if self.graph is not None else [])]
+
+    # ---- data (subscriber thread)
+    def load(self):
+        after = None
+        for name, feed in self.feeds.items():
+            try:
+                got = feed.load()
+                after = got if name == "happening" else after
+            except Exception as exc:
+                feed.fail(exc)
+        try:
+            self.legend = not ui_state("mind_legend_seen")
+        except Exception:
+            self.legend = False
+        self._presence()
+        self.bump()
+        return after
+
+    def event(self, e):
+        topic = str(e.get("topic") or "")
+        for name, feed in self.feeds.items():
+            if any(fnmatch.fnmatchcase(topic, p) for p in feed.patterns):
+                try:
+                    feed.event(e)
+                except Exception as exc:
+                    feed.fail(exc)
+        if self.left == "graph" and self.graph is not None and any(fnmatch.fnmatchcase(topic, p) for p in self.graph.patterns):
+            try:
+                self.graph.event(e)
+            except Exception as exc:
+                self.graph.fail(exc)
+        if topic in PRESENCE:
+            self.presence_event(e)
+        self.bump()
+
+    def presence_event(self, e):
+        """A voice's turn moved: its dot pulses at once (from the event, no read), then the states are read on the pool."""
+        import lucytop.plane.handoff as lucy_handoff
+        p = e.get("payload")
+        if isinstance(p, str):
+            try:
+                p = json.loads(p)
+            except ValueError:
+                p = {}
+        p = p if isinstance(p, dict) else {}
+        key = str(p.get("episode") or p.get("id") or "").split("|")
+        voice = {lucy_handoff.LUCY_KEY: "lucy", lucy_handoff.LUKE_KEY: "luke"}.get(key[1] if len(key) > 2 and key[0] == "lucy-claude" else None)
+        if voice in self.pulse:
+            self.pulse[voice] = not self.pulse[voice]
+        with self.lock:
+            if self.queued:
+                return
+            self.queued = True
+        self.pool.submit(self._presence)
+
+    def _presence(self):
+        """Each voice's state: off when its pane is gone or dead, thinking while a turn is open, else idle; unknown
+        when it cannot be read. Bounded reads (ui.marks_timeout tmux calls, one indexed query)."""
+        import lucytop.plane.handoff as lucy_handoff
+        with self.lock:
+            self.queued = False
+        keys_ = {"lucy": lucy_handoff.LUCY_KEY, "luke": lucy_handoff.LUKE_KEY}
+        got = {}
+        db = None
+        try:
+            db = lucy_store.open_db(create=False) if lucy_store.path().exists() else None
+        except Exception:
+            db = None
+        try:
+            for v in self.voices:
+                try:
+                    pane = str(self.tmux("show-options", "-qv", "-t", "main", lucy_handoff.VOICES[keys_[v]]) or "").strip()
+                    dead = str(self.tmux("display-message", "-p", "-t", pane, "#{pane_dead}") or "").strip() if pane else "1"
+                except Exception:
+                    got[v] = "unknown"
+                    continue
+                if dead != "0":
+                    got[v] = "off"
+                else:
+                    try:
+                        got[v] = "thinking" if db is not None and lucy_handoff.busy(db, keys_[v]) else "idle"
+                    except Exception:
+                        got[v] = "unknown"
+        finally:
+            if db is not None:
+                db.close()
+        self.presence.update(got)
+        self.bump()
+
+    # ---- keys (curses thread: no I/O)
+    def shown_panes(self):
+        return [p[0] for p in layout(*self.size, self.focus, self.zoom, self.hidden, self.top())["panes"]]
+
+    size = (40, 200)
+
+    def top(self):
+        return len(self.voices)+(self.legend_rows if self.legend else 0)
+
+    legend_rows = 0
+
+    def next_pane(self, step=1):
+        order = list(PANES) if self.zoom or self.mode == "one" else [p for p in PANES if p not in self.hidden or p == self.focus]
+        at = order.index(self.focus) if self.focus in order else 0
+        self.focus = order[(at+step) % len(order)]
+
+    def seen_legend(self):
+        if self.legend:
+            self.legend = False
+            self.pool.submit(lambda: ui_state("mind_legend_seen", True))
+
+    def key(self, ch):
+        if ch is None:
+            return None
+        feed = self.pane_feed(self.focus)
+        if isinstance(ch, tuple):
+            return None if feed.input is not None else self._click(ch)
+        if feed.input is not None:
+            return feed.key(ch)
+        self.seen_legend()
+        self.message = ("", False)
+        if keys.name(ch) == "F1":
+            self.help = not self.help
+            return None
+        verb = keys.lookup("mind", ch)
+        if self.help:
+            self.help = False
+            if verb == "back":
+                return None
+        if verb == "next_pane":
+            self.next_pane()
+        elif verb == "zoom":
+            self.zoom = not self.zoom
+        elif verb == "close":
+            if self.zoom or self.mode == "one" or len(self.shown_panes()) < 2:
+                self.message = ("the last pane stays · Esc brings closed panes back", False)
+            else:
+                closed = self.focus
+                self.next_pane()
+                self.hidden.add(closed)
+        elif verb == "back":
+            self.back()
+        elif verb in ("graph", "facts", "focus") and self.focus == "attention":
+            self.show_graph(ch)
+        else:
+            feed.key(ch)
+        return None
+
+    def show_graph(self, ch):
+        """m / i / f in the attention region: the graph takes it (T7's seam), read on its pool; m or i again: the card."""
+        verb = keys.lookup("mind", ch)
+        fresh = self.graph is None
+        if fresh:
+            self.graph = MindFeed(self.tmux, self.pane, draw=True)
+            self.graph.closable = False
+        was, self.left = self.left, "graph"
+        if verb == "focus":
+            if fresh:
+                self.graph.pool.submit(self.graph._reload)
+            self.graph.key(ch)
+        elif was == "graph" and self.graph.view == verb:
+            self.left = "card"
+        elif self.graph.view != verb:
+            self.graph.show_view(verb)
+        else:
+            self.graph.pool.submit(self.graph._reload)
+
+    def back(self):
+        """Esc: the focused pane's own back first (a detail, a selection, the graph's view), then a zoom, then closed
+        panes, then the card; else it leaves the Mind window."""
+        feed = self.pane_feed(self.focus)
+        if isinstance(feed, BusFeed) and (feed.detail is not None or feed.sel is not None):
+            feed.back()
+        elif feed is self.graph and self.graph.view != "sets":
+            self.graph.show_view(self.graph.view)
+        elif self.zoom:
+            self.zoom = False
+        elif self.hidden:
+            self.hidden.clear()
+        elif feed is self.graph:
+            self.left = "card"
+        else:
+            for f in self.closeables():
+                f.offset = 0
+            self.leave()
+
+    def _click(self, ch):
+        import lucytop.ui.console as lucy_console
+        _, button, x, y = (tuple(ch)+(0, 0, 0, 0))[:4]
+        if button in lucy_console.WHEEL:   # the wheel scrolls the pane under the pointer
+            for name, py, px, rows, cols in self.rects:
+                if py <= y < py+rows and px <= x < px+cols:
+                    self.pane_feed(name).move(-lucy_console.WHEEL[button]*lucy_console.wheel_lines()*max(1, int(getattr(ch, "steps", 1))))
+            return None
+        if button != 0:
+            return None
+        action = next((a for row, c0, c1, a in self.regions if row == y and c0 <= x < c1), None)
+        if action is None:
+            return None
+        self.seen_legend()
+        kind, _, arg = action.partition(":")
+        if kind == "key":
+            return self.key(lucy_console.KEY_CHARS.get(arg, arg))
+        if kind == "voice":
+            self.set_voice(arg)
+        elif kind == "legend":
+            pass
+        elif kind == "pane":
+            name, _, row = arg.partition(":row:")
+            self.focus = name if name in PANES else self.focus
+            if row:
+                now = time.monotonic()
+                last, when = self.last_click
+                double = last == action and now-when <= float(lucy_config.get("ui.mouse.double_click_ms"))/1000
+                self.last_click = (None, 0.0) if double else (action, now)
+                self.pane_feed(self.focus).click_row(int(row), double)
+        return None
+
+    # ---- drawing
+    rects = ()
+
+    def tones(self):
+        """The palette roles as style names "tone:<role>" (control.draw's styles)."""
+        from lucytop.core.text import tones
+        return {"tone:"+k: v for k, v in tones().items()}
+
+    def render(self, h, w):
+        from lucytop.core.text import cells, elide, flow, fit_hints
+        W = max(1, w-1)   # curses never writes the last column
+        self.size = (h, W)
+        canvas = [[] for _ in range(max(0, h))]   # per row: [(x, text, style)]
+        regions = []
+
+        def put(y, x, text, style, most):
+            if 0 <= y < h and most > 0:
+                text = elide(text, most, "end") if cells(text) > most else text
+                canvas[y].append((x, text, style))
+                return cells(text)
+            return 0
+
+        # the header: one line per voice, Lucy then Luke (always shown)
+        for y, v in enumerate(self.voices):
+            state = self.presence.get(v, "unknown")
+            look = (setting("presence") or {}).get(state) or {}
+            dot = str(look.get("pulse") if state == "thinking" and self.pulse.get(v) and look.get("pulse") else look.get("dot") or "·")
+            role = v if look.get("tone") == "voice" else str(look.get("tone") or "dim")
+            line = self.feeds["attention"].header(v) if state != "off" else None
+            name = _voice_words(v)["name"]
+            text = line or name
+            word = str(look.get("word") or "")
+            x = put(y, 0, dot+" ", "tone:"+role, W)
+            x += put(y, x, text, "tone:"+v if v == self.voice else "norm", W-x)
+            if word:
+                put(y, x, " · "+word, "dim", W-x)
+            regions.append((y, 0, W, f"voice:{v}"))
+        top = len(self.voices)
+        self.legend_rows = 0
+        if self.legend:   # the first open: the legend strip under the header, and its ✕
+            close = " ✕ "
+            lines = [x for t in setting("legend") or () for x in flow(str(t), max(1, W-cells(close)-1))]
+            for i, t in enumerate(lines):
+                put(top+i, 0, t, "dim", W-cells(close)-1)
+            if lines:
+                put(top, W-cells(close), close, "select", cells(close))
+                regions.append((top, W-cells(close), W, "legend:close"))
+            self.legend_rows = len(lines)
+        lay = layout(h, W, self.focus, self.zoom, self.hidden, self.top())
+        self.mode = mode_for(W, max(0, lay["footer"]-lay["top"]))
+        self.rects = tuple(lay["panes"])
+        colour = "tone:"+self.voice
+        if self.help:   # F1: the legend, then the keys, over the panes
+            import lucytop.ui.help as lucy_help
+            notice = keys.notice()
+            got = [str(t) for t in setting("legend") or ()]
+            got = [x for t in got for x in flow(t, max(1, W-2))]+[""]+([notice, ""] if notice else [])+lucy_help.lines("mind", W-2)
+            for i, t in enumerate(got[:max(0, lay["footer"]-lay["top"])]):
+                put(lay["top"]+i, 1, t, "norm", W-2)
+        else:
+            for name, py, px, rows, cols in lay["panes"]:
+                self.draw_pane(put, regions, name, py, px, rows, cols, colour, lay)
+            if lay["mode"] == "side":   # the borders between panes: the focused pane's in its voice's colour
+                for name, py, px, rows, cols in lay["panes"][1:]:
+                    left = next(p[0] for p in lay["panes"] if p[2]+p[4]+1 == px)
+                    style = colour if self.focus in (name, left) else "dim"
+                    for y in range(py, py+rows):
+                        put(y, px-1, "│", style, 1)
+        # the footer: the focused pane's input line, else its key hints (never cut: dropped by priority, F1 kept)
+        feed = self.pane_feed(self.focus)
+        foot = lay["footer"]
+        if feed.input is not None:
+            what = "f focus on: " if getattr(feed, "typing", None) == "focus" else "/ "
+            put(foot, 0, what+feed.input+"▏  Enter keeps · Esc cancels", "yellow", W)
+        else:
+            hints = [(f"{k} {v}", 10-i, k) for i, (k, v) in enumerate(self.footer_verbs(feed))]
+            hints.append(("F1 help", 100, "F1"))
+            x = 0
+            for text, _, k in fit_hints(hints, W, sep="  ", cost=lambda hint: cells(hint[0])+2):   # +2: the key's chip
+                n = put(foot, x, " "+k+" ", "select", W-x)
+                n += put(foot, x+n, text[len(k):], "dim", W-x-n)
+                regions.append((foot, x, x+n, f"key:{k}"))
+                x += n+2
+        self.regions = tuple(r for r in regions if r[0] < h)
+        return [self._compose(row, W) for row in canvas]
+
+    def footer_verbs(self, feed):
+        """[(key, word)] of the footer: Tab first, then the focused feed's verbs bound in scope mind."""
+        import lucytop.ui.console as lucy_console
+        out = []
+        for verb in ("next_pane", *feed.verbs):
+            if verb == "close" and (self.zoom or self.mode == "one"):
+                continue   # one pane shows: nothing to close
+            key = lucy_console.verb_key(verb, "mind")
+            if key is not None and all(k != key for k, _ in out):
+                out.append((key, feed.labels.get(verb) or keys.VERBS.get(verb, verb).split(" (")[0].split(" / ")[0]))
+        return out
+
+    def draw_pane(self, put, regions, name, py, px, rows, cols, colour, lay):
+        """One region: its title rule (all three as tabs when one pane shows), then its feed's body."""
+        titles = setting("titles") or {}
+        word = lambda n: _say(titles.get(n) or n.upper(), name=_voice_words(self.voice)["name"])
+        focused = name == self.focus
+        if lay["mode"] == "one" or self.zoom:   # tabs: every pane's title, the shown one in its colour
+            x = px
+            for n in PANES:
+                label = f" {word(n)} "
+                got = put(py, x, label, colour if n == name else "dim", px+cols-x)
+                regions.append((py, x, x+got, f"pane:{n}"))
+                x += got
+                if n != PANES[-1]:
+                    x += put(py, x, "│", "dim", px+cols-x)
+        else:
+            label = f"─ {word(name)} "
+            got = put(py, px, label, colour if focused else "dim", cols)
+            text, _ = self.pane_feed(name).message
+            if focused and text:
+                got += put(py, px+got, "· "+text+" ", "dim", cols-got)
+            put(py, px+got, "─"*max(0, cols-got), colour if focused else "dim", cols-got)
+            regions.append((py, px, px+cols, f"pane:{name}"))
+        body = max(0, rows-1)
+        feed = self.pane_feed(name)
+        if hasattr(feed, "drawn_width"):   # the graph draws for its region's size, redrawn on the pool when it changes
+            feed.width, feed.rows = max(20, cols), max(1, body)
+            if feed.drawn_width is not None and (feed.drawn_width, feed.drawn_rows) != (feed.width, feed.rows) and not feed.pending:
+                feed.pending = True
+                def job(feed=feed):
+                    try:
+                        feed._reload()
+                    finally:
+                        feed.pending = False
+                feed.pool.submit(job)
+        lines = self.body(name, feed, cols, body)
+        for i, (text, style) in enumerate(lines):
+            put(py+1+i, px, text, style if isinstance(style, str) else "norm", cols)
+        if feed.rows is True and feed.error is None and (feed is not self.feeds["happening"] or feed.detail is None):
+            start = feed.start
+            regions += [(py+1+i, px, px+cols, f"pane:{name}:row:{start+i}") for i in range(len(lines)) if start+i < feed.selectable()]
+        feed.body_rows = body
+
+    def body(self, name, feed, cols, rows):
+        """A region's visible lines: the feed's, or its empty state (ui.mind_window.empty) while it has nothing."""
+        from lucytop.core.text import flow
+        if name in ("thinking", "happening") and feed is self.feeds[name] and not feed.shown() and feed.held is None:
+            empty = (setting("empty") or {}).get(name)
+            got = [(x, "dim") for x in flow(_masked(empty), cols)]
+            if feed.error is not None:
+                got += [(x, "dim") for x in flow(str(feed.error), cols)]
+            return got[:rows]
+        if feed.error is not None and not (name == "attention" and self.left == "card" and feed.got):
+            return [(x, "red") for x in flow(f"unavailable — {feed.error}", cols)][:rows]
+        if isinstance(feed, BusFeed) and feed.detail is None and feed.sel is not None:   # keep the selection in view
+            ids = [g["id"] for g in feed.groups()]
+            if feed.sel in ids:
+                below = len(ids)-1-ids.index(feed.sel)
+                if below < feed.offset:
+                    feed.offset = below
+                elif below >= feed.offset+max(1, rows):
+                    feed.offset = below-max(1, rows)+1
+        return feed.window(feed.lines(cols), rows)
+
+    @staticmethod
+    def _compose(items, W):
+        """(text, [(piece, style)]) of one row's pieces, gaps filled with spaces, never wider than W cells."""
+        from lucytop.core.text import cells
+        pieces, x = [], 0
+        for at, text, style in sorted(items, key=lambda p: p[0]):
+            if at < x:
+                continue
+            if at > x:
+                pieces.append((" "*(at-x), "norm"))
+                x = at
+            pieces.append((text, style))
+            x += cells(text)
+        while pieces and x > W:   # never past the window
+            text, style = pieces.pop()
+            x -= cells(text)
+        return "".join(p for p, _ in pieces), pieces or [("", "norm")]
+
+    def close(self):
+        for f in self.closeables():
+            f.close()
+        super().close()
+
+
+FEEDS = {"mind": MindFeed, "thoughts": ThoughtsFeed, "bus": BusFeed, LAYOUT: MindWindow}
 
 
 def make(kind, **kw):
@@ -1385,6 +1999,8 @@ def view(screen, read_key, feed, stop=None, subscribe=None):
     stop = stop or threading.Event()
     threading.Thread(target=run, args=(feed, stop, subscribe), name=f"lucytop-mind-{feed.kind}", daemon=True).start()
     styles = lucy_control.palette()
+    if hasattr(feed, "tones"):   # the palette's roles (plan 44 T8) as "tone:<role>" styles
+        styles.update(feed.tones())
     import lucytop.ui.console as lucy_console
     import lucytop.plane.freeze as lucy_freeze
     lucy_console._mouse(True)

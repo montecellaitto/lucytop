@@ -33,7 +33,7 @@ window; nothing restarts. A click on the column's title swaps the voice. Window 
 | settings, services, prompts, meta | F8 | old keys: console sections 7, 1, 5, 0 | read_pane only (rendered off-screen) |
 | leaf | F8 | the leaf pane under the console | the selected row's document, live; read_pane only |
 | CC | F9 | Luke · advises | in an AI column: the planning voice, its own conversation and no native tools; if you are Lucy, never send keys here (`?` on a row types "about …: " into Lucy, without Enter) |
-| mind, thoughts, bus | F10 | the Mind window (main:Mind), side by side | the live state of mind (a Mermaid slice drawn by leaf), the stream of thought and the event bus feed; read_pane("mind"/"thoughts"/"bus") renders each off-screen; read-only for you: dashboard_key/click refuse them |
+| mind, thoughts, bus | F10 | the Mind window (main:Mind): one view, the voices' header over Attention, Thinking, Happening | the live state of mind (a Mermaid slice drawn by leaf), the stream of thought and the event bus feed; read_pane("mind"/"thoughts"/"bus") renders each off-screen; read-only for you: dashboard_key/click refuse them |
 
 layout() lists every key with its pane id; the old keys show as aliases.
 
@@ -71,8 +71,12 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   Decision), Mind window, Self-modification (owner-only: o freeze/unfreeze, Enter versions with diffs, r revert,
   R restore a checkpoint, each `⚠`). AI (3) also lists the model tiers. Settings (7): = set one value, e edit the whole file,
   u undo.
-- The Mind window (F10; also Knowledge's Mind window row, `--mind-window`; the owner's keys): in every pane z zooms it,
-  c closes it alone (F10 brings it back), Esc leaves the window (back to where you were, else Home; inside a detail or the graph it first steps back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: first what Lucy
+- The Mind window (F10; also Knowledge's Mind window row, `--mind-window`; the owner's keys; plan 44 T2): one view, a
+  line per voice on top (Lucy, then Luke: a presence dot, thinking / idle / not running, and what the voice works on;
+  click one to show that voice), then Attention (the focus card, In mind n of m, Brought back), Thinking and Happening,
+  left to right; below 150 columns they stack, below 100 one shows at a time. Tab moves to the next pane (a click on a
+  title too; the focused one's border takes its voice's colour); z zooms the focused pane, c closes it (Esc brings it
+  back); the legend shows on the first open and in F1. In each pane: Esc leaves the window (back to where you were, else Home; inside a detail or the graph it first steps back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: first what Lucy
   and Luke think about (their working sets as short sentences, grouped Lucy / Luke / Shared), m the graph (leaf's
   drawing, measured to fit the pane, else one line per statement), i every machine fact (m/i again or Esc: back); f
   focuses the graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke).

@@ -506,3 +506,124 @@ def test_bus_frames_do_no_work_between_events():
             mock.patch.object(mw, "readable", side_effect=AssertionError("per frame")):
         for _ in range(3):
             feed.render(30, 120)
+
+
+# ---- plan 44 T2: the readable mind's layout (one view: the voices' header over Attention, Thinking, Happening) -------
+
+def window(tmux=None):
+    """The Mind window's view, loaded from the sandbox's empty data folder, its pools settled."""
+    def no_tmux(*a):
+        raise RuntimeError("no tmux here")
+    win = mw.make(mw.LAYOUT, tmux=tmux or no_tmux, pane="")
+    win.load()
+    settle(win)
+    return win
+
+
+def settle(win):
+    for f in (win, *win.closeables()):
+        f.pool.submit(lambda: None).result()
+
+
+def titles(win):
+    """[(row, col, pane)] of the drawn pane titles (their click regions), in the order drawn."""
+    return [(r, c0, a.split(":")[1]) for r, c0, c1, a in win.click_map() if a.startswith("pane:") and ":row:" not in a]
+
+
+@pytest.mark.parametrize("width, mode", [(200, "side"), (140, "stack"), (80, "one")])
+def test_pane_order_and_stacking_by_width(width, mode):
+    """Left to right Attention, Thinking, Happening; below ui.mind_window.stack_cols they stack, below one_pane_cols
+    one shows and Tab moves on (its tabs still name all three, in order); z zooms one and Esc brings all back; no line
+    is ever wider than the window."""
+    win = window()
+    try:
+        out = mw.text(win, 40, width)
+        assert win.mode == mode and all(mw.cells(x) <= width-1 for x in out)
+        got = titles(win)
+        assert [p for *_, p in got] == list(mw.PANES)
+        rows, cols = [r for r, _, _ in got], [c for _, c, _ in got]
+        if mode == "side":
+            assert len(set(rows)) == 1 and cols == sorted(cols) and len(set(cols)) == 3
+        elif mode == "stack":
+            assert set(cols) == {0} and rows == sorted(rows) and len(set(rows)) == 3
+        else:
+            assert len(set(rows)) == 1 and [r[0] for r in win.rects] == ["attention"]
+            for name in (*mw.PANES[1:], mw.PANES[0]):
+                win.key("\t")
+                mw.text(win, 40, width)
+                assert [r[0] for r in win.rects] == [name]
+        if mode != "one":
+            win.key("z")
+            mw.text(win, 40, width)
+            assert [r[0] for r in win.rects] == ["attention"]
+            win.key("\x1b")
+            mw.text(win, 40, width)
+            assert [r[0] for r in win.rects] == list(mw.PANES)
+            r, c0, _ = titles(win)[1]
+            win.key(("mouse", 0, c0, r))                 # a click on a title focuses that pane
+            assert win.focus == mw.PANES[1]
+    finally:
+        win.close()
+
+
+@pytest.mark.parametrize("width, state", [(200, "plain"), (140, "help"), (80, "legend"), (80, "zoom"), (60, "off"),
+                                          (200, "thinking")])
+def test_header_is_always_present(width, state):
+    """One line per voice on top, Lucy then Luke, in every width and state (F1, the first-open legend, a zoom); a voice
+    that isn't running shows that, not a stale line; the presence dot moves on a turn's events, never a timer."""
+    import lucytop.knowledge.mind as lucy_mind
+    tmux = None
+    if state == "thinking":
+        db = store.open_db()
+        db.execute("INSERT INTO episodes(id, source, started) VALUES (?, 'lucy-claude', 1)", ("lucy-claude|C|t1",))
+        db.commit()
+        db.close()
+        tmux = lambda *a: "%1" if a[0] == "show-options" else "0"
+    win = window(tmux)
+    try:
+        win.legend = state == "legend"
+        win.help = state == "help"
+        win.zoom = state == "zoom"
+        if state == "off":
+            win.feeds["attention"].got = {v: {**(win.feeds["attention"].got.get(v) or {}), "header": "STALE"} for v in lucy_mind.VOICES}
+            win.presence = {v: "off" for v in lucy_mind.VOICES}
+        if state == "thinking":
+            win.event({"id": 9, "topic": "journal.lucy-claude", "payload": {"id": 3, "kind": "request", "episode": "lucy-claude|C|t1"}})
+            settle(win)
+            assert win.presence["lucy"] == "thinking" and win.presence["luke"] == "idle" and win.pulse["lucy"]
+        out = mw.text(win, 30, width)
+        heads = [(r, a) for r, c0, c1, a in win.click_map() if a.startswith("voice:")]
+        assert heads == [(i, "voice:"+v) for i, v in enumerate(lucy_mind.VOICES)]
+        assert all(out[i].strip() for i in range(len(lucy_mind.VOICES)))
+        if state == "off":
+            assert not any("STALE" in x for x in out)
+        if state == "thinking":
+            look = mw.setting("presence")["thinking"]
+            assert out[0].startswith(look["pulse"]) and look["word"] in out[0]
+        assert all(mw.cells(x) <= width-1 for x in out)
+    finally:
+        win.close()
+
+
+@pytest.mark.parametrize("pane", mw.PANES)
+def test_empty_states(pane):
+    """An empty mind (no store, no thoughts, no events): each pane says what will appear there, never a blank, and the
+    Attention card keeps its sections (focus, In mind 0 of 0, Brought back), each with its empty line."""
+    from lucytop.core.text import flow
+    win = window()
+    try:
+        win.legend = False
+        while win.focus != pane:
+            win.key("\t")
+        out = mw.text(win, 30, 80)
+        name, y, x, rows, cols = win.rects[0]
+        body = [line[x:x+cols].rstrip() for line in out[y+1:y+rows]]
+        assert name == pane and any(body) and not any("unavailable" in b for b in body)
+        empty = mw.setting("empty")
+        if pane == "attention":
+            want = [mw._say(empty[k], **mw._voice_words(win.voice)) for k in ("in_mind", "brought_back")]
+            assert all(flow(t, cols, lead="  ")[0] in body for t in want)
+        else:
+            assert body[0] == flow(empty[pane], cols)[0]
+    finally:
+        win.close()

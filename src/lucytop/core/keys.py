@@ -25,7 +25,7 @@ VERBS = {"open": "open / zoom", "back": "back", "edit": "edit", "set": "set a va
          "restart_service": "restart the selected service",
          "graph": "the Mind graph (again: the working sets)", "all": "every event (again: the default filter)",
          "facts": "every machine fact (again: the working sets)", "raw": "raw view (again: the chat)",
-         "guide": "first steps: show / hide the strip"}
+         "guide": "first steps: show / hide the strip", "next_pane": "next pane (the Mind window)"}
 FKEY_VERBS = {"help": "help: this table", "home": "Home", "connections": "Connections tile (zoomed)",
               "lucy": "Lucy in the AI column", "lazy": "Lazy", "grid": "the grid", "logs": "Logs tile (zoomed)",
               "control": "Lucy Control", "luke": "Luke in the AI column", "pause": "pause / resume everything",
@@ -58,7 +58,8 @@ DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit",
             "home": {"p": "pin", "D": "dashboard", "M": "monitor", "I": "inspect", "H": "tree", "t": "terminate", "K": "kill",
                      "G": "guide"},
             "control": {**{str(n): "section" for n in range(9)}, "p": "pin", "F": "forget", "r": "revert", "R": "restore"},
-            "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "*": "all", "i": "facts", "T": "raw"},
+            "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "*": "all", "i": "facts", "T": "raw",
+                     "Tab": "next_pane"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
                       "F7": "logs", "F8": "control", "F9": "luke", "F10": "mind", "F12": "pause"}}
 FKEYS = tuple(f"F{n}" for n in range(1, 13))

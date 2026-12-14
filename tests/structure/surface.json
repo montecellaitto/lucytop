@@ -2004,6 +2004,7 @@
   "watch_edit"
  ],
  "lucy_mindwindow.py": [
+  "AttentionFeed",
   "BACKSPACE",
   "BusFeed",
   "DASHED",
@@ -2012,7 +2013,11 @@
   "Feed",
   "GROUPS",
   "KINDS",
+  "LAYOUT",
   "MindFeed",
+  "MindWindow",
+  "PANES",
+  "PRESENCE",
   "SYNTAX",
   "TITLES",
   "ThoughtsFeed",
@@ -2026,6 +2031,7 @@
   "event_line",
   "focus_path",
   "label",
+  "layout",
   "leaf_plain",
   "make",
   "mask_event",
@@ -2033,6 +2039,7 @@
   "mind_setting",
   "mind_slice",
   "mind_view",
+  "mode_for",
   "offscreen",
   "patterns_of",
   "read_focus",
@@ -2041,6 +2048,7 @@
   "setting",
   "short",
   "text",
+  "ui_state",
   "view",
   "write_focus",
   "write_mind_view"

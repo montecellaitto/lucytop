@@ -425,7 +425,8 @@ def mind_window():
     except Exception:
         got = ""
     titles = set(got.splitlines())
-    panes = [k for k in lucy_mindwindow.KINDS if lucy_mindwindow.TITLES[k] in titles]
+    whole = lucy_mindwindow.TITLES[lucy_mindwindow.LAYOUT] in titles   # plan 44 T2: one view holding all three
+    panes = [k for k in lucy_mindwindow.KINDS if whole or lucy_mindwindow.TITLES[k] in titles]
     return {"open": bool(panes), "panes": panes, "key": lucy_keys.fkey("mind")}
 
 

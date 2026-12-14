@@ -231,7 +231,35 @@ ui:
     speakers: {lucy: Lucy, lucy-claude: Lucy, luke: Luke, before: Shared, collector: Collector, summary: Collector, librarian: Librarian, dreaming: Librarian, narrator: Librarian, lucytop: Librarian, task: Tasks, control: You, owner: You, lazy: Lazy}   # a source (a voice, a publisher, an edge's author) -> the speaker
     styles: {Lucy: green, Luke: yellow, Collector: grey, Librarian: dim, Tasks: norm, You: head, Lazy: norm, Shared: dim}   # a speaker's colour (norm, dim, green, yellow, red, grey, head); an error line stays red
     topic_speakers: {"librarian.summary*": collector}   # a topic (fnmatch) -> the source it speaks as in the Bus chat, whoever published it (the librarian's summary lines are the Collector's activity); before: the old shared monologue's entries with no known writer ("shared (before streams)")
-  mind_window: {mind_share: 0.34, thoughts_share: 0.33, bus_backlog: 50, bus_keep: 2000, thoughts_keep: 2000, lock_wait: 15, render_seconds: 5, esc_ms: 25}   # the Mind window (main:Mind, ui/mindwindow.py; F10, Knowledge's Mind window row, --mind-window): mind, thoughts and bus side by side; mind_share/thoughts_share: each pane's share of the width (bus takes the rest); bus_backlog: events the bus feed shows from before it opened; bus_keep/thoughts_keep: lines each feed keeps (oldest dropped); lock_wait: seconds a (re)build waits for another; render_seconds: most seconds `leaf --inline` may take to draw the Mind pane's Mermaid
+  mind_window:                # the Mind window (main:Mind, ui/mindwindow.py; F10, Knowledge's Mind window row, --mind-window): one view (plan 44 T2) with a one-line header per voice (Lucy, then Luke) over three panes, left to right Attention, Thinking, Happening
+    mind_share: 0.34          # the Attention pane's share of the width (stacked: of the height); also the single Mind pane's when it is popped out
+    thoughts_share: 0.33      # the Thinking pane's share; Happening takes the rest
+    stack_cols: 150           # below this many columns the panes stack, top to bottom
+    one_pane_cols: 100        # below this many columns one pane shows at a time (Tab moves to the next); the header always shows
+    pane_min_rows: 4          # a stacked pane's fewest rows (its title included): when the three do not fit, one pane shows
+    bus_backlog: 50           # events the Happening feed shows from before it opened
+    bus_keep: 2000            # lines the Happening feed keeps (oldest dropped)
+    thoughts_keep: 2000       # lines the Thinking feed keeps (oldest dropped)
+    lock_wait: 15             # seconds a (re)build waits for another
+    render_seconds: 5         # most seconds `leaf --inline` may take to draw the graph's Mermaid
+    esc_ms: 25                # ms a pane waits after Esc for the rest of a key sequence (curses ESCDELAY)
+    titles: {attention: "ATTENTION · ${name}", thinking: "THINKING", happening: "HAPPENING"}   # repo only: the panes' titles (${name}: the voice the Attention pane shows)
+    count: "${shown} of ${total}"   # repo only: In mind's count ("8 of 40")
+    empty:                    # repo only: what a pane (or an Attention section) says before it has anything, never a blank
+      loading: "Reading the mind…"
+      in_mind: "Nothing in mind yet. What ${name} notices, and what you ask ${her} to focus on, shows here."
+      brought_back: "Nothing brought back yet. Memories ${name} recalls show here."
+      thinking: "No thoughts yet. Lucy's, Luke's and the librarian's lines show here as they think."
+      happening: "Nothing has happened yet. Plain lines about the machine and the voices' acts show here as they come."
+    presence:                 # repo only: each voice's dot in the header, from bus events (a voice's turn starting and ending), never a timer; tone: a ui.palette role (voice: the voice's own colour)
+      thinking: {dot: "●", pulse: "◉", word: thinking, tone: voice}   # pulse: the dot shown on every other event of the turn
+      idle: {dot: "●", word: idle, tone: voice}
+      "off": {dot: "○", word: not running, tone: dim}
+      unknown: {dot: "◌", word: "", tone: dim}
+    legend:                   # repo only: shown on the first open (until a key or ✕; remembered in <data folder>/ui_state.json) and in F1
+      - "Attention: what the voice holds in mind now. Thinking: what Lucy, Luke and the librarian say. Happening: the machine and the voices' acts."
+      - "● a fact the machine reported · ○ a memory · ◌ an idea (unconfirmed) · ◆ a concept · ▲ rising · ▼ fading"
+      - "Tab moves between panes · F1 shows this again"
   leaf: {debounce_ms: 150, heal_seconds: 5, shown: "shown in the pane below ↓", less: ["-R", "-Ps↑↓ PgUp PgDn scroll?e — end of the document."]}   # the leaf pane under Lucy Control's console (ui/leafpane.py): ms of quiet after a selection before it shows that row's document; how often the console checks the pane exists and, when it is gone, re-creates it in the background (lucytop.py --control); shown: what the console says when Enter put a document there (B27); less: the options of the view-only pager when leaf is not installed (B34: a prompt with no file path or "(END)")
   logs: {source_width: 9, component_width: 18, state_width: 7}
   status_drop_narrow: [detach, zoom, Rail, Logs, T, help, Mind]   # status-bar button keys (cli.bottom_bar) dropped first on the narrowest bar
@@ -241,7 +269,7 @@ ui:
     common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, g: run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window, O: start_service, X: stop_service, E: restart_service}   # every view (Home and Lucy Control); O/X/E start, stop, restart the selected launchd service (the services view, Control's Running service rows; ⚠, never from a voice)
     home: {p: pin, D: dashboard, M: monitor, I: inspect, H: tree, t: terminate, K: kill, G: guide}   # Home only: D the classic dashboard (the original overview, its seven system panels on one page), M the Monitor (ports, processes, services, report), I the Inspector on the selected tile, H the process tree; t / K stop (SIGTERM) / kill (SIGKILL) the selected process in the Inspector, each behind ⚠; G shows or hides the first-steps strip (remembered)
     control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, p: pin, F: forget, r: revert, R: restore}   # Lucy Control only: digits switch sections; p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows); r/R revert a self-modified version / restore a checkpoint (Self-modification rows, ⚠; R, not c: c closes a pane in the Mind window)
-    mind: {z: zoom, c: close, f: focus, m: graph, "*": all, i: facts, T: raw}  # the Mind window's three panes (mind, thoughts, bus): z zooms one, c closes it alone, f focuses the Mind graph on a thing, m shows the graph (again: the working sets), i every machine fact; * in the Bus pane shows every event (again: bus.default_filter); T in Thoughts and Bus the raw view (again: the chat)
+    mind: {z: zoom, c: close, f: focus, m: graph, "*": all, i: facts, T: raw, Tab: next_pane}  # the Mind window's three panes (Attention, Thinking, Happening): Tab moves to the next one, z zooms one, c closes it alone, f focuses the Mind graph on a thing, m shows the graph (again: the working sets), i every machine fact; * in the Bus pane shows every event (again: bus.default_filter); T in Thoughts and Bus the raw view (again: the chat)
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F10: mind, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key; F10 the Mind window (keys.free_fkeys() lists what is left: F11)
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
     min_tile_w: 24            # narrowest tile in columns; fewer columns below that, then one line per tile
