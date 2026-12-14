@@ -1,0 +1,162 @@
+"""Mind signals and the need-curve log (plan 46 T1): each signal on a seeded store, too little history, the need-curve fit
+recovering ACT-R's d, and the log bounded and pruned. Scratch stores in tmp_path; no model, no librarian."""
+import collections
+import json
+
+import numpy as np
+import pytest
+
+import lucytop.core.config as lucy_config
+import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.recall as lucy_recall
+import lucytop.knowledge.signals as lucy_signals
+import lucytop.plane.store as lucy_store
+
+NOW = 1_800_000_000.0
+DAY = 86400.0
+
+
+@pytest.fixture
+def cfg(monkeypatch):
+    values, real = {"signals.min_samples": 4}, lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda k, *a: values[k] if k in values else real(k, *a))
+    return values
+
+
+@pytest.fixture
+def stores(tmp_path, cfg, monkeypatch):
+    state, mind = lucy_store.open_db(tmp_path/"state.sqlite3"), lucy_mind.connect(tmp_path/"mind.sqlite3")
+    lucy_signals.ensure(mind)
+    monkeypatch.setattr(lucy_recall, "LATENCIES", collections.deque([(NOW-10, ms) for ms in (10, 20, 30, 40)]))
+    monkeypatch.setattr(lucy_signals, "TICKS", collections.deque([(NOW-10, ms) for ms in (1, 2, 3, 50)]))
+    monkeypatch.setattr(lucy_signals, "_queue", collections.deque(maxlen=lucy_signals.QUEUE_MAX))
+    yield state, mind
+    state.close()
+    mind.close()
+
+
+def mem(state, id, text, *, status="active", uses=0, last=None, created=NOW-DAY*5, maturity="unverified", sources=()):
+    state.execute("INSERT INTO memories(id, text, form, hard, pinned, explicit, strength, half_life, uses, successes, "
+                  "failures, maturity, status, sources, created, last_used, history, hints) "
+                  "VALUES(?,?,'episode',0,0,0,1,30,?,0,0,?,?,?,?,?,'[]','{}')",
+                  (id, text, uses, maturity, status, json.dumps(list(sources)), created, last))
+
+
+def need(mind, ref, at, used):
+    mind.execute("INSERT INTO need_curve(at, voice, ref, rank, age, uses, spacing, used) VALUES(?,?,?,0,1,0,NULL,?)",
+                 (at, "lucy", ref, int(used)))
+
+
+def seed(state, mind):
+    with state:
+        for i in range(1, 5):   # gists: g1 used by its counter, g2 by a used recall; established e1..e4
+            mem(state, f"g{i}", f"gist {i}", sources=["doc:stacks/p.md"], uses=int(i == 1), last=NOW-4*DAY if i == 1 else None)
+            mem(state, f"e{i}", f"est {i}", maturity="established", uses=3 if i == 1 else 0, last=NOW-3600 if i == 1 else None)
+            mem(state, f"a{i}", f"old {i}", status="archived", last=NOW-2*DAY)
+            state.execute("INSERT INTO tasks(id, name, state, created, error) VALUES(?, 'log_summary', 'skipped', ?, ?)",
+                          (f"t{i}", NOW-DAY/2, "unchanged input (not novel)"))
+            state.execute("INSERT INTO actions(kind, state, decided_at) VALUES('memory', ?, ?)",
+                          ("rejected" if i == 1 else "approved", NOW-100))
+            state.execute("INSERT INTO events(at, topic, source, payload) VALUES(?, 'mind.focus', 'librarian', ?)",
+                          (NOW-100+10*(i-1) if i < 4 else NOW-10, json.dumps({"voice": "lucy", "focus": "ABAC"[i-1]})))
+        mem(state, "n1", "old 1", created=NOW-DAY)      # a1 re-created
+        mem(state, "d1", "est 1")                       # a near-duplicate
+        state.execute("INSERT INTO memory_links(src, dst, kind, weight, at) VALUES('n1', 'e1', 'contradicts', 1, ?)", (NOW-DAY,))
+        state.execute("INSERT INTO memory_links(src, dst, kind, weight, at) VALUES('n1', 'e2', 'contradicts', 1, ?)", (NOW-40*DAY,))
+        state.execute("INSERT INTO meta VALUES(?, ?)", (lucy_signals.SKIP_AUDIT, json.dumps({"t1": True, "t2": False, "t3": False, "t4": False})))
+    with mind:
+        mind.execute("INSERT INTO meta VALUES('anticipated.lucy', ?)", (json.dumps({"made": 10, "used": 3}),))
+        for n in ("memory:e1", "memory:g1", "memory:g2", "memory:g3"):
+            mind.execute("INSERT INTO activation(voice, node, a, t) VALUES('lucy', ?, 1, ?)", (n, NOW))
+        for i, status in enumerate(("confirmed", "confirmed", "contradicted", "contradicted")):
+            mind.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, status) "
+                         "VALUES(?, 'b', 'runs', 1, 'lucy', 0.9, ?, ?)", (f"s{i}", NOW-DAY, status))
+        for i in range(4):
+            need(mind, f"doc:x{i}", NOW-7200, i == 0)
+        need(mind, "memory:g2", NOW-2*DAY, True)
+        need(mind, "memory:a2", NOW-2*DAY, True)
+
+
+SEEDED = [   # (signal, value, n, ok against its target; None: no target and no baseline yet)
+    ("anticipation_hit", 0.3, 10, True), ("working_set_hit", 0.25, 4, False), ("reuse", 0.1, 10, None),
+    ("near_duplicate_share", 0.1, 10, False), ("singleton_share", 1.0, 10, False), ("owner_corrections", 1, 4, None),
+    ("recall_p95_ms", 40, 4, True), ("tick_p95_ms", 50, 4, True), ("recall_usefulness", 0.25, 4, False),
+    ("resurrection", 0.5, 4, False), ("gist_adoption", 0.5, 4, True), ("hypothesis_calibration", 0.4, 4, False),
+    ("established_contradictions", 0.25, 4, False), ("false_skips", 0.25, 4, False),
+    ("focus_flicker", round(1/24, 4), 4, True)]
+
+
+@pytest.mark.parametrize("name, value, n, ok", SEEDED)
+def test_each_signal_on_a_seeded_store(stores, name, value, n, ok):
+    state, mind = stores
+    seed(state, mind)
+    got = lucy_signals.compute(NOW, state=state, mind_db=mind, names=(name,))[name]
+    assert (got["value"], got["n"], got["ok"]) == (pytest.approx(value), n, ok)
+    assert got["reason"] == lucy_signals.NO_HISTORY and got["baseline"] is None
+    assert set(SEEDED_NAMES) == set(lucy_signals.NAMES)
+    if name == "false_skips":   # the owner's weekly sample: stable within a week, bounded, the verdicts with it
+        sample = lucy_signals.skip_sample(state, NOW, n=2)
+        assert sample == lucy_signals.skip_sample(state, NOW+60, n=2) and len(sample) == 2
+        assert all(s["verdict"] is not None for s in sample)
+
+
+SEEDED_NAMES = [s[0] for s in SEEDED]
+
+
+@pytest.mark.parametrize("days, baseline", [(0, None), (6, None), (7, 0.5)])
+def test_too_little_history(stores, cfg, days, baseline):
+    """A fresh store: every signal is "not enough data yet" (never a division by zero) and has no baseline until
+    signals.baseline_days daily values exist; the fit says the same."""
+    state, mind = stores
+    monkey = {name: {"name": name, "value": 0.5, "n": 9} for name in lucy_signals.NAMES}
+    for d in range(days, 0, -1):
+        lucy_signals.record(mind, NOW-d*DAY, values=monkey)
+    got = lucy_signals.compute(NOW, state=state, mind_db=mind)
+    assert set(got) == set(lucy_signals.NAMES)
+    for name, sig in got.items():
+        if name not in ("recall_p95_ms", "tick_p95_ms"):   # in-process timings are seeded by the fixture
+            assert (sig["value"], sig["ok"], sig["reason"]) == (None, None, lucy_signals.NOT_ENOUGH)
+        assert sig["baseline"] == baseline and sig["days"] == days
+    assert lucy_signals.fit(mind, NOW)["reason"] == lucy_signals.NOT_ENOUGH
+
+
+def actr_rows(d, a=-0.5, per=40):
+    """Rows whose used counts follow ACT-R need odds exactly (per rows per cell, round(p·per) of them used)."""
+    rows = []
+    for age in np.geomspace(0.05, 60, 12):
+        for uses in range(0, 6):
+            for spacing in (0.5, 3.0, 10.0):
+                t = np.maximum(lucy_signals.T_MIN, age+np.arange(max(1, uses))*spacing)
+                p = 1/(1+np.exp(-(a+np.log(np.sum(t**-d)))))
+                k = int(round(p*per))
+                rows += [(float(age), uses, spacing, 1)]*k+[(float(age), uses, spacing, 0)]*(per-k)
+    return rows
+
+
+@pytest.mark.parametrize("d", [0.3, 0.5, 0.7])
+def test_fit_recovers_actr_decay(cfg, d):
+    cfg["signals.need_curve.fit_rows"] = 100000
+    got = lucy_signals.fit(rows=actr_rows(d))
+    assert got["best"] == "actr" and abs(got["models"]["actr"]["value"]-d) <= 0.05
+    assert set(got["models"]) == set(lucy_signals.MODELS)
+
+
+@pytest.mark.parametrize("agent, logged", [("lucy", 3), ("luke", 3), ("memory_propose", 0)])
+def test_need_curve_log_bounded_and_pruned(stores, cfg, agent, logged):
+    """Only a voice's top 3 are logged; a use within the window marks them; the table keeps max_rows and keep_days."""
+    state, mind = stores
+    cfg.update({"signals.need_curve.max_rows": 20, "signals.need_curve.keep_days": 10})
+    need(mind, "doc:ancient", NOW-11*DAY, True)
+    hits = [{"id": f"doc:h{i}", "at": NOW-DAY} for i in range(5)]
+    lucy_signals.log_recall(agent, hits, now=NOW-100, db=mind)
+    assert mind.execute("SELECT COUNT(*) FROM need_curve WHERE ref LIKE 'doc:h%'").fetchone()[0] == logged
+    lucy_signals.note_used(agent, ["doc:h0", "doc:h4"], now=NOW-50, db=mind)
+    assert mind.execute("SELECT COUNT(*) FROM need_curve WHERE used=1 AND ref LIKE 'doc:h%'").fetchone()[0] == min(1, logged)
+    assert mind.execute("SELECT COUNT(*) FROM need_curve WHERE ref='doc:ancient'").fetchone()[0] == 0
+    for i in range(30):   # later recalls of a used item carry its uses and age
+        lucy_signals.log_recall(agent, hits[:1], now=NOW+i)
+    assert len(lucy_signals._queue) <= lucy_signals.QUEUE_MAX
+    lucy_signals.flush(mind, NOW+30)
+    assert mind.execute("SELECT COUNT(*) FROM need_curve").fetchone()[0] == (20 if logged else 0)
+    if logged:
+        assert mind.execute("SELECT MAX(uses) FROM need_curve WHERE ref='doc:h0'").fetchone()[0] >= 1

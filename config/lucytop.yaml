@@ -807,6 +807,27 @@ norms:                        # what is normal per job (knowledge/norms.py, plan
   chunk_lines: 40             # lines per chunk of a norm doc
   fold_kinds: [change]        # library doc kinds that are change batches (their meta names the job); folding archives them, never deletes
   fold_batch: 500             # change-batch chunks one fold call archives at most
+signals:                      # how well the mind works (knowledge/signals.py, plan 46 T1, design 45 §4): measured by the librarian, no model; targets are starting points (45a §2.3)
+  window_days: 1              # days one signal value covers (the newest)
+  baseline_days: 7            # daily values the baseline averages; under that many days a signal has no baseline yet (nothing tunes)
+  min_samples: 20             # samples a signal (or the need-curve fit) needs; fewer: "not enough data yet", never a division by zero
+  keep_days: 90               # days of daily signal values kept in mind.sqlite3
+  at_least: {anticipation_hit: 0.3, working_set_hit: 0.5, singleton_share: 0.3, recall_usefulness: 0.3, gist_adoption: 0.5}
+  at_most: {near_duplicate_share: 0.05, singleton_share: 0.7, recall_p95_ms: 250, tick_p95_ms: 100, resurrection: 0.02, hypothesis_calibration: 0.1, established_contradictions: 0.05, false_skips: 0.05, focus_flicker: 1}
+  resurrection_days: 30       # archived memories last used this many days before the window are watched for coming back
+  resurrection_similar: 0.85  # cosine at which a new memory counts as the archived one re-created
+  adoption_days: 30           # a gist memory is adopted when recalled and used within this many days of its creation
+  gist_sources: ["doc:stacks/"]   # a memory with a source starting with one of these is a gist
+  contradiction_days: 30      # an established memory contradicted within this many days counts
+  calibration_rows: 500       # newest resolved hypotheses the calibration reads
+  focus_topics: [mind.focus]  # bus topics of a voice's focus changes ({voice, focus}) the flicker counts
+  skip_sample: 20             # novelty-gate skips in the owner's weekly false-skip audit
+  need_curve:                 # one row per recalled top item of a voice: age, uses, spacing, used
+    top: 3                    # recalled items logged per recall
+    used_window_seconds: 1800 # a use this long after a recall marks its row used; newer rows are not settled yet
+    max_rows: 20000           # rows kept (the oldest pruned first)
+    keep_days: 120            # days of rows kept
+    fit_rows: 5000            # newest settled rows one fit reads
 soak:                         # the beta-exit soak (design 43 Phase 2): lucytop.py --audit (the daily read-only audit) and --tokens (tokens per day); both only read
   audit_hours: 24             # hours back --audit looks for applied changes (--since overrides)
   match_seconds: 120          # seconds between an applied change and the decided action (or the owner's own journaled act) that explains it
