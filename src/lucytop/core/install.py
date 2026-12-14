@@ -316,6 +316,7 @@ def step_data(ctx, rec):
     elif ctx.check:
         ctx.line(CHANGED, f"would create or tighten {folder} (0700, files 0600)")
     else:
+        folder.parent.mkdir(parents=True, exist_ok=True)   # the owner's own ancestors stay as they are (0755)
         lucy_config.private_folder(folder)
         os.chmod(folder, 0o700)
         for p in loose:

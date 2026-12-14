@@ -146,7 +146,8 @@ def test_draft_caps():
     with pytest.raises(ValueError, match="bytes"):
         lucy_drafts.create("prompt", "lazy_agent", "x" * 2000, "big")
     a = lucy_drafts.create("setting", key, "120", "one")
-    while time.time() <= a.created:   # the clock ticks: newest-first needs distinct times
+    end = time.time()+1
+    while time.time() <= a.created and time.time() < end:   # the clock ticks: newest-first needs distinct times
         pass
     b = lucy_drafts.create("setting", key, "130", "two")
     assert [d.id for d in lucy_drafts.list_drafts()] == [b.id, a.id]  # newest first

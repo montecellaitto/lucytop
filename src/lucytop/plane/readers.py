@@ -22,11 +22,15 @@ class _Held:
     """A pool thread's store connection, closed when the thread (and so this) goes."""
     def __init__(self, file):
         self.file, self.db = file, store.open_db(file)
+        self.ino = file.stat().st_ino   # a replaced file (set aside as corrupt, restored) is a new inode: reopen
 
     def __del__(self):
         db = getattr(self, "db", None)
         if db is not None:
-            db.close()
+            try:
+                db.close()
+            except Exception:
+                pass
 
 
 _local = threading.local()
@@ -38,7 +42,7 @@ def _read_db():
     schema each time); reopened if the data file moved (HOME, a corrupt store set aside) or an operation failed."""
     file = store.path()
     held = getattr(_local, "held", None)
-    if held is None or held.file != file or not file.exists():
+    if held is None or held.file != file or not file.exists() or file.stat().st_ino != held.ino:
         held = _local.held = _Held(file)
     try:
         yield held.db

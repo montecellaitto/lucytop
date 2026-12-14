@@ -417,7 +417,7 @@ else:
                 os.write(fd,b"rm unsafe\r")
                 self.assertIn(b"Context kept" if False else b"Nothing ran",until(b"Nothing ran"))
                 for _ in range(100):
-                    if record.exists():
+                    if record.exists() and record.read_text():
                         break
                     time.sleep(.05)
                 self.assertEqual(record.read_text(),"rm unsafe")
