@@ -347,6 +347,8 @@ def _node_kind(item, mind_db, state):
         return f"memory ({_memory_origin(state, id.split(':', 1)[1])})"
     if kind == "episode":
         return "episode (journal)"
+    if kind == "idea" and id.startswith("idea:fly:"):   # knowledge/ideas.py (plan 44 T4c)
+        return "idea (the librarian's, unconfirmed)"
     if kind == "idea":
         return "idea (named in a voice's statement, unconfirmed)"
     if kind == "concept":
@@ -430,6 +432,15 @@ def used(voice, prompt, mind_db, now=None):
     return list(dict.fromkeys(hits))[:int(setting("max_inputs"))]
 
 
+def _ideas(mind_db):
+    """The librarian's open ideas on the fly (knowledge/ideas.py, plan 44 T4c), newest first: hypotheses, unconfirmed."""
+    if mind_db is None:
+        return []
+    import lucytop.knowledge.ideas as lucy_ideas
+    return [f"{_stamp(at)} {clean(text, int(setting('line_chars')), False)} (unconfirmed"
+            + (f"; {clean(because, 160, False)}" if because else "")+f") [{id}]" for id, text, because, at in lucy_ideas.recent(mind_db)]
+
+
 def _said_by(e):
     """Who spoke a stream entry: the owner or a task when it says so (from), else its voice or pane."""
     return e.get("from") or (e.get("voice") if e.get("voice") in STREAMS else PANES.get(e.get("pane")))
@@ -473,6 +484,82 @@ def _stream(db, voice, now):
         else:
             out.append(f"{_stamp(e['at'])} {speaker(who)[0]}: {clean(e['text'])}")
     return out, reserved
+
+
+def since_setting(key):
+    return lucy_config.get("context.since."+key)
+
+
+def ago(seconds):
+    """A short elapsed time: "under a minute", "12 min", "2 h", "3 d"."""
+    s = max(0.0, float(seconds))
+    return "under a minute" if s < 60 else f"{int(s//60)} min" if s < 3600 else f"{int(s//3600)} h" if s < 86400 else f"{int(s//86400)} d"
+
+
+def _since_words(key, **values):
+    import string
+    return string.Template(str((since_setting("words") or {}).get(key) or "")).safe_substitute(values)
+
+
+def _facts_age(voice, mind_db, now):
+    """Each perceived thing (a collector fact) in the voice's working set with its age; one older than its job's norm
+    (knowledge/norms.py: context.since.stale_factor readings) or, with no norm, context.since.stale_seconds is marked
+    "re-check before acting" (ToM 7)."""
+    if mind_db is None:
+        return []
+    out, factor = [], float(since_setting("stale_factor"))
+    for item in lucy_mind.Mind(db=mind_db).working_set(voice, now=now)[:int(since_setting("facts"))]:
+        row = mind_db.execute("SELECT last_seen FROM nodes WHERE id=? AND kind='entity'", (item["id"],)).fetchone()
+        src = mind_db.execute("SELECT source FROM edges WHERE (src=? OR dst=?) AND source LIKE 'collector:%' LIMIT 1",
+                              (item["id"], item["id"])).fetchone()
+        if row is None or row[0] is None or src is None:
+            continue
+        norm = mind_db.execute("SELECT meta FROM nodes WHERE id=?", ("norm:"+src[0].split(":", 1)[1],)).fetchone()
+        try:
+            every = float(json.loads(norm[0]).get("every") or 0) if norm and norm[0] else 0.0
+        except (ValueError, TypeError, AttributeError):
+            every = 0.0
+        age = now-float(row[0])
+        stale = age > (factor*every if every > 0 else float(since_setting("stale_seconds")))
+        out.append(_since_words("stale" if stale else "fact", what=clean(item["label"], int(setting("line_chars")), False), ago=ago(age)))
+    return out
+
+
+def _since(db, voice, since, now, mind_db=None):
+    """(title, lines) of "Since your last turn" (plan 44 T4c, two clocks; ToM 7): what the voice heard in the streams
+    after since (the owner, the other voice, the librarian's 💡 ideas; its own lines and its own pane's prompts left
+    out), the newest context.since.lines within context.since.bytes, whole lines, oldest first; the owner's steering
+    of this voice and the focuses that closed; how many events came and the busiest topics; each working-set fact's
+    age. No model; reads only."""
+    title = _since_words("title", ago=ago(now-since))
+    heard = [e for e in _entries(db, "json_extract(refs, '$.monologue')=? AND +at>?", (STREAM, float(since)), 4*int(since_setting("lines")))
+             if _said_by(e) != voice and not (e.get("door") == "pane" and voice in (e.get("to") or ()))]
+    lines, room = [], int(since_setting("bytes"))
+    for e in heard[:int(since_setting("lines"))]:   # newest first, whole lines
+        line = f"{_stamp(e['at'])} {speaker(_said_by(e))[0]}: {clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)}"
+        if len(line.encode())+1 > room:
+            break
+        lines.append(line)
+        room -= len(line.encode())+1
+    out = list(reversed(lines))
+    if len(heard) > len(lines):
+        out.insert(0, _since_words("earlier", n=len(heard)-len(lines)))
+    try:
+        for (payload,) in db.execute("SELECT payload FROM events WHERE topic='mind.steer' AND at>? ORDER BY id LIMIT 20", (since,)):
+            p = json.loads(payload)
+            if isinstance(p, dict) and p.get("voice") == voice:
+                out.append(_since_words("steer", verb=p.get("verb"), item=clean(str(p.get("item") or ""), 120, False)))
+        for c in closed_focus(db, since, now):
+            out.append(_since_words("closed", who=c["voice"], task=clean(c["task"], 120, False)))
+        floor = db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]-int(since_setting("event_window"))
+        top = db.execute("SELECT topic, COUNT(*) FROM events WHERE id>? AND at>? AND topic NOT LIKE 'journal.%' AND topic NOT LIKE "
+                         "'stream.%' GROUP BY topic ORDER BY COUNT(*) DESC, topic", (floor, since)).fetchall()
+    except (sqlite3.Error, ValueError):
+        top = []
+    if top:
+        out.append(_since_words("events", n=sum(n for _, n in top),
+                                top=", ".join(f"{t} ×{n}" for t, n in top[:int(since_setting("top_events"))])))
+    return title, out+_facts_age(voice, mind_db, now)
 
 
 def _pending(db, voice, now):
@@ -535,11 +622,12 @@ def _fill(title, entries, room, reserved=()):
     return header+"\n"+"\n".join(_quote(kept[i]) for i in sorted(kept)), used
 
 
-def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, previous=None) -> str:
+def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, previous=None, since=None) -> str:
     """The context of one turn of voice (see the module doc), at most mind.context_bytes. Reads only. refs (a list):
     receives what the prompt uses of the voice's mind (used()). previous (a dict, design 37 R7): the voice's sections
     as its previous turn got them; a section unchanged since is sent as its header and one line UNCHANGED, and the
-    dict is updated to this turn's sections (an empty one: everything whole)."""
+    dict is updated to this turn's sections (an empty one: everything whole). since (plan 44 T4c): when the voice's
+    previous turn got its context (the librarian's per-voice cursor): "Since your last turn" covers what came after."""
     _voice(voice)
     now = time.time() if now is None else now
     own_state, own_mind = state is None, mind_db is None
@@ -564,11 +652,13 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
                            asked+([f"{_stamp(e['at'])} {clean(e['text'])}" for e in focus[1]] if focus else [])),
                  "working": (f"Working memory of {voice}", [] if blind else _working(voice, mind_db, prompt, now, state, marks)),
                  "monologue": (lucy_attention.words("context.streams", voice), *_stream(state, voice, now)),
-                 "anticipated": (f"Anticipated for {voice}", [line for _, _, line in _anticipated(voice, mind_db)])}
+                 "anticipated": (f"Anticipated for {voice}", [line for _, _, line in _anticipated(voice, mind_db)]),
+                 "since": _since(state, voice, since, now, mind_db) if since else ("", []),
+                 "ideas": (lucy_attention.words("context.ideas", voice), _ideas(mind_db))}
         shares = {k: max(0, int(setting(f"context_pct_{k}"))) for k in parts}
         total = sum(shares.values()) or 1
         done, slack = {}, 0
-        for key in ("pending", "focus", "working", "monologue", "anticipated"):
+        for key in ("pending", "since", "focus", "working", "monologue", "ideas", "anticipated"):
             room = min(left, int((budget-len(top.encode())-1)*shares[key]/total)+slack)
             text, size = _fill(*parts[key][:2], room, *parts[key][2:])
             done[key] = text
@@ -582,7 +672,7 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
             done = {k: (v.split("\n", 1)[0]+"\n> "+UNCHANGED if v and previous.get(k) == v else v) for k, v in done.items()}
             previous.clear()
             previous.update(sent)
-        body = [done[k] for k in ("working", "anticipated", "focus", "monologue", "pending") if done[k]]
+        body = [done[k] for k in ("since", "working", "anticipated", "ideas", "focus", "monologue", "pending") if done[k]]
         return "\n".join([top, *body])
     finally:
         if own_state:

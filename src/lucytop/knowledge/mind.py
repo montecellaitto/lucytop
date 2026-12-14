@@ -1220,6 +1220,7 @@ class Loop(threading.Thread):
         self.changed = set()               # voices whose working set changed at the last attention (bridges)
         self.turns = set()                 # voices whose turn ended since the last tick (anticipated after it)
         self.last_tick, self.waiting = 0.0, False
+        self.ideas = None                  # knowledge/ideas.py: ideas on the fly from stream lines and surprises (plan 44 T4c)
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
@@ -1353,12 +1354,18 @@ class Loop(threading.Thread):
         while self.recalls:
             self._step("recall", self._recall, *self.recalls.popleft())
         while self.uses:
-            self._step("used", self.mind.mark_used, *self.uses.popleft())
+            voice, refs = self.uses.popleft()
+            had = self.mind.db.execute("SELECT COUNT(*) FROM anticipated WHERE voice=? AND used=0", (voice,)).fetchone()[0]
+            if self._step("used", self.mind.mark_used, voice, refs) == 0 and had and refs and self.ideas is not None:
+                import lucytop.knowledge.ideas as lucy_ideas   # a missed anticipation: a surprise (ToM 5)
+                self.ideas.surprise(lucy_ideas.words("missed", voice=voice, what=self.mind.label(refs[0])), voice)
         for e in events:
             try:
                 self.mind.ingest(e)
             except Exception as exc:
                 print(f"mind ingest failed: {mask(str(exc))}", file=sys.stderr, flush=True)
+        if self.ideas is not None:
+            self._step("hear", self._hear, events)
         if any(e.get("topic") in self.THOUGHTS or (e.get("topic") in self.STREAM_JOURNALS and isinstance(
                 e.get("payload"), dict) and e["payload"].get("kind") == "finding") for e in events):
             self._step("thoughts view", self._thoughts)
@@ -1383,6 +1390,30 @@ class Loop(threading.Thread):
             self.turns = set()
         for voice, reason, task in notable:
             self._step("snapshot", self._snapshot, voice, reason, task)
+        if self.ideas is not None and self.ideas.due(now):
+            self._step("ideas", self.ideas.step, now)
+
+    def _hear(self, events):
+        """What the ideas hear in a batch (plan 44 T4c): a stream line of a voice or the owner (a You? line is data,
+        unheard), and a norm breach: one reading changing far more rows than the job's norm (a surprise)."""
+        import lucytop.knowledge.ideas as lucy_ideas
+        for e in events:
+            topic, p = str(e.get("topic") or ""), e.get("payload") if isinstance(e.get("payload"), dict) else {}
+            if topic in ("journal.lucy-claude", "journal.user") and p.get("kind") == "finding" and p.get("id") is not None:
+                entry = self._entry(p["id"])
+                refs = entry[3] if entry else {}
+                if refs.get("monologue") == STREAM and refs.get("voice") in (*VOICES, "owner") and refs.get("from") != "owner?":
+                    self.ideas.hear(refs["voice"], entry[2])
+            elif topic.startswith("state.changed.") and not p.get("baseline") and int(p.get("count") or 0) > 0:
+                job, count = topic[len("state.changed."):], int(p["count"])
+                row = self.mind.db.execute("SELECT meta FROM nodes WHERE id=?", (f"norm:{job}",)).fetchone()
+                try:
+                    usual = float(json.loads(row[0]).get("per_reading") or 0) if row and row[0] else None
+                except (ValueError, TypeError, AttributeError):
+                    usual = None
+                if usual is not None and count > max(float(lucy_ideas.setting("breach_min_rows")),
+                                                     float(lucy_ideas.setting("breach_factor"))*usual):
+                    self.ideas.surprise(lucy_ideas.words("breach", job=job, count=count, usual=f"{usual:.3g}"))
 
     def _upkeep(self):
         self.mind.prune()
@@ -1403,6 +1434,8 @@ class Loop(threading.Thread):
     def _start(self):
         import lucytop.plane.bus as lucy_bus
         self.mind = Mind(similar=self.similar)
+        import lucytop.knowledge.ideas as lucy_ideas
+        self.ideas = lucy_ideas.Ideas(self.mind, self.similar)
         after = self.mind.state().execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
         self.mind.resync()
         return lucy_bus.Follower(self.PATTERNS, after=after)   # nothing published after the resync is missed

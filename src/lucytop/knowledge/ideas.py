@@ -1,0 +1,222 @@
+"""Ideas on the fly (plan 44 T4c; owner: "the librarian can create on the fly ideas from the context in the stream of
+consciousness that luke and lucy can use").
+
+A thread of nothing new: the librarian's mind loop (knowledge/mind.py Loop) calls hear() for each new stream line of a
+voice or the owner and surprise() for a surprise (a missed anticipation: a turn used nothing the mind predicted; a
+norm breach: one reading changed far more rows than the job's norm, knowledge/norms.py), then step() on its own
+cycle. No timer of its own: step() runs only with something heard, and at most once per `ideas.window_seconds`
+(a line after a quiet spell runs at once, a burst coalesces into the next window).
+
+Each run makes at most `ideas.per_window` ideas, and at most `ideas.per_hour` in any hour, with no model:
+- a surprise first ("not what I expected: …", because: surprise …), so fewer surprises mean fewer ideas;
+- an analogy: the fast space's nearest docs and memories to the window's lines (the librarian's similar(), the same
+  kNN recall uses), past `ideas.min_similar`; a doc marked local_only never reaches a voice (the cloud boundary, plan
+  42's recall(local=False) rule, checked here until the two plans meet);
+- a bridge idea the mind already made (knowledge/reflect.py bridges) and no one was told about yet;
+- what the mind anticipates next for the voice that spoke (Mind.anticipate's open tier).
+Each becomes an `idea` node (meta status open, by ideas, because) whose `about` edges are hypotheses (never may_act),
+heard by both voices (Mind.listen as the librarian: it reaches their working sets, so the Mind window lists it under
+Ideas, unconfirmed, for C/W), and one line in the librarian's stream ("💡 … (because: …)"). Masked throughout. F12
+(pause source task) stops it: what was heard meanwhile is dropped. The optional model line is the existing reflection
+task (reflect.queue_reflection: its own novelty gate, budget and F12), queued after the rule ideas are out."""
+import hashlib
+import json
+import time
+
+import lucytop.core.config as lucy_config
+import lucytop.plane.pause as lucy_pause
+import lucytop.plane.store as lucy_store
+
+BY = "ideas"                 # meta by of an idea made here
+LABEL_CHARS = 160            # longest idea text kept on its node
+HEARD_MAX = 20               # newest heard lines kept between runs
+
+
+def setting(key):
+    return lucy_config.get("ideas."+key)
+
+
+def mask(text):
+    return lucy_store.mask_text(str(text))[0]
+
+
+def words(key, **values):
+    import string
+    return string.Template(str((setting("words") or {}).get(key) or "")).safe_substitute(values)
+
+
+def _id(text):
+    return "idea:fly:"+hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def made_since(mind_db, since):
+    """Ideas made here since (wall clock)."""
+    return mind_db.execute("SELECT COUNT(*) FROM nodes WHERE kind='idea' AND json_extract(meta, '$.by')=? AND created>=?",
+                           (BY, since)).fetchone()[0]
+
+
+def recent(mind_db, voice=None, since=None, limit=None):
+    """[(id, text, because, at)] newest first: the open ideas made here (for a turn's Ideas section)."""
+    limit = int(setting("context_max") if limit is None else limit)
+    since = time.time()-float(setting("context_hours"))*3600 if since is None else since
+    try:
+        rows = mind_db.execute("SELECT id, label, meta, created FROM nodes WHERE kind='idea' AND json_extract(meta, '$.by')=? "
+                               "AND created>=? AND COALESCE(json_extract(meta, '$.status'), 'open')='open' "
+                               "ORDER BY created DESC LIMIT ?", (BY, since, limit)).fetchall()
+    except Exception:   # a mind file from before ideas
+        return []
+    out = []
+    for id, label, meta, at in rows:
+        try:
+            meta = json.loads(meta) if meta else {}
+        except ValueError:
+            meta = {}
+        out.append((id, label, str(meta.get("because") or ""), at))
+    return out
+
+
+class Ideas:
+    """The ideas of one mind loop (see the module doc). mind: its Mind; similar(text, k): the fast-space kNN."""
+
+    def __init__(self, mind, similar=None):
+        self.mind, self.similar = mind, similar
+        self.heard, self.surprises, self.last = [], [], None
+
+    def hear(self, speaker, text):
+        """A stream line of a voice or the owner (never the librarian's own: no idea from an idea)."""
+        text = mask(text).strip()
+        if text and speaker != "librarian":
+            self.heard = (self.heard+[(speaker, text)])[-HEARD_MAX:]
+
+    def surprise(self, why, voice=None):
+        why = mask(why).strip()
+        if why:
+            self.surprises = (self.surprises+[(voice, why)])[-HEARD_MAX:]
+
+    def due(self, now):
+        return bool(self.heard or self.surprises) and (self.last is None or now-self.last >= float(setting("window_seconds")))
+
+    def step(self, now, wall=None):
+        """One run when due (now: the loop's monotonic clock): the ideas made, [(id, text, because)]."""
+        if not setting("enabled") or not self.due(now):
+            return []
+        self.last = now
+        heard, surprises, self.heard, self.surprises = self.heard, self.surprises, [], []
+        state = self.mind.state()
+        if lucy_pause.blocks(state, "task"):   # F12: nothing heard meanwhile is kept for later
+            return []
+        wall = self.mind.clock() if wall is None else wall
+        room = min(int(setting("per_window")), int(setting("per_hour"))-made_since(self.mind.db, wall-3600))
+        if room <= 0:
+            return []
+        made = []
+        for text, cites, because in self._candidates(heard, surprises, wall):
+            if len(made) >= room:
+                break
+            got = self._write(text, cites, because, wall)
+            if got:
+                made.append(got)
+        if made:
+            try:
+                import lucytop.knowledge.reflect as lucy_reflect
+                lucy_reflect.queue_reflection(self.mind)   # the optional model line: its own gate, budget and F12
+            except Exception:
+                pass
+        return made
+
+    # -- the candidates (no model) --------------------------------------------------------------------------------
+    def _candidates(self, heard, surprises, now):
+        because = (words("because_surprise", why=surprises[-1][1]) if surprises else
+                   words("because_heard", who=heard[-1][0], line=heard[-1][1][:80]) if heard else "")
+        for voice, why in surprises[-1:]:
+            yield words("surprise", what=why), [], because
+        lines = " ".join(t for _, t in heard[-3:]) or " ".join(w for _, w in surprises[-3:])
+        for node, label in self._analogies(lines):
+            yield words("analogy", what=label), [node] if node else [], because
+        for node, label in self._bridges(now):
+            yield words("bridge", what=label), [node], because
+        speaker = next((s for s, _ in reversed(heard) if s in ("lucy", "luke")), "lucy")
+        for node, label in self._anticipated(speaker):
+            yield words("next", what=label), [node], because
+
+    def _analogies(self, text):
+        if not text or self.similar is None:
+            return []
+        try:
+            near = list(self.similar(text, int(setting("analogies"))))
+        except Exception:
+            return []
+        out, least = [], float(setting("min_similar"))
+        for ref, score in near:
+            try:
+                if float(score) < least:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            label = self._label(str(ref))
+            if label:
+                out.append(label)
+        return out
+
+    def _label(self, ref):
+        """(mind node or None, label) of a recall hit, or None when it must not reach a voice (local_only)."""
+        row = self.mind.db.execute("SELECT label FROM nodes WHERE id=?", (mask(ref),)).fetchone()
+        if ref.startswith("memory:"):
+            if row:
+                return mask(ref), row[0]
+            import lucytop.knowledge.memory as lucy_memory
+            got = lucy_memory.get(self.mind.state(), ref[len("memory:"):])
+            return (None, mask(got["text"])[:LABEL_CHARS]) if got and got.get("text") else None
+        import lucytop.knowledge.recall as lucy_recall
+        try:
+            kdb = lucy_recall.open_library(wait=.2)
+        except (FileNotFoundError, OSError):
+            return (mask(ref), row[0]) if row else None
+        try:
+            doc = kdb.execute("SELECT title, meta FROM docs WHERE id=?", (ref,)).fetchone()
+        finally:
+            kdb.close()
+        try:
+            meta = json.loads(doc[1]) if doc and doc[1] else {}
+        except ValueError:
+            meta = {}
+        if isinstance(meta, dict) and meta.get("local_only"):
+            return None   # the cloud boundary: a local-only page never reaches a voice
+        title = (doc[0] if doc else None) or (row[0] if row else None)
+        return ((mask(ref) if row else None), mask(title)) if title else None
+
+    def _bridges(self, since):
+        rows = self.mind.db.execute("SELECT id, label FROM nodes WHERE kind='idea' AND json_extract(meta, '$.by')='bridge' AND "
+                                    "json_extract(meta, '$.told') IS NULL AND COALESCE(json_extract(meta, '$.status'), 'open')='open' "
+                                    "AND created>=? ORDER BY created DESC LIMIT 2", (since-3600,)).fetchall()
+        return [(id, label) for id, label in rows]
+
+    def _anticipated(self, voice):
+        try:
+            rows = self.mind.db.execute("SELECT a.ref, n.label FROM anticipated a JOIN nodes n ON n.id=a.ref WHERE a.voice=? "
+                                        "AND a.used=0 ORDER BY a.score DESC LIMIT 1", (voice,)).fetchall()
+        except Exception:
+            return []
+        return [(ref, label) for ref, label in rows]
+
+    # -- out ------------------------------------------------------------------------------------------------------
+    def _write(self, text, cites, because, now):
+        import lucytop.knowledge.monologue as lucy_monologue
+        text = mask(text)[:LABEL_CHARS]
+        id = _id(text)
+        db = self.mind.db
+        if not text or db.execute("SELECT 1 FROM nodes WHERE id=?", (id,)).fetchone():
+            return None   # said already: never repeated
+        cites = [c for c in dict.fromkeys(cites) if c and db.execute("SELECT 1 FROM nodes WHERE id=?", (c,)).fetchone()]
+        with db:
+            self.mind.node(id, "idea", text, now=now, status="open", by=BY, because=mask(because), cites=cites)
+            for c in cites:
+                self.mind.edge(id, c, "about", BY, now, confidence=float(lucy_config.get("mind.default_conf")),
+                               created_by="mind", status="hypothesis")
+                if c.startswith("idea:bridge:") or c.startswith("idea:new:"):
+                    meta = json.loads(db.execute("SELECT meta FROM nodes WHERE id=?", (c,)).fetchone()[0] or "{}")
+                    db.execute("UPDATE nodes SET meta=? WHERE id=?", (json.dumps({**meta, "told": now}), c))
+        self.mind.listen("librarian", [id])   # everyone hears it: both voices' activation, so Attention lists it
+        lucy_monologue.note("librarian", f"{text} ({words('because', why=because)})" if because else text,
+                            writer="librarian", db=self.mind.state(), now=now)
+        return id, text, because

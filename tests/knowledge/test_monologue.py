@@ -530,3 +530,34 @@ def test_hook_late_context_never_becomes_the_base(state, librarian, monkeypatch)
                                                           "prompt": "where is the api"}).encode()), out) == 0
     release.set()
     assert out.getvalue() == "" and lucy_monologue.read_token("lucy") == ""
+
+
+def test_since_your_last_turn(state):
+    """plan 44 T4c (two clocks, ToM 7): a turn after lines were said lists what the voice heard meanwhile (not its own
+    lines) under the elapsed time, and a fact older than its job's norm is marked; the cursor advances only by the
+    context the pane's hook confirmed, so the next turn repeats nothing."""
+    t = [time.time()-7300]
+    lib = lucy_librarian.Librarian(store.local_host(), embedder=None, clock=lambda: t[0])
+    mind = lucy_mind.Mind(state=state, clock=lambda: t[0])
+    with mind.db:
+        mind.node("norm:apps", "concept", "what is normal for apps", per_reading=1.0, every=60.0)
+        mind.node("entity:apps:Mail", "entity", "Mail is running", now=t[0])
+        mind.edge("entity:apps:Mail", "norm:apps", "has", "collector:apps", t[0])
+
+    def turn(since=""):
+        got = lib.answer({"context": "lucy", "prompt": "hi", "since": since})
+        return got["context"], got["token"]
+    first, token = turn()
+    assert "Since your last turn" not in first   # no turn before: nothing to catch up on
+    t[0] += 7200
+    lucy_monologue.note("luke", "the backup disk is nearly full", db=state, now=t[0]-60)
+    lucy_monologue.note("lucy", "my own line, never echoed back", db=state, now=t[0]-30)
+    mind.inject("lucy", ["entity:apps:Mail"], now=t[0])
+    second, token = turn(token)
+    block = "\n".join(re.match(r"(?:> .*\n?)*", second.split("Since your last turn", 1)[1].split(":\n", 1)[1]).group(0).splitlines())
+    assert "(last turn 2 h ago)" in second and "Luke: the backup disk is nearly full" in block
+    assert "my own line" not in block and "Mail is running, seen 2 h ago: re-check before acting" in block
+    t[0] += 60
+    third, _ = turn(token)
+    assert "the backup disk is nearly full" not in third.split("Streams of", 1)[0] and "(last turn 1 min ago)" in third
+    mind.close()

@@ -605,6 +605,44 @@ chat:                         # the group chat (plan 44 T4b, plane/chat.py): the
     nothing: "nothing yet"
     said: "said to ${names}"
     held: "said to ${names}; it reaches them when they are free (F12 holds it)"
+ideas:                        # ideas on the fly (plan 44 T4c, knowledge/ideas.py): the librarian's mind loop turns new stream lines (a voice's or the owner's) and surprises into at most a few ideas, no model; hypotheses only
+  enabled: true               # off: no ideas (the rest of the mind loop runs as before)
+  window_seconds: 20          # lines heard within this coalesce into one run; a line after a quiet spell runs at once
+  per_window: 2               # most ideas one run makes
+  per_hour: 12                # most ideas in any hour (counted from the mind's idea nodes)
+  analogies: 3                # nearest docs and memories asked of the fast space for the heard lines
+  min_similar: 0.45           # least cosine for an analogy
+  breach_factor: 5            # a norm breach (a surprise): one reading changes more than this many times the job's usual rows per reading
+  breach_min_rows: 5          # ... and at least this many rows
+  context_hours: 6            # ideas this new go into a turn's Ideas section
+  context_max: 4              # most ideas in a turn's Ideas section
+  words:                      # repo only: what the ideas say (${...}: the values)
+    surprise: "💡 not what I expected: ${what}"
+    analogy: "💡 this links to ${what}"
+    bridge: "💡 ${what}"
+    next: "💡 likely next: ${what}"
+    because: "because: ${why}"
+    because_surprise: "surprise: ${why}"
+    because_heard: "${who} said: ${line}"
+    missed: "${voice}'s turn needed ${what}, which wasn't anticipated"
+    breach: "${job} changed ${count} rows in one reading (usually about ${usual})"
+context:                      # the turn hook's context beyond the mind's sections (plan 44 T4c)
+  since:                      # "Since your last turn" (two clocks, ToM 7): a per-voice cursor kept by the librarian, advanced when the pane's hook got the context
+    lines: 12                 # newest stream lines heard since the voice's last turn (the owner, the other voice, the librarian's ideas)
+    bytes: 1500               # most bytes of those lines (whole lines; older ones are counted, not shown)
+    top_events: 3             # busiest bus topics named after the event count
+    event_window: 20000       # newest events looked at for the count (an id range, so the read stays bounded)
+    facts: 8                  # working-set things whose age is shown
+    stale_factor: 3           # a fact older than this many of its job's normal reading intervals (norms) is marked re-check before acting
+    stale_seconds: 900        # ... or, for a job with no norm yet, older than this
+    words:                    # repo only (${...}: the values)
+      title: "Since your last turn (last turn ${ago} ago)"
+      earlier: "… ${n} earlier lines not shown (--thoughts has them)"
+      steer: "the owner steered you: ${verb} ${item}"
+      closed: "${who} closed the focus ${task}"
+      events: "${n} events; most: ${top}"
+      fact: "fact: ${what}, seen ${ago} ago"
+      stale: "fact: ${what}, seen ${ago} ago: re-check before acting"
 knowledge:                    # the knowledge library (design 26): limits on what its indexers read and run; the never-read list and the tool list are in code (knowledge/guard.py)
   max_file_kb: 1024           # files larger than this many KB are never read (listed only)
   tool_timeout: 30            # seconds at most for one indexer tool call (man, mandoc, mdfind, mdls, brew, git); a caller may ask for less
@@ -817,6 +855,8 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   context_pct_working: 40     # share for the working set (narrative lines, then compact statements)
   context_pct_monologue: 20   # share for the Streams tail (all three streams, lucy, luke and librarian, labelled)
   context_pct_anticipated: 10 # share for the anticipated tier (what the mind predicts the next turn needs; predictions, never facts)
+  context_pct_since: 15       # share for "Since your last turn" (plan 44 T4c; context.since.*)
+  context_pct_ideas: 5        # share for the librarian's Ideas (plan 44 T4c; ideas.*)
   focus_tail: 15              # newest entries of the open task's focus monologue in each turn
   monologue_tail: 12          # newest entries of all three streams in each turn, interleaved by time (in full; everyone listens)
   monologue_min_each: 3       # ...plus each speaker's own newest this many, so a quiet voice's recent lines are never crowded out (0 = none)

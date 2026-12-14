@@ -1219,6 +1219,17 @@
   "test",
   "test_hypotheses"
  ],
+  "lucy_ideas.py": [
+    "BY",
+    "HEARD_MAX",
+    "Ideas",
+    "LABEL_CHARS",
+    "made_since",
+    "mask",
+    "recent",
+    "setting",
+    "words"
+  ],
  "lucy_init.py": [
   "CHAIN_PREFIX",
   "CONSENT",

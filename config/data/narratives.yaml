@@ -434,6 +434,9 @@ sources:
   context.streams:           # the turn's Streams section: the tail of every stream
     prose: true
     say: "Streams of Lucy, Luke and the librarian"
+  context.ideas:             # plan 44 T4c: the turn's Ideas section: the librarian's ideas on the fly (hypotheses)
+    prose: true
+    say: "Ideas from the librarian (unconfirmed hypotheses)"
   bus.chat.agreed:          # plan 44 T4b: the group chat reached agreement {plan, by, author}
     prose: true
     say: ["agreed on ${plan}", "agreed on a plan"]

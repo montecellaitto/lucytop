@@ -215,6 +215,14 @@
 "lucytop.yaml:chat.per_day": {"type": "int", "min": 0, "max": 1000, "desc": "Voice lines in all owner threads per day (the group chat's daily cap)", "apply": "live"}
 "lucytop.yaml:chat.line_chars": {"type": "int", "min": 80, "max": 4000, "desc": "Longest owner line or relayed voice line in the group chat, in characters", "apply": "live"}
 "lucytop.yaml:chat.mark_seconds": {"type": "int", "min": 30, "max": 86400, "desc": "Seconds a delivery mark is honoured before a late-submitted delivery is written You? (unsure)", "apply": "live"}
+"lucytop.yaml:ideas.window_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds within which heard stream lines coalesce into one run of ideas", "apply": "live"}
+"lucytop.yaml:ideas.per_window": {"type": "int", "min": 0, "max": 10, "desc": "Most ideas one run makes", "apply": "live"}
+"lucytop.yaml:ideas.per_hour": {"type": "int", "min": 0, "max": 200, "desc": "Most ideas the librarian makes in any hour", "apply": "live"}
+"lucytop.yaml:ideas.min_similar": {"type": "float", "min": 0, "max": 1, "desc": "Least cosine for an analogy idea", "apply": "live"}
+"lucytop.yaml:context.since.lines": {"type": "int", "min": 0, "max": 100, "desc": "Newest stream lines heard since a voice's last turn shown in its context", "apply": "live"}
+"lucytop.yaml:context.since.bytes": {"type": "int", "min": 0, "max": 16384, "desc": "Most bytes of those lines (whole lines)", "apply": "live"}
+"lucytop.yaml:context.since.stale_factor": {"type": "float", "min": 1, "max": 100, "desc": "Normal reading intervals after which a working-set fact is marked re-check before acting", "apply": "live"}
+"lucytop.yaml:context.since.stale_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Seconds after which a fact with no norm is marked re-check before acting", "apply": "live"}
 "lucytop.yaml:plans.brief_chars": {"type": "int", "min": 100, "max": 10000, "desc": "Longest what/why of a handoff and text of a plan result, in characters", "apply": "live"}
 "lucytop.yaml:meta.draft_bytes": {"type": "int", "min": 1024, "max": 1048576, "desc": "Largest draft text Lucy may propose, in bytes", "apply": "live"}
 "lucytop.yaml:meta.max_open": {"type": "int", "min": 1, "max": 1000, "desc": "Most open drafts; propose() refuses more until some are applied or rejected", "apply": "live"}
@@ -477,6 +485,8 @@
 "lucytop.yaml:mind.context_pct_working": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the working set", "apply": "live"}
 "lucytop.yaml:mind.context_pct_monologue": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the voice's own stream", "apply": "live"}
 "lucytop.yaml:mind.context_pct_anticipated": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the anticipated tier (predictions, never facts)", "apply": "live"}
+"lucytop.yaml:mind.context_pct_since": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for Since your last turn", "apply": "live"}
+"lucytop.yaml:mind.context_pct_ideas": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the librarian's ideas", "apply": "live"}
 "lucytop.yaml:mind.degree_cap": {"type": "int", "min": 10, "max": 1000000, "desc": "Open soft links a node may have; more open edges than this makes it a hub", "apply": "live"}
 "lucytop.yaml:mind.hub_damping": {"type": "float", "min": 0, "max": 4, "desc": "Exponent of the hub damping (degree_cap / fan-out) when spreading; 0 = none", "apply": "live"}
 "lucytop.yaml:mind.branch_limit": {"type": "int", "min": 3, "max": 100000, "desc": "Strongest open edges each way read for a working-set line's pointers", "apply": "live"}
