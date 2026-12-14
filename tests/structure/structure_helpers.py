@@ -70,7 +70,7 @@ def security():
             "SECRET_RULES": [p.pattern for p, _ in secrets.SECRET_RULES],
             # the knowledge indexers' never-read list and fixed tools (argv built with placeholder arguments)
             "knowledge.guard": {"NEVER": list(guard.NEVER), "NAME_RULES": guard.NAME_RULES.pattern,
-                                "UNSAFE_REQUESTS": list(guard.UNSAFE_REQUESTS), "BENIGN_ESCAPES": guard.BENIGN_ESCAPES,
+                                "ROFF_REQUESTS": sorted(guard.ROFF_REQUESTS), "BENIGN_ESCAPES": guard.BENIGN_ESCAPES,
                                 "TOOLS": {"man_w": guard.TOOLS["man_w"]("PAGE"), "man": guard.TOOLS["man"]("PAGE"),
                                           "mandoc": guard.TOOLS["mandoc"]("/FILE"),
                                           "mdfind": {q: guard.TOOLS["mdfind"]("/ROOT", q) for q in sorted(guard.QUERIES)},
