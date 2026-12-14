@@ -19,6 +19,22 @@ Edit these files to change how LucyTop behaves. Changes apply the next time a pa
 | `prompts/*.md` | Every prompt sent to Claude, as Markdown with optional front matter (`description`, `meta`), including Lucy Claude's standing orders (`lucytop_claude.md`), Lucy Claude (Control)'s (`lucy_control_claude.md`, with `$runbook` and `$meta_prompter`) and the meta prompting method it follows (`meta_prompter.md`, `meta: true`) |
 | `lucy_runbook.md` | Lucy Claude's operating book: costs, keys and recipes. Loaded into its instructions at start; Lucy Claude adds recipes as it learns (`runbook_save`) |
 
+## Tunables moved out of code (plan 29 config sweep)
+
+Bounds that were constants in `src/lucytop/knowledge/*` and `llm/chains.py` are now settings in `lucytop.yaml` (with
+`schema.yaml` ranges, editable in Settings, read where they are used so an edit applies on the next use). Each default is
+the old constant, so behaviour is unchanged:
+
+- `knowledge.facts.*` (`knowledge/facts.py`): `hops` 6 (kind_of/part_of closure), `scan` 5000 (rows per source per query), `limit` 200 (statements per `facts()`), `max_keys` 20, `max_value` 200, `max_any` 20 (pattern bounds), `wait` 0.5 s (read-only opens), `refs` 500 and `ref_chars` 20000 (what the held provider reads), `visited` 2000 (terms per closure).
+- `knowledge.*` (recall, indexers, librarian, summaries): `request_bytes` 65536, `query_chars` 2000, `recall_kinds_max` 20, `recall_k_max` 100; `max_links` 32, `plist_depth` 12, `project_types` 12, `doc_suffixes`, `doc_languages`, `doc_depth` 4, `usage.history` (`~/.zsh_history`); `memory_candidates` 50, `memory_seconds` 5, `dream_seconds` 30, `stop_wait` 5, `focus_importance` 0.5, `focus_chunk_chars` 1500, `focus_chunks` 8; `summary_archive_below` 0.25, `summary_line_chars` 300, `summary_point_chars` 200, `summary_key_points` 8, `summary_related` 8; `read_wait` 1 s.
+- `knowledge.guard.extra_never_read` (default `[]`): more never-read paths in the built-in list's forms (`~/x`, `/x`, a name glob). It can only add: the built-in list (`knowledge/guard.py` `NEVER`, `NAME_RULES`), the data folder and the secret check are checked first and no setting removes them. The indexer folder lists (`app_dirs`, `doc_dirs`, `settings_dirs`, `settings_files`, `roots`, `exclude`, `lucytop_docs`) stay editable and are not in `DENIED`.
+- `memory.*`: `max_sources` 50, `max_statements` 20, `link_discount` 0.5, `field_chars` 200, `page` 500. `dream`: `seen_keep` 500.
+- `mind.*` (mind and monologue): `mind.note_statements` 10, `mind.default_conf` 0.5, `mind.busy_timeout_ms` 5000, `mind.prune_seconds` 60, `mind.task_chars` 120, `mind.statement_chars` 400, `mind.prompt_chars` 2000, `mind.focus_scan` 500, `mind.handoffs` 20, `mind.focus_close_scan` 5000, `mind.task_scan` 200, `mind.hook_busy_ms` 500.
+- `thought.grammar.*` (`knowledge/grammar.py`, re-read at most once a second): `max_records` 1000, `max_statements` 1000 (a narrate call visits at most 4x this many templates), `max_depth` 8, `max_term` 200, `max_text` 1000, `max_roles` 16, `max_fields` 40.
+- `chains.max_terms` 20, `chains.max_pattern` 200, `chains.similar_chars` 2000.
+
+Kept in code on purpose (security boundaries and fixed facts, not tunables): the never-read list and name rules, `ROFF_REQUESTS`, `BENIGN_ESCAPES`, the man-page `.so` include depth and the indexer tools' argv, environment and Spotlight queries (`knowledge/guard.py`); the model file size cap (`knowledge/embed.py`, part of the pinned-model check); the trusted sources `ACTORS` and the core relations (`knowledge/grammar.py`); the chain role grades `DIRECT` and the never-chained tools `NEVER` (`llm/chains.py`); numeric epsilons, SQLite batch sizes (the variable limit), I/O buffer sizes, file and topic names, and display cuts of log lines and titles.
+
 ## Personal overrides
 
 Change a setting or prompt for yourself without editing these files: `<data folder>/settings.yaml` (keyed by file, e.g. `{"lucytop.yaml": {collector: {floor_seconds: 120}}}`) and `<data folder>/prompts/<name>.md` (same `$placeholders` as the repo prompt; an older `<name>.yaml` is converted on first read and kept as `.yaml.migrated`). Overrides are values only, are checked against `schema.yaml`, are versioned and can be undone, and never change the files here. Lucy Claude can change a setting with the `setting` tool, and you approve each change.

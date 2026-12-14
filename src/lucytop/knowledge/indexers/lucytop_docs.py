@@ -99,6 +99,6 @@ def _state():
     if not path.is_file():
         return None
     try:
-        return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
+        return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=lucy_config.number("knowledge.read_wait", 1.0))
     except sqlite3.Error:
         return None

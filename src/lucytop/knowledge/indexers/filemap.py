@@ -470,7 +470,7 @@ class _Walk:
                 ext = os.path.splitext(rel[-1])[1][1:].lower()
                 if kind == "file" and ext and len(ext) <= 10 and not any(part.startswith(".") for part in rel):
                     types[ext] += 1
-            types = dict(sorted(types.items(), key=lambda kv: (-kv[1], kv[0]))[:COUNTED])
+            types = dict(sorted(types.items(), key=lambda kv: (-kv[1], kv[0]))[:lucy_config.number("knowledge.project_types", COUNTED)])
             mtime = self.db.execute("SELECT mtime FROM files WHERE path=?", (folder,)).fetchone()
             seen = self.db.execute("SELECT size, mtime FROM files WHERE path=?", (readme,)).fetchone() if readme else None
             version = hashlib.sha256(json.dumps([mtime and mtime[0], markers, readme, seen and list(seen), types,

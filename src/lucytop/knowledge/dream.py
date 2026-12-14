@@ -236,7 +236,7 @@ class Dreamer:
         if run is None:
             return None
         with db:
-            lucy_memory._set_meta(db, SEEN, (seen+[_key(group)])[-SEEN_KEEP:])
+            lucy_memory._set_meta(db, SEEN, (seen+[_key(group)])[-lucy_config.number("dream.seen_keep", SEEN_KEEP):])
         return f"queued {run} ({len(group)} memories)"
 
     def _group(self, db, seen):
@@ -311,7 +311,7 @@ class Dreamer:
                 break
             examined += 1
             self._split_after = r["id"]
-            seen = (seen+[key])[-SEEN_KEEP:]
+            seen = (seen+[key])[-lucy_config.number("dream.seen_keep", SEEN_KEEP):]
             known.add(key)
             if (groups := lucy_memory.splits(r["text"], self.embedder)):
                 found = (r, groups)
@@ -334,7 +334,7 @@ class Dreamer:
             while True:
                 rows = db.execute("SELECT id, text, form FROM memories WHERE status='active' AND COALESCE(pinned,0)=0 AND "
                                   "COALESCE(hard,0)=0 AND form!='index' AND length(text)>=? AND id>? ORDER BY id LIMIT ?",
-                                  (least, after, lucy_memory.PAGE)).fetchall()
+                                  (least, after, lucy_config.number("memory.page", lucy_memory.PAGE))).fetchall()
                 rows = [r for r in rows if upto is None or r["id"] <= upto]
                 if not rows:
                     break

@@ -1081,10 +1081,10 @@ def recall(query: str, kinds: str = "", k: int = 8) -> str:
     if not q:
         return "Error: query is required"
     names = [n.strip() for n in kinds.split(",") if n.strip()] if isinstance(kinds, str) else None
-    if names is None or len(names) > lucy_recall.KINDS_MAX or not all(KIND.fullmatch(n) for n in names):
+    if names is None or len(names) > lucy_recall.kinds_max() or not all(KIND.fullmatch(n) for n in names):
         return "Error: kinds is a comma-separated list of kind names"
-    if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= lucy_recall.K_MAX:
-        return f"Error: k must be 1-{lucy_recall.K_MAX}"
+    if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= lucy_recall.k_max():
+        return f"Error: k must be 1-{lucy_recall.k_max()}"
     voice = _voice()
 
     def work():

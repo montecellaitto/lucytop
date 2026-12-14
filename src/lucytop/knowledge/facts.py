@@ -26,16 +26,25 @@ import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.plane.store as lucy_store
 
 SOURCES = ("tools", "recipes", "docs", "mind", "memories")
-HOPS = 6           # kind_of / part_of closure (design 32 §5, design 33 §7.2)
-SCAN = 5000        # rows read per source per query
-LIMIT = 200        # statements find() returns at most
-MAX_KEYS = 20      # roles in a pattern
-MAX_VALUE = 200    # characters of a pattern value
-MAX_ANY = 20       # values in a pattern list ("any of")
-WAIT = 0.5         # seconds a read-only open waits on a busy store
-REFS = 500         # open Decisions, approved chains and open tasks held() reads, each
-REF_CHARS = 20000  # characters of each one it reads
-VISITED = 2000     # terms one closure visits at most
+# Defaults of the settings knowledge.facts.<name> (read where used, _n):
+HOPS = 6           # hops: kind_of / part_of closure (design 32 §5, design 33 §7.2)
+SCAN = 5000        # scan: rows read per source per query
+LIMIT = 200        # limit: statements find() returns at most
+MAX_KEYS = 20      # max_keys: roles in a pattern
+MAX_VALUE = 200    # max_value: characters of a pattern value
+MAX_ANY = 20       # max_any: values in a pattern list ("any of")
+WAIT = 0.5         # wait: seconds a read-only open waits on a busy store
+REFS = 500         # refs: open Decisions, approved chains and open tasks held() reads, each
+REF_CHARS = 20000  # ref_chars: characters of each one it reads
+VISITED = 2000     # visited: terms one closure visits at most
+_DEFAULTS = {"hops": HOPS, "scan": SCAN, "limit": LIMIT, "max_keys": MAX_KEYS, "max_value": MAX_VALUE, "max_any": MAX_ANY,
+             "wait": WAIT, "refs": REFS, "ref_chars": REF_CHARS, "visited": VISITED}
+
+
+def _n(name):
+    return lucy_config.number(f"knowledge.facts.{name}", _DEFAULTS[name])
+
+
 _KEY = re.compile(r"[A-Za-z_]\w{0,39}")
 
 
@@ -52,8 +61,8 @@ def mask(text):
 def _value(v):
     if isinstance(v, str):
         v = v.strip()
-        if not v or len(v) > MAX_VALUE:
-            raise ValueError(f"a pattern value is 1-{MAX_VALUE} characters")
+        if not v or len(v) > _n("max_value"):
+            raise ValueError(f"a pattern value is 1-{_n('max_value')} characters")
         return {"true": True, "false": False}.get(v.casefold(), v)
     if isinstance(v, bool) or v is None or isinstance(v, (int, float)):
         return v
@@ -75,15 +84,15 @@ def pattern(text) -> dict:
             if not m:
                 raise ValueError(f"not a role: {part.strip()[:40]!r}") from None
             got[m.group(1)] = m.group(2)
-    if not isinstance(got, dict) or not got or len(got) > MAX_KEYS:
-        raise ValueError(f"a pattern names 1-{MAX_KEYS} roles")
+    if not isinstance(got, dict) or not got or len(got) > _n("max_keys"):
+        raise ValueError(f"a pattern names 1-{_n('max_keys')} roles")
     out = {}
     for key, v in got.items():
         if not isinstance(key, str) or not _KEY.fullmatch(key):
             raise ValueError(f"not a role name: {str(key)[:40]!r}")
         if isinstance(v, list):
-            if not v or len(v) > MAX_ANY:
-                raise ValueError(f"a list of 1-{MAX_ANY} values")
+            if not v or len(v) > _n("max_any"):
+                raise ValueError(f"a list of 1-{_n('max_any')} values")
             out[key] = [_value(x) for x in v]
         else:
             out[key] = _value(v)
@@ -103,8 +112,8 @@ def _open(path):
     if not path.is_file() or path.is_symlink():
         return None
     try:
-        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=WAIT, check_same_thread=False)
-        db.execute(f"PRAGMA busy_timeout={int(WAIT*1000)}")
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=_n("wait"), check_same_thread=False)
+        db.execute(f"PRAGMA busy_timeout={int(_n('wait')*1000)}")
         return db
     except sqlite3.Error:
         return None
@@ -142,7 +151,7 @@ def recipe_statements(state=None):
             out += lucy_grammar.recipe_statements(name, r.get("sources") or [], "context")
     if state is not None:
         import lucytop.llm.chains as lucy_chains
-        for (text,) in _rows(state, "SELECT text FROM documents WHERE kind='chain' ORDER BY ref LIMIT ?", (REFS,)):
+        for (text,) in _rows(state, "SELECT text FROM documents WHERE kind='chain' ORDER BY ref LIMIT ?", (_n("refs"),)):
             try:
                 c = lucy_chains.load(text)
             except ValueError:
@@ -153,19 +162,19 @@ def recipe_statements(state=None):
     except OSError:
         book = ""
     names = tuple(_catalog())
-    for part in re.split(r"(?m)^(?=### )", book)[1:REFS+1]:
+    for part in re.split(r"(?m)^(?=### )", book)[1:_n("refs")+1]:
         title, _, body = part[4:].partition("\n")
         out += lucy_grammar.recipe_statements(title.strip(), body, "runbook", tools=names)
     return out
 
 
 def _docs(db):
-    for (meta,) in _rows(db, "SELECT meta FROM docs WHERE meta LIKE '%\"statements\"%' LIMIT ?", (SCAN,)):
+    for (meta,) in _rows(db, "SELECT meta FROM docs WHERE meta LIKE '%\"statements\"%' LIMIT ?", (_n("scan"),)):
         try:
             lines = (json.loads(meta) or {}).get("statements") or []
         except (ValueError, AttributeError):
             continue
-        for line in lines[:lucy_grammar.MAX_STATEMENTS]:
+        for line in lines[:lucy_grammar.limit_of("statements")]:
             st = lucy_grammar.parse(line)
             if st.formal():
                 yield st, None, False
@@ -182,7 +191,7 @@ def _mind(db, rel=None, subj=None, of=None):
         args += [subj, subj]
     if of is not None:
         sql, args = sql+" AND e.roles LIKE ?", args+[f"%of: {of}%"]
-    for src, dst, roles, status, valid_to in _rows(db, sql+" ORDER BY e.rowid DESC LIMIT ?", args+[SCAN]):
+    for src, dst, roles, status, valid_to in _rows(db, sql+" ORDER BY e.rowid DESC LIMIT ?", args+[_n("scan")]):
         st = lucy_grammar.parse(roles)
         if st.formal():
             st.status = status or st.status
@@ -190,25 +199,25 @@ def _mind(db, rel=None, subj=None, of=None):
 
 
 def _memories(db):
-    for (roles,) in _rows(db, "SELECT roles FROM memory_links WHERE roles IS NOT NULL ORDER BY rowid DESC LIMIT ?", (SCAN,)):
+    for (roles,) in _rows(db, "SELECT roles FROM memory_links WHERE roles IS NOT NULL ORDER BY rowid DESC LIMIT ?", (_n("scan"),)):
         st = lucy_grammar.parse(roles)
         if st.formal():
             yield st, None, False
     for (hints,) in _rows(db, "SELECT hints FROM memories WHERE status='active' AND hints LIKE '%\"statements\"%' "
-                              "ORDER BY rowid DESC LIMIT ?", (SCAN,)):
+                              "ORDER BY rowid DESC LIMIT ?", (_n("scan"),)):
         try:
             lines = (json.loads(hints) or {}).get("statements") or []
         except (ValueError, AttributeError):
             continue
-        for line in lines[:lucy_grammar.MAX_STATEMENTS]:
+        for line in lines[:lucy_grammar.limit_of("statements")]:
             st = lucy_grammar.parse(line)
             if st.formal():
                 yield st, None, False
 
 
 def find(pat, sources=SOURCES, limit=50) -> list:
-    """The statements matching a role pattern (grammar.match) from the named sources, masked, at most limit (LIMIT)."""
-    limit, out, seen = max(1, min(int(limit), LIMIT)), [], set()
+    """The statements matching a role pattern (grammar.match) from the named sources, masked, at most limit (knowledge.facts.limit)."""
+    limit, out, seen = max(1, min(int(limit), _n("limit"))), [], set()
     paths, dbs = _paths(), {}
     try:
         for source in sources:
@@ -302,7 +311,7 @@ class Facts:
                 st, term = via[term]
                 out.append(st)
             return out[::-1]
-        for _ in range(HOPS):
+        for _ in range(_n("hops")):
             step = set()
             for term in frontier:
                 found = [(st, ids, closed, st.obj) for st, ids, closed in self._about(rel, term)]
@@ -315,7 +324,7 @@ class Facts:
                         self.used += path(st, _cf(term))
                         return True
                     for nxt in ({obj} | ({ids[1]} if ids else set())):
-                        if nxt and _cf(nxt) not in via and len(via) < VISITED:
+                        if nxt and _cf(nxt) not in via and len(via) < _n("visited"):
                             via[_cf(nxt)] = (st, _cf(term))
                             step.add(nxt)
             if not step:
@@ -384,12 +393,12 @@ def _references(state):
     marks = lambda n: ",".join("?"*n)
     texts = [f"{t} {p}" for t, p in state.execute(
         f"SELECT title, payload FROM actions WHERE state IN ({marks(len(lucy_actions.OPEN))}) ORDER BY id DESC LIMIT ?",
-        (*lucy_actions.OPEN, REFS))]
-    texts += [t for (t,) in state.execute("SELECT text FROM documents WHERE kind='chain' ORDER BY at DESC LIMIT ?", (REFS,))]
+        (*lucy_actions.OPEN, _n("refs")))]
+    texts += [t for (t,) in state.execute("SELECT text FROM documents WHERE kind='chain' ORDER BY at DESC LIMIT ?", (_n("refs"),))]
     texts += [f"{n} {i}" for n, i in state.execute(
         f"SELECT name, input FROM tasks WHERE state IN ({marks(len(lucy_tasks.OPEN))}) ORDER BY created DESC LIMIT ?",
-        (*lucy_tasks.OPEN, REFS))]
-    return [_cf(t)[:REF_CHARS] for t in texts if t]
+        (*lucy_tasks.OPEN, _n("refs")))]
+    return [_cf(t)[:_n("ref_chars")] for t in texts if t]
 
 
 def held(mind) -> set:

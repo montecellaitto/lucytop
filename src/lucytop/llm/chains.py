@@ -48,8 +48,8 @@ GRAMMAR = ("kind_of", "has", "part_of", "possession", "about", "any", "all", "co
 GRAMMAR_OPS = ("kind_of", "part_of", "has", "about")
 QUANTIFIERS = ("any", "all")
 POSS = re.compile(r"'s\s+([A-Za-z_][A-Za-z0-9_]*)")
-MAX_TERMS = 20
-MAX_PATTERN = 200
+MAX_TERMS = 20      # default of chains.max_terms
+MAX_PATTERN = 200   # default of chains.max_pattern
 STATUSES = ("done", "stopped", "waiting", "rejected", "failed", "paused", "cancelled")
 HANDED = "handed to the owner (commands are never run by LucyTop)"
 NUMBER = re.compile(r"\s*-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s*")
@@ -251,8 +251,9 @@ class _Parser:
 
     def term(self):
         self.terms += 1
-        if self.terms > MAX_TERMS:
-            raise ValueError(f"more than {MAX_TERMS} terms")
+        most = lucy_config.number("chains.max_terms", MAX_TERMS)
+        if self.terms > most:
+            raise ValueError(f"more than {most} terms")
 
     def compare(self):
         left = self.operand()
@@ -296,8 +297,8 @@ class _Parser:
 
 
 def _pattern(p):
-    if len(p) > MAX_PATTERN:
-        raise ValueError(f"matches: pattern longer than {MAX_PATTERN} characters")
+    if len(p) > lucy_config.number("chains.max_pattern", MAX_PATTERN):
+        raise ValueError(f"matches: pattern longer than {lucy_config.number('chains.max_pattern', MAX_PATTERN)} characters")
     try:
         re.compile(p)
     except re.error as exc:
@@ -391,9 +392,9 @@ def _in(item, box):
 
 def _like_parts(pattern):
     """A LIKE pattern as its %-separated segments: (regex of literals and '.' from _, width). No quantifier, so no
-    backtracking. Longer than MAX_PATTERN characters is refused."""
-    if len(pattern) > MAX_PATTERN:
-        raise ValueError(f"like: pattern longer than {MAX_PATTERN} characters")
+    backtracking. Longer than chains.max_pattern characters is refused."""
+    if len(pattern) > lucy_config.number("chains.max_pattern", MAX_PATTERN):
+        raise ValueError(f"like: pattern longer than {lucy_config.number('chains.max_pattern', MAX_PATTERN)} characters")
     return [(re.compile("".join("." if c == "_" else re.escape(c) for c in seg), re.S), len(seg))
             for seg in pattern.lower().split("%")]
 
@@ -417,11 +418,11 @@ def _like(text, pattern):
     return True
 
 
-SIMILAR_CHARS = 2000   # similar compares at most this many characters of each side (difflib is quadratic)
+SIMILAR_CHARS = 2000   # default of chains.similar_chars: similar compares at most this many characters of each side (difflib is quadratic)
 
 
 def _norm(v):
-    return " ".join(_text(v).lower().split())[:SIMILAR_CHARS]
+    return " ".join(_text(v).lower().split())[:lucy_config.number("chains.similar_chars", SIMILAR_CHARS)]
 
 
 MATCHER = "import json,re,sys;p,t=json.load(sys.stdin);sys.stdout.write('1' if re.search(p,t) else '0')"

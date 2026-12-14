@@ -328,7 +328,7 @@ class Librarian:
         since = float(lucy_library.meta(kdb, "memory.candidates_at") or 0)
         rows = kdb.execute("SELECT c.doc, c.kind, c.text, c.at, d.ref, v.vec FROM chunks c JOIN docs d ON d.id=c.doc JOIN vecs v "
                            "ON v.hash=c.hash AND v.model=? WHERE c.hard=0 AND c.archived=0 AND c.seq=0 AND c.at>? "
-                           "ORDER BY c.at LIMIT ?", (self.embedder.model, since, CANDIDATES)).fetchall()
+                           "ORDER BY c.at LIMIT ?", (self.embedder.model, since, lucy_config.number("knowledge.memory_candidates", CANDIDATES))).fetchall()
         for doc, kind, text, at, ref, vec in rows:
             item = {"id": doc, "kind": kind, "text": text, "vec": np.frombuffer(vec, dtype=np.float32), "hard": False,
                     "at": at, "ref": ref}
@@ -355,10 +355,12 @@ class Librarian:
         stored = 0
         for item in closed:
             text = item["text"]
-            chunks = [text[i:i+FOCUS_CHUNK] for i in range(0, min(len(text), FOCUS_CHUNK*FOCUS_CHUNKS), FOCUS_CHUNK)]
+            size = lucy_config.number("knowledge.focus_chunk_chars", FOCUS_CHUNK)
+            most = lucy_config.number("knowledge.focus_chunks", FOCUS_CHUNKS)
+            chunks = [text[i:i+size] for i in range(0, min(len(text), size*most), size)]
             doc = {"id": f"focus:{item['voice']}:{item['task']}", "kind": "focus", "source": "monologue", "hard": False,
                    "ref": f"journal {item['last']}", "title": f"{item['voice']} focus: {item['task']}", "at": self.clock(),
-                   "importance": 0.5, "meta": {"voice": item["voice"], "task": item["task"], "closed": item["closed"]}}
+                   "importance": lucy_config.number("knowledge.focus_importance", 0.5), "meta": {"voice": item["voice"], "task": item["task"], "closed": item["closed"]}}
             try:
                 hashes = lucy_library.upsert_doc(kdb, doc, chunks, model)
             except ValueError:
@@ -525,7 +527,7 @@ class Librarian:
                         self.summary_done(kdb, self.finished.pop(0))
                     except Exception as exc:
                         self.report("file summary", exc)
-                if not queue and time.monotonic()-last_memory >= MEMORY_SECONDS:
+                if not queue and time.monotonic()-last_memory >= lucy_config.number("knowledge.memory_seconds", MEMORY_SECONDS):
                     last_memory = time.monotonic()
                     try:
                         self.focus(kdb)
@@ -535,7 +537,7 @@ class Librarian:
                         self.memories(kdb)
                     except Exception as exc:
                         self.report("memories", exc)
-                if not queue and self.first_done.is_set() and time.monotonic()-last_dream >= DREAM_SECONDS and not self.paused():
+                if not queue and self.first_done.is_set() and time.monotonic()-last_dream >= lucy_config.number("knowledge.dream_seconds", DREAM_SECONDS) and not self.paused():
                     last_dream = time.monotonic()
                     try:
                         self.dream(kdb, halt)
@@ -570,7 +572,7 @@ class Librarian:
         finally:
             mind_stop.set()
             if mind is not None:
-                mind.join(5)
+                mind.join(lucy_config.number("knowledge.stop_wait", 5))
             if server is not None:
                 server.stop()
             if follower is not None:
@@ -581,7 +583,7 @@ class Librarian:
                 pass
             kdb.close()
             gone.set()
-            keeper.join(5)
+            keeper.join(lucy_config.number("knowledge.stop_wait", 5))
             if self._db is not None:
                 self._db.close()
                 self._db = None

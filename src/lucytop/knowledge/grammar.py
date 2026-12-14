@@ -23,6 +23,7 @@ import functools
 import itertools
 import json
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -37,10 +38,24 @@ CLAUSES = ("because", "if", "so_that", "although", "after", "before")   # `when`
 ACTORS = ("collector", "index", "owner")   # the only evidence a statement may act on or be confirmed by (design 32 §6)
 NARRATIVES = "config/data/narratives.yaml"
 
-# Safety bounds (not tunables): a narrator never returns more than this, however large the result it reads.
+# Safety bounds: a narrator never returns more than these, however large the result it reads. The defaults; each is
+# the setting thought.grammar.max_<name> (limit_of). A narrate call visits at most 4 x max_statements templates.
 MAX_RECORDS, MAX_STATEMENTS, MAX_DEPTH = 1000, 1000, 8
 MAX_WORK = MAX_STATEMENTS*4   # template visits per narrate call (array items expanded, statements tried)
 MAX_TERM, MAX_TEXT, MAX_ROLES, MAX_FIELDS = 200, 1000, 16, 40
+_DEFAULTS = {"records": MAX_RECORDS, "statements": MAX_STATEMENTS, "depth": MAX_DEPTH, "term": MAX_TERM, "text": MAX_TEXT,
+             "roles": MAX_ROLES, "fields": MAX_FIELDS}
+
+
+_LIMITS = [0.0, {}]   # [when read, {name: value}]: re-read at most once a second (parse runs per line)
+
+
+def limit_of(name):
+    """thought.grammar.max_<name>, else its default above (re-read at most once a second, as settings apply)."""
+    now = time.monotonic()
+    if now-_LIMITS[0] > 1.0:
+        _LIMITS[:] = [now, {k: lucy_config.number(f"thought.grammar.max_{k}", v) for k, v in _DEFAULTS.items()}]
+    return _LIMITS[1][name]
 
 _ROLE_FIELDS = (("of", "of"), ("for", "for_"), ("from", "from_"), ("in", "in_"))
 _ALIASES = {"for_": "for", "from_": "from", "in_": "in", "not_": "not"}
@@ -98,7 +113,7 @@ def is_core(st):
 
 def parse(line):
     """A Statement from one line. Never fails: a line not in the compact form is a text-only statement."""
-    text = _cap(_flat("" if line is None else str(line)), MAX_TEXT)
+    text = _cap(_flat("" if line is None else str(line)), limit_of("text"))
     try:
         st = _compact(text)
     except (ValueError, TypeError):
@@ -229,7 +244,7 @@ def narrate(what, mapping=None):
         tail = [what.status] if what.status else []
         tail += [f"confidence {what.conf:g}"] if what.conf is not None else []
         tail += [f"from {what.from_}"] if what.from_ else []
-        return _cap(_sentence(what) + (f" ({', '.join(tail)})" if tail else "") + ".", MAX_TEXT)
+        return _cap(_sentence(what) + (f" ({', '.join(tail)})" if tail else "") + ".", limit_of("text"))
     if isinstance(what, str):
         return narrate(parse(what))
     return narrate_records(what, mapping)
@@ -315,15 +330,15 @@ def _value_text(value):
     if isinstance(value, bool):
         text = "true" if value else "false"
     elif isinstance(value, (list, tuple)):
-        text = ", ".join(_value_text(v) if not isinstance(v, (dict, list, tuple)) else json.dumps(v, default=str)[:MAX_TERM]
-                         for v in itertools.islice(value, MAX_FIELDS))
+        text = ", ".join(_value_text(v) if not isinstance(v, (dict, list, tuple)) else json.dumps(v, default=str)[:limit_of("term")]
+                         for v in itertools.islice(value, limit_of("fields")))
     elif isinstance(value, dict):
-        text = json.dumps(value, default=str)[:MAX_TERM*4]
+        text = json.dumps(value, default=str)[:limit_of("term")*4]
     else:
-        text = str(value)[:MAX_TERM*4]
+        text = str(value)[:limit_of("term")*4]
     text = _flat(text).replace("{", "(").replace("}", ")")
     text = re.sub(r",(\s*[A-Za-z_]\w*\s*:)", r";\1", text)   # a value can't start a new role
-    return _cap(_mask(text), MAX_TERM)
+    return _cap(_mask(text), limit_of("term"))
 
 
 def _segments(path):
@@ -342,7 +357,7 @@ def _walk(base, rest):
 
 
 def _resolve(path, record, env):
-    if len(_segments(path)) > MAX_DEPTH:
+    if len(_segments(path)) > limit_of("depth"):
         return None
     bound = max((p for p in env if path == p or path.startswith(p+".")), key=len, default=None)
     if bound is None:
@@ -386,7 +401,7 @@ def _fill(term, record, env, context_ok):
             return ""
         return _value_text(value)
     out = _PLACEHOLDER.sub(one, term)
-    return None if missing else _cap(out, MAX_TERM)
+    return None if missing else _cap(out, limit_of("term"))
 
 
 def _identifier(text):
@@ -394,7 +409,7 @@ def _identifier(text):
 
 
 def _expand(template, record, env, depth, out, work):
-    if len(out) >= MAX_STATEMENTS or work[0] <= 0:
+    if len(out) >= limit_of("statements") or work[0] <= 0:
         return
     work[0] -= 1
     terms = [template.subj, template.rel, template.obj, template.of, template.for_, template.from_, template.in_,
@@ -402,13 +417,13 @@ def _expand(template, record, env, depth, out, work):
     paths = [p for t in terms if t for p in _PLACEHOLDER.findall(t)]
     prefix = _unbound(paths, env)
     if prefix is not None:
-        if depth >= MAX_DEPTH:
+        if depth >= limit_of("depth"):
             return
         items = _resolve(prefix[:-2], record, env)
         items = [] if items is None else items if isinstance(items, (list, tuple)) else [items]
-        for item in itertools.islice(items, MAX_STATEMENTS):
+        for item in itertools.islice(items, limit_of("statements")):
             _expand(template, record, {**env, prefix: item}, depth+1, out, work)
-            if len(out) >= MAX_STATEMENTS or work[0] <= 0:
+            if len(out) >= limit_of("statements") or work[0] <= 0:
                 return
         return
     subj, rel = _fill(template.subj, record, env, True), _fill(template.rel, record, env, False)
@@ -419,23 +434,23 @@ def _expand(template, record, env, depth, out, work):
     roles = {name: _fill(getattr(template, name), record, env, False) if getattr(template, name) else None
              for name in ("of", "for_", "from_", "in_", "when")}
     extra = {}
-    for key, value in itertools.islice(template.extra.items(), MAX_ROLES):
+    for key, value in itertools.islice(template.extra.items(), limit_of("roles")):
         value = _fill(value, record, env, False)
         if value:
             extra[key] = value
     st = dataclasses.replace(template, subj=subj, rel=rel, obj=obj, extra=extra, **roles)
-    st.text = _cap(_mask(narrate(st)), MAX_TEXT)
+    st.text = _cap(_mask(narrate(st)), limit_of("text"))
     out.append(st)
 
 
 def _pairs(value, prefix, depth, out):
-    if len(out) >= MAX_FIELDS:
+    if len(out) >= limit_of("fields"):
         return
-    if isinstance(value, Mapping) and depth < MAX_DEPTH:
-        for key, item in itertools.islice(value.items(), MAX_FIELDS):
+    if isinstance(value, Mapping) and depth < limit_of("depth"):
+        for key, item in itertools.islice(value.items(), limit_of("fields")):
             _pairs(item, f"{prefix}.{key}" if prefix else str(key), depth+1, out)
-    elif isinstance(value, (list, tuple)) and depth < MAX_DEPTH and any(isinstance(v, (Mapping, list, tuple)) for v in value):
-        for i, item in enumerate(itertools.islice(value, MAX_FIELDS)):
+    elif isinstance(value, (list, tuple)) and depth < limit_of("depth") and any(isinstance(v, (Mapping, list, tuple)) for v in value):
+        for i, item in enumerate(itertools.islice(value, limit_of("fields"))):
             _pairs(item, f"{prefix}.{i}" if prefix else str(i), depth+1, out)
     elif value is not None and value != "":
         out.append(f"{prefix} is {_value_text(value)}" if prefix else _value_text(value))
@@ -448,10 +463,10 @@ def plain(record):
         _pairs(record, "", 0, parts)
         text = ", ".join(parts)
     elif isinstance(record, (list, tuple)):
-        text = store.FIELD_SEP.join(_value_text(v) for v in itertools.islice(record, MAX_FIELDS) if v is not None)
+        text = store.FIELD_SEP.join(_value_text(v) for v in itertools.islice(record, limit_of("fields")) if v is not None)
     else:
         text = _value_text(record)
-    return Statement(text=_cap(_mask(text+"." if text else ""), MAX_TEXT))
+    return Statement(text=_cap(_mask(text+"." if text else ""), limit_of("text")))
 
 
 def templates(entry):
@@ -467,13 +482,13 @@ def _graph(records, spec, source):
     out = []
     def props(found, skip):
         return {k: _value_text(v) for k, v in itertools.islice(((k, v) for k, v in (found or {}).items()
-                                                                 if k != skip and v not in (None, "")), MAX_ROLES)}
+                                                                 if k != skip and v not in (None, "")), limit_of("roles"))}
     for result in records:
         result = result.get("graph", result) if isinstance(result, Mapping) else {}
         if not isinstance(result, Mapping):
             continue
         names = {}
-        for node in itertools.islice(result.get("nodes") or [], MAX_RECORDS):
+        for node in itertools.islice(result.get("nodes") or [], limit_of("records")):
             found = node.get("properties") or {}
             key = name_key or "name"
             name = found.get(key) if found.get(key) not in (None, "") else node.get("id")
@@ -481,7 +496,7 @@ def _graph(records, spec, source):
             for label in node.get("labels") or []:
                 out.append(Statement(text="", subj=names[node.get("id")], rel="is_a", obj=_value_text(label).casefold(),
                                      from_=source, extra=props(found, key)))
-        for edge in itertools.islice(result.get("relationships") or [], MAX_RECORDS):
+        for edge in itertools.islice(result.get("relationships") or [], limit_of("records")):
             start = edge.get("startNode", edge.get("start"))
             end = edge.get("endNode", edge.get("end"))
             rel = _identifier(str(edge.get("type") or ""))
@@ -489,9 +504,9 @@ def _graph(records, spec, source):
                 out.append(Statement(text="", subj=names.get(start, _value_text(start)), rel=rel,
                                      obj=names.get(end, _value_text(end)), from_=source,
                                      extra=props(edge.get("properties"), None)))
-    out = out[:MAX_STATEMENTS]
+    out = out[:limit_of("statements")]
     for st in out:
-        st.text = _cap(_mask(narrate(st)), MAX_TEXT)
+        st.text = _cap(_mask(narrate(st)), limit_of("text"))
     return out
 
 
@@ -501,13 +516,13 @@ def narrate_records(records, mapping):
     relationships. Without a mapping, or for a record no template says anything about, one plain sentence each."""
     if records is None:
         return []
-    records = [records] if isinstance(records, Mapping) else list(itertools.islice(records, MAX_RECORDS))
+    records = [records] if isinstance(records, Mapping) else list(itertools.islice(records, limit_of("records")))
     if isinstance(mapping, Mapping) and mapping.get("graph"):
         return _graph(records, mapping["graph"], mapping.get("from"))
     parsed = [parse(t) for t in templates(mapping)]
-    out, work = [], [MAX_WORK]   # one budget for the whole call; past it, records read as plain sentences
+    out, work = [], [limit_of("statements")*4]   # one budget for the whole call; past it, records read as plain sentences
     for record in records:
-        if len(out) >= MAX_STATEMENTS:
+        if len(out) >= limit_of("statements"):
             break
         before = len(out)
         for template in parsed:
@@ -516,10 +531,10 @@ def narrate_records(records, mapping):
             else:   # a prose template: its paths filled into the text only
                 text = _fill(template.text, record, {}, False) if isinstance(record, Mapping) else None
                 if text:
-                    out.append(Statement(text=_cap(text, MAX_TEXT)))
+                    out.append(Statement(text=_cap(text, limit_of("text"))))
         if len(out) == before:
             out.append(plain(record))
-    return [st for st in out if st.text][:MAX_STATEMENTS]   # a record with nothing to say gives no statement (never an empty one)
+    return [st for st in out if st.text][:limit_of("statements")]   # a record with nothing to say gives no statement (never an empty one)
 
 
 def narrate_rows(rows, mapping, context=None):
@@ -528,7 +543,7 @@ def narrate_rows(rows, mapping, context=None):
     row; an unmapped row reads as one plain sentence."""
     columns = mapping.get("columns") if isinstance(mapping, Mapping) else None
     records = []
-    for row in itertools.islice(rows or [], MAX_RECORDS):
+    for row in itertools.islice(rows or [], limit_of("records")):
         if hasattr(row, "keys"):
             row = {k: row[k] for k in row.keys()}
         elif isinstance(row, (list, tuple)) and columns:
@@ -552,7 +567,7 @@ def tool_statements(catalog):
     describe: the grade stays the authority, and none of them may act (`from: catalog`)."""
     import inspect
     out = []
-    for name, tool in itertools.islice((catalog or {}).items(), MAX_STATEMENTS):
+    for name, tool in itertools.islice((catalog or {}).items(), limit_of("statements")):
         name = _identifier(str(name))
         if not name:
             continue
@@ -564,15 +579,15 @@ def tool_statements(catalog):
             params = list(inspect.signature(tool.fn).parameters.values())
         except (TypeError, ValueError):
             params = []
-        for param in params[:MAX_ROLES]:
+        for param in params[:limit_of("roles")]:
             if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
                 continue
             default = None if param.default is param.empty else _value_text(param.default)
             out.append(Statement(text="", subj=name, rel="needs", obj=_value_text(param.name), from_="catalog",
                                  status="fact", extra={"default": default} if default else {}))
-    out = out[:MAX_STATEMENTS]
+    out = out[:limit_of("statements")]
     for st in out:
-        st.text = _cap(_mask(narrate(st)), MAX_TEXT)
+        st.text = _cap(_mask(narrate(st)), limit_of("text"))
     return out
 
 
@@ -581,7 +596,7 @@ def _recipe_steps(steps, name, at, out):
     following the one before it in the same block."""
     prev = None
     for i, step in enumerate(steps if isinstance(steps, list) else []):
-        if len(out) >= MAX_STATEMENTS or not isinstance(step, dict):
+        if len(out) >= limit_of("statements") or not isinstance(step, dict):
             return
         here = f"{at}.{i+1}" if at else str(i+1)
         subj, src = f"step {here}", f"recipe:{name}"
@@ -617,9 +632,9 @@ def recipe_statements(name, steps, kind, tools=()):
     src = f"recipe:{subj}"
     out = [Statement(text="", subj=subj, rel="is_a", obj="recipe", from_=src, status="fact", extra={"kind": _value_text(kind)})]
     if kind == "context":
-        for entry in itertools.islice(steps or [], MAX_STATEMENTS-1):
+        for entry in itertools.islice(steps or [], limit_of("statements")-1):
             if isinstance(entry, dict) and entry.get("source"):
-                extra = {_identifier(str(k)): _value_text(v) for k, v in itertools.islice(entry.items(), MAX_ROLES)
+                extra = {_identifier(str(k)): _value_text(v) for k, v in itertools.islice(entry.items(), limit_of("roles"))
                          if k != "source" and _identifier(str(k))}
                 out.append(Statement(text="", subj=subj, rel="has", obj=f"source {_value_text(entry['source'])}",
                                      from_=src, status="fact", extra=extra))
@@ -628,11 +643,11 @@ def recipe_statements(name, steps, kind, tools=()):
     elif kind == "runbook":
         text = str(steps or "")
         found = sorted((m.start(), t) for t in tools for m in [re.search(rf"(?<![\w]){re.escape(str(t))}(?![\w])", text)] if m)
-        for _, tool in found[:MAX_STATEMENTS-1]:
+        for _, tool in found[:limit_of("statements")-1]:
             out.append(Statement(text="", subj=subj, rel="uses", obj=_value_text(tool), from_=src, status="fact"))
-    out = out[:MAX_STATEMENTS]
+    out = out[:limit_of("statements")]
     for st in out:
-        st.text = _cap(_mask(narrate(st)), MAX_TEXT)
+        st.text = _cap(_mask(narrate(st)), limit_of("text"))
     return out
 
 
@@ -670,6 +685,6 @@ def md_statements(text, source, learned=None):
         st.from_, st.status = voice or source, "hypothesis"
         st.text = narrate(st)
         out.append(st)
-        if len(out) >= MAX_STATEMENTS:
+        if len(out) >= limit_of("statements"):
             break
     return out

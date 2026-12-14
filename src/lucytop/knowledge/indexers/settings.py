@@ -10,6 +10,7 @@ import itertools
 import os
 from pathlib import Path
 
+import lucytop.core.config as lucy_config
 import lucytop.knowledge.guard as lucy_guard
 from lucytop.knowledge.indexers.base import folders, pack, parse_plist, stat, version, walk
 
@@ -20,13 +21,13 @@ def flatten(value, prefix="", out=None, level=0):
     """`key.path = value` lines of a parsed plist."""
     out = [] if out is None else out
     if isinstance(value, dict):
-        if level >= DEPTH:
+        if level >= lucy_config.number("knowledge.plist_depth", DEPTH):
             out.append(f"{prefix} = <{len(value)} keys>")
             return out
         for key in sorted(value, key=str):
             flatten(value[key], f"{prefix}.{key}" if prefix else str(key), out, level+1)
     elif isinstance(value, (list, tuple)):
-        if level >= DEPTH:
+        if level >= lucy_config.number("knowledge.plist_depth", DEPTH):
             out.append(f"{prefix} = <{len(value)} items>")
             return out
         for i, item in enumerate(value):

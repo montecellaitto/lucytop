@@ -347,13 +347,32 @@ def reset():
 load.cache_clear = reset
 
 
-def get(path):
+_REQUIRED = object()
+
+
+def get(path, default=_REQUIRED):
+    """The value at a dotted path of lucytop.yaml (personal overrides applied); KeyError when it is missing, unless a
+    default is given (the value code used before the setting existed, so behaviour is unchanged without it)."""
     node = config()
     for part in path.split("."):
         if not isinstance(node, dict) or part not in node:
+            if default is not _REQUIRED:
+                return default
             raise KeyError(f"{MAIN}: {path}")
         node = node[part]
     return node
+
+
+def number(path, default):
+    """get(path, default) as the default's type (int or float): a tunable read where it is used."""
+    try:
+        value = get(path)
+    except KeyError:
+        return default
+    try:
+        return type(default)(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def claude_cli():

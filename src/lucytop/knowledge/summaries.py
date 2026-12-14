@@ -168,11 +168,11 @@ def apply(db, body, embedder=None, now=None):
         text = _text(path)
         if text is None:
             continue
-        what, purpose = _line(item.get("what") or "", 300), _line(item.get("purpose") or "", 300)
-        points = [_line(p, 200) for p in (item.get("key_points") if isinstance(item.get("key_points"), list) else [])
-                  if isinstance(p, str) and p.strip()][:KEY_POINTS]
+        what, purpose = _line(item.get("what") or "", lucy_config.number("knowledge.summary_line_chars", 300)), _line(item.get("purpose") or "", lucy_config.number("knowledge.summary_line_chars", 300))
+        points = [_line(p, lucy_config.number("knowledge.summary_point_chars", 200)) for p in (item.get("key_points") if isinstance(item.get("key_points"), list) else [])
+                  if isinstance(p, str) and p.strip()][:lucy_config.number("knowledge.summary_key_points", KEY_POINTS)]
         related = [p for p in dict.fromkeys(item.get("related_paths") if isinstance(item.get("related_paths"), list) else [])
-                   if isinstance(p, str) and p != path and _known(db, p)][:RELATED]
+                   if isinstance(p, str) and p != path and _known(db, p)][:lucy_config.number("knowledge.summary_related", RELATED)]
         name = os.path.basename(path)
         summary = "\n".join([f"{name}: {what}", f"Purpose: {purpose}"]+[f"- {p}" for p in points]
                             +([f"Related: {', '.join(related)}"] if related else []))
@@ -222,7 +222,7 @@ def decay(db, now=None):
         if low:
             since = float(meta.setdefault("low_since", now))
             weight = 0.5**(max(0.0, now-since)/span) if span > 0 else 0.0
-            archived = int(weight < ARCHIVE_BELOW)
+            archived = int(weight < lucy_config.number("knowledge.summary_archive_below", ARCHIVE_BELOW))
         else:
             meta.pop("low_since", None)
             weight, archived = 1.0, 0

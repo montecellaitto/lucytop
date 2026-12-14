@@ -1,7 +1,7 @@
 # Which settings the owner may change from the dashboard or Lucy Claude (personal overrides in <data folder>/settings.yaml).
 # Only keys listed here are editable. Not listed (repo file only): install.bin_dir, install.commands, install.modules and
 # install.toolchain.* and knowledge.models.* (where links go, what they point at, what is downloaded; knowledge.models.* is
-# also denied in code), chains.* (the tool chain caps) and ui.icons / ui.icons_ascii (the action icons; ui.ascii_icons
+# also denied in code), the plan 20 tool chain caps (chains.max_steps, max_depth, max_iterations, max_seconds, max_cond_depth, similar_threshold, match_seconds, max_text_bytes; chains.max_terms, max_pattern and similar_chars are editable) and ui.icons / ui.icons_ascii (the action icons; ui.ascii_icons
 # switches between them). Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
 # timeouts, Lucy Claude name/banner/runbook), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
 # ui.panels, ui.groups, panes.*, llm.profiles.*.role|needs|timeout; in data/: lazy_route careful (destructive commands), connections telemetry, sharing_ports,
@@ -315,3 +315,66 @@
 "lucytop.yaml:thought.hypotheses.max_per_voice": {"type": "int", "min": 1, "max": 1000000, "desc": "Open hypotheses kept per voice", "apply": "live"}
 "lucytop.yaml:thought.functional": {"type": "strlist", "max_length": 100, "desc": "Relations that hold one value at a time: a newer fact with another object contradicts the older one", "apply": "live"}
 "lucytop.yaml:thought.hypotheses.min_conf": {"type": "float", "min": 0, "max": 1, "desc": "A hypothesis under this confidence is not kept", "apply": "live"}
+"lucytop.yaml:knowledge.request_bytes": {"type": "int", "min": 1024, "max": 16777216, "desc": "Bytes one recall socket request line may take", "apply": "live"}
+"lucytop.yaml:knowledge.query_chars": {"type": "int", "min": 10, "max": 100000, "desc": "Characters of a recall query kept", "apply": "live"}
+"lucytop.yaml:knowledge.recall_kinds_max": {"type": "int", "min": 1, "max": 200, "desc": "Most kinds one recall may name", "apply": "live"}
+"lucytop.yaml:knowledge.recall_k_max": {"type": "int", "min": 1, "max": 1000, "desc": "Most hits one recall may ask for (Lucy's recall tool too)", "apply": "live"}
+"lucytop.yaml:knowledge.max_links": {"type": "int", "min": 1, "max": 256, "desc": "Symlinks an indexer's stat follows before giving up", "apply": "live"}
+"lucytop.yaml:knowledge.plist_depth": {"type": "int", "min": 1, "max": 64, "desc": "Nesting levels of a plist the settings indexer flattens; deeper values are summarised", "apply": "live"}
+"lucytop.yaml:knowledge.project_types": {"type": "int", "min": 1, "max": 200, "desc": "File types (extensions) named in a project doc", "apply": "live"}
+"lucytop.yaml:knowledge.doc_suffixes": {"type": "strlist", "max_length": 50, "desc": "File suffixes the manuals indexer reads in doc_dirs", "apply": "live"}
+"lucytop.yaml:knowledge.doc_languages": {"type": "strlist", "max_length": 50, "desc": "Help Book language folders preferred (else the first)", "apply": "live"}
+"lucytop.yaml:knowledge.doc_depth": {"type": "int", "min": 1, "max": 16, "desc": "Folder levels the manuals indexer walks below a doc folder or Help Book language", "apply": "live"}
+"lucytop.yaml:knowledge.memory_candidates": {"type": "int", "min": 1, "max": 10000, "desc": "Soft items handed to memory upkeep per call at most", "apply": "live"}
+"lucytop.yaml:knowledge.memory_seconds": {"type": "float", "min": 0.5, "max": 3600, "desc": "Seconds between the librarian's memory upkeeps while idle", "apply": "live"}
+"lucytop.yaml:knowledge.dream_seconds": {"type": "float", "min": 1, "max": 86400, "desc": "Seconds between dream() calls while idle", "apply": "live"}
+"lucytop.yaml:knowledge.stop_wait": {"type": "int", "min": 1, "max": 120, "desc": "Seconds the librarian waits for its threads when stopping", "apply": "live"}
+"lucytop.yaml:knowledge.focus_importance": {"type": "float", "min": 0, "max": 1, "desc": "Importance of a closed focus monologue stored as a library doc", "apply": "live"}
+"lucytop.yaml:knowledge.focus_chunk_chars": {"type": "int", "min": 100, "max": 100000, "desc": "Characters per chunk of a closed focus", "apply": "live"}
+"lucytop.yaml:knowledge.focus_chunks": {"type": "int", "min": 1, "max": 1000, "desc": "Chunks of a closed focus kept", "apply": "live"}
+"lucytop.yaml:knowledge.summary_archive_below": {"type": "float", "min": 0, "max": 1, "desc": "A file summary whose decayed weight falls under this share is archived", "apply": "live"}
+"lucytop.yaml:knowledge.summary_line_chars": {"type": "int", "min": 20, "max": 10000, "desc": "Characters kept of a file summary's what and purpose", "apply": "live"}
+"lucytop.yaml:knowledge.summary_point_chars": {"type": "int", "min": 20, "max": 10000, "desc": "Characters kept of each key point of a file summary", "apply": "live"}
+"lucytop.yaml:knowledge.summary_key_points": {"type": "int", "min": 1, "max": 100, "desc": "Key points kept per file summary", "apply": "live"}
+"lucytop.yaml:knowledge.summary_related": {"type": "int", "min": 0, "max": 100, "desc": "Related paths kept per file summary", "apply": "live"}
+"lucytop.yaml:knowledge.read_wait": {"type": "float", "min": 0.05, "max": 30, "desc": "Seconds the lucytop indexer's read-only state.sqlite3 open waits on a lock", "apply": "live"}
+"lucytop.yaml:knowledge.usage.history": {"type": "str", "pattern": "^.{1,500}$", "desc": "The shell history file the usage pass reads for path mentions (the never-read list applies)", "apply": "live"}
+"lucytop.yaml:knowledge.facts.hops": {"type": "int", "min": 1, "max": 20, "desc": "kind_of / part_of closure depth (facts and chain grammar operators)", "apply": "live"}
+"lucytop.yaml:knowledge.facts.scan": {"type": "int", "min": 100, "max": 1000000, "desc": "Rows read per source per facts query", "apply": "live"}
+"lucytop.yaml:knowledge.facts.limit": {"type": "int", "min": 1, "max": 10000, "desc": "Statements one facts() query returns at most", "apply": "live"}
+"lucytop.yaml:knowledge.facts.max_keys": {"type": "int", "min": 1, "max": 100, "desc": "Roles in a facts pattern", "apply": "live"}
+"lucytop.yaml:knowledge.facts.max_value": {"type": "int", "min": 10, "max": 10000, "desc": "Characters of a facts pattern value", "apply": "live"}
+"lucytop.yaml:knowledge.facts.max_any": {"type": "int", "min": 1, "max": 200, "desc": "Values in a facts pattern list (any of)", "apply": "live"}
+"lucytop.yaml:knowledge.facts.wait": {"type": "float", "min": 0.05, "max": 30, "desc": "Seconds a read-only store open of the facts reader waits on a lock", "apply": "live"}
+"lucytop.yaml:knowledge.facts.refs": {"type": "int", "min": 1, "max": 100000, "desc": "Open Decisions, approved chains and open tasks the held provider reads, each", "apply": "live"}
+"lucytop.yaml:knowledge.facts.ref_chars": {"type": "int", "min": 100, "max": 10000000, "desc": "Characters of each reference the held provider reads", "apply": "live"}
+"lucytop.yaml:knowledge.facts.visited": {"type": "int", "min": 10, "max": 1000000, "desc": "Terms one kind_of / part_of closure visits at most", "apply": "live"}
+"lucytop.yaml:knowledge.guard.extra_never_read": {"type": "strlist", "max_length": 500, "desc": "More never-read paths (~/x, /x or a name glob); they can only add to the built-in never-read list in code, never remove from it", "apply": "live"}
+"lucytop.yaml:memory.max_sources": {"type": "int", "min": 1, "max": 10000, "desc": "Newest sources kept per memory", "apply": "live"}
+"lucytop.yaml:memory.max_statements": {"type": "int", "min": 0, "max": 1000, "desc": "Statements one memory carries", "apply": "live"}
+"lucytop.yaml:memory.link_discount": {"type": "float", "min": 0, "max": 1, "desc": "A memory reached through a link scores this share of the hit that led to it", "apply": "live"}
+"lucytop.yaml:memory.field_chars": {"type": "int", "min": 10, "max": 10000, "desc": "Longest id, kind or ref of an experience item handed to memory_propose", "apply": "live"}
+"lucytop.yaml:memory.page": {"type": "int", "min": 10, "max": 100000, "desc": "Memories read per page (archiving, listings, Lazy's memories field)", "apply": "live"}
+"lucytop.yaml:dream.seen_keep": {"type": "int", "min": 10, "max": 100000, "desc": "Newest cluster member sets remembered as already sent to memory_coalesce", "apply": "live"}
+"lucytop.yaml:mind.note_statements": {"type": "int", "min": 0, "max": 1000, "desc": "Formal statements of one note taken into the mind", "apply": "live"}
+"lucytop.yaml:mind.default_conf": {"type": "float", "min": 0, "max": 1, "desc": "Confidence of a voice's statement that gives none", "apply": "live"}
+"lucytop.yaml:mind.busy_timeout_ms": {"type": "int", "min": 100, "max": 60000, "desc": "Milliseconds a mind.sqlite3 connection waits for a lock", "apply": "live"}
+"lucytop.yaml:mind.prune_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Seconds between the mind loop's prune upkeeps", "apply": "live"}
+"lucytop.yaml:mind.task_chars": {"type": "int", "min": 10, "max": 2000, "desc": "Longest task name of a focus kept", "apply": "live"}
+"lucytop.yaml:mind.statement_chars": {"type": "int", "min": 20, "max": 10000, "desc": "Longest statement of a note kept", "apply": "live"}
+"lucytop.yaml:mind.prompt_chars": {"type": "int", "min": 100, "max": 100000, "desc": "Characters of the prompt sent to the librarian for a turn's working memory", "apply": "live"}
+"lucytop.yaml:mind.focus_scan": {"type": "int", "min": 10, "max": 100000, "desc": "Newest focus entries of a voice read to find its open task", "apply": "live"}
+"lucytop.yaml:mind.handoffs": {"type": "int", "min": 1, "max": 1000, "desc": "Newest handoffs looked at for Pending", "apply": "live"}
+"lucytop.yaml:mind.focus_close_scan": {"type": "int", "min": 10, "max": 1000000, "desc": "Focus entries read when closing idle focuses", "apply": "live"}
+"lucytop.yaml:mind.task_scan": {"type": "int", "min": 10, "max": 100000, "desc": "Entries of one task's focus read when it closes", "apply": "live"}
+"lucytop.yaml:mind.hook_busy_ms": {"type": "int", "min": 10, "max": 10000, "desc": "Milliseconds the prompt hook's state.sqlite3 read waits on a lock", "apply": "live"}
+"lucytop.yaml:thought.grammar.max_records": {"type": "int", "min": 1, "max": 1000000, "desc": "Records one narrate call reads", "apply": "live"}
+"lucytop.yaml:thought.grammar.max_statements": {"type": "int", "min": 1, "max": 1000000, "desc": "Statements one narrate call returns (it visits at most 4x this many templates)", "apply": "live"}
+"lucytop.yaml:thought.grammar.max_depth": {"type": "int", "min": 1, "max": 64, "desc": "Nesting levels of a JSON path or record walked", "apply": "live"}
+"lucytop.yaml:thought.grammar.max_term": {"type": "int", "min": 10, "max": 100000, "desc": "Characters of a statement's subject, object or role value", "apply": "live"}
+"lucytop.yaml:thought.grammar.max_text": {"type": "int", "min": 50, "max": 1000000, "desc": "Characters of a statement's sentence", "apply": "live"}
+"lucytop.yaml:thought.grammar.max_roles": {"type": "int", "min": 1, "max": 256, "desc": "Roles one statement carries", "apply": "live"}
+"lucytop.yaml:thought.grammar.max_fields": {"type": "int", "min": 1, "max": 1000, "desc": "Fields of one record narrated", "apply": "live"}
+"lucytop.yaml:chains.max_terms": {"type": "int", "min": 1, "max": 1000, "desc": "Terms in one chain condition", "apply": "live"}
+"lucytop.yaml:chains.max_pattern": {"type": "int", "min": 1, "max": 10000, "desc": "Longest like / matches pattern in a chain condition", "apply": "live"}
+"lucytop.yaml:chains.similar_chars": {"type": "int", "min": 10, "max": 1000000, "desc": "Characters of each side the chain similar operator compares", "apply": "live"}

@@ -23,6 +23,7 @@ import re
 import time
 from collections import Counter, defaultdict
 
+import lucytop.core.config as lucy_config
 import lucytop.knowledge.guard as lucy_guard
 import lucytop.knowledge.library as lucy_library
 import lucytop.plane.journal as lucy_journal
@@ -177,7 +178,7 @@ class Usage:
 
     def shell(self, db, now, w, half, scores, stopped, counts):
         home, cap = os.path.expanduser("~"), int(setting("max_file_kb"))*1024
-        files = [os.path.expanduser(HISTORY)]+([os.path.expanduser(os.environ["HISTFILE"])] if os.environ.get("HISTFILE") else [])
+        files = [os.path.expanduser(str(lucy_config.get("knowledge.usage.history", HISTORY)))]+([os.path.expanduser(os.environ["HISTFILE"])] if os.environ.get("HISTFILE") else [])
         for file in dict.fromkeys(os.path.normpath(f) for f in files if os.path.isabs(f)):
             if stopped():
                 return

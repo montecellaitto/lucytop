@@ -133,7 +133,7 @@ def _sources(old, new):
         s = _clean(s)
         if s and s not in out:
             out.append(s)
-    return out[-MAX_SOURCES:]
+    return out[-lucy_config.number("memory.max_sources", MAX_SOURCES):]
 
 
 def _text(text):
@@ -156,7 +156,7 @@ def remember(text, form="episode", pinned=False, source="owner", links=(), *, as
     compact lines kept in hints["statements"] (masked; design 32 §4). Returns the new id."""
     text, form = _text(text), _form(form)
     now = time.time() if now is None else now
-    hints = {"statements": [_clean(s) for s in statements][:MAX_STATEMENTS]} if statements else None
+    hints = {"statements": [_clean(s) for s in statements][:lucy_config.number("memory.max_statements", MAX_STATEMENTS)]} if statements else None
     with _db(db) as d:
         with d:
             id = _insert(d, text, form, pinned=pinned, explicit=True, sources=[source], now=now, hints=hints)
@@ -256,7 +256,7 @@ def expand(db, hits) -> list:
                 continue
             seen.add(PREFIX+r["id"])
             out.append({"id": PREFIX+r["id"], "kind": KIND, "ref": r["id"], "title": r["form"], "text": r["text"],
-                        "score": float(hit.get("score") or 0)*float(r["lw"] or 1)*LINK_DISCOUNT, "why": "link",
+                        "score": float(hit.get("score") or 0)*float(r["lw"] or 1)*lucy_config.number("memory.link_discount", LINK_DISCOUNT), "why": "link",
                         "at": r["last_used"] or r["created"], "hard": bool(r["hard"])})
     return out
 
@@ -559,8 +559,9 @@ def _propose(db, engine, item, text, vec):
         r = get(db, eid[len(PREFIX):])
         if r and r["status"] == "active":
             shown.append({"id": r["id"], "text": r["text"]})
-    payload = {"id": _clean(item.get("id"))[:FIELD_CHARS], "kind": _clean(item.get("kind") or "")[:FIELD_CHARS],
-               "ref": _clean(item.get("ref") or item.get("id"))[:FIELD_CHARS], "at": item.get("at"),
+    FIELD = lucy_config.number("memory.field_chars", FIELD_CHARS)
+    payload = {"id": _clean(item.get("id"))[:FIELD], "kind": _clean(item.get("kind") or "")[:FIELD],
+               "ref": _clean(item.get("ref") or item.get("id"))[:FIELD], "at": item.get("at"),
                "text": text[:int(_cfg("item_chars"))], "near": shown}
     event = lucy_store.publish(db, "memory.novel", "librarian", fit(payload, int(lucy_config.get("collector.event_bytes"))))
     try:
@@ -808,7 +809,7 @@ def archive_decayed(db, now=None, limit=200, stop=lambda: False) -> int:
     floor, gone, after = float(_cfg("archive_floor")), [], ""
     while len(gone) < int(limit) and not stop():
         rows = [_row(r) for r in db.execute("SELECT * FROM memories WHERE status='active' AND COALESCE(pinned,0)=0 AND "
-                                             "COALESCE(hard,0)=0 AND id>? ORDER BY id LIMIT ?", (after, PAGE))]
+                                             "COALESCE(hard,0)=0 AND id>? ORDER BY id LIMIT ?", (after, lucy_config.number("memory.page", PAGE)))]
         if not rows:
             break
         after = rows[-1]["id"]

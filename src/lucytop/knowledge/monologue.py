@@ -85,13 +85,13 @@ def note(voice, text, task=None, *, statements=(), db=None, now=None) -> None:
     text = clean(text, int(setting("note_chars")))
     if not text:
         raise ValueError("an empty note")
-    task = clean(task, TASK_CHARS, lines=False) or None if task not in (None, "") else None
+    task = clean(task, lucy_config.number('mind.task_chars', TASK_CHARS), lines=False) or None if task not in (None, "") else None
     kept = []
     for st in statements or ():
-        st = st if isinstance(st, lucy_grammar.Statement) else lucy_grammar.parse(clean(st, STATEMENT_CHARS, lines=False))
+        st = st if isinstance(st, lucy_grammar.Statement) else lucy_grammar.parse(clean(st, lucy_config.number('mind.statement_chars', STATEMENT_CHARS), lines=False))
         if st.formal():
-            kept.append(clean(lucy_grammar.render(st), STATEMENT_CHARS, lines=False))
-    kept = kept[:lucy_mind.MAX_NOTE_STATEMENTS]
+            kept.append(clean(lucy_grammar.render(st), lucy_config.number('mind.statement_chars', STATEMENT_CHARS), lines=False))
+    kept = kept[:lucy_config.number("mind.note_statements", lucy_mind.MAX_NOTE_STATEMENTS)]
     refs = {"voice": voice, "pane": PANE_OF[voice], "monologue": FOCUS if task else SHARED}
     if task:
         refs.update(task=task, done=text.casefold() == DONE)
@@ -147,7 +147,7 @@ def _closed(entry, now):
 def open_focus(db, voice, now=None):
     """(task, entries oldest first) of the voice's newest open focus, or None."""
     now = time.time() if now is None else now
-    rows = _entries(db, "json_extract(refs, '$.monologue')='focus' AND json_extract(refs, '$.voice')=?", (voice,), FOCUS_SCAN)
+    rows = _entries(db, "json_extract(refs, '$.monologue')='focus' AND json_extract(refs, '$.voice')=?", (voice,), lucy_config.number("mind.focus_scan", FOCUS_SCAN))
     seen = set()
     for e in rows:
         task = e.get("task")
@@ -165,7 +165,7 @@ def closed_focus(db, since, now=None):
     [{voice, task, closed, text, last}], text being the whole focus to keep as experience."""
     now = time.time() if now is None else now
     idle = float(setting("focus_idle_hours"))*3600
-    rows = _entries(db, "json_extract(refs, '$.monologue')='focus' AND at>?", (float(since)-idle,), 5000)
+    rows = _entries(db, "json_extract(refs, '$.monologue')='focus' AND at>?", (float(since)-idle,), lucy_config.number("mind.focus_close_scan", 5000))
     newest = {}
     for e in rows:
         newest.setdefault((e.get("voice"), e.get("task")), e)
@@ -175,7 +175,7 @@ def closed_focus(db, since, now=None):
         if voice not in lucy_mind.VOICES or not task or closed is None or closed <= float(since):
             continue
         steps = _entries(db, "json_extract(refs, '$.monologue')='focus' AND json_extract(refs, '$.voice')=? AND "
-                             "json_extract(refs, '$.task')=?", (voice, task), 200)
+                             "json_extract(refs, '$.task')=?", (voice, task), lucy_config.number("mind.task_scan", 200))
         lines = [s["text"] for s in reversed(steps) if not s.get("done")]
         out.append({"voice": voice, "task": task, "closed": closed, "last": e["id"],
                     "text": f"Focus of {voice} on {task}:\n"+"\n".join(lines)})
@@ -288,7 +288,7 @@ def _monologue(db, voice, now):
     focus = open_focus(db, other, now)
     if focus:
         last = focus[1][-1]
-        out.insert(0, f"{other} is focused on {clean(focus[0], TASK_CHARS, False)}: "
+        out.insert(0, f"{other} is focused on {clean(focus[0], lucy_config.number('mind.task_chars', TASK_CHARS), False)}: "
                       f"{clean(last['text'].split(chr(10))[0], int(setting('line_chars')), False)} (see journal {last['id']})")
     return out
 
@@ -303,7 +303,7 @@ def _pending(db, voice, now):
             except (ValueError, AttributeError):
                 pass
         for id, at, source, payload in db.execute("SELECT id, at, source, payload FROM events WHERE topic='plan.handoff' "
-                                                  "ORDER BY id DESC LIMIT ?", (HANDOFFS,)).fetchall():
+                                                  "ORDER BY id DESC LIMIT ?", (lucy_config.number("mind.handoffs", HANDOFFS),)).fetchall():
             try:
                 body = json.loads(payload)
             except ValueError:
@@ -354,7 +354,7 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None) -> str:
     own_state, own_mind = state is None, mind_db is None
     if own_state:
         state = lucy_store.open_db(create=False)
-        state.execute("PRAGMA busy_timeout=500")
+        state.execute(f"PRAGMA busy_timeout={lucy_config.number('mind.hook_busy_ms', 500)}")
     if own_mind:
         mind_db = lucy_mind.read_only()
     try:
@@ -363,7 +363,7 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None) -> str:
         left = budget-len(top.encode())-1
         focus = open_focus(state, voice, now)
         parts = {"pending": ("Pending", _pending(state, voice, now)),
-                 "focus": (f"Focus: {clean(focus[0], TASK_CHARS, False)}" if focus else "Focus",
+                 "focus": (f"Focus: {clean(focus[0], lucy_config.number('mind.task_chars', TASK_CHARS), False)}" if focus else "Focus",
                            [f"{_stamp(e['at'])} {clean(e['text'])}" for e in focus[1]] if focus else []),
                  "working": (f"Working memory of {voice}", _working(voice, mind_db, prompt, now, state)),
                  "monologue": ("Monologue", _monologue(state, voice, now))}
@@ -389,7 +389,7 @@ def context(voice, prompt=None, wait=None) -> str:
     import lucytop.knowledge.recall as lucy_recall
     _voice(voice)
     wait = float(lucy_config.get("knowledge.hook_wait")) if wait is None else wait
-    reply = lucy_recall.ask({"context": voice, "prompt": clean(prompt or "", PROMPT_CHARS)}, wait)
+    reply = lucy_recall.ask({"context": voice, "prompt": clean(prompt or "", lucy_config.number("mind.prompt_chars", PROMPT_CHARS))}, wait)
     got = reply.get("context") if isinstance(reply, dict) else None
     if not isinstance(got, str) or not got.strip():
         return NOTICE

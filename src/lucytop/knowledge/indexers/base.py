@@ -41,7 +41,7 @@ def stat(path):
     is never stat'ed. Folder symlinks inside a target are resolved by the kernel during the lstat (metadata only; every
     read still goes through the guard's checked primitive)."""
     path = os.path.abspath(os.fspath(path))
-    for _ in range(MAX_LINKS):
+    for _ in range(lucy_config.number("knowledge.max_links", MAX_LINKS)):
         if lucy_guard.never(path):
             return None
         try:

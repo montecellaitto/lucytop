@@ -167,6 +167,19 @@ def _prefix(parts, pattern_parts):
 _PATTERNS = [(p, _canon(p)) for p in NEVER]
 
 
+def _extra():
+    """knowledge.guard.extra_never_read: more never-read patterns (same forms as NEVER), added after the built-in
+    ones. Config can only add: NEVER, NAME_RULES and the data folder are checked first and no setting can drop
+    them. An unreadable or malformed setting adds nothing."""
+    try:
+        extra = lucy_config.get("knowledge.guard.extra_never_read")
+    except Exception:
+        return []
+    if not isinstance(extra, (list, tuple)):
+        return []
+    return [(str(p), _canon(str(p))) for p in extra if isinstance(p, str) and p.strip()]
+
+
 def _check(text, homes, data):
     """Why an absolute, normalised path text is refused, or None. Pure string work: no syscall on the path."""
     if secret_clean(text) != text:
@@ -176,7 +189,7 @@ def _check(text, homes, data):
         return "data folder"
     parts = Path(text).parts[1:]
     rel = [Path(text).relative_to(h).parts for h in homes if _under(text, h) and text != h]
-    for pattern, folded in _PATTERNS:
+    for pattern, folded in _PATTERNS+_extra():
         if folded.startswith("~/"):
             hit = any(_prefix(r, Path(folded[2:]).parts) for r in rel)
         elif folded.startswith("/"):

@@ -212,7 +212,7 @@ def _memories(ctx, arg, entry):
     if ctx["db"] is None:
         return ""
     try:
-        rows = lucy_memory.listing(ctx["db"], "active", lucy_memory.PAGE)
+        rows = lucy_memory.listing(ctx["db"], "active", lucy_config.number("memory.page", lucy_memory.PAGE))
     except sqlite3.Error:
         return ""
     now, most = time.time(), int(lucy_config.get("knowledge.hit_chars"))

@@ -18,6 +18,7 @@ import shutil
 from html.parser import HTMLParser
 from pathlib import Path
 
+import lucytop.core.config as lucy_config
 import lucytop.knowledge.guard as lucy_guard
 from lucytop.knowledge.indexers import apps as lucy_index_apps
 from lucytop.knowledge.indexers.base import (chunk, chunk_markdown, folders, is_dir, pack, paragraphs, setting, stat,
@@ -172,9 +173,9 @@ class Manuals:
             for book in _subdirs(resources, ".help"):
                 inner = os.path.join(book, "Contents", "Resources")
                 langs = _subdirs(inner, ".lproj")
-                chosen = [l for l in langs if Path(l).stem.lower() in ENGLISH] or langs[:1]
+                chosen = [l for l in langs if Path(l).stem.lower() in tuple(lucy_config.get("knowledge.doc_languages", ENGLISH))] or langs[:1]
                 for lang in chosen:
-                    for path in walk(lang, stop, depth=4, files=lambda p: p.lower().endswith((".html", ".htm"))):
+                    for path in walk(lang, stop, depth=lucy_config.number("knowledge.doc_depth", 4), files=lambda p: p.lower().endswith((".html", ".htm"))):
                         st = stat(path)
                         if st is None or lucy_guard.path_text(path) is None:
                             continue
@@ -189,7 +190,7 @@ class Manuals:
         for root in roots:
             if not is_dir(root):
                 continue
-            for path in walk(root, stop, depth=4, files=lambda p: Path(p).suffix.lower() in DOC_SUFFIXES):
+            for path in walk(root, stop, depth=lucy_config.number("knowledge.doc_depth", 4), files=lambda p: Path(p).suffix.lower() in tuple(lucy_config.get("knowledge.doc_suffixes", DOC_SUFFIXES))):
                 st = stat(path)
                 if st is None or lucy_guard.path_text(path) is None:
                     continue

@@ -37,8 +37,18 @@ FILE = "recall.sock"
 MEMORY = "memory:"   # engine ids of memories (knowledge/memory.py PREFIX): their rows are in state.sqlite3
 REQUEST_MAX = 65536   # bytes one request line may take
 QUERY_MAX = 2000      # characters of a query kept
-KINDS_MAX = 20
-K_MAX = 100
+KINDS_MAX = 20       # default of knowledge.recall_kinds_max
+K_MAX = 100          # default of knowledge.recall_k_max
+
+
+def kinds_max():
+    """Most kinds one recall may name (knowledge.recall_kinds_max)."""
+    return lucy_config.number("knowledge.recall_kinds_max", KINDS_MAX)
+
+
+def k_max():
+    """Most hits one recall may ask for (knowledge.recall_k_max)."""
+    return lucy_config.number("knowledge.recall_k_max", K_MAX)
 STOP = frozenset("""a about after again all am an and any are as at be been being but by can could did do does doing
 down for from had has have having he her here hers him his how i if in into is it its just me more most my no nor not
 now of off on once only or other our out over own please same she should so some such than that the their them then
@@ -100,18 +110,18 @@ def request(query, kinds=None, k=10, since=None, agent=None, expand=0):
     if kinds is not None:
         if isinstance(kinds, str):
             kinds = [kinds]
-        if not (isinstance(kinds, (list, tuple)) and len(kinds) <= KINDS_MAX and all(isinstance(x, str) and len(x) <= 40 for x in kinds)):
-            raise ValueError(f"kinds: at most {KINDS_MAX} short names")
+        if not (isinstance(kinds, (list, tuple)) and len(kinds) <= kinds_max() and all(isinstance(x, str) and len(x) <= 40 for x in kinds)):
+            raise ValueError(f"kinds: at most {kinds_max()} short names")
         kinds = [str(x) for x in kinds]
-    if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= K_MAX:
-        raise ValueError(f"k must be 1..{K_MAX}")
+    if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= k_max():
+        raise ValueError(f"k must be 1..{k_max()}")
     if since is not None and (isinstance(since, bool) or not isinstance(since, (int, float)) or not math.isfinite(since)):
         raise ValueError("since must be a time in seconds")
     if agent is not None and not (isinstance(agent, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,19}", agent)):
         raise ValueError("agent must be a short name")
     if expand not in (0, 1) or isinstance(expand, bool):
         raise ValueError("expand must be 0 or 1")
-    return {"query": mask(query[:QUERY_MAX]), "kinds": kinds, "k": k, "since": None if since is None else float(since),
+    return {"query": mask(query[:lucy_config.number("knowledge.query_chars", QUERY_MAX)]), "kinds": kinds, "k": k, "since": None if since is None else float(since),
             "agent": agent, "expand": expand}
 
 
@@ -331,7 +341,7 @@ def ask(message, wait, path=None):
             if not chunk:
                 return None
             data += chunk
-            if len(data) > 64*REQUEST_MAX:
+            if len(data) > 64*lucy_config.number("knowledge.request_bytes", REQUEST_MAX):
                 return None
         reply = json.loads(data.split(b"\n", 1)[0])
         return reply if isinstance(reply, dict) else None
@@ -442,7 +452,7 @@ class Server:
     def stop(self):
         self.stopping.set()
         if self.thread is not None:
-            self.thread.join(5)
+            self.thread.join(lucy_config.number("knowledge.stop_wait", 5))
         try:
             if self.ino is not None and self.path.stat().st_ino == self.ino:
                 self.path.unlink()
@@ -508,7 +518,7 @@ class Server:
                         if b"\n" in c["in"]:
                             c["out"] = _line(self._reply(c["in"].split(b"\n", 1)[0].decode("utf-8", "replace")))
                             sel.modify(sock, selectors.EVENT_WRITE, c)
-                        elif len(c["in"]) > REQUEST_MAX:
+                        elif len(c["in"]) > lucy_config.number("knowledge.request_bytes", REQUEST_MAX):
                             drop(sock)
                             continue
                     if events & selectors.EVENT_WRITE and c["out"]:
@@ -556,7 +566,7 @@ def run_cli(args, out=None):
         import lucytop.knowledge.librarian as lucy_librarian
         return lucy_librarian.run_cli(args.knowledge, out)
     try:
-        hits = recall(args.recall, args.kinds, max(1, min(K_MAX, int(args.k))))
+        hits = recall(args.recall, args.kinds, max(1, min(k_max(), int(args.k))))
     except ValueError as exc:
         print(f"recall: {exc}", file=sys.stderr)
         return 2

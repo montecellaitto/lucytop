@@ -140,7 +140,7 @@ def memory(line):
         return f"Forgot {rest} (archived; it stays in the history)." if changed else f"{rest} is not active: nothing changed."
     want = rest.casefold()
     with lucy_store.connect() as db:
-        hits = [r for r in lucy_memory.listing(db, "active", lucy_memory.PAGE) if want in str(r["text"]).casefold()][:MATCHES]
+        hits = [r for r in lucy_memory.listing(db, "active", lucy_config.number("memory.page", lucy_memory.PAGE)) if want in str(r["text"]).casefold()][:MATCHES]
     if not hits:
         return f"No memory mentions {lucy_store.mask_text(rest)[0]!r}."
     return "\n".join(["Which one? forget <id>:"]+[f"  {r['id']}  {' '.join(str(r['text']).split())[:120]}" for r in hits])

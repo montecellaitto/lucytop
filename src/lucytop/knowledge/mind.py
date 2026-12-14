@@ -113,9 +113,10 @@ def connect(file=None):
     if not lucy_store.private_dir(root) or file.is_symlink():
         raise PermissionError("Expected a private LucyTop data directory for the state of mind")
     private(file)
-    db = sqlite3.connect(file, timeout=5, isolation_level=None, check_same_thread=False)
+    busy = lucy_config.number("mind.busy_timeout_ms", 5000)
+    db = sqlite3.connect(file, timeout=busy/1000, isolation_level=None, check_same_thread=False)
     try:
-        db.execute("PRAGMA busy_timeout=5000")
+        db.execute(f"PRAGMA busy_timeout={busy}")
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
         have = {r[1] for r in db.execute("PRAGMA table_info(edges)")}   # files made before soft decay and the cap
@@ -586,12 +587,12 @@ class Mind:
         """The formal statements of a voice's note as its hypotheses (never facts: design 32 §6), between the nodes
         their terms name: a node id, a known label, else an idea node with the term as its label."""
         nodes = []
-        for line in lines[:MAX_NOTE_STATEMENTS]:
+        for line in lines[:lucy_config.number("mind.note_statements", MAX_NOTE_STATEMENTS)]:
             st = lucy_grammar.parse(str(line))
             if not st.formal() or not st.obj:
                 continue
             src, dst = self._term(st.subj, now), self._term(st.obj, now)
-            conf = min(1.0, max(0.0, float(st.conf))) if isinstance(st.conf, (int, float)) else DEFAULT_CONF
+            conf = min(1.0, max(0.0, float(st.conf))) if isinstance(st.conf, (int, float)) else lucy_config.number("mind.default_conf", DEFAULT_CONF)
             self.edge(src, dst, "statement", f"journal#{entry}", now, confidence=conf, created_by=voice, rel=st.rel,
                       status="hypothesis", of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_))
             nodes += [src, dst]
@@ -1003,7 +1004,7 @@ class Loop(threading.Thread):
                     self._step("tick", self.mind.tick)
                     self._step("attention", self._attend)
                     last_tick = now
-                if now-last_prune >= 60:
+                if now-last_prune >= lucy_config.number("mind.prune_seconds", 60):
                     self._step("prune", self._upkeep)
                     last_prune = now
                 self.stop.wait(.5)
