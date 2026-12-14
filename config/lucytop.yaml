@@ -305,6 +305,8 @@ ui:
       none: "select a line first (↑↓ or a click)"
       ideas: "confirm and wrong are for an idea: select one under Ideas in Attention"
       kinds: "ignore this kind works on a thing in Attention"
+      no_kind: "this thing has no kind of its own to ignore (it would hide a whole category)"
+      attention: "this line names nothing in mind: select it in Attention"
     card:                     # repo only: the detail card's words (Enter on any line; Esc returns)
       thought: "${name} · ${time}"
       said_in: "Said in"

@@ -1970,6 +1970,41 @@ class AttentionFeed(Picks, Feed):
         self.offset = max(0, self.offset-step)
 
 
+def line_nodes(line):
+    """The mind nodes (ids or labels) a Thinking thought or a Happening event names, when it carries them: a thought's
+    nodes (a share, a focus move), an event payload's ref, node, nodes, entered or left. [] when it names none."""
+    out = list(line.get("nodes") or ())
+    p = line.get("payload")
+    if isinstance(p, str):
+        try:
+            p = json.loads(p)
+        except ValueError:
+            p = None
+    if isinstance(p, dict):
+        for k in ("ref", "node", "nodes", "entered", "left"):
+            v = p.get(k)
+            out += [str(x) for x in (v if isinstance(v, list) else [v]) if isinstance(x, (str, int)) and str(x)]
+    return list(dict.fromkeys(str(x) for x in out if str(x).strip()))[:8]
+
+
+def node_label(names):
+    """The label of the first of names (ids or labels) that is a node in the mind, read-only; None when none is (or
+    there is no mind yet). Off the curses thread only."""
+    import lucytop.knowledge.mind as lucy_mind
+    db = lucy_mind.read_only()
+    if db is None:
+        return None
+    try:
+        for n in names:
+            row = db.execute("SELECT label FROM nodes WHERE id=?", (n,)).fetchone() or \
+                db.execute("SELECT label FROM nodes WHERE lower(label)=lower(?) LIMIT 1", (n,)).fetchone()
+            if row and row[0]:
+                return str(row[0])
+    finally:
+        db.close()
+    return None
+
+
 class TalkLine:
     """The talk-back line over the Mind window's footer (plan 44 T4, B47): "Tell <voice> ›". What the owner types goes
     into the voice's own input without Enter (ui/column.ask: its pane checks, never retyped), so the owner sends it
@@ -2114,8 +2149,8 @@ class MindWindow(Feed):
             self.legend = not ui_state("mind_legend_seen")
         except Exception:
             self.legend = False
-        try:   # the dial as the owner last left it (T), else ui.mind_window.detail_default
-            level = ui_state("mind_detail")
+        try:   # the dial as the owner last left it (T), else ui.mind_window.detail_default; off-screen never (read_pane)
+            level = ui_state("mind_detail") if self.presence_reads else None
         except Exception:
             level = None
         if level in LEVELS and level != self.level:
@@ -2292,8 +2327,9 @@ class MindWindow(Feed):
             return got if isinstance(item, dict) and item.get("kind") not in ("empty", "unavailable") else None
         if isinstance(feed, (ThoughtsFeed, BusFeed)):
             g = next((g for g in feed.groups() if g["id"] == feed.sel), None)
-            said = ((g or {}).get("t") or (g or {}).get("e") or {}).get("said")
-            return {"section": self.focus, "item": {"text": _masked(said)}} if said else None
+            line = (g or {}).get("t") or (g or {}).get("e") or {}
+            said = line.get("said")
+            return {"section": self.focus, "item": {"text": _masked(said), "nodes": line_nodes(line)}} if said else None
         return None
 
     def steer(self, verb):
@@ -2314,20 +2350,37 @@ class MindWindow(Feed):
             if not item.get("id"):
                 feed.message = (str(words.get("kinds") or ""), True)
                 return
-            arg = (item["id"], item.get("kind"))   # its kind's pattern, worked out on the pool
+            arg = item["id"]   # its kind's pattern, worked out on the pool
+        elif got["section"] in ("thinking", "happening"):   # a line steers only by the mind node it names
+            if not item.get("nodes"):
+                feed.message = (str(words.get("attention") or ""), True)
+                return
+            arg = item["nodes"]
         else:
-            arg = item.get("label") or item.get("text")
+            arg = item.get("label") or ([item["id"]] if item.get("id") else item.get("text"))
         voice = self.voice
 
         def job():
-            import lucytop.knowledge.attention as lucy_attention   # imports and writes off the curses thread
+            import lucytop.knowledge.attention as lucy_attention   # imports, reads and writes off the curses thread
             try:
-                what = lucy_attention.kind_pattern(*arg) if verb == "ignore" else arg
+                if verb == "ignore":
+                    what = lucy_attention.kind_pattern(arg)
+                    if what is None:
+                        feed.message = (str(words.get("no_kind") or ""), True)
+                        return
+                elif isinstance(arg, list):   # ids or labels: the first that names a node in the mind, by its label
+                    what = node_label(arg)
+                    if what is None:
+                        feed.message = (str(words.get("attention") or ""), True)
+                        return
+                else:
+                    what = arg
                 feed.message = (str(lucy_attention.steer(voice, verb, what)["text"]), False)
             except Exception as exc:
                 feed.message = (lucy_plain.say(exc, "mind"), True)
-            feed.bump()
-            self.bump()
+            finally:
+                feed.bump()
+                self.bump()
         self.pool.submit(job)
 
     def send(self, text):

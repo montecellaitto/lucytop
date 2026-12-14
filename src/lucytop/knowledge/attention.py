@@ -525,11 +525,11 @@ def _act(voice, verb, item, ref, text, db, mark):
 
 # -- the owner's verdicts (plan 44 T4, B52) ------------------------------------------------------------------------------
 
-def kind_pattern(id, kind=None):
+def kind_pattern(id):
     """The kind of thing a mind node is, as a `mind.attenuate.<voice>` pattern: its id's prefix (`process:*`,
-    `entity:cpu:*`), else its attention kind."""
+    `entity:cpu:*`); None when the id names no kind (never a bare attention kind such as every fact)."""
     head, sep, _ = str(id or "").rpartition(":")
-    return f"{head}:*" if sep and head else str(kind or id or "")
+    return f"{head}:*" if sep and head else None
 
 
 def _judge(mind_db, idea, verb, now):
@@ -558,6 +558,8 @@ def _ignore(voice, pattern):
 
 
 def _verdict(voice, verb, item, db, mind_db):
+    if verb == "ignore" and (":" not in item or item.startswith(":")):
+        raise ValueError("ignore needs a specific kind of thing (like process:*), not a whole category")
     if verb == "ignore":
         _ignore(voice, item)
         said, ref = item, None

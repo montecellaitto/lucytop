@@ -863,13 +863,19 @@ def steer_window():
     m.node("entity:svc:1", "entity", "svc1")
     m.node("idea:new:abc", "idea", "svc1 may be slow", status="open")
     m.edge("idea:new:abc", "entity:svc:1", "about", "bridge", created_by="librarian", status="hypothesis", confidence=0.6)
+    m.inject("lucy", ["idea:new:abc"])
     m.db.commit()
     m.close()
     lucy_monologue.note("lucy", "the disk is filling up")
+    db = store.open_db()   # a focus move: a Thinking line that names a node in the mind (svc1)
+    store.publish(db, "mind.working_set", "lucy", {"voice": "lucy", "entered": ["svc1"], "left": []})
+    db.commit()
+    db.close()
     win = window()
     win.legend = False
     card = {"focus": [{"kind": "empty", "text": "nothing"}], "in_mind": [{"id": "entity:svc:1", "kind": "thing", "label": "svc1",
-                                                                         "text": "svc1 is running"}],
+                                                                         "text": "svc1 is running"},
+                                                                        {"id": "plain", "kind": "fact", "label": "plain", "text": "a plain thing"}],
             "ideas": [{"id": "idea:new:abc", "text": "svc1 may be slow", "supports": 0, "contradicts": 0}], "total": 1}
     win.feeds["attention"].got = {v: dict(card) for v in lucy_mind.VOICES}
     win.feeds["attention"].bump()
@@ -877,16 +883,20 @@ def steer_window():
 
 
 @pytest.mark.parametrize("key, verb, pane, sel", [("f", "focus", "attention", ("in_mind", 0)), ("+", "keep", "attention", ("in_mind", 0)),
-                                                  ("-", "let_go", "thinking", 0), ("C", "confirm", "attention", ("ideas", 0)),
+                                                  pytest.param("-", "let_go", "thinking", "thinking about svc1", id="--let_go-thinking-0"),
+                                                  ("C", "confirm", "attention", ("ideas", 0)),
                                                   ("W", "wrong", "attention", ("ideas", 0)), ("S", "ignore", "attention", ("in_mind", 0)),
                                                   ("C", None, "attention", ("in_mind", 0)), ("f", None, "thinking", None),
-                                                  (">", "tell", "attention", None), ("?", "tell", "attention", ("in_mind", 0))])
+                                                  (">", "tell", "attention", None), ("?", "tell", "attention", ("in_mind", 0)),
+                                                  pytest.param("+", None, "thinking", "disk", id="+-None-thinking-no-node"),
+                                                  pytest.param("S", None, "attention", ("in_mind", 1), id="S-None-attention-no-kind")])
 def test_steering_keys_reach_steer_as_the_owner(key, verb, pane, sel):
     """The steering keys act on the focused pane's selected line through knowledge/attention.steer, by the owner (no
     other writer), on the pool: f focus, + keep, - let go, C / W an idea's verdict (the owner's statement through the
     hypothesis path: confirmed, or contradicted and closed with valid_to), S the thing's kind into mind.attenuate; a
-    key that doesn't fit the selection (or no selection) says why and writes nothing. The talk-back line (> or ?) types
-    into the voice through ui/column.ask without Enter."""
+    key that doesn't fit the selection (or no selection, a Thinking line naming no node in mind, a thing with no kind of
+    its own) says why and writes nothing; a Thinking line steers by the node it names. The verdict leaves the idea's
+    activation and creation as they were. The talk-back line (> or ?) types into the voice through ui/column.ask."""
     import lucytop.knowledge.attention as lucy_attention
     import lucytop.ui.column as lucy_column
     win = steer_window()
@@ -896,7 +906,15 @@ def test_steering_keys_reach_steer_as_the_owner(key, verb, pane, sel):
         mw.text(win, 40, 200)
         feed = win.pane_feed(pane)
         if sel is not None:
-            feed.sel = sel if pane == "attention" else feed.entry_keys()[sel]
+            feed.sel = sel if pane == "attention" else next(k for k in feed.entry_keys() if sel in k[1])
+        def idea_state():
+            mdb = lucy_mind.read_only()
+            try:
+                return (mdb.execute("SELECT created FROM nodes WHERE id='idea:new:abc'").fetchone(),
+                        mdb.execute("SELECT voice, a, t FROM activation WHERE node='idea:new:abc'").fetchall())
+            finally:
+                mdb.close()
+        before = idea_state()
         assert keys.lookup("mind", key) == ("ask" if key == "?" else verb or keys.lookup("mind", key))
         with mock.patch.object(lucy_attention, "steer", wraps=lucy_attention.steer) as steer, \
                 mock.patch.object(lucy_column, "ask", return_value="typed") as ask:
@@ -920,8 +938,10 @@ def test_steering_keys_reach_steer_as_the_owner(key, verb, pane, sel):
         if verb is None:   # nothing fits: said on the pane's title, nothing written
             assert not steer.called and feed.message[1] and feed.message[0] in mw.setting("steer").values()
             return
+        assert steer.called, (feed.message, win.selection())
         (voice, called, arg), kw = steer.call_args
         assert (voice, called) == ("lucy", verb) and "by" not in kw and not feed.message[1], feed.message   # the default: the owner
+        assert pane != "thinking" or arg == "svc1"                                     # the node the line names, by its label
         db = store.open_db()
         try:
             topic, source, payload = db.execute("SELECT topic, source, payload FROM events ORDER BY id DESC LIMIT 1").fetchone()
@@ -938,6 +958,7 @@ def test_steering_keys_reach_steer_as_the_owner(key, verb, pane, sel):
                 mdb.close()
             want = "confirmed" if verb == "confirm" else "contradicted"
             assert status == want and (valid_to is None) == (verb == "confirm") and idea["status"] == want
+            assert idea_state() == before and before[1]                                 # activation and created untouched
         if verb == "ignore":
             assert arg == "entity:svc:*" and arg in lucy_config.get("mind.attenuate.lucy")
     finally:
@@ -999,6 +1020,10 @@ def test_tab_and_voice_cycling(width):
         again = window()
         assert again.level == mw.LEVELS[1]
         again.close()
+        made, real = [], mw.make   # MCP read_pane("window") never follows the owner's dial: always detail_default
+        with mock.patch.object(mw, "make", lambda kind, **kw: made.append(real(kind, **kw)) or made[-1]):
+            mw.offscreen(mw.LAYOUT)
+        assert made[0].level == mw.default_level() != mw.LEVELS[1]
         for pane, word, gone in (("attention", "slow", "svc1 is running"), ("thinking", "disk", None)):
             while win.focus != pane:
                 win.key("\t")

@@ -731,11 +731,13 @@ def chat(items, width=None, last=None):
     return out
 
 
-def _thought(at, who, what, where, said=None, internal=False):
+def _thought(at, who, what, where, said=None, internal=False, nodes=None):
     """One thought: the raw line (_line) and what the chat says (said, else what), with who said it. internal: plumbing
-    (a collector's fact, a pid's process) the Thinking pane leaves out unless asked (plan 44 B51)."""
+    (a collector's fact, a pid's process) the Thinking pane leaves out unless asked (plan 44 B51). nodes: the mind
+    nodes (ids or labels) the thought is about, when it names them (the Mind window steers by them, plan 44 T4)."""
     return {"at": at, "who": who, "what": what, "where": where, "said": clean(said or what, None, lines=False),
-            "line": _line(at, who, what, where), **({"internal": True} if internal else {})}
+            "line": _line(at, who, what, where), **({"internal": True} if internal else {}),
+            **({"nodes": [str(n) for n in nodes]} if nodes else {})}
 
 
 def _diary(source, fallback, **record):
@@ -809,7 +811,7 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
             shown = ", ".join(x for x in labels if not _internal_label(x))
             out.append((at, _thought(at, p.get("from"), f"shares with {p.get('to')}: {things} because {p.get('reason')}", "mind.share",
                                      said=_diary("share", None, things=shown, to=speaker(p.get("to"))[0], reason=p.get("reason")),
-                                     internal=bool(labels) and not shown)))
+                                     internal=bool(labels) and not shown, nodes=(p.get("nodes") or [])[:8])))
         elif topic == "mind.working_set":
             if voice and p.get("voice") != voice:
                 continue
@@ -818,7 +820,7 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
             came, went = ([str(x) for x in p.get(k) or () if not _internal_label(x)] for k in ("entered", "left"))
             out.append((at, _thought(at, p.get("voice"), "; ".join(s for s in said if s), "working set",
                                      said=_diary("working_set", None, entered=", ".join(came), left=", ".join(went)),
-                                     internal=not came and not went)))
+                                     internal=not came and not went, nodes=came+went)))
         elif not voice:
             if topic == "dream.step":
                 out.append((at, _thought(at, "dreaming", f"{p.get('name')}: {p.get('result')}", "dream",
@@ -833,14 +835,15 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
     if mind_db is not None:
         soft = ",".join(f"'{k}'" for k in lucy_mind.SOFT)
         try:
-            rows = mind_db.execute(f"SELECT rowid, valid_from, created_by, roles, text, source, status FROM edges WHERE kind NOT IN ({soft}) "
+            rows = mind_db.execute(f"SELECT rowid, valid_from, created_by, roles, text, source, status, src, dst FROM edges WHERE kind NOT IN ({soft}) "
                                    "AND rowid>? AND valid_from>=? ORDER BY rowid DESC LIMIT ?",
                                    (cursors["edges"], since, limit)).fetchall()
-            for rowid, at, by, roles, text, source, status in rows:   # a statement by someone who speaks in a stream is a thought; the rest is plumbing
+            for rowid, at, by, roles, text, source, status, src, dst in rows:   # a statement by someone who speaks in a stream is a thought; the rest is plumbing
                 cursors["edges"] = max(cursors["edges"], rowid)
                 if not voice or by == voice:
                     said = _diary("idea", text, text=text) if status == "hypothesis" else text
-                    out.append((at, _thought(at, by, roles or text, source, said=said, internal=by not in (*STREAMS, "owner"))))
+                    out.append((at, _thought(at, by, roles or text, source, said=said, internal=by not in (*STREAMS, "owner"),
+                                             nodes=[src, dst])))
             top = cursors["closed"]
             for at, by, roles, text, status in mind_db.execute(
                     "SELECT valid_to, created_by, roles, text, status FROM edges WHERE status IN ('contradicted','retired') "

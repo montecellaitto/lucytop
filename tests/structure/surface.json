@@ -2066,7 +2066,9 @@
   "STEERS",
   "TalkLine",
   "default_level",
-  "dial_word"
+  "dial_word",
+  "line_nodes",
+  "node_label"
  ],
  "lucy_column.py": [
   "DEFAULT",
