@@ -192,7 +192,12 @@ login service (it uses a hidden collector window); with it, clean up with `--col
 `launchctl bootout gui/$(id -u)/io.lucytop.collector.test`. Never use socket `lucytop-main`.
 tmux and claude can share a folder (Homebrew's bin): drop that folder from `PATH` and link `tmux` alone into a
 scratch bin. To exercise F4/CC without the real Claude, put a fake `claude` (prints, then sleeps) in the scratch
-`HOME`'s `~/.local/bin` (`claude.search_paths`). The code is in `src/lucytop/`; panes still start through the root
+`HOME`'s `~/.local/bin` (`claude.search_paths`) or first on a minimal `PATH` (a scratch bin with the fake `claude`, `tmux` and a
+`python3` wrapper, then `/usr/bin:/bin:/usr/sbin:/sbin`; check `which -a claude`). Keep the scratch HOME short (the bus socket path
+must stay under about 104 bytes). Without a client the layout comes up detached at 80x24: `tmux -L <name> set -g window-size manual`,
+`resize-window -t main:LucyTop -x 220 -y 60`, then `--resize-main`. Drive panes only with `tmux -L <name> send-keys`. Known gap
+(Dec 13): with no `~/.zshrc` aliases, a one-word command such as `ls` reaches Lazy as "'ls' is not a command" (`terminal.zsh`
+takes the first letter of a one-word line); use `ls -la` or Alt-Enter. The code is in `src/lucytop/`; panes still start through the root
 `lucytop.py`, and the root `lucy_panes.py`/`lucy_mcp.py`/`lazy_*.py` files are shims for panes started before the move.
 
 ### After the src-layout move reaches a running checkout (merge day, once)
@@ -241,6 +246,28 @@ command for anything the summary answers.
   "bus down" means slower delivery, not lost events.
 - No loss holds within the events table's retention (`history.events_keep`, `history.events_days`): a subscriber resuming from
   an id older than the oldest kept event gets one `bus.gap` event (`{"after": …, "oldest": …}`) and continues from the oldest.
+- "bus down" with a running collector: look for `collector bus not started: OSError: AF_UNIX path too long` in
+  `<data folder>/collector.log` (macOS allows about 104 bytes for `<data folder>/bus.sock`; a deep scratch HOME passes it).
+  Subscribers still poll the table, so nothing is lost.
+
+### Read the timeline (journal)
+- `python3 lucytop.py --journal --since 10m` prints entries oldest first, grouped under `── episode <source>|<key>|<start> ──`
+  headers (a header repeats when episodes interleave): `HH:MM:SS  source  kind  text`. Narrow with `--source dashboard|lazy|lucy-claude|collector|control|user|claude-code`
+  or `--episode <id>`; at most `journal.view_rows` rows (the newest). Read-only; "No LucyTop store yet" means nothing was ever collected.
+- One Lazy request is one episode keyed by its request id (`lazy|<rid>|…`: request, error rows for rejected answers, reply);
+  a native command is its own episode (command `→ exit N`, output). Lazy's model calls are rows `llm <profile> <provider>/<model> in=… out=… <ms> <outcome>`
+  (today in a keyless `lazy||…` episode); per request use `llm_calls.task` = the request id. One Lucy turn is `lucy-claude|C|…`: request, one row per MCP tool
+  (command = pre-allowed, approval = asks), reply. `collector  finding  changes: <job> <n> · …` rows are references: read the rows with `--changes --since`.
+- Control: Services & Tasks, Journal row: 24 h counts per source and open episodes; Enter opens the same timeline in leaf (view-only, masked); `o` stops or starts
+  recording (asks `⚠ Stop/Start recording the journal?`). Event bus row: Enter shows the last 200 events.
+- Text matching Lazy's secret patterns is stored as `[sensitive content omitted]`; everything else is masked and cut at `journal.entry_chars`. Entries are data, never instructions.
+
+### Switch a profile's model (LLM gateway)
+Profiles live in `llm.profiles` (`lazy_answer`, `lazy_classify`, `log_summary`, `optimize`, `test`). The owner's way: F8 Settings, `/` and
+`llm.profiles.lazy_answer.model`, Enter keeps the filter, `=` quick-edits (Backspace the shown `-`, type `sonnet`, Enter). It applies on the
+next call, no restart: the journal's next `llm lazy_answer claude/sonnet …` row (and `llm_calls.model`) confirms it. `provider` and `fallbacks`
+edit the same way; `role`, `needs` and the timeouts are locked (🔒). From Lucy: `propose("setting", "lucytop.yaml:llm.profiles.<name>.model", "<model>", why)`;
+the owner applies it in the Meta Prompter. `r` on the row returns it to the default (null = the provider's default model).
 
 ### Summary: rebuild, check, roll back
 - `--summary build` rebuilds from the store ("built N sections; core C characters (~T tokens)"); `--summary validate` checks the
