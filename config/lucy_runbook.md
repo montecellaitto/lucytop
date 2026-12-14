@@ -33,6 +33,7 @@ window; nothing restarts. A click on the column's title swaps the voice. Window 
 | settings, services, prompts, meta | F8 | old keys: console sections 7, 1, 5, 0 | read_pane only (rendered off-screen) |
 | leaf | F8 | the leaf pane under the console | the selected row's document, live; read_pane only |
 | CC | F9 | Luke · advises | in an AI column: the planning voice, its own conversation and no native tools; if you are Lucy, never send keys here (`?` on a row types "about …: " into Lucy, without Enter) |
+| mind, thoughts, bus | F10 | the Mind window (main:Mind), side by side | the live state of mind (a Mermaid slice drawn by leaf), the stream of thought and the event bus feed; read_pane("mind"/"thoughts"/"bus") renders each off-screen; read-only for you: dashboard_key/click refuse them |
 
 layout() lists every key with its pane id; the old keys show as aliases.
 
@@ -40,7 +41,7 @@ layout() lists every key with its pane id; the old keys show as aliases.
 
 One grammar in both views (F1 shows it, with any key the owner remapped; `ui.keys.*`):
 - F-keys (every window): F1 help · F2 Home · F3 zoom Connections · F4 Lucy · F5 Lazy · F6 the grid · F7 zoom Logs ·
-  F8 Lucy Control (opens Decisions while decisions wait) · F9 Luke · F12 pause.
+  F8 Lucy Control (opens Decisions while decisions wait) · F9 Luke · F10 the Mind window · F12 pause.
 - Rows and tiles: Enter open/zoom · Esc or q back · e edit · = set · o on/off · g run · s stop · a approve · x reject ·
   d diff · v versions · u undo · / find · ? ask Lucy about it · Space hold · w open in a new terminal window.
   Destructive verbs (o off, g, s, a, x, u and row actions) ask `⚠ …?` first; only dashboard_confirm answers yes.
@@ -66,6 +67,11 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   the owner approves the model Decision) and one route row per kind (= fast/long; the librarian files the model
   Decision), Mind window. AI (3) also lists the model tiers. Settings (7): = set one value, e edit the whole file,
   u undo.
+- The Mind window (F10; also Knowledge's Mind window row, `--mind-window`; the owner's keys): in every pane z zooms it,
+  c closes it alone (F10 brings it back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: f focuses the
+  graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke). Thoughts:
+  / voice filter. Bus: / topic filter (fnmatch, e.g. `mind.*`; default `*`), ↑↓ select an event, Enter its full
+  masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
 - Clicks: a tile or a row selects it; a second click zooms the tile or opens the row; a section name opens it;
   the status line's `⚖ n` opens Decisions; an AI column title swaps the voice. Wheel scrolls under the target.
 

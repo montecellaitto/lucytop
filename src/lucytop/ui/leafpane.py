@@ -47,6 +47,16 @@ def edit_command(path, which=shutil.which, env=None):
     return [*shlex.split(editor), str(path)]
 
 
+class Live:
+    """A live pane command for the leaf (not a document): what a section's Enter returns to run, e.g., the bus feed
+    (Running → Event bus, `lucytop.py --mind-pane bus`). Leaf.live(argv) shows it."""
+    def __init__(self, argv, label):
+        self.argv, self.label = list(argv), str(label)
+
+    def __str__(self):
+        return f"{self.label} live in the leaf pane"
+
+
 class Leaf:
     """The leaf pane's follower: follow() only records the wanted document and (re)starts the debounce timer."""
     def __init__(self, tmux=None, which=shutil.which):
@@ -83,6 +93,26 @@ class Leaf:
         except Exception:
             with self.lock:
                 self.shown = None
+
+    def live(self, argv, label="live"):
+        """Run a live view (argv) in the leaf pane on a daemon thread, never the caller's; a later follow() of any
+        document replaces it."""
+        if getattr(self, "editing", None) is not None:
+            self.editing.set()
+            self.editing = None
+        with self.lock:
+            if self.timer is not None:
+                self.timer.cancel()
+            self.timer, self.wanted, self.shown = None, None, "live:"+str(label)
+        def job():
+            try:
+                self.respawn(list(argv))
+            except Exception:
+                with self.lock:
+                    self.shown = None
+        thread = threading.Thread(target=job, name="lucytop-leaf-live", daemon=True)
+        thread.start()
+        return thread
 
     def edit(self, path, save, stop=None):
         """Put an edit copy in this leaf pane and watch it (module edit()); a later follow() ends the watch."""

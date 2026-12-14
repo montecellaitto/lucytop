@@ -10,5 +10,8 @@
  "ctl:prompts": "{PY} {REPO}/lucytop.py --console",
  "ctl:meta": "{PY} {REPO}/lucytop.py --console",
  "ctl:claude": "{PY} {REPO}/lucy_panes.py --launch CC",
- "header": "{PY} {REPO}/lazy_header.py /scratch/lazy %5"
+ "header": "{PY} {REPO}/lazy_header.py /scratch/lazy %5",
+ "mind:mind": "{PY} {REPO}/lucytop.py --mind-pane mind",
+ "mind:thoughts": "{PY} {REPO}/lucytop.py --mind-pane thoughts",
+ "mind:bus": "{PY} {REPO}/lucytop.py --mind-pane bus"
 }

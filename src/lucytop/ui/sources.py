@@ -1,9 +1,8 @@
 """What Lucy Control's sections (ui/sections/*.py) read that is not merged on this branch yet, and the plumbing they share.
 
 Stubs: every function listed in STUBS returns "not available in this build" data in the shape its real source gives,
-so a section renders it as an unavailable row. Each stub's body is replaced at merge (its name and return shape stay):
-  mind_window, open_mind_window                                   Track K's Mind window
-Merged (no longer stubs): knowledge_data, knowledge_lines, knowledge_view, librarian_role and set_librarian (plan 29's
+so a section renders it as an unavailable row. Each stub's body is replaced at merge (its name and return shape stay).
+None is left. Merged (no longer stubs): mind_window and open_mind_window (Track K's Mind window, ui/mindwindow.py), knowledge_data, knowledge_lines, knowledge_view, librarian_role and set_librarian (plan 29's
 Librarian, indexer, Mind and Thoughts rows, ui/control.py), memories_data, memories_view and dismiss_ask (plan 29's
 memories and asks), models_gpu (Track M, models/jobs.py state()), plan_steps (plan 36 Task 6, handoff.steps) and ask_lucy (Task 7, column.ask_lucy: `?` goes
 to Lucy, never to the CC pane, which is Luke since Task 5).
@@ -20,7 +19,7 @@ import lucytop.plane.store as lucy_store
 from lucytop.core.keys import DESTRUCTIVE, VERBS
 
 NOT_AVAILABLE = "not available in this build"
-STUBS = ("mind_window", "open_mind_window")
+STUBS = ()   # every stub is merged (Track K's Mind window last)
 
 
 # ---- plumbing shared by the sections
@@ -416,13 +415,31 @@ def init_view(name, got):
 
 
 def mind_window():
-    """Stub for Track K: the Mind window's state ({"open": bool, ...}), or None while it is not built."""
-    return None
+    """The Mind window's state: {"open": bool, "panes": [kinds open], "key": its F-key or None} (one bounded tmux call)."""
+    import lucytop.core.keys as lucy_keys
+    import lucytop.ui.control as control
+    import lucytop.ui.mindwindow as lucy_mindwindow
+    try:
+        got = control.tmux_call("list-panes", "-t", "main:"+lucy_mindwindow.WINDOW, "-F", "#{@lucy_title}",
+                                timeout=float(lucy_config.get("ui.marks_timeout")))
+    except Exception:
+        got = ""
+    titles = set(got.splitlines())
+    panes = [k for k in lucy_mindwindow.KINDS if lucy_mindwindow.TITLES[k] in titles]
+    return {"open": bool(panes), "panes": panes, "key": lucy_keys.fkey("mind")}
 
 
-def open_mind_window():
-    """Stub for Track K: open the Mind window (Enter on Knowledge's Mind window row); returns what to say."""
-    return f"Mind window: {NOT_AVAILABLE}"
+def open_mind_window(spawn=None):
+    """Enter on Knowledge's Mind window row: build or heal main:Mind and select it (`lucytop.py --mind-window`, a
+    detached child: the console never waits on it); returns what to say."""
+    import subprocess
+    import sys
+    import lucytop.core.keys as lucy_keys
+    spawn = spawn or subprocess.Popen
+    spawn([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--mind-window"], start_new_session=True,
+          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    key = lucy_keys.fkey("mind")
+    return "opening the Mind window (mind, thoughts, bus)" + (f" · {key} opens it from any window" if key else "")
 
 
 def plan_steps(path):

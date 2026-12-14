@@ -121,6 +121,7 @@ def builders():
     with mock.patch.object(cfg, "claude_cli", return_value="/fake/claude"):
         argvs = {k: cli.pane_command(k) for k in ("Home", "T", "Rail", "Logs", "B", "C")}
         argvs.update({"ctl:"+k: cli.control_command(k) for k in ("settings", "services", "prompts", "meta", "claude")})
+        argvs.update({"mind:"+k: cli.mind_command(k) for k in ("mind", "thoughts", "bus")})   # Track K: the Mind window
     argvs["header"] = [sys.executable, str(Path(header.__file__).resolve()), "/scratch/lazy", "%5"]
     return argvs
 
