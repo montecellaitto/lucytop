@@ -269,6 +269,8 @@
 "lucytop.yaml:knowledge.w_importance": {"type": "float", "min": 0, "max": 10, "desc": "Weight of an item's importance in recall's score", "apply": "live"}
 "lucytop.yaml:knowledge.half_life_days.*": {"type": "float", "min": 0.01, "max": 3650, "desc": "Recency half-life in days for this item kind (default: the rest)", "apply": "live"}
 "lucytop.yaml:knowledge.hit_chars": {"type": "int", "min": 80, "max": 10000, "desc": "Characters of a hit's text recall returns", "apply": "live"}
+"lucytop.yaml:knowledge.rerank.top": {"type": "int", "min": 1, "max": 100, "desc": "Hits recall with rerank re-scores at most (the best after fusion)", "apply": "live"}
+"lucytop.yaml:knowledge.rerank.weight": {"type": "float", "min": 0, "max": 1, "desc": "Share of the stored-vector cosine in a reranked hit's score", "apply": "live"}
 "lucytop.yaml:librarian.restart_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds before the collector restarts an exited librarian (doubling)", "apply": "live"}
 "lucytop.yaml:librarian.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the librarian", "apply": "live"}
 "lucytop.yaml:mind.tick_seconds": {"type": "float", "min": 1, "max": 3600, "desc": "Seconds between mind ticks without events", "apply": "live"}

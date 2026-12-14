@@ -427,6 +427,23 @@ class World:
             self.touch(hits, agent)
         return hits
 
+    # --- K2 (T2, T6) ---
+    def recall_rerank(self, query, agent=None):
+        """Plan 35 T2: recall with rerank on the stored vectors is still a query (I17): the stores are unchanged, the
+        query alone is embedded (no hit is), and the scores stay ordered."""
+        before, touched, calls = self.snapshot(), set(), len(self.emb.calls)
+        hits = lucy_recall.search(self.kdb, query, self.emb, self.engine, expand=1, now=self.t, touched=touched,
+                                  rerank=True)
+        assert self.snapshot() == before
+        assert len(self.emb.calls)-calls <= 1 and all(len(c) == 1 for c in self.emb.calls[calls:])
+        ranked = [h["score"] for h in hits if h["why"] != "link"]
+        assert ranked == sorted(ranked, reverse=True)
+        self.touched |= touched
+        if agent:
+            self.touch(hits, agent)
+        return hits
+    # --- end K2 ---
+
     def touch(self, hits, agent):
         chunks = lambda: sorted(tuple(r[:9])+tuple(r[10:]) for r in self.kdb.execute("SELECT * FROM chunks").fetchall())
         before, rows = self.snapshot(), chunks()
@@ -673,6 +690,9 @@ OPS = {
     "context": st.tuples(st.just("context"), voice, st.sampled_from((None, "why does nginx restart", f"token {SECRET}"))),
     "recall": st.tuples(st.just("recall"), st.sampled_from(QUERIES), st.sampled_from((None,)+VOICES)),
 }
+# --- K2 (T2, T6) ---
+OPS["recall_rerank"] = st.tuples(st.just("recall_rerank"), st.sampled_from(QUERIES), st.sampled_from((None,)+VOICES))
+# --- end K2 ---
 
 
 def ops(*names, min_size=1, max_size=14):
@@ -735,6 +755,10 @@ def apply(w, op):
         return w.context(*a)
     if name == "recall":
         return w.recall(a[0], a[1])
+    # --- K2 (T2, T6) ---
+    if name == "recall_rerank":
+        return w.recall_rerank(a[0], a[1])
+    # --- end K2 ---
     return None
 
 
@@ -868,6 +892,12 @@ class KnowledgeMachine(RuleBasedStateMachine):
     @rule(op=OPS["recall"])
     def recall(self, op):
         self._do(*op)
+
+    # --- K2 (T2, T6) ---
+    @rule(op=OPS["recall_rerank"])
+    def recall_rerank(self, op):
+        self._do(*op)
+    # --- end K2 ---
 
     @invariant()
     def inv_1(self):
@@ -1227,3 +1257,19 @@ def test_inv_20_parameters_within_schema(i, how):
         assert (lucy_config.overrides(fresh=True), lucy_config.get(dotted)) == before   # refused: Θ unchanged
     for k, e in RANGED:   # Θ stays in its domain
         assert lucy_config.validate_value(e, lucy_config.get(k.partition(":")[2])) == lucy_config.get(k.partition(":")[2])
+
+
+# --- K2 (T2, T6) ---------------------------------------------------------------------------------------------------------
+
+@bounded(20)
+@given(st.lists(st.one_of(st.sampled_from(QUERIES), st.text(max_size=30)), min_size=1, max_size=5),
+       st.sampled_from((None,)+VOICES), ops("remember", "index", "link", min_size=1, max_size=6))
+def test_inv_17_recall_is_a_query_with_rerank(queries, agent, seq):
+    """I17 with plan 35 T2's rerank: re-scoring on the stored vectors writes nothing, embeds only the query."""
+    with World() as w:
+        w.library()
+        run(w, seq)
+        w.index()
+        for q in queries:
+            w.recall_rerank(q, agent)
+# --- end K2 ---

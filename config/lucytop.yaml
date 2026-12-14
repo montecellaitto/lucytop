@@ -312,6 +312,9 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   w_importance: 0.01          # weight of an item's importance (0..1) in recall's score
   half_life_days: {default: 30, episode: 7, memory: 60}   # recency half-life in days per item kind (default for the rest)
   hit_chars: 600              # characters of a hit's text returned by recall
+  rerank:                     # recall(rerank=True), plan 35 T2: Lucy's and Luke's own recall re-scored on the hits' stored vectors (no re-embedding; tasks and routing never ask for it)
+    top: 30                   # hits re-scored at most (the best ones after fusion)
+    weight: 0.5               # share of the cosine in the new score: (1-weight)·fused score (normalised) + weight·cosine
   # plan 29 config sweep: bounds that were constants in code (defaults unchanged)
   request_bytes: 65536        # bytes one recall socket request line may take
   query_chars: 2000           # characters of a recall query kept
