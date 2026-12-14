@@ -39,7 +39,7 @@ def test_collector_beat_seconds_is_live():
         assert c.db.total_changes == before
     finally:
         c.close()
-        c.pool.shutdown(wait=False)
+        c.pool.shutdown(wait=True)   # the beat's marks refresh opens the store on the pool: done before HOME goes
     assert apply("lucytop.yaml:collector.beat_seconds") == "live"
 
 
@@ -50,7 +50,7 @@ def test_collector_floor_seconds_is_read_when_the_collector_starts():
         change("lucytop.yaml:collector.floor_seconds", 900)
         assert c.floor == 300
     finally:
-        c.pool.shutdown(wait=False)
+        c.pool.shutdown(wait=True)
     assert apply("lucytop.yaml:collector.floor_seconds") == "restart"
 
 

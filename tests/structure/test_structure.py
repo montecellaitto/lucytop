@@ -1,7 +1,6 @@
 """Guards for the project restructure (Task 14): written and passing on the flat layout, then run after the move.
 They read whichever layout the checkout has (structure_helpers.MOVED) and compare it with the before-move records."""
 import json
-import os
 import re
 import shlex
 import sys
@@ -229,39 +228,17 @@ def test_service_and_claude_access_commands_point_at_existing_files():
     assert Path(server[1]) == h.path("lucy_mcp.py") and Path(server[1]).is_file() and server[2:] == ["--profile", "native"]
 
 
-# Shims (old root paths, removed in Stage 3) ----------------------------------------------------------------------
+# Old root paths (the shims were removed in Stage 3; MOVED still upgrades old pane commands) ------------------------
 
 def moved_only():
     if not h.MOVED:
-        pytest.skip("shims arrive with the move")
+        pytest.skip("only after the move")
 
 
-def test_shims_listed_forward_to_their_new_files():
+def test_moved_matches_the_module_map():
     moved_only()
     cli = h.load("lucytop.py")
-    assert set(SHIMS) == set(cli.MOVED), "shims.yaml and lucytop.cli.MOVED name the same old paths"
-    for old, info in SHIMS.items():
-        assert info["remove"] == "Stage 3" and info["new"] == h.MAP[old] == cli.MOVED[old]
-        text = (h.REPO/old).read_text(encoding="utf-8")
-        assert os.access(h.REPO/old, os.X_OK) and len(text.splitlines()) <= 12, old
-        assert '"'+'", "'.join(Path(info["new"]).parts[1:])+'"' in text, old   # forwards to its own new file
-
-
-@pytest.mark.parametrize("old", sorted(SHIMS))
-def test_shim_refuses_to_be_imported(old, tmp_path):
-    moved_only()
-    got = h.run([sys.executable, "-c", f"import {Path(old).stem}"], tmp_path, timeout=30)
-    assert got.returncode != 0 and "moved to src/lucytop" in got.stderr
-
-
-def test_shims_behave_like_the_new_files(tmp_path):
-    moved_only()
-    (tmp_path/"session").mkdir()
-    for old, args, env in (("lucy_panes.py", [], {}), ("lazy_terminal.py", ["--status"], {"LUCY_SESSION": str(tmp_path/"session")})):
-        with mock.patch.dict(os.environ, env):
-            outs = [h.run([sys.executable, str(script), *args], tmp_path, timeout=30) for script in (h.REPO/old, h.path(old))]
-        assert [(o.returncode, o.stdout, o.stderr) for o in outs[:1]] == [(o.returncode, o.stdout, o.stderr) for o in outs[1:]], old
-    assert h.mcp_tools(h.REPO/"lucy_mcp.py", "native", tmp_path) == FIXTURE["entry.json"]["native_tools"]
+    assert SHIMS == {} and all(not (h.REPO/old).exists() and new == h.MAP[old] for old, new in cli.MOVED.items())
 
 
 def test_restore_main_respawns_an_old_header_at_its_new_path():

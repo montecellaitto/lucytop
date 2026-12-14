@@ -20,7 +20,7 @@ claude:
     announcement: "◆ Lucy Claude: Claude Code with LucyTop's dashboard tools. Ask about this Mac, the dashboard or the LucyTop code."
     status_line: "◆ Lucy Claude · LucyTop tools"
     # Lucy Claude (Control), key CC, in Lucy Control (F8): same branding under the name "Lucy Claude · Control", this announcement.
-    control_announcement: "◆ Lucy Claude · Control: tunes LucyTop's settings, prompts and context by meta prompting. Every change is a draft you review and apply in the Meta Prompter."
+    control_announcement: "◆ Lucy Claude · Control: tunes LucyTop's settings, prompts and context by meta prompting. Every change is a draft you review and approve in Command & Decisions."
     # Operating book Lucy Claude reads at startup and extends with runbook_save (path from the repo folder).
     runbook: config/lucy_runbook.md
     runbook_limits: {recipe_chars: 1500, book_kb: 64}
@@ -79,6 +79,15 @@ tasks:                       # the task runner (collector scope tasks, a child t
 librarian:                   # the librarian (collector scope librarian, a child the collector of scope all/service supervises when knowledge.enabled)
   restart_seconds: 5         # the collector restarts an exited librarian after this many seconds, doubling
   restart_max_seconds: 300   # up to this many
+chains:                      # tool chains (src/lucytop/llm/chains.py; format config/data/schemas/chains.yaml): approved shortcuts run on the task runner with no model call
+  max_steps: 50              # most steps in one chain, nested ones included
+  max_depth: 3               # deepest nesting of if / for_each / while
+  max_iterations: 100        # loop iterations in one run, across all its loops
+  max_seconds: 120           # wall seconds one run may take (time waiting on a decision does not count)
+  max_cond_depth: 4          # deepest nesting of parentheses in a condition
+  similar_threshold: 0.8     # the similar operator: difflib ratio at or above this (case and spaces normalised)
+  match_seconds: 1           # the matches operator: a regex search taking longer than this fails the run
+  max_text_bytes: 20000      # longest chain text accepted
 log_summary:                 # the Logs pane (F7) Live summary: the pane publishes logs.batch events, the task log_summary summarises them
   min_interval: 30           # least seconds between two batches the pane publishes (one at a time: never while a run waits queued)
   batch_bytes: 16384         # largest logs.batch payload (masked lines with their ids, JSON-encoded); a longer single line is cut to fit
@@ -110,13 +119,14 @@ intervals:
     explorer_index: 5
 ui:
   layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667}
-  control: {prompts_share: 0.58, claude_share: 0.38, meta_share: 0.4, refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5}   # service_seconds: how often Services & Tasks asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: the editor leaf opens with Ctrl-E (nano|vim|code|subl|emacs); edit_watch: seconds between checks of the copy leaf is editing in a Control pane; claude_share: width of the Lucy Claude (Control) column on the right of Lucy Control (prompts_share is of the width left); meta_share: the Meta Prompter's share of the Context & Prompts column height (it sits under Context & Prompts)
+  control: {prompts_share: 0.58, claude_share: 0.38, meta_share: 0.4, refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5}   # service_seconds: how often Services & Tasks asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: the editor leaf opens with Ctrl-E (nano|vim|code|subl|emacs); edit_watch: seconds between checks of the copy leaf is editing in a Control pane; claude_share: width of the Lucy Claude (Control) column on the right of Lucy Control (prompts_share is of the width left); meta_share: Command & Decisions' share of the Context & Prompts column height (it sits under Context & Prompts)
   logs: {source_width: 9, component_width: 18, state_width: 7}
   status_drop_narrow: [detach, Ctl, V, R, P, I, H, D]
   pause_key: F12              # root key (every window) toggling the global pause of background work (lucytop.py --pause toggle); applies on the next start or F8
   marks_timeout: 0.5          # seconds one tmux call setting the status marks (⏸ PAUSED, ⚖ n decisions) may take; best-effort
   icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆", memory: "✦"}   # action kind icons
   icons_ascii: {draft: D, tool: T, model: M, command: ">", rollback: R, shortcut: "*", optimizer: O, memory: Y}   # the same where the terminal lacks those glyphs
+  ascii_icons: false          # true: Command & Decisions shows icons_ascii (it does anyway when the terminal's encoding is not UTF-8)
   panels:
     resources: {title: "Compute & processes", short: Compute, jobs: [cpu, memory, gpu, workloads]}
     info: {title: "Machine & versions", short: Machine, jobs: [hardware, power, network]}
@@ -217,7 +227,7 @@ summary:                      # the state summary built from the store (spec: co
   journal_chars: 500          # most characters of one Claude Code request kept in the journal
 journal:                      # the activity journal (journal and episodes tables): what the dashboard, Lazy, Lucy Claude and the collector did; lucytop.py --journal
   enabled: true               # off: nothing is recorded except Control's edit history (source control is always on)
-  sources: {dashboard: true, lazy: true, lucy-claude: true, collector: true, claude-code: true, user: true, task: true, librarian: true}   # per-source switches
+  sources: {dashboard: true, lazy: true, lucy-claude: true, collector: true, claude-code: true, user: true, task: true, chain: true, librarian: true}   # per-source switches
   entry_chars: 2000           # longest entry text kept (masked first); longer ones are cut with …
   episode_gap_seconds: 120    # an entry with no request key joins its source's open episode when that episode's newest entry is this recent; the collector ends quieter episodes
   dedupe_seconds: 5           # a queued entry repeating its source's previous one (same kind and text) within this many seconds is dropped

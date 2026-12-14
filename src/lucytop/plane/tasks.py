@@ -6,6 +6,9 @@ while an elevation (a tool or command the model asked for) waits on the owner. I
 waiting_action, calls}; its output the validated body, or the rejected output with the reason. A waiting run holds no
 call: once its action is decided the runner queues a new call that replays the masked messages plus the outcome.
 Nothing a task writes applies itself: destinations are `result` (task_results) or `draft` (a draft plus its action).
+A task may name an approved shortcut (`chain: <name>` with `inputs`) instead of a prompt: the runner runs the chain
+(llm/chains.py) with no model call, recorded as a run like any other; it waits on a chain step's decision the same way.
+chain_run queues an approved shortcut as run name `chain:<name>`.
 
 Wiring: _tools is llm/tools.py (the catalog: check_grant, dispatch, CATALOG); _context is llm/recipes.py assemble();
 _start is the gateway call, which hands a task with a grant its task tool server, task_server(grant, run) (lucy/mcp.py
@@ -38,6 +41,7 @@ ANSWERS = {"rejected": "not approved", "expired": "not approved in time", "stale
 LOST = {"unknown": "outcome unknown (interrupted)", "running": "outcome unknown (interrupted)",
         "done": "approved and run, but its result was lost (interrupted)", "failed": "failed"}
 NOT_COMMANDS = "not run: commands are handed to the owner"
+CHAIN = "chain:"   # the run name of a shortcut queued by chain_run
 
 import lucytop.llm.tools as _tools   # the tool catalog; tests swap in a fake (CATALOG, check_grant, dispatch)
 
@@ -73,9 +77,39 @@ def _schema(name):
     return json.loads((SCHEMAS/f"{name}.json").read_text(encoding="utf-8"))
 
 
+def _trigger(d, names):
+    trigger = d.get("trigger")
+    if not isinstance(trigger, dict) or len(trigger) != 1 or next(iter(trigger)) not in TRIGGERS:
+        return [f"unknown trigger {trigger!r}"]
+    if "after" in trigger and trigger["after"] not in names:
+        return [f"after: unknown task {trigger['after']!r}"]
+    if "every" in trigger and not (isinstance(trigger["every"], (int, float)) and trigger["every"] >= 60):
+        return ["every: seconds, at least 60"]
+    if not isinstance(next(iter(trigger.values())), (str, int, float)):
+        return [f"bad trigger {trigger!r}"]
+    return []
+
+
+def _check_chain(d, names):
+    """A chain task: chain (an approved shortcut's name, checked when it runs), inputs, trigger; destination result."""
+    why = _trigger(d, names)
+    if not isinstance(d.get("chain"), str) or not d["chain"]:
+        why.append("chain must name an approved shortcut")
+    if not isinstance(d.get("inputs", {}), dict):
+        why.append("inputs must be a mapping")
+    if d.get("destination", "result") != "result":
+        why.append("a chain task's destination is result")
+    extra = set(d)-{"chain", "inputs", "trigger", "destination", "enabled"}
+    if extra:
+        why.append(f"a chain task takes no {', '.join(sorted(map(str, extra)))}")
+    return why
+
+
 def _check(name, d, names):
     if not isinstance(d, dict):
         return ["not a mapping"]
+    if "chain" in d:
+        return _check_chain(d, names)
     why = []
     if d.get("profile") not in (lucy_config.get("llm.profiles") or {}):
         why.append(f"unknown profile {d.get('profile')!r}")
@@ -85,15 +119,7 @@ def _check(name, d, names):
         why.append(f"unknown prompt {d.get('prompt')!r}")
     if not isinstance(d.get("recipe"), str) or not d["recipe"]:
         why.append("recipe must name a context recipe")
-    trigger = d.get("trigger")
-    if not isinstance(trigger, dict) or len(trigger) != 1 or next(iter(trigger)) not in TRIGGERS:
-        why.append(f"unknown trigger {trigger!r}")
-    elif "after" in trigger and trigger["after"] not in names:
-        why.append(f"after: unknown task {trigger['after']!r}")
-    elif "every" in trigger and not (isinstance(trigger["every"], (int, float)) and trigger["every"] >= 60):
-        why.append("every: seconds, at least 60")
-    elif not isinstance(next(iter(trigger.values())), (str, int, float)):
-        why.append(f"bad trigger {trigger!r}")
+    why += _trigger(d, names)
     grant = d.get("tools") or []
     if not isinstance(grant, list) or not all(isinstance(t, str) for t in grant):
         why.append("tools must be a list of tool names")
@@ -222,7 +248,7 @@ def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None
     """Queue a run; None when the task already has a queued run (triggers coalesce: a triggering event's id joins that
     run). input is the run's own data, sent to the model (masked); meta is kept for the task's handler only (AFTER).
     Unknown task: ValueError."""
-    if name not in definitions():
+    if name not in definitions() and not name.startswith(CHAIN):
         raise ValueError(f"no runnable task {name!r}")
     now = time.time() if now is None else now
     with db:
@@ -235,11 +261,26 @@ def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None
             return None
         run = f"{name}:{int(now)}:{secrets.token_hex(3)}"
         body = {"trigger": lucy_store.mask_text(str(trigger))[0], "messages": [], "waiting_action": None, "calls": 0,
-                **({"input": lucy_store.mask(input)} if input is not None else {}),
-                **({"meta": lucy_store.mask(meta)} if meta is not None else {}),
+                **({"input": lucy_store.mask_lines(input)} if input is not None else {}),
+                **({"meta": lucy_store.mask_lines(meta)} if meta is not None else {}),
                 **({"events": [int(event)]} if event is not None else {})}
         db.execute("INSERT INTO tasks(id,name,state,created,input) VALUES(?,?,'queued',?,?)", (run, name, now, json.dumps(body)))
     return run
+
+
+def queue_demand(db, name, now=None) -> str | None:
+    """One run now (Lucy's task_run, Control's g): trigger demand. An event task is refused (ValueError): its input is
+    the events that trigger it, so a demand run would have none."""
+    d = definitions().get(name)
+    topic = (d or {}).get("trigger", {}).get("event")
+    if topic is not None:
+        raise ValueError(f"{name} runs on its {topic} events and cannot be run on demand (it would have no input)")
+    return queue(db, name, "demand", now)
+
+
+def queue_chain(db, chain, inputs, by, now=None) -> str | None:
+    """Queue a run of an approved shortcut (chain_run): run name chain:<name>, its inputs, the role that asked (by)."""
+    return queue(db, CHAIN+chain, "demand", now, input=dict(inputs or {}), meta={"by": by})
 
 
 def cancel(db, run_id) -> bool:
@@ -303,17 +344,22 @@ class Runner:
                 db.execute("UPDATE tasks SET state='failed', ended=?, error='interrupted' WHERE id=?", (self.clock(), r[0]))
                 _event(db, "task.finished", r[0], r[1], state="failed")
 
-    def _set(self, db, run, **cols):
+    def _set(self, db, run, **cols) -> bool:
+        """Update an open run (queued, running, waiting); a run that already ended (an owner's cancel landing while
+        the runner worked on it) is never overwritten. True when the run was still open."""
         if "input" in cols:
-            cols["input"] = json.dumps(lucy_store.mask(cols["input"]))
+            cols["input"] = json.dumps(lucy_store.mask_lines(cols["input"]))
         if "output" in cols:
-            cols["output"] = json.dumps(lucy_store.mask(cols["output"]))
-        db.execute(f"UPDATE tasks SET {', '.join(k+'=?' for k in cols)} WHERE id=?", (*cols.values(), run))
+            cols["output"] = json.dumps(lucy_store.mask_lines(cols["output"]))
+        return db.execute(f"UPDATE tasks SET {', '.join(k+'=?' for k in cols)} WHERE id=? AND state IN "
+                          f"({','.join('?'*len(OPEN))})", (*cols.values(), run, *OPEN)).rowcount == 1
 
     def _end(self, db, r, state, error=None, output=None):
         now = self.clock()
         with db:
-            self._set(db, r["id"], state=state, ended=now, error=error, **({"output": output} if output is not None else {}))
+            if not self._set(db, r["id"], state=state, ended=now, error=error,
+                             **({"output": output} if output is not None else {})):
+                return   # it ended already (cancelled by the owner): nothing more to say or trigger
             _event(db, "task.finished", r["id"], r["name"], state=state)
             lucy_journal.record_now(db, "task", "error" if state == "failed" else "reply",
                                     f"{r['name']} {state}" + (f": {error}" if error else ""), key=r["id"], end=True)
@@ -346,7 +392,10 @@ class Runner:
             got = call.poll()
             if got is not None:
                 del self.inflight[run]
-                self._finished(db, r, defs.get(r["name"]), got, began)
+                if began == CHAIN:
+                    self._chained(db, r, got)
+                else:
+                    self._finished(db, r, defs.get(r["name"]), got, began)
         for r in [_run(x) for x in db.execute("SELECT * FROM tasks WHERE state='waiting' ORDER BY created")]:
             self._decided(db, r, paused)
         if not paused:
@@ -362,9 +411,12 @@ class Runner:
         for row in waiting:
             if len(self.inflight) >= most:
                 return
-            r, d = _run(row), defs.get(row["name"])
+            r, d = _run(row), _definition(defs, row["name"])
             if d is None:
                 self._end(db, r, "skipped", "task not runnable")
+                continue
+            if "chain" in d:
+                self._chain(db, r, d, now)
                 continue
             if _spent(db, r["name"], d, now):
                 if db.execute("SELECT 1 FROM tasks WHERE name=? AND state='skipped' AND error='budget' AND created>=?",
@@ -375,6 +427,58 @@ class Runner:
                     self._end(db, r, "skipped", "budget")
                 continue
             self._call(db, r, d, now)
+
+    def _chain(self, db, r, d, now, resume=None):
+        """Start (or resume) a chain run with no model call: the chain runs on its own thread (chains.Call), held in
+        inflight like a model call, so this loop keeps its heartbeat, F12 and cancel; _chained takes its result."""
+        import lucytop.llm.chains as lucy_chains
+        body = r["input"]
+        try:
+            chain = lucy_chains.approved(db, d["chain"])
+        except ValueError as exc:
+            chain, why = None, f"shortcut {d['chain']} unreadable: {exc}"
+        else:
+            why = f"no approved shortcut {d['chain']!r}"
+        if chain is not None:
+            by = (body.get("meta") or {}).get("by") if r["name"].startswith(CHAIN) else None
+            if chain.role not in ("task",)+((by,) if by else ()):
+                chain, why = None, f"shortcut {d['chain']} is a {chain.role} chain; this run may use task chains only"
+        if chain is None:
+            return self._end(db, r, "failed", why)
+        with db:
+            self._set(db, r["id"], state="running", started=r["started"] or now)
+            if resume is None:
+                _event(db, "task.started", r["id"], r["name"], calls=0)
+                lucy_journal.record_now(db, "task", "request", f"{r['name']} started ({body.get('trigger')})", key=r["id"])
+        self.inflight[r["id"]] = (lucy_chains.Call(chain, {**(d.get("inputs") or {}), **(body.get("input") or {})},
+                                                   r["id"], resume), CHAIN)
+
+    def _chained(self, db, r, res):
+        """A chain run's result: done/stopped -> done (output {status, message, vars}), waiting -> waits on the step's
+        decision, paused or rejected -> cancelled, failed -> failed; cancelled was ended by whoever cancelled it."""
+        body = r["input"]
+        body["chain"], body["waiting_action"] = res.resume, res.pending_action
+        if res.status == "waiting":
+            with db:
+                self._set(db, r["id"], state="waiting", input=body)
+                _event(db, "task.waiting", r["id"], r["name"], action=res.pending_action)
+                lucy_journal.record_now(db, "task", "approval", f"{r['name']} waits on action #{res.pending_action}",
+                                        key=r["id"])
+            return
+        with db:
+            self._set(db, r["id"], input=body)
+        if res.status == "cancelled":
+            return
+        message = res.log[-1] if res.log else res.status
+        if res.status in ("done", "stopped"):
+            out = {"status": res.status, "message": message if res.status == "stopped" else "done", "vars": res.vars}
+            if not r["name"].startswith(CHAIN):
+                with db:
+                    db.execute("INSERT OR REPLACE INTO task_results VALUES(?,?,?,?)",
+                               (r["name"], r["id"], self.clock(), json.dumps(lucy_store.mask_lines(out), ensure_ascii=False)))
+            return self._end(db, r, "done", None, out)
+        state = "failed" if res.status == "failed" else "cancelled"
+        return self._end(db, r, state, f"{res.status}: {message}"[:400])
 
     def _call(self, db, r, d, now):
         body = r["input"]
@@ -444,11 +548,10 @@ class Runner:
             text = body["text"] if isinstance(body, dict) else None
             if not isinstance(text, str):
                 return "draft output needs a text string"
-            made = lucy_drafts.create(kind, target, text, body.get("why") or f"task {r['name']}", source=f"task:{r['name']}")
+            lucy_drafts.create(kind, target, text, body.get("why") or f"task {r['name']}", source=f"task:{r['name']}",
+                               run=r["id"])   # create opens the draft's one action (linked to this run)
         except ValueError as exc:
             return f"draft refused: {exc}"
-        lucy_actions.propose(db, "draft", f"{kind} {target}", "safe", f"task:{r['name']}", {"draft": made.id, "run": r["id"]},
-                             target_base=made.base_hash)
         return None
 
     def _wait(self, db, r, body, ids):
@@ -483,6 +586,15 @@ class Runner:
         resume without it. An action that ended without its result reaching the run (the runner died between start,
         finish and resume) resumes it once with that outcome: a run never waits forever."""
         body = r["input"]
+        d = _definition(definitions(), r["name"])
+        if d is not None and "chain" in d:
+            a = lucy_actions.get(db, body.get("waiting_action"))
+            if paused or (a is not None and a.state == "proposed") or \
+                    len(self.inflight) >= max(1, int(lucy_config.get("tasks.concurrency"))):
+                return
+            if not body.get("chain"):
+                return self._end(db, r, "failed", "the chain's resume point was lost")
+            return self._chain(db, r, d, self.clock(), resume=body["chain"])
         a = lucy_actions.get(db, body.get("waiting_action"))
         if a is None:
             return self._resume(db, r, body, "not approved", None)
@@ -551,6 +663,13 @@ class Runner:
             db.close()
 
 
+def _definition(defs, name):
+    """A run's definition: the task's, or for chain:<name> (chain_run) the shortcut's own."""
+    if name in defs:
+        return defs[name]
+    return {"chain": name[len(CHAIN):], "inputs": {}, "destination": "result"} if name.startswith(CHAIN) else None
+
+
 def _grade(tool):
     """A tool's catalog grade (read, light, heavy, command), or None for no such tool or one the task role does not
     hold (a task may never ask for Lucy's own tools)."""
@@ -579,7 +698,7 @@ def ask(db, run, name, tool, args, why) -> int | None:
     grade = _grade(tool)
     if grade is None:
         return None
-    masked = lucy_store.mask(args)
+    masked = lucy_store.mask_lines(args)
     for row in db.execute("SELECT id, payload FROM actions WHERE json_extract(payload,'$.run')=? ORDER BY id", (run,)):
         p = _decode(row["payload"]) or {}
         if p.get("tool") == tool and p.get("args") == masked:

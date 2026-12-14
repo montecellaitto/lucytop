@@ -108,7 +108,10 @@
   "mcp__lucytop__task_run",
   "mcp__lucytop__task_cancel",
   "mcp__lucytop__providers",
-  "mcp__lucytop__preview"
+  "mcp__lucytop__preview",
+  "mcp__lucytop__chains",
+  "mcp__lucytop__chain_run",
+  "mcp__lucytop__chain_propose"
  ],
  "DENIED": [
   "lucytop.yaml:paths.*",
@@ -147,6 +150,9 @@
  "tools": [
   "approve",
   "brief",
+  "chain_propose",
+  "chain_run",
+  "chains",
   "changes",
   "current",
   "dashboard_click",
@@ -721,6 +727,27 @@
    "read",
    [
     "lucy"
+   ]
+  ],
+  "chains": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "chain_run": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "chain_propose": [
+   "light",
+   [
+    "lucy",
+    "luke"
    ]
   ],
   "approve": [

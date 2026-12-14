@@ -1,4 +1,5 @@
 import time
+import shlex
 import unittest
 import pytest
 from unittest.mock import patch
@@ -578,7 +579,7 @@ ORIG_GET=app.lucy_config.get
 
 class ControlWindowTests(unittest.TestCase):
     TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","claude":"Lucy Claude · Control",
-            "meta":"Meta Prompter"}
+            "meta":"Command & Decisions"}
 
     def run_page(self,listing=""):
         calls=[]
@@ -760,9 +761,9 @@ class ControlWindowTests(unittest.TestCase):
         with patch.object(app,"main_call",lambda *a:calls.append(a) or "%1"):
             app.bind_control()
         bind=next(a for a in calls if a[:3]==("bind-key","-n","F8"))[-1]
-        self.assertTrue(bind.startswith("if-shell -F '#{N/w:Control}' 'select-window -t main:Control'"))
-        # Self-heal runs in the background only; no synchronous run-shell in the key binding.
-        self.assertEqual(bind.count("run-shell"),1)
+        self.assertTrue(bind.startswith("if-shell -F '#{N/w:Control}' 'select-window -t main:Control ;"))
+        # Self-heal runs in the background only; no synchronous shell in the key binding (run-shell -C runs a tmux command).
+        self.assertEqual(bind.count("run-shell")-bind.count("run-shell -C"),1)
         self.assertIn("run-shell -b",bind)
         self.assertIn("--control --select",bind)
         with patch.object(app,"main_call",lambda *a:calls.append(a) or "%1"):
@@ -834,7 +835,7 @@ class ControlWindowTests(unittest.TestCase):
         self.assertEqual(split[split.index("-t")+1],"%32")
         self.assertEqual(split[split.index("-l")+1],"40%")
         self.assertIn(("set-option","-t","main","@lucy_ctl_meta","%20"),calls)
-        self.assertIn(("set-option","-p","-t","%20","@lucy_title","Meta Prompter"),calls)
+        self.assertIn(("set-option","-p","-t","%20","@lucy_title","Command & Decisions"),calls)
         # Meta Prompter and the column both missing: both added, the column first, still no window kill.
         with patch.object(app.lucy_config,"claude_cli",return_value="/x/claude"):
             calls=self.run_page(three)
@@ -849,6 +850,37 @@ class ControlWindowTests(unittest.TestCase):
         calls=self.run_page(three+"\n%33 0 Lucy Claude · Control\n%34 1 Meta Prompter")
         self.assertEqual([a for a in calls if a[0]=="respawn-pane"],[("respawn-pane","-t","%34",*app.control_command("meta"))])
         self.assertEqual(app.control_command("meta")[-2:],["--control-pane","meta"])
+
+    def test_meta_pane_retitled_not_restarted(self):
+        three="\n".join(f"%{30+i} 0 {t}" for i,t in enumerate(list(self.TITLES.values())[:3]))
+        # An older window: the pane under Context & Prompts still has its old title. Found by it, kept, retitled.
+        calls=self.run_page(three+"\n%33 0 Lucy Claude · Control\n%34 0 Meta Prompter")
+        self.assertFalse(any(a[0] in ("new-window","split-window","kill-window","kill-pane","respawn-pane") for a in calls))
+        self.assertIn(("set-option","-t","main","@lucy_ctl_meta","%34"),calls)
+        self.assertIn(("set-option","-p","-t","%34","@lucy_title","Command & Decisions"),calls)
+        self.assertEqual(app.control_titles()["meta"],"Command & Decisions")
+        # Already retitled: nothing to retitle, still one pane.
+        calls=self.run_page(three+"\n%33 0 Lucy Claude · Control\n%34 0 Command & Decisions")
+        self.assertFalse(any(a[0] in ("split-window","respawn-pane") or a[-2:-1]==("@lucy_title",) for a in calls))
+
+    def test_f8_opens_on_decisions_when_open(self):
+        bind=app.control_action()
+        branch=shlex.split(bind)[3]   # if-shell -F '#{N/w:Control}' <this> <heal>
+        self.assertTrue(branch.startswith("select-window -t main:Control"))
+        self.assertIn("if-shell -F '#{@lucy_decisions}'",branch)
+        self.assertIn('run-shell -C "select-pane -t #{@lucy_ctl_meta}"',branch)
+        # The heal path (--control --select) does the same once the window exists.
+        for marks,expect in (("⚖ 2",True),("",False)):
+            calls=[]
+            def call(*args):
+                calls.append(args)
+                if args[0]=="show-options":
+                    return {"@lucy_decisions":marks,"@lucy_ctl_meta":"%24"}.get(args[-1],"")
+                return ""
+            with patch.object(app,"main_call",call):
+                app.select_control()
+            self.assertEqual(calls[0],("select-window","-t","main:Control"))
+            self.assertEqual(("select-pane","-t","%24") in calls,expect)
 
     def test_meta_share_is_clamped(self):
         for value,expect in ((0.9,"80%"),(0.05,"20%"),("junk","40%"),(0.3,"30%")):

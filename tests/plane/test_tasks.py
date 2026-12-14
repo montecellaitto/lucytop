@@ -135,6 +135,16 @@ def test_event_trigger_queues_and_coalesces(setup, db):
     assert tasks.queue(db, "log_summary", "demand") is None
 
 
+def test_event_task_not_queued_on_demand(setup, db):
+    setup({"log_summary": base(), "b": base(trigger={"demand": "b"})})
+    with pytest.raises(ValueError, match="runs on its logs.batch events"):
+        tasks.queue_demand(db, "log_summary")
+    assert tasks.runs(db) == []
+    assert tasks.queue_demand(db, "b").startswith("b:")
+    with pytest.raises(ValueError, match="no runnable task"):
+        tasks.queue_demand(db, "nope")
+
+
 def test_demand_runs_first(setup, db):
     r, gw = setup({"a": base(trigger={"event": "x.y"}), "b": base(trigger={"demand": "b"})}, [None, None])
     tasks.queue(db, "a", "event:x.y")
@@ -198,9 +208,10 @@ def test_draft_destination_creates_draft_and_action(setup, db):
                             draft={"kind": "prompt", "target": "lazy_agent"})}, [{"text": text, "why": "tighter"}])
     run = tasks.queue(db, "t", "demand")
     step(r, db, 2)
-    a = actions.listing(db)[0]
+    (a,) = actions.listing(db)   # exactly one Decision for the draft: the one drafts.create opens
     d = lucy_drafts.load(a.payload["draft"])
     assert a.kind == "draft" and a.source == "task:t" and a.target_base == d.base_hash and d.text.startswith("DRAFT")
+    assert a.payload["run"] == run
     assert state(db, run) == "done" and tasks.result(db, "t") is None
 
 
@@ -224,6 +235,20 @@ def test_elevation_approved_resumes_with_result(setup, db):
     assert messages[-1]["role"] == "tool" and "contents" in messages[-1]["text"] and "ghp_" not in json.dumps(messages)
     got = tasks.runs(db)[0]
     assert got["state"] == "done" and got["input"]["calls"] == 2 and got["input"]["waiting_action"] is None
+
+
+def test_owner_cancel_during_dispatch_sticks(setup, db, monkeypatch):
+    r, gw = setup({"t": base(trigger={"demand": "t"})}, [need(), SUMMARY])
+    run = tasks.queue(db, "t", "demand")
+    step(r, db, 2)
+    a = actions.listing(db)[0]
+    actions.approve(db, a.id, "control")
+    monkeypatch.setattr(r.tools, "dispatch", lambda name, args: tasks.cancel(db, run) and "contents")   # the owner cancels mid-tool
+    step(r, db, 4)
+    got = tasks.runs(db)[0]
+    assert got["state"] == "cancelled" and got["error"] == "cancelled by owner" and len(gw.calls) == 1
+    assert actions.get(db, a.id).state == "done"
+    assert db.execute("SELECT COUNT(*) FROM events WHERE topic='task.finished'").fetchone()[0] == 1   # ended once
 
 
 def test_request_tool_action_makes_the_run_wait(setup, db):

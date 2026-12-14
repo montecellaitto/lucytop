@@ -1,6 +1,8 @@
 # Which settings the owner may change from the dashboard or Lucy Claude (personal overrides in <data folder>/settings.yaml).
 # Only keys listed here are editable. Not listed (repo file only): install.bin_dir, install.commands, install.modules and
-# install.toolchain.* and knowledge.models.* (where links go, what they point at, what is downloaded; knowledge.models.* is also denied in code). Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
+# install.toolchain.* and knowledge.models.* (where links go, what they point at, what is downloaded; knowledge.models.* is
+# also denied in code), chains.* (the tool chain caps) and ui.icons / ui.icons_ascii (the action icons; ui.ascii_icons
+# switches between them). Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
 # timeouts, Lucy Claude name/banner/runbook), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
 # ui.panels, ui.groups, panes.*, llm.profiles.*.role|needs|timeout; in data/: lazy_route careful (destructive commands), connections telemetry, sharing_ports,
 # sensors and tailscale_app (privacy/safety judgements and a program path). Tools, MCP command, Claude flags, CHECKS and redaction live in code.
@@ -89,10 +91,11 @@
 "lucytop.yaml:ui.layout.logs_share": {"type": "float", "min": 0.02, "max": 0.5, "desc": "Share of the screen width given to the Logs pane (applies at the next resize)", "apply": "live"}
 "lucytop.yaml:ui.control.prompts_share": {"type": "float", "min": 0.2, "max": 0.8, "desc": "Share of the Lucy Control width left of the Lucy Claude (Control) column given to Context & Prompts", "apply": "restart"}
 "lucytop.yaml:ui.control.claude_share": {"type": "float", "min": 0.2, "max": 0.6, "desc": "Share of the Lucy Control window width given to the Lucy Claude (Control) column on the right", "apply": "restart"}
-"lucytop.yaml:ui.control.meta_share": {"type": "float", "min": 0.2, "max": 0.8, "desc": "The Meta Prompter's share of the Context & Prompts column height (it sits below Context & Prompts)", "apply": "restart"}
-"lucytop.yaml:ui.control.refresh_seconds": {"type": "int", "min": 1, "max": 300, "desc": "Seconds between Services & Tasks refreshes, and between the Meta Prompter, Context & Prompts and Settings checks for draft and settings changes", "apply": "live"}
+"lucytop.yaml:ui.control.meta_share": {"type": "float", "min": 0.2, "max": 0.8, "desc": "Command & Decisions' share of the Context & Prompts column height (it sits below Context & Prompts)", "apply": "restart"}
+"lucytop.yaml:ui.control.refresh_seconds": {"type": "int", "min": 1, "max": 300, "desc": "Seconds between Services & Tasks refreshes, and between the Command & Decisions, Context & Prompts and Settings checks for draft and settings changes (Command & Decisions also redraws its ages then)", "apply": "live"}
 "lucytop.yaml:ui.control.service_seconds": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds between Services & Tasks launchctl/systemctl checks (f and on/off check at once)", "apply": "live"}
 "lucytop.yaml:ui.control.editor": {"type": "choice", "choices": ["nano", "vim", "code", "subl", "emacs"], "desc": "Editor leaf opens with Ctrl-E while it shows a prompt or config file in a Lucy Control pane ($VISUAL/$EDITOR win when one of these)", "apply": "live"}
+"lucytop.yaml:ui.ascii_icons": {"type": "bool", "desc": "Show the plain-letter action icons (ui.icons_ascii) in Command & Decisions; they are used anyway when the terminal's encoding is not UTF-8", "apply": "live"}
 "lucytop.yaml:ui.pause_key": {"type": "str", "pattern": "^F(9|1[0-2])$", "desc": "Root key, F9 to F12 (F2 to F8 are the panes; every LucyTop window) that toggles the global pause of background work", "apply": "restart"}
 "lucytop.yaml:ui.marks_timeout": {"type": "float", "min": 0.1, "max": 5, "desc": "Seconds one tmux call setting the status marks (paused, decisions waiting) may take; best-effort", "apply": "live"}
 "lucytop.yaml:meta.draft_bytes": {"type": "int", "min": 1024, "max": 1048576, "desc": "Largest draft text Lucy may propose, in bytes", "apply": "live"}

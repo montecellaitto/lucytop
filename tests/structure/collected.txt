@@ -39,6 +39,90 @@ test_apply_flags::test_job_intervals_are_read_when_a_process_starts
 test_apply_flags::test_layout_shares_are_read_at_each_resize
 test_apply_flags::test_lazy_models_are_read_per_request_and_limits_at_start
 test_apply_flags::test_module_constants_are_restart
+test_chains::test_cancel_stops_running_chain
+test_chains::test_chain_propose_creates_shortcut_decision_never_runs
+test_chains::test_chain_run_refuses_unapproved
+test_chains::test_condition_not_and_grouping
+test_chains::test_condition_ops[${empty} is empty-True]
+test_chains::test_condition_ops[${host} like 'TEST-___'-True]
+test_chains::test_condition_ops[${host} like 'prod%'-False]
+test_chains::test_condition_ops[${host} like 'test-%'-True]
+test_chains::test_condition_ops[${lst} is not empty-True]
+test_chains::test_condition_ops[${none} is null-True]
+test_chains::test_condition_ops[${n} != 5-False]
+test_chains::test_condition_ops[${n} < 10-True]
+test_chains::test_condition_ops[${n} <= 5-True]
+test_chains::test_condition_ops[${n} == '5.0'-True]
+test_chains::test_condition_ops[${n} == 5-True]
+test_chains::test_condition_ops[${n} > 5-False]
+test_chains::test_condition_ops[${n} >= 5-True]
+test_chains::test_condition_ops[${n} is not null-True]
+test_chains::test_condition_ops[${n} is number-True]
+test_chains::test_condition_ops[${n} is text-False]
+test_chains::test_condition_ops[${obj.a} == 1-True]
+test_chains::test_condition_ops[${obj.zz} is null-True]
+test_chains::test_condition_ops[${rows} contains 'docker'-True]
+test_chains::test_condition_ops[${rows} is list-True]
+test_chains::test_condition_ops[${s} contains 'World'-True]
+test_chains::test_condition_ops[${s} contains 'world'-False]
+test_chains::test_condition_ops[${s} is text-True]
+test_chains::test_condition_ops[${s} matches '^Hel+o'-True]
+test_chains::test_condition_ops[${s} matches '^World'-False]
+test_chains::test_condition_ops[${s} similar 'goodbye'-False]
+test_chains::test_condition_ops[${s} similar 'hello  world'-True]
+test_chains::test_condition_ops[${t} is false-False]
+test_chains::test_condition_ops[${t} is true-True]
+test_chains::test_condition_ops['10' > '9'-True]
+test_chains::test_condition_ops['a' in ${obj}-True]
+test_chains::test_condition_ops['abc' == 'ABC'-False]
+test_chains::test_condition_ops['b' > 'a'-True]
+test_chains::test_condition_ops['b' not in ${obj}-True]
+test_chains::test_condition_ops['dock' in ${rows}-False]
+test_chains::test_condition_ops['docker' in ${rows}-True]
+test_chains::test_condition_ops['docker' not in ${rows}-False]
+test_chains::test_condition_ops['lo W' in ${s}-True]
+test_chains::test_condition_ops['x' in ${lst}-True]
+test_chains::test_condition_parse_errors_refused_at_validate[$(id) == 1]
+test_chains::test_condition_parse_errors_refused_at_validate[${x} ==]
+test_chains::test_condition_parse_errors_refused_at_validate[${x} has 'a']
+test_chains::test_condition_parse_errors_refused_at_validate[${x} is purple]
+test_chains::test_condition_parse_errors_refused_at_validate[${x} kind_of 'disk']
+test_chains::test_condition_parse_errors_refused_at_validate[${x} matches '(unclosed']
+test_chains::test_condition_parse_errors_refused_at_validate[${x} matches 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']
+test_chains::test_condition_parse_errors_refused_at_validate[${x} was-is 'a']
+test_chains::test_condition_parse_errors_refused_at_validate[${x}]
+test_chains::test_condition_parse_errors_refused_at_validate[(1 == 1]
+test_chains::test_condition_parse_errors_refused_at_validate[1 == 1 and]
+test_chains::test_condition_parse_errors_refused_at_validate[1 == 1)]
+test_chains::test_condition_parse_errors_refused_at_validate[1 === 1]
+test_chains::test_condition_parse_errors_refused_at_validate[1 eq 1]
+test_chains::test_condition_parse_errors_refused_at_validate[`id` == 1]
+test_chains::test_condition_parse_errors_refused_at_validate[any(${x})]
+test_chains::test_condition_parse_errors_refused_at_validate[count(${x}) > 1]
+test_chains::test_condition_parse_errors_refused_at_validate[in(${x}, 'a')]
+test_chains::test_deep_not_refused_at_validate
+test_chains::test_every_step_journaled
+test_chains::test_f12_stops_running_chain_within_one_check
+test_chains::test_for_each_over_json_list_and_lines
+test_chains::test_grammar_operators_named_in_refusal
+test_chains::test_heartbeat_fresh_while_chain_runs
+test_chains::test_heavy_step_creates_decision_and_waits
+test_chains::test_if_else_branches
+test_chains::test_load_and_validate_ok
+test_chains::test_max_seconds_ends_run
+test_chains::test_multiline_values_keep_their_lines
+test_chains::test_pathological_like_is_fast_or_refused
+test_chains::test_pause_stops_before_next_step
+test_chains::test_rejected_ends_run
+test_chains::test_results_masked_and_capped
+test_chains::test_resume_after_approve
+test_chains::test_runner_chain_waits_on_decision_and_resumes
+test_chains::test_task_role_cannot_run_heavy_inline
+test_chains::test_task_with_chain_runs_without_model
+test_chains::test_templates_never_execute
+test_chains::test_twenty_term_condition_respects_time_cap
+test_chains::test_unknown_tool_refused
+test_chains::test_while_stops_at_max_iterations
 test_dream::test_big_memory_set_bounded_steps_and_writers_not_blocked
 test_dream::test_coalesce_creates_one_archives_originals
 test_dream::test_coalesce_never_archives_pinned
@@ -511,6 +595,7 @@ test_lucy_connections::StoreBackedTests::test_tailscale_cli_mode_without_termina
 test_lucy_connections::StoreBackedTests::test_view_reads_store_not_collect
 test_lucy_connections::StoreBackedTests::test_wifi_failed_probe_counts_as_changed
 test_lucy_control::test_access_toggle_confirms
+test_lucy_control::test_ai_view_profiles_providers_and_calls
 test_lucy_control::test_apply_confirms_then_applies
 test_lucy_control::test_apply_refusal_shown
 test_lucy_control::test_bad_editor_env_is_shown_not_fatal
@@ -522,6 +607,10 @@ test_lucy_control::test_compact_runs_vacuum
 test_lucy_control::test_confirm_prompts_use_warning_form
 test_lucy_control::test_context_lists_summary_spec
 test_lucy_control::test_data_folder_total
+test_lucy_control::test_decisions_approve_confirms_exact_action
+test_lucy_control::test_decisions_refresh_on_action_events
+test_lucy_control::test_decisions_rows_icons_risk_markers
+test_lucy_control::test_decisions_stale_cannot_approve
 test_lucy_control::test_edit_draft_revalidates
 test_lucy_control::test_edit_flow_rejects_invalid_keeps_value
 test_lucy_control::test_edit_saves_on_each_write
@@ -559,6 +648,7 @@ test_lucy_control::test_prompt_lines_diff_mode
 test_lucy_control::test_prompt_reset_via_versions_restore_of_reset
 test_lucy_control::test_prompts_pane_shows_a_draft_applied_elsewhere
 test_lucy_control::test_prune_confirms
+test_lucy_control::test_question_key_types_into_lucy_without_enter
 test_lucy_control::test_rebuild_summary_on_the_pool
 test_lucy_control::test_recent_age_counts_from_the_decision
 test_lucy_control::test_request_only_to_titled_lucy_pane
@@ -573,11 +663,13 @@ test_lucy_control::test_rows_fail_alone
 test_lucy_control::test_rows_fail_alone_and_keep_the_message
 test_lucy_control::test_save_text_drops_the_newline_an_editor_adds
 test_lucy_control::test_selection_follows_the_draft_not_the_row
+test_lucy_control::test_services_cursor_stays_on_its_row_when_the_list_changes
 test_lucy_control::test_services_lines_ages_and_watched
 test_lucy_control::test_services_pane_checks_launchctl_rarely
 test_lucy_control::test_services_pane_loads_cadence_from_settings
 test_lucy_control::test_services_rows_journal_and_bus
 test_lucy_control::test_services_rows_summary_store_access
+test_lucy_control::test_services_rows_task_runner_tasks_pause
 test_lucy_control::test_services_selection_marks_each_row
 test_lucy_control::test_settings_enter_opens_file_and_equals_inline
 test_lucy_control::test_settings_lines_lock_uneditable
@@ -872,8 +964,10 @@ test_lucy_main::ControlWindowTests::test_control_page_creates_window_and_three_p
 test_lucy_main::ControlWindowTests::test_control_page_idempotent
 test_lucy_main::ControlWindowTests::test_extra_control_windows_are_killed_by_id
 test_lucy_main::ControlWindowTests::test_f8_binding_and_status_button
+test_lucy_main::ControlWindowTests::test_f8_opens_on_decisions_when_open
 test_lucy_main::ControlWindowTests::test_heal_adds_meta_alone
 test_lucy_main::ControlWindowTests::test_heal_recreates_cc_by_title
+test_lucy_main::ControlWindowTests::test_meta_pane_retitled_not_restarted
 test_lucy_main::ControlWindowTests::test_meta_share_is_clamped
 test_lucy_main::ControlWindowTests::test_prompts_share_is_clamped
 test_lucy_main::ControlWindowTests::test_restore_main_keeps_control_window
@@ -1372,6 +1466,7 @@ test_structure::test_lazy_route_unchanged
 test_structure::test_lucytop_entry_points_run[args0]
 test_structure::test_lucytop_entry_points_run[args1]
 test_structure::test_lucytop_help_unchanged
+test_structure::test_moved_matches_the_module_map
 test_structure::test_native_mcp_profile_lists_only_its_tools
 test_structure::test_no_code_imports_an_old_name
 test_structure::test_old_pane_commands_upgrade_to_the_new_ones
@@ -1388,6 +1483,7 @@ test_structure::test_public_surface_kept[lucy_account.py]
 test_structure::test_public_surface_kept[lucy_actions.py]
 test_structure::test_public_surface_kept[lucy_apps.py]
 test_structure::test_public_surface_kept[lucy_bus.py]
+test_structure::test_public_surface_kept[lucy_chains.py]
 test_structure::test_public_surface_kept[lucy_collector.py]
 test_structure::test_public_surface_kept[lucy_config.py]
 test_structure::test_public_surface_kept[lucy_connections.py]
@@ -1448,13 +1544,6 @@ test_structure::test_public_surface_kept[lucytop.py]
 test_structure::test_restore_main_respawns_an_old_header_at_its_new_path
 test_structure::test_security_lists_unchanged
 test_structure::test_service_and_claude_access_commands_point_at_existing_files
-test_structure::test_shim_refuses_to_be_imported[lazy_header.py]
-test_structure::test_shim_refuses_to_be_imported[lazy_machine.py]
-test_structure::test_shim_refuses_to_be_imported[lazy_terminal.py]
-test_structure::test_shim_refuses_to_be_imported[lucy_mcp.py]
-test_structure::test_shim_refuses_to_be_imported[lucy_panes.py]
-test_structure::test_shims_behave_like_the_new_files
-test_structure::test_shims_listed_forward_to_their_new_files
 test_structure::test_swift_sources_found_and_built_in_the_data_folder
 test_summaries::test_answer_schema_validates
 test_summaries::test_apply_refuses_what_was_never_asked
@@ -1478,9 +1567,11 @@ test_tasks::test_demand_runs_first
 test_tasks::test_draft_destination_creates_draft_and_action
 test_tasks::test_elevation_approved_resumes_with_result
 test_tasks::test_elevation_expires_and_run_finishes
+test_tasks::test_event_task_not_queued_on_demand
 test_tasks::test_event_trigger_queues_and_coalesces
 test_tasks::test_invalid_output_kept_not_stored
 test_tasks::test_log_summary_not_starved_by_file_summaries
+test_tasks::test_owner_cancel_during_dispatch_sticks
 test_tasks::test_pause_cancels_inflight_task
 test_tasks::test_pause_holds_approved_actions
 test_tasks::test_reconcile_running_to_unknown

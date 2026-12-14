@@ -299,6 +299,17 @@ def mask_text(text):
     return "\n".join(out), hit
 
 
+def mask_lines(value):
+    """mask() that keeps line breaks (and tabs): every string through mask_text, the same rules per line."""
+    if isinstance(value, str):
+        return mask_text(value)[0]
+    if isinstance(value, (list, tuple)):
+        return [mask_lines(v) for v in value]
+    if isinstance(value, dict):
+        return {k: mask_lines(v) for k, v in value.items()}
+    return value
+
+
 def row_key(row):
     """A row's identity across readings: its label, or the first two cells of a wider row."""
     row = list(row)

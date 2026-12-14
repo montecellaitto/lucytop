@@ -30,6 +30,8 @@ python3 lucytop.py --help                # every flag
 python3 -m pytest -q                     # the test suite
 ```
 
+Lucy Control (F8) is the second window: Settings, Services & Tasks (the collector, store, journal, bus, install, the task runner, each task with `g` run now, the global pause and the AI view: which provider and model each LLM profile uses, whether it is available, the recent calls), Context & Prompts, **Command & Decisions** (everything waiting on you, with a kind icon, risk word and state marker; `a` approve, `x` reject, `?` ask Lucy; F8 opens on it while decisions are open) and Lucy Claude · Control. F12 pauses background work.
+
 ## Layout
 
 ```
@@ -51,4 +53,4 @@ docs/design/      architecture, plans and design notes (22_Proposal_Install.md: 
 docs/llm-providers.md  how LucyTop uses models and how to set up Claude, Codex, Gemini, Ollama and local servers
 ```
 
-`lucy_panes.py`, `lucy_mcp.py`, `lazy_terminal.py`, `lazy_header.py` and `lazy_machine.py` at the root are shims for panes started before the move (`tests/structure/shims.yaml`); they go in Stage 3. See `CLAUDE.md` for the architecture.
+See `CLAUDE.md` for the architecture.

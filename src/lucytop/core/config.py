@@ -81,7 +81,8 @@ def spec(key):
     entry = table.get(key.rpartition(".")[0]+".*") if len(parts) > 1 and parts[-1] else None
     if entry is None:
         entry = next((v for pattern, v in _wildcards(table) if len(pattern) == len(parts) and
-                      all(p == "*" and q or p == q for p, q in zip(pattern, parts))), None)
+                      all(p == "*" and q or p == q or p.endswith(":*") and q.startswith(p[:-1]) and q != p[:-1]
+                          for p, q in zip(pattern, parts))), None)   # "file.yaml:*" also matches a top-level key
     if entry is None:
         return None
     # A wildcard covers only children that exist in the base file, so a typo cannot add a new job, profile or key.

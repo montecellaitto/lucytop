@@ -705,6 +705,7 @@ def test_lucy_tasks_run_cancel(monkeypatch):
     run = got.rsplit(" ", 1)[1]
     assert lucy_mcp.task_run("optimize") == "OK: optimize already has a queued run"
     assert lucy_mcp.task_run("nope").startswith("Error: no runnable task")
+    assert lucy_mcp.task_run("log_summary").startswith("Error: log_summary runs on its logs.batch events")
     with store.connect() as db:
         lucy_pause.on(db, "control")
     out = lucy_mcp.tasks()
