@@ -193,6 +193,33 @@ sources:
   memory.auto:             # {id, text, why}: why is small or unique
     prose: true
     say: "remembered: ${text} (${why}, ${id})"
+  # The librarian's explanations of self-tuning (plan 46 T4, knowledge/explain.py; owner: "slowly and explain"): one
+  # sentence per outcome, what changed (old -> new), why, and what to watch. A record has name and version plus the
+  # fields named per source; the first sentence whose fields are all there is said.
+  selfmod.explain.applied:      # {old, new, prior, signal, value, baseline, rows, delta, margin, days, back_to}
+    prose: true
+    say: ["${name} ${old} → ${new} (applied, v${version}; research prior ${prior}): ${signal} is ${value} against a baseline of ${baseline}, and a replay of ${rows} logged items gained ${delta} with it. Watch: ${signal} should not fall more than ${margin} for ${days} days; if it does, or owner corrections rise, it goes back to ${back_to} (revert ${name} ${version}).",
+          "${name} ${old} → ${new} (applied, v${version}). Watch: ${signal} for ${days} days; revert ${name} ${version} goes back to ${back_to}."]
+  selfmod.explain.rejected:     # {old, prior, rows, reasons, days}: no step beat the current value in the replay
+    prose: true
+    say: ["${name} stays ${old} (rejected; research prior ${prior}): no step beat it in a replay of ${rows} logged items (${reasons}). Watch: nothing changed; it is not tried again for ${days} days.",
+          "${name} stays ${old} (rejected): no step beat it in a replay of ${rows} logged items. Watch: nothing changed; it is not tried again for ${days} days."]
+  selfmod.explain.rolled_back:  # {old, new, why, days}: old is the tuned value, new the value put back
+    prose: true
+    say: "${name} ${old} → ${new} (rolled back, v${version}): ${why}. Watch: it is back where it was and is not tried again for ${days} days."
+  selfmod.explain.over:         # {signal, value, was, days, back_to}; without value: the watch ends unjudged
+    prose: true
+    say: ["The watch on ${name} v${version} is over: ${signal} held at ${value} (was ${was}) for ${days} days, so the change stands. Watch: nothing more; revert ${name} ${version} goes back to ${back_to}.",
+          "The watch on ${name} v${version} ends unjudged: ${signal} could not be read for ${days} days. The change stands; revert ${name} ${version} goes back to ${back_to}."]
+  selfmod.explain.owner_changed:   # {why}: the rollback the signal asked for, refused because the owner moved it since
+    prose: true
+    say: "${name} v${version} was not rolled back (${why}): the owner changed it since, so the owner's value stands and the watch ends. Watch: nothing; the owner's value is kept."
+  selfmod.explain.unknown:      # {signal, days}: the watched signal cannot be read now
+    prose: true
+    say: "${name} v${version} cannot be judged now: ${signal} cannot be read. Watch: it stays watched for up to ${days} days, then the watch ends unjudged and the change stands."
+  selfmod.explain.skipped:      # {why}: nothing tried (said once per reason)
+    prose: true
+    say: "Not tuning ${name} now: ${why}. Watch: nothing changed."
   # The Bus pane (Mind window, ui/mindwindow.py BusFeed; owner: "its not readable"): one plain sentence per event. The
   # source is bus.<topic>, else its shorter prefixes (bus.task.finished, bus.task, bus), the first template whose
   # ${path}s all find something wins. A record is the event's payload fields (empty ones left out) plus topic, source
@@ -306,6 +333,9 @@ sources:
   bus.dream.step:
     prose: true
     say: ["dreaming step ${name}: ${result}", "dreaming step ${name}"]
+  bus.selfmod.explained:   # the librarian's explanation of a self-tuning outcome (knowledge/explain.py)
+    prose: true
+    say: ["${text}", "self-tuning ${outcome}: ${selfmod}", "self-tuning explained"]
   bus.selfmod:
     prose: true
     say: ["self-modification ${last}: ${name}", "self-modification ${last}"]

@@ -1106,6 +1106,7 @@
   "MIN_DAYS",
   "OWNER_DOORS",
   "PER_DAY_MAX",
+  "PRIOR",
   "PROMPTS",
   "PROTECTED_KEYS",
   "PROTECTED_PROMPTS",
@@ -1126,6 +1127,7 @@
   "min_days",
   "paced",
   "per_day",
+  "proposal",
   "read",
   "restore",
   "revert",
@@ -2584,5 +2586,20 @@
   "skip_sample",
   "targets",
   "worse"
+ ],
+ "lucy_explain.py": [
+  "CURSOR",
+  "JOURNAL",
+  "KINDS",
+  "LIBRARIAN",
+  "Refused",
+  "SOURCE",
+  "STACKS",
+  "STREAM",
+  "TOPIC",
+  "journal",
+  "record",
+  "sentence",
+  "stacks"
  ]
 }

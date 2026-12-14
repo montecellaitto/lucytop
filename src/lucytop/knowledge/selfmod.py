@@ -13,8 +13,10 @@ checks the scope FIRST (a name outside TUNABLES never reaches a replay), then th
 3, thresholds 7, slow 28 days between changes of one name, floors in code; at most selfmod.tune.per_day, never above
 PER_DAY_MAX, in any 24 h of stored timestamps; a loss holds the name 2 x its days) and the tunable's SIGNAL (too few
 samples or under 7 days of baseline: nothing is tried). It replays the need-curve window (trial.replay) with the current
-value and one step either way, and applies only a winner, as a selfmod:<name> version (op promote, via tune) carrying
-its evidence and an explanation row (journal, source librarian, plus a selfmod.explained event) in one transaction.
+value and one step toward the tunable's research prior (PRIOR; at the prior, one step either way), and applies only a
+winner, as a selfmod:<name> version (op promote, via tune) carrying its evidence and its explanation in one transaction.
+Every explanation goes through knowledge/explain.py (plan 46 T4): the librarian's stream, the selfmod.explained bus act
+and, after the transaction, the Stacks journal journals/librarian.md.
 watch_tune() rolls the change back (selfmod.rollback, explained) when its signal drops past selfmod.rollback_margin or
 owner corrections rise. Every outcome (applied, kept, rolled back, skipped) is explained; a skip once per reason."""
 import fnmatch
@@ -76,6 +78,18 @@ SIGNAL = MappingProxyType({
     "mind.floor": "tick_p95_ms", "mind.tau_minutes": "working_set_hit", "memory.half_life_days": "resurrection",
     "memory.repeat_uses": "established_contradictions", "memory.established_successes": "established_contradictions",
     **{n: "recall_usefulness" for n in KNOWLEDGE}})
+# The research prior of each tunable (45a §2.1-2.2, column Prior; its "=" is the repo value): self-tuning moves a value
+# toward it, or along its signal's gradient once it sits there (meta_prompter.md "Self-tuning method", step 3).
+PRIOR = MappingProxyType({
+    "memory.thresholds.fast.novel_similarity": 0.75, "memory.thresholds.fast.novel": 0.72,
+    "memory.thresholds.fast.join": 0.8, "memory.thresholds.fast.merge_similarity": 0.85,
+    "memory.thresholds.fast.fragment_split": 0.6, "memory.reinforce": 0.2, "memory.archive_floor": 0.05,
+    "memory.link_discount": 0.5, "mind.thresholds.fast.similar": 0.75, "mind.thresholds.fast.jump_similar": 0.7,
+    "mind.eta": 0.2, "mind.gain": 1.0, "mind.share_gain": 0.3, "mind.recall_gain": 0.5, "mind.spread_factor": 0.5,
+    "mind.spread_min": 0.05, "mind.floor": 0.01, "mind.tau_minutes": 30, "mind.working_set": 40,
+    "mind.edge_half_life_days": 7, "mind.window_seconds": 120, "memory.half_life_days": 30, "memory.repeat_uses": 3,
+    "memory.established_successes": 3, "knowledge.half_life_days.default": 30, "knowledge.half_life_days.memory": 60,
+    "knowledge.half_life_days.episode": 7})
 SCOPE = MappingProxyType({"prompts": PROMPTS, "tunables": TUNABLES})
 
 # Never in scope, whatever SCOPE says: the voices' own prompts, the Meta Prompter's and the self-modification proposer's.
@@ -153,6 +167,9 @@ def violations(scope):
             out.append(f"tunable {name}: no pacing class")
         if SIGNAL.get(name) not in lucy_signals.NAMES:
             out.append(f"tunable {name}: no signal from knowledge/signals.py")
+        prior = PRIOR.get(name)
+        if isinstance(prior, bool) or not isinstance(prior, (int, float)) or not _within(prior, rng):
+            out.append(f"tunable {name}: no research prior inside its range (selfmod.PRIOR)")
         entry = lucy_config.spec(key)   # the schema entry that covers it (a wildcard too), never a DENIED key
         if not entry or entry.get("type") not in ("int", "float") or "min" not in entry or "max" not in entry:
             out.append(f"tunable {name}: not a numeric setting in config/schema.yaml")
@@ -169,6 +186,14 @@ def violations(scope):
         if not entry["min"] <= lo < hi <= entry["max"]:
             out.append(f"tunable {name}: range {lo}..{hi} is outside the schema's {entry['min']}..{entry['max']}")
     return out
+
+
+def _within(value, rng):
+    try:
+        lo, hi = (float(v) for v in rng)
+    except (TypeError, ValueError):
+        return False
+    return lo <= value <= hi
 
 
 def check_scope(scope):
@@ -309,14 +334,12 @@ def _evidence(evidence):
 
 # Operations --------------------------------------------------------------------------------------------------------------
 
-def _explained(db, name, outcome, text, version=None):
-    """An outcome's explanation (plan 46: every outcome is explained), in the caller's transaction: one journal row
-    (source librarian, kind finding) and a selfmod.explained bus act. T4's explainer adds the stream and Stacks."""
-    import lucytop.plane.journal as lucy_journal
-    refs = {"selfmod": name, "outcome": outcome, **({"version": int(version)} if version is not None else {})}
-    lucy_journal.record_now(db, "librarian", "finding", text, refs=refs)
-    lucy_store.publish(db, "selfmod.explained", "librarian", {**refs, "text": lucy_store.mask_text(text)[0][:600]},
-                       commit=False)
+def _explained(db, name, kind, facts, version=None):
+    """An outcome's explanation (plan 46: every outcome is explained), in the caller's transaction, through the one
+    explainer (knowledge/explain.py record: the librarian's stream and the selfmod.explained bus act; the Stacks journal
+    follows from its rows). kind: one of explain.KINDS; facts: what the sentence says (old, new, why, what to watch)."""
+    import lucytop.knowledge.explain as lucy_explain
+    return lucy_explain.record(db, name, kind, facts, version)
 
 
 def apply(name, value, evidence, *, via=None, explain=None, guard=None) -> int:
@@ -324,7 +347,7 @@ def apply(name, value, evidence, *, via=None, explain=None, guard=None) -> int:
     (masked before it is stored). Written through lucy_settings (by="selfmod", which re-checks all of it) with its
     version, a selfmod.promoted event and a closed ✓ action in one transaction. Returns the version number; ValueError
     (nothing changed) when frozen, out of scope, out of range or past the step. via: what decided it ("tune": a replay
-    winner); explain(version, value) -> the sentence recorded with it (_explained) in the same transaction; guard(db)
+    winner); explain(version, value) -> the facts explained with it (_explained, kind applied) in the same transaction; guard(db)
     runs first inside that transaction (the write lock held) and raises ValueError to refuse (nothing changes)."""
     import lucytop.lucy.settings as lucy_settings
     import lucytop.plane.pause as lucy_pause
@@ -398,7 +421,7 @@ def rollback(name, version, evidence, explain=None):
     """The trial watch's automatic going back (knowledge/trial.py watch(), watch_tune(); ↺ with the evidence): like
     revert, but only of a promotion (op promote) that is still name's active version and still in effect. Never an owner
     door: it can only undo what self-modification itself applied, to the exact prior value. explain(version) -> the
-    sentence recorded with it."""
+    facts explained with it (kind rolled_back)."""
     with lucy_store.connect() as db:
         body = _row(db, name, version)
         active = db.execute("SELECT 1 FROM versions WHERE kind=? AND version=? AND active=1",
@@ -633,12 +656,28 @@ def candidates(name, current=None):
     return tuple(out)
 
 
-def _skip(db, name, why, numbers):
+def proposal(name, current=None):
+    """The values tune tries (meta_prompter.md "Self-tuning method", step 3): one step toward the research prior
+    (PRIOR), never past it; at the prior, one step either way (the replay finds the signal's gradient). () when no
+    step fits (candidates())."""
+    current = read(name) if current is None else current
+    options, prior = candidates(name, current), PRIOR[name]
+    if not options or math.isclose(float(current), float(prior), rel_tol=0, abs_tol=1e-9):
+        return options
+    toward = [v for v in options if (v-current)*(prior-current) > 0]
+    if not toward:
+        return ()
+    v = toward[0]
+    v = min(v, prior) if prior > current else max(v, prior)
+    return (int(round(v)) if _whole(name) else v,)
+
+
+def _skip(db, name, why, numbers, kind="skipped", version=None, facts=None):
     """A skip, explained once per reason and name (a fresh install says why once, not every step)."""
     said = _tmeta(db).get("said") or {}
     if said.get(name) != why:
         with db:
-            _explained(db, name, "skipped", f"Not tuning {name} now: {why}.")
+            _explained(db, name, kind, {"why": why, **(facts or {})}, version)
         _tput(db, said={**said, name: why})
     return "skipped", {**numbers, "why": why}
 
@@ -662,7 +701,7 @@ def tune(name, now=None, window=None, signals=None):
                 why = f"{sig} cannot be judged yet ({got.get('reason') or 'no reading'})"
         if why is None:
             current = read(name)
-            options = candidates(name, current)
+            options = proposal(name, current)
             if not options:
                 why = "no step fits inside its range"
         if why is not None:
@@ -675,10 +714,10 @@ def tune(name, now=None, window=None, signals=None):
     days, back = min_days(name), float(lucy_config.get("selfmod.rollback_margin"))
     with lucy_store.connect() as db:
         if best is None:
-            reasons = "; ".join(f"{r.candidate:g}: {r.reason}" for r in results)
+            reasons = [f"{r.candidate:g}: {r.reason}" for r in results]
             with db:
-                _explained(db, name, "kept", f"{name} stays {current:g} (kept): no step beat it in a replay of "
-                           f"{len(rows)} logged items ({reasons}); it is not tried again for {2*days:g} days.")
+                _explained(db, name, "rejected", {"old": current, "prior": PRIOR[name], "rows": len(rows),
+                                                  "reasons": reasons, "days": 2*days})
             _tput(db, losses={**(_tmeta(db).get("losses") or {}), name: now})
             return "kept", numbers
         import lucytop.plane.pause as lucy_pause
@@ -691,10 +730,9 @@ def tune(name, now=None, window=None, signals=None):
     back_to = _back_to(prior_set, prior, current)
 
     def say(n, new):
-        return (f"{name} {current:g} -> {new:g} (applied, v{n}): {SIGNAL[name]} is {numbers['value']} against a baseline "
-                f"of {numbers['baseline']}, and a replay of {best.pairs} logged items gained {best.delta:+.4f} with it. "
-                f"Watch: {SIGNAL[name]} should not fall more than {back:g} for {days:g} days; if it does, or owner "
-                f"corrections rise, it goes back to {back_to} (revert {name} {n}).")
+        return {"old": current, "new": new, "prior": PRIOR[name], "signal": SIGNAL[name], "value": numbers["value"],
+                "baseline": numbers["baseline"], "rows": best.pairs, "delta": f"{best.delta:+.4f}", "margin": back,
+                "days": days, "back_to": back_to}
     watch = {"name": name, "at": now, "signal": SIGNAL[name], "value": numbers["value"],
              "corrections": numbers["corrections"], "prior": prior, "prior_set": prior_set, "current": current}
 
@@ -711,6 +749,13 @@ def tune(name, now=None, window=None, signals=None):
         with lucy_store.connect() as db:
             return _skip(db, name, f"not applied: {exc}", numbers)
     return "applied", {**numbers, "version": n, "candidate": best.candidate}
+
+
+def _read_or(name, default):
+    try:
+        return read(name)
+    except Exception:
+        return default
 
 
 def _back_to(prior_set, prior, effective):
@@ -759,10 +804,10 @@ def watch_tune(now=None, signals=None):
     back_to = _back_to(w.get("prior_set"), w.get("prior"), w.get("current", 0))
     age = now-float(w["at"])
 
-    def end(outcome, text):
+    def end(kind, facts):
         with lucy_store.connect() as db:
             with db:
-                _explained(db, name, outcome, text, w["version"])
+                text = _explained(db, name, kind, facts, w["version"])
             _tput(db, watch=None)
         return "over", {**numbers, "why": text}
     why = None
@@ -772,26 +817,27 @@ def watch_tune(now=None, signals=None):
             and float(corrections["value"]) > float(w["corrections"]):
         why = f"owner corrections rose ({w['corrections']} -> {corrections['value']})"
     if why is not None:
+        tuned = _read_or(name, None)   # the self-tuned value, read before the rollback puts the prior back
+
         def say(n):
-            return f"{name} went back to {back_to} (rolled back, v{n}): {why}. It is not tried again for {days:g} days."
+            return {"old": tuned, "new": back_to, "why": why, "days": days}
         try:
             rollback(name, int(w["version"]), {**numbers, "why": why}, explain=say)
-        except ValueError as exc:   # the owner changed it since: their value stands
-            return end("owner_changed", f"{name} v{w['version']} was not rolled back ({why}): {exc}; the owner's "
-                                        f"value stands and the watch ends.")
+        except ValueError:   # the owner changed it since: their value stands
+            return end("owner_changed", {"why": why})
         with lucy_store.connect() as db:
             _tput(db, watch=None)
         return "rolled back", {**numbers, "why": why}
     if got.get("value") is None:   # unknown: neither a drop nor a pass
         if age >= 2*days*DAY:
-            return end("over", f"The watch on {name} v{w['version']} ends unjudged: {sig} could not be read for "
-                               f"{2*days:g} days. The change stands; revert {name} {w['version']} goes back to {back_to}.")
+            return end("over", {"signal": sig, "days": 2*days, "back_to": back_to})
         with lucy_store.connect() as db:
-            _skip(db, name, f"{sig} cannot be read while watching v{w['version']}; still watching", numbers)
+            _skip(db, name, f"{sig} cannot be read while watching v{w['version']}; still watching", numbers,
+                  kind="unknown", version=w["version"], facts={"signal": sig, "days": 2*days})
         return "watching", {**numbers, "unknown": True}
     if age >= days*DAY:
-        return end("over", f"The watch on {name} v{w['version']} is over: {sig} held at {got.get('value')} "
-                           f"(was {w.get('value')}) for {days:g} days, so the change stands.")
+        return end("over", {"signal": sig, "value": got.get("value"), "was": w.get("value"), "days": days,
+                            "back_to": back_to})
     return "watching", numbers
 
 

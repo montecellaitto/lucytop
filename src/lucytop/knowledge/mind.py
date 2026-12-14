@@ -1211,7 +1211,10 @@ class Loop(threading.Thread):
     def used(self, voice, refs):
         """What a voice's turn used (the prompt hook, plan 35 T11): marked on this thread (Mind.mark_used)."""
         if voice in VOICES:
-            self.uses.append((voice, [r for r in refs if isinstance(r, str)][:int(setting("max_inputs"))]))
+            refs = [r for r in refs if isinstance(r, str)][:int(setting("max_inputs"))]
+            self.uses.append((voice, refs))
+            import lucytop.knowledge.signals as lucy_signals
+            lucy_signals.note_used(voice, refs)   # plan 46: the need-curve log; queued only, flushed at the tick
 
     def notable(self, voice, reason, task=None):
         """A notable event seen elsewhere (the librarian's closed focus): a snapshot on this thread."""
@@ -1355,7 +1358,9 @@ class Loop(threading.Thread):
             self.waiting = False
             if now-self.last_tick >= float(setting("tick_seconds")):
                 self._step("resync", self.mind.resync, [j for j in perceived() if j in (lucy_config.get("collector.metric") or [])])
+            began = time.monotonic()
             self._step("tick", self.mind.tick)
+            self._signals(began)
             self._step("attention", self._attend)
             self.last_tick = now
             for voice in sorted(self.changed):
@@ -1367,7 +1372,22 @@ class Loop(threading.Thread):
         for voice, reason, task in notable:
             self._step("snapshot", self._snapshot, voice, reason, task)
 
+    def _signals(self, began):
+        """Plan 46 (knowledge/signals.py): the tick's duration (the tick_p95_ms guard), then the queued recalls and uses
+        written to the need-curve log on this thread's connection (bounded: signals.QUEUE_MAX)."""
+        import lucytop.knowledge.signals as lucy_signals
+        lucy_signals.note_tick((time.monotonic()-began)*1000)
+        self._step("need curve", lucy_signals.flush, self.mind.db)
+
+    def _day(self):
+        """Plan 46: today's signal values kept once a day (signals.record; the baseline self-tuning compares with)."""
+        import lucytop.knowledge.signals as lucy_signals
+        lucy_signals.ensure(self.mind.db)
+        if not self.mind.db.execute("SELECT 1 FROM signal_days WHERE day=? LIMIT 1", (lucy_signals._day(time.time()),)).fetchone():
+            lucy_signals.record(self.mind.db, state=self.mind.state())
+
     def _upkeep(self):
+        self._step("signals", self._day)
         self.mind.prune()
         with self.mind.db:
             self.mind.cap_hypotheses()
