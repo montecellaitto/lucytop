@@ -86,13 +86,7 @@
 "lucytop.yaml:bus.mcp_chars": {"type": "int", "min": 500, "max": 200000, "desc": "Most characters one events() answer returns", "apply": "live"}
 "lucytop.yaml:intervals.default_refresh": {"type": "int", "min": 1, "max": 3600, "desc": "Default refresh interval in seconds (single-pane mode)", "apply": "restart"}
 "lucytop.yaml:intervals.jobs.*": {"type": "int", "min": 1, "max": 86400, "desc": "Refresh interval in seconds for this job", "apply": "restart"}
-"lucytop.yaml:ui.layout.rail_min": {"type": "int", "min": 10, "max": 80, "desc": "Minimum rail width in columns (applies at the next resize)", "apply": "live"}
-"lucytop.yaml:ui.layout.lazy_share": {"type": "float", "min": 0.05, "max": 0.9, "desc": "Share of the screen width given to Lazy Terminal (applies at the next resize)", "apply": "live"}
 "lucytop.yaml:ui.layout.ai_share": {"type": "float", "min": 0.15, "max": 0.7, "desc": "Share of the window width given to the AI column (Lucy or Luke, F4/F9), at most 100 columns (applies at the next swap)", "apply": "live"}
-"lucytop.yaml:ui.layout.logs_share": {"type": "float", "min": 0.02, "max": 0.5, "desc": "Share of the screen width given to the Logs pane (applies at the next resize)", "apply": "live"}
-"lucytop.yaml:ui.control.prompts_share": {"type": "float", "min": 0.2, "max": 0.8, "desc": "Share of the Lucy Control width left of the Lucy Claude (Control) column given to Context & Prompts", "apply": "restart"}
-"lucytop.yaml:ui.control.claude_share": {"type": "float", "min": 0.2, "max": 0.6, "desc": "Share of the Lucy Control window width given to the Lucy Claude (Control) column on the right", "apply": "restart"}
-"lucytop.yaml:ui.control.meta_share": {"type": "float", "min": 0.2, "max": 0.8, "desc": "Command & Decisions' share of the Context & Prompts column height (it sits below Context & Prompts)", "apply": "restart"}
 "lucytop.yaml:ui.control.refresh_seconds": {"type": "int", "min": 1, "max": 300, "desc": "Seconds between Services & Tasks refreshes, and between the Command & Decisions, Context & Prompts and Settings checks for draft and settings changes (Command & Decisions also redraws its ages then)", "apply": "live"}
 "lucytop.yaml:ui.control.service_seconds": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds between Services & Tasks launchctl/systemctl checks (f and on/off check at once)", "apply": "live"}
 "lucytop.yaml:ui.control.editor": {"type": "choice", "choices": ["nano", "vim", "code", "subl", "emacs"], "desc": "Editor leaf opens with Ctrl-E while it shows a prompt or config file in a Lucy Control pane ($VISUAL/$EDITOR win when one of these)", "apply": "live"}

@@ -260,6 +260,8 @@ def test_activity_journal_timeline():
     s = activity.Activity()
     data = loaded(s)
     rows = s.rows(data)
+    assert rows[0] == activity.CONFIG                # config in motion (the live view) first
+    rows = rows[1:]
     assert len(rows) == 2 and rows[0] != rows[1]    # one row per episode, newest first
     body = text(s.lines(data, 120, rows[1]))
     assert "is docker running" in body and "yes, 4 containers" in body and "b"*40 not in body

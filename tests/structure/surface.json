@@ -964,7 +964,10 @@
   "RUN_ID",
   "SECTIONS",
   "SECTION_KEYS",
+  "SEQUENCE",
+  "SETTLE",
   "STATEMENTS_MAX",
+  "TABLE_NAMES",
   "TASK_RUNS",
   "TILE_KEYS",
   "TITLE",
@@ -1844,6 +1847,7 @@
   "Unguarded",
   "VERBS",
   "VIEWS",
+  "VOICE_REFUSED",
   "answer",
   "check",
   "dispatch",
@@ -1851,7 +1855,8 @@
   "lookup",
   "name",
   "notice",
-  "table"
+  "table",
+  "voice_refused_keys"
  ],
  "lucy_help.py": [
   "TITLES",
@@ -1876,6 +1881,7 @@
   "CONFIRM_CAP",
   "CONFIRM_OPTION",
   "Console",
+  "INPUT_OPTION",
   "MARK",
   "OPTION",
   "TYPED",
@@ -1928,6 +1934,7 @@
  ],
  "lucy_section_activity.py": [
   "Activity",
+  "CONFIG",
   "SECTION",
   "episodes"
  ],
@@ -2024,6 +2031,7 @@
   "RECENT",
   "TOPICS",
   "config_text",
+  "doc",
   "folder",
   "mind_text",
   "plan_text",

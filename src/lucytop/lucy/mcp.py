@@ -447,8 +447,14 @@ def zoom(key):
 
 
 DASHBOARD_PANES = ("Home", "Rail", "Logs", "T", "console")   # the grid (Rail, Logs and T are its old keys) and the console
+# The only named keys dashboard_key sends (send-keys <name>); everything else is a printable literal (send-keys -l), so
+# tmux never interprets a sequence. Control and meta keys other than these are refused (seam 5 I-1, I-2).
 NAMED_KEYS = frozenset({"Space", "Up", "Down", "Left", "Right", "Enter", "Escape", "Tab", "BTab", "BSpace",
-                        "PageUp", "PageDown", "Home", "End", "C-v"})
+                        "PageUp", "PageDown", "Home", "End", "C-v", *(f"F{n}" for n in range(1, 13))})
+TABLE_NAMES = {"Enter": "Enter", "Escape": "Esc", "Space": "Space", "Tab": "Tab"}   # NAMED_KEYS -> core/keys names
+# A raw escape-sequence tail typed as text: an SGR mouse report ([<0;10;5M), a CSI key or bracketed paste ([200~).
+SEQUENCE = re.compile(r"\[<|\[\d+(;\d*)*[~A-Za-z]")
+SETTLE = 0.25   # seconds a view gets to act on the keys already sent before its state is read
 # Q quits LucyTop: never sent, not even inside a typed word. y/Y answers a confirmation and Enter opens or answers:
 # both, and clicks, are refused while a view's @lucy_confirm is set or cannot be read.
 BLOCKED_KEYS = frozenset({"Q"})
@@ -528,23 +534,68 @@ def _tokens(keys):
             raise ValueError(f"not a key or plain text: {k!r}")
         if k in BLOCKED_KEYS or "Q" in k:
             raise ValueError("Q would quit LucyTop and is never sent (type a search in lower case); ask the commander to quit it")
+        if k not in NAMED_KEYS and re.fullmatch(r"[CMS]-.+", k):
+            raise ValueError(f"{k}: control and meta keys are refused (they can edit or save); named keys: {', '.join(sorted(NAMED_KEYS))}")
+        if k not in NAMED_KEYS and (SEQUENCE.search(k) or ("Escape" in out and k[:1] in "[O")):
+            raise ValueError(f"{k!r} is a raw escape sequence (a mouse report, a key code or a paste): refused; click with "
+                             "dashboard_click, press named keys")
         out.append(k)
     return out
+
+
+def _input_state(pane):
+    """The console's open input line (@lucy_input: set, find, or "" for none); Unreadable when tmux fails."""
+    try:
+        return tmux("show-options", "-pqv", "-t", pane, "@lucy_input").strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Unreadable(str(exc)) from None
 
 
 def dashboard_key(key: str, keys: list[str] | str):
     """Press keys in a viewer pane, by key: Home (the grid, F2; Rail, Logs and T are its old keys) or console (Lucy
     Control's console, F8).
     keys is a list or a space-separated string. Each item is a named key (Up Down Left Right Enter Escape
-    Tab BTab BSpace Space PageUp PageDown Home End C-v), one character (any panel key such as 4, Z, e, /,
-    [, a), or a word typed literally (e.g. after / to search). Q is refused. While a y/n confirmation is
-    on screen in either view, y is refused: use dashboard_confirm, which asks the commander."""
+    Tab BTab BSpace Space PageUp PageDown Home End C-v F1-F12), one character (any panel key such as 4, Z, /,
+    a), or a word typed literally (after / to search). Refused: Q; raw escape sequences (clicks go through
+    dashboard_click); any key bound to edit, set (= and its value line) or window in the key table: change a
+    setting with setting() (asks the commander) or propose() (a draft). While a y/n confirmation is on screen
+    in either view, y and Enter are refused: use dashboard_confirm, which asks the commander."""
+    import time
     import lucytop.core.keys as lucy_keys
     try:
         items = _tokens(keys)
         pane = _viewer(key)
-        scope = "control" if key == "console" else "home"
+        console = key == "console"
+        scope = "control" if console else "home"
+        refused = lucy_keys.voice_refused_keys()
+        typing = False   # the grid: after its find key in this call, words are the search text until Enter or Escape
         for i, k in enumerate(items):
+            named = k in NAMED_KEYS
+            if named and TABLE_NAMES.get(k) in refused:
+                return f"Error: {k} is bound to {lucy_keys.lookup(scope, TABLE_NAMES[k])} here: never sent by a voice"
+            state = ""
+            if console and (not named or k in ("Enter", "BSpace")):
+                if i:
+                    time.sleep(SETTLE)   # let the console open or close its input line first
+                try:
+                    state = _input_state(pane)
+                except Unreadable as exc:
+                    return f"Error: the console's input line could not be read ({exc}); {k} refused"
+                if state == "set":
+                    return ("Error: a value line (=) is open in the console: only the commander types or saves there. "
+                            "Change a setting with setting() (asks the commander) or propose() (a draft)")
+            text = state == "find" if console else typing
+            if not named and not text:   # each character is a key here
+                bad = next((ch for ch in k if ch in refused), None)
+                if bad is not None:
+                    return (f"Error: {bad!r} would {lucy_keys.VERBS.get(lucy_keys.lookup(scope, bad), 'edit')}: a voice never "
+                            "edits, sets, saves or opens windows through the views (control keys included). Change a "
+                            "setting with setting() (asks the commander) or propose() (a draft)")
+            if not console:
+                if named and k in ("Enter", "Escape"):
+                    typing = False
+                elif not named and not typing and lucy_keys.lookup(scope, k) == "find":
+                    typing = True
             if k in GUARDED or ("y" in k.lower() and k not in NAMED_KEYS):
                 asking = [p for p in items[:i] if lucy_keys.lookup(scope, p) in lucy_keys.DESTRUCTIVE | {"toggle"}]
                 if asking:   # its ⚠ may not be marked yet: never answer it in the same call

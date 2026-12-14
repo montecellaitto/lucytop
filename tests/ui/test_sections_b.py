@@ -126,8 +126,9 @@ def test_plans_lists_luke_and_design_docs():
     assert s.rows(data)[0] == str(folder/"tidy-store.md")
     body = text(s.lines(data, 120, s.rows(data)[0]))
     assert "Luke's plans" in body and "Design docs and plans" in body and "tidy-store" in body
-    assert s.doc(s.rows(data)[0]) == folder/"tidy-store.md"
-    assert s.act("open", s.rows(data)[0]).result() == folder/"tidy-store.md"
+    import lucytop.plane.views as lucy_views
+    assert s.doc(s.rows(data)[0]) == lucy_views.doc("plans", "tidy-store")   # the live progress view (seam 5 I-3)
+    assert s.act("open", s.rows(data)[0]).result() == lucy_views.doc("plans", "tidy-store")
 
 
 # ---- merged with Set V: plans' step states and ? routing to Lucy

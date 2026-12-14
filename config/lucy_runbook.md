@@ -44,7 +44,9 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
 - Rows and tiles: Enter open/zoom · Esc or q back · e edit · = set · o on/off · g run · s stop · a approve · x reject ·
   d diff · v versions · u undo · / find · ? ask Lucy about it · Space hold · w open in a new terminal window.
   Destructive verbs (o off, g, s, a, x, u and row actions) ask `⚠ …?` first; only dashboard_confirm answers yes.
-  Never Q.
+  Never Q. The owner's keys only: dashboard_key refuses any key bound to edit, set or window (e, =, w), control keys,
+  typing into an open `=` value line and raw escape sequences, in every view; change a setting with setting() (asks)
+  or propose() (a draft).
 - The grid (key Home): arrows/Tab move between tiles · Enter zooms the selected tile (Connections and Logs open their
   own views) · Esc returns · p pins a zoom so a refresh or click keeps it · / opens the inspector.
   Connections zoomed (F3): Enter details of the row · Up/Down or j/k · a all rows · e expand · r refresh · in a
@@ -55,7 +57,8 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   opens it in the leaf · e edits it there (saved through lucy_settings when the file settles; a refused save keeps
   the copy and names it) · w opens it in a new terminal window. Decisions (0): a approve, x reject (each `⚠`
   repeating id, kind, title, risk, h: tag), e edit a draft, ? asks Lucy. Running (1): rows for the collector,
-  tasks (g run now), pause (o), store, journal, bus, install. Models·GPU (4): a server row (o start/stop: a ▶
+  tasks (g run now), pause (o), store, journal, bus, System (live diagrams in the leaf), install. Activity (2): a Config
+  in motion row (live), then the journal by episode. Plans (8): a Luke plan's leaf document is its live progress. Models·GPU (4): a server row (o start/stop: a ▶
   command or a decision), its model rows (g load, s unload), GPU and memory. Context (5): prompts and the summary spec
   (d diff, v versions, u undo). Knowledge (6): Librarian (o on/off, g re-checks every indexer), one row per indexer
   (g re-checks it; refused while the librarian is not running), Mind, Thoughts, Memories (Enter lists them), one row
@@ -98,7 +101,8 @@ match="<interface or word>") for addresses and routes; report("Listening TCP por
 ### Act on a connection or process from Connections
 1. dashboard_key("Home", "F3") zooms the Connections tile; focus("Home"); dashboard_click("Home", "<row text>")
    or move with Up/Down, then Enter.
-2. Press the action letter with dashboard_key; a y/n question appears.
+2. Press the action letter with dashboard_key; a y/n question appears. (`w` Wi-Fi and `e` expand are the window and
+   edit keys, refused to you: ask the commander to press them.)
 3. Tell the commander what will happen; dashboard_confirm("Home") only with their go. Otherwise "n".
 
 ### Recent problems in the system log
@@ -372,7 +376,7 @@ next call, no restart: the journal's next `llm lazy_answer claude/sonnet …` ro
 Before switching, `providers()` says which providers are available (or why not), their caps, billing and canary, and
 `preview(profile)` shows what that profile's context recipe would send now (fields, bytes, budget; masked). `provider` and `fallbacks`
 edit the same way; `role`, `needs` and the timeouts are locked (🔒). From Lucy: `propose("setting", "lucytop.yaml:llm.profiles.<name>.model", "<model>", why)`;
-the owner approves it in Decisions (F8, section 0). `u` on the row returns it to the default (null = the provider's default model).
+the owner approves it in Decisions (F8, section 0). `u` undoes the last settings change, whichever key it was (asks first).
 
 ### Summary: rebuild, check, roll back
 - `--summary build` rebuilds from the store ("built N sections; core C characters (~T tokens)"); `--summary validate` checks the

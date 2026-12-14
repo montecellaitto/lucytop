@@ -390,3 +390,21 @@ def test_settings_find_filters_rows_and_esc_clears(fresh_config):
     assert c.input[2] == "floor_seconds"
     c.key("\x1b")   # Esc clears it
     assert c.input is None and c.rowkeys[7] == every
+
+
+def test_input_line_marks_the_pane_option(fresh_config):
+    """seam 5 I-1: while = (or /) types, @lucy_input names the verb, so MCP never types into or saves a value line."""
+    from lucytop.ui.sections import settings
+    tmux = Tmux()
+    c = console.Console(clock=lambda: 0.0, tmux=tmux, sections=[settings.Settings()], pane="%9")
+    c.show(7)
+    settle(c)
+    c.sel[7] = "lucytop.yaml:collector.floor_seconds"
+    c.key("=")
+    marks_done(c)
+    marks = [a for a in tmux.calls if a[:1] == ("set-option",) and console.INPUT_OPTION in a]
+    assert marks[-1] == ("set-option", "-p", "-t", "%9", console.INPUT_OPTION, "set")
+    c.key("\x1b")
+    marks_done(c)
+    marks = [a for a in tmux.calls if a[:1] == ("set-option",) and console.INPUT_OPTION in a]
+    assert marks[-1] == ("set-option", "-pu", "-t", "%9", console.INPUT_OPTION)

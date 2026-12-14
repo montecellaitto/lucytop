@@ -111,6 +111,17 @@ PREFIX = "console-"            # every file this module writes; plan 29 owns the
 LINKED = ("mind.md", "thoughts.md")   # plan 29's views (knowledge/mind.py write_view): linked, never written here
 
 
+def doc(view, plan=None):
+    """The file a view is written to (no I/O): what a section's row gives the leaf pane (seam 5 I-3). Readers: Settings
+    rows and Activity's Config row (config), Running's System row (system), Knowledge's Mind row (mind), Plans' rows
+    for Luke's plans (plans)."""
+    if view == "plans":
+        return folder()/f"{PREFIX}plans"/f"{plan}.md"
+    if view not in TOPICS:
+        raise ValueError(f"unknown view {view!r}")
+    return folder()/f"{PREFIX}{view}.md"
+
+
 def mind_text():
     """The state of mind: plan 29's views/mind.md (the graph) and views/thoughts.md (the stream), linked."""
     lines = ["# State of mind", "", "_linked, not copied: the librarian's mind loop writes these (plan 29)_", ""]

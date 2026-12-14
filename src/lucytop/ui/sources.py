@@ -125,7 +125,7 @@ class Base:
 
     def show(self, key, text_fn):
         """Enter: write the row's document on the pool; the Future gives its path (the leaf pane follows doc(key))."""
-        return self.submit(lambda: write_view(self.doc(key), text_fn()))
+        return self.submit(lambda: write_view(view_path(self.name, key), text_fn()))
 
     def doc(self, key):
         return view_path(self.name, key)

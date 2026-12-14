@@ -93,8 +93,11 @@ Tools
              pane first, act, then read it again to confirm the result.
              dashboard_key(key, keys)  keys as "4 Enter" or ["4","Enter"]: named keys (Up Down Left Right
                Enter Escape Tab BTab BSpace Space PageUp PageDown Home End), any single panel key shown on
-               screen (0-8, e, o, g, a, /, ...), or a word typed literally (e.g. "/ docker Enter" to search). F1
+               screen (0-8, o, g, a, /, ...), or a word typed literally (e.g. "/ docker Enter" to search). F1
                opens a view's help with its keys; ? on a tile or row asks you about it (typed into your input).
+               Refused, in every view: any key bound to edit, set or window (e, =, w, control keys) and an open
+               value line: change a setting with setting() (asks the commander) or propose() (a draft); Q; raw
+               escape sequences (click with dashboard_click).
              dashboard_click(key, target, button, occurrence)  click visible text (a tile title, a section, a
                row) or "x,y": a click selects, a second click zooms a tile or opens a row; button left/right/middle,
                or wheel_up/wheel_down to scroll there.

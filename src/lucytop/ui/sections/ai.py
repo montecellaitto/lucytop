@@ -82,7 +82,7 @@ class AI(sources.Base):
             path = f"llm.profiles.{name}.model"
             return self.submit(lambda: f"saved {path} = {control.show(lucy_settings.set_value(f'lucytop.yaml:{path}', value)['value'])}")
         if verb == "set":
-            return sources.done("= sets a profile's model (lazy, classify, summary, optimizer)")
+            return sources.done("= sets a profile's model ("+", ".join(ROLES.get(p["name"], p["name"]) for p in self.profiles(self.data))+")")
         if verb == "open" and word == "librarian":
             return self.show(key, lambda: sources.knowledge_view("librarian"))
         return None

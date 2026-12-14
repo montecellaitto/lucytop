@@ -135,11 +135,11 @@ class McpControlTests(unittest.TestCase):
 
     def test_dashboard_key_accepts_string_or_list(self):
         # Lucy Claude sent "4" and "Tab" as plain strings; both forms work.
-        for keys in ("4", "Tab", "4 Enter", ["4", "Enter"], ["/", "docker", "Enter"], "e"):
+        for keys in ("4", "Tab", "4 Enter", ["4", "Enter"], ["/", "docker", "Enter"], "p"):
             with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a else "%1\n" if a[0]=="show-options" else "") as tmux:
                 self.assertTrue(lucy_mcp.dashboard_key("Home", keys).startswith("OK"), keys)
         sent=[c.args for c in tmux.call_args_list if c.args[0]=="send-keys"]
-        self.assertEqual(sent, [("send-keys", "-t", "%1", "-l", "e")])
+        self.assertEqual(sent, [("send-keys", "-t", "%1", "-l", "p")])
         with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a else "%1\n" if a[0]=="show-options" else "") as tmux:
             lucy_mcp.dashboard_key("Home", "/ docker Enter")
         self.assertEqual([c.args for c in tmux.call_args_list if c.args[0]=="send-keys"],
@@ -787,11 +787,16 @@ def test_approve_shows_what_it_binds_to():
 
 
 # ---- final review C-1: @lucy_confirm, read before keys and clicks, fail closed
-def guard_tmux(option="", screen="rows\n", fail=False, calls=None):
-    """tmux for the guard tests: panes %1 (Home) and %2 (console); @lucy_confirm per pane (fail: unreadable)."""
+def guard_tmux(option="", screen="rows\n", fail=False, calls=None, typing="", input_fail=False):
+    """tmux for the guard tests: panes %1 (Home) and %2 (console); @lucy_confirm per pane (fail: unreadable);
+    @lucy_input on the console (typing: set, find or ""; input_fail: unreadable)."""
     def fake(*a):
         if calls is not None:
             calls.append(a)
+        if a[0] == "show-options" and "@lucy_input" in a:
+            if input_fail:
+                raise lucy_mcp.TmuxError("timed out")
+            return (typing if a[a.index("-t")+1] == "%2" else "") + "\n"
         if a[0] == "show-options" and "@lucy_confirm" in a:
             if fail:
                 raise lucy_mcp.TmuxError("timed out")
@@ -840,3 +845,51 @@ def test_a_verb_then_y_in_one_call_is_refused_and_q_never_sent():
         for keys in ("Q", ["/", "Qwen"], "q Q"):
             assert lucy_mcp.dashboard_key("console", keys).startswith("Error"), keys
     assert not [a for a in calls if a[0] == "send-keys" and ("Q" in a[-1] or a[-1] == "y")]
+
+
+# ---- seam 5 I-1: a voice never edits, sets or saves through the views; I-2: no raw sequences
+def sent_keys(calls):
+    return [a[-1] for a in calls if a[0] == "send-keys"]
+
+
+def test_console_set_edit_window_refused():
+    calls = []
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(calls=calls)), mock.patch("time.sleep"):
+        for keys in ("=", ["7", "="], "e", "w", ["Down", "=", "false", "Enter"], "C-e", "xe"):
+            out = lucy_mcp.dashboard_key("console", keys)
+            assert out.startswith("Error") and ("setting()" in out or "control" in out), (keys, out)
+        assert lucy_mcp.dashboard_key("Home", "e").startswith("Error")             # any scope: the table's edit key
+    assert sent_keys(calls) == ["7", "Down"]   # only what came before the refused key
+
+
+def test_refused_keys_follow_the_key_table(settings):
+    import lucytop.core.keys as lucy_keys
+    settings(**{"ui.keys": {**lucy_keys.DEFAULTS, "common": {"Enter": "open", "Esc": "back", "E": "edit", "=": "find", "z": "set"}}})
+    assert {"E", "z"} <= lucy_keys.voice_refused_keys() and "=" not in lucy_keys.voice_refused_keys()
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux()), mock.patch("time.sleep"):
+        assert lucy_mcp.dashboard_key("console", "z").startswith("Error")
+        assert lucy_mcp.dashboard_key("console", "E").startswith("Error")
+
+
+def test_value_line_is_the_owners():
+    calls = []
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(typing="set", calls=calls)), mock.patch("time.sleep"):
+        for keys in ("Enter", "BSpace", "false", "1"):
+            assert "value line" in lucy_mcp.dashboard_key("console", keys), keys
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(input_fail=True, calls=calls)), mock.patch("time.sleep"):
+        assert lucy_mcp.dashboard_key("console", "Enter").startswith("Error")         # unreadable: fail closed
+    assert sent_keys(calls) == []
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(typing="find", calls=calls)), mock.patch("time.sleep"):
+        assert lucy_mcp.dashboard_key("console", ["floor_seconds", "Enter"]).startswith("OK")   # find text is text
+    assert sent_keys(calls) == ["floor_seconds", "Enter"]
+
+
+def test_raw_sequences_and_escape_tails_refused():
+    calls = []
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(calls=calls)), mock.patch("time.sleep"):
+        for _ in range(10):   # the seam 5 forge: Escape then an SGR mouse report, as separate tmux calls
+            assert lucy_mcp.dashboard_key("Home", ["Escape", "[<0;10;5M"]).startswith("Error")
+        for keys in (["[<0;10;5M"], ["[<0;10;5m"], ["[200~rm"], ["[1;5A"], ["Escape", "[A"], ["Escape", "OA"], ["M-x"]):
+            assert lucy_mcp.dashboard_key("Home", keys).startswith("Error"), keys
+        assert lucy_mcp.dashboard_key("Home", ["F3", "Escape", "Down"]).startswith("OK")   # named keys still work
+    assert "[<0;10;5M" not in sent_keys(calls) and sent_keys(calls) == ["F3", "Escape", "Down"]

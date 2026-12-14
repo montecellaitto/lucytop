@@ -87,7 +87,8 @@ def security():
                                           "mdfind": {q: guard.TOOLS["mdfind"]("/ROOT", q) for q in sorted(guard.QUERIES)},
                                           "mdls": guard.TOOLS["mdls"]("/FILE"), "brew": guard.TOOLS["brew"](),
                                           "git": guard.TOOLS["git"]("/REPO", "2000-01-01")}},
-            "KEY_GUARD": {"DESTRUCTIVE": sorted(keys.DESTRUCTIVE), "CONFIRM_YES": sorted(keys.CONFIRM_YES),   # plan 36: the key guard
+            "KEY_GUARD": {"DESTRUCTIVE": sorted(keys.DESTRUCTIVE), "CONFIRM_YES": sorted(keys.CONFIRM_YES),
+                          "VOICE_REFUSED": sorted(keys.VOICE_REFUSED), "MCP_NAMED_KEYS": sorted(mcp.NAMED_KEYS),   # plan 36: the key guard
                           "RESERVED": sorted(keys.RESERVED)}}
 
 

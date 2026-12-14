@@ -156,7 +156,7 @@ ui:
   mouse: {double_click_ms: 400}   # the Home grid and Lucy Control's console (plan 36 T11): a second click on the same tile or row within this many ms zooms or opens it
   leaf: {debounce_ms: 150}    # the leaf pane under Lucy Control's console (ui/leafpane.py): ms of quiet after a selection before it shows that row's document
   logs: {source_width: 9, component_width: 18, state_width: 7}
-  status_drop_narrow: [detach, Ctl, V, R, P, I, H, D]
+  status_drop_narrow: [detach, zoom, Rail, Logs, T, help]   # status-bar button keys (cli.bottom_bar) dropped first on the narrowest bar
   pause_key: F12              # root key (every window) toggling the global pause of background work (lucytop.py --pause toggle); applies on the next start or F8; F10-F12 (F1-F9 are taken: fkeys below)
   keys:                       # the one key grammar (design 28 §3), key -> verb; core/keys.py checks it at start (collisions per scope), F1 shows it. The ⚠ y/n answer, Q and which verbs confirm stay in code
     common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, g: run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window}   # every view (Home and Lucy Control)
