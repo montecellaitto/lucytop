@@ -172,7 +172,7 @@ def _selfmod_tunable(key, value, step):
     if step:
         if not sm.enabled():
             raise ValueError("self-modification is frozen (selfmod.enabled is false)")
-        current = _effective(key)
+        current = sm.read(name)   # what the code uses (a per-space threshold's flat fallback applied)
         if isinstance(current, bool) or not isinstance(current, (int, float)) or not lo <= current <= hi:
             raise ValueError(f"{key}: the current value {current!r} is outside self-modification's range {lo}..{hi}")
         most = sm.step_share()*(hi-lo)
@@ -497,12 +497,15 @@ def set_prompt(name, text, by=None, also=None):
         raise
 
 
-def selfmod_restore(values, prompts, note, also=None):
+def selfmod_restore(values, prompts, note, *, by, also=None):
     """Guarded self-modification going back (selfmod.revert, selfmod.restore): values {tunable: value or None} and
     prompts {name: text or None} (None: no override, the repo default). Every entry must be in selfmod.SCOPE and every
     value inside its code range (no step limit: a checkpoint may be several steps away; not refused while frozen). All
     are checked before anything is written; then settings.yaml and the prompt files are written, and their versions plus
     also(db) recorded in one transaction. Any failure puts every file back: all or nothing."""
+    sm = _selfmod_scope()
+    if by not in sm.OWNER_DOORS:   # going back is the owner's act: never a model, a voice or a task
+        raise ValueError(f"only the owner may revert or restore self-modification, not {by!r}")
     values, prompts = dict(values or {}), dict(prompts or {})
     checked, texts = {}, {}
     for name, value in values.items():

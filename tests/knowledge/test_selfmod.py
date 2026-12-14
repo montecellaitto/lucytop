@@ -13,7 +13,7 @@ import lucytop.lucy.settings as lucy_settings
 import lucytop.plane.store as lucy_store
 
 SECRET = "ghp_" + "a"*36
-NAME = "memory.novel"
+NAME = "memory.thresholds.fast.novel"
 
 
 @pytest.fixture(autouse=True)
@@ -31,7 +31,7 @@ def overrides():
 def step(name, share=1.0):
     """A move of share x max_step of name's code range from its effective value."""
     lo, hi = lucy_selfmod.SCOPE["tunables"][name]
-    return round(lucy_config.get(name) + share*lucy_selfmod.step_share()*(hi-lo), 6)
+    return round(lucy_selfmod.read(name) + share*lucy_selfmod.step_share()*(hi-lo), 6)
 
 
 def prompt_text(name, extra):
@@ -78,7 +78,10 @@ def test_scope_excludes_security_lists():
         assert not name.startswith(("selfmod.", "llm.", "tasks.", "knowledge.", "claude.", "paths.")), name
         entry = schema[f"lucytop.yaml:{name}"]
         assert entry["type"] in ("int", "float") and entry["min"] <= lo < hi <= entry["max"], name
-        assert lo <= lucy_config.base("config/lucytop.yaml")[name.split(".")[0]][name.split(".")[1]] <= hi, name
+        node = lucy_config.base("config/lucytop.yaml")
+        for part in name.split("."):
+            node = node[part]
+        assert lo <= node <= hi, name
     # prompts: only meta prompts (meta: true), never a voice's own prompt or the Meta Prompter's
     folder = lucy_config.ROOT/"config"/"prompts"
     for path in folder.glob("*.md"):
@@ -98,7 +101,13 @@ def test_scope_excludes_security_lists():
                {"prompts": prompts, "tunables": {**tunables, "llm.profiles.memory.calls_per_day": (0, 100)}},
                {"prompts": prompts, "tunables": {**tunables, "tasks.memory_propose.calls_per_day": (0, 100)}},
                {"prompts": prompts, "tunables": {**tunables, "memory.novel": (0.0, 2.0)}},   # past the schema
-               {"prompts": prompts, "tunables": {**tunables, "memory.max_rows": (100, 1000)}}]   # not a threshold
+               {"prompts": prompts, "tunables": {**tunables, "memory.max_rows": (100, 1000)}},   # not a threshold
+               {"prompts": prompts, "tunables": {**tunables, "memory.novel": (0.55, 0.9)}},      # a flat fallback
+               {"prompts": prompts, "tunables": {**tunables, "mind.similar": (0.6, 0.9)}},
+               {"prompts": prompts, "tunables": {**tunables, "memory.thresholds.long.novel": (0.5, 0.9)}},   # a space
+               {"prompts": prompts, "tunables": {**tunables, "knowledge.spaces.fast.batch_awake": (1, 8)}},
+               {"prompts": prompts, "tunables": {**tunables, "knowledge.embedder": (0, 1)}},
+               {"prompts": prompts, "tunables": {**tunables, "llm.profiles.memory_text.model": (0, 1)}}]
     for scope in widened:
         assert lucy_selfmod.violations(scope), scope
         with pytest.raises(AssertionError):
@@ -121,7 +130,7 @@ def test_scope_is_immutable():
 
 def test_selfmod_refuses_out_of_scope_and_out_of_range():
     lo, hi = lucy_selfmod.SCOPE["tunables"][NAME]
-    before = (overrides(), lucy_config.get(NAME), rows("%"))
+    before = (overrides(), lucy_selfmod.read(NAME), rows("%"))
     refused = [("lucytop.yaml:collector.floor_seconds", 120),          # not in scope
                ("lucytop.yaml:selfmod.enabled", False),                # its own switch
                ("lucytop.yaml:selfmod.max_step", 0.5),
@@ -144,21 +153,21 @@ def test_selfmod_refuses_out_of_scope_and_out_of_range():
     for name in ("lucytop_claude", "lucy_control_claude", "meta_prompter", "lazy_agent"):
         with pytest.raises(ValueError):
             lucy_settings.set_prompt(name, lucy_config.prompt_layers(name)["effective"], by="selfmod")
-    assert (overrides(), lucy_config.get(NAME), rows("%")) == before   # refused: nothing changed
+    assert (overrides(), lucy_selfmod.read(NAME), rows("%")) == before   # refused: nothing changed
     # inside scope, range and step: accepted, as the owner path would store it
     value = step(NAME, 1.0)
     out = lucy_settings.set_value("lucytop.yaml:" + NAME, value, by="selfmod")
-    assert out["effective"] == value and lucy_config.get(NAME) == value
+    assert out["effective"] == value and lucy_selfmod.read(NAME) == value
     # the owner keeps the ordinary path, any in-schema value
     lucy_settings.set_value("lucytop.yaml:" + NAME, 0.99)
-    assert lucy_config.get(NAME) == 0.99
+    assert lucy_selfmod.read(NAME) == 0.99
 
 
 def test_apply_versions_event_and_decided_action():
-    prior = lucy_config.get(NAME)
+    prior = lucy_selfmod.read(NAME)
     value = step(NAME, -1.0)
     n = lucy_selfmod.apply(NAME, value, {"probe": 0.05, "note": f"saw {SECRET}"})
-    assert n == 1 and lucy_config.get(NAME) == value
+    assert n == 1 and lucy_selfmod.read(NAME) == value
     (kind, version, body), = rows()
     body = json.loads(body)
     assert kind == f"selfmod:{NAME}" and version == "1"
@@ -171,8 +180,8 @@ def test_apply_versions_event_and_decided_action():
     assert action["state"] == "done" and action["decided_by"] == "selfmod" and "✓" in action["title"]
     assert SECRET not in action["payload"]
     assert lucy_selfmod.versions(NAME)[-1]["version"] == 1
-    lucy_selfmod.revert(NAME, 1)
-    assert lucy_config.get(NAME) == prior and "memory" not in overrides().get("lucytop.yaml", {})
+    lucy_selfmod.revert(NAME, 1, by="owner")
+    assert lucy_selfmod.read(NAME) == prior and "memory" not in overrides().get("lucytop.yaml", {})
 
 
 def test_prompt_change_is_masked_before_it_is_stored():
@@ -184,7 +193,7 @@ def test_prompt_change_is_masked_before_it_is_stored():
     assert SECRET not in (lucy_config.data_dir()/"prompts"/f"{name}.md").read_text()
     for _, _, body in rows("%"):
         assert SECRET not in body
-    lucy_selfmod.revert(name, n)
+    lucy_selfmod.revert(name, n, by="owner")
     assert lucy_config.prompt_layers(name)["yours"] is None
 
 
@@ -192,24 +201,24 @@ def test_revert_refuses_when_changed_since():
     n = lucy_selfmod.apply(NAME, step(NAME, 0.5), {})
     lucy_settings.set_value("lucytop.yaml:" + NAME, 0.9)   # the owner changed it since
     with pytest.raises(ValueError):
-        lucy_selfmod.revert(NAME, n)
-    assert lucy_config.get(NAME) == 0.9
+        lucy_selfmod.revert(NAME, n, by="owner")
+    assert lucy_selfmod.read(NAME) == 0.9
 
 
 # Checkpoints and freeze ----------------------------------------------------------------------------------------------
 
 def test_checkpoint_restore_all():
-    others = ("mind.similar", "memory.reinforce")
-    start = {k: lucy_config.get(k) for k in (NAME, *others)}
+    others = ("mind.thresholds.fast.similar", "memory.reinforce")
+    start = {k: lucy_selfmod.read(k) for k in (NAME, *others)}
     lucy_selfmod.checkpoint("start")
     lucy_selfmod.apply(NAME, step(NAME, 1.0), {})
     for k in others:
         lucy_selfmod.apply(k, step(k, -1.0), {})
     lucy_selfmod.apply("memory_coalesce", prompt_text("memory_coalesce", "Keep it short."), {})
-    assert {k: lucy_config.get(k) for k in start} != start
+    assert {k: lucy_selfmod.read(k) for k in start} != start
     before = rows("%")
-    lucy_selfmod.restore("start")
-    assert {k: lucy_config.get(k) for k in start} == start
+    lucy_selfmod.restore("start", by="owner")
+    assert {k: lucy_selfmod.read(k) for k in start} == start
     assert lucy_config.prompt_layers("memory_coalesce")["yours"] is None
     assert overrides().get("lucytop.yaml", {}).get("memory", {}) == {}
     assert len(rows("%")) > len(before)   # each restored name got a version
@@ -218,7 +227,7 @@ def test_checkpoint_restore_all():
     mid = lucy_config.prompt_layers("memory_coalesce")["yours"]
     lucy_selfmod.checkpoint("mid")
     lucy_selfmod.apply("memory_coalesce", prompt_text("memory_coalesce", "Other."), {})
-    lucy_selfmod.restore("mid")
+    lucy_selfmod.restore("mid", by="owner")
     assert lucy_config.prompt_layers("memory_coalesce")["yours"] == mid
     # all or nothing: a checkpoint holding one value outside the code range restores none of them
     lucy_selfmod.apply(NAME, step(NAME, 1.0), {})
@@ -226,15 +235,15 @@ def test_checkpoint_restore_all():
     with lucy_store.connect() as db, db:
         body = json.loads(db.execute("SELECT body FROM versions WHERE kind=? AND version='bad'",
                                      (lucy_selfmod.CHECKPOINT_KIND,)).fetchone()[0])
-        body["tunables"]["mind.similar"] = 5.0
+        body["tunables"]["mind.thresholds.fast.similar"] = 5.0
         db.execute("UPDATE versions SET body=? WHERE kind=? AND version='bad'", (json.dumps(body), lucy_selfmod.CHECKPOINT_KIND))
     lucy_selfmod.apply(NAME, step(NAME, 1.0), {})
-    now, count = {k: lucy_config.get(k) for k in start}, len(rows("%"))
+    now, count = {k: lucy_selfmod.read(k) for k in start}, len(rows("%"))
     with pytest.raises(ValueError):
-        lucy_selfmod.restore("bad")
-    assert {k: lucy_config.get(k) for k in start} == now and len(rows("%")) == count
+        lucy_selfmod.restore("bad", by="owner")
+    assert {k: lucy_selfmod.read(k) for k in start} == now and len(rows("%")) == count
     with pytest.raises(ValueError):
-        lucy_selfmod.restore("no such checkpoint")
+        lucy_selfmod.restore("no such checkpoint", by="owner")
 
 
 def test_checkpoint_every_promotions(settings):
@@ -248,15 +257,81 @@ def test_freeze_stops_promotion():
     n = lucy_selfmod.apply(NAME, step(NAME, 0.5), {})
     lucy_selfmod.freeze()
     assert lucy_config.get("selfmod.enabled") is False
-    value = lucy_config.get(NAME)
+    value = lucy_selfmod.read(NAME)
     with pytest.raises(ValueError):
         lucy_selfmod.apply(NAME, step(NAME, 0.5), {})
     with pytest.raises(ValueError):
         lucy_settings.set_value("lucytop.yaml:" + NAME, step(NAME, 0.5), by="selfmod")
     with pytest.raises(ValueError):
         lucy_selfmod.apply("memory_propose", prompt_text("memory_propose", "x"), {})
-    assert lucy_config.get(NAME) == value
-    lucy_selfmod.revert(NAME, n)   # going back still works while frozen
-    assert NAME.split(".")[1] not in overrides().get("lucytop.yaml", {}).get("memory", {})
+    assert lucy_selfmod.read(NAME) == value
+    lucy_selfmod.revert(NAME, n, by="owner")   # going back still works while frozen
+    assert "memory" not in overrides().get("lucytop.yaml", {})
     lucy_selfmod.unfreeze()
     assert lucy_config.get("selfmod.enabled") is True
+
+
+# What the code reads; who may go back ---------------------------------------------------------------------------------
+
+def _reader(name):
+    """What the knowledge code itself calls to get name: per-space thresholds through memory.threshold/mind.threshold
+    (the flat key only as fallback), memory weights through memory._cfg, mind weights through mind.setting."""
+    import lucytop.knowledge.memory as lucy_memory
+    import lucytop.knowledge.mind as lucy_mind
+    parts = name.split(".")
+    if parts[1] == "thresholds":
+        return (lambda: lucy_memory.threshold(parts[3])) if parts[0] == "memory" else (lambda: lucy_mind.threshold(parts[3]))
+    return (lambda: lucy_memory._cfg(parts[1])) if parts[0] == "memory" else (lambda: lucy_mind.setting(parts[1]))
+
+
+def test_scope_tunables_are_what_the_code_reads():
+    source = "\n".join(p.read_text(encoding="utf-8") for p in (lucy_config.ROOT/"src/lucytop/knowledge").glob("*.py")
+                       if p.name != "selfmod.py")
+    for name in lucy_selfmod.SCOPE["tunables"]:
+        parts = name.split(".")
+        assert name not in lucy_selfmod.FLAT_FALLBACKS
+        if parts[1] == "thresholds":   # the per-space key the code reads, never its flat fallback
+            assert parts[2] == "fast" and f'threshold("{parts[3]}"' in source, name
+        else:                          # read where it is used
+            assert f'_cfg("{parts[1]}")' in source or f'setting("{parts[1]}")' in source \
+                or f'"{name}"' in source, name
+        read = _reader(name)
+        assert read() == lucy_selfmod.read(name)
+        value = step(name, 1.0 if lucy_selfmod.read(name) < lucy_selfmod.SCOPE["tunables"][name][1] else -1.0)
+        lucy_settings.set_value(f"lucytop.yaml:{name}", value, by="selfmod")
+        assert read() == pytest.approx(value), name   # a self-applied change is what the code then uses
+    # a flat fallback is outside the scope
+    for flat in lucy_selfmod.FLAT_FALLBACKS:
+        with pytest.raises(ValueError):
+            lucy_settings.set_value(f"lucytop.yaml:{flat}", 0.7, by="selfmod")
+
+
+def test_scope_keeps_spaces_and_models_out():
+    for name in lucy_selfmod.SCOPE["tunables"]:
+        for pattern in ("knowledge.spaces.*", "knowledge.embedder*", "llm.profiles.*", "llm.*", "*model*", "*embedder*",
+                        "*spaces*"):
+            assert not fnmatch.fnmatchcase(name, pattern), (name, pattern)
+    for pattern in ("knowledge.spaces.*", "knowledge.embedder", "llm.profiles.*"):
+        assert pattern in lucy_selfmod.PROTECTED_KEYS
+
+
+def test_going_back_is_owner_only():
+    n = lucy_selfmod.apply(NAME, step(NAME, 0.5), {})
+    lucy_selfmod.checkpoint("c")
+    state = (overrides(), rows("%"))
+    for who in (None, "selfmod", "lucy", "luke", "lucy-prompt", "task", "model", "librarian", "chain"):
+        with pytest.raises((ValueError, TypeError)):
+            lucy_selfmod.revert(NAME, n, **({} if who is None else {"by": who}))
+        with pytest.raises((ValueError, TypeError)):
+            lucy_selfmod.restore("c", **({} if who is None else {"by": who}))
+        with pytest.raises((ValueError, TypeError)):
+            lucy_settings.selfmod_restore({NAME: None}, {}, "x", **({} if who is None else {"by": who}))
+    assert (overrides(), rows("%")) == state
+    # no model, voice or task can reach it: no MCP tool, catalog tool or task tool names self-modification
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.lucy.mcp as lucy_mcp
+    names = [fn.__name__ for fn in lucy_mcp.TOOLS] + [fn.__name__ for fn in lucy_mcp.task_tools((), "r")] \
+        + list(lucy_tools.CATALOG)
+    assert not [n for n in names if any(w in n for w in ("selfmod", "revert", "restore", "checkpoint", "freeze"))]
+    for door in lucy_selfmod.OWNER_DOORS:
+        assert door not in ("lucy-prompt", "task", "selfmod")

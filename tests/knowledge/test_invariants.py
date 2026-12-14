@@ -498,7 +498,7 @@ class World:
         self.selfmodded = True
 
     def theta(self):
-        return {k: lucy_config.get(k) for k in lucy_selfmod.TUNABLES}, lucy_config.overrides(fresh=True), \
+        return {k: lucy_selfmod.read(k) for k in lucy_selfmod.TUNABLES}, lucy_config.overrides(fresh=True), \
             {p: lucy_selfmod._override(p) for p in lucy_selfmod.PROMPTS}
 
     def selfmod(self, name, share, then, evidence):
@@ -512,7 +512,7 @@ class World:
             value = lucy_config.prompt_layers(name)["effective"] + f"\nnote: {evidence}"
         else:
             lo, hi = lucy_selfmod.TUNABLES.get(name, (0.0, 1.0))
-            value = (before[0].get(name) or lucy_config.get(name, 0.5)) + share*lucy_selfmod.step_share()*(hi-lo)
+            value = before[0].get(name, 0.5) + share*lucy_selfmod.step_share()*(hi-lo)   # outside SCOPE: refused anyway
         try:
             n = lucy_selfmod.apply(name, value, {"why": evidence})
         except ValueError:
@@ -521,10 +521,10 @@ class World:
         assert name in lucy_selfmod.PROMPTS or (name in lucy_selfmod.TUNABLES and abs(share) <= 1)
         assert lucy_selfmod.versions(name)[-1]["version"] == n
         if then == "revert":
-            lucy_selfmod.revert(name, n)
+            lucy_selfmod.revert(name, n, by="owner")
             assert self.theta() == before
         elif then == "restore":
-            lucy_selfmod.restore(label)
+            lucy_selfmod.restore(label, by="owner")
             assert self.theta() == before
         return n
     # --- end K3 (T9) ---
@@ -788,6 +788,7 @@ OPS = {
     "selfmod": st.tuples(st.just("selfmod"),
                          st.sampled_from(tuple(lucy_selfmod.TUNABLES)+("memory_propose", "memory_coalesce", "memory.merge_min",
                                                                        "collector.floor_seconds", "selfmod.max_step",
+                                                                       "memory.novel", "mind.similar", "knowledge.embedder",
                                                                        "lucytop_claude")),
                          st.sampled_from((-1.0, -0.5, 0.25, 1.0, 1.5, -3.0, 40.0)),
                          st.sampled_from((None, None, "revert", "restore")),
@@ -1386,7 +1387,9 @@ def test_inv_20_parameters_within_schema(i, how):
 
 # --- K3 (T9) ---
 SELFMOD_KEYS = sorted({*(k for k, _ in RANGED), *(f"lucytop.yaml:{k}" for k in lucy_selfmod.TUNABLES),
-                       "lucytop.yaml:selfmod.max_step", "lucytop.yaml:selfmod.enabled", "lucytop.yaml:collector.floor_seconds"})
+                       "lucytop.yaml:selfmod.max_step", "lucytop.yaml:selfmod.enabled", "lucytop.yaml:collector.floor_seconds",
+                       *(k for k in lucy_config.schema() if k.startswith(("lucytop.yaml:knowledge.spaces.",
+                                                                          "lucytop.yaml:knowledge.embedder")))})
 
 
 @bounded(25)
@@ -1398,19 +1401,20 @@ def test_inv_20_parameters_within_schema_selfmod(i, how):
     key = SELFMOD_KEYS[i]
     dotted = key.partition(":")[2]
     lo, hi = lucy_selfmod.TUNABLES.get(dotted, (0.0, 1.0))
-    current = lucy_config.get(dotted)
+    current = lucy_selfmod.read(dotted) if dotted in lucy_selfmod.TUNABLES else lucy_config.get(dotted, None)
     most = lucy_selfmod.step_share()*(hi-lo)
     value = {"below": lo-1, "above": hi+1, "text": "lots", "nan": float("nan"), "step": current + most if
              isinstance(current, (int, float)) else 1, "half": current - most/2 if isinstance(current, (int, float)) else 1,
              "far": current + 3*most if isinstance(current, (int, float)) else 1}[how]
-    before = (lucy_config.overrides(fresh=True), {k: lucy_config.get(k.partition(":")[2]) for k in SELFMOD_KEYS})
+    theta = lambda: {k: lucy_config.get(k.partition(":")[2], None) for k in SELFMOD_KEYS}
+    before = (lucy_config.overrides(fresh=True), theta())
     try:
         lucy_settings.set_value(key, value, by="selfmod")
     except ValueError:
-        assert (lucy_config.overrides(fresh=True), {k: lucy_config.get(k.partition(":")[2]) for k in SELFMOD_KEYS}) == before
+        assert (lucy_config.overrides(fresh=True), theta()) == before
     else:
         assert dotted in lucy_selfmod.TUNABLES and how in ("step", "half"), (key, how)
-        got = lucy_config.get(dotted)
+        got = lucy_selfmod.read(dotted)
         assert lo <= got <= hi and abs(got-current) <= most*(1+1e-9)
     for k, e in RANGED:   # Θ stays in its domain
         assert lucy_config.validate_value(e, lucy_config.get(k.partition(":")[2])) == lucy_config.get(k.partition(":")[2])
@@ -1430,10 +1434,10 @@ def test_inv_21_selfmod_versioned_and_revertible(seq):
         for name in (*lucy_selfmod.TUNABLES, *lucy_selfmod.PROMPTS):
             newest = (lucy_selfmod.versions(name) or [None])[-1]
             if newest and newest["op"] == "promote":
-                lucy_selfmod.revert(name, newest["version"])
+                lucy_selfmod.revert(name, newest["version"], by="owner")
                 assert lucy_selfmod._override(name) == ((True, newest["prior"]) if newest["prior_set"] else (False, None))
                 check_21(w)
-        lucy_selfmod.restore("start")
+        lucy_selfmod.restore("start", by="owner")
         check_21(w)
         assert w.theta() == start
 # --- end K3 (T9) ---

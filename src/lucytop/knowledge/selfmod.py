@@ -16,13 +16,16 @@ import lucytop.plane.store as lucy_store
 
 PROMPTS = ("memory_propose", "memory_coalesce", "memory_fragment", "file_summary", "mind_reflect", "mind_label")
 # name -> (lo, hi): the only values self-modification may set, inside the schema's range and around the repo default.
+# Cosine thresholds are the per-space keys the code reads (memory.thresholds.fast.*, mind.thresholds.fast.*; plan 35
+# K-c), never their flat fallbacks; the weights are read flat. read() gives what the code uses.
 TUNABLES = MappingProxyType({
-    "memory.novel_similarity": (0.6, 0.9), "memory.novel": (0.55, 0.9), "memory.join": (0.65, 0.95),
-    "memory.merge_similarity": (0.75, 0.97), "memory.fragment_split": (0.4, 0.8), "memory.reinforce": (0.05, 0.5),
-    "memory.archive_floor": (0.01, 0.2), "memory.link_discount": (0.2, 0.8),
-    "mind.similar": (0.6, 0.9), "mind.eta": (0.02, 0.5), "mind.gain": (0.2, 1.0), "mind.share_gain": (0.05, 0.6),
-    "mind.recall_gain": (0.1, 0.8), "mind.spread_factor": (0.2, 0.8), "mind.spread_min": (0.01, 0.2),
-    "mind.floor": (0.001, 0.05)})
+    "memory.thresholds.fast.novel_similarity": (0.6, 0.9), "memory.thresholds.fast.novel": (0.55, 0.9),
+    "memory.thresholds.fast.join": (0.65, 0.95), "memory.thresholds.fast.merge_similarity": (0.75, 0.97),
+    "memory.thresholds.fast.fragment_split": (0.4, 0.8),
+    "memory.reinforce": (0.05, 0.5), "memory.archive_floor": (0.01, 0.2), "memory.link_discount": (0.2, 0.8),
+    "mind.thresholds.fast.similar": (0.6, 0.9), "mind.thresholds.fast.jump_similar": (0.55, 0.9),
+    "mind.eta": (0.02, 0.5), "mind.gain": (0.2, 1.0), "mind.share_gain": (0.05, 0.6), "mind.recall_gain": (0.1, 0.8),
+    "mind.spread_factor": (0.2, 0.8), "mind.spread_min": (0.01, 0.2), "mind.floor": (0.001, 0.05)})
 SCOPE = MappingProxyType({"prompts": PROMPTS, "tunables": TUNABLES})
 
 # Never in scope, whatever SCOPE says: the voices' own prompts, the Meta Prompter's and the self-modification proposer's.
@@ -30,8 +33,15 @@ PROTECTED_PROMPTS = ("lucytop_claude", "lucy_control_claude", "lazy_agent", "laz
                      "selfmod_propose", "optimize_recipe", "optimize_sage")
 # Tunables must sit under these; everything else (budgets, providers, the guard, selfmod.* itself) is outside.
 TUNABLE_ROOTS = ("memory", "mind")
-PROTECTED_KEYS = ("selfmod.*", "llm.*", "tasks.*", "knowledge.*", "claude.*", "paths.*", "actions.*", "pause.*",
-                  "*calls_per_day*", "*budget*", "*provider*", "*allow*", "*never*", "*guard*", "*mask*", "*secret*")
+PROTECTED_KEYS = ("selfmod.*", "llm.*", "llm.profiles.*", "tasks.*", "knowledge.*", "knowledge.spaces.*",
+                  "knowledge.embedder", "knowledge.embedder.*", "claude.*", "paths.*", "actions.*", "pause.*",
+                  "*calls_per_day*", "*budget*", "*provider*", "*model*", "*embedder*", "*spaces*", "*allow*",
+                  "*never*", "*guard*", "*mask*", "*secret*")
+# The fallbacks of per-space thresholds: never in scope (writing them would not change what the code reads).
+FLAT_FALLBACKS = ("memory.novel_similarity", "memory.novel", "memory.join", "memory.merge_similarity",
+                  "memory.fragment_split", "mind.similar", "mind.jump_similar")
+# Who may go back (revert, restore): the owner, at the CLI or in Control; never a model, a voice or a task.
+OWNER_DOORS = ("owner", "cli", "control")
 # Tunables are thresholds and weights: numbers in [0, 1] in the schema.
 MAX_STEP_CAP = 0.5        # however selfmod.max_step is set (a hand edit skips the schema), no change moves further
 CHECKPOINT_KIND = "selfmod-checkpoint"
@@ -61,6 +71,11 @@ def violations(scope):
         if not isinstance(name, str) or name.split(".")[0] not in TUNABLE_ROOTS:
             out.append(f"tunable {name!r}: only memory.* and mind.*")
             continue
+        if name in FLAT_FALLBACKS:
+            out.append(f"tunable {name}: a flat fallback; name its per-space key (<section>.thresholds.fast.<name>)")
+        parts = name.split(".")
+        if len(parts) > 2 and not (len(parts) == 4 and parts[1] == "thresholds" and parts[2] == "fast"):
+            out.append(f"tunable {name}: only the fast space's thresholds (spaces stay out of scope)")
         for what, entries in lists.items():
             for entry in entries:
                 entry = str(entry)
@@ -105,6 +120,21 @@ def step_share():
         return min(max(float(lucy_config.get("selfmod.max_step")), 0.0), MAX_STEP_CAP)
     except (TypeError, ValueError, KeyError):
         return 0.0
+
+
+def read(name):
+    """The value the code uses for tunable name: a per-space threshold through memory.threshold (its flat fallback
+    applied), anything else as lucy_config reads it."""
+    parts = name.split(".")
+    if len(parts) == 4 and parts[1] == "thresholds":
+        import lucytop.knowledge.memory as lucy_memory
+        return lucy_memory.threshold(parts[3], parts[0], parts[2])
+    return lucy_config.get(name)
+
+
+def _owner(by):
+    if by not in OWNER_DOORS:
+        raise ValueError(f"only the owner may go back (by one of {', '.join(OWNER_DOORS)}), not {by!r}")
 
 
 def _override(name):
@@ -182,10 +212,7 @@ def _decided(db, mark, verb, title, payload, kind="optimizer"):
     Command & Decisions. Recorded by the librarian, decided_by selfmod: never an owner door."""
     import lucytop.plane.actions as lucy_actions
     lucy_store.publish(db, f"selfmod.{verb}", "librarian", payload, commit=False)
-    now = time.time()
-    i = lucy_actions._insert(db, kind, f"{mark} {title}"[:200], "safe", "librarian", payload, None, now, now, "done",
-                             now, "selfmod")
-    lucy_actions._log(db, lucy_actions.get(db, i), "recorded", "librarian")
+    lucy_actions.record_self_applied(db, kind, f"{mark} {title}"[:200], payload)
 
 
 def _evidence(evidence):
@@ -236,10 +263,12 @@ def apply(name, value, evidence) -> int:
     return out["n"]
 
 
-def revert(name, version):
-    """Put name back to the exact value it had before version (its override, or no override at all). Refused
-    (ValueError) when name changed since that version. Works while frozen: going back is always allowed."""
+def revert(name, version, *, by):
+    """Put name back to the exact value it had before version (its override, or no override at all). Owner only (by in
+    OWNER_DOORS: never a model, a voice or a task). Refused (ValueError) when name changed since that version. Works
+    while frozen: going back is always allowed."""
     import lucytop.lucy.settings as lucy_settings
+    _owner(by)
     with lucy_store.connect() as db:
         body = _row(db, name, version)
     now_set, now = _override(name)
@@ -257,9 +286,9 @@ def revert(name, version):
         _decided(db, "↺", "reverted", f"reverted {name} to before v{version} (v{out['n']})",
                  {"name": name, "version": out["n"], "reverts": int(version)}, kind="rollback")
     if name in PROMPTS:
-        lucy_settings.selfmod_restore({}, {name: prior}, f"self-modification: {name} reverted", also=also)
+        lucy_settings.selfmod_restore({}, {name: prior}, f"self-modification: {name} reverted", by=by, also=also)
     else:
-        lucy_settings.selfmod_restore({name: prior}, {}, f"self-modification: {name} reverted", also=also)
+        lucy_settings.selfmod_restore({name: prior}, {}, f"self-modification: {name} reverted", by=by, also=also)
     return out["n"]
 
 
@@ -288,10 +317,12 @@ def checkpoint(label=None):
     return label
 
 
-def restore(label):
+def restore(label, *, by):
     """Put every self-modifiable prompt and tunable back as checkpoint label holds them: all of them in one go, or none
-    (ValueError, nothing changed). Each name that moves gets a version; works while frozen."""
+    (ValueError, nothing changed). Owner only (by in OWNER_DOORS). Each name that moves gets a version; works while
+    frozen."""
     import lucytop.lucy.settings as lucy_settings
+    _owner(by)
     with lucy_store.connect() as db:
         r = db.execute("SELECT body FROM versions WHERE kind=? AND version=?", (CHECKPOINT_KIND, str(label))).fetchone()
     if r is None:
@@ -320,7 +351,7 @@ def restore(label):
             _version(db, name, record)
         _decided(db, "↺", "restored", f"restored checkpoint {label} ({len(values)+len(prompts)} changed)",
                  {"checkpoint": str(label), "names": sorted((*values, *prompts))}, kind="rollback")
-    lucy_settings.selfmod_restore(values, prompts, f"self-modification: checkpoint {label} restored", also=also)
+    lucy_settings.selfmod_restore(values, prompts, f"self-modification: checkpoint {label} restored", by=by, also=also)
     return sorted((*values, *prompts))
 
 

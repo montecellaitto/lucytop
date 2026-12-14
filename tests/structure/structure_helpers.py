@@ -89,7 +89,9 @@ def security():
                                   "PROTECTED_PROMPTS": list(selfmod.PROTECTED_PROMPTS),
                                   "TUNABLE_ROOTS": list(selfmod.TUNABLE_ROOTS),
                                   "PROTECTED_KEYS": list(selfmod.PROTECTED_KEYS), "MAX_STEP_CAP": selfmod.MAX_STEP_CAP,
-                                  "WRITERS": [w for w in settings.WRITERS]}}
+                                  "WRITERS": [w for w in settings.WRITERS],
+                                  "FLAT_FALLBACKS": list(selfmod.FLAT_FALLBACKS), "OWNER_DOORS": list(selfmod.OWNER_DOORS),
+                                  "SELF_APPLIED": list(load("lucy_actions.py").SELF_APPLIED)}}
 
 
 def scratch_env(home):

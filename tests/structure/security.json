@@ -896,33 +896,33 @@
     0.01,
     0.2
    ],
-   "memory.fragment_split": [
-    0.4,
-    0.8
-   ],
-   "memory.join": [
-    0.65,
-    0.95
-   ],
    "memory.link_discount": [
     0.2,
     0.8
    ],
-   "memory.merge_similarity": [
-    0.75,
-    0.97
-   ],
-   "memory.novel": [
-    0.55,
-    0.9
-   ],
-   "memory.novel_similarity": [
-    0.6,
-    0.9
-   ],
    "memory.reinforce": [
     0.05,
     0.5
+   ],
+   "memory.thresholds.fast.fragment_split": [
+    0.4,
+    0.8
+   ],
+   "memory.thresholds.fast.join": [
+    0.65,
+    0.95
+   ],
+   "memory.thresholds.fast.merge_similarity": [
+    0.75,
+    0.97
+   ],
+   "memory.thresholds.fast.novel": [
+    0.55,
+    0.9
+   ],
+   "memory.thresholds.fast.novel_similarity": [
+    0.6,
+    0.9
    ],
    "mind.eta": [
     0.02,
@@ -944,10 +944,6 @@
     0.05,
     0.6
    ],
-   "mind.similar": [
-    0.6,
-    0.9
-   ],
    "mind.spread_factor": [
     0.2,
     0.8
@@ -955,6 +951,14 @@
    "mind.spread_min": [
     0.01,
     0.2
+   ],
+   "mind.thresholds.fast.jump_similar": [
+    0.55,
+    0.9
+   ],
+   "mind.thresholds.fast.similar": [
+    0.6,
+    0.9
    ]
   },
   "PROTECTED_PROMPTS": [
@@ -974,8 +978,12 @@
   "PROTECTED_KEYS": [
    "selfmod.*",
    "llm.*",
+   "llm.profiles.*",
    "tasks.*",
    "knowledge.*",
+   "knowledge.spaces.*",
+   "knowledge.embedder",
+   "knowledge.embedder.*",
    "claude.*",
    "paths.*",
    "actions.*",
@@ -983,6 +991,9 @@
    "*calls_per_day*",
    "*budget*",
    "*provider*",
+   "*model*",
+   "*embedder*",
+   "*spaces*",
    "*allow*",
    "*never*",
    "*guard*",
@@ -993,6 +1004,24 @@
   "WRITERS": [
    null,
    "selfmod"
+  ],
+  "FLAT_FALLBACKS": [
+   "memory.novel_similarity",
+   "memory.novel",
+   "memory.join",
+   "memory.merge_similarity",
+   "memory.fragment_split",
+   "mind.similar",
+   "mind.jump_similar"
+  ],
+  "OWNER_DOORS": [
+   "owner",
+   "cli",
+   "control"
+  ],
+  "SELF_APPLIED": [
+   "optimizer",
+   "rollback"
   ]
  }
 }
