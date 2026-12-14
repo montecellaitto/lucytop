@@ -161,7 +161,7 @@ ui:
   keys:                       # the one key grammar (design 28 §3), key -> verb; core/keys.py checks it at start (collisions per scope), F1 shows it. The ⚠ y/n answer, Q and which verbs confirm stay in code
     common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, g: run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window}   # every view (Home and Lucy Control)
     home: {p: pin}            # Home only
-    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section}   # Lucy Control only: digits switch sections
+    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, r: revert, c: restore}   # Lucy Control only: digits switch sections; r/c revert a self-modified version / restore a checkpoint (Knowledge)
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
     min_tile_w: 24            # narrowest tile in columns; fewer columns below that, then one line per tile
@@ -589,6 +589,7 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
   probe_count: 20             # held-out recall and summary probes (across kinds and all of history)
   probe_refresh_days: 14      # the probes are rebuilt at most this often
   probe_k: 10                 # recall hits one probe looks at (its score is the reciprocal rank of the expected hit)
+  ui_checkpoints: 3           # checkpoints Control's Self-modification rows list (newest first; c restores one)
 norms:                        # what is normal per job (knowledge/norms.py, plan 35 T6): rolling baselines from the collector's metrics, history and changes, no model; one hard doc norm:<job> (source collector) per job, versioned by its window
   window_days: 7              # whole days (UTC) a norm covers; a rebuild the same day is the same version
   min_samples: 3              # hourly averages a metric label needs before it gets a mean, p10 and p90

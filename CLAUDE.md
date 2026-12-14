@@ -25,6 +25,7 @@ python3 lucytop.py --knowledge status | reindex [NAME] # the librarian: indexers
 python3 lucytop.py --init [NAME]                      # initialization recipes (config/data/init/*.yaml): status | run init.NAME (librarian, resumable)
 python3 lucytop.py --mind show [lucy|luke] | graph | export   # the state of mind, read-only (working sets, graph)
 python3 lucytop.py --thoughts [--voice V] [--since 24h] [--follow]   # the stream of consciousness: notes, shares, dreaming, statements
+python3 lucytop.py --selfmod status | versions [NAME] | revert NAME V | checkpoint [LABEL] | restore LABEL | freeze | unfreeze   # guarded self-modification (owner door)
 python3 lucytop.py --resize-main                       # re-fit the live layout (moves panes, restarts nothing)
 ./lazy doctor | ./lazy route <line> | ./lazy           # standalone Lazy Terminal CLI (symlinked to ~/.local/bin/lazy)
 ./install.sh [--check] [--yes]                         # install for this user (never sudo); --check changes nothing

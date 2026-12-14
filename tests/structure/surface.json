@@ -1079,6 +1079,7 @@
  ],
  "lucy_selfmod.py": [
   "CHECKPOINT_KIND",
+  "CLI_USAGE",
   "FLAT_FALLBACKS",
   "KIND",
   "MAX_STEP_CAP",
@@ -1100,9 +1101,12 @@
   "restore",
   "revert",
   "rollback",
+  "run_cli",
+  "status_lines",
   "step_share",
   "unfreeze",
   "versions",
+  "versions_text",
   "violations"
  ],
  "lucy_trial.py": [
@@ -1788,6 +1792,11 @@
   "running_row",
   "runs_claude",
   "save_text",
+  "selfmod_data",
+  "selfmod_freeze",
+  "selfmod_restore",
+  "selfmod_revert",
+  "selfmod_versions",
   "send_request",
   "services_lines",
   "settings_lines",
@@ -1881,7 +1890,10 @@
   "INIT",
   "Knowledge",
   "MIND_WINDOW",
-  "SECTION"
+  "SECTION",
+  "SELFMOD",
+  "SM_CP",
+  "SM_NAME"
  ],
  "lucy_section_settings.py": [
   "SECTION",
@@ -2005,6 +2017,7 @@
   "MAX_LINES",
   "MEMORY_ID",
   "NAMED_KEYS",
+  "OWNER_ONLY",
   "PANE_KEYS",
   "PROFILES",
   "READ_WAIT",

@@ -9,7 +9,12 @@ Keys as plan 29's Control rows had them, in the R grammar: o turns the librarian
 (Librarian row) or one (an indexer row) behind ⚠, refused while the librarian is not running; x dismisses an ask (⚠).
 Plan 35 T14: the Initialize row (the first baseline: done, the run in hand from the cursor, the MiniLM consent Decision)
 and one row per initialization recipe (its state from the cursor); g runs init.all (Initialize) or the recipe behind ⚠,
-refused while the librarian is not running; Enter shows the recipe."""
+refused while the librarian is not running; Enter shows the recipe.
+Plan 35 T12: the Self-modification row (enabled or frozen, the trial in progress with its numbers, the last promotion,
+discard or rollback), one row per self-modified name (its newest version) and per recent checkpoint. o freezes or
+unfreezes, Enter shows the versions with their diffs in the leaf, r reverts the selected name's newest version, c
+restores the selected checkpoint; each asks its ⚠ first (Control is an owner door, by "control"; a voice's
+dashboard_confirm never answers a self-modification question)."""
 import time
 
 import lucytop.core.text as lucy_layout
@@ -18,6 +23,7 @@ import lucytop.ui.sources as sources
 
 MIND_WINDOW = "mind-window"
 INIT = "init"   # the Initialize row; init:<recipe> per recipe (plan 35 T14)
+SELFMOD, SM_NAME, SM_CP = "selfmod", "selfmod:", "selfmod-cp:"   # the Self-modification row, a name's row, a checkpoint's
 
 
 class Knowledge(sources.Base):
@@ -25,7 +31,8 @@ class Knowledge(sources.Base):
 
     def read(self):
         return {**sources.knowledge_data(), "memories": sources._alone(sources.memories_data), "window": sources.mind_window(),
-                "extra": sources._alone(sources.mind_extra), "spaces": sources._alone(sources.spaces_data), "init": sources._alone(sources.init_data), "now": time.time()}
+                "extra": sources._alone(sources.mind_extra), "spaces": sources._alone(sources.spaces_data), "init": sources._alone(sources.init_data),
+                "selfmod": sources._alone(control.selfmod_data), "now": time.time()}
 
     def blocks(self, data, w):
         out = [(key, lines+[lucy_layout.fit(sources.mind_extra_line(data.get("extra")), w-2)] if key == "mind" else lines)
@@ -43,6 +50,7 @@ class Knowledge(sources.Base):
             out.append(("memories", [lucy_layout.fit(f"Memories   {mem.get('active', 0)} active · {mem.get('pinned', 0)} pinned"
                                                      f" · {len(asks)} open ask{'' if len(asks) == 1 else 's'} · Enter lists them", w-2)]))
             out += [(a["id"], [lucy_layout.fit(f"  ask      {a['text']} · x dismisses", w-2)]) for a in asks]
+        out += self.selfmod_blocks(data.get("selfmod"), w)
         window = data.get("window")
         state = "not built" if window is None else ("open" if window.get("open") else "closed")+" · Enter opens it"
         out.append((MIND_WINDOW, [lucy_layout.fit(f"Mind window: {state}", w-2)]))
@@ -68,6 +76,68 @@ class Knowledge(sources.Base):
         out += [(INIT+":refused:"+n, [lucy_layout.fit(f"  {n} (yours) refused: {'; '.join(why)}", w-2)])
                 for n, why in (got.get("refused") or {}).items()]
         return out
+
+    @staticmethod
+    def selfmod_blocks(got, w):
+        if got is None:
+            return []
+        if "error" in got:
+            return [(SELFMOD, [lucy_layout.fit(f"Self-modification unavailable: {got['error']}", w-2)])]
+        parts = ["enabled" if got.get("enabled") else "FROZEN"]
+        t = got.get("trial")
+        if t:
+            what = f"{t['current']}→{t['candidate']}" if t["kind"] == "tunable" else t["candidate"]
+            days = (time.time()-float(t["started"]))/86400
+            parts.append(f"trial {t['name']} {what} · day {days:.1f} · {t['candidate_runs']}/{t['runs']} candidate runs"
+                         f" · {t['kinds']} kinds · probe base {t['probe_base']}")
+        else:
+            parts.append("no trial")
+        wt = got.get("watch")
+        if wt:
+            parts.append(f"watching {wt['name']} v{wt['version']} ({len(wt.get('runs') or [])} runs)")
+        last = got.get("last")
+        if last:
+            parts.append(f"last {last['op'].replace('_', ' ')} {last.get('name', '')}"
+                         + (f" v{last['version']}" if last.get("version") else "")
+                         + f" {time.strftime('%m-%d %H:%M', time.localtime(float(last.get('at') or 0)))}")
+        parts.append(("o freezes" if got.get("enabled") else "o unfreezes")+" · Enter versions")
+        out = [(SELFMOD, [lucy_layout.fit("Self-modification "+" · ".join(parts), w-2)])]
+        for n in got.get("names") or ():
+            out.append((SM_NAME+n["name"], [lucy_layout.fit(f"  {n['name']} v{n['version']} {n['op']} "
+                                                            f"{time.strftime('%m-%d %H:%M', time.localtime(float(n['created'])))}"
+                                                            f" · r reverts v{n['version']}", w-2)]))
+        for c in got.get("checkpoints") or ():
+            out.append((SM_CP+c["label"], [lucy_layout.fit(f"  checkpoint {c['label']} "
+                                                          f"{time.strftime('%m-%d %H:%M', time.localtime(float(c['created'])))}"
+                                                          " · c restores it", w-2)]))
+        return out
+
+    def selfmod_step(self, verb, key):
+        got = (self.data or {}).get("selfmod")
+        if not got or "error" in got:
+            return self.refuse("still loading…" if got is None else "self-modification state is unavailable")
+        if verb == "toggle":
+            if got.get("enabled"):
+                return self.confirm("Self-modification: freeze it? Nothing is self-applied until you unfreeze it "
+                                    "(revert and restore still work)", control.selfmod_freeze, True)
+            return self.confirm("Self-modification: unfreeze it? Trials may promote changes again (within selfmod.SCOPE, "
+                                "after passed trials)", control.selfmod_freeze, False)
+        if verb == "revert":
+            n = next((n for n in got.get("names") or () if SM_NAME+n["name"] == key), None)
+            if n is None:
+                return self.refuse("r reverts on a self-modified name's row (under Self-modification)")
+            return self.confirm(f"Self-modification: revert {n['name']} v{n['version']} ({n['op']}) to the exact value "
+                                "before it?", control.selfmod_revert, n["name"], n["version"])
+        if verb == "restore":
+            c = next((c for c in got.get("checkpoints") or () if SM_CP+c["label"] == key), None)
+            if c is None:
+                return self.refuse("c restores on a checkpoint's row (under Self-modification)")
+            return self.confirm(f"Self-modification: restore checkpoint {c['label']}? Every self-modifiable prompt and "
+                                "tunable goes back to it, all or none", control.selfmod_restore, c["label"])
+        if verb == "open":
+            name = key[len(SM_NAME):] if key.startswith(SM_NAME) else None
+            return self.show(key, lambda: control.selfmod_versions(name))
+        return None
 
     @staticmethod
     def space_blocks(got, w):
@@ -118,6 +188,10 @@ class Knowledge(sources.Base):
     def step(self, verb, key, value=None):
         data = self.data or {}
         key = str(key)
+        if key == SELFMOD or key.startswith((SM_NAME, SM_CP)):
+            return self.selfmod_step(verb, key)
+        if verb in ("revert", "restore"):
+            return self.refuse(f"{'r reverts' if verb == 'revert' else 'c restores'} on the Self-modification rows")
         if verb == "toggle" and key == "librarian":
             return self.confirm(sources.librarian_question(data), sources.set_librarian, sources.librarian_on(data))
         if verb == "run" and (key == "librarian" or key.startswith("index:")):

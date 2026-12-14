@@ -2251,6 +2251,51 @@ def _reindex(name):
     return f"Asked the librarian to re-check {name or 'every indexer'}"
 
 
+# Guarded self-modification (plan 35 T12): the Knowledge section's Self-modification rows. Control is an owner door: it
+# passes the literal "control" (selfmod.OWNER_DOORS / UNFREEZE_DOORS), never a value from a model or a voice.
+def selfmod_data():
+    """knowledge/trial.py status(): enabled, the trial with its numbers, the watch, the last outcome, the self-modified
+    names (newest version each) and the newest selfmod.ui_checkpoints checkpoints."""
+    import lucytop.knowledge.trial as lucy_trial
+    got=lucy_trial.status()
+    got["checkpoints"]=got["checkpoints"][:max(0,int(lucy_config.number("selfmod.ui_checkpoints",3)))]
+    return got
+
+
+def selfmod_versions(name=None):
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    head=f"# Self-modification versions{' · '+name if name else ''}"
+    return f"{head}\n\n```\n{lucy_selfmod.versions_text(name)}\n```\n\nr reverts a name's newest version · c restores a checkpoint · o freezes or unfreezes (each ⚠)\n"
+
+
+def selfmod_freeze(on):
+    """o on a Self-modification row, after its ⚠: freeze (on) or unfreeze it."""
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    if on:
+        lucy_selfmod.freeze()
+        return "Self-modification frozen: nothing is self-applied"
+    lucy_selfmod.unfreeze(by="control")
+    return "Self-modification enabled"
+
+
+def selfmod_revert(name,version):
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    try:
+        n=lucy_selfmod.revert(name,int(version),by="control")
+    except ValueError as exc:
+        return f"⊘ not reverted: {exc}"
+    return f"Reverted {name} to before v{version} (v{n})"
+
+
+def selfmod_restore(label):
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    try:
+        moved=lucy_selfmod.restore(label,by="control")
+    except ValueError as exc:
+        return f"⊘ not restored: {exc}"
+    return f"Restored checkpoint {label}: "+(", ".join(moved) if moved else "nothing differed")
+
+
 def ai_data():
     """The AI view's data: each LLM profile (provider/model, fallbacks, its check() problems), each registry provider
     (available or why, billing, 24 h usage) and the newest llm_calls. Providers are probed on their own threads (the

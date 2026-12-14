@@ -1168,6 +1168,8 @@
    "always_allow",
    "approve",
    "reject",
+   "restore",
+   "revert",
    "run",
    "stop",
    "undo"
@@ -1178,6 +1180,8 @@
   ],
   "VOICE_REFUSED": [
    "edit",
+   "restore",
+   "revert",
    "set",
    "window"
   ],

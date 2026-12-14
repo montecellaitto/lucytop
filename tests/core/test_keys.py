@@ -93,7 +93,10 @@ def test_grammar_meanings():
     assert keys.lookup("home", "p") == "pin" and keys.lookup("control", "p") is None
     assert [keys.lookup("control", str(n)) for n in range(9)] == ["section"]*9 and keys.lookup("home", "3") is None
     assert keys.lookup("control", "f") is None and keys.lookup("home", "f") is None   # no refresh key: views refresh on events
-    assert keys.lookup("control", "r") is None and keys.lookup("control", "b") is None
+    assert keys.lookup("control", "b") is None
+    # plan 35 T12: Lucy Control's r reverts a self-modified version, c restores a checkpoint (Knowledge); not on Home
+    assert keys.lookup("control", "r") == "revert" and keys.lookup("control", "c") == "restore"
+    assert keys.lookup("home", "r") is None and keys.lookup("home", "c") is None
     # curses codes name the same keys
     import curses
     assert keys.lookup("home", "\n") == "open" and keys.lookup("home", curses.KEY_ENTER) == "open"
@@ -103,7 +106,7 @@ def test_grammar_meanings():
 
 
 def test_destructive_keys_confirm():
-    assert keys.DESTRUCTIVE == frozenset({"approve", "always_allow", "reject", "run", "stop", "undo"})
+    assert keys.DESTRUCTIVE == frozenset({"approve", "always_allow", "reject", "run", "stop", "undo", "revert", "restore"})
     assert isinstance(keys.DESTRUCTIVE, frozenset)
     for scope in SCOPES:
         for key, verb in keys.table()[scope].items():
@@ -230,7 +233,7 @@ def test_shipped_table_matches_builtin_and_no_notice():
 
 def test_dispatch_confirms_before_any_destructive_act():
     for verb in sorted(keys.DESTRUCTIVE):
-        key = next(k for k, v in keys.table()["common"].items() if v == verb)
+        key = next(k for k, v in {**keys.table()["common"], **keys.table()["control"]}.items() if v == verb)
         called = []
         got = keys.dispatch("control", key, lambda v: called.append(v) or "done", confirm_text=f"⚠ {verb}?")
         assert isinstance(got, keys.Confirm) and got.text == f"⚠ {verb}?" and called == []

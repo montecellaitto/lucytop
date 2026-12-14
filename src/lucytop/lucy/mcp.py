@@ -664,6 +664,9 @@ def dashboard_click(key: str, target: str, button: str = "left", occurrence: int
     return f"OK: {button} click at {x},{y} on {key}"
 
 
+OWNER_ONLY = "self-modification"   # a ⚠ question naming it is never answered by a voice (plan 35 T12)
+
+
 def dashboard_confirm(key: str):
     """Answer yes to the y/n confirmation on a dashboard viewer (stop or kill a process, Wi-Fi, VPN or
     Tailscale on/off, quit). Always asks the commander first. Returns what was confirmed."""
@@ -676,6 +679,8 @@ def dashboard_confirm(key: str):
         question = _confirming(pane, settle=0) or marked
         if not question:
             return _confirmed(key, None, f"Error: no confirmation is on the {key} pane")
+        if OWNER_ONLY in question.casefold():   # the owner's going-back and on/off questions: answered at the console only
+            return _confirmed(key, question, "Error: a self-modification question is the commander's to answer at the console")
         tmux("send-keys", "-t", pane, "-l", "y")
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return _confirmed(key, None, f"Error: {exc}")

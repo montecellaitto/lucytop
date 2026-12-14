@@ -352,3 +352,46 @@ def test_review_stops_between_probes(monkeypatch):
         assert lucy_trial.current(db)["id"] == t["id"]
     assert lucy_trial.review(now, search(1)).startswith("selfmod promoted")
 
+
+# The CLI (plan 35 T12): an owner door, by "cli" --------------------------------------------------------------------------
+
+def cli(*argv):
+    import argparse
+    import io
+    out = io.StringIO()
+    code = lucy_selfmod.run_cli(argparse.Namespace(selfmod=list(argv)), out=out)
+    return code, out.getvalue()
+
+
+def test_cli_selfmod_commands():
+    original = lucy_selfmod._override(NAME)
+    code, out = cli("status")
+    assert code == 0 and "self-modification: enabled" in out and "trial: none" in out
+    v = lucy_selfmod.apply(NAME, candidate(), {"why": "fewer near-duplicates"})
+    code, out = cli("versions")
+    assert code == 0 and f"{NAME}: 1 version" in out and f"v{v} promote" in out and "->" in out
+    code, out = cli("versions", NAME)
+    assert code == 0 and f"v{v} promote" in out
+    assert cli("versions", "lucytop_claude")[0] == 2   # out of scope
+    code, out = cli("checkpoint", "mine")
+    assert code == 0 and "checkpoint mine taken" in out
+    assert cli("checkpoint", "mine")[0] == 2   # labels are unique
+    code, out = cli("revert", NAME, str(v))
+    assert code == 0 and f"reverted {NAME} to before v{v}" in out and lucy_selfmod._override(NAME) == original
+    code, out = cli("revert", NAME, str(v))
+    assert code == 2 and "refused" in out   # changed since
+    code, out = cli("restore", "mine")
+    assert code == 0 and NAME in out and lucy_selfmod.read(NAME) == pytest.approx(candidate(0))
+    assert cli("restore", "nope")[0] == 2
+    code, out = cli("freeze")
+    assert code == 0 and "frozen" in out and not lucy_selfmod.enabled()
+    code, out = cli("status")
+    assert "FROZEN" in out and f"{NAME}: v" in out and "checkpoints: mine" in out
+    code, out = cli("unfreeze")
+    assert code == 0 and lucy_selfmod.enabled()
+    for bad in (("bogus",), ("revert", NAME), ("status", "x"), ("restore",)):
+        code, out = cli(*bad)
+        assert code == 2 and "usage" in out
+    with lucy_store.connect() as db:
+        dec = [r[0] for r in db.execute("SELECT decided_by FROM actions WHERE kind='rollback'")]
+    assert dec and set(dec) == {"selfmod"}

@@ -14,7 +14,8 @@ VERBS = {"open": "open / zoom", "back": "back", "edit": "edit", "set": "set a va
          "run": "run / test / load", "stop": "stop / unload", "approve": "approve", "always_allow": "always allow (this kind)",
          "reject": "reject", "diff": "diff", "versions": "versions", "undo": "undo (restore a version)", "find": "find",
          "ask": "ask Lucy", "hold": "hold (freeze refresh)", "window": "open in a new terminal window",
-         "pin": "pin a zoomed tile", "section": "sections"}
+         "pin": "pin a zoomed tile", "section": "sections", "revert": "revert a self-modified version",
+         "restore": "restore a self-modification checkpoint"}
 FKEY_VERBS = {"help": "help: this table", "home": "Home", "connections": "Connections tile (zoomed)",
               "lucy": "Lucy in the AI column", "lazy": "Lazy", "grid": "the grid", "logs": "Logs tile (zoomed)",
               "control": "Lucy Control", "luke": "Luke in the AI column", "pause": "pause / resume everything"}
@@ -22,12 +23,13 @@ SCOPES = ("common", "home", "control", "fkeys")
 VIEWS = ("home", "control")   # scopes that fall back to common
 
 # Security boundary (the key guard), in code on purpose.
-DESTRUCTIVE = frozenset({"approve", "always_allow", "reject", "run", "stop", "undo"})   # always behind the ⚠ y/n
+DESTRUCTIVE = frozenset({"approve", "always_allow", "reject", "run", "stop", "undo", "revert", "restore"})   # always behind the ⚠ y/n
 CONFIRM_YES = frozenset({"y", "Y"})          # the only answers that confirm; any other key cancels
 RESERVED = frozenset({"y", "Y", "n", "N", "Q"})   # never bindable: the ⚠ answer, and Q (quit, never sent by MCP)
 # Verbs a voice never sends through MCP dashboard_key, in any scope (seam 5 I-1): an edit, a value entry or its save,
 # a new terminal window on the owner's desktop. Voices change settings only through setting() (asks) or propose().
-VOICE_REFUSED = frozenset({"edit", "set", "window"})
+# Self-modification's revert and restore (plan 35 T12) are the owner's alone: never from a voice either.
+VOICE_REFUSED = frozenset({"edit", "set", "window", "revert", "restore"})
 NAMED = ("Enter", "Esc", "Space", "Tab")
 # The shipped grammar (config/lucytop.yaml ui.keys), used only when ui.keys or one of its scopes is missing or malformed:
 # the views then fail closed to these keys with a notice, never to an empty table or an exception.
@@ -35,7 +37,7 @@ DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit",
                        "s": "stop", "a": "approve", "A": "always_allow", "x": "reject", "d": "diff", "v": "versions",
                        "u": "undo", "/": "find", "?": "ask", "Space": "hold", "w": "window"},
             "home": {"p": "pin"},
-            "control": {str(n): "section" for n in range(9)},
+            "control": {**{str(n): "section" for n in range(9)}, "r": "revert", "c": "restore"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
                       "F7": "logs", "F8": "control", "F9": "luke", "F12": "pause"}}
 FKEYS = tuple(f"F{n}" for n in range(1, 13))
