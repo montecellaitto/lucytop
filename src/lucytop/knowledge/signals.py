@@ -469,7 +469,7 @@ def _false_skips(state, since, now):
 
 def _flicker(state, since, now):
     """A→B→A focus changes of one voice within two ticks (mind.tick_seconds), per hour of the window; n is the focus
-    changes seen (events of signals.focus_topics with payload {voice, focus})."""
+    changes seen (events of signals.focus_topics with payload {voice, what} (mind.now) or {voice, focus})."""
     topics = [str(t) for t in setting("focus_topics") or []]
     if not topics:
         return None, 0
@@ -481,8 +481,9 @@ def _flicker(state, since, now):
             p = json.loads(payload) if payload else {}
         except ValueError:
             continue
-        if isinstance(p, dict) and p.get("focus") is not None:
-            seq.setdefault(str(p.get("voice")), []).append((float(at), str(p["focus"])))
+        what = p.get("what", p.get("focus")) if isinstance(p, dict) else None
+        if what is not None:
+            seq.setdefault(str(p.get("voice")), []).append((float(at), str(what)))
     n = sum(len(s) for s in seq.values())
     span = 2*float(lucy_config.get("mind.tick_seconds"))
     flicks = sum(1 for s in seq.values() for i in range(2, len(s))

@@ -1043,7 +1043,7 @@ signals:                      # how well the mind works (knowledge/signals.py, p
   gist_sources: ["doc:stacks/"]   # a memory with a source starting with one of these is a gist
   contradiction_days: 30      # an established memory contradicted within this many days counts
   calibration_rows: 500       # newest resolved hypotheses the calibration reads
-  focus_topics: [mind.focus]  # bus topics of a voice's focus changes ({voice, focus}) the flicker counts
+  focus_topics: [mind.now]    # bus topics of a voice's focus changes the flicker counts: mind.now ({voice, what}, plan 44 T4d), or one with {voice, focus}
   skip_sample: 20             # novelty-gate skips in the owner's weekly false-skip audit
   agreement_threads: 20       # plan 46 T4e (33 §14.11 #2): newest ended owner threads the agreement rate reads; flagged over at_most.agreement_rate 0.9
   confidence_levels: {low: 0.25, medium: 0.65, high: 0.9}   # plan 46 T4e (33 §14.11 #3): a confidence line's level as a number for the calibration (low is under mind.confidence.low_below 0.5); a number is used as said

@@ -60,9 +60,10 @@ def words(decisions):
     return re.sub(r"⚖ (\d+)", lambda m: form.format(n=m.group(1), key=key), decisions)
 
 
-def line(db, marks=None, wide=False):
+def line(db, marks=None, wide=False, focus=None):
     """The status line's text (tmux markup) from the store; wide: ⚖ n in words (words()) and each voice's focus (plan 44
-    T5: the line beside the long bar, shown only when both fit, so a focus never makes the bar drop a button)."""
+    T5: the line beside the long bar, shown only when both fit, so a focus never makes the bar drop a button); focus:
+    {voice: what} already read (mind.nows()), else read here."""
     import lucytop.plane.handoff as lucy_handoff
     import lucytop.plane.store as lucy_store
     paused, decisions = marks or _values(db)
@@ -88,7 +89,7 @@ def line(db, marks=None, wide=False):
     import lucytop.knowledge.mind as lucy_mind
     voices = []
     try:   # plan 44 T5: beside the long bar (wide) each voice's focus (mind.now), else its state; the tiers pick it
-        focus = lucy_mind.nows() if wide else {}
+        focus = (lucy_mind.nows() if focus is None else focus) if wide else {}
     except Exception:
         focus = {}
     form = lucy_config.get("ui.status.voices")
@@ -187,19 +188,20 @@ def target_socket():
 _last = {}   # tmux socket -> the values it was last given (changed_only skips a call that would set the same)
 
 
-def refresh(db=None, changed_only=False, file=None) -> None:
+def refresh(db=None, changed_only=False, file=None, focus=None) -> None:
     """db: an open store connection; else one is opened on file (the store; never creates the data folder).
-    changed_only: skip the tmux call when the values are what this process last set (the collector's tick)."""
+    changed_only: skip the tmux call when the values are what this process last set (the collector's tick).
+    focus: the voices' mind.now already read (subscribe reads it once for the line and the titles)."""
     try:
         if db is None:
             import lucytop.plane.store as lucy_store
             with closing(lucy_store.open_db(file, create=False)) as own:
                 marks = _values(own)
-                text, wide = write(own, marks), line(own, marks, wide=True)
+                text, wide = write(own, marks), line(own, marks, wide=True, focus=focus)
                 busy = work(own)
         else:
             marks = _values(db)
-            text, wide = write(db, marks), line(db, marks, wide=True)
+            text, wide = write(db, marks), line(db, marks, wide=True, focus=focus)
             busy = work(db)
         values = (*marks, text, wide, busy)
         socket = target_socket()
@@ -257,22 +259,32 @@ def subscribe(stop, subscribe=None, initial=True):
     import lucytop.plane.bus as lucy_bus
     subscribe = subscribe or lucy_bus.subscribe
     if initial:
-        refresh()
-        _retitle()
+        focus = _nows()
+        refresh(focus=focus)
+        _retitle(focus)
     for event in subscribe(list(TOPICS), stop=stop):
         if stop.is_set():
             break
-        refresh(changed_only=True)
-        _retitle()
+        focus = _nows()   # mind.sqlite3 read once for the status line and both column titles
+        refresh(changed_only=True, focus=focus)
+        _retitle(focus)
         redraw()
 
 
-def _retitle():
+def _nows():
+    try:
+        import lucytop.knowledge.mind as lucy_mind
+        return lucy_mind.nows()
+    except Exception:
+        return {}
+
+
+def _retitle(focus=None):
     """The AI columns' titles (ui/column.retitle: the other voice's busy / ● state), on this daemon thread, each tmux
     call bounded; best-effort."""
     try:
         import lucytop.ui.column as lucy_column
-        lucy_column.retitle()
+        lucy_column.retitle(focus=focus)
     except Exception:
         pass
 

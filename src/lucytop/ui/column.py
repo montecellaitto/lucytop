@@ -155,7 +155,7 @@ def state(voice, db):
     return "●" if newest is not None and (last is None or newest > last) else ""
 
 
-def title(window, tmux=None, db=None):
+def title(window, tmux=None, db=None, focus=None):
     """The column title for a window: "<voice label> (<key>) ─ <other name>[ busy| ●]". Reads the store (run it on a
     pool); an unreadable store leaves the other voice's state out."""
     voice = shown(window, tmux)
@@ -172,7 +172,7 @@ def title(window, tmux=None, db=None):
         mark = ""
     try:   # plan 44 T5: the shown voice's focus (mind.now) last, so B4's cut to the pane width takes it first
         import lucytop.knowledge.mind as lucy_mind
-        focus = lucy_mind.nows().get(voice)
+        focus = (lucy_mind.nows() if focus is None else focus).get(voice)
         focus = lucy_mind.cut(focus, int(lucy_config.get("ui.status.voices.focus_chars"))) if focus else ""
     except Exception:
         focus = ""
@@ -180,13 +180,13 @@ def title(window, tmux=None, db=None):
         (str(lucy_config.get("ui.status.voices.title")).format(what=focus) if focus else "")
 
 
-def retitle(tmux=None, db=None):
+def retitle(tmux=None, db=None, focus=None):
     """Set TITLE on the voice shown in each window's column (the status line's subscriber calls it on events). Each
     tmux call bounded by ui.marks_timeout; a window that fails is left out. Returns {window: title}; never raises."""
     out = {}
     for window in WINDOWS:
         try:
-            text = title(window, tmux, db)
+            text = title(window, tmux, db, focus)
             _call(tmux, "set-option", "-p", "-t", pane(shown(window, tmux), tmux), TITLE, text)
             out[window] = text
         except Exception:

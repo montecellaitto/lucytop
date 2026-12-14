@@ -79,8 +79,8 @@ def seed(state, mind):
                           (f"t{i}", NOW-DAY/2, "unchanged input (not novel)"))
             state.execute("INSERT INTO actions(kind, state, decided_at) VALUES('memory', ?, ?)",
                           ("rejected" if i == 1 else "approved", NOW-100))
-            state.execute("INSERT INTO events(at, topic, source, payload) VALUES(?, 'mind.focus', 'librarian', ?)",
-                          (NOW-100+10*(i-1) if i < 4 else NOW-10, json.dumps({"voice": "lucy", "focus": "ABAC"[i-1]})))
+            state.execute("INSERT INTO events(at, topic, source, payload) VALUES(?, 'mind.now', 'librarian', ?)",
+                          (NOW-100+10*(i-1) if i < 4 else NOW-10, json.dumps({"voice": "lucy", "what": "ABAC"[i-1]})))
         mem(state, "n1", "old 1", created=NOW-DAY)      # a1 re-created
         mem(state, "d1", "est 1")                       # a near-duplicate
         state.execute("INSERT INTO memory_links(src, dst, kind, weight, at) VALUES('n1', 'e1', 'contradicts', 1, ?)", (NOW-DAY,))
