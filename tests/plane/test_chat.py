@@ -128,12 +128,13 @@ def test_group_chat_delivers_and_reaches_consensus(case, monkeypatch):
         text = rows(luke)[-1][2]
         assert text.startswith("[Lucy's proposal") and text.count("[") == 1 and "[the owner]" not in text
         return
-    if case == "superseded":   # a new owner line ends the thread before it: what it held is cancelled, never released
-        reply(lucy, "plan: aa mine")
+    if case == "superseded":   # a new owner line ends the thread before it: its relays are cancelled, never released;
+        reply(lucy, "plan: aa mine")   # the owner's own lines are never lost: still delivered, in order
         chat.say("forget that, check the fans", "mind")
         reply(luke, "fans look fine")
         assert [r[3] for r in rows(luke) if r[1] == "relay"] == ["cancelled"]
-        assert [r[3] for r in rows(luke) if r[1] == "owner"] == ["cancelled", "pending"]
+        assert [r[3] for r in rows(luke) if r[1] == "owner"] == ["pending", "pending"]
+        assert chat.deliver(luke, tmux) == "typed" and tmux.typed("%8") == ["[the owner]: tidy the logs"]
         return
     if case == "relay_fenced_blind":
         assert reply(lucy, "The logs are noisy.\n\nplan: quiet-logs mute three sources") == "relayed"

@@ -583,16 +583,17 @@ def test_since_your_last_turn(state):
         got = lib.answer({"context": "lucy", "prompt": "hi", "since": since})
         return got["context"], got["token"]
     first, token = turn()
-    assert "Since your last turn" not in first   # no turn before: nothing to catch up on
+    assert lucy_monologue._since_words("title", ago="").split("(")[0] not in first   # no turn before: nothing to catch up on
     t[0] += 7200
     lucy_monologue.note("luke", "the backup disk is nearly full", db=state, now=t[0]-60)
     lucy_monologue.note("lucy", "my own line, never echoed back", db=state, now=t[0]-30)
     mind.inject("lucy", ["entity:apps:Mail"], now=t[0])
     second, token = turn(token)
-    block = "\n".join(re.match(r"(?:> .*\n?)*", second.split("Since your last turn", 1)[1].split(":\n", 1)[1]).group(0).splitlines())
-    assert "(last turn 2 h ago)" in second and "Luke: the backup disk is nearly full" in block
-    assert "my own line" not in block and "Mail is running, seen 2 h ago: re-check before acting" in block
+    block = "\n".join(re.match(r"(?:> .*\n?)*", second.split(lucy_monologue._since_words("title", ago=lucy_monologue.ago(7200)), 1)[1].split(":\n", 1)[1]).group(0).splitlines())
+    words = lucy_monologue._since_words
+    assert words("title", ago=lucy_monologue.ago(7200)) in second and "the backup disk is nearly full" in block
+    assert "my own line" not in block and words("stale", what="Mail is running", ago=lucy_monologue.ago(7200)) in block
     t[0] += 60
     third, _ = turn(token)
-    assert "the backup disk is nearly full" not in third.split("Streams of", 1)[0] and "(last turn 1 min ago)" in third
+    assert "the backup disk is nearly full" not in third.split("Streams of", 1)[0] and words("title", ago=lucy_monologue.ago(60)) in third
     mind.close()

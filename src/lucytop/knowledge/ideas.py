@@ -45,8 +45,10 @@ def words(key, **values):
     return string.Template(str((setting("words") or {}).get(key) or "")).safe_substitute(values)
 
 
-def _id(text):
-    return "idea:fly:"+hashlib.sha256(text.encode()).hexdigest()[:16]
+def _id(text, now):
+    """An idea's id: its text and the local day, so "likely next: X" may be said again another day."""
+    day = time.strftime("%Y-%m-%d", time.localtime(now))
+    return "idea:fly:"+hashlib.sha256(f"{day}\n{text}".encode()).hexdigest()[:16]
 
 
 def made_since(mind_db, since):
@@ -171,7 +173,7 @@ class Ideas:
         try:
             kdb = lucy_recall.open_library(wait=.2)
         except (FileNotFoundError, OSError):
-            return (mask(ref), row[0]) if row else None
+            return None   # fail closed: without the library its local_only can't be checked, so nothing reaches a voice
         try:
             doc = kdb.execute("SELECT title, meta FROM docs WHERE id=?", (ref,)).fetchone()
         finally:
@@ -203,10 +205,13 @@ class Ideas:
     def _write(self, text, cites, because, now):
         import lucytop.knowledge.monologue as lucy_monologue
         text = mask(text)[:LABEL_CHARS]
-        id = _id(text)
+        id = _id(text, now)
         db = self.mind.db
         if not text or db.execute("SELECT 1 FROM nodes WHERE id=?", (id,)).fetchone():
-            return None   # said already: never repeated
+            return None   # said already today: never repeated
+        if db.execute("SELECT 1 FROM nodes WHERE kind='idea' AND label=? AND json_extract(meta, '$.by')=? AND "
+                      "json_extract(meta, '$.status')='contradicted' LIMIT 1", (text, BY)).fetchone():
+            return None   # the owner called it wrong (W): never said again
         cites = [c for c in dict.fromkeys(cites) if c and db.execute("SELECT 1 FROM nodes WHERE id=?", (c,)).fetchone()]
         with db:
             self.mind.node(id, "idea", text, now=now, status="open", by=BY, because=mask(because), cites=cites)

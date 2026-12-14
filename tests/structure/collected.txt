@@ -614,6 +614,7 @@ test_ideas::test_ideas_on_the_fly[cap]
 test_ideas::test_ideas_on_the_fly[f12]
 test_ideas::test_ideas_on_the_fly[heard]
 test_ideas::test_ideas_on_the_fly[missed]
+test_ideas::test_ideas_on_the_fly[next_day]
 test_indexers::test_apps_info_plist_doc
 test_indexers::test_corrupt_plists_counted_not_fatal
 test_indexers::test_doc_folders_and_homebrew_indexed

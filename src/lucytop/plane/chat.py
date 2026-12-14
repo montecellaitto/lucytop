@@ -393,7 +393,7 @@ def _narrate(db, text):
 
 def _agreed(db, t, plan, by, author):
     t.update(state="agreed", agreed={"plan": plan, "by": by, "author": author})
-    _drop(db, t["id"], ("relay",))
+    _drop(db, t["id"])
     _narrate(db, words("agreed", plan=plan))
     lucy_store.publish(db, "chat.agreed", "lucytop", {"thread": t["id"], "plan": plan, "by": by, "author": author}, commit=False)
     who = "the owner" if by == OWNER else NAME.get(by, by)
@@ -417,9 +417,10 @@ def _settle(db, t, choice):
     return plan
 
 
-def _drop(db, thread, kinds=("relay", "owner")):
-    """A thread ended or superseded: what it still held for the voices is cancelled, never released into a new one
-    (the note to Luke of an agreed plan is kept)."""
+def _drop(db, thread, kinds=("relay",)):
+    """A thread ended or superseded: the relays it still held are cancelled, never released into a new one. The owner's
+    own lines are never dropped (owner ruling: the owner's words are never lost; an undelivered one still goes, in
+    order), nor the note to Luke of an agreed plan."""
     _table(db)
     db.execute(f"UPDATE chat_out SET state='cancelled', done_at=?, note='thread over' WHERE thread=? AND state IN "
                f"('pending','blind') AND kind IN ({','.join('?'*len(kinds))})", (time.time(), thread, *kinds))
@@ -427,7 +428,7 @@ def _drop(db, thread, kinds=("relay", "owner")):
 
 def _end(db, t):
     t["state"] = "ended"
-    _drop(db, t["id"], ("relay",))
+    _drop(db, t["id"])
     say = lambda v: (t.get("plans") or {}).get(v) or (t.get("last") or {}).get(v) or words("nothing")
     text = words("no_agreement", lucy=say("lucy"), luke=say("luke"))
     _narrate(db, text)

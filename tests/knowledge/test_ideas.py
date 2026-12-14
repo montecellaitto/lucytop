@@ -3,6 +3,7 @@ the window, the hourly cap holds, F12 stops it, a surprise (a missed anticipatio
 because of it, and an idea is only ever a hypothesis. Scratch HOME (autouse); no model, no network."""
 import json
 import threading
+import time
 
 import pytest
 
@@ -36,14 +37,15 @@ def ideas(mind):
             mind.db.execute("SELECT id, label, meta FROM nodes WHERE kind='idea' AND json_extract(meta, '$.by')='ideas' ORDER BY created")]
 
 
-@pytest.mark.parametrize("case", ["heard", "cap", "f12", "missed", "breach"])
+@pytest.mark.parametrize("case", ["heard", "cap", "f12", "missed", "breach", "next_day"])
 def test_ideas_on_the_fly(case, state, settings):
     settings(**{"ideas.per_hour": 1 if case == "cap" else 12})
-    loop = lucy_mind.Loop(threading.Event(), similar=lambda text, k: [("concept:disk", 0.9)])
-    loop.mind = lucy_mind.Mind(state=state, similar=loop.similar)
+    loop = lucy_mind.Loop(threading.Event(), similar=lambda text, k: [("memory:m1", 0.9)])
+    wall = [time.time()]
+    loop.mind = lucy_mind.Mind(state=state, similar=loop.similar, clock=lambda: wall[0])
     loop.ideas = lucy_ideas.Ideas(loop.mind, loop.similar)
     with loop.mind.db:
-        loop.mind.node("concept:disk", "concept", "the disk cleanup notes")
+        loop.mind.node("memory:m1", "memory", "the disk cleanup notes")
     seen = 0
 
     def run(now):
@@ -56,7 +58,7 @@ def test_ideas_on_the_fly(case, state, settings):
     if case == "missed":   # the mind predicted one thing, the turn used another: a surprise (ToM 5)
         with loop.mind.db:
             loop.mind.db.execute("INSERT INTO anticipated(voice, ref, score, at, used) VALUES('lucy', 'concept:fans', .9, 0, 0)")
-        loop.uses.append(("lucy", ["concept:disk"]))
+        loop.uses.append(("lucy", ["memory:m1"]))
         run(100.0)
     elif case == "breach":   # one reading changed far more rows than the job's norm
         with loop.mind.db:
@@ -75,9 +77,23 @@ def test_ideas_on_the_fly(case, state, settings):
             "SELECT status, roles FROM edges WHERE src IN (SELECT id FROM nodes WHERE kind='idea')")]:
         assert status == "hypothesis" and not (roles and lucy_grammar.may_act(lucy_grammar.parse(roles)))   # never may_act
     if case in ("missed", "breach"):
-        assert made[0][2]["because"].startswith("surprise: ")
+        assert made[0][2]["because"].startswith(lucy_ideas.words("because_surprise", why=""))
         return
-    assert any("the disk cleanup notes" in m[1] for m in made) and made[0][2]["because"].startswith("luke said")
+    analogy = lucy_ideas.words("analogy", what="the disk cleanup notes")
+    assert analogy in [m[1] for m in made] and made[0][2]["because"].startswith(lucy_ideas.words("because_heard", who="luke", line=""))
+    if case == "next_day":   # said again another day; once the owner calls it wrong (W), never again
+        for day, wrong in ((1, False), (2, True)):
+            if wrong:
+                with loop.mind.db:
+                    for id, label, _ in ideas(loop.mind):
+                        if label == analogy:
+                            loop.mind.node(id, "idea", label, status="contradicted")
+            wall[0] += 86400
+            lucy_monologue.note("luke", "the disk is filling up again", db=state)
+            run(100.0+day*100)
+            said = [m for m in ideas(loop.mind) if m[1] == analogy]
+            assert len(said) == 2 and (not wrong or said[-1][2]["status"] == "contradicted")   # day 1 a second time; day 2 none
+        return
     count = len(made)
     lucy_monologue.note("lucy", "which volume is it, the disk or the backup?", db=state)
     run(105.0)   # within the window: coalesced, nothing yet
