@@ -1067,11 +1067,11 @@ def _lucy_record(kind, name, detail):
         pass
 
 
-def _lucy_journaled(fn):
-    """Lucy Claude's tool fn, journaled: "<tool> <json args>" as command, or approval for a tool outside ALLOWED (it ran
-    only because the user approved it); an Error: result or an exception adds an error entry."""
+def _lucy_journaled(fn, allowed=None):
+    """Lucy Claude's tool fn, journaled: "<tool> <json args>" as command, or approval for a tool outside ALLOWED (Luke's:
+    LUKE_ALLOWED; it ran only because the user approved it); an Error: result or an exception adds an error entry."""
     import lucytop.lucy.panes as lucy_panes
-    kind = "command" if "mcp__lucytop__"+fn.__name__ in lucy_panes.ALLOWED else "approval"
+    kind = "command" if "mcp__lucytop__"+fn.__name__ in (lucy_panes.ALLOWED if allowed is None else allowed) else "approval"
 
     @functools.wraps(fn)
     def tool(**kwargs):
@@ -1164,14 +1164,24 @@ def task_tools(grant, run):
     return (*(_granted(n) for n in grant), request_tool)
 
 
-PROFILES = {"lucy": lambda: tuple(_lucy_journaled(fn) for fn in TOOLS), "native": native_tools, "task": task_tools}
+def luke_tools():
+    """Luke's profile (the CC slot, plan 36): the Lucy tools whose catalog entry role luke holds, journaled like Lucy's
+    (keyed by LUCY_PANE). Decisions go through the same lucy-prompt door, so every refusal Lucy has, Luke has."""
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.lucy.panes as lucy_panes
+    return tuple(_lucy_journaled(fn, lucy_panes.LUKE_ALLOWED) for fn in TOOLS
+                 if fn.__name__ in lucy_tools.CATALOG and "luke" in lucy_tools.CATALOG[fn.__name__].roles)
+
+
+PROFILES = {"lucy": lambda: tuple(_lucy_journaled(fn) for fn in TOOLS), "luke": luke_tools, "native": native_tools,
+            "task": task_tools}
 
 
 def build(profile="lucy", grant=(), run=None):
     if profile not in PROFILES:
         raise ValueError(f"unknown profile {profile!r}; one of {', '.join(PROFILES)}")
     from mcp.server.fastmcp import FastMCP
-    app = FastMCP({"lucy": "lucytop", "native": "lucytop-plane"}.get(profile, "lucytop-task"))
+    app = FastMCP({"lucy": "lucytop", "luke": "lucytop", "native": "lucytop-plane"}.get(profile, "lucytop-task"))
     for fn in (task_tools(grant, run) if profile == "task" else PROFILES[profile]()):
         app.tool()(fn)
     return app
@@ -1182,7 +1192,7 @@ def parse_args(argv=None):
     import argparse
     parser = argparse.ArgumentParser(description="LucyTop MCP server (stdio)")
     parser.add_argument("--profile", choices=tuple(PROFILES), default="lucy",
-                        help="lucy: Lucy Claude's tools; native: read-only brief, summary, changes; task: a task's grant")
+                        help="lucy: Lucy Claude's tools; luke: Luke's (catalog role luke); native: read-only brief, summary, changes; task: a task's grant")
     parser.add_argument("--grant", default="", help="task: comma-separated catalog read tools")
     parser.add_argument("--run", default=None, help="task: the run id")
     a = parser.parse_args(argv)

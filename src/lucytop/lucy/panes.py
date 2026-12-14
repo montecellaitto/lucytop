@@ -28,14 +28,29 @@ ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
     "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
     "chains", "chain_run", "chain_propose"))
+# Luke's pre-allowed tools (the CC slot): a literal list too, held equal to llm/tools.py allowed("luke"), which the owner
+# ruled is Lucy's list (design 28 §4.6). Luke has no native tool at all: LUKE_FLAGS below.
+LUKE_ALLOWED = tuple("mcp__lucytop__"+name for name in (
+    "snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "events", "read_pane", "lazy_feed",
+    "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
+    "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
+    "chains", "chain_run", "chain_propose"))
+# Claude Code's native tools, refused by name as well (belt and braces over --tools ""): shell, files, web, agents.
+NATIVE_TOOLS = ("Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write", "Read", "Glob", "Grep", "LS",
+                "NotebookEdit", "NotebookRead", "WebFetch", "WebSearch", "Task", "Agent", "Skill", "SlashCommand")
+# Luke's sandbox flags (design 23: "Luke holds no native tools at all"): no built-in tool, no MCP server but LucyTop's
+# (the user's other servers could carry shell or file tools), every native name disallowed, and the default permission
+# mode, so a bypass mode in the user's settings never skips the heavy tools' prompt.
+LUKE_FLAGS = ("--strict-mcp-config", "--tools", "", "--disallowedTools", ",".join(NATIVE_TOOLS), "--permission-mode", "default")
 # A resume that fails this quickly means the saved Claude session is gone; start a new one.
 RESUME_WINDOW = lucy_config.get("claude.resume_window")
 
 
 def mcp_json(key):
-    """The --mcp-config for one Lucy pane: the server learns its pane from LUCY_PANE (journal key and refs)."""
-    return json.dumps({"mcpServers": {"lucytop": {"command": sys.executable, "args": [str(HERE.with_name("mcp.py"))],
-                                                  "env": {"LUCY_PANE": key}}}})
+    """The --mcp-config for one voice pane: the server learns its pane from LUCY_PANE (journal key and refs); Luke's (CC)
+    serves the luke profile, only the catalog tools role luke holds."""
+    args = [str(HERE.with_name("mcp.py")), *(("--profile", "luke") if key == CONTROL else ())]
+    return json.dumps({"mcpServers": {"lucytop": {"command": sys.executable, "args": args, "env": {"LUCY_PANE": key}}}})
 
 
 def persistent(key):
@@ -80,12 +95,14 @@ def session_id(key, new=False):
         return data[key]
 
 
-# The pane that runs Lucy Claude (F4), and Lucy Claude (Control) in the Lucy Control window (F8).
-# Each key has its own saved session id, so the two conversations never mix.
+# The two voices: Lucy (F4, key C: acts) and Luke (F9, key CC, the old Lucy Claude · Control slot: advises and plans).
+# Each has its own saved session id (SESSIONS: the slot name in claude_sessions.json), so the two conversations never
+# mix; Luke's slot is new, so the old Lucy · Control conversation (saved under "CC") ends and is never resumed.
 LUCY = "C"
 CONTROL = "CC"
-CONTROL_NAME = "Lucy Claude · Control"   # its name in Claude Code and its pane title (@lucy_title)
-PROMPTS = {LUCY: "lucytop_claude", CONTROL: "lucy_control_claude"}
+CONTROL_NAME = "Luke · advises"   # its name in Claude Code and its pane title (@lucy_title)
+PROMPTS = {LUCY: "lucytop_claude", CONTROL: "luke"}
+SESSIONS = {LUCY: "C", CONTROL: "luke"}
 
 
 def journal_hooks(key):
@@ -286,6 +303,9 @@ def claude_args_for(key):
     if key not in PROMPTS:
         return []
     args = ["--mcp-config", mcp_json(key)] if has_mcp() else []
+    if key == CONTROL:
+        return [*args, *LUKE_FLAGS, *branding(key), "--append-system-prompt", system_prompt(key),
+                "--allowedTools", ",".join(LUKE_ALLOWED)]
     return [*args, *branding(key), "--append-system-prompt", system_prompt(key), "--allowedTools", ",".join(ALLOWED)]
 
 
@@ -318,7 +338,7 @@ def machine_card():
 
 def system_prompt(key=LUCY):
     """Standing orders with the operating book included, so no tool call is spent reading it.
-    Lucy Claude (F4) also gets the machine card; CC (Lucy Control) gets the meta prompting method instead."""
+    Lucy Claude (F4) also gets the machine card; Luke (CC) gets the meta prompting method instead."""
     if key == CONTROL:
         return lucy_config.prompt(PROMPTS[key], runbook=runbook_text(), meta_prompter=lucy_config.prompt("meta_prompter"))
     return lucy_config.prompt(PROMPTS[LUCY], runbook=runbook_text(), machine_card=machine_card())
@@ -336,7 +356,7 @@ def launch(key):
         print("Claude Code unavailable.")
         return 127
     if key in PROMPTS:
-        print(banner() if key == LUCY else banner().replace("LUCY CLAUDE", "LUCY CLAUDE · CONTROL", 1), flush=True)
+        print(banner() if key == LUCY else banner().replace("LUCY CLAUDE", "LUKE · ADVISES", 1), flush=True)
         if not has_mcp():
             print("LucyTop tools unavailable: install mcp", flush=True)
     args = claude_args_for(key)
@@ -345,13 +365,14 @@ def launch(key):
     try:
         if not persistent(key):
             return subprocess.call([cli, *args])
-        saved = _saved().get(key)
+        slot = SESSIONS.get(key, key)
+        saved = _saved().get(slot)
         if saved:
             start = time.monotonic()
             code = subprocess.call([cli, "--resume", saved, *args])
             if code == 0 or time.monotonic()-start >= RESUME_WINDOW:
                 return code
-        return subprocess.call([cli, "--session-id", session_id(key, new=bool(saved)), *args])
+        return subprocess.call([cli, "--session-id", session_id(slot, new=bool(saved)), *args])
     finally:
         signal.signal(signal.SIGINT, old)
 

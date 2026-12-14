@@ -760,9 +760,9 @@ def base_text(name="lazy_agent"):
 
 
 class LucyTmux:
-    """A tmux with Lucy Claude · Control's pane: options and titles are dicts; display-message on a pane it does not
+    """A tmux with Luke · advises's pane: options and titles are dicts; display-message on a pane it does not
     know raises, as tmux does; every call's timeout is recorded."""
-    def __init__(self, pane="%9", title="Lucy Claude · Control", dead="0", command="Python",
+    def __init__(self, pane="%9", title="Luke · advises", dead="0", command="Python",
                  start="/usr/bin/python3 /repo/lucy_panes.py --launch CC", screen="╭─\n│ > \n╰─\n  ? for shortcuts", enter_fails=False):
         self.options = {"@lucy_ctl_claude": pane} if pane else {}
         self.titles = {pane: title} if pane else {}
@@ -993,7 +993,7 @@ def test_question_key_types_into_lucy_without_enter():
     c.key("?"); c.tick()
     assert tmux.sends() == [("send-keys", "-t", "%9", "-l", f"about decision #{a.id}: ")]   # no Enter
     assert ("select-pane", "-t", "%9") in tmux.calls
-    assert c.message == ("typed into Lucy Claude · Control (no Enter): finish the question there", False)
+    assert c.message == ("typed into Luke · advises (no Enter): finish the question there", False)
     title = tmux.calls.index(next(x for x in tmux.calls if x[0] == "display-message"))
     assert title < tmux.calls.index(tmux.sends()[0])
     timeout = float(lucy_config.get("collector.call_timeout"))
@@ -1013,12 +1013,12 @@ def test_question_key_types_into_lucy_without_enter():
 def test_request_only_to_titled_lucy_pane():
     lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
     for tmux in (LucyTmux(title="Lucy Claude     F4"), LucyTmux(pane=None), LucyTmux()):
-        if tmux.options and tmux.titles.get("%9") == "Lucy Claude · Control":
+        if tmux.options and tmux.titles.get("%9") == "Luke · advises":
             tmux.titles.clear()   # an option naming a pane that is gone
         c = meta_pane(tmux)
         c.key("?"); c.tick()
         assert tmux.sends() == [] and c.heals == [1]
-        assert c.message == ("Lucy Claude · Control is not open — reopening; press ? again", True)
+        assert c.message == ("Luke · advises is not open — reopening; press ? again", True)
 
 
 def test_request_refuses_dead_or_shell_pane():
@@ -1039,7 +1039,7 @@ def test_request_to_a_live_pane_without_claude_does_not_promise_a_reopen():
     for tmux in (LucyTmux(command="zsh", start="/bin/zsh -c 'exec /bin/zsh -l'"), LucyTmux(command="zsh"), LucyTmux(start="/bin/zsh -l")):
         c = meta_pane(tmux)
         c.key("?"); c.tick()
-        assert tmux.sends() == [] and c.heals == [] and c.message == ("Claude Code is not running in Lucy Claude · Control", True)
+        assert tmux.sends() == [] and c.heals == [] and c.message == ("Claude Code is not running in Luke · advises", True)
 
 
 def test_request_refused_while_lucy_asks_a_question():
@@ -1049,7 +1049,7 @@ def test_request_refused_while_lucy_asks_a_question():
         c = meta_pane(tmux)
         c.key("?"); c.tick()
         assert tmux.sends() == [] and c.heals == []
-        assert c.message == ("Lucy Claude · Control is waiting for an answer — answer it there first", True)
+        assert c.message == ("Luke · advises is waiting for an answer — answer it there first", True)
         capture = next(a for a in tmux.calls if a[0] == "capture-pane")
         assert capture[capture.index("-t")+1] == "%9"
     tmux = LucyTmux(screen="Do you want to make this edit?\n"+"done\n"*30+"> ")   # scrolled far above: no question
@@ -1089,7 +1089,7 @@ def test_request_typing_timeout_is_not_retyped():
     tmux = Slow()
     c = meta_pane(tmux)
     c.key("?"); c.tick()
-    assert c.message == ("may have been typed into Lucy Claude · Control — check there before pressing ? again", True)
+    assert c.message == ("may have been typed into Luke · advises — check there before pressing ? again", True)
     assert c.heals == [] and len(tmux.sends()) == 1
 
 

@@ -72,7 +72,9 @@ def run_command(cmd: str) -> str:
     return "Error: run_command never runs here; it is handed to the owner"
 
 
-_L, _LK, _LT, _T, _N = frozenset({"lucy"}), frozenset({"lucy", "luke"}), frozenset({"lucy", "task"}), frozenset({"task"}), frozenset({"lucy", "task", "native"})
+# Luke holds exactly Lucy's tools (owner, design 28 §4.6: the same pre-allowed list; heavy ones still ask, decided at the
+# same lucy-prompt door). _LK is kept as a name for the chain tools that already held both.
+_L, _LK, _LT, _T, _N = frozenset({"lucy", "luke"}), frozenset({"lucy", "luke"}), frozenset({"lucy", "luke", "task"}), frozenset({"task"}), frozenset({"lucy", "luke", "task", "native"})
 CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("snapshot", "stored dashboard reading for a section", "read", _L, lucy_mcp.snapshot),
     Tool("inspect", "linked records for a port or pid", "read", _L, lucy_mcp.inspect),

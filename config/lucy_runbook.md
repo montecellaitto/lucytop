@@ -34,7 +34,7 @@ Two windows: Home (all the panes below) and Lucy Control (F8). Window → pane �
 | services | F8 | Services & Tasks (Lucy Control) | read_pane only |
 | prompts | F8 | Context & Prompts (Lucy Control) | read_pane only |
 | meta | F8 | Command & Decisions (Lucy Control; the old Meta Prompter, retitled) | read_pane only; "not open" until the pane exists |
-| CC | F8 | Lucy Claude · Control (F8) | right column of Lucy Control, its own conversation; if you are Lucy Claude (F4), it is the other Lucy: never send keys here (the commander's `?` in Command & Decisions types "about decision #<id>: " into it, without Enter) |
+| CC | F8 | Luke · advises (F9) | right column of Lucy Control: Luke, the planning voice, its own conversation and no native tools; if you are Lucy Claude (F4), it is the other voice: never send keys here (the commander's `?` in Command & Decisions types "about decision #<id>: " into it, without Enter) |
 
 Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives in the other pane.
 

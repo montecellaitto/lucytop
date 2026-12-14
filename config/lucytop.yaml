@@ -19,8 +19,8 @@ claude:
       \033[38;5;245m    sees the dashboard: snapshot · inspect · report · layout · panes · Lazy feed\033[0m
     announcement: "◆ Lucy Claude: Claude Code with LucyTop's dashboard tools. Ask about this Mac, the dashboard or the LucyTop code."
     status_line: "◆ Lucy Claude · LucyTop tools"
-    # Lucy Claude (Control), key CC, in Lucy Control (F8): same branding under the name "Lucy Claude · Control", this announcement.
-    control_announcement: "◆ Lucy Claude · Control: tunes LucyTop's settings, prompts and context by meta prompting. Every change is a draft you review and approve in Command & Decisions."
+    # Luke, key CC, in Lucy Control's AI column (F9): same branding under the name "Luke · advises", this announcement.
+    control_announcement: "◆ Luke · advises: plans and advises with LucyTop's tools only (no shell or file tools). Every change is a draft you review and approve in Decisions; Lucy carries out his plans."
     # Operating book Lucy Claude reads at startup and extends with runbook_save (path from the repo folder).
     runbook: config/lucy_runbook.md
     runbook_limits: {recipe_chars: 1500, book_kb: 64}

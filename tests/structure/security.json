@@ -113,6 +113,86 @@
   "mcp__lucytop__chain_run",
   "mcp__lucytop__chain_propose"
  ],
+ "LUKE_ALLOWED": [
+  "mcp__lucytop__snapshot",
+  "mcp__lucytop__inspect",
+  "mcp__lucytop__report",
+  "mcp__lucytop__layout",
+  "mcp__lucytop__brief",
+  "mcp__lucytop__summary",
+  "mcp__lucytop__changes",
+  "mcp__lucytop__events",
+  "mcp__lucytop__read_pane",
+  "mcp__lucytop__lazy_feed",
+  "mcp__lucytop__focus",
+  "mcp__lucytop__zoom",
+  "mcp__lucytop__dashboard_key",
+  "mcp__lucytop__dashboard_click",
+  "mcp__lucytop__restart_pane",
+  "mcp__lucytop__fix_layout",
+  "mcp__lucytop__runbook",
+  "mcp__lucytop__runbook_save",
+  "mcp__lucytop__propose",
+  "mcp__lucytop__drafts",
+  "mcp__lucytop__current",
+  "mcp__lucytop__decisions",
+  "mcp__lucytop__tasks",
+  "mcp__lucytop__task_run",
+  "mcp__lucytop__task_cancel",
+  "mcp__lucytop__providers",
+  "mcp__lucytop__preview",
+  "mcp__lucytop__chains",
+  "mcp__lucytop__chain_run",
+  "mcp__lucytop__chain_propose"
+ ],
+ "luke_flags": [
+  "--strict-mcp-config",
+  "--tools",
+  "",
+  "--disallowedTools",
+  "Bash,BashOutput,KillShell,Edit,MultiEdit,Write,Read,Glob,Grep,LS,NotebookEdit,NotebookRead,WebFetch,WebSearch,Task,Agent,Skill,SlashCommand",
+  "--permission-mode",
+  "default"
+ ],
+ "luke_tools": [
+  "approve",
+  "brief",
+  "chain_propose",
+  "chain_run",
+  "chains",
+  "changes",
+  "current",
+  "dashboard_click",
+  "dashboard_confirm",
+  "dashboard_key",
+  "decisions",
+  "drafts",
+  "events",
+  "fix_layout",
+  "focus",
+  "inspect",
+  "layout",
+  "lazy_feed",
+  "lazy_request",
+  "pause",
+  "preview",
+  "propose",
+  "providers",
+  "read_pane",
+  "reject",
+  "report",
+  "restart_pane",
+  "run_tests",
+  "runbook",
+  "runbook_save",
+  "setting",
+  "snapshot",
+  "summary",
+  "task_cancel",
+  "task_run",
+  "tasks",
+  "zoom"
+ ],
  "DENIED": [
   "lucytop.yaml:paths.*",
   "lucytop.yaml:claude.*",
@@ -226,31 +306,36 @@
   "snapshot": [
    "read",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "inspect": [
    "read",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "report": [
    "read",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "layout": [
    "read",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "brief": [
    "read",
    [
     "lucy",
+    "luke",
     "native",
     "task"
    ]
@@ -259,6 +344,7 @@
    "read",
    [
     "lucy",
+    "luke",
     "native",
     "task"
    ]
@@ -267,6 +353,7 @@
    "read",
    [
     "lucy",
+    "luke",
     "native",
     "task"
    ]
@@ -275,146 +362,170 @@
    "read",
    [
     "lucy",
+    "luke",
     "task"
    ]
   ],
   "read_pane": [
    "read",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "lazy_feed": [
    "read",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "focus": [
    "light",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "zoom": [
    "light",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "dashboard_key": [
    "light",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "dashboard_click": [
    "light",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "dashboard_confirm": [
    "heavy",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "restart_pane": [
    "light",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "fix_layout": [
    "light",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "lazy_request": [
    "heavy",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "runbook": [
    "read",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "runbook_save": [
    "light",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "propose": [
    "light",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "drafts": [
    "read",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "current": [
    "read",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "setting": [
    "heavy",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "run_tests": [
    "heavy",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "decisions": [
    "read",
    [
     "lucy",
+    "luke",
     "task"
    ]
   ],
   "tasks": [
    "read",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "task_run": [
    "light",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "task_cancel": [
    "light",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "providers": [
    "read",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "preview": [
    "read",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "chains": [
@@ -441,19 +552,22 @@
   "approve": [
    "heavy",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "reject": [
    "heavy",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "pause": [
    "heavy",
    [
-    "lucy"
+    "lucy",
+    "luke"
    ]
   ],
   "journal_slice": [
