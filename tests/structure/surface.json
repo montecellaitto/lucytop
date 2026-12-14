@@ -1145,6 +1145,20 @@
   "path_of",
   "spotlight_fields"
  ],
+ "lucy_summaries.py": [
+  "ARCHIVE_BELOW",
+  "KEY_POINTS",
+  "KIND",
+  "RELATED",
+  "SLACK",
+  "SOURCE",
+  "TOPIC",
+  "apply",
+  "ask",
+  "decay",
+  "request",
+  "wanted"
+ ],
  "lucy_marks.py": [
   "refresh",
   "refresh_soon"
@@ -1194,6 +1208,7 @@
   "LOST",
   "NOT_COMMANDS",
   "OPEN",
+  "PRIORITIES",
   "Runner",
   "SCHEMAS",
   "STATES",

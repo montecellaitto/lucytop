@@ -47,7 +47,7 @@ lazy:
 # editable. A payload over max_in_bytes is refused, never cut. lazy_answer's cap covers limits.terminal_capture_kb
 # (512 KiB) plus the request frame (64 KiB). Each cap sits above the largest payload its caller's own limits can build
 # (tests derive them): lazy_classify ~160 KB (the kept previous turn, ASCII-escaped), log_summary ~20 KB (one
-# log_summary.batch_bytes batch plus the prompt), optimize ~2.1 MB for SAGE (24 examples, two active versions, the summary) plus the SAGE skill file.
+# log_summary.batch_bytes batch plus the prompt), memory_text ~40 KB (knowledge.summary_batch file events plus the prompt; it never has tools, and its fallback is local, never metered), optimize ~2.1 MB for SAGE (24 examples, two active versions, the summary) plus the SAGE skill file.
 # A caller may pass its own owner-editable limit (Lazy: lazy.timeouts.total).
 # Environment variables LAZY_MODEL and LAZY_CLASSIFY_MODEL override the Lazy models for one run.
 llm:
@@ -55,6 +55,7 @@ llm:
     lazy_answer:   {role: stateless, provider: claude, model: null,  fallbacks: [], needs: [], timeout: 120, max_in_bytes: 589824,  max_out_bytes: 65536}
     lazy_classify: {role: stateless, provider: claude, model: haiku, fallbacks: [], needs: [], timeout: 20,  max_in_bytes: 262144,  max_out_bytes: 1024}
     log_summary:   {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 120, max_in_bytes: 65536,   max_out_bytes: 65536}
+    memory_text:   {role: task,      provider: claude, model: null,  fallbacks: [ollama], needs: [notools], timeout: 120, max_in_bytes: 131072, max_out_bytes: 65536}
     optimize:      {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 180, max_in_bytes: 4194304, max_out_bytes: 262144}
     test:          {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 30,  max_in_bytes: 1024,    max_out_bytes: 1024}
   availability_seconds: 60   # how long a provider's availability check is reused
@@ -272,6 +273,12 @@ knowledge:                    # the knowledge library (design 26): limits on wha
     spot_files: 200           # files at most asked of mdls per pass (Spotlight's own hits, re-checked by the guard)
     max_repos: 50             # git repos at most read per pass (most recently changed first)
     journal_rows: 5000        # journal entries at most read per pass
+  summary_threshold: 3.0      # a file whose usage score reaches this is summarised by the file_summary task (read through the guard, masked)
+  summary_batch: 8            # files at most asked for at once (one event each; the runner joins queued ones into one model call)
+  summary_chunks: 24          # chunks of a summarised file's own text kept beside its summary (the rest of a long file is not stored)
+  summary_retry_s: 3600       # seconds before a file whose summary was asked for and never came back is asked for again
+  half_life:                  # days a soft doc's weight halves once its source stops being used (the library's prune then evicts it)
+    file_summary: 30          # a file summary, once its file's score falls under half the summary_threshold
   models:                     # repo-only (denied in code): the embedding model files and the sha256 each must match; downloaded only by the installer after a yes, into <data folder>/models/<name>/; an empty pin = never downloaded (keyword-only)
     minilm: {url_model: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model.onnx", url_tokenizer: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/tokenizer.json", sha256_model: "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452", sha256_tokenizer: "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"}
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)

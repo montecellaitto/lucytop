@@ -8,6 +8,7 @@
 #     output: {schema: <config/data/schemas/tasks/<name>.json>}
 #     destination: result | draft              draft also needs draft: {kind, target}
 #     budget: {calls_per_day: N, in_bytes_per_day: N}
+#     priority: high | normal | low            who goes first when several runs wait (default normal); a demand run always goes first
 #     enabled: true
 log_summary:                   # the Logs pane's (F7) Live summary: one run per logs.batch the pane publishes
   prompt: log_summary
@@ -18,6 +19,7 @@ log_summary:                   # the Logs pane's (F7) Live summary: one run per 
   output: {schema: log_summary}
   destination: result
   budget: {calls_per_day: 200, in_bytes_per_day: 20000000}
+  priority: high
   enabled: true
 optimize:                      # lazy optimize: proposes recipes from Lazy's filtered examples (each one an optimizer action)
   prompt: optimize_recipe
@@ -28,6 +30,7 @@ optimize:                      # lazy optimize: proposes recipes from Lazy's fil
   output: {schema: optimize}
   destination: result
   budget: {calls_per_day: 20, in_bytes_per_day: 100000000}
+  priority: high
   enabled: true
 optimize_sage:                 # lazy optimize sage: a SAGE review of Lazy's prompts and timings (GO guidance is an optimizer action)
   prompt: optimize_sage
@@ -38,4 +41,16 @@ optimize_sage:                 # lazy optimize sage: a SAGE review of Lazy's pro
   output: {schema: optimize_sage}
   destination: result
   budget: {calls_per_day: 20, in_bytes_per_day: 100000000}
+  priority: high
+  enabled: true
+file_summary:                  # a summary of each frequently used file (the librarian publishes knowledge.summary_wanted per file: masked text, read through the guard)
+  prompt: file_summary
+  profile: memory_text
+  recipe: memory_text
+  trigger: {event: knowledge.summary_wanted}
+  tools: []
+  output: {schema: file_summary}
+  destination: result          # the librarian stores the answer (knowledge/summaries.py apply); the runner stores nothing in the library
+  budget: {calls_per_day: 50, in_bytes_per_day: 20000000}
+  priority: low
   enabled: true
