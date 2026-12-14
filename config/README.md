@@ -138,10 +138,16 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
   "⚠ asks y/n first" read as a live confirmation. Home has no ⚠ of its own; a ⚠ only comes from a destructive verb and
   names what it does.
 - `claude.lucy.sandbox` (`strict` | `off`, default `strict`) and `claude.lucy.sandbox_domains` (list, default empty),
-  repo-only like all of `claude` (DENIED, PROTECTED_KEYS: never a setting or a self-modification; the owner edits this
-  file): Lucy's shell is sandboxed: no network, no tmux; writes only in her folder. Set off to allow. Strict puts Claude
-  Code's `sandbox` block in Lucy's per-launch `--settings` (`lucy/panes.py` `sandbox_settings`: enabled,
-  failIfUnavailable, no unsandboxed retries, tmux's socket folder denied, `network.allowedDomains` = `sandbox_domains` with `strictAllowlist`, so other hosts are refused in every mode).
+  repo-only like all of `claude`: no voice path sets them (DENIED: never a setting; PROTECTED_KEYS: never a
+  self-modification), and in strict mode Lucy's shell can't write this file; with `off` the Edit prompt below is the only
+  guard. Lucy's shell is sandboxed: no network, no tmux; writes only in her folder, never its code, config or git. Set
+  off to allow. Strict puts Claude Code's `sandbox` block in Lucy's per-launch `--settings` (`lucy/panes.py`
+  `sandbox_settings`: enabled, failIfUnavailable, no unsandboxed retries, tmux's socket folder denied, `denyWrite` on
+  the protected paths, `network.allowedDomains` = `sandbox_domains` with `strictAllowlist`, so other hosts are refused in
+  every mode). In both modes both voices' `permissions.ask` names those paths as `Edit(//…)` rules (`protected_paths`:
+  the checkout's `src`, `config`, `.git` (and a worktree's git dirs), `.claude`, `CLAUDE.md` and executable launchers,
+  the venv, the data folder, `~/.claude`, `~/.claude.json`, `~/.local/bin`), because the journal hook and the MCP
+  server run that code unsandboxed.
 - `claude.card.*` (repo-only, like all of `claude`): the card a voice pane (Lucy F4, Luke F9) shows instead of tmux's
   "Pane is dead": `names`, each voice's one-line `intro` (also `lazy`), and what failed with what to do: `missing`
   (claude not found), `signin` (no API key, `~/.claude.json` account or credentials file: checked without network),

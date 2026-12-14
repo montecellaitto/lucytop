@@ -185,16 +185,43 @@
   "default"
  ],
  "voice_shell_ask": [
-  "Bash(*tmux*)",
+  "Bash(tmux *)",
+  "Bash(/*/tmux *)",
+  "Bash(/*/tmux)",
+  "Bash(lucytop *)",
+  "Bash(/*/lucytop *)",
+  "Bash(/*/lucytop)",
+  "Bash(~/*/lucytop *)",
+  "Bash(~/*/lucytop)",
   "Bash(*lucytop.py*)",
-  "Bash(*lucytop *)",
-  "Bash(lazy*)",
-  "Bash(*/lazy*)",
-  "Bash(* lazy*)",
+  "Bash(lazy *)",
+  "Bash(/*/lazy *)",
+  "Bash(/*/lazy)",
+  "Bash(./lazy *)",
+  "Bash(./lazy)",
+  "Bash(~/*/lazy *)",
+  "Bash(~/*/lazy)",
+  "Bash(*venv/bin/python*)",
+  "Bash(*import lucytop*)",
+  "Bash(*-m lucytop*)",
   "Bash(*PYTHON*)",
   "Bash(*osascript*)",
   "Bash(dangerouslyDisableSandbox:true)"
  ],
+ "voice_protected": {
+  "root": [
+   "src",
+   "config",
+   ".git",
+   ".claude",
+   "CLAUDE.md"
+  ],
+  "home": [
+   "~/.claude",
+   "~/.claude.json",
+   "~/.local/bin"
+  ]
+ },
  "voice_sandbox": {
   "strictAllowlist": true,
   "strict": {

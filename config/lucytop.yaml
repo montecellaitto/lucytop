@@ -25,7 +25,8 @@ claude:
     runbook: config/lucy_runbook.md
     runbook_limits: {recipe_chars: 1500, book_kb: 64}
     # Lucy's shell is sandboxed: no network, no tmux; writes only in her folder. Set off to allow. (strict | off; owner
-    # only, edited here: claude.* is never a setting, a draft target's key or a self-modification.) Read at each launch.
+    # only: no voice path sets claude.*, and in strict her shell can't write this file; with off only the Edit prompt
+    # guards it.) Read at each launch.
     sandbox: strict
     sandbox_domains: []               # hosts Lucy's sandboxed shell may reach (e.g. pypi.org); empty: none pre-allowed
   lucytop: {timeouts: {snapshot: 60, inspect: 20, tmux: 3}, tail_lines: 200, result_lines: 300, preview_bytes: 65536}

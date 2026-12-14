@@ -282,11 +282,35 @@ def test_post_tool_use_through_the_hook_process():
 
 
 
-@pytest.mark.parametrize("key,mode", [("C", "strict"), ("C", "off"), ("CC", "strict")])
-def test_voice_shell_always_asks(key, mode, monkeypatch, tmp_path):
-    """Hotfix: a voice's shell call into tmux, LucyTop, Lazy, the project python or osascript always prompts the owner
-    (an ask rule in --settings beats any inherited allow rule or bypass mode); no voice pre-allows a shell; Luke has none.
-    Lucy's strict sandbox denies tmux's socket folder with no unix-socket allow; off (or Luke) carries no sandbox block."""
+def _asks(rules, command):
+    """Claude Code's documented Bash ask matching (permissions#compound-commands, #wrappers, #wildcard-patterns), modelled:
+    any subcommand, past leading env assignments and wrappers; "*" is any text; "X *" also matches bare "X"."""
+    globs = [r[5:-1] for r in rules if r.startswith("Bash(") and ":" not in r]
+    def one(cmd, g):
+        rx = ".*".join(map(re.escape, g.split("*")))
+        return re.fullmatch(rx, cmd) is not None or (g.endswith(" *") and g.count("*") == 1 and cmd == g[:-2])
+    for sub in re.split(r"&&|\|\||;|\|&|\||&|\n", command):
+        sub = re.sub(r"^(\s*(\w+=\S*|timeout \S+|time|nice|nohup|stdbuf|command|builtin|noglob)\s+)*", "", sub.strip())
+        if any(one(sub, g) for g in globs):
+            return True
+    return False
+
+
+SHELL_CASES = [("git status", False), ("lazygit", False), ("grep -rn tmux src", False), ("cat ~/.tmux.conf", False),
+               ("pip install lazy-loader", False), ("ls src/lucytop/lazy", False),
+               ("cd x && tmux send-keys", True), ("FOO=1 /opt/homebrew/bin/tmux ls", True), ("lucytop", True),
+               ("~/code/venv/bin/python -m lucytop", True), ("python3 lucytop.py --pause on", True), ("./lazy doctor", True),
+               ("~/.local/bin/lazy", True), ("osascript -e 'tell app'", True)]
+
+
+@pytest.mark.parametrize("key,mode,command,asks", [
+    *(pytest.param(k, m, None, None, id=f"{k}-{m}") for k, m in (("C", "strict"), ("C", "off"), ("CC", "strict"))),
+    *(pytest.param("C", "strict", c, a, id=f"C-strict-{c}") for c, a in SHELL_CASES)])
+def test_voice_shell_always_asks(key, mode, command, asks, monkeypatch, tmp_path):
+    """Hotfix: a voice's shell call into tmux, LucyTop, Lazy, a LucyTop python or osascript, and any file-tool edit of
+    code or config that runs unsandboxed, always prompts the owner (ask rules in --settings beat any inherited allow
+    rule or bypass mode); no voice pre-allows a shell; Luke has none. Lucy's strict sandbox denies tmux's socket folder
+    and writes to those paths, with no unix-socket allow; off (or Luke) carries no sandbox block."""
     get = lucy_config.get
     over = {"claude.lucy.sandbox": mode, "claude.lucy.sandbox_domains": ["pypi.org"]}
     monkeypatch.setattr(lucy_config, "get", lambda k, *a, **kw: over[k] if k in over else get(k, *a, **kw))
@@ -295,20 +319,28 @@ def test_voice_shell_always_asks(key, mode, monkeypatch, tmp_path):
     raw = args[args.index("--settings")+1]
     settings = json.loads(raw)
     ask = settings["permissions"]["ask"]
-    assert set(lucy_panes.VOICE_SHELL_ASK) <= set(ask) and f"Bash(*{sys.executable}*)" in ask
-    globs = [r[5:-1] for r in ask if ":" not in r]
-    hits = lambda cmd: any(fnmatch.fnmatchcase(cmd, g) for g in globs)
-    assert all(map(hits, ("tmux send-keys -t main:Mind x", "python3 lucytop.py --pause on", "./lazy doctor", "lazy",
-                          "cd /x && ~/.local/bin/lazy", f"{sys.executable} -c 1", "osascript -e 'tell app'")))
-    assert not hits("git status")
+    if command is not None:
+        assert _asks(ask, command) is asks
+        return
+    assert set(lucy_panes.VOICE_SHELL_ASK) <= set(ask) and _asks(ask, f"{os.path.realpath(sys.executable)} -c 1")
+    root, real = os.path.realpath(lucy_config.ROOT), lambda p: os.path.realpath(os.path.expanduser(p))
+    must = {f"{root}/src", f"{root}/config", f"{root}/lucytop.py", f"{root}/lazy", real(sys.prefix),
+            real(lucy_config.data_dir()), real("~/.claude"), real("~/.claude.json"), real("~/.local/bin")}
+    protected = [p for p, _ in lucy_panes.protected_paths()]
+    assert must <= set(protected)
+    assert {f"Edit(/{p}/**)" if d else f"Edit(/{p})" for p, d in lucy_panes.protected_paths()} <= set(ask)
+    assert f"Edit(/{root}/src/**)" in ask and f"Edit(/{root}/lucytop.py)" in ask
     # only LucyTop's own MCP tools (lazy_feed is one); never a native tool or a Bash rule naming tmux, lucytop or lazy
     allowed = args[args.index("--allowedTools")+1].split(",")
     names = [a.removeprefix("mcp__lucytop__") for a in allowed]
     assert all(a.startswith("mcp__lucytop__") and n.isidentifier() and not re.search("bash|tmux|lucytop", n, re.I)
                for a, n in zip(allowed, names)), allowed
-    # the MCP server and the journal hooks run outside the shell sandbox: unchanged by it, no allow needed
-    assert settings["hooks"] == lucy_panes.journal_hooks(key)
-    assert "--mcp-config" not in args or args[args.index("--mcp-config")+1] == lucy_panes.mcp_json(key)
+    # the MCP server and the journal hooks run outside the shell sandbox, as the owner: no sandbox allow needed
+    server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lucytop"]
+    assert server == {"command": sys.executable, "env": {"LUCY_PANE": key},
+                      "args": [str(Path(lucy_mcp.__file__).resolve()), *(("--profile", "luke") if key == "CC" else ())]}
+    for (group,) in settings["hooks"].values():
+        assert shlex.split(group["hooks"][0]["command"])[:2] == [sys.executable, str(lucy_config.ROOT/"lucytop.py")]
     assert "allowUnixSockets" not in raw and "allowAllUnixSockets" not in raw and "excludedCommands" not in raw
     if key == "CC":
         assert args[args.index("--tools")+1] == "" and "Bash" in args[args.index("--disallowedTools")+1].split(",")
@@ -316,7 +348,8 @@ def test_voice_shell_always_asks(key, mode, monkeypatch, tmp_path):
         assert "sandbox" not in settings
         return
     folder = os.path.join(os.path.realpath(tmp_path), f"tmux-{os.getuid()}")
-    assert settings["sandbox"] == {**lucy_panes.SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": [folder]},
+    assert settings["sandbox"] == {**lucy_panes.SANDBOX_STRICT,
+                                   "filesystem": {"denyRead": [folder], "denyWrite": [folder, *protected]},
                                    "network": {"allowedDomains": ["pypi.org"], "strictAllowlist": True}}
 
 

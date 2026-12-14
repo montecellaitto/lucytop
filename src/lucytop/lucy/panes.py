@@ -45,19 +45,34 @@ NATIVE_TOOLS = ("Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write",
 # (the user's other servers could carry shell or file tools), every native name disallowed, and the default permission
 # mode, so a bypass mode in the user's settings never skips the heavy tools' prompt.
 LUKE_FLAGS = ("--strict-mcp-config", "--tools", "", "--disallowedTools", ",".join(NATIVE_TOOLS), "--permission-mode", "default")
-# Shell calls a voice may never run unprompted (hotfix: voice shell), an ask rule in each voice's --settings. Lucy keeps
+# Shell calls a voice may never run unprompted (hotfix: voice shell), ask rules in each voice's --settings. Lucy keeps
 # her native Bash and inherits the owner's ~/.claude mode and allow rules; an explicit ask rule prompts in every mode
-# (bypassPermissions and auto included) and fires on any subcommand of a compound command, so typing into tmux panes
-# (past dashboard_key's guards), running LucyTop or Lazy, the project python or osascript keystrokes always shows the
-# owner the command. The python entry is this interpreter's absolute path (sys.executable, as launched), fixed at import.
-# Rules can't see indirection (a script, bash -c with another spelling, a symlinked binary): those stay the owner's call.
-VOICE_SHELL_ASK = ("Bash(*tmux*)", "Bash(*lucytop.py*)", "Bash(*lucytop *)",
-                   "Bash(lazy*)", "Bash(*/lazy*)", "Bash(* lazy*)",
-                   f"Bash(*{sys.executable}*)", "Bash(*osascript*)",
-                   "Bash(dangerouslyDisableSandbox:true)")   # an unsandboxed retry always asks too (docs: settings reference)
-# Lucy's shell sandbox (claude.lucy.sandbox strict, the default; repo-file only: claude.* is DENIED and PROTECTED_KEYS):
-# no unsandboxed retries, no start without a working sandbox, tmux's socket folder neither readable nor writable, network
-# only to claude.lucy.sandbox_domains. No unix-socket allow and no excludedCommands, ever (tests and security.json pin it).
+# (bypassPermissions and auto included). Per https://code.claude.com/docs/en/permissions#compound-commands ask rules fire
+# on any subcommand (&&, ||, ;, |, &, newlines, subshells, $(...)), past any leading env assignment and the wrappers
+# timeout, time, nice, nohup, stdbuf, command, builtin, noglob (#wrappers); "X *" also matches bare "X"
+# (#wildcard-patterns). So each program is anchored at the command's start, by name or by a path ending in it, never
+# mid-word (lazygit, lazy-loader, ~/.tmux.conf and "grep tmux" stay unprompted). Python: any venv python, LucyTop as a
+# module or import, and this interpreter's real path (PYTHON, resolved once at import). dangerouslyDisableSandbox is the
+# documented ask rule for unsandboxed retries (settings-reference#sandbox-allowunsandboxedcommands, permissions#match-by-
+# input-parameter). Rules can't see indirection (a script, sh -c, a renamed or copied binary): those stay the owner's call.
+PYTHON = os.path.realpath(sys.executable)
+VOICE_SHELL_ASK = ("Bash(tmux *)", "Bash(/*/tmux *)", "Bash(/*/tmux)",
+                   "Bash(lucytop *)", "Bash(/*/lucytop *)", "Bash(/*/lucytop)", "Bash(~/*/lucytop *)", "Bash(~/*/lucytop)",
+                   "Bash(*lucytop.py*)",
+                   "Bash(lazy *)", "Bash(/*/lazy *)", "Bash(/*/lazy)", "Bash(./lazy *)", "Bash(./lazy)",
+                   "Bash(~/*/lazy *)", "Bash(~/*/lazy)",
+                   "Bash(*venv/bin/python*)", "Bash(*import lucytop*)", "Bash(*-m lucytop*)", f"Bash(*{PYTHON}*)",
+                   "Bash(*osascript*)", "Bash(dangerouslyDisableSandbox:true)")
+# What a voice must never change unprompted: code and config that run outside the sandbox (the journal hook and the MCP
+# server run this checkout with the owner's rights; Claude Code loads ~/.claude and the checkout's .claude and CLAUDE.md).
+# In the checkout: these (directories, then files) plus every executable file at its top (the launchers lucytop.py, lazy,
+# install.sh). Also the venv (sys.prefix), the data folder and, in a linked worktree, its git dir and the common .git.
+PROTECTED_ROOT = ("src", "config", ".git", ".claude", "CLAUDE.md")
+PROTECTED_HOME = ("~/.claude", "~/.claude.json", "~/.local/bin")
+# Lucy's shell sandbox (claude.lucy.sandbox strict, the default): no unsandboxed retries, no start without a working
+# sandbox, tmux's socket folder neither readable nor writable, the protected paths not writable (her cwd is the checkout,
+# which the sandbox otherwise lets her write), network only to claude.lucy.sandbox_domains. No unix-socket allow and no
+# excludedCommands, ever (tests and security.json pin it).
 SANDBOX_STRICT = {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}
 
 
@@ -66,13 +81,53 @@ def tmux_socket_dir():
     return os.path.join(os.path.realpath(os.environ.get("TMUX_TMPDIR") or "/private/tmp"), f"tmux-{os.getuid()}")
 
 
+def _git_dirs(root):
+    """A linked worktree's .git is a file naming its git dir, whose commondir names the shared .git (two file reads)."""
+    out = []
+    try:
+        with open(os.path.join(root, ".git"), encoding="utf-8") as fh:
+            line = fh.readline().strip()
+        if line.startswith("gitdir:"):
+            out.append(os.path.realpath(os.path.join(root, line[7:].strip())))
+            with open(os.path.join(out[0], "commondir"), encoding="utf-8") as fh:
+                out.append(os.path.realpath(os.path.join(out[0], fh.readline().strip())))
+    except OSError:   # a plain .git folder (IsADirectoryError), no commondir, or unreadable: nothing more to add
+        pass
+    return out
+
+
+def protected_paths():
+    """[(real path, is_dir)] a voice may not change unprompted, computed at launch."""
+    root, home = os.path.realpath(lucy_config.ROOT), lambda p: os.path.realpath(os.path.expanduser(p))
+    found = [(os.path.join(root, n), n != "CLAUDE.md") for n in PROTECTED_ROOT]
+    try:
+        found += [(e.path, False) for e in sorted(os.scandir(root), key=lambda e: e.name)
+                  if e.is_file(follow_symlinks=False) and os.access(e.path, os.X_OK)]
+    except OSError:
+        pass
+    found += [(d, True) for d in _git_dirs(root)]
+    found += [(os.path.realpath(sys.prefix), True), (os.path.realpath(lucy_config.data_dir()), True)]
+    found += [(home(p), not p.endswith(".json")) for p in PROTECTED_HOME]
+    out = {}
+    for path, is_dir in found:
+        out.setdefault(path, is_dir and not os.path.isfile(path))   # a worktree's .git is a file
+    return list(out.items())
+
+
+def edit_ask():
+    """Edit ask rules for the protected paths: //abs per https://code.claude.com/docs/en/permissions#read-and-edit, where
+    an Edit rule covers every built-in file-editing tool (Write, MultiEdit, NotebookEdit) and dir/** what is under it."""
+    return [f"Edit(/{path}/**)" if is_dir else f"Edit(/{path})" for path, is_dir in protected_paths()]
+
+
 def sandbox_settings():
-    """Lucy's --settings sandbox block, or None when the owner set claude.lucy.sandbox: off (any other value is strict)."""
+    """Lucy's --settings sandbox block, or None when the owner set claude.lucy.sandbox: off (any other value is strict).
+    Sandbox paths are plain absolute; a folder covers what is under it (settings-reference#sandbox-path-prefixes)."""
     if lucy_config.get("claude.lucy.sandbox") == "off":
         return None
     folder = tmux_socket_dir()
     domains = [d for d in (lucy_config.get("claude.lucy.sandbox_domains") or ()) if isinstance(d, str) and d]
-    return {**SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": [folder]},
+    return {**SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": [folder, *(p for p, _ in protected_paths())]},
             # strictAllowlist: hosts off the list are refused, not left to the permission mode (bypass would connect)
             # https://code.claude.com/docs/en/settings-reference#sandbox-network-strictallowlist
             "network": {"allowedDomains": domains, "strictAllowlist": True}}
@@ -408,8 +463,8 @@ def branding(key=LUCY):
     mark = lambda text: text.replace(lucy["name"], name, 1)
     settings = {"companyAnnouncements": [lucy["control_announcement"] if key == CONTROL else lucy["announcement"]],
                 "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(mark(lucy["status_line"]))},
-                # Luke has no Bash (LUKE_FLAGS); his copy is belt and braces, harmless without the tool.
-                "permissions": {"ask": list(VOICE_SHELL_ASK)}}
+                # Luke has no Bash or Edit (LUKE_FLAGS); his copy is belt and braces, harmless without the tools.
+                "permissions": {"ask": [*VOICE_SHELL_ASK, *edit_ask()]}}
     settings.setdefault("hooks", {}).update(journal_hooks(key))
     sandbox = sandbox_settings() if key != CONTROL else None   # Luke has no shell to sandbox
     if sandbox:

@@ -145,8 +145,8 @@ zooms the Logs tile into the Logs view (Live summary with its history, then the 
 lazy_request("<plain English>") (or write_command=true for a draft), then lazy_feed(20) after a few
 seconds. Tell the commander what Lazy drafted; they run it with Enter in F5.
 Lucy's own shell calls to tmux, lucytop, lazy, the venv python or osascript always prompt the owner (an ask rule, whatever the mode).
-With `claude.lucy.sandbox: strict` (default) Lucy's shell has no network beyond `sandbox_domains`, can't write outside her working folder and can't reach tmux; the owner sets `off` to lift it.
-The `!` prompt, hooks, MCP servers and Read/Edit/Write run outside the sandbox.
+With `claude.lucy.sandbox: strict` (default) Lucy's shell has no network beyond `sandbox_domains`, can't write outside her working folder (nor its code, config or git, the venv or the data folder) and can't reach tmux; the owner sets `off` to lift it.
+The `!` prompt, hooks, MCP servers and Read/Edit/Write run outside the sandbox; an Edit of LucyTop's code, config, venv or data folder always prompts.
 
 ### A pane is dead or blank
 layout() to find it, restart_pane(key) for Home (the grid) or console.
