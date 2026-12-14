@@ -136,6 +136,7 @@ def test_gpu_rows_unchanged_for_overview(tmp_path, monkeypatch):
     assert [r[0] for r in rows[3:]] == ["GPU memory in use", "GPU memory allocated", "Wired limit"]
 
 
+@pytest.mark.slow   # starts a process group of real python processes
 def test_swift_compile_runs_in_its_own_group_and_dies_with_the_collector(tmp_path):
     """e2e: swift-frontend outlived `--collector off`. compile_swift starts its own process group; kill_compiles()
     (the collector's stop) ends it and the children in it, bounded."""

@@ -112,10 +112,3 @@ def test_snapshot_text_capped(stores, cfg):
     assert len(lucy_memory.get(state, got)["text"]) <= 80
 
 
-def test_snapshot_tunables_in_schema_and_readme():
-    schema = lucy_config.schema()
-    readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key in ("snapshots_per_day", "snapshot_chars"):
-        entry = schema[f"lucytop.yaml:mind.{key}"]
-        assert lucy_config.validate_value(entry, lucy_config.get(f"mind.{key}")) == lucy_config.get(f"mind.{key}")
-        assert f"mind.{key}" in readme

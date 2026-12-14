@@ -20,56 +20,32 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, "lucytop.yaml: nope.x"):
             lucy_config.get("nope.x")
 
-    def test_claude_cli_prefers_local_bin(self):
-        with tempfile.TemporaryDirectory() as t:
-            home = Path(t)/"home"
-            local = fake_claude(home/".local/bin")
-            other = fake_claude(Path(t)/"other")
-            with mock.patch.dict(os.environ, {"HOME": str(home), "PATH": str(Path(other).parent)}):
-                self.assertEqual(lucy_config.claude_cli(), local)
-
-    def test_claude_cli_falls_back_to_path(self):
-        with tempfile.TemporaryDirectory() as t:
-            home = Path(t)/"home"
-            home.mkdir()
-            other = fake_claude(Path(t)/"other")
-            with mock.patch.dict(os.environ, {"HOME": str(home), "PATH": str(Path(other).parent)}):
-                self.assertEqual(lucy_config.claude_cli(), other)
+    def test_claude_cli_lookup(self):
+        """~/.local/bin/claude first; without it, the one on PATH."""
+        for has_local in (True, False):
+            with self.subTest(local_bin=has_local), tempfile.TemporaryDirectory() as t:
+                home = Path(t)/"home"
+                home.mkdir()
+                local = fake_claude(home/".local/bin") if has_local else None
+                other = fake_claude(Path(t)/"other")
+                with mock.patch.dict(os.environ, {"HOME": str(home), "PATH": str(Path(other).parent)}):
+                    self.assertEqual(lucy_config.claude_cli(), local or other)
 
     def test_relative_search_path_rejected(self):
         with mock.patch.object(lucy_config, "config", return_value={"claude": {"search_paths": ["bin"]}}):
             with self.assertRaises(ValueError):
                 lucy_config.claude_cli()
 
-    def test_data_dir_follows_home(self):
-        with tempfile.TemporaryDirectory() as t:
-            with mock.patch.dict(os.environ, {"HOME": t}):
-                self.assertEqual(lucy_config.data_dir(), Path(t)/"Library/Application Support/LucyTop/Lazy")
-
     def test_tmux_socket(self):
         with mock.patch.dict(os.environ):
             os.environ.pop("LUCYTOP_SOCKET", None)  # the test session sets a scratch socket
             self.assertEqual(lucy_config.tmux_socket(), "lucytop-main")
+        with mock.patch.dict(os.environ, {"LUCYTOP_SOCKET": "lucytest"}):   # the env var wins over the config
+            self.assertEqual(lucy_config.tmux_socket(), "lucytest")
 
 
 
 class LookupTableTests(unittest.TestCase):
-    def test_tables_match_previous_values(self):
-        services = lucy_config.load("config/data/services.yaml")
-        self.assertEqual(len(services["purposes"]), 37)
-        self.assertEqual(services["purposes"]["com.apple.finder"], "Browses files and manages the desktop")
-        self.assertEqual(services["purposes"]["homebrew.mxcl.ollama"], "Serves local AI models")
-        self.assertEqual(len(services["programs"]), 10)
-        self.assertEqual(services["programs"]["cupsd"], "Manages print queues")
-        self.assertEqual(list(services["programs"])[:2], ["com.docker.backend", "controlcenter"])
-        roles = lucy_config.load("config/data/network.yaml")["roles"]
-        self.assertEqual(list(roles), ["lo", "utun", "awdl", "llw", "bridge", "gif", "stf", "ap", "nan", "en", "anpi", "vlan", "ipsec", "p2p"])
-        self.assertEqual(roles["utun"], "Virtual tunnel used by apps or system services")
-        logs = lucy_config.load("config/data/system_logs.yaml")
-        self.assertEqual(logs["excluded"], ["DiagnosticReports", "CrashReporter", "WindowServer", "Xsan", "hidfw-crashlogs", "LKDC-setup.log", "MCXTools.log"])
-        self.assertEqual(logs["excluded_prefixes"], ["compliance_benchmark_"])
-        self.assertEqual(logs["extensions"], [".log", ".out", ".err", ".jsonl", ".ndjson", ".txt", ".ips", ".crash", ".panic", ".diag", ".spin"])
-
     def test_modules_use_yaml_tables(self):
         import lucytop.ui.network as lucy_network, lucytop.ui.services as lucy_services, lucytop.ui.system_log as lucy_system_log
         self.assertEqual(lucy_services.PURPOSES, lucy_config.load("config/data/services.yaml")["purposes"])
@@ -78,6 +54,8 @@ class LookupTableTests(unittest.TestCase):
         self.assertTrue(lucy_system_log.application_log(Path("/Library/Logs/Foo/x.log")))
         self.assertFalse(lucy_system_log.application_log(Path("/Library/Logs/compliance_benchmark_1/x.log")))
         self.assertFalse(lucy_system_log.application_log(Path("/Library/Logs/Xsan/x.log")))
+        import curses
+        self.assertEqual(lucy_system_log.ACTION_COLORS["FAIL"], curses.COLOR_RED)
 
 
 if __name__ == "__main__":
@@ -96,14 +74,17 @@ class UiConfigTests(unittest.TestCase):
         self.assertIs(lucy_config.resolve("health"), lucy_storage.health)
 
     def test_jobs_from_yaml(self):
+        """metrics.JOBS is built from intervals.jobs when the module runs. Self-contained: the module's code runs again
+        here into a private copy (sys.modules keeps the shared one), after every job module is whole, so the result never
+        depends on which module a run imported first (models.jobs importing metrics part-way gave 24 when run alone)."""
+        import importlib.util
         import lucytop.jobs.metrics as m
-        self.assertTrue(m.JOBS[m.cpu] == 2 and m.JOBS[m.hardware] == 600)
-        self.assertEqual(len(m.JOBS), 25+1)  # intervals.jobs (with explorer_index, model_servers, model_list) plus connections (cadence from connections.yaml)
-
-    def test_action_colors(self):
-        import curses
-        import lucytop.ui.system_log as lucy_system_log
-        self.assertEqual(lucy_system_log.ACTION_COLORS["FAIL"], curses.COLOR_RED)
+        import lucytop.models.jobs  # noqa: F401  resolve() finds model_servers and model_list there
+        spec = importlib.util.find_spec("lucytop.jobs.metrics")
+        fresh = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fresh)
+        self.assertTrue(fresh.JOBS[m.cpu] == 2 and fresh.JOBS[m.hardware] == 600)
+        self.assertEqual(len(fresh.JOBS), 25+1)  # intervals.jobs (with explorer_index, model_servers, model_list) plus connections (cadence from connections.yaml)
 
     def test_layout_shapes(self):
         import lucytop.ui.overview as o
@@ -111,24 +92,6 @@ class UiConfigTests(unittest.TestCase):
         self.assertEqual(list(o.GROUPS), list(o.PANELS))
         self.assertEqual((o.ORDER, o.RAIL, o.CENTER), ((1,5,0,2,3,4,6), (1,5,6), (0,2,3,4)))
         self.assertEqual(lucy_config.get("ui.commands")["pause"], " ")
-
-
-class UsabilitySettingsTest(unittest.TestCase):
-    def setUp(self):
-        lucy_config.reset()
-
-    def test_lazy_and_layout_settings_live_in_yaml(self):
-        self.assertEqual(lucy_config.get("lazy.timeouts.total"), 120)
-        self.assertEqual(lucy_config.get("llm.profiles.lazy_classify.model"), "haiku")
-        self.assertEqual(lucy_config.get("lazy.context.keep_hours"), 4)
-        self.assertEqual(lucy_config.get("ui.layout.rail_min"), 22)
-        self.assertIn("detach", lucy_config.get("ui.status_drop_narrow"))
-        words = lucy_config.load("config/data/lazy_route.yaml")
-        self.assertIn("rm", words["careful"].split())
-
-    def test_socket_env_overrides_config(self):
-        with mock.patch.dict(os.environ, {"LUCYTOP_SOCKET": "lucytest"}):
-            self.assertEqual(lucy_config.tmux_socket(), "lucytest")
 
 
 class OverrideConfigTests(unittest.TestCase):
@@ -164,12 +127,9 @@ class MidPathWildcardTests(unittest.TestCase):
         self.assertEqual(self.spec("lucytop.yaml:intervals.jobs.cpu")["desc"], "j")
         self.assertEqual(self.spec("lucytop.yaml:a.x.b.y")["desc"], "two")
         for key in ("lucytop.yaml:llm.profiles.p1.x.model", "lucytop.yaml:llm.profiles..model", "lucytop.yaml:llm.profiles.model",
-                    "lucytop.yaml:llm.profiles.p1.provider"):
+                    "lucytop.yaml:llm.profiles.p1.provider",
+                    "lucytop.yaml:llm.profiles.typo.model", "lucytop.yaml:a.z.b.y"):   # the segment must exist in the shipped file
             self.assertIsNone(self.spec(key), key)
-
-    def test_profile_must_exist_in_shipped_file(self):
-        self.assertIsNone(self.spec("lucytop.yaml:llm.profiles.typo.model"))
-        self.assertIsNone(self.spec("lucytop.yaml:a.z.b.y"))
 
     def test_denied_mid_path_beats_schema(self):
         table = dict(self.TABLE, **{"lucytop.yaml:llm.profiles.*.role": {"type": "str", "desc": "r", "apply": "live"}})

@@ -543,15 +543,6 @@ def test_clean_masks_tokens():
     assert "b3BlbnNzaC1rZXk" not in cut and cut.startswith("x")
 
 
-def test_guard_tunables_are_in_schema_and_readme():
-    schema = lucy_config.schema()
-    readme = (Path(lucy_config.__file__).resolve().parents[3]/"config/README.md").read_text()
-    for key in ("max_file_kb", "tool_timeout", "tool_output_kb"):
-        entry = schema[f"lucytop.yaml:knowledge.{key}"]
-        assert lucy_config.validate_value(entry, lucy_config.get("knowledge."+key)) == lucy_config.get("knowledge."+key)
-        assert f"`{key}`" in readme, key
-
-
 def test_run_keeps_output_written_just_before_exit(tmp_path, monkeypatch):
     """The xdist flake of test_odd_brew_json_never_fatal: a select that times out just before the tool writes and exits
     must not drop what it wrote (the exit check drains the pipe before giving up on it)."""

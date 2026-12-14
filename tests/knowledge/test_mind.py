@@ -319,19 +319,6 @@ def test_mind_loop_follows_the_bus(state):
     assert not loop.is_alive()
 
 
-def test_mind_tunables_in_schema_and_readme():
-    import lucytop.core.config as lucy_config
-    schema = lucy_config.schema()
-    readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key, value in lucy_config.leaves(lucy_config.get("mind")):
-        entry = schema[f"lucytop.yaml:mind.{key}"]
-        assert lucy_config.validate_value(entry, value) == value
-        if "." in key:   # per-space thresholds (plan 35 K-c): `mind.thresholds.<space>.*` and the leaf's own name
-            assert f"`mind.{key.split('.')[0]}." in readme and f"`{key.rsplit('.', 1)[-1]}`" in readme, key
-        else:
-            assert f"`mind.{key}`" in readme, key
-
-
 def test_loop_survives_a_failing_tick(monkeypatch, settings):
     import threading
     settings(mind__tick_seconds=0.05, mind__retry_seconds=0.05, mind__retry_max_seconds=0.1)

@@ -597,33 +597,6 @@ def test_owner_doors_never_called_from_model_paths():
     assert not [t for t in lucy_tools.CATALOG if re.search("selfmod|revert|restore|unfreeze|checkpoint", t)]
 
 
-
-# The owner's doors stay out of every model path (security review note: `by` is a caller-asserted string) ----------------
-
-SRC = Path(lucy_config.ROOT)/"src"/"lucytop"
-MODEL_PATHS = ("lucy/mcp.py", "llm/tools.py", "llm/chains.py", "plane/tasks.py")
-
-
-def test_owner_doors_never_called_from_model_paths():
-    """revert, restore, unfreeze (and the watch's rollback) are never called or imported by the MCP server, the tool
-    catalog, chains or the task runner; Control and the CLI pass a literal door."""
-    for rel in MODEL_PATHS:
-        text = (SRC/rel).read_text()
-        for fn in ("revert", "restore", "unfreeze", "rollback"):
-            hits = re.findall(rf"(?:\.|\b){fn}\s*\(", text)
-            assert not hits, (rel, fn, hits)
-        assert "selfmod_restore" not in text and "import lucytop.knowledge.selfmod" not in text, rel
-    # the routing half of trial.py (what the task runner imports) never imports selfmod at module level
-    top = [line for line in (SRC/"knowledge"/"trial.py").read_text().splitlines() if line.startswith(("import ", "from "))]
-    assert not [line for line in top if "selfmod" in line], top
-    for rel in ("ui/control.py", "knowledge/selfmod.py"):
-        for m in re.finditer(r"(?:revert|restore|unfreeze)\([^)]*by=([^,)]+)", (SRC/rel).read_text()):
-            assert m.group(1) in ('"control"', '"cli"', "by"), (rel, m.group(0))
-    import lucytop.llm.tools as lucy_tools
-    assert not [t for t in lucy_tools.CATALOG if re.search("selfmod|revert|restore|unfreeze|checkpoint", t)]
-
-
-
 def test_review_stops_between_probes():
     """The owner returns while the paired probes run: nothing is decided and the trial stays."""
     now = time.time()

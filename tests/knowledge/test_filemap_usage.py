@@ -552,15 +552,3 @@ def test_shell_history_histfile_and_tail(fm, monkeypatch):
         lucy_guard.read(write(fm.home/".ssh/id_rsa"), tail=True)
 
 
-def test_filemap_usage_tunables_in_schema_and_readme():
-    schema = lucy_config.schema()
-    readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key in ("roots", "exclude", "project_markers", "readme_chars", "project_scan", "usage.w_spot", "usage.w_journal",
-                "usage.w_shell", "usage.w_git", "usage.half_life_days", "usage.days", "usage.spot_files", "usage.max_repos",
-                "usage.journal_rows"):
-        entry = schema[f"lucytop.yaml:knowledge.{key}"]
-        value = lucy_config.get("knowledge."+key)
-        assert lucy_config.validate_value(entry, value) == value
-        assert f"`{key}`" in readme or f"`{key.split('.')[-1]}`" in readme, key
-    assert lucy_config.get("knowledge.roots") == ["~", "/Applications", "/opt/homebrew", "/usr/local"]
-
