@@ -219,6 +219,11 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   max_tokens: 256             # tokens of one text the embedder reads; the rest is cut off
   embed_batch: 32             # texts the embedder runs at once (peak memory grows with it: about 400 KB per text at 256 tokens)
   idle_unload_s: 600          # seconds without an embedding before the model is unloaded (it loads again on the next use)
+  max_mb: 2048                # knowledge.sqlite3 size cap (used pages); over it the librarian evicts archived soft chunks, oldest first (hard chunks of present docs never)
+  target_pct: 90              # an eviction pass goes down to this percent of max_mb
+  evict_batch: 500            # chunks evicted per short write transaction
+  pass_seconds: 5             # most seconds one eviction pass may run (the rest waits for the next pass)
+  busy_timeout_ms: 5000       # milliseconds a knowledge.sqlite3 connection waits for a lock before failing
   models:                     # repo-only (denied in code): the embedding model files and the sha256 each must match; downloaded only by the installer after a yes, into <data folder>/models/<name>/; an empty pin = never downloaded (keyword-only)
     minilm: {url_model: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/onnx/model.onnx", url_tokenizer: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/tokenizer.json", sha256_model: "", sha256_tokenizer: ""}
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)

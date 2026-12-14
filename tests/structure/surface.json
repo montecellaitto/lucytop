@@ -1002,5 +1002,28 @@
   "pins",
   "reason",
   "unload"
+ ],
+ "lucy_library.py": [
+  "FILE",
+  "SCHEMA",
+  "SCHEMA_VERSION",
+  "chunk_id",
+  "connect",
+  "meta",
+  "missing",
+  "normalise",
+  "orphans",
+  "path",
+  "prune",
+  "put_vecs",
+  "remove_doc",
+  "text_hash",
+  "texts",
+  "upsert_doc",
+  "used_mb"
+ ],
+ "lucy_engine.py": [
+  "FILTERS",
+  "NumpyEngine"
  ]
 }
