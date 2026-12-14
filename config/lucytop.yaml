@@ -751,6 +751,24 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   label_min: 3                # memories a group needs before it is named
   label_rounds: 5             # rounds of label propagation over the memory clusters and links
   label_members: 8            # member texts sent to mind_label, and about edges its concept gets, at most
+  attention:                  # the readable mind (plan 44 T1, knowledge/attention.py): what the Mind window, its header and --mind show read of a voice's attention; no decay or score of its own (trends are tau_minutes' decay)
+    focus_max: 3              # focus sentences at most ("Right now Lucy is focused on": the owner's focus, the open task)
+    in_mind: 8                # things listed under In mind at most (of the working set's total: "8 of 40"); also the most kept things brought back
+    brought_back: 5           # memories (and Stacks pages) brought back lately, and anticipated things a turn used, at most
+    ideas: 3                  # ideas (unconfirmed, with their evidence counts) listed at most
+    concepts: 3               # concepts listed at most
+    set_aside: 5              # things recently set aside (by the mind or by you) listed at most
+    rising: 0.9               # ▲ while a thing's activation is still at least this share of its last raise (exp(-minutes/tau_minutes))
+    fading: 0.5               # ▼ once it is under this share
+    event_scan: 2000          # newest bus events (and journal entries) read for your steering, what was set aside and the voice's last thought
+    internal: ["process:*"]   # node ids (fnmatch) that are raw internals (pids, their co-occurrences): hidden unless internals are asked for
+    internal_labels: ["pid *", "* (pid *)"]   # labels (fnmatch) of raw internals, for what was set aside (known by label only)
+    routine_jobs: [cpu, memory, gpu, storage, network, interface_details]   # collector jobs whose things are routine: attenuated (listed after the rest)
+    routine_most: 2           # routine things listed at most
+    pronouns: {lucy: {she: she, her: her}, luke: {she: he, her: his}}   # how the sentences (narratives attention.*) speak of each voice: ${she}, ${her}
+    glyphs: {fact: "●", memory: "○", page: "▤", hypothesis: "◌", concept: "◆", thing: "·", episode: "·"}   # a thing's mark by kind: fact (a collector perception, trusted), memory, page (Stacks), hypothesis (an idea, unconfirmed), concept
+    trends: {up: "▲", down: "▼"}   # rising and fading marks
+  attenuate: {lucy: [], luke: []}   # kinds (fact, thing, memory, ...) or node ids (fnmatch) the owner attenuated for a voice ("ignore this kind", plan 44 T4): listed like routine things; never deletes anything
   thresholds:                 # cosine thresholds per embedding space (design 38 §3.3). These win; the flat similar above is read only as a fallback, when you changed it and not its per-space value
     fast:
       similar: 0.75           # a similar edge at this cosine or more

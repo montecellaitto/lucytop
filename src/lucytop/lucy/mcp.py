@@ -1665,7 +1665,8 @@ def _monologue():
 
 def note(text: str, task: str = "", statements: str = "") -> str:
     """Write one line to your own stream: with task, to that task's focus (note "done" with the task closes it); without,
-    to your stream (only you read it; talk to the other voice on the bus). statements: optional compact lines, kept as
+    to your stream (only you write it; Luke, Lucy and the librarian all hear it, but it never wakes anyone: ask the
+    other voice on the bus). statements: optional compact lines, kept as
     your hypotheses."""
     m = _monologue()
     if m is None or not hasattr(m, "note"):

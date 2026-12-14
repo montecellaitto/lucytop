@@ -52,6 +52,8 @@ from lucytop.lazy.baseline import private
 
 FILE = "mind.sqlite3"
 VOICES = ("lucy", "luke")
+LIBRARIAN = "librarian"          # the librarian's own stream (plan 44): a speaker everyone hears, not a voice with activation
+STREAM_IDS = (*VOICES, LIBRARIAN)   # every stream (knowledge/monologue.py note): each written only by its own writer
 PRUNABLE = "COALESCE(status, '') NOT IN ('hypothesis', 'retired')"   # pruning never deletes hypotheses: the cap retires them
 SOFT = ("co_occurs", "similar", "mentions")   # soft statements: their weight fades (mind.edge_half_life_days) and they are pruned
 KINDS = ("entity", "episode", "memory", "concept", "idea")
@@ -667,6 +669,7 @@ class Mind:
         pane, remembered = refs.get("pane"), refs.get("memory")
         voice = refs["voice"] if refs.get("voice") in VOICES else \
             "lucy" if source in ("collector", "task") or (source == "lucy-claude" and pane == "C") else "luke"
+        speaker = refs["voice"] if refs.get("monologue") == STREAM and refs.get("voice") in STREAM_IDS else None
         with self.db:
             ep = self.node(f"episode:{episode}", "episode", f"{source} {kind}: {text}"[:120], now=at, source=source) if episode else None
             nodes = self.mentions(text or "", at)
@@ -680,7 +683,10 @@ class Mind:
             self.cooccur(nodes, ep, at)
             if ep and self.db.execute("SELECT created FROM nodes WHERE id=?", (ep,)).fetchone()[0] == at:
                 self._similar(ep, text or "", at)
-        self.inject(voice, ([ep] if ep else [])+nodes)
+        if speaker:   # a stream line: everyone listens (plan 44)
+            self.listen(speaker, ([ep] if ep else [])+nodes, by=refs.get("from"))
+        else:
+            self.inject(voice, ([ep] if ep else [])+nodes)
         return ([ep] if ep else [])+nodes
 
     def _statements(self, lines, voice, entry, now):
@@ -746,6 +752,17 @@ class Mind:
                 self._raise(voice, n, gain, now, tag, setting("inject_form"))
                 if len(self.inputs[voice]) < most:
                     self.inputs[voice][n] = max(gain, self.inputs[voice].get(n, 0))
+
+    def listen(self, speaker, nodes, by=None):
+        """A stream line heard (plan 44; owner: "luke lucy and the librian are always listening to the stream"): what it
+        names raises the speaker's own activation at mind.gain and every other voice's at mind.share_gain, tagged with
+        the speaker (the share path's gain and tag; by: who said it in that stream, e.g. the owner's steering, else the
+        speaker). Activation only: a stream line never wakes or nudges a voice."""
+        for voice in VOICES:
+            if voice == speaker:
+                self.inject(voice, nodes)
+            else:
+                self.inject(voice, nodes, float(setting("share_gain")), tag=f"from {by or speaker}")
 
     def _raise(self, voice, node, amount, now, tag=None, form="add"):
         row = self.db.execute("SELECT a, t, tag FROM activation WHERE voice=? AND node=?", (voice, node)).fetchone()
@@ -1185,6 +1202,7 @@ class Loop(threading.Thread):
     perceived metric jobs (workloads) at most once a tick, resyncs after a bus gap, prunes to the cap."""
     PATTERNS = ("state.changed.*", "journal.*", "episode.ended", "action.*", "task.finished", "mind.share", "mind.working_set",
                 "dream.step", "dream.state", "memory.novel", "memory.auto")
+    STREAM_JOURNALS = ("journal.lucy-claude", "journal.librarian", "journal.user")   # their findings may be stream lines
     THOUGHTS = ("mind.share", "mind.working_set", "dream.step", "dream.state", "memory.novel", "memory.auto")   # rewrite views/thoughts.md
 
     def __init__(self, stop, similar=None):
@@ -1338,7 +1356,7 @@ class Loop(threading.Thread):
                 self.mind.ingest(e)
             except Exception as exc:
                 print(f"mind ingest failed: {mask(str(exc))}", file=sys.stderr, flush=True)
-        if any(e.get("topic") in self.THOUGHTS or (e.get("topic") == "journal.lucy-claude" and isinstance(
+        if any(e.get("topic") in self.THOUGHTS or (e.get("topic") in self.STREAM_JOURNALS and isinstance(
                 e.get("payload"), dict) and e["payload"].get("kind") == "finding") for e in events):
             self._step("thoughts view", self._thoughts)
         turns, notable = self._step("read", self._read, events) or (set(), [])

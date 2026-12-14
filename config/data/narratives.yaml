@@ -352,3 +352,64 @@ sources:
   digest.logs.batch:
     prose: true
     say: "${count} batches of new system log lines"
+  # The readable mind (plan 44 T1, knowledge/attention.py): every sentence the Attention pane, its header and the turn's
+  # context say about a voice's attention. A record has name (the speaker's name: ui.mind_chat.speakers), she and her
+  # (mind.attention.pronouns) and the fields named per source.
+  attention.title.focus:
+    prose: true
+    say: "Right now ${name} is focused on"
+  attention.title.in_mind:
+    prose: true
+    say: "In mind"
+  attention.title.ideas:
+    prose: true
+    say: "Ideas (unconfirmed)"
+  attention.title.concepts:
+    prose: true
+    say: "Concepts"
+  attention.title.set_aside:
+    prose: true
+    say: "Recently set aside"
+  attention.title.brought_back:
+    prose: true
+    say: "Brought back"
+  attention.focus.empty:     # no focus at all
+    prose: true
+    say: "${name} isn't working on anything; ${she}'s watching."
+  attention.focus.owner:     # {item, line}: the owner's focus, and what the mind says about it
+    prose: true
+    say: ["${item}: ${line}", "${item}"]
+  attention.focus.first_seen:   # {item, label, first, last}: the owner's focus on a thing nothing is said about yet
+    prose: true
+    say: ["Nothing remembered about ${item} yet; first seen ${first}, last seen ${last}", "Nothing remembered about ${item} yet; first seen ${first}", "Nothing remembered about ${item} yet"]
+  attention.focus.unknown:   # {item}: the owner's focus on something the mind has never seen
+    prose: true
+    say: "Nothing in mind about ${item} yet"
+  attention.focus.task:      # {task, last}: the voice's open task focus and its newest step
+    prose: true
+    say: ["${task}: ${last}", "${task}"]
+  attention.header:          # {working, count, ago}
+    prose: true
+    say: ["${name} · working on: ${working} · ${count} in mind · thought ${ago} ago", "${name} · working on: ${working} · ${count} in mind",
+          "${name} · ${count} in mind · thought ${ago} ago", "${name} · ${count} in mind"]
+  attention.steer.focus:     # {item}: the owner's steering, a "You" line in the voice's stream
+    prose: true
+    say: "focus ${name} → ${item}"
+  attention.steer.clear:
+    prose: true
+    say: "focus ${name} → nothing in particular"
+  attention.steer.keep:
+    prose: true
+    say: "keep ${item} in ${her} mind"
+  attention.steer.let_go:
+    prose: true
+    say: "let go of ${item}"
+  attention.context.focus:   # {item}: the first line of the Focus section of the voice's next turn
+    prose: true
+    say: "the owner asked you to focus on ${item}"
+  context.streams:           # the turn's Streams section: the tail of every stream
+    prose: true
+    say: "Streams of Lucy, Luke and the librarian"
+  bus.mind.steer:
+    prose: true
+    say: ["${text}", "steered attention"]

@@ -2504,5 +2504,26 @@
   "changes_between",
   "compose",
   "setting"
+ ],
+ "lucy_attention.py": [
+  "Attention",
+  "OWNER",
+  "SET_ASIDE",
+  "TOPIC",
+  "VERBS",
+  "attention",
+  "glyph",
+  "honour",
+  "internal",
+  "kind_of",
+  "marks",
+  "name",
+  "routine",
+  "setting",
+  "stacks",
+  "steer",
+  "title",
+  "trend",
+  "words"
  ]
 }

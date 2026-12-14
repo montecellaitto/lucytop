@@ -139,6 +139,34 @@
 "lucytop.yaml:mind.graph_label_chars": {"type": "int", "min": 6, "max": 80, "desc": "Longest node label the Mind pane draws (a trailing parenthesis goes first, then cut with …; its text list allows twice this)", "apply": "live"}
 "lucytop.yaml:mind.graph_max_draw.nodes": {"type": "int", "min": 2, "max": 500, "desc": "Past this many things the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
 "lucytop.yaml:mind.graph_max_draw.edges": {"type": "int", "min": 1, "max": 1000, "desc": "Past this many statements the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
+"lucytop.yaml:mind.attention.focus_max": {"type": "int", "min": 1, "max": 10, "desc": "Focus sentences the Mind window shows at most (the owner's focus, the open task)", "apply": "live"}
+"lucytop.yaml:mind.attention.in_mind": {"type": "int", "min": 1, "max": 100, "desc": "Things listed under In mind at most, of the working set's total", "apply": "live"}
+"lucytop.yaml:mind.attention.brought_back": {"type": "int", "min": 0, "max": 50, "desc": "Things brought back lately listed at most", "apply": "live"}
+"lucytop.yaml:mind.attention.ideas": {"type": "int", "min": 0, "max": 50, "desc": "Ideas (unconfirmed) listed at most", "apply": "live"}
+"lucytop.yaml:mind.attention.concepts": {"type": "int", "min": 0, "max": 50, "desc": "Concepts listed at most", "apply": "live"}
+"lucytop.yaml:mind.attention.set_aside": {"type": "int", "min": 0, "max": 50, "desc": "Things recently set aside listed at most", "apply": "live"}
+"lucytop.yaml:mind.attention.rising": {"type": "float", "min": 0, "max": 1, "desc": "A thing rises (up mark) while its activation is at least this share of its last raise", "apply": "live"}
+"lucytop.yaml:mind.attention.fading": {"type": "float", "min": 0, "max": 1, "desc": "A thing fades (down mark) once its activation is under this share of its last raise", "apply": "live"}
+"lucytop.yaml:mind.attention.event_scan": {"type": "int", "min": 10, "max": 10000, "desc": "Newest bus events and journal entries read for steering, set-aside things and the last thought", "apply": "live"}
+"lucytop.yaml:mind.attention.internal": {"type": "strlist", "max_length": 200, "desc": "Node ids (fnmatch) of raw internals hidden from attention unless asked for", "apply": "live"}
+"lucytop.yaml:mind.attention.internal_labels": {"type": "strlist", "max_length": 200, "desc": "Labels (fnmatch) of raw internals hidden from what was set aside", "apply": "live"}
+"lucytop.yaml:mind.attention.routine_jobs": {"type": "strlist", "max_length": 80, "desc": "Collector jobs whose things are routine (attenuated in attention)", "apply": "live"}
+"lucytop.yaml:mind.attention.routine_most": {"type": "int", "min": 0, "max": 50, "desc": "Routine things listed at most", "apply": "live"}
+"lucytop.yaml:mind.attention.pronouns.lucy.she": {"type": "str", "max_length": 20, "desc": "How the attention sentences speak of Lucy (subject)", "apply": "live"}
+"lucytop.yaml:mind.attention.pronouns.lucy.her": {"type": "str", "max_length": 20, "desc": "How the attention sentences speak of Lucy (possessive)", "apply": "live"}
+"lucytop.yaml:mind.attention.pronouns.luke.she": {"type": "str", "max_length": 20, "desc": "How the attention sentences speak of Luke (subject)", "apply": "live"}
+"lucytop.yaml:mind.attention.pronouns.luke.her": {"type": "str", "max_length": 20, "desc": "How the attention sentences speak of Luke (possessive)", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.fact": {"type": "str", "max_length": 4, "desc": "The mark of a fact in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.memory": {"type": "str", "max_length": 4, "desc": "The mark of a memory in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.page": {"type": "str", "max_length": 4, "desc": "The mark of a page in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.hypothesis": {"type": "str", "max_length": 4, "desc": "The mark of a hypothesis in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.concept": {"type": "str", "max_length": 4, "desc": "The mark of a concept in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.thing": {"type": "str", "max_length": 4, "desc": "The mark of a thing in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.episode": {"type": "str", "max_length": 4, "desc": "The mark of a episode in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.trends.up": {"type": "str", "max_length": 4, "desc": "The mark of a rising thing", "apply": "live"}
+"lucytop.yaml:mind.attention.trends.down": {"type": "str", "max_length": 4, "desc": "The mark of a fading thing", "apply": "live"}
+"lucytop.yaml:mind.attenuate.lucy": {"type": "strlist", "max_length": 200, "desc": "Kinds or node ids (fnmatch) the owner attenuated for Lucy (ignore this kind; nothing deleted)", "apply": "live"}
+"lucytop.yaml:mind.attenuate.luke": {"type": "strlist", "max_length": 200, "desc": "Kinds or node ids (fnmatch) the owner attenuated for Luke (ignore this kind; nothing deleted)", "apply": "live"}
 "lucytop.yaml:mind.graph_pane_nodes": {"type": "int", "min": 1, "max": 100, "desc": "Things in the Mind pane's slice (drawn or listed)", "apply": "live"}
 "lucytop.yaml:mind.graph_edge_chars": {"type": "int", "min": 4, "max": 40, "desc": "Longest edge label (relation) the Mind pane draws, cut with …", "apply": "live"}
 "lucytop.yaml:mind.graph_subgraphs": {"type": "bool", "desc": "Draw one box per voice (Lucy, Luke, Shared) in the Mind pane's graph (costs width)", "apply": "live"}
