@@ -187,7 +187,8 @@ start and on every resize, so this should be rare.
 
 ### Pause background AI (F12)
 1. F12 (any LucyTop window; `ui.pause_key`) or Lucy Control's Running section (1), Pause row, `o`: background AI work stops (tasks,
-   handoffs, approved actions). A running task call is cancelled, queued runs and approved actions wait. Lazy and Lucy
+   handoffs, approved actions). A running task call is cancelled, queued runs and approved actions wait, and Luke's handoffs are held (not typed
+   into Lucy's pane until resume). Lazy and Lucy
    keep working. The status line shows `⏸ PAUSED`; F12 again resumes and approved actions then run once.
 2. From Lucy: `pause(true)` / `pause(false)`, only on the commander's order (it always asks). From a shell:
    `python3 lucytop.py --pause status|on|off|toggle`.
