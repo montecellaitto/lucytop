@@ -1662,6 +1662,10 @@
    "handoff",
    "action",
    "initiative"
+  ],
+  "SETTINGS_OWNER_ONLY": [
+   "lucytop.yaml:initiative.*",
+   "lucytop.yaml:stacks.*"
   ]
  }
 }

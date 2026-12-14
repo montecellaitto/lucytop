@@ -56,6 +56,7 @@ def _check(kind, target, text):
         lucy_settings.check_spec(target, text)
     else:
         lucy_settings.check_file(target, text)
+    lucy_settings.check_owner_only(kind, target, text)   # plan 42: initiative.* and stacks.* are never drafted
 
 
 def _no_new_secret(kind, target, text):

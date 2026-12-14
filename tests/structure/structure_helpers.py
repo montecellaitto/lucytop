@@ -123,7 +123,8 @@ def security():
                                  "QUIET_FLOOR": load("lucy_initiative.py").QUIET_FLOOR,
                                  "GATE": {str(k): [list(g), list(v)] for k, (g, v) in load("lucy_initiative.py").GATE.items()},
                                  "NEVER_GRADES": list(load("lucy_initiative.py").NEVER_GRADES),
-                                 "PAUSED_SOURCES": list(load("lucy_pause.py").PAUSED_SOURCES)}}
+                                 "PAUSED_SOURCES": list(load("lucy_pause.py").PAUSED_SOURCES),
+                                 "SETTINGS_OWNER_ONLY": list(load("lucy_settings.py").OWNER_ONLY)}}
 
 
 def _service_control(svc):

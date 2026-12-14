@@ -13,8 +13,9 @@ is the least quiet time before a nudge, whatever config says.
 
 The Nudger is a bus subscriber, never a timer: on an event in `initiative.events` it types one fenced `[initiative]`
 line into the voice's idle pane through handoff's pane delivery. It never acts at level 0, while F12 pauses the source
-`initiative`, over the nudge budget, while the voice's turn is open, or while the owner typed in that pane within
-`initiative.quiet_seconds` (or has text in its input: type_into refuses). begin_turn()/in_turn() are the mark T8 reads:
+`initiative`, over the nudge budget, while the voice's turn is open, or within `initiative.quiet_seconds` of the end of its
+last turn (the owner's quiet time), or while the owner has text in its input (type_into refuses), or while an
+earlier nudge's turn mark is still open. begin_turn()/in_turn() are the mark T8 reads:
 the voice's next turn after a nudge is an initiative turn until it ends."""
 import fnmatch
 import json
@@ -287,13 +288,6 @@ def in_turn(voice, db=None) -> bool:
 
 # -- nudges ----------------------------------------------------------------------------------------------------------
 
-def _last_typed(db, key):
-    """When the owner (or anything) last submitted a prompt in the voice's pane: its newest request entry."""
-    prefix = f"lucy-claude|{key}|"
-    return db.execute("SELECT MAX(at) FROM journal WHERE source='lucy-claude' AND kind='request' AND substr(episode,1,?)=?",
-                      (len(prefix), prefix)).fetchone()[0] or 0
-
-
 def _why(event):
     import lucytop.knowledge.grammar as lucy_grammar
     payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
@@ -346,9 +340,9 @@ class Nudger:
                     return "paused"
             except Exception:
                 return "paused"   # unreadable flag: paused
-            if lucy_handoff.busy(db, self.key) or not lucy_handoff.turn_ended(db, self.key):
-                return "busy"
-            if now-_last_typed(db, self.key) < quiet_seconds():
+            if lucy_handoff.busy(db, self.key) or not lucy_handoff.turn_ended(db, self.key) or in_turn(self.voice, db):
+                return "busy"   # an open turn, or an earlier nudge's mark not yet ended
+            if now-lucy_handoff._last_end(db, self.key) < quiet_seconds():   # quiet since the last turn ended
                 return "owner typing"
             if not use(self.voice, "nudges_per_hour", db=db, now=now):
                 return "over budget"
@@ -363,7 +357,7 @@ class Nudger:
         except lucy_handoff.Busy:
             self._undo(now)
             return "owner typing"   # text in its input, or not at an empty prompt
-        except (LookupError, lucy_control.NotClaude, lucy_control.Waiting):
+        except Exception:   # missing, retitled, not Claude, waiting on a question, or anything unforeseen
             self._undo(now)
             return "not open"
         self._record(event, n, out)
@@ -371,9 +365,13 @@ class Nudger:
 
     def _undo(self, at):
         _refund(self.voice, "nudges_per_hour", at)
-        with lucy_store.connect() as db:
+        with lucy_store.connect() as db:   # compare and delete: only our own mark, never a later one
             with db:
-                db.execute("DELETE FROM meta WHERE key=?", (_META_TURN+self.voice,))
+                if not db.in_transaction:
+                    db.execute("BEGIN IMMEDIATE")
+                mark = _meta(db, _META_TURN+self.voice)
+                if isinstance(mark, dict) and mark.get("at") == at:
+                    db.execute("DELETE FROM meta WHERE key=?", (_META_TURN+self.voice,))
 
     def _record(self, event, n, out):
         import lucytop.knowledge.grammar as lucy_grammar

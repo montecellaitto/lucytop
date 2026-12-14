@@ -13,6 +13,38 @@ import lucytop.core.config as lucy_config
 import lucytop.plane.store as lucy_store
 
 MAX_PROMPT_CHARS = 20000
+# plan 42: Initiative and Stacks settings are the owner's: never changed from a voice's server (LUCY_PANE set) nor
+# through a draft (a voice's proposal route); Control and the CLI still change them.
+OWNER_ONLY = ("lucytop.yaml:initiative.*", "lucytop.yaml:stacks.*")
+OWNER_ONLY_REFUSAL = "owner-only — change it in Lucy Control"
+
+
+def owner_only(key) -> bool:
+    import fnmatch
+    return any(fnmatch.fnmatchcase(str(key), pattern) for pattern in OWNER_ONLY)
+
+
+def voice_door() -> bool:
+    """True inside a voice's MCP server (LUCY_PANE is set at its launch): its setting calls and approvals."""
+    return bool(os.environ.get("LUCY_PANE"))
+
+
+def owner_only_changed(name, mine):
+    """The owner-only keys a whole-file overrides tree (check_file) changes against the current overrides."""
+    stop = lucy_config.whole(name)
+    now = dict(lucy_config.leaves(_current().get(name) or {}, stop=stop))
+    got = dict(lucy_config.leaves(mine or {}, stop=stop))
+    return sorted(f"{name}:{d}" for d in set(now) | set(got) if now.get(d) != got.get(d) and owner_only(f"{name}:{d}"))
+
+
+def check_owner_only(kind, target, text):
+    """A draft's refusal (ValueError) when it would change an owner-only setting."""
+    if kind == "setting" and owner_only(target):
+        raise ValueError(f"{target}: {OWNER_ONLY_REFUSAL}")
+    if kind == "file" and isinstance(target, str) and not _init(target) and not _narratives(target):
+        keys = owner_only_changed(target, check_file(target, text))
+        if keys:
+            raise ValueError(f"{', '.join(keys[:3])}: {OWNER_ONLY_REFUSAL}")
 
 
 def schema():
@@ -227,6 +259,8 @@ def set_value(key, value, by=None, also=None):
     """One setting. by="selfmod": only a selfmod.SCOPE tunable, in its code range, one step (_selfmod_tunable); also(db)
     joins the version's transaction, and a failed record puts settings.yaml back."""
     _writer(by)
+    if voice_door() and owner_only(key):
+        raise ValueError(f"{key}: {OWNER_ONLY_REFUSAL}")
     value = validate(key, value) if by is None else _selfmod_tunable(key, value, step=True)
     relpath, dotted = _split(key)
     current = _current()
@@ -511,6 +545,8 @@ def set_file(name, text):
     if _narratives(name):
         return save_narratives(text)
     mine = check_file(name, text)
+    if voice_door() and owner_only_changed(name, mine):
+        raise ValueError(f"{', '.join(owner_only_changed(name, mine)[:3])}: {OWNER_ONLY_REFUSAL}")
     stop = lucy_config.whole(name)
     current = _current()
     snapshot, moved = copy.deepcopy(current), _carry_moved(name, current, mine)

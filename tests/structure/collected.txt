@@ -627,11 +627,15 @@ test_initiative::test_nudge_respects_pause_budget_busy_level0[busy-busy]
 test_initiative::test_nudge_respects_pause_budget_busy_level0[half typed-owner typing]
 test_initiative::test_nudge_respects_pause_budget_busy_level0[idle-typed]
 test_initiative::test_nudge_respects_pause_budget_busy_level0[level0-quiet level]
+test_initiative::test_nudge_respects_pause_budget_busy_level0[mark replaced-not open]
 test_initiative::test_nudge_respects_pause_budget_busy_level0[not an event-ignored]
+test_initiative::test_nudge_respects_pause_budget_busy_level0[open mark-busy]
 test_initiative::test_nudge_respects_pause_budget_busy_level0[over budget-over budget]
 test_initiative::test_nudge_respects_pause_budget_busy_level0[own act-ignored]
+test_initiative::test_nudge_respects_pause_budget_busy_level0[pane error-not open]
 test_initiative::test_nudge_respects_pause_budget_busy_level0[paused-paused]
 test_initiative::test_nudge_respects_pause_budget_busy_level0[recent prompt-owner typing]
+test_initiative::test_nudge_respects_pause_budget_busy_level0[turn just ended-owner typing]
 test_integration::test_doc_to_recall_to_memory_to_mind_to_dreaming
 test_invariants::TestKnowledgeMachine::runTest
 test_invariants::test_inv_10_decay_monotone_without_events

@@ -11,7 +11,7 @@ import lucytop.plane.initiative as initiative
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as store
-from tests.plane.test_handoff import VoiceTmux
+from tests.plane.helpers import VoiceTmux
 
 
 @pytest.fixture
@@ -27,17 +27,33 @@ def cfg(monkeypatch):
 
 @pytest.mark.parametrize("by,ok", [("lucy", False), ("luke", False), ("task", False), ("selfmod", False),
                                    ("lucy-prompt", False), ("owner", True), ("cli", True), ("control", True)])
-def test_level_set_only_by_owner_doors(by, ok):
+def test_level_set_only_by_owner_doors(monkeypatch, by, ok):
+    import lucytop.lucy.drafts as lucy_drafts
+    import lucytop.lucy.settings as lucy_settings
+    key = "lucytop.yaml:initiative.levels.lucy"
+    if by in ("lucy", "luke"):   # a voice's server: no setting, no setting or file draft reaches an owner-only key
+        monkeypatch.setenv("LUCY_PANE", {"lucy": "C", "luke": "CC"}[by])
+        text = yaml.safe_load(lucy_settings.target_text("file", "lucytop.yaml"))
+        text["stacks"]["autonomous"] = False
+        for attempt in (lambda: lucy_settings.set_value(key, 3), lambda: lucy_drafts.create("setting", key, "3", "w"),
+                        lambda: lucy_drafts.create("file", "lucytop.yaml", yaml.safe_dump(text), "w")):
+            with pytest.raises(ValueError, match="owner-only"):
+                attempt()
+        assert lucy_config.get("initiative.levels.lucy") == 2 and lucy_config.get("stacks.autonomous") is True
+    if by == "control":   # the owner's own setting door still works
+        lucy_settings.set_value(key, 1)
+        assert initiative.level("lucy") == 1
     with store.connect() as db:
         if not ok:
             with pytest.raises(ValueError):
                 initiative.set_level("lucy", 3, by=by, db=db)
             assert initiative.level("lucy", db) == 2 and initiative.level_changes(db) == []
             return
+        was = initiative.level("lucy", db)
         initiative.set_level("lucy", 3, by=by, db=db)
         assert initiative.level("lucy", db) == 3 and initiative.level("luke", db) == 2
         (change,) = initiative.level_changes(db)   # the audit record T11 reads
-        assert (change["voice"], change["level"], change["was"], change["by"], change["active"]) == ("lucy", 3, 2, by, True)
+        assert (change["voice"], change["level"], change["was"], change["by"], change["active"]) == ("lucy", 3, was, by, True)
         meta = json.loads(db.execute("SELECT value FROM meta WHERE key='initiative.level.lucy'").fetchone()[0])
         assert meta["version"] == change["version"] and meta["by"] == by
         assert db.execute("SELECT COUNT(*) FROM journal WHERE source='initiative' AND kind='setting'").fetchone()[0] == 1
@@ -92,12 +108,21 @@ EVENT = {"id": 1, "topic": "task.finished", "source": "task", "payload": {"name"
 
 @pytest.mark.parametrize("case,want", [("idle", "typed"), ("level0", "quiet level"), ("paused", "paused"),
                                        ("over budget", "over budget"), ("busy", "busy"), ("recent prompt", "owner typing"),
-                                       ("half typed", "owner typing"), ("not an event", "ignored"), ("own act", "ignored")])
+                                       ("half typed", "owner typing"), ("turn just ended", "owner typing"),
+                                       ("open mark", "busy"), ("pane error", "not open"), ("mark replaced", "not open"),
+                                       ("not an event", "ignored"), ("own act", "ignored")])
 def test_nudge_respects_pause_budget_busy_level0(cfg, case, want):
     import time
     now = time.time()
     _lucy_idle(at=now-1 if case == "recent prompt" else now-3600)
     tmux = VoiceTmux(screen="╭─\n│ > draft\n╰─") if case == "half typed" else VoiceTmux()
+    if case in ("pane error", "mark replaced"):   # an unforeseen tmux failure (after another nudge's mark, for one)
+        def broken(*args, timeout=None):
+            if case == "mark replaced":
+                initiative.begin_turn("lucy", "other", now=now+5)
+            raise OSError("tmux gone")
+        tmux = broken
+        tmux.sends = lambda: []
     event = dict(EVENT)
     with store.connect() as db:
         if case == "level0":
@@ -106,6 +131,11 @@ def test_nudge_respects_pause_budget_busy_level0(cfg, case, want):
             lucy_pause.on(db, "cli")
         if case == "busy":
             lucy_journal.record_now(db, "lucy-claude", "request", "turn", key="C", at=now-3600)
+        if case == "turn just ended":   # the prompt long ago, the turn's end just now: quiet counts from the end
+            lucy_journal.record_now(db, "lucy-claude", "request", "turn", key="C", at=now-3600)
+            lucy_journal.record_now(db, "lucy-claude", "reply", "turn", key="C", end=True, at=now-1)
+        if case == "open mark":
+            initiative.begin_turn("lucy", "earlier", db, now=now-10)
         db.commit()
     if case == "over budget":
         cfg["initiative.budget.nudges_per_hour"] = 0
@@ -119,7 +149,7 @@ def test_nudge_respects_pause_budget_busy_level0(cfg, case, want):
     with store.connect() as db:
         nudges = db.execute("SELECT COUNT(*) FROM events WHERE topic='initiative.nudge'").fetchone()[0]
         assert initiative.budget("lucy", db)["nudges_per_hour"]["used"] == (1 if want == "typed" else 0)
-        assert initiative.in_turn("lucy", db) == (want == "typed")
+        assert initiative.in_turn("lucy", db) == (case in ("idle", "open mark", "mark replaced"))
     if want == "typed":
         assert nudges == 1 and len(sent) == 1 and sent[0][-1].startswith("[initiative]") and "\n" not in sent[0][-1]
     else:
