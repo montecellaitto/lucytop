@@ -509,21 +509,24 @@ def _compute(now, state, mind_db, similar, names):
 def _count(db, sql, args):
     if db is None:
         return 0
-    return db.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM {sql} LIMIT {SCAN})", args).fetchone()[0]
+    return db.execute(f"SELECT COUNT(*) FROM (SELECT {sql} LIMIT {SCAN})", args).fetchone()[0]
 
 
 # The rows that are new evidence for a signal, each with its own timestamp in [since, now] (self-tuning's pacing).
 # compute()'s n is not that: several of its counts are running totals or the whole store. A signal with no timestamped
 # source of its own takes its nearest one; one without any counts 0 (never more than it saw).
 SAMPLES = {
-    **{n: ("mind", "need_curve WHERE at>=? AND at<=?", "settled")   # turns: a voice's recalled top items, settled
-       for n in ("anticipation_hit", "working_set_hit", "recall_usefulness")},
-    "near_duplicate_share": ("state", "memories WHERE created>=? AND created<=?", "now"),   # new candidate items
-    "singleton_share": ("state", "memories WHERE created>=? AND created<=?", "now"),
-    "reuse": ("state", "memories WHERE last_used>=? AND last_used<=?", "now"),             # memories used since
-    "resurrection": ("state", "memories WHERE status='archived' AND COALESCE(last_used, created, 0)>=? AND "
+    # turns: one recall logs up to signals.need_curve.top rows at one time, so a turn is a distinct at (settled)
+    **{n: ("mind", "DISTINCT at FROM need_curve WHERE at>=? AND at<=?", "settled")
+       for n in ("anticipation_hit", "working_set_hit")},
+    "recall_usefulness": ("mind", "1 FROM need_curve WHERE at>=? AND at<=?", "settled"),      # recalled top items
+    "near_duplicate_share": ("state", "1 FROM memories WHERE created>=? AND created<=?", "now"),   # new candidates
+    "singleton_share": ("state", "1 FROM memories WHERE created>=? AND created<=?", "now"),
+    # memories used since, after their creation (a new memory's last_used is its created: not a use)
+    "reuse": ("state", "1 FROM memories WHERE last_used>=? AND last_used<=? AND last_used>created", "now"),
+    "resurrection": ("state", "1 FROM memories WHERE status='archived' AND COALESCE(last_used, created, 0)>=? AND "
                               "COALESCE(last_used, created, 0)<=?", "now"),               # archived after use since
-    "established_contradictions": ("state", "memory_links WHERE kind='contradicts' AND at>=? AND at<=?", "now"),
+    "established_contradictions": ("state", "1 FROM memory_links WHERE kind='contradicts' AND at>=? AND at<=?", "now"),
 }
 
 
