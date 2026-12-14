@@ -73,7 +73,7 @@ brings that voice into the window's column (the other moves to the other window;
              read-only checks and drafts commands. One compact pane (its feed and header panes only when ui.lazy.companions is on).
   console (F8)  Lucy Control's console: sections by digit, 0 Decisions, 1 Running, 2 Activity, 3 AI,
              4 Models·GPU, 5 Context, 6 Knowledge, 7 Settings, 8 Plans; rows take the same keys everywhere (Enter
-             open, e edit, = set, o on/off, g run, a approve, x reject, d diff, v versions, u undo, w window; the
+             open, e edit, = set, o on/off, ! run, a approve, x reject, d diff, v versions, u undo, w window (pop out), g/G top/bottom; the
              destructive ones ask ⚠ y/n first). The leaf pane under it (key leaf) shows the selected row's document.
              The old keys settings, services, prompts and meta name sections 7, 1, 5 and 0.
   CC   (F9)  Luke, in an AI column
