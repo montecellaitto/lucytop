@@ -37,6 +37,12 @@ class Section(Protocol):
         (id, kind, title, risk, h:<hash>). Optional: without it the console asks default_question()."""
         return default_question(self, verb, key)
 
+    def needs_confirm(self, verb: str, key) -> bool:
+        """True when verb on row key asks the ⚠ y/n first although the verb is not destructive: a row act that changes
+        state (o on/off of the collector, librarian, a task, Pause …). The console then treats it like a destructive
+        verb: question() is asked and act runs only after y. Optional: without it, False."""
+        return False
+
 
 def default_question(section, verb, key):
     """The generic ⚠ text: the verb's meaning, the section and the row key."""
@@ -51,6 +57,17 @@ def question(section, verb, key):
         return default_question(section, verb, key)
     text = ask(verb, key)
     return text if isinstance(text, str) and text.strip() else default_question(section, verb, key)
+
+
+def needs_confirm(section, verb, key):
+    """section.needs_confirm(verb, key) when the section has one, else False; a failing check asks (True)."""
+    check = getattr(section, "needs_confirm", None)
+    if check is None:
+        return False
+    try:
+        return bool(check(verb, key))
+    except Exception:
+        return True
 
 
 PARTS = ("name", "index", "load", "lines", "rows", "act", "doc")

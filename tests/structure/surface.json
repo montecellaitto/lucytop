@@ -1248,6 +1248,8 @@
   "knowledge_data",
   "knowledge_lines",
   "knowledge_view",
+  "librarian_on",
+  "librarian_question",
   "librarian_role",
   "mind_window",
   "models_gpu",
@@ -1255,6 +1257,7 @@
   "pick",
   "plan_steps",
   "plans",
+  "set_librarian",
   "view_path",
   "write_view"
  ],

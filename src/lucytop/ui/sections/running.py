@@ -150,7 +150,7 @@ class Running(sources.Base):
                 return sources.done("still loading…")
             if status.get("installed") and not status.get("disabled"):
                 return self.ask("Turn the collector off?", control._turn_off)
-            return sources.Run(self.work(control._turn_on))
+            return self.ask("Turn the collector on? (install its login service)", control._turn_on)
         if key == "access":
             status = extra.get("access")
             if status is None or "error" in status:
@@ -171,8 +171,13 @@ class Running(sources.Base):
         if task is not None:
             return self.ask(f"Turn {'off' if task['enabled'] else 'on'} task {task['name']}?", control._set_task, task["name"], not task["enabled"])
         if key == "pause":
-            return sources.Run(self.work(control._toggle_pause))
-        return sources.done("o acts on Collector, Claude Code access, Journal, Task runner, a task and Pause")
+            paused = running.get("paused") if running and "error" not in running else None
+            what = "Resume background work?" if paused else "Pause background work? (tasks, handoffs and approved actions wait)"
+            return self.ask(what, control._toggle_pause)
+        if key == "librarian":
+            return self.ask(sources.librarian_question((self.data or {}).get("knowledge") or {}), sources.set_librarian,
+                            sources.librarian_on((self.data or {}).get("knowledge") or {}))
+        return sources.done("o acts on Collector, Librarian, Claude Code access, Journal, Task runner, a task and Pause")
 
 
 SECTION = Running()

@@ -1,30 +1,13 @@
 """Section 0, Decisions (design 28 §2.2): everything waiting on the owner (plan 20 actions, drafts, Lucy's y/n, native
-tool calls), then the last closed ones. Rows are action ids. a/x/A go through actions.decide at the control door after a
-⚠ confirmation repeating id, kind, title, risk and h: tag; ? asks Lucy about the row."""
-import json
+tool calls), then the last closed ones. Rows are action ids. a/x go through actions.decide at the control door after a
+⚠ confirmation repeating id, kind, title, risk and h: tag; A (always allow) is refused for the beta, since a task's
+grant is locked in the schema; ? asks Lucy about the row."""
 import time
 
-import lucytop.core.config as lucy_config
 import lucytop.lucy.drafts as lucy_drafts
 import lucytop.plane.store as lucy_store
 import lucytop.ui.control as control
 import lucytop.ui.sources as sources
-
-
-def _always(a, task, tool):
-    """A: approve this one call, then draft the grant change (data/tasks.yaml:<task>.tools + tool) for the owner to
-    approve in Decisions (design 23: "always allow" is a draft that changes the task's grant)."""
-    import lucytop.plane.tasks as lucy_tasks
-    said = control._decide(a.id, "approve")
-    grant = list(((lucy_config.load(lucy_tasks.FILE) or {}).get(task) or {}).get("tools") or [])
-    if tool in grant:
-        return f"{said} · {tool} is already in {task}'s grant"
-    try:
-        lucy_drafts.create("setting", f"data/tasks.yaml:{task}.tools", json.dumps(grant+[tool]),
-                           f"always allow {tool} for task {task} (decision #{a.id})", source="control")
-    except (OSError, ValueError) as exc:
-        return f"{said} · the grant draft was refused: {exc}"
-    return f"{said} · grant draft filed: approve it in Decisions to always allow {tool} for {task}"
 
 
 class Decisions(sources.Base):
@@ -83,14 +66,11 @@ class Decisions(sources.Base):
         return self.confirm(f"{verb.capitalize()} {self.describe(a)}?", control._decide, a.id, verb)
 
     def always(self, a):
-        task = a.source[5:] if str(a.source).startswith("task:") else ""
-        tool = (a.payload or {}).get("tool")
-        if a.kind != "tool" or not task or not tool:
-            return self.refuse(f"A always allows a task's tool request; #{a.id} is a {a.kind}")
-        if a.state != "proposed" or time.time() > a.expires or ((self.data or {}).get("stale") or {}).get(a.id):
-            return self.refuse(f"#{a.id} is {a.state}: nothing to allow")
-        return self.confirm(f"Always allow {tool} for task {task}? Approves {self.describe(a)} now and drafts the grant "
-                            f"change (data/tasks.yaml:{task}.tools) for you to approve", _always, a, task, tool)
+        """A: always allow needs a grant draft on data/tasks.yaml:<task>.tools, which the schema keeps locked (a
+        security boundary; owner ruling for the beta), so it is refused here with what to do instead."""
+        if a.kind == "tool" and str(a.source).startswith("task:"):
+            return self.refuse("always-allow for task tools isn't available; approve once instead (a)")
+        return self.refuse(f"A always allows a task's tool request; #{a.id} is a {a.kind}")
 
     @staticmethod
     def describe(a):

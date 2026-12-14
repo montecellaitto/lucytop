@@ -30,7 +30,7 @@ def test_sections_have_names_and_digits():
 
 # ---- the stubbed data interface
 def test_sources_stub_names_are_stable():
-    assert sources.STUBS == ("knowledge_data", "knowledge_lines", "knowledge_view", "librarian_role", "models_gpu",
+    assert sources.STUBS == ("knowledge_data", "knowledge_lines", "knowledge_view", "librarian_role", "set_librarian", "models_gpu",
                              "mind_window", "open_mind_window", "plan_steps", "ask_lucy")
     for name in sources.STUBS:
         assert callable(getattr(sources, name)), name

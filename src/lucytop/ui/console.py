@@ -211,21 +211,25 @@ class Console:
     def _act(self, verb, ch):
         sec, key = self.sections[self.current], self.selected()
         destructive = verb in keys.DESTRUCTIVE
+        import lucytop.ui.sections as lucy_sections
+        asks = destructive or lucy_sections.needs_confirm(sec, verb, key)   # a state-changing row act asks like a destructive verb
 
         def act(*_):
             got = sec.act(verb, key)
             if isinstance(got, keys.Confirm):
-                if not destructive:   # a row that confirms today (o on/off): its own ⚠, answered next
+                if not asks:   # a row that confirms today (o on/off) without needs_confirm: its own ⚠, answered next
                     self.confirm = got
                     return got
                 got = got.action()    # the owner already said y to this verb's ⚠
             self._took(got)
             return got
-        import lucytop.ui.sections as lucy_sections
         try:
-            text = lucy_sections.question(sec, verb, key) if destructive else ""
+            text = lucy_sections.question(sec, verb, key) if asks else ""
         except Exception:
             text = lucy_sections.default_question(sec, verb, key)
+        if asks and not destructive:
+            self.confirm = keys.Confirm(text, lambda: act(verb))   # act runs only after y
+            return
         try:
             out = keys.dispatch("control", keys.name(ch) or ch, act, confirm_text=text)
         except Exception as exc:

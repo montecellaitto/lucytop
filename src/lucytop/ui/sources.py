@@ -2,7 +2,8 @@
 
 Stubs: every function listed in STUBS returns "not available in this build" data in the shape its real source gives,
 so a section renders it as an unavailable row. Each stub's body is replaced at merge (its name and return shape stay):
-  knowledge_data, knowledge_lines, knowledge_view, librarian_role  plan 29's Librarian, Mind and Thoughts rows
+  knowledge_data, knowledge_lines, knowledge_view, librarian_role, set_librarian
+                                                                  plan 29's Librarian, Mind and Thoughts rows
                                                                   (ui/control.py knowledge_row, mind_row, knowledge_lines,
                                                                   knowledge_view/mind_view/thoughts_view)
   models_gpu                                                      Track M's model servers (until then the GPU and memory
@@ -23,7 +24,7 @@ import lucytop.plane.store as lucy_store
 from lucytop.core.keys import DESTRUCTIVE, VERBS
 
 NOT_AVAILABLE = "not available in this build"
-STUBS = ("knowledge_data", "knowledge_lines", "knowledge_view", "librarian_role", "models_gpu", "mind_window", "open_mind_window",
+STUBS = ("knowledge_data", "knowledge_lines", "knowledge_view", "librarian_role", "set_librarian", "models_gpu", "mind_window", "open_mind_window",
          "plan_steps", "ask_lucy")
 
 
@@ -162,6 +163,22 @@ def librarian_role(extra):
     """Stub for plan 29: the librarian's AI role row text (its embedder, or "keyword only: <reason>"), from
     knowledge_data(); None while there is no librarian."""
     return None
+
+
+def librarian_on(extra):
+    """The state o on the Librarian row turns to: the opposite of knowledge.enabled as last read (on when unknown)."""
+    got = extra.get("knowledge") or {}
+    return True if "error" in got or "enabled" not in got else not got["enabled"]
+
+
+def librarian_question(extra):
+    on = librarian_on(extra)
+    return f"Turn the librarian {'on' if on else 'off'}? (knowledge.enabled: indexing, embedding, recall by meaning)"
+
+
+def set_librarian(on):
+    """Stub for plan 29's control._set_knowledge(on) (o on the Librarian row, after its ⚠); returns what to say."""
+    return f"Librarian: {NOT_AVAILABLE}"
 
 
 def models_gpu():

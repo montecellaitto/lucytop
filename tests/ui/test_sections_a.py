@@ -109,17 +109,66 @@ def test_decisions_approve_and_reject_through_the_control_door():
 
 
 def test_decisions_A_always_allow():
+    """A is its own key (never a); for the beta it is refused on a task's tool request (its grant is locked in the
+    schema, a security boundary) and says to approve once instead, acting on nothing."""
     assert keys.lookup("control", "A") == "always_allow" and keys.lookup("control", "a") == "approve"
     tool, cmd, gone = seed_actions()
     s = decisions.Decisions()
     loaded(s)
     q, said = asked(s, "always_allow", tool)
-    assert "read_file" in q and "log_summary" in q and f"#{tool}" in q
+    assert "always-allow for task tools isn't available; approve once instead" in q and said == q
     with lucy_store.connect() as db:
-        assert lucy_actions.get(db, tool).state == "approved"   # this one call, at the control door
-    assert "grant" in said
-    q, said = asked(s, "always_allow", cmd)   # only a task's tool request has a grant to widen
+        assert lucy_actions.get(db, tool).state == "proposed"
+    q, said = asked(s, "always_allow", cmd)
     assert q.startswith("⊘") and "tool" in said
+
+
+def console_with(monkeypatch, *secs):
+    import lucytop.ui.console as console
+    from tests.ui.test_console import Tmux, settle
+    monkeypatch.setattr(ctl, "load_services", lambda loaded=None: running_data()["services"])
+    monkeypatch.setattr(ctl, "load_rows", lambda check=True: running_data()["extra"])
+    c = console.Console(pool=Inline(), clock=lambda: 0.0, tmux=Tmux(), sections=list(secs))
+    settle(c)
+    return c, settle
+
+
+@pytest.mark.parametrize("section, index", [("running", 1), ("knowledge", 6)])
+def test_librarian_enable_never_acts_before_y(monkeypatch, section, index):
+    from lucytop.ui.sections import knowledge
+    turned = []
+    monkeypatch.setattr(sources, "set_librarian", lambda on: turned.append(on) or "librarian on")
+    sec = running.Running() if section == "running" else knowledge.Knowledge()
+    c, settle = console_with(monkeypatch, sec)
+    c.show(index)
+    settle(c)
+    c.sel[index] = "librarian"
+    c.key("o")
+    assert turned == [] and c.confirm is not None and "librarian" in c.confirm.text
+    c.key("n")
+    assert turned == [] and c.confirm is None
+    c.key("o")
+    c.key("y")
+    settle(c)
+    assert turned == [True]
+
+
+def test_running_pause_toggle_never_acts_before_y(monkeypatch):
+    toggled = []
+    monkeypatch.setattr(ctl, "_toggle_pause", lambda: toggled.append(1) or "Paused")
+    c, settle = console_with(monkeypatch, running.Running())
+    c.sel[1] = "pause"
+    c.key("o")
+    assert toggled == [] and "Pause background work" in c.confirm.text
+    c.key("\x1b")
+    assert toggled == [] and c.confirm is None
+    c.key("o")
+    c.key("y")
+    settle(c)
+    assert toggled == [1]
+    sec = c.sections[1]
+    for key in ("collector", "runner", "task:log_summary", "journal", "access", "librarian"):
+        assert sec.needs_confirm("toggle", key), key   # every o that changes state asks first
 
 
 def test_decisions_open_writes_masked_detail(tmp_path):
@@ -197,7 +246,7 @@ def test_running_row_keys_follow_the_grammar():
         q = s.question("run", key)
         assert s.needs_confirm("run", key) and q and not q.startswith("⊘"), key
     assert s.needs_confirm("toggle", "journal") and "journal" in s.question("toggle", "journal")
-    assert not s.needs_confirm("toggle", "pause")   # o on Pause acts at once, as today
+    assert s.needs_confirm("toggle", "pause")   # o on Pause asks too (coordinator ruling: every state-changing o confirms)
     assert s.question("run", "bus").startswith("⊘")   # a row g can't run says so
 
 

@@ -31,6 +31,9 @@ class Knowledge(sources.Base):
         return [sources.pick(line, key == sel and i == 0, w) for key, group in self.blocks(data, w) for i, line in enumerate(group)]
 
     def step(self, verb, key, value=None):
+        if verb == "toggle" and key == "librarian":
+            data = self.data or {}
+            return self.confirm(sources.librarian_question(data), sources.set_librarian, sources.librarian_on(data))
         if verb != "open":
             return None
         if key == MIND_WINDOW:
