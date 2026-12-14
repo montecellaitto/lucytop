@@ -735,9 +735,9 @@ def _journaled(fn):
 def _lucy_record(kind, name, detail):
     """One lucy-claude entry "<tool> <detail>" on the journal's queue, keyed by this server's pane (LUCY_PANE); never waits,
     never raises. Held to Lazy's catalog rule: a detail it would blank (SENSITIVE) is stored as OMIT."""
-    import lucytop.lazy.catalog as lazy_catalog
-    import lucytop.plane.journal as lucy_journal
     try:
+        import lucytop.lazy.catalog as lazy_catalog
+        import lucytop.plane.journal as lucy_journal
         pane = os.environ.get("LUCY_PANE") or None
         detail = lazy_catalog.OMIT if lazy_catalog.SENSITIVE.search(detail) else detail
         lucy_journal.record("lucy-claude", kind, f"{name} {detail}"[:4*int(lucy_config.get("journal.entry_chars"))], key=pane,

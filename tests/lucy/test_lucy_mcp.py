@@ -588,6 +588,13 @@ def test_mcp_tool_calls_journaled_with_pane(monkeypatch):
     assert all(r["episode"].startswith("lucy-claude|CC|") and json.loads(r["refs"]) == {"pane": "CC"} for r in rows)
 
 
+def test_broken_catalog_import_never_breaks_a_tool(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "lucytop.lazy.catalog", None)   # makes the import raise
+    wrapped = lucy_mcp._lucy_journaled(lambda match="": "the normal result")
+    assert wrapped(match="x") == "the normal result"
+
+
 def test_mcp_tool_exception_journaled_and_raised(monkeypatch):
     import lucytop.plane.journal as lucy_journal
     monkeypatch.delenv("LUCY_PANE", raising=False)
