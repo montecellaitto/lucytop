@@ -146,9 +146,9 @@ def _text(content):
     return None
 
 
-def last_reply(path):
-    """The last assistant text in a Claude Code transcript: a regular file (not a link) owned by this user, of which
-    only the last journal.transcript_tail_kb is read. None when there is none or the file is refused."""
+def _tail(path):
+    """The lines of the last journal.transcript_tail_kb of a Claude Code transcript (a regular file, not a link, owned
+    by this user; read-only), and whether the file was longer; None when refused."""
     import os
     import stat
     try:
@@ -165,7 +165,61 @@ def last_reply(path):
         lines = f.read(most).split(b"\n")
         if st.st_size > most:
             lines = lines[1:]   # the first line was cut
+    return lines, st.st_size > most
+
+
+def _prompt_entry(item):
+    """True for a transcript entry that is the owner's prompt (a user message with text, not a tool result)."""
+    message = item.get("message") if item.get("type") == "user" else None
+    content = message.get("content") if isinstance(message, dict) else None
+    return isinstance(content, str) or (isinstance(content, list) and any(
+        isinstance(b, dict) and b.get("type") == "text" for b in content))
+
+
+def turn_usage(path):
+    """The token usage Claude Code recorded for the last turn (every assistant message after the last prompt, each
+    message counted once) from the transcript's tail, read-only: {in, out, cache_read, partial} (in = input plus cache
+    creation tokens; partial: the turn's prompt was not inside the tail read, so the counts are a lower bound), or None
+    when the transcript is refused or holds no usage."""
+    got = _tail(path)
+    if got is None:
+        return None
+    lines, cut = got
+    seen, total, found = set(), {"in": 0, "out": 0, "cache_read": 0}, False
     for line in reversed(lines):
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(item, dict):
+            continue
+        if _prompt_entry(item):
+            found = True
+            break
+        message = item.get("message") if item.get("type") == "assistant" else None
+        usage = message.get("usage") if isinstance(message, dict) else None
+        if not isinstance(usage, dict):
+            continue
+        ident = message.get("id") or item.get("requestId") or item.get("uuid")
+        if ident in seen:
+            continue
+        seen.add(ident)
+        num = lambda k: int(usage.get(k) or 0) if isinstance(usage.get(k) or 0, (int, float)) else 0
+        total["in"] += num("input_tokens")+num("cache_creation_input_tokens")
+        total["out"] += num("output_tokens")
+        total["cache_read"] += num("cache_read_input_tokens")
+    if not seen:
+        return None
+    return {**total, "partial": bool(cut and not found)}
+
+
+def last_reply(path):
+    """The last assistant text in a Claude Code transcript: a regular file (not a link) owned by this user, of which
+    only the last journal.transcript_tail_kb is read. None when there is none or the file is refused."""
+    got = _tail(path)
+    if got is None:
+        return None
+    for line in reversed(got[0]):
         try:
             item = json.loads(line)
         except ValueError:
@@ -229,6 +283,13 @@ def _hook_write(key, payload, deadline):
         return
     session = payload.get("session_id")
     refs = {"pane": key, **({"session": session} if isinstance(session, str) else {})}
+    if entry[0] == "reply":   # the turn's tokens as Claude Code recorded them (--tokens; read-only, the same tail)
+        try:
+            usage = turn_usage(payload.get("transcript_path"))
+        except Exception:
+            usage = None
+        if usage:
+            refs["tokens"] = usage
     db = lucy_store.open_db(create=False)   # a hook never makes the data folder
     try:
         db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")

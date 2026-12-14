@@ -790,6 +790,7 @@ def view(screen, read_key, home=None):
     terminal and returns to the grid (its own Esc/q, or F6; F3/F7 leave it for that tile's zoom). The terminal's
     keypad mode is restored after it (Connections turns it off). home is injectable for tests."""
     import lucytop.ui.control as lucy_control
+    import lucytop.plane.freeze as lucy_freeze
     try:
         curses.curs_set(0)
     except curses.error:
@@ -800,19 +801,22 @@ def view(screen, read_key, home=None):
     mouse = mouse_on()   # B7: without it tmux keeps every click (it forwards only to a pane that asked for the mouse)
     try:
         while True:
-            home.tick()
-            lucy_control.draw(screen, home, styles)
+            with lucy_freeze.watch("home", "tick"):   # the freeze log (B-16): measured and recorded only
+                home.tick()
+            with lucy_freeze.watch("home", "draw"):
+                lucy_control.draw(screen, home, styles)
             try:
                 key = read_key(screen)
             except curses.error:
                 continue
-            home.key(key)
+            with lucy_freeze.watch("home", "key"):
+                home.key(key)
             while home.modal:
                 job, home.modal, leave = home.modal, None, None
                 mark_modal(getattr(job, "label", None) or "a view")   # MCP refuses a voice's keys and clicks on Home meanwhile
                 demand = keep_demand(home.samples)   # the tiles stay fresh behind the modal (beta B30)
                 try:
-                    job(screen, modal_keys(read_key))
+                    job(screen, lucy_freeze.keys("home:"+str(getattr(job, "label", None) or "modal"), modal_keys(read_key)))
                 except _Leave as got:
                     leave = got.key
                 except Exception as exc:

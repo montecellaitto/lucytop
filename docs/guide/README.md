@@ -92,6 +92,7 @@ Each capability → where its worked example is.
 | Plane | snapshot, inspect, changes, history, metrics | 11. CLI reference: [Reading the machine](LucyTop_Guide.md#reading-the-machine) |
 | Plane | summary show/build/validate/rollback | 11. CLI reference: [The state summary](LucyTop_Guide.md#the-state-summary) |
 | Plane | journal and bus CLI | [11. CLI reference](LucyTop_Guide.md#11-cli-reference); 13. MCP and connections: [The event bus and journal](LucyTop_Guide.md#the-event-bus-and-journal-for-integrators) |
+| Plane | the beta soak: `--audit`, `--tokens`, the freeze log (`ui.freeze_ms`) | 1. Introduction: [The beta soak](LucyTop_Guide.md#the-beta-soak-a-daily-audit-and-the-cost-per-day); [11. CLI reference](LucyTop_Guide.md#11-cli-reference) |
 | Plane | pause (F12, `--pause`) | 6. Everyday tasks: [Pause everything](LucyTop_Guide.md#pause-everything); Examples [§10](LucyTop_Guide.md#10-pausing-everything-during-a-meeting) |
 | AI | every task in tasks.yaml | 7. AI and models: [Background tasks](LucyTop_Guide.md#background-tasks) |
 | AI | novelty gate | 7. AI and models: [The novelty gate](LucyTop_Guide.md#the-novelty-gate-and-token-use) |
