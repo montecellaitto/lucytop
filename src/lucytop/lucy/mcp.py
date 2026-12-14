@@ -801,7 +801,7 @@ def _granted(name):
     def tool(**kwargs):
         if _task_paused():
             return "Error: paused (F12); the run resumes when the owner resumes"
-        return lucy_tools.dispatch(name, kwargs)
+        return lucy_tools.dispatch(name, kwargs, role="task")
     return tool
 
 

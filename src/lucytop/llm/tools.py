@@ -31,6 +31,13 @@ def _later(name, task):
     return fn
 
 
+def _task_brief() -> str:
+    return lucy_mcp.brief("task")   # fixed: a task never moves Lucy's (or any other client's) brief cursor
+
+
+_task_brief.__name__, _task_brief.__doc__ = "brief", lucy_mcp.brief.__doc__
+
+
 def journal_slice(since: str = "1h", source: str = "") -> str:
     """Journal entries since a time (30m, 6h, 2d or ISO; default 1h), optionally one source, oldest first."""
     import lucytop.plane.journal as lucy_journal
@@ -67,7 +74,7 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("inspect", "linked records for a port or pid", "read", _L, lucy_mcp.inspect),
     Tool("report", "a section's report", "read", _L, lucy_mcp.report),
     Tool("layout", "the panes and their titles", "read", _L, lucy_mcp.layout),
-    Tool("brief", "core summary plus changes since the client's last brief", "read", _N, lucy_mcp.brief),
+    Tool("brief", "core summary plus changes since the client's last brief", "read", _N, _task_brief),
     Tool("summary", "one summary section, or the list", "read", _N, lucy_mcp.summary),
     Tool("changes", "row changes from the store", "read", _N, lucy_mcp.changes),
     Tool("events", "events from the store's outbox", "read", _LT, lucy_mcp.events),
@@ -142,13 +149,15 @@ def cap(text, limit=None) -> str:
     return raw[:max(0, limit-len(note))].decode("utf-8", "ignore")+note.decode()
 
 
-def dispatch(name, args: dict) -> str:
-    """Run one catalog tool (never a command), its result masked and capped."""
+def dispatch(name, args: dict, role="task") -> str:
+    """Run one catalog tool the role holds (never a command), its result masked and capped."""
     t = CATALOG.get(name)
     if t is None:
         return f"Error: {name!r} is not in the tool catalog"
     if t.grade == "command":
         return run_command("")
+    if role not in t.roles:
+        return f"Error: {name} is not a {role} tool"
     try:
         out = t.fn(**dict(args or {}))
     except Exception as exc:

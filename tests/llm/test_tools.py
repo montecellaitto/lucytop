@@ -118,4 +118,32 @@ def test_dispatch_masks_and_caps(monkeypatch, settings):
 
 def test_later_tools_say_not_available():
     for name in ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview", "task_result"):
-        assert "not available yet" in tools.dispatch(name, {}), name
+        role = "task" if "task" in tools.CATALOG[name].roles else "lucy"
+        assert "not available yet" in tools.dispatch(name, {}, role=role), name
+
+
+def cursors():
+    with lucy_store.connect() as db:
+        return {r[0]: r[1] for r in db.execute("SELECT client, last_change FROM cursors")}
+
+
+def test_task_brief_never_moves_lucy_cursor(monkeypatch):
+    import inspect
+    monkeypatch.setattr(lucy_mcp, "_core_or_build", lambda: type("S", (), {"text": "core"})())
+    lucy_mcp.brief("lucy")
+    before = cursors()["lucy"]
+    assert "client" not in inspect.signature(tools.CATALOG["brief"].fn).parameters
+    assert "core" in tools.dispatch("brief", {})
+    assert tools.dispatch("brief", {"client": "lucy"}).startswith("Error:")
+    brief = next(fn for fn in lucy_mcp.task_tools(("brief",), "r1") if fn.__name__ == "brief")
+    assert "client" not in inspect.signature(brief).parameters
+    assert "core" in brief()
+    after = cursors()
+    assert after["lucy"] == before and "task" in after
+
+
+def test_dispatch_refuses_tools_outside_role():
+    for name in ("dashboard_key", "dashboard_confirm", "lazy_request", "setting", "layout", "approve"):
+        assert tools.dispatch(name, {}).startswith("Error:"), name
+        assert "not a task tool" in tools.dispatch(name, {}, role="task")
+    assert tools.dispatch("summary", {}, role="nobody").startswith("Error:")
