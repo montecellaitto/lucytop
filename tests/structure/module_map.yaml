@@ -26,6 +26,9 @@ lucy_pause.py: src/lucytop/plane/pause.py       # new in plan 20 Task 2 (no flat
 lucy_tasks.py: src/lucytop/plane/tasks.py       # new in plan 20 Task 6 (no flat-layout file): the task runner (collector scope tasks) and its Supervisor
 lucy_views.py: src/lucytop/plane/views.py   # new in plan 36 Task 8: live views for the leaf pane, rewritten on bus events
 lucy_handoff.py: src/lucytop/plane/handoff.py   # new in plan 36 Task 6 (no flat-layout file): Luke's plans, plan.handoff and plan.result
+lucy_freeze.py: src/lucytop/plane/freeze.py     # new for the beta-exit soak (design 43a B-16; no flat-layout file): the freeze log (ui.freeze_ms)
+lucy_tokens.py: src/lucytop/plane/tokens.py     # new for the beta-exit soak (design 43 Phase 2; no flat-layout file): --tokens, tokens per day by source
+lucy_audit.py: src/lucytop/plane/audit.py       # new for the beta-exit soak (design 43 Phase 2; no flat-layout file): --audit, the daily read-only audit
 # LLM gateway
 lucy_llm.py: src/lucytop/llm/gateway.py                 # new in plan 19 Task 3 (no flat-layout file): profiles, routes, calls, usage
 lucy_llm_claude.py: src/lucytop/llm/adapters/claude.py  # new in plan 19 Task 3: the claude adapter (its argv is the sandbox flags)

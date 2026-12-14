@@ -2454,5 +2454,48 @@
   "log",
   "path",
   "say"
+ ],
+ "lucy_freeze.py": [
+  "PHASES",
+  "TOPIC",
+  "check",
+  "keys",
+  "limit_ms",
+  "record",
+  "watch"
+ ],
+ "lucy_tokens.py": [
+  "COUNTED",
+  "VOICES",
+  "add_flags",
+  "format_rows",
+  "measure",
+  "run_cli",
+  "wanted"
+ ],
+ "lucy_audit.py": [
+  "CHANGE_KINDS",
+  "CHECKPOINT",
+  "CHECKS",
+  "Check",
+  "DECIDED",
+  "DOORS",
+  "EXCEPTIONS",
+  "FAIL",
+  "NOT_BUILT",
+  "PASS",
+  "RAN",
+  "Result",
+  "SELF",
+  "SKIP",
+  "STACKS",
+  "add_flags",
+  "check_changes",
+  "check_freezes",
+  "format_results",
+  "read_only",
+  "run",
+  "run_cli",
+  "wanted"
  ]
 }
