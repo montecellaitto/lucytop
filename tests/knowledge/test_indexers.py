@@ -1,0 +1,435 @@
+"""The baseline indexers: manuals (man pages, app Help Books, doc folders, Homebrew), apps, settings and LucyTop's own docs
+(plan 29 Task 4, preflight F7-F10, F12, F13). Every source lives under tmp_path: man roots come from a fake `man -w` and
+MANPATH, app/doc/settings folders and the checkout from settings pointed into tmp_path, tools are fakes first on PATH, and
+any guard check outside tmp_path fails the test. FakeEmbedder only."""
+import json
+import os
+import plistlib
+import sqlite3
+import time
+from pathlib import Path
+
+import pytest
+
+import lucytop.core.config as lucy_config
+import lucytop.knowledge.guard as lucy_guard
+import lucytop.knowledge.indexers as lucy_indexers
+import lucytop.knowledge.indexers.lucytop_docs as lucy_index_lucytop_docs
+import lucytop.knowledge.library as lucy_library
+
+B = "\b"
+
+
+def bold(word):
+    return "".join(ch+B+ch for ch in word)
+
+
+def page(name, sec, sections, footer=True):
+    """A man page as mandoc -T utf8 prints it (bold headings by overstrike, header and footer lines)."""
+    head = f"{name.upper()}({sec})        General Commands Manual        {name.upper()}({sec})\n\n"
+    body = "".join(f"{bold(title)}\n"+"".join(f"     {line}\n" for line in lines)+"\n" for title, lines in sections)
+    return head+body+(f"macOS 27.2                 August 31, 2020                 {name.upper()}({sec})\n" if footer else "")
+
+
+def write(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    (path.write_bytes if isinstance(data, bytes) else path.write_text)(data)
+    return path
+
+
+def script(folder, name, body):
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder/name
+    path.write_text("#!/bin/sh\n"+body+"\n")
+    path.chmod(0o755)
+    return path
+
+
+def bump(path, data=None):
+    """Change a file and move its mtime forward (the version changes)."""
+    if data is not None:
+        write(path, data)
+    later = time.time()+5
+    os.utime(path, (later, later))
+
+
+def app(root, name, version="1.2", build="34", extra=None):
+    bundle = Path(root)/f"{name}.app"
+    info = {"CFBundleName": name, "CFBundleIdentifier": f"com.example.{name.lower()}", "CFBundleShortVersionString": version,
+            "CFBundleVersion": build, "LSApplicationCategoryType": "public.app-category.productivity",
+            "CFBundleDocumentTypes": [{"CFBundleTypeName": f"{name} Document", "CFBundleTypeExtensions": ["foo", "bar"]}],
+            "CFBundleURLTypes": [{"CFBundleURLSchemes": [f"{name.lower()}"]}], **(extra or {})}
+    write(bundle/"Contents/Info.plist", plistlib.dumps(info))
+    return bundle
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    """Scratch sources and settings: every root under tmp_path; fake man (no output), mandoc (prints the page file it is
+    handed, logging its arguments) and brew (no formulae) first on PATH; the guard may only look inside tmp_path."""
+    home = Path(os.environ["HOME"])
+    b = type("Box", (), {})()
+    b.tmp, b.home, b.bin, b.log = tmp_path, home, tmp_path/"bin", tmp_path/"tools.log"
+    b.man, b.apps, b.docs = tmp_path/"man", tmp_path/"Applications", tmp_path/"doc"
+    b.prefs, b.config, b.checkout = home/"Library/Preferences", home/".config", tmp_path/"checkout"
+    b.brew = tmp_path/"homebrew"
+    for folder in (b.man, b.apps, b.docs, b.prefs, b.config, b.checkout):
+        folder.mkdir(parents=True, exist_ok=True)
+    script(b.bin, "man", f'echo "man $*" >> {b.log}')
+    script(b.bin, "mandoc", f'echo "mandoc $*" >> {b.log}; cat "$3"')
+    script(b.brew/"bin", "brew", f'echo "brew $*" >> {b.log}; echo \'{{"formulae": [], "casks": []}}\'')
+    monkeypatch.setenv("PATH", os.pathsep.join([str(b.bin), str(b.brew/"bin"), os.environ["PATH"]]))
+    monkeypatch.setenv("MANPATH", str(b.man))
+    b.settings = {"knowledge.app_dirs": [str(b.apps)], "knowledge.doc_dirs": [str(b.docs)],
+                  "knowledge.settings_dirs": [str(b.prefs), str(b.config)], "knowledge.settings_files": ["~/.gitconfig"],
+                  "knowledge.lucytop_docs": ["config/lucy_runbook.md", "config/prompts/*.md", "docs/design/*.md"]}
+    real = lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda key, *a: b.settings[key] if key in b.settings else real(key, *a))
+    monkeypatch.setattr(lucy_index_lucytop_docs, "checkout", lambda: b.checkout)
+    inside, vet = os.path.realpath(tmp_path), lucy_guard._vet
+
+    def only_tmp(path, *a, **k):
+        assert os.path.realpath(path).startswith(inside+os.sep), f"guard asked about {path}, outside tmp_path"
+        return vet(path, *a, **k)
+    monkeypatch.setattr(lucy_guard, "_vet", only_tmp)
+    b.db = lucy_library.connect(tmp_path/"library"/"knowledge.sqlite3")
+    yield b
+    b.db.close()
+
+
+def docs(db, source=None):
+    sql = "SELECT id, kind, source, ref, title, hard, version FROM docs" + (" WHERE source=?" if source else "") + " ORDER BY id"
+    return {r[0]: dict(zip(("id", "kind", "source", "ref", "title", "hard", "version"), r))
+            for r in db.execute(sql, (source,) if source else ())}
+
+
+def chunks(db, doc):
+    return [r[0] for r in db.execute("SELECT text FROM chunks WHERE doc=? ORDER BY seq", (doc,))]
+
+
+def count(db, table):
+    return db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+
+
+LS = [("NAME", ["ls – list directory contents"]),
+      ("SYNOPSIS", ["ls [-ABCFGHLOPRSTUW@abcdefghiklmnopqrstuvwxy1%,] [--color=when] [-D format] [file ...]"]),
+      ("DESCRIPTION", [f"For each operand that names a file of a type other than directory, ls displays its name as well "
+                       f"as any requested, associated information, paragraph {i}." for i in range(6)]),
+      ("ENVIRONMENT", ["CLICOLOR  Use ANSI color sequences to distinguish file types.",
+                       "LS_COLORS password = hunter2 is never stored"])]
+
+
+# manuals -------------------------------------------------------------------------------------------------------------
+
+def test_manuals_sections_chunked_and_versioned(box, fake_embedder):
+    box.settings["knowledge.chunk_tokens"] = 40
+    ls = write(box.man/"man1/ls.1", page("ls", 1, LS))
+    got = lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    assert got["changed"] == 1 and got["errors"] == 0, got
+    doc = docs(box.db)[f"man:{ls}"]
+    st = ls.stat()
+    assert doc["kind"] == "manual" and doc["source"] == "manuals" and doc["hard"] == 1 and doc["ref"] == str(ls)
+    assert doc["version"] == f"{st.st_mtime_ns}:{st.st_size}"
+    assert doc["title"].startswith("ls(1)") and "list directory contents" in doc["title"]
+    texts = chunks(box.db, doc["id"])
+    heads = [t.split("\n", 1)[0] for t in texts]
+    assert all(h.startswith("ls(1) ") for h in heads), heads
+    sections = [h.split(" ", 1)[1] for h in heads]
+    assert sections[:2] == ["NAME", "SYNOPSIS"] and sections.count("DESCRIPTION") >= 2 and sections[-1] == "ENVIRONMENT"
+    assert not [t for t in texts if "SYNOPSIS" in t.split("\n", 1)[1] or "General Commands Manual" in t or "macOS 27.2" in t]
+    assert not [t for t in texts if B in t or "NNAAMMEE" in t]                  # overstrike removed (col -b)
+    assert all(len(t.split()) <= 40+3 for t in texts)                           # about chunk_tokens each
+    assert "hunter2" not in json.dumps(texts) and "[redacted]" in texts[-1]     # masked before storing
+    assert "hunter2" not in json.dumps(box.db.execute("SELECT body FROM fts").fetchall())
+    # mandoc got the checked file itself as /dev/fd/N, never the path by name
+    calls = [l for l in box.log.read_text().splitlines() if l.startswith("mandoc")]
+    assert calls and all(c.split()[1:3] == ["-T", "utf8"] and c.split()[3].startswith("/dev/fd/") for c in calls)
+    # the same page again: unchanged; a new mtime and text: a new version, re-read
+    assert lucy_indexers.run("manuals", box.db, fake_embedder, None)["changed"] == 0
+    bump(ls, page("ls", 1, LS+[("BUGS", ["To maintain backward compatibility, the relationships are odd."])]))
+    got = lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    assert got["changed"] == 1 and got["seen"] == 1
+    assert docs(box.db)[f"man:{ls}"]["version"] == f"{ls.stat().st_mtime_ns}:{ls.stat().st_size}"
+    assert chunks(box.db, doc["id"])[-1].startswith("ls(1) BUGS")
+
+
+def test_manuals_unchanged_not_reembedded(box, fake_embedder):
+    write(box.man/"man1/ls.1", page("ls", 1, LS))
+    write(box.man/"man3/printf.3", page("printf", 3, [("NAME", ["printf – formatted output conversion"])]))
+    first = lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    assert first["changed"] == 2 and fake_embedder.calls
+    hashes = {r[0] for r in box.db.execute("SELECT DISTINCT hash FROM chunks")}
+    assert {r[0] for r in box.db.execute("SELECT hash FROM vecs WHERE model=?", (fake_embedder.model,))} == hashes
+    fake_embedder.calls.clear()
+    again = lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    assert again == {"seen": 2, "changed": 0, "removed": 0, "errors": 0}
+    assert fake_embedder.calls == []
+    mandocs = [l for l in box.log.read_text().splitlines() if l.startswith("mandoc")]
+    assert len(mandocs) == 2                                                    # unchanged pages are not rendered again
+    # keyword-only (no embedder): docs and FTS, no vectors
+    box.db.execute("DELETE FROM docs")
+    assert lucy_indexers.run("manuals", box.db, None, None)["changed"] == 2
+
+
+def test_manuals_discover_from_man_w_and_manpath(box, fake_embedder, monkeypatch):
+    other = box.tmp/"other-man"
+    write(other/"man8/sshd.8", page("sshd", 8, [("NAME", ["sshd – OpenSSH daemon"])]))
+    write(box.man/"man1/ls.1", page("ls", 1, LS))
+    write(box.man/"man1/notes.txt", "not a page")
+    write(box.man/"cat1/ls.0", "preformatted, skipped")
+    script(box.bin, "man", f'echo "man $*" >> {box.log}; echo "{other}"')      # a man -w that prints its path
+    got = lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    assert set(docs(box.db)) == {f"man:{box.man/'man1/ls.1'}", f"man:{other/'man8/sshd.8'}"}, got
+    assert "man -w" in box.log.read_text()
+    # the same page reached twice (a root that is a symlink to another) is indexed once
+    (box.tmp/"alias-man").symlink_to(box.man)
+    monkeypatch.setenv("MANPATH", f"{box.man}:{box.tmp/'alias-man'}")
+    assert lucy_indexers.run("manuals", box.db, fake_embedder, None)["seen"] == 2
+
+
+def test_manuals_mandoc_gets_checked_descriptor_never_a_reopened_path(box, fake_embedder):
+    """A page swapped for a symlink into ~/.ssh after discovery is never rendered: the guard hands mandoc the file it
+    checked (/dev/fd/N), and a path that now leads to a never-read place is refused."""
+    secret = write(box.home/".ssh/id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n")
+    ls = write(box.man/"man1/ls.1", page("ls", 1, LS))
+    src = next(s for s in lucy_indexers.REGISTRY["manuals"].discover() if s["id"] == f"man:{ls}")
+    ls.unlink()
+    ls.symlink_to(secret)
+    with pytest.raises(lucy_guard.Refused):
+        lucy_indexers.REGISTRY["manuals"].read(src)
+    assert "BEGIN" not in json.dumps(box.db.execute("SELECT text FROM chunks").fetchall())
+
+
+def test_missing_tool_skipped_and_counted(box, fake_embedder, monkeypatch):
+    ls = write(box.man/"man1/ls.1", page("ls", 1, LS))
+    assert lucy_indexers.run("manuals", box.db, fake_embedder, None)["changed"] == 1
+    bump(ls)
+    (box.bin/"mandoc").unlink()
+    monkeypatch.setenv("PATH", os.pathsep.join([str(box.bin), str(box.brew/"bin")]))   # no mandoc anywhere
+    got = lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    assert got["errors"] >= 1 and got["removed"] == 0
+    assert f"man:{ls}" in docs(box.db)                                         # the old version stays
+
+
+# Help Books, doc folders and Homebrew (indexed by manuals) -------------------------------------------------------------
+
+def test_help_book_text_indexed(box, fake_embedder):
+    bundle = app(box.apps, "Foo")
+    book = bundle/"Contents/Resources/Foo.help/Contents/Resources"
+    write(book/"en.lproj/pgs/start.html",
+          "<html><head><title>Get started with Foo</title><style>p {color: red}</style>"
+          "<script>var token = 'x';</script></head><body><h1>Welcome</h1><p>Open a <b>Foo document</b> from the "
+          "File menu.</p><p>api_key: abcdef123456</p></body></html>")
+    write(book/"de.lproj/pgs/start.html", "<html><body><p>Willkommen bei Foo</p></body></html>")
+    got = lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    assert got["errors"] == 0, got
+    found = docs(box.db, "manuals")
+    page_id = f"help:{book/'en.lproj/pgs/start.html'}"
+    assert set(found) == {page_id}
+    assert found[page_id]["kind"] == "manual" and found[page_id]["hard"] == 1
+    assert found[page_id]["title"].startswith("Foo") and "Get started with Foo" in found[page_id]["title"]
+    text = " ".join(chunks(box.db, page_id))
+    assert "Open a Foo document from the File menu." in text and "Welcome" in text
+    assert "color: red" not in text and "var token" not in text and "<p>" not in text
+    assert "abcdef123456" not in text and "[redacted]" in text
+
+
+def test_doc_folders_and_homebrew_indexed(box, fake_embedder):
+    write(box.docs/"bash/README", "Bash is the GNU Project's shell.\n\nIt is sh-compatible.\n")
+    write(box.docs/"bash/logo.bin", b"\x00\x01binary")
+    write(box.brew/"share/doc/wget/README.md", "# Wget\n\nGNU Wget retrieves files over HTTP, HTTPS and FTP.\n")
+    script(box.brew/"bin", "brew", f'echo "brew $*" >> {box.log}; cat <<\'EOF\'\n' + json.dumps({
+        "formulae": [{"name": "wget", "full_name": "wget", "desc": "Internet file retriever", "homepage": "https://x.org",
+                      "versions": {"stable": "1.24"}, "installed": [{"version": "1.24.5"}]}],
+        "casks": [{"token": "firefox", "name": ["Mozilla Firefox"], "desc": "Web browser", "homepage": "https://y.org",
+                   "version": "130.0", "installed": "130.0"}]}) + "\nEOF")
+    got = lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    assert got["errors"] == 0, got
+    found = docs(box.db, "manuals")
+    assert {f"doc:{box.docs/'bash/README'}", f"doc:{box.brew/'share/doc/wget/README.md'}", "brew:wget",
+            "cask:firefox"} == set(found)
+    assert found["brew:wget"]["version"] == "1.24.5" and found["brew:wget"]["hard"] == 1
+    assert "Internet file retriever" in chunks(box.db, "brew:wget")[0]
+    assert "brew info --json=v2 --installed" in box.log.read_text()
+    assert "GNU Wget retrieves" in chunks(box.db, f"doc:{box.brew/'share/doc/wget/README.md'}")[0]
+
+
+# apps ------------------------------------------------------------------------------------------------------------------
+
+def test_apps_info_plist_doc(box, fake_embedder):
+    foo = app(box.apps, "Foo", extra={"NSCameraUsageDescription": "Foo scans documents with the camera.",
+                                     "NSHumanReadableCopyright": "© Example"})
+    bar = app(box.apps/"Utilities", "Bar", version="3.0", build="7")
+    write(box.apps/"Broken.app/Contents/Info.plist", b"not a plist")
+    got = lucy_indexers.run("apps", box.db, fake_embedder, None)
+    found = docs(box.db, "apps")
+    assert set(found) == {f"app:{foo}", f"app:{bar}"} and got["errors"] == 1, got
+    doc = found[f"app:{foo}"]
+    assert doc["kind"] == "app" and doc["hard"] == 1 and doc["title"] == "Foo" and doc["version"] == "1.2+34"
+    text = "\n".join(chunks(box.db, doc["id"]))
+    for part in ("com.example.foo", "1.2", "Foo Document", ".foo", "foo://", "productivity", "camera"):
+        assert part in text, part
+    assert len(chunks(box.db, doc["id"])) == 1                                 # one doc per app
+    app(box.apps, "Foo", version="1.3", build="40")
+    got = lucy_indexers.run("apps", box.db, fake_embedder, None)
+    assert got["changed"] == 1 and docs(box.db, "apps")[f"app:{foo}"]["version"] == "1.3+40"
+
+
+# settings --------------------------------------------------------------------------------------------------------------
+
+def test_settings_masked(box, fake_embedder):
+    plist = write(box.prefs/"com.example.tool.plist", plistlib.dumps(
+        {"Theme": "dark", "APIKey": "abcd1234efgh5678", "Server": {"password": "hunter2", "Host": "build.local"},
+         "Recent": ["one", "two"], "Blob": b"\x00\x01\x02", "token": "ghp_abcdefghijklmnop1234"}, fmt=plistlib.FMT_BINARY))
+    git = write(box.home/".gitconfig", "[user]\n  name = Ish\n[remote]\n  url = https://ish:s3cretpw@example.com/r.git\n")
+    rc = write(box.config/"tool/config.toml", "color = true\naccess_key = AKIAABCDEFGHIJKLMNOP\n")
+    got = lucy_indexers.run("settings", box.db, fake_embedder, None)
+    assert got["errors"] == 0 and got["changed"] == 3, got
+    found = docs(box.db, "settings")
+    assert set(found) == {f"setting:{plist}", f"setting:{git}", f"setting:{rc}"}
+    assert all(d["hard"] == 1 and d["kind"] == "setting" for d in found.values())
+    st = plist.stat()
+    assert found[f"setting:{plist}"]["version"] == f"{st.st_mtime_ns}:{st.st_size}"
+    assert found[f"setting:{plist}"]["title"] == "com.example.tool"
+    stored = json.dumps([chunks(box.db, d) for d in found]+box.db.execute("SELECT body, title FROM fts").fetchall())
+    for secret in ("abcd1234efgh5678", "hunter2", "ghp_abcdefghijklmnop1234", "s3cretpw", "AKIAABCDEFGHIJKLMNOP"):
+        assert secret not in stored, secret
+    text = "\n".join(chunks(box.db, f"setting:{plist}"))
+    assert "Theme = dark" in text and "Server.Host = build.local" in text and "[redacted]" in text
+    assert "Recent[1] = two" in text and "Blob = <3 bytes>" in text
+
+
+def test_settings_respects_guard(box, fake_embedder):
+    ok = write(box.prefs/"com.example.ok.plist", plistlib.dumps({"Theme": "light"}))
+    write(box.prefs/"com.google.Chrome.plist", plistlib.dumps({"Profile": "never read"}))
+    write(box.prefs/"com.agilebits.onepassword7.plist", plistlib.dumps({"Vault": "never read"}))
+    key = write(box.home/".ssh/config.plist", plistlib.dumps({"Host": "never read"}))
+    (box.prefs/"evil.plist").symlink_to(key)
+    write(box.config/"app/.env", "SECRET_THING=never read\n")
+    write(box.config/"gh/hosts.yml", "oauth: never read\n")
+    write(box.config/"big.txt", "x"*(3*1024))
+    os.mkfifo(box.config/"pipe.conf")
+    box.settings["knowledge.max_file_kb"] = 2
+    start = time.monotonic()
+    got = lucy_indexers.run("settings", box.db, fake_embedder, None)
+    assert time.monotonic()-start < 10                                         # a FIFO never blocks the pass
+    assert set(docs(box.db, "settings")) == {f"setting:{ok}"}, got
+    assert "never read" not in json.dumps(box.db.execute("SELECT text FROM chunks").fetchall())
+
+
+# LucyTop docs ----------------------------------------------------------------------------------------------------------
+
+def test_lucytop_docs_indexed(box, fake_embedder):
+    box.settings["knowledge.chunk_tokens"] = 40
+    write(box.checkout/"config/lucy_runbook.md", "# Operating book\n\nPress F8 for Lucy Control.\n\n## Recipes\n\n"
+          + "\n\n".join(f"Recipe {i}: restart the collector with launchctl kickstart and wait for a heartbeat." for i in range(8)))
+    write(box.checkout/"config/prompts/lucytop_claude.md", "---\ndescription: Lucy\n---\nYou are Lucy, token: abc123secret\n")
+    write(box.checkout/"docs/design/26_Design.md", "# Knowledge library\n\nThe librarian owns the embedder.\n")
+    write(box.checkout/"docs/other.md", "not listed\n")
+    got = lucy_indexers.run("lucytop", box.db, fake_embedder, None)
+    assert got["errors"] == 0 and got["changed"] == 3, got
+    found = docs(box.db, "lucytop")
+    assert set(found) == {"lucytop:config/lucy_runbook.md", "lucytop:config/prompts/lucytop_claude.md",
+                          "lucytop:docs/design/26_Design.md"}
+    book = found["lucytop:config/lucy_runbook.md"]
+    assert book["hard"] == 1 and book["kind"] == "lucytop" and book["title"] == "Operating book"
+    assert book["ref"] == str(box.checkout/"config/lucy_runbook.md")
+    texts = chunks(box.db, book["id"])
+    assert len(texts) > 2 and texts[0].startswith("# Operating book") and all(len(t.split()) <= 43 for t in texts)
+    assert "abc123secret" not in json.dumps(chunks(box.db, "lucytop:config/prompts/lucytop_claude.md"))
+
+
+# removal, stop, the registry and the write lock ------------------------------------------------------------------------
+
+def test_indexer_removed_source_removed(box, fake_embedder):
+    ls = write(box.man/"man1/ls.1", page("ls", 1, LS))
+    cp = write(box.man/"man1/cp.1", page("cp", 1, [("NAME", ["cp – copy files"])]))
+    foo = app(box.apps, "Foo")
+    lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    lucy_indexers.run("apps", box.db, fake_embedder, None)
+    gone = set(chunks(box.db, f"man:{cp}"))
+    cp.unlink()
+    for path in sorted(foo.rglob("*"), reverse=True):
+        path.unlink() if path.is_file() else path.rmdir()
+    foo.rmdir()
+    got = lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    assert got["removed"] == 1 and set(docs(box.db, "manuals")) == {f"man:{ls}"}
+    assert lucy_indexers.run("apps", box.db, fake_embedder, None)["removed"] == 1 and not docs(box.db, "apps")
+    assert not box.db.execute("SELECT count(*) FROM chunks WHERE doc=?", (f"man:{cp}",)).fetchone()[0]
+    assert not [t for (t,) in box.db.execute("SELECT body FROM fts") if t in gone]
+    live = {r[0] for r in box.db.execute("SELECT hash FROM chunks")}
+    assert {r[0] for r in box.db.execute("SELECT hash FROM vecs")} <= live
+
+
+def test_stopped_pass_removes_nothing(box, fake_embedder):
+    for name in ("ls", "cp", "mv"):
+        write(box.man/f"man1/{name}.1", page(name, 1, [("NAME", [f"{name} – a tool"])]))
+    lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    calls = []
+
+    def stop():
+        calls.append(1)
+        return len(calls) > 1
+    got = lucy_indexers.run("manuals", box.db, fake_embedder, stop)
+    assert got["removed"] == 0 and len(docs(box.db, "manuals")) == 3
+
+
+def test_registry_and_run_only_pass(box, fake_embedder, monkeypatch):
+    assert {"manuals", "apps", "settings", "lucytop"} <= set(lucy_indexers.REGISTRY)
+    for name in ("manuals", "apps", "settings", "lucytop"):
+        assert lucy_indexers.REGISTRY[name].name == name
+    seen = []
+
+    class Scores:
+        name = "scores"
+
+        def run(self, db, stop):
+            seen.append((db, stop))
+            return {"seen": 4, "changed": 1, "removed": 0, "errors": 0}
+    monkeypatch.setitem(lucy_indexers.REGISTRY, "scores", Scores())
+    assert lucy_indexers.run("scores", box.db, fake_embedder, None) == {"seen": 4, "changed": 1, "removed": 0, "errors": 0}
+    assert seen and seen[0][0] is box.db
+    with pytest.raises(KeyError):
+        lucy_indexers.run("nothing", box.db, fake_embedder, None)
+
+
+def test_progress_is_a_callback(box, fake_embedder):
+    write(box.man/"man1/ls.1", page("ls", 1, LS))
+    got = []
+    lucy_indexers.run("manuals", box.db, fake_embedder, None, progress=lambda name, counts: got.append((name, dict(counts))))
+    assert got and got[-1][0] == "manuals" and got[-1][1]["changed"] == 1
+
+
+def test_no_write_lock_across_embed(box):
+    """While the embedder runs, another connection can take the write lock at once: no write transaction is held."""
+    write(box.man/"man1/ls.1", page("ls", 1, LS))
+    file = box.tmp/"library"/"knowledge.sqlite3"
+    took = []
+
+    class Probe:
+        model, dim = "probe-4", 4
+
+        def embed(self, texts):
+            other = sqlite3.connect(file, timeout=0, isolation_level=None)
+            try:
+                other.execute("BEGIN IMMEDIATE")
+                other.execute("ROLLBACK")
+                took.append(len(texts))
+            finally:
+                other.close()
+            assert not box.db.in_transaction
+            return [[1.0, 0.0, 0.0, 0.0]]*len(texts)
+    got = lucy_indexers.run("manuals", box.db, Probe(), None)
+    assert got["errors"] == 0 and took
+    assert count(box.db, "vecs") == len({r[0] for r in box.db.execute("SELECT hash FROM chunks")})
+
+
+def test_knowledge_indexer_tunables_in_schema_and_readme():
+    schema = lucy_config.schema()
+    readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
+    for key in ("walk_batch", "chunk_tokens", "app_dirs", "doc_dirs", "settings_dirs", "settings_files", "lucytop_docs"):
+        entry = schema[f"lucytop.yaml:knowledge.{key}"]
+        value = lucy_config.get("knowledge."+key)
+        assert lucy_config.validate_value(entry, value) == value
+        assert f"`{key}`" in readme, key

@@ -269,17 +269,45 @@ def test_fifo_swapped_in_before_open_does_not_block(monkeypatch):
 
 
 def test_run_hands_the_tool_the_checked_path(tmp_path, monkeypatch):
-    bin_with(tmp_path, monkeypatch, "mandoc", 'echo "$*"')
+    bin_with(tmp_path, monkeypatch, "mandoc", 'echo "$*"; cat "$3"')
     real = make(home()/"man/ls.1", ".TH LS 1\n")
     (home()/"notes").mkdir()
     (home()/"notes/ls.1").symlink_to(real)
-    got = lucy_guard.run("mandoc", str(home()/"notes/ls.1"), timeout=5).split()
-    assert got[:2] == ["-T", "utf8"] and os.path.samefile(got[2], real) and "notes" not in got[2]
+    got = lucy_guard.run("mandoc", str(home()/"notes/ls.1"), timeout=5).split("\n")
+    # mandoc is handed the checked file itself (/dev/fd/N, never a path reopened by name: preflight F8)
+    assert got[0].split()[:2] == ["-T", "utf8"] and got[0].split()[2].startswith("/dev/fd/") and got[1] == ".TH LS 1"
     bin_with(tmp_path, monkeypatch, "mdls", 'env')
     monkeypatch.setenv("GIT_DIR", "/elsewhere")
     env = lucy_guard.run("mdls", str(real), timeout=5)
     assert "GIT_DIR" not in env and "MANPAGER=cat" in env
 
+
+
+def test_run_mandoc_descriptor_survives_a_swap_and_unzips(tmp_path, monkeypatch):
+    """The file mandoc reads is the one checked: swapping the path afterwards cannot redirect it. A gzipped page is
+    unpacked by the guard (capped by knowledge.max_file_kb) and handed over the same way; a bomb is refused."""
+    import gzip
+    bin_with(tmp_path, monkeypatch, "mandoc", 'sleep 0.3; cat "$3"')
+    page = make(home()/"man/man1/ls.1", ".TH LS 1\nthe real page\n")
+    key = make(home()/".ssh/id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----\n")
+    vet, swapped = lucy_guard._vet, []
+
+    def then_swap(path, *a, **k):   # the path is swapped for a symlink into ~/.ssh right after the check
+        got = vet(path, *a, **k)
+        page.unlink()
+        page.symlink_to(key)
+        swapped.append(path)
+        return got
+    monkeypatch.setattr(lucy_guard, "_vet", then_swap)
+    assert lucy_guard.run("mandoc", str(page), timeout=5) == ".TH LS 1\nthe real page\n" and swapped
+    monkeypatch.setattr(lucy_guard, "_vet", vet)
+    packed = home()/"man/man1/cp.1.gz"
+    packed.write_bytes(gzip.compress(b".TH CP 1\ncopy\n"))
+    assert lucy_guard.run("mandoc", str(packed), timeout=5) == ".TH CP 1\ncopy\n"
+    setting(monkeypatch, **{"knowledge.max_file_kb": 1})
+    packed.write_bytes(gzip.compress(b"x"*4096))
+    with pytest.raises(lucy_guard.Refused):
+        lucy_guard.run("mandoc", str(packed), timeout=5)
 
 HOME_ROOTS = [p for p in lucy_guard.NEVER if p.startswith("~/")]
 NAME_PATTERNS = [p for p in lucy_guard.NEVER if not p.startswith(("~/", "/"))]

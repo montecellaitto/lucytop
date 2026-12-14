@@ -11,6 +11,7 @@ A security list, so it lives in code (never in config; knowledge.* settings only
   "read" at most knowledge.max_file_kb. FIFOs, sockets and devices are refused before anything opens them.
 - TOOLS: the only programs an indexer runs, each an argv builder with fixed argument shapes; run() is the only way
   to start one (own process group, stdin closed, bounded time, capped output, the whole group killed at the end).
+  mandoc is handed the checked file itself as /dev/fd/N (gzip unpacked here), never a path it would reopen.
 - read(): the one read primitive (checked, opened O_NOFOLLOW|O_NONBLOCK, fstat and the kernel's path re-checked, capped).
 - clean(): decode, strip man overstrike, mask private key blocks, then store.mask_text, before anything is chunked,
   embedded or stored."""
@@ -24,8 +25,10 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
+import zlib
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
@@ -381,7 +384,8 @@ TOOLS = {
     "brew": lambda: ["brew", "info", "--json=v2", "--installed"],
     "git": _git,
 }
-_PATHS = {"mandoc": "read", "mdfind": "list", "mdls": "list", "git": "list"}   # tools whose first argument is a path
+_PATHS = {"mdfind": "list", "mdls": "list", "git": "list"}   # tools whose first argument is a path (the checked spelling)
+_FDS = ("mandoc",)   # tools handed the checked file itself as /dev/fd/N: never reopened by name (preflight F8)
 _ENV = {"MANPAGER": "cat", "PAGER": "cat", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
         "HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ANALYTICS": "1", "LC_ALL": "C"}
 _KEEP = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "MANPATH")   # all a tool gets from the librarian's environment
@@ -393,19 +397,28 @@ def run(tool, *args, timeout):
     killed and TimeoutError raised. When the tool exits, children it left behind are killed and not waited for."""
     if tool not in TOOLS:
         raise Refused(f"not an indexer tool: {tool!r}")
-    try:
-        TOOLS[tool](*args)   # shape first: nothing is touched for a malformed call
-        if tool in _PATHS:   # the tool gets the checked file's own spelling, never the path as asked
-            args = (checked_path(args[0], _PATHS[tool]), *args[1:])
-        argv = TOOLS[tool](*args)
-    except TypeError:
-        raise Refused(f"{tool}: wrong arguments") from None
     if not isinstance(timeout, (int, float)) or timeout <= 0:
         raise Refused("timeout must be a positive number of seconds")
-    limit = min(float(timeout), float(lucy_config.get("knowledge.tool_timeout")))
-    cap = int(lucy_config.get("knowledge.tool_output_kb"))*1024
-    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            start_new_session=True, env={**{k: v for k, v in os.environ.items() if k in _KEEP}, **_ENV})
+    fds = []
+    try:
+        try:
+            TOOLS[tool](*args)   # shape first: nothing is touched for a malformed call
+            if tool in _FDS:     # the checked file itself, open: a path swapped after the check cannot redirect it
+                fds.append(_handoff(args[0]))
+                args = (f"/dev/fd/{fds[0]}", *args[1:])
+            elif tool in _PATHS:   # the tool gets the checked file's own spelling, never the path as asked
+                args = (checked_path(args[0], _PATHS[tool]), *args[1:])
+            argv = TOOLS[tool](*args)
+        except TypeError:
+            raise Refused(f"{tool}: wrong arguments") from None
+        limit = min(float(timeout), float(lucy_config.get("knowledge.tool_timeout")))
+        cap = int(lucy_config.get("knowledge.tool_output_kb"))*1024
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                start_new_session=True, pass_fds=tuple(fds),
+                                env={**{k: v for k, v in os.environ.items() if k in _KEEP}, **_ENV})
+    finally:
+        for fd in fds:   # the child holds its own copy
+            os.close(fd)
     out, deadline, timed_out = bytearray(), time.monotonic()+limit, False
     try:
         fd = proc.stdout.fileno()
@@ -435,6 +448,43 @@ def run(tool, *args, timeout):
     if timed_out:
         raise TimeoutError(f"{tool} took longer than {limit:g}s")
     return out.decode("utf-8", errors="replace")
+
+
+def _handoff(path):
+    """An open descriptor on the checked file for a tool to read as /dev/fd/N (the caller closes it). A gzipped file
+    (man pages often are) is unpacked here into an unlinked temporary file, refused past knowledge.max_file_kb."""
+    why, fd, _ = _vet(path, "read", None)
+    if why:
+        raise Refused(f"{os.fspath(path)}: {why}")
+    try:
+        if os.pread(fd, 2, 0) != b"\x1f\x8b":
+            return fd
+        cap, packed = _cap(), bytearray()
+        while len(packed) < cap:
+            chunk = os.read(fd, min(1 << 20, cap-len(packed)))
+            if not chunk:
+                break
+            packed += chunk
+        unzip = zlib.decompressobj(wbits=31)
+        try:
+            data = unzip.decompress(bytes(packed), cap+1)
+        except zlib.error:
+            raise Refused(f"{os.fspath(path)}: not a gzip file") from None
+        if len(data) > cap or unzip.unconsumed_tail:
+            raise Refused(f"{os.fspath(path)}: too big")
+        with tempfile.TemporaryFile() as tmp:   # unlinked: nothing else can open it by name
+            tmp.write(data)
+            tmp.flush()
+            out = os.dup(tmp.fileno())
+        os.lseek(out, 0, os.SEEK_SET)
+        os.close(fd)
+        return out
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
 
 
 # Masking -------------------------------------------------------------------------------------------------------------

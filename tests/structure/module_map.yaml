@@ -26,6 +26,12 @@ lucy_guard.py: src/lucytop/knowledge/guard.py      # new in plan 29 Task 3: the 
 lucy_embed.py: src/lucytop/knowledge/embed.py      # new in plan 29 Task 1: the MiniLM embedder over pinned local model files
 lucy_library.py: src/lucytop/knowledge/library.py  # new in plan 29 Task 2: knowledge.sqlite3 (docs, chunks, vectors, FTS, file map, budget)
 lucy_engine.py: src/lucytop/knowledge/engine.py    # new in plan 29 Task 2: the numpy vector engine (exact cosine top-k, atomic snapshot)
+lucy_indexers.py: src/lucytop/knowledge/indexers/__init__.py  # new in plan 29 Task 4: the indexer registry and run() (embeds outside write transactions)
+lucy_index_base.py: src/lucytop/knowledge/indexers/base.py  # new in plan 29 Task 4: bounded guarded walks, source versions, chunking
+lucy_index_manuals.py: src/lucytop/knowledge/indexers/manuals.py  # new in plan 29 Task 4: man pages, Help Books, doc folders, Homebrew
+lucy_index_apps.py: src/lucytop/knowledge/indexers/apps.py  # new in plan 29 Task 4: one doc per app bundle from Info.plist
+lucy_index_settings.py: src/lucytop/knowledge/indexers/settings.py  # new in plan 29 Task 4: preference plists and config files, masked
+lucy_index_lucytop_docs.py: src/lucytop/knowledge/indexers/lucytop_docs.py  # new in plan 29 Task 4: LucyTop's runbook, prompts and design docs
 # collector jobs
 lucy_metrics.py: src/lucytop/jobs/metrics.py
 lucy_storage.py: src/lucytop/jobs/storage.py

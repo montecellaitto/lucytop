@@ -224,6 +224,13 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   evict_batch: 500            # chunks evicted per short write transaction
   pass_seconds: 5             # most seconds one eviction pass may run (the rest waits for the next pass)
   busy_timeout_ms: 5000       # milliseconds a knowledge.sqlite3 connection waits for a lock before failing
+  walk_batch: 2000            # folder entries an indexer's walk looks at between checks of its stop flag
+  chunk_tokens: 256           # about this many tokens per chunk (a word or 4 characters each); man pages are also cut at each section
+  app_dirs: ["/Applications", "~/Applications"]   # where the apps indexer looks for .app bundles (and one folder below); their Help Books are read by manuals
+  doc_dirs: ["/usr/share/doc"]                    # documentation folders the manuals indexer reads (Homebrew's <prefix>/share/doc is added when brew is on PATH)
+  settings_dirs: ["~/Library/Preferences", "/Library/Preferences", "~/.config"]   # folders whose preference plists and config files the settings indexer reads (masked; the never-read list applies)
+  settings_files: ["~/.zshrc", "~/.zprofile", "~/.bashrc", "~/.bash_profile", "~/.gitconfig", "~/.tmux.conf"]   # single config files the settings indexer reads (masked)
+  lucytop_docs: ["config/lucy_runbook.md", "config/README.md", "config/prompts/*.md", "docs/*.md", "docs/design/*.md"]   # LucyTop's own docs indexed, globs relative to the checkout
   models:                     # repo-only (denied in code): the embedding model files and the sha256 each must match; downloaded only by the installer after a yes, into <data folder>/models/<name>/; an empty pin = never downloaded (keyword-only)
     minilm: {url_model: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/onnx/model.onnx", url_tokenizer: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/tokenizer.json", sha256_model: "", sha256_tokenizer: ""}
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)

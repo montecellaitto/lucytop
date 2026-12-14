@@ -1027,5 +1027,53 @@
   "MIN_NORM",
   "NumpyEngine",
   "unit_rows"
+ ],
+ "lucy_indexers.py": [
+  "Indexer",
+  "Pass",
+  "REGISTRY",
+  "SKIPPED",
+  "run"
+ ],
+ "lucy_index_base.py": [
+  "chunk",
+  "chunk_markdown",
+  "folders",
+  "pack",
+  "paragraphs",
+  "setting",
+  "stat",
+  "stopper",
+  "tokens",
+  "version",
+  "walk"
+ ],
+ "lucy_index_manuals.py": [
+  "DOC_SUFFIXES",
+  "ENGLISH",
+  "MAN_DIR",
+  "Manuals",
+  "PACKAGE",
+  "PAGE",
+  "SECTION",
+  "brew_prefix",
+  "html_text",
+  "man_roots",
+  "sections"
+ ],
+ "lucy_index_apps.py": [
+  "Apps",
+  "bundles",
+  "info"
+ ],
+ "lucy_index_settings.py": [
+  "DEPTH",
+  "Settings",
+  "flatten"
+ ],
+ "lucy_index_lucytop_docs.py": [
+  "LucytopDocs",
+  "TITLE",
+  "checkout"
  ]
 }

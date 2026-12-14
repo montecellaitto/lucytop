@@ -105,6 +105,13 @@
 "lucytop.yaml:knowledge.evict_batch": {"type": "int", "min": 1, "max": 100000, "desc": "Chunks evicted from knowledge.sqlite3 per short write transaction", "apply": "live"}
 "lucytop.yaml:knowledge.pass_seconds": {"type": "int", "min": 1, "max": 600, "desc": "Most seconds one knowledge.sqlite3 eviction pass may run", "apply": "live"}
 "lucytop.yaml:knowledge.busy_timeout_ms": {"type": "int", "min": 100, "max": 60000, "desc": "Milliseconds a knowledge.sqlite3 connection waits for a lock before failing", "apply": "restart"}
+"lucytop.yaml:knowledge.walk_batch": {"type": "int", "min": 10, "max": 1000000, "desc": "Folder entries a knowledge indexer's walk looks at between checks of its stop flag", "apply": "live"}
+"lucytop.yaml:knowledge.chunk_tokens": {"type": "int", "min": 32, "max": 2048, "desc": "About this many tokens per knowledge chunk (a word or 4 characters each); man pages are also cut at each section", "apply": "live"}
+"lucytop.yaml:knowledge.app_dirs": {"type": "strlist", "max_length": 50, "desc": "Folders the apps indexer looks in for .app bundles (and one folder below); their Help Books are read by the manuals indexer", "apply": "live"}
+"lucytop.yaml:knowledge.doc_dirs": {"type": "strlist", "max_length": 50, "desc": "Documentation folders the manuals indexer reads (Homebrew's share/doc is added when brew is on PATH)", "apply": "live"}
+"lucytop.yaml:knowledge.settings_dirs": {"type": "strlist", "max_length": 50, "desc": "Folders whose preference plists and config files the settings indexer reads (masked; the never-read list in code applies)", "apply": "live"}
+"lucytop.yaml:knowledge.settings_files": {"type": "strlist", "max_length": 100, "desc": "Single config files the settings indexer reads (masked; the never-read list in code applies)", "apply": "live"}
+"lucytop.yaml:knowledge.lucytop_docs": {"type": "strlist", "max_length": 50, "desc": "LucyTop's own docs the lucytop indexer reads: globs relative to the checkout", "apply": "live"}
 "lucytop.yaml:ui.order": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "length": 7, "desc": "Order of the seven dashboard panels (each index 0-6 once)", "apply": "restart"}
 "lucytop.yaml:ui.rail": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "max_length": 7, "desc": "Panel indexes shown in the rail", "apply": "restart"}
 "lucytop.yaml:ui.center": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "max_length": 7, "desc": "Panel indexes shown in the center", "apply": "restart"}
