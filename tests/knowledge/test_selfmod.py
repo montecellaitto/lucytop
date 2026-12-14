@@ -619,7 +619,7 @@ def test_tune_paces_per_class_and_per_day(settings, name):
 def test_tune_freeze_blocks_and_revert_restores_exactly(settings, monkeypatch, when):
     import lucytop.knowledge.trial as lucy_trial
     settings(**{"selfmod.max_step": 0.5})
-    window, real = winning(TUNED, 85, 6*3600), lucy_trial.replay
+    window, real = winning(TUNED, 85, 2*3600), lucy_trial.replay
     if when == "before":
         lucy_selfmod.freeze()
     else:   # frozen while the replay runs: the trial is discarded
@@ -649,7 +649,7 @@ def test_tune_freeze_blocks_and_revert_restores_exactly(settings, monkeypatch, w
 def test_tune_rolls_back_on_regression(settings, drop, corrections, want):
     settings(**{"selfmod.max_step": 0.5})
     t0, before = __import__("time").time(), overrides()
-    assert lucy_selfmod.tune(TUNED, now=t0, window=winning(TUNED, 85, 6*3600), signals=reading())[0] == "applied"
+    assert lucy_selfmod.tune(TUNED, now=t0, window=winning(TUNED, 85, 2*3600), signals=reading())[0] == "applied"
     if drop == "owner":
         lucy_settings.set_value(f"lucytop.yaml:{TUNED}", 70)
     value = None if drop is None else 0.4-(0.1 if drop == "owner" else drop)
@@ -671,7 +671,7 @@ def test_tune_rolls_back_on_regression(settings, drop, corrections, want):
             outcomes = [json.loads(p)["outcome"] for (p,) in db.execute(
                 "SELECT payload FROM events WHERE topic='selfmod.explained' ORDER BY id")]
         assert outcomes[-1] == "rolled_back"
-        assert lucy_selfmod.tune(TUNED, now=t0+2*DAY, window=winning(TUNED, 85, 6*3600), signals=reading())[0] == "skipped"
+        assert lucy_selfmod.tune(TUNED, now=t0+2*DAY, window=winning(TUNED, 85, 2*3600), signals=reading())[0] == "skipped"
         assert lucy_selfmod.read(TUNED) == 30   # never retried within its class's days
     else:
         assert lucy_selfmod.read(TUNED) == 85

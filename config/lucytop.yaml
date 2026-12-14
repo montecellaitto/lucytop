@@ -818,7 +818,7 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
     journal_batch: 20         # explanations one Stacks write appends to journals/librarian.md at most (the rest wait for the next dream step)
 trial:                        # trials (knowledge/trial.py); owner-only, never self-tuned (outside selfmod's TUNABLE_ROOTS)
   replay:                     # the offline paired replay for a number (plan 46 T2): a logged window replayed with the base and the candidate value, scored per item; no model, nothing live changes
-    min_margin: 0.01          # the candidate's mean paired gain on the tunable's signal must be at least this to win
+    min_margin: 0.04          # = selfmod.margin (design 23); the candidate's mean paired gain on the tunable's signal must be at least this to win
     min_pairs: 30             # items scored under both values before a win is possible
     max_rows: 5000            # window rows one replay reads at most (the first ones)
     max_seconds: 2.0          # wall time one replay may take; past it there is no win
