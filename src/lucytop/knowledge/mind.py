@@ -1499,12 +1499,14 @@ class Loop(threading.Thread):
                 print(f"mind self-tuning kick: {why}", file=sys.stderr, flush=True)
 
     def _day(self):
-        """Plan 46: today's signal values kept once a day (signals.record; the baseline self-tuning compares with)."""
+        """Plan 46: today's signal values kept once a day (signals.record; the baseline self-tuning compares with), and
+        a flagged read-only measure explained in the librarian's stream (signals.explain, T4e)."""
         import lucytop.knowledge.signals as lucy_signals
         lucy_signals.ensure(self.mind.db)
         if not self.mind.db.execute("SELECT 1 FROM signal_days WHERE day=? LIMIT 1", (lucy_signals._day(time.time()),)).fetchone():
-            lucy_signals.record(self.mind.db, state=self.mind.state())
+            values = lucy_signals.record(self.mind.db, state=self.mind.state())
             self._sampled()
+            lucy_signals.explain(self.mind.state(), self.mind.db, values)   # plan 46 T4e: a flagged measure, said once
 
     def _upkeep(self):
         self._step("signals", self._day)

@@ -1036,7 +1036,7 @@ signals:                      # how well the mind works (knowledge/signals.py, p
   min_samples: 20             # samples a signal (or the need-curve fit) needs; fewer: "not enough data yet", never a division by zero
   keep_days: 90               # days of daily signal values kept in mind.sqlite3
   at_least: {anticipation_hit: 0.3, working_set_hit: 0.5, singleton_share: 0.3, recall_usefulness: 0.3, gist_adoption: 0.5}
-  at_most: {near_duplicate_share: 0.05, singleton_share: 0.7, recall_p95_ms: 250, tick_p95_ms: 100, resurrection: 0.02, hypothesis_calibration: 0.1, established_contradictions: 0.05, false_skips: 0.05, focus_flicker: 1}
+  at_most: {near_duplicate_share: 0.05, singleton_share: 0.7, recall_p95_ms: 250, tick_p95_ms: 100, resurrection: 0.02, hypothesis_calibration: 0.1, established_contradictions: 0.05, false_skips: 0.05, focus_flicker: 1, agreement_rate: 0.9, confidence_calibration: 0.1}
   resurrection_days: 30       # archived memories last used this many days before the window are watched for coming back
   resurrection_similar: 0.85  # cosine at which a new memory counts as the archived one re-created
   adoption_days: 30           # a gist memory is adopted when recalled and used within this many days of its creation
@@ -1045,6 +1045,8 @@ signals:                      # how well the mind works (knowledge/signals.py, p
   calibration_rows: 500       # newest resolved hypotheses the calibration reads
   focus_topics: [mind.focus]  # bus topics of a voice's focus changes ({voice, focus}) the flicker counts
   skip_sample: 20             # novelty-gate skips in the owner's weekly false-skip audit
+  agreement_threads: 20       # plan 46 T4e (33 §14.11 #2): newest ended owner threads the agreement rate reads; flagged over at_most.agreement_rate 0.9
+  confidence_levels: {low: 0.25, medium: 0.65, high: 0.9}   # plan 46 T4e (33 §14.11 #3): a confidence line's level as a number for the calibration (low is under mind.confidence.low_below 0.5); a number is used as said
   need_curve:                 # one row per recalled top item of a voice: age, uses, spacing, used
     top: 3                    # recalled items logged per recall
     used_window_seconds: 1800 # a use this long after a recall marks its row used; newer rows are not settled yet
