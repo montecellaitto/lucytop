@@ -204,7 +204,7 @@ def test_stop_refuses_foreign_pid(fake, db, monkeypatch, live_proc):
     with pytest.raises(ValueError, match="no pid known"):
         model_actions.heavy("stop", "ollama", None, "lucy")
     # a pid known from discovery but not started through LucyTop: a command handed to the owner, never a kill here
-    monkeypatch.setattr(jobs, "listening", lambda db=None: [("ollama", 4321, fake.port)])
+    monkeypatch.setattr(jobs, "sockets", lambda: [("ollama", 4321, "127.0.0.1", fake.port)])   # loopback-bound (seam 4 I1)
     a = actions.get(db, model_actions.heavy("stop", "ollama", None, "lucy"))
     assert a.kind == "command" and a.payload["command"] == "kill -TERM 4321" and a.risk == "deletes"
     # proven started: a model action; the live argv[0] check right before the kill refuses a foreign process

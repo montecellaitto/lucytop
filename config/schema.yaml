@@ -200,7 +200,7 @@
 "lucytop.yaml:models.max_ctx": {"type": "int", "min": 512, "max": 1048576, "desc": "Largest context size (num_ctx) a model load may ask for", "apply": "live"}
 "lucytop.yaml:models.discover_seconds": {"type": "float", "min": 0.5, "max": 120, "desc": "Most seconds one model-server discovery waits for all its probes together", "apply": "live"}
 "lucytop.yaml:models.extra_ports": {"type": "list", "item_min": 1, "item_max": 65535, "unique": true, "max_length": 50, "desc": "Loopback ports also probed for a model server, besides the registry bases", "apply": "live"}
-"lucytop.yaml:models.process_names": {"type": "strlist", "max_length": 50, "desc": "Listening processes whose name contains one of these are probed for a model server", "apply": "live"}
+"lucytop.yaml:models.process_names": {"type": "strlist", "max_length": 50, "desc": "Listening processes (loopback included) whose name has one of these at a word start are probed for a model server", "apply": "live"}
 "lucytop.yaml:models.free_mb_min": {"type": "int", "min": 0, "max": 1048576, "desc": "Free-memory threshold (MB, free + inactive): a model load that would leave less asks the owner first", "apply": "live"}
 "lucytop.yaml:models.defaults": {"type": "strmap", "max_length": 200, "desc": "Saved load options per model, \"<server> · <model>\": \"num_ctx=8192 keep_alive=30m num_gpu=99\"", "apply": "live"}
 "lucytop.yaml:tasks.enabled": {"type": "bool", "desc": "Run the task runner beside the collector", "apply": "restart"}

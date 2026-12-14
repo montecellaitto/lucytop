@@ -3,15 +3,19 @@
 Models·GPU section (design 28 §2.2 #4): read from the store's latest readings, never probed by a reader.
 
 Discovery probes, never assumes: the HTTP bases of config/data/llm_providers.yaml, models.extra_ports on loopback, and
-the listening ports of processes whose name matches models.process_names in the stored connections reading. Each
+the listening TCP sockets read now (one bounded lsof, loopback 127.0.0.1/::1 included): a registry or extra port gains
+its listener's pid, and a process whose name matches models.process_names is probed on its own port. Each
 candidate is identified from its replies (servers.identify) on its own thread, every request bounded by
 models.probe_timeout and all of them together by models.discover_seconds. A server that does not answer is a "down"
 row, never a job error."""
 import re
+import shutil
+import subprocess
 from concurrent.futures import ThreadPoolExecutor, wait
 from urllib.parse import urlsplit
 
 import lucytop.core.config as lucy_config
+import lucytop.jobs.metrics as lucy_metrics
 import lucytop.models.servers as servers
 import lucytop.plane.store as lucy_store
 
@@ -35,29 +39,54 @@ def _local(base):
     return (urlsplit(base).hostname or "") in ("127.0.0.1", "localhost", "::1")
 
 
-def listening(db=None):
-    """[(command, pid, port)] of listening processes matching models.process_names (case-insensitive substrings), from
-    the stored connections reading (its Listening records)."""
-    names = [str(n).casefold() for n in lucy_config.get("models.process_names") or [] if str(n).strip()]
-    if not names:
+LSOF_SECONDS = 3   # bound on the one listening-sockets read per discovery (as actions._listens)
+WILDCARD = ("*", "0.0.0.0", "::", "[::]", "[*]", "")
+
+
+def _host(host):
+    """The host to probe for a socket bound to host: loopback for a wildcard or 127.x, [::1] for an IPv6-loopback-only
+    socket, else the one address it is bound to."""
+    host = host.split("%", 1)[0]
+    if host in WILDCARD or host.startswith("127.") or host == "localhost":
+        return "127.0.0.1"
+    bare = host.strip("[]")
+    return f"[{bare}]" if ":" in bare else bare
+
+
+def sockets():
+    """[(command, pid, host, port)] of every listening TCP socket, loopback (127.0.0.1, ::1) included: one lsof read
+    (ss where there is no lsof) bounded by LSOF_SECONDS; [] when neither answers in time (discovery loses only this
+    source). The connections job's Listening rows leave loopback out, so they cannot serve here."""
+    import lucytop.jobs.connections as lucy_connections
+    try:
+        if shutil.which("lsof"):
+            records = lucy_connections.lsof_records(
+                lucy_metrics.command("lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn", timeout=LSOF_SECONDS))
+        elif shutil.which("ss"):
+            records = lucy_connections.ss_records(lucy_metrics.command("ss", "-Htnp", "state", "listening",
+                                                                       timeout=LSOF_SECONDS))
+        else:
+            return []
+    except (RuntimeError, OSError, subprocess.SubprocessError):
         return []
-    def read(db):
-        got = lucy_store.read(db, lucy_store.local_host(), ["connections"]).get("connections")
-        return list(getattr(got.rows, "records", None) or []) if got else []
-    if db is None:
-        with lucy_store.connect() as db:
-            records = read(db)
-    else:
-        records = read(db)
     out = []
-    for r in records:
-        if not isinstance(r, (list, tuple)) or len(r) < 4 or r[0] != "Listening":
-            continue
-        m = PROCESS.match(str(r[1]))
-        if m is None or not any(n in m[1].casefold() for n in names):
-            continue
-        out += [(m[1], int(m[2]), int(p)) for p in PORT.findall(str(r[3]))]
+    for pid, cmd, name in records:
+        host, _, port = str(name).rpartition(":")
+        if port.isdigit() and pid:
+            out.append((str(cmd), int(pid), _host(host), int(port)))
     return out
+
+
+def _named(cmd, names):
+    """A process name matches a models.process_names entry at the start of a word (so lms never matches helms)."""
+    return any(re.search(r"(?:^|[^a-z0-9])"+re.escape(n), cmd.casefold()) for n in names)
+
+
+def listening(db=None):
+    """[(command, pid, port, host)] of listening processes matching models.process_names, loopback sockets included
+    (sockets()); db is unused and kept for callers."""
+    names = [str(n).casefold() for n in lucy_config.get("models.process_names") or [] if str(n).strip()]
+    return [(cmd, pid, port, host) for cmd, pid, host, port in sockets() if names and _named(cmd, names)]
 
 
 def candidates(db=None):
@@ -76,12 +105,17 @@ def candidates(db=None):
     for p in lucy_config.get("models.extra_ports") or []:
         add({"id": f"port-{int(p)}", "api": None, "base": f"http://127.0.0.1:{int(p)}"})
     try:
-        found = listening(db)
-    except Exception:   # an unreadable store loses only this source
+        found = sockets()
+    except Exception:   # an unreadable socket list loses only this source
         found = []
-    for cmd, pid, port in found:
-        slug = re.sub(r"[^a-z0-9]+", "-", cmd.casefold()).strip("-") or "server"
-        add({"id": f"{slug}-{port}", "api": None, "base": f"http://127.0.0.1:{port}"}).setdefault("pid", pid)
+    names = [str(n).casefold() for n in lucy_config.get("models.process_names") or [] if str(n).strip()]
+    for cmd, pid, host, port in found:   # a known port (registry, extra) gains its listener's pid, whatever its name
+        if port in ports:
+            ports[port].setdefault("pid", pid)
+    for cmd, pid, host, port in found:
+        if port not in ports and names and _named(cmd, names):
+            slug = re.sub(r"[^a-z0-9]+", "-", cmd.casefold()).strip("-") or "server"
+            add({"id": f"{slug}-{port}", "api": None, "base": f"http://{host}:{port}"}).setdefault("pid", pid)
     return out
 
 

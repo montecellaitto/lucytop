@@ -227,7 +227,8 @@ start and on every resize, so this should be rare.
 1. `models()`: the model servers (up or down, kind, what each can do), their models (size, quantisation, context,
    loaded, memory, device) and free memory (free + inactive) against the load threshold, from the store. Shell:
    `python3 lucytop.py --models status|list`. Servers are discovered (registry bases, `models.extra_ports`, listening
-   processes named in `models.process_names`); nothing is assumed running.
+   sockets read with lsof, loopback included: a registry port gains its pid, and processes named in
+   `models.process_names` are probed on their ports); nothing is assumed running.
 2. `model_load(server, model, options)` loads now (options `num_ctx`, `num_gpu`, `keep_alive`; saved defaults in
    `models.defaults` apply first). If the model's size is unknown or the load would leave less than `models.free_mb_min`
    free, it files a ⬇ decision instead and says so: tell the commander. `model_unload(server, model)` frees it. Both
