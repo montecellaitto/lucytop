@@ -39,6 +39,7 @@ NARRATIVES = "config/data/narratives.yaml"
 
 # Safety bounds (not tunables): a narrator never returns more than this, however large the result it reads.
 MAX_RECORDS, MAX_STATEMENTS, MAX_DEPTH = 1000, 1000, 8
+MAX_WORK = MAX_STATEMENTS*4   # template visits per narrate call (array items expanded, statements tried)
 MAX_TERM, MAX_TEXT, MAX_ROLES, MAX_FIELDS = 200, 1000, 16, 40
 
 _ROLE_FIELDS = (("of", "of"), ("for", "for_"), ("from", "from_"), ("in", "in_"))
@@ -392,9 +393,10 @@ def _identifier(text):
     return re.sub(r"\W+", "_", (text or "").casefold()).strip("_") or None
 
 
-def _expand(template, record, env, depth, out):
-    if len(out) >= MAX_STATEMENTS:
+def _expand(template, record, env, depth, out, work):
+    if len(out) >= MAX_STATEMENTS or work[0] <= 0:
         return
+    work[0] -= 1
     terms = [template.subj, template.rel, template.obj, template.of, template.for_, template.from_, template.in_,
              template.when, *template.extra.values()]
     paths = [p for t in terms if t for p in _PLACEHOLDER.findall(t)]
@@ -405,8 +407,8 @@ def _expand(template, record, env, depth, out):
         items = _resolve(prefix[:-2], record, env)
         items = [] if items is None else items if isinstance(items, (list, tuple)) else [items]
         for item in itertools.islice(items, MAX_STATEMENTS):
-            _expand(template, record, {**env, prefix: item}, depth+1, out)
-            if len(out) >= MAX_STATEMENTS:
+            _expand(template, record, {**env, prefix: item}, depth+1, out, work)
+            if len(out) >= MAX_STATEMENTS or work[0] <= 0:
                 return
         return
     subj, rel = _fill(template.subj, record, env, True), _fill(template.rel, record, env, False)
@@ -503,14 +505,14 @@ def narrate_records(records, mapping):
     if isinstance(mapping, Mapping) and mapping.get("graph"):
         return _graph(records, mapping["graph"], mapping.get("from"))
     parsed = [parse(t) for t in templates(mapping)]
-    out = []
+    out, work = [], [MAX_WORK]   # one budget for the whole call; past it, records read as plain sentences
     for record in records:
         if len(out) >= MAX_STATEMENTS:
             break
         before = len(out)
         for template in parsed:
             if template.formal():
-                _expand(template, record, {}, 0, out)
+                _expand(template, record, {}, 0, out, work)
             else:   # a prose template: its paths filled into the text only
                 text = _fill(template.text, record, {}, False) if isinstance(record, Mapping) else None
                 if text:

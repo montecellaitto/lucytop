@@ -2,6 +2,7 @@
 (optional), the compact notation, match, may_act, and the narrators over records and rows. Pure code: no model, no
 network, no store; the only file read is the repo's config/data/narratives.yaml."""
 import sqlite3
+import time
 
 import pytest
 
@@ -233,7 +234,14 @@ def test_narrate_rows_mapping_roles():
     # Row changes read as their kind of change, with before and after kept as roles.
     st, = g.narrate_rows([{"at": 1.0, "job": "power", "kind": "changed", "label": "Battery", "before": "80%",
                            "after": "85%"}], g.narratives("changes"), context={"host": "local"})
-    assert (st.subj, st.rel, st.of, st.extra) == ("Battery", "changed", "power", {"before": "80%", "after": "85%"})
+    assert (st.subj, st.rel, st.of, st.extra) == \
+        ("Battery", "changed", "power", {"value_before": "80%", "value_after": "85%"})
+    # The values are roles, not the clauses `before`/`after`: they narrate as values and none parses as a clause.
+    assert not set(st.extra) & set(g.CLAUSES)
+    assert st.text == "Battery of power changed in local at 1.0, value before 80%, value after 85% (fact, from collector)."
+    for name, entry in g.narratives().items():
+        for template in g.templates(entry):
+            assert not set(g.parse(template).extra) & set(g.CLAUSES), (name, template)
     # The docker job's records (latest.extra) name containers.
     st, = g.narrate_rows([{"id": "abc", "name": "db", "image": "postgres:16", "state": "running", "health": "healthy",
                            "status": "Up 2 hours", "ports": ""}], g.narratives("collector.docker.records"),
@@ -311,6 +319,13 @@ def test_narrated_text_is_masked_and_bounded():
     assert len(wide) <= g.MAX_STATEMENTS
     st, = g.narrate([{"v": "z" * 10_000}], "x has ${v}")
     assert len(st.obj) <= g.MAX_TERM and len(st.text) <= g.MAX_TEXT
+    # Nested arrays whose leaf is missing do no unbounded work: a fixed budget of visits, then a clean stop.
+    leaves = [{"x": i} for i in range(1000)]          # shared lists: 1000 x 1000 x 1000 paths, little memory
+    middle = [{"c": leaves}] * 1000
+    nested = {"a": [{"b": middle}] * 1000}
+    started = time.monotonic()
+    got = g.narrate([nested], "${a[].b[].c[].missing} is_a leaf")
+    assert time.monotonic() - started < 0.2 and not any(s.formal() for s in got) and len(got) <= 1
     deep = node = {}
     for _ in range(g.MAX_DEPTH * 2):
         node["a"] = {}

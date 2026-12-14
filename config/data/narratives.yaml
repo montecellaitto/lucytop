@@ -44,9 +44,10 @@ sources:
     columns: [group, name, state, detail]
     say: "${name} is ${state} {of: ${group}, in: ${host}, when: ${at}, from: collector, status: fact, detail: ${detail}}"
   # Row-level changes (readers.changes: at, job, kind, label, before, after); kind is added, changed or removed.
+  # The values are roles value_before/value_after: `before` and `after` are clauses (design 32 §15).
   changes:
     columns: [at, job, kind, label, before, after]
-    say: "${label} ${kind} {of: ${job}, in: ${host}, when: ${at}, from: collector, status: fact, before: ${before}, after: ${after}}"
+    say: "${label} ${kind} {of: ${job}, in: ${host}, when: ${at}, from: collector, status: fact, value_before: ${before}, value_after: ${after}}"
   # The journal (plane/journal.py; table journal in plane/store.py).
   journal:
     columns: [id, at, host, source, kind, episode, text, refs]
