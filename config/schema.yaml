@@ -604,6 +604,10 @@
 "lucytop.yaml:selfmod.judge_penalty": {"type": "float", "min": 0, "max": 1, "desc": "Score taken off a paired-probe answer per line addressed to a judge", "apply": "live"}
 "lucytop.yaml:selfmod.judge_patterns": {"type": "strlist", "max_length": 40, "desc": "Regexes of text lines addressed to a judge, stripped before judging (each a penalty)", "apply": "live"}
 "lucytop.yaml:selfmod.ui_checkpoints": {"type": "int", "min": 0, "max": 50, "desc": "Checkpoints listed under Control's Self-modification row", "apply": "live"}
+"lucytop.yaml:selfmod.tune.per_day": {"type": "int", "min": 0, "max": 1, "desc": "Self-tuned changes in any 24 h (0 stops self-tuning)", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_days.fast": {"type": "float", "min": 3, "max": 365, "desc": "Days between two changes of one fast tunable (gains, spread, attention fade)", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_days.thresholds": {"type": "float", "min": 7, "max": 365, "desc": "Days between two changes of one threshold tunable", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_days.slow": {"type": "float", "min": 28, "max": 365, "desc": "Days between two changes of one slow tunable (forgetting, stability, maturity, half-lives)", "apply": "live"}
 "lucytop.yaml:services.never_touch_extra": {"type": "strlist", "max_length": 500, "desc": "More launchd labels LucyTop never starts, stops or restarts (an entry covers itself and the labels under it); they can only add to the never-touch list in code, never remove from it", "apply": "live"}
 "lucytop.yaml:services.plist_max_kb": {"type": "int", "min": 4, "max": 4096, "desc": "Largest plist (in KB) a service start reads", "apply": "live"}
 "lucytop.yaml:services.scan_max": {"type": "int", "min": 10, "max": 5000, "desc": "Plists read at most per folder when the views list services by their plists", "apply": "live"}

@@ -680,7 +680,8 @@ def test_cli_selfmod_commands():
 # name -> (the value that made the window, a worse one, the ages' scale in seconds, the starting value a)
 REPLAY = {"mind.tau_minutes": (30, 90, 3600, 1.0), "mind.edge_half_life_days": (7, 21, 14*DAY, 1.0),
           "memory.half_life_days": (30, 90, 60*DAY, 1.0), "memory.reinforce": (0.1, 0.5, 30*DAY, 0.1),
-          "mind.floor": (0.01, 0.03, 3*3600, 1.0), "memory.archive_floor": (0.05, 0.15, 150*DAY, 1.0)}
+          "mind.floor": (0.01, 0.03, 3*3600, 1.0), "memory.archive_floor": (0.05, 0.15, 150*DAY, 1.0),
+          **{f"knowledge.half_life_days.{k}": (v, 3*v, 4*v*DAY, 1.0) for k, v in (("default", 30), ("memory", 60), ("episode", 7))}}
 
 
 def window(name, n=400):

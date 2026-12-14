@@ -138,6 +138,19 @@ def selfmod_undecided(db, t):
     _version(db, "selfmod:memory.reinforce", t)
 
 
+def selfmod_tuned(db, t, explained=True):
+    """A self-tuned version (plan 46 T3): no decided action, only its evidence and its explanation event."""
+    db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,NULL)",
+               ("selfmod:mind.tau_minutes", "1", t, json.dumps({"op": "promote", "via": "tune", "evidence": {"rows": 40}})))
+    if explained:
+        db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (t, "selfmod.explained", "librarian",
+                   json.dumps({"selfmod": "mind.tau_minutes", "outcome": "applied", "version": 1, "text": "x"})))
+
+
+def selfmod_tuned_unexplained(db, t):
+    selfmod_tuned(db, t, explained=False)
+
+
 def settings_unexplained(db, t):
     _version(db, "settings", t)
 
@@ -171,6 +184,7 @@ def broken_library(db, t):
     (owner_edit, []), (draft_applied, []), (selfmod_decided, []), (memory_auto, []), (memory_approved, []),
     (selfmod_undecided, ["changes"]), (settings_unexplained, ["changes"]), (memory_unapproved, ["changes"]),
     (ran_undecided, ["changes"]), (froze, ["freezes"]), (broken_library, ["integrity knowledge.sqlite3"]),
+    (selfmod_tuned, []), (selfmod_tuned_unexplained, ["changes"]),
 ])
 def test_audit_pass_fail(settings, make, failing):
     settings(**{"soak.match_seconds": 120})

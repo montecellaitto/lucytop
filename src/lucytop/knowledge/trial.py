@@ -923,6 +923,9 @@ def _predict_models():
         "memory.reinforce": ("need_fit", lambda v, r: strength({**_need(r), "strength": lucy_memory._raised(r["a"], step=v)},
                                                                EPOCH+r["age"])),
         "memory.archive_floor": ("keep_fit", lambda v, r: float(strength(_need(r), EPOCH+r["age"]) >= v)),
+        # recall's recency (knowledge/recall.py _boost): halved every knowledge.half_life_days.<kind> days of age
+        **{f"knowledge.half_life_days.{kind}": ("need_fit", lambda v, r: r["a"]*math.exp(-r["age"]*math.log(2)/max(1.0, v*DAY)))
+           for kind in ("default", "memory", "episode")},
     }
 
 
@@ -937,9 +940,39 @@ def _fit(rows):
     return [-(r["p"]-r["used"])**2 for r in rows]
 
 
-# signal -> score(rows) -> [per-item score or None (skipped)], higher is better; each row carries "p" (the model's
-# prediction under one value) and "used". The controller may point these at knowledge/signals.py once both are merged.
+# scorer -> score(rows) -> [per-item score or None (skipped)], higher is better; each row carries "p" (the model's
+# prediction under one value) and "used". Which knowledge/signals.py signal judges and watches a tunable is
+# selfmod.SIGNAL (plan 46 T3); the replay scores the need-curve rows (need_window) it is fed on these.
 SIGNALS = {"need_fit": _fit, "keep_fit": _fit}
+
+
+def need_window(now=None, name=None, db=None) -> list:
+    """The need-curve log (knowledge/signals.py: one row per top-3 recalled item, its age since last use in days and
+    whether the turn used it) as replay rows {age: seconds, used, a: 1.0}, newest first, settled rows only, at most
+    trial.replay.max_rows. For knowledge.half_life_days.<kind> only refs of that kind ("<kind>:..."; default: the
+    other kinds). [] without the log. db: a mind.sqlite3 connection (else a read-only one)."""
+    import lucytop.knowledge.mind as lucy_mind
+    import lucytop.knowledge.signals as lucy_signals
+    now = time.time() if now is None else float(now)
+    own = db is None
+    db = lucy_mind.read_only() if own else db
+    try:
+        if not lucy_signals._has(db, "need_curve"):
+            return []
+        rows = db.execute("SELECT ref, age, used FROM need_curve WHERE at<=? ORDER BY id DESC LIMIT ?",
+                          (lucy_signals._settled(now), int(lucy_config.get("trial.replay.max_rows")))).fetchall()
+    finally:
+        if own and db is not None:
+            db.close()
+    kinds = ("memory", "episode")
+    kind = str(name or "").rpartition(".")[2] if str(name or "").startswith("knowledge.half_life_days.") else None
+    out = []
+    for ref, age, used in rows:
+        mine = str(ref or "").partition(":")[0]
+        if kind is not None and (mine != kind if kind in kinds else mine in kinds):
+            continue
+        out.append({"age": float(age or 0)*DAY, "used": int(bool(used)), "a": 1.0})
+    return out
 
 
 def _row(raw):
