@@ -136,17 +136,17 @@ class McpControlTests(unittest.TestCase):
     def test_dashboard_key_accepts_string_or_list(self):
         # Lucy Claude sent "4" and "Tab" as plain strings; both forms work.
         for keys in ("4", "Tab", "4 Enter", ["4", "Enter"], ["/", "docker", "Enter"], "p"):
-            with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a else "%1\n" if a[0]=="show-options" else "") as tmux:
+            with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a or "@lucy_modal" in a else "%1\n" if a[0]=="show-options" else "") as tmux:
                 self.assertTrue(lucy_mcp.dashboard_key("Home", keys).startswith("OK"), keys)
         sent=[c.args for c in tmux.call_args_list if c.args[0]=="send-keys"]
         self.assertEqual(sent, [("send-keys", "-t", "%1", "-l", "p")])
-        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a else "%1\n" if a[0]=="show-options" else "") as tmux:
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a or "@lucy_modal" in a else "%1\n" if a[0]=="show-options" else "") as tmux:
             lucy_mcp.dashboard_key("Home", "/ docker Enter")
         self.assertEqual([c.args for c in tmux.call_args_list if c.args[0]=="send-keys"],
                          [("send-keys", "-t", "%1", "-l", "/"), ("send-keys", "-t", "%1", "-l", "docker"), ("send-keys", "-t", "%1", "Enter")])
 
     def screen(self, text):
-        return lambda *a: "\n" if "@lucy_confirm" in a else {"show-options": "%2\n", "display-message": "Connections     F3\n", "capture-pane": text}.get(a[0], "")
+        return lambda *a: "\n" if "@lucy_confirm" in a or "@lucy_modal" in a else {"show-options": "%2\n", "display-message": "Connections     F3\n", "capture-pane": text}.get(a[0], "")
 
     def test_y_is_refused_while_a_confirmation_shows(self):
         question = "list\n ⚠ Force kill python (123)?  [Y yes] [N no]\n"
@@ -272,7 +272,7 @@ class McpControlTests(unittest.TestCase):
     def test_connections_reachable(self):
         """T (F3's old key) is the grid now: keys go to the grid pane (F3 zooms its Connections tile)."""
         self.assertIn("connections", lucy_mcp.SECTIONS)
-        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a else "%2\n" if a[0] == "show-options" else "") as tmux:
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a or "@lucy_modal" in a else "%2\n" if a[0] == "show-options" else "") as tmux:
             self.assertTrue(lucy_mcp.dashboard_key("T", ["A"]).startswith("OK"))
         self.assertEqual(tmux.call_args_list[0].args, ("show-options", "-qv", "-t", "main", "@lucy_T"))
         self.assertEqual(tmux.call_args_list[-1].args, ("send-keys", "-t", "%2", "-l", "A"))
@@ -762,10 +762,10 @@ def test_lucy_preview_masked_and_capped(monkeypatch):
 def test_dashboard_confirm_records_action():
     import lucytop.plane.actions as actions
     question = "list\n ⚠ Force kill python (123)?  [Y yes] [N no]\n"
-    screen = lambda *a: "\n" if "@lucy_confirm" in a else {"show-options": "%2\n", "display-message": "Connections     F3\n", "capture-pane": question}.get(a[0], "")
+    screen = lambda *a: "\n" if "@lucy_confirm" in a or "@lucy_modal" in a else {"show-options": "%2\n", "display-message": "Connections     F3\n", "capture-pane": question}.get(a[0], "")
     with mock.patch("lucytop.lucy.mcp.tmux", side_effect=screen):
         assert lucy_mcp.dashboard_confirm("T").startswith("OK")
-    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a else {"show-options": "%2\n", "display-message": "Connections     F3\n",
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a or "@lucy_modal" in a else {"show-options": "%2\n", "display-message": "Connections     F3\n",
                                                                      "capture-pane": "nothing\n"}.get(a[0], "")):
         assert lucy_mcp.dashboard_confirm("T").startswith("Error")
     with store.connect() as db:
@@ -787,13 +787,18 @@ def test_approve_shows_what_it_binds_to():
 
 
 # ---- final review C-1: @lucy_confirm, read before keys and clicks, fail closed
-def guard_tmux(option="", screen="rows\n", fail=False, calls=None, typing="", input_fail=False, owner="", owner_fail=False):
+def guard_tmux(option="", screen="rows\n", fail=False, calls=None, typing="", input_fail=False, owner="", owner_fail=False,
+               modal="", modal_fail=False):
     """tmux for the guard tests: panes %1 (Home) and %2 (console); @lucy_confirm per pane (fail: unreadable);
     @lucy_input on the console (typing: set, find or ""; input_fail: unreadable); @lucy_owner_only on the console
     (owner: "1" while an owner-only row is selected; owner_fail: unreadable)."""
     def fake(*a):
         if calls is not None:
             calls.append(a)
+        if a[0] == "show-options" and "@lucy_modal" in a:   # B12: a modal view open on Home (modal_fail: unreadable)
+            if modal_fail:
+                raise lucy_mcp.TmuxError("timed out")
+            return (modal if a[a.index("-t")+1] == "%1" else "") + "\n"
         if a[0] == "show-options" and "@lucy_owner_only" in a:
             if owner_fail:
                 raise lucy_mcp.TmuxError("timed out")
@@ -934,3 +939,18 @@ def test_value_line_on_screen_without_the_mark_is_refused():
     with mock.patch("lucytop.lucy.mcp.tmux", side_effect=blind), mock.patch("time.sleep"):
         assert lucy_mcp.dashboard_key("console", "Enter").startswith("Error")
     assert not sent_keys(calls)
+
+
+def test_a_modal_view_on_home_refuses_every_key_and_click():
+    """B12: while @lucy_modal is set on the Home pane (the classic dashboard, the Monitor, the Inspector, a zoom: a
+    voice can't read_pane them) or cannot be read, every key and click on Home is refused, F-keys and Escape too;
+    the console is not affected."""
+    for kw in ({"modal": "the classic dashboard"}, {"modal_fail": True}):
+        calls = []
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(calls=calls, **kw)), mock.patch("time.sleep"):
+            for keys in ("Down", "F6", "Escape", "t"):
+                out = lucy_mcp.dashboard_key("Home", keys)
+                assert out.startswith("Error") and ("is open on Home" in out or "could not be read" in out), (kw, keys)
+            assert lucy_mcp.dashboard_click("Home", "0,0").startswith("Error")
+            assert lucy_mcp.dashboard_key("console", "Down").startswith("OK")
+        assert [a for a in calls if a[0] == "send-keys"] == [("send-keys", "-t", "%2", "Down")]

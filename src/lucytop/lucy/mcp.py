@@ -581,6 +581,32 @@ def _owner_row(pane):
         raise Unreadable(str(exc)) from None
 
 
+MODAL_OPTION = "@lucy_modal"   # set on the Home pane while a modal view runs in it (ui/home.py): a voice cannot see it
+
+
+def _modal(pane):
+    """The modal view open in the Home pane (@lucy_modal: the classic dashboard, the Monitor, the Inspector, a zoom),
+    else ""; Unreadable when tmux fails (the guard then fails closed)."""
+    try:
+        return tmux("show-options", "-pqv", "-t", pane, MODAL_OPTION).strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Unreadable(str(exc)) from None
+
+
+def _modal_refusal(key, pane, what):
+    """An error while the Home pane runs a modal view (or the mark cannot be read), else ""."""
+    if key == "console":
+        return ""
+    try:
+        open_view = _modal(pane)
+    except Unreadable as exc:
+        return f"Error: whether a view is open on Home could not be read ({exc}); {what} refused"
+    if open_view:
+        return (f"Error: {open_view} is open on Home and read_pane can't show it: every {what} is refused until the "
+                "commander leaves it (Esc or q)")
+    return ""
+
+
 def dashboard_key(key: str, keys: list[str] | str):
     """Press keys in a viewer pane, by key: Home (the grid, F2; Rail, Logs and T are its old keys) or console (Lucy
     Control's console, F8).
@@ -597,6 +623,9 @@ def dashboard_key(key: str, keys: list[str] | str):
     try:
         items = _tokens(keys)
         pane = _viewer(key)
+        refusal = _modal_refusal(key, pane, "key")
+        if refusal:
+            return refusal
         console = key == "console"
         scope = "control" if console else "home"
         refused = lucy_keys.voice_refused_keys()
@@ -691,6 +720,9 @@ def dashboard_click(key: str, target: str, button: str = "left", occurrence: int
         return "Error: target must be visible text or x,y"
     try:
         pane = _viewer(key)
+        refusal = _modal_refusal(key, pane, "click")
+        if refusal:
+            return refusal
         try:
             question = _confirming_any(pane, settle=0)
         except Unreadable as exc:
