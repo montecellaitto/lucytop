@@ -39,11 +39,13 @@ Beta 2 is the build the owner tests and then soaks. It has to prove three things
 | Track | Contents | Plan |
 |---|---|---|
 | Speed and feel | fast scrolling, pop-out, busy indicators | fw2 |
-| Honesty fixes | the offline banner and paused retries, true AI role states, the Bus crediting the right speaker (B48, B54) | fw3a |
+| Honesty fixes (fw3a) | the offline banner and paused retries, true AI role states, the Bus crediting the right speaker (B48, B54) | fw3a |
 | New-user fixes | one key grammar, quit from Home, Lucy's input line, process keys in the footer, plain Settings labels, plain approval cards, one name per thing (B39–B46) | fw3b |
-| Stacks and Initiative | the library of pages, sets and fixed truths, git-versioned; living pages revised only when recalled and contradicted; the spaced gist rule; the seed book of LucyTop's own theory of mind; Initiative at "suggest"; people/ kept local | 42 |
+| Stacks and Initiative | the library of pages, sets and fixed truths, git-versioned; living pages revised only when recalled and contradicted; the spaced gist rule; the seed book of LucyTop's own theory of mind; concept pages with analogies and examples; every page and memory in one fused recall, re-embedded on write; weak links as references, with the librarian's similarity links; Initiative at level 2 "suggest" for both voices; people/ kept local | 42 |
 | The readable mind | "Right now Lucy is focused on"; Ideas and Concepts; three streams (Lucy, Luke, Librarian) heard by all three; a selectable detail card with confirm / wrong / ignore / ask; "Tell Lucy ›"; the clickable graph; the wrapping rules, palette and Calm / Normal / Everything dial | 44 |
 | Self-tuning, first half | the self-assessment signals and the measurement of the owner's need curve; replay trials; the widened tunable list, including the recall-recency carve-out; slow self-apply, explained in the librarian's stream, the bus and `journals/librarian.md`; surprise in the novelty gate | 46 Phase A + T10a |
+
+**Already on main** (and in the what's-new note): the soak tools (`--audit`, `--tokens`, the freeze log, the F12 contract), per-voice streams with the librarian's Bus summaries, and the test cleanup.
 
 **Not in Beta 2** (Beta 3, plan 46 Phase B): the Metacognition row, stability that grows with use, the focus core, downscaling during dreaming, and structure-mapping for analogies. Also not in Beta 2: everything on the after-beta list (§6).
 
@@ -101,6 +103,15 @@ A **3-day soak on Beta 2** (nothing merged during it, except a blocker fix). Eve
 - a security boundary **loosened** outside a planned merge;
 - a day's background spend over twice the measured normal;
 - **the Beta 2 ETA slipping by more than 3 hours.**
+
+**Seven design principles** (UX study, Dec 14; every Beta 2 screen is checked against them):
+1. **Speak, don't log.**
+2. **Always say why.**
+3. **Never hide the rest.**
+4. **Colour means who and how sure.**
+5. **Talk back anywhere.**
+6. **Quiet when broken.**
+7. **One key, one meaning.**
 
 **What's a fix and what's a new capability:** a fix makes something that already exists reachable, readable or correct. Anything else is a new capability and goes to Beta 3 or later, unless the owner places it in Beta 2.
 
