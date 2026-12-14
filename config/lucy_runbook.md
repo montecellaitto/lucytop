@@ -64,8 +64,8 @@ Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives
     (`<data folder>/config_edit/<file>`), F goes back to keys. Each save is checked as a batch (schema + locked keys): a locked change, a new key or a removed
     locked key refuses everything (red, copy kept); deleting an editable key resets it to default; lists and mappings
     are replaced whole. Locked in data/: lazy_route `careful`, connections `telemetry`, `sharing_ports`, `sensors`, `tailscale_app`.
-  - Services & Tasks: Up/Down select a row (Collector, Summary, Store, Claude Code access; past them the jobs scroll) · o on/off on Collector (off asks; shows "working…")
-    or on Claude Code access (asks `⚠ Turn on/off read-only LucyTop access for Claude Code?`) · b rebuild the summary now · p prune the store (asks `⚠ Prune history older than retention?`) · f refresh now.
+  - Services & Tasks: Up/Down select a row (Collector, Summary, Store, Claude Code access, Journal, Event bus, Install; past them the jobs scroll) · o on/off on Collector (off asks; shows "working…")
+    or on Claude Code access (asks `⚠ Turn on/off read-only LucyTop access for Claude Code?`) or Journal (asks `⚠ Stop/Start recording the journal?`; Enter on Journal or Event bus opens the timeline or the last 200 events in leaf, view-only) · b rebuild the summary now · p prune the store (asks `⚠ Prune history older than retention?`) · f refresh now.
     Summary shows the core's size against `summary.core_tokens` and the age of the last build; Store the file size and the history/changes/metrics row counts.
   - Context & Prompts: Up/Down select prompt · Enter or 1 effective · 2 base · 3 yours · 4 diff (all in leaf, read-only) · e edit ·
     r reset yours (asks) · v versions (Enter views, r restores) · PgUp/PgDn scroll. A prompt must keep the same $placeholders.
