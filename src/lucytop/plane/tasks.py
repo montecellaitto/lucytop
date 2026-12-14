@@ -449,7 +449,8 @@ _NORMS_LOCK = threading.Lock()
 
 def _norms(now):
     """{job: {label: {mean, p10, p90, hours}}} of the norm window at now (knowledge/norms.py baselines over the state
-    store). Read on a thread once per window (a day): until it is in, the last one ({} at first) answers. Never waits."""
+    store). Read on a thread once per window (a day), a failed read as {}: until it is in, the last one ({} at first)
+    answers. Never waits."""
     import lucytop.knowledge.norms as lucy_norms
     start, end, version = lucy_norms.window(now)
     with _NORMS_LOCK:
@@ -458,26 +459,28 @@ def _norms(now):
         _NORMS["busy"] = True
 
     def read():
-        jobs = None
+        jobs = {}   # a failed read is cached for the window too: no norm (no surprise from it), never retried per check
         try:
             with lucy_store.connect() as db:
                 jobs = {j: n["metrics"] for j, n in lucy_norms.baselines(db, start, end).items()}
         except Exception:
             pass
         with _NORMS_LOCK:
-            _NORMS["busy"] = False
-            if jobs is not None:
-                _NORMS.update(version=version, jobs=jobs)
+            _NORMS.update(version=version, jobs=jobs, busy=False)
     threading.Thread(target=read, name="gate-norms", daemon=True).start()
     return _NORMS["jobs"]
 
 
 def surprise_gain(base, sigma):
     """The attention gain for input of surprise sigma (0..1): base·(0.3 + 0.7·σ), Treisman's attenuation with
-    breakthrough (design 45a §3 #4); base itself when sigma is unknown (an ungated run)."""
-    if sigma is None:
+    breakthrough (design 45a §3 #4); base itself when sigma is unknown (an ungated run) or not a finite number."""
+    try:
+        sigma = float(sigma)
+    except (TypeError, ValueError):
         return float(base)
-    return float(base)*(GAIN_FLOOR+(1-GAIN_FLOOR)*min(1.0, max(0.0, float(sigma))))
+    if not math.isfinite(sigma):
+        return float(base)
+    return float(base)*(GAIN_FLOOR+(1-GAIN_FLOOR)*min(1.0, max(0.0, sigma)))
 
 
 def _gate_texts(conf, value, norms=None):

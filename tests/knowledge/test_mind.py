@@ -202,10 +202,12 @@ def test_share_injects_reduced_gain(mind, state, settings):
     with mind.db:
         for pid in (2, 3):
             mind.node(f"process:{pid}", "entity", f"worker (pid {pid})")
-    for pid, extra in ((2, {"surprise": 0.0}), (3, {})):
+    with mind.db:
+        mind.node("process:4", "entity", "worker (pid 4)")
+    for pid, extra in ((2, {"surprise": 0.0}), (3, {}), (4, {"surprise": "high"})):   # not a number: the base gain
         mind.ingest({"topic": "task.finished", "payload": {"run": "r", "name": "summ", "state": "done", "why": f"pid {pid}", **extra}})
     got = {i["id"]: i["a"] for i in mind.working_set("lucy")}
-    assert got["process:2"] == pytest.approx(0.3, abs=1e-3) and got["process:3"] == pytest.approx(1.0, abs=1e-3)
+    assert got["process:2"] == pytest.approx(0.3, abs=1e-3) and got["process:3"] == got["process:4"] == pytest.approx(1.0, abs=1e-3)
 
 
 def test_prune_keeps_the_cap(mind, settings):

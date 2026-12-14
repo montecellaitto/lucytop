@@ -222,6 +222,7 @@ def test_gate_new_line_outside_the_sample_runs(setup, db, monkeypatch):
 
 
 SAME = "listening on port 8080"
+REAL_NORMS = tasks._norms
 
 
 @pytest.mark.parametrize("inputs, states, sigma", [
@@ -248,3 +249,15 @@ def test_gate_passes_surprise(setup, db, monkeypatch, inputs, states, sigma):
                                                             "AND json_extract(payload,'$.state')='done' ORDER BY id")]
     assert told[-1] == sigma and told[0] == 1.0          # the first run: nothing like it, full surprise
     assert tasks.surprise_gain(1.0, told[-1]) == pytest.approx(0.3+0.7*told[-1])
+    if sigma == 1.0 and inputs[0] == SAME:   # a failed norm read is cached for its window: not retried per gate check
+        class Now:   # the reading thread, run at once
+            def __init__(self, target, **_):
+                self.target = target
+
+            def start(self):
+                self.target()
+        reads = []
+        monkeypatch.setattr(tasks.threading, "Thread", Now)
+        monkeypatch.setattr(tasks, "_NORMS", {"version": None, "jobs": {"old": {}}, "busy": False})
+        monkeypatch.setattr(tasks.lucy_store, "connect", lambda: reads.append(1) or (_ for _ in ()).throw(OSError("gone")))
+        assert [REAL_NORMS(r.now[0]) for _ in range(3)] == [{}, {}, {}] and len(reads) == 1
