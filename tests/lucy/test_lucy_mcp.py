@@ -272,7 +272,7 @@ class McpControlTests(unittest.TestCase):
     def test_connections_reachable(self):
         """T (F3's old key) is the grid now: keys go to the grid pane (F3 zooms its Connections tile)."""
         self.assertIn("connections", lucy_mcp.SECTIONS)
-        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=["%2\n", ""]) as tmux:
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a else "%2\n" if a[0] == "show-options" else "") as tmux:
             self.assertTrue(lucy_mcp.dashboard_key("T", ["A"]).startswith("OK"))
         self.assertEqual(tmux.call_args_list[0].args, ("show-options", "-qv", "-t", "main", "@lucy_T"))
         self.assertEqual(tmux.call_args_list[-1].args, ("send-keys", "-t", "%2", "-l", "A"))
@@ -839,8 +839,24 @@ def test_unreadable_confirm_option_fails_closed():
             out = lucy_mcp.dashboard_key("console", keys)
             assert out.startswith("Error") and "could not be read" in out, keys
         assert "could not be read" in lucy_mcp.dashboard_click("Rail", "0,0")
-        assert lucy_mcp.dashboard_key("console", "Down").startswith("OK")      # navigation still works
-    assert not [a for a in calls if a[0] == "send-keys" and a[-1] in ("y", "Enter")]
+        for keys in ("Down", "F12", "Escape"):   # an unreadable mark refuses every key, navigation included
+            assert "could not be read" in lucy_mcp.dashboard_key("console", keys), keys
+    assert not [a for a in calls if a[0] == "send-keys"]
+
+
+@pytest.mark.parametrize("view", ["console", "Home"])
+def test_marked_confirm_refuses_every_key(view):
+    """While @lucy_confirm is set (on either view) a voice can neither answer nor cancel the ⚠: F-keys, Escape, n,
+    navigation and text are all refused and nothing is sent; dashboard_confirm stays the commander's way."""
+    calls = []
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux("Pause background work?", "blank\n", calls=calls)), \
+            mock.patch("time.sleep"):
+        for keys in ("F12", "F10", "F8", "F6", "F7", "F1", "Escape", "n", "Down", "q", ["Down", "F12"]):
+            out = lucy_mcp.dashboard_key(view, keys)
+            assert out.startswith("Error") and "every key is refused" in out, (keys, out)
+    assert not [a for a in calls if a[0] == "send-keys"]
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux("", "rows\n", calls=calls)), mock.patch("time.sleep"):
+        assert lucy_mcp.dashboard_key(view, "F12").startswith("OK")           # no ⚠ marked: F-keys go through
 
 
 def test_a_verb_then_y_in_one_call_is_refused_and_q_never_sent():

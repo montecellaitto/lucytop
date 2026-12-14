@@ -472,7 +472,7 @@ TABLE_NAMES = {"Enter": "Enter", "Escape": "Esc", "Space": "Space", "Tab": "Tab"
 SEQUENCE = re.compile(r"\[<|\[\d+(;\d*)*[~A-Za-z]")
 SETTLE = 0.25   # seconds a view gets to act on the keys already sent before its state is read
 # Q quits LucyTop: never sent, not even inside a typed word. y/Y answers a confirmation and Enter opens or answers:
-# both, and clicks, are refused while a view's @lucy_confirm is set or cannot be read.
+# both, and clicks, are refused while a ⚠ shows; while a view's @lucy_confirm is set or cannot be read every key is.
 BLOCKED_KEYS = frozenset({"Q"})
 GUARDED = frozenset({"Enter", "y", "Y"})
 # A y/n question is on screen: Connections actions (stop/kill a process, Wi-Fi, VPN, Tailscale) and quit.
@@ -588,8 +588,10 @@ def dashboard_key(key: str, keys: list[str] | str):
     Tab BTab BSpace Space PageUp PageDown Home End C-v F1-F12), one character (any panel key such as 4, Z, /,
     a), or a word typed literally (after / to search). Refused: Q; raw escape sequences (clicks go through
     dashboard_click); any key bound to edit, set (= and its value line) or window in the key table: change a
-    setting with setting() (asks the commander) or propose() (a draft). While a y/n confirmation is on screen
-    in either view, y and Enter are refused: use dashboard_confirm, which asks the commander."""
+    setting with setting() (asks the commander) or propose() (a draft). While a ⚠ confirmation is marked in
+    either view (@lucy_confirm, or the mark cannot be read) every key is refused, F-keys and Escape included: a
+    voice neither answers nor cancels it; use dashboard_confirm, which asks the commander. y and Enter are also
+    refused while a y/n question shows on screen."""
     import time
     import lucytop.core.keys as lucy_keys
     try:
@@ -599,8 +601,20 @@ def dashboard_key(key: str, keys: list[str] | str):
         scope = "control" if console else "home"
         refused = lucy_keys.voice_refused_keys()
         typing = False   # the grid: after its find key in this call, words are the search text until Enter or Escape
+        views = [pane]+[p for p in _views() if p != pane]
         for i, k in enumerate(items):
             named = k in NAMED_KEYS
+            asking = [p for p in items[:i] if lucy_keys.lookup(scope, p) in lucy_keys.DESTRUCTIVE | {"toggle"}]
+            if asking:   # its ⚠ may not be marked yet: never answer or cancel it in the same call
+                return (f"Error: {asking[-1]!r} asks a ⚠ question; send it alone, read_pane({key!r}), then use "
+                        "dashboard_confirm (the commander answers)")
+            try:   # a marked ⚠ takes no key from a voice at all: any key (F-keys, Escape) would answer or cancel it
+                question = next((q for q in map(_marked, views) if q), "")
+            except Unreadable as exc:
+                return f"Error: whether a confirmation is open could not be read ({exc}); {k} refused"
+            if question:
+                return (f"Error: a confirmation is open ({question}): every key is refused, a voice neither answers nor "
+                        "cancels it. Use dashboard_confirm (the commander answers)")
             if named and TABLE_NAMES.get(k) in refused:
                 return f"Error: {k} is bound to {lucy_keys.lookup(scope, TABLE_NAMES[k])} here: never sent by a voice"
             state = ""
@@ -638,10 +652,6 @@ def dashboard_key(key: str, keys: list[str] | str):
                 elif not named and not typing and lucy_keys.lookup(scope, k) == "find":
                     typing = True
             if k in GUARDED or ("y" in k.lower() and k not in NAMED_KEYS):
-                asking = [p for p in items[:i] if lucy_keys.lookup(scope, p) in lucy_keys.DESTRUCTIVE | {"toggle"}]
-                if asking:   # its ⚠ may not be marked yet: never answer it in the same call
-                    return (f"Error: {asking[-1]!r} asks a ⚠ question; send it alone, read_pane({key!r}), then use "
-                            "dashboard_confirm (the commander answers)")
                 try:
                     question = _confirming_any(pane)
                 except Unreadable as exc:
