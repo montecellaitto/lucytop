@@ -68,6 +68,7 @@ class Librarian:
         self.touched, self.touch_lock = set(), threading.Lock()
         self.first_done, self.halted, self.beats = threading.Event(), False, 0
         self.on_recall = None             # (agent, hits) -> None: the mind (Task 10) injects what an agent recalled
+        self.mind = None                  # the mind loop (knowledge/mind.py Loop) while run() runs
         self.parent = os.getppid()
         self.reason = ""
         self._db, self._sent, self._totals = None, float("-inf"), {}
@@ -166,6 +167,10 @@ class Librarian:
                 self.report("snapshot save", exc)
         return len(new), len(gone)
 
+    def mind_status(self):
+        """"running", "retrying (<reason>)" or "stopped (<reason>)" for the mind loop."""
+        return self.mind.status() if self.mind is not None else "stopped (not started)"
+
     # -- the mind's similar edges --------------------------------------------------------------------------------------
     def similar(self, text, k):
         """[(doc id, cosine)] the engine finds nearest to text (for the mind's similar edges); [] while keyword-only or
@@ -198,7 +203,7 @@ class Librarian:
         if message.get("status") is True:
             return {"pid": os.getpid(), "model": getattr(self.embedder, "model", None), "keyword_only": self.engine is None,
                     "reason": self.reason, "vectors": self.engine.size if self.engine is not None else 0,
-                    "first_pass": self.first_done.is_set(), "halted": self.halted}
+                    "first_pass": self.first_done.is_set(), "halted": self.halted, "mind": self.mind_status()}
         touched = set()
         got = lucy_recall.answer(message, lucy_library.path(), self.embedder, self.engine, self.lock, touched, self.on_recall)
         with self.touch_lock:
@@ -277,9 +282,10 @@ class Librarian:
                 server = None
             follower = lucy_bus.Follower(TOPICS)
             import lucytop.knowledge.mind as lucy_mind
-            mind = lucy_mind.Loop(mind_stop, self.similar)
+            mind = self.mind = lucy_mind.Loop(mind_stop, self.similar)
             self.on_recall = mind.recalled
             mind.start()
+            told = ""
             first = lucy_library.meta(kdb, "first_pass")
             if first:
                 self.first_done.set()
@@ -325,6 +331,21 @@ class Librarian:
                     except Exception as exc:
                         self.report("last_access", exc)
                 lucy_embed.idle_check()
+                state = self.mind_status()
+                if state != told and not state.startswith("running"):   # said once per change: the owner sees it
+                    print(f"librarian: mind: {state}", file=sys.stderr, flush=True)
+                    try:
+                        with lucy_library.write(kdb):
+                            lucy_library.set_meta(kdb, "librarian.mind", state)
+                    except Exception as exc:
+                        self.report("mind state", exc)
+                elif state != told:
+                    try:
+                        with lucy_library.write(kdb):
+                            lucy_library.set_meta(kdb, "librarian.mind", None)
+                    except Exception as exc:
+                        self.report("mind state", exc)
+                told = state
                 stop.wait(.5)
         finally:
             mind_stop.set()
@@ -346,12 +367,33 @@ class Librarian:
                 self._db = None
 
 
+IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE = 0, 0, 3   # <sys/resource.h>
+
+
+def background_io(libc=None):
+    """macOS: put this process's disk I/O in the throttled (background) tier with setiopolicy_np, so the first pass
+    over HOME yields to the owner's work. False (silently) elsewhere or when the call is unavailable or refused."""
+    if sys.platform != "darwin" and libc is None:
+        return False
+    try:
+        if libc is None:
+            import ctypes
+            import ctypes.util
+            libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.dylib", use_errno=True)
+        call = libc.setiopolicy_np
+        return call(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE) == 0
+    except Exception:
+        return False
+
+
 def main(host, stop):
-    """The process body (collector main(), lock held): nice 10, a private empty working folder, then run()."""
+    """The process body (collector main(), lock held): nice 10 and throttled disk I/O, a private empty working folder,
+    then run()."""
     try:
         os.nice(10)
     except OSError:
         pass
+    background_io()
     work = tempfile.mkdtemp(prefix="lucy-librarian-")   # 0700, ours, empty: nothing resolves by a relative name
     os.chdir(work)
     try:
@@ -382,6 +424,8 @@ def run_cli(args, out=None):
     print(f"librarian: {'running' if st['up'] else 'not running'}"
           + (f" (pid {st['pid']}, {'keyword-only: '+st['reason'] if st['keyword_only'] else 'model '+str(st['model'])}, "
              f"{st['vectors']} vectors{', paused' if st.get('halted') else ''})" if st["up"] else ""), file=out)
+    if st["up"]:
+        print(f"mind: {st.get('mind', 'unknown')}", file=out)
     try:
         db = lucy_recall.open_library(wait=.5)
     except (OSError, sqlite3.Error):

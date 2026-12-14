@@ -233,7 +233,7 @@
 "lucytop.yaml:mind.tick_seconds": {"type": "float", "min": 1, "max": 3600, "desc": "Seconds between mind ticks without events", "apply": "live"}
 "lucytop.yaml:mind.max_mb": {"type": "int", "min": 8, "max": 65536, "desc": "mind.sqlite3 size cap in MB", "apply": "live"}
 "lucytop.yaml:mind.prune_batch": {"type": "int", "min": 10, "max": 100000, "desc": "Rows deleted per transaction while pruning the mind", "apply": "live"}
-"lucytop.yaml:mind.prune_weight": {"type": "float", "min": 0, "max": 1, "desc": "Weak co_occurs/similar edges under this go first when over the cap", "apply": "live"}
+"lucytop.yaml:mind.prune_weight": {"type": "float", "min": 0, "max": 1, "desc": "Soft mind links whose decayed weight falls under this are dropped", "apply": "live"}
 "lucytop.yaml:mind.episode_days": {"type": "float", "min": 0.1, "max": 3650, "desc": "Ended episodes older than this may be pruned when over the cap", "apply": "live"}
 "lucytop.yaml:mind.window_seconds": {"type": "float", "min": 1, "max": 86400, "desc": "Things mentioned this close together co-occur", "apply": "live"}
 "lucytop.yaml:mind.eta": {"type": "float", "min": 0.001, "max": 1, "desc": "Hebbian learning rate of co_occurs edges", "apply": "live"}
@@ -253,3 +253,7 @@
 "lucytop.yaml:mind.working_set": {"type": "int", "min": 1, "max": 500, "desc": "Nodes in a voice's working set", "apply": "live"}
 "lucytop.yaml:mind.line_chars": {"type": "int", "min": 40, "max": 2000, "desc": "Characters of one working-set line", "apply": "live"}
 "lucytop.yaml:mind.stoplist": {"type": "strlist", "max_length": 200, "desc": "Node ids or labels spreading never passes through", "apply": "live"}
+"lucytop.yaml:mind.edge_half_life_days": {"type": "float", "min": 0.01, "max": 3650, "desc": "Days for a soft mind link to lose half its weight", "apply": "live"}
+"lucytop.yaml:mind.gone_days": {"type": "float", "min": 0.01, "max": 3650, "desc": "Days after which a thing the collector no longer shows is dropped from the mind", "apply": "live"}
+"lucytop.yaml:mind.retry_seconds": {"type": "float", "min": 0.01, "max": 3600, "desc": "First wait after a failed mind loop step (doubling)", "apply": "live"}
+"lucytop.yaml:mind.retry_max_seconds": {"type": "float", "min": 0.01, "max": 86400, "desc": "Longest wait between mind loop retries", "apply": "live"}

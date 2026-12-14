@@ -41,12 +41,13 @@ from lucytop.lazy.baseline import private
 FILE = "mind.sqlite3"
 VOICES = ("lucy", "luke")
 STRUCTURAL = ("runs", "listens_on", "serves", "contains")
+SOFT = ("co_occurs", "similar", "mentions")   # soft statements: their weight fades (mind.edge_half_life_days) and they are pruned
 KINDS = ("entity", "episode", "memory", "concept", "idea")
 PERCEIVED = ("workloads", "system_jobs", "docker")   # jobs with structural parsers; workloads is a metric job: polled
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY, kind TEXT, label TEXT, ref TEXT, created REAL, last_seen REAL, meta TEXT);
 CREATE TABLE IF NOT EXISTS edges(src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT NOT NULL, weight REAL, source TEXT,
-  confidence REAL, valid_from REAL, valid_to REAL, created_by TEXT, rel TEXT, text TEXT);
+  confidence REAL, valid_from REAL, valid_to REAL, created_by TEXT, rel TEXT, text TEXT, seen REAL);
 CREATE UNIQUE INDEX IF NOT EXISTS edges_open ON edges(src, dst, kind) WHERE valid_to IS NULL;
 CREATE INDEX IF NOT EXISTS edges_src ON edges(src, valid_to, weight);
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, valid_to, weight);
@@ -93,11 +94,22 @@ def connect(file=None):
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
+        if "seen" not in {r[1] for r in db.execute("PRAGMA table_info(edges)")}:   # files made before soft decay
+            db.execute("ALTER TABLE edges ADD COLUMN seen REAL")
+        db.create_function("mind_decay", 3, edge_decay, deterministic=True)
     except BaseException:
         db.close()
         raise
     private(file)
     return db
+
+
+def edge_decay(weight, seen, now):
+    """A soft edge's weight now: halved every mind.edge_half_life_days since it was last seen (reinforced)."""
+    if weight is None:
+        return 0.0
+    age = max(0.0, float(now)-float(seen or 0))
+    return float(weight)*0.5**(age/(86400*float(setting("edge_half_life_days"))))
 
 
 def decayed(a, t, now):
@@ -151,18 +163,22 @@ class Mind:
     def edge(self, src, dst, kind, source, now=None, weight=1.0, confidence=1.0, created_by="collector", rel=None, hebbian=False):
         """Open (or strengthen) the edge src -kind-> dst. hebbian: weight += mind.eta·(1-weight) on an open one."""
         now = self.clock() if now is None else now
-        row = self.db.execute("SELECT rowid, weight FROM edges WHERE src=? AND dst=? AND kind=? AND valid_to IS NULL",
+        row = self.db.execute("SELECT rowid, weight, seen FROM edges WHERE src=? AND dst=? AND kind=? AND valid_to IS NULL",
                               (src, dst, kind)).fetchone()
         if row is not None:
-            if hebbian:
-                eta = float(setting("eta"))
-                self.db.execute("UPDATE edges SET weight=? WHERE rowid=?", (row[1]+eta*(1-row[1]), row[0]))
+            if hebbian:   # decayed first, then strengthened: an old link starts again from what is left of it
+                eta, w = float(setting("eta")), edge_decay(row[1], row[2], now)
+                self.db.execute("UPDATE edges SET weight=?, seen=? WHERE rowid=?", (w+eta*(1-w), now, row[0]))
+            elif kind in SOFT:
+                self.db.execute("UPDATE edges SET weight=MAX(mind_decay(weight, seen, ?), ?), seen=? WHERE rowid=?",
+                                (now, weight, now, row[0]))
             return False
         rel = rel or (kind if kind in STRUCTURAL+("mentions", "similar") else None)
         text = mask(statement(self.label(src), rel or kind, self.label(dst)))
-        self.db.execute("INSERT INTO edges VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        self.db.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, "
+                        "text, seen) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                         (src, dst, kind, float(setting("eta")) if hebbian else weight, source, confidence, now, None,
-                         created_by, rel, text))
+                         created_by, rel, text, now))
         return True
 
     # -- perceptions -------------------------------------------------------------------------------------------------
@@ -456,14 +472,17 @@ class Mind:
         self.db.execute("INSERT OR REPLACE INTO activation VALUES(?,?,?,?,?)",
                         (voice, node, a, now, tag if tag is not None else (row[2] if row else None)))
 
-    def neighbours(self, node):
-        """[(neighbour, weight)] over the top mind.neighbours open edges either way, and the node's fan-out."""
+    def neighbours(self, node, now=None):
+        """[(neighbour, weight)] over the top mind.neighbours open edges either way (soft weights decayed to now), and
+        the node's fan-out."""
+        now = self.clock() if now is None else now
         most = int(setting("neighbours"))
-        rows = self.db.execute("SELECT dst, weight FROM edges WHERE src=? AND valid_to IS NULL ORDER BY weight DESC LIMIT ?",
-                               (node, most)).fetchall()
-        rows += self.db.execute("SELECT src, weight FROM edges WHERE dst=? AND valid_to IS NULL ORDER BY weight DESC LIMIT ?",
-                                (node, most)).fetchall()
-        rows.sort(key=lambda r: -float(r[1] or 0))
+        rows = []
+        for sql in ("SELECT dst, weight, kind, seen FROM edges WHERE src=? AND valid_to IS NULL ORDER BY weight DESC LIMIT ?",
+                    "SELECT src, weight, kind, seen FROM edges WHERE dst=? AND valid_to IS NULL ORDER BY weight DESC LIMIT ?"):
+            rows += [(n, edge_decay(w, t, now) if k in SOFT else float(w or 0))
+                     for n, w, k, t in self.db.execute(sql, (node, 2*most))]
+        rows.sort(key=lambda r: -r[1])
         fan = self.db.execute("SELECT (SELECT COUNT(*) FROM edges WHERE src=? AND valid_to IS NULL)+"
                               "(SELECT COUNT(*) FROM edges WHERE dst=? AND valid_to IS NULL)", (node, node)).fetchone()[0]
         return rows[:most], fan
@@ -494,7 +513,7 @@ class Mind:
                     for src, amount in frontier.items():
                         if stopped(src):
                             continue
-                        near, fan = self.neighbours(src)
+                        near, fan = self.neighbours(src, now)
                         damp = 1.0/math.log2(2+fan)
                         for dst, weight in near:
                             push = amount*factor*float(weight or 0)*damp
@@ -581,25 +600,53 @@ class Mind:
         page, count, free = (self.db.execute(f"PRAGMA {p}").fetchone()[0] for p in ("page_size", "page_count", "freelist_count"))
         return (count-free)*page/(1 << 20)
 
+    def _drop_nodes(self, ids):
+        """Delete nodes with their edges and activation, in the caller's transaction."""
+        for start in range(0, len(ids), 500):
+            part = ids[start:start+500]
+            marks = ",".join("?"*len(part))
+            self.db.execute(f"DELETE FROM edges WHERE src IN ({marks})", part)
+            self.db.execute(f"DELETE FROM edges WHERE dst IN ({marks})", part)
+            self.db.execute(f"DELETE FROM activation WHERE node IN ({marks})", part)
+            self.db.execute(f"DELETE FROM nodes WHERE id IN ({marks})", part)
+
+    def _batches(self, select, args, nodes=False, until_cap=False):
+        """Run select (rowids of edges, or node ids) in mind.prune_batch batches, deleting each; until_cap: only while over
+        mind.max_mb. Returns how many went."""
+        batch, gone = int(setting("prune_batch")), 0
+        while not until_cap or self.used_mb() > float(setting("max_mb")):
+            with self.db:
+                ids = [r[0] for r in self.db.execute(select+" LIMIT ?", (*args, batch))]
+                if nodes:
+                    self._drop_nodes(ids)
+                else:
+                    self.db.executemany("DELETE FROM edges WHERE rowid=?", [(i,) for i in ids])
+            gone += len(ids)
+            if len(ids) < batch:
+                break
+        return gone
+
     def prune(self, now=None):
-        """Over mind.max_mb: drop closed edges oldest first, weak co_occurs/similar edges (< mind.prune_weight), then
-        ended episodes older than mind.episode_days with their edges, mind.prune_batch per short transaction."""
+        """Upkeep, every pass: soft edges whose decayed weight fell under mind.prune_weight, and things the collector
+        has not shown for mind.gone_days (with their edges and activation). Then, while over mind.max_mb, the oldest and
+        weakest first: closed edges, soft edges by decayed weight, ended episodes past mind.episode_days, then any node
+        the collector does not show now, least recently seen first. Each in mind.prune_batch short transactions."""
         now = self.clock() if now is None else now
-        batch, dropped = int(setting("prune_batch")), 0
-        steps = (("DELETE FROM edges WHERE rowid IN (SELECT rowid FROM edges WHERE valid_to IS NOT NULL ORDER BY valid_to LIMIT ?)", ()),
-                 ("DELETE FROM edges WHERE rowid IN (SELECT rowid FROM edges WHERE kind IN ('co_occurs','similar') AND weight<? "
-                  "ORDER BY valid_from LIMIT ?)", (float(setting("prune_weight")),)),
-                 ("DELETE FROM nodes WHERE id IN (SELECT id FROM nodes WHERE kind='episode' AND json_extract(meta,'$.ended')<? "
-                  "ORDER BY last_seen LIMIT ?)", (now-86400*float(setting("episode_days")),)))
-        for sql, args in steps:
-            while self.used_mb() > float(setting("max_mb")):
-                with self.db:
-                    n = self.db.execute(sql, (*args, batch)).rowcount
-                    self.db.execute("DELETE FROM edges WHERE src NOT IN (SELECT id FROM nodes) OR dst NOT IN (SELECT id FROM nodes)")
-                    self.db.execute("DELETE FROM activation WHERE node NOT IN (SELECT id FROM nodes)")
-                dropped += n
-                if n < batch:
-                    break
+        soft = ",".join(f"'{k}'" for k in SOFT)
+        weak = float(setting("prune_weight"))
+        dropped = self._batches(f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND mind_decay(weight, seen, ?)<?", (now, weak))
+        dropped += self._batches("SELECT id FROM nodes WHERE json_extract(meta,'$.gone')<?",
+                                 (now-86400*float(setting("gone_days")),), nodes=True)
+        steps = (("SELECT rowid FROM edges WHERE valid_to IS NOT NULL ORDER BY valid_to", (), False),
+                 (f"SELECT rowid FROM edges WHERE kind IN ({soft}) ORDER BY mind_decay(weight, seen, ?), seen", (now,), False),
+                 ("SELECT id FROM nodes WHERE kind='episode' AND json_extract(meta,'$.ended')<? ORDER BY last_seen",
+                  (now-86400*float(setting("episode_days")),), True),
+                 ("SELECT id FROM nodes WHERE NOT (kind='entity' AND json_extract(meta,'$.gone') IS NULL AND "
+                  "json_array_length(COALESCE(json_extract(meta,'$.jobs'),'[]'))>0) ORDER BY last_seen", (), True))
+        for select, args, nodes in steps:
+            if self.used_mb() <= float(setting("max_mb")):
+                break
+            dropped += self._batches(select, args, nodes, until_cap=True)
         return dropped
 
 
@@ -612,25 +659,62 @@ class Loop(threading.Thread):
         super().__init__(name="lucytop-mind", daemon=True)
         self.stop, self.similar, self.mind, self.ready = stop, similar, None, threading.Event()
         self.recalls = deque(maxlen=100)   # (agent, hits) from the recall socket's thread, applied on this one
+        self.error, self.failing = "", 0
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
         self.recalls.append((agent, [{"id": h.get("id")} for h in hits if isinstance(h, dict)]))
 
-    def run(self):
+    def status(self):
+        """"running", "retrying (<reason>)" after a failed step, or "stopped (<reason>)" once the thread has ended."""
+        if not self.is_alive():
+            return f"stopped ({self.error or 'not running'})"
+        return f"retrying ({self.error})" if self.failing else "running"
+
+    def _step(self, name, fn, *args):
+        """One step of the loop; an error is logged (masked) and counted, and the loop backs off, doubling from
+        mind.retry_seconds to mind.retry_max_seconds; a success resets it."""
+        try:
+            got = fn(*args)
+            self.failing = 0
+            return got
+        except Exception as exc:
+            self.failing += 1
+            self.error = mask(f"{name}: {type(exc).__name__}: {exc}")[:200]
+            print(f"mind {self.error}", file=sys.stderr, flush=True)
+            self.stop.wait(min(float(setting("retry_max_seconds")), float(setting("retry_seconds"))*2**(self.failing-1)))
+            return None
+
+    def _close(self):
+        if self.mind is not None:
+            try:
+                self.mind.close()
+                if self.mind._state is not None:
+                    self.mind._state.close()
+            except Exception:
+                pass
+            self.mind = None
+
+    def _start(self):
         import lucytop.plane.bus as lucy_bus
+        self.mind = Mind(similar=self.similar)
+        after = self.mind.state().execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+        self.mind.resync()
+        return lucy_bus.Follower(self.PATTERNS, after=after)   # nothing published after the resync is missed
+
+    def run(self):
         follower = None
         try:
-            self.mind = Mind(similar=self.similar)
-            after = self.mind.state().execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
-            self.mind.resync()
-            follower = lucy_bus.Follower(self.PATTERNS, after=after)   # nothing published after the resync is missed
+            while follower is None and not self.stop.is_set():   # a store that cannot be opened yet: retry, backing off
+                follower = self._step("start", self._start)
+                if follower is None:
+                    self._close()
             self.ready.set()
             last_tick = last_prune = 0.0
             while not self.stop.is_set():
                 events = follower.drain()
                 while self.recalls:
-                    self.mind.on_recall(*self.recalls.popleft())
+                    self._step("recall", self.mind.on_recall, *self.recalls.popleft())
                 for e in events:
                     try:
                         self.mind.ingest(e)
@@ -639,19 +723,18 @@ class Loop(threading.Thread):
                 now = time.monotonic()
                 if events or now-last_tick >= float(setting("tick_seconds")):
                     if now-last_tick >= float(setting("tick_seconds")):
-                        self.mind.resync([j for j in PERCEIVED if j in (lucy_config.get("collector.metric") or [])])
-                    self.mind.tick()
+                        self._step("resync", self.mind.resync, [j for j in PERCEIVED if j in (lucy_config.get("collector.metric") or [])])
+                    self._step("tick", self.mind.tick)
                     last_tick = now
                 if now-last_prune >= 60:
-                    self.mind.prune()
+                    self._step("prune", self.mind.prune)
                     last_prune = now
                 self.stop.wait(.5)
-        except Exception as exc:
-            print(f"mind loop stopped: {mask(str(exc))}", file=sys.stderr, flush=True)
+            self.error = self.error if self.failing else "stopped with the librarian"
+        except BaseException as exc:
+            self.error = mask(f"{type(exc).__name__}: {exc}")[:200]
+            print(f"mind loop stopped: {self.error}", file=sys.stderr, flush=True)   # the thread ends; status() says why
         finally:
             if follower is not None:
                 follower.close()
-            if self.mind is not None:
-                self.mind.close()
-                if self.mind._state is not None:
-                    self.mind._state.close()
+            self._close()

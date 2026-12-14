@@ -296,7 +296,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   tick_seconds: 15            # seconds between ticks when no event arrives (spreading, decay clean-up, polling the workloads reading)
   max_mb: 256                 # mind.sqlite3 size cap (used pages): over it closed edges, weak links and old ended episodes are pruned
   prune_batch: 500            # rows deleted per short transaction while pruning
-  prune_weight: 0.1           # co_occurs and similar edges weaker than this go first when over the cap (after closed edges)
+  prune_weight: 0.1           # soft links (co_occurs, similar, mentions) whose decayed weight falls under this are dropped
   episode_days: 14            # ended episodes older than this many days may be pruned (with their edges) when over the cap
   window_seconds: 120         # things mentioned within this many seconds of each other co-occur (as do things in one episode)
   eta: 0.2                    # Hebbian learning rate of co_occurs: weight += eta * (1 - weight) each time they occur together
@@ -315,6 +315,10 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   floor: 0.01                 # activations decayed below this are dropped at the next tick
   stoplist: []                # node ids or labels spreading never passes through (hubs that would light everything up)
   working_set: 40             # nodes in a voice's working set
+  edge_half_life_days: 7      # a soft link (co_occurs, similar, mentions) loses half its weight every this many days unless seen again; under prune_weight it is dropped
+  gone_days: 7                # a thing the collector has not shown for this many days is dropped with its links and activation
+  retry_seconds: 1            # after a failed step the mind loop waits this long, doubling up to retry_max_seconds (a success resets it)
+  retry_max_seconds: 60       # the longest wait between retries of the mind loop
   line_chars: 160             # characters of one working-set line
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go

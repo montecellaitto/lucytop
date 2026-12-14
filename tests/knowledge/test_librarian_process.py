@@ -289,7 +289,8 @@ def test_librarian_serves_recall_and_keeps_the_snapshot(fake_embedder):
         assert lib.engine.size == 2
         hits = lucy_recall.recall("lists directory contents", agent="lucy")
         assert lucy_recall.notice() == "" and hits[0]["id"] == "m:ls" and hits[0]["why"] == "both"
-        assert lucy_librarian.status(1.0)["up"]
+        st = lucy_librarian.status(1.0)
+        assert st["up"] and (st["mind"] == "running" or st["mind"].startswith("retrying"))
     finally:
         stop.set()
         t.join(10)
@@ -303,3 +304,33 @@ def test_librarian_serves_recall_and_keeps_the_snapshot(fake_embedder):
         assert again.engine.size == 2 and again.sync(kdb) == (0, 0)   # loaded from the snapshot: nothing to add
     finally:
         kdb.close()
+
+
+def test_background_io_policy(monkeypatch):
+    class Libc:
+        def __init__(self, rc):
+            self.calls, self.rc = [], rc
+
+        def setiopolicy_np(self, *args):
+            self.calls.append(args)
+            return self.rc
+    ok = Libc(0)
+    assert lucy_librarian.background_io(ok) is True
+    assert ok.calls == [(lucy_librarian.IOPOL_TYPE_DISK, lucy_librarian.IOPOL_SCOPE_PROCESS, lucy_librarian.IOPOL_THROTTLE)]
+    assert lucy_librarian.background_io(Libc(-1)) is False
+    assert lucy_librarian.background_io(object()) is False             # no such call: silently unthrottled
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert lucy_librarian.background_io() is False
+
+
+def test_main_lowers_cpu_and_io_priority(monkeypatch):
+    seen = []
+    monkeypatch.setattr(os, "nice", lambda n: seen.append(("nice", n)))
+    monkeypatch.setattr(lucy_librarian, "background_io", lambda: seen.append(("io",)) or True)
+    monkeypatch.setattr(lucy_librarian.Librarian, "run", lambda self, stop: seen.append(("run", os.getcwd())))
+    here = os.getcwd()
+    try:
+        lucy_librarian.main("h", threading.Event())
+    finally:
+        os.chdir(here)
+    assert seen[:2] == [("nice", 10), ("io",)] and "lucy-librarian-" in seen[2][1]

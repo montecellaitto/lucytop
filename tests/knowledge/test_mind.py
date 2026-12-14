@@ -197,16 +197,59 @@ def test_share_injects_reduced_gain(mind, state, settings):
 
 
 def test_prune_keeps_the_cap(mind, settings):
+    """A store over mind.max_mb shrinks under it: oldest and weakest first, what the collector shows now kept."""
     now = 1000.0
     with mind.db:
         for i in range(3000):
-            mind.node(f"n{i}", "entity", f"node {i} "+"x"*80, now=now)
+            mind.node(f"n{i}", "entity", f"node {i} "+"x"*80, now=now+i, jobs=["workloads"] if i < 100 else [])
             mind.edge(f"n{i}", f"n{(i+1) % 3000}", "runs", "test", now)
-        mind.db.execute("UPDATE edges SET valid_to=? WHERE rowid % 2 = 0", (now+1,))
-    settings(mind__max_mb=0.2, mind__prune_batch=200)
-    dropped = mind.prune(now+2)
-    assert dropped > 0
-    assert mind.db.execute("SELECT COUNT(*) FROM edges WHERE valid_to IS NULL").fetchone()[0] == 1500   # open facts kept
+            mind.edge(f"n{i}", f"n{(i+7) % 3000}", "co_occurs", "mind", now, created_by="mind", hebbian=True)
+        mind.db.execute("UPDATE edges SET valid_to=? WHERE kind='runs' AND rowid % 2 = 0", (now+1,))
+    before = mind.used_mb()
+    settings(mind__max_mb=0.25, mind__prune_batch=200, mind__edge_half_life_days=3650)
+    assert before > 0.25
+    assert mind.prune(now+2) > 0
+    assert mind.used_mb() <= 0.25
+    assert not mind.db.execute("SELECT 1 FROM edges WHERE valid_to IS NOT NULL").fetchone()     # closed edges went first
+    shown = mind.db.execute("SELECT COUNT(*) FROM nodes WHERE json_array_length(json_extract(meta,'$.jobs'))>0").fetchone()[0]
+    assert shown == 100                                                                       # what the collector shows now stays
+
+
+def test_soft_edges_decay_and_are_pruned(mind, settings):
+    settings(mind__edge_half_life_days=1.0, mind__prune_weight=0.1, mind__eta=0.2)
+    day = 86400.0
+    with mind.db:
+        for n in ("a", "b", "c", "d"):
+            mind.node(n, "entity", n, now=0.0)
+        mind.cooccur(["a", "b"], now=0.0)                              # weight 0.2, soft
+        mind.edge("c", "d", "runs", "collector:x", 0.0)                # a fact: never decays
+    assert mind.neighbours("a", now=day)[0][0][1] == pytest.approx(0.1)   # halved after one half-life
+    with mind.db:
+        mind.cooccur(["a", "b"], now=day)                              # seen again: decayed, then strengthened
+    w, seen = mind.db.execute("SELECT weight, seen FROM edges WHERE kind='co_occurs'").fetchone()
+    assert w == pytest.approx(0.1+0.2*0.9) and seen == day
+    mind.prune(day)
+    assert mind.db.execute("SELECT 1 FROM edges WHERE kind='co_occurs'").fetchone()           # still above the floor
+    mind.prune(day+2*day)                                                                     # 0.28 → 0.07 < 0.1
+    assert not mind.db.execute("SELECT 1 FROM edges WHERE kind='co_occurs'").fetchone()
+    assert mind.db.execute("SELECT 1 FROM edges WHERE kind='runs'").fetchone()
+
+
+def test_gone_nodes_cleared_after_retention(mind, state, settings):
+    settings(mind__gone_days=1.0)
+    machine(state)
+    mind.resync(["workloads"])
+    machine(state, tcp=False)
+    mind.resync(["workloads"])
+    gone_at = json.loads(mind.db.execute("SELECT meta FROM nodes WHERE id='port:tcp:5432'").fetchone()[0])["gone"]
+    mind.inject("lucy", ["port:tcp:5432"], now=gone_at)
+    mind.prune(gone_at+3600)
+    assert mind.db.execute("SELECT 1 FROM nodes WHERE id='port:tcp:5432'").fetchone()        # inside the retention window
+    mind.prune(gone_at+2*86400)
+    assert not mind.db.execute("SELECT 1 FROM nodes WHERE id='port:tcp:5432'").fetchone()
+    assert not mind.db.execute("SELECT 1 FROM edges WHERE 'port:tcp:5432' IN (src, dst)").fetchone()
+    assert not mind.db.execute("SELECT 1 FROM activation WHERE node='port:tcp:5432'").fetchone()
+    assert mind.db.execute("SELECT 1 FROM nodes WHERE id='process:42'").fetchone()           # still shown: kept
 
 
 def test_mind_file_private():
@@ -222,9 +265,9 @@ def test_tick_under_50ms_at_10k_nodes(mind):
     with mind.db:
         mind.db.executemany("INSERT INTO nodes VALUES(?,?,?,?,?,?,?)",
                             [(f"n{i}", "entity", f"node {i}", "", now, now, "{}") for i in range(10_000)])
-        mind.db.executemany("INSERT OR IGNORE INTO edges VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        mind.db.executemany("INSERT OR IGNORE INTO edges VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                             [(f"n{rnd.randrange(10_000)}", f"n{rnd.randrange(10_000)}", "co_occurs", rnd.random(), "test", 1.0,
-                              now, None, "test", None, "") for _ in range(30_000)])
+                              now, None, "test", None, "", now) for _ in range(30_000)])
     mind.inject("lucy", [f"n{i}" for i in range(10)], now=now)
     mind.inject("luke", [f"n{i}" for i in range(10, 20)], now=now)
     began = time.perf_counter()
@@ -279,3 +322,38 @@ def test_mind_tunables_in_schema_and_readme():
         entry = schema[f"lucytop.yaml:mind.{key}"]
         assert lucy_config.validate_value(entry, value) == value
         assert f"`mind.{key}`" in readme, key
+
+
+def test_loop_survives_a_failing_tick(monkeypatch, settings):
+    import threading
+    settings(mind__tick_seconds=0.05, mind__retry_seconds=0.05, mind__retry_max_seconds=0.1)
+    calls, real = [], lucy_mind.Mind.tick
+
+    def flaky(self, now=None):
+        calls.append(1)
+        if len(calls) == 1:
+            raise lucy_mind.sqlite3.OperationalError("database is locked")
+        return real(self, now)
+    monkeypatch.setattr(lucy_mind.Mind, "tick", flaky)
+    stop = threading.Event()
+    loop = lucy_mind.Loop(stop)
+    loop.start()
+    try:
+        end = time.monotonic()+15
+        while len(calls) < 4 and time.monotonic() < end:
+            stop.wait(.05)
+        assert len(calls) >= 4 and loop.is_alive()                     # later ticks ran: the error did not end the loop
+        assert loop.status() == "running" and "database is locked" in loop.error
+    finally:
+        stop.set()
+        loop.join(10)
+    assert loop.status().startswith("stopped (")
+
+
+def test_loop_stopped_shows_its_reason(monkeypatch):
+    import threading
+    monkeypatch.setattr(lucy_mind.Loop, "_start", lambda self: (_ for _ in ()).throw(KeyboardInterrupt("gone")))
+    loop = lucy_mind.Loop(threading.Event())
+    loop.start()
+    loop.join(10)
+    assert loop.status() == "stopped (KeyboardInterrupt: gone)"
