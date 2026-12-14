@@ -684,7 +684,9 @@ class Mind:
             self.cooccur(nodes, ep, at)
             if ep and self.db.execute("SELECT created FROM nodes WHERE id=?", (ep,)).fetchone()[0] == at:
                 self._similar(ep, text or "", at)
-        if speaker:   # a stream line: everyone listens (plan 44)
+        if speaker == "owner" and refs.get("from") == "owner?":
+            pass   # a You? line (the hook couldn't tell it from a delivery): data, no owner gain for anyone
+        elif speaker:   # a stream line: everyone listens (plan 44)
             self.listen(speaker, ([ep] if ep else [])+nodes, by=refs.get("from"))
         else:
             self.inject(voice, ([ep] if ep else [])+nodes)

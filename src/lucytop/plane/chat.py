@@ -182,6 +182,8 @@ def address(text):
 
 
 def say(text, door, *, tmux=None):
+    # door "mind" is trusted as the owner's because no voice can reach the Mind window's line: MCP dashboard_key and
+    # dashboard_click refuse the window (and `>` is in VOICE_REFUSED); keep it that way
     """The owner says text into the stream from an owner door (DOORS but the pane's, which is the hook's: prompted()):
     the "You" line, a new thread when it goes to both voices (or, "go …", the current thread settled), and one
     delivery queued per addressed voice as "[the owner]: …". Never parses decision verbs. Refused (Refused) for an
@@ -212,6 +214,8 @@ def say(text, door, *, tmux=None):
                 entry = _owner_line(db, shown, to, door)
                 thread = None
                 if len(to) > 1:   # an owner line to both: a new thread (the one before it ends where it stood)
+                    if t:
+                        _drop(db, t["id"])
                     thread = entry
                     _save_thread(db, {"id": entry, "at": time.time(), "to": list(to), "state": "open", "lines": {},
                                       "plans": {}, "authors": {}, "last": {}})
@@ -389,6 +393,7 @@ def _narrate(db, text):
 
 def _agreed(db, t, plan, by, author):
     t.update(state="agreed", agreed={"plan": plan, "by": by, "author": author})
+    _drop(db, t["id"], ("relay",))
     _narrate(db, words("agreed", plan=plan))
     lucy_store.publish(db, "chat.agreed", "lucytop", {"thread": t["id"], "plan": plan, "by": by, "author": author}, commit=False)
     who = "the owner" if by == OWNER else NAME.get(by, by)
@@ -412,8 +417,17 @@ def _settle(db, t, choice):
     return plan
 
 
+def _drop(db, thread, kinds=("relay", "owner")):
+    """A thread ended or superseded: what it still held for the voices is cancelled, never released into a new one
+    (the note to Luke of an agreed plan is kept)."""
+    _table(db)
+    db.execute(f"UPDATE chat_out SET state='cancelled', done_at=?, note='thread over' WHERE thread=? AND state IN "
+               f"('pending','blind') AND kind IN ({','.join('?'*len(kinds))})", (time.time(), thread, *kinds))
+
+
 def _end(db, t):
     t["state"] = "ended"
+    _drop(db, t["id"], ("relay",))
     say = lambda v: (t.get("plans") or {}).get(v) or (t.get("last") or {}).get(v) or words("nothing")
     text = words("no_agreement", lucy=say("lucy"), luke=say("luke"))
     _narrate(db, text)
@@ -421,7 +435,7 @@ def _end(db, t):
 
 
 def _relay(voice, head, extra):
-    text = _clean(" ".join([head, *extra]))
+    text = _clean(" ".join([head, *extra])).replace("[", "(").replace("]", ")")   # never a fence or an "[the owner]:" inside
     other = next(v for v in VOICES if v != voice)
     return words("relay", name=NAME[voice], other=NAME[other], text=text)
 
