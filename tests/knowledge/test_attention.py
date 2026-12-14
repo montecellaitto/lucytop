@@ -76,11 +76,12 @@ def test_empty_mind_speaks_from_config(voice, state, mind, monkeypatch, tmp_path
     ("process:4611", "entity", {"jobs": ["processes"]}, 0, False, None, None, None),            # raw: hidden by default
     ("process:4611", "entity", {"jobs": ["processes"]}, 0, True, "in_mind", "fact", "up"),       # ... unless asked for
     ("page:notes", "page", {}, 0, False, None, None, None),                                      # no Stacks yet: no ▤
+    ("episode:lucy-claude|CC|s", "episode", {}, 0, False, "in_mind", "episode", "up"),           # T6: narrated, as Thinking
 ])
 def test_kind_and_trend_table(id, kind, meta, minutes, internals, where, glyph, trend, state, mind):
     t = time.time()
     with mind.db:
-        mind.node(id, kind, f"label of {id}", now=t, **meta)
+        mind.node(id, kind, "lucy-claude reply: tidy the logs" if kind == "episode" else f"label of {id}", now=t, **meta)
         if kind == "idea":
             mind.node("entity:fan", "entity", "fan", now=t)
             mind.edge(id, "entity:fan", "supports", "test", t, created_by="model", status="hypothesis")
@@ -98,6 +99,8 @@ def test_kind_and_trend_table(id, kind, meta, minutes, internals, where, glyph, 
         assert entry["trend"] == (lucy_attention.setting("trends")[trend] if trend else "")
     if kind == "idea":
         assert (entry["supports"], entry["contradicts"]) == (1, 0)
+    if kind == "episode":   # the card, the graph and --mind show all read this label
+        assert entry["label"] == entry["text"] == "Luke replied: tidy the logs"
 
 
 @pytest.mark.parametrize("case", ["focus", "keep", "let_go", "unreadable", "plan", "listen", "tail", "no_nudge"])

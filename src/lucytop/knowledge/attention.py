@@ -27,6 +27,7 @@ import fnmatch
 import importlib.util
 import json
 import math
+import re
 import sqlite3
 import time
 from dataclasses import asdict, dataclass
@@ -90,6 +91,23 @@ def words(source, voice, **record):
     rec = {"name": name(voice), **{k: v for k, v in (who.items() if isinstance(who, dict) else ())},
            **{k: v for k, v in record.items() if v not in (None, "")}}
     return lucy_grammar.say(source, rec)
+
+
+def episode_text(node_id, label):
+    """An episode thing as a sentence (narratives `attention.episode.*`, as Thinking narrates): "Lucy replied: …",
+    "Luke was asked: …", "You said: …"; another source keeps its label. The mind's label is "<source> <kind>: <text>"."""
+    got = re.match(r"(\S+) (\w+): (.*)", str(label or ""), re.S)
+    if not got:
+        return label
+    source, kind, text = got.groups()
+    parts = str(node_id or "").removeprefix("episode:").split("|")
+    if source == "user":
+        said = words("attention.episode.owner", "", text=text)
+    elif source == "lucy-claude" and len(parts) > 1 and parts[1] in lucy_monologue.PANES:
+        said = words(f"attention.episode.{kind}", lucy_monologue.PANES[parts[1]], text=text)
+    else:
+        said = ""
+    return said or label
 
 
 def title(key, voice):
@@ -395,8 +413,9 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
             if (not include_internals and internal(i["id"], i["label"])) or (kind == "page" and not pages):
                 continue
             a, t = acts.get(i["id"]) or (None, None)
-            entry = {"id": i["id"], "kind": kind, "glyph": glyph(kind), "trend": trend(a, t, now), "label": i["label"],
-                     "text": i["line"] or i["label"], "kept": bool(i.get("kept")), "routine": routine(i["id"], kind, meta, voice)}
+            label = episode_text(i["id"], i["label"]) if kind == "episode" else i["label"]
+            entry = {"id": i["id"], "kind": kind, "glyph": glyph(kind), "trend": trend(a, t, now), "label": label,
+                     "text": label if kind == "episode" else i["line"] or i["label"], "kept": bool(i.get("kept")), "routine": routine(i["id"], kind, meta, voice)}
             if kind == "hypothesis":
                 s, c = _evidence(mind_db, i["id"])
                 ideas.append({"id": i["id"], "glyph": entry["glyph"], "trend": entry["trend"],

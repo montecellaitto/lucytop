@@ -442,6 +442,9 @@ def _hook_write(key, payload, deadline):
                 voice = lucy_monologue.PANES[key]
                 line, extra = lucy_monologue.inner(entry[1], lucy_monologue.surprised(db, voice))
                 lucy_monologue.note(voice, line, db=db, extra=extra)
+                for said in lucy_monologue.proposals(entry[1]):   # a plan: or agree: line shows too (plan 44 T6)
+                    if said not in line:
+                        lucy_monologue.note(voice, said, db=db, extra={"condensed": False, "expanded": "proposal"})
             except Exception:
                 db.rollback()
         if entry[1] != lazy_omit() and (entry[0] == "request" or entry[1] != "(no reply text)"):

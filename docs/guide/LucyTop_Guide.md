@@ -758,7 +758,8 @@ voice's stream that its next turn honours. Nothing is deleted.
 **The group chat** ("Say to everyone ›", `>` or a click). Your line goes to both voices as "[the owner]: …" (start it
 with `@lucy` or `@luke` for one), delivered when the pane is free, never while you type there or under F12. In a
 thread each voice's reply reaches the other as a proposal, marked as data. A voice states a plan with
-`plan: <id> …`; the **other** voice agrees with `agree: <id> because: … but: …`, and Thinking shows
+`plan: <id> …`; the **other** voice agrees with `agree: <id> because: … but: …` (Thinking shows both lines under the
+voice's sentence), and then
 `✓ agreed: <id>` (Luke then saves and hands off the plan). With no agreement after `chat.rounds` the thread ends with
 both views and "your call"; settle it with `go`, `go lucy` or `go <plan>`. A voice can't agree to its own plan.
 `approve #N` / `reject #N` typed there shows the same ⚠ card as Decisions; only your y decides.

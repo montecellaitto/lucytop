@@ -287,6 +287,22 @@ def inner(reply, surprised=False):
     return line, extra
 
 
+PROPOSAL = re.compile(r"^\s*(plan|agree):\s*\S", re.I)   # the group chat's plan: <id> … / agree: <id> because: … but: … (plane/chat.py)
+
+
+def proposals(reply):
+    """The reply's last plan: line and its last agree: line (plan 44 T6), each up to mind.inner.condensed_chars, in reply
+    order: written to the stream as their own expanded lines after the
+    condensed one, so the owner sees the proposal and the agreement in Thinking."""
+    last = {}
+    for i, text in enumerate(confidence(reply)[2].splitlines()):
+        got = PROPOSAL.match(text)
+        if got:
+            last[got.group(1).lower()] = (i, " ".join(text.split()))
+    most = int(lucy_config.get("mind.inner.condensed_chars"))
+    return [t if len(t) <= most else t[:most-1].rstrip()+"…" for _, t in sorted(last.values())]
+
+
 def act(voice, tool, what, ok, why=None, *, db=None, now=None):
     """An act's outcome back into the voice's own stream (plan 44 T4d): done, or failed and why (narratives
     inner.done / inner.failed), refs act {tool, ok}."""

@@ -313,7 +313,7 @@ def test_stop_hook_adds_head_to_monologue(state, tmp_path):
     assert state.execute("SELECT ended FROM episodes").fetchone()[0]   # the reply still ends the turn's episode
 
 
-@pytest.mark.parametrize("case", ["condensed", "disagree", "low", "surprised", "failed", "done", "read"])
+@pytest.mark.parametrize("case", ["condensed", "disagree", "low", "surprised", "proposal", "failed", "done", "read"])
 def test_inner_speech_and_acts(case, state, mind, tmp_path):
     """plan 44 T4d (ToM 3, 6): a reply joins the stream as one condensed sentence, its first paragraph when it disagrees
     or is unsure; a final confidence line is parsed into the entry's refs (stable shape), a low one adds the narratives'
@@ -321,7 +321,8 @@ def test_inner_speech_and_acts(case, state, mind, tmp_path):
     reply = {"condensed": "Restarted nginx. It listens on 443 again.\n\nDetails.\nconfidence: high",
              "disagree": "I disagree with Luke here. The cache is fine; the disk is the problem.\n\nMore.",
              "low": "It may be the backup. Or the snapshots.\nconfidence: 0.3",
-             "surprised": "Restarted nginx. It listens on 443 again.\n\nDetails."}.get(case)
+             "surprised": "Restarted nginx. It listens on 443 again.\n\nDetails.",
+             "proposal": "Logs first.\nagree: quiet-logs because: least risk but: less history\nconfidence: high"}.get(case)
     if case == "surprised":   # plan 44 T5: the librarian's surprise (a norm breach: for both voices) expands the next line
         import lucytop.knowledge.ideas as lucy_ideas
         lucy_ideas.Ideas(mind).surprise("disk rows jumped")
@@ -337,6 +338,9 @@ def test_inner_speech_and_acts(case, state, mind, tmp_path):
                                                             "json_extract(refs, '$.monologue')='stream' ORDER BY id")]
     if case == "read":
         assert rows == []
+        return
+    if case == "proposal":   # plan 44 T6: the final agree: (or plan:) line shows too, as its own expanded line
+        assert [(t, r["condensed"]) for t, r in rows] == [("Logs first.", True), ("agree: quiet-logs because: least risk but: less history", False)]
         return
     (text, refs), = rows
     first = lucy_monologue.head(lucy_monologue.confidence(reply)[2]) if reply else None

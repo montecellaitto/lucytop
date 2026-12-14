@@ -442,6 +442,15 @@ sources:
   attention.focus.task:      # {task, last}: the voice's open task focus and its newest step
     prose: true
     say: ["${task}: ${last}", "${task}"]
+  attention.episode.reply:   # plan 44 T6 {text}: an episode thing in mind (Attention, the graph, --mind show): the voice's reply
+    prose: true
+    say: "${name} replied: ${text}"
+  attention.episode.request: # {text}: a prompt the voice was given
+    prose: true
+    say: "${name} was asked: ${text}"
+  attention.episode.owner:   # {text}: the owner's own line
+    prose: true
+    say: "You said: ${text}"
   attention.header:          # {now (plan 44 T4d, mind.now: shown first), working, count, ago}
     prose: true
     say: ["${name} · now: ${now} · ${count} in mind · thought ${ago} ago", "${name} · now: ${now} · ${count} in mind",
