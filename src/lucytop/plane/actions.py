@@ -284,6 +284,8 @@ LUCY_REFUSED = ("command", "memory", "model", "service")   # approved only at th
 # a command runs on the machine; a memory's model-written text would enter every voice's context; a model action spends
 # the machine's memory or deletes (models/actions.py: Lucy files them, the owner decides); a service action starts, stops or
 # restarts a launchd service (B16, ui/services.py: a voice only proposes, the owner decides)
+LUCY_REFUSED_DRAFTS = ("stack",)   # draft kinds approved only in Control (F8), never by a voice: an approved stack draft is
+# written as the owner (plan 42 T5), so a voice approving its own would launder instructions/ or fixed text
 WAITING = "paused (F12): waiting for resume"
 
 
@@ -409,6 +411,8 @@ def decide(db, id, verb, by) -> str:
             except (ValueError, TypeError):
                 pass
         return f"rejected #{id} {a.kind}: {a.title}"
+    if a.kind == "draft" and a.payload.get("kind") in LUCY_REFUSED_DRAFTS and by == "lucy-prompt":
+        raise ValueError(f"approve {a.payload.get('kind')} drafts in Lucy Control (F8)")
     if a.kind in LUCY_REFUSED and by == "lucy-prompt":
         raise ValueError("approve " + {"command": "commands", "memory": "memories", "model": "model actions", "service": "service actions"}[a.kind] + " in Lucy Control")
     if a.kind in AT_ONCE:

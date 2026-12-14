@@ -198,10 +198,10 @@ sources:
   # turn's acts add "on my own initiative" (own: that phrase, or empty). prose: plain sentences, never statements.
   stack.write:             # {by, ref, kind, why, own}
     prose: true
-    say: ["${by} updated ${ref}${own}: ${why}", "${by} updated ${ref}${own}"]
+    say: ["${by} updated ${ref}${own}: ${why}", "${by} updated ${ref}: ${why}", "${by} updated ${ref}${own}", "${by} updated ${ref}"]
   stack.archive:           # {by, ref, to, own}
     prose: true
-    say: ["${by} archived ${ref} (kept in ${to})${own}", "${by} archived ${ref}${own}"]
+    say: ["${by} archived ${ref} (kept in ${to})${own}", "${by} archived ${ref} (kept in ${to})", "${by} archived ${ref}${own}", "${by} archived ${ref}"]
   stack.revert:            # {by, ref, commit}
     prose: true
     say: ["${by} reverted ${ref} to ${commit}", "${by} reverted ${ref}"]
@@ -329,10 +329,13 @@ sources:
     say: ["read ${ref}", "read a Stacks page"]
   bus.stack.write:
     prose: true
-    say: ["wrote ${ref}${own}", "wrote a Stacks page"]
+    say: ["wrote ${ref}${own}", "wrote ${ref}", "wrote a Stacks page"]
   bus.stack.archive:
     prose: true
-    say: ["archived ${ref}${own}", "archived a Stacks page"]
+    say: ["archived ${ref}${own}", "archived ${ref}", "archived a Stacks page"]
+  bus.stack.search:
+    prose: true
+    say: ["searched the Stacks for ${query} (${hits} pages)", "searched the Stacks"]
   bus.stack.revert:
     prose: true
     say: ["reverted ${ref}", "reverted a Stacks page"]

@@ -783,11 +783,11 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
   ui_checkpoints: 3           # checkpoints Control's Self-modification rows list (newest first; R restores one)
 stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py): the voices' library of Markdown pages, one git repo per folder; AUTHORS, the owner-only kinds and fields, the git argv and the hard caps (stacks.CAPS) are in code
   folder: ""                  # empty: <data folder>/stacks; else an absolute folder of yours (e.g. ~/Documents/Stacks); never a never-read place, HOME or above; a non-empty folder or git repo is adopted only with .lucytop-stacks in it
-  kinds: [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets]   # one folder per kind (archive/ is reserved); instructions/ is owner-only for writes (in code)
-  cloud_kinds: [references, projects, ideas, remember, instructions, research, media, books, journals, sets]   # kinds whose pages may reach a cloud model (CLI providers, a non-loopback base); people/ is left out (owner ruling); a page's own front matter cloud: allowed (set by the owner only) opts it in
+  kinds: [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets, concepts]   # one folder per kind (archive/ is reserved); instructions/ is owner-only for writes (in code)
+  cloud_kinds: [references, projects, ideas, remember, instructions, research, media, books, journals, sets, concepts]   # kinds whose pages may reach a cloud model (CLI providers, a non-loopback base); people/ is left out (owner ruling); a page's own front matter cloud: allowed (set by the owner only) opts it in
   autonomous: true            # false stops the voices' own (initiative turns), dreaming's and the librarian's writes; the owner's writes and those in a turn the owner started go on; F12 also pauses them
   max_page_kb: 64             # largest page (front matter and body, after masking); never above 512 (stacks.CAPS)
-  writes_per_hour: 30         # autonomous page writes per hour, all authors together; never above 120 (stacks.CAPS)
+  writes_per_hour: 30         # page writes per hour by the voices' stack_* tools (explicit or on their own initiative) and the other autonomous writers, all together; never above 120 (stacks.CAPS)
   git_timeout: 10             # seconds one git call may take (off the UI thread); never above 60 (stacks.CAPS)
   lock_wait: 5                # seconds a write waits for the Stacks folder's lock before it is refused; never above 30 (stacks.CAPS)
   log_like:                   # owner: "stacks are like books and journals and projects not logs": write() refuses a page that is mostly machine readings or event lines (any author, the owner too)
@@ -801,6 +801,8 @@ stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py)
     merges_per_day: 3         # stack_merge proposals at most per day
     similar: 0.92             # fast-space cosine at which two pages count as duplicates
     index_pages: true         # keep a short index page per stack (index.md, author librarian)
+  cohere:                     # the cohere rules a voice's stack_edit/stack_write follows too (plan 42 T5, T9)
+    max_shrink: 0.5           # a change that would shrink a page's body by more than this share goes to the owner as a draft (propose) instead
   context:                    # relevant pages in each Lucy/Luke turn, fenced as data, never instructions
     k: 3                      # pages at most
     max_bytes: 4096           # bytes of page text at most per turn

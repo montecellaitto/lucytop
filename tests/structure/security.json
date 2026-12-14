@@ -127,7 +127,13 @@
   "mcp__lucytop__note",
   "mcp__lucytop__models",
   "mcp__lucytop__model_load",
-  "mcp__lucytop__model_unload"
+  "mcp__lucytop__model_unload",
+  "mcp__lucytop__stack_read",
+  "mcp__lucytop__stack_search",
+  "mcp__lucytop__stack_write",
+  "mcp__lucytop__stack_edit",
+  "mcp__lucytop__stack_link",
+  "mcp__lucytop__stack_archive"
  ],
  "LUKE_ALLOWED": [
   "mcp__lucytop__snapshot",
@@ -173,7 +179,13 @@
   "mcp__lucytop__note",
   "mcp__lucytop__models",
   "mcp__lucytop__model_load",
-  "mcp__lucytop__model_unload"
+  "mcp__lucytop__model_unload",
+  "mcp__lucytop__stack_read",
+  "mcp__lucytop__stack_search",
+  "mcp__lucytop__stack_write",
+  "mcp__lucytop__stack_edit",
+  "mcp__lucytop__stack_link",
+  "mcp__lucytop__stack_archive"
  ],
  "luke_flags": [
   "--strict-mcp-config",
@@ -237,6 +249,12 @@
   "service_control",
   "setting",
   "snapshot",
+  "stack_archive",
+  "stack_edit",
+  "stack_link",
+  "stack_read",
+  "stack_search",
+  "stack_write",
   "summary",
   "task_cancel",
   "task_run",
@@ -338,6 +356,12 @@
   "service_control",
   "setting",
   "snapshot",
+  "stack_archive",
+  "stack_edit",
+  "stack_link",
+  "stack_read",
+  "stack_search",
+  "stack_write",
   "summary",
   "task_cancel",
   "task_run",
@@ -777,6 +801,48 @@
   ],
   "service_control": [
    "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "stack_read": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "stack_search": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "stack_write": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "stack_edit": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "stack_link": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "stack_archive": [
+   "light",
    [
     "lucy",
     "luke"
@@ -1241,6 +1307,10 @@
    "Y",
    "n",
    "y"
+  ],
+  "OWNER_ROW_REFUSED": [
+   "approve",
+   "toggle"
   ]
  },
  "knowledge.selfmod": {
@@ -1414,6 +1484,9 @@
   "stop",
   "reembed",
   "install"
+ ],
+ "LUCY_REFUSED_DRAFTS": [
+  "stack"
  ],
  "mcp_keys": {
   "SEQUENCE": "\\[<|\\[\\d+(;\\d*)*[~A-Za-z]",

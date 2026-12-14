@@ -1,7 +1,9 @@
 """Drafts: changes Lucy proposes (propose()) that apply only when the owner approves them in Decisions (F8, section 0).
 A draft is <data folder>/drafts/<id>.md: front matter (id, kind, target, why, base_hash, created, source), then the
 proposed text. It is validated when made, with the checks the apply path uses, and applied only through
-lucy_settings (versioned, undoable) and only while its target still has the text it was drafted against."""
+lucy_settings (versioned, undoable) and only while its target still has the text it was drafted against.
+Kind "stack" (plan 42 T5): target a Stacks page (kind/slug), text its whole proposed body; the owner-only route for
+instructions/, fixed text and owner pages. Approved, it is written by knowledge/stacks.py with author owner."""
 import difflib
 import hashlib
 import os
@@ -18,7 +20,7 @@ import lucytop.lucy.settings as lucy_settings
 import lucytop.plane.store as lucy_store
 import lucytop.plane.summary as lucy_summary
 
-KINDS = ("prompt", "setting", "file", "spec")
+KINDS = ("prompt", "setting", "file", "spec", "stack")
 CHANGED = "Changed since this draft — ask Lucy again"
 _ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 
@@ -38,8 +40,33 @@ def folder(*parts):
     return lucy_config.data_dir().joinpath("drafts", *parts)
 
 
+def _stack_path(target):
+    """A stack draft's page (kind/slug.md), confined as every Stacks write is; never an archived page."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    try:
+        ref = lucy_stacks.ref(target)
+    except lucy_stacks.Refused as exc:
+        raise ValueError(str(exc)) from None
+    if ref.startswith(lucy_stacks.ARCHIVE+"/"):
+        raise ValueError("archived pages are read-only")
+    return ref+".md"
+
+
+def _text(kind, target):
+    """The target's current text: lucy_settings.target_text, or a Stacks page's body ("" while it does not exist)."""
+    if kind != "stack":
+        return lucy_settings.target_text(kind, target)
+    import lucytop.knowledge.stacks as lucy_stacks
+    try:
+        return lucy_stacks.read(_stack_path(target)).body
+    except FileNotFoundError:
+        return ""
+    except lucy_stacks.Refused as exc:
+        raise ValueError(str(exc)) from None
+
+
 def _hash(kind, target):
-    return hashlib.sha256(lucy_settings.target_text(kind, target).encode("utf-8")).hexdigest()
+    return hashlib.sha256(_text(kind, target).encode("utf-8")).hexdigest()
 
 
 def _check(kind, target, text):
@@ -48,6 +75,13 @@ def _check(kind, target, text):
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     if not isinstance(target, str) or not target:
         raise ValueError("target is required")
+    if kind == "stack":
+        import lucytop.knowledge.stacks as lucy_stacks
+        _stack_path(target)
+        refused = lucy_stacks.log_like(text)
+        if refused:
+            raise ValueError(refused)
+        return
     if kind == "prompt":
         lucy_settings.check_prompt(target, text)
     elif kind == "setting":
@@ -61,7 +95,7 @@ def _check(kind, target, text):
 
 def _no_new_secret(kind, target, text):
     """Refuse text that brings in what looks like a secret the target's current text does not already hold."""
-    if lucy_store.mask_text(text)[1] and not lucy_store.mask_text(lucy_settings.target_text(kind, target))[1]:
+    if lucy_store.mask_text(text)[1] and not lucy_store.mask_text(_text(kind, target))[1]:
         raise ValueError("draft contains what looks like a secret; propose it without the secret")
 
 
@@ -172,7 +206,7 @@ NO_NEWLINE = "\\ No newline at end of file"
 def diff(draft):
     """Unified diff of the target's current effective text against the draft."""
     try:
-        current = lucy_settings.target_text(draft.kind, draft.target)
+        current = _text(draft.kind, draft.target)
     except (OSError, ValueError):
         current = ""
     # As diff -u does: a last line with no newline gets its own note, so it never runs into the next line and a
@@ -235,6 +269,13 @@ def _apply(draft_id):
         elif draft.kind == "spec":
             lucy_settings.check_spec(draft.target, draft.text)
             lucy_summary.save_spec(draft.text)
+        elif draft.kind == "stack":   # the owner's approval: written as the owner (plan 42 safety amendment rule 2)
+            import lucytop.knowledge.stacks as lucy_stacks
+            try:
+                lucy_stacks.write(_stack_path(draft.target), draft.text, {}, author=lucy_stacks.OWNER,
+                                  why=f"approved draft {draft.id}: {draft.why}")
+            except lucy_stacks.Refused as exc:
+                raise ValueError(str(exc)) from None
         else:
             raise ValueError(f"unknown kind: {draft.kind!r}")
     except BaseException:

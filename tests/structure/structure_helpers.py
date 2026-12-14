@@ -90,7 +90,8 @@ def security():
                                           "git": guard.TOOLS["git"]("/REPO", "2000-01-01")}},
             "KEY_GUARD": {"DESTRUCTIVE": sorted(keys.DESTRUCTIVE), "CONFIRM_YES": sorted(keys.CONFIRM_YES),
                           "VOICE_REFUSED": sorted(keys.VOICE_REFUSED), "MCP_NAMED_KEYS": sorted(mcp.NAMED_KEYS),   # plan 36: the key guard
-                          "RESERVED": sorted(keys.RESERVED)},
+                          "RESERVED": sorted(keys.RESERVED),
+                          "OWNER_ROW_REFUSED": sorted(keys.OWNER_ROW_REFUSED)},   # plan 42 T5: approve on owner-only rows
             # guarded self-modification (plan 35 T9): what it may change, the code ranges, and what it may never touch
             "knowledge.selfmod": {"PROMPTS": list(selfmod.SCOPE["prompts"]),
                                   "TUNABLES": {k: list(v) for k, v in sorted(selfmod.SCOPE["tunables"].items())},
@@ -104,6 +105,7 @@ def security():
             # pre-beta security pass: constants that bound what init, approved model actions, MCP keys and embedders may do
             "init": {"TARGETS": list(load("lucy_init.py").TARGETS), "JOBS": sorted(load("lucy_init.py").JOBS)},
             "MODEL_VERBS": list(load("lucy_actions.py").MODEL_VERBS),
+            "LUCY_REFUSED_DRAFTS": list(load("lucy_actions.py").LUCY_REFUSED_DRAFTS),   # plan 42 T5: stack drafts, Control only
             "mcp_keys": {"SEQUENCE": mcp.SEQUENCE.pattern, "GUARDED": sorted(mcp.GUARDED)},
             "embedding": {"SPACES": dict(load("lucy_spaces.py").SPACES), "RUNTIMES": list(load("lucy_embed.py").RUNTIMES)},
             # B16 service control: the only launchctl lines that change a service, the sudo line handed to Lazy for a
