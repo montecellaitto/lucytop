@@ -53,7 +53,9 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   own views) · Esc returns · p pins a zoom so a refresh or click keeps it · / opens the inspector.
   Connections zoomed (F3): Enter details of the row · Up/Down or j/k · a all rows · e expand · r refresh · in a
   row's details letter keys run actions (t stop, k kill, w Wi-Fi, v VPN, u Tailscale, c copy), each y/n. An action
-  re-reads live state first ("Changed since last reading — refreshed").
+  re-reads live state first ("Changed since last reading — refreshed"). It opens at once on the stored reading
+  marked "refreshing…" until the collector's next one lands; past ui.busy.notice_ms the mark becomes
+  "◐ reading connections… 0.4 s", past ui.busy.slow_ms it adds "slow — Esc leaves" (no collector beating?).
   Logs zoomed (F7): Tab Summary state / Live summary / Live stream · arrows · Enter details · Space hold · q back.
 - The console (key console): 0-8 open a section · Up/Down select a row (the leaf pane shows its document) · Enter
   opens it in the leaf · e edits it there (saved through lucy_settings when the file settles; a refused save keeps
