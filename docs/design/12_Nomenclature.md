@@ -118,6 +118,26 @@ The owner's live session finds its panes through these identifiers, so code keep
 | **Tile** | One live section in Home's grid (Compute, Network, Logs, Docker, Connections, Storage/Apps); Enter zooms it. | "widget", "card" |
 | **Section** | One part of Lucy Control's single view (Decisions, Running, Activity, AI, Models·GPU, Context, Knowledge, Settings, Plans). | "tab", "pane" |
 
+## Added Dec 14 (Stage 4a delivered, plan 29)
+
+| Term | Meaning | Today in code / UI | Avoid |
+|---|---|---|---|
+| **Librarian** | The background process that keeps the knowledge library: indexes, embeds, answers recall, dreams and runs the mind loop. The only process that loads the embedding model. | `knowledge/librarian.py`, collector scope `librarian`, Control row Librarian | "indexer daemon", "RAG server" |
+| **Library** | What the librarian knows about this machine: docs, chunks, vectors and the file map. Rebuildable. | `<data folder>/knowledge.sqlite3` | "vector DB", "knowledge base" |
+| **Recall** | Finding what the library and the memories hold, by meaning and keywords. | `recall()`, `--recall`, Lucy's `recall` tool | "search", "RAG" |
+| **Hard memory** | Knowledge true by its source (manuals, apps, settings, LucyTop's docs, the machine baseline); never decays. | `hard = 1` | |
+| **Soft memory** | Experience (file summaries, focuses, memories); decays with time unless used or pinned. | `hard = 0` | |
+| **Memory** | A short masked note in plain words, with strength and history; the owner's or a voice's record, or an approved proposal. | `memories` (state.sqlite3), `remember`/`pin`/`forget` | "fact" (a memory is not the machine's current truth) |
+| **Dreaming** | Memory upkeep in small steps while the owner and the machine are idle: coalesce, fragment, archive, cap. | `knowledge/dream.py`, `dream.state` | "background job" |
+| **State of mind** | The graph of perceived things, episodes and memories, with each voice's activation over it. | `mind.sqlite3`, `--mind` | "knowledge graph" |
+| **Working memory** | A voice's top active part of the state of mind, given in every turn. | `mind.working_set`, `mind()` | "context window" |
+| **Voice** | One of the control plane's two inner speakers: **Lucy** (pane C) and **Luke** (pane CC). | `lucy`, `luke` | "agent" for this meaning |
+| **Monologue** | The line-by-line notes the voices write: the shared monologue, and one **focus** per task per voice. | `note()`, `mind.monologue`, `focus.<voice>` | "log" |
+| **Focus** | A voice's own monologue for one task, open until "done" or idle. | `note(text, task=…)` | |
+| **Statement** | One thing said, with a narrative face and optionally the compact form `subject relation object {role: value}`. | `knowledge/grammar.py` | |
+| **Fact / hypothesis** | A statement that may act (fact or confirmed, from the collector, an index of the machine or the owner) / one that may not (anything a voice, the model, a task or a document says). | `may_act`, `thought.hypotheses.*` | |
+| **Stream of consciousness** | The readable timeline of notes, shares, dreaming and statements. Never a model summary. | `--thoughts`, `views/thoughts.md`, Control row Thoughts | |
+
 ## Open questions for the owner
 1. Is **thing** the right word, or do you prefer entity, item, resource or object?
 2. ~~Should **Home** be called **Dashboard**?~~ Answered: Home is the window, Dashboard the center pane.

@@ -450,3 +450,4 @@ Its plan (number assigned when written) follows design 27's in the build order.
 
 - Every tunable, threshold, cap, weight, folder list and default lives in `config/`, is listed in its README and is editable in Settings. No magic numbers in code. The indexer folder lists stay editable, and the formal model's proposed values are config defaults.
 - **Unchanged:** security boundaries stay in code (never-read built-ins, CHECKS, ALLOWED, SECRET_RULES, the confirmation guard). Config may add protections (`knowledge.guard.extra_never_read`) and never remove one.
+- (Dec 14) **Stage 4a delivered** on `feature/p29-beta` (plan 29 Tasks 1-14, the invariants of design 33 §F with no strict xfails, the config sweep): knowledge library and librarian, recall, memories, dreaming, the state of mind and monologues, the grammar of thought with the chain operators and `act()` gate. The live beta check runs once with plans 19 and 20.
