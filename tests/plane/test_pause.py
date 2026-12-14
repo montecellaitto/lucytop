@@ -41,7 +41,7 @@ def test_blocks_by_source(db):
     pause.on(db, "cli")
     assert [s for s in ("task", "handoff", "action", "lazy", "lucy", "luke", "control") if pause.blocks(db, s)] == \
         ["task", "handoff", "action"]
-    assert pause.PAUSED_SOURCES == ("task", "handoff", "action")
+    assert pause.PAUSED_SOURCES == ("task", "handoff", "action", "initiative")   # plan 42 T7: F12 stops nudges
 
 
 def test_paused_holds_approved_actions(db):
