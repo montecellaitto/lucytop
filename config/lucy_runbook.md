@@ -74,6 +74,7 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   and Luke think about (their working sets as short sentences, grouped Lucy / Luke / Shared), m the graph (leaf's
   drawing, measured to fit the pane, else one line per statement), M every machine fact (m/M again or Esc: back); f
   focuses the graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke).
+  Thoughts and Bus open as a chat (who said it, HH:MM, a sentence; one name per run, repeats × n), t the raw view.
   Thoughts: / voice filter. Bus: one sentence per event (narratives `bus.<topic>`), coloured by kind, repeats `× n`;
   routine collector readings hidden (`bus.default_filter`), * shows every event; / topic filter (fnmatch, e.g.
   `mind.*`; default `*`), ↑↓ select a line, Enter its raw topic and masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.

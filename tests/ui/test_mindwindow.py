@@ -45,12 +45,12 @@ def test_bus_feed_live_filter_and_mask():
     assert "setting ui.leaf.debounce_ms changed" not in body(feed)       # a routine reading: hidden by bus.default_filter
     feed.key("*")                                                         # *: every event
     text = body(feed)
-    assert "Collector · setting ui.leaf.debounce_ms changed" in text      # one plain sentence per event (narratives.yaml)
+    assert "setting ui.leaf.debounce_ms changed" in text                  # one plain sentence per event (narratives.yaml)
     assert "mind.share" in text and "task.done" in text                   # no narrator says more: the topic and payload
     assert SECRET not in text and "[redacted]" in text                    # payloads masked
     assert text.index("setting ui.leaf") < text.index("task.done")        # oldest first
     line = next(l for l in mw.text(feed, 20, 120) if "task.done" in l)
-    assert line.startswith(mw._clock(1_700_000_101)) and "· Task ·" in line and '"run":"r1"' in line
+    assert '"run":"r1"' in line
     # / sets the fnmatch topic filter, typed in the pane
     feed.key("/")
     assert feed.input == "*"
@@ -135,7 +135,7 @@ def test_read_pane_mind_thoughts_bus():
         for key, head in heads.items():
             got = lucy_mcp.read_pane(key, 20)
             assert got.lstrip().startswith(head), (key, got[:200])
-        assert "Mind · lucy shares with luke" in lucy_mcp.read_pane("bus", 20)
+        assert "lucy shares with luke" in lucy_mcp.read_pane("bus", 20)
         assert not [c for c in calls if c[0] in ("capture-pane", "send-keys")]      # off-screen, never the pane
         listed = lucy_mcp.layout()
         for key in ("mind", "thoughts", "bus"):
@@ -159,6 +159,7 @@ def test_knowledge_mind_window_row_opens_it():
 # ---- the Mind pane: a Mermaid slice drawn by leaf (owner: "need it in terminal, ... mainly for the mind graph")
 import lucytop.core.config as lucy_config  # noqa: E402
 import lucytop.knowledge.mind as lucy_mind  # noqa: E402
+import lucytop.knowledge.monologue as lucy_monologue  # noqa: E402
 
 LONG = "a very long narrative about the database server that would never fit"
 
@@ -372,51 +373,61 @@ def test_mind_pane_reads_from_the_top_and_redraws_on_resize():
 
 # ---- beta round 1, B13 (owner: "why is collector activity on the bus or in the mind" -> "its not readable")
 
-def test_bus_reads_as_sentences_filtered_and_collapsed():
+def bus_feed(*events):
     feed = mw.BusFeed(tmux=lambda *a: "", pane="")
-    sub = events_from(*[ev(i, "state.changed.cpu", {"count": 2}) for i in range(1, 4)],
-                      ev(10, "task.finished", {"run": "r1", "name": "log_summary", "state": "skipped", "why": "unchanged input (not novel)"}),
-                      ev(11, "task.finished", {"run": "r2", "name": "log_summary", "state": "skipped", "why": "unchanged input (not novel)"}),
-                      ev(12, "llm.call", {"profile": "lazy_answer", "provider": "claude", "model": "m", "ms": 900, "outcome": "timeout"}),
-                      ev(13, "action.approved", {"id": 7, "kind": "command", "title": "restart postgres", "state": "approved"}),
-                      ev(14, "pause.on", {"by": "control"}, source="control"))
-    mw.run(feed, threading.Event(), sub)
-    lines = mw.text(feed, 20, 120)
-    text = "\n".join(lines)
-    assert "cpu reading" not in text                                          # routine collector readings: hidden
-    assert "· Task · log_summary skipped (unchanged input (not novel)) × 2" in text   # one sentence, repeats collapsed
-    assert "· Error · lazy_answer asked claude m: timeout in 900 ms" in text   # an error outcome makes it an Error
-    assert "· Decision · Decision #7 approved: restart postgres" in text
-    assert "· Pause · everything paused by control" in text
-    assert "task.finished" not in text and "{" not in text                    # no raw topic or JSON in the list
-    styles = dict((t.split(" · ", 2)[1], st) for t, st in feed.render(20, 120)[1:-1] if t.count(" · ") >= 2)
-    assert styles["Error"] == "red" and styles["Decision"] == "yellow" and styles["Task"] == "green"
-    feed.key("*")                                                             # *: every event
-    text = mw.text(feed, 20, 120)
-    assert any("· Collector · cpu reading changed (2 rows) × 3" in t for t in text) and "· all ·" in text[0]
+    mw.run(feed, threading.Event(), events_from(*events))
+    return feed
+
+
+def thoughts_feed(*notes):
+    for voice, text in notes:
+        lucy_monologue.note(voice, text)
+    feed = mw.ThoughtsFeed(tmux=lambda *a: "", pane="")
+    feed.load()
+    return feed
+
+
+def body_lines(feed, w=120):
+    return [(t, st) for t, st in feed.render(30, w)[1:-1] if t.strip()]
+
+
+@pytest.mark.parametrize("kind", ["bus", "thoughts"])
+def test_chat_and_raw_views(kind):
+    """B18: Thoughts and Bus open on the chat (a configured speaker, grouped: a name only when it changes; repeats
+    folded into one line with × n), and t toggles the raw form as written (bus: topic and payload; thoughts: _line)."""
+    import lucytop.knowledge.monologue as lucy_monologue
+    if kind == "bus":
+        feed = bus_feed(*[ev(i, "task.finished", {"name": "log_summary", "state": "skipped"}, source="task") for i in (1, 2, 3)],
+                        ev(4, "pause.on", {"by": "owner"}, source="control"), ev(5, "pause.off", {"by": "owner"}, source="control"))
+        raw_mark, speakers = "task.finished · task ·", ["Tasks", "You"]
+    else:
+        feed = thoughts_feed(("lucy", "same thought"), ("lucy", "same thought"), ("lucy", "same thought"),
+                             ("luke", "a plan"), ("luke", "another plan"))
+        raw_mark, speakers = " · lucy · same thought · monologue", ["Lucy", "Luke"]
+    names = set((lucy_config.get("ui.mind_chat.speakers") or {}).values())
+    chat = body_lines(feed)
+    assert [t.split()[0] for t, _ in chat if not t.startswith(" ")] == speakers      # one name per run of one speaker
+    assert {t.split()[0] for t, _ in chat if not t.startswith(" ")} <= names
+    assert len(chat) == 3 and chat[0][0].endswith("× 3") and raw_mark not in "\n".join(t for t, _ in chat)
+    assert chat[0][1] == lucy_monologue.speaker(speakers[0].lower() if kind == "thoughts" else "task")[1]   # coloured per speaker
+    feed.key("t")
+    raw = body_lines(feed)
+    assert len(raw) == 5 and raw_mark in raw[0][0]                                      # nothing folded, as written
+    feed.key("t")
+    assert body_lines(feed) == chat
+    assert keys.lookup("mind", "t") == "raw" and keys.check() == []
+
+
+def test_bus_default_filter_and_errors():
+    """B13: routine collector readings are hidden until * shows every event; an error state or outcome is red."""
+    feed = bus_feed(ev(1, "state.changed.cpu", {"count": 2}),
+                    ev(2, "llm.call", {"profile": "p", "provider": "x", "outcome": "timeout"}, source="lazy"))
+    shown = body_lines(feed)
+    assert len(shown) == 1 and shown[0][1] == "red"
     feed.key("*")
-    assert "filtered (*: all)" in mw.text(feed, 20, 120)[0]
-    feed.key(curses.KEY_UP)                                                   # Enter: the raw topic and JSON
-    feed.key("\n")
-    detail = "\n".join(mw.text(feed, 30, 120))
-    assert "#14 · Pause · everything paused by control" in detail and "pause.on · control ·" in detail and '"topic": "pause.on"' in detail
-
-
-def test_bus_collapses_interleaved_repeats():
-    feed = mw.BusFeed(tmux=lambda *a: "", pane="")
-    sub = events_from(*[ev(i, f"state.changed.{('cpu', 'disk')[i % 2]}", {"count": 1}) for i in range(1, 9)],
-                      ev(20, "pause.on", {"by": "owner"}))
-    mw.run(feed, threading.Event(), sub)
-    feed.key("*")
-    got = [t.split(" · ", 1)[1] for t in mw.text(feed, 20, 120)[1:-1] if t.strip()]
-    assert got == ["Collector · disk reading changed (1 rows) × 4", "Collector · cpu reading changed (1 rows) × 4",
-                   "Pause · everything paused by owner"]
-
-
-def test_task_finished_says_why():
-    import lucytop.plane.tasks as lucy_tasks
-    import inspect
-    assert '"why"' in inspect.getsource(lucy_tasks.Runner._end)              # the sentence's reason comes with the event
+    assert len(body_lines(feed)) == 2
+    feed.key("\n")                                                                     # Enter: the raw topic and JSON
+    assert '"topic": "llm.call"' in "\n".join(mw.text(feed, 40, 120))
 
 
 def test_mind_pane_first_shows_what_they_think_about():

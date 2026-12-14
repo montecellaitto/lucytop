@@ -77,6 +77,7 @@ class Feed:
         self.help = False
         self.error = None       # why the feed could not be read, shown in place of the items
         self.closable = None    # c (close) only in the Mind window's own panes, never in Control's leaf (seam 5 R-1)
+        self.raw = str(lucy_config.get("ui.mind_chat.view")) == "raw"   # t: the raw form, again: the chat (B18)
 
     def keep(self):
         return 2000
@@ -143,6 +144,12 @@ class Feed:
             self.open()
         elif verb == "back":
             self.back()
+        elif verb == "raw":
+            if self.kind == "mind":
+                self.message = ("t: in the Thoughts and Bus panes", False)
+            else:
+                self.raw, self.offset = not self.raw, 0
+                self.message = ("raw: as written · t again: the chat" if self.raw else "the chat · t again: raw", False)
         elif verb == "all":
             self.message = ("* shows every event in the Bus pane", False)
         elif verb in ("graph", "facts"):
@@ -367,7 +374,7 @@ def said_line(group, w=200):
 
 class BusFeed(Feed):
     kind = "bus"
-    hint = "↑↓ select · Enter details · * all · / topic · Space hold · z zoom · c close · F1"
+    hint = "↑↓ select · Enter details · t raw · * all · / topic · Space hold · z zoom · c close · F1"
 
     def __init__(self, tmux=None, pane=None, pattern="*"):
         super().__init__(tmux, pane)
@@ -430,6 +437,8 @@ class BusFeed(Feed):
     def groups(self):
         """The visible events with repeats collapsed: an event saying what one of the last bus.collapse_window lines
         says joins it (× n), and that line moves down to the newest: [{id: the newest one's id, e: it, n}]."""
+        if self.raw:   # raw: every event as it came, nothing folded
+            return [{"id": e["id"], "e": e, "n": 1} for e in self.visible()]
         out, window = [], max(1, int(bus_setting("collapse_window")))
         for e in self.visible():
             if "said" not in e:
@@ -476,7 +485,7 @@ class BusFeed(Feed):
                 new = f" · +{max(0, len(self.items)-len(self.held))} new"
         what = "all" if self.all else "filtered (*: all)"
         topic = "" if self.pattern == "*" else f" · topic {self.pattern}"
-        return f"{TITLES['bus']} · {what}{topic} · {len(rows)} shown{new}"
+        return f"{TITLES['bus']} · {'raw' if self.raw else 'chat'} · {what}{topic} · {len(rows)} shown{new}"
 
     def lines(self, w):
         if self.detail is not None:
@@ -489,7 +498,17 @@ class BusFeed(Feed):
             if self.pattern != "*":
                 return [(f"no events match {self.pattern} yet", "dim")]
             return [("no events yet" if self.all else "nothing yet beyond routine readings · * shows every event", "dim")]
-        return [(said_line(g, w), "select" if g["id"] == self.sel else g["e"].get("style") or "norm") for g in rows]
+        if self.raw:   # as before B13: time, topic, source, short payload; every event the filters let through, unfolded
+            return [(event_line(g["e"], w), "select" if g["id"] == self.sel else "norm") for g in rows]
+        import lucytop.knowledge.monologue as lucy_monologue
+        out, last = [], None
+        for g in rows:   # the chat: who published it (ui.mind_chat.speakers), grouped; an Error stays red
+            e = g["e"]
+            name, style = lucy_monologue.speaker(e.get("source"))
+            out.append((lucy_monologue.chat_line("" if name == last else name, e.get("at"), e.get("said") or e.get("topic", ""), g["n"], w),
+                        "select" if g["id"] == self.sel else ("red" if e.get("kind") == "error" else style)))
+            last = name
+        return out
 
     def render(self, h, w):
         if self.detail is None and self.sel is not None:   # keep the selected line on screen
@@ -509,7 +528,7 @@ class BusFeed(Feed):
 class ThoughtsFeed(Feed):
     kind = "thoughts"
     patterns = ("mind.*", "focus.*", "dream.*", "memory.*", "episode.ended")
-    hint = "/ voice (lucy|luke) · Space hold · ↑↓ scroll · z zoom · c close · F1"
+    hint = "t raw · / voice (lucy|luke) · Space hold · ↑↓ scroll · z zoom · c close · F1"
 
     def __init__(self, tmux=None, pane=None, voice=None):
         super().__init__(tmux, pane)
@@ -533,14 +552,15 @@ class ThoughtsFeed(Feed):
             mind_db = lucy_mind.read_only()
             try:
                 now = time.time()
-                got = lucy_monologue._gather(state, mind_db, now-86400, self.voice, self.cursors,
-                                             int(lucy_monologue.setting("thoughts_lines")))
+                got = lucy_monologue._gather_items(state, mind_db, now-86400, self.voice, self.cursors,
+                                                   int(lucy_monologue.setting("thoughts_lines")))
             finally:
                 state.close()
                 if mind_db is not None:
                     mind_db.close()
         self.error = None
-        return [lucy_store.mask_text(line)[0] for _, line in sorted(got, key=lambda t: t[0])]
+        return [{**t, "line": lucy_store.mask_text(t["line"])[0], "said": lucy_store.mask_text(t["said"])[0]}
+                for _, t in sorted(got, key=lambda t: t[0])]
 
     def load(self):
         lines = self._gather(True)
@@ -578,11 +598,17 @@ class ThoughtsFeed(Feed):
             self.fail(exc)
 
     def head(self):
-        return f"{TITLES['thoughts']} · voice {self.voice or 'both'} · {len(self.shown())} lines"
+        return f"{TITLES['thoughts']} · {'raw' if self.raw else 'chat'} · voice {self.voice or 'both'} · {len(self.shown())} thoughts"
 
     def lines(self, w):
+        """The chat (who, HH:MM, the sentence; grouped, repeats folded), or t: the raw lines as written."""
+        import lucytop.knowledge.monologue as lucy_monologue
         got = self.shown()
-        return [(fit(x, w), "norm") for x in got] if got else [("no thoughts yet", "dim")]
+        if not got:
+            return [("no thoughts yet", "dim")]
+        if self.raw:
+            return [(fit(x["line"] if isinstance(x, dict) else x, w), "norm") for x in got]
+        return [(fit(t, w), st) for t, st in lucy_monologue.chat([x if isinstance(x, dict) else {"said": x} for x in got], w)]
 
 
 # ---- the state of mind: a Mermaid slice of the graph, drawn in the terminal by leaf ---------------------------------
