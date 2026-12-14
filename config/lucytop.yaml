@@ -76,6 +76,8 @@ tasks:                       # the task runner (collector scope tasks, a child t
   tool_result_bytes: 16384   # most bytes of one approved tool call's result handed back to a task (masked first)
   restart_seconds: 5         # the collector restarts an exited task runner after this many seconds, doubling
   restart_max_seconds: 300   # up to this many
+  log_summary:
+    min_interval_seconds: 300   # least seconds between two log_summary runs: batches arriving sooner are held and run once, and an unchanged batch never runs (design 37 R1)
 librarian:                   # the librarian (collector scope librarian, a child the collector of scope all/service supervises when knowledge.enabled)
   restart_seconds: 5         # the collector restarts an exited librarian after this many seconds, doubling
   restart_max_seconds: 300   # up to this many

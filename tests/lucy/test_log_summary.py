@@ -157,7 +157,8 @@ def answer(db, monkeypatch, body, now):
         runner.step(db, events, now)
 
 
-def test_contiguous_batches_merge_into_one_entry(db, summaries, monkeypatch):
+def test_contiguous_batches_merge_into_one_entry(db, summaries, monkeypatch, settings):
+    settings(tasks__log_summary__min_interval_seconds=0)   # this test drives one run per batch
     beat(db)
     now = time.time()
     for n, line in enumerate(("one", "two"), 1):
