@@ -345,6 +345,28 @@ def test_narratives_cover_collector_jobs_journal_and_catalog():
     assert sources["changes"]["columns"] == columns["changes"]
 
 
-def test_tool_statements_waits_for_the_catalog():
-    with pytest.raises(NotImplementedError, match="plan 20"):
-        g.tool_statements({})
+def test_tool_statements_from_catalog():
+    import inspect
+    import lucytop.llm.tools as lucy_tools
+    got = g.tool_statements(lucy_tools.CATALOG)
+    kinds = {}
+    for st in got:
+        assert st.formal() and st.from_ == "catalog" and st.status == "fact" and st.text.endswith(".")
+        assert g.parse(g.render(st)) == st
+        kinds.setdefault(st.subj, []).append(st)
+    assert set(kinds) == set(lucy_tools.CATALOG)
+    for name, tool in lucy_tools.CATALOG.items():
+        head, *rest = kinds[name]
+        # Generated from the catalog: the grade and roles are copied from it, never decided here.
+        assert (head.rel, head.obj, head.extra["grade"]) == ("is_a", "tool", tool.grade)
+        assert head.extra["roles"] == ", ".join(sorted(tool.roles))
+        params = inspect.signature(tool.fn).parameters
+        assert [s.obj for s in rest if s.rel == "needs"] == list(params)
+    assert g.match(kinds["read_file"][0], {"rel": "is_a", "grade": "heavy"})
+    needs, = [s for s in kinds["read_file"] if s.rel == "needs"]
+    assert g.render(needs) == "read_file needs path {from: catalog, status: fact}"
+    optional = [s for s in kinds["journal_slice"] if s.rel == "needs"]
+    assert [(s.obj, s.extra.get("default")) for s in optional] == [("since", "1h"), ("source", None)]
+    # Statements only describe tools: none of them makes a tool act, and a grant is still the catalog's call.
+    assert not any(g.may_act(st) for st in got)
+    assert lucy_tools.check_grant(["read_file"]) and g.tool_statements({}) == []

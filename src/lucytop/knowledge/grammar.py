@@ -544,6 +544,31 @@ def narratives(source=None):
 
 
 def tool_statements(catalog):
-    """Seam: the statements describing each catalog tool (design 32 §12), generated from plan 20's tool catalog
-    (llm/tools.py CATALOG), never hand-written. That catalog isn't on this branch yet, so this refuses until it is."""
-    raise NotImplementedError("tool_statements waits for plan 20's tool catalog (llm/tools.py)")
+    """The statements describing each catalog tool (design 32 §12), generated from the catalog (llm/tools.py CATALOG:
+    name -> Tool(name, purpose, grade, roles, fn)), never hand-written: `<name> is_a tool {grade, roles, purpose}` and
+    one `<name> needs <parameter>` per parameter of its function (with its default when it has one). They only
+    describe: the grade stays the authority, and none of them may act (`from: catalog`)."""
+    import inspect
+    out = []
+    for name, tool in itertools.islice((catalog or {}).items(), MAX_STATEMENTS):
+        name = _identifier(str(name))
+        if not name:
+            continue
+        roles = {"grade": _value_text(tool.grade), "roles": _value_text(", ".join(sorted(tool.roles))),
+                 "purpose": _value_text(tool.purpose)}
+        out.append(Statement(text="", subj=name, rel="is_a", obj="tool", from_="catalog", status="fact",
+                             extra={k: v for k, v in roles.items() if v}))
+        try:
+            params = list(inspect.signature(tool.fn).parameters.values())
+        except (TypeError, ValueError):
+            params = []
+        for param in params[:MAX_ROLES]:
+            if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
+                continue
+            default = None if param.default is param.empty else _value_text(param.default)
+            out.append(Statement(text="", subj=name, rel="needs", obj=_value_text(param.name), from_="catalog",
+                                 status="fact", extra={"default": default} if default else {}))
+    out = out[:MAX_STATEMENTS]
+    for st in out:
+        st.text = _cap(_mask(narrate(st)), MAX_TEXT)
+    return out
