@@ -69,7 +69,8 @@ def security():
             "voice_shell_ask": [r.replace(panes.PYTHON, "PYTHON") for r in panes.VOICE_SHELL_ASK],
             # what a voice may not change unprompted (Edit asks; strict: sandbox denyWrite), besides the root launchers,
             # the venv, the data folder and a worktree's git dirs
-            "voice_protected": {"root": list(panes.PROTECTED_ROOT), "home": list(panes.PROTECTED_HOME)},
+            "voice_protected": {"whole_checkout": panes.protected_paths()[0] == (os.path.realpath(panes.lucy_config.ROOT), True),
+                                "home": list(panes.PROTECTED_HOME)},
             # hotfix: Lucy's strict shell sandbox: what must hold, and which keys exist (no unix-socket allow, no exclusions)
             "voice_sandbox": {"strict": dict(panes.SANDBOX_STRICT),
                               "strictAllowlist": (panes.sandbox_settings() or {}).get("network", {}).get("strictAllowlist"),

@@ -63,15 +63,19 @@ VOICE_SHELL_ASK = ("Bash(tmux *)", "Bash(/*/tmux *)", "Bash(/*/tmux)",
                    "Bash(~/*/lazy *)", "Bash(~/*/lazy)",
                    "Bash(*venv/bin/python*)", "Bash(*import lucytop*)", "Bash(*-m lucytop*)", f"Bash(*{PYTHON}*)",
                    "Bash(*osascript*)", "Bash(dangerouslyDisableSandbox:true)")
-# What a voice must never change unprompted: code and config that run outside the sandbox (the journal hook and the MCP
-# server run this checkout with the owner's rights; Claude Code loads ~/.claude and the checkout's .claude and CLAUDE.md).
-# In the checkout: these (directories, then files) plus every executable file at its top (the launchers lucytop.py, lazy,
-# install.sh). Also the venv (sys.prefix), the data folder and, in a linked worktree, its git dir and the common .git.
-PROTECTED_ROOT = ("src", "config", ".git", ".claude", "CLAUDE.md")
-PROTECTED_HOME = ("~/.claude", "~/.claude.json", "~/.local/bin")
+# What a voice must never change unprompted: code and config that run outside the sandbox. The journal hook and the MCP
+# server run this checkout with the owner's rights, and a new file anywhere in it (a json.py beside lucytop.py) could be
+# imported, so the whole checkout is protected (its .claude, CLAUDE.md, .mcp.json and .git included), and in a linked
+# worktree the main checkout too (its .claude/settings.local.json, the shared .git). Also the venv (sys.prefix), the data
+# folder, and these home paths: Claude Code's own config, the launcher links, shell startup files, login agents, git
+# config and ssh ("/" ends a folder). Real paths, computed at launch; a home path that is a link counts both ways.
+PROTECTED_HOME = ("~/.claude/", "~/.claude.json", "~/.local/bin/",
+                  "~/.zshenv", "~/.zshrc", "~/.zprofile", "~/.zlogin", "~/.bashrc", "~/.bash_profile", "~/.profile",
+                  "~/Library/LaunchAgents/", "~/.gitconfig", "~/.config/git/", "~/.ssh/")
 # Lucy's shell sandbox (claude.lucy.sandbox strict, the default): no unsandboxed retries, no start without a working
 # sandbox, tmux's socket folder neither readable nor writable, the protected paths not writable (her cwd is the checkout,
-# which the sandbox otherwise lets her write), network only to claude.lucy.sandbox_domains. No unix-socket allow and no
+# which the sandbox otherwise lets her write; a denyWrite entry narrows that default and wins over any allow:
+# settings-reference#sandbox-filesystem, agent-sdk/typescript#sandboxfilesystemconfig, sandbox-environments), network only to claude.lucy.sandbox_domains. No unix-socket allow and no
 # excludedCommands, ever (tests and security.json pin it).
 SANDBOX_STRICT = {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}
 
@@ -81,36 +85,32 @@ def tmux_socket_dir():
     return os.path.join(os.path.realpath(os.environ.get("TMUX_TMPDIR") or "/private/tmp"), f"tmux-{os.getuid()}")
 
 
-def _git_dirs(root):
-    """A linked worktree's .git is a file naming its git dir, whose commondir names the shared .git (two file reads)."""
-    out = []
+def main_checkout(root):
+    """A linked worktree's main checkout: its .git file names a git dir whose commondir is the shared .git (two reads)."""
     try:
         with open(os.path.join(root, ".git"), encoding="utf-8") as fh:
             line = fh.readline().strip()
         if line.startswith("gitdir:"):
-            out.append(os.path.realpath(os.path.join(root, line[7:].strip())))
-            with open(os.path.join(out[0], "commondir"), encoding="utf-8") as fh:
-                out.append(os.path.realpath(os.path.join(out[0], fh.readline().strip())))
-    except OSError:   # a plain .git folder (IsADirectoryError), no commondir, or unreadable: nothing more to add
+            gitdir = os.path.realpath(os.path.join(root, line[7:].strip()))
+            with open(os.path.join(gitdir, "commondir"), encoding="utf-8") as fh:
+                return os.path.dirname(os.path.realpath(os.path.join(gitdir, fh.readline().strip())))
+    except OSError:   # a plain .git folder (IsADirectoryError), no commondir, or unreadable: not a linked worktree
         pass
-    return out
+    return None
 
 
 def protected_paths():
-    """[(real path, is_dir)] a voice may not change unprompted, computed at launch."""
-    root, home = os.path.realpath(lucy_config.ROOT), lambda p: os.path.realpath(os.path.expanduser(p))
-    found = [(os.path.join(root, n), n != "CLAUDE.md") for n in PROTECTED_ROOT]
-    try:
-        found += [(e.path, False) for e in sorted(os.scandir(root), key=lambda e: e.name)
-                  if e.is_file(follow_symlinks=False) and os.access(e.path, os.X_OK)]
-    except OSError:
-        pass
-    found += [(d, True) for d in _git_dirs(root)]
-    found += [(os.path.realpath(sys.prefix), True), (os.path.realpath(lucy_config.data_dir()), True)]
-    found += [(home(p), not p.endswith(".json")) for p in PROTECTED_HOME]
+    """[(real path, is_dir)] a voice may not change unprompted, computed at launch: the checkout first."""
+    root = os.path.realpath(lucy_config.ROOT)
+    found = [(root, True), (main_checkout(root), True), (os.path.realpath(sys.prefix), True),
+             (os.path.realpath(lucy_config.data_dir()), True)]
+    for entry in PROTECTED_HOME:
+        path = os.path.expanduser(entry.rstrip("/"))
+        found += [(path, entry.endswith("/")), (os.path.realpath(path), entry.endswith("/"))]
     out = {}
     for path, is_dir in found:
-        out.setdefault(path, is_dir and not os.path.isfile(path))   # a worktree's .git is a file
+        if path:
+            out.setdefault(path, is_dir)
     return list(out.items())
 
 
@@ -198,8 +198,9 @@ SESSIONS = {LUCY: "C", CONTROL: "luke"}
 
 def journal_hooks(key):
     """This launch's Claude Code hooks (in --settings, never ~/.claude): each prompt and reply goes to the journal, each
-    native tool call (PostToolUse) to the actions table as already decided."""
-    hook = {"type": "command", "command": shlex.join([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key]),
+    native tool call (PostToolUse) to the actions table as already decided. -P (safe path): the hook runs unsandboxed
+    with the owner's rights, so a file at the checkout's top can't shadow the stdlib; lucytop.py adds src/ itself."""
+    hook = {"type": "command", "command": shlex.join([sys.executable, "-P", str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key]),
             "timeout": int(lucy_config.get("journal.hook_timeout"))}
     return {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart")}
 

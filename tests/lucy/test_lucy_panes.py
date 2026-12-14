@@ -199,8 +199,8 @@ class ArgsTests(unittest.TestCase):
                 self.assertEqual(one["type"], "command")
                 self.assertEqual(one["timeout"], lucy_config.get("journal.hook_timeout"))
                 argv = shlex.split(one["command"])
-                self.assertEqual(argv, [sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key])
-                self.assertTrue(Path(argv[1]).is_file())
+                self.assertEqual(argv, [sys.executable, "-P", str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key])
+                self.assertTrue(Path(argv[2]).is_file())
 
     def test_claude_argv_is_wrapper(self):
         with mock.patch.object(lucy_config, "claude_cli", return_value="/x/claude"):
@@ -300,7 +300,14 @@ SHELL_CASES = [("git status", False), ("lazygit", False), ("grep -rn tmux src", 
                ("pip install lazy-loader", False), ("ls src/lucytop/lazy", False),
                ("cd x && tmux send-keys", True), ("FOO=1 /opt/homebrew/bin/tmux ls", True), ("lucytop", True),
                ("~/code/venv/bin/python -m lucytop", True), ("python3 lucytop.py --pause on", True), ("./lazy doctor", True),
-               ("~/.local/bin/lazy", True), ("osascript -e 'tell app'", True)]
+               ("~/.local/bin/lazy", True), ("osascript -e 'tell app'", True),
+               # file-tool edits (Edit covers Write, MultiEdit, NotebookEdit): anything in the checkout, startup files
+               ("Edit ROOT/json.py", True), ("Edit ROOT/.mcp.json", True), ("Edit ~/.zshrc", True), ("Edit ~/notes.txt", False)]
+
+
+def _edits(rules, path):
+    """Whether an Edit(//abs) or Edit(//abs/**) ask rule covers path (permissions#read-and-edit)."""
+    return any(r == f"Edit(/{path})" or r.endswith("/**)") and path.startswith(r[6:-4]+"/") for r in rules if r.startswith("Edit(//"))
 
 
 @pytest.mark.parametrize("key,mode,command,asks", [
@@ -319,17 +326,21 @@ def test_voice_shell_always_asks(key, mode, command, asks, monkeypatch, tmp_path
     raw = args[args.index("--settings")+1]
     settings = json.loads(raw)
     ask = settings["permissions"]["ask"]
+    if command is not None and command.startswith("Edit "):
+        path = os.path.expanduser(command[5:].replace("ROOT", os.path.realpath(lucy_config.ROOT)))
+        assert _edits(ask, path) is asks
+        return
     if command is not None:
         assert _asks(ask, command) is asks
         return
     assert set(lucy_panes.VOICE_SHELL_ASK) <= set(ask) and _asks(ask, f"{os.path.realpath(sys.executable)} -c 1")
     root, real = os.path.realpath(lucy_config.ROOT), lambda p: os.path.realpath(os.path.expanduser(p))
-    must = {f"{root}/src", f"{root}/config", f"{root}/lucytop.py", f"{root}/lazy", real(sys.prefix),
-            real(lucy_config.data_dir()), real("~/.claude"), real("~/.claude.json"), real("~/.local/bin")}
+    must = {root, real(sys.prefix), real(lucy_config.data_dir()), real("~/.claude"), real("~/.claude.json"),
+            real("~/.local/bin"), real("~/.zshrc"), real("~/Library/LaunchAgents")}
     protected = [p for p, _ in lucy_panes.protected_paths()]
     assert must <= set(protected)
     assert {f"Edit(/{p}/**)" if d else f"Edit(/{p})" for p, d in lucy_panes.protected_paths()} <= set(ask)
-    assert f"Edit(/{root}/src/**)" in ask and f"Edit(/{root}/lucytop.py)" in ask
+    assert f"Edit(/{root}/**)" in ask and lucy_panes.protected_paths()[0] == (root, True)
     # only LucyTop's own MCP tools (lazy_feed is one); never a native tool or a Bash rule naming tmux, lucytop or lazy
     allowed = args[args.index("--allowedTools")+1].split(",")
     names = [a.removeprefix("mcp__lucytop__") for a in allowed]
@@ -340,7 +351,7 @@ def test_voice_shell_always_asks(key, mode, command, asks, monkeypatch, tmp_path
     assert server == {"command": sys.executable, "env": {"LUCY_PANE": key},
                       "args": [str(Path(lucy_mcp.__file__).resolve()), *(("--profile", "luke") if key == "CC" else ())]}
     for (group,) in settings["hooks"].values():
-        assert shlex.split(group["hooks"][0]["command"])[:2] == [sys.executable, str(lucy_config.ROOT/"lucytop.py")]
+        assert shlex.split(group["hooks"][0]["command"])[:3] == [sys.executable, "-P", str(lucy_config.ROOT/"lucytop.py")]
     assert "allowUnixSockets" not in raw and "allowAllUnixSockets" not in raw and "excludedCommands" not in raw
     if key == "CC":
         assert args[args.index("--tools")+1] == "" and "Bash" in args[args.index("--disallowedTools")+1].split(",")

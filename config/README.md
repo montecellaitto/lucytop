@@ -140,14 +140,15 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
 - `claude.lucy.sandbox` (`strict` | `off`, default `strict`) and `claude.lucy.sandbox_domains` (list, default empty),
   repo-only like all of `claude`: no voice path sets them (DENIED: never a setting; PROTECTED_KEYS: never a
   self-modification), and in strict mode Lucy's shell can't write this file; with `off` the Edit prompt below is the only
-  guard. Lucy's shell is sandboxed: no network, no tmux; writes only in her folder, never its code, config or git. Set
+  guard. Lucy's shell is sandboxed: no network, no tmux; writes only outside the checkout (her folder is the checkout, which she can't write). Set
   off to allow. Strict puts Claude Code's `sandbox` block in Lucy's per-launch `--settings` (`lucy/panes.py`
   `sandbox_settings`: enabled, failIfUnavailable, no unsandboxed retries, tmux's socket folder denied, `denyWrite` on
   the protected paths, `network.allowedDomains` = `sandbox_domains` with `strictAllowlist`, so other hosts are refused in
   every mode). In both modes both voices' `permissions.ask` names those paths as `Edit(//…)` rules (`protected_paths`:
-  the checkout's `src`, `config`, `.git` (and a worktree's git dirs), `.claude`, `CLAUDE.md` and executable launchers,
-  the venv, the data folder, `~/.claude`, `~/.claude.json`, `~/.local/bin`), because the journal hook and the MCP
-  server run that code unsandboxed.
+  the whole checkout (and a linked worktree's main checkout), the venv, the data folder, `~/.claude`, `~/.claude.json`,
+  `~/.local/bin`, shell startup files, `~/Library/LaunchAgents`, git config and `~/.ssh`), because the journal hook and
+  the MCP server run that code unsandboxed (the hook and `ensure()`'s re-exec run with `-P`, so a stray file at the
+  checkout's top can't shadow the stdlib).
 - `claude.card.*` (repo-only, like all of `claude`): the card a voice pane (Lucy F4, Luke F9) shows instead of tmux's
   "Pane is dead": `names`, each voice's one-line `intro` (also `lazy`), and what failed with what to do: `missing`
   (claude not found), `signin` (no API key, `~/.claude.json` account or credentials file: checked without network),

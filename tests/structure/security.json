@@ -209,17 +209,22 @@
   "Bash(dangerouslyDisableSandbox:true)"
  ],
  "voice_protected": {
-  "root": [
-   "src",
-   "config",
-   ".git",
-   ".claude",
-   "CLAUDE.md"
-  ],
+  "whole_checkout": true,
   "home": [
-   "~/.claude",
+   "~/.claude/",
    "~/.claude.json",
-   "~/.local/bin"
+   "~/.local/bin/",
+   "~/.zshenv",
+   "~/.zshrc",
+   "~/.zprofile",
+   "~/.zlogin",
+   "~/.bashrc",
+   "~/.bash_profile",
+   "~/.profile",
+   "~/Library/LaunchAgents/",
+   "~/.gitconfig",
+   "~/.config/git/",
+   "~/.ssh/"
   ]
  },
  "voice_sandbox": {
