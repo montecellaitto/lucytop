@@ -108,7 +108,8 @@
 "lucytop.yaml:mind.graph_max_draw.nodes": {"type": "int", "min": 5, "max": 500, "desc": "Past this many things the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
 "lucytop.yaml:mind.graph_max_draw.edges": {"type": "int", "min": 5, "max": 1000, "desc": "Past this many statements the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
 "lucytop.yaml:ui.mouse.double_click_ms": {"type": "int", "min": 100, "max": 1500, "desc": "A second click on the same Home tile or Lucy Control row within this many milliseconds zooms or opens it", "apply": "live"}
-"lucytop.yaml:ui.mouse.wheel_lines": {"type": "int", "min": 1, "max": 50, "desc": "Rows the mouse wheel scrolls a Home tile that has more rows than it shows", "apply": "live"}
+"lucytop.yaml:ui.mouse.wheel_lines": {"type": "int", "min": 1, "max": 50, "desc": "Rows one mouse wheel notch scrolls: a Home tile with more rows than it shows, Lucy Control's console, its leaf pane and the Mind window panes", "apply": "live"}
+"lucytop.yaml:ui.mouse.frame_ms": {"type": "int", "min": 0, "max": 100, "desc": "Wheel reports (a trackpad's two-finger scroll) read within this many milliseconds are summed into one move of the view", "apply": "live"}
 "lucytop.yaml:ui.busy.notice_ms": {"type": "int", "min": 0, "max": 10000, "desc": "Milliseconds a view waits on background work (the Connections view's refresh) before it shows a spinner, what it waits for and the elapsed time", "apply": "live"}
 "lucytop.yaml:ui.busy.slow_ms": {"type": "int", "min": 500, "max": 120000, "desc": "Milliseconds of waiting after which the busy mark says the work is slow and that Esc leaves", "apply": "live"}
 "lucytop.yaml:ui.busy.poll_ms": {"type": "int", "min": 10, "max": 200, "desc": "Milliseconds between checks for the store's answer while a view that just opened has no reading to paint yet", "apply": "live"}

@@ -37,6 +37,7 @@ def own_usage():
 
 class Running(sources.Base):
     name, index = "Running", 1
+    verbs = ('open', 'run', 'toggle')   # the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def __init__(self):
         super().__init__()

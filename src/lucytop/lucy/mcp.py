@@ -738,6 +738,9 @@ def dashboard_click(key: str, target: str, button: str = "left", occurrence: int
             if not found:
                 return f"Error: {target!r} is not on the {key} pane now; read_pane({key!r}) to see it"
             x, y = found
+        if key == "console" and _footer(pane, y):
+            return ("Error: the console's footer hints run keys (some edit, set or open a window): a voice presses keys "
+                    "with dashboard_key, never by clicking them")
         code = BUTTONS[button]
         events = [f"\x1b[<{code};{x+1};{y+1}M"] + ([] if code >= 64 else [f"\x1b[<{code};{x+1};{y+1}m"])
         for event in events:
@@ -745,6 +748,16 @@ def dashboard_click(key: str, target: str, button: str = "left", occurrence: int
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return f"Error: {exc}"
     return f"OK: {button} click at {x},{y} on {key}"
+
+
+def _footer(pane, y):
+    """True when row y is the console's footer (its key hints, ui/console.py), or the pane's height cannot be read
+    (fail closed): a click there would run a key that dashboard_key may refuse (edit, set, window)."""
+    try:
+        height = str(tmux("display-message", "-p", "-t", pane, "#{pane_height}")).strip()
+    except Exception:
+        return True
+    return not height.isdigit() or y >= int(height)-1
 
 
 OWNER_ONLY = "self-modification"   # a ⚠ question naming it is never answered by a voice (plan 35 T12)

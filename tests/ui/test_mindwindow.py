@@ -273,3 +273,4 @@ def test_close_only_in_the_mind_window_never_the_leaf():
         feed.pool.shutdown(wait=True)
         assert not any(a[0] == "kill-pane" for a in calls), calls
         assert "only in the Mind window" in body(feed)
+

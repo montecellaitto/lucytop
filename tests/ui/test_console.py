@@ -443,3 +443,30 @@ def test_failed_input_mark_fails_closed_in_mcp(fresh_config, width):
         for keys in ("Enter", "1", "BSpace"):
             assert "value line" in lucy_mcp.dashboard_key("console", keys), keys
     assert not [a for a in calls if a[0] == "send-keys"]
+
+
+def test_row_regions_follow_headings_and_groups():
+    """Rows under headings, between groups and above a filter line: each row region is the line its row is drawn on
+    (found by where its ▶ lands), so a click selects the row under the pointer."""
+    class Grouped(FakeSection):
+        looked = set()
+        def lines(self, data, w, sel):
+            self.looked.add(sel)   # like Decisions: drawing a row selected marks it looked at
+            out = ["Open"]
+            for k in data:
+                if k == "c":
+                    out.append(("Recent", "head"))
+                out.append((("▶ " if k == sel else "  ")+f"row {k}", "select" if k == sel else "norm"))
+            return out+[("  / filter", "dim")]
+    secs = [Grouped(i, n, ["a", "b", "c", "d"]) if i == 0 else FakeSection(i, n, ["a"]) for i, n in enumerate(NAMES)]
+    c = console.Console(clock=lambda: 0.0, tmux=Tmux(), sections=secs)
+    settle(c)
+    Grouped.looked.clear()
+    lines = console.text(c, 24, 90)
+    assert Grouped.looked == {"a"}   # the map's drawing left no rows marked looked
+    rows = {a: r for r, c0, c1, a in c.click_map() if a.startswith("row:")}
+    for i, k in enumerate("abcd"):
+        assert f"row {k}" in lines[rows[f"row:{i}"]], (k, rows)
+    assert len(rows) == 4
+    c.key(("mouse", 0, 40, rows["row:2"]))
+    assert c.selected() == "c"

@@ -21,7 +21,7 @@ class StatusBarTests(unittest.TestCase):
         self.assertLess(tiers["tiny"][0], tiers["short"][0])
         self.assertNotIn("Detach", tiers["tiny"][1])
         form = app.status_format(tiers)
-        self.assertIn("#{e|>=:#{client_width},%d}" % tiers["long"][0], form)
+        self.assertIn("#{e|>=:#{client_width},#{e|+:%d,#{@lucy_status_w}}}" % tiers["long"][0], form)
         self.assertNotIn("#{>=:", form)
 
 

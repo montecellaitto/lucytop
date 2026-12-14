@@ -414,11 +414,12 @@ class Home:
         zoom:<tile> zooms it (its ▸ title), key:<name> presses that key (a footer button). Off the map nothing
         happens."""
         _, button, x, y = (tuple(ch)+(0, 0, 0, 0))[:4]
-        if button in (64, 65):   # the wheel: scroll the tile under the pointer by ui.mouse.wheel_lines
+        if button in (64, 65):   # the wheel: scroll the tile under the pointer by ui.mouse.wheel_lines a notch; a
+            # trackpad burst coalesced by cli.read_key (a cli.Wheel) carries .steps notches
             under = next((a for row, c0, c1, a in self.click_map() if row == y and c0 <= x < c1), "")
             kind, _, name = under.partition(":")
             if kind in ("zoom", "select"):
-                step = int(_setting("ui.mouse.wheel_lines", 3) or 3)
+                step = int(_setting("ui.mouse.wheel_lines", 3) or 3)*max(1, int(getattr(ch, "steps", 1)))
                 self.scroll[name] = max(0, self.scroll.get(name, 0)+(step if button == 65 else -step))
             return True
         if button != 0:
