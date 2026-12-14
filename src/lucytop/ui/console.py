@@ -592,6 +592,8 @@ def view(screen, read_key, con=None, back=None):
     screen.timeout(100)
     con = con or Console()
     styles = lucy_control.palette()
+    import lucytop.ui.home as lucy_home
+    mouse = lucy_home.mouse_on()   # B7: clicks reach this view only once it asks tmux for mouse reports
     try:
         while True:
             con.tick()
@@ -606,4 +608,6 @@ def view(screen, read_key, con=None, back=None):
                 except Exception:
                     pass
     finally:
+        if mouse:
+            lucy_control.mouse_mode(False)
         con.close()
