@@ -449,7 +449,12 @@ def run(tool, *args, timeout, root=None):
                     if not chunk:
                         break
                     out += chunk
-                elif proc.poll() is not None:   # exited; whatever still holds stdout is a leftover child
+                elif proc.poll() is not None:   # exited: what it wrote before is read now (it may have written and
+                    while len(out) < cap and select.select([fd], [], [], 0)[0]:   # exited after the select timed out);
+                        chunk = os.read(fd, min(65536, cap-len(out)))           # whatever still holds stdout after
+                        if not chunk:                                           # that is a leftover child
+                            break
+                        out += chunk
                     break
         finally:
             try:
