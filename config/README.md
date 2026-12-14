@@ -154,6 +154,10 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
   rename or archive keeps it). Links are weak (owner: "just references written into the memory or stack"): a page
   names a memory or another page as `[[memory:<id>]]` or `[[stack:<page id>]]` in its text, and `link(a, b)` only
   appends such a reference.
+- Fixed hard truths (owner: "some parts of stack docs are statics hard truths"): a ```` ```fixed ```` block in a page, or
+  front matter `fixed: true` (the whole page). Only an owner write may change, remove or add fixed text, or set, change or
+  remove the flag; a voice or the librarian is refused ("propose a draft instead") and may write around it. Archiving a
+  page with fixed text is the owner's too. `stacks.fixed_spans(body)` lists the blocks.
 - Sets (owner: "or groups of them, sets can be elements of sets"): a page with `members: [memory:<id>, stack:<page id>,
   set:<page id>]` (the `sets` kind holds them). A write that would make a set contain itself, directly or through other
   sets, is refused. `stacks.sets.max_depth` 8: levels followed at most (floor 2, cap 32 in code). Fail closed: a set whose membership still goes on past that depth is refused ("this set nests deeper than N levels").

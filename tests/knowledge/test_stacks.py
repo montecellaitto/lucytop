@@ -42,6 +42,13 @@ def _set(name, *within):
                         author="lucy", why="set")
 
 
+TRUTH = "staging notes\n```fixed\nThe staging DB is on port 6543.\n```\n"
+
+
+def _truth(author="owner", body=TRUTH):
+    return stacks.write(stacks.page_path("remember", "staging"), body, {}, author=author, why="truth")
+
+
 REFUSED = {
     "dotdot": lambda root, tmp, settings: stacks.page_path("projects", "../people/x"),
     "absolute": lambda root, tmp, settings: stacks.page_path("projects", "/etc/passwd"),
@@ -64,6 +71,15 @@ REFUSED = {
     "set_nests_too_deep": lambda root, tmp, settings: (settings(**{"stacks.sets.max_depth": 2}), _set("a"), _set("b", "a"),
                                                         _set("c", "b"), _set("d", "c")),
     "set_cycle_three_deep": lambda root, tmp, settings: (_set("a"), _set("b", "a"), _set("c", "b"), _set("a", "c")),
+    # fixed hard truths (owner: "some parts of stack docs are statics hard truths"): only the owner changes them
+    "fixed_span_changed_by_lucy": lambda root, tmp, settings: (_truth(), _truth("lucy", TRUTH.replace("6543", "6544"))),
+    "fixed_span_removed_by_luke": lambda root, tmp, settings: (_truth(), _truth("luke", "staging notes")),
+    "fixed_span_added_by_lucy": lambda root, tmp, settings: _truth("lucy"),
+    "fixed_flag_set_by_lucy": lambda root, tmp, settings: _seed(author="lucy", fixed=True),
+    "fixed_page_edited_by_luke": lambda root, tmp, settings: (_seed(fixed=True), stacks.write(
+        stacks.page_path("projects", "seed"), "other notes", {}, author="luke", why="x")),
+    "fixed_page_archived_by_lucy": lambda root, tmp, settings: (_truth(), stacks.archive(stacks.page_path("remember", "staging"),
+                                                                                           author="lucy")),
     # owner: "stacks are like books and journals and projects not logs" (the owner too)
     "log_like_by_owner": lambda root, tmp, settings: stacks.write(
         stacks.page_path("research", "readings"), LOG, {}, author="owner", why="x"),
@@ -76,6 +92,8 @@ def test_page_paths_confined(folder, tmp_path, settings, case):
         REFUSED[case](folder, tmp_path, settings)
     if case == "log_like_by_owner":
         assert str(got.value) == stacks.LOG_REFUSAL
+    if case.startswith("fixed_span") or case.startswith("fixed_page"):
+        assert "propose a draft" in str(got.value)
     if case.startswith("set_"):   # the earlier, acyclic nestings were written; only the cycle or the too-deep one is refused
         assert ("nests deeper than 2" if case == "set_nests_too_deep" else "contain itself") in str(got.value) and stacks.read(stacks.page_path("sets", "a")).meta["members"]
     assert not (tmp_path/"outside").exists() or not any((tmp_path/"outside").iterdir())
@@ -84,6 +102,10 @@ def test_page_paths_confined(folder, tmp_path, settings, case):
         stacks.write(page, "Restart the collector with kickstart.", {"cloud": "allowed"}, author="owner", why="ok")
         assert stacks.read(page).meta["cloud"] == "allowed"
         assert stacks.page_path("projects", "LucyTop beta").name == "LucyTop beta.md"
+        _truth()   # a voice may write around fixed text, never in it
+        page = stacks.page_path("remember", "staging")
+        stacks.write(page, TRUTH+"\nLucy: checked it today.\n", {}, author="lucy", why="note", base=stacks.read(page).sha)
+        assert stacks.fixed_spans(stacks.read(page).body) == ["The staging DB is on port 6543."]
 
 
 def test_write_masks_before_disk(folder):

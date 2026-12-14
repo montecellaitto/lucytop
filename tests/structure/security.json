@@ -1573,7 +1573,8 @@
    "instructions"
   ],
   "OWNER_FIELDS": [
-   "cloud"
+   "cloud",
+   "fixed"
   ],
   "CAPS": {
    "max_page_kb": 512,

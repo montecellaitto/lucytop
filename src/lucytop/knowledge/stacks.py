@@ -40,11 +40,11 @@ import lucytop.plane.store as lucy_store
 AUTHORS = ("owner", "lucy", "luke", "librarian")
 OWNER = "owner"
 OWNER_KINDS = ("instructions",)   # owner-only for writes: a voice or dreaming only proposes (a draft Decision, T5)
-OWNER_FIELDS = ("cloud",)         # front-matter fields only an owner write may set, change or remove
+OWNER_FIELDS = ("cloud", "fixed")  # front-matter fields only an owner write may set, change or remove
 CLOUD_ALLOWED = "allowed"         # cloud: allowed, the per-page opt-in (owner ruling Dec 14)
 # Hard caps: config may lower these, never exceed them.
 CAPS = MappingProxyType({"max_page_kb": 512, "writes_per_hour": 120, "git_timeout": 60, "lock_wait": 30})
-FIELDS = ("id", "title", "kind", "tags", "links", "people", "project", "created", "updated", "confidence", "status", "cloud", "members")
+FIELDS = ("id", "title", "kind", "tags", "links", "people", "project", "created", "updated", "confidence", "status", "cloud", "fixed", "members")
 STATUSES = ("active", "done", "archived")
 ARCHIVE = "archive"
 MARKER = ".lucytop-stacks"        # a folder carrying it is LucyTop's Stacks (adoption, open ruling 7)
@@ -313,6 +313,8 @@ def _check_meta(meta):
     conf = meta.get("confidence")
     if conf is not None and (isinstance(conf, bool) or not isinstance(conf, (int, float)) or not 0 <= conf <= 1):
         raise Refused("confidence must be a number from 0 to 1")
+    if "fixed" in meta and meta["fixed"] not in (None, True):
+        raise Refused("fixed is either true or absent")
     if "cloud" in meta and meta["cloud"] not in (None, CLOUD_ALLOWED):
         raise Refused(f"cloud is either {CLOUD_ALLOWED} or absent")
 
@@ -341,6 +343,37 @@ def log_like(body):
         return None
     hits = sum(1 for line in lines if _LOG_LINE.match(line))
     return LOG_REFUSAL if hits/len(lines) > share else None
+
+
+FIXED_FENCE = "```fixed"           # a ```fixed block: the owner's hard truth (owner: "some parts of stack docs are statics hard truths")
+FIXED_REFUSAL = "fixed text is the owner's hard truth: {author} may not change, remove or add it; propose a draft instead"
+
+
+def fixed_spans(body):
+    """The text of each ```fixed block in body, in order (an unclosed block runs to the end)."""
+    out, cur = [], None
+    for line in (body or "").split("\n"):
+        mark = line.strip()
+        if cur is None:
+            if mark == FIXED_FENCE:
+                cur = []
+        elif mark.startswith("```"):
+            out.append("\n".join(cur))
+            cur = None
+        else:
+            cur.append(line)
+    if cur is not None:
+        out.append("\n".join(cur))
+    return out
+
+
+def _fixed_kept(old_meta, old_body, new_body, author):
+    """Refuse a non-owner write that changes, removes or adds fixed text: the ```fixed blocks must stay byte for byte,
+    and a page with fixed: true is fixed whole (its body too). Both bodies are compared masked."""
+    if author == OWNER:
+        return
+    if fixed_spans(old_body) != fixed_spans(new_body) or (old_meta.get("fixed") is True and old_body != new_body):
+        raise Refused(FIXED_REFUSAL.format(author=author))
 
 
 def _owner_only(kind, old, new, author):
@@ -521,6 +554,9 @@ def write(path, body, meta, *, author, base=None, why):
             raise Refused(f"stale: {'/'.join(parts)} changed since it was read (base {str(base)[:12]}, now {current[:12] or 'missing'})")
         old = parse(old_bytes.decode("utf-8", errors="replace"))[0] if old_bytes is not None else {}
         _owner_only(kind, old, meta, author)
+        masked = _mask(body)
+        old_body = parse(old_bytes.decode("utf-8", errors="replace"))[1] if old_bytes is not None else ""
+        _fixed_kept(old, old_body.rstrip("\n"), masked.rstrip("\n"), author)
         if "id" in meta and meta["id"] != old.get("id"):
             raise Refused("a page's id never changes (set at creation, kept on every write, rename and archive)")
         new = dict(old)
@@ -539,7 +575,7 @@ def write(path, body, meta, *, author, base=None, why):
         new["updated"] = stamp
         ordered = {k: new[k] for k in FIELDS if k in new}
         ordered.update({k: v for k, v in new.items() if k not in ordered})
-        data = render(_mask(ordered), _mask(body)).encode("utf-8")
+        data = render(_mask(ordered), masked).encode("utf-8")
         if len(data) > page_cap():
             raise Refused(f"page too big: {len(data)} bytes, at most {page_cap()} (stacks.max_page_kb)")
         _put(root, parts, data)
@@ -561,6 +597,9 @@ def archive(path, *, author, why=None):
         data = _read_bytes(src)
         if data is None:
             raise FileNotFoundError(f"no page {'/'.join(parts)}")
+        meta, body = parse(data.decode("utf-8", errors="replace"))
+        if author != OWNER and (meta.get("fixed") is True or fixed_spans(body)):
+            raise Refused(FIXED_REFUSAL.format(author=author))   # putting a hard truth away is the owner's too
         dest = [ARCHIVE, *parts]
         n = 1
         while os.path.lexists(root.joinpath(*dest)):
@@ -569,7 +608,6 @@ def archive(path, *, author, why=None):
         lucy_config.private_folder(root.joinpath(*dest).parent)
         _walk(root, dest)
         os.rename(src, root.joinpath(*dest))   # a move: the page's bytes are kept
-        meta, body = parse(data.decode("utf-8", errors="replace"))
         meta = {**meta, "status": "archived", "updated": {"by": author, "at": _now()}}
         _put(root, dest, render(_mask(meta), _mask(body)).encode("utf-8"))
         message = _mask((why or f"archive {'/'.join(parts)[:-3]}").strip())
