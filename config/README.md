@@ -35,6 +35,10 @@ the old constant, so behaviour is unchanged:
 
 Kept in code on purpose (security boundaries and fixed facts, not tunables): the never-read list and name rules, `ROFF_REQUESTS`, `BENIGN_ESCAPES`, the man-page `.so` include depth and the indexer tools' argv, environment and Spotlight queries (`knowledge/guard.py`); the model file size cap (`knowledge/embed.py`, part of the pinned-model check); the trusted sources `ACTORS` and the core relations (`knowledge/grammar.py`); the chain role grades `DIRECT` and the never-chained tools `NEVER` (`llm/chains.py`); numeric epsilons, SQLite batch sizes (the variable limit), I/O buffer sizes, file and topic names, and display cuts of log lines and titles.
 
+## Embedders, embedding spaces and model tiers (plan 35 K4; design 38)
+
+- `knowledge.embedder` (`minilm`): the embedding runtime, one of `minilm` (ONNX on the CPU), `ollama` (the registry's loopback ollama, `POST /api/embed`) or `none` (keyword-only). `knowledge.ollama_model` (`nomic-embed-text`) is the ollama embedding model; `knowledge.ollama_timeout` (30) bounds one `/api/embed` request. A kind's vectors change model only after a `model` Decision (verb `reembed`, carried out by the librarian, never the task runner): the new vectors are built beside the old ones (keyed chunk hash and model) and that kind swaps when its set is complete (`knowledge/embed.py` `propose_switch`, `step_switch`, `switching`).
+
 ## Personal overrides
 
 Change a setting or prompt for yourself without editing these files: `<data folder>/settings.yaml` (keyed by file, e.g. `{"lucytop.yaml": {collector: {floor_seconds: 120}}}`) and `<data folder>/prompts/<name>.md` (same `$placeholders` as the repo prompt; an older `<name>.yaml` is converted on first read and kept as `.yaml.migrated`). Overrides are values only, are checked against `schema.yaml`, are versioned and can be undone, and never change the files here. Lucy Claude can change a setting with the `setting` tool, and you approve each change.

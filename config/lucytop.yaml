@@ -276,6 +276,9 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   threads: 2                  # intra-op threads for the embedding model (one ONNX session, in the librarian only)
   max_tokens: 256             # tokens of one text the embedder reads; the rest is cut off
   embed_batch: 32             # texts the embedder runs at once (peak memory grows with it: about 400 KB per text at 256 tokens)
+  embedder: minilm            # the embedding runtime (plan 35 T3): minilm (ONNX on the CPU), ollama (the registry's loopback ollama, knowledge.ollama_model) or none (keyword-only); a kind's vectors change model only after a model Decision (a re-embed, built beside the old vectors, swapped when complete)
+  ollama_model: nomic-embed-text   # the ollama embedding model (knowledge.embedder ollama, and the long space); pulled by the owner (a model Decision), never by the librarian
+  ollama_timeout: 30          # seconds at most for one ollama /api/embed request (per socket read; loopback only)
   idle_unload_s: 600          # seconds without an embedding before the model is unloaded (it loads again on the next use)
   max_mb: 2048                # knowledge.sqlite3 size cap (used pages); over it the librarian evicts archived soft chunks, oldest first (hard chunks of present docs never)
   target_pct: 90              # an eviction pass goes down to this percent of max_mb

@@ -327,6 +327,8 @@ def _check_for(db, a):
 
 
 MODEL_VERBS = ("load", "unload", "pull", "remove", "stop")   # what an approved model action may carry out (models/actions.py)
+LIBRARIAN_VERBS = ("reembed",)   # model actions the librarian carries out itself (knowledge/embed.py step_switch), never the
+MODEL_VERBS += LIBRARIAN_VERBS   # task runner: a re-embed of one or more kinds (plan 35 T3, design 26 §4.10)
 
 
 def _model_check(a):
@@ -381,7 +383,7 @@ def decide(db, id, verb, by) -> str:
                 pass
         return f"rejected #{id} {a.kind}: {a.title}"
     if a.kind in LUCY_REFUSED and by == "lucy-prompt":
-        raise ValueError("approve " + {"command": "commands", "memory": "memories"}[a.kind] + " in Lucy Control")
+        raise ValueError("approve " + {"command": "commands", "memory": "memories", "model": "model actions"}[a.kind] + " in Lucy Control")
     if a.kind in AT_ONCE:
         if a.kind not in OWNER and _blocked(db):
             raise ValueError(WAITING)

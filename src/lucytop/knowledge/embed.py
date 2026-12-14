@@ -10,7 +10,14 @@ guard's never-read list (it is for indexed content), so these files are LucyTop'
 
 load() returns None with reason() set when the pin is empty, a file is missing or its hash differs, the runtime is not
 installed, or onnxruntime refuses the model: LucyTop then stays keyword-only. numpy, onnxruntime and tokenizers are
-imported lazily, so importing this module never needs them."""
+imported lazily, so importing this module never needs them.
+
+The embedder switch (plan 35 T3, design 26 §4.10): `knowledge.embedder` names the runtime load() gives by default:
+minilm (above), ollama (OllamaEmbedder: `POST /api/embed` on the registry's loopback ollama, model
+`knowledge.ollama_model`, its `dim` from the first answer) or none (keyword-only). A kind's vectors never change model in
+place: vectors are keyed (chunk hash, model), a switch builds the new set beside the old and swaps that kind only when
+the set is complete, and it starts only after the owner approves a `model` Decision (verb `reembed`): it spends time and
+compute. propose_switch() opens it, step_switch() carries it out in bounded slices, switching() reports it."""
 import hashlib
 import os
 import stat
@@ -25,6 +32,7 @@ if TYPE_CHECKING:
     import numpy as np
 
 FILES = {"model": "model.onnx", "tokenizer": "tokenizer.json"}
+RUNTIMES = ("minilm", "ollama", "none")   # what knowledge.embedder may name (the set is fixed here, in code)
 MAX_FILE = 1 << 30   # bytes: a model file larger than this is refused (MiniLM's is ~90 MB)
 
 
@@ -143,10 +151,69 @@ def _build(kind, model, tokenizer, threads, max_tokens):
     return MiniLM(kind, ort.InferenceSession(model, sess_options=opts, providers=["CPUExecutionProvider"]), tok)
 
 
-def load(kind="minilm", folder=None, digests=None):
-    """The embedder for kind, loaded once and kept (one session); None with reason() set when LucyTop must stay
-    keyword-only. folder/digests default to <data folder>/models/<kind>/ and the pins in knowledge.models.<kind>."""
+class OllamaEmbedder:
+    """Embeddings from the registry's loopback ollama (llm/adapters/http.py Ollama.embed): one bounded request per
+    slice of knowledge.embed_batch texts. model is "ollama:<name>" (its vectors never mix with another model's); dim is
+    0 until the first answer gives it, and an answer of another size afterwards is refused."""
+
+    def __init__(self, adapter, name, timeout=None, keep_alive=None):
+        self.adapter, self.name, self.model, self.dim = adapter, str(name), f"ollama:{name}", 0
+        self.timeout, self.keep_alive = timeout, keep_alive
+
+    def embed(self, texts):
+        import numpy as np
+        texts = [str(t) for t in texts]
+        if not texts:
+            return np.zeros((0, self.dim), dtype=np.float32)
+        size = max(1, int(lucy_config.get("knowledge.embed_batch")))
+        timeout = self.timeout if self.timeout is not None else float(lucy_config.get("knowledge.ollama_timeout"))
+        parts = []
+        for start in range(0, len(texts), size):
+            rows = np.asarray(self.adapter.embed(texts[start:start+size], self.name, timeout, self.keep_alive), dtype=np.float64)
+            if self.dim and rows.shape[1] != self.dim:
+                raise ValueError(f"{self.model} answered {rows.shape[1]} dimensions, expected {self.dim}")
+            self.dim = int(rows.shape[1])
+            parts.append(rows)
+        rows = np.concatenate(parts)
+        norms = np.linalg.norm(rows, axis=1, keepdims=True)
+        _touch()
+        return (rows/np.where(norms > 0, norms, 1.0)).astype(np.float32)
+
+
+def _ollama(name=None):
+    """An OllamaEmbedder over the registry's ollama entry (kept, so its dim stays known); None with reason() set when
+    there is no such adapter or its base is not loopback."""
     global _why
+    import lucytop.llm.gateway as lucy_llm
+    from lucytop.llm.adapters.http import Ollama, loopback
+    name = str(name or lucy_config.get("knowledge.ollama_model") or "").strip()
+    adapter = lucy_llm.ADAPTERS.get("ollama")
+    if not name or not isinstance(adapter, Ollama):
+        _why = "knowledge.embedder ollama: no ollama adapter or no knowledge.ollama_model — keyword-only"
+        return None
+    if not loopback(adapter.base):
+        _why = f"knowledge.embedder ollama: {adapter.base} is not loopback — keyword-only"
+        return None
+    with _lock:
+        hit = _cache.get(("ollama", adapter.base, name))
+        if hit is None:
+            hit = _cache[("ollama", adapter.base, name)] = OllamaEmbedder(adapter, name)
+    _why = ""
+    return hit
+
+
+def load(kind=None, folder=None, digests=None):
+    """The embedder for kind (None: knowledge.embedder), loaded once and kept (one session); None with reason() set
+    when LucyTop must stay keyword-only. For minilm, folder/digests default to <data folder>/models/<kind>/ and the pins
+    in knowledge.models.<kind>; ollama is OllamaEmbedder (no file, no download); none is keyword-only."""
+    global _why
+    if kind is None:
+        kind = str(lucy_config.get("knowledge.embedder") or "minilm")
+    if kind == "none":
+        _why = "knowledge.embedder is none — keyword-only"
+        return None
+    if kind == "ollama":
+        return _ollama()
     with _lock:
         try:
             want = digests if digests is not None else pins(kind)
@@ -205,3 +272,163 @@ def idle_check(now=None):
     """Unload after knowledge.idle_unload_s without a load or embed (the librarian calls this from its loop)."""
     if _cache and (time.monotonic() if now is None else now)-_used > float(lucy_config.get("knowledge.idle_unload_s")):
         unload()
+
+
+# ---- the switch (plan 35 T3): one kind at a time, built beside the old vectors, swapped when complete ---------------
+
+SWITCH, ACTIVE, DECLINED = "embed.switch", "embed.active", "embed.declined"   # library meta keys (JSON)
+REEMBED = "reembed"   # the model Decision's verb (plane/actions.py LIBRARIAN_VERBS: the librarian carries it, not the runner)
+CLOSED = ("rejected", "expired", "stale", "failed", "unknown")
+
+
+def _json(kdb, key, default):
+    import json
+    import lucytop.knowledge.library as lucy_library
+    raw = lucy_library.meta(kdb, key)
+    try:
+        got = json.loads(raw) if raw else default
+    except ValueError:
+        return default
+    return got if isinstance(got, type(default)) else default
+
+
+def _put(kdb, key, value):
+    import json
+    import lucytop.knowledge.library as lucy_library
+    with lucy_library.write(kdb):
+        lucy_library.set_meta(kdb, key, None if value is None else json.dumps(value, sort_keys=True))
+
+
+def active(kdb) -> dict:
+    """{kind: target} the library serves now (a kind not listed is served by the default target)."""
+    return {str(k): str(v) for k, v in _json(kdb, ACTIVE, {}).items()}
+
+
+def _counts(kdb, kind, model):
+    total = kdb.execute("SELECT COUNT(DISTINCT hash) FROM chunks WHERE kind=? AND archived=0", (kind,)).fetchone()[0]
+    have = kdb.execute("SELECT COUNT(DISTINCT c.hash) FROM chunks c JOIN vecs v ON v.hash=c.hash AND v.model=? "
+                       "WHERE c.kind=? AND c.archived=0", (model, kind)).fetchone()[0]
+    return {"have": int(have), "total": int(total)}
+
+
+def switching(kdb, models=None) -> dict:
+    """{"active": {kind: target}, "switch": {action, state, moves, enable} | None, "declined": {...} | None,
+    "progress": {kind: {have, total}}} (progress only for the moving kinds whose target's model is in models)."""
+    sw = _json(kdb, SWITCH, {}) or None
+    progress = {}
+    for kind, target in ((sw or {}).get("moves") or {}).items():
+        emb = (models or {}).get(target)
+        if emb is not None:
+            progress[kind] = _counts(kdb, kind, emb.model)
+    return {"active": active(kdb), "switch": sw, "declined": _json(kdb, DECLINED, {}) or None, "progress": progress}
+
+
+def propose_switch(kdb, sdb, moves, enable=(), source="librarian", title=None) -> int | None:
+    """Open the `model` Decision for moving kinds to new targets ({kind: target}); one switch at a time. Returns the
+    action id (the open one when the same moves are already proposed), or None when nothing moves, another switch is
+    open, or the owner declined exactly these moves before (not asked again until the wish changes)."""
+    import lucytop.plane.actions as lucy_actions
+    moves = {str(k): str(v) for k, v in dict(moves).items() if active(kdb).get(str(k)) != str(v)}
+    if not moves:
+        return None
+    sw = _json(kdb, SWITCH, {})
+    if sw:
+        return sw.get("action") if sw.get("moves") == moves else None
+    if (_json(kdb, DECLINED, {}) or {}).get("moves") == moves:
+        return None
+    enable = sorted({str(e) for e in enable})
+    payload = {"verb": REEMBED, "moves": moves, "enable": enable}
+    what = ", ".join(f"{k} → {v}" for k, v in sorted(moves.items()))
+    i = lucy_actions.propose(sdb, "model", title or f"re-embed {what}"+(f" (turns on {', '.join(enable)})" if enable else ""),
+                             "spends", source, payload)
+    _put(kdb, SWITCH, {"action": i, "state": "proposed", "moves": moves, "enable": enable})
+    _put(kdb, DECLINED, None)
+    return i
+
+
+def _missing(kdb, kind, model, limit):
+    return [r[0] for r in kdb.execute(
+        "SELECT DISTINCT c.hash FROM chunks c WHERE c.kind=? AND c.archived=0 AND NOT EXISTS "
+        "(SELECT 1 FROM vecs v WHERE v.hash=c.hash AND v.model=?) LIMIT ?", (kind, model, int(limit)))]
+
+
+def step_switch(kdb, sdb, models, stop=lambda: False, batch=None, on_enable=None) -> str | None:
+    """One bounded piece of the open switch. models: {target: Embedder} that may run now (a target missing here
+    waits). A proposed switch waits for the owner; approved, it is started (F12 holds it: actions.start) and finished at
+    once (the work is the librarian's, tracked here, never retried by the runner), on_enable(space) runs for each
+    space it turns on, and the moving kinds are embedded in slices of batch until stop(); when every moving kind has a
+    vector for each of its chunks the kinds swap (active updated) and "swapped" is returned. A rejected, expired or stale
+    Decision closes the switch ("declined"). None while waiting or not done."""
+    import lucytop.knowledge.library as lucy_library
+    import lucytop.plane.actions as lucy_actions
+    sw = _json(kdb, SWITCH, {})
+    if not sw:
+        return None
+    if sw.get("state") == "proposed":
+        a = lucy_actions.get(sdb, sw.get("action"))
+        if a is None or a.state in CLOSED or a.state == "done":
+            _put(kdb, DECLINED, {"moves": sw.get("moves"), "state": a.state if a else "gone"})
+            _put(kdb, SWITCH, None)
+            return "declined"
+        if a.state != "approved" or not lucy_actions.start(sdb, a.id, check=lucy_actions._model_check):
+            return None
+        lucy_actions.finish(sdb, a.id, True, note="re-embedding in the librarian (built beside the old vectors)")
+        for space in sw.get("enable") or ():
+            if on_enable is not None:
+                on_enable(space)
+        sw["state"] = "building"
+        _put(kdb, SWITCH, sw)
+    size = max(1, int(batch or lucy_config.get("knowledge.embed_batch")))
+    for kind, target in sorted((sw.get("moves") or {}).items()):
+        emb = models.get(target)
+        if emb is None:
+            return None
+        tried = set()   # a vector put_vecs refuses (not finite) leaves its hash missing: tried once per call, then skipped
+        while not stop():
+            todo = [h for h in _missing(kdb, kind, emb.model, size+len(tried)) if h not in tried][:size]
+            if not todo:
+                break
+            tried.update(todo)
+            texts = lucy_library.texts(kdb, todo)
+            todo = [h for h in todo if h in texts]
+            if todo:
+                lucy_library.put_vecs(kdb, emb.model, todo, embed_texts(emb, [texts[h] for h in todo], [kind]*len(todo)))
+        if stop():
+            return None
+    now = active(kdb)
+    now.update(sw.get("moves") or {})
+    _put(kdb, ACTIVE, now)
+    _put(kdb, SWITCH, None)
+    return "swapped"
+
+
+def describe():
+    """One line for the installer (--check too; read-only, never creates the library): the configured runtime, the
+    kinds the library serves from another target, and the open switch."""
+    import json
+    import sqlite3
+    kind = str(lucy_config.get("knowledge.embedder") or "minilm")
+    line = f"knowledge embedder: {kind}" + (f" ({lucy_config.get('knowledge.ollama_model')})" if kind == "ollama" else "")
+    path, got = lucy_config.data_dir()/"knowledge.sqlite3", {}
+    if path.is_file() and not path.is_symlink():
+        try:
+            db = sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=.2)
+            try:
+                got = dict(db.execute("SELECT key, value FROM meta WHERE key IN (?, ?)", (SWITCH, ACTIVE)).fetchall())
+            finally:
+                db.close()
+        except sqlite3.Error:
+            got = {}
+    try:
+        sw, act = json.loads(got.get(SWITCH) or "{}"), json.loads(got.get(ACTIVE) or "{}")
+    except ValueError:
+        sw, act = {}, {}
+    moved = ", ".join(f"{k} on {v}" for k, v in sorted(act.items())) if isinstance(act, dict) else ""
+    what = ", ".join(f"{k} → {v}" for k, v in sorted((sw.get("moves") or {}).items())) if isinstance(sw, dict) else ""
+    return (line + (f"; {moved}" if moved else "")
+            + (f"; switch {sw.get('state')}: {what} (Decision #{sw.get('action')})" if what else "; no switch open"))
+
+
+def embed_texts(embedder, texts, kinds=None):
+    """embedder.embed(texts): the one entry the library's embedding goes through."""
+    return embedder.embed(list(texts))

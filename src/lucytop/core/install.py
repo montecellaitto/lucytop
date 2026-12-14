@@ -649,6 +649,7 @@ def step_model(ctx, rec, kind="minilm"):
     against its pinned sha256 before it is kept; files whose hash matches are kept (--upgrade too). An empty pin skips
     the step: nothing is offered or downloaded, and LucyTop's recall is keyword-only."""
     import lucytop.knowledge.embed as lucy_embed
+    ctx.line(OK, lucy_embed.describe())   # plan 35 T3: the embedder switch, read-only
     entry, want = lucy_config.get("knowledge.models").get(kind) or {}, lucy_embed.pins(kind)
     if not all(want.values()):
         ctx.line(OK, f"knowledge model: not pinned — keyword-only (knowledge.models.{kind} in config/lucytop.yaml)")

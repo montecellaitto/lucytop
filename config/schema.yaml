@@ -107,6 +107,9 @@
 "lucytop.yaml:knowledge.threads": {"type": "int", "min": 1, "max": 16, "desc": "Intra-op threads the embedding model uses (one ONNX session, in the librarian only)", "apply": "restart"}
 "lucytop.yaml:knowledge.max_tokens": {"type": "int", "min": 16, "max": 512, "desc": "Tokens of one text the embedder reads; the rest is cut off", "apply": "restart"}
 "lucytop.yaml:knowledge.embed_batch": {"type": "int", "min": 1, "max": 512, "desc": "Texts the embedder runs at once; peak memory grows with it (about 400 KB per text at 256 tokens)", "apply": "live"}
+"lucytop.yaml:knowledge.embedder": {"type": "choice", "choices": ["minilm", "ollama", "none"], "desc": "Embedding runtime: minilm (ONNX, CPU), ollama (loopback, knowledge.ollama_model) or none (keyword-only); a change re-embeds only after a model Decision", "apply": "restart"}
+"lucytop.yaml:knowledge.ollama_model": {"type": "str", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$", "desc": "The ollama embedding model (knowledge.embedder ollama and the long space); never pulled by the librarian", "apply": "restart"}
+"lucytop.yaml:knowledge.ollama_timeout": {"type": "float", "min": 1, "max": 600, "desc": "Seconds at most for one ollama /api/embed request (loopback only)", "apply": "live"}
 "lucytop.yaml:knowledge.idle_unload_s": {"type": "int", "min": 30, "max": 86400, "desc": "Seconds without an embedding before the model is unloaded (loaded again on the next use)", "apply": "live"}
 "lucytop.yaml:knowledge.max_mb": {"type": "int", "min": 64, "max": 1048576, "desc": "Size cap of knowledge.sqlite3 in MB (used pages); over it archived soft chunks are evicted oldest first, hard chunks of present docs never", "apply": "live"}
 "lucytop.yaml:knowledge.target_pct": {"type": "int", "min": 10, "max": 100, "desc": "An eviction pass of knowledge.sqlite3 goes down to this percent of knowledge.max_mb", "apply": "live"}

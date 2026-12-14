@@ -415,8 +415,8 @@ class Runner:
         if paused:
             return
         for a in lucy_actions.listing(db, states=("approved",), kinds=("model",)):
-            if a.id in self.model_runs or a.payload.get("run"):
-                continue
+            if a.id in self.model_runs or a.payload.get("run") or a.payload.get("verb") in lucy_actions.LIBRARIAN_VERBS:
+                continue   # a re-embed is the librarian's (knowledge/embed.py step_switch)
             if not lucy_actions.start(db, a.id, check=lucy_actions._model_check):
                 continue
             stop = threading.Event()
