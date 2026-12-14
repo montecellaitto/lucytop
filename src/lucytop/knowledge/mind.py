@@ -1152,10 +1152,25 @@ class Loop(threading.Thread):
         self.error, self.failing = "", 0
         self.hypotheses = {}               # Mind.hypotheses() after the last upkeep, for the librarian's status
         self.attention = {}                # voice -> {node: label}: its top mind.graph_nodes at the last tick
+        self.uses = deque(maxlen=100)      # (voice, refs) a turn used (the prompt hook's context), applied on this thread
+        self.notables = deque(maxlen=100)  # (voice, reason, task) notable events from other threads (a focus closed)
+        self.changed = set()               # voices whose working set changed at the last attention (bridges)
+        self.turns = set()                 # voices whose turn ended since the last tick (anticipated after it)
+        self.last_tick = 0.0
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
         self.recalls.append((agent, [{"id": h.get("id")} for h in hits if isinstance(h, dict)]))
+
+    def used(self, voice, refs):
+        """What a voice's turn used (the prompt hook, plan 35 T11): marked on this thread (Mind.mark_used)."""
+        if voice in VOICES:
+            self.uses.append((voice, [r for r in refs if isinstance(r, str)][:int(setting("max_inputs"))]))
+
+    def notable(self, voice, reason, task=None):
+        """A notable event seen elsewhere (the librarian's closed focus): a snapshot on this thread."""
+        if voice in VOICES:
+            self.notables.append((voice, reason, task))
 
     def status(self):
         """"running", "retrying (<reason>)" after a failed step, or "stopped (<reason>)" once the thread has ended."""
@@ -1192,12 +1207,115 @@ class Loop(threading.Thread):
             if entered or left:
                 lucy_store.publish(self.mind.state(), "mind.working_set", voice, {"voice": voice, "entered": entered, "left": left})
                 changed = True
+                if entered:
+                    self.changed.add(voice)
         if changed:
             write_graph_view(self.mind)
 
     def _thoughts(self):
         import lucytop.knowledge.monologue as lucy_monologue
         lucy_monologue.write_view(state=self.mind.state(), mind_db=self.mind.db)
+
+    # -- Stage 4b wiring (plan 35 T11): anticipation between turns, bridges on a working-set change, snapshots ----------
+    def _recall(self, agent, hits):
+        """What an agent recalled joins its activation; a voice's recall is also what its turn used (mark_used)."""
+        self.mind.on_recall(agent, hits)
+        if agent in VOICES:
+            self.mind.mark_used(agent, [h["id"] for h in hits if isinstance(h.get("id"), str)])
+
+    def _voice_of(self, source, refs):
+        """The voice an entry seeds (as ingest does): lucy for the collector, tasks and pane C; luke for the rest."""
+        refs = refs if isinstance(refs, dict) else {}
+        if refs.get("voice") in VOICES:
+            return refs["voice"]
+        return "lucy" if source in ("collector", "task") or (source == "lucy-claude" and refs.get("pane") == "C") else "luke"
+
+    def _entry(self, id):
+        row = self.mind.state().execute("SELECT source, kind, text, refs FROM journal WHERE id=?", (id,)).fetchone()
+        if row is None:
+            return None
+        try:
+            refs = json.loads(row[3]) if row[3] else {}
+        except ValueError:
+            refs = {}
+        return row[0], row[1], row[2] or "", refs if isinstance(refs, dict) else {}
+
+    def _read(self, events):
+        """(voices whose turn ended, [(voice, reason, task)] notable events) among a batch of bus events. Notable
+        (knowledge/snapshot.py NOTABLE): an approved Decision (lucy), an episode that ended with an error entry, the
+        owner's pin (luke); a closed focus comes from the librarian (notable())."""
+        turns, notable = set(), []
+        for e in events:
+            topic, p = str(e.get("topic") or ""), e.get("payload") if isinstance(e.get("payload"), dict) else {}
+            if topic == "action.approved":
+                notable.append(("lucy", "decision_approved", None))
+            elif topic == "episode.ended" and p.get("id"):
+                state = self.mind.state()
+                if state.execute("SELECT 1 FROM journal WHERE episode=? AND kind='error' LIMIT 1", (p["id"],)).fetchone():
+                    last = state.execute("SELECT refs FROM journal WHERE episode=? ORDER BY id DESC LIMIT 1", (p["id"],)).fetchone()
+                    try:
+                        refs = json.loads(last[0]) if last and last[0] else {}
+                    except ValueError:
+                        refs = {}
+                    notable.append((self._voice_of(p.get("source"), refs), "episode_error", None))
+            elif topic.startswith("journal.") and p.get("kind") in ("reply", "finding") and p.get("id") is not None:
+                entry = self._entry(p["id"])
+                if entry is None:
+                    continue
+                source, kind, text, refs = entry
+                if kind == "reply" and source == "lucy-claude":
+                    turns.add(self._voice_of(source, refs))
+                elif kind == "finding" and source == "user" and refs.get("memory") and text.startswith("pinned "):
+                    notable.append(("luke", "pin", None))
+        return turns, notable
+
+    def _snapshot(self, voice, reason, task=None):
+        import lucytop.knowledge.snapshot as lucy_snapshot
+        return lucy_snapshot.snapshot(voice, reason, mind_db=self.mind.db, state=self.mind.state(), task=task)
+
+    def _bridges(self, voice):
+        """Bridge ideas from the voice's working-set entrants (no model); new ones may queue a reflection (its own
+        triggers, daily cap and F12 pause)."""
+        import lucytop.knowledge.reflect as lucy_reflect
+        made = lucy_reflect.bridges(self.mind, voice)
+        if made:
+            lucy_reflect.queue_reflection(self.mind)
+        return made
+
+    def cycle(self, events, now):
+        """One pass of the loop over a batch of bus events: recalls and uses applied, events ingested, the thoughts
+        view, then a tick (on events, and every mind.tick_seconds) with attention; after it bridges for the voices
+        whose working set changed, anticipation for the voices whose turn ended, and snapshots on notable events."""
+        while self.recalls:
+            self._step("recall", self._recall, *self.recalls.popleft())
+        while self.uses:
+            self._step("used", self.mind.mark_used, *self.uses.popleft())
+        for e in events:
+            try:
+                self.mind.ingest(e)
+            except Exception as exc:
+                print(f"mind ingest failed: {mask(str(exc))}", file=sys.stderr, flush=True)
+        if any(e.get("topic") in self.THOUGHTS or (e.get("topic") == "journal.lucy-claude" and isinstance(
+                e.get("payload"), dict) and e["payload"].get("kind") == "finding") for e in events):
+            self._step("thoughts view", self._thoughts)
+        turns, notable = self._step("read", self._read, events) or (set(), [])
+        self.turns |= turns
+        while self.notables:
+            notable.append(self.notables.popleft())
+        if events or now-self.last_tick >= float(setting("tick_seconds")):
+            if now-self.last_tick >= float(setting("tick_seconds")):
+                self._step("resync", self.mind.resync, [j for j in PERCEIVED if j in (lucy_config.get("collector.metric") or [])])
+            self._step("tick", self.mind.tick)
+            self._step("attention", self._attend)
+            self.last_tick = now
+            for voice in sorted(self.changed):
+                self._step("bridges", self._bridges, voice)
+            self.changed = set()
+            for voice in sorted(self.turns):
+                self._step("anticipate", self.mind.anticipate, voice)
+            self.turns = set()
+        for voice, reason, task in notable:
+            self._step("snapshot", self._snapshot, voice, reason, task)
 
     def _upkeep(self):
         self.mind.prune()
@@ -1230,26 +1348,10 @@ class Loop(threading.Thread):
                 if follower is None:
                     self._close()
             self.ready.set()
-            last_tick = last_prune = 0.0
+            last_prune = 0.0
             while not self.stop.is_set():
-                events = follower.drain()
-                while self.recalls:
-                    self._step("recall", self.mind.on_recall, *self.recalls.popleft())
-                for e in events:
-                    try:
-                        self.mind.ingest(e)
-                    except Exception as exc:
-                        print(f"mind ingest failed: {mask(str(exc))}", file=sys.stderr, flush=True)
-                if any(e.get("topic") in self.THOUGHTS or (e.get("topic") == "journal.lucy-claude" and isinstance(
-                        e.get("payload"), dict) and e["payload"].get("kind") == "finding") for e in events):
-                    self._step("thoughts view", self._thoughts)
+                self.cycle(follower.drain(), time.monotonic())
                 now = time.monotonic()
-                if events or now-last_tick >= float(setting("tick_seconds")):
-                    if now-last_tick >= float(setting("tick_seconds")):
-                        self._step("resync", self.mind.resync, [j for j in PERCEIVED if j in (lucy_config.get("collector.metric") or [])])
-                    self._step("tick", self.mind.tick)
-                    self._step("attention", self._attend)
-                    last_tick = now
                 if now-last_prune >= lucy_config.number("mind.prune_seconds", 60):
                     self._step("prune", self._upkeep)
                     last_prune = now

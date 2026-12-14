@@ -1880,12 +1880,13 @@ def _world_label(self, p, label):
 
 
 def check_k6(w):
-    """Rule 3 and I6 for the T7 writes: every edge the model or a bridge wrote is a hypothesis (or retired by the cap),
-    never a fact; an open one's ends are nodes; the rejected-citation count is a whole number."""
+    """Rule 3 and I6 for the T7 writes: every edge the model or a bridge wrote is a hypothesis (or retired by the cap, or
+    contradicted and closed by a trusted test, T8; a confirmed one takes its evidence's source), never a fact; an open one's ends are nodes; the rejected-citation count is a whole number."""
     nodes = set(w.node_ids())
     for e in w.edges():
         if e["created_by"] in ("model", "mind") and e["kind"] in lucy_reflect.RELS:
-            assert e["status"] in ("hypothesis", "retired"), e
+            assert e["status"] in ("hypothesis", "retired", "contradicted"), e   # contradicted: by T8's trusted test (closed)
+            assert e["status"] != "contradicted" or e["valid_to"] is not None, e
             if e["valid_to"] is None:
                 assert e["src"] in nodes and e["dst"] in nodes, e
     assert lucy_reflect.rejected_citations(w.mind) >= 0

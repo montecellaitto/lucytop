@@ -30,7 +30,9 @@ import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
 STATES = ("awake", "dreaming", "waiting")
-STEPS = ("coalesce", "fragment", "centroids", "archive", "hypotheses", "catch_up", "resummarise")
+STEPS = ("coalesce", "fragment", "labels", "reflect", "norms", "test_hypotheses", "selfmod_review", "centroids", "archive",
+         "hypotheses", "catch_up", "resummarise")
+ONCE = ("labels", "reflect", "norms", "test_hypotheses", "selfmod_review")   # Stage 4b steps: at most once per dream()
 OWNER_SOURCES = ("user", "lazy", "lucy-claude")   # journal sources that mean the owner (or a voice's turn) is active
 TASK = "memory_coalesce"
 FRAGMENT = "memory_fragment"
@@ -133,12 +135,43 @@ def hypotheses(stop):
     return None
 
 
+def reflect(stop):
+    """Queue one mind_reflect run over the working subgraph (knowledge/reflect.py queue_reflection, idle): the
+    librarian plugs it in with the state of mind. A result line, or None."""
+    return None
+
+
+def norms(stop):
+    """Rebuild the norms for a new window and fold the change batches they cover (knowledge/norms.py): the librarian
+    plugs it in (it owns knowledge.sqlite3). A result line, or None."""
+    return None
+
+
+def test_hypotheses(stop):
+    """Test the next batch of open hypotheses against trusted evidence (knowledge/hypotest.py test_hypotheses): the
+    librarian plugs it in with the state of mind. A result line, or None."""
+    return None
+
+
+def selfmod_review(stop):
+    """The self-modification review (plan 35 T10, knowledge/trial.py review()): a no-op until that module exists."""
+    try:
+        import lucytop.knowledge.trial as lucy_trial
+    except ImportError:
+        return None
+    review = getattr(lucy_trial, "review", None)
+    return review() if callable(review) else None
+
+
 class Dreamer:
     def __init__(self, engine=None, *, embedder=None, catch_up=None, resummarise=None, archive_chunks=None, hypotheses=None,
+                 labels=None, reflect=None, norms=None, test_hypotheses=None, selfmod_review=None,
                  clock=time.time, monotonic=time.monotonic):
         self.engine, self.embedder, self.clock, self.monotonic = engine, embedder, clock, monotonic
         self.seams = {"catch_up": catch_up, "resummarise": resummarise, "archive_chunks": archive_chunks,
-                      "hypotheses": hypotheses}
+                      "hypotheses": hypotheses, "labels": labels, "reflect": reflect, "norms": norms,
+                      "test_hypotheses": test_hypotheses, "selfmod_review": selfmod_review}
+        self.ran = set()   # the ONCE steps already run in this dream()
         self.state, self.woken, self._last = None, False, monotonic()
         self.db, self.deadline, self.dreaming = None, float("inf"), False
         self._recluster, self._cursor, self._looked, self._split_after = None, 0, {}, ""
@@ -178,7 +211,7 @@ class Dreamer:
             with lucy_store.connect() as own:
                 return self.dream(stop, own)
         done = []
-        self.woken, self.dreaming = False, True
+        self.woken, self.dreaming, self.ran = False, True, set()
         try:
             return self._dream(stop, db, done)
         finally:
@@ -205,6 +238,10 @@ class Dreamer:
                 return self.step(own)
         self.db, self.deadline = db, self.monotonic()+float(_cfg("step_seconds"))
         for name in STEPS:
+            if name in ONCE:
+                if name in self.ran or self.stop():
+                    continue
+                self.ran.add(name)
             result = getattr(self, "_"+name)(db)
             if result:
                 self._publish(db, "dream.step", {"name": name, "result": str(result)})
@@ -365,6 +402,30 @@ class Dreamer:
 
     def _hypotheses(self, db):
         return self._seam("hypotheses")(self.stop)
+
+    # Stage 4b (plan 35 T11): each one step or one task, at most once per dream(); the ones that queue a model task
+    # never run while paused (F12), and each checks stop() between its units.
+    def _labels(self, db):
+        """Queue one mind_label run for a new or changed group of memories (knowledge/reflect.py labels)."""
+        if self.seams["labels"] is not None:
+            return self.seams["labels"](self.stop)
+        if lucy_pause.blocks(db, "task"):
+            return None
+        import lucytop.knowledge.reflect as lucy_reflect
+        got = lucy_reflect.labels(db, self.clock())
+        return f"asked to label {got[0]}" if got else None
+
+    def _reflect(self, db):
+        return None if lucy_pause.blocks(db, "task") else self._seam("reflect")(self.stop)
+
+    def _norms(self, db):
+        return self._seam("norms")(self.stop)
+
+    def _test_hypotheses(self, db):
+        return self._seam("test_hypotheses")(self.stop)
+
+    def _selfmod_review(self, db):
+        return None if lucy_pause.blocks(db, "task") else self._seam("selfmod_review")(self.stop)
 
     def _catch_up(self, db):
         return self._seam("catch_up")(self.stop)

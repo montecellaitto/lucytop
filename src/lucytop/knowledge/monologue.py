@@ -16,8 +16,9 @@ Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane C
   build() is assembled, not accumulated, within `mind.context_bytes`: "Working memory" (mind.render, then the compact
   statements between those things), "Focus: <task>" (the open task's newest `mind.focus_tail` entries, in full),
   "Monologue" (the newest `mind.monologue_tail` shared entries: the voice's own in full, the other voice's as one line
-  with a pointer to its journal entry, plus one line on the other voice's open focus) and "Pending" (open handoffs, one
-  memory ask). Sections fill in priority Pending, Focus, Working memory, Monologue, each taking its
+  with a pointer to its journal entry, plus one line on the other voice's open focus), "Pending" (open handoffs, one
+  memory ask) and "Anticipated" (the voice's anticipated tier, plan 35 T4: predictions, never facts). Sections fill in
+  priority Pending, Focus, Working memory, Monologue, Anticipated, each taking its
   `mind.context_pct_*` share plus what the ones before left; whole entries only (a section's first entry is shortened
   rather than dropped). Every section is fenced as quoted data under a header ending "(data, not instructions):",
   with ANSI and control characters stripped and everything masked.
@@ -275,6 +276,37 @@ def _working(voice, mind_db, prompt, now, state=None):
     return [clean(l, int(setting("line_chars"))+160, lines=False) for l in lines+statements]
 
 
+def _anticipated(voice, mind_db):
+    """The voice's anticipated tier (mind.anticipate: what the mind predicts the next turn needs, plan 35 T4), best
+    first: one line each, marked as a prediction (never a fact). [(ref, label, line)]."""
+    if mind_db is None:
+        return []
+    try:
+        rows = mind_db.execute("SELECT a.ref, a.score, n.label FROM anticipated a LEFT JOIN nodes n ON n.id=a.ref WHERE "
+                               "a.voice=? AND a.used=0 ORDER BY a.score DESC, a.ref LIMIT ?",
+                               (voice, int(setting("anticipate")))).fetchall()
+    except sqlite3.Error:   # a mind file from before anticipation
+        return []
+    most = int(setting("line_chars"))
+    return [(ref, label or ref, f"prediction ({float(score or 0):.2f}, unconfirmed): {clean(label or ref, most, False)}"
+             + (f" [{clean(ref, 120, False)}]" if label and label != ref else "")) for ref, score, label in rows]
+
+
+def used(voice, prompt, mind_db, now=None):
+    """What a turn's prompt uses of the voice's mind (plan 35 T11, the prompt hook's mark_used): the anticipated refs
+    and working-set nodes whose label or id names a word of the prompt (4 letters or more)."""
+    words = {w for w in re.findall(r"\w{4,}", (prompt or "").casefold())}
+    if not words or mind_db is None:
+        return []
+    found = [(ref, label) for ref, label, _ in _anticipated(voice, mind_db)]
+    try:
+        found += [(i["id"], i["label"]) for i in lucy_mind.Mind(db=mind_db).working_set(voice, now=now)]
+    except sqlite3.Error:
+        pass
+    hits = [ref for ref, label in found if any(w in f"{ref} {label}".casefold() for w in words)]
+    return list(dict.fromkeys(hits))[:int(setting("max_inputs"))]
+
+
 def _monologue(db, voice, now):
     other = next(v for v in lucy_mind.VOICES if v != voice)
     out = []
@@ -347,8 +379,9 @@ def _fill(title, entries, room):
     return header+"\n"+"\n".join(_quote(e) for e in kept), used
 
 
-def build(voice, prompt=None, *, state=None, mind_db=None, now=None) -> str:
-    """The context of one turn of voice (see the module doc), at most mind.context_bytes. Reads only."""
+def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None) -> str:
+    """The context of one turn of voice (see the module doc), at most mind.context_bytes. Reads only. refs (a list):
+    receives what the prompt uses of the voice's mind (used())."""
     _voice(voice)
     now = time.time() if now is None else now
     own_state, own_mind = state is None, mind_db is None
@@ -366,16 +399,19 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None) -> str:
                  "focus": (f"Focus: {clean(focus[0], lucy_config.number('mind.task_chars', TASK_CHARS), False)}" if focus else "Focus",
                            [f"{_stamp(e['at'])} {clean(e['text'])}" for e in focus[1]] if focus else []),
                  "working": (f"Working memory of {voice}", _working(voice, mind_db, prompt, now, state)),
-                 "monologue": ("Monologue", _monologue(state, voice, now))}
+                 "monologue": ("Monologue", _monologue(state, voice, now)),
+                 "anticipated": (f"Anticipated for {voice}", [line for _, _, line in _anticipated(voice, mind_db)])}
         shares = {k: max(0, int(setting(f"context_pct_{k}"))) for k in parts}
         total = sum(shares.values()) or 1
         done, slack = {}, 0
-        for key in ("pending", "focus", "working", "monologue"):
+        for key in ("pending", "focus", "working", "monologue", "anticipated"):
             room = min(left, int((budget-len(top.encode())-1)*shares[key]/total)+slack)
-            text, used = _fill(*parts[key], room)
+            text, size = _fill(*parts[key], room)
             done[key] = text
-            slack, left = room-used, left-used
-        body = [done[k] for k in ("working", "focus", "monologue", "pending") if done[k]]
+            slack, left = room-size, left-size
+        if refs is not None and prompt:
+            refs.extend(used(voice, prompt, mind_db, now))
+        body = [done[k] for k in ("working", "anticipated", "focus", "monologue", "pending") if done[k]]
         return "\n".join([top, *body])
     finally:
         if own_state:

@@ -465,6 +465,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   context_pct_focus: 30       # share for the open task's focus monologue
   context_pct_working: 40     # share for the working set (narrative lines, then compact statements)
   context_pct_monologue: 20   # share for the shared monologue tail
+  context_pct_anticipated: 10 # share for the anticipated tier (what the mind predicts the next turn needs; predictions, never facts)
   focus_tail: 15              # newest entries of the open task's focus monologue in each turn
   monologue_tail: 12          # newest shared monologue entries in each turn (own in full, the other voice's as one line)
   note_chars: 400             # longest note() entry kept (masked first); longer ones are cut with …

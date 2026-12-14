@@ -329,6 +329,7 @@
 "lucytop.yaml:mind.context_pct_focus": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the open task's focus", "apply": "live"}
 "lucytop.yaml:mind.context_pct_working": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the working set", "apply": "live"}
 "lucytop.yaml:mind.context_pct_monologue": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the shared monologue", "apply": "live"}
+"lucytop.yaml:mind.context_pct_anticipated": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the anticipated tier (predictions, never facts)", "apply": "live"}
 "lucytop.yaml:mind.focus_tail": {"type": "int", "min": 1, "max": 200, "desc": "Newest focus entries of the open task in each turn", "apply": "live"}
 "lucytop.yaml:mind.monologue_tail": {"type": "int", "min": 1, "max": 200, "desc": "Newest shared monologue entries in each turn", "apply": "live"}
 "lucytop.yaml:mind.note_chars": {"type": "int", "min": 40, "max": 4000, "desc": "Longest monologue or focus note kept", "apply": "live"}
