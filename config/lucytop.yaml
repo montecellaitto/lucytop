@@ -75,6 +75,9 @@ tasks:                       # the task runner (collector scope tasks, a child t
   tool_result_bytes: 16384   # most bytes of one approved tool call's result handed back to a task (masked first)
   restart_seconds: 5         # the collector restarts an exited task runner after this many seconds, doubling
   restart_max_seconds: 300   # up to this many
+librarian:                   # the librarian (collector scope librarian, a child the collector of scope all/service supervises when knowledge.enabled)
+  restart_seconds: 5         # the collector restarts an exited librarian after this many seconds, doubling
+  restart_max_seconds: 300   # up to this many
 log_summary:                 # the Logs pane (F7) Live summary: the pane publishes logs.batch events, the task log_summary summarises them
   min_interval: 30           # least seconds between two batches the pane publishes (one at a time: never while a run waits queued)
   batch_bytes: 16384         # largest logs.batch payload (masked lines with their ids, JSON-encoded); a longer single line is cut to fit
@@ -213,7 +216,7 @@ summary:                      # the state summary built from the store (spec: co
   journal_chars: 500          # most characters of one Claude Code request kept in the journal
 journal:                      # the activity journal (journal and episodes tables): what the dashboard, Lazy, Lucy Claude and the collector did; lucytop.py --journal
   enabled: true               # off: nothing is recorded except Control's edit history (source control is always on)
-  sources: {dashboard: true, lazy: true, lucy-claude: true, collector: true, claude-code: true, user: true, task: true}   # per-source switches
+  sources: {dashboard: true, lazy: true, lucy-claude: true, collector: true, claude-code: true, user: true, task: true, librarian: true}   # per-source switches
   entry_chars: 2000           # longest entry text kept (masked first); longer ones are cut with …
   episode_gap_seconds: 120    # an entry with no request key joins its source's open episode when that episode's newest entry is this recent; the collector ends quieter episodes
   dedupe_seconds: 5           # a queued entry repeating its source's previous one (same kind and text) within this many seconds is dropped
@@ -272,6 +275,21 @@ knowledge:                    # the knowledge library (design 26): limits on wha
     spot_files: 200           # files at most asked of mdls per pass (Spotlight's own hits, re-checked by the guard)
     max_repos: 50             # git repos at most read per pass (most recently changed first)
     journal_rows: 5000        # journal entries at most read per pass
+  enabled: true               # run the librarian (collector scope librarian, started beside the task runner): indexing, embedding and the recall socket; off = keyword search over what is already indexed
+  recall_wait: 0.3            # seconds recall() waits for the librarian's answer before searching keywords alone in the caller's process
+  fallback_wait: 0.2          # seconds the keyword-only fallback search may take (it is cut off there)
+  max_clients: 8              # recall socket connections served at once; more are closed at once (the caller falls back to keywords)
+  client_seconds: 5           # seconds a recall client has to send its request line before it is dropped
+  sweep_hours: 24             # hours between the librarian's full re-check of every indexer (unchanged sources are skipped cheaply)
+  progress_seconds: 5         # at most one knowledge.progress event per this many seconds (each indexer's final count is always sent)
+  access_flush_seconds: 30    # seconds between the librarian's batched last_access updates for recalled chunks
+  recall_candidates: 50       # hits each leg of recall (vectors, keywords) brings to the fusion
+  query_terms: 8              # most keyword terms of one recall query (stop words dropped)
+  rrf_k: 60                   # reciprocal rank fusion constant: score = sum of 1/(rrf_k + rank)
+  w_recency: 0.01             # weight of the recency boost of soft items (halved every half_life_days of the item's kind; hard items none)
+  w_importance: 0.01          # weight of an item's importance (0..1) in recall's score
+  half_life_days: {default: 30, episode: 7, memory: 60}   # recency half-life in days per item kind (default for the rest)
+  hit_chars: 600              # characters of a hit's text returned by recall
   models:                     # repo-only (denied in code): the embedding model files and the sha256 each must match; downloaded only by the installer after a yes, into <data folder>/models/<name>/; an empty pin = never downloaded (keyword-only)
     minilm: {url_model: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model.onnx", url_tokenizer: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/tokenizer.json", sha256_model: "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452", sha256_tokenizer: "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"}
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)

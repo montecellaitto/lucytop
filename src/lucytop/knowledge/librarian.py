@@ -1,0 +1,374 @@
+"""The librarian (design 26 §4.2 and §6a.4, plan 29 Task 7): its own process, collector scope `librarian`, a child the
+collector of scope all/service supervises beside the task runner when `knowledge.enabled` (plane/collector.py
+CHILDREN). Lock `collector-librarian.lock` (taken by the collector's main(), so it is never spawned twice) and
+heartbeat scope `librarian`, which no collector alive() caller counts.
+
+It is the only writer of knowledge.sqlite3 and the only process that embeds: it loads the embedder (or stays
+keyword-only with the reason in library meta `librarian.model`), loads and saves the vector engine snapshot
+(`<data_dir>/knowledge-vectors.npz`, atomic), runs the first-start pass in ORDER, then re-checks on events
+(`knowledge.reindex {name}`) and sweeps every `knowledge.sweep_hours`; it publishes `knowledge.progress {indexer, done,
+total}` (at most one per `knowledge.progress_seconds`; each indexer's final count always) and answers recall() on
+`<data_dir>/recall.sock` (knowledge/recall.py).
+
+Reading goes only through the indexers, which read only through the guard (never-read list, roff_safe, tools in a
+private empty working folder); the process itself runs at nice 10 from a private empty working folder. F12 pause
+(source `task`) stops indexing and embedding between sources and slices; a halted pass resumes from its indexer when the
+pause ends. Recall keeps answering while paused (no model call, cheap). Every wait is bounded."""
+import json
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import threading
+import time
+
+import numpy as np
+
+import lucytop.core.config as lucy_config
+import lucytop.knowledge.embed as lucy_embed
+import lucytop.knowledge.engine as lucy_engine
+import lucytop.knowledge.library as lucy_library
+import lucytop.knowledge.recall as lucy_recall
+import lucytop.plane.journal as lucy_journal
+import lucytop.plane.pause as lucy_pause
+import lucytop.plane.store as lucy_store
+
+ORDER = ("manuals", "apps", "settings", "lucytop", "filemap", "usage", "summaries")
+SNAPSHOT = "knowledge-vectors.npz"
+TOPICS = ("knowledge.reindex",)
+LOAD = object()   # Librarian(embedder=LOAD): load the configured model at start
+
+
+def setting(key):
+    return lucy_config.get("knowledge."+key)
+
+
+def snapshot_path():
+    return lucy_config.data_dir()/SNAPSHOT
+
+
+def reindex(db, name=None):
+    """Ask the running librarian to re-check one indexer (None: all of them) now."""
+    if name is not None and name not in ORDER:
+        raise ValueError(f"unknown indexer {name!r} (one of {', '.join(ORDER)})")
+    return lucy_store.publish(db, "knowledge.reindex", "control", {"name": name})
+
+
+def status(wait=None):
+    """{"up": True, ...} from the librarian's recall socket, or {"up": False}; bounded by wait (knowledge.recall_wait)."""
+    reply = lucy_recall.ask({"status": True}, float(setting("recall_wait")) if wait is None else wait)
+    return {"up": True, **reply} if reply and "pid" in reply else {"up": False}
+
+
+class Librarian:
+    def __init__(self, host, registry=None, embedder=LOAD, clock=time.time):
+        self.host, self.registry, self.embedder, self.clock = host, registry, embedder, clock
+        self.engine, self.lock = None, threading.Lock()
+        self.touched, self.touch_lock = set(), threading.Lock()
+        self.first_done, self.halted, self.beats = threading.Event(), False, 0
+        self.on_recall = None             # (agent, hits) -> None: the mind (Task 10) injects what an agent recalled
+        self.parent = os.getppid()
+        self.reason = ""
+        self._db, self._sent, self._totals = None, float("-inf"), {}
+
+    # -- state store (main thread) -----------------------------------------------------------------------------------
+    def _state(self):
+        if self._db is None:
+            self._db = lucy_store.open_db()
+        return self._db
+
+    def paused(self):
+        """F12 (pause.blocks source task): one read of the meta row each time (a WAL read never waits on a writer); an
+        unreadable flag counts as paused."""
+        try:
+            return lucy_pause.blocks(self._state(), "task")
+        except Exception:
+            return True
+
+    def progress(self, name, counts, final=False):
+        """knowledge.progress {indexer, done, total}: rate-limited, the final one of each indexer always sent."""
+        now = time.monotonic()
+        if not final and now-self._sent < float(setting("progress_seconds")):
+            return
+        self._sent = now
+        done = int(counts.get("seen", 0))
+        total = done if final else max(done, int(self._totals.get(name, 0)))
+        try:
+            lucy_store.publish(self._state(), "knowledge.progress", "librarian", {"indexer": name, "done": done, "total": total})
+        except Exception as exc:
+            self.report("progress", exc)
+
+    def report(self, what, exc):
+        print(f"librarian {what} failed: {lucy_store.mask_text(str(exc))[0]}", file=sys.stderr, flush=True)
+
+    # -- the heartbeat (own thread, own connection) ------------------------------------------------------------------
+    def _keeper(self, stop, gone):
+        db = None
+        try:
+            while not stop.is_set() and not gone.is_set():
+                if os.getppid() != self.parent:
+                    print("librarian: the collector is gone; leaving", file=sys.stderr, flush=True)
+                    gone.set()
+                    break
+                try:
+                    db = db or lucy_store.open_db()
+                    lucy_store.beat(db, self.host, os.getpid(), "librarian")
+                    self.beats += 1
+                except Exception as exc:
+                    self.report("heartbeat", exc)
+                stop.wait(float(lucy_config.get("collector.beat_seconds")))
+        finally:
+            if db is not None:
+                db.close()
+
+    # -- the vector engine -------------------------------------------------------------------------------------------
+    def _load_engine(self, kdb):
+        if self.embedder is None:
+            return
+        self.engine = lucy_engine.NumpyEngine(self.embedder.model, self.embedder.dim)
+        if snapshot_path().is_file():
+            try:
+                self.engine.load(snapshot_path())
+            except (ValueError, OSError) as exc:   # another model, a damaged file: rebuilt from the library's vectors
+                self.report("snapshot load", exc)
+                self.engine = lucy_engine.NumpyEngine(self.embedder.model, self.embedder.dim)
+        self.sync(kdb)
+
+    def sync(self, kdb, save=True):
+        """Make the engine hold exactly the library's vectors for this model (rows keyed by chunk id and text hash);
+        save the snapshot when anything changed. Returns (added, removed)."""
+        if self.engine is None:
+            return 0, 0
+        model = self.embedder.model
+        want = {lucy_recall.engine_id(c, h): c for c, h in
+                kdb.execute("SELECT c.id, c.hash FROM chunks c JOIN vecs v ON v.hash=c.hash AND v.model=?", (model,))}
+        with self.lock:
+            have = set(self.engine.ids())
+        gone, new = have-set(want), sorted(set(want)-have)
+        if gone:
+            with self.lock:
+                self.engine.remove(gone)
+        for start in range(0, len(new), 500):
+            part = [want[e] for e in new[start:start+500]]
+            rows = kdb.execute("SELECT c.id, c.hash, c.kind, c.at, c.archived, c.hard, v.vec FROM chunks c JOIN vecs v ON "
+                               f"v.hash=c.hash AND v.model=? WHERE c.id IN ({','.join('?'*len(part))})", [model, *part]).fetchall()
+            if rows:
+                vecs = np.array([np.frombuffer(r[6], dtype=np.float32) for r in rows])
+                with self.lock:
+                    self.engine.add([lucy_recall.engine_id(r[0], r[1]) for r in rows], vecs,
+                                    [{"kind": r[2], "at": r[3], "archived": r[4], "hard": r[5]} for r in rows])
+        if save and (gone or new):
+            try:
+                with self.lock:
+                    self.engine.save(snapshot_path())   # a private (0600) temp file, fsynced, then renamed
+            except OSError as exc:
+                self.report("snapshot save", exc)
+        return len(new), len(gone)
+
+    # -- recall ------------------------------------------------------------------------------------------------------
+    def answer(self, message):
+        if message.get("status") is True:
+            return {"pid": os.getpid(), "model": getattr(self.embedder, "model", None), "keyword_only": self.engine is None,
+                    "reason": self.reason, "vectors": self.engine.size if self.engine is not None else 0,
+                    "first_pass": self.first_done.is_set(), "halted": self.halted}
+        touched = set()
+        got = lucy_recall.answer(message, lucy_library.path(), self.embedder, self.engine, self.lock, touched, self.on_recall)
+        with self.touch_lock:
+            self.touched |= touched
+        return got
+
+    def _flush(self, kdb):
+        with self.touch_lock:
+            ids, self.touched = list(self.touched), set()
+        if ids:
+            now = self.clock()
+            with lucy_library.write(kdb):
+                kdb.executemany("UPDATE chunks SET last_access=? WHERE id=?", [(now, i) for i in ids])
+
+    # -- indexing ----------------------------------------------------------------------------------------------------
+    def _index(self, kdb, name, halt):
+        """One indexer's pass. True when it finished (recorded in meta pass.<name>); False when stopped or paused."""
+        import lucytop.knowledge.indexers as lucy_indexers
+        registry = lucy_indexers.REGISTRY if self.registry is None else self.registry
+        ix = registry.get(name)
+        if ix is None:
+            return True   # not built (summaries before Task 6): nothing to do
+        self._totals[name] = kdb.execute("SELECT COUNT(*) FROM docs WHERE source=?", (name,)).fetchone()[0]
+        embedder = self.embedder if self.engine is not None else None
+        if self.registry is None:
+            counts = lucy_indexers.run(name, kdb, embedder, halt, self.progress)
+        else:
+            counts = ix.run(kdb, halt)
+        if halt():
+            return False
+        with lucy_library.write(kdb):
+            lucy_library.set_meta(kdb, f"pass.{name}", json.dumps({"at": self.clock(), **counts}))
+        self.progress(name, counts, final=True)
+        self.sync(kdb)
+        return True
+
+    def _finished_pass(self, kdb, first):
+        now = self.clock()
+        docs = kdb.execute("SELECT COUNT(*) FROM docs").fetchone()[0]
+        with lucy_library.write(kdb):
+            lucy_library.set_meta(kdb, "sweep.at", now)
+            if first:
+                lucy_library.set_meta(kdb, "first_pass", now)
+        try:
+            lucy_library.prune(kdb, now)
+        except Exception as exc:
+            self.report("prune", exc)
+        try:
+            db = self._state()
+            with db:
+                lucy_journal.record_now(db, "librarian", "finding",
+                                        f"{'first pass' if first else 'sweep'} done: {docs} docs"
+                                        + ("" if self.engine is not None else " (keyword-only)"))
+        except Exception as exc:
+            self.report("journal", exc)
+
+    # -- the process -------------------------------------------------------------------------------------------------
+    def run(self, stop):
+        import lucytop.plane.bus as lucy_bus
+        gone = threading.Event()
+        keeper = threading.Thread(target=self._keeper, args=(stop, gone), name="lucytop-librarian-beat", daemon=True)
+        keeper.start()
+        kdb = lucy_library.connect()
+        server = follower = None
+        try:
+            if self.embedder is LOAD:
+                self.embedder = lucy_embed.load()
+                self.reason = lucy_embed.reason()
+            with lucy_library.write(kdb):
+                lucy_library.set_meta(kdb, "librarian.model", getattr(self.embedder, "model", None) or f"none: {self.reason}")
+            self._load_engine(kdb)
+            server = lucy_recall.Server(self.answer)
+            if not server.start():
+                self.report("recall socket", server.error)
+                server = None
+            follower = lucy_bus.Follower(TOPICS)
+            first = lucy_library.meta(kdb, "first_pass")
+            if first:
+                self.first_done.set()
+            queue = [] if first else list(ORDER)
+            last_sweep = float(lucy_library.meta(kdb, "sweep.at") or first or 0)
+            last_flush = time.monotonic()
+
+            def stopping():
+                return stop.is_set() or gone.is_set()
+
+            def halt():
+                return stopping() or self.paused()
+            while not stopping():
+                for e in follower.drain():
+                    if e.get("topic") == "knowledge.reindex":
+                        name = (e.get("payload") or {}).get("name") if isinstance(e.get("payload"), dict) else None
+                        queue += [n for n in ([name] if name in ORDER else ORDER) if n not in queue]
+                if queue and not self.paused():
+                    full = len(queue) == len(ORDER) or not self.first_done.is_set()
+                    try:
+                        done = self._index(kdb, queue[0], halt)
+                    except Exception as exc:
+                        self.report(f"indexer {queue[0]}", exc)
+                        done = True   # one failing indexer never stalls the rest; the next sweep tries again
+                    if done:
+                        queue.pop(0)
+                        self.halted = False
+                        if not queue and full:
+                            self._finished_pass(kdb, not self.first_done.is_set())
+                            last_sweep = self.clock()
+                            self.first_done.set()
+                    else:
+                        self.halted = True
+                    continue
+                self.halted = bool(queue)
+                if not queue and self.clock()-last_sweep >= float(setting("sweep_hours"))*3600:
+                    queue = list(ORDER)
+                    continue
+                if time.monotonic()-last_flush >= float(setting("access_flush_seconds")):
+                    last_flush = time.monotonic()
+                    try:
+                        self._flush(kdb)
+                    except Exception as exc:
+                        self.report("last_access", exc)
+                lucy_embed.idle_check()
+                stop.wait(.5)
+        finally:
+            if server is not None:
+                server.stop()
+            if follower is not None:
+                follower.close()
+            try:
+                self._flush(kdb)
+            except Exception:
+                pass
+            kdb.close()
+            gone.set()
+            keeper.join(5)
+            if self._db is not None:
+                self._db.close()
+                self._db = None
+
+
+def main(host, stop):
+    """The process body (collector main(), lock held): nice 10, a private empty working folder, then run()."""
+    try:
+        os.nice(10)
+    except OSError:
+        pass
+    work = tempfile.mkdtemp(prefix="lucy-librarian-")   # 0700, ours, empty: nothing resolves by a relative name
+    os.chdir(work)
+    try:
+        Librarian(host).run(stop)
+    finally:
+        os.chdir("/")
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def run_cli(args, out=None):
+    """--knowledge status | reindex [NAME]."""
+    out = out or sys.stdout
+    cmd, rest = args[0], args[1:]
+    if cmd == "reindex":
+        name = rest[0] if rest else None
+        try:
+            with lucy_store.connect() as db:
+                reindex(db, name)
+        except ValueError as exc:
+            print(f"knowledge: {exc}", file=sys.stderr)
+            return 2
+        print(f"asked the librarian to re-check {name or 'every indexer'}", file=out)
+        return 0
+    if cmd != "status" or rest:
+        print("knowledge: status | reindex [NAME]", file=sys.stderr)
+        return 2
+    st = status()
+    print(f"librarian: {'running' if st['up'] else 'not running'}"
+          + (f" (pid {st['pid']}, {'keyword-only: '+st['reason'] if st['keyword_only'] else 'model '+str(st['model'])}, "
+             f"{st['vectors']} vectors{', paused' if st.get('halted') else ''})" if st["up"] else ""), file=out)
+    try:
+        db = lucy_recall.open_library(wait=.5)
+    except (OSError, sqlite3.Error):
+        print("library: not built yet", file=out)
+        return 0
+    try:
+        print(f"library: {lucy_library.used_mb(db):.1f} MB, {db.execute('SELECT COUNT(*) FROM docs').fetchone()[0]} docs, "
+              f"{db.execute('SELECT COUNT(*) FROM chunks').fetchone()[0]} chunks, "
+              f"{db.execute('SELECT COUNT(*) FROM vecs').fetchone()[0]} vectors"
+              + (" — FULL" if lucy_library.meta(db, "knowledge.full") else ""), file=out)
+        first = lucy_library.meta(db, "first_pass")
+        print(f"first pass: {time.strftime('%Y-%m-%d %H:%M', time.localtime(float(first))) if first else 'not finished'}", file=out)
+        for name in ORDER:
+            raw = lucy_library.meta(db, f"pass.{name}")
+            if raw:
+                p = json.loads(raw)
+                print(f"  {name:<9} {time.strftime('%m-%d %H:%M', time.localtime(p['at']))} seen {p.get('seen', 0)} "
+                      f"changed {p.get('changed', 0)} removed {p.get('removed', 0)} errors {p.get('errors', 0)}", file=out)
+            else:
+                print(f"  {name:<9} not run", file=out)
+        for key, value in db.execute("SELECT key, value FROM meta WHERE key LIKE 'access.%'"):
+            print(f"  needs access to {key[len('access.'):]}", file=out)
+    finally:
+        db.close()
+    return 0
