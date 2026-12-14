@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import lucytop.core.config as lucy_config
+from lucytop.core.config import private  # the 0600 helper lives in core
 import secrets
 import sqlite3
 import statistics
@@ -15,19 +16,6 @@ from datetime import datetime, timezone
 
 def database():
     return lucy_config.data_dir()/"baseline.sqlite3"
-
-
-def private(path):
-    """Create or tighten a data file to owner-only. SQLite copies the mode to -wal and -shm."""
-    if not path.exists():
-        os.close(os.open(path,os.O_CREAT|os.O_WRONLY,0o600))
-    for item in (path,path.with_name(path.name+"-wal"),path.with_name(path.name+"-shm")):
-        try:
-            if item.exists() and not item.is_symlink() and item.stat().st_mode & 0o077:
-                os.chmod(item,0o600)
-        except OSError:
-            pass
-    return path
 
 
 @contextmanager
