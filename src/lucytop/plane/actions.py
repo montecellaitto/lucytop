@@ -241,3 +241,88 @@ def counts(db, now) -> dict:
     r = db.execute("SELECT COUNT(*), SUM(state='proposed' AND expires>=? AND expires<=?), SUM(risk='deletes') FROM actions "
                    f"WHERE state IN ({','.join('?'*len(OPEN))})", (now, soon, *OPEN)).fetchone()
     return {"open": r[0] or 0, "soon": r[1] or 0, "deletes": r[2] or 0}
+
+
+VERBS = ("approve", "reject")
+AT_ONCE = ("draft", "optimizer", "command")   # carried out by the deciding door itself; tool/model by the task runner
+
+
+def _command_text(a):
+    args = a.payload.get("args")
+    text = args.get("cmd") if isinstance(args, dict) else a.payload.get("command")
+    if not isinstance(text, str) or not text:
+        raise ValueError(f"action #{a.id} holds no command")
+    return text
+
+
+def _carry(db, a):
+    """Run an approved draft/optimizer/command action now (start -> finish); ValueError (failed) when it cannot."""
+    if not start(db, a.id, _draft_check if a.kind == "draft" else None):
+        raise _moved(db, a.id) if get(db, a.id).state != "approved" else ValueError("paused (F12): resume first")
+    try:
+        if a.kind == "draft":
+            import lucytop.lucy.drafts as lucy_drafts
+            out, note = lucy_drafts.carry(a.payload.get("draft"), "apply"), ""
+        elif a.kind == "optimizer":
+            import lucytop.lazy.optimize as lazy_optimize
+            out, note = lazy_optimize.operate(["apply", str(int(a.payload.get("version")))], None), ""
+        else:
+            import lucytop.lucy.mcp as lucy_mcp
+            out = lucy_mcp.lazy_put(_command_text(a))
+            if out.startswith("Error"):
+                raise ValueError(out.removeprefix("Error: "))
+            out, note = "handed to Lazy: the owner's Enter runs it", "handed to Lazy"
+    except Exception as exc:
+        finish(db, a.id, False, note=f"{type(exc).__name__}: {exc}" if not isinstance(exc, ValueError) else str(exc))
+        raise ValueError(str(exc)) from None
+    finish(db, a.id, True, note=note)
+    return out
+
+
+def _draft_check(a):
+    import lucytop.lucy.drafts as lucy_drafts
+    try:
+        d = lucy_drafts.load(a.payload.get("draft"))
+    except ValueError as exc:
+        return str(exc)
+    return lucy_drafts.CHANGED if lucy_drafts.changed(d) else None
+
+
+def decide(db, id, verb, by) -> str:
+    """The one function every owner door calls. approve: a draft is applied (its target unchanged), an optimizer
+    proposal applied, a command typed into Lazy without Enter (never approved through Lucy: by lucy-prompt is refused);
+    tool/model rows are only approved, the task runner carries them out. Kinds carried out here are refused while F12
+    pauses actions, changing nothing. reject: the row is rejected and its draft or optimizer proposal withdrawn.
+    Returns a one-line outcome; ValueError with the reason when refused."""
+    if verb not in VERBS:
+        raise ValueError(f"verb must be one of {', '.join(VERBS)}")
+    if by not in DOORS:
+        raise ValueError(f"not an owner door: {by!r}")
+    a = get(db, id)
+    if a is None:
+        raise ValueError("no such action")
+    if verb == "reject":
+        reject(db, id, by)
+        if a.kind == "draft":
+            import lucytop.lucy.drafts as lucy_drafts
+            try:
+                return lucy_drafts.carry(a.payload.get("draft"), "reject")
+            except ValueError:
+                pass
+        elif a.kind == "optimizer":
+            import lucytop.lazy.optimize as lazy_optimize
+            try:
+                lazy_optimize.operate(["rollback", str(int(a.payload.get("version")))], None)
+            except (ValueError, TypeError):
+                pass
+        return f"rejected #{id} {a.kind}: {a.title}"
+    if a.kind == "command" and by == "lucy-prompt":
+        raise ValueError("approve commands in Lucy Control")
+    if a.kind in AT_ONCE:
+        if _blocked(db):
+            raise ValueError("paused (F12): resume first")
+        return _carry(db, approve(db, id, by, _draft_check if a.kind == "draft" else None))
+    if a.kind in ("tool", "model"):
+        approve(db, id, by)
+        return f"approved #{id} {a.kind}: the task runner carries it out"
+    raise ValueError(f"{a.kind} actions are not decided yet")

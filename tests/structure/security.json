@@ -135,18 +135,23 @@
   "data/connections.yaml:tailscale_app"
  ],
  "always_ask": [
+  "approve",
   "dashboard_confirm",
   "lazy_request",
+  "pause",
+  "reject",
   "run_tests",
   "setting"
  ],
  "tools": [
+  "approve",
   "brief",
   "changes",
   "current",
   "dashboard_click",
   "dashboard_confirm",
   "dashboard_key",
+  "decisions",
   "drafts",
   "events",
   "fix_layout",
@@ -155,8 +160,12 @@
   "layout",
   "lazy_feed",
   "lazy_request",
+  "pause",
+  "preview",
   "propose",
+  "providers",
   "read_pane",
+  "reject",
   "report",
   "restart_pane",
   "run_tests",
@@ -165,6 +174,9 @@
   "setting",
   "snapshot",
   "summary",
+  "task_cancel",
+  "task_run",
+  "tasks",
   "zoom"
  ],
  "native_tools": [

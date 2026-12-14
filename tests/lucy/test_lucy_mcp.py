@@ -634,5 +634,64 @@ def test_mcp_sensitive_args_and_results_omitted(monkeypatch):
     assert sum(t.endswith(lazy_catalog.OMIT) for t in texts if t.startswith("<lambda>")) == 3
 
 
+NEW_LUCY_TOOLS = ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview", "approve", "reject", "pause")
+
+
+def test_mcp_new_tools_registered_and_allowed():
+    import asyncio
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.lucy.panes as lucy_panes
+    served = {t.name for t in asyncio.run(lucy_mcp.build().list_tools())}
+    assert set(NEW_LUCY_TOOLS) <= served
+    for name in NEW_LUCY_TOOLS:
+        assert lucy_tools.CATALOG[name].fn is getattr(lucy_mcp, name)
+    for name in ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview"):
+        assert "mcp__lucytop__"+name in lucy_panes.ALLOWED
+    assert "lazy_put" not in served
+
+
+def test_approve_tool_is_not_preallowed():
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.lucy.panes as lucy_panes
+    for name in ("approve", "reject", "pause"):
+        assert "mcp__lucytop__"+name not in lucy_panes.ALLOWED and lucy_tools.CATALOG[name].grade == "heavy"
+
+
+def test_lucy_decisions_approve_reject():
+    import lucytop.plane.actions as actions
+    with store.connect() as db:
+        t = actions.propose(db, "tool", "read hosts", "spends", "task:r1", {"tool": "read_file", "args": {}, "why": "w", "run": "r1"})
+        c = actions.propose(db, "command", "list tmp", "spends", "task:r1", {"tool": "run_command", "args": {"cmd": "ls"},
+                                                                         "why": "w", "run": "r1"})
+    out = lucy_mcp.decisions()
+    assert f"#{t}" in out and f"#{c}" in out and "read hosts" in out and "spends" in out
+    assert "approve commands in Lucy Control" in lucy_mcp.approve(c)
+    assert lucy_mcp.approve(t).startswith("OK")
+    assert lucy_mcp.reject(c).startswith("OK")
+    assert lucy_mcp.approve(99999).startswith("Error")
+    with store.connect() as db:
+        assert (actions.get(db, t).decided_by, actions.get(db, t).state) == ("lucy-prompt", "approved")
+        assert actions.get(db, c).state == "rejected"
+    assert f"#{t}" not in lucy_mcp.decisions("proposed") and f"#{c}" in lucy_mcp.decisions("all")
+    for name in ("tasks", "providers", "preview"):
+        assert "not available yet" in (getattr(lucy_mcp, name)("x") if name == "preview" else getattr(lucy_mcp, name)())
+
+
+def test_dashboard_confirm_records_action():
+    import lucytop.plane.actions as actions
+    question = "list\n ⚠ Force kill python (123)?  [Y yes] [N no]\n"
+    screen = lambda *a: {"show-options": "%2\n", "display-message": "Connections     F3\n", "capture-pane": question}.get(a[0], "")
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=screen):
+        assert lucy_mcp.dashboard_confirm("T").startswith("OK")
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: {"show-options": "%2\n", "display-message": "Connections     F3\n",
+                                                                     "capture-pane": "nothing\n"}.get(a[0], "")):
+        assert lucy_mcp.dashboard_confirm("T").startswith("Error")
+    with store.connect() as db:
+        rows = actions.listing(db, states=None)
+    assert [(a.state, a.decided_by, a.source, a.kind) for a in rows] == [("failed", "lucy-prompt", "lucy", "tool"),
+                                                                       ("done", "lucy-prompt", "lucy", "tool")]
+    assert "Force kill python" in rows[1].title
+
+
 if __name__ == "__main__":
     unittest.main()
