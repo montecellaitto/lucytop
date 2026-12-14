@@ -62,7 +62,10 @@ def _clock(at):
 
 class Feed:
     """One pane's state. load() and event() run on the subscriber thread; key() and render() never do I/O."""
-    kind, patterns, hint = "", ("*",), ""
+    kind, patterns = "", ("*",)
+    verbs = ("find", "hold", "zoom", "close")   # the footer's key hints, in order (F1 help always last): chips a click runs
+    labels = {}                                 # a verb's word in this pane's footer (default: keys.VERBS' first word)
+    rows = False                                # True: body lines are selectable rows ("row:N" regions)
 
     def __init__(self, tmux=None, pane=None):
         self.lock = threading.RLock()
@@ -107,8 +110,10 @@ class Feed:
 
     # ---- keys (curses thread: no I/O; tmux calls go to the pool)
     def key(self, ch):
-        if ch is None or isinstance(ch, tuple):
+        if ch is None:
             return None
+        if isinstance(ch, tuple):
+            return None if self.input is not None else self._click(ch)
         if self.input is not None:
             return self._type(ch)
         self.message = ("", False)
@@ -146,6 +151,51 @@ class Feed:
             self.back()
         elif verb is not None:
             self.message = (f"{keys.VERBS.get(verb, verb)}: not in the Mind window", False)
+        return None
+
+    # ---- the mouse (owner beta B14/B15/B16): the map of the last draw is the truth
+    regions = ()                # click_map() of the last draw
+    last_click = (None, 0.0)    # (row action, clock) of the last row click, for the double click
+
+    def click_map(self):
+        """[(row, col0, col1, action)] of the last draw: "row:N" (the Nth selectable row, the bus's events) and
+        "key:K" (a footer hint: runs key K as typed)."""
+        return list(self.regions)
+
+    def hints(self):
+        """[(key name, text)] of the footer's chips: the pane's verbs bound in scope mind, then F1 help."""
+        import lucytop.ui.console as lucy_console
+        out = []
+        for verb in self.verbs:
+            if verb == "close" and self.closable is False:
+                continue   # c closes only in the Mind window's own panes
+            key = lucy_console.verb_key(verb, "mind")
+            if key is not None and all(k != key for k, _ in out):
+                out.append((key, f"{key} {self.labels.get(verb) or keys.VERBS.get(verb, verb).split(' (')[0].split(' / ')[0]}"))
+        return out+[("F1", "F1 help")]
+
+    def click_row(self, at, double):
+        """A click on selectable row at (rows only); double: a second click on it within ui.mouse.double_click_ms."""
+
+    def _click(self, ch):
+        import lucytop.ui.console as lucy_console
+        _, button, x, y = (tuple(ch)+(0, 0, 0, 0))[:4]
+        if button in lucy_console.WHEEL:   # wheel up scrolls back (as ↑), down toward the newest
+            self.move(-lucy_console.WHEEL[button]*lucy_console.wheel_lines()*max(1, int(getattr(ch, "steps", 1))))
+            return None
+        if button != 0:
+            return None
+        action = next((a for row, c0, c1, a in self.regions if row == y and c0 <= x < c1), None)
+        if action is None:
+            return None
+        kind, _, arg = action.partition(":")
+        if kind == "key":
+            return self.key(lucy_console.KEY_CHARS.get(arg, arg))
+        now = time.monotonic()
+        last, when = self.last_click
+        double = last == action and now-when <= float(lucy_config.get("ui.mouse.double_click_ms"))/1000
+        self.last_click = (None, 0.0) if double else (action, now)
+        self.click_row(int(arg), double)
         return None
 
     def _type(self, ch):
@@ -228,8 +278,12 @@ class Feed:
     def render(self, h, w):
         w = max(1, w-1)   # curses never writes the last column
         tail = ("  HELD" if self.held is not None else "")
-        out = [(fit(" "+self.head()+tail, w), "head")]
-        body = max(0, h-2)
+        text, error = self.message
+        if text and self.input is None:   # said on the title line: the footer keeps its key hints to click
+            out = [(fit(" "+self.head()+tail+" · "+text, w), "red" if error else "head")]
+        else:
+            out = [(fit(" "+self.head()+tail, w), "head")]
+        body, regions = max(0, h-2), []
         if self.help:
             import lucytop.ui.help as lucy_help
             notice = keys.notice()
@@ -242,17 +296,33 @@ class Feed:
                 got = self.lines(w)
             self.offset = max(0, min(self.offset, max(0, len(got)-body)))
             end = max(0, len(got)-self.offset)
-            out += got[max(0, end-body):end]
+            start = max(0, end-body)
+            out += got[start:end]
+            if self.rows and self.error is None:
+                regions += [(1+i-start, 0, w, f"row:{i}") for i in range(start, end) if i < self.selectable()]
         while len(out) < h-1:
             out.append(("", "norm"))
         if self.input is not None:
             foot, style = "/ "+self.input+"▏  Enter keeps · Esc cancels", "yellow"
-        elif self.message[0]:
-            foot, style = self.message[0], "red" if self.message[1] else "norm"
         else:
-            foot, style = self.hint if self.closable is not False else self.hint.replace(" · c close", ""), "dim"
+            pieces, x = [], 0
+            for key, text in self.hints():
+                chip = [(" "+key+" ", "select"), (text[len(key):]+"  ", "dim")]
+                width = sum(len(p) for p, _ in chip)
+                if x+width-2 > w:
+                    break
+                regions.append((len(out), x, x+width-2, f"key:{key}"))
+                pieces, x = pieces+chip, x+width
+            self.regions = tuple(r for r in regions if r[0] < h)
+            out.append(("".join(p for p, _ in pieces)[:w], pieces))
+            return out[:h]
+        self.regions = tuple(r for r in regions if r[0] < h)
         out.append((fit(foot, w), style))
         return out[:h]
+
+    def selectable(self):
+        """How many of lines()' first lines are selectable rows (rows only)."""
+        return 0
 
     def close(self):
         self.pool.shutdown(wait=False, cancel_futures=True)
@@ -295,7 +365,9 @@ def event_json(e):
 
 class BusFeed(Feed):
     kind = "bus"
-    hint = "↑↓ select · Enter JSON · / topic · Space hold · z zoom · c close · F1"
+    verbs = ("open", "find", "hold", "back", "zoom", "close")
+    labels = {"open": "JSON", "find": "topic"}
+    rows = True
 
     def __init__(self, tmux=None, pane=None, pattern="*"):
         super().__init__(tmux, pane)
@@ -365,6 +437,18 @@ class BusFeed(Feed):
         else:
             self.sel, self.offset = None, 0
 
+    def selectable(self):
+        return 0 if self.detail is not None else len(self.visible())
+
+    def click_row(self, at, double):
+        """A click selects the event; a second click on it opens its full JSON (Enter)."""
+        rows = self.visible()
+        if not 0 <= at < len(rows):
+            return
+        self.sel, self.detail = rows[at]["id"], None
+        if double:
+            self.open()
+
     def head(self):
         rows = self.visible()
         new = ""
@@ -402,7 +486,7 @@ class BusFeed(Feed):
 class ThoughtsFeed(Feed):
     kind = "thoughts"
     patterns = ("mind.*", "focus.*", "dream.*", "memory.*", "episode.ended")
-    hint = "/ voice (lucy|luke) · Space hold · ↑↓ scroll · z zoom · c close · F1"
+    labels = {"find": "voice"}
 
     def __init__(self, tmux=None, pane=None, voice=None):
         super().__init__(tmux, pane)
@@ -680,7 +764,8 @@ def leaf_plain(path, width, which=None, run=None):
 class MindFeed(Feed):
     kind = "mind"
     patterns = ("mind.*",)
-    hint = "f focus · / voice · Space hold · ↑↓ scroll · z zoom · c close · F1"
+    verbs = ("focus", "find", "hold", "zoom", "close")
+    labels = {"focus": "focus", "find": "voice"}
 
     def __init__(self, tmux=None, pane=None, voice=None, draw=True):
         super().__init__(tmux, pane)
@@ -836,6 +921,8 @@ def view(screen, read_key, feed, stop=None, subscribe=None):
     stop = stop or threading.Event()
     threading.Thread(target=run, args=(feed, stop, subscribe), name=f"lucytop-mind-{feed.kind}", daemon=True).start()
     styles = lucy_control.palette()
+    import lucytop.ui.console as lucy_console
+    lucy_console._mouse(True)
     try:
         while True:
             lucy_control.draw(screen, feed, styles)
@@ -845,5 +932,6 @@ def view(screen, read_key, feed, stop=None, subscribe=None):
                 continue
             feed.key(key)
     finally:
+        lucy_console._mouse(False)
         stop.set()
         feed.close()
