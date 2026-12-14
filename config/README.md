@@ -154,3 +154,7 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
 - `ui.pause_words.*` (repo-only): while F12's pause is on, the status bar's pause button reads `resume` (a tmux
   conditional on `@lucy_paused`, orange) and Home's header shows `banner` (what waits, what still works). The bar's
   tiers reserve the status line's `⏸ PAUSED` (`statusline.PAUSE_CELLS`), so pausing never drops buttons.
+- `ui.restart.*` (repo-only): `g` on a Settings row marked `[restart]` restarts what reads it now, behind a ⚠ that
+  names it and its effect (`question`, `effects`): `panes` maps each restart target (`ui/control.restart_target`) to a
+  pane's session option (respawned with its own command) or `collector` (the login service's kickstart, else its
+  hidden window). Saving such a setting says "g restarts <target> to apply it".

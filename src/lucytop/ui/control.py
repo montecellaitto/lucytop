@@ -136,6 +136,28 @@ def restart_target(entry):
     return next((what for file,prefix,what in RESTART_TARGETS if name==file and path.startswith(prefix)),"the dashboard panes")
 
 
+def restart_now(target,tmux=None):
+    """Restart what reads a [restart] setting (beta B37; ui.restart.panes maps restart_target()'s words to a pane's
+    session option, or "collector"): the collector's login service (kickstart) or its hidden window, else the pane,
+    respawned with its own command. Runs on the pool after the ⚠."""
+    import lucytop.plane.service as lucy_service
+    tmux=tmux or tmux_call
+    what=(lucy_config.get("ui.restart.panes") or {}).get(target)
+    if what is None:
+        raise LookupError(f"{target} has no restart here")
+    if what=="collector":
+        state=lucy_service.status()
+        if state.get("installed") and state.get("loaded"):
+            return lucy_service.restart()
+        tmux("respawn-pane","-k","-t","main:collector")
+        return f"Restarted {target}"
+    pane=tmux("show-options","-qv","-t","main","@lucy_"+what)
+    if not pane.startswith("%"):
+        raise LookupError(f"{target} is not open")
+    tmux("respawn-pane","-k","-t",pane)
+    return f"Restarted {target}"
+
+
 def settings_lines(entries,width,filter="",selected=0):
     """One row per setting: path  yours→ value / default value  [restart]. A locked row shows 🔒 (and why, when selected)."""
     rows=visible(entries,filter)
@@ -144,7 +166,7 @@ def settings_lines(entries,width,filter="",selected=0):
     out=[]
     for i,e in enumerate(rows):
         mark="▶ " if i==selected else "  "
-        tail="  [restart]" if e.get("apply")=="restart" else ""
+        tail=("  [restart] g" if i==selected else "  [restart]") if e.get("apply")=="restart" else ""   # g restarts it (B37)
         if not e["editable"]:
             head=f"{e['path']}  🔒 {show(e['default'])}"+(f"  {lock_reason(e['key'])}" if i==selected else "")
             tail=""
@@ -1178,7 +1200,7 @@ class Control:
             self.mode,self.err=None,""
             note=f"saved {entry['path']} = {show(result['value'])}"
             if entry.get("apply")=="restart":
-                note+=f" · restart {restart_target(entry)} to apply"
+                note+=f" · g restarts {restart_target(entry)} to apply it"
             self.message=(note,False)
             self.need=True
             self.ai_due=0.0   # the AI view shows a model it just saved
@@ -2428,7 +2450,7 @@ def _compact():
 
 def _reset(entry):
     lucy_settings.reset(entry["key"])
-    return f"{entry['path']} reset to default"+(f" · restart {restart_target(entry)} to apply" if entry.get("apply")=="restart" else "")
+    return f"{entry['path']} reset to default"+(f" · g restarts {restart_target(entry)} to apply it" if entry.get("apply")=="restart" else "")
 
 
 def _turn_off():
