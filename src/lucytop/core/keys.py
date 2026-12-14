@@ -26,6 +26,15 @@ DESTRUCTIVE = frozenset({"approve", "always_allow", "reject", "run", "stop", "un
 CONFIRM_YES = frozenset({"y", "Y"})          # the only answers that confirm; any other key cancels
 RESERVED = frozenset({"y", "Y", "n", "N", "Q"})   # never bindable: the ⚠ answer, and Q (quit, never sent by MCP)
 NAMED = ("Enter", "Esc", "Space", "Tab")
+# The shipped grammar (config/lucytop.yaml ui.keys), used only when ui.keys or one of its scopes is missing or malformed:
+# the views then fail closed to these keys with a notice, never to an empty table or an exception.
+DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit", "=": "set", "o": "toggle", "g": "run",
+                       "s": "stop", "a": "approve", "A": "always_allow", "x": "reject", "d": "diff", "v": "versions",
+                       "u": "undo", "/": "find", "?": "ask", "Space": "hold", "w": "window"},
+            "home": {"p": "pin"},
+            "control": {str(n): "section" for n in range(9)},
+            "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
+                      "F7": "logs", "F8": "control", "F9": "luke", "F12": "pause"}}
 FKEYS = tuple(f"F{n}" for n in range(1, 13))
 
 
@@ -58,9 +67,14 @@ def _valid(scope, key):
 
 
 def _scan(raw):
-    """(clean table, problems) for the ui.keys mapping."""
-    raw = raw if isinstance(raw, dict) else {}
-    out, problems = {s: {} for s in SCOPES}, []
+    """(clean table, problems, notice) for the ui.keys mapping; a missing or malformed scope gets the built-in keys."""
+    fallback = [s for s in SCOPES if not isinstance(raw, dict) or not isinstance(raw.get(s), dict)]
+    raw = {**(raw if isinstance(raw, dict) else {}), **{s: DEFAULTS[s] for s in fallback}}
+    notice = None
+    if fallback:
+        what = "ui.keys" if len(fallback) == len(SCOPES) else ", ".join(f"ui.keys.{s}" for s in fallback)
+        notice = f"{what} missing or malformed; using the built-in keys"
+    out, problems = {s: {} for s in SCOPES}, [notice] if notice else []
     for scope, binds in raw.items():
         if scope not in SCOPES:
             problems.append(f"ui.keys: unknown scope {scope!r}")
@@ -80,14 +94,17 @@ def _scan(raw):
         for key in sorted(set(out[scope]) & set(out["common"])):
             if out[scope][key] != out["common"][key]:
                 problems.append(f"ui.keys.{scope}: {key!r} is {out[scope][key]} here and {out['common'][key]} in common (collision)")
-    return out, problems
+    return out, problems, notice
 
 
 _cache = [None, None]
 
 
 def _scanned():
-    raw = lucy_config.get("ui.keys")
+    try:
+        raw = lucy_config.get("ui.keys")
+    except Exception:   # a missing or unreadable config: fail closed to the built-in keys, never raise into a view
+        return _scan(None)
     if _cache[0] is not raw:
         _cache[:] = [raw, _scan(raw)]
     return _cache[1]
@@ -111,11 +128,30 @@ def lookup(scope, key):
 def check():
     """Problems with the key table (collisions within a scope, reserved keys, unknown verbs, the pause key); run once at start."""
     problems = list(_scanned()[1])
-    pause = str(lucy_config.get("ui.pause_key"))
+    try:
+        pause = str(lucy_config.get("ui.pause_key"))
+    except Exception:
+        return problems
     bound = _scanned()[0]["fkeys"].get(pause)
     if bound not in (None, "pause"):
         problems.append(f"ui.pause_key {pause} collides with ui.keys.fkeys ({pause} is {bound})")
     return problems
+
+
+def notice():
+    """What the views show when ui.keys (or a scope) was missing or malformed and the built-in keys are in use, else None."""
+    return _scanned()[2]
+
+
+def dispatch(scope, key, act, *, confirm_text):
+    """The one door from a key press to an act: the verb key means in scope, then act(verb). A destructive verb returns a
+    Confirm(confirm_text) without calling act; act runs only when answer(confirm, "y") is given. Unbound key: None."""
+    verb = lookup(scope, key)
+    if verb is None:
+        return None
+    if verb in DESTRUCTIVE:
+        return Confirm(confirm_text, lambda: act(verb))
+    return act(verb)
 
 
 def guard(verb, outcome):

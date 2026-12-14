@@ -194,3 +194,49 @@ def test_help_renders_scope_table():
     # a rebound key shows as rebound
     override(home={"P": "pin"})
     assert any(line.lstrip().startswith("P ") or " P " in line for line in lucy_help.lines("home", 80))
+
+
+@pytest.mark.parametrize("raw", ["garbage", None, ["a"], {"common": ["a"], "home": "p", "control": 3, "fkeys": None}])
+def test_malformed_keys_fall_back_to_builtin_with_notice(monkeypatch, raw):
+    real = lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda path: raw if path == "ui.keys" else real(path))
+    assert keys.table() == keys.DEFAULTS
+    assert keys.lookup("control", "a") == "approve" and keys.lookup("home", "p") == "pin" and keys.lookup("fkeys", "F1") == "help"
+    assert keys.notice() and "built-in" in keys.notice()
+    assert any("built-in" in p for p in keys.check())
+    assert lucy_help.lines("control", 80)
+
+
+def test_one_malformed_scope_falls_back_alone(monkeypatch):
+    real = lucy_config.get
+    shipped = dict(real("ui.keys"))
+    monkeypatch.setattr(lucy_config, "get", lambda path: {**shipped, "home": "p"} if path == "ui.keys" else real(path))
+    assert keys.lookup("home", "p") == "pin" and "ui.keys.home" in keys.notice()
+    assert "common" not in keys.notice()
+
+
+def test_missing_keys_never_raise(monkeypatch):
+    def missing(path):
+        raise KeyError(f"config/lucytop.yaml: {path}")
+    monkeypatch.setattr(lucy_config, "get", missing)
+    assert keys.table() == keys.DEFAULTS and keys.lookup("home", "\n") == "open"
+    assert "built-in" in keys.notice() and keys.check()
+    assert lucy_help.lines("home", 60)
+
+
+def test_shipped_table_matches_builtin_and_no_notice():
+    assert keys.table() == keys.DEFAULTS and keys.notice() is None
+
+
+def test_dispatch_confirms_before_any_destructive_act():
+    for verb in sorted(keys.DESTRUCTIVE):
+        key = next(k for k, v in keys.table()["common"].items() if v == verb)
+        called = []
+        got = keys.dispatch("control", key, lambda v: called.append(v) or "done", confirm_text=f"⚠ {verb}?")
+        assert isinstance(got, keys.Confirm) and got.text == f"⚠ {verb}?" and called == []
+        for ch in ("n", "N", "\x1b", key, "a", "\n"):
+            assert keys.answer(got, ch) is False and called == []
+        assert keys.answer(got, "y") is True and called == [verb]
+    called = []
+    assert keys.dispatch("control", "e", lambda v: called.append(v) or "edited", confirm_text="unused") == "edited" and called == ["edit"]
+    assert keys.dispatch("control", "y", lambda v: called.append(v), confirm_text="x") is None and called == ["edit"]   # unbound: nothing
