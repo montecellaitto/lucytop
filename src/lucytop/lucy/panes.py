@@ -450,8 +450,27 @@ def launch(key):
             last = last_line(set(banner().splitlines()))
         cause = "missing" if not cli else "exited" if code == 0 else "error" if signed_in() else "signin"
         print("\n".join(card(key, cause, last)), flush=True)
-        if not _wait_enter():
-            return code
+        _mark_card(True)   # `?` and handoffs see the card, never type into it (plane/handoff.type_into)
+        try:
+            if not _wait_enter():
+                return code
+        finally:
+            _mark_card(False)
+
+
+CARD_OPTION = "@lucy_card"   # pane option set while a voice's pane shows its card
+
+
+def _mark_card(on):
+    import os
+    pane = os.environ.get("TMUX_PANE")
+    if not pane:
+        return
+    try:
+        subprocess.run(["tmux", "set-option", "-p", "-t", pane, *((CARD_OPTION, "1") if on else ("-u", CARD_OPTION))],
+                       capture_output=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def _launch(key, cli):

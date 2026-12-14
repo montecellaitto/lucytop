@@ -179,6 +179,7 @@ ui:
       - {type: LookupError, match: "^Lucy\\b.*is not open", say: "Lucy isn't open: press F4 to open her, then ask again (or ask Lazy: F5, start the line with ?)."}
       - {type: LookupError, match: "^Luke\\b.*is not open", say: "Luke isn't open: press F9 to open him, then ask again."}
       - {type: LookupError, match: "^(?P<name>.+?)\\s+is not open", say: "$name isn't open: open it, then try again."}
+      - {type: NotClaude, match: "Lucy Claude", say: "Lucy isn't running: her pane (F4) says why and what to do. Meanwhile ask Lazy (F5, start the line with ?)."}
       - {type: NotClaude, match: "", say: "$message"}
       - {type: PermissionError, match: "", say: "LucyTop isn't allowed to do that (permission denied)."}
       - {type: TimeoutError|TimeoutExpired, match: "", say: "That took too long and was stopped. Try again in a moment."}

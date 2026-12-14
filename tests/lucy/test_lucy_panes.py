@@ -132,7 +132,10 @@ def test_voice_card_instead_of_dead_pane(cause, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(lucy_panes, "last_line", lambda skip=(): "boom token=" + "s"*30)
     answers = iter([True, False])   # Enter once (retry), then no terminal
     monkeypatch.setattr(lucy_panes, "_wait_enter", lambda: next(answers))
+    marks = []
+    monkeypatch.setattr(lucy_panes, "_mark_card", marks.append)   # `?` and handoffs see the card (handoff.type_into)
     assert lucy_panes.launch("C") == {"missing": 127, "exited": 0}.get(cause, 1)
+    assert marks == [True, False, True, False]
     out = capsys.readouterr().out
     want = lucy_panes.card("C", cause, "boom")
     assert out.count(want[3].strip()[:20]) == 2 and "Pane is dead" not in out

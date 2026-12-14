@@ -321,15 +321,19 @@ def type_into(tmux, key, text, enter=False):
     if not pane.startswith("%"):
         raise LookupError(f"{voice_title(key)} is not open")
     try:
-        info = tmux("display-message", "-p", "-t", pane, "#{pane_dead}\t#{pane_current_command}\t#{pane_start_command}\t#{@lucy_title}",
-                    timeout=wait).split("\t", 3)
+        info = tmux("display-message", "-p", "-t", pane, "#{pane_dead}\t#{pane_current_command}\t#{pane_start_command}\t#{@lucy_card}\t#{@lucy_title}",
+                    timeout=wait).split("\t", 4)
     except RuntimeError:
         raise LookupError(f"{voice_title(key)} is not open") from None
-    if len(info) != 4:
+    if len(info) == 4:   # a fake or older tmux reply without the card field
+        info.insert(3, "")
+    if len(info) != 5:
         raise LookupError(f"{voice_title(key)} is not open")
-    dead, command, start, title = (field.strip() for field in info)
+    dead, command, start, card, title = (field.strip() for field in info)
     if title != voice_title(key) or dead != "0":
         raise LookupError(f"{voice_title(key)} is not open")
+    if card == "1":   # the pane shows lucy/panes.py's card (Claude Code missing, not signed in or stopped): nothing typed (B22)
+        raise lucy_control.NotClaude(f"Claude Code is not running in {voice_title(key)}")
     if not lucy_control.runs_claude(command) or not re.search(rf"--launch {key}(?![\w-])", start):
         raise lucy_control.NotClaude(f"Claude Code is not running in {voice_title(key)}")
     line = _one_line(text) + (" " if not enter and str(text).endswith(" ") else "")   # `?` leaves a space to type after
