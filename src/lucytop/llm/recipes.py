@@ -6,7 +6,8 @@ changes are cached per source until an event that changes them (summary.built, j
 
 The cloud boundary (plan 42 T3): recall and stacks hit only what knowledge/stacks.py cloud_ok allows, unless every
 route of the profile is local (llm/gateway.py local_profile); then a hit a cloud model may not see is kept, under
-stacks.LOCAL_FENCE, so the gateway refuses it on any non-loopback route."""
+stacks.LOCAL_MARK (both forms of the local-only fence), so the gateway refuses it on any non-loopback route. The route
+is the profile the payload is sent through (assemble's llm_profile: a task's own profile), not the recipe's name."""
 import json
 import re
 import sqlite3
@@ -215,13 +216,13 @@ def _hits(ctx, header, kinds, k):
         ok = lucy_stacks.cloud_ok(h)
         if not (ok or local):
             continue
-        lines += ([] if ok else ["> "+lucy_stacks.LOCAL_FENCE])+[
+        lines += ([] if ok else ["> "+lucy_stacks.LOCAL_MARK])+[
             "> "+lucy_recall.clean(f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
             lucy_recall.quote(h.get("text"), most)]
     if not lines:
         return ""
     note = lucy_recall.notice()
-    head = header if all(lucy_stacks.LOCAL_FENCE not in line for line in lines) else f"{lucy_stacks.LOCAL_FENCE} {header}"
+    head = header if not any(lucy_stacks.fenced(line) for line in lines) else f"{lucy_stacks.LOCAL_MARK} {header}"
     return lucy_recall.fence(head, lines+([note] if note else []))
 
 
@@ -403,15 +404,18 @@ def _read(entry, ctx):
     return cut(mask(value), int(entry["max_bytes"])) if value.strip() else f"({name}: nothing)"
 
 
-def assemble(profile, request=None):
+def assemble(profile, request=None, *, llm_profile=None):
     """{field: value} for the profile's recipe, in recipe order: masked text capped at its max_bytes (or one line saying
     the source is empty), or for summary.matched Lazy's machine_reference object, left out when nothing matches.
-    ValueError for a missing or invalid recipe. Store reads share one bounded connection; none when it is missing."""
+    ValueError for a missing or invalid recipe. Store reads share one bounded connection; none when it is missing.
+    llm_profile: the LLM profile the payload goes to when it isn't the recipe's own name (a task: its profile); its
+    routes decide the cloud boundary, and an unknown one counts as cloud."""
     r = recipe(profile)
     problems = validate(r)
     if problems:
         raise ValueError(f"context recipe {profile}: "+"; ".join(problems))
-    ctx = {"db": None, "request": request, "host": lucy_store.local_host(), "path": str(lucy_store.path()), "profile": profile}
+    ctx = {"db": None, "request": request, "host": lucy_store.local_host(), "path": str(lucy_store.path()),
+           "profile": profile if llm_profile is None else llm_profile}
     out = {}
 
     def fill():

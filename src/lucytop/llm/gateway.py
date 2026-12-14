@@ -11,9 +11,10 @@ listed in llm.plugins (llm/plugins.py); a CLI plugin runs in a private scratch f
 only after its no-tools canary passed (llm/canary.py). Two
 rules stay in code: a call whose source the global pause blocks ends at once as paused, and a fallback never moves to a
 metered (or unknown) provider from one that isn't unless that fallback entry says allow_metered: true. The cloud
-boundary (plan 42 T3) is a third: a prompt or payload carrying stacks.LOCAL_FENCE goes only to a local route
-(local_route: http on loopback, billing local); every other route is skipped, fallbacks included, and with none left
-the call is refused, never sent."""
+boundary (plan 42 T3) is a third: a prompt or payload carrying the local-only mark (stacks.fenced: LOCAL_FENCE or
+LOCAL_FENCE_ASCII, also \\u-escaped) goes only to a local route (local_route: http on loopback, billing local); every
+other route is skipped, fallbacks included, and with none left the call is refused, never sent. A loopback proxy
+that forwards off the machine counts as local: the owner's choice, named in config/README."""
 import copy
 import http.client
 import os
@@ -38,7 +39,7 @@ from lucytop.llm.adapters.claude import ClaudeCLI
 from lucytop.llm.adapters.http import Ollama, OpenAICompatible
 
 import lucytop.plane.pause as lucy_pause
-from lucytop.knowledge.stacks import LOCAL_FENCE
+import lucytop.knowledge.stacks as lucy_stacks
 
 REGISTRY = "config/data/llm_providers.yaml"
 KINDS, APIS = ("cli", "http"), ("ollama", "openai")
@@ -144,7 +145,8 @@ def local_profile(name):
 
 
 def _fenced(prompt, data):
-    return LOCAL_FENCE in prompt or LOCAL_FENCE.encode() in data
+    """The local-only mark in either form, escaped or not (stacks.fenced)."""
+    return lucy_stacks.fenced(prompt) or lucy_stacks.fenced(data)
 
 
 class Result(NamedTuple):
