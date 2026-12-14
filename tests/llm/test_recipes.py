@@ -298,3 +298,37 @@ def test_lazy_answer_recipe_includes_recall():
     assert by["memories"]["field"] == "memories"
     assert recipes.validate(r) == [] and r["budget_bytes"] <= lucy_llm.profile("lazy_answer")["max_in_bytes"]
     assert [e["source"] for e in r["sources"]][0] == "summary.matched"   # the machine reference stays first
+
+
+
+def test_new_recipe_entry_is_picked_up_and_removed_one_disappears(tmp_path, monkeypatch, capsys):
+    """Recipes, not code: the profiles are the entries of config/data/context_recipes.yaml. A new entry is found and
+    validated, a removed one is gone; a personal settings.yaml cannot add one (context recipes are repo only)."""
+    import yaml
+    root = tmp_path/"checkout"
+    (root/"config/data").mkdir(parents=True)
+    for rel in ("config/lucytop.yaml", "config/schema.yaml"):
+        (root/rel).write_text((lucy_config.ROOT/rel).read_text())
+    shipped = yaml.safe_load((lucy_config.ROOT/recipes.FILE).read_text())["recipes"]
+    extra = {"budget_bytes": 4096, "sources": [{"source": "runbook", "field": "book", "max_bytes": 2048}]}
+
+    def write(found):
+        (root/recipes.FILE).write_text(yaml.safe_dump({"recipes": found}))
+        lucy_config.reset()
+
+    try:
+        with monkeypatch.context() as m:   # only ROOT is undone here; HOME and the tool sandbox stay
+            m.setattr(lucy_config, "ROOT", root)
+            write({**shipped, "my_profile": extra})
+            assert recipes.recipe("my_profile") == extra and recipes.validate(recipes.recipe("my_profile")) == []
+            assert recipes.recipe("lazy_answer") == shipped["lazy_answer"]
+            write({k: v for k, v in shipped.items() if k != "lazy_answer"})
+            with pytest.raises(ValueError, match="no context recipe for 'lazy_answer'"):
+                recipes.recipe("lazy_answer")
+            lucy_config.write_private(lucy_config.overrides_path(), yaml.safe_dump({"data/context_recipes.yaml": {"recipes": {"mine": extra}}}))
+            lucy_config.reset()
+            with pytest.raises(ValueError, match="no context recipe for 'mine'"):
+                recipes.recipe("mine")
+            assert "ignoring override data/context_recipes.yaml:recipes.mine" in capsys.readouterr().err
+    finally:
+        lucy_config.reset()
