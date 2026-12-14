@@ -24,6 +24,11 @@ claude:
     # Operating book Lucy Claude reads at startup and extends with runbook_save (path from the repo folder).
     runbook: config/lucy_runbook.md
     runbook_limits: {recipe_chars: 1500, book_kb: 64}
+    # Lucy can use your computer; she can't change LucyTop itself; typing into its panes asks you first.
+    # (guard | strict | off; owner only: no voice path sets claude.*, and in guard or strict her shell can't write this
+    # file; with off only the Edit prompt guards it. Read at each launch. config/README.md says what each does.)
+    sandbox: guard
+    sandbox_domains: []               # strict only: hosts Lucy's sandboxed shell may reach (e.g. pypi.org)
   lucytop: {timeouts: {snapshot: 60, inspect: 20, tmux: 3}, tail_lines: 200, result_lines: 300, preview_bytes: 65536}
   # The card a voice pane shows instead of tmux's "Pane is dead" when Claude Code is missing, not signed in, failed or
   # was closed (lucy/panes.py launch; owner beta B22, B31). Enter retries. $name is the voice; $last the failed run's last
@@ -79,6 +84,19 @@ llm:
   usage_days: 30             # llm_calls rows kept (store retention)
   plugins: []               # agent-CLI plugin ids to load (llm/plugins.py); none ship in plan 20
   canary_seconds: 86400      # a CLI plugin's no-tools canary verdict is trusted this long (and while its --version holds)
+  unavailable_when: ["not signed in", "not logged in", "please run /login", "invalid api key", "oauth token has expired"]   # B48: a failed CLI call whose error holds one of these (case-insensitive) is "unavailable" (it cannot answer at all), not a one-off failure
+  unavailable_backoff_seconds: 60        # B48: after an unavailable answer a provider's background runs wait this long, doubling per answer in a row (floor 5 in code); the next run is the probe, any ok call to it ends the wait
+  unavailable_backoff_max_seconds: 1800  # B48: the longest such wait (floor 60 in code)
+  offline:                   # B48: what the views say while the voices' provider is unavailable (llm/offline.py)
+    provider: claude         # the voices' provider (Lucy and Luke run Claude Code): its outage is "AI offline"
+    banner: "AI offline — Lucy and Luke can't think right now; LucyTop still watches"   # the Mind window's header line
+    short: "AI offline"      # Home's header
+    voice: offline           # the status line's word for a voice ("Lucy offline") instead of idle
+    held: "couldn't ${doing} — the AI provider is unavailable; will try again at ${at}"   # the one explained line per wait (journal once per outage, bus per wait)
+    back: "the AI provider (${provider}) is available again"
+    summary_off: "AI summary off (${reason})"   # B59: the Logs view's one status line while log_summary's provider is unavailable
+    lazy: "I can't check that while the AI is unavailable (${reason}). Nothing ran."   # B68: Lazy's line instead of "could not tell", then the sign-in hint
+    doing: {mind_reflect: reflect, mind_label: name memory groups, log_summary: summarise the logs, memory_propose: propose memories, memory_coalesce: merge memories, memory_fragment: split a memory, file_summary: summarise files, optimize: optimise Lazy}   # a task's words in the held line (else "run <task>")
   token_estimate: 4          # characters per token for --tokens' estimates: a call whose provider reported no token counts (llm_calls bytes), and Lucy/Luke turns whose transcript usage could not be read (journal text)
 actions:                     # the action lifecycle (actions table): everything that waits on the owner's approval
   ttl_seconds: 3600          # a proposed action not decided within this many seconds expires (a proposer may pass its own)
@@ -94,6 +112,7 @@ models:                      # local model servers and the GPU (src/lucytop/mode
   process_names: [ollama, llama-server, "LM Studio", lms, vllm]   # listening processes (a bounded lsof read, loopback included) whose name has one of these at a word start are probed too
   free_mb_min: 4096          # free-memory threshold (MB): a load that would leave less than this free (free + inactive) asks the owner first
   light_free_mb_min: 2048    # the threshold's floor (MB), locked (lucy_config.DENIED): free_mb_min below it counts as this
+  not_running: "not running (optional) · ${base}"   # B66: how an optional model server nobody started reads (nothing listens: "no server at …"), never the raw exception
   defaults: {}               # saved per-model load options, "<server> · <model>": "num_ctx=8192 keep_alive=30m num_gpu=99"; Lucy proposes them as drafts
 tasks:                       # the task runner (collector scope tasks, a child the collector of scope all/service supervises); tasks in config/data/tasks.yaml
   enabled: true              # off: the collector starts no task runner
@@ -236,7 +255,7 @@ ui:
     view: chat                # the Thoughts and Bus panes' first view: chat or raw
     name_width: 10            # columns for the speaker's name
     default_speaker: Tasks    # who an unknown source (a task's name) speaks as
-    speakers: {lucy: Lucy, lucy-claude: Lucy, luke: Luke, before: Shared, collector: Collector, summary: Collector, librarian: Librarian, dreaming: Librarian, narrator: Librarian, lucytop: Librarian, task: Tasks, control: You, owner: You, lazy: Lazy}   # a source (a voice, a publisher, an edge's author) -> the speaker
+    speakers: {lucy: Lucy, lucy-claude: Lucy, luke: Luke, before: Shared, collector: Collector, summary: Collector, librarian: Librarian, dreaming: Librarian, narrator: Librarian, lucytop: Librarian, task: Tasks, chain: Tasks, control: You, owner: You, lazy: Lazy}   # a source (a voice, a publisher, an edge's author) -> the speaker; B54: You only for an owner door's act (plane/actions.py speaker)
     styles: {Lucy: green, Luke: yellow, Collector: grey, Librarian: dim, Tasks: norm, You: head, Lazy: norm, Shared: dim}   # a speaker's colour (norm, dim, green, yellow, red, grey, head); an error line stays red
     topic_speakers: {"librarian.summary*": collector}   # a topic (fnmatch) -> the source it speaks as in the Bus chat, whoever published it (the librarian's summary lines are the Collector's activity); before: the old shared monologue's entries with no known writer ("shared (before streams)")
   mind_window: {mind_share: 0.34, thoughts_share: 0.33, bus_backlog: 50, bus_keep: 2000, thoughts_keep: 2000, lock_wait: 15, render_seconds: 5, esc_ms: 25}   # the Mind window (main:Mind, ui/mindwindow.py; F10, Knowledge's Mind window row, --mind-window): mind, thoughts and bus side by side; mind_share/thoughts_share: each pane's share of the width (bus takes the rest); bus_backlog: events the bus feed shows from before it opened; bus_keep/thoughts_keep: lines each feed keeps (oldest dropped); lock_wait: seconds a (re)build waits for another; render_seconds: most seconds `leaf --inline` may take to draw the Mind pane's Mermaid
@@ -477,7 +496,7 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
     - {kind: decision, name: Decision, style: yellow, topics: [action.*, draft.*, chain.saved]}
     - {kind: pause, name: Pause, style: yellow, topics: [pause.*]}
     - {kind: task, name: Task, style: green, topics: [task.*, models.pull, init.*]}
-    - {kind: ai, name: AI, style: head, topics: [llm.call]}
+    - {kind: ai, name: AI, style: head, topics: [llm.call, llm.offline, llm.online]}
     - {kind: plan, name: Plan, style: head, topics: [plan.*]}
     - {kind: memory, name: Memory, style: green, topics: [memory.*]}
     - {kind: summary, name: Collector, style: grey, topics: [librarian.summary*]}

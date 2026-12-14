@@ -134,7 +134,7 @@ match="<interface or word>") for addresses and routes; report("Listening TCP por
    or move with Up/Down, then Enter.
 2. Press the action letter with dashboard_key; a y/n question appears. (`w` Wi-Fi and `e` expand are the window and
    edit keys, refused to you: ask the commander to press them.)
-3. Tell the commander what will happen; dashboard_confirm("Home") only with their go. Otherwise "n".
+3. Tell the commander what will happen; dashboard_confirm("Home", "<the exact ⚠ question>") only with their go. Otherwise "n".
 
 ### Recent problems in the system log
 summary("logs"): the log summary's state and the newest summaries (overview and every entry), read-only; the
@@ -144,6 +144,9 @@ zooms the Logs tile into the Logs view (Live summary with its history, then the 
 ### Hand a shell task to Lazy
 lazy_request("<plain English>") (or write_command=true for a draft), then lazy_feed(20) after a few
 seconds. Tell the commander what Lazy drafted; they run it with Enter in F5.
+Lucy's own shell calls to tmux, lucytop, lazy or the venv python always prompt the owner (an ask rule, whatever the mode); osascript does not.
+With `claude.lucy.sandbox: guard` (default) Lucy's shell can use the computer: open network, writes anywhere except the LucyTop checkout, the venv, the data folder, the voices' settings (~/.claude/settings*.json, ~/.claude.json) and tmux's socket folder. `strict` adds no network beyond `sandbox_domains`, no writes outside her folder and no unix sockets; `off` lifts the sandbox.
+The `!` prompt, hooks, MCP servers and Read/Edit/Write run outside the sandbox; an Edit in the checkout, the venv, the data folder, ~/.claude/settings*.json, ~/.claude.json or ~/.local/bin/lazy always prompts. Memory under ~/.claude/projects doesn't.
 
 ### A pane is dead or blank
 layout() to find it, restart_pane(key) for Home (the grid) or console.

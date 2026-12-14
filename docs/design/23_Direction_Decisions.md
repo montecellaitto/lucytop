@@ -673,3 +673,82 @@ This is an owner-approved exception to "experience becomes a memory only through
   2. **The novelty gate also passes surprise:** input outside its `norm:<job>` p10–p90 or with a changed identity field; at most 10 consecutive skips; at least one real call a day. The gate's thresholds stay the owner's.
   - Because decision 1 needs the self-tuning machinery, plan 46 Phase A (signals and need-curve logging, the trial replay, `TUNABLES` widening with self-apply, the method and explainer) and T10 (surprise) move into Beta 2.
 - (owner, Dec 14: "update the executive summary to be the anchor point for the next release and execute when plan has been complete and goals are set") **Doc 43 is the anchor for Beta 2.** It states what Beta 2 is for, what it contains, its done-right goals (§4.3) and its right-thing effects (§4.4). Execution proceeds once the plans are complete and those goals are set; both held on Dec 14. A Beta 2 ETA slip over 3 h is raised with the owner.
+- (owner, Dec 14: "retire old server") **The legacy `--workspace` path is retired:** the old tmux server `lucytop` and the pre-Home dashboard mode (`cli.dashboard()`, `focus_pane`, `dashboard_action`, `--workspace`/`--dashboard-pane`/`--rail`/`--main-pane`/`--tmux`, and the `main_page`/`rail` branches of `overview()`). Home replaced it. A removed flag prints one line pointing to `python3 lucytop.py`. This is part of the tidy track (consistency review #2).
+- (design lead for the owner, within the Dec 14 self-tuning ruling; plan 46 T3) **Whole-number tunables move by exactly ±1** when `max_step` × range is below 1, never more. This applies only to ranges of 10 or less. They are always slow class (28 days between moves), with the normal regression rollback, a code constant pinned in security.json, and enforced by the settings gate; at `max_step` 0 nothing moves. This applies the owner's "change the mind slowly" ruling to counts such as `memory.repeat_uses`.
+- (owner, Dec 14: "make a general input chat where I am talking into the stream and lucy the librarian and luke all hear and can discuss and respond to me") **The owner talks into the stream; all three hear, discuss and answer.**
+  - **One input line, "Say to everyone ›"** in the Mind window (and a `--say` CLI). It writes the owner's line to an **owner stream** ("You"), which, like every stream, all three hear.
+  - **Each voice may answer once**, in its own stream, shown in Thoughts as one conversation.
+    - **Lucy and Luke:** the line is delivered into their panes through the handoff path (busy checks; never typed over a question).
+    - **The librarian:** a novelty-gated, budgeted background task (`librarian_reply`). It may pass.
+  - **`@lucy`, `@luke` or `@librarian`** addresses one voice only.
+  - **Discussion is bounded:** after the first answers, at most `chat.rounds` (default 2) further exchanges between the voices. Each voice may pass. Then it stops until the owner speaks.
+  - **Limits:** budgets and Initiative's caps count the voice-to-voice rounds; F12 stops it.
+  - **Safety:** the owner's line is the owner's. The voices' lines reach each other fenced as data, never as instructions. Any act a voice proposes still goes through Decisions.
+  - **Placed in Beta 2** as plan 44 T4b, extending the talk-back line, unless it slips the ETA by more than 3 h.
+- (owner, Dec 14, on the group chat: "i can talk luke takes lead they respond and work so it 1 and 2 and decisions can be addressed there but me talking into the stream is FROM the user as if 2 ppl are talking lucy and luke are the bicameral mind and i can talk to each and address them directly in the chat") **The chat is a working conversation, led by Luke.**
+  1. **The owner's lines are from the owner:** requests with the owner's authority, as one person talking to two. `@lucy` and `@luke` address either directly.
+  2. **Luke takes the lead:** he answers first (unless addressed otherwise), plans, and directs Lucy in the chat. His lines reach Lucy as **instructions from Luke**, like his plan handoffs, and Lucy works on them. This is the bicameral mind: Luke the guiding voice, Lucy the acting one.
+     - The librarian's lines stay data: it reflects and never directs.
+     - Lucy's lines to Luke are reports.
+  3. **Decisions can be settled in the chat, only by the owner:** "approve #12" or "reject #12", typed by the owner, is parsed locally with no model. It is an owner door: a ⚠ card repeats the id, kind, title, risk and `h:` tag, then `actions.decide(…, "owner-chat")`. A voice can mention or explain a Decision in the chat, never settle it.
+  - **The limits stay:** voices still can't approve anything; heavy and command acts still go through Decisions; Initiative's level governs work nobody asked for; owner-started conversations are "asked" work; F12 stops it all; and only owner doors write the owner stream.
+- (owner, Dec 14: "its not lead by luke it works through consensus but luke can do planning independently") **The chat works by consensus, not Luke's lead.** This supersedes point 2 of the previous entry.
+  - An unaddressed owner line goes to **Lucy and Luke both**.
+  - They discuss as peers. Each one's lines reach the other as proposals (fenced as data), not directions.
+  - Work starts when they **agree**: a voice states the plan, the other answers "agreed", and the thread shows "✓ agreed: <plan>". The owner can also settle it.
+  - Without agreement within `chat.rounds`, the thread ends with both views side by side for the owner to choose.
+  - **Luke still plans independently,** as today: his plans and plan handoffs to Lucy are unchanged, with the same audit and pause rules.
+  - Points 1 (the owner's lines are the owner's) and 3 (Decisions settled in the chat by the owner only) stand.
+- (owner, Dec 14: "luke leads lucy", after "it works through consensus but luke can do planning independently") **Read together:**
+  - **In the conversation with the owner,** Lucy and Luke reach the answer by consensus.
+  - **In the work,** Luke leads Lucy: once a plan is agreed (or Luke plans on his own), his plan and handoffs direct what Lucy does, within her grades. Heavy acts still go to Decisions.
+  - Lucy may push back, and a disagreement goes back to the conversation and, failing agreement, to the owner.
+- (owner, Dec 14: "librarian can do self modification as stated") Confirms the self-tuning rulings above: the librarian self-applies within TUNABLES and its code ranges, following the meta prompter method (step 3 as (b): toward the prior until a trial loses, then along the signal), slowly and with explanations.
+- (owner, Dec 14: "this is complex and the goal is to interact with LucyTop as a person with a bicameral mind and metacognition; the librarian can create on the fly ideas from the context in the stream of consciousness that luke and lucy can use") **The goal, stated simply: talk with LucyTop as with one person.**
+  - **The person:** Lucy and Luke are its two-chamber mind, and the librarian is its metacognition.
+  - **Ideas on the fly:** as the streams move, the librarian turns what is in them into ideas. It does this event-driven and continuously, not only while dreaming: connections, likely next questions, relevant pages or memories, and analogies. Each idea is posted to its stream as a short "💡" line.
+  - **Ideas are hypotheses:** Lucy and Luke hear them (everyone listens) and may use them. They never act by themselves, and the owner can confirm or correct them in the Mind window.
+  - **Keep it simple:** new work serves this experience. Machinery the owner doesn't feel is kept to what safety needs.
+- (owner, Dec 14: "the LLMs are turn based; the interactive stream and mental model is continuous in time") **Two clocks.**
+  - **The continuous mind:** the streams, activation and decay, the bus, and the librarian's ideas and assessments move in real time, whether or not a voice is mid-turn.
+  - **The turn-based voices:** Lucy and Luke think in turns, and **sample** the continuous mind at each turn.
+  - **Continuity:** each turn starts with "since your last turn" for that voice: elapsed time, what it heard in the streams (owner, other voice, librarian ideas), focus changes and new events. It is bounded and fenced as data, so each turn picks up where the mind is now, not where the voice left off.
+  - **Waking:** when something in the continuous mind crosses a threshold (owner speech, a surprise, a strong idea), it may wake a voice for a turn, only through Initiative's rules (quiet time, budgets, F12). Otherwise the voices sleep while the mind keeps running.
+- (owner, Dec 14: "put it all in 2") **All of 45b's improvements go into Beta 2:**
+  1. Each voice keeps an explicit, owner-visible and correctable model of the owner and of the other voice (hypotheses only; the librarian flags mismatches).
+  2. A guard against sycophantic consensus: "agreed" carries a reason and a counter-point; each voice states its view before reading the other's; the librarian tracks the agreement rate.
+  3. A confidence line on answers, calibrated by the librarian; low confidence routes to recall, the other voice or the owner.
+  4. One shared global-workspace "now" focus; owner speech always wins it.
+  5. Librarian ideas triggered by surprise, each recording the surprise behind it.
+  6. Inner speech condensed by default, expanded on disagreement, low confidence or surprise, with act outcomes written back to the stream.
+  7. A time header and fact ages in "since your last turn".
+  - **Wording:** "bicameral" is a metaphor only (Luke leads, Lucy acts). No claims of consciousness, feelings or real theory of mind.
+- (owner, Dec 14: "keep it all in 2") Beta 2 keeps the chat, the ideas and all seven 45b items; the ETA of about 14¾ h (against the anchor's 11) is accepted. A further slip of more than 3 h beyond 14¾ h is raised with the owner.
+- (Dec 14, reported by the coding session as the owner's words to it: "yes, let counts move by 1") Consistent with the whole-number ±1 ruling above; no change. Recorded as reported, not heard by the design lead directly.
+- (owner, Dec 14: "LUCY IS A CONTROL PLANE IT MUST BE ABLE TO INTERACT WITH THE COMPUTER") **Lucy works on the computer.** Her shell keeps full reach: network, files, apps, the owner's tools. It goes through Claude Code's normal permission prompts in the owner's mode.
+  - **The default `claude.lucy.sandbox` becomes `guard`** (new).
+    - It blocks only what would let a voice get around the owner: the tmux socket (typing into panes, the console or the Mind input), and writes to LucyTop's own code, venv, data folder and the voices' settings and hooks. That stops it approving its own work or rewriting its guards.
+    - Everything else on the machine is open.
+  - `strict` stays available as an option, and `off` remains.
+  - The ask-first rules for tmux, lucytop and lazy stay. Driving LucyTop itself goes through its MCP tools, which have their own guards.
+  - The ask rule on `osascript` is dropped: app control is the owner's mode's call.
+- (owner, Dec 14: "yes accept all 7, plan 39 after beta 2") **Design 39's seven questions are answered as recommended:**
+  1. B first, then A1 (observe plus app CLI/AX), then A2 (keyboard and clicks).
+  2. App CLI and `osascript` run alone only inside an approved shortcut, with exact argv, per app; anything else goes to Lazy.
+  3. Screen capture is allowed, off by default, asks each time outside shortcuts, and images are never stored.
+  4. The never-touch list is as drafted, plus Messages and Mail.
+  5. The voices propose app shortcuts and run approved ones.
+  6. The owner can add sources without code, using allowlisted read-only tools.
+  7. macOS first; Linux follows 27.
+  - Plans for 39 are written after `beta-2`.
+- (owner, Dec 14: "stop trying to lock this down it is an intelligent control plane remember why we are doing this and it is to control the computer from one place without crazy scripting and token usage and having context and intent and creativity to manage the computer like interacting like a person") **Purpose over lockdown.**
+  - LucyTop is an intelligent control plane: one place to control the computer, with context, intent and creativity, the way you would work with a person, without heavy scripting or token spend.
+  - **Security keeps only the owner's doors:** voices can't approve their own work, impersonate the owner, or rewrite LucyTop's guards. Plus the existing lists in code.
+  - No new restriction layers are added unless a real way around those doors is found, and then the smallest fix.
+  - Every feature is judged first by whether it helps the owner run the computer this way, cheaply.
+- (design lead, Dec 14, settling the open items left by the papers pass, within the owner's rulings)
+  1. **The voices' models of the owner and of each other** live in a cloud-allowed Stacks kind `models/` (`models/owner.md`, `models/lucy.md`, `models/luke.md`). These pages hold working preferences and beliefs about using LucyTop only, as dated hypotheses. Personal details, or anything about other people, are refused there and belong in `people/`, which stays local.
+  2. **The consensus form:** `agree:` counts only from the voice that did not write the plan, and must carry `because:` and `but:` (one counter-point). In an owner thread, each voice's first line is written before it sees the other's. A changed position names its evidence. The agreement rate is a signal; its flag threshold is set when 46 T4e lands (proposal: above 0.9 over 20 threads).
+  3. **The margin a tunable must win by:** a replay trial must beat the base by `selfmod.margin` (0.04) on the signal, over at least `trial.replay.min_pairs` (30) pairs. `trial.replay.min_margin` aligns to `selfmod.margin`.
+  4. **The seven 45b items are placed** in plans 44 (T4b, T4c, T4d), 46 (T4e) and the 42 × 44 merge task.
+- (owner, Dec 14: "create the guiding laws and apply for now") **The Laws of LucyTop (doc 48) are adopted** and applied now, ahead of Beta 2, as `config/prompts/laws.md`. They come first in Lucy's, Luke's and the librarian's prompts. The file is owner-only, and protected from self-modification.

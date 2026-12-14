@@ -3,7 +3,7 @@
 # install.toolchain.* and knowledge.models.* (where links go, what they point at, what is downloaded; knowledge.models.* is
 # also denied in code), the plan 20 tool chain caps (chains.max_steps, max_depth, max_iterations, max_seconds, max_cond_depth, similar_threshold, match_seconds, max_text_bytes; chains.max_terms, max_pattern and similar_chars are editable) and ui.icons / ui.icons_ascii (the action icons; ui.ascii_icons
 # switches between them), ui.keys.fkeys (the tmux root F-keys), ui.home.tiles (the Home tiles: panels and sources). Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
-# timeouts, Lucy Claude name/banner/runbook), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
+# timeouts, Lucy Claude name/banner/runbook, Lucy's shell sandbox claude.lucy.sandbox/sandbox_domains: owner only, in the repo file), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
 # ui.panels, ui.groups, panes.*, llm.profiles.*.role|needs|timeout, models.light_free_mb_min; in data/: lazy_route careful (destructive commands), connections telemetry, sharing_ports,
 # sensors and tailscale_app (privacy/safety judgements and a program path). Tools, MCP command, Claude flags, CHECKS and redaction live in code.
 # Types: strlist (list of text, replaced whole), strmap (mapping of text to text, replaced whole), regex (must compile).
@@ -245,6 +245,8 @@
 "lucytop.yaml:llm.profiles.*.max_in_bytes": {"type": "int", "min": 256, "max": 16777216, "desc": "Largest masked prompt + payload this profile sends; larger input is refused, never cut", "apply": "live"}
 "lucytop.yaml:llm.profiles.*.max_out_bytes": {"type": "int", "min": 256, "max": 16777216, "desc": "Largest answer kept from the provider; the rest is cut (usage truncated)", "apply": "live"}
 "lucytop.yaml:llm.availability_seconds": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds a provider availability check is reused", "apply": "live"}
+"lucytop.yaml:llm.unavailable_backoff_seconds": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds background model runs wait after the AI provider answered unavailable, doubling per answer in a row", "apply": "live"}
+"lucytop.yaml:llm.unavailable_backoff_max_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Longest wait of background model runs while the AI provider stays unavailable", "apply": "live"}
 "lucytop.yaml:llm.probe_seconds": {"type": "float", "min": 0.1, "max": 30, "desc": "Seconds for one HTTP provider probe (its model list, a model's capabilities)", "apply": "live"}
 "lucytop.yaml:llm.usage_days": {"type": "int", "min": 1, "max": 365, "desc": "Days LLM call accounting (llm_calls) is kept", "apply": "live"}
 "lucytop.yaml:llm.plugins": {"type": "strlist", "max_length": 20, "desc": "Agent-CLI plugin ids to load (registered in llm/plugins.py); a plugin has notools only after its no-tools canary passed", "apply": "restart"}

@@ -9,6 +9,7 @@ if __name__ == "__main__" and not __package__:
     _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
 import fcntl
 import json
+import os
 import shlex
 import signal
 import subprocess
@@ -44,6 +45,124 @@ NATIVE_TOOLS = ("Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write",
 # (the user's other servers could carry shell or file tools), every native name disallowed, and the default permission
 # mode, so a bypass mode in the user's settings never skips the heavy tools' prompt.
 LUKE_FLAGS = ("--strict-mcp-config", "--tools", "", "--disallowedTools", ",".join(NATIVE_TOOLS), "--permission-mode", "default")
+# Shell calls a voice may never run unprompted (hotfix: voice shell), ask rules in each voice's --settings. Lucy keeps
+# her native Bash and inherits the owner's ~/.claude mode and allow rules; an explicit ask rule prompts in every mode
+# (bypassPermissions and auto included). Per https://code.claude.com/docs/en/permissions#compound-commands ask rules fire
+# on any subcommand (&&, ||, ;, |, &, newlines, subshells, $(...)), past any leading env assignment and the wrappers
+# timeout, time, nice, nohup, stdbuf, command, builtin, noglob (#wrappers); "X *" also matches bare "X"
+# (#wildcard-patterns). So each program is anchored at the command's start, by name or by a path ending in it, never
+# mid-word (lazygit, lazy-loader, ~/.tmux.conf and "grep tmux" stay unprompted). Python: any venv python, LucyTop as a
+# module or import, and this interpreter's real path (PYTHON, resolved once at import). dangerouslyDisableSandbox is the
+# documented ask rule for unsandboxed retries (settings-reference#sandbox-allowunsandboxedcommands, permissions#match-by-
+# input-parameter). Rules can't see indirection (a script, sh -c, a renamed or copied binary): those stay the owner's call.
+# osascript is not asked (hotfix 3, owner: "Lucy is a control plane, it must be able to interact with the computer").
+PYTHON = os.path.realpath(sys.executable)
+VOICE_SHELL_ASK = ("Bash(tmux *)", "Bash(/*/tmux *)", "Bash(/*/tmux)",
+                   "Bash(lucytop *)", "Bash(/*/lucytop *)", "Bash(/*/lucytop)", "Bash(~/*/lucytop *)", "Bash(~/*/lucytop)",
+                   "Bash(*lucytop.py*)",
+                   "Bash(lazy *)", "Bash(/*/lazy *)", "Bash(/*/lazy)", "Bash(./lazy *)", "Bash(./lazy)",
+                   "Bash(~/*/lazy *)", "Bash(~/*/lazy)",
+                   "Bash(*venv/bin/python*)", "Bash(*import lucytop*)", "Bash(*-m lucytop*)", f"Bash(*{PYTHON}*)",
+                   "Bash(dangerouslyDisableSandbox:true)")
+# What a voice must never change unprompted: code and config that run outside the sandbox. The journal hook and the MCP
+# server run this checkout with the owner's rights, and a new file anywhere in it (a json.py beside lucytop.py) could be
+# imported, so the whole checkout is protected (its .claude, CLAUDE.md, .mcp.json and .git included), and in a linked
+# worktree the main checkout too (its .claude/settings.local.json, the shared .git). Also the venv (sys.prefix), the data
+# folder, and PROTECTED_HOME: the voices' own settings, hooks and MCP config (~/.claude/settings*.json, ~/.claude.json)
+# and the lazy launcher link. Lucy's memory under ~/.claude/projects stays free. Strict adds STRICT_HOME: the rest of
+# ~/.claude, the launcher folder, shell startup files, login agents, git config and ssh ("/" ends a folder; a "*" is a
+# glob, which Edit rules (permissions#read-and-edit) and macOS sandbox paths (settings-reference#where-wildcards-work-in-
+# sandbox-paths) both take). Real paths, computed at launch; a home path that is a link counts both ways.
+PROTECTED_HOME = ("~/.claude/settings*.json", "~/.claude.json", "~/.local/bin/lazy")
+STRICT_HOME = ("~/.claude/", "~/.local/bin/",
+               "~/.zshenv", "~/.zshrc", "~/.zprofile", "~/.zlogin", "~/.bashrc", "~/.bash_profile", "~/.profile",
+               "~/Library/LaunchAgents/", "~/.gitconfig", "~/.config/git/", "~/.ssh/")
+# Lucy's shell sandbox, claude.lucy.sandbox (lucytop.yaml, owner only):
+#   guard (the default; any unknown value): Lucy can use the computer. No unsandboxed retries, no start without a
+#     working sandbox; writes everywhere (allowWrite / and ~) except denyWrite on the protected paths and tmux's socket
+#     folder (a denyWrite entry wins over any allow: settings-reference#sandbox-filesystem-denywrite, sandbox-
+#     environments "denyWrite takes precedence over allowWrite"); tmux's socket folder also denyRead; network open: no
+#     allowedDomains and no strictAllowlist, so each new host goes to the permission mode (sandbox-reference#hosts-
+#     outside-your-allowed-domains; the docs have no "every host" entry); every unix socket (allowAllUnixSockets: the
+#     docs' allowUnixSockets is a list of socket paths with no "all but" form); localhost ports (allowLocalBinding). Seatbelt's denyRead does not stop a
+#     connect() to a socket inside that folder: `tmux -L` fails (it can't read the folder) but `tmux -S <path>` connects,
+#     so tmux stays behind the ask rules above, not the sandbox.
+#   strict (hotfix 2): the same flags, no allowWrite, no unix-socket allow, tmux's folder denyRead and denyWrite, the
+#     guard and strict paths denyWrite, network only to claude.lucy.sandbox_domains with strictAllowlist.
+#   off: no sandbox block. No excludedCommands, ever (tests and security.json pin it).
+SANDBOX_MODES = ("guard", "strict", "off")
+SANDBOX_STRICT = {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}
+GUARD_WRITE = ("/", "~")
+
+
+def sandbox_mode():
+    """claude.lucy.sandbox as the launch reads it: strict or off when set so, else guard."""
+    mode = lucy_config.get("claude.lucy.sandbox")
+    return mode if mode in SANDBOX_MODES else "guard"
+
+
+def tmux_socket_dir():
+    """tmux's per-user socket folder, as tmux finds it at this launch: $TMUX_TMPDIR (else /tmp)/tmux-<uid>, real path."""
+    return os.path.join(os.path.realpath(os.environ.get("TMUX_TMPDIR") or "/private/tmp"), f"tmux-{os.getuid()}")
+
+
+def main_checkout(root):
+    """A linked worktree's main checkout: its .git file names a git dir whose commondir is the shared .git (two reads)."""
+    try:
+        with open(os.path.join(root, ".git"), encoding="utf-8") as fh:
+            line = fh.readline().strip()
+        if line.startswith("gitdir:"):
+            gitdir = os.path.realpath(os.path.join(root, line[7:].strip()))
+            with open(os.path.join(gitdir, "commondir"), encoding="utf-8") as fh:
+                return os.path.dirname(os.path.realpath(os.path.join(gitdir, fh.readline().strip())))
+    except OSError:   # a plain .git folder (IsADirectoryError), no commondir, or unreadable: not a linked worktree
+        pass
+    return None
+
+
+def protected_paths(mode=None):
+    """[(real path, is_dir)] a voice may not change unprompted, computed at launch: the checkout first. Guard and off
+    protect LucyTop and PROTECTED_HOME; strict adds STRICT_HOME."""
+    mode = mode or sandbox_mode()
+    root = os.path.realpath(lucy_config.ROOT)
+    found = [(root, True), (main_checkout(root), True), (os.path.realpath(sys.prefix), True),
+             (os.path.realpath(lucy_config.data_dir()), True)]
+    for entry in PROTECTED_HOME + (STRICT_HOME if mode == "strict" else ()):
+        path = os.path.expanduser(entry.rstrip("/"))
+        found += [(path, entry.endswith("/")), (os.path.realpath(path), entry.endswith("/"))]
+    out = {}
+    for path, is_dir in found:
+        if path:
+            out.setdefault(path, is_dir)
+    return list(out.items())
+
+
+def edit_ask():
+    """Edit ask rules for the protected paths: //abs per https://code.claude.com/docs/en/permissions#read-and-edit, where
+    an Edit rule covers every built-in file-editing tool (Write, MultiEdit, NotebookEdit) and dir/** what is under it."""
+    return [f"Edit(/{path}/**)" if is_dir else f"Edit(/{path})" for path, is_dir in protected_paths()]
+
+
+def sandbox_settings():
+    """Lucy's --settings sandbox block for claude.lucy.sandbox (guard, strict), or None for off. Sandbox paths are plain
+    absolute or ~/; a folder covers what is under it (settings-reference#sandbox-path-prefixes)."""
+    mode = sandbox_mode()
+    if mode == "off":
+        return None
+    folder = tmux_socket_dir()
+    deny = [folder, *(p for p, _ in protected_paths(mode))]
+    if mode == "guard":
+        # https://code.claude.com/docs/en/settings-reference#sandbox-network-allowallunixsockets
+        return {**SANDBOX_STRICT, "filesystem": {"allowWrite": list(GUARD_WRITE), "denyRead": [folder], "denyWrite": deny},
+                # localhost services too: https://code.claude.com/docs/en/settings-reference#sandbox-network-allowlocalbinding
+                "network": {"allowAllUnixSockets": True, "allowLocalBinding": True}}
+    domains = [d for d in (lucy_config.get("claude.lucy.sandbox_domains") or ()) if isinstance(d, str) and d]
+    return {**SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": deny},
+            # strictAllowlist: hosts off the list are refused, not left to the permission mode (bypass would connect)
+            # https://code.claude.com/docs/en/settings-reference#sandbox-network-strictallowlist
+            "network": {"allowedDomains": domains, "strictAllowlist": True}}
+
+
 # A resume that fails this quickly means the saved Claude session is gone; start a new one.
 RESUME_WINDOW = lucy_config.get("claude.resume_window")
 
@@ -109,8 +228,9 @@ SESSIONS = {LUCY: "C", CONTROL: "luke"}
 
 def journal_hooks(key):
     """This launch's Claude Code hooks (in --settings, never ~/.claude): each prompt and reply goes to the journal, each
-    native tool call (PostToolUse) to the actions table as already decided."""
-    hook = {"type": "command", "command": shlex.join([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key]),
+    native tool call (PostToolUse) to the actions table as already decided. -P (safe path): the hook runs unsandboxed
+    with the owner's rights, so a file at the checkout's top can't shadow the stdlib; lucytop.py adds src/ itself."""
+    hook = {"type": "command", "command": shlex.join([sys.executable, "-P", str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key]),
             "timeout": int(lucy_config.get("journal.hook_timeout"))}
     return {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart")}
 
@@ -373,8 +493,13 @@ def branding(key=LUCY):
     name = CONTROL_NAME if key == CONTROL else lucy["name"]
     mark = lambda text: text.replace(lucy["name"], name, 1)
     settings = {"companyAnnouncements": [lucy["control_announcement"] if key == CONTROL else lucy["announcement"]],
-                "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(mark(lucy["status_line"]))}}
+                "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(mark(lucy["status_line"]))},
+                # Luke has no Bash or Edit (LUKE_FLAGS); his copy is belt and braces, harmless without the tools.
+                "permissions": {"ask": [*VOICE_SHELL_ASK, *edit_ask()]}}
     settings.setdefault("hooks", {}).update(journal_hooks(key))
+    sandbox = sandbox_settings() if key != CONTROL else None   # Luke has no shell to sandbox
+    if sandbox:
+        settings["sandbox"] = sandbox
     return ["--name", name, "--settings", json.dumps(settings)]
 
 

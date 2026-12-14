@@ -184,6 +184,109 @@
   "--permission-mode",
   "default"
  ],
+ "voice_shell_ask": [
+  "Bash(tmux *)",
+  "Bash(/*/tmux *)",
+  "Bash(/*/tmux)",
+  "Bash(lucytop *)",
+  "Bash(/*/lucytop *)",
+  "Bash(/*/lucytop)",
+  "Bash(~/*/lucytop *)",
+  "Bash(~/*/lucytop)",
+  "Bash(*lucytop.py*)",
+  "Bash(lazy *)",
+  "Bash(/*/lazy *)",
+  "Bash(/*/lazy)",
+  "Bash(./lazy *)",
+  "Bash(./lazy)",
+  "Bash(~/*/lazy *)",
+  "Bash(~/*/lazy)",
+  "Bash(*venv/bin/python*)",
+  "Bash(*import lucytop*)",
+  "Bash(*-m lucytop*)",
+  "Bash(*PYTHON*)",
+  "Bash(dangerouslyDisableSandbox:true)"
+ ],
+ "voice_protected": {
+  "whole_checkout": true,
+  "home": [
+   "~/.claude/settings*.json",
+   "~/.claude.json",
+   "~/.local/bin/lazy"
+  ],
+  "strict_home": [
+   "~/.claude/",
+   "~/.local/bin/",
+   "~/.zshenv",
+   "~/.zshrc",
+   "~/.zprofile",
+   "~/.zlogin",
+   "~/.bashrc",
+   "~/.bash_profile",
+   "~/.profile",
+   "~/Library/LaunchAgents/",
+   "~/.gitconfig",
+   "~/.config/git/",
+   "~/.ssh/"
+  ]
+ },
+ "voice_sandbox": {
+  "strictAllowlist": true,
+  "strict": {
+   "enabled": true,
+   "failIfUnavailable": true,
+   "allowUnsandboxedCommands": false
+  },
+  "keys": {
+   "filesystem": [
+    "denyRead",
+    "denyWrite"
+   ],
+   "network": [
+    "allowedDomains",
+    "strictAllowlist"
+   ],
+   "top": [
+    "allowUnsandboxedCommands",
+    "enabled",
+    "failIfUnavailable",
+    "filesystem",
+    "network"
+   ]
+  },
+  "default": "guard",
+  "superseded": {
+   "default": "strict"
+  },
+  "guard": {
+   "write": [
+    "/",
+    "~"
+   ],
+   "network": {
+    "allowAllUnixSockets": true,
+    "allowLocalBinding": true
+   },
+   "keys": {
+    "filesystem": [
+     "allowWrite",
+     "denyRead",
+     "denyWrite"
+    ],
+    "network": [
+     "allowAllUnixSockets",
+     "allowLocalBinding"
+    ],
+    "top": [
+     "allowUnsandboxedCommands",
+     "enabled",
+     "failIfUnavailable",
+     "filesystem",
+     "network"
+    ]
+   }
+  }
+ },
  "luke_tools": [
   "approve",
   "brief",
@@ -381,7 +484,7 @@
   "Tab",
   "Up"
  ],
- "CONFIRMING": "⚠ .*\\?|\\bY\\s+(yes|Close all)",
+ "CONFIRMING": "\u26a0 .*\\?|\\bY\\s+(yes|Close all)",
  "SECRET_RULES": [
   "(?i)(authorization[\\\"']?\\s*[:=]\\s*[\\\"']?(?>(?:(?:bearer|basic|digest|token)\\s+)?))(?!\\[redacted\\])[^\\s\\\"',;}]+",
   "(?i)\\b(bearer\\s+)(?!\\[redacted\\])[\\w.~+/=-]+",
@@ -1241,6 +1344,16 @@
    "Y",
    "n",
    "y"
+  ],
+  "OWNER_ROW_REFUSED": [
+   "always_allow",
+   "approve",
+   "reject",
+   "toggle"
+  ],
+  "CONFIRM_ARGS": [
+   "key",
+   "expect"
   ]
  },
  "knowledge.selfmod": {

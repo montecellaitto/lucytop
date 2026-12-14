@@ -576,6 +576,8 @@ def classify(line,folder,turns,trace):
         raise sp.CalledProcessError(1,"lazy_classify",stderr=result.error)
     if result.outcome=="timeout":
         raise sp.TimeoutExpired("lazy_classify",lucy_llm.profile("lazy_classify")["timeout"])
+    if result.outcome=="unavailable":
+        raise Unavailable(result.error or result.outcome)
     if not result.ok:
         raise OSError(result.error or result.outcome)
     verdict=result.text.strip()
@@ -583,6 +585,22 @@ def classify(line,folder,turns,trace):
         raise ValueError("Invalid classification")
     trace.end(received=result.usage["out_bytes"])
     return verdict
+
+class Unavailable(OSError):
+    """The classifier's provider cannot answer at all (no CLI, not signed in): B68 says so instead of "could not tell"."""
+
+
+def unavailable_lines(reason):
+    """B68: Lazy's words while the AI is unavailable (llm.offline.lazy), then what to do (the voices' card hint)."""
+    import lucytop.llm.offline as lucy_offline
+    out=[lucy_offline.words("lazy",reason=clean(str(reason))[:200])]
+    try:
+        import lucytop.lucy.panes as lucy_panes
+        out.append(lucy_panes.setup_hint("lazy"))
+    except Exception:
+        pass
+    return "\n".join(x for x in out if x)
+
 
 class BusyLine:
     def __init__(self,trace,label="Checking intent"):
@@ -889,6 +907,10 @@ def process(args,trace):
     except KeyboardInterrupt:
         trace.outcome="cancelled"
         print("Cancelled. Nothing ran.")
+        return 13
+    except Unavailable as exc:
+        trace.outcome="failed"
+        print(unavailable_lines(exc))
         return 13
     except (OSError,sp.SubprocessError,ValueError) as exc:
         trace.outcome="timeout" if isinstance(exc,sp.TimeoutExpired) else "failed"

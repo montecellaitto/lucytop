@@ -107,6 +107,15 @@ def read_pause():
         return bool(lucy_pause.state(db))
 
 
+def read_marks():
+    """(paused, AI offline) on the pool: F12's pause and the voices' provider unavailable (B48, llm/offline.py)."""
+    import lucytop.llm.offline as lucy_offline
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.store as lucy_store
+    with lucy_store.connect() as db:
+        return bool(lucy_pause.state(db)), lucy_offline.down(db)
+
+
 def stale(seconds):
     """True past ui.home.stale_seconds (owner beta B30): the tile dims and its age reads "stale · 26m"."""
     try:
@@ -366,6 +375,7 @@ class Home:
         self.offset = 0
         self.logs, self.logs_due = None, 0.0
         self.paused = False         # the global pause (F12), read on the pool with the logs: the header's banner (B33)
+        self.offline = False        # the voices' provider unavailable (B48), read with the pause: "AI offline" in the header
         self.modal = None           # fn(screen, read_key) the view loop runs next (Logs, Connections, the explorer)
         self.scroll = {}            # tile -> first card row shown (the wheel over a tile with "+N more")
         self.message = "; ".join(keys.check())   # once, at this view's start (keys.notice() shows in the header too)
@@ -395,11 +405,11 @@ class Home:
             self.pending["logs"] = (self.pool.submit(self.read), self._logs)
         if "pause" not in self.pending and now >= getattr(self, "pause_due", 0.0):
             self.pause_due = now+float(lucy_config.get("collector.beat_seconds"))
-            self.pending["pause"] = (self.pool.submit(read_pause), self._pause)
+            self.pending["pause"] = (self.pool.submit(read_marks), self._pause)
 
     def _pause(self, got, error):
         if error is None:
-            self.paused = bool(got)
+            self.paused, self.offline = (got if isinstance(got, tuple) else (bool(got), False))
 
     def _guide(self, got, error):
         self.guide = bool(got) if error is None else self.guide
@@ -658,6 +668,8 @@ class Home:
             hint = self.message or "Esc back  p pin  ↑↓ scroll  / find  F1 help"
         else:
             head, hint = f" Home  {state}", self.message or keys.notice() or ""
+            if self.offline:   # B48: the short form of the offline banner
+                head += "  · "+str(lucy_config.get("llm.offline.short"))
         head, hint = overview.fit_header(head, hint, w+1, back=False)
         out = [(head.ljust(max(0, w-len(hint)))+hint, "head")]
         self._map, self.hits, self.titles = (), (), {}

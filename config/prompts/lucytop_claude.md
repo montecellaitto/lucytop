@@ -101,8 +101,8 @@ Tools
              dashboard_click(key, target, button, occurrence)  click visible text (a tile title, a section, a
                row) or "x,y": a click selects, a second click zooms a tile or opens a row; button left/right/middle,
                or wheel_up/wheel_down to scroll there.
-             dashboard_confirm(key)  answer yes to a y/n question on screen (stop or kill a process, Wi-Fi,
-               VPN or Tailscale on/off, a destructive row key). It always asks the commander; the other tools
+             dashboard_confirm(key, expect)  answer yes to a y/n question on screen (stop or kill a process, Wi-Fi,
+               VPN or Tailscale on/off, a destructive row key); expect is the exact ⚠ question read_pane shows. It always asks the commander; the other tools
                refuse y and clicks while a question is showing in either view. To back out, press n or Escape. Q (quit) is never available.
              restart_pane(key)  restart a dead grid (Home) or console
              fix_layout()  put every pane back in place and size; nothing restarts

@@ -38,7 +38,8 @@ class ModelsGPU(sources.Base):
         for key, (kind, r) in self.items(data).items():
             text = (f"{r['id']:<12} {lucy_model_jobs.server_value(r)}" if kind == "server"
                     else f"  {r.get('name')}  {lucy_model_jobs.model_value(r)}")
-            out.append(sources.pick(text, key == sel, w, "bad" if kind == "server" and not r.get("up") else "norm"))
+            down = kind == "server" and not r.get("up")   # B66: an optional server nobody started is dim, not an error
+            out.append(sources.pick(text, key == sel, w, ("dim" if lucy_model_jobs.not_running(r.get("error")) else "bad") if down else "norm"))
         if not data["servers"]:
             out.append(("  no model servers yet (probed: config/data/llm_providers.yaml bases, models.extra_ports, listening processes)", "dim"))
         out.append(("GPU and memory", "head"))

@@ -48,7 +48,7 @@ VOICE_REFUSED = frozenset({"edit", "set", "window", "revert", "restore", "termin
                            "restart_service"})
 # Verbs a voice never sends on an owner-only row (the Self-modification row's o: freeze/unfreeze, plan 35 T12): the
 # console marks @lucy_owner_only while such a row is selected and MCP dashboard_key refuses these (fail closed).
-OWNER_ROW_REFUSED = frozenset({"toggle"})
+OWNER_ROW_REFUSED = frozenset({"toggle", "approve", "always_allow", "reject"})   # hotfix: a Decision a voice never decides (actions.LUCY_REFUSED) is an owner-only row
 NAMED = ("Enter", "Esc", "Space", "Tab")
 # The shipped grammar (config/lucytop.yaml ui.keys), used only when ui.keys or one of its scopes is missing or malformed:
 # the views then fail closed to these keys with a notice, never to an empty table or an exception.
