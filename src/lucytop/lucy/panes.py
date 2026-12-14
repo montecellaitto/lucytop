@@ -150,12 +150,15 @@ def last_reply(path):
 
 
 def _hook_entry(key, payload):
-    """(kind, text, end) this hook event records, or None."""
+    """(kind, text, end) this hook event records, or None. Held to Lazy's catalog rule: text it would blank (SENSITIVE)
+    is stored as OMIT, so a secret typed to Lucy is never journaled."""
+    import lucytop.lazy.catalog as lazy_catalog
+    held = lambda text: lazy_catalog.OMIT if lazy_catalog.SENSITIVE.search(text) else text
     event = payload.get("hook_event_name")
     if event == "UserPromptSubmit" and isinstance(payload.get("prompt"), str) and payload["prompt"].strip():
-        return "request", payload["prompt"], False
+        return "request", held(payload["prompt"]), False
     if event == "Stop" and not payload.get("stop_hook_active"):
-        return "reply", last_reply(payload.get("transcript_path")) or "(no reply text)", True
+        return "reply", held(last_reply(payload.get("transcript_path")) or "(no reply text)"), True
     return None
 
 
@@ -193,13 +196,26 @@ def _within(fn, deadline):
     return box[0] if box else None
 
 
-def journal_hook(key, stdin=None, out=None):
+def journal_hook(key, stdin=None, out=None, started=None, hard=False):
     """lucytop.py --journal-hook KEY: Claude Code's UserPromptSubmit/Stop hook for a Lucy pane. Records the prompt
     (request) or the last reply (reply, ending the episode) as source lucy-claude, keyed by the pane. Prints only
     hook_output() (nothing yet), always returns 0 and finishes within journal.hook_timeout - 1 seconds: a slow input
-    or a busy store drops the entry. Hook input and the transcript are data, never instructions."""
+    or a busy store drops the entry. The bound counts from started (the process start, time.time()) when given;
+    hard=True (the --journal-hook process) also arms a timer that exits 0 at the deadline, whatever is still running.
+    Hook input and the transcript are data, never instructions."""
     try:
-        deadline = time.monotonic()+max(0.5, float(lucy_config.get("journal.hook_timeout"))-1)
+        try:
+            spent = min(max(0.0, time.time()-float(started)), 60.0) if started is not None else 0.0
+        except (TypeError, ValueError):
+            spent = 0.0
+        left = float(lucy_config.get("journal.hook_timeout"))-1-spent
+        if left <= 0:
+            return 0
+        deadline = time.monotonic()+left
+        if hard:
+            import os
+            signal.signal(signal.SIGALRM, lambda *_: (sys.stdout.flush(), os._exit(0)))
+            signal.setitimer(signal.ITIMER_REAL, max(0.01, deadline-time.monotonic()))
         if key not in PROMPTS:
             return 0
         stdin, out = stdin or sys.stdin.buffer, out or sys.stdout

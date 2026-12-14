@@ -732,12 +732,15 @@ def _journaled(fn):
     return tool
 
 
-def _lucy_record(kind, text):
-    """One lucy-claude entry on the journal's queue, keyed by this server's pane (LUCY_PANE); never waits, never raises."""
+def _lucy_record(kind, name, detail):
+    """One lucy-claude entry "<tool> <detail>" on the journal's queue, keyed by this server's pane (LUCY_PANE); never waits,
+    never raises. Held to Lazy's catalog rule: a detail it would blank (SENSITIVE) is stored as OMIT."""
+    import lucytop.lazy.catalog as lazy_catalog
     import lucytop.plane.journal as lucy_journal
     try:
         pane = os.environ.get("LUCY_PANE") or None
-        lucy_journal.record("lucy-claude", kind, text[:4*int(lucy_config.get("journal.entry_chars"))], key=pane,
+        detail = lazy_catalog.OMIT if lazy_catalog.SENSITIVE.search(detail) else detail
+        lucy_journal.record("lucy-claude", kind, f"{name} {detail}"[:4*int(lucy_config.get("journal.entry_chars"))], key=pane,
                             refs={"pane": pane} if pane else None)
     except Exception:
         pass
@@ -751,14 +754,14 @@ def _lucy_journaled(fn):
 
     @functools.wraps(fn)
     def tool(**kwargs):
-        _lucy_record(kind, f"{fn.__name__} {json.dumps(kwargs, default=str, sort_keys=True)}")
+        _lucy_record(kind, fn.__name__, json.dumps(kwargs, default=str, sort_keys=True))
         try:
             out = fn(**kwargs)
         except Exception as exc:
-            _lucy_record("error", f"{fn.__name__} {type(exc).__name__}: {exc}")
+            _lucy_record("error", fn.__name__, f"{type(exc).__name__}: {exc}")
             raise
         if isinstance(out, str) and out.startswith("Error:"):
-            _lucy_record("error", f"{fn.__name__} {out}")
+            _lucy_record("error", fn.__name__, out)
         return out
     return tool
 

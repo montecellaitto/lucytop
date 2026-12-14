@@ -258,7 +258,9 @@ def test_hook_masks_prompt():
     got = hook("C", {"hook_event_name": "UserPromptSubmit", "session_id": "s2", "prompt": f"use token={secret} please"})
     assert (got.returncode, got.stdout) == (0, b"")
     texts = col("SELECT text FROM journal")
-    assert len(texts) == 1 and "please" in texts[0] and secret not in texts[0]
+    assert len(texts) == 1 and secret not in texts[0]
+    got = hook("C", {"hook_event_name": "UserPromptSubmit", "session_id": "s2", "prompt": "deploy with AKIA" + "Q"*16})
+    assert secret not in "".join(col("SELECT text FROM journal")) and "QQQQ" not in "".join(col("SELECT text FROM journal"))
     assert all(secret not in (p or "") for p in col("SELECT payload FROM events"))
     assert all(secret not in (r or "") for r in col("SELECT refs FROM journal"))
 
@@ -318,3 +320,61 @@ def test_hook_in_process_is_bounded(monkeypatch, settings):
     hold.rollback()
     hold.close()
     assert col("SELECT text FROM journal") == []
+
+
+def test_hook_sensitive_prompt_and_reply_omitted(tmp_path):
+    lucy_store.open_db().close()
+    for i, text in enumerate(("my token is abc123def456", "the secret is swordfish", "cat ~/.ssh/id_rsa")):
+        talk = transcript(tmp_path/f"t{i}.jsonl", f"you said: {text}")
+        assert hook("C", {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": text}).returncode == 0
+        assert hook("C", {"hook_event_name": "Stop", "session_id": "s", "transcript_path": talk}).returncode == 0
+    assert col("SELECT text FROM journal ORDER BY id") == ["[sensitive content omitted]"]*6
+
+
+def launch_hook(args, payload=b"", env=None, stdin=None):
+    import os
+    import subprocess
+    import sys
+    t = time.monotonic()
+    proc = subprocess.Popen([sys.executable, str(REPO/"lucytop.py"), *args], stdin=stdin or subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=REPO, env={**os.environ, **(env or {})})
+    if stdin is None:
+        proc.stdin.write(payload)
+        proc.stdin.close()
+    out = proc.stdout.read()
+    proc.wait(timeout=30)
+    return proc.returncode, out, time.monotonic()-t
+
+
+def test_hook_failures_before_it_runs_exit0(tmp_path):
+    assert launch_hook(["--journal-hook"])[:2] == (0, b"")                       # argparse would exit 2
+    assert launch_hook(["--journal-hook", "C", "--no-such-flag"])[:2] == (0, b"")
+    site = tmp_path/"site"
+    site.mkdir()
+    (site/"sitecustomize.py").write_text(
+        "import sys\nclass Broken:\n    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'lucytop.cli':\n            raise ImportError('broken on purpose')\n"
+        "sys.meta_path.insert(0, Broken())\n")
+    payload = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "x"}).encode()
+    assert launch_hook(["--journal-hook", "C"], payload, {"PYTHONPATH": str(site)})[:2] == (0, b"")
+
+
+def test_hook_bound_starts_at_process_start():
+    import subprocess
+    lucy_store.open_db().close()
+    payload = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "late"}).encode()
+    code, out, took = launch_hook(["--journal-hook", "C"], payload, {"LUCYTOP_HOOK_STARTED": repr(time.time()-10)})
+    assert (code, out) == (0, b"") and took < 3
+    assert col("SELECT text FROM journal") == []
+    held = subprocess.Popen(["sleep", "30"], stdout=subprocess.PIPE)   # a stdin that never closes
+    try:
+        code, out, took = launch_hook(["--journal-hook", "C"], stdin=held.stdout)
+    finally:
+        held.kill()
+        held.wait()
+    assert (code, out) == (0, b"") and took < lucy_config_get("journal.hook_timeout")
+
+
+def lucy_config_get(key):
+    import lucytop.core.config as lucy_config
+    return lucy_config.get(key)

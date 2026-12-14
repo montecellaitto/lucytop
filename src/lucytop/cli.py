@@ -1372,7 +1372,7 @@ def cli_main():
     lucy_install.add_flags(parser)
     args = parser.parse_args()
     if args.journal_hook is not None:   # Lucy Claude's per-launch hook: prints nothing, exit 0, bounded (lucy_panes.journal_hook)
-        code = lucy_panes.journal_hook(args.journal_hook)
+        code = lucy_panes.journal_hook(args.journal_hook, started=os.environ.get("LUCYTOP_HOOK_STARTED"), hard=True)
         sys.stdout.flush()
         os._exit(code)
     if lucy_install.wanted(args):
