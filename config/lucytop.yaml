@@ -837,6 +837,10 @@ stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py)
   index:                      # the stacks indexer's walk (plan 42 T4a)
     max_depth: 8              # folders below a kind's folder walked at most (symlinks and dot names never followed)
     max_pages: 20000          # pages one pass reads at most; past it the pass is incomplete (nothing indexed is removed)
+    check_seconds: 120        # the librarian's idle stat-only check of the Stacks tree (mtime and size, max_pages at most) runs at most this often; a changed, new or gone page queues a pass that re-indexes only what changed (floor 30 in code; polling, no FSEvents binding)
+  recall:                     # references and sets in recall (plan 42 T4b): one hop and one set level, below the direct hits
+    link_max: 3               # docs the direct hits reference ([[memory:<id>]], [[stack:<page id>]]) added at most
+    set_max: 5                # members of a direct set hit added at most (a nested set's own members never)
   log_like:                   # owner: "stacks are like books and journals and projects not logs": write() refuses a page that is mostly machine readings or event lines (any author, the owner too)
     min_lines: 8              # only a body with at least this many non-blank lines is judged
     max_share: 0.5            # refused when more than this share of its lines look like log lines (a timestamp first, a JSON object, key=value pairs, a "label · value" reading row)

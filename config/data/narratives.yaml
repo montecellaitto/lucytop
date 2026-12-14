@@ -12,7 +12,7 @@
 version: 1
 # How a relation reads in a sentence (grammar narrate): a `be` relation reads "is <words>" (was / will be in the past
 # and future tense); a verb is [present, past, base]. Any other relation reads as its words (slows_down: slows down).
-be: {is_a: a, part_of: part of, same_as: the same as, about: about, derived_from: derived from}
+be: {is_a: a, part_of: part of, same_as: the same as, about: about, derived_from: derived from, like: like, example_of: an example of}
 verbs:
   has: [has, had, have]
   supports: [supports, supported, support]

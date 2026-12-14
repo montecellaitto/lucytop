@@ -174,6 +174,18 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
   recorded its hash in the store (meta `stacks.fixed.<path>`); git authorship proves nothing, and anything else
   (plain file access, the MCP, a voice) is a hypothesis. A page
   `stacks.cloud_ok` refuses (people/) is indexed `local_only`; its statements, facts and Decisions stay local.
+- `stacks.index.check_seconds` 120 (plan 42 T4b; owner: "the stack and its vectors need to be indexed for RAG"): while
+  idle the librarian checks the Stacks tree by stat alone (mtime and size, at most `stacks.index.max_pages` pages, a
+  few seconds at most, on its own thread) at most this often, never more often than every 30 s (in code); a page
+  changed outside LucyTop, a new or a gone one queues the `stacks` pass, which re-reads and re-embeds only what changed,
+  so an outside edit is found by recall within one interval. It polls: FSEvents would need a framework binding.
+- References and sets (plan 42 T4b; "links are weak"): a `[[memory:<id>]]` or `[[stack:<page id>]]` in a page or a
+  memory becomes a soft mention edge in the mind at index time, and a set page's `members:` become `member part_of set`
+  statements, hypotheses unless an owner door recorded the members (then the owner's facts, which chain guards may use).
+  They fade like every soft edge; there is no link table, and "Referenced by"/"In sets" are computed when shown. A set
+  that would contain itself, or nests past `stacks.sets.max_depth`, resolves to no statements. `stacks.recall.link_max`
+  3 and `set_max` 5: recall adds the docs its direct hits reference and a direct set's members, one hop and one set
+  level, below the direct hits (`why` link or set, with `via`), each through the same cloud boundary.
 - `stacks.log_like.min_lines` 8, `max_share` 0.5 (owner: "stacks are like books and journals and projects not logs"):
   a body of at least `min_lines` non-blank lines is refused when more than `max_share` of them look like machine
   history (a timestamp first, a JSON object, key=value pairs, a `label · value` reading row). This holds for every
