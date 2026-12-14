@@ -186,3 +186,20 @@ def test_decisions_click_binding(monkeypatch):
     assert "#{==:#{mouse_status_range},decisions}" in bind[-1] and "@lucy_ctl_console" in bind[-1]
     fmt = next(a for a in calls if a[:4] == ("set-option", "-t", "main", "status-format[0]"))[-1]
     assert "#{@lucy_status}" in fmt and "#{@lucy_decisions}" not in fmt   # moved to the right end, not duplicated
+
+
+def test_events_retitle_the_ai_columns(db, runner, monkeypatch):
+    """final review M-3: on start and on each event the AI columns' titles are refreshed (ui/column.retitle)."""
+    import lucytop.ui.column as column
+    import lucytop.cli as cli
+    calls = []
+    monkeypatch.setattr(column, "retitle", lambda *a, **k: calls.append(1) or {})
+    def events(*items):
+        def subscribe(patterns, stop=None, **kw):
+            yield from items
+        return subscribe
+    marks.subscribe(threading.Event(), subscribe=events({"id": 1, "topic": "plan.handoff"}, {"id": 2, "topic": "episode.ended"}))
+    assert len(calls) == 3
+    monkeypatch.setattr(column, "retitle", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("tmux gone")))
+    marks.subscribe(threading.Event(), subscribe=events({"id": 3, "topic": "plan.result"}), initial=False)   # never raises
+    assert column.TITLE in inspect.getsource(cli)   # the border shows it over @lucy_title when set

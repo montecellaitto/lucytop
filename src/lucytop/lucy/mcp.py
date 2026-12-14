@@ -449,8 +449,10 @@ def zoom(key):
 DASHBOARD_PANES = ("Home", "Rail", "Logs", "T", "console")   # the grid (Rail, Logs and T are its old keys) and the console
 NAMED_KEYS = frozenset({"Space", "Up", "Down", "Left", "Right", "Enter", "Escape", "Tab", "BTab", "BSpace",
                         "PageUp", "PageDown", "Home", "End", "C-v"})
-# Q quits LucyTop. Other keys are safe in these viewers except y/Y, which answers a confirmation.
+# Q quits LucyTop: never sent, not even inside a typed word. y/Y answers a confirmation and Enter opens or answers:
+# both, and clicks, are refused while a view's @lucy_confirm is set or cannot be read.
 BLOCKED_KEYS = frozenset({"Q"})
+GUARDED = frozenset({"Enter", "y", "Y"})
 # A y/n question is on screen: Connections actions (stop/kill a process, Wi-Fi, VPN, Tailscale) and quit.
 CONFIRMING = re.compile(r"⚠ .*\?|\bY\s+(yes|Close all)")
 BUTTONS = {"left": 0, "middle": 1, "right": 2, "wheel_up": 64, "wheel_down": 65}
@@ -474,17 +476,34 @@ def _views():
     return out
 
 
+class Unreadable(Exception):
+    """@lucy_confirm could not be read: the guard fails closed."""
+
+
+def _marked(pane):
+    """The @lucy_confirm question a view set on pane (ui/console.py), else ""; Unreadable when tmux fails."""
+    try:
+        return tmux("show-options", "-pqv", "-t", pane, "@lucy_confirm").strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Unreadable(str(exc)) from None
+
+
 def _confirming_any(pane, settle=0.25):
-    """A ⚠ y/n question on screen in pane or in any other view (the grid or the console), else ""."""
-    question = _confirming(pane, settle)
-    for other in _views():
+    """A ⚠ y/n question pending in pane or in any other view (the grid or the console), else "": first the views'
+    @lucy_confirm option (Unreadable fails closed), then the ⚠ text on screen (a second layer, for the grid's
+    zoomed views that have no option)."""
+    panes = [pane]+[p for p in _views() if p != pane]
+    question = ""
+    for i, p in enumerate(panes):
+        question = question or _marked(p)
+        if not question:
+            try:
+                question = _confirming(p, settle if i == 0 else 0)
+            except (OSError, subprocess.SubprocessError):
+                if i == 0:
+                    raise
         if question:
             break
-        if other != pane:
-            try:
-                question = _confirming(other, settle=0)
-            except (OSError, subprocess.SubprocessError):
-                continue
     return question
 
 
@@ -507,8 +526,8 @@ def _tokens(keys):
     for k in keys:
         if not isinstance(k, str) or not k or any(ord(ch) < 32 or ord(ch) == 127 for ch in k) or len(k) > 60:
             raise ValueError(f"not a key or plain text: {k!r}")
-        if k in BLOCKED_KEYS:
-            raise ValueError("Q would quit LucyTop; ask the commander to quit it")
+        if k in BLOCKED_KEYS or "Q" in k:
+            raise ValueError("Q would quit LucyTop and is never sent (type a search in lower case); ask the commander to quit it")
         out.append(k)
     return out
 
@@ -520,12 +539,21 @@ def dashboard_key(key: str, keys: list[str] | str):
     Tab BTab BSpace Space PageUp PageDown Home End C-v), one character (any panel key such as 4, Z, e, /,
     [, a), or a word typed literally (e.g. after / to search). Q is refused. While a y/n confirmation is
     on screen in either view, y is refused: use dashboard_confirm, which asks the commander."""
+    import lucytop.core.keys as lucy_keys
     try:
         items = _tokens(keys)
         pane = _viewer(key)
-        for k in items:
-            if "y" in k.lower() and k not in NAMED_KEYS:
-                question = _confirming_any(pane)
+        scope = "control" if key == "console" else "home"
+        for i, k in enumerate(items):
+            if k in GUARDED or ("y" in k.lower() and k not in NAMED_KEYS):
+                asking = [p for p in items[:i] if lucy_keys.lookup(scope, p) in lucy_keys.DESTRUCTIVE | {"toggle"}]
+                if asking:   # its ⚠ may not be marked yet: never answer it in the same call
+                    return (f"Error: {asking[-1]!r} asks a ⚠ question; send it alone, read_pane({key!r}), then use "
+                            "dashboard_confirm (the commander answers)")
+                try:
+                    question = _confirming_any(pane)
+                except Unreadable as exc:
+                    return f"Error: whether a confirmation is on screen could not be read ({exc}); {k} refused"
                 if question:
                     return f"Error: a confirmation is on screen ({question}). Use dashboard_confirm, or press n / Escape to cancel."
             if k in NAMED_KEYS:
@@ -561,7 +589,10 @@ def dashboard_click(key: str, target: str, button: str = "left", occurrence: int
         return "Error: target must be visible text or x,y"
     try:
         pane = _viewer(key)
-        question = _confirming_any(pane, settle=0)
+        try:
+            question = _confirming_any(pane, settle=0)
+        except Unreadable as exc:
+            return f"Error: whether a confirmation is on screen could not be read ({exc}); click refused"
         if question:
             return f"Error: a confirmation is on screen ({question}). Use dashboard_confirm, or press n / Escape to cancel."
         lines = _screen(pane)
@@ -587,7 +618,11 @@ def dashboard_confirm(key: str):
     Tailscale on/off, quit). Always asks the commander first. Returns what was confirmed."""
     try:
         pane = _viewer(key)
-        question = _confirming(pane, settle=0)
+        try:
+            marked = _marked(pane)
+        except Unreadable:
+            marked = ""
+        question = _confirming(pane, settle=0) or marked
         if not question:
             return _confirmed(key, None, f"Error: no confirmation is on the {key} pane")
         tmux("send-keys", "-t", pane, "-l", "y")
@@ -786,7 +821,7 @@ def setting(key: str, value: str):
 
 
 def propose(kind: str, target: str, text: str, why: str):
-    """Draft a change for the owner to review in Command & Decisions; nothing changes until they approve it there.
+    """Draft a change for the owner to review in Decisions (F8, section 0); nothing changes until they approve it there.
     kind: "prompt" (target a prompt name, text the whole new body with the same $placeholders), "setting"
     (target "<file>:<dotted.path>" as setting() takes, text the value) or "file" (target a config file such as
     "lucytop.yaml" or "data/services.yaml", text the whole effective YAML) or "spec" (target "summary", text the whole
@@ -799,11 +834,11 @@ def propose(kind: str, target: str, text: str, why: str):
         return f"Error: {exc}"
     except Exception as exc:
         return f"Error: {type(exc).__name__}: {exc}"
-    return f"Draft {draft.id} ready in Command & Decisions"
+    return f"Draft {draft.id} ready in Decisions"
 
 
 def drafts():
-    """The open drafts waiting for the owner in Command & Decisions, newest first: id, kind, target and why."""
+    """The open drafts waiting for the owner in Decisions, newest first: id, kind, target and why."""
     import lucytop.lucy.drafts as lucy_drafts
     try:
         rows = lucy_drafts.list_drafts()

@@ -121,3 +121,19 @@ def test_title_click_swaps_the_voice(scratch_tmux):
     assert column.shown("home", t) == "lucy"
     assert column.swap("control", t) == "swapped" and column.shown("control", t) == "lucy"
     assert {p: t.pid(p) for p in pids} == pids
+
+
+def test_retitle_puts_title_on_each_shown_voice(scratch_tmux):
+    """final review M-3: the column title (the other voice's state) is set on the shown voice's pane, as
+    @lucy_column_title beside (never over) its @lucy_title."""
+    t = scratch_tmux
+    got = column.retitle(t)
+    assert got == {"home": "Lucy · acts (F4) ─ Luke", "control": "Luke · advises (F9) ─ Lucy"}
+    for voice, text in (("lucy", got["home"]), ("luke", got["control"])):
+        p = column.pane(voice, t)
+        assert column._call(t, "show-options", "-pqv", "-t", p, column.TITLE) == text
+        assert column._call(t, "show-options", "-pqv", "-t", p, "@lucy_title") != text
+    with store.connect() as db:
+        lucy_journal.record_now(db, "lucy-claude", "request", "check the disks", key="C")
+        db.commit()
+    assert column.retitle(t)["control"] == "Luke · advises (F9) ─ Lucy busy"

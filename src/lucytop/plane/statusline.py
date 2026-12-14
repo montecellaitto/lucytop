@@ -9,7 +9,8 @@ never starts a tmux server.
 
 Who refreshes: subscribe() (a daemon thread in the Home view's process) on bus events, then `refresh-client -S` so the
 bar redraws at once; the pause and action changes themselves (plane/pause.py, plane/actions.py); and the collector's
-beat (changed_only), because an action that comes to expire soon is a change of time, not an event."""
+beat (changed_only), because an action that comes to expire soon is a change of time, not an event. The subscriber
+also retitles the AI columns (ui/column.retitle) on the same events."""
 import subprocess
 import threading
 import time
@@ -130,11 +131,23 @@ def subscribe(stop, subscribe=None, initial=True):
     subscribe = subscribe or lucy_bus.subscribe
     if initial:
         refresh()
+        _retitle()
     for event in subscribe(list(TOPICS), stop=stop):
         if stop.is_set():
             break
         refresh(changed_only=True)
+        _retitle()
         redraw()
+
+
+def _retitle():
+    """The AI columns' titles (ui/column.retitle: the other voice's busy / ● state), on this daemon thread, each tmux
+    call bounded; best-effort."""
+    try:
+        import lucytop.ui.column as lucy_column
+        lucy_column.retitle()
+    except Exception:
+        pass
 
 
 def start(stop):

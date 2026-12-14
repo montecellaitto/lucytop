@@ -55,7 +55,7 @@ class Decisions(sources.Base):
         return None
 
     def decide(self, a, verb):
-        """The checks Command & Decisions makes (control.Control.decide), then the ⚠ confirmation."""
+        """The checks the old Command & Decisions pane made (control.Control.decide), then the ⚠ confirmation."""
         stale = ((self.data or {}).get("stale") or {}).get(a.id)
         if a.state not in (("proposed",) if verb == "approve" else ("proposed", "approved")):
             return self.refuse(f"#{a.id} is {a.state}: nothing to {verb}")

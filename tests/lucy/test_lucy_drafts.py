@@ -71,7 +71,7 @@ def test_propose_refuses_unknown_target():
     assert lucy_mcp.propose("setting", "lucytop.yaml:collector.floor_seconds", "5", "too low").startswith("Error")
     assert files() == []
     out = lucy_mcp.propose("setting", "lucytop.yaml:collector.floor_seconds", "120", "faster")
-    assert out.startswith("Draft ") and out.endswith(" ready in Command & Decisions")
+    assert out.startswith("Draft ") and out.endswith(" ready in Decisions")
     assert lucy_config.get("collector.floor_seconds") == 300
     assert "collector.floor_seconds" in lucy_mcp.drafts() and "faster" in lucy_mcp.drafts()
 

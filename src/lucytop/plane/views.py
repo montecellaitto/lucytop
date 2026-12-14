@@ -1,12 +1,13 @@
 """Live views for the leaf pane (plan 36 T8; design 28 §2.3): generated Markdown under <data folder>/views/, rewritten
 when the state behind it changes, on bus events only (never on a timer, never a model call):
-  config.md            config in motion: the newest settings, prompt, spec and draft changes
-  plans/<name>.md      plan progress for each of Luke's plans: the checklist plus a Mermaid flowchart coloured by step
-                       state (from plan.handoff / plan.result), and the handoffs held for Lucy (F12 pause)
-  system.md            system diagrams: the task queue, bus publishers -> topics, and the AI wiring (profile -> provider)
-  mind.md              the state of mind: links to plan 29's mind.md and thoughts.md (linked, never rewritten here)
-Each is written masked and owner-only (ui.sources.write_view; plan 29's knowledge.mind.write_view is not on this
-branch). Held handoffs are shown here, never delivered: Lucy's watcher (plane.handoff.watch) is their one delivery path.
+  console-config.md          config in motion: the newest settings, prompt, spec and draft changes
+  console-plans/<name>.md    plan progress for each of Luke's plans: the checklist plus a Mermaid flowchart coloured by
+                             step state (from plan.handoff / plan.result), and the handoffs held for Lucy (F12 pause)
+  console-system.md          system diagrams: the task queue, bus publishers -> topics, the AI wiring (profile -> provider)
+  console-mind.md            the state of mind: links to plan 29's views/mind.md and views/thoughts.md
+Every name starts with console- so plan 29's own views in the same folder (mind.md, thoughts.md, written by the
+librarian's mind loop) are linked, never written here (final review I-2). Each is written masked and owner-only
+(ui.sources.write_view). Held handoffs are shown here, never delivered: Lucy's watcher (plane.handoff.watch) is their one delivery path.
 subscribe() runs on a daemon thread of the console's process (start()); nothing here runs on a curses thread."""
 import json
 import threading
@@ -36,6 +37,8 @@ def _label(text):
 
 def _write(name, text):
     import lucytop.ui.sources as sources
+    if not name.startswith(PREFIX) or name in LINKED:
+        raise ValueError(f"views writes only {PREFIX}* files, never {name}")
     path = folder()/name
     folder().mkdir(mode=0o700, parents=True, exist_ok=True)
     return sources.write_view(path, text)
@@ -104,13 +107,16 @@ def _node(text):
     return "".join(ch if ch.isalnum() else "_" for ch in str(text))[:40] or "_"
 
 
+PREFIX = "console-"            # every file this module writes; plan 29 owns the rest of views/
+LINKED = ("mind.md", "thoughts.md")   # plan 29's views (knowledge/mind.py write_view): linked, never written here
+
+
 def mind_text():
-    """The state of mind: plan 29's mind.md and thoughts.md, linked (never rewritten here)."""
-    knowledge = lucy_config.data_dir()/"knowledge"
-    lines = ["# State of mind", "", "_linked, not copied: the files are written by the mind (plan 29)_", ""]
-    for name in ("mind.md", "thoughts.md"):
-        path = knowledge/name
-        lines.append(f"- [{name}]({path.as_uri()})" + ("" if path.is_file() else " — not available in this build"))
+    """The state of mind: plan 29's views/mind.md (the graph) and views/thoughts.md (the stream), linked."""
+    lines = ["# State of mind", "", "_linked, not copied: the librarian's mind loop writes these (plan 29)_", ""]
+    for name in LINKED:
+        path = folder()/name
+        lines.append(f"- [{name}]({path.as_uri()})" + ("" if path.is_file() else " — not written yet (the librarian writes it)"))
     return "\n".join(lines)+"\n"
 
 
@@ -120,7 +126,7 @@ def write_plans(db, only=None):
         if only is not None and name != only:
             continue
         try:
-            out.append(_write(f"plans/{name}.md", plan_text(name, db)))
+            out.append(_write(f"{PREFIX}plans/{name}.md", plan_text(name, db)))
         except (ValueError, OSError):
             continue
     return out
@@ -133,11 +139,11 @@ def write(view, db, event=None):
         only = payload.get("plan") if (event or {}).get("topic") in ("plan.handoff", "plan.result") else None
         return write_plans(db, only)
     if view == "config":
-        return [_write("config.md", config_text(db))]
+        return [_write(f"{PREFIX}config.md", config_text(db))]
     if view == "system":
-        return [_write("system.md", system_text(db))]
+        return [_write(f"{PREFIX}system.md", system_text(db))]
     if view == "mind":
-        return [_write("mind.md", mind_text())]
+        return [_write(f"{PREFIX}mind.md", mind_text())]
     raise ValueError(f"unknown view {view!r}")
 
 

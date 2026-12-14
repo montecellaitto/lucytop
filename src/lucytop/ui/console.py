@@ -3,11 +3,14 @@
 The section list (0-8, from ui/sections' REGISTRY) runs full height on the left; the selected section's rows sit on
 the right. Digits switch sections, ↑↓ move the selection, which is bound by row key (item id), never by position.
 Every row verb goes through keys.dispatch: a destructive verb shows the ⚠ y/n first, worded by the section's
-non-acting question(verb, key), and the section's act runs only after y. F8 opens Decisions when it holds anything, else the last section used (@lucy_ctl_section).
+non-acting question(verb, key), and the section's act runs only after y. While a ⚠ shows, the pane option
+@lucy_confirm holds the question (masked, capped; cleared when it is answered), which MCP's dashboard_key/click read
+before y, Enter or a click (final review C-1); the footer starts with MARK, never clipped. F8 opens Decisions when it holds anything, else the last section used (@lucy_ctl_section).
 
 Never freeze: tick() and key() do no I/O. Sections load on the pool; tmux (the remembered section) is one bounded
 call on the pool."""
 import curses
+import os
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -18,7 +21,12 @@ import lucytop.ui.help as lucy_help
 from lucytop.core.text import fit
 
 OPTION = "@lucy_ctl_section"
+CONFIRM_OPTION = "@lucy_confirm"   # set on this pane while a ⚠ shows: MCP refuses y, Enter and clicks (lucy/mcp.py)
+CONFIRM_CAP = 200                  # characters of the question kept in it
+MARK = "⚠ y/n? "                   # the footer's first characters while a ⚠ shows; the question is clipped after it
 YES_HINT = "  Y yes · any other key cancels"
+TYPED = ("set", "find")            # verbs that open the input line, prefilled from the section's initial(verb, key)
+BACKSPACE = (curses.KEY_BACKSPACE, "\x7f", "\b", 127, 8)
 
 
 def _tmux(*args):
@@ -35,8 +43,12 @@ def question(text):
 
 class Console:
     """State and keys for the console. tick() and key() never wait on I/O."""
-    def __init__(self, pool=None, clock=time.monotonic, tmux=_tmux, sections=None, leaf=None):
+    def __init__(self, pool=None, clock=time.monotonic, tmux=_tmux, sections=None, leaf=None, pane=None):
         self.pool, self.clock, self.tmux = pool or ThreadPoolExecutor(max_workers=2), clock, tmux
+        self.pane = pane or os.environ.get("TMUX_PANE")   # this console's pane: @lucy_confirm is set on it
+        self.marks = ThreadPoolExecutor(max_workers=1)    # @lucy_confirm writes, in order, off the curses thread
+        self._confirm = None
+        self._mark(None)                                   # a stale mark from a console that died mid-question goes
         self.leaf = leaf            # the leaf pane (ui/leafpane.Leaf): follows the selected row's document; None in tests
         problems = []
         if sections is None:
@@ -47,7 +59,8 @@ class Console:
         self.current = self.order[0] if self.order else None
         self.data, self.errors, self.rowkeys, self.sel, self.due = {}, {}, {}, {}, {}
         self.pending = {}           # slot -> (future, done)
-        self.confirm = None         # a keys.Confirm on screen
+        self.confirm = None         # a keys.Confirm on screen (a property: it marks @lucy_confirm)
+        self.input = None           # [verb, row key, text] while = or / types in the footer
         problems += keys.check()    # once, at this view's start: collisions and the like (keys.notice() shows too)
         self.message = ("; ".join(problems), True) if problems else ("", False)
         self.held = self.help = False
@@ -56,7 +69,39 @@ class Console:
         self.submit("last", lambda: self.tmux("show-options", "-qv", "-t", "main", OPTION), self._last)
 
     def close(self):
+        self._mark(None)
+        self.marks.shutdown(wait=False)   # the clear still runs
         self.pool.shutdown(wait=False, cancel_futures=True)
+
+    @property
+    def confirm(self):
+        """The keys.Confirm on screen, or None; setting it marks or clears @lucy_confirm on the pool."""
+        return self._confirm
+
+    @confirm.setter
+    def confirm(self, value):
+        if value is not self._confirm:
+            self._mark(None if value is None else value.text)
+        self._confirm = value
+
+    def _mark(self, text):
+        """Set (text) or clear (None) @lucy_confirm on this pane: one bounded tmux call on the marks thread, never here."""
+        if not self.pane:
+            return
+        pane, tmux = self.pane, self.tmux
+        def job():
+            try:
+                if text is None:
+                    tmux("set-option", "-pu", "-t", pane, CONFIRM_OPTION)
+                else:
+                    import lucytop.plane.store as lucy_store
+                    tmux("set-option", "-p", "-t", pane, CONFIRM_OPTION, lucy_store.mask_text(" ".join(str(text).split()))[0][:CONFIRM_CAP] or "⚠")
+            except Exception:
+                pass   # unset: MCP still reads the never-clipped ⚠ marker on screen
+        try:
+            self.marks.submit(job)
+        except RuntimeError:
+            pass
 
     # ---- background work
     def submit(self, slot, fn, done):
@@ -197,6 +242,9 @@ class Console:
                 self.reload()
             self.message = ("", False) if yes else ("cancelled", False)
             return None
+        if self.input is not None:
+            self._type(ch)
+            return None
         self.message = ("", False)
         if isinstance(ch, tuple):   # mouse: a section in the list, or a row (a second click on it opens it)
             self._click(ch)
@@ -255,8 +303,71 @@ class Console:
     body_len = 0               # lines in the current section's body at the last draw
     last_click = (None, 0.0)   # (row key, clock) of the last row click, for the double click
 
+    # ---- the input line (= set, / find): typing is pure; the section's act saves on its pool
+    def _type(self, ch):
+        verb, key, text = self.input
+        if isinstance(ch, tuple):
+            return
+        n = keys.name(ch)
+        if n == "Esc":
+            self.input = None
+            if verb == "find":
+                self._find(key, "")
+                self.message = ("filter cleared", False)
+            else:
+                self.message = ("cancelled", False)
+            return
+        if n == "Enter":
+            if verb == "find":
+                self.input = None
+                self._find(key, text)
+                return
+            if not text.strip():
+                self.message = ("type a value · Esc cancels", True)
+                return
+            self.input = None
+            sec = self.sections[self.current]
+            try:
+                self._took(sec.act(verb, key, text), verb, sec, key)
+            except Exception as exc:
+                self.message = (f"{type(exc).__name__}: {exc}", True)
+            return
+        if ch in BACKSPACE:
+            text = text[:-1]
+        elif isinstance(ch, str) and len(ch) == 1 and ch.isprintable():
+            text += ch
+        else:
+            return
+        self.input[2] = text
+        if verb == "find":   # rows filter as you type
+            self._find(key, text)
+
+    def _find(self, key, text):
+        """/: the section's find (pure: it keeps the filter), then its rows again from the data already loaded."""
+        sec, index = self.sections[self.current], self.current
+        try:
+            got = sec.act("find", key, text)
+            if isinstance(got, Future) and got.done() and got.exception() is None and isinstance(got.result(), str):
+                self.message = (got.result(), False)
+            if index in self.data:
+                old, new = self.rowkeys.get(index, []), list(sec.rows(self.data[index]))
+                self.rowkeys[index] = new
+                self.sel[index] = self._rebind(self.sel.get(index), old, new)
+                self.offset = 0
+        except Exception as exc:
+            self.message = (f"{type(exc).__name__}: {exc}", True)
+
     def _act(self, verb, ch):
         sec, key = self.sections[self.current], self.selected()
+        if verb in TYPED:
+            try:
+                start = sec.initial(verb, key) if hasattr(sec, "initial") else None
+            except Exception:
+                start = None
+            if start is not None:   # else the section's act says why (locked, nothing to set, no find here)
+                self.input = [verb, key, str(start)]
+                self.message = ("", False)
+                return
         destructive = verb in keys.DESTRUCTIVE
         import lucytop.ui.sections as lucy_sections
         asks = destructive or lucy_sections.needs_confirm(sec, verb, key)   # a state-changing row act asks like a destructive verb
@@ -382,8 +493,19 @@ class Console:
                 out.append(("".join(p for p, _ in pieces), pieces))
         while len(out) < h-1:
             out.append(("", "norm"))
-        foot = question(self.confirm.text) if self.confirm is not None else ""
-        out.append((fit(foot, w), "yellow" if foot else "norm"))
+        if self.input is not None and self.confirm is None:
+            verb, key, typed = self.input
+            label = f"= {key}: " if verb == "set" else "/ "
+            tail = "▏  Enter "+("saves" if verb == "set" else "keeps")+" · Esc "+("cancels" if verb == "set" else "clears")
+            room = max(1, w-len(label)-len(tail))
+            foot = label+typed[-room:]+tail
+            out.append((fit(foot, w), "yellow"))
+            return out[:h]
+        if self.confirm is not None:   # MARK first and never clipped: the MCP guard's text layer always sees it
+            foot = MARK+fit(question(self.confirm.text).removeprefix("⚠").strip(), max(0, w-len(MARK)))
+        else:
+            foot = ""
+        out.append((foot[:w], "yellow" if foot else "norm"))
         return out[:h]
 
     def _entry(self, index, lw):

@@ -4,7 +4,8 @@ Lucy Control). show() brings a voice into a window's column with `tmux swap-pane
 conversation restarts and each is the same on both windows; the voice it displaces goes to the other window. Pressing
 the shown voice's key again returns focus to the pane that had it before. The window's choice is recorded in the
 session options @lucy_voice_home / @lucy_voice_control (for the status line). title() names the voice shown and the
-other voice's state: busy (mid-turn), ● (a handoff waits for Lucy, or a result for Luke) or nothing.
+other voice's state: busy (mid-turn), ● (a handoff waits for Lucy, or a result for Luke) or nothing; retitle()
+puts it on the border (TITLE) on the status line's events.
 
 Every function takes the tmux callable (tmux(*args, timeout=) on LucyTop's socket; plane.handoff._tmux by default),
 each call bounded by ui.marks_timeout. Nothing here reads the store but title(), which callers run on their pool."""
@@ -18,6 +19,8 @@ LABELS = {"lucy": ("Lucy · acts", "Lucy", "F4"), "luke": ("Luke · advises", "L
 OPTION = "@lucy_voice_{}"
 PREVIOUS = "@lucy_voice_prev"   # window option: the pane that had focus before a voice key took it
 MAX_WIDTH = 100
+TITLE = "@lucy_column_title"   # pane option on a shown voice's pane: title() for its column; the border shows it over
+                               # @lucy_title (which restore_main and type_into compare exactly, so it is never changed)
 
 
 def _wait():
@@ -168,6 +171,20 @@ def title(window, tmux=None, db=None):
     except Exception:
         mark = ""
     return f"{label} ({key}) ─ {LABELS[them][1]}" + (f" {mark}" if mark else "")
+
+
+def retitle(tmux=None, db=None):
+    """Set TITLE on the voice shown in each window's column (the status line's subscriber calls it on events). Each
+    tmux call bounded by ui.marks_timeout; a window that fails is left out. Returns {window: title}; never raises."""
+    out = {}
+    for window in WINDOWS:
+        try:
+            text = title(window, tmux, db)
+            _call(tmux, "set-option", "-p", "-t", pane(shown(window, tmux), tmux), TITLE, text)
+            out[window] = text
+        except Exception:
+            continue
+    return out
 
 
 def ask_lucy(text, window, tmux=None):

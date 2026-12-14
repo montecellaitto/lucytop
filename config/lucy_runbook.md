@@ -258,7 +258,7 @@ start and on every resize, so this should be rare.
 1. Every turn already starts with your Working memory, Focus, Monologue and Pending (fenced as data). Call
    `mind(voice="")` only for the full working set (lucy for pane C, luke for pane CC; the other voice by name).
 2. The whole graph: `--mind graph` or `views/mind.md`; the stream of consciousness: `--thoughts --since 1h`, or the
-   Thoughts row in Services & Tasks.
+   Thoughts row in F8 section 6 (Knowledge).
 
 ### Write to your focus: note(task=…)
 1. `note(text, task="name")` writes one line to your focus on that task; `note("done", task="name")` closes it (it
@@ -369,7 +369,7 @@ the owner approves it in Decisions (F8, section 0). `u` on the row returns it to
   personal spec (exit 1 with the reason, the repo default is used meanwhile); `--summary rollback` ("summary spec rolled back (version N)")
   undoes the last save; `--summary core --quiet` prints nothing and exits 0 when there is no summary (hook use).
   A spec save that makes the core exceed `summary.core_tokens` or names an unknown job is refused.
-  Change the spec from F8 Context & Prompts (`summary_spec`), not by hand.
+  Change the spec from F8 section 5 (Context, row `summary_spec`), not by hand.
 - Heavy jobs such as `explorer_index` run only while a viewer's demand names them (`collector.on_demand`), so a store with no
   Inspector open may show an old or no index; Connections and the explorer index are collector jobs, the panes only read them.
 

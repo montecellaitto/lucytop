@@ -42,13 +42,13 @@ def test_plan_progress_mermaid_states():
 
 def test_views_rewritten_on_event_not_timer():
     handoff.save("tidy", PLAN)
-    path = views.folder()/"plans"/"tidy.md"
+    path = views.folder()/"console-plans"/"tidy.md"
     sub = events_from()
     views.subscribe(threading.Event(), subscribe=sub)        # start: every view written once
     assert path.exists() and "waiting" in path.read_text()
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert set(sub.seen[0]) >= {"plan.handoff", "plan.result", "pause.on", "pause.off", "settings.changed"}
-    for name in ("config.md", "system.md", "mind.md"):
+    for name in ("console-config.md", "console-system.md", "console-mind.md"):
         assert (views.folder()/name).exists()
     with store.connect() as db:
         handoff._set_state(db, "tidy", 1, "done")
@@ -67,7 +67,7 @@ def test_held_handoffs_shown_and_rewritten_on_pause_events():
     with store.connect() as db:
         lucy_pause.on(db, "test")
     views.subscribe(threading.Event(), subscribe=events_from({"id": 3, "topic": "pause.on", "payload": {}}), initial=False)
-    text = (views.folder()/"plans"/"tidy.md").read_text()
+    text = (views.folder()/"console-plans"/"tidy.md").read_text()
     assert "1 handoff(s) held for Lucy" in text and "paused (F12)" in text
     with store.connect() as db:   # views never deliver: Lucy's watcher is the one delivery path
         assert handoff.pending(db)
@@ -86,3 +86,18 @@ def test_config_in_motion_and_system_and_mind():
         assert profile in system
     mind = views.mind_text()
     assert "mind.md" in mind and "thoughts.md" in mind   # linked, never rewritten
+
+
+def test_plan_29_views_are_linked_never_written():
+    """final review I-2: views/mind.md and views/thoughts.md belong to the librarian's mind loop."""
+    views.write_all()   # makes the private folders as the console does
+    graph, stream = views.folder()/"mind.md", views.folder()/"thoughts.md"
+    graph.write_text("OWNER GRAPH\n")
+    stream.write_text("OWNER STREAM\n")
+    views.subscribe(threading.Event(), subscribe=events_from({"id": 1, "topic": "mind.step", "payload": {}},
+                                                             {"id": 2, "topic": "episode.ended", "payload": {}}))
+    assert graph.read_text() == "OWNER GRAPH\n" and stream.read_text() == "OWNER STREAM\n"
+    text = (views.folder()/"console-mind.md").read_text()
+    assert graph.as_uri() in text and stream.as_uri() in text and "not written yet" not in text
+    written = {p.relative_to(views.folder()).parts[0] for p in views.folder().rglob("*") if p.is_file()}
+    assert written - {"mind.md", "thoughts.md"} <= {"console-config.md", "console-system.md", "console-mind.md", "console-plans"}

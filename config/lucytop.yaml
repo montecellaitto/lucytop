@@ -147,7 +147,6 @@ ui:
     control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section}   # Lucy Control only: digits switch sections
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
-    enabled: false            # the grid replaces Dashboard, Rail, Connections and Logs once the layout uses it (plan 36 T10)
     min_tile_w: 24            # narrowest tile in columns; fewer columns below that, then one line per tile
     tiles:                    # reading order, two rows at full size; panels: ui.panels names (shown with panel_rows), source: logs (the newest journal entries) | connections (the stored reading); first: row labels shown first
       - {name: compute, title: Compute, panels: [resources], first: [CPU, RAM est., GPU, Top CPU, Load 1/5/15]}
@@ -159,7 +158,7 @@ ui:
   marks_timeout: 0.5          # seconds one tmux call setting the status marks (⏸ PAUSED, ⚖ n decisions) may take; best-effort
   icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆", memory: "✦"}   # action kind icons
   icons_ascii: {draft: D, tool: T, model: M, command: ">", rollback: R, shortcut: "*", optimizer: O, memory: Y}   # the same where the terminal lacks those glyphs
-  ascii_icons: false          # true: Command & Decisions shows icons_ascii (it does anyway when the terminal's encoding is not UTF-8)
+  ascii_icons: false          # true: Decisions shows icons_ascii (it does anyway when the terminal's encoding is not UTF-8)
   panels:
     resources: {title: "Compute & processes", short: Compute, jobs: [cpu, memory, gpu, workloads]}
     info: {title: "Machine & versions", short: Machine, jobs: [hardware, power, network]}

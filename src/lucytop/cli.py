@@ -916,7 +916,7 @@ def build_main(width,height):
             "mouse":"on","status":"off","automatic-rename":"off",
             "pane-border-status":"top","pane-border-style":"fg=colour245",
             "pane-active-border-style":"fg=colour81,bold",
-            "pane-border-format":" #{@lucy_title} ",
+            "pane-border-format":" #{?#{@lucy_column_title},#{@lucy_column_title},#{@lucy_title}} ",   # ui/column.TITLE on a shown voice
             "remain-on-exit":"on",
         }.items():
             main_call("set-option","-g",name,value)

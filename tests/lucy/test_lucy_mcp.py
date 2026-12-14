@@ -136,17 +136,17 @@ class McpControlTests(unittest.TestCase):
     def test_dashboard_key_accepts_string_or_list(self):
         # Lucy Claude sent "4" and "Tab" as plain strings; both forms work.
         for keys in ("4", "Tab", "4 Enter", ["4", "Enter"], ["/", "docker", "Enter"], "e"):
-            with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "%1\n" if a[0]=="show-options" else "") as tmux:
+            with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a else "%1\n" if a[0]=="show-options" else "") as tmux:
                 self.assertTrue(lucy_mcp.dashboard_key("Home", keys).startswith("OK"), keys)
         sent=[c.args for c in tmux.call_args_list if c.args[0]=="send-keys"]
         self.assertEqual(sent, [("send-keys", "-t", "%1", "-l", "e")])
-        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "%1\n" if a[0]=="show-options" else "") as tmux:
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a else "%1\n" if a[0]=="show-options" else "") as tmux:
             lucy_mcp.dashboard_key("Home", "/ docker Enter")
         self.assertEqual([c.args for c in tmux.call_args_list if c.args[0]=="send-keys"],
                          [("send-keys", "-t", "%1", "-l", "/"), ("send-keys", "-t", "%1", "-l", "docker"), ("send-keys", "-t", "%1", "Enter")])
 
     def screen(self, text):
-        return lambda *a: {"show-options": "%2\n", "display-message": "Connections     F3\n", "capture-pane": text}.get(a[0], "")
+        return lambda *a: "\n" if "@lucy_confirm" in a else {"show-options": "%2\n", "display-message": "Connections     F3\n", "capture-pane": text}.get(a[0], "")
 
     def test_y_is_refused_while_a_confirmation_shows(self):
         question = "list\n ⚠ Force kill python (123)?  [Y yes] [N no]\n"
@@ -762,10 +762,10 @@ def test_lucy_preview_masked_and_capped(monkeypatch):
 def test_dashboard_confirm_records_action():
     import lucytop.plane.actions as actions
     question = "list\n ⚠ Force kill python (123)?  [Y yes] [N no]\n"
-    screen = lambda *a: {"show-options": "%2\n", "display-message": "Connections     F3\n", "capture-pane": question}.get(a[0], "")
+    screen = lambda *a: "\n" if "@lucy_confirm" in a else {"show-options": "%2\n", "display-message": "Connections     F3\n", "capture-pane": question}.get(a[0], "")
     with mock.patch("lucytop.lucy.mcp.tmux", side_effect=screen):
         assert lucy_mcp.dashboard_confirm("T").startswith("OK")
-    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: {"show-options": "%2\n", "display-message": "Connections     F3\n",
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a else {"show-options": "%2\n", "display-message": "Connections     F3\n",
                                                                      "capture-pane": "nothing\n"}.get(a[0], "")):
         assert lucy_mcp.dashboard_confirm("T").startswith("Error")
     with store.connect() as db:
@@ -784,3 +784,59 @@ def test_approve_shows_what_it_binds_to():
     tools = {t.name: t for t in asyncio.run(lucy_mcp.build().list_tools())}
     for name in ("approve", "reject"):
         assert tools[name].inputSchema["required"] == ["id", "expect"]
+
+
+# ---- final review C-1: @lucy_confirm, read before keys and clicks, fail closed
+def guard_tmux(option="", screen="rows\n", fail=False, calls=None):
+    """tmux for the guard tests: panes %1 (Home) and %2 (console); @lucy_confirm per pane (fail: unreadable)."""
+    def fake(*a):
+        if calls is not None:
+            calls.append(a)
+        if a[0] == "show-options" and "@lucy_confirm" in a:
+            if fail:
+                raise lucy_mcp.TmuxError("timed out")
+            return (option if a[a.index("-t")+1] == "%2" else "") + "\n"
+        if a[0] == "show-options":
+            return ("%2" if "ctl" in a[-1] else "%1") + "\n"
+        if a[0] == "capture-pane":
+            return screen
+        return ""
+    return fake
+
+
+@pytest.mark.parametrize("width", [48, 80, 100])
+def test_long_approve_question_refused_at_any_width(width):
+    from tests.ui.test_console import long_confirm
+    import lucytop.ui.console as console
+    c, _ = long_confirm()
+    screen = "\n".join(console.text(c, 24, width))+"\n"
+    calls = []
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux("", screen, calls=calls)), mock.patch("time.sleep"):
+        assert "confirmation" in lucy_mcp.dashboard_key("console", "y")          # the text layer alone sees the marker
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(c.confirm.text, "blank\n", calls=calls)), mock.patch("time.sleep"):
+        for keys in ("y", "Y", "Enter", ["Down", "y"]):
+            assert "confirmation" in lucy_mcp.dashboard_key("console", keys), keys
+        assert "confirmation" in lucy_mcp.dashboard_click("console", "0,0")
+        assert "confirmation" in lucy_mcp.dashboard_key("Home", "y")             # either view's confirm blocks
+        assert not [a for a in calls if a[0] == "send-keys" and a[-1] in ("y", "Y", "Enter")]
+        assert lucy_mcp.dashboard_confirm("console").startswith("OK")            # the owner's way stays open
+
+
+def test_unreadable_confirm_option_fails_closed():
+    calls = []
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(fail=True, calls=calls)), mock.patch("time.sleep"):
+        for keys in ("y", "Enter"):
+            out = lucy_mcp.dashboard_key("console", keys)
+            assert out.startswith("Error") and "could not be read" in out, keys
+        assert "could not be read" in lucy_mcp.dashboard_click("Rail", "0,0")
+        assert lucy_mcp.dashboard_key("console", "Down").startswith("OK")      # navigation still works
+    assert not [a for a in calls if a[0] == "send-keys" and a[-1] in ("y", "Enter")]
+
+
+def test_a_verb_then_y_in_one_call_is_refused_and_q_never_sent():
+    calls = []
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(calls=calls)), mock.patch("time.sleep"):
+        assert "dashboard_confirm" in lucy_mcp.dashboard_key("console", "a y")
+        for keys in ("Q", ["/", "Qwen"], "q Q"):
+            assert lucy_mcp.dashboard_key("console", keys).startswith("Error"), keys
+    assert not [a for a in calls if a[0] == "send-keys" and ("Q" in a[-1] or a[-1] == "y")]

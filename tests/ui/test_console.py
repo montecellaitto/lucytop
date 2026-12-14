@@ -187,7 +187,7 @@ def test_destructive_question_comes_from_the_section_without_acting():
     secs[0].question = lambda verb, key: asked.append((verb, key)) or exact
     c.key("x")
     assert asked == [("reject", "d1")] and secs[0].acted == []
-    assert c.confirm.text == exact and console.text(c, 24, 90)[-1].startswith(exact)
+    assert c.confirm.text == exact and console.text(c, 24, 90)[-1].startswith(console.MARK+exact.removeprefix("⚠ "))
     c.key("y")
     assert secs[0].acted == [("reject", "d1")]
     c.key("o")   # not destructive: no question asked, act runs at once
@@ -273,3 +273,120 @@ def test_click_section_and_row():
     now[0] += 5
     c.key(("mouse", 0, 40, 0))             # the header line: nothing happens
     assert c.current == 3 and c.selected() == "b"
+
+
+# ---- final review C-1: the confirm guard does not depend on the clipped footer
+LONG = "⚠ Approve #12 ✎ draft: “prompt lazy_answer: tighten the plan stage wording for the Lazy reply” (spends, h:3f2a91c4)?"
+
+
+def long_confirm(pane="%9"):
+    tmux = Tmux()
+    secs = [FakeSection(i, n, ["d1", "d2"] if i == 0 else ["a"]) for i, n in enumerate(NAMES)]
+    c = console.Console(clock=lambda: 0.0, tmux=tmux, sections=secs, pane=pane)
+    settle(c)
+    secs[0].question = lambda verb, key: LONG
+    c.key("a")
+    assert isinstance(c.confirm, keys.Confirm)
+    return c, tmux
+
+
+def marks_done(c):
+    c.marks.submit(lambda: None).result(5)
+
+
+def test_confirm_sets_and_clears_the_pane_option():
+    c, tmux = long_confirm()
+    marks_done(c)
+    sets = [a for a in tmux.calls if a[:1] == ("set-option",) and "@lucy_confirm" in a]
+    assert sets[-1][:5] == ("set-option", "-p", "-t", "%9", "@lucy_confirm") and "Approve #12" in sets[-1][5]
+    assert len(sets[-1][5]) <= console.CONFIRM_CAP
+    c.key("n")
+    marks_done(c)
+    sets = [a for a in tmux.calls if a[:1] == ("set-option",) and "@lucy_confirm" in a]
+    assert sets[-1] == ("set-option", "-pu", "-t", "%9", "@lucy_confirm")
+
+
+@pytest.mark.parametrize("width", [48, 60, 80, 100])
+def test_confirm_marker_is_never_clipped(width):
+    import lucytop.lucy.mcp as lucy_mcp
+    c, _ = long_confirm()
+    bottom = console.text(c, 24, width)[-1]
+    assert bottom.startswith(console.MARK) and lucy_mcp.CONFIRMING.search(bottom), bottom
+
+
+# ---- final review I-1: = (set) and / (find) open an input line, prefilled from initial()
+@pytest.fixture
+def fresh_config():
+    import lucytop.core.config as lucy_config
+    lucy_config.reset()
+    yield lucy_config
+    lucy_config.reset()
+
+
+def typed(c, text):
+    for ch in text:
+        c.key(ch)
+
+
+def real(section, tmux=None):
+    c = console.Console(clock=lambda: 0.0, tmux=tmux or Tmux(), sections=[section])
+    c.show(section.index)
+    settle(c)
+    return c
+
+
+def test_settings_quick_edit_end_to_end(fresh_config):
+    from lucytop.ui.sections import settings
+    key = "lucytop.yaml:collector.floor_seconds"
+    c = real(settings.Settings())
+    c.sel[7] = key
+    c.key("=")
+    assert c.input is not None and c.input[2] == str(fresh_config.get("collector.floor_seconds"))
+    assert "floor_seconds" in console.text(c, 24, 100)[-1]
+    for _ in range(len(c.input[2])):
+        c.key(curses.KEY_BACKSPACE)
+    typed(c, "123")
+    c.key("\n")
+    assert c.input is None
+    settle(c)
+    assert "saved collector.floor_seconds = 123" in c.message[0]
+    fresh_config.reset()
+    assert float(fresh_config.get("collector.floor_seconds")) == 123
+    c.key("=")
+    c.key("\x1b")   # Esc cancels: nothing saved
+    assert c.input is None and c.message[0] == "cancelled"
+
+
+def test_ai_model_set_end_to_end(monkeypatch, fresh_config):
+    import lucytop.ui.control as ctl
+    from lucytop.ui.sections import ai
+    profile = {"name": "lazy_answer", "provider": "claude", "model": "sonnet", "fallbacks": [], "problems": []}
+    monkeypatch.setattr(ctl, "ai_data", lambda: {"profiles": [profile], "providers": [], "calls": []})
+    c = real(ai.AI())
+    c.sel[3] = "profile:lazy_answer"
+    c.key("=")
+    assert c.input[2] == "sonnet"
+    for _ in range(6):
+        c.key("\x7f")
+    typed(c, "haiku")
+    c.key("\n")
+    settle(c)
+    assert "saved llm.profiles.lazy_answer.model = haiku" in c.message[0]
+    fresh_config.reset()
+    assert fresh_config.get("llm.profiles.lazy_answer.model") == "haiku"
+
+
+def test_settings_find_filters_rows_and_esc_clears(fresh_config):
+    from lucytop.ui.sections import settings
+    c = real(settings.Settings())
+    every = list(c.rowkeys[7])
+    c.key("/")
+    assert c.input is not None and c.input[2] == ""
+    typed(c, "floor_seconds")
+    assert c.rowkeys[7] == ["lucytop.yaml:collector.floor_seconds"] and c.selected() == "lucytop.yaml:collector.floor_seconds"
+    c.key("\n")   # Enter keeps the filter
+    assert c.input is None and c.rowkeys[7] == ["lucytop.yaml:collector.floor_seconds"]
+    c.key("/")
+    assert c.input[2] == "floor_seconds"
+    c.key("\x1b")   # Esc clears it
+    assert c.input is None and c.rowkeys[7] == every
