@@ -35,7 +35,7 @@ def runner(monkeypatch):
 def options(argv, every=False):
     """{option: value} of the set-option -g commands in one tmux call (the marks; every=True adds @lucy_status)."""
     got = {argv[i+2]: argv[i+3] for i, w in enumerate(argv) if w == "set-option" and argv[i+1] == "-g"}
-    return got if every else {k: v for k, v in got.items() if k != "@lucy_status"}
+    return got if every else {k: v for k, v in got.items() if k not in ("@lucy_status", "@lucy_status_w")}
 
 
 def test_marks_refresh_sets_options(db, runner, monkeypatch):
@@ -255,3 +255,12 @@ def test_every_status_range_has_a_click_handler(monkeypatch):
     for rng, words in ((marks.PAUSE, "--pause toggle"), ("C", "--column-voice lucy"), ("CC", "--column-voice luke")):
         part = bind.split("#{==:#{mouse_status_range},"+rng+"}", 1)[1].split(" ; if-shell", 1)[0]
         assert words in part, (rng, part)
+
+
+def test_status_width_leaves_room_for_the_marks(db, runner, monkeypatch):
+    """B14: the bar's tier leaves room for the status line, so ⏸ and the voice marks are never cut off."""
+    monkeypatch.setenv("LUCYTOP_SOCKET", "lt-test-marks")
+    marks.refresh(db)
+    got = options(runner[-1][0], every=True)
+    assert int(got["@lucy_status_w"]) == marks.width(got["@lucy_status"])+1
+    assert marks.width("#[range=user|P]⏸ PAUSED#[norange]") == 9   # ⏸ is wide

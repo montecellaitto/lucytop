@@ -27,6 +27,7 @@ DECISIONS = "decisions"   # the status range a click on ⚖ reports (#{mouse_sta
 # (cli.bottom_bar binds each in MouseDown1Status), so ⏸ PAUSED toggles the pause as F12 does and a voice's mark shows
 # that voice in the window's AI column as F4/F9 do. Status-line clicks are the owner's mouse only: no MCP path.
 PAUSE = "P"
+WIDTH_OPTION = "@lucy_status_w"   # its drawn width (+1): the bar picks a tier that leaves room for it (cli.status_format)
 VOICES = {"C": "Lucy", "CC": "Luke"}   # handoff key (= the bar's range) -> the voice's name
 
 
@@ -65,6 +66,14 @@ def line(db, marks=None):
     if paused:
         parts.append(f"#[range=user|{PAUSE}]{paused}#[norange]")
     return " · ".join(parts)
+
+
+def width(text):
+    """The status line's drawn width, at most: tmux markup left out, any non-ASCII character as two cells (a symbol
+    such as ⏸ or ⚖ is one or two cells depending on the terminal; too wide only picks a shorter bar sooner)."""
+    import re
+    plain = re.sub(r"#\[[^\]]*\]", "", str(text))
+    return sum(1 if ord(ch) < 128 else 2 for ch in plain)
 
 
 def write(db, marks=None):
@@ -116,7 +125,8 @@ def refresh(db=None, changed_only=False, file=None) -> None:
         if changed_only and _last.get(socket) == values:
             return None
         got = _run([lucy_config.tmux(), "-L", socket, "set-option", "-g", "@lucy_paused", values[0], ";",
-                    "set-option", "-g", "@lucy_decisions", values[1], ";", "set-option", "-g", "@lucy_status", text],
+                    "set-option", "-g", "@lucy_decisions", values[1], ";", "set-option", "-g", "@lucy_status", text,
+                    ";", "set-option", "-g", WIDTH_OPTION, str(width(text)+1)],
                    capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=float(lucy_config.get("ui.marks_timeout")))
         if getattr(got, "returncode", 1) == 0:
             _last[socket] = values

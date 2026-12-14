@@ -435,6 +435,7 @@ def bottom_bar(compact):
     # Store the styles separately so their colour commas stay outside conditionals.
     for name,(_,bar) in tiers.items():
         main_call("set-option","-t","main","@bar_"+name,bar)
+    main_call("set-option","-go",lucy_statusline.WIDTH_OPTION,"0")   # until the status line sets it (never unset: a number)
     main_call("set-option","-t","main","status-format[0]",status_format(tiers))
     commands=[shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.DECISIONS+"}",lucy_statusline.click_action()])]
     for key,_,_,action in buttons:
@@ -466,8 +467,11 @@ def status_tiers(buttons):
 def status_format(tiers):
     # Numeric comparison (e|>=); a plain >= compares the widths as strings. The status line (plane/statusline.py:
     # host, ⚖ n, tasks, voices, ⏸) sits at the right end.
-    return ("#{?#{e|>=:#{client_width},"+str(tiers["long"][0])+"},#{E:@bar_long},"
-            "#{?#{e|>=:#{client_width},"+str(tiers["short"][0])+"},#{E:@bar_short},#{E:@bar_tiny}}}"+STATUS)
+    # A tier is chosen only when the status line (@lucy_status_w, its drawn width) fits beside it, so ⏸ and the voice
+    # marks at its end are never cut off (and stay clickable).
+    room=lambda n:"#{e|>=:#{client_width},#{e|+:"+str(n)+",#{"+lucy_statusline.WIDTH_OPTION+"}}}"
+    return ("#{?"+room(tiers["long"][0])+",#{E:@bar_long},"
+            "#{?"+room(tiers["short"][0])+",#{E:@bar_short},#{E:@bar_tiny}}}"+STATUS)
 
 
 # Scripts that moved into src/lucytop (Task 14; the root shims went in Stage 3). A pane whose start command still names
