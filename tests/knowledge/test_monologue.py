@@ -373,7 +373,7 @@ def test_mind_loop_rewrites_views_on_thought_events(state, monkeypatch):
         loop.join(10)
 
 
-def test_working_memory_lines_carry_kind_and_provenance(state, mind):
+def test_working_memory_lines_carry_kind_and_provenance(state, mind, settings, fake_embedder):
     """Review fix (Task 11): nothing in the turn's working memory reads as a bare line. A model-written memory says so
     (and who approved it), an owner's memory says it was remembered, a collector perception is a fact from the collector,
     and a voice's statement is an unconfirmed hypothesis, never a fact."""
@@ -383,6 +383,11 @@ def test_working_memory_lines_carry_kind_and_provenance(state, mind):
     proposed = proposed.split()[-1]
     owned = lucy_memory.remember("the owner prefers port 8081 for the api", db=state)
     other = lucy_memory.remember("keep backups on the external disk", db=state)
+    from lucytop.knowledge.engine import NumpyEngine
+    settings(**{"memory.merge_min": 2, "memory.join": -1.0})   # coalesce's own precondition (design 33 §F.2): one
+    engine = NumpyEngine(fake_embedder.model, fake_embedder.dim)   # cluster, at least merge_min members
+    lucy_memory.index(state, engine, fake_embedder)
+    lucy_memory.recluster(state, engine)
     merged = lucy_memory.coalesce(state, [owned, other], "the owner's api and backup choices")
     mind.node("process:42", "entity", "postgres (pid 42)", jobs=["workloads"])
     mind.node("port:tcp:5432", "entity", "port 5432/tcp", jobs=["workloads"])
