@@ -1471,6 +1471,8 @@
   "SCHEMA",
   "SOFT",
   "STRUCTURAL",
+  "TEST",
+  "TEST_CHARS",
   "VIEWS",
   "VOICES",
   "add_flags",
@@ -1565,5 +1567,28 @@
   "render",
   "setting",
   "window"
+ ],
+ "lucy_snapshot.py": [
+  "FORM",
+  "NOTABLE",
+  "setting",
+  "snapshot",
+  "text_of",
+  "today"
+ ],
+ "lucy_hypotest.py": [
+  "ACTION_SOURCE",
+  "COMMAND_CHARS",
+  "CURSOR",
+  "PROPOSED",
+  "READ_ONLY",
+  "SOURCES",
+  "evidence",
+  "hypotheses",
+  "judge",
+  "plan",
+  "setting",
+  "test",
+  "test_hypotheses"
  ]
 }

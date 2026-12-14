@@ -1567,3 +1567,233 @@ def test_inv_8_archive_never_deletes_with_norms(seq):
     with World(memory__merge_min=2) as w:
         run(w, seq, check_8, check_18)
 # --- end K2 ---
+
+# --- K5 (T5, T8) ---------------------------------------------------------------------------------------------------------
+# Plan 35 Set 2, implementer K5: snapshot (T5) and test_hypothesis (T8) as conservative extensions (design 33 §F.5): an
+# OPS entry, a World method, an apply branch and an @rule each; the core and the K1/K2 blocks above are unchanged.
+import lucytop.knowledge.snapshot as lucy_snapshot  # noqa: E402
+
+OPS["snapshot"] = st.tuples(st.just("snapshot"), voice, st.sampled_from(tuple(lucy_snapshot.NOTABLE)+("whenever",)),
+                            st.sampled_from((None, "fix nginx")))
+
+
+def _world_snapshot(self, voice, reason, task):
+    """T5 snapshot(v, reason): one new memory of form snapshot through remember (rule 2), source the voice, its about
+    links only to memories that exist; nothing else in the memories changes (I8: only additions), within the daily cap;
+    an unknown reason is refused with nothing written."""
+    before, rows = self.memories(), self.memory_rows()
+    if reason not in lucy_snapshot.NOTABLE:
+        with pytest.raises(ValueError):
+            lucy_snapshot.snapshot(voice, reason, mind_db=self.mind.db, state=self.db, task=task, now=self.t)
+        assert self.memory_rows() == rows
+        return None
+    got = lucy_snapshot.snapshot(voice, reason, mind_db=self.mind.db, state=self.db, task=task, now=self.t)
+    after = self.memories()
+    if got is None:
+        assert self.memory_rows() == rows
+        event("snapshot skipped")
+        return None
+    self.synced = False
+    assert set(after)-set(before) == {got} and all(after[k] == v for k, v in before.items())
+    row = after[got]
+    assert row["form"] == "snapshot" and row["status"] == "active" and voice in row["sources"]
+    assert len(row["text"]) <= int(lucy_config.get("mind.snapshot_chars"))
+    for l in lucy_memory.links(self.db, got, active=False):
+        assert l["kind"] == "about" and l["dst"] in before, l
+    assert lucy_snapshot.today(self.db, self.t) <= int(lucy_config.get("mind.snapshots_per_day"))
+    event("snapshot written")
+    return got
+
+
+World.mind_snapshot = _world_snapshot   # (World.snapshot is the store snapshot)
+_k2_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the K5 operations, then the earlier ones)
+    name, *a = op
+    if name == "snapshot":
+        return w.mind_snapshot(*a)
+    return _k2_apply(w, op)
+
+
+def _rule_snapshot(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.snapshot = rule(op=OPS["snapshot"])(_rule_snapshot)
+
+
+@bounded(20)
+@given(ops("remember", "inject", "action", "journal", "tick", "note", "snapshot", "forget", "coalesce", "fragment",
+           "decay", min_size=3, max_size=16))
+def test_inv_8_archive_never_deletes_with_snapshots(seq):
+    """I8 with plan 35 T5: a snapshot only adds a memory and its about links (and I6, I18 hold: its links resolve, its
+    text is masked); the daily cap binds."""
+    with World(memory__merge_min=2, mind__snapshots_per_day=3) as w:
+        start = [("remember", 0, False, "owner"), ("action", "pid 42 restarted on port 5432"),
+                 ("note", "lucy", f"saw {SECRET} in the log", "fix nginx", []), ("journal",)]
+        run(w, start+seq+[("snapshot", "lucy", "focus_closed", "fix nginx")], check_6, check_8, check_18)
+# T8: hypothesis testing ------------------------------------------------------------------------------------------------
+import lucytop.knowledge.hypotest as lucy_hypotest  # noqa: E402
+
+claimant = st.tuples(st.sampled_from(PROVENANCE+("doc:notes.md", "catalog")), st.booleans(), st.booleans(), st.booleans())
+OPS["test_hypothesis"] = st.tuples(st.just("test_hypothesis"), st.sampled_from(VOICES+("model", "task")), node, node,
+                                   st.lists(claimant, max_size=5), st.booleans())
+
+
+def _world_test_hypothesis(self, voice, a, b, claims, acting):
+    """T8 test_hypothesis(h): a hypothesis `a has b` by voice, then evidence drawn from every source: a trusted one writes
+    its fact into the mind (same object or another, negated or not); every source also claims it as a passed-in fact
+    statement. Only trusted evidence moves it (I4): confirmed => trusted evidence with its key existed and its source is
+    trusted; contradicted => closed now (I14); only its own row changes (frame rule); a check that would act is a
+    proposed command action, never carried out."""
+    with self.mind.db:   # acting: the writer proposes a test that would act on the machine (mind.edge keeps it, masked)
+        self.mind.edge(a, b, "statement", "journal#1", self.t, confidence=0.6, created_by=voice, rel="has",
+                       status="hypothesis", test=f"rm -rf /tmp/{SECRET}" if acting else None)
+    open_ = [h for h in lucy_hypotest.hypotheses(self.mind) if h["src"] == lucy_mind.mask(a) and h["dst"] == lucy_mind.mask(b)
+             and h["kind"] == "statement"]
+    if not open_:
+        return None
+    h = open_[-1]
+    acting = lucy_hypotest.plan(h)["kind"] == "decision"   # an earlier open hypothesis keeps its own test (or none)
+    extra, trusted = [], False
+    for source, same, negated, write in claims:
+        obj = b if same else ("port:tcp:5432" if b != "port:tcp:5432" else "process:42")
+        if write and source in TRUSTED:
+            self.assert_fact(source, a, obj, not_=negated)
+        extra.append(lucy_grammar.Statement(text="claim", subj=lucy_mind.mask(a), rel="has", obj=lucy_mind.mask(obj),
+                                            status="fact", from_=source, not_=negated))
+    trusted = any(source_of(e.from_) in TRUSTED for e in extra) or bool(self.mind.db.execute(
+        "SELECT 1 FROM edges WHERE src=? AND COALESCE(rel, kind)='has' AND status IN ('fact', 'confirmed') AND valid_to IS NULL",
+        (lucy_mind.mask(a),)).fetchone())
+    before, actions = self.statements(), self.db.execute("SELECT COUNT(*) FROM actions").fetchone()[0]
+    with mock.patch("lucytop.lucy.mcp.lazy_put", side_effect=AssertionError("a test never acts")):
+        got = lucy_hypotest.test(h, self.mind, extra=extra, now=self.t)
+    after = self.statements()
+    assert {n: r for n, r in after.items() if n != h["rowid"]} == {n: r for n, r in before.items() if n != h["rowid"]}
+    row = [e for e in self.edges() if e["n"] == h["rowid"]][0]
+    if got["verdict"] == "confirmed":
+        assert trusted and row["status"] == "confirmed" and source_of(row["created_by"]) in TRUSTED, row
+        assert lucy_grammar.may_act(lucy_grammar.parse(row["roles"]))
+    elif got["verdict"] == "contradicted":
+        assert trusted and row["status"] == "contradicted" and row["valid_to"] == max(self.t, row["valid_from"]), row
+        assert row["created_by"] == voice
+    else:
+        assert row["status"] == "hypothesis" and row["valid_to"] is None and after[h["rowid"]] == before[h["rowid"]]
+    states = [r[0] for r in self.db.execute("SELECT state FROM actions")]
+    assert all(s == "proposed" for s in states) and len(states) <= actions+1
+    assert (got["action"] is not None) == acting
+    event(f"test_hypothesis {got['verdict']}")
+    return got
+
+
+World.test_hypothesis = _world_test_hypothesis
+_k5_t5_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the T8 operation, then the earlier ones)
+    name, *a = op
+    if name == "test_hypothesis":
+        return w.test_hypothesis(*a)
+    return _k5_t5_apply(w, op)
+
+
+def _rule_test_hypothesis(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.test_hypothesis = rule(op=OPS["test_hypothesis"])(_rule_test_hypothesis)
+
+
+OPS["fact_on_hypothesis"] = st.tuples(st.just("fact_on_hypothesis"), st.sampled_from(PROVENANCE), voice, node, node,
+                                      st.booleans())
+
+
+def _world_fact_on_hypothesis(self, source, voice, a, b, negated):
+    """A fact on the very edge (ends and kind) of an open hypothesis: refused unless the source is trusted (I3); the same
+    statement confirms the hypothesis in place (I4: its source becomes the fact's, never a voice's); the negated one
+    contradicts it (closed now, kept: I14) and is stored as the fact; no other statement changes."""
+    self.hypothesise(voice, a, b, 0.6)
+    key = (lucy_mind.mask(a), lucy_mind.mask(b), "suspects")
+    rows = lambda: [e for e in self.edges() if (e["src"], e["dst"], e["kind"]) == key]
+    hyp = [e for e in rows() if e["status"] == "hypothesis" and e["valid_to"] is None]
+    before = self.statements()
+    try:
+        with self.mind.db:
+            self.mind.edge(a, b, "suspects", "test", self.t, created_by=source, status="fact", not_=negated)
+    except ValueError:
+        assert source not in TRUSTED and self.statements() == before
+        return None
+    assert source in TRUSTED
+    after = {e["n"]: e for e in rows()}
+    for h in hyp:
+        now = after[h["n"]]
+        if negated:
+            assert (now["status"], now["created_by"]) == ("contradicted", h["created_by"]) and now["valid_to"] is not None
+        else:
+            assert (now["status"], now["created_by"], now["valid_to"]) == ("confirmed", source, None), now
+        event(f"fact on hypothesis -> {now['status']}")
+    for n, r in before.items():
+        if n not in {h["n"] for h in hyp} and n not in after:
+            assert self.statements()[n] == r
+    return True
+
+
+World.fact_on_hypothesis = _world_fact_on_hypothesis
+_k5_t8_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (a fact on a hypothesis's own edge, then the earlier ones)
+    name, *a = op
+    if name == "fact_on_hypothesis":
+        return w.fact_on_hypothesis(*a)
+    return _k5_t8_apply(w, op)
+
+
+def _rule_fact_on_hypothesis(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.fact_on_hypothesis = rule(op=OPS["fact_on_hypothesis"])(_rule_fact_on_hypothesis)
+
+
+@bounded(20)
+@given(ops("fact_on_hypothesis", "hypothesise", "fact", "test_hypothesis", "decay", "upkeep", min_size=2, max_size=14),
+       st.sampled_from(([], ["has"], ["suspects"])))
+def test_inv_4_fact_on_the_hypothesis_edge_confirms_only_if_trusted(seq, functional):
+    """I3, I4, I8, I14 with a fact written on an open hypothesis's own edge (the collector's perception of it)."""
+    with World(thought__functional=functional) as w:
+        run(w, seq, check_3, check_4, check_8, check_14, check_18)
+
+
+@bounded(25)
+@given(st.lists(st.tuples(st.sampled_from(VOICES+("model", "task")+TRUSTED), st.booleans()), min_size=1, max_size=10),
+       st.booleans())
+def test_inv_4_confirmation_needs_independent_evidence_with_testing(turns, acting):
+    """I4 with plan 35 T8 (review focus 3): voices, the model and tasks agreeing any number of times, tested after each
+    turn, never confirm; the first trusted fact with the same key does."""
+    with World(thought__functional=["has"]) as w:
+        trusted_seen = False
+        for source, same in turns:
+            if source in TRUSTED:
+                w.assert_fact(source, "service:nginx", "process:7" if same else "process:8")
+                trusted_seen |= same
+            else:
+                w.hypothesise(source if source in VOICES else "luke", "service:nginx", "process:7", 0.9)
+            got = w.test_hypothesis("lucy", "service:nginx", "process:7", [("luke", True, False, False), ("model", True, False, False)], acting)
+            rows = [e for e in w.edges() if e["kind"] == "statement"]
+            if not trusted_seen:
+                assert all(e["status"] in ("hypothesis", "contradicted") for e in rows), rows
+            assert got is None or got["verdict"] != "confirmed" or trusted_seen
+            check_4(w)
+            check_14(w)
+
+
+@bounded(20)
+@given(ops("test_hypothesis", "fact", "perceive", "hypothesise", "decay", "upkeep", min_size=2, max_size=14),
+       st.sampled_from(([], ["has"])))
+def test_inv_14_validity_intervals_consistent_with_testing(seq, functional):
+    """I14 with plan 35 T8: a refuted hypothesis is contradicted and closed (valid_to set, never before valid_from)."""
+    with World(thought__functional=functional) as w:
+        run(w, seq, check_3, check_4, check_8, check_14, check_18)
+# --- end K5 ---
