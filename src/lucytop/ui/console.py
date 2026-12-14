@@ -25,6 +25,8 @@ CONFIRM_OPTION = "@lucy_confirm"   # set on this pane while a ⚠ shows: MCP ref
 CONFIRM_CAP = 200                  # characters of the question kept in it
 INPUT_OPTION = "@lucy_input"       # set on this pane to the input line's verb (set, find) while one is open: MCP never
                                    # types into or saves a value line (seam 5 I-1)
+OWNER_OPTION = "@lucy_owner_only"  # set on this pane while an owner-only row is selected (section.owner_only(key), the
+                                   # Self-modification row): MCP refuses keys.OWNER_ROW_REFUSED and dashboard_confirm
 MARK = "⚠ y/n? "                   # the footer's first characters while a ⚠ shows; the question is clipped after it
 YES_HINT = "  Y yes · any other key cancels"
 TYPED = ("set", "find")            # verbs that open the input line, prefilled from the section's initial(verb, key)
@@ -53,6 +55,8 @@ class Console:
         self._input = None
         self._mark(None)                                   # a stale mark from a console that died mid-question goes
         self._mark(None, INPUT_OPTION)
+        self._owner = False
+        self._mark(None, OWNER_OPTION)
         self.leaf = leaf            # the leaf pane (ui/leafpane.Leaf): follows the selected row's document; None in tests
         problems = []
         if sections is None:
@@ -75,6 +79,7 @@ class Console:
     def close(self):
         self._mark(None)
         self._mark(None, INPUT_OPTION)
+        self._mark(None, OWNER_OPTION)
         self.marks.shutdown(wait=False)   # the clear still runs
         self.pool.shutdown(wait=False, cancel_futures=True)
 
@@ -120,6 +125,17 @@ class Console:
         except RuntimeError:
             pass
 
+    def _sync_owner(self):
+        """Mark @lucy_owner_only while the selected row is owner-only (the section's owner_only(key)); no I/O here."""
+        try:
+            sec = self.sections.get(self.current)
+            owner = bool(sec is not None and getattr(sec, "owner_only", None) and sec.owner_only(self.selected()))
+        except Exception:
+            owner = True   # unknown: fail closed
+        if owner != self._owner:
+            self._owner = owner
+            self._mark("1" if owner else None, OWNER_OPTION)
+
     # ---- background work
     def submit(self, slot, fn, done):
         if slot in self.pending:
@@ -152,6 +168,7 @@ class Console:
             changed = True
         if self.current is not None and not self.held and self.clock() >= self.due.get(self.current, 0.0):
             changed |= self.load(self.current)
+        self._sync_owner()
         return changed
 
     def load(self, index):
@@ -248,6 +265,12 @@ class Console:
     # ---- keys
     def key(self, ch):
         """Handle one key; returns "back" for Esc/q with nothing to close, else None. Never does I/O."""
+        try:
+            return self._key(ch)
+        finally:
+            self._sync_owner()
+
+    def _key(self, ch):
         if ch is None:
             return None
         if self.confirm is not None:

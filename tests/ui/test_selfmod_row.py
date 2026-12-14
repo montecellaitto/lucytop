@@ -105,12 +105,64 @@ def test_selfmod_row_and_keys_confirm():
 DAY = 86400
 
 
-def test_voice_confirm_refuses_selfmod_questions(monkeypatch):
+QUESTION = "Self-modification: unfreeze it? Trials may promote changes again"
+
+
+def test_voice_never_reaches_unfreeze():
+    """Review I1: a voice never answers a self-modification ⚠ and never presses o on the Self-modification row.
+    dashboard_confirm reads @lucy_confirm FIRST (unreadable fails closed); a clipped footer or an earlier ⚠ row on screen
+    never hides the marked question; @lucy_owner_only (the console's selected owner-only row) refuses o and the confirm."""
+    from unittest import mock
     import lucytop.lucy.mcp as lucy_mcp
-    sent = []
-    monkeypatch.setattr(lucy_mcp, "_viewer", lambda key: "%1")
-    monkeypatch.setattr(lucy_mcp, "_marked", lambda pane: "Self-modification: unfreeze it?")
-    monkeypatch.setattr(lucy_mcp, "_confirming", lambda pane, settle=0: "Self-modification: unfreeze it?")
-    monkeypatch.setattr(lucy_mcp, "tmux", lambda *a: sent.append(a))
-    out = lucy_mcp.dashboard_confirm("console")
-    assert out.startswith("Error") and "commander" in out and sent == []
+    from tests.lucy.test_lucy_mcp import guard_tmux, sent_keys
+    clipped = "rows\n⚠ y/n? Self-modif…\n"                                       # a console under ~24 columns
+    earlier = "⚠ approve memory m1 (a model-worded ask)?\nrows\n⚠ y/n? Self-modification: unfreeze it?\n"
+    calls = []
+    for tmux in (guard_tmux(QUESTION, clipped, calls=calls), guard_tmux(QUESTION, earlier, calls=calls),
+                 guard_tmux("", clipped, owner="1", calls=calls),                    # mark lost, the row flag still holds
+                 guard_tmux("", earlier, calls=calls)):                              # the screen's own ⚠ line names it
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=tmux), mock.patch("time.sleep"):
+            out = lucy_mcp.dashboard_confirm("console")
+            assert out.startswith("Error") and "commander" in out, out
+    for tmux in (guard_tmux(QUESTION, clipped, fail=True, calls=calls), guard_tmux(QUESTION, clipped, owner_fail=True, calls=calls)):
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=tmux), mock.patch("time.sleep"):
+            out = lucy_mcp.dashboard_confirm("console")
+            assert out.startswith("Error") and "could not be read" in out, out    # fail closed
+    # o on the Self-modification row: refused (and unreadable: refused); Down before it is sent, o never
+    for keys in ("o", ["Down", "o"], "xo"):
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(owner="1", calls=calls)), mock.patch("time.sleep"):
+            out = lucy_mcp.dashboard_key("console", keys)
+            assert out.startswith("Error") and "commander" in out, (keys, out)
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(owner_fail=True, calls=calls)), mock.patch("time.sleep"):
+        assert "could not be read" in lucy_mcp.dashboard_key("console", "o")
+    assert [k for k in sent_keys(calls) if k in ("y", "Y", "o", "xo")] == []
+    # elsewhere o and an ordinary ⚠ still work for a voice
+    calls.clear()
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(calls=calls)), mock.patch("time.sleep"):
+        assert lucy_mcp.dashboard_key("console", "o").startswith("OK")
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux("⚠ stop process 12?", "⚠ y/n? stop process 12?\n")), \
+            mock.patch("time.sleep"):
+        assert lucy_mcp.dashboard_confirm("console").startswith("OK")
+    assert "toggle" in lucy_keys.OWNER_ROW_REFUSED and lucy_keys.lookup("control", "o") == "toggle"
+
+
+def test_console_marks_the_owner_only_row():
+    from tests.ui.test_console import Tmux, marks_done, settle
+    import lucytop.ui.console as console
+    s = knowledge.Knowledge()
+    assert s.owner_only("selfmod") and s.owner_only("selfmod:"+NAME) and s.owner_only("selfmod-cp:x")
+    assert not s.owner_only("mind") and not s.owner_only(None)
+    tmux = Tmux()
+    c = console.Console(clock=lambda: 0.0, tmux=tmux, sections=[s], pane="%9")
+    c.show(s.index)
+    settle(c)
+
+    def marks():
+        marks_done(c)
+        return [a for a in tmux.calls if a[:1] == ("set-option",) and console.OWNER_OPTION in a]
+    c.sel[s.index] = "selfmod"
+    c.tick()
+    assert marks()[-1] == ("set-option", "-p", "-t", "%9", console.OWNER_OPTION, "1")
+    c.sel[s.index] = next(k for k in c.rowkeys[s.index] if not s.owner_only(k))
+    c.tick()
+    assert marks()[-1] == ("set-option", "-pu", "-t", "%9", console.OWNER_OPTION)

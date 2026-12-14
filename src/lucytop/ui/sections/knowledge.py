@@ -112,6 +112,12 @@ class Knowledge(sources.Base):
                                                           " · c restores it", w-2)]))
         return out
 
+    @staticmethod
+    def owner_only(key):
+        """The Self-modification rows are the owner's: a voice never presses o (freeze/unfreeze) on them (console
+        marks @lucy_owner_only; MCP refuses keys.OWNER_ROW_REFUSED there)."""
+        return isinstance(key, str) and (key == SELFMOD or key.startswith((SM_NAME, SM_CP)))
+
     def selfmod_step(self, verb, key):
         got = (self.data or {}).get("selfmod")
         if not got or "error" in got:
