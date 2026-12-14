@@ -3,9 +3,11 @@ import json
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 import lucytop.core.config as lucy_config
 import lucytop.jobs.metrics as m
@@ -14,6 +16,36 @@ import lucytop.plane.store as store
 
 READ_EVERY = .5       # seconds between store reads
 RESPAWN_EVERY = 30    # seconds between collector start attempts
+
+
+class _Held:
+    """A pool thread's store connection, closed when the thread (and so this) goes."""
+    def __init__(self, file):
+        self.file, self.db = file, store.open_db(file)
+
+    def __del__(self):
+        db = getattr(self, "db", None)
+        if db is not None:
+            db.close()
+
+
+_local = threading.local()
+
+
+@contextmanager
+def _read_db():
+    """One store connection per pool thread for the 0.5 s reads (a fresh one re-walks the data folder checks, WAL and
+    schema each time); reopened if the data file moved (HOME, a corrupt store set aside) or an operation failed."""
+    file = store.path()
+    held = getattr(_local, "held", None)
+    if held is None or held.file != file or not file.exists():
+        held = _local.held = _Held(file)
+    try:
+        yield held.db
+    except BaseException:
+        _local.held = None
+        held.__del__()
+        raise
 
 
 def spawn_collector(scope="all"):
@@ -91,12 +123,12 @@ class StoreSamples:
             self.values[job], self.collected[job] = rows, collected_at
 
     def _want(self):
-        with store.connect() as db:
+        with _read_db() as db:
             store.want(db, self.reader, self.host, list(self._byname), lucy_config.get("collector.demand_ttl"))
 
     def _cycle(self, want, since=None):
         ttl = lucy_config.get("collector.demand_ttl")
-        with store.connect() as db:
+        with _read_db() as db:
             if want:
                 store.want(db, self.reader, self.host, list(self._byname), ttl)
             got = store.read(db, self.host, list(self._byname), since)
