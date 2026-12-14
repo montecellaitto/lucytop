@@ -1226,5 +1226,13 @@
   "tiles",
   "view",
   "zoom_lines"
+ ],
+ "lucy_console.py": [
+  "Console",
+  "OPTION",
+  "dispatch",
+  "question",
+  "text",
+  "view"
  ]
 }

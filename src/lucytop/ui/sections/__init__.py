@@ -1,5 +1,10 @@
 """Lucy Control's sections (design 28 §2.2), one module each, shown by the console (ui/console.py).
-Plan 36 Task 1 stubs only the protocol, so sections can be written against it; Task 3 adds the registry."""
+
+A section module either is the section (module-level name, index, load, lines, rows, act, doc) or exposes one as
+SECTION. REGISTRY is discovered from this package's modules, never listed by hand: discover() imports each module
+(names starting with _ are helpers), keeps one section per index 0-8 and reports what it could not use."""
+import importlib
+import pkgutil
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Protocol
@@ -15,13 +20,61 @@ class Section(Protocol):
         """Read the section's data on the view's pool (never on the tick)."""
 
     def lines(self, data, w: int, sel) -> list:
-        """The section body for width w, the row keyed sel selected."""
+        """The section body for width w, the row keyed sel selected: str, (text, style) or (text, [(piece, style)])."""
 
     def rows(self, data) -> list:
         """The selectable rows' keys (item ids), in display order: rows are bound by key, never by position."""
 
     def act(self, verb: str, key) -> "Confirm | Future | None":
-        """Do verb (core/keys.VERBS) on row key. A destructive verb (keys.DESTRUCTIVE) returns a Confirm (keys.guard)."""
+        """Do verb (core/keys.VERBS) on row key. A destructive verb (keys.DESTRUCTIVE) returns a Confirm (keys.guard);
+        the console asks its own ⚠ first (keys.dispatch), so act runs only after the owner's y."""
 
     def doc(self, key) -> Path:
         """The file the leaf pane shows for row key."""
+
+
+PARTS = ("name", "index", "load", "lines", "rows", "act", "doc")
+
+
+def _section(module):
+    got = getattr(module, "SECTION", None)
+    if got is None and all(hasattr(module, p) for p in PARTS):
+        got = module
+    return got
+
+
+def discover(package=__name__):
+    """(sections sorted by index, problems) from package's modules."""
+    found, problems = {}, []
+    pkg = importlib.import_module(package)
+    for info in sorted(pkgutil.iter_modules(pkg.__path__), key=lambda i: i.name):
+        if info.name.startswith("_"):
+            continue
+        try:
+            module = importlib.import_module(f"{package}.{info.name}")
+        except Exception as exc:
+            problems.append(f"section {info.name}: {type(exc).__name__}: {exc}")
+            continue
+        sec = _section(module)
+        if sec is None:
+            continue   # a helper module without a section
+        missing = [p for p in PARTS if not hasattr(sec, p)]
+        index = getattr(sec, "index", None)
+        if missing or not isinstance(index, int) or not 0 <= index <= 8:
+            problems.append(f"section {info.name}: " + (f"missing {', '.join(missing)}" if missing else f"index {index!r} is not 0-8"))
+        elif index in found:
+            problems.append(f"section {info.name}: index {index} is already {found[index].name}")
+        else:
+            found[index] = sec
+    return [found[i] for i in sorted(found)], problems
+
+
+def registry():
+    """The discovered sections (imported once per call; the console keeps its own copy)."""
+    return discover()[0]
+
+
+def __getattr__(name):
+    if name == "REGISTRY":   # lazy: discovering imports the section modules, which import this package
+        return registry()
+    raise AttributeError(name)

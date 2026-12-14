@@ -1,0 +1,190 @@
+"""Lucy Control console (plan 36 Task 3): sections by digit, F8 opening, rows bound by key, the shared ⚠ guard, goldens."""
+import curses
+import os
+import sys
+import threading
+from concurrent.futures import Future
+from pathlib import Path
+
+import pytest
+
+import lucytop.core.keys as keys
+import lucytop.ui.console as console
+import lucytop.ui.sections as sections
+from tests.ui.helpers import drive_view
+
+GOLDEN = Path(__file__).resolve().parents[1]/"fixtures"/"console"
+SIZES = {"full": (30, 120), "laptop": (24, 90), "narrow": (14, 48)}
+NAMES = ["Decisions", "Running", "Activity", "AI", "Models·GPU", "Context", "Knowledge", "Settings", "Plans"]
+
+
+class FakeSection:
+    def __init__(self, index, name, data=()):
+        self.index, self.name, self.data, self.acted, self.loads = index, name, list(data), [], 0
+        self.answer = None   # what act() returns
+    def load(self, pool):
+        self.loads += 1
+        return pool.submit(lambda: list(self.data))
+    def lines(self, data, w, sel):
+        return [f"{len(data)} rows"]+[(("▸ " if k == sel else "  ")+f"row {k}", "select" if k == sel else "norm") for k in data]
+    def rows(self, data):
+        return list(data)
+    def act(self, verb, key):
+        self.acted.append((verb, key))
+        return self.answer
+    def doc(self, key):
+        return Path("/dev/null")
+
+
+class Tmux:
+    """A tmux callable on the pool: answers show-options with the last section, records set-option."""
+    def __init__(self, last=""):
+        self.last, self.calls = last, []
+    def __call__(self, *args):
+        self.calls.append(args)
+        return self.last if args[0] == "show-options" else ""
+
+
+def make(decisions=(), last="", tmux=None):
+    secs = [FakeSection(i, n, decisions if i == 0 else ["a", "b", "c"]) for i, n in enumerate(NAMES)]
+    c = console.Console(clock=lambda: 0.0, tmux=tmux or Tmux(last), sections=secs)
+    return c, secs
+
+
+def settle(c, rounds=20):
+    """Tick until the console's background work (loads, tmux) has finished and been swapped in."""
+    from tests.ui.helpers import settled
+    c.tick()
+    for _ in range(rounds):
+        if not c.pending:
+            break
+        settled(c)
+        c.tick()
+
+
+def test_digits_switch_sections():
+    tmux = Tmux()
+    c, secs = make(["d1"], tmux=tmux)
+    settle(c)
+    c.key("3")
+    settle(c)
+    assert c.current == 3 and secs[3].loads == 1
+    assert ("set-option", "-t", "main", "@lucy_ctl_section", "3") in tmux.calls   # remembered for the next F8
+    assert "AI" in console.text(c, 24, 90)[0]
+    c2 = console.Console(clock=lambda: 0.0, tmux=Tmux(), sections=secs[:5])
+    c2.key("7")   # not registered: stays, says so
+    assert c2.current == 0 and "7" in c2.message[0]
+
+
+def test_f8_opens_decisions_when_nonempty():
+    c, _ = make(["d1", "d2"], last="5")
+    c.open_section()
+    settle(c)
+    assert c.current == 0
+    c, _ = make([], last="5")
+    c.open_section()
+    settle(c)
+    assert c.current == 5   # Decisions empty: the last section used (@lucy_ctl_section)
+    c, _ = make([], last="")
+    c.open_section()
+    settle(c)
+    assert c.current == 0   # nothing remembered: the first section
+
+
+def test_selection_bound_by_key_after_reload():
+    c, secs = make(["d1"])
+    c.key("2")
+    settle(c)
+    c.key(curses.KEY_DOWN)
+    assert c.selected() == "b"
+    secs[2].data = ["x", "b", "a", "c"]   # reordered and grown: the selection follows the key, not the position
+    c.reload()
+    settle(c)
+    assert c.selected() == "b"
+    secs[2].data = ["c", "x", "a"]        # b gone: the next surviving row after it in the old order (x b a c)
+    c.reload()
+    settle(c)
+    assert c.selected() == "a"
+    c.key(curses.KEY_UP)
+    assert c.selected() == "x"
+
+
+def test_confirm_guard_shared():
+    c, secs = make(["d1", "d2"])
+    settle(c)
+    c.key(curses.KEY_DOWN)
+    c.key("x")   # reject: destructive, so a ⚠ y/n before act runs
+    assert secs[0].acted == [] and isinstance(c.confirm, keys.Confirm)
+    bottom = console.text(c, 24, 90)[-1]
+    import lucytop.lucy.mcp as lucy_mcp
+    assert lucy_mcp.CONFIRMING.search(bottom)   # the MCP guard sees it and refuses y, clicks and Q
+    c.key("n")
+    assert secs[0].acted == [] and c.confirm is None
+    for verb_key in ("x", "a", "A", "g", "s", "u"):
+        c.key(verb_key)
+        assert secs[0].acted == [] and c.confirm is not None, verb_key
+        c.key("\x1b")
+    c.key("x")
+    c.key("y")
+    assert secs[0].acted == [("reject", "d2")]
+    # the section's own Confirm for a destructive verb is not asked twice: the owner already said y
+    ran = []
+    secs[0].answer = keys.Confirm("⚠ Reject #2?", lambda: ran.append(1))
+    c.key("x")
+    c.key("Y")
+    assert ran == [1]
+    # a non-destructive verb whose row confirms today (o on/off) still shows that Confirm and waits for y
+    secs[0].answer = keys.Confirm("⚠ Turn it off?", lambda: ran.append(2))
+    c.key("o")
+    assert ran == [1] and c.confirm is secs[0].answer
+    c.key("y")
+    assert ran == [1, 2]
+    # Home and Console share one guard: the same Confirm type and answer()
+    assert console.keys is keys
+
+
+def test_act_future_tracked_and_section_reloaded():
+    c, secs = make(["d1"])
+    settle(c)
+    before = secs[0].loads
+    done = Future()
+    secs[0].answer = done
+    c.key("e")   # edit: not destructive, runs at once and returns a Future
+    assert any(slot[0] == "work" for slot in c.pending)
+    done.set_result("saved")
+    settle(c)
+    assert c.message[0] == "saved" and secs[0].loads == before+1
+
+
+def test_registry_discovers_section_modules(tmp_path, monkeypatch):
+    pkg = tmp_path/"fake_sections"
+    pkg.mkdir()
+    (pkg/"__init__.py").write_text("")
+    (pkg/"alpha.py").write_text("name='Alpha'\nindex=1\n"+"".join(f"def {f}(*a): pass\n" for f in ("load", "lines", "rows", "act", "doc")))
+    (pkg/"beta.py").write_text("class B:\n    name='Beta'\n    index=0\n"+"".join(f"    def {f}(self,*a): pass\n" for f in ("load", "lines", "rows", "act", "doc"))+"SECTION=B()\n")
+    (pkg/"_helper.py").write_text("x=1\n")
+    (pkg/"broken.py").write_text("raise ImportError('nope')\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    found, problems = sections.discover("fake_sections")
+    assert [(s.index, s.name) for s in found] == [(0, "Beta"), (1, "Alpha")]
+    assert any("broken" in p for p in problems)
+    assert isinstance(sections.REGISTRY, list)   # the package's own sections (Set S modules), discovered lazily
+
+
+def test_view_loop_draws_and_keys():
+    c, secs = make(["d1"])
+    screen = drive_view(c, [None, "1", None, curses.KEY_DOWN, None], view=lambda s, r: console.view(s, r, c))
+    assert c.current == 1 and c.selected() == "b"
+    assert any("Running" in t for t in screen.text)
+
+
+@pytest.mark.parametrize("size", sorted(SIZES))
+def test_console_golden_sizes(size):
+    c, _ = make(["d1", "d2", "d3"])
+    settle(c)
+    got = "\n".join(console.text(c, *SIZES[size])).rstrip()+"\n"
+    path = GOLDEN/f"console_{size}.txt"
+    if os.environ.get("LUCYTOP_RECORD_GOLDEN"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(got)
+    assert got == path.read_text()
