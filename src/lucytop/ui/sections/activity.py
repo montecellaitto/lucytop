@@ -51,7 +51,7 @@ class Activity(sources.Base):
             first = items[0]
             when = time.strftime("%H:%M:%S", time.localtime(first["at"]))
             # B65: no raw session ids or hashes here (Enter shows the session whole); insider words in plain words
-            out.append(sources.pick(f"── {when}  {first['source']} · {len(items)} entr{'y' if len(items) == 1 else 'ies'}",
+            out.append(sources.pick(f"── {when}  {lucy_plain.words(first['source'])} · {len(items)} entr{'y' if len(items) == 1 else 'ies'}",
                                     key == sel, w, "head"))
             for line in lucy_journal.format_timeline(items, data["now"])[1:]:
                 out.append((lucy_layout.fit("    "+lucy_plain.words(lucy_store.mask_text(line)[0]), w), "norm"))

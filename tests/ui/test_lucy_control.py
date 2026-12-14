@@ -54,6 +54,8 @@ def test_settings_lines():
     restart = lucy_config.get("ui.settings.words")["after_restart"]   # B44: in words, not "[restart]"
     assert restart in ctl.settings_lines(entries, 200, "read_pane_lines")[0]
     assert restart not in ctl.settings_lines(entries, 200, "grid_min")[0]
+    narrow = ctl.settings_lines(entries, 42, "connections.yaml:", 0)[0]   # fw3b regression: a narrow selected row keeps its value
+    assert len(narrow) <= 42 and " = " in narrow and narrow.rstrip().endswith(restart)
     lucy_settings.set_value(FLOOR, 120)
     rows = ctl.settings_lines(lucy_settings.entries(), 200, "floor_seconds")
     assert len(rows) == 1 and "120" in rows[0] and "default 300" in rows[0]

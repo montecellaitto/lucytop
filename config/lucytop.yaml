@@ -305,8 +305,8 @@ ui:
     hint: "{title}: {open} or a click on its ▸ title opens it{also} · {inspect} inspects it · {ask} asks Lucy about it"   # the dim line over the footer naming what the selected tile does ({title}, the keys ui.keys binds to {open} {inspect} {ask}; {also} is hint_fkey when an F-key zooms the tile); plain text, never clickable
     hint_fkey: " · {fkey} zooms it from anywhere"
     hint_min_rows: 10         # the hint line shows only when Home is at least this many rows tall
-    guide: "First steps: ① Waiting for your yes: the search model download (about 90 MB, search by meaning) in F8 Lucy Control › Decisions. Running now without asking: setup reads this Mac (apps, manuals, settings, file names; macOS asks before your folders) so search works by words ② F1 keys ③ F10 Lucy's mind"   # the first-start strip under Home's header (B5; B56: what runs without consent and what waits), wrapped at words to guide_lines; its ✕ button (or h) hides it, remembered in <data folder>/ui_state.json
-    guide_lines: 4
+    guide: "First steps: ① Waiting for your yes in F8 Lucy Control › Decisions: the search model (about 90 MB, search by meaning). Already running, no yes needed: setup reads this Mac so search works by words ② F1 keys ③ F10 Lucy's mind"   # the first-start strip under Home's header (B5; B56: what runs without consent and what waits), wrapped at words to guide_lines; its ✕ button (or h) hides it, remembered in <data folder>/ui_state.json
+    guide_lines: 5
     guide_button: "✕ h hide"
     empty_logs: "No log lines yet · the collector publishes the system log here and Lucy's log summary follows"   # the Logs tile before the first line
     buttons: {open: Zoom, dashboard: Dashboard, monitor: Monitor, inspect: Inspect, tree: Tree, find: Find, ask: Ask Lucy, window: ⧉ Pop out, help: Help, quit: Quit…}   # B40: quit asks ⚠ then detaches. The footer's buttons, verb -> label, in order; each shows the key ui.keys binds to the verb (F1 for help) and a click on it presses that key
@@ -323,7 +323,7 @@ ui:
         install: "! upgrades from this checkout (⚠)"
         pause: "o pauses or resumes background AI work (same as F12)"
         "*": "Enter shows this process in the leaf · o turns it on or off where it can be · ! runs it where it can be (each asks ⚠)"
-      Activity: "Enter opens this episode in the leaf · everything shown is masked"
+      Activity: "Enter opens this session in the leaf · everything shown is masked"
       AI: "Enter shows this role's prompt or this profile's context preview · = on a profile row sets its model"
       Models·GPU: "! loads · s unloads the selected model · o starts or stops the selected server (each asks ⚠)"
       Context: "Enter shows the effective text · d the diff from the repo · v its versions · u restores one · e edits a copy"
@@ -367,10 +367,12 @@ ui:
     - ['\bjob:(\w+)', 'step \1']
     - ['checked against the sha256 pinned in config/lucytop\.yaml', "checked against a known fingerprint"]
     - ['\bsha256\b', "fingerprint"]
-    - ['\bMiniLM\b', "the search model"]
+    - ['(?<=\. )MiniLM(?: model)?\b', "The search model"]
+    - ['\b(?:the )?MiniLM(?: model)?\b', "the search model"]
     - ['\blibrarian\b', "file index helper"]
+    - ['\brecall search\b', "LucyTop search"]
     - ['\brecall\b', "search"]
-    - ['\btask runner\b', "LucyTop's background helper"]
+    - ['\b(?:[Tt]he )?task runner\b', "LucyTop's background helper"]
     - ['\bkeyword-only\b', "word-only"]
     - ['\bthe leaf\b', "the details pane"]
     - ['\bm:[0-9a-f]{6,}\b', "a memory"]

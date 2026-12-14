@@ -239,6 +239,8 @@ def settings_lines(entries,width,filter="",selected=0):
         else:
             value=" = "+(words["yours"].format(value=setting_value(e,e["yours"]),default=setting_value(e,e["default"]))
                          if e["yours"] is not None else words["default"].format(value=setting_value(e,e["default"])))
+            if i==selected and tail and width-len(tail)-len(value)-4<16:   # narrow: the short mark, so label and value show
+                tail="  "+words["after_restart"]
             head=setting_label(e,min(most,max(16,width-len(tail)-len(value)-4)))+value   # the value always shows
             head+="".join(f" · {part}" for part in (setting_range(e),e["path"]) if part)   # the key last: experts find it, / finds it
         out.append(lucy_layout.fit(mark+head,width-len(tail))+tail)
@@ -716,7 +718,8 @@ def decision_row(a,width,now,icons,soon,stale=None,new=False,selected=False):
     kind=f" {icons.get(a.kind,'?')} {a.kind:<9} "
     risk=max(len(r) for r in lucy_actions.RISKS)
     room=max(1,width-len(head)-len(mark)-len(kind)-risk-max(len(tail),TAIL)-4)   # risk words and tails line up
-    title=lucy_layout.fit(" ".join(str(a.title).split()),room).ljust(room)
+    import lucytop.ui.plain as lucy_plain   # B45: the list row in plain words too (Enter twice: the raw details)
+    title=lucy_layout.fit(lucy_plain.words(" ".join(str(a.title).split())),room).ljust(room)
     pieces=[(head,base),(mark,tone),(kind+title+"  ",base),(a.risk,RISK_STYLE.get(a.risk,base)),(" "*(risk-len(a.risk)+2),base),(tail,tail_tone)]
     return "".join(p for p,_ in pieces),pieces
 

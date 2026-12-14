@@ -1401,7 +1401,7 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
             else:
                 menu=[]
                 spans=draw_chips(at,height-1,[("A","hide idle" if show_all else "show all","a"),("R","refresh","r"),
-                                 ("Space","resume" if paused else "pause"," "),("E","expand","e"),
+                                 ("Space","resume" if paused else "hold"," "),("E","expand","e"),   # B39: Space holds (one meaning); F12 pauses
                                  ("Enter","details","\r"),("Esc","back","\x1b")],width-1,key_style,palette["gray"],0)
             screen.refresh()
             try:

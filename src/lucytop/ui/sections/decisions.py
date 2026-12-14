@@ -153,7 +153,7 @@ def summary(a, now=None):
            f"{label['what']} "+plain(" ".join(what) or record["title"]), "",
            f"{label['why']} "+(plain(" ".join(str(why).split())) if why else label["no_why"]), "",
            f"{label['risk']} {risk}", "",
-           f"{label['approve']} {_done_words(a)}", "",
+           f"{label['approve']} {plain(_done_words(a))}", "",
            f"{label['reject']} {_words('reject_does')}", "",
            label["from"].format(source=plain(a.source), left=control.age_text(left) if left > 0 else label["expired"]), "",
            label["keys"]]
