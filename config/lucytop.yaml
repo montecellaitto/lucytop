@@ -211,6 +211,8 @@ ui:
       - {name: docker, title: Docker, panels: [docker]}
       - {name: connections, title: Connections, source: connections}
       - {name: logs, title: Logs, source: logs}
+    stale_seconds: 120        # a tile whose oldest reading is older than this dims and its age reads "stale · 26m" (owner beta B30; a safety net: Home keeps its demand alive behind a zoom or modal view)
+    stale_word: stale
     help:                     # lines F1 adds on Home under the keys (wording from docs/guide)
       - "Click a tile's ▸ title (or double-click it) to zoom it; the wheel scrolls a tile with +N more; the buttons below press their keys."
       - "Processes: F3 → a row with a PID → t stop · k kill; or I (the Inspector) → a process → t stop · K kill. Each asks ⚠ first and re-checks the process live."

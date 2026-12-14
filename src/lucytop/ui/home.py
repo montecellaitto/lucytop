@@ -71,6 +71,37 @@ def age_text(seconds):
     return f"{seconds}s" if seconds < 60 else f"{seconds//60}m" if seconds < 3600 else f"{seconds//3600}h"
 
 
+def stale(seconds):
+    """True past ui.home.stale_seconds (owner beta B30): the tile dims and its age reads "stale · 26m"."""
+    try:
+        return seconds is not None and seconds > float(lucy_config.get("ui.home.stale_seconds"))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def age_mark(seconds):
+    return f"{lucy_config.get('ui.home.stale_word')} · {age_text(seconds)}" if stale(seconds) else age_text(seconds)
+
+
+def keep_demand(samples):
+    """While a modal view runs (Home's loop is not ticking), keep Home's demand alive from a daemon thread so the
+    collector keeps the tiles fresh (beta B30); set the returned Event to stop it."""
+    import threading
+    stop = threading.Event()
+    want = getattr(samples, "_want", None)
+    if want is None:
+        return stop
+    def run():
+        while not stop.is_set():
+            try:
+                want()
+            except Exception:
+                pass
+            stop.wait(max(1.0, float(lucy_config.get("collector.demand_ttl"))/2))
+    threading.Thread(target=run, name="lucytop-home-demand", daemon=True).start()
+    return stop
+
+
 def tile_age(spec, samples, logs=None):
     """The age of the tile's oldest reading (seconds), or None before the first one."""
     if spec["source"] == "logs":
@@ -490,7 +521,7 @@ class Home:
         state = "HELD" if self.held else "LIVE"
         if self.zoomed:
             spec = _spec(self.zoomed, self.specs)
-            head = f" ▾ {spec['title']} · {age_text(tile_age(spec, self.samples, self.logs))}{'  📌 pinned' if self.pinned else ''}"
+            head = f" ▾ {spec['title']} · {age_mark(tile_age(spec, self.samples, self.logs))}{'  📌 pinned' if self.pinned else ''}"
             hint = self.message or "Esc back  p pin  ↑↓ scroll  / find  F1 help"
         else:
             head, hint = f" Home  {state}", self.message or keys.notice() or ""
@@ -575,7 +606,7 @@ class Home:
         """One tile on one line: its title (▸: it opens; highlighted when selected) then its first card row,
         truncated per column (never a summary)."""
         focus = spec["name"] == self.focus
-        title = fit(f"▸ {spec['title']} {age_text(tile_age(spec, self.samples, self.logs))}", tw-1).ljust(tw-1)+" "
+        title = fit(f"▸ {spec['title']} {age_mark(tile_age(spec, self.samples, self.logs))}", tw-1).ljust(tw-1)+" "
         rest = max(0, w-tw)
         first = tile_rows(spec["name"], self.samples, rest, 1, self.logs, self.specs) if rest else []
         pieces = [(title, "title_on" if focus else "title")]+(first[0] if first else [(" "*rest, "norm")])
@@ -587,7 +618,8 @@ class Home:
         focus = spec["name"] == self.focus
         tl, tr, bl, br, side, bar = "┏┓┗┛┃━" if focus else "┌┐└┘│─"
         edge = "head" if focus else "grey"
-        age = f" {age_text(tile_age(spec, self.samples, self.logs))} "
+        seconds = tile_age(spec, self.samples, self.logs)
+        age, faded = f" {age_mark(seconds)} ", stale(seconds)
         title = fit(f"▸ {spec['title']}", max(0, w-6-len(age)))
         if w >= 6+len(age) and title:
             top = [(tl+bar+" ", edge), (title, "title_on" if focus else "title"),
@@ -599,6 +631,8 @@ class Home:
         rows = [top]
         for j in range(h-2):
             line = body[j] if j < len(body) else [(" "*inner, "norm")]
+            if faded:   # a stale tile dims (beta B30)
+                line = [(t, "dim") for t, _ in line]
             rows.append([(side+" ", edge), *line, (" "+side, edge)])
         rows.append([((bl+bar*max(0, w-2)+br)[:w], edge)])
         return rows
@@ -654,6 +688,7 @@ def view(screen, read_key, home=None):
             while home.modal:
                 job, home.modal, leave = home.modal, None, None
                 mark_modal(getattr(job, "label", None) or "a view")   # MCP refuses a voice's keys and clicks on Home meanwhile
+                demand = keep_demand(home.samples)   # the tiles stay fresh behind the modal (beta B30)
                 try:
                     job(screen, modal_keys(read_key))
                 except _Leave as got:
@@ -661,6 +696,7 @@ def view(screen, read_key, home=None):
                 except Exception as exc:
                     home.message = lucy_plain.say(exc, "home")
                 finally:
+                    demand.set()
                     if home.zoomed:
                         home.modal_done()
                     try:

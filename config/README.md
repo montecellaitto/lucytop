@@ -147,3 +147,6 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
   validation message); anything else shows `generic` (`$log` = the log's path) and its masked details are appended to
   `log` in the data folder (0600, trimmed under `log_kb`). Home's `?`, the console, Lucy Control and the services view
   use it; the Mind window is left to its own rework.
+- `ui.home.stale_seconds` (editable, live) and `ui.home.stale_word`: a Home tile whose oldest reading is older dims and
+  its age reads `stale · 26m`. Behind a zoom or any modal view Home keeps its demand alive from a daemon thread, so the
+  collector keeps the tiles fresh and a viewer collector never leaves while Home is open.
