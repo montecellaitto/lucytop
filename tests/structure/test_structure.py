@@ -191,6 +191,7 @@ def test_swift_sources_found_and_built_in_the_data_folder(monkeypatch):
     monkeypatch.setattr(conn.shutil, "which", lambda name, *a, **k: "/usr/bin/swiftc" if name == "swiftc" else None)
     monkeypatch.setattr(conn, "read", fake)
     monkeypatch.setattr(metrics, "command", fake)
+    monkeypatch.setattr(metrics, "compile_swift", fake)
     monkeypatch.setattr(metrics, "optional", lambda *a, **k: "")
     real_exists = Path.exists
     monkeypatch.setattr(Path, "exists", lambda p: False if p.name.startswith("lucy-sensors-") else real_exists(p))  # force a build
@@ -269,6 +270,7 @@ def test_app_inventory_makes_a_private_bin_folder(monkeypatch):
     def fake(*argv, **_):
         raise OSError("no swiftc in the guard")
     monkeypatch.setattr(metrics, "command", fake)
+    monkeypatch.setattr(metrics, "compile_swift", fake)
     monkeypatch.setattr(metrics, "optional", lambda *a, **k: "")
     saved = metrics.app_inventory.__dict__.pop("binary", None)
     try:

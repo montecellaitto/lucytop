@@ -414,6 +414,8 @@ class Collector:
                 stop.wait(.5)
         finally:
             done.set()
+            import lucytop.jobs.metrics as lucy_metrics
+            lucy_metrics.kill_compiles()   # Swift helper compiles in flight never outlive the collector (bounded)
             for child in children or ():
                 child.join(10)
             if logs is not None:

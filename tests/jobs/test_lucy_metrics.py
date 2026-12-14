@@ -134,3 +134,47 @@ def test_gpu_rows_unchanged_for_overview(tmp_path, monkeypatch):
     rows = m.gpu()
     assert rows[:3] == [("GPU", 37.0), ("Renderer", 30.0), ("Tiler", 12.0)]
     assert [r[0] for r in rows[3:]] == ["GPU memory in use", "GPU memory allocated", "Wired limit"]
+
+
+def test_swift_compile_runs_in_its_own_group_and_dies_with_the_collector(tmp_path):
+    """e2e: swift-frontend outlived `--collector off`. compile_swift starts its own process group; kill_compiles()
+    (the collector's stop) ends it and the children in it, bounded."""
+    import os as _os
+    import subprocess as _sp
+    import sys as _sys
+    import threading as _th
+    import time as _time
+    import lucytop.jobs.metrics as metrics
+    pidfile = tmp_path/"child.pid"
+    script = ("import subprocess,sys,time;c=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+              f"open({str(pidfile)!r},'w').write(str(c.pid));time.sleep(60)")
+    got = {}
+    worker = _th.Thread(target=lambda: got.setdefault("error", _catch(metrics.compile_swift, _sys.executable, "-c", script, timeout=30)))
+    worker.start()
+    deadline = _time.monotonic()+10
+    while not (pidfile.exists() and pidfile.read_text()) and _time.monotonic() < deadline:
+        _time.sleep(0.05)
+    child = int(pidfile.read_text())
+    leader = next(iter(metrics._compiles))
+    assert _os.getpgid(leader.pid) == leader.pid != _os.getpgid(0) and _os.getpgid(child) == leader.pid
+    began = _time.monotonic()
+    metrics.kill_compiles(wait=2)
+    worker.join(5)
+    assert not worker.is_alive() and _time.monotonic()-began < 5 and isinstance(got["error"], RuntimeError)
+    assert not metrics._compiles
+    for _ in range(50):
+        try:
+            _os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        _time.sleep(0.05)
+    else:
+        raise AssertionError("the compile's child outlived kill_compiles")
+
+
+def _catch(fn, *a, **k):
+    try:
+        fn(*a, **k)
+    except Exception as exc:
+        return exc
+    return None

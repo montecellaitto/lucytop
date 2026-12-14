@@ -270,7 +270,8 @@ def sensor_helper():
         elif target and shutil.which("swiftc"):
             try:
                 lucy_config.private_folder(cache)
-                read("swiftc","-module-cache-path",str(cache/"swift-modules"),str(source),"-o",str(target),timeout=90)
+                from lucytop.jobs.metrics import compile_swift
+                compile_swift("swiftc","-module-cache-path",str(cache/"swift-modules"),str(source),"-o",str(target),timeout=90)
                 sensor_helper.path=str(target)
             except (RuntimeError,OSError,subprocess.TimeoutExpired):
                 pass

@@ -227,6 +227,7 @@ collector:
   idle_ttls: 3                # a non-service collector leaves after this many demand_ttl with no live viewer demand
   lock_retry: 5               # seconds the login service waits between tries for a lock another collector holds
   call_timeout: 5             # seconds LucyTop allows each launchctl/systemctl call when it ensures the collector
+  compile_kill_wait: 2        # seconds a stopping collector waits for its Swift helper compiles (TERM) before KILL
   busy_timeout_ms: 2000
   event_bytes: 4096           # largest event payload kept in the events table
   viewers: store              # store | local  (local = old per-pane Samples, rollback switch)
