@@ -2508,6 +2508,7 @@
   "ODD",
   "PREFIX",
   "REV",
+  "UNKNOWN",
   "UNSAFE_CONFIG",
   "argv",
   "available",

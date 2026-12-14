@@ -500,18 +500,21 @@ def _committed(root, paths, *, author, message, undo):
 
 
 def _set_aside(root, parts):
-    """A new page whose commit failed: moved out to <data folder>/stacks-tmp/unsaved/ (kept, never deleted)."""
+    """A new page whose commit failed: moved out of the way, kept, never deleted: renamed into
+    <data folder>/stacks-tmp/unsaved/, or, across file systems, into the repo's own .git/lucytop-unsaved/ (the same
+    file system); refused when neither rename works."""
     src = root.joinpath(*parts)
     if not os.path.lexists(src):
         return
-    dest = lucy_config.private_folder(lucy_config.data_dir()/"stacks-tmp"/"unsaved")/f"{time.time_ns()}-{'-'.join(parts)}"
-    try:
-        os.replace(src, dest)
-    except OSError as exc:
-        if exc.errno != errno.EXDEV:
-            raise
-        dest.write_bytes(_read_bytes(src) or b"")
-        os.unlink(src)   # its bytes are kept in the data folder first
+    name = f"{time.time_ns()}-{'-'.join(parts)}"
+    for place in (lucy_config.data_dir()/"stacks-tmp"/"unsaved", root/".git"/"lucytop-unsaved"):
+        try:
+            os.rename(src, lucy_config.private_folder(place)/name)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+    raise Refused(f"{'/'.join(parts)} was written but not saved, and could not be set aside")
 
 
 def commit(root, paths, *, author, message):

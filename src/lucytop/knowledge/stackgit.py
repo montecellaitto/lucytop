@@ -51,9 +51,11 @@ ARGV = MappingProxyType({
     "diff": ("diff", "--no-ext-diff", "--no-textconv", "{rev}", "--", "{path}"),
     "checkout": ("checkout", "-q", "{rev}", "--", "{path}"),
     "cat-file": ("cat-file", "blob", "{rev}:{path}"),
+    "config": ("config", "--file", ".git/config", "--no-includes", "--name-only", "--list"),   # the repo's own names
 })
 ENV = ("PATH", "HOME", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_DIR", "GIT_WORK_TREE", "GIT_TERMINAL_PROMPT",
        "LC_ALL", "GIT_LITERAL_PATHSPECS")
+UNKNOWN = "unknown"   # commit()'s answer when the commit was made but its id could not be read
 REV = re.compile(r"[0-9a-f]{7,40}")
 ODD = ("*", "?", "[", "]", "\\", "\0", "\n", "\r")   # never in a path git sees (with GIT_LITERAL_PATHSPECS as well)
 # A repo config that sets one of these could run a program or read another file: the folder is never used then.
@@ -243,30 +245,16 @@ def _files(root):
     return out
 
 
-def _keys(text):
-    """The keys a git config file sets, lowercased as section.key (subsection names left out)."""
-    section, out = "", []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line[0] in "#;":
-            continue
-        if line.startswith("["):
-            section = re.split(r'[\s"\]]', line[1:], maxsplit=1)[0].lower()
-            continue
-        key = re.split(r"[\s=]", line, maxsplit=1)[0].lower()
-        out.append(f"{section}.{key}")
-    return out
-
-
 def _safe_config(dot):
+    """Refuse a repo whose own config sets an UNSAFE_CONFIG name, read by git itself (ARGV "config": that one file,
+    includes never followed), so every form git accepts is seen; a config git cannot read is refused too."""
     cfg = dot/"config"
     if os.path.islink(cfg):
         raise Refused(f"{cfg}: a symlink; this folder is not adopted")
-    try:
-        text = cfg.read_text(encoding="utf-8", errors="replace")
-    except FileNotFoundError:
+    if not os.path.lexists(cfg):
         return
-    bad = sorted({k for k in _keys(text) if UNSAFE_CONFIG.match(k)})
+    names = _run(dot.parent, "config").stdout.split()
+    bad = sorted({n.lower() for n in names if UNSAFE_CONFIG.match(n.lower())})
     if bad:
         raise Refused(f"{cfg} sets {', '.join(bad)}: this folder is not adopted")
 
@@ -320,7 +308,10 @@ def _commit(root, rels, who, message):
     if _run(root, "staged", ok=(0, 1), paths=rels).returncode == 0:
         return None   # nothing changed
     _run(root, "commit", who=who, message=subject(who, message), paths=rels)   # these paths only, never the whole index
-    return _run(root, "log", n="1", paths=[]).stdout.split("\x1f", 1)[0].strip()
+    try:   # saved: the commit's exit status alone decides; its id is read apart
+        return _run(root, "log", n="1", paths=[]).stdout.split("\x1f", 1)[0].strip() or UNKNOWN
+    except Refused:
+        return UNKNOWN
 
 
 def commit(root, paths, *, author, message):

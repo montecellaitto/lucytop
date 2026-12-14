@@ -1687,6 +1687,14 @@
     "cat-file",
     "blob",
     "{rev}:{path}"
+   ],
+   "config": [
+    "config",
+    "--file",
+    ".git/config",
+    "--no-includes",
+    "--name-only",
+    "--list"
    ]
   },
   "ENV": [

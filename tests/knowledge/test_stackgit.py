@@ -142,7 +142,23 @@ def _timeout_lock(root):
     assert _git(root, "log", "-1", "--format=%s") == "lucy: three\n"
 
 
-SCENARIOS = {"glob_pathspec": _glob_pathspec, "commit_fails_restored": _commit_fails, "timeout_clears_lock": _timeout_lock}
+def _log_fails(root):
+    """The commit was made but its id could not be read: saved (never undone), the id unknown."""
+    a, real = stacks.page_path("projects", "a"), stackgit._run
+    stacks.write(a, "one", {}, author="owner", why="one")
+
+    def failing(r, verb, **kw):
+        if verb == "log":
+            raise stacks.Refused("git log failed: test")
+        return real(r, verb, **kw)
+    with mock.patch.object(stackgit, "_run", failing):
+        stacks.write(a, "two", {}, author="lucy", why="two")
+        (root/"projects"/"b.md").write_text("b\n")
+        assert stackgit.commit(root, ["projects/b.md"], author="owner", message="b") == stackgit.UNKNOWN
+    assert stacks.read(a).body.strip() == "two" and _git(root, "log", "--format=%s").split("\n")[:2] == ["owner: b", "lucy: two"]
+
+
+SCENARIOS = {"log_fails_after_commit": _log_fails, "glob_pathspec": _glob_pathspec, "commit_fails_restored": _commit_fails, "timeout_clears_lock": _timeout_lock}
 
 
 @pytest.mark.real_tools("git")
@@ -200,6 +216,17 @@ def _gitfile(root):
     return root
 
 
+def _raw_config(text):
+    def make(root):
+        _marked(root)
+        _git(root, "init", "-q")
+        with open(root/".git"/"config", "a", encoding="utf-8") as f:
+            f.write(text)
+        _git(root, "config", "--file", ".git/config", "--no-includes", "--list")   # git itself accepts the form
+        return root
+    return make
+
+
 def _unsafe_config(key, value):
     def make(root):
         _marked(root)
@@ -211,6 +238,8 @@ def _unsafe_config(key, value):
 
 ADOPTION = {"gitfile": (_gitfile, False), "marked_with_filter": (_unsafe_config("filter.x.clean", "cat"), False),
             "marked_with_hookspath": (_unsafe_config("core.hooksPath", "/nowhere"), False),
+            "one_line_include": (_raw_config("[include] path = /nowhere/else\n"), False),
+            "one_line_filter": (_raw_config('[filter "a"] clean = cat\n'), False),
             "empty": (lambda root: root, True), "marked": (_marked, True), "target_exists_unmarked": (_target_exists, False),
             "foreign_repo": (_foreign_repo, False), "non_empty_unmarked": (_unmarked, False)}
 
