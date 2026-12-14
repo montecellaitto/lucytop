@@ -698,7 +698,6 @@
   "prompt_names",
   "read_text",
   "request_heal",
-  "request_line",
   "restart_target",
   "run_editor",
   "run_leaf",

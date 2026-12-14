@@ -33,8 +33,8 @@ Two windows: Home (all the panes below) and Lucy Control (F8). Window → pane �
 | settings | F8 | Settings (Lucy Control) | read_pane only; the commander drives it |
 | services | F8 | Services & Tasks (Lucy Control) | read_pane only |
 | prompts | F8 | Context & Prompts (Lucy Control) | read_pane only |
-| meta | F8 | Meta Prompter (Lucy Control) | read_pane only; "not open" until the pane exists |
-| CC | F8 | Lucy Claude · Control (F8) | right column of Lucy Control, its own conversation; if you are Lucy Claude (F4), it is the other Lucy: never send keys here (the commander's `n` in the Meta Prompter types into it) |
+| meta | F8 | Command & Decisions (Lucy Control; the old Meta Prompter, retitled) | read_pane only; "not open" until the pane exists |
+| CC | F8 | Lucy Claude · Control (F8) | right column of Lucy Control, its own conversation; if you are Lucy Claude (F4), it is the other Lucy: never send keys here (the commander's `?` in Command & Decisions types "about decision #<id>: " into it, without Enter) |
 
 Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives in the other pane.
 
@@ -72,10 +72,17 @@ Pressing 1-7 in the Dashboard (Home) or Rail selects that panel even if it lives
     Prompts are `config/prompts/*.md` (optional front matter `description`, `meta: true`); yours are `<data folder>/prompts/<name>.md`.
     `summary_spec` (after the prompts) is the state summary spec: base `config/summary_spec.yaml`, yours `<data folder>/knowledge/summary_spec.yaml`;
     a save goes through `lucy_summary.save_spec` (an unknown job or a core over budget is refused in red and nothing is saved); v/r use its `spec:summary` versions; r resets to the repo default.
-  - Meta Prompter (under Context & Prompts: Drafts, Meta prompts, Recent): Up/Down item · n ask Lucy Claude · Control (type the request, Enter sends, Esc cancels) ·
-    Enter view (a draft's diff, in leaf) · a apply · x reject (both ask `⚠ …?`) · e edit the draft or a meta prompt. n types only into the pane titled `Lucy Claude · Control`, only when it is alive,
-    started by its real launcher and not waiting on a question; otherwise "not open — reopening; press n again" (the request is kept) or "waiting for an answer". A draft whose target changed is refused at
-    apply: "Changed since this draft — ask Lucy again". A draft that brings in a secret is refused.
+  - Command & Decisions (under Context & Prompts; F8 opens on it while decisions are open): Open (every action waiting on the commander, newest first),
+    then Recent (the last closed ones). A row: state marker (● new, ✓ approved, ▸ running, ✓ done, ✗ rejected/failed, ⊘ stale/expired), kind icon
+    (✎ draft ⚙ tool ⬇ model ▶ command ↺ rollback ★ shortcut ◆ optimizer; letters with `ui.ascii_icons`), title, risk word (safe green, spends
+    yellow, deletes red), age or `◷` time left. Up/Down item · Enter detail in leaf (a draft's diff; a tool request's payload and its run's
+    last output) · a approve · x reject (both ask `⚠ …?` repeating the exact action; through actions.decide, door control) · e edit a draft ·
+    ? (or n, for one release) types "about decision #<id>: " into Lucy Claude · Control without Enter, only into the titled, live Claude pane.
+    A stale draft (its target changed) can't be approved: "Changed since this draft — ask Lucy again".
+  - Services & Tasks, Running rows: Task runner (alive, heartbeat age; `o` turns tasks.enabled on/off, asks; the collector applies it on restart),
+    one row per task (trigger, last run and outcome, model calls today/budget; `g` runs it now, `o` turns it on/off, asks), Pause (who and since
+    when; `o` toggles at once, like F12). The AI row: Enter opens the AI view (profiles with provider/model, fallbacks, ready or the first problem;
+    providers available or why, 24 h usage; the newest LLM calls): Up/Down profile · Enter its context preview in leaf · = its model · q back.
 - Clicks: a panel title zooms it; a row selects or opens it; [x] labels are buttons. Wheel scrolls
   the region under the target.
 
@@ -173,17 +180,17 @@ start and on every resize, so this should be rare.
 2. Follow the meta prompting method: intent, current text, least change, keep safety text and placeholders,
    what to watch. drafts() first to avoid a duplicate.
 3. propose(kind, target, text, why) with a one-line why; tell the commander the draft id and that it waits in
-   the Meta Prompter. setting() only when the commander says "apply it now".
+   Command & Decisions. setting() only when the commander says "apply it now".
 
 ### Tune a prompt with Lucy
-1. F8, then `n` in the Meta Prompter, type what should change ("make Lazy's answers shorter"), Enter. Lucy Claude · Control reads the prompt's effective text with current("prompt", name) (your override wins) and drafts it with propose(). If it says "Claude Code is not running in Lucy Claude · Control", start Claude there; if "may have been typed into …", check that pane before pressing `n` again.
-2. A draft row appears (the pane refreshes every `ui.control.refresh_seconds`). Enter shows its diff in leaf; check the placeholders and safety text stayed.
+1. F8, then tell Lucy Claude · Control (right column) what should change ("make Lazy's answers shorter"). It reads the prompt's effective text with current("prompt", name) (your override wins) and drafts it with propose(). To ask about an existing draft, `?` on its row in Command & Decisions types "about decision #<id>: " there; finish the question and press Enter.
+2. A ✎ draft row appears in Command & Decisions (from the event bus). Enter shows its diff in leaf; check the placeholders and safety text stayed.
 3. `a`, then Y to apply (or `x` to reject, `e` to adjust the draft first). Watch the effect; Context & Prompts `v` then `r` restores an earlier version.
 
 ### Review and apply a draft
-1. Meta Prompter: Up/Down to the draft, Enter (diff in leaf, `q` returns); a "changed" tag means the target moved.
-2. `a` and Y applies through lucy_settings (versioned); `x` and Y rejects. "Changed since this draft — ask Lucy again": press `n` and ask again.
-3. Applied and rejected drafts show under Recent; settings undo with `u`, prompts with `v`/`r`.
+1. Command & Decisions: Up/Down to the draft, Enter (diff in leaf, `q` returns); `⊘ stale` means the target moved.
+2. `a` and Y applies through lucy_settings (versioned); `x` and Y rejects. "Changed since this draft — ask Lucy again": `?` and ask again.
+3. Decided rows show under Recent; settings undo with `u`, prompts with `v`/`r`.
 
 ### Run a scratch copy of LucyTop (testing)
 Set `LUCYTOP_SOCKET=<name>`, a scratch `HOME` and a `PATH` without `claude`/`codex`/`gemini`, and

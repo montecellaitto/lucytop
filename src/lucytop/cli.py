@@ -382,6 +382,7 @@ LOGS_TITLE = "Logs     F7"
 RAIL_TITLE = "Rail     F6"
 # Titles of older layouts that are only renamed: restore_main retitles them in place, nothing restarts for it.
 RENAMED = {"Home":("LucyTop     F2",),"Logs":("System Logs     F7",),"Rail":("System   F6",)}
+CONTROL_RENAMED = {"meta":("Meta Prompter",)}   # the same for Lucy Control's panes (control_page)
 # Scripts that moved into src/lucytop (Task 14); their old paths stay as shims until Stage 3 (tests/structure/shims.yaml).
 # A pane whose start command still names one gets the new path when it is respawned, never restarted for it.
 MOVED = {"lucy_panes.py":"src/lucytop/lucy/panes.py","lucy_mcp.py":"src/lucytop/lucy/mcp.py",
@@ -438,9 +439,20 @@ def control_command(kind):
 
 
 def control_action():
-    """Plain tmux, never a synchronous Python start: select Control if it exists, else heal it in the background."""
+    """Plain tmux, never a synchronous Python start: select Control if it exists, else heal it in the background. With
+    decisions open (the status mark @lucy_decisions is set) Command & Decisions gets the focus (run-shell -C runs a tmux
+    command, its target expanded from @lucy_ctl_meta)."""
     heal=shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--control","--select"])])
-    return shlex.join(["if-shell","-F","#{N/w:Control}","select-window -t main:Control",heal])
+    decisions=shlex.join(["if-shell","-F","#{@lucy_decisions}",'run-shell -C "select-pane -t #{@lucy_ctl_meta}"'])
+    return shlex.join(["if-shell","-F","#{N/w:Control}",f"select-window -t main:Control ; {decisions}",heal])
+
+
+def select_control():
+    """--control --select: the window, then Command & Decisions when decisions are open (as F8 does)."""
+    main_call("select-window","-t","main:Control")
+    pane=main_call("show-options","-qv","-t","main","@lucy_ctl_meta").strip()
+    if main_call("show-options","-gqv","@lucy_decisions").strip() and pane.startswith("%"):
+        main_call("select-pane","-t",pane)
 
 
 def bind_control():
@@ -477,9 +489,10 @@ def control_back():
 
 
 def control_page():
-    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (middle top), Meta Prompter
-    (middle bottom, ui.control.meta_share of that column), Lucy Claude (Control) (right column, ui.control.claude_share
-    wide). Existing panes are kept (found by title); a missing Lucy Claude column and/or Meta Prompter is added alone,
+    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (middle top), Command &
+    Decisions (middle bottom, ui.control.meta_share of that column), Lucy Claude (Control) (right column, ui.control.claude_share
+    wide). Existing panes are kept (found by title; a title in CONTROL_RENAMED is retitled in place, never restarted); a
+    missing Lucy Claude column and/or Command & Decisions is added alone,
     a missing Settings, Services or Context & Prompts rebuilds the window.
     Serialized by a lock in the data folder, so F8 presses, start_control and a second client never make two windows."""
     import fcntl
@@ -515,8 +528,10 @@ def _control_page():
         fields=line.split(" ",2)
         if len(fields)==3 and fields[0].startswith("%"):
             for kind,title in control_titles().items():
-                if fields[2]==title:
+                if fields[2]==title or fields[2] in CONTROL_RENAMED.get(kind,()):
                     found[kind]=(fields[0],fields[1])
+                    if fields[2]!=title:
+                        main_call("set-option","-p","-t",fields[0],"@lucy_title",title)
     def share(key,low,high,default):
         try:
             return max(low,min(high,round(float(lucy_config.get(key))*100)))
@@ -541,7 +556,7 @@ def _control_page():
             # Only the column is missing (e.g. an older three-pane window): add it across the full height, keep the rest.
             mark("claude",claude_column(found["settings"][0],"-f"))
         if "meta" not in found:
-            # Meta Prompter is missing (e.g. a window from before it): split it under Context & Prompts, keep the rest.
+            # Command & Decisions is missing (e.g. a window from before it): split it under Context & Prompts, keep the rest.
             mark("meta",meta_pane(found["prompts"][0]))
         return
     if window:
@@ -1430,7 +1445,7 @@ def cli_main():
         ensure_tmux_path()
         control_page()
         if args.select:
-            main_call("select-window","-t","main:Control")
+            select_control()
         raise SystemExit
     if args.control_pane:
         import lucytop.ui.control as lucy_control

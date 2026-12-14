@@ -1,4 +1,5 @@
-"""Lucy Control window panes (F8): Settings, Services & Tasks, Context & Prompts, Meta Prompter.
+"""Lucy Control window panes (F8): Settings, Services & Tasks (with the Running rows and the AI view), Context & Prompts,
+Command & Decisions (the interim Decisions list: every action waiting on the owner).
 Render functions are pure (lines in, lines out). Every store, service, launchctl and settings call runs on a small
 pool, one pending job per kind, and its result is swapped in by tick() on the next loop: the curses thread never waits.
 Edits write only through lucy_settings (personal overrides in the data folder), never to the repo's config/."""
@@ -6,6 +7,7 @@ import curses
 import difflib
 import fnmatch
 import json
+import locale
 import os
 import re
 import shlex
@@ -27,35 +29,45 @@ import lucytop.core.install as lucy_install
 import lucytop.lucy.drafts as lucy_drafts
 import lucytop.core.text as lucy_layout
 import lucytop.lucy.panes as lucy_panes
+import lucytop.plane.actions as lucy_actions
+import lucytop.plane.pause as lucy_pause
 import lucytop.core.secrets as lucy_secrets
 import lucytop.plane.service as lucy_service
 import lucytop.lucy.settings as lucy_settings
 import lucytop.plane.store as lucy_store
 import lucytop.plane.summary as lucy_summary
 
-TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","meta":"Meta Prompter"}
+TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","meta":"Command & Decisions"}
 HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit · r reset · u undo · / filter · Esc clear · F files · q back",
        "files":"↑↓ file · Enter view · e edit the whole file · F keys · q back",
-       "services":"↑↓ row · o on/off (Collector, Claude Code access, Journal) · Enter view Journal / Event bus · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
+       "services":"↑↓ row · o on/off (Collector, Claude Code access, Journal, Task runner, a task, Pause) · g run task now · Enter view Journal / Event bus / AI · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
+       "ai":"↑↓ profile · Enter context preview · = model · q back",
        "prompts":"↑↓ prompt or spec · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
        "versions":"↑↓ version · Enter view · r restore · q back",
-       "meta":"↑↓ item · n ask Lucy · Enter view in leaf · a apply · x reject · e edit draft · q back"}
+       "meta":"↑↓ item · Enter detail in leaf · a approve · x reject · e edit draft · ? ask Lucy · q back"}
 NO_LEAF={"settings":"↑↓ move · Enter/= quick edit · e edit file ($EDITOR) · r reset · u undo · / filter · Esc clear · F files · q back",
          "files":"↑↓ file · e edit the whole file ($EDITOR) · F keys · q back",
          "prompts":"↑↓ prompt or spec · 1 effective 2 base 3 yours 4 diff · e edit ($EDITOR) · r reset · v versions · q back",
          "versions":"↑↓ version · Enter/r restore · q back",
-         "meta":"↑↓ item · n ask Lucy · Enter view ($EDITOR) · a apply · x reject · e edit draft ($EDITOR) · q back"}
-NOT_OPEN=f"{lucy_panes.CONTROL_NAME} is not open — reopening; press n again"
+         "ai":"↑↓ profile · Enter context preview ($EDITOR) · = model · q back",
+         "meta":"↑↓ item · Enter detail ($EDITOR) · a approve · x reject · e edit draft ($EDITOR) · ? ask Lucy · q back"}
+NOT_OPEN=f"{lucy_panes.CONTROL_NAME} is not open — reopening; press ? again"
 NO_CLAUDE=f"Claude Code is not running in {lucy_panes.CONTROL_NAME}"
-MAYBE_TYPED=f"may have been typed into {lucy_panes.CONTROL_NAME} — check there before pressing n again"
+MAYBE_TYPED=f"may have been typed into {lucy_panes.CONTROL_NAME} — check there before pressing ? again"
 WAITING=f"{lucy_panes.CONTROL_NAME} is waiting for an answer — answer it there first"
-TYPED=f"typed into {lucy_panes.CONTROL_NAME}; Enter not sent — press Enter there"
+TYPED=f"typed into {lucy_panes.CONTROL_NAME} (no Enter): finish the question there"
 # Claude Code showing a question or permission dialog: typed text and Enter could answer it.
 QUESTION=re.compile(r"Do you want to|❯\s*\d+\.")
 QUESTION_LINES=15   # last non-blank lines of the Lucy Claude · Control pane checked for one
-RECENT=10   # applied or rejected drafts listed under Recent
+RECENT=10   # closed decisions listed under Recent
+CLOSED=tuple(s for s in lucy_actions.STATES if s not in lucy_actions.OPEN)
+STATE_MARK={"approved":("✓","green"),"running":("▸","green"),"done":("✓","green"),"rejected":("✗","red"),"failed":("✗","red"),
+            "expired":("⊘","grey"),"stale":("⊘","grey"),"unknown":("?","grey")}
+RISK_STYLE={"safe":"green","spends":"yellow","deletes":"red"}
+AI_CALLS=12   # recent llm_calls rows the AI view lists
+TAIL=11       # the width a decision row keeps for its age, ◷ time left or "<state> <age>"
 UNSEEN=object()   # no event id read yet
-MANAGED=("collector","summary","store","access","journal","bus","install")   # the Services & Tasks rows ↑↓ selects (o acts on collector, access and journal, u on install, Enter views journal and bus)
+MANAGED=("collector","summary","store","access","journal","bus","install")   # the Services & Tasks rows ↑↓ selects (o acts on collector, access and journal, u on install, Enter views journal and bus); Control.managed() adds the Running rows (runner, one per task, pause) and AI
 BUS_VIEW=200   # events the Event bus row's Enter shows in leaf
 EDITORS=("nano","vim","code","subl","emacs")   # what leaf --editor accepts
 KEPT="unsaved copy kept in"                   # in run_leaf's message whenever the working copy must stay
@@ -309,6 +321,83 @@ def bus_line(extra,width,now=None):
     return lucy_layout.fit(f"Event bus  {text}",width)
 
 
+def running_lines(extra,width,now=None):
+    """[(row key, line)]: the Task runner (alive, heartbeat age, tasks.enabled), one row per task (trigger, last run and
+    its outcome, model calls today against its budget, on/off), then Pause (who paused, since when)."""
+    got=extra.get("running")
+    if got is None or "error" in got:
+        why="checking…" if got is None else f"unavailable: {got['error']}"
+        return [("runner",lucy_layout.fit(f"Task runner  {why}",width)),("pause",lucy_layout.fit(f"Pause      {why}",width))]
+    now=time.time() if now is None else now
+    beat=got.get("beat")
+    alive=beat is not None and now-beat<=got["alive"]
+    out=[("runner",("Task runner  "+("running" if alive else "not running")+" · "
+                    +("no heartbeat" if beat is None else f"heartbeat {age_text(now-beat)} ago")+" · "+("on" if got["enabled"] else "off")))]
+    for t in got["tasks"]:
+        last=t["last"]
+        when="last never" if last is None else f"last {age_text(now-(last['ended'] or last['created']))} ago {last['state']}"
+        body=f"invalid: {t['problem']}" if t["problem"] else f"{t['trigger']:<18} {when}  today {t['calls']}/{t['cap']} calls"
+        out.append((f"task:{t['name']}",f"  {t['name']:<14} {body}  "+("on" if t["enabled"] else "off")))
+    st=got.get("paused")
+    if st:
+        since=time.strftime("%H:%M:%S",time.localtime(st["at"])) if st.get("at") else "?"
+        pause=f"⏸ PAUSED since {since} by {st['by']} · o resumes"
+    else:
+        pause="running · o pauses background work (F12)"
+    out.append(("pause",f"Pause      {pause}"))
+    return [(key,lucy_layout.fit(line,width)) for key,line in out]
+
+
+def ai_line(extra,width):
+    """The AI row: how many profiles are ready and how many providers answer; Enter opens the AI view."""
+    got=extra.get("ai")
+    if got is None:
+        text="checking…"
+    elif "error" in got:
+        text=f"unavailable: {got['error']}"
+    else:
+        ready=sum(p["problems"]==[] for p in got["profiles"])
+        up=sum(bool(p.get("ok")) for p in got["providers"])
+        text=f"{len(got['profiles'])} profiles · {ready} ready · providers {up}/{len(got['providers'])} available · Enter opens"
+    return lucy_layout.fit(f"AI         {text}",width)
+
+
+def ai_lines(got,width,selected=0,now=None):
+    """The AI view: Profiles (provider/model, fallbacks, ready or the first problem), Providers (available or why, billing,
+    24 h usage), Recent calls (llm_calls). [(text, style, profile index or None)]."""
+    if got is None:
+        return [("loading…","dim",None)]
+    if "error" in got:
+        return [(lucy_layout.fit(f"unavailable: {got['error']}",width),"bad",None)]
+    now=time.time() if now is None else now
+    out=[("Profiles","head",None)]
+    for i,p in enumerate(got["profiles"]):
+        route=f"{p['provider']}/{p['model'] or 'default'}"
+        backs=", ".join(str(f.get("provider") if isinstance(f,dict) else f) for f in p["fallbacks"]) or "-"
+        state="checking…" if p["problems"] is None else "ready" if not p["problems"] else p["problems"][0]
+        text=f"{'▶ ' if i==selected else '  '}{p['name']:<14} {p['role'] or '-':<9} {route:<22} fallbacks {backs}  {state}"
+        out.append((lucy_layout.fit(text,width),"select" if i==selected else "bad" if p["problems"] else "norm",i))
+    out.append(("Providers","head",None))
+    for v in got["providers"]:
+        if v.get("checking"):
+            state="still checking…"
+        else:
+            state=("available" if v["ok"] else f"unavailable — {v['why']}")+f" · {v['billing']}"
+            use=v.get("usage")
+            if use:
+                state+=f" · 24h {use['calls']} calls, {use['ok']} ok, {use['failed']} failed, avg {use['ms']:.0f}ms"
+        out.append((lucy_layout.fit(f"  {v['id']:<10} {state}",width),"norm",None))
+    out.append(("Recent calls","head",None))
+    for r in got["calls"]:
+        when=datetime.fromtimestamp(r["at"]).strftime("%H:%M:%S")
+        text=(f"  {when}  {r['role'] or '-':<9} {r['provider']}/{r['model'] or 'default'}  {(r['ms'] or 0)/1000:.1f}s  {r['outcome']}  "
+              f"{size_text(r['in_bytes'] or 0)}→{size_text(r['out_bytes'] or 0)}")
+        out.append((lucy_layout.fit(text,width),"bad" if r["outcome"]!="ok" else "norm",None))
+    if not got["calls"]:
+        out.append(("  (no calls yet)","dim",None))
+    return out
+
+
 def prompt_lines(name,layers,mode,width):
     """The prompt text in one layer, or a unified diff of base against yours."""
     yours,base=layers.get("yours"),layers.get("base","")
@@ -344,50 +433,75 @@ def version_lines(versions,width,selected=0):
     return out
 
 
+def icon_set():
+    """The action kind icons: ui.icons, or ui.icons_ascii when ui.ascii_icons is chosen or the terminal's encoding
+    cannot draw them (not UTF-8)."""
+    plain=bool(lucy_config.get("ui.ascii_icons"))
+    if not plain:
+        plain="utf8" not in (locale.getpreferredencoding(False) or "").lower().replace("-","")
+    return lucy_config.get("ui.icons_ascii" if plain else "ui.icons") or {}
+
+
 def meta_items(data):
-    """What ↑↓ moves over in the Meta Prompter: ("draft", Draft, changed), ("meta", prompt name), ("recent", status, Draft, decided at)."""
+    """What ↑↓ moves over in Command & Decisions: ("open", Action) newest first, then ("recent", Action)."""
     data=data or {}
-    return ([("draft",d,changed) for d,changed in data.get("drafts",())]+[("meta",name) for name in data.get("metas",())]
-            +[("recent",status,d,when) for status,d,when in data.get("recent",())])
+    return [("open",a) for a in data.get("open",())]+[("recent",a) for a in data.get("recent",())]
 
 
-def meta_lines(data,width,selected=0,now=None):
-    """[(text, style, item index or None)]: Drafts (kind, target, why, age; changed when the target moved),
-    Meta prompts (front matter meta: true), Recent (the last applied or rejected)."""
+def decision_row(a,width,now,icons,soon,stale=None,new=False,selected=False):
+    """(text, segments) of one action: <state marker> <icon> <kind>  <title>  <risk word>  <age / ◷ expiry>. The marker
+    and the risk word carry the colour; a closed (or stale, or expired) row names its state beside its age."""
+    state=None
+    if stale or a.state=="stale":
+        (mark,tone),state=STATE_MARK["stale"],"stale"
+    elif a.state=="proposed" and now>a.expires:
+        (mark,tone),state=STATE_MARK["expired"],"expired"
+    elif a.state=="proposed":
+        mark,tone=("●","new") if new else (" ","norm")
+    else:
+        (mark,tone),state=STATE_MARK.get(a.state,("?","grey")),a.state
+    if state:
+        tail,tail_tone=f"{state} {age_text(now-(a.decided_at or a.created))}",tone
+    elif a.expires-now<=soon:
+        tail,tail_tone=f"◷ {age_text(a.expires-now)}","yellow"
+    else:
+        tail,tail_tone=age_text(now-a.created),"dim"
+    base="select" if selected else "norm"
+    head=("▶ " if selected else "  ")
+    kind=f" {icons.get(a.kind,'?')} {a.kind:<9} "
+    risk=max(len(r) for r in lucy_actions.RISKS)
+    room=max(1,width-len(head)-len(mark)-len(kind)-risk-max(len(tail),TAIL)-4)   # risk words and tails line up
+    title=lucy_layout.fit(" ".join(str(a.title).split()),room).ljust(room)
+    pieces=[(head,base),(mark,tone),(kind+title+"  ",base),(a.risk,RISK_STYLE.get(a.risk,base)),(" "*(risk-len(a.risk)+2),base),(tail,tail_tone)]
+    return "".join(p for p,_ in pieces),pieces
+
+
+def meta_lines(data,width,selected=0,now=None,looked=(),icons=None,soon=None):
+    """[(text, style or segments, item index or None)]: Open (newest first, a row not yet looked at marked new), then
+    Recent (the last closed ones)."""
     now=time.time() if now is None else now
+    icons=icon_set() if icons is None else icons
+    soon=float(lucy_config.get("actions.soon_seconds")) if soon is None else soon
+    stale=(data or {}).get("stale") or {}
+    out=[("Open","head",None)]
     items=meta_items(data)
-    def row(i,text,tail=""):
-        return (lucy_layout.fit(("▶ " if i==selected else "  ")+text,width-len(tail))+tail,"select" if i==selected else "norm",i)
-    out=[("Drafts","head",None)]
-    groups={"draft":[],"meta":[],"recent":[]}
-    for i,item in enumerate(items):
-        groups[item[0]].append((i,item))
-    for i,(_,d,changed) in groups["draft"]:
-        out.append(row(i,f"{d.kind:<7} {d.target}  {d.why}",f"  {age_text(now-d.created)}"+("  changed" if changed else "")))
-    if not groups["draft"]:
-        out.append(("  (no drafts; n asks Lucy for one)","dim",None))
-    out.append(("Meta prompts","head",None))
-    out.extend(row(i,name) for i,(_,name) in groups["meta"])
-    if not groups["meta"]:
-        out.append(("  (none)","dim",None))
-    out.append(("Recent","head",None))
-    for i,(_,status,d,when) in groups["recent"]:
-        out.append(row(i,f"{status:<8} {d.kind} {d.target}  {d.why}",f"  {age_text(now-when)}"))
-    if not groups["recent"]:
-        out.append(("  (none yet)","dim",None))
+    for i,(group,a) in enumerate(items):
+        if group=="recent" and (i==0 or items[i-1][0]=="open"):
+            if not any(g=="open" for g,_ in items):
+                out.append(("  (nothing waiting on you)","dim",None))
+            out.append(("Recent","head",None))
+        text,pieces=decision_row(a,width,now,icons,soon,stale.get(a.id),a.state=="proposed" and a.id not in looked,i==selected)
+        out.append((text,pieces,i))
+    if not any(g=="open" for g,_ in items) and not any(g=="recent" for g,_ in items):
+        out.append(("  (nothing waiting on you)","dim",None))
+    if not any(g=="recent" for g,_ in items):
+        out+=[("Recent","head",None),("  (none yet)","dim",None)]
     return out
 
 
 def item_key(item):
-    """A Meta Prompter item's identity across reloads: a draft by its id, a prompt by its name."""
-    if item is None:
-        return None
-    return (item[0],item[1]) if item[0]=="meta" else (item[0],(item[2] if item[0]=="recent" else item[1]).id)
-
-
-def request_line(text):
-    """The one-line request, with newlines and control characters gone (it is typed into a terminal)."""
-    return " ".join("".join(ch if ch.isprintable() else " " for ch in str(text)).split())
+    """A decision's identity across reloads: its action id."""
+    return None if item is None else item[1].id
 
 
 def run_editor(path):
@@ -605,7 +719,7 @@ class Control:
         self.confirm=None       # (text, action)
         self.external=None
         self.sel=self.offset=self.scroll=0
-        self.rowmap=[]          # Meta Prompter: item index per body row (None for a group heading)
+        self.rowmap=[]          # Command & Decisions: item index per body row (None for a group heading)
         self.top,self.rows=1,1
         self.working=""
         self.dirty=True
@@ -622,13 +736,16 @@ class Control:
         self.pmode="effective"
         self.versions=None
         self.vsel=0
-        self.data=None          # Meta Prompter: {"drafts", "metas", "recent", "event"}
-        self.seen=UNSEEN        # Meta Prompter, Context & Prompts: newest draft/settings event id shown (None: no events)
-        self.request=None       # Meta Prompter: a request not yet typed into Lucy Claude · Control, kept for retry
+        self.data=None          # Command & Decisions: {"open", "recent", "stale", "event"} (load_meta)
+        self.seen=UNSEEN        # Command & Decisions, Context & Prompts: newest change event id shown (None: no events)
+        self.looked=set()       # Command & Decisions: action ids the cursor has rested on (no longer marked new)
+        self.redraw_due=0.0     # Command & Decisions: ages and ◷ expiries are redrawn every refresh_seconds
+        self.aiview=False       # Services & Tasks: the AI view (Enter on the AI row) is open
+        self.ai_due=0.0         # when the AI view reads its data again
         self.extra={}           # Services & Tasks: the Summary, Store and Claude Code access rows (load_rows)
-        self.row=0              # Services & Tasks: the selected MANAGED row
+        self.rowkey=MANAGED[0]  # Services & Tasks: the selected row, by key (the list's length changes with tasks.yaml)
         self.mark_due=0.0       # when the first change-event read may (re)start
-        self.follower=None      # Settings, Context & Prompts, Meta Prompter: change events from the bus, after one first read
+        self.follower=None      # Settings, Context & Prompts, Command & Decisions: change events from the bus, after one first read
 
     def close(self):
         if self.follower is not None:
@@ -638,20 +755,21 @@ class Control:
     def follow(self,now,handler,ready=True):
         """One store read gives the newest change event (and the newest event id); from then on a bus Follower
         delivers change events, drained here without waiting, and no pane polls the events table."""
+        topics,sql=(DECISION_TOPICS,DECISION_EVENTS) if self.kind=="meta" else (CHANGE_TOPICS,CHANGE_EVENTS)
         if self.follower is not None:
             got=self.follower.drain()
             if got:
                 handler(max(e["id"] for e in got),None)
-        elif ready and now>=self.mark_due and self.submit("events",change_mark,self._mark(handler)):
+        elif ready and now>=self.mark_due and self.submit("events",lambda:change_mark(sql),self._mark(handler,topics)):
             self.mark_due=float("inf")
 
-    def _mark(self,handler):
+    def _mark(self,handler,topics=None):
         def done(result,error):
             if error:
                 self.mark_due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
                 return handler(None,error)
             handler(result[0],None)
-            self.follower=lucy_bus.Follower(CHANGE_TOPICS,after=result[1])
+            self.follower=lucy_bus.Follower(topics or CHANGE_TOPICS,after=result[1])
         return done
 
     # ---- background work
@@ -693,6 +811,10 @@ class Control:
                     self.check_due=now+float(lucy_config.get("ui.control.service_seconds"))
                 # the store budget (row counts before a first pass) and ~/.claude.json (several MB) only on the launchctl cadence
                 self.submit("rows",lambda full=timed:load_rows(full),self._rows)
+                if timed and self.submit("ai",ai_data,self._ai):   # provider probes: on their own threads, bounded
+                    self.ai_due=float("inf")
+        if self.kind=="services" and self.aiview and now>=self.ai_due and self.submit("ai",ai_data,self._ai):
+            self.ai_due=float("inf")
         elif self.kind=="prompts":
             if self.need and self.submit("load",doc_names,self._names):
                 self.need=False
@@ -705,6 +827,8 @@ class Control:
                 self.need=False
             else:
                 self.follow(now,self._events,"load" not in self.pending)
+            if now>=self.redraw_due:
+                self.dirty,self.redraw_due=True,now+float(lucy_config.get("ui.control.refresh_seconds"))
         dirty,self.dirty=self.dirty,False
         return dirty
 
@@ -721,6 +845,10 @@ class Control:
             self.message=(f"Unavailable: {error}",True)
         else:
             self.snap,self.loaded=result,result["status"].get("loaded")
+
+    def _ai(self,result,error):
+        self.extra["ai"]={"error":lucy_secrets.clean(str(error) or type(error).__name__)} if error else result
+        self.ai_due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
 
     def _rows(self,result,error):
         """A periodic refresh: never sets the message line (it may hold an action's result); a failed read shows on
@@ -820,7 +948,7 @@ class Control:
             return self.typing(key)
         self.message=("",False)
         self.leaf=self.which("leaf")
-        if key in ("q","Q","\x1b") and not (key=="\x1b" and self.filter) and not (self.versions is not None):
+        if key in ("q","Q","\x1b") and not (key=="\x1b" and self.filter) and not (self.versions is not None) and not self.aiview:
             return "back"
         return getattr(self,"on_"+self.kind)(key) or True
 
@@ -833,12 +961,6 @@ class Control:
         return None if step is None else max(0,min(max(0,count-1),self.sel+step))
 
     def typing(self,key):
-        if self.mode=="ask" and key=="\x1b":
-            self.mode=None
-            return True
-        if self.mode=="ask" and key in ENTER:
-            self.ask()
-            return True
         if key=="\x1b":
             if self.mode=="filter":
                 self.filter=""
@@ -923,11 +1045,37 @@ class Control:
                 note+=f" · restart {restart_target(entry)} to apply"
             self.message=(note,False)
             self.need=True
+            self.ai_due=0.0   # the AI view shows a model it just saved
         self.working="saving…"
         self.submit("work",lambda:lucy_settings.set_value(entry["key"],text),done)
 
+    def managed(self):
+        """The rows ↑↓ selects: MANAGED, then the Running rows (Task runner, one per task, Pause) and AI."""
+        got=self.extra.get("running") or {}
+        return MANAGED+("runner",*(f"task:{t['name']}" for t in got.get("tasks") or ()),"pause","ai")
+
+    def here(self):
+        """The selected Services & Tasks row's key; a row that is gone (its task left tasks.yaml) clamps to AI, whose o
+        acts on nothing, so an action key never lands on a row the owner did not see selected."""
+        if self.rowkey not in self.managed():
+            self.rowkey="ai"
+        return self.rowkey
+
+    @property
+    def row(self):
+        return self.managed().index(self.here())
+
+    @row.setter
+    def row(self,index):
+        rows=self.managed()
+        self.rowkey=rows[max(0,min(index,len(rows)-1))]
+
     def on_services(self,key):
-        if key in DOWN and self.row<len(MANAGED)-1:
+        if self.aiview:
+            return self.on_ai(key)
+        rows=self.managed()
+        here=self.here()
+        if key in DOWN and self.row<len(rows)-1:
             self.row+=1
         elif key in UP and self.scroll==0:
             self.row=max(0,self.row-1)
@@ -936,7 +1084,7 @@ class Control:
             self.scroll=0 if key==curses.KEY_HOME else max(0,self.scroll+step)
             if key==curses.KEY_HOME:
                 self.row=0
-        elif key=="o" and MANAGED[self.row]=="access":
+        elif key=="o" and here=="access":
             status=self.extra.get("access")
             if status is None:
                 self.message=("still loading…",False)
@@ -945,7 +1093,7 @@ class Control:
                 fn,verb=(lucy_access.off,"off") if on else (lucy_access.on,"on")
                 self.confirm=(f"⚠ Turn {verb} read-only LucyTop access for Claude Code?  Y yes · any other key cancels",
                               lambda:self.work(fn,self._finished(),f"working… (turning Claude Code access {verb})"))
-        elif key=="o" and MANAGED[self.row]=="journal":
+        elif key=="o" and here=="journal":
             got=self.extra.get("journal")
             if got is None or "error" in got:
                 self.message=("still loading…" if got is None else "the journal state is unavailable",False)
@@ -954,10 +1102,34 @@ class Control:
                 verb="Stop" if on else "Start"
                 self.confirm=(f"⚠ {verb} recording the journal?  Y yes · any other key cancels",
                               lambda:self.work(lambda:_set_journal(not on),self._finished(),f"working… ({verb.lower()}ping the journal)" if on else "working… (starting the journal)"))
-        elif key in ENTER and MANAGED[self.row] in ("journal","bus"):
-            self.view_rows(MANAGED[self.row])
-        elif key=="o" and MANAGED[self.row]!="collector":
-            self.message=("o acts on Collector, Claude Code access and the Journal; b rebuilds the summary, p prunes the store, v compacts it, u upgrades",False)
+        elif key in ENTER and here in ("journal","bus"):
+            self.view_rows(here)
+        elif key in ENTER and here=="ai":
+            self.aiview,self.sel,self.ai_due=True,0,0.0
+        elif key=="o" and here=="runner":
+            got=self.extra.get("running")
+            if got is None or "error" in got:
+                self.message=("still loading…" if got is None else "the task runner state is unavailable",False)
+            else:
+                on=bool(got["enabled"])
+                self.confirm=(f"⚠ Turn the task runner {'off' if on else 'on'}?  Y yes · any other key cancels",
+                              lambda:self.work(lambda:_set_runner(not on),self._finished(),"working… (task runner)"))
+        elif key=="o" and here.startswith("task:"):
+            name=here[5:]
+            task=next((t for t in (self.extra.get("running") or {}).get("tasks") or () if t["name"]==name),None)
+            if task is not None:
+                on=task["enabled"]
+                self.confirm=(f"⚠ Turn {'off' if on else 'on'} task {name}?  Y yes · any other key cancels",
+                              lambda:self.work(lambda:_set_task(name,not on),self._finished(),f"working… (task {name})"))
+        elif key=="g" and here.startswith("task:"):
+            name=here[5:]
+            self.work(lambda:_run_task(name),self._finished(),f"queueing {name}…")
+        elif key=="g":
+            self.message=("g runs a task now: select one of the task rows",False)
+        elif key=="o" and here=="pause":
+            self.work(_toggle_pause,self._finished(),"working… (pause)")
+        elif key=="o" and here!="collector":
+            self.message=("o acts on Collector, Claude Code access, the Journal, the Task runner, a task and Pause; b rebuilds the summary, p prunes the store, v compacts it, u upgrades",False)
         elif key=="u":
             got=self.extra.get("install")
             if got is None:
@@ -986,6 +1158,31 @@ class Control:
                 self.work(_turn_on,self._finished(),"working… (installing the collector service)")
         elif key=="f":
             self.work(_refresh_now,self._finished(),"requesting refresh…")
+
+    def on_ai(self,key):
+        """The AI view: ↑↓ profile, Enter its context preview in leaf, = its model (saved through lucy_settings, the schema
+        refuses a bad name), q back."""
+        profiles=(self.extra.get("ai") or {}).get("profiles") or []
+        target=self.move(key,len(profiles))
+        if key in ("q","Q","\x1b"):
+            self.aiview,self.sel=False,0
+        elif target is not None:
+            self.sel=target
+        elif not profiles or self.sel>=len(profiles):
+            self.message=("still loading…",False)
+        elif key=="=":
+            p=profiles[self.sel]
+            self.mode,self.buf,self.err="edit",p["model"] or "null",""
+            self.target={"key":f"lucytop.yaml:llm.profiles.{p['name']}.model","path":f"llm.profiles.{p['name']}.model","apply":"live"}
+        elif key in ENTER:
+            name=profiles[self.sel]["name"]
+            def done(result,error):
+                self.working=""
+                if error:
+                    self.message=(str(error) or type(error).__name__,True)
+                else:
+                    self.show_text(f"preview-{name}",lambda:result)
+            self.work(lambda:_preview(name),done,f"reading the {name} preview…")
 
     def view_rows(self,which):
         """Enter on Journal or Event bus: the timeline or the last events in leaf, view-only. The store is read on the pool;
@@ -1035,39 +1232,54 @@ class Control:
         item=self.item()
         if target is not None:
             self.sel=target
-        elif key=="n":
-            self.mode,self.buf="ask",self.request or ""
         elif item is None:
-            return
+            if key in ("?","n","a","x","e") or key in ENTER:
+                self.message=("no decision selected",False)
         elif key in ENTER:
-            if item[0]=="draft":
-                d=item[1]
-                self.show_text(f"draft-{d.id}",lambda:f"# Draft · {d.kind} {d.target}\n\n{d.why}\n\n"
-                               +fenced("diff",lucy_drafts.diff(d) or "(no difference from the current text)"))
-            elif item[0]=="meta":
-                self.show_text(f"{item[1]}.effective",lambda n=item[1]:lucy_config.prompt_layers(n)["effective"])
-            else:
-                d=item[2]
-                self.show_text(f"draft-{d.id}.{item[1]}",lambda:f"# Draft {item[1]} · {d.kind} {d.target}\n\n{d.why}\n\n"+fenced("",d.text))
+            a=item[1]
+            def done(result,error):
+                self.working=""
+                if error:
+                    self.message=(str(error) or type(error).__name__,True)
+                else:
+                    self.show_text(f"decision-{a.id}",lambda:result)
+            self.work(lambda:decision_detail(a),done,"reading…")
+        elif key in ("?","n"):   # n: the Meta Prompter's old key, an alias of ? for one release
+            self.ask(item[1])
         elif key=="e":
-            if item[0]=="draft":
-                self.edit_draft(item[1])
-            elif item[0]=="meta":
-                self.start_edit("prompt",item[1])
-            else:
-                self.message=(f"draft {item[2].id} was {item[1]}; n asks Lucy for a new one",False)
-        elif key in ("a","x"):
-            if item[0]!="draft":
-                self.message=("a and x act on an open draft",False)
+            a=item[1]
+            if a.kind!="draft" or a.state!="proposed":
+                self.message=(f"e edits a draft that waits on you; #{a.id} is a {a.state} {a.kind}",False)
                 return
-            d=item[1]
-            verb,fn=("Apply",lucy_drafts.apply) if key=="a" else ("Reject",lucy_drafts.reject)
-            why=d.why if len(d.why)<=40 else d.why[:39]+"…"
-            self.confirm=(f"⚠ {verb} draft {d.kind} {d.target} ({d.id[-6:]}: {why})?  Y yes · any other key cancels",
-                          lambda:self.work(lambda:fn(d.id),self._finished(),"applying…" if key=="a" else "rejecting…"))
+            def loaded(result,error):
+                self.working=""
+                if error:
+                    self.message=(str(error) or type(error).__name__,True)
+                else:
+                    self.edit_draft(result)
+            self.work(lambda:lucy_drafts.load(a.payload.get("draft")),loaded,"reading the draft…")
+        elif key in ("a","x"):
+            self.decide(item[1],key)
+
+    def decide(self,a,key):
+        """a / x: after a ⚠ confirmation that repeats the exact action (id, kind, title, risk, args-hash tag), through
+        actions.decide at the control door. A closed, stale or expired row is refused here with why."""
+        verb,word=("approve","Approve") if key=="a" else ("reject","Reject")
+        stale=((self.data or {}).get("stale") or {}).get(a.id)
+        if a.state not in (("proposed",) if key=="a" else ("proposed","approved")):
+            self.message=(f"#{a.id} is {a.state}: nothing to {verb}",False)
+        elif key=="a" and stale:
+            self.message=(f"⊘ stale: {stale}",True)
+        elif key=="a" and time.time()>a.expires:
+            self.message=(f"#{a.id} expired: it can't be approved",True)
+        else:
+            title=" ".join(str(a.title).split())
+            title=title if len(title)<=60 else title[:59]+"…"
+            self.confirm=(f"⚠ {word} #{a.id} {icon_set().get(a.kind,'?')} {a.kind}: {title} ({a.risk}, h:{a.args_hash[:8]})?  Y yes · any other key cancels",
+                          lambda:self.work(lambda:_decide(a.id,verb),self._finished(),"approving…" if key=="a" else "rejecting…"))
 
     def show_text(self,label,text):
-        """Enter in the Meta Prompter: in leaf, view-only; without leaf, $EDITOR on a read-only copy."""
+        """Enter in Command & Decisions or the AI view: in leaf, view-only; without leaf, $EDITOR on a read-only copy."""
         if self.leaf:
             self.leaf_view(label,text)
             return
@@ -1123,32 +1335,25 @@ class Control:
             self.work(lambda:lucy_drafts.revise(draft.id,text),saved,"saving…")
         self.external=run
 
-    def ask(self):
-        """n, Enter: type the request into Lucy Claude · Control on the pool. It is kept until it was typed."""
-        text=request_line(self.buf)
-        self.mode=None
-        if not text:
-            self.message=("nothing to ask",True)
-            return
-        self.request=text
+    def ask(self,a):
+        """? on a row: type "about decision #<id>: " into Lucy Claude · Control without Enter (send_request), on the pool;
+        the owner finishes the question there."""
         def done(result,error):
             self.working=""
             if error is None:
-                self.request=None
-                self.message=(TYPED,True) if result=="typed" else (f"asked {lucy_panes.CONTROL_NAME}: {text}",False)
+                self.message=(TYPED,False)
             elif isinstance(error,Waiting):
                 self.message=(WAITING,True)
             elif isinstance(error,NotClaude):
                 self.message=(NO_CLAUDE,True)
             elif isinstance(error,MaybeTyped):
-                self.request=None
                 self.message=(MAYBE_TYPED,True)
             elif isinstance(error,LookupError):
                 self.message=(NOT_OPEN,True)
                 self.submit("heal",self.heal,lambda result,error:None)
             else:
                 self.message=(f"not sent: {error}",True)
-        self.work(lambda:send_request(self.tmux,text),done,"asking Lucy…")
+        self.work(lambda:send_request(self.tmux,f"about decision #{a.id}: "),done,"asking Lucy…")
 
     def _prompt_done(self,name):
         def done(result,error):
@@ -1333,7 +1538,7 @@ class Control:
     # ---- rendering
     def render(self,height,width):
         """[(text, style)] for the screen: title, body, message line, input/confirm/hint line."""
-        out=[(lucy_layout.fit("Lucy Control · "+TITLES[self.kind]+(f"   {self.working}" if self.working else ""),width),"head")]
+        out=[(lucy_layout.fit("Lucy Control · "+TITLES[self.kind]+(" · AI" if self.aiview else "")+(f"   {self.working}" if self.working else ""),width),"head")]
         shown,style="",None
         if self.mode=="edit" and self.err:
             shown,style=self.err,"bad"
@@ -1356,10 +1561,8 @@ class Control:
             last=(f"{self.target['path']} ▸ {self.buf}▏  Enter save · Esc cancel","norm")
         elif self.mode=="filter":
             last=(f"/ {self.buf}▏  Enter keep · Esc clear","norm")
-        elif self.mode=="ask":
-            last=(f"Ask Lucy ▸ {self.buf}▏  Enter send · Esc cancel","norm")
         else:
-            hint="files" if self.fileview else "versions" if self.versions is not None else self.kind
+            hint="files" if self.fileview else "versions" if self.versions is not None else "ai" if self.aiview else self.kind
             last=((HINTS if self.leaf else {**HINTS,**NO_LEAF})[hint]+(f"   filter: {self.filter}" if self.filter and not self.fileview else ""),"dim")
         out.append((lucy_layout.fit(last[0],width),last[1]))
         return out[:height]
@@ -1388,17 +1591,31 @@ class Control:
     def body_services(self,room,width):
         if self.snap is None:
             return [("loading…","dim")]
+        if self.aiview:
+            rows=ai_lines(self.extra.get("ai"),width,self.sel)
+            at=next((r for r,line in enumerate(rows) if line[2]==self.sel),0)
+            start=max(0,min(at-1,len(rows)-room)) if at>=room-1 else 0
+            return [(text,style) for text,style,_ in rows[start:start+room]]
         s=self.snap
         lines=services_lines(s["status"],s["readings"],s["watched"],width,s["jobs"],s["metric"],s["floor"])
-        # Collector, Service, then the Summary, Store and Claude Code access rows, then Jobs; ▶ marks the selected row
-        head=lines[:2]+manage_lines(self.extra,width-2)+[journal_line(self.extra,width-2),bus_line(self.extra,width-2),install_line(self.extra,width-2)]   # the Store row may take several lines; ▶ marks its first
-        label={"collector":"Collector","summary":"Summary","store":"Store","access":"Claude Code access","journal":"Journal","bus":"Event bus","install":"Install"}[MANAGED[self.row]]
-        at=next((i for i,line in enumerate(head) if line.startswith(label)),0)
+        m=manage_lines(self.extra,width-2)   # Summary, Store (it may take several lines; ▶ marks its first), Claude Code access
+        blocks=[("collector",lines[:1]),(None,lines[1:2]),("summary",m[:1]),("store",m[1:-1]),("access",m[-1:]),
+                ("journal",[journal_line(self.extra,width-2)]),("bus",[bus_line(self.extra,width-2)]),("install",[install_line(self.extra,width-2)])]
+        blocks+=[(key,[line]) for key,line in running_lines(self.extra,width-2)]+[("ai",[ai_line(self.extra,width-2)])]
+        rows=self.managed()
+        here=self.here()
+        head,at=[],0
+        for key,group in blocks:
+            for k,line in enumerate(group):
+                if key==here and k==0:
+                    at=len(head)
+                head.append(line)
         head=[lucy_layout.fit(("▶ " if i==at else "  ")+line,width) for i,line in enumerate(head)]+lines[2:3]
         jobs=lines[3:]
         self.rows=room
         self.scroll=max(0,min(self.scroll,max(0,len(jobs)-max(1,room-len(head)))))
-        return [(line,"select" if i==at else "norm") for i,line in enumerate(head)]+[(line,"norm") for line in jobs[self.scroll:]]
+        out=[(line,"select" if i==at else "norm") for i,line in enumerate(head)]+[(line,"norm") for line in jobs[self.scroll:]]
+        return out[at-room+2:] if at>=room-1 else out   # a selected row below the pane's height stays in view
 
     def body_prompts(self,room,width):
         if self.versions is not None:
@@ -1422,7 +1639,10 @@ class Control:
     def body_meta(self,room,width):
         if self.data is None:
             return [("loading…","dim")]
-        rows=meta_lines(self.data,width,self.sel)
+        item=self.item()
+        if item is not None:
+            self.looked.add(item[1].id)
+        rows=meta_lines(self.data,width,self.sel,looked=self.looked-{item_key(item)})
         at=next((r for r,line in enumerate(rows) if line[2]==self.sel),0)
         if at<self.offset:
             self.offset=max(0,at-1)   # keep a group heading in view where it fits
@@ -1446,35 +1666,76 @@ def doc_names():
 
 
 CHANGE_EVENTS="SELECT max(id) FROM events WHERE topic LIKE 'draft.%' OR topic IN ('settings.changed','summary.spec')"
+DECISION_EVENTS="SELECT max(id) FROM events WHERE topic LIKE 'draft.%' OR topic LIKE 'action.%' OR topic IN ('settings.changed','summary.spec')"
 
 
 CHANGE_TOPICS=("draft.*","settings.changed","summary.spec")
+DECISION_TOPICS=CHANGE_TOPICS+("action.*",)   # Command & Decisions: also every action transition
 
 
-def change_mark():
+def change_mark(sql=CHANGE_EVENTS):
     """(newest change event, newest event id): where a pane's Follower starts."""
     with lucy_store.connect() as db:
-        return db.execute(CHANGE_EVENTS).fetchone()[0],db.execute("SELECT max(id) FROM events").fetchone()[0] or 0
+        return db.execute(sql).fetchone()[0],db.execute("SELECT max(id) FROM events").fetchone()[0] or 0
 
 
-def change_event():
-    """The newest event that can change what the Meta Prompter or Context & Prompts shows: a draft made, revised,
-    applied or rejected, or a settings/prompt change (which can mark a draft changed)."""
+def change_event(sql=CHANGE_EVENTS):
+    """The newest event that can change what Command & Decisions or Context & Prompts shows: a draft made, revised,
+    applied or rejected, an action's transition, or a settings/prompt change (which can make a draft stale)."""
     with lucy_store.connect() as db:
-        return db.execute(CHANGE_EVENTS).fetchone()[0]
+        return db.execute(sql).fetchone()[0]
 
 
 def load_meta():
-    event=change_event()   # read first: an event after this one triggers another load
-    drafts=[(d,lucy_drafts.changed(d)) for d in lucy_drafts.list_drafts()]
-    metas=[]
-    for name in prompt_names():
+    """Command & Decisions: the open actions (newest first), the last RECENT closed ones, and why an open draft can't be
+    approved (its target changed since: stale)."""
+    event=change_event(DECISION_EVENTS)   # read first: an event after this one triggers another load
+    with lucy_store.connect() as db:
+        opened=lucy_actions.listing(db,lucy_actions.OPEN)
+        recent=lucy_actions.listing(db,CLOSED,limit=RECENT)
+    stale={}
+    for a in opened:
+        if a.kind=="draft" and a.state=="proposed":
+            try:
+                if lucy_drafts.changed(lucy_drafts.load(a.payload.get("draft"))):
+                    stale[a.id]=lucy_drafts.CHANGED
+            except (OSError,ValueError) as exc:
+                stale[a.id]=str(exc)
+    return {"open":opened,"recent":sorted(recent,key=lambda a:-(a.decided_at or a.created)),"stale":stale,"event":event}
+
+
+def decision_detail(a):
+    """The leaf text for Enter on a decision: what it is, then a draft's diff, or the payload (masked) and, for a task's
+    request, its run's state and last output."""
+    when=datetime.fromtimestamp(a.created).strftime("%Y-%m-%d %H:%M:%S")
+    out=[f"# #{a.id} {a.kind} · {a.state} · {a.risk}","",a.title,"",f"source {a.source} · created {when} · h:{a.args_hash[:8]}"
+         +(f" · decided by {a.decided_by}" if a.decided_by else "")]
+    if a.note:
+        out+=["",f"note: {a.note}"]
+    draft=None
+    if a.kind=="draft":
         try:
-            if lucy_config.prompt_meta(name).get("meta") is True:
-                metas.append(name)
+            draft=lucy_drafts.load(a.payload.get("draft"))
         except (OSError,ValueError):
             pass
-    return {"drafts":drafts,"metas":metas,"recent":lucy_drafts.decided(RECENT),"event":event}
+    if draft is not None:
+        out+=["",draft.why,"",fenced("diff",lucy_drafts.diff(draft) or "(no difference from the current text)")]
+    else:
+        out+=["","## Payload","",fenced("json",json.dumps(a.payload,indent=1,sort_keys=True,default=str))]
+        run=a.payload.get("run")
+        if isinstance(run,str):
+            with lucy_store.connect() as db:
+                r=db.execute("SELECT state,output,error FROM tasks WHERE id=?",(run,)).fetchone()
+            out+=["",f"## Run {run} · "+(r["state"] if r else "gone"),""]
+            if r:
+                out.append(fenced("json",r["output"] or "(no output yet)")+(f"\nerror: {r['error']}\n" if r["error"] else ""))
+    return lucy_store.mask_text("\n".join(out))[0]
+
+
+def _decide(id,verb):
+    """a / x in Command & Decisions: the control door of actions.decide."""
+    with lucy_store.connect() as db:
+        return lucy_actions.decide(db,id,verb,"control")
 
 
 class Waiting(Exception):
@@ -1498,15 +1759,15 @@ def runs_claude(command):
 
 
 def send_request(tmux,text):
-    """Type one request into Lucy Claude · Control, and only there. The pane id comes from @lucy_ctl_claude; right
-    before typing, one display-message reads its title, whether it is dead, its current command and how it was started,
-    and nothing is typed unless it is the titled, live Claude Code pane started by `--launch CC` (lucy/panes.py, or the old lucy_panes.py shim):
-    LookupError when it is missing, retitled or dead (remain-on-exit; a heal reopens it), NotClaude when it is open and
-    alive but runs something else (the no-Claude zsh fallback; a heal would not change it). Waiting is raised when its
-    last lines show a question. send-keys -l types the text literally (never as key names); the fixed ending also keeps
-    tmux from reading a trailing ";" as a command separator. Each call is bounded by collector.call_timeout; when the
-    typing itself times out, MaybeTyped (part of it may be there: never retyped). Returns "sent", or "typed" when the
-    text went in but Enter failed (not to be retyped)."""
+    """Type text into Lucy Claude · Control's input, without Enter, and only there; then focus that pane so the owner
+    finishes the question. The pane id comes from @lucy_ctl_claude; right before typing, one display-message reads its
+    title, whether it is dead, its current command and how it was started, and nothing is typed unless it is the titled,
+    live Claude Code pane started by `--launch CC` (lucy/panes.py, or the old lucy_panes.py shim): LookupError when it
+    is missing, retitled or dead (remain-on-exit; a heal reopens it), NotClaude when it is open and alive but runs
+    something else (the no-Claude zsh fallback; a heal would not change it). Waiting is raised when its last lines show
+    a question. send-keys -l types the text literally (never as key names). Each call is bounded by
+    collector.call_timeout; when the typing itself times out, MaybeTyped (part of it may be there: never retyped).
+    Returns "typed"."""
     wait=float(lucy_config.get("collector.call_timeout"))
     pane=tmux("show-options","-qv","-t","main","@lucy_ctl_claude",timeout=wait).strip()
     if not pane.startswith("%"):
@@ -1527,14 +1788,14 @@ def send_request(tmux,text):
     if any(QUESTION.search(line) for line in screen[-QUESTION_LINES:]):
         raise Waiting(WAITING)
     try:
-        tmux("send-keys","-t",pane,"-l",f"Meta-prompt request: {request_line(text)} — draft it with propose().",timeout=wait)
+        tmux("send-keys","-t",pane,"-l","".join(ch if ch.isprintable() else " " for ch in str(text)),timeout=wait)
     except subprocess.TimeoutExpired:
         raise MaybeTyped(MAYBE_TYPED) from None
     try:
-        tmux("send-keys","-t",pane,"Enter",timeout=wait)
+        tmux("select-pane","-t",pane,timeout=wait)
     except (RuntimeError,OSError,subprocess.SubprocessError):
-        return "typed"
-    return "sent"
+        pass
+    return "typed"
 
 
 def request_heal():
@@ -1663,16 +1924,116 @@ def bus_view():
     return f"# Event bus · last {len(lines)} events · view only · q returns\n\n"+(fenced("",lucy_store.mask_text(chr(10).join(lines))[0]) if lines else "No events.\n")
 
 
+def running_row():
+    """The Running rows' data: the task runner's heartbeat (scope tasks), tasks.enabled, the pause flag, and per task in
+    config/data/tasks.yaml (with your overrides; disabled ones too) its trigger, last run, model calls today and budget."""
+    import lucytop.plane.tasks as lucy_tasks
+    now=time.time()
+    raw=lucy_config.load(lucy_tasks.FILE) or {}
+    bad=lucy_tasks.problems()
+    t=time.localtime(now)
+    day=time.mktime((t.tm_year,t.tm_mon,t.tm_mday,0,0,0,0,0,-1))
+    tasks=[]
+    with lucy_store.connect() as db:
+        beat=db.execute("SELECT MAX(at) FROM heartbeat WHERE host=? AND scope='tasks'",(lucy_store.local_host(),)).fetchone()[0]
+        paused=lucy_pause.state(db)
+        for name,d in raw.items():
+            if not isinstance(d,dict):
+                continue
+            last=db.execute("SELECT state,created,ended FROM tasks WHERE name=? ORDER BY created DESC, rowid DESC LIMIT 1",(name,)).fetchone()
+            calls=db.execute("SELECT COUNT(*) FROM llm_calls WHERE at>=? AND task IN (SELECT id FROM tasks WHERE name=?)",(day,name)).fetchone()[0]
+            trigger=d.get("trigger") if isinstance(d.get("trigger"),dict) else {}
+            kind,value=next(iter(trigger.items()),("?",""))
+            tasks.append({"name":name,"trigger":f"every {value}s" if kind=="every" else f"{kind} {value}","enabled":d.get("enabled") is not False,
+                          "last":dict(last) if last else None,"calls":calls,"cap":(d.get("budget") or {}).get("calls_per_day","?"),
+                          "problem":"; ".join(bad.get(name) or [])})
+    return {"enabled":bool(lucy_config.get("tasks.enabled")),"beat":beat,"alive":float(lucy_config.get("collector.alive_age")),
+            "paused":paused,"tasks":tasks}
+
+
+def ai_data():
+    """The AI view's data: each LLM profile (provider/model, fallbacks, its check() problems), each registry provider
+    (available or why, billing, 24 h usage) and the newest llm_calls. Providers are probed on their own threads (the
+    gateway caches each answer for llm.availability_seconds); one not answering within 2 x llm.probe_seconds + 1 s is
+    listed as still checking, and a profile routed to it waits for the next read."""
+    import lucytop.llm.gateway as lucy_llm
+    ids=list(lucy_llm.ADAPTERS)
+    box={}
+    def probe(pid):
+        try:
+            box[pid]=lucy_llm.available(pid)
+        except Exception as exc:
+            box[pid]=(False,lucy_secrets.clean(str(exc) or type(exc).__name__))
+    threads=[threading.Thread(target=probe,args=(pid,),daemon=True) for pid in ids]
+    for t in threads:
+        t.start()
+    end=time.monotonic()+2*float(lucy_config.get("llm.probe_seconds"))+1
+    for t in threads:
+        t.join(max(0.0,end-time.monotonic()))
+    answered=dict(box)
+    usage={}
+    for u in lucy_llm.usage(time.time()-86400):
+        got=usage.setdefault(u["provider"],{"calls":0,"ok":0,"failed":0,"total":0.0})
+        got["calls"]+=u["calls"]; got["ok"]+=u["ok"]; got["failed"]+=u["failed"]; got["total"]+=u["ms_avg"]*u["calls"]
+    providers=[]
+    for pid in ids:
+        if pid not in answered:
+            providers.append({"id":pid,"checking":True})
+            continue
+        use=usage.get(pid)
+        providers.append({"id":pid,"ok":bool(answered[pid][0]),"why":answered[pid][1],"billing":lucy_llm.billing(pid),
+                          "usage":use and {**use,"ms":use["total"]/max(1,use["calls"])}})
+    profiles=[]
+    for name in lucy_config.get("llm.profiles") or {}:
+        p=lucy_llm.profile(name)
+        known=all(provider in answered or provider not in lucy_llm.ADAPTERS for provider,_ in lucy_llm.route(name))
+        profiles.append({"name":name,"role":p["role"],"provider":p["provider"],"model":p["model"],"fallbacks":p["fallbacks"] or [],
+                         "problems":lucy_llm.check(name) if known else None})
+    with lucy_store.connect() as db:
+        calls=[dict(r) for r in db.execute("SELECT at,role,provider,model,ms,in_bytes,out_bytes,outcome FROM llm_calls "
+                                           "ORDER BY id DESC LIMIT ?",(AI_CALLS,))]
+    return {"profiles":profiles,"providers":providers,"calls":calls}
+
+
+def _preview(name):
+    import lucytop.llm.recipes as lucy_recipes
+    return lucy_recipes.preview(name)
+
+
+def _set_runner(on):
+    lucy_settings.set_value("lucytop.yaml:tasks.enabled",on)
+    return f"Task runner turned {'on' if on else 'off'} · restart the collector to apply"
+
+
+def _set_task(name,on):
+    lucy_settings.set_value(f"data/tasks.yaml:{name}.enabled",on)
+    return f"Task {name} turned {'on' if on else 'off'}"
+
+
+def _run_task(name):
+    """g on a task row: one run now (trigger demand, within its daily budget; while F12 pauses it waits)."""
+    import lucytop.plane.tasks as lucy_tasks
+    with lucy_store.connect() as db:
+        got=lucy_tasks.queue(db,name,"demand")
+    return f"Queued {name} ({got})" if got else f"{name} already has a queued run"
+
+
+def _toggle_pause():
+    with lucy_store.connect() as db:
+        on=lucy_pause.toggle(db,"control")
+    return "Paused: tasks, handoffs and approved actions wait (o or F12 resumes)" if on else "Resumed background work"
+
+
 def _set_journal(on):
     lucy_settings.set_value("lucytop.yaml:journal.enabled",on)
     return "Journal recording is on" if on else "Journal recording is off"
 
 
 def load_rows(check=True):
-    """The Summary, Store, Claude Code access and Install rows of Services & Tasks, on the pool. Each read fails alone (its row
+    """The Summary, Store, Claude Code access, Install and Running rows of Services & Tasks, on the pool. Each read fails alone (its row
     shows "unavailable: …"). With check (the service_seconds cadence, or right after an action) the store budget
     and ~/.claude.json (lucy_access.status, possibly several MB) are read too; otherwise the last ones stay."""
-    reads=[("summary",summary_row),("size",store_size)]+([("budget",store_budget),("access",lucy_access.status),("journal",journal_row),("bus",bus_row),("install",lucy_install.status)] if check else [])
+    reads=[("summary",summary_row),("size",store_size),("running",running_row)]+([("budget",store_budget),("access",lucy_access.status),("journal",journal_row),("bus",bus_row),("install",lucy_install.status)] if check else [])
     out={}
     for key,fn in reads:
         try:
@@ -1761,7 +2122,8 @@ def _restore(name,version):
 # ---- curses
 def palette():
     styles={"norm":0,"head":curses.A_BOLD,"dim":curses.A_DIM,"select":curses.A_BOLD|curses.A_UNDERLINE,
-            "bad":curses.A_BOLD,"good":curses.A_BOLD,"add":curses.A_BOLD,"del":curses.A_BOLD}
+            "bad":curses.A_BOLD,"good":curses.A_BOLD,"add":curses.A_BOLD,"del":curses.A_BOLD,
+            "new":curses.A_BOLD,"green":curses.A_BOLD,"yellow":curses.A_BOLD,"red":curses.A_BOLD,"grey":curses.A_DIM}
     try:
         if curses.has_colors() and "NO_COLOR" not in os.environ:
             try:
@@ -1773,6 +2135,11 @@ def palette():
                                                  ("add",curses.COLOR_GREEN),("del",curses.COLOR_RED)),61):
                 curses.init_pair(pair,color,background)
                 styles[style]=curses.color_pair(pair)|curses.A_BOLD
+            grey=8 if getattr(curses,"COLORS",8)>8 else curses.COLOR_WHITE
+            for pair,(style,color) in enumerate((("green",curses.COLOR_GREEN),("yellow",curses.COLOR_YELLOW),
+                                                 ("red",curses.COLOR_RED),("grey",grey)),65):
+                curses.init_pair(pair,color,background)
+                styles[style]=curses.color_pair(pair)|(curses.A_DIM if style=="grey" and grey!=8 else 0)
     except curses.error:
         pass
     return styles
@@ -1782,11 +2149,17 @@ def draw(screen,ctl,styles):
     screen.erase()
     height,width=screen.getmaxyx()
     for row,(text,style) in enumerate(ctl.render(height,width)):
-        if row<height and width>1:
+        if row>=height or width<=1:
+            continue
+        x=0
+        for piece,name in style if isinstance(style,list) else [(text,style)]:   # a list: coloured segments in order
+            if x>=width-1:
+                break
             try:
-                screen.addnstr(row,0,text,width-1,styles.get(style,0))
+                screen.addnstr(row,x,piece,width-1-x,styles.get(name,0))
             except curses.error:
                 pass
+            x+=len(piece)
     screen.refresh()
 
 

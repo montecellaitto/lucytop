@@ -30,7 +30,7 @@ The owner's live session finds its panes through these identifiers, so code keep
 | Name | Internal key / identifier | Pane title (`@lucy_title`) | Old titles upgraded on reattach |
 |---|---|---|---|
 | Home (window) | tmux window `main:LucyTop` | | |
-| Lucy Control (window) | tmux window `main:Control`, `--control`, `@lucy_ctl_<kind>`; MCP `read_pane` keys `settings`, `services`, `prompts`, `meta` (`@lucy_ctl_meta`) | `Settings     F8`, `Services & Tasks`, `Context & Prompts`, `Meta Prompter` (headings say "Lucy Control · …") | |
+| Lucy Control (window) | tmux window `main:Control`, `--control`, `@lucy_ctl_<kind>`; MCP `read_pane` keys `settings`, `services`, `prompts`, `meta` (`@lucy_ctl_meta`) | `Settings     F8`, `Services & Tasks`, `Context & Prompts`, `Command & Decisions` (was `Meta Prompter`, retitled in place) (headings say "Lucy Control · …") | |
 | Lucy Claude (Control) | key `CC` (`lucy_panes.py --launch CC`, its own saved session id), `@lucy_ctl_claude` | `Lucy Claude · Control` | |
 | Dashboard | key `Home` (`@lucy_Home`, MCP `read_pane("Home")`) | `Dashboard     F2` | `LucyTop     F2` |
 | Connections | key `T` | `Connections     F3` | `Terminal     F3`, `LucyTop Claude     F3` (restarted once) |
