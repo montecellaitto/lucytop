@@ -191,13 +191,13 @@ class MainPageTests(unittest.TestCase):
         self.assertEqual(t.target("respawn-pane"), ["%1"])
         grid = t.calls.index(t.ops("respawn-pane")[0])
         self.assertEqual(t.ops("respawn-pane")[0][-1], "--home")
-        self.assertEqual(sorted(t.target("kill-pane")), ["%2", "%5", "%7"])
-        self.assertTrue(all(t.calls.index(k) > grid for k in t.ops("kill-pane")))   # closed only once the grid is up
+        self.assertEqual(sorted(t.target("kill-pane")), ["%2", "%5", "%7", "%8", "%9"])   # ui.lazy.companions off: banner, feed
+        self.assertTrue(all(t.calls.index(k) > grid for k in t.ops("kill-pane") if k[-1] not in ("%8", "%9")))
         self.assertEqual(t.panes["%1"]["title"], app.HOME_TITLE)
         for key in ("T", "Rail", "Logs"):
             self.assertEqual(t.options["@lucy_"+key], "%1")
         self.assertEqual(t.options["@lucy_upgraded"], "1")
-        self.assertEqual(set(t.panes), {"%1", "%3", "%4", "%8", "%9"})
+        self.assertEqual(set(t.panes), {"%1", "%3", "%4"})
         # F4 still plain Claude Code (an older layout): replaced once; the saved conversation resumes.
         _, t2 = self.restore([*NEW[:1], ("%3", "LucyTop", "0", "Claude Code     F4"), NEW[2]], NEW_IDS)
         lucy, = [a for a in t2.ops("respawn-pane") if "%3" in a]
@@ -247,15 +247,19 @@ class MainPageTests(unittest.TestCase):
 
     def test_restore_old_titles_found_without_saved_ids(self):
         _, t = self.restore(OLD)
-        self.assertEqual(sorted(t.target("kill-pane")), ["%2", "%5", "%7"])
+        self.assertEqual(sorted(t.target("kill-pane")), ["%2", "%5", "%7", "%8", "%9"])
         self.assertEqual((t.options["@lucy_Home"], t.options["@lucy_C"], t.options["@lucy_B"]), ("%1", "%3", "%4"))
 
     def test_restore_retitle_does_not_restart_persistent_panes(self):
-        # Lucy and Lazy (and Lazy's banner and feed) are never restarted for the upgrade.
-        _, t = self.restore(OLD, OLD_IDS)
-        for pane in ("%3", "%4", "%8", "%9"):
-            self.assertNotIn(pane, t.target("respawn-pane"))
-            self.assertNotIn(pane, t.target("kill-pane"))
+        """B19: Lucy and Lazy are never restarted for the upgrade; Lazy's banner and feed stay with ui.lazy.companions on
+        and close (their options unset) with it off, Lazy itself untouched either way."""
+        for on in (True, False):
+            with patch.object(app.lucy_config, "get", side_effect=lambda k, g=app.lucy_config.get: on if k == "ui.lazy.companions" else g(k)):
+                _, t = self.restore(OLD, OLD_IDS)
+            for pane in ("%3", "%4", "%8", "%9"):
+                self.assertNotIn(pane, t.target("respawn-pane"))
+            self.assertEqual(sorted(set(t.target("kill-pane")) & {"%3", "%4", "%8", "%9"}), [] if on else ["%8", "%9"])
+            self.assertEqual(("set-option", "-u", "-t", "main", "@lucy_feed") in t.calls, not on)
 
     def test_restore_new_titles_are_stable(self):
         with patch.object(app.lucy_panes, "persistent", return_value=True):

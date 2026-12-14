@@ -256,7 +256,9 @@ def test_restore_main_respawns_an_old_header_at_its_new_path():
         if args[-1] == "#{pane_start_command}":
             return old
         return ""
-    with mock.patch.object(cli, "main_call", call), mock.patch.object(cli, "start_control", lambda: None):
+    header = h.load("lazy_header.py")   # with ui.lazy.companions on (B19: off closes the banner instead)
+    with mock.patch.object(cli, "main_call", call), mock.patch.object(cli, "start_control", lambda: None), \
+         mock.patch.object(header, "companions", lambda: True):
         cli.restore_main()
     respawn = [a for a in calls if a[:3] == ("respawn-pane", "-t", "%6")]
     assert respawn == [("respawn-pane", "-t", "%6", *builders()["header"])]

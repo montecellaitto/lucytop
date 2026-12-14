@@ -118,9 +118,13 @@
 "lucytop.yaml:ui.control.terminal": {"type": "str", "pattern": "^([A-Za-z0-9][A-Za-z0-9 ._-]{0,63})?$", "desc": "The terminal app `w` opens a new window in (empty: the one this session runs in)", "apply": "live"}
 "lucytop.yaml:ui.layout.ai_min": {"type": "int", "min": 12, "max": 100, "desc": "Narrowest the AI column gets on a narrow window (it gives way before the grid)", "apply": "live"}
 "lucytop.yaml:ui.layout.grid_min": {"type": "int", "min": 20, "max": 200, "desc": "Columns the Home grid keeps before the AI column narrows", "apply": "live"}
-"lucytop.yaml:ui.layout.lazy_rows_share": {"type": "float", "min": 0.15, "max": 0.8, "desc": "Share of the Home window height Lazy Terminal (with its banner and feed) takes under the grid", "apply": "live"}
+"lucytop.yaml:ui.layout.lazy_rows_share": {"type": "float", "min": 0.15, "max": 0.8, "desc": "Share of the Home window height Lazy Terminal grows to while it answers, asks or a draft waits (always, with ui.lazy.companions on)", "apply": "live"}
 "lucytop.yaml:ui.layout.grid_min_rows": {"type": "int", "min": 4, "max": 80, "desc": "Rows the Home grid keeps before Lazy's height gives way", "apply": "live"}
 "lucytop.yaml:ui.layout.lazy_min_rows": {"type": "int", "min": 3, "max": 60, "desc": "Fewest rows Lazy Terminal keeps on a short window", "apply": "live"}
+"lucytop.yaml:ui.layout.lazy_rows": {"type": "int", "min": 3, "max": 60, "desc": "Rows of the compact Lazy Terminal pane under the grid while it is ready (it grows to lazy_rows_share while it answers, asks or a draft waits, then shrinks back)", "apply": "live"}
+"lucytop.yaml:ui.lazy.companions": {"type": "bool", "desc": "Lazy Terminal also opens its banner pane above it and its Activity Feed pane below it (off: one compact pane; a reattach closes old ones, Lazy itself never restarts)", "apply": "restart"}
+"lucytop.yaml:ui.lazy.zoom_key": {"type": "str", "pattern": "^\\^\\[?[ -~]{1,2}$|^$", "desc": "The zsh key (bindkey notation, default ^[z: Alt-z) that zooms the Lazy pane to the whole window and back; empty: none (F5 in Lazy still does)", "apply": "restart"}
+"lucytop.yaml:ui.lazy.state_timeout": {"type": "float", "min": 0.05, "max": 5, "desc": "Seconds each tmux call Lazy makes on a state change (its header, growing or shrinking) may take", "apply": "live"}
 "lucytop.yaml:ui.control.leaf_share": {"type": "float", "min": 0.1, "max": 0.85, "desc": "Share of Lucy Control's height the leaf pane takes under the console", "apply": "live"}
 "lucytop.yaml:ui.marks_timeout": {"type": "float", "min": 0.1, "max": 5, "desc": "Seconds one tmux call setting the status marks (paused, decisions waiting) may take; best-effort", "apply": "live"}
 "lucytop.yaml:plans.plan_bytes": {"type": "int", "min": 1024, "max": 1048576, "desc": "Largest plan Luke may save, in bytes", "apply": "live"}
