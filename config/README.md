@@ -138,7 +138,7 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
 - `stacks.folder` "" (empty: `<data folder>/stacks`): an absolute folder of yours instead, e.g. `~/Documents/Stacks`.
   Never a never-read place, HOME or above. A non-empty folder or git repo is adopted only with `.lucytop-stacks` in it.
   Changing it later points at the new folder and leaves the old one untouched.
-- `stacks.kinds` [references, projects, people, ideas, remember, instructions, research, media]: one folder each
+- `stacks.kinds` [references, projects, people, ideas, remember, instructions, research, media, books, journals]: one folder each; journals are the voices' dated reflections (the no-logs rule applies to them too)
   (`archive` is reserved).
 - `stacks.cloud_kinds`: every kind except `people`. A page of another kind never reaches a cloud model (a CLI provider,
   or an http base off loopback); its text carries `LOCAL_FENCE`, which the gateway refuses on a non-loopback route.

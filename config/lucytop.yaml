@@ -783,8 +783,8 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
   ui_checkpoints: 3           # checkpoints Control's Self-modification rows list (newest first; R restores one)
 stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py): the voices' library of Markdown pages, one git repo per folder; AUTHORS, the owner-only kinds and fields, the git argv and the hard caps (stacks.CAPS) are in code
   folder: ""                  # empty: <data folder>/stacks; else an absolute folder of yours (e.g. ~/Documents/Stacks); never a never-read place, HOME or above; a non-empty folder or git repo is adopted only with .lucytop-stacks in it
-  kinds: [references, projects, people, ideas, remember, instructions, research, media]   # one folder per kind (archive/ is reserved); instructions/ is owner-only for writes (in code)
-  cloud_kinds: [references, projects, ideas, remember, instructions, research, media]   # kinds whose pages may reach a cloud model (CLI providers, a non-loopback base); people/ is left out (owner ruling); a page's own front matter cloud: allowed (set by the owner only) opts it in
+  kinds: [references, projects, people, ideas, remember, instructions, research, media, books, journals]   # one folder per kind (archive/ is reserved); instructions/ is owner-only for writes (in code)
+  cloud_kinds: [references, projects, ideas, remember, instructions, research, media, books, journals]   # kinds whose pages may reach a cloud model (CLI providers, a non-loopback base); people/ is left out (owner ruling); a page's own front matter cloud: allowed (set by the owner only) opts it in
   autonomous: true            # false stops the voices' own (initiative turns), dreaming's and the librarian's writes; the owner's writes and those in a turn the owner started go on; F12 also pauses them
   max_page_kb: 64             # largest page (front matter and body, after masking); never above 512 (stacks.CAPS)
   writes_per_hour: 30         # autonomous page writes per hour, all authors together; never above 120 (stacks.CAPS)

@@ -539,7 +539,7 @@
 "lucytop.yaml:norms.fold_batch": {"type": "int", "min": 1, "max": 100000, "desc": "Change-batch chunks one fold archives at most", "apply": "live"}
 "lucytop.yaml:norms.fold_kinds": {"type": "strlist", "max_length": 20, "desc": "Library doc kinds that are change batches, folded into norms", "apply": "live"}
 "lucytop.yaml:stacks.folder": {"type": "str", "pattern": "|~?/.{0,1000}", "desc": "The Stacks folder: empty = <data folder>/stacks, else an absolute folder (~ allowed); never a never-read place, HOME or above; a non-empty folder is adopted only with .lucytop-stacks in it", "apply": "live"}
-"lucytop.yaml:stacks.kinds": {"type": "strlist", "max_length": 32, "item_pattern": "[a-z][a-z0-9_-]{0,31}", "desc": "Stack kinds, one folder each (archive is reserved); instructions is owner-only for writes", "apply": "live"}
+"lucytop.yaml:stacks.kinds": {"type": "strlist", "max_length": 32, "item_pattern": "[a-z][a-z0-9_-]{0,31}", "desc": "Stack kinds, one folder each (archive is reserved), e.g. books and journals (the voices' dated reflections, never logs); instructions is owner-only for writes", "apply": "live"}
 "lucytop.yaml:stacks.cloud_kinds": {"type": "strlist", "max_length": 32, "item_pattern": "[a-z][a-z0-9_-]{0,31}", "desc": "Kinds whose pages may reach a cloud model (people is left out by default); a page's cloud: allowed (owner only) opts it in", "apply": "live"}
 "lucytop.yaml:stacks.autonomous": {"type": "bool", "desc": "The voices' own, dreaming's and the librarian's Stacks writes on; false stops them (the owner's writes go on)", "apply": "live"}
 "lucytop.yaml:stacks.max_page_kb": {"type": "int", "min": 1, "max": 512, "desc": "Largest Stacks page in KB after masking (cap 512 in code)", "apply": "live"}
