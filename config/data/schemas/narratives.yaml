@@ -1,0 +1,33 @@
+# The narrator format (src/lucytop/knowledge/grammar.py validates config/data/narratives.yaml, and your copy, against
+# this on load; design 32 §11-§13). The narrators are data: code keeps only the generic narrate(records, mapping).
+# A personal copy <data folder>/narratives.yaml wins over the shipped file as a whole when it is valid; a broken one is
+# refused with its reasons and the shipped one keeps working (narratives always exist: a record no template can say
+# anything about reads as one plain sentence). Saved through lucy_settings (file target data/narratives.yaml:
+# validated, versioned as `narratives`) and draftable by Lucy's propose() with kind file and that target.
+# Templates are the compact form `subject relation object {role: value}` with ${path} placeholders (a column, a path
+# into a record, items[].field for each item of an array); they are filled, masked and capped, never evaluated.
+# Regular expressions (match, find) are Python `re`, at most `max_regex` characters each, matched against at most
+# `max_match` characters of a value. Nothing here grants any access.
+max_bytes: 262144           # the most bytes of one narratives file
+max_regex: 300              # the most characters of one regular expression
+max_match: 4000             # the most characters of a value a regular expression reads
+max_templates: 16           # the most templates of one `say`
+max_rules: 32               # the most rules of one `perceive`
+top:                        # the keys of the file
+  version: {type: int, min: 1, max: 1, required: true}
+  be: {type: phrases}       # relation -> the words after "is"/"was"/"will be" (is_a: a)
+  verbs: {type: verbs}      # relation -> [present, past, base] (has: [has, had, have]); any other relation reads as its words
+  sources: {type: sources, required: true}
+source:                     # the keys of one source (its name: letters, digits, _ . -)
+  columns: {type: strlist}  # names for rows that come as plain sequences
+  say: {type: templates}    # one template or a list; prose templates fill only their text
+  prose: {type: bool}       # true: every template is a plain sentence with ${path}s, never read as the compact form
+  graph: {type: graph}      # true, or {name: <property>}: nodes and relationships (labels -> is_a, types -> the relation)
+  from: {type: text}        # the source role of a graph's statements
+  roles_from: {type: text}  # a record field holding a mapping: each of its keys becomes one more role
+  perceive: {type: rules}   # the state of mind's perceptions of a collector job (knowledge/mind.py perceive)
+rule:                       # one perceive rule, applied to each row (or record) in order
+  match: {type: regexmap}   # column -> regex: the row is perceived only when each fully matches; named groups join the row
+  find: {type: finds}       # name -> {in: <field>, re: <regex>}: every match's named groups, as the array ${name[].group}
+  say: {type: formal, required: true}   # formal templates: `<id> is_a <type> {label, ref, weak, <meta>}` declares an
+                            # entity (weak: true: its label never replaces a known one), `<id> <relation> <id>` an edge

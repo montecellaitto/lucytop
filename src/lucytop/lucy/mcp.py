@@ -875,8 +875,9 @@ def propose(kind: str, target: str, text: str, why: str):
     """Draft a change for the owner to review in Decisions (F8, section 0); nothing changes until they approve it there.
     kind: "prompt" (target a prompt name, text the whole new body with the same $placeholders), "setting"
     (target "<file>:<dotted.path>" as setting() takes, text the value) or "file" (target a config file such as
-    "lucytop.yaml" or "data/services.yaml", text the whole effective YAML) or "spec" (target "summary", text the whole
-    summary spec YAML, validated as lucytop.py --summary validate does). why: one line on what it is for.
+    "lucytop.yaml", "data/services.yaml" or "data/narratives.yaml" (the narrators, saved whole), text the whole
+    effective YAML) or "spec" (target "summary", text the whole summary spec YAML, validated as lucytop.py --summary
+    validate does). why: one line on what it is for.
     Checked now as an apply would be (schema, locked keys, placeholders, YAML). Returns the draft id or the reason."""
     import lucytop.lucy.drafts as lucy_drafts
     try:

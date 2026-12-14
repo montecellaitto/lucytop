@@ -388,6 +388,9 @@ def file_text(name):
     if _init(name):
         import lucytop.knowledge.init as lucy_init
         return lucy_init.text_of(name)
+    if _narratives(name):
+        import lucytop.knowledge.grammar as lucy_grammar
+        return lucy_grammar.narratives_text()
     if name not in file_names():
         raise ValueError(f"unknown config file: {name}")
     head = (f"# {name}: your effective settings (the repo file merged with your overrides; comments are in config/{name}).\n"
@@ -408,13 +411,53 @@ def _init(name):
     return isinstance(name, str) and name.startswith("init/")
 
 
+def _narratives(name):
+    """The narratives file target (data/narratives.yaml, knowledge/grammar.py): saved whole into the data folder."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    return name == lucy_grammar.TARGET
+
+
+NARRATIVES_VERSION = "narratives"   # versions kind of your narratives file
+
+
+def save_narratives(text):
+    """Save your narratives (validated against config/data/schemas/narratives.yaml, 0600 <data folder>/narratives.yaml),
+    versioned as `narratives`; they apply within a second. A broken text is refused with every reason, nothing saved."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    lucy_grammar.check_narratives_text(text)
+    if text == lucy_grammar.narratives_text():
+        return {"file": lucy_grammar.TARGET, "changed": [], "version": None}   # the text in use: nothing to save
+    lucy_config.write_private(lucy_grammar.personal_narratives(), text)
+    with lucy_store.connect() as db:
+        _record(db, NARRATIVES_VERSION, text, "narratives changed", "settings.changed",
+                {"key": f"file:{lucy_grammar.TARGET}", "chars": len(text)})
+    lucy_grammar.narratives_loaded(fresh=True)
+    return {"file": lucy_grammar.TARGET, "changed": ["narratives"], "version": None}
+
+
+def reset_narratives():
+    """Remove your narratives: the shipped file is used again (versioned as an empty `narratives` version)."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    path = lucy_grammar.personal_narratives()
+    if path.exists() and not path.is_symlink():
+        path.unlink()
+        with lucy_store.connect() as db:
+            _record(db, NARRATIVES_VERSION, "", "narratives reset to the shipped file", "settings.changed",
+                    {"key": f"file:{lucy_grammar.TARGET}", "chars": 0})
+    lucy_grammar.narratives_loaded(fresh=True)
+
+
 def check_file(name, text):
     """The overrides tree a whole edited config file stands for, validated all or nothing (schema, DENIED, YAML);
     raises ValueError with every reason. Writes nothing. An initialization recipe (init/<stem>.yaml) is checked by
-    knowledge/init.py (format, schema, the catalog-only boundary) instead."""
+    knowledge/init.py (format, schema, the catalog-only boundary) instead, the narratives (data/narratives.yaml) by
+    knowledge/grammar.py (config/data/schemas/narratives.yaml)."""
     if _init(name):
         import lucytop.knowledge.init as lucy_init
         return lucy_init.check_text(name, text)
+    if _narratives(name):
+        import lucytop.knowledge.grammar as lucy_grammar
+        return lucy_grammar.check_narratives_text(text)
     if name not in file_names():
         raise ValueError(f"unknown config file: {name}")
     if not isinstance(text, str) or len(text) > 1_000_000:
@@ -458,10 +501,13 @@ def set_file(name, text):
     """Save a whole edited config file as personal overrides, all or nothing: every leaf that differs from the repo
     goes through the schema and DENIED; a locked change, a new key or a locked key removed refuses the whole file.
     An editable key that was deleted goes back to its default. One settings version is recorded (undo works).
-    An initialization recipe (init/<stem>.yaml) is saved whole into <data folder>/init/, versioned as init:<stem>."""
+    An initialization recipe (init/<stem>.yaml) is saved whole into <data folder>/init/, versioned as init:<stem>; the
+    narratives (data/narratives.yaml) whole into <data folder>/narratives.yaml, versioned as narratives."""
     if _init(name):
         import lucytop.knowledge.init as lucy_init
         return lucy_init.save(name, text)
+    if _narratives(name):
+        return save_narratives(text)
     mine = check_file(name, text)
     stop = lucy_config.whole(name)
     current = _current()

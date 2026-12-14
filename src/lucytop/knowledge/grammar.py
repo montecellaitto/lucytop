@@ -15,14 +15,25 @@
   statement in the compact form with paths (`${items[].port}`; arrays yield several statements, several templates
   yield several statements per record) or a graph mapping (node labels -> is_a, relationship types -> the relation);
   narrate_rows(rows, mapping) for SQL-like rows, with columns and templates from config/data/narratives.yaml.
+  A mapping may also `match` (column -> regex: only fully matching records, their named groups joining the record),
+  `find` (every match of a regex in a field, as an array) and spread `roles_from` (a field's mapping as more roles).
   A record no template can say anything about falls back to one plain sentence, so nothing is lost. Every value
   taken from a record is masked (store.mask_text) and capped before it leaves this module; records, statements, path
-  depth and term length are bounded (MAX_*)."""
+  depth and term length are bounded (MAX_*).
+- The mappings are data (narratives(); format config/data/schemas/narratives.yaml): every narrator, the way a relation
+  reads in a sentence (be, verbs), the state of mind's perceptions of collector jobs (perceive rules, knowledge/mind.py)
+  and the phrasing of the catalog's and the recipes' statements (tool_statements, recipe_statements build the records
+  only); a `prose: true` source is plain sentences with ${path}s (the norms' rule text, knowledge/norms.py). A personal copy <data folder>/narratives.yaml wins as a whole when valid; a broken one is refused with its
+  reasons (narratives_status) and the shipped file keeps working. Narratives always exist (I1): without any mapping a
+  relation reads as its words and a record as one plain sentence. Saving a copy is lucy_settings' (file target
+  data/narratives.yaml); this module only reads and checks."""
 import dataclasses
 import functools
 import itertools
 import json
+import os
 import re
+import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -37,6 +48,8 @@ TENSES = ("was", "is", "will")
 CLAUSES = ("because", "if", "so_that", "although", "after", "before")   # `when` is the time role (and the tense)
 ACTORS = ("collector", "index", "owner")   # the only evidence a statement may act on or be confirmed by (design 32 §6)
 NARRATIVES = "config/data/narratives.yaml"
+NARRATIVES_SCHEMA = "config/data/schemas/narratives.yaml"
+TARGET = "data/narratives.yaml"   # its file target in lucy_settings (Settings e, propose kind file)
 
 # Safety bounds: a narrator never returns more than these, however large the result it reads. The defaults; each is
 # the setting thought.grammar.max_<name> (limit_of). A narrate call visits at most 4 x max_statements templates.
@@ -60,11 +73,6 @@ def limit_of(name):
 _ROLE_FIELDS = (("of", "of"), ("for", "for_"), ("from", "from_"), ("in", "in_"))
 _ALIASES = {"for_": "for", "from_": "from", "in_": "in", "not_": "not"}
 _TRUE, _FALSE = ("true", "yes"), ("false", "no")
-_BE = {"is_a": "a", "part_of": "part of", "same_as": "the same as", "about": "about", "derived_from": "derived from"}
-_VERBS = {"has": ("has", "had", "have"), "supports": ("supports", "supported", "support"),
-         "contradicts": ("contradicts", "contradicted", "contradict"), "follows": ("follows", "followed", "follow"),
-         "runs": ("runs", "ran", "run"), "listens_on": ("listens on", "listened on", "listen on"),
-         "serves": ("serves", "served", "serve"), "contains": ("contains", "contained", "contain")}
 
 _PLACEHOLDER = re.compile(r"\$\{([^{}\s]+)\}")
 _HOLD = re.compile("(\\d+)")
@@ -209,6 +217,8 @@ def clause(st, name):
 
 def _verb(st):
     tense = TENSES.index(st.tense) if st.tense in TENSES else 1   # 0 was, 1 is, 2 will
+    loaded = narratives_loaded()[0]
+    _BE, _VERBS = loaded.get("be") or {}, loaded.get("verbs") or {}
     if st.rel in _BE:
         be = ("was", "is", "will be")[tense] if not st.not_ else ("was not", "is not", "will not be")[tense]
         return f"{be} {_BE[st.rel]}"
@@ -510,6 +520,77 @@ def _graph(records, spec, source):
     return out
 
 
+@functools.lru_cache(maxsize=512)
+def _parsed(lines):
+    """The parsed templates of a mapping (never changed by a narrator: statements are copies)."""
+    return tuple(parse(t) for t in lines)
+
+
+@functools.lru_cache(maxsize=512)
+def _regex(pattern):
+    return re.compile(pattern)
+
+
+def _matched(record, mapping):
+    """The record with the mapping's `match` groups and `find` arrays added, or None when a `match` fails (a value is
+    read up to the schema's max_match characters)."""
+    if not isinstance(record, Mapping):
+        return None
+    most, out = int(_narr_schema().get("max_match", 4000)), dict(record)
+    try:
+        for key, pattern in (mapping.get("match") or {}).items():
+            value = record.get(key)
+            m = None if value is None else _regex(str(pattern)).fullmatch(str(value)[:most])
+            if m is None:
+                return None
+            out.update({k: v for k, v in m.groupdict().items() if v is not None})
+        for name, spec in (mapping.get("find") or {}).items():
+            value = out.get(spec.get("in")) if isinstance(spec, Mapping) else None
+            out[name] = [] if value is None else [m.groupdict() for m in itertools.islice(
+                _regex(str(spec.get("re"))).finditer(str(value)[:most]), limit_of("fields"))]
+    except (re.error, TypeError, AttributeError):
+        return None
+    return out
+
+
+def _prose_records(records, lines):
+    """A prose mapping (`prose: true`): each template is a sentence, never read as the compact form; its ${path}s are
+    filled (masked, capped values) and the line is kept when every path finds something. A record no template can say
+    anything about reads as one plain sentence."""
+    out = []
+    for record in records:
+        if len(out) >= limit_of("statements"):
+            break
+        before = len(out)
+        for line in lines:
+            missing = []
+            def one(m):
+                value = _resolve(m.group(1), record, {}) if isinstance(record, Mapping) else None
+                if value is None or value == "":
+                    missing.append(m.group(1))
+                    return ""
+                return _value_text(value)
+            text = _PLACEHOLDER.sub(one, _flat(line))
+            if not missing and text.strip():
+                out.append(Statement(text=_cap(_mask(text), limit_of("text"))))
+        if len(out) == before:
+            out.append(plain(record))
+    return [st for st in out if st.text][:limit_of("statements")]
+
+
+def _spread(made, roles):
+    """Each key of `roles` (a record's mapping) as one more role of the statements just made from it."""
+    extra = {}
+    for key, value in itertools.islice(roles.items(), limit_of("roles")):
+        name, text = _identifier(str(key)), _value_text(value)
+        if name and text:
+            extra[name] = text
+    for st in made:
+        if st.formal():
+            st.extra = {**st.extra, **{k: v for k, v in extra.items() if k not in st.extra}}
+            st.text = _cap(_mask(narrate(st)), limit_of("text"))
+
+
 def narrate_records(records, mapping):
     """Statements from records (nested dicts and lists, as JSON) through a mapping: template line(s) with paths, a
     dict with `say`, or a graph mapping (`{graph: true|{name: <property>}, from: <source>}`) over nodes and
@@ -519,11 +600,19 @@ def narrate_records(records, mapping):
     records = [records] if isinstance(records, Mapping) else list(itertools.islice(records, limit_of("records")))
     if isinstance(mapping, Mapping) and mapping.get("graph"):
         return _graph(records, mapping["graph"], mapping.get("from"))
-    parsed = [parse(t) for t in templates(mapping)]
+    if isinstance(mapping, Mapping) and mapping.get("prose"):
+        return _prose_records(records, templates(mapping))
+    parsed = _parsed(tuple(templates(mapping)))
+    picky = isinstance(mapping, Mapping) and (mapping.get("match") or mapping.get("find"))
+    spread = mapping.get("roles_from") if isinstance(mapping, Mapping) else None
     out, work = [], [limit_of("statements")*4]   # one budget for the whole call; past it, records read as plain sentences
     for record in records:
         if len(out) >= limit_of("statements"):
             break
+        if picky:
+            record = _matched(record, mapping)
+            if record is None:
+                continue
         before = len(out)
         for template in parsed:
             if template.formal():
@@ -532,6 +621,8 @@ def narrate_records(records, mapping):
                 text = _fill(template.text, record, {}, False) if isinstance(record, Mapping) else None
                 if text:
                     out.append(Statement(text=_cap(text, limit_of("text"))))
+        if spread and isinstance(record, Mapping) and isinstance(record.get(spread), Mapping):
+            _spread(out[before:], record[spread])
         if len(out) == before:
             out.append(plain(record))
     return [st for st in out if st.text][:limit_of("statements")]   # a record with nothing to say gives no statement (never an empty one)
@@ -554,101 +645,293 @@ def narrate_rows(rows, mapping, context=None):
     return narrate_records(records, mapping)
 
 
+# The narratives file: loaded, checked, yours or the shipped one ----------------------------------------------------
+
+_SOURCE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}")
+_NARR = {"key": None, "at": -1e9, "data": None, "which": None, "refused": []}
+_NARR_LOCK = threading.Lock()
+_NARR_LOADING = threading.local()   # set while a file is checked: parse() inside the check narrates without the tables
+
+
+def personal_narratives():
+    return lucy_config.data_dir()/"narratives.yaml"
+
+
+def _narr_schema():
+    return lucy_config.base(NARRATIVES_SCHEMA)
+
+
+def _templates_ok(value, at, schema, formal):
+    lines = [value] if isinstance(value, str) else value
+    if not isinstance(lines, list) or not lines or not all(isinstance(t, str) and t.strip() for t in lines):
+        return [f"{at}: one template or a list of templates"]
+    why = [f"{at}: at most {schema['max_templates']} templates"] if len(lines) > schema["max_templates"] else []
+    for line in lines:
+        if len(line) > MAX_TEXT:
+            why.append(f"{at}: a template of at most {MAX_TEXT} characters")
+        elif formal and not parse(line).formal():
+            why.append(f"{at}: {line[:60]!r} is not in the compact form subject relation object {{role: value}} (a relation that is not a core one needs an underscore or roles)")
+    return why
+
+
+def _regex_ok(pattern, at, schema):
+    if not isinstance(pattern, str) or not pattern or len(pattern) > schema["max_regex"]:
+        return [f"{at}: a regular expression of 1-{schema['max_regex']} characters"]
+    try:
+        re.compile(pattern)
+    except re.error as exc:
+        return [f"{at}: bad regular expression: {exc}"]
+    return []
+
+
+def _value_ok(kind, value, at, schema, spec):
+    """Problems with one value of the narratives file against its schema type (config/data/schemas/narratives.yaml)."""
+    if kind == "bool":
+        if not isinstance(value, bool):
+            return [f"{at}: true or false"]
+    elif kind == "int":
+        if isinstance(value, bool) or not isinstance(value, int) or not spec.get("min", value) <= value <= spec.get("max", value):
+            return [f"{at}: a whole number between {spec.get('min')} and {spec.get('max')}"]
+    elif kind == "text":
+        if not isinstance(value, str) or not value:
+            return [f"{at}: text"]
+    elif kind == "strlist":
+        if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+            return [f"{at}: a list of names"]
+    elif kind == "phrases":
+        if not isinstance(value, dict) or not all(_VERB.fullmatch(str(k)) and isinstance(v, str) and v.strip() for k, v in value.items()):
+            return [f"{at}: relation -> words"]
+    elif kind == "verbs":
+        if not isinstance(value, dict) or not all(_VERB.fullmatch(str(k)) and isinstance(v, list) and len(v) == 3
+                                                  and all(isinstance(w, str) and w.strip() for w in v) for k, v in value.items()):
+            return [f"{at}: relation -> [present, past, base]"]
+    elif kind == "graph":
+        if not (value is True or value is False or isinstance(value, dict) and set(value) <= {"name"}
+                and all(isinstance(v, str) for v in value.values())):
+            return [f"{at}: true or {{name: <property>}}"]
+    elif kind in ("templates", "formal"):
+        return _templates_ok(value, at, schema, kind == "formal")
+    elif kind == "regexmap":
+        if not isinstance(value, dict) or not value:
+            return [f"{at}: field -> regular expression"]
+        return [w for k, v in value.items() for w in _regex_ok(v, f"{at}.{k}", schema)]
+    elif kind == "finds":
+        if not isinstance(value, dict) or not value:
+            return [f"{at}: name -> {{in: <field>, re: <regex>}}"]
+        why = []
+        for k, v in value.items():
+            if not _VAR.fullmatch(str(k)) or not isinstance(v, dict) or set(v) != {"in", "re"} or not isinstance(v["in"], str):
+                why.append(f"{at}.{k}: {{in: <field>, re: <regex>}}")
+            else:
+                why += _regex_ok(v["re"], f"{at}.{k}.re", schema)
+        return why
+    elif kind == "rules":
+        if not isinstance(value, list) or not value or len(value) > schema["max_rules"]:
+            return [f"{at}: a list of 1-{schema['max_rules']} rules"]
+        return [w for i, rule in enumerate(value) for w in _keys_ok(rule, schema["rule"], f"{at}[{i+1}]", schema)]
+    elif kind == "sources":
+        if not isinstance(value, dict):
+            return [f"{at}: source name -> mapping"]
+        why = []
+        for name, entry in value.items():
+            if not _SOURCE_NAME.fullmatch(str(name)):
+                why.append(f"{at}: bad source name {str(name)[:40]!r}")
+            elif isinstance(entry, (str, list)):
+                why += _templates_ok(entry, f"{name}", schema, False)
+            else:
+                why += _keys_ok(entry, schema["source"], str(name), schema)
+        return why
+    else:
+        return [f"{at}: unknown type {kind!r} in the schema"]
+    return []
+
+
+_VAR = re.compile(r"[A-Za-z_]\w{0,39}")
+
+
+def _keys_ok(entry, keys, at, schema):
+    if not isinstance(entry, dict):
+        return [f"{at}: a mapping"]
+    why = [f"{at}: unknown key {str(k)[:40]!r}" for k in entry if k not in keys]
+    why += [f"{at}: {k} is required" for k, spec in keys.items() if spec.get("required") and k not in entry]
+    for key, value in entry.items():
+        if key in keys:
+            why += _value_ok(keys[key]["type"], value, f"{at}.{key}" if at else key, schema, keys[key])
+    return why
+
+
+def check_narratives(text):
+    """(data, problems) for the text of a narratives file: YAML, size and the schema (config/data/schemas/
+    narratives.yaml): known keys and types, regular expressions that compile, perceive templates in the compact form."""
+    import yaml
+    schema = _narr_schema()
+    if not isinstance(text, str) or len(text.encode("utf-8", "replace")) > schema["max_bytes"]:
+        return None, [f"narratives are YAML text of at most {schema['max_bytes']} bytes"]
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        return None, ["YAML error: " + " ".join(str(exc).split())[:200]]
+    flag = getattr(_NARR_LOADING, "on", False)
+    _NARR_LOADING.on = True
+    try:
+        why = _keys_ok(data, schema["top"], "", schema)
+    finally:
+        _NARR_LOADING.on = flag
+    return (data if not why else None), why
+
+
+def _read_text(path):
+    try:
+        return path.read_text(encoding="utf-8") if not path.is_symlink() else None
+    except (OSError, UnicodeError):
+        return None
+
+
+def _file_stamp(path):
+    try:
+        st = os.stat(path)
+        return (str(path), st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        return (str(path), None)
+
+
+def narratives_loaded(fresh=False):
+    """(the effective narratives, "yours" | "shipped" | "none", [why yours or the shipped file was refused]). Re-read at
+    most once a second, and only when a file changed. While a file is being checked: ({}, "none", [])."""
+    if getattr(_NARR_LOADING, "on", False):
+        return {}, "none", []
+    now = time.monotonic()
+    hit = _NARR
+    if not fresh and hit["data"] is not None and now-hit["at"] < 1.0:
+        return hit["data"], hit["which"], hit["refused"]
+    with _NARR_LOCK:
+        mine, shipped = personal_narratives(), lucy_config.ROOT/NARRATIVES
+        key = (_file_stamp(mine), _file_stamp(shipped))
+        if not fresh and _NARR["data"] is not None and _NARR["key"] == key:
+            _NARR["at"] = now
+            return _NARR["data"], _NARR["which"], _NARR["refused"]
+        data, which, refused = {}, "none", []
+        for name, path in (("yours", mine), ("shipped", shipped)):
+            if key[0 if name == "yours" else 1][1] is None:
+                continue
+            text = _read_text(path)
+            got, why = check_narratives(text) if text is not None else (None, ["unreadable (or a link)"])
+            if got is not None:
+                data, which = got, name
+                break
+            refused += [f"{name}: {w}" for w in why]
+        if refused and refused != _NARR["refused"]:
+            lucy_config.warn("narratives refused (" + "; ".join(refused[:4]) + ")" +
+                             (f"; using the {which} file" if which != "none" else "; plain narratives only"))
+        _NARR.update(key=key, at=now, data=data, which=which, refused=refused)
+        return data, which, refused
+
+
+def narratives_status():
+    """{which: yours | shipped | none, refused: [reasons]} for the views and Lucy."""
+    _, which, refused = narratives_loaded(fresh=True)
+    return {"which": which, "refused": list(refused)}
+
+
+def narratives_text():
+    """The effective narratives text (yours when valid, else the shipped file), for editing as file target TARGET."""
+    _, which, _ = narratives_loaded(fresh=True)
+    path = personal_narratives() if which == "yours" else lucy_config.ROOT/NARRATIVES
+    return _read_text(path) or ""
+
+
+def check_narratives_text(text):
+    """Raise ValueError with every reason unless text may be saved as your narratives. Writes nothing."""
+    _, why = check_narratives(text)
+    if why:
+        raise ValueError("narratives refused: " + "; ".join(why[:6]) + (f" (+{len(why)-6} more)" if len(why) > 6 else ""))
+
+
 def narratives(source=None):
-    """The mappings in config/data/narratives.yaml: all of them by source name, or one (None when unknown)."""
-    sources = (lucy_config.load(NARRATIVES) or {}).get("sources") or {}
+    """The narrator mappings (yours when valid, else config/data/narratives.yaml): all of them by source name, or one
+    (None when unknown)."""
+    sources = narratives_loaded()[0].get("sources") or {}
     return sources if source is None else sources.get(source)
+
+
+def _say(source, records, out):
+    """Statements of generated records through the narratives source `source`, appended to out (bounded)."""
+    room = limit_of("statements")-len(out)
+    if room > 0:
+        out.extend(narrate_records(records, narratives(source))[:room])
 
 
 def tool_statements(catalog):
     """The statements describing each catalog tool (design 32 §12), generated from the catalog (llm/tools.py CATALOG:
-    name -> Tool(name, purpose, grade, roles, fn)), never hand-written: `<name> is_a tool {grade, roles, purpose}` and
-    one `<name> needs <parameter>` per parameter of its function (with its default when it has one). They only
-    describe: the grade stays the authority, and none of them may act (`from: catalog`)."""
+    name -> Tool(name, purpose, grade, roles, fn)), never hand-written: a record per tool through the narratives source
+    `catalog.tool` (`<name> is_a tool {grade, roles, purpose}`) and one per parameter of its function through
+    `catalog.parameter` (`<name> needs <parameter> {default}`). They only describe: the grade stays the authority, and
+    none of them may act (`from: catalog`)."""
     import inspect
     out = []
     for name, tool in itertools.islice((catalog or {}).items(), limit_of("statements")):
         name = _identifier(str(name))
         if not name:
             continue
-        roles = {"grade": _value_text(tool.grade), "roles": _value_text(", ".join(sorted(tool.roles))),
-                 "purpose": _value_text(tool.purpose)}
-        out.append(Statement(text="", subj=name, rel="is_a", obj="tool", from_="catalog", status="fact",
-                             extra={k: v for k, v in roles.items() if v}))
+        _say("catalog.tool", [{"name": name, "grade": tool.grade, "roles": sorted(tool.roles), "purpose": tool.purpose}], out)
         try:
             params = list(inspect.signature(tool.fn).parameters.values())
         except (TypeError, ValueError):
             params = []
-        for param in params[:limit_of("roles")]:
-            if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
-                continue
-            default = None if param.default is param.empty else _value_text(param.default)
-            out.append(Statement(text="", subj=name, rel="needs", obj=_value_text(param.name), from_="catalog",
-                                 status="fact", extra={"default": default} if default else {}))
-    out = out[:limit_of("statements")]
-    for st in out:
-        st.text = _cap(_mask(narrate(st)), limit_of("text"))
-    return out
+        rows = [{"tool": name, "name": param.name, "default": None if param.default is param.empty else _value_text(param.default)}
+                for param in params[:limit_of("roles")] if param.kind not in (param.VAR_POSITIONAL, param.VAR_KEYWORD)]
+        if rows:
+            _say("catalog.parameter", rows, out)
+    return out[:limit_of("statements")]
+
+
+_BRANCHES = ("then", "else", "do")
 
 
 def _recipe_steps(steps, name, at, out):
-    """The statements of one block of chain steps (`step <n> uses <tool>`, `step <n> checks condition`, ...), each
-    following the one before it in the same block."""
+    """The statements of one block of chain steps: each step through `recipe.step.<the first of its keys with a
+    narratives source>`, then `recipe.step.follows` (the step before it in the same block); nested blocks after."""
     prev = None
     for i, step in enumerate(steps if isinstance(steps, list) else []):
         if len(out) >= limit_of("statements") or not isinstance(step, dict):
             return
         here = f"{at}.{i+1}" if at else str(i+1)
-        subj, src = f"step {here}", f"recipe:{name}"
-        say = lambda rel, obj, **extra: out.append(Statement(text="", subj=subj, rel=rel, obj=obj, from_=src, in_=name,
-                                                             status="fact", extra={k: v for k, v in extra.items() if v}))
-        if "tool" in step:
-            say("uses", _value_text(step["tool"]), **({"as": _value_text(step["as"])} if step.get("as") else {}))
-        elif "if" in step or "while" in step:
-            say("checks", "condition", cond=_value_text(step.get("if", step.get("while"))))
-        elif "for_each" in step:
-            say("loops_over", _value_text(step["for_each"]))
-        elif "set" in step:
-            say("sets", _value_text(step["set"]))
-        elif "stop" in step:
-            say("stops", "run")
+        record = {"recipe": name, "step": f"step {here}", **{str(k): v for k, v in step.items() if k not in _BRANCHES}}
+        kind = next((f"recipe.step.{k}" for k in step if narratives(f"recipe.step.{k}") is not None), None)
+        if kind:
+            _say(kind, [record], out)
         if prev is not None:
-            out.append(Statement(text="", subj=subj, rel="follows", obj=prev, from_=src, in_=name, status="fact"))
-        prev = subj
-        for branch in ("then", "else", "do"):
+            _say("recipe.step.follows", [{"recipe": name, "step": f"step {here}", "prev": f"step {prev}"}], out)
+        prev = here
+        for branch in _BRANCHES:
             if isinstance(step.get(branch), list):
                 _recipe_steps(step[branch], name, f"{here}.{branch}", out)
 
 
 def recipe_statements(name, steps, kind, tools=()):
-    """A recipe as statements (design 32 §12), generated, never hand-written: `<name> is_a recipe {kind}` and one
-    statement per step. kind "context": steps are a context recipe's sources (`<name> has source <source> {field, k,
-    max_bytes, ...}`); "chain": a chain's steps (`step <n> uses <tool> {in: <name>}`, `step <n> follows step <n-1>`,
-    nested blocks as `step <n>.then.<m>`); "runbook": the recipe's text, which uses each tool of `tools` it names
-    (`<name> uses <tool>`, in the order the text names them). All `from: recipe:<name>`: they describe, never act."""
+    """A recipe as statements (design 32 §12), generated, never hand-written: its record through the narratives
+    source `recipe` (`<name> is_a recipe {kind}`) and one statement per step. kind "context": a context recipe's
+    sources (`recipe.source`: `<name> has source <source> {field, k, max_bytes, ...}`); "chain": a chain's steps
+    (`recipe.step.*`, nested blocks as `step <n>.then.<m>`); "runbook": the recipe's text, which uses each tool of
+    `tools` it names (`recipe.uses`, in the order the text names them). All describe, never act."""
     subj = _identifier(str(name)) if kind == "runbook" else _value_text(name)
     if not subj:
         return []
-    src = f"recipe:{subj}"
-    out = [Statement(text="", subj=subj, rel="is_a", obj="recipe", from_=src, status="fact", extra={"kind": _value_text(kind)})]
+    out = []
+    _say("recipe", [{"name": subj, "kind": kind}], out)
     if kind == "context":
-        for entry in itertools.islice(steps or [], limit_of("statements")-1):
-            if isinstance(entry, dict) and entry.get("source"):
-                extra = {_identifier(str(k)): _value_text(v) for k, v in itertools.islice(entry.items(), limit_of("roles"))
-                         if k != "source" and _identifier(str(k))}
-                out.append(Statement(text="", subj=subj, rel="has", obj=f"source {_value_text(entry['source'])}",
-                                     from_=src, status="fact", extra=extra))
+        rows = [{"recipe": subj, "source": entry["source"], "roles": {k: v for k, v in entry.items() if k != "source"}}
+                for entry in itertools.islice(steps or [], limit_of("statements")-1) if isinstance(entry, dict) and entry.get("source")]
+        if rows:
+            _say("recipe.source", rows, out)
     elif kind == "chain":
         _recipe_steps(steps, subj, "", out)
     elif kind == "runbook":
         text = str(steps or "")
         found = sorted((m.start(), t) for t in tools for m in [re.search(rf"(?<![\w]){re.escape(str(t))}(?![\w])", text)] if m)
-        for _, tool in found[:limit_of("statements")-1]:
-            out.append(Statement(text="", subj=subj, rel="uses", obj=_value_text(tool), from_=src, status="fact"))
-    out = out[:limit_of("statements")]
-    for st in out:
-        st.text = _cap(_mask(narrate(st)), limit_of("text"))
-    return out
+        if found:
+            _say("recipe.uses", [{"recipe": subj, "tool": tool} for _, tool in found[:limit_of("statements")-1]], out)
+    return out[:limit_of("statements")]
 
 
 _FENCE = re.compile(r"^```\s*statements\s*$")

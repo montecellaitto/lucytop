@@ -43,7 +43,11 @@ import lucytop.plane.store as lucy_store
 STATES = ("queued", "running", "waiting", "done", "failed", "cancelled", "skipped")
 OPEN = ("queued", "running", "waiting")
 TRIGGERS = ("event", "demand", "after", "every")
-COALESCE = {"log_summary": "tasks.log_summary.min_interval_seconds"}   # event tasks whose runs are spaced (design 37 R1)
+def coalesce_key(name):
+    """The setting that spaces an event task's runs (design 37 R1): `tasks.<name>.min_interval_seconds`, for any task
+    lucytop.yaml gives one (none is named in code); None for a task without it."""
+    entry = lucy_config.get(f"tasks.{name}", None) if isinstance(name, str) and name.isidentifier() else None
+    return f"tasks.{name}.min_interval_seconds" if isinstance(entry, dict) and "min_interval_seconds" in entry else None
 HELD_MAX = 200   # most event ids held for one task (the oldest are dropped; the newest batches are the ones that matter)
 DESTINATIONS = ("result", "draft")
 PRIORITIES = ("high", "normal", "low")   # who goes first among waiting runs (after a demand run); default normal
@@ -483,8 +487,8 @@ class Runner:
                     queue(db, name, f"after:{r['name']}", now)
 
     def _due(self, db, name, now):
-        """True when the task's coalescing interval (COALESCE) is over since its newest run was created (0: always)."""
-        key = COALESCE.get(name)
+        """True when the task's coalescing interval (coalesce_key) is over since its newest run was created (0: always)."""
+        key = coalesce_key(name)
         every = float(lucy_config.get(key, 0)) if key else 0
         if every <= 0:
             return True
@@ -493,8 +497,8 @@ class Runner:
 
     def _trigger(self, db, name, e, now):
         """One triggering event: queued now, or held while the task's interval runs; an event whose payload equals the
-        previous one's changed nothing and is dropped (only tasks in COALESCE)."""
-        if name not in COALESCE:
+        previous one's changed nothing and is dropped (only tasks with a coalesce_key)."""
+        if coalesce_key(name) is None:
             queue(db, name, f"event:{e['topic']}", now, event=e.get("id"))
             return
         digest = json.dumps(e.get("payload"), sort_keys=True, default=str)

@@ -21,6 +21,7 @@ import math
 import time
 
 import lucytop.core.config as lucy_config
+import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.library as lucy_library
 import lucytop.plane.store as lucy_store
 
@@ -84,14 +85,16 @@ def baselines(state_db, start, end, host=None):
 
 
 def render(job, norm, version):
-    """The rule text of one job's norm: one line per label, the busiest first, at most norms.max_labels of each part."""
+    """The rule text of one job's norm: one line per label, the busiest first, at most norms.max_labels of each part.
+    The sentences are the narratives' (config/data/narratives.yaml prose sources norm, norm.metric, norm.change)."""
     cap = int(setting("max_labels"))
-    lines = [f"What is normal for {job} ({version}): about {_num(norm['readings_per_day'])} changed readings per day."]
-    for label, m in list(norm["metrics"].items())[:cap]:
-        lines.append(f"{job} · {label}: mean {_num(m['mean'])}, p10 {_num(m['p10'])}, p90 {_num(m['p90'])} "
-                     f"over {m['hours']} hours.")
-    for label, rate in sorted(norm["changes"].items(), key=lambda kv: (-kv[1], kv[0]))[:cap]:
-        lines.append(f"{job} · {label}: changes about {_num(rate)} times per day.")
+    def say(source, rows):
+        return [st.text for st in lucy_grammar.narrate_records(rows, lucy_grammar.narratives(source))] if rows else []
+    lines = say("norm", [{"job": job, "version": version, "per_day": _num(norm["readings_per_day"])}])
+    lines += say("norm.metric", [{"job": job, "label": label, "mean": _num(m["mean"]), "p10": _num(m["p10"]),
+                                  "p90": _num(m["p90"]), "hours": m["hours"]} for label, m in list(norm["metrics"].items())[:cap]])
+    lines += say("norm.change", [{"job": job, "label": label, "per_day": _num(rate)}
+                                 for label, rate in sorted(norm["changes"].items(), key=lambda kv: (-kv[1], kv[0]))[:cap]])
     return lines
 
 

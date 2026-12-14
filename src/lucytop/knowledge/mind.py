@@ -5,8 +5,10 @@
   collector's identity keys (`process:<pid>`, `port:tcp:<n>`, `service:<launchd label>`, `container:<name>`,
   `project:<compose project>`, `image:<name>`, `path:<path>`, `setting:<key>`, `entity:<job>:<row key>` for other
   state rows); `episode:<journal episode>`; `memory:<id>`;
-- `edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, text)`: structural `runs`,
-  `listens_on`, `serves`, `contains` from collector rows (facts `from` the collector: the latest reading wins), `mentions`
+- `edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, text)`: structural edges
+  from collector rows (facts `from` the collector: the latest reading wins), perceived through the `perceive` rules of
+  config/data/narratives.yaml (grammar narrate_rows; no job, row shape or relation is named here: structural() and
+  perceived() are read from those rules; a job without rules is one `entity:<job>:<row key>` per row), `mentions`
   by rules, `co_occurs` (Hebbian `w += η(1-w)`), `similar` (the engine's top `mind.similar_k` ≥ `mind.similar`). `valid_to`
   is set only when the collector no longer sees a thing; the closed edge is kept, never deleted (until pruned for the
   cap). There is no belief revision: soft edges fade through pruning, facts through newer readings.
@@ -50,11 +52,9 @@ from lucytop.lazy.baseline import private
 
 FILE = "mind.sqlite3"
 VOICES = ("lucy", "luke")
-STRUCTURAL = ("runs", "listens_on", "serves", "contains")
 PRUNABLE = "COALESCE(status, '') NOT IN ('hypothesis', 'retired')"   # pruning never deletes hypotheses: the cap retires them
 SOFT = ("co_occurs", "similar", "mentions")   # soft statements: their weight fades (mind.edge_half_life_days) and they are pruned
 KINDS = ("entity", "episode", "memory", "concept", "idea")
-PERCEIVED = ("workloads", "system_jobs", "docker")   # jobs with structural parsers; workloads is a metric job: polled
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY, kind TEXT, label TEXT, ref TEXT, created REAL, last_seen REAL, meta TEXT);
 CREATE TABLE IF NOT EXISTS edges(src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT NOT NULL, weight REAL, source TEXT,
@@ -95,6 +95,34 @@ def path():
 
 def mask(text):
     return lucy_store.mask_text(str(text))[0]
+
+
+def _rules(job):
+    """The narratives sources whose `perceive` rules read a job: (rows source, records source), each or None."""
+    rows, recs = (lucy_grammar.narratives(f"collector.{job}{tail}") for tail in ("", ".records"))
+    return tuple(src if isinstance(src, dict) and src.get("perceive") else None for src in (rows, recs))
+
+
+def perceived():
+    """The jobs the narratives give perceive rules (config/data/narratives.yaml `collector.<job>[.records]`)."""
+    out = []
+    for name in lucy_grammar.narratives() or {}:
+        job = name.removeprefix("collector.").removesuffix(".records")
+        if name.startswith("collector.") and job not in out and any(_rules(job)):
+            out.append(job)
+    return tuple(out)
+
+
+def structural():
+    """The structural relations: every relation the perceive rules write (`<id> <relation> <id>`, not is_a)."""
+    rels = []
+    for src in (lucy_grammar.narratives() or {}).values():
+        for rule in (src.get("perceive") or []) if isinstance(src, dict) else []:
+            for line in lucy_grammar.templates(rule):
+                st = lucy_grammar._parsed((line,))[0]
+                if st.formal() and st.rel != "is_a" and st.obj and st.rel not in rels:
+                    rels.append(st.rel)
+    return tuple(rels)
 
 
 JUMP_K_MAX = 5             # a semantic jump looks at no more than this many nearest neighbours (design 33 §F.5 bound)
@@ -291,7 +319,7 @@ class Mind:
             return False
         if kind in SOFT and (self._degree(src) >= int(setting("degree_cap")) or self._degree(dst) >= int(setting("degree_cap"))):
             return False   # a hub's soft links stop at mind.degree_cap (design 37 R5); its old ones still strengthen
-        rel = rel or (kind if kind in STRUCTURAL+("mentions", "similar") else None)
+        rel = rel or (kind if kind in structural()+("mentions", "similar") else None)
         st = statement(self.label(src), rel or kind, self.label(dst), from_=created_by, status=status,
                        conf=None if confidence == 1.0 else round(float(confidence), 3), test=test, **roles)
         self.db.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, "
@@ -427,26 +455,14 @@ class Mind:
         this job that it no longer shows. Returns (appeared node ids, gone node ids)."""
         found, edges = {}, set()
 
-        def thing(id, label, ref=None, **meta):
-            if id in found:   # the same thing in several rows: keep the fuller label and ref, merge what is known
+        def thing(id, label, ref=None, weak=False, **meta):
+            if id in found:   # the same thing in several rows: a weak label never replaces a known one; merge what is known
                 old_label, old_ref, old_meta = found[id]
-                label = old_label if label.startswith("pid ") else label
+                label = old_label if weak else label
                 ref, meta = ref or old_ref, {**old_meta, **meta}
             found[id] = (label, ref, meta)
             return id
-        if job == "workloads":
-            self._workloads(rows, thing, edges)
-        elif job == "system_jobs":
-            for row in rows:
-                label, value = str(row[0]), str(row[1]) if len(row) > 1 else ""
-                if label.startswith("System · "):
-                    svc = thing(f"service:{label[9:]}", label[9:], type="service")
-                    m = re.match(r"PID (\d+)", value)
-                    if m:
-                        edges.add((svc, thing(f"process:{m[1]}", f"pid {m[1]}", type="process", pid=int(m[1])), "runs"))
-        elif job == "docker":
-            self._docker(rows, thing, edges)
-        else:
+        if not self._perceive(job, rows, thing, edges):   # a job without perceive rules: one entity per row
             whole = [str(p) for p in ((lucy_config.get("history.volatile") or {}).get(job) or []) if "|" not in str(p)]
             import fnmatch
             for key, row in zip(lucy_store.row_keys(rows), rows):
@@ -486,57 +502,41 @@ class Mind:
         self.seen[job] = at
         return appeared, gone
 
-    def _workloads(self, rows, thing, edges):
-        labels = {}
-        for row in rows:
-            label, value = str(row[0]), str(row[1]) if len(row) > 1 else ""
-            m = re.fullmatch(r"(Program|TCP|User) (\d+)", label)
-            if not m:
-                continue
-            kind, pid = m[1], m[2]
-            if kind == "Program":
-                thing(f"process:{pid}", f"{os.path.basename(value) or value} (pid {pid})", value, type="process", pid=int(pid),
-                      name=os.path.basename(value) or value)
-            elif kind == "User":
-                labels[pid] = value
-                edges.add((thing(f"service:{value}", value, type="service"), thing(f"process:{pid}", f"pid {pid}", type="process",
-                                                                                     pid=int(pid)), "runs"))
-            else:
-                parts = value.split(" · ")
-                proc = thing(f"process:{pid}", f"{parts[0]} (pid {pid})", type="process", pid=int(pid), name=parts[0])
-                for addr in (parts[2].split(", ") if len(parts) > 2 else []):
-                    port = addr.rsplit(":", 1)[-1]
-                    if port.isdigit():
-                        p = thing(f"port:tcp:{port}", f"port {port}/tcp", type="port", port=int(port), proto="tcp")
-                        edges.add((proc, p, "listens_on"))
-                        if len(parts) > 3:
-                            edges.add((p, thing(f"service:{parts[3]}", parts[3], type="service"), "serves"))
-
-    def _docker(self, rows, thing, edges):
-        for rec in getattr(rows, "records", None) or []:
-            if not isinstance(rec, dict) or not rec.get("name"):
-                continue
-            box = thing(f"container:{rec['name']}", rec["name"], type="container")
-            if rec.get("image"):
-                edges.add((box, thing(f"image:{rec['image']}", rec["image"], type="image"), "runs"))
-            if rec.get("project"):
-                edges.add((thing(f"project:{rec['project']}", rec["project"], type="compose project"), box, "contains"))
-            if rec.get("state") == "running" and isinstance(rec.get("pid"), int) and rec["pid"] > 0:
-                edges.add((box, thing(f"process:{rec['pid']}", f"pid {rec['pid']}", type="process", pid=rec["pid"]), "runs"))
-            for port in sorted(set(re.findall(r":(\d+)->\d+/(tcp|udp)", str(rec.get("ports") or "")))):
-                edges.add((box, thing(f"port:{port[1]}:{port[0]}", f"port {port[0]}/{port[1]}", type="port",
-                                      port=int(port[0]), proto=port[1]), "listens_on"))
-        if not getattr(rows, "records", None):
-            for row in rows:
-                if str(row[0]).startswith("Container · "):
-                    thing(f"container:{row[0][12:]}", row[0][12:], type="container")
+    def _perceive(self, job, rows, thing, edges):
+        """The entities and structural edges a reading shows, by the job's perceive rules in the narratives (the
+        records source when the reading keeps records and it has rules, else the rows source): each row (or record), in
+        order, through each rule (grammar narrate_rows). `<id> is_a <type> {label, ref, weak, <meta>}` declares an
+        entity, `<id> <relation> <id>` an edge. False when the job has no rules."""
+        by_rows, by_records = _rules(job)
+        recs = [r for r in getattr(rows, "records", None) or [] if isinstance(r, dict)] if isinstance(getattr(rows, "records", None), list) else []
+        src, items = (by_records, recs) if by_records and recs else (by_rows, list(rows)) if by_rows else (None, None)
+        if src is None:
+            return bool(by_rows or by_records)   # rules for its records only, and a reading without any: nothing seen
+        named = []
+        for item in items:
+            for rule in src["perceive"]:
+                for st in lucy_grammar.narrate_rows([item], {**rule, "columns": src.get("columns")}):
+                    if not st.formal() or not st.obj:
+                        continue
+                    if st.rel == "is_a":
+                        roles = dict(st.extra)
+                        label, ref = roles.pop("label", None) or st.subj, roles.pop("ref", None)
+                        weak = str(roles.pop("weak", "")).casefold() in ("true", "yes")
+                        meta = {k: int(v) if re.fullmatch(r"\d{1,15}", v) else v for k, v in roles.items()}
+                        thing(st.subj, label, ref, weak, **{**meta, "type": st.obj})
+                    else:
+                        edges.add((st.subj, st.obj, st.rel))
+                        named += [st.subj, st.obj]
+        for id in named:   # an edge's end no rule declared: known by its id
+            thing(id, id, weak=True)
+        return True
 
     def resync(self, jobs=None):
         """Perceive the latest reading of each job (after a bus gap or at start); nothing is injected."""
         if jobs is None:
             jobs = [r[0] for r in self.state().execute("SELECT job FROM latest WHERE host=?", (lucy_store.local_host(),))]
             metric = set(lucy_config.get("collector.metric") or [])
-            jobs = [j for j in jobs if j in PERCEIVED or j not in metric]
+            jobs = [j for j in jobs if j in perceived() or j not in metric]
         for job in jobs:
             at, rows = self._rows(job)
             if rows is not None and self.seen.get(job) != at:
@@ -995,7 +995,7 @@ class Mind:
     def _line(self, node, label):
         """The node's newest structural facts (each direction its own indexed branch with its own LIMIT: a hub's soft
         links are never read, design 37 R5), else its label."""
-        cap, kinds = int(setting("line_chars")), ",".join(f"'{k}'" for k in STRUCTURAL)
+        cap, kinds = int(setting("line_chars")), ",".join("'"+k.replace("'", "''")+"'" for k in structural() or ("",))
         facts = [r[0] for r in self._indexed(
             f"SELECT text FROM (SELECT text, valid_from FROM (SELECT text, valid_from FROM edges {{src}} WHERE src=? AND kind IN "
             f"({kinds}) AND valid_to IS NULL ORDER BY valid_from DESC LIMIT 3) UNION ALL SELECT text, valid_from FROM (SELECT "
@@ -1349,7 +1349,7 @@ class Loop(threading.Thread):
                 now-self.last_tick >= float(setting("tick_seconds")):
             self.waiting = False
             if now-self.last_tick >= float(setting("tick_seconds")):
-                self._step("resync", self.mind.resync, [j for j in PERCEIVED if j in (lucy_config.get("collector.metric") or [])])
+                self._step("resync", self.mind.resync, [j for j in perceived() if j in (lucy_config.get("collector.metric") or [])])
             self._step("tick", self.mind.tick)
             self._step("attention", self._attend)
             self.last_tick = now
