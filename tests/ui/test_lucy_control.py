@@ -1779,6 +1779,13 @@ def test_services_rows_task_runner_tasks_pause(monkeypatch):
     assert run["state"] == "queued" and run["input"]["trigger"] == "demand" and "optimize" in c.message[0]
     c.due = 0.0; c.tick(); c.tick()
     assert "last" in line_with(c, " optimize ") and "queued" in line_with(c, " optimize ")
+    # g on an event task is refused: its runs come from its events (a demand run would have no input).
+    to_row(c, "task:log_summary")
+    c.key("g"); c.tick()
+    assert "runs on its logs.batch events" in c.message[0] and c.message[1]
+    with lucy_store.connect() as db:
+        assert lucy_tasks.runs(db, "log_summary") == []
+    to_row(c, "task:optimize")
     # o on a task turns it off after a confirmation (its personal override), and on again.
     c.key("o")
     assert c.confirm[0].startswith("⚠ Turn off task optimize?") and lucy_mcp.CONFIRMING.search(c.confirm[0])

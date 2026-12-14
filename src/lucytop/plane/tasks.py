@@ -263,6 +263,16 @@ def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None
     return run
 
 
+def queue_demand(db, name, now=None) -> str | None:
+    """One run now (Lucy's task_run, Control's g): trigger demand. An event task is refused (ValueError): its input is
+    the events that trigger it, so a demand run would have none."""
+    d = definitions().get(name)
+    topic = (d or {}).get("trigger", {}).get("event")
+    if topic is not None:
+        raise ValueError(f"{name} runs on its {topic} events and cannot be run on demand (it would have no input)")
+    return queue(db, name, "demand", now)
+
+
 def queue_chain(db, chain, inputs, by, now=None) -> str | None:
     """Queue a run of an approved shortcut (chain_run): run name chain:<name>, its inputs, the role that asked (by)."""
     return queue(db, CHAIN+chain, "demand", now, input=dict(inputs or {}), meta={"by": by})

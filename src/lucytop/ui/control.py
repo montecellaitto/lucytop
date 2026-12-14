@@ -2011,10 +2011,11 @@ def _set_task(name,on):
 
 
 def _run_task(name):
-    """g on a task row: one run now (trigger demand, within its daily budget; while F12 pauses it waits)."""
+    """g on a task row: one run now (trigger demand, within its daily budget; while F12 pauses it waits; an event task
+    is refused)."""
     import lucytop.plane.tasks as lucy_tasks
     with lucy_store.connect() as db:
-        got=lucy_tasks.queue(db,name,"demand")
+        got=lucy_tasks.queue_demand(db,name)
     return f"Queued {name} ({got})" if got else f"{name} already has a queued run"
 
 

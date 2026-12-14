@@ -872,14 +872,15 @@ def tasks() -> str:
 
 def task_run(name: str) -> str:
     """Queue one run of a task by name now (trigger demand; within its daily budget; while F12 pauses it waits for
-    resume). A task that already has a queued run is not queued twice."""
+    resume). A task that already has a queued run is not queued twice; an event task (log_summary) is refused: it runs on
+    its events. Read its runs with tasks()."""
     import lucytop.plane.store as lucy_store
     import lucytop.plane.tasks as lucy_tasks
     task = str(name or "").strip()
 
     def run():
         with lucy_store.connect() as db:
-            got = lucy_tasks.queue(db, task, "demand")
+            got = lucy_tasks.queue_demand(db, task)
         return f"OK: queued {task} run {got}" if got else f"OK: {task} already has a queued run"
     return _store_bounded(run, "queueing")
 

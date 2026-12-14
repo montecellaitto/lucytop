@@ -135,6 +135,16 @@ def test_event_trigger_queues_and_coalesces(setup, db):
     assert tasks.queue(db, "log_summary", "demand") is None
 
 
+def test_event_task_not_queued_on_demand(setup, db):
+    setup({"log_summary": base(), "b": base(trigger={"demand": "b"})})
+    with pytest.raises(ValueError, match="runs on its logs.batch events"):
+        tasks.queue_demand(db, "log_summary")
+    assert tasks.runs(db) == []
+    assert tasks.queue_demand(db, "b").startswith("b:")
+    with pytest.raises(ValueError, match="no runnable task"):
+        tasks.queue_demand(db, "nope")
+
+
 def test_demand_runs_first(setup, db):
     r, gw = setup({"a": base(trigger={"event": "x.y"}), "b": base(trigger={"demand": "b"})}, [None, None])
     tasks.queue(db, "a", "event:x.y")

@@ -371,6 +371,7 @@
   "problems",
   "queue",
   "queue_chain",
+  "queue_demand",
   "result",
   "runs",
   "task_server",
