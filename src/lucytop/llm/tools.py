@@ -11,7 +11,7 @@ import lucytop.plane.store as lucy_store
 GRADES = ("read", "light", "heavy", "command")
 ROLES = ("lucy", "luke", "task", "native")
 PREALLOWED = ("read", "light")
-DELETES: frozenset[str] = frozenset()      # tools whose elevation is risk deletes; none yet
+DELETES: frozenset[str] = frozenset({"model_remove", "server_stop"})      # tools whose elevation is risk deletes
 PREFIX = "mcp__lucytop__"
 
 
@@ -73,6 +73,7 @@ def run_command(cmd: str) -> str:
 
 
 _L, _LK, _LT, _T, _N = frozenset({"lucy"}), frozenset({"lucy", "luke"}), frozenset({"lucy", "task"}), frozenset({"task"}), frozenset({"lucy", "task", "native"})
+_LKT = frozenset({"lucy", "luke", "task"})
 CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("snapshot", "stored dashboard reading for a section", "read", _L, lucy_mcp.snapshot),
     Tool("inspect", "linked records for a port or pid", "read", _L, lucy_mcp.inspect),
@@ -108,6 +109,13 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("chains", "the approved shortcuts (tool chains) and their last runs", "read", _LK, lucy_mcp.chains),
     Tool("chain_run", "queue a run of an approved shortcut (step grades still apply)", "light", _LK, lucy_mcp.chain_run),
     Tool("chain_propose", "propose a tool chain as a shortcut decision (never runs it)", "light", _LK, lucy_mcp.chain_propose),
+    Tool("models", "model servers, their models, the GPU and free memory (stored readings)", "read", _LKT, lucy_mcp.models),
+    Tool("model_load", "load a model (a Decision when memory would run short)", "light", _L, lucy_mcp.model_load),
+    Tool("model_unload", "unload a model", "light", _L, lucy_mcp.model_unload),
+    Tool("model_pull", "pull (download) a model: files a Decision", "heavy", _L, lucy_mcp.model_pull),
+    Tool("model_remove", "remove a model: files a Decision", "heavy", _L, lucy_mcp.model_remove),
+    Tool("server_start", "start a model server: a command handed to the owner in Lazy", "heavy", _L, lucy_mcp.server_start),
+    Tool("server_stop", "stop a model server: a Decision (or a command handed to the owner)", "heavy", _L, lucy_mcp.server_stop),
     Tool("approve", "approve an action", "heavy", _L, lucy_mcp.approve),
     Tool("reject", "reject an action", "heavy", _L, lucy_mcp.reject),
     Tool("pause", "F12 pause on or off", "heavy", _L, lucy_mcp.pause),

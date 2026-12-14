@@ -1021,10 +1021,83 @@ def chain_propose(text: str, why: str) -> str:
     return _store_bounded(work, "proposing")
 
 
+def _gb(n):
+    return "?" if not n else f"{n/2**30:.1f} GB"
+
+
+def models() -> str:
+    """The local model servers (up or down, kind, base, what each can do), their models (size, quantisation, context,
+    loaded, memory, device) and the GPU and free memory (free + inactive) against the load threshold, from the stored
+    readings (jobs model_servers, model_list, gpu, memory). Read-only."""
+    import lucytop.models.jobs as lucy_model_jobs
+    import lucytop.plane.store as lucy_store
+
+    def run():
+        with lucy_store.connect() as db:
+            got = lucy_model_jobs.state(db)
+        lines = [f"{s['id']}  {lucy_model_jobs.server_value(s)}" for s in got["servers"]] or ["No model servers collected yet."]
+        lines += [f"  {m.get('server')} · {m.get('name')}  {lucy_model_jobs.model_value(m)}" for m in got["models"]]
+        gpu, mem = got["gpu"], got["memory"]
+        if gpu:
+            lines.append("GPU  "+"  ".join(f"{k} {v}" for k, v in gpu.items()))
+        lines.append(f"Memory  free+inactive {_gb(mem['free'])} of {_gb(mem['total'])}  load threshold {_gb(mem['threshold'])}")
+        return lucy_store.mask_text("\n".join(lines))[0]
+    return _store_bounded(run)
+
+
+def model_load(server: str, model: str, options: dict | None = None) -> str:
+    """Load a model on a model server now (see models()). options: num_ctx, num_gpu, keep_alive (per request; saved
+    defaults apply first). A load whose size is unknown, or that would leave less free memory than the threshold, files
+    a Decision for the owner instead of loading. Refused while F12 pauses."""
+    import lucytop.models.actions as lucy_model_actions
+    if options is not None and not isinstance(options, dict):
+        return "Error: options must be an object"
+    return lucy_model_actions.light("load", str(server or "").strip(), model, options, "lucy")
+
+
+def model_unload(server: str, model: str) -> str:
+    """Unload a model from a model server now (frees its memory). Refused while F12 pauses."""
+    import lucytop.models.actions as lucy_model_actions
+    return lucy_model_actions.light("unload", str(server or "").strip(), model, None, "lucy")
+
+
+def _heavy(verb, server, model=None):
+    import lucytop.models.actions as lucy_model_actions
+    try:
+        i = lucy_model_actions.heavy(verb, str(server or "").strip(), model, "lucy")
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return f"OK: decision #{i} filed; the owner decides in Command & Decisions (nothing ran)"
+
+
+def model_pull(server: str, model: str) -> str:
+    """Ask the owner to pull (download) a model: files a Decision; the task runner pulls it once approved."""
+    return _heavy("pull", server, model)
+
+
+def model_remove(server: str, model: str) -> str:
+    """Ask the owner to remove a model from a server: files a Decision (risk deletes)."""
+    return _heavy("remove", server, model)
+
+
+def server_start(server: str) -> str:
+    """Ask the owner to start a stopped model server: files a command (the server's fixed start line) that approving
+    types into Lazy without Enter; LucyTop never launches it."""
+    return _heavy("start", server)
+
+
+def server_stop(server: str) -> str:
+    """Ask the owner to stop a model server: a Decision when LucyTop's start command started it (SIGTERM to that pid
+    after a live check), else a command handed to the owner."""
+    return _heavy("stop", server)
+
+
 TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, events, read_pane, lazy_feed, focus, zoom, dashboard_key,
          dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
          current, setting, run_tests, decisions, tasks, task_run, task_cancel, providers, preview, approve, reject, pause,
-         chains, chain_run, chain_propose)
+         chains, chain_run, chain_propose, models, model_load, model_unload, model_pull, model_remove, server_start, server_stop)
 
 
 def journal_chars():

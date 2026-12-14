@@ -128,6 +128,7 @@
 "lucytop.yaml:models.extra_ports": {"type": "list", "item_min": 1, "item_max": 65535, "unique": true, "max_length": 50, "desc": "Loopback ports also probed for a model server, besides the registry bases", "apply": "live"}
 "lucytop.yaml:models.process_names": {"type": "strlist", "max_length": 50, "desc": "Listening processes whose name contains one of these are probed for a model server", "apply": "live"}
 "lucytop.yaml:models.free_mb_min": {"type": "int", "min": 0, "max": 1048576, "desc": "Free-memory threshold (MB, free + inactive): a model load that would leave less asks the owner first", "apply": "live"}
+"lucytop.yaml:models.defaults": {"type": "strmap", "max_length": 200, "desc": "Saved load options per model, \"<server> · <model>\": \"num_ctx=8192 keep_alive=30m num_gpu=99\"", "apply": "live"}
 "lucytop.yaml:tasks.enabled": {"type": "bool", "desc": "Run the task runner beside the collector", "apply": "restart"}
 "lucytop.yaml:tasks.concurrency": {"type": "int", "min": 1, "max": 4, "desc": "Task model calls at once", "apply": "live"}
 "lucytop.yaml:tasks.daily_calls": {"type": "int", "min": 0, "max": 100000, "desc": "Model calls all tasks together may make per day", "apply": "live"}

@@ -302,7 +302,21 @@ def _carry(db, a):
 
 def _checks():
     import lucytop.llm.chains as lucy_chains
-    return {"draft": _draft_check, "shortcut": lucy_chains.check}
+    return {"draft": _draft_check, "shortcut": lucy_chains.check, "model": _model_check}
+
+
+MODEL_VERBS = ("load", "unload", "pull", "remove", "stop")   # what an approved model action may carry out (models/actions.py)
+
+
+def _model_check(a):
+    """A model action at approval and again before it runs: its arguments unchanged since it was proposed and a verb
+    the runner carries out. Whether the server still runs is re-checked live by the runner's carry (failed, never
+    stale: "server not running")."""
+    if a.args_hash != digest(a.payload):
+        return "arguments changed since approval"
+    if a.payload.get("verb") not in MODEL_VERBS:
+        return f"unknown model verb {a.payload.get('verb')!r}"
+    return None
 
 
 def _draft_check(a):
@@ -351,6 +365,6 @@ def decide(db, id, verb, by) -> str:
             raise ValueError(WAITING)
         return _carry(db, approve(db, id, by, _checks().get(a.kind)))
     if a.kind in ("tool", "model"):
-        approve(db, id, by)
+        approve(db, id, by, _checks().get(a.kind))
         return f"approved #{id} {a.kind}: " + (WAITING if _blocked(db) else "the task runner carries it out")
     raise ValueError(f"{a.kind} actions are not decided yet")

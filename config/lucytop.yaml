@@ -76,6 +76,7 @@ models:                      # local model servers and the GPU (src/lucytop/mode
   process_names: [ollama, llama-server, "LM Studio", lms, vllm]   # listening processes (stored connections reading) whose name contains one of these are probed too
   free_mb_min: 4096          # free-memory threshold (MB): a load that would leave less than this free (free + inactive) asks the owner first
   light_free_mb_min: 2048    # the threshold's floor (MB), locked (lucy_config.DENIED): free_mb_min below it counts as this
+  defaults: {}               # saved per-model load options, "<server> · <model>": "num_ctx=8192 keep_alive=30m num_gpu=99"; Lucy proposes them as drafts
 tasks:                       # the task runner (collector scope tasks, a child the collector of scope all/service supervises); tasks in config/data/tasks.yaml
   enabled: true              # off: the collector starts no task runner
   concurrency: 1             # task model calls at once

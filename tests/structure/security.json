@@ -111,7 +111,10 @@
   "mcp__lucytop__preview",
   "mcp__lucytop__chains",
   "mcp__lucytop__chain_run",
-  "mcp__lucytop__chain_propose"
+  "mcp__lucytop__chain_propose",
+  "mcp__lucytop__models",
+  "mcp__lucytop__model_load",
+  "mcp__lucytop__model_unload"
  ],
  "DENIED": [
   "lucytop.yaml:paths.*",
@@ -142,9 +145,13 @@
   "approve",
   "dashboard_confirm",
   "lazy_request",
+  "model_pull",
+  "model_remove",
   "pause",
   "reject",
   "run_tests",
+  "server_start",
+  "server_stop",
   "setting"
  ],
  "tools": [
@@ -167,6 +174,11 @@
   "layout",
   "lazy_feed",
   "lazy_request",
+  "model_load",
+  "model_pull",
+  "model_remove",
+  "model_unload",
+  "models",
   "pause",
   "preview",
   "propose",
@@ -178,6 +190,8 @@
   "run_tests",
   "runbook",
   "runbook_save",
+  "server_start",
+  "server_stop",
   "setting",
   "snapshot",
   "summary",
@@ -439,6 +453,50 @@
     "luke"
    ]
   ],
+  "models": [
+   "read",
+   [
+    "lucy",
+    "luke",
+    "task"
+   ]
+  ],
+  "model_load": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "model_unload": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "model_pull": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "model_remove": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "server_start": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "server_stop": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
   "approve": [
    "heavy",
    [
@@ -482,7 +540,10 @@
    ]
   ]
  },
- "catalog_deletes": [],
+ "catalog_deletes": [
+  "model_remove",
+  "server_stop"
+ ],
  "task_tools": [
   "request_tool"
  ]

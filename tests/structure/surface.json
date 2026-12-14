@@ -1221,5 +1221,25 @@
   "server_value",
   "state",
   "threshold"
+ ],
+ "lucy_model_actions.py": [
+  "CARRIED",
+  "DELETES",
+  "GIB",
+  "HEAVY",
+  "LIGHT",
+  "NOT_RUNNING",
+  "PAUSED",
+  "SOURCES",
+  "carry",
+  "defaults",
+  "folder",
+  "heavy",
+  "light",
+  "live",
+  "parse_defaults",
+  "saved_defaults",
+  "start_command",
+  "started_pid"
  ]
 }
