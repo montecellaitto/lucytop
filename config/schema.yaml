@@ -103,13 +103,16 @@
 "lucytop.yaml:lazy.context.keep_hours": {"type": "int", "min": 1, "max": 168, "desc": "Hours Lazy keeps context", "apply": "live"}
 "lucytop.yaml:lazy.context.question_minutes": {"type": "int", "min": 1, "max": 1440, "desc": "Minutes a pending question stays valid", "apply": "live"}
 "lucytop.yaml:lazy.context.selection_minutes": {"type": "int", "min": 1, "max": 1440, "desc": "Minutes a selection stays valid", "apply": "live"}
-"lucytop.yaml:llm.profiles.*.provider": {"type": "choice", "choices": [claude], "desc": "Provider for this LLM profile (the gateway's adapters)", "apply": "live"}
+"lucytop.yaml:llm.profiles.*.provider": {"type": "choice", "choices": [claude, codex, gemini, ollama, lmstudio, llamacpp, vllm], "desc": "Provider for this LLM profile: a provider id from data/llm_providers.yaml", "apply": "live"}
 "lucytop.yaml:llm.profiles.*.model": {"type": "str", "nullable": true, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,63}$", "desc": "Model name (alias or full id) for this profile, or null for the provider's default; letters, digits and . _ : [ ] - only, never starting with -", "apply": "live"}
-"lucytop.yaml:llm.profiles.*.fallbacks": {"type": "strlist", "max_length": 5, "item_pattern": "^claude(:[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,63})?$", "desc": "Tried in order when the provider is unavailable or lacks a needed capability: provider or provider:model", "apply": "live"}
+"lucytop.yaml:llm.profiles.*.fallbacks": {"type": "routes", "max_length": 5, "item_pattern": "^(claude|codex|gemini|ollama|lmstudio|llamacpp|vllm)(:[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,63})?$", "desc": "Tried in order when the provider is unavailable or lacks a needed capability: provider, provider:model, or {provider, model, allow_metered: true} to let this fallback move to a metered provider", "apply": "live"}
 "lucytop.yaml:llm.profiles.*.max_in_bytes": {"type": "int", "min": 256, "max": 16777216, "desc": "Largest masked prompt + payload this profile sends; larger input is refused, never cut", "apply": "live"}
 "lucytop.yaml:llm.profiles.*.max_out_bytes": {"type": "int", "min": 256, "max": 16777216, "desc": "Largest answer kept from the provider; the rest is cut (usage truncated)", "apply": "live"}
 "lucytop.yaml:llm.availability_seconds": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds a provider availability check is reused", "apply": "live"}
+"lucytop.yaml:llm.probe_seconds": {"type": "float", "min": 0.1, "max": 30, "desc": "Seconds for one HTTP provider probe (its model list, a model's capabilities)", "apply": "live"}
 "lucytop.yaml:llm.usage_days": {"type": "int", "min": 1, "max": 365, "desc": "Days LLM call accounting (llm_calls) is kept", "apply": "live"}
+"lucytop.yaml:llm.plugins": {"type": "strlist", "max_length": 20, "desc": "Agent-CLI plugin ids to load (registered in llm/plugins.py); a plugin has notools only after its no-tools canary passed", "apply": "restart"}
+"lucytop.yaml:llm.canary_seconds": {"type": "int", "min": 60, "max": 2592000, "desc": "Seconds a CLI plugin's no-tools canary verdict is trusted; a new --version re-runs it sooner", "apply": "live"}
 "lucytop.yaml:actions.ttl_seconds": {"type": "int", "min": 60, "max": 604800, "desc": "Seconds a proposed action waits for the owner before it expires", "apply": "live"}
 "lucytop.yaml:actions.soon_seconds": {"type": "int", "min": 0, "max": 86400, "desc": "A proposed action expiring within this many seconds counts as expiring soon", "apply": "live"}
 "lucytop.yaml:actions.retention_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days closed actions are kept (open ones never go)", "apply": "live"}

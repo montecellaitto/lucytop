@@ -346,13 +346,13 @@ def test_profile_keys_editable_and_checked():
     key = "lucytop.yaml:llm.profiles.lazy_answer."
     assert lucy_settings.validate(key+"provider", "claude") == "claude"
     with pytest.raises(ValueError):
-        lucy_settings.validate(key+"provider", "codex")
+        lucy_settings.validate(key+"provider", "nobody")   # a registry id (codex, ollama, ...) is a valid choice
     assert lucy_settings.validate(key+"model", "claude-sonnet-4-5[1m]") == "claude-sonnet-4-5[1m]"
     assert lucy_settings.validate(key+"model", None) is None
     with pytest.raises(ValueError):
         lucy_settings.validate(key+"model", "--dangerously-skip-permissions")
     assert lucy_settings.validate(key+"fallbacks", ["claude", "claude:haiku"]) == ["claude", "claude:haiku"]
-    for bad in (["claude:-x"], ["codex"], ["claude:"]):
+    for bad in (["claude:-x"], ["nobody"], ["claude:"]):
         with pytest.raises(ValueError):
             lucy_settings.validate(key+"fallbacks", bad)
     with pytest.raises(ValueError):

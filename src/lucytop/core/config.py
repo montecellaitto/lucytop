@@ -149,6 +149,30 @@ def validate_value(entry, value):
         if len(value) > entry.get("max_length", 500):
             raise ValueError(f"list may have at most {entry.get('max_length', 500)} items")
         return list(value)
+    if kind == "routes":   # LLM fallbacks: "id" / "id:model" text, or {provider, model, allow_metered}
+        if isinstance(value, str):
+            try:
+                value = yaml.safe_load(value)
+            except yaml.YAMLError:
+                raise ValueError("expected a list like [a, b:model, {provider: a, allow_metered: true}]") from None
+        if not isinstance(value, list):
+            raise ValueError("expected a list like [a, b:model, {provider: a, allow_metered: true}]")
+        for item in value:
+            if isinstance(item, dict):
+                if not set(item) <= {"provider", "model", "allow_metered"} or not isinstance(item.get("provider"), str) \
+                        or not isinstance(item.get("allow_metered", False), bool) \
+                        or not (item.get("model") is None or isinstance(item["model"], str)):
+                    raise ValueError("a mapping item has provider (text), optional model (text) and allow_metered (true/false)")
+                text = item["provider"]+(f":{item['model']}" if item.get("model") is not None else "")
+            elif _text(item, 200):
+                text = item
+            else:
+                raise ValueError("list items must be text or {provider, model, allow_metered}")
+            if "item_pattern" in entry and not re.fullmatch(entry["item_pattern"], text):
+                raise ValueError("a list item is not an allowed value")
+        if len(value) > entry.get("max_length", 500):
+            raise ValueError(f"list may have at most {entry.get('max_length', 500)} items")
+        return copy.deepcopy(value)
     if kind == "strmap":
         if isinstance(value, str):
             try:

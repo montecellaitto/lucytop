@@ -58,7 +58,10 @@ llm:
     optimize:      {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 180, max_in_bytes: 4194304, max_out_bytes: 262144}
     test:          {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 30,  max_in_bytes: 1024,    max_out_bytes: 1024}
   availability_seconds: 60   # how long a provider's availability check is reused
+  probe_seconds: 2           # seconds for one HTTP provider probe (model list, per-model capabilities)
   usage_days: 30             # llm_calls rows kept (store retention)
+  plugins: []               # agent-CLI plugin ids to load (llm/plugins.py); none ship in plan 20
+  canary_seconds: 86400      # a CLI plugin's no-tools canary verdict is trusted this long (and while its --version holds)
 actions:                     # the action lifecycle (actions table): everything that waits on the owner's approval
   ttl_seconds: 3600          # a proposed action not decided within this many seconds expires (a proposer may pass its own)
   soon_seconds: 600          # a proposed action expiring within this many seconds counts as expiring soon

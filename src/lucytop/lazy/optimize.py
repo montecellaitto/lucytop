@@ -181,28 +181,6 @@ def terms(text):
         "my me show the list of and on to all what is are how do this that can please which".split())
 
 
-def summary_reference(keys):
-    """The stored state summary's core plus the sections that share a term with the request, or None.
-    One store connection; any error means None. "matched" says whether the request found anything in it."""
-    import lucytop.plane.summary as lucy_summary
-    found=lucy_summary.peek(lucy_summary.everything)
-    if not found or not found[0] or not found[0].text:
-        return None
-    core,secs=found
-    scored=[]
-    for sec in secs:
-        labels=set()
-        for line in sec.text.splitlines():
-            if not line.startswith("## "):
-                labels|=terms(re.split(r"[:=]|\s{2,}",line,maxsplit=1)[0])
-        score=len(keys & (terms(sec.name)|labels))
-        if score:
-            scored.append((-score,sec.name,sec.text))
-    limit=int(lucy_config.get("summary.lazy_sections"))
-    return {"source":"summary","as_of":core.as_of,"core":core.text,"matched":bool(scored or keys & terms(core.text)),
-            "sections":{name:text for _,name,text in sorted(scored)[:max(0,limit)]}}
-
-
 def lookup(facts,trace):
     """Retrieve a bounded reference after session context has been assembled."""
     question=facts["request"]
@@ -234,12 +212,15 @@ def lookup(facts,trace):
         facts["reviewed_guidance"]=selected
         trace.versions=sorted({v[0] for v in selected.values()})
     trace.begin("machine")
-    if keys:
-        reference=summary_reference(keys)
-        if reference:
-            facts["machine_reference"]=reference
-            trace.end("hit")
-            return
+    import lucytop.llm.recipes as lucy_recipes
+    try:
+        fields=lucy_recipes.assemble("lazy_answer",question)   # the context fields (machine_reference: core + matched sections)
+    except ValueError:
+        fields={}
+    facts.update(fields)
+    if "machine_reference" in fields:
+        trace.end("hit")
+        return
     path=baseline.database().with_name("Machine.md")
     if not keys or not path.is_file():
         trace.end("miss")
