@@ -1,0 +1,23 @@
+ Lucy Control · Decisions                    0–8 sections  ↑↓ select  Enter open  F1 help
+ 0 Decisions 3│3 rows
+ 1 Running    │▸ row d1
+ 2 Activity   │  row d2
+ 3 AI         │  row d3
+ 4 Models·GPU │
+ 5 Context    │
+ 6 Knowledge  │
+ 7 Settings   │
+ 8 Plans      │
+              │
+              │
+              │
+              │
+              │
+              │
+              │
+              │
+              │
+              │
+              │
+              │
+              │

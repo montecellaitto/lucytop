@@ -124,6 +124,16 @@ ui:
     home: {p: pin}            # Home only
     control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section}   # Lucy Control only: digits switch sections
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key
+  home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
+    enabled: false            # the grid replaces Dashboard, Rail, Connections and Logs once the layout uses it (plan 36 T10)
+    min_tile_w: 24            # narrowest tile in columns; fewer columns below that, then one line per tile
+    tiles:                    # reading order, two rows at full size; panels: ui.panels names (shown with panel_rows), source: logs (the newest journal entries) | connections (the stored reading); first: row labels shown first
+      - {name: compute, title: Compute, panels: [resources], first: [CPU, RAM est., GPU, Top CPU, Load 1/5/15]}
+      - {name: network, title: Network, panels: [network]}
+      - {name: logs, title: Logs, source: logs}
+      - {name: docker, title: Docker, panels: [docker]}
+      - {name: connections, title: Connections, source: connections}
+      - {name: storage, title: "Storage · Apps", panels: [storage, apps]}
   marks_timeout: 0.5          # seconds one tmux call setting the status marks (⏸ PAUSED, ⚖ n decisions) may take; best-effort
   icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆"}   # action kind icons
   icons_ascii: {draft: D, tool: T, model: M, command: ">", rollback: R, shortcut: "*", optimizer: O}   # the same where the terminal lacks those glyphs
