@@ -136,9 +136,12 @@ def test_read_pane_mind_thoughts_bus():
             got = lucy_mcp.read_pane(key, 20)
             assert got.lstrip().startswith(head), (key, got[:200])
         assert "shares with luke" in lucy_mcp.read_pane("bus", 20)
+        whole = lucy_mcp.read_pane("window", 30)                                      # plan 44 T2: the whole view
+        names = [mw._say(mw.setting("titles")[k], name="Lucy") for k in mw.PANES]
+        assert all(n in whole for n in names) and [whole.index(n) for n in names] == sorted(whole.index(n) for n in names)
         assert not [c for c in calls if c[0] in ("capture-pane", "send-keys")]      # off-screen, never the pane
         listed = lucy_mcp.layout()
-        for key in ("mind", "thoughts", "bus"):
+        for key in ("window", "mind", "thoughts", "bus"):
             assert f"\n{key}: (not open) (Mind window" in listed
             assert lucy_mcp.dashboard_key(key, ["z"]).startswith("Error")             # read-only: no keys
             assert lucy_mcp.dashboard_click(key, "x").startswith("Error")
@@ -562,6 +565,23 @@ def test_pane_order_and_stacking_by_width(width, mode):
             r, c0, _ = titles(win)[1]
             win.key(("mouse", 0, c0, r))                 # a click on a title focuses that pane
             assert win.focus == mw.PANES[1]
+        # fw2 in the focused pane: its busy mark in its title, the paging keys, w / ⧉ pops it out
+        import lucytop.ui.busy as lucy_busy
+        focused = win.pane_feed(win.focus)
+        focused.busy = lucy_busy.Busy("reading", clock=iter([0.0]+[5.0]*99).__next__)   # started, 5 s ago
+        focused.busy.start()
+        out = mw.text(win, 40, width)
+        row = next(r for r, _, n in titles(win) if n == win.focus)
+        assert focused.busy.text() and focused.busy.text() in out[row]
+        focused.busy.stop()
+        focused.move = mock.Mock()
+        for ch in ("G", "g", curses.KEY_NPAGE, curses.KEY_PPAGE, curses.KEY_HOME, curses.KEY_END):
+            win.key(ch)
+        assert focused.move.call_count == 6
+        with mock.patch("lucytop.ui.popout.open_view", return_value="popped") as pop:
+            win.key("w")
+            settle(win)
+        assert pop.call_args[0][0] == "mind:"+focused.kind
     finally:
         win.close()
 

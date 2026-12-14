@@ -33,7 +33,7 @@ TILE_KEYS = {"T": "connections", "Logs": "logs", "Rail": None}
 SECTION_KEYS = {"meta": 0, "services": 1, "prompts": 5, "settings": 7}
 # The Mind window's panes (main:Mind, ui/mindwindow.py): read_pane renders each off-screen from the store (one read, no
 # subscription), never through its pane; read-only: dashboard_key/click never act on them.
-MIND_KEYS = ("mind", "thoughts", "bus")
+MIND_KEYS = ("window", "mind", "thoughts", "bus")
 MAX_LINES = lucy_config.get("limits.read_pane_lines")
 
 
@@ -181,7 +181,8 @@ def _any_pane(key):
 
 ALIASES = {"T": "the Connections tile", "Logs": "the Logs tile", "Rail": "the grid", "settings": "section 7 Settings",
            "services": "section 1 Running", "prompts": "section 5 Context", "meta": "section 0 Decisions"}
-MIND_NAMES = {"mind": "the live state of mind", "thoughts": "the live stream of thought", "bus": "the live event bus feed"}
+MIND_NAMES = {"window": "the whole view: the voices' header over Attention, Thinking and Happening",
+              "mind": "the live state of mind", "thoughts": "the live stream of thought", "bus": "the live event bus feed"}
 
 
 def layout():
@@ -401,7 +402,7 @@ def read_pane(key: str, lines: int = 0):
     Lucy Control (F8): console, leaf, CC (Luke). Old keys of the replaced panes render off-screen without changing the
     screen: T (the Connections tile), Logs (the Logs tile), Rail (the whole grid), and the sections settings (7),
     services (1 Running), prompts (5 Context), meta (0 Decisions); a tile name (e.g. network) or a section name or digit
-    works too. The Mind window (F10): mind, thoughts and bus render off-screen (read-only). Lucy Control is the commander's: read it, then propose()."""
+    works too. The Mind window (F10): window (the whole view), mind, thoughts and bus render off-screen (read-only). Lucy Control is the commander's: read it, then propose()."""
     try:
         n = _count(lines or None, lucy_config.get("claude.lucytop.tail_lines"))
         key = str(key)

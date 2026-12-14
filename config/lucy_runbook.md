@@ -33,7 +33,7 @@ window; nothing restarts. A click on the column's title swaps the voice. Window 
 | settings, services, prompts, meta | F8 | old keys: console sections 7, 1, 5, 0 | read_pane only (rendered off-screen) |
 | leaf | F8 | the leaf pane under the console | the selected row's document, live; read_pane only |
 | CC | F9 | Luke · advises | in an AI column: the planning voice, its own conversation and no native tools; if you are Lucy, never send keys here (`?` on a row types "about …: " into Lucy, without Enter) |
-| mind, thoughts, bus | F10 | the Mind window (main:Mind): one view, the voices' header over Attention, Thinking, Happening | the live state of mind (a Mermaid slice drawn by leaf), the stream of thought and the event bus feed; read_pane("mind"/"thoughts"/"bus") renders each off-screen; read-only for you: dashboard_key/click refuse them |
+| mind, thoughts, bus | F10 | the Mind window (main:Mind): one view, the voices' header over Attention, Thinking, Happening | the live state of mind (a Mermaid slice drawn by leaf), the stream of thought and the event bus feed; read_pane("window") renders the whole view, read_pane("mind"/"thoughts"/"bus") each feed, off-screen; read-only for you: dashboard_key/click refuse them |
 
 layout() lists every key with its pane id; the old keys show as aliases.
 

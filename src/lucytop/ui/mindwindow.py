@@ -1460,8 +1460,8 @@ class AttentionFeed(Feed):
     both voices (the header needs each one's line) on the feed's pool, coalesced: one read per burst of events."""
     kind = "attention"
     patterns = ("mind.*", "stream.*", "focus.*", "journal.lucy-claude", "journal.user", "journal.librarian", "episode.ended")
-    verbs = ("graph", "focus", "zoom", "close")
-    labels = {"graph": "graph", "focus": "focus"}
+    verbs = ("graph", "focus", "zoom", "window", "close")
+    labels = {"graph": "graph", "focus": "focus", "window": "⧉ pop out"}
 
     def __init__(self, tmux=None, pane=None, voice=None):
         super().__init__(tmux, pane)
@@ -1490,10 +1490,13 @@ class AttentionFeed(Feed):
     def _refresh(self):
         with self.lock:
             self.dirty = False
+        self.busy.start()
         try:
             self.load()
         except Exception as exc:
             self.fail(exc)
+        finally:
+            self.busy.stop()
 
     def header(self, voice):
         """The voice's one header line (attention.header), masked; None before the first read."""
@@ -1558,6 +1561,8 @@ class MindWindow(Feed):
         self.pulse = {v: False for v in self.voices}          # flips on each event of a voice's turn (the dot pulses)
         self.queued = False
         self.mode = "side"
+        self.offline = False        # B48: the voices' provider unavailable: one banner line under the header
+        self.presence_reads = True  # False off-screen (MCP read_pane): no tmux, the dots stay unknown
 
     @property
     def voice(self):
@@ -1589,6 +1594,7 @@ class MindWindow(Feed):
             self.legend = not ui_state("mind_legend_seen")
         except Exception:
             self.legend = False
+        self.offline = read_offline()
         self._presence()
         self.bump()
         return after
@@ -1608,6 +1614,8 @@ class MindWindow(Feed):
                 self.graph.fail(exc)
         if topic in PRESENCE:
             self.presence_event(e)
+        if topic in ("llm.offline", "llm.online"):   # B48: only these change the banner (llm.call is too frequent)
+            self.offline = read_offline()
         self.bump()
 
     def presence_event(self, e):
@@ -1636,6 +1644,8 @@ class MindWindow(Feed):
         import lucytop.plane.handoff as lucy_handoff
         with self.lock:
             self.queued = False
+        if not self.presence_reads:
+            return
         keys_ = {"lucy": lucy_handoff.LUCY_KEY, "luke": lucy_handoff.LUKE_KEY}
         got = {}
         db = None
@@ -1671,7 +1681,7 @@ class MindWindow(Feed):
     size = (40, 200)
 
     def top(self):
-        return len(self.voices)+(self.legend_rows if self.legend else 0)
+        return len(self.voices)+bool(self.offline)+(self.legend_rows if self.legend else 0)
 
     legend_rows = 0
 
@@ -1830,6 +1840,9 @@ class MindWindow(Feed):
                 put(y, x, " · "+word, "dim", W-x)
             regions.append((y, 0, W, f"voice:{v}"))
         top = len(self.voices)
+        if self.offline:   # B48: one line under the header while the voices can't think
+            put(top, 0, str(lucy_config.get("llm.offline.banner")), "yellow", W)
+            top += 1
         self.legend_rows = 0
         if self.legend:   # the first open: the legend strip under the header, and its ✕
             close = " ✕ "
@@ -1897,15 +1910,17 @@ class MindWindow(Feed):
         focused = name == self.focus
         if lay["mode"] == "one" or self.zoom:   # tabs: every pane's title, the shown one in its colour
             x = px
+            mark = self.pane_feed(name).busy.text() or self.busy.text()
             for n in PANES:
-                label = f" {word(n)} "
+                label = f" {word(n)} " + (f"{mark} " if mark and n == name else "")
                 got = put(py, x, label, colour if n == name else "dim", px+cols-x)
                 regions.append((py, x, x+got, f"pane:{n}"))
                 x += got
                 if n != PANES[-1]:
                     x += put(py, x, "│", "dim", px+cols-x)
         else:
-            label = f"─ {word(name)} "
+            mark = self.pane_feed(name).busy.text() or self.busy.text()   # B10: a spinner while the region reads
+            label = f"─ {word(name)} " + (f"{mark} " if mark else "")
             got = put(py, px, label, colour if focused else "dim", cols)
             text, _ = self.pane_feed(name).message
             if focused and text:
@@ -1977,7 +1992,7 @@ class MindWindow(Feed):
         super().close()
 
 
-FEEDS = {"mind": MindFeed, "thoughts": ThoughtsFeed, "bus": BusFeed, LAYOUT: MindWindow}
+FEEDS = {"mind": MindFeed, "thoughts": ThoughtsFeed, "bus": BusFeed, LAYOUT: MindWindow, "attention": AttentionFeed}
 
 
 def make(kind, **kw):
@@ -2030,7 +2045,13 @@ def offscreen(kind, lines=40, width=100):
     feed = make(kind, tmux=lambda *a: "", pane="", **({"draw": False} if kind == "mind" else {}))
     try:
         try:
+            if kind == LAYOUT:   # the whole view: no tmux (the dots stay unknown), no first-open legend
+                feed.presence_reads = False
             feed.load()
+            if kind == LAYOUT:
+                feed.legend = False
+                for f in feed.closeables():
+                    f.pool.submit(lambda: None).result(timeout=float(lucy_config.get("ui.marks_timeout"))*4)
         except Exception as exc:
             feed.fail(exc)
         return text(feed, max(4, int(lines)+2), width)

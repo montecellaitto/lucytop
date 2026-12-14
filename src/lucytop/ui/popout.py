@@ -27,7 +27,8 @@ import time
 import lucytop.core.config as lucy_config
 
 HOLDER, PANE, ORIGIN = "@lucy_pop_holder", "@lucy_pop_pane", "@lucy_pop_origin"   # session options of a pop session
-VIEW_PANES = {"Home": "home", "ctl_console": "console", "mind": "mind:mind", "thoughts": "mind:thoughts", "bus": "mind:bus"}
+VIEW_PANES = {"Home": "home", "ctl_console": "console", "mind": "mind:mind", "thoughts": "mind:thoughts", "bus": "mind:bus",
+              "mind_window": "mind:window"}   # plan 44 T2: the Mind window is one view
 # A layout pane's @lucy_<key> -> the view a pop-out opens for it (a second viewer); every other pane moves (swap).
 NAMES = {"C": "Lucy", "CC": "Luke", "B": "Lazy", "ctl_leaf": "the leaf pane", "ctl_claude": "Luke"}
 
@@ -60,7 +61,7 @@ def view_argv(target):
         return launcher()+["--system-log"]
     if kind == "console":
         return launcher()+["--console", "--section", arg or "0"]
-    if kind == "mind" and arg in ("mind", "thoughts", "bus"):
+    if kind == "mind" and arg in ("window", "attention", "mind", "thoughts", "bus"):
         return launcher()+["--mind-pane", arg]
     raise ValueError(f"nothing to pop out for {target!r}")
 

@@ -1895,7 +1895,7 @@ def cli_main():
     parser.add_argument("--home",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--console",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--mind-window",action="store_true",help="Open the Mind window: the live state of mind, thoughts and event bus side by side")
-    parser.add_argument("--mind-pane",choices=("window","mind","thoughts","bus"),help=argparse.SUPPRESS)
+    parser.add_argument("--mind-pane",choices=("window","attention","mind","thoughts","bus"),help=argparse.SUPPRESS)
     parser.add_argument("--section",type=int,default=None,help=argparse.SUPPRESS)   # with --console: a pop-out console on that section (B9)
     parser.add_argument("--popout",metavar="PANE",help=argparse.SUPPRESS)          # B9: the status bar's ⧉ (ui/popout.py)
     parser.add_argument("--popout-return",metavar="NAME",help=argparse.SUPPRESS)   # B9: a pop-out window closed: its pane goes back
