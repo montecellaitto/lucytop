@@ -1677,6 +1677,7 @@
   "STUBS",
   "Step",
   "ask_lucy",
+  "dismiss_ask",
   "done",
   "knowledge_data",
   "knowledge_lines",
@@ -1684,6 +1685,8 @@
   "librarian_on",
   "librarian_question",
   "librarian_role",
+  "memories_data",
+  "memories_view",
   "mind_window",
   "models_gpu",
   "open_mind_window",
@@ -1717,8 +1720,7 @@
  "lucy_section_models_gpu.py": [
   "ModelsGPU",
   "SECTION",
-  "TITLES",
-  "value"
+  "item_key"
  ],
  "lucy_section_context.py": [
   "Context",

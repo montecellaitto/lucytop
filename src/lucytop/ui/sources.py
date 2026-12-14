@@ -2,14 +2,10 @@
 
 Stubs: every function listed in STUBS returns "not available in this build" data in the shape its real source gives,
 so a section renders it as an unavailable row. Each stub's body is replaced at merge (its name and return shape stay):
-  knowledge_data, knowledge_lines, knowledge_view, librarian_role, set_librarian
-                                                                  plan 29's Librarian, Mind and Thoughts rows
-                                                                  (ui/control.py knowledge_row, mind_row, knowledge_lines,
-                                                                  knowledge_view/mind_view/thoughts_view)
-  models_gpu                                                      Track M's model servers (until then the GPU and memory
-                                                                  the collector already reads, and no servers)
   mind_window, open_mind_window                                   Track K's Mind window
-Merged (no longer stubs): plan_steps (plan 36 Task 6, handoff.steps) and ask_lucy (Task 7, column.ask_lucy: `?` goes
+Merged (no longer stubs): knowledge_data, knowledge_lines, knowledge_view, librarian_role and set_librarian (plan 29's
+Librarian, indexer, Mind and Thoughts rows, ui/control.py), memories_data, memories_view and dismiss_ask (plan 29's
+memories and asks), models_gpu (Track M, models/jobs.py state()), plan_steps (plan 36 Task 6, handoff.steps) and ask_lucy (Task 7, column.ask_lucy: `?` goes
 to Lucy, never to the CC pane, which is Luke since Task 5).
 Everything here that reads runs on a section's pool, never on the curses thread."""
 import re
@@ -24,8 +20,7 @@ import lucytop.plane.store as lucy_store
 from lucytop.core.keys import DESTRUCTIVE, VERBS
 
 NOT_AVAILABLE = "not available in this build"
-STUBS = ("knowledge_data", "knowledge_lines", "knowledge_view", "librarian_role", "set_librarian", "models_gpu", "mind_window", "open_mind_window",
-         )
+STUBS = ("mind_window", "open_mind_window")
 
 
 # ---- plumbing shared by the sections
@@ -140,29 +135,46 @@ class Base:
         return None
 
 
-# ---- stubs (replaced at merge; see the module docstring)
+# ---- plan 29 (knowledge, memories, mind) and Track M (model servers, GPU), merged
+def _alone(fn):
+    """fn() or {"error": why}: each source fails alone, so one unreadable part never blanks a section."""
+    try:
+        return fn()
+    except Exception as exc:
+        return {"error": lucy_store.mask_text(str(exc) or type(exc).__name__)[0][:200]}
+
+
 def knowledge_data():
-    """Stub for plan 29: {"knowledge": control.knowledge_row(), "mind": control.mind_row()}, each failing alone."""
-    return {"knowledge": {"error": NOT_AVAILABLE}, "mind": {"error": NOT_AVAILABLE}}
+    """{"knowledge": control.knowledge_row(), "mind": control.mind_row()}, each failing alone."""
+    import lucytop.ui.control as control
+    return {"knowledge": _alone(control.knowledge_row), "mind": _alone(control.mind_row)}
 
 
 def knowledge_lines(extra, width, now=None):
-    """Stub for plan 29's control.knowledge_lines: [(row key, [lines])] for Librarian, its indexers, Mind and Thoughts."""
-    why = (extra.get("knowledge") or {}).get("error") or NOT_AVAILABLE
-    out = [("librarian", [f"Librarian  unavailable: {why}"]), ("mind", [f"Mind       unavailable: {why}"]),
-           ("thoughts", [f"Thoughts   {NOT_AVAILABLE}"])]
-    return [(key, [lucy_layout.fit(line, width) for line in lines]) for key, lines in out]
+    """control.knowledge_lines: [(row key, [lines])] for Librarian, its indexers, Mind and Thoughts."""
+    import lucytop.ui.control as control
+    return control.knowledge_lines(extra, width, now)
 
 
 def knowledge_view(key):
-    """Stub for plan 29's knowledge_view / mind_view / thoughts_view (Enter on the Librarian, Mind or Thoughts row)."""
-    return f"# {key}\n\n{NOT_AVAILABLE}.\n"
+    """Enter on the Librarian or an indexer row (--knowledge status), Mind (--mind show), Thoughts (the stream) or
+    Memories (the active memories)."""
+    import lucytop.ui.control as control
+    if key == "memories":
+        return memories_view()
+    return {"mind": control.mind_view, "thoughts": control.thoughts_view}.get(key, control.knowledge_view)()
 
 
 def librarian_role(extra):
-    """Stub for plan 29: the librarian's AI role row text (its embedder, or "keyword only: <reason>"), from
-    knowledge_data(); None while there is no librarian."""
-    return None
+    """The librarian's AI role row text: its embedder (model <name>), "keyword only: <reason>", or not running; None
+    while its state is unreadable."""
+    got = extra.get("knowledge")
+    if not got or "error" in got:
+        return None
+    st = got.get("status") or {}
+    if not st.get("up"):
+        return "not running · recall by keywords only"+("" if got.get("enabled") else " · knowledge.enabled off")
+    return f"keyword only: {st.get('reason') or 'no model'}" if st.get("keyword_only") else f"model {st.get('model')} · {st.get('vectors', 0)} vectors"
 
 
 def librarian_on(extra):
@@ -177,25 +189,54 @@ def librarian_question(extra):
 
 
 def set_librarian(on):
-    """Stub for plan 29's control._set_knowledge(on) (o on the Librarian row, after its ⚠); returns what to say."""
-    return f"Librarian: {NOT_AVAILABLE}"
+    """o on the Librarian row, after its ⚠: control._set_knowledge(on); returns what to say."""
+    import lucytop.ui.control as control
+    return control._set_knowledge(on)
+
+
+def memories_data():
+    """Plan 29's memories: {"active", "pinned", "asks": [open asks, oldest first]}; empty before the store exists."""
+    import lucytop.knowledge.memory as lucy_memory
+    if not lucy_store.path().exists():   # never create the store just to show it
+        return {"active": 0, "pinned": 0, "asks": []}
+    with lucy_store.connect() as db:
+        active, pinned = db.execute("SELECT COUNT(*), COALESCE(SUM(pinned), 0) FROM memories WHERE status='active'").fetchone()
+        asks = [{"id": a["id"], "text": lucy_store.mask_text(a["text"] or "")[0], "voice": a.get("voice"), "at": a.get("at")}
+                for a in lucy_memory.asks(db)]
+    return {"active": int(active), "pinned": int(pinned), "asks": asks}
+
+
+def memories_view():
+    """Enter on the Memories row: the active memories (id, form, strength now, pinned) as text for the leaf pane."""
+    import lucytop.knowledge.memory as lucy_memory
+    if not lucy_store.path().exists():
+        return "# Memories · view only\n\nNo memories yet.\n"
+    now = time.time()
+    with lucy_store.connect() as db:
+        rows = lucy_memory.listing(db)
+    lines = [f"- {r['id']} · {r.get('form') or '?'} · strength {lucy_memory.strength(r, now):.2f}"+(" · pinned" if r.get("pinned") else "")
+             +f"\n  {r['text']}" for r in rows]
+    return f"# Memories · {len(rows)} active · view only\n\n"+("\n".join(lines) if lines else "No memories yet.")+"\n"
+
+
+def dismiss_ask(id):
+    """x on an ask row, after its ⚠: dismiss it without remembering anything (as MCP dismiss_ask does)."""
+    import lucytop.knowledge.memory as lucy_memory
+    lucy_memory.dismiss_ask(id)
+    return f"dismissed {id}"
 
 
 def models_gpu():
-    """Stub for Track M (it replaces the body only): {"gpu": [(label, value)], "memory": [(label, value)],
-    "servers": [], "note"}. Until then the GPU and memory readings the collector already stores, and no model servers."""
-    out = {"gpu": [], "memory": [], "servers": [], "note": "no model servers yet", "age": None}
-    if lucy_store.path().exists():   # never create the store just to show it
-        with lucy_store.connect() as db:
-            got = lucy_store.read(db, lucy_store.local_host(), ["gpu", "memory"])
-        for job in ("gpu", "memory"):
-            r = got.get(job)
-            if r is not None:
-                out[job] = [tuple(row)[:2] for row in r.rows if isinstance(row, (list, tuple)) and len(row) >= 2]
-                out["age"] = max(out["age"] or 0, time.time()-r.collected_at)
-    return out
+    """Track M's Models·GPU data (models/jobs.py state() through control.models_row: servers, models, gpu, memory, from
+    the stored readings, never a probe), or {"error"}; the empty shape before the store exists."""
+    import lucytop.models.jobs as lucy_model_jobs
+    import lucytop.ui.control as control
+    if not lucy_store.path().exists():   # never create the store just to show it
+        return {"servers": [], "models": [], "gpu": {}, "memory": {**lucy_model_jobs.memory_free(()), "threshold": lucy_model_jobs.threshold()}}
+    return _alone(control.models_row)
 
 
+# ---- stubs for Track K (replaced at its merge; see the module docstring)
 def mind_window():
     """Stub for Track K: the Mind window's state ({"open": bool, ...}), or None while it is not built."""
     return None

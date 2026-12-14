@@ -2164,7 +2164,7 @@ def _model_light(verb,server,model):
 def _model_heavy(verb,server):
     import lucytop.models.actions as lucy_model_actions
     i=lucy_model_actions.heavy(verb,server,None,"control")
-    return f"Filed #{i} ({verb} {server}) in Command & Decisions: approve it there"
+    return f"Filed #{i} ({verb} {server}) in Decisions (F8 0): approve it there"
 
 
 def knowledge_row():

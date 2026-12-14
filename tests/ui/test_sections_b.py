@@ -28,28 +28,16 @@ def test_sections_have_names_and_digits():
             assert callable(getattr(s, attr))
 
 
-# ---- the stubbed data interface
+# ---- the stubbed data interface (Track K's Mind window; the rest is merged: tests/ui/test_sections_merged.py)
 def test_sources_stub_names_are_stable():
-    assert sources.STUBS == ("knowledge_data", "knowledge_lines", "knowledge_view", "librarian_role", "set_librarian", "models_gpu",
-                             "mind_window", "open_mind_window")
+    assert sources.STUBS == ("mind_window", "open_mind_window")
     for name in sources.STUBS:
         assert callable(getattr(sources, name)), name
     assert list(inspect.signature(sources.models_gpu).parameters) == []
     assert list(inspect.signature(sources.mind_window).parameters) == []
     assert list(inspect.signature(sources.plans).parameters) == []
     assert sources.mind_window() is None and sources.plan_steps("x.md") is None
-    assert sources.NOT_AVAILABLE in str(sources.knowledge_data()) and sources.NOT_AVAILABLE in sources.open_mind_window()
-
-
-# ---- 4 Models·GPU
-def test_models_gpu_stub_says_no_servers():
-    got = sources.models_gpu()
-    assert got["servers"] == [] and got["note"] == "no model servers yet"
-    s = models_gpu.ModelsGPU()
-    data = loaded(s)
-    assert "no model servers yet" in text(s.lines(data, 100, None))
-    assert s.rows(data) == ["gpu", "memory", "servers"]
-    assert s.act("open", "gpu").result() == s.doc("gpu")
+    assert sources.NOT_AVAILABLE in sources.open_mind_window()
 
 
 # ---- 5 Context
@@ -86,7 +74,8 @@ def test_context_save_goes_through_lucy_settings():
 def test_knowledge_rows_and_mind_window_not_built():
     s = knowledge.Knowledge()
     data = loaded(s)
-    assert s.rows(data) == ["librarian", "mind", "thoughts", "mind-window"]
+    rows = s.rows(data)
+    assert rows[0] == "librarian" and rows[-1] == "mind-window" and {"mind", "thoughts", "memories"} <= set(rows)
     body = text(s.lines(data, 100, "mind-window"))
     assert "Mind window: not built" in body and "Librarian" in body
     assert sources.NOT_AVAILABLE in s.act("open", "mind-window").result()

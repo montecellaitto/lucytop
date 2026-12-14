@@ -112,7 +112,7 @@ The owner's live session finds its panes through these identifiers. The keys of 
 | **Tool catalog** | The list in code of every tool LucyTop can hand a model, graded read / light / heavy / command, with the roles that may hold each. | |
 | **Elevation** | A background call asking the owner for a tool beyond its grant; it appears as a ⚙ Decision. | "escalation" |
 | **Handoff** | Luke passing a plan step to Lucy over the bus (`plan.handoff`); Lucy reports back with `plan.result`. | |
-| **Model server** | A local server that hosts models (Ollama, LM Studio, llama.cpp, vLLM…), managed in the Models·GPU section. **Built (plan 34):** `models/` (one Ollama adapter, one OpenAI-compatible adapter whose abilities come from the server's replies), jobs `model_servers` and `model_list`, the interim Models·GPU row in Services & Tasks, `--models status|list`. | |
+| **Model server** | A local server that hosts models (Ollama, LM Studio, llama.cpp, vLLM…), managed in the Models·GPU section. **Built (plan 34):** `models/` (one Ollama adapter, one OpenAI-compatible adapter whose abilities come from the server's replies), jobs `model_servers` and `model_list`, `--models status|list`; the console's Models·GPU section (plan 36) lists servers and models with their keys. | |
 | **Live view** | A generated Markdown document (often with Mermaid) that LucyTop rewrites when its state changes, shown in the leaf pane. | |
 | **Tile**, **Section** | See Screen above (built in plan 36). | |
 

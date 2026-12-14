@@ -150,7 +150,7 @@ def test_librarian_enable_never_acts_before_y(monkeypatch, section, index):
     c.key("o")
     c.key("y")
     settle(c)
-    assert turned == [True]
+    assert turned == [not lucy_config.get("knowledge.enabled")]   # the opposite of knowledge.enabled as read
 
 
 def test_running_pause_toggle_never_acts_before_y(monkeypatch):

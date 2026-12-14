@@ -1236,7 +1236,7 @@ def _heavy(verb, server, model=None):
         return f"Error: {exc}"
     except Exception as exc:
         return f"Error: {type(exc).__name__}: {exc}"
-    return f"OK: decision #{i} filed; the owner decides in Command & Decisions (nothing ran)"
+    return f"OK: decision #{i} filed; the owner decides in Decisions (F8, section 0; nothing ran)"
 
 
 def model_pull(server: str, model: str) -> str:

@@ -60,11 +60,7 @@ class Running(sources.Base):
         m = control.manage_lines(extra, w-2)
         run = control.running_lines(extra, w-2)
         know = dict(sources.knowledge_lines(data.get("knowledge") or {}, w-2))
-        models = data.get("models") or {}
-        gpu = next((f"GPU {v:.0f}%" for k, v in models.get("gpu") or () if k == "GPU" and isinstance(v, (int, float))), "")
-        servers = models.get("servers") or []
-        model_line = (f"Models     {len(servers)} server{'' if len(servers) == 1 else 's'}" if servers else
-                      f"Models     {models.get('note') or 'no model servers yet'}")+(f" · {gpu}" if gpu else "")
+        model_line = control.models_line({"models": data.get("models")}, w-2)
         out = [("collector", svc[:2]), ("librarian", know.get("librarian") or [])]
         out += [(key, [line]) for key, line in run if key != "pause"]
         out += [("bus", [control.bus_line(extra, w-2)]), ("journal", [control.journal_line(extra, w-2)]),
