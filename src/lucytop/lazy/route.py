@@ -7,7 +7,8 @@ Routes:
   ask    Lazy answers or investigates (natural language)
   write  Lazy drafts a command into the buffer for review and editing
   unsure ask the Claude classifier (the previous behavior)
-  memory `remember <text>` / `forget <id>`: the owner's own memory acts, kept locally (memory() below; no model)
+  memory `remember <text>` / `forget <id>`: the owner's own memory acts, kept locally (memory() below; no model);
+         only a fresh request: within a conversation such a line is a reply to it
 
 Explicit prefixes always win:
   ? text     ask
@@ -77,8 +78,8 @@ def decide(line, kind="", cwd=".", conversation=False, check_syntax=True):
     if text.startswith("?"):
         return "ask", "? prefix"
     found = MEMORY.fullmatch(text)
-    if found and kind not in KNOWN_KINDS:   # a real command of that name still runs
-        return "memory", f"{found.group(1).lower()}: kept locally"
+    if found and kind not in KNOWN_KINDS and not conversation:   # a real command of that name still runs; in a
+        return "memory", f"{found.group(1).lower()}: kept locally"   # conversation the line is a reply first
     if conversation and CONTINUATION.match(text):
         return "ask", "reply to the conversation"
     words = tokens(text)
@@ -120,7 +121,10 @@ def decide(line, kind="", cwd=".", conversation=False, check_syntax=True):
 def memory(line):
     """The owner's `remember <text>` (a memory written at once, source owner) or `forget <id>` (archived, never
     deleted; words instead of an id list the active memories that mention them). The message to show."""
-    import lucytop.knowledge.memory as lucy_memory
+    try:
+        import lucytop.knowledge.memory as lucy_memory
+    except ImportError as exc:   # never a crash in Lazy: memories are off, and why
+        return f"Memories are off: {str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__}"
     import lucytop.plane.store as lucy_store
     found = MEMORY.fullmatch(line.strip())
     if not found:

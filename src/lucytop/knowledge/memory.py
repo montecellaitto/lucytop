@@ -26,11 +26,24 @@ import secrets
 import time
 from contextlib import contextmanager
 
-import numpy as np
-
 import lucytop.core.config as lucy_config
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
+
+class Unavailable(ImportError):
+    """numpy is missing: memory clustering, novelty and fragmenting are off (the one-line reason is the message).
+    Writing, listing, pinning and forgetting memories never need it."""
+
+
+def _numpy():
+    """numpy, imported when first needed (never at module import, so Lazy, the MCP tools and the memory records work
+    without it); Unavailable with a one-line reason when it is not installed."""
+    try:
+        import numpy
+    except ImportError:
+        raise Unavailable("memories off: numpy is not installed (pip install numpy, or run ./install.sh)") from None
+    return numpy
+
 
 FORMS = ("episode", "relation", "hypothesis", "snapshot", "index")
 LINKS = ("part_of", "about", "supports", "contradicts", "derived_from", "follows")
@@ -317,6 +330,7 @@ def _effect(db, item, text):
 
 def clusters(db) -> dict:
     """{cluster id: {"centroid": unit array, "members": [memory ids]}} from state meta."""
+    np = _numpy()
     out = {}
     for key, value in db.execute("SELECT key, value FROM meta WHERE key LIKE ?", (CLUSTER+"%",)):
         c = _loads(value, None)
@@ -326,6 +340,7 @@ def clusters(db) -> dict:
 
 
 def _unit(vec):
+    np = _numpy()
     vec = np.asarray(vec, dtype=np.float64)
     n = float(np.linalg.norm(vec))
     return vec/n if n else vec
@@ -334,6 +349,7 @@ def _unit(vec):
 def _dot(a, b):
     """a @ b with Accelerate's spurious floating-point flags on unit rows silenced (as engine.search); a non-finite
     result counts as no similarity."""
+    np = _numpy()
     with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
         out = np.asarray(a @ b)
     return np.where(np.isfinite(out), out, -np.inf)
@@ -350,6 +366,7 @@ def _save(db, cid, centroid, members):
 def _join(db, groups, mid, vec):
     """Leader clustering, inside the caller's transaction: the nearest cluster at memory.join or more takes the memory
     (centroid updated incrementally), else it starts one. Returns the cluster id."""
+    np = _numpy()
     vec = _unit(vec)
     best, score = None, -2.0
     for cid, c in groups.items():
@@ -384,6 +401,7 @@ def index(db, engine, embedder, now=None) -> int:
     """The librarian's pass over memories: embeds active memories missing from the engine (outside any transaction),
     adds them (kind memory) and joins them to clusters; drops memories no longer active from the engine and their
     clusters. Returns how many were embedded."""
+    np = _numpy()
     have = {i[len(PREFIX):] for i in engine.ids() if i.startswith(PREFIX)}
     active = {r["id"]: r for r in db.execute("SELECT id, text, created, hard FROM memories WHERE status='active'")}
     gone = sorted(have-set(active))
@@ -416,12 +434,14 @@ class Recluster:
     SLICE, WRITE_BATCH = 256, 200
 
     def __init__(self, db, engine):
+        np = _numpy()
         self.engine = engine
         self.ids = [r[0] for r in db.execute("SELECT id FROM memories WHERE status='active' ORDER BY created, rowid")]
         self.pos, self.cents, self.members = 0, np.zeros((0, engine.dim), dtype=np.float32), []
         self.written = None
 
     def run(self, db, stop=lambda: False) -> bool:
+        np = _numpy()
         join = float(_cfg("join"))
         while self.pos < len(self.ids):
             if stop():
@@ -724,6 +744,7 @@ def fragment(db, id, parts, index, now=None) -> str:
 def splits(text, embedder) -> list | None:
     """The sentence groups of a memory whose parts don't belong together: at least memory.fragment_min_chars long, its
     sentences leader-clustered at memory.fragment_split fall into two or more groups. None otherwise."""
+    np = _numpy()
     if len(text) < int(_cfg("fragment_min_chars")):
         return None
     sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", text) if x.strip()]
@@ -748,6 +769,7 @@ def unmergeable(db, ids, engine=None) -> str | None:
     """Why these memories may not be coalesced (design 33 §F.2 coalesce), else None: at least memory.merge_min distinct
     memories, all active and soft, all members of one cluster, and, where their vectors are at hand (engine), pairwise
     at least memory.merge_similarity alike (a member without a vector is refused then)."""
+    np = _numpy()
     ids = list(dict.fromkeys(ids))
     least = int(_cfg("merge_min"))
     if len(ids) < least:
@@ -774,6 +796,7 @@ def coalesce(db, ids, text, form=None, now=None, engine=None) -> str:
     originals' texts; the originals are superseded (supersedes = the new id), pinned ones stay active. ValueError
     (nothing written) when the precondition fails (unmergeable: with engine, the pairwise similarity too). Returns the
     new id."""
+    np = _numpy()
     now = time.time() if now is None else now
     text = _text(text)
     ids = list(dict.fromkeys(ids))

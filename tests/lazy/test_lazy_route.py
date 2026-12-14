@@ -79,6 +79,10 @@ def test_lazy_remember_and_forget_local(tmp_path, monkeypatch, capsys):
     assert decide("forget m:0123456789ab", "")[0] == "memory"
     assert decide("remember", "")[0] != "memory" and decide("remember the thing", "command")[0] != "memory"
     assert decide("? remember the thing", "")[0] == "ask"
+    # final review (b): in a conversation the line is a reply first, never a memory act
+    assert decide("remember to use 8080", "", ".", True)[0] == "ask"
+    assert decide("forget it", "", ".", True)[0] == "ask"
+    assert decide("remember to use 8080", "", ".", False)[0] == "memory"
     monkeypatch.setenv("LUCY_SESSION", str(tmp_path))
     monkeypatch.setattr(lazy_terminal, "classify", lambda *a, **k: (_ for _ in ()).throw(AssertionError("classifier")))
 

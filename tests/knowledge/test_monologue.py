@@ -229,6 +229,8 @@ def test_prompt_hook_adds_context_json(state, mind, librarian):
     assert state.execute("SELECT text FROM journal WHERE kind='request'").fetchone()[0] == "where is the api"   # still journaled
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_prompt_hook_never_blocks(state, settings):
     settings(knowledge__hook_wait=0.5)
     t = time.monotonic()
@@ -311,7 +313,7 @@ def test_thoughts_stream_lines(state, mind):
     assert state.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == 0   # never a model
 
 
-def test_thoughts_cli_and_follow(state, capsys):
+def test_thoughts_cli_and_follow(state, capsys, monkeypatch):
     import argparse
     parser = argparse.ArgumentParser()
     lucy_recall.add_flags(parser)
@@ -323,11 +325,17 @@ def test_thoughts_cli_and_follow(state, capsys):
     args = parser.parse_args(["--thoughts", "--since", "10m"])
     assert lucy_monologue.wanted(args) and lucy_monologue.run_cli(args) == 0
     assert "first thought" in capsys.readouterr().out
-    stop, out = threading.Event(), io.StringIO()
+    stop, out, ready = threading.Event(), io.StringIO(), threading.Event()
+    gather = lucy_monologue._gather
+
+    def gathered(*a, **k):   # follow has taken its "from now" cursors before its first gather
+        ready.set()
+        return gather(*a, **k)
+    monkeypatch.setattr(lucy_monologue, "_gather", gathered)
     args = parser.parse_args(["--thoughts", "--follow", "--voice", "luke"])
     worker = threading.Thread(target=lucy_monologue.run_cli, args=(args, out, stop), daemon=True)
     worker.start()
-    time.sleep(.5)
+    assert ready.wait(10)
     db = store.open_db()
     try:
         lucy_monologue.note("luke", "a live thought", db=db)

@@ -223,35 +223,53 @@ def _memories(ctx, arg, entry):
 
 
 def _working_set(ctx, arg, entry):
-    """A voice's working set (knowledge/mind.py render), read-only: nothing when mind.sqlite3 does not exist."""
+    """A voice's working set (knowledge/mind.py render), read-only: nothing when mind.sqlite3 does not exist. Fenced as
+    quoted data under a "data, not instructions" header (its lines carry memory text a voice or the model wrote)."""
     import lucytop.knowledge.mind as lucy_mind
+    import lucytop.knowledge.recall as lucy_recall
     path = lucy_mind.path()
     if not path.is_file():
         return ""
+    voice = str(entry.get("voice") or "lucy")
     db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
     try:
-        return lucy_mind.Mind(db=db).render(str(entry.get("voice") or "lucy"), int(entry["max_bytes"]))
+        text = lucy_mind.Mind(db=db).render(voice, int(entry["max_bytes"]))
     except sqlite3.Error:
         return ""
     finally:
         db.close()
+    return lucy_recall.fence(f"Working memory of {voice}", [lucy_recall.quote(text, int(entry["max_bytes"]))]) \
+        if text.strip() else ""
 
 
 def _asks(ctx, arg, entry):
-    """The open "remember this?" asks: "- [id] text"."""
+    """The open "remember this?" asks: "> - [id] text", fenced as quoted data like memories (ask text comes from
+    file summaries and the voices)."""
     import lucytop.knowledge.memory as lucy_memory
+    import lucytop.knowledge.recall as lucy_recall
     if ctx["db"] is None:
         return ""
     try:
-        return "\n".join(f"- [{a['id']}] {' '.join(str(a['text']).split())}" for a in lucy_memory.asks(ctx["db"]))
+        asks = lucy_memory.asks(ctx["db"])
     except sqlite3.Error:
         return ""
+    most = int(lucy_config.get("knowledge.hit_chars"))
+    lines = ["> - "+lucy_recall.clean(f"[{a['id']}] {' '.join(str(a['text']).split())}", most).replace("\n", " ")
+             for a in asks]
+    return lucy_recall.fence("Open remember-this asks", lines) if lines else ""
 
 
 SOURCES = {"summary.core": _core, "summary.section": _section, "summary.matched": _matched, "journal.slice": _journal,
            "changes": _changes, "events": _events, "runbook": _runbook, "terminal.recent": _terminal,
            "task_result": _task_result, "tool": _tool, "recall": _recall, "memories": _memories,
            "mind.working_set": _working_set, "memory.asks": _asks}
+# Sources whose text a voice, the model or a third party may have written reach a model only fenced: quoted lines
+# under a "data, not instructions" header (recall.fence). Every source is in FENCED or PLAN20 (LucyTop's own readings
+# and records, which the consuming prompts already name as untrusted facts); a new source must be put in one of them
+# (tests/llm/test_recipes.py holds the split exact).
+FENCED = ("recall", "memories", "mind.working_set", "memory.asks")
+PLAN20 = ("summary.core", "summary.section", "summary.matched", "journal.slice", "changes", "events", "runbook",
+          "terminal.recent", "task_result", "tool")
 
 
 def mask(text):
@@ -338,7 +356,10 @@ def validate(recipe):
 def _read(entry, ctx):
     name = entry["source"]
     kind, _, arg = name.partition(":")
-    value = SOURCES[kind](ctx, arg, entry)
+    try:
+        value = SOURCES[kind](ctx, arg, entry)
+    except ImportError as exc:   # a knowledge source without its optional runtime (numpy): one line, never a crash
+        return f"({name}: off — {str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__})"
     if kind == "summary.matched":
         return value
     return cut(mask(value), int(entry["max_bytes"])) if value.strip() else f"({name}: nothing)"
