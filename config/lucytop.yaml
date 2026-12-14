@@ -58,6 +58,7 @@ llm:
     optimize:      {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 180, max_in_bytes: 4194304, max_out_bytes: 262144}
     test:          {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 30,  max_in_bytes: 1024,    max_out_bytes: 1024}
   availability_seconds: 60   # how long a provider's availability check is reused
+  probe_seconds: 2           # seconds for one HTTP provider probe (model list, per-model capabilities)
   usage_days: 30             # llm_calls rows kept (store retention)
 intervals:
   default_refresh: 2

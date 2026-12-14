@@ -95,7 +95,8 @@ def test_lazy_models_are_read_per_request_and_limits_at_start():
     # read per request: Session names the profile and the gateway reads its model on every start(), never a module constant
     import lucytop.llm.gateway as lucy_llm
     assert 'lucy_llm.start("lazy_answer"' in inspect.getsource(lazy_terminal.Session)
-    assert "profile(name)" in inspect.getsource(lucy_llm.route) and "route(name, model)" in inspect.getsource(lucy_llm.start)
+    assert "profile(name)" in inspect.getsource(lucy_llm._routes) and "_routes(name, model)" in inspect.getsource(lucy_llm.route)
+    assert "_routes(name, model)" in inspect.getsource(lucy_llm.start)
     assert "lucy_config.get(\"lazy.context.selection_minutes\")" in inspect.getsource(lazy_terminal.Session)
     assert lazy_terminal.CALL_LIMIT and lazy_terminal.L
     assert apply("lucytop.yaml:llm.profiles.lazy_answer.model") == "live"

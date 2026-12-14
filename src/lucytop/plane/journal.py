@@ -15,7 +15,7 @@ from pathlib import Path
 import lucytop.core.config as lucy_config
 import lucytop.plane.store as lucy_store
 
-SOURCES = ("dashboard", "lazy", "lucy-claude", "collector", "user", "control", "claude-code")
+SOURCES = ("dashboard", "lazy", "lucy-claude", "collector", "user", "control", "claude-code", "task")
 KINDS = ("action", "command", "output", "request", "reply", "finding", "approval", "error", "setting")
 
 _cv = threading.Condition()

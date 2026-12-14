@@ -955,19 +955,30 @@
  ],
  "lucy_llm.py": [
   "ADAPTERS",
+  "APIS",
+  "BILLING",
   "Call",
   "ERROR_CHARS",
+  "ERR_KEEP",
   "FIELDS",
+  "ID",
+  "KEY_VARS",
   "KILL_AFTER",
+  "KINDS",
+  "METERED",
   "MODEL",
   "OUTCOMES",
+  "RAW_SLACK",
+  "REGISTRY",
   "Result",
   "TEST_PROMPT",
   "available",
+  "billing",
   "call",
   "check",
   "migrate",
   "profile",
+  "registry",
   "reset",
   "route",
   "start",
@@ -976,5 +987,16 @@
  ],
  "lucy_llm_claude.py": [
   "ClaudeCLI"
+ ],
+ "lucy_llm_http.py": [
+  "BASE_CAPS",
+  "HEADERS",
+  "HTTPAdapter",
+  "NEEDS_AUTH",
+  "Ollama",
+  "OpenAICompatible",
+  "connection",
+  "fetch",
+  "loopback"
  ]
 }
