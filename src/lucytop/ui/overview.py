@@ -278,7 +278,7 @@ def resource_grid(rows,width,height=24,verbose=False):
     for i in range(0,len(fields),n):
         cells=[]
         for title,key in fields[i:i+n]:
-            amount=data.get(key,"—").removesuffix(" GiB")
+            amount=data.get(key,"—")   # with its unit (B34)
             cells.append(title+amount.rjust(max(len(amount)+1,span-len(title))))
         line("@data","   ".join(cells))
     pair("Swap used",data.get("Swap used","—"))

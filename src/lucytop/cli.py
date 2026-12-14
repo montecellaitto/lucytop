@@ -1529,7 +1529,7 @@ def monitor(screen, args):
                 buttons.append((0, x, x+len(label)+2, action))
                 x += len(label)+3
             mode = "SNAPSHOT" if view=="report" else ("PAUSED" if paused else f"LIVE {interval:g}s")
-            put(1, 0, f"Lucy {index+1 if rows else 0}/{len(rows)}  {stamp}  {mode}  {len(rows)}/{len(data)}  filter {query or '—'}"+(f"  →+{offset}" if offset else ""), yellow if paused else green)
+            put(1, 0, f"{lucy_config.get('ui.monitor.labels.row')} {index+1 if rows else 0}/{len(rows)}  {stamp}  {mode}  {len(rows)}/{len(data)}  filter {query or '—'}"+(f"  →+{offset}" if offset else ""), yellow if paused else green)
             headers = VIEWS[view]
             sizes = [min(256, max([len(h)+2]+[len(r[i]) for r in rows]))+2
                      for i,h in enumerate(headers)]

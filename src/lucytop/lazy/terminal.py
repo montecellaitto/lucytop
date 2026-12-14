@@ -145,6 +145,22 @@ def publish(panel,**fields):
         pass
 
 
+def target_words(target,now=None):
+    """The dashboard selection a question carries, said in words (lazy.context.target_words), never as JSON: which
+    view, what (Name, PID or container, as publish() stores them) and how long ago it was selected."""
+    now=time.time() if now is None else now
+    words=lucy_config.get("lazy.context.target_words")
+    what=next((str(target[k]) for k in ("Name","name","container") if target.get(k)),"")
+    pid=target.get("PID") or target.get("pid")
+    what=(what+(f" (PID {pid})" if pid else "")).strip() or str(target.get("identity") or "")
+    age=max(0,int(now-float(target.get("time") or now)))
+    try:
+        return str(words).format(view=target.get("panel") or "-",what=what or "-",age=f"{age}s" if age<60 else f"{age//60}m",
+                                 minutes=lucy_config.get("lazy.context.selection_minutes"))
+    except (KeyError,IndexError,ValueError,AttributeError):
+        return what or "-"
+
+
 def context():
     if os.getenv("TMUX"):
         try:
@@ -262,7 +278,7 @@ class Session:
             self.target={}
             facts["selection"]={}
         if self.target:
-            self.log("Target",json.dumps(self.target,ensure_ascii=False))
+            self.log("Target",target_words(self.target))   # B34: the context that goes with the question, in words
         if re.search(r"\b(that|its?|previous|last|again|why|failed|error|those|them|earlier)\b",request,re.I) and self.history and not self.history[-1].get("local"):
             facts["recent"]=[x for x in list(self.history)[-2:] if not x.get("local")]
             self.log("Context","Using recent entries "+" ".join(str(x["entry"]) for x in facts["recent"]))

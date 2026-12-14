@@ -19,7 +19,7 @@ class StorageTests(unittest.TestCase):
         summary=dict(disks.summary(rows))
         self.assertEqual(summary["Data SMART"],"Unavailable")
         self.assertEqual(summary["Read"],"0.50 MiB/s")
-        self.assertEqual(summary["Docker images"],"3GB")
+        self.assertEqual(summary["Docker images"],"2.8 GiB")   # B34: one unit style (3 GB decimal)
         self.assertEqual(summary["Free"],"132.4 GiB")
         for width in (32,80,120):
             lines=disks.display(rows,width)

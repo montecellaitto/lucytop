@@ -40,7 +40,7 @@ limits:
 lazy:
   # Environment variables LAZY_CALL_TIMEOUT and LAZY_TIMEOUT override these (models: llm.profiles below).
   timeouts: {call: 50, total: 120}
-  context: {keep_hours: 4, question_minutes: 30, selection_minutes: 5}
+  context: {keep_hours: 4, question_minutes: 30, selection_minutes: 5, target_words: "sent with your dashboard selection: {what} in {view}, selected {age} ago (a selection older than {minutes} min is left out)"}   # target_words: the activity line that says which selection went with a question (B34; never JSON)
   approve_delay: 0.35
 # The LLM gateway (src/lucytop/llm): every stateless LLM call names a profile. role, needs and timeout are locked
 # (lucy_config.DENIED, in code); provider, model, fallbacks ("provider" or "provider:model") and the byte caps are
@@ -158,7 +158,7 @@ ui:
   mouse: {double_click_ms: 400, wheel_lines: 3, frame_ms: 16}   # the Home grid and Lucy Control's console (plan 36 T11): a second click on the same tile or row within this many ms zooms or opens it; wheel_lines: rows one wheel notch scrolls (a Home tile with "+N more", the console, the Mind window panes, the leaf pane); frame_ms: a trackpad's burst of wheel reports read within this many ms moves a view once (cli.read_key)
   busy: {notice_ms: 300, slow_ms: 8000, poll_ms: 25}   # the busy mark a view shows while it waits on background work (ui/busy.py; the Connections view, F3): nothing below notice_ms, then a spinner, what it waits for and the elapsed time ("◐ reading connections… 0.4 s"); past slow_ms it says it is slow and that Esc leaves; poll_ms: how often a view that opened with no reading yet checks for the store's answer (then its usual 200 ms tick)
   mind_window: {mind_share: 0.34, thoughts_share: 0.33, bus_backlog: 50, bus_keep: 2000, thoughts_keep: 2000, lock_wait: 15, render_seconds: 5}   # the Mind window (main:Mind, ui/mindwindow.py; F10, Knowledge's Mind window row, --mind-window): mind, thoughts and bus side by side; mind_share/thoughts_share: each pane's share of the width (bus takes the rest); bus_backlog: events the bus feed shows from before it opened; bus_keep/thoughts_keep: lines each feed keeps (oldest dropped); lock_wait: seconds a (re)build waits for another; render_seconds: most seconds `leaf --inline` may take to draw the Mind pane's Mermaid
-  leaf: {debounce_ms: 150, heal_seconds: 5, shown: "shown in the pane below ↓"}   # the leaf pane under Lucy Control's console (ui/leafpane.py): ms of quiet after a selection before it shows that row's document; how often the console checks the pane exists and, when it is gone, re-creates it in the background (lucytop.py --control); shown: what the console says when Enter put a document there (B27)
+  leaf: {debounce_ms: 150, heal_seconds: 5, shown: "shown in the pane below ↓", less: ["-R", "-Ps↑↓ PgUp PgDn scroll?e — end of the document."]}   # the leaf pane under Lucy Control's console (ui/leafpane.py): ms of quiet after a selection before it shows that row's document; how often the console checks the pane exists and, when it is gone, re-creates it in the background (lucytop.py --control); shown: what the console says when Enter put a document there (B27); less: the options of the view-only pager when leaf is not installed (B34: a prompt with no file path or "(END)")
   logs: {source_width: 9, component_width: 18, state_width: 7}
   status_drop_narrow: [detach, zoom, Rail, Logs, T, help, Mind]   # status-bar button keys (cli.bottom_bar) dropped first on the narrowest bar
   pause_key: F12              # root key (every window) toggling the global pause of background work (lucytop.py --pause toggle); applies on the next start or F8; F11 or F12 (F1-F10 are taken: fkeys below; a collision is reported at start)
@@ -187,6 +187,7 @@ ui:
       - "Click a tile's ▸ title (or double-click it) to zoom it; the wheel scrolls a tile with +N more; the buttons below press their keys."
       - "Processes: F3 → a row with a PID → t stop · K kill; or I (the Inspector) → a process → t stop · K kill. Each asks ⚠ first and re-checks the process live."
     buttons: {open: Zoom, dashboard: Dashboard, monitor: Monitor, inspect: Inspect, tree: Tree, find: Find, ask: Ask Lucy, help: Help}   # the footer's buttons, verb -> label, in order; each shows the key ui.keys binds to the verb (F1 for help) and a click on it presses that key
+  units: {names: [B, KiB, MiB, GiB, TiB, PiB], decimals: 1}   # B34: one unit style for sizes everywhere (core/text.py size_text): steps of 1024, this many decimals
   settings:                   # B29: Lucy Control's Settings rows (ui/control.py settings_lines): one line each, path = value unit · range · description (schema.yaml desc/min/max/type)
     units: {_ms: ms, _seconds: s, seconds: s, _timeout: s, _wait: s, _minutes: min, _hours: h, _days: days, _day: per day, _mb: MB, _kb: KB, _bytes: bytes, _chars: characters, _rows: rows, _lines: lines, _tokens: tokens, _share: of the width}   # a setting's unit by its last path part's suffix (the first that fits)
     desc_units: {seconds: s, milliseconds: ms, minutes: min, hours: h, days: days, bytes: bytes, mb: MB, characters: characters}   # else a word its schema description uses -> the unit
@@ -224,7 +225,7 @@ ui:
     listening_only: true      # start showing only sockets that wait for others (TCP LISTEN, UDP bound with no peer); the key toggles it
     listening_key: L          # repo file only: the toggle (free in the Monitor and in ui.keys common/home)
     udp_state: UDP            # the STATE column of a UDP socket (UDP has no connection state)
-    labels: {listening: "Listening only", all: "All sockets", listening_hint: "Listening only: TCP LISTEN and bound UDP · L shows every socket", all_hint: "Every TCP and UDP socket visible to your account · L shows listening only"}
+    labels: {row: Row, listening: "Listening only", all: "All sockets", listening_hint: "Listening only: TCP LISTEN and bound UDP · L shows every socket", all_hint: "Every TCP and UDP socket visible to your account · L shows listening only"}
   commands:
     ports: "1"
     processes: "2"
