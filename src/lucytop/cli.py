@@ -1867,6 +1867,64 @@ def main(argv=None):
     return lucy_journal.run_cli(args) if lucy_journal.wanted(args) else lucy_plane.run_cli(args)
 
 
+STACKS_USAGE="--stacks status | log [PATH] | revert PATH REV | edit PATH"
+INITIATIVE_USAGE="--initiative status | set VOICE N"
+
+
+def stacks_cli(words,door="cli",out=None):
+    """--stacks: status and log only read; revert and edit are the owner's writes through the door cli (Lucy Control's
+    e opens edit with --door control). Exit 0, or 2 with the reason."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    import lucytop.ui.sections.stacks as lucy_section_stacks
+    out=out or sys.stdout
+    cmd,rest=words[0],list(words[1:])
+    try:
+        if cmd=="status" and not rest:
+            text=lucy_section_stacks.status_text()
+        elif cmd=="log" and len(rest)<=1:
+            text=lucy_section_stacks.log_text(rest[0] if rest else None)
+        elif cmd=="revert" and len(rest)==2:
+            import lucytop.knowledge.stackgit as lucy_stackgit
+            rel=lucy_stacks.ref(rest[0])+".md"
+            made=lucy_stackgit.revert(rel,rest[1],by="cli")
+            if made is None:
+                text=f"{rel[:-3]} already has its text at {rest[1][:12]}"
+            else:
+                lucy_section_stacks._owner_act("stack.revert","cli",rel[:-3],commit=str(made)[:12],why=f"revert to {rest[1][:12]}")
+                text=f"reverted {rel[:-3]} to {rest[1][:12]} (commit {str(made)[:12]})"
+        elif cmd=="edit" and len(rest)==1:
+            text=lucy_section_stacks.edit_page(rest[0],door)
+        else:
+            print(f"usage: lucytop.py {STACKS_USAGE}",file=out,flush=True)
+            return 2
+    except (ValueError,OSError,lucy_stacks.Refused) as exc:
+        print(f"refused: {exc}",file=out,flush=True)
+        return 2
+    print(text,file=out,flush=True)
+    return 0
+
+
+def initiative_cli(words,out=None):
+    """--initiative: status only reads; set VOICE N is the owner's level change through the door cli."""
+    import lucytop.ui.sections.running as lucy_section_running
+    out=out or sys.stdout
+    cmd,rest=words[0],list(words[1:])
+    try:
+        if cmd=="status" and not rest:
+            got=lucy_section_running.initiative_data()
+            text="\n".join(line for _,lines in lucy_section_running.initiative_lines(got,200) for line in lines)
+        elif cmd=="set" and len(rest)==2:
+            text=lucy_section_running.set_initiative(rest[0],int(rest[1]),"cli")
+        else:
+            print(f"usage: lucytop.py {INITIATIVE_USAGE}",file=out,flush=True)
+            return 2
+    except (ValueError,OSError) as exc:
+        print(f"refused: {exc}",file=out,flush=True)
+        return 2
+    print(text,file=out,flush=True)
+    return 0
+
+
 def cli_main():
     """The command line (the root lucytop.py launcher calls this after lucy_python.ensure)."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1888,6 +1946,9 @@ def cli_main():
     lucy_mind.add_flags(parser)
     lucy_monologue.add_flags(parser)
     parser.add_argument("--selfmod",nargs="+",metavar="CMD",help="Guarded self-modification: status | versions [NAME] | revert NAME V | checkpoint [LABEL] | restore LABEL | freeze | unfreeze")
+    parser.add_argument("--stacks",nargs="+",metavar="CMD",help="The Stacks (the owner's door): status | log [PATH] | revert PATH REV | edit PATH")
+    parser.add_argument("--initiative",nargs="+",metavar="CMD",help="The voices' initiative (the owner's door): status | set VOICE N")
+    parser.add_argument("--door",choices=("cli","control"),default="cli",help=argparse.SUPPRESS)   # --stacks edit opened by Lucy Control's e
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
     parser.add_argument("--interval",type=int,default=lucy_config.get("intervals.default_refresh"),metavar="SECONDS")
@@ -1959,6 +2020,10 @@ def cli_main():
         raise SystemExit(lucy_recall.run_cli(args))
     if lucy_monologue.wanted(args):
         raise SystemExit(lucy_monologue.run_cli(args))
+    if args.stacks:
+        raise SystemExit(stacks_cli(args.stacks,args.door))
+    if args.initiative:
+        raise SystemExit(initiative_cli(args.initiative))
     if args.selfmod:   # imported only here: selfmod checks its scope at import
         import lucytop.knowledge.selfmod as lucy_selfmod
         raise SystemExit(lucy_selfmod.run_cli(args))

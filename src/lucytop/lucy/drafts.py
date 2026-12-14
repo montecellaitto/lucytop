@@ -271,6 +271,11 @@ def _apply(draft_id):
     if _hash(draft.kind, draft.target) != draft.base_hash:
         raise ValueError(CHANGED)
     _no_new_secret(draft.kind, draft.target, draft.text)  # the draft file may have been edited since
+    try:   # who filed it: a librarian stack_merge folds a page, put away once the merge is written
+        source = str(lucy_config.read_prompt_file(draft.path)[0].get("source") or "")
+    except (OSError, ValueError, KeyError, TypeError):
+        source = ""
+    folds = []
     try:
         claimed = _move(draft.path, "applied")  # one apply only, even if two race
     except FileNotFoundError:
@@ -290,9 +295,10 @@ def _apply(draft_id):
             try:
                 meta, body = _stack_text(draft.text)
                 lucy_stacks.write(_stack_path(draft.target), body, meta, author=lucy_stacks.OWNER,
-                                  why=f"approved draft {draft.id}: {draft.why}")
+                                  why=f"approved draft {draft.id}: {draft.why}", door=STACK_DOOR)
             except lucy_stacks.Refused as exc:
                 raise ValueError(str(exc)) from None
+            folds.append(source == "librarian")
         else:
             raise ValueError(f"unknown kind: {draft.kind!r}")
     except BaseException:
@@ -300,7 +306,29 @@ def _apply(draft_id):
         raise
     _journal(f"draft applied {draft.kind} {draft.target}: {draft.why}", "draft.applied",
              {"id": draft.id, "kind": draft.kind, "target": draft.target})
-    return f"Applied draft {draft.id}: {draft.kind} {draft.target}"
+    said = f"Applied draft {draft.id}: {draft.kind} {draft.target}"
+    if folds and folds[0]:
+        said += _archive_folded(draft)
+    return said
+
+
+STACK_DOOR = "control"   # stack drafts are approved only in Lucy Control (actions.LUCY_REFUSED_DRAFTS): the owner's door
+
+
+def _archive_folded(draft):
+    """An approved stack_merge (the librarian's draft): the folded page is archived as the owner's (T9 carry). The merge
+    is written already: a failure here is said, never undone."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    import lucytop.knowledge.stacktidy as lucy_stacktidy
+    target = _stack_path(draft.target)
+    fold = lucy_stacktidy.folded(draft.why, target)
+    if fold is None:
+        return ""
+    try:
+        dest = lucy_stacktidy.archive_folded(fold, target, draft.id, STACK_DOOR)
+    except (OSError, lucy_stacks.Refused) as exc:
+        return f"; {lucy_stacks.ref(fold)} was not archived: {exc}"
+    return f"; archived {lucy_stacks.ref(fold)} (kept as {lucy_stacks.ref(dest)})"
 
 
 def _reject(draft_id):

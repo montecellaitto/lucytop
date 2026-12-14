@@ -1,4 +1,4 @@
- Lucy Control · Decisions                                      0–8 sections  ↑↓ select ⧉ 
+ Lucy Control · Decisions                                      0–9 sections  ↑↓ select ⧉ 
  0 Decisions 3│3 rows
  1 Running    │▸ row d1
  2 Activity   │  row d2

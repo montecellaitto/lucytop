@@ -2755,5 +2755,29 @@
   "run",
   "seed_memories",
   "seed_pages"
+ ],
+ "lucy_section_stacks.py": [
+  "CHANGE",
+  "CHANGES",
+  "DOORS",
+  "FOLDER",
+  "KIND",
+  "MANAGED",
+  "PAGE",
+  "SECTION",
+  "Stacks",
+  "archive_page",
+  "backlinks",
+  "change_view",
+  "changes_data",
+  "edit_copy",
+  "edit_page",
+  "kind_view",
+  "log_text",
+  "make_set",
+  "page_view",
+  "pages_data",
+  "revert_change",
+  "status_text"
  ]
 }

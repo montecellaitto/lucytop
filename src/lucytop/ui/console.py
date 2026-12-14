@@ -1,6 +1,6 @@
 """Lucy Control: one console view with sections (design 28 §2.2), plan 36 Task 3.
 
-The section list (0-8, from ui/sections' REGISTRY) runs full height on the left; the selected section's rows sit on
+The section list (0-9, from ui/sections' REGISTRY) runs full height on the left; the selected section's rows sit on
 the right. Digits switch sections, ↑↓ move the selection, which is bound by row key (item id), never by position.
 Every row verb goes through keys.dispatch: a destructive verb shows the ⚠ y/n first, worded by the section's
 non-acting question(verb, key), and the section's act runs only after y. While a ⚠ shows, the pane option
@@ -33,7 +33,8 @@ OWNER_OPTION = "@lucy_owner_only"  # set on this pane while an owner-only row is
 POP = " ⧉ "                       # B9: the header's pop-out chip (a click region popout:section)
 MARK = "⚠ y/n? "                   # the footer's first characters while a ⚠ shows; the question is clipped after it
 YES_HINT = "  Y yes · any other key cancels"
-TYPED = ("set", "find")            # verbs that open the input line, prefilled from the section's initial(verb, key)
+TYPED = ("set", "find", "make_set")   # verbs that open the input line, prefilled from the section's initial(verb, key)
+LABELS = {"set": "= {key}: ", "find": "/ ", "make_set": "set name: "}   # the input line's label per verb
 BACKSPACE = (curses.KEY_BACKSPACE, "\x7f", "\b", 127, 8)
 SET_TAIL = "Enter saves · Esc cancels"   # the = line's footer tail: MCP reads it on screen when @lucy_input is unset
 MARK_TRIES = 2                     # tries of one @lucy_input/@lucy_confirm write (each bounded by ui.marks_timeout)
@@ -181,7 +182,7 @@ class Console:
     @input.setter
     def input(self, value):
         if (value is None) != (self._input is None) or (value is not None and value[0] != self._input[0]):
-            self._mark(None if value is None else value[0], INPUT_OPTION)
+            self._mark(None if value is None else "find" if value[0] == "find" else "set", INPUT_OPTION)   # any typed value but a filter reads as "set" to MCP: a voice never types it
         self._input = value
 
     def _mark(self, text, option=CONFIRM_OPTION):
@@ -480,7 +481,11 @@ class Console:
             self.input = None
             sec = self.sections[self.current]
             try:
-                self._took(sec.act(verb, key, text), verb, sec, key)
+                got = sec.act(verb, key, text)
+                if isinstance(got, keys.Confirm):   # a typed value that changes state (an initiative level) asks ⚠ first
+                    self.confirm = keys.Confirm(got.text, lambda: self._took(got.action(), verb, sec, key))
+                else:
+                    self._took(got, verb, sec, key)
             except Exception as exc:
                 self.message = (lucy_plain.say(exc, "console"), True)
             return
@@ -649,7 +654,7 @@ class Console:
         sec = self.sections.get(self.current)
         head = " Lucy Control" + (f" · {sec.name}" if sec else "") + ("  HELD" if self.held else "")
         notice = keys.notice()
-        hint = self.message[0] or notice or self.busy_text() or "0–8 sections  ↑↓ select"
+        hint = self.message[0] or notice or self.busy_text() or "0–9 sections  ↑↓ select"
         pop = POP if w >= 30 and sec is not None else ""   # B9: the header's ⧉ pops this section out (a second console)
         hint = fit(hint, max(0, w-len(head)-2-len(pop)))
         out = [(fit(head.ljust(max(0, w-len(hint)-len(pop)))+hint+pop, w), "red" if self.message[1] else "head")]
@@ -708,8 +713,8 @@ class Console:
         self.regions = tuple(regions)
         if self.input is not None and self.confirm is None:
             verb, key, typed = self.input
-            label = f"= {key}: " if verb == "set" else "/ "
-            tail = "▏  "+(SET_TAIL if verb == "set" else "Enter keeps · Esc clears")
+            label = LABELS.get(verb, "= {key}: ").format(key=key)
+            tail = "▏  "+("Enter keeps · Esc clears" if verb == "find" else SET_TAIL)
             room = max(1, w-len(label)-len(tail))
             foot = (label+typed[-room:])[:max(0, w-len(tail))]+tail   # the tail is clipped last: MCP's screen layer reads it
             out.append((fit(foot, w), "yellow"))

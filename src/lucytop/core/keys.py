@@ -17,7 +17,8 @@ VERBS = {"open": "open / zoom", "back": "back", "edit": "edit", "set": "set a va
          "ask": "ask Lucy", "hold": "hold (freeze refresh)", "window": "open in a new terminal window",
          "pin": "pin (a zoomed tile; a memory)", "forget": "forget (archive, never delete)", "section": "sections", "zoom": "zoom this pane (again: back)",
          "close": "close this pane (the others stay)", "focus": "focus the Mind graph on a thing (empty: the working set)",
-         "revert": "revert a self-modified version", "restore": "restore a self-modification checkpoint",
+         "revert": "revert (a self-modified version; a Stacks change)", "restore": "restore a self-modification checkpoint",
+         "make_set": "add this page to a set (a new set when the name is new)",
          "dashboard": "the classic dashboard (the older one-page view, before the tiles)", "monitor": "Monitor: ports, processes, services, report",
          "inspect": "Inspector on the selected tile", "tree": "process tree",
          "terminate": "stop a process (SIGTERM, Inspector)", "kill": "kill a process (SIGKILL, Inspector)",
@@ -45,7 +46,7 @@ RESERVED = frozenset({"y", "Y", "n", "N", "Q"})   # never bindable: the ⚠ answ
 # A process signal from the Inspector (t/K, B12) is the owner's too. So is service control (B16): a voice proposes with
 # service_control (a Decision), it never presses O/X/E in a view.
 VOICE_REFUSED = frozenset({"edit", "set", "window", "revert", "restore", "terminate", "kill", "start_service", "stop_service",
-                           "restart_service"})
+                           "restart_service", "make_set"})   # make_set (plan 42 T10): the owner's set, written by door control
 # Verbs a voice never sends on an owner-only row (the Self-modification row's o: freeze/unfreeze, plan 35 T12; a Decisions
 # row only the owner decides: LUCY_REFUSED kinds (hotfix) and stack drafts (plan 42 T5)): the console marks
 # @lucy_owner_only while such a row is selected and MCP dashboard_key refuses these (fail closed); dashboard_confirm
@@ -61,7 +62,8 @@ DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit",
                        "g": "top", "G": "bottom"},
             "home": {"p": "pin", "D": "dashboard", "M": "monitor", "I": "inspect", "H": "tree", "t": "terminate", "K": "kill",
                      "h": "guide"},
-            "control": {**{str(n): "section" for n in range(10)}, "p": "pin", "F": "forget", "r": "revert", "R": "restore"},
+            "control": {**{str(n): "section" for n in range(10)}, "p": "pin", "F": "forget", "r": "revert", "R": "restore",
+                        "S": "make_set"},
             "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "*": "all", "i": "facts", "T": "raw"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
                       "F7": "logs", "F8": "control", "F9": "luke", "F10": "mind", "F12": "pause"}}

@@ -454,6 +454,7 @@ def _pending(db, voice, now):
 
 PAGE_LINE = 240     # bytes of one page's line (kind, path, title, author) at most, on top of stacks.context.max_bytes
 AUTHOR_WORDS = {"owner": "the owner", "lucy": "Lucy", "luke": "Luke", "librarian": "the librarian"}
+OWN_WORDS = {"lucy": "on her own", "luke": "on his own"}   # a page whose newest change the voice made unasked (autonomous)
 CONTEXT_CAPS = {"k": 20, "max_bytes": 65536}   # hard caps on stacks.context.* (the schema's maxima): config can only lower
 UNAVAILABLE = "relevant pages unavailable this turn"   # the one line when the page search failed or ran out of time
 
@@ -499,6 +500,8 @@ def _page_doc(lib, id, hit=None):
         got.update({k: meta[k] for k in ("stack_kind", "cloud", "status", "by") if isinstance(meta.get(k), str)})
         if meta.get("local_only"):
             got["local_only"] = True
+        if meta.get(lucy_stacks.AUTONOMOUS) is True:
+            got[lucy_stacks.AUTONOMOUS] = True
     return got, (head[0] if head else got.get("text")) or ""
 
 
@@ -550,6 +553,7 @@ def _pages(voice, prompt, mind_db, search, now):
             continue
         by = AUTHOR_WORDS.get(page.get("by"), "an unknown author")
         line = clean(f"{kind} page {page.get('ref') or page['id']} · {title} · written by {by}"
+                     + (f" · {OWN_WORDS[page['by']]}" if page.get(lucy_stacks.AUTONOMOUS) and page.get("by") in OWN_WORDS else "")
                      + (" · archived" if page.get("status") == "archived" else ""), PAGE_LINE, False)
         share = min(left, max(most//k, left//max(1, len(picked)-n)))   # a fair share, plus what earlier heads left
         text = clean(head, None)

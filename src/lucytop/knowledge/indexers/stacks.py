@@ -162,6 +162,8 @@ class Stacks:
                 "by": updated.get("by") if updated.get("by") in lucy_stacks.AUTHORS else None, "fixed": spans}
         if meta.get("cloud") == lucy_stacks.CLOUD_ALLOWED:
             info["cloud"] = lucy_stacks.CLOUD_ALLOWED
+        if meta.get(lucy_stacks.AUTONOMOUS) is True and info["by"] in ("lucy", "luke"):
+            info[lucy_stacks.AUTONOMOUS] = True   # the voice's own, unasked change (the turn context: "on her own")
         if not lucy_stacks.cloud_ok(kind, meta):
             info["local_only"] = True   # its text, statements and facts stay local (recall and facts re-check live too)
         refs = references(body)

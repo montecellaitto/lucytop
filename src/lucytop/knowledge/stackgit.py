@@ -47,6 +47,7 @@ ARGV = MappingProxyType({
                "--author={who} <"+EMAIL+">", "-m", "{message}", "--", "{paths}"),
     "mv": ("mv", "--", "{src}", "{dst}"),
     "log": ("log", "-n", "{n}", "--format=%H%x1f%an%x1f%aI%x1f%s", "--", "{paths}"),
+    "changes": ("log", "-n", "{n}", "--name-only", "--no-renames", "--format=%x1e%H%x1f%an%x1f%aI%x1f%s", "--", "{paths}"),
     "show": ("show", "--no-ext-diff", "--no-textconv", "--format=%H%x1f%an%x1f%aI%x1f%s", "{rev}", "--", "{path}"),
     "diff": ("diff", "--no-ext-diff", "--no-textconv", "{rev}", "--", "{path}"),
     "checkout": ("checkout", "-q", "{rev}", "--", "{path}"),
@@ -353,6 +354,26 @@ def log(path=None, n=20, *, root=None):
         return []
     with locked(root):
         return _parse_log(_run(root, "log", n=str(n), paths=[_rel(root, path)] if path else []).stdout)
+
+
+def changes(n=20, *, root=None):
+    """The newest n commits (at most LOG_CAP) with the pages each touched: [(Entry, [paths])] (plan 42 T10: Control's
+    recent changes and --stacks log). An archive move names both paths; a commit's paths keep git's order."""
+    root = Path(root or lucy_stacks.folder())
+    n = max(1, min(int(n), LOG_CAP))
+    if not available() or not os.path.isdir(root/".git"):
+        return []
+    with locked(root):
+        text = _run(root, "changes", n=str(n), paths=[]).stdout
+    out = []
+    for block in text.split("\x1e"):
+        lines = [line for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        head = _parse_log(lines[0])
+        if head:
+            out.append((head[0], [line.strip() for line in lines[1:]]))
+    return out
 
 
 def show(rev, path, *, root=None):

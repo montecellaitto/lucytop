@@ -165,7 +165,7 @@ def test_initiative_acts_marked_and_counted(lucy, case):
     ("autonomous off", "stack_write", True), ("autonomous off", "stack_edit", True), ("autonomous off", "note", False),
     ("paused", "stack_write", True), ("paused", "note", True), ("paused", "recall", False),
     ("paused handoff", "note", True), ("handoff at level 0", "note", True),
-    ("unreadable", "recall", True), ("hook too late", "Bash", True),
+    ("unreadable", "recall", True), ("hook too late", "Bash", True), ("pre hook on a key no voice has", "Bash", True),
     ("owner turn, autonomous off", "stack_write", False), ("owner turn, paused", "stack_write", False)])
 def test_autonomous_off_or_paused_refuses_initiative_writes(lucy, monkeypatch, case, name, refused):
     if "handoff" in case:   # a handoff made on Luke's own initiative: held by F12, dropped at Lucy's level 0
@@ -195,6 +195,11 @@ def test_autonomous_off_or_paused_refuses_initiative_writes(lucy, monkeypatch, c
             pause.on(db, "cli")
     if case == "hook too late":   # the PreToolUse hook out of time or unable to read the store: deny (fail closed)
         assert panes.journal_hook(panes.PRE+"C", io.BytesIO(b"{}"), out := io.StringIO(), started=time.time()-60) == 0
+        assert json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"] == "deny"
+        return
+    if case == "pre hook on a key no voice has":   # pre:<bad key>: deny (fail closed), never a silent allow
+        payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": name, "tool_input": {}}).encode()
+        assert panes.journal_hook(panes.PRE+"ZZ", io.BytesIO(payload), out := io.StringIO()) == 0
         assert json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"] == "deny"
         return
     if case == "unreadable":

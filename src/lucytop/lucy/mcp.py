@@ -419,7 +419,10 @@ def read_pane(key: str, lines: int = 0):
             if tile:
                 done, got = _bounded(lambda: render_tile(name), READ_WAIT*2)
                 return "\n".join(got[:n]) if done else "Error: store read timed out"
-        return tmux("capture-pane", "-p", "-J", "-t", _any_pane(key), "-S", f"-{n}")
+        text = tmux("capture-pane", "-p", "-J", "-t", _any_pane(key), "-S", f"-{n}")
+        if _stacks().fenced(text):   # a Stacks page kept local, open in the leaf (Control 9): never to a cloud voice
+            return "Error: this pane shows a Stacks page kept local (people/ or not in stacks.cloud_kinds): it never goes to a cloud model"
+        return text
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return f"Error: {exc}"
     except Exception as exc:
@@ -1918,7 +1921,11 @@ def _stack_write(voice, ref, write, why, topic="stack.write", **extra):
     if not _stack_spend(now):
         raise st.Refused(f"too many Stacks writes this hour (stacks.writes_per_hour {_stack_limit()}); note it instead")
     try:
-        got = write()
+        if own:   # unasked: the page's front matter says so (autonomous: true), and the turn context "on her own"
+            with st.unasked():
+                got = write()
+        else:
+            got = write()
     except BaseException:
         _stack_refund(now)
         raise
@@ -2260,13 +2267,22 @@ def _initiative_record(voice, name, n, origin, out):
             lucy_monologue.narrate(said, by=lucy_initiative.SOURCE, db=db)
 
 
-def _late_refund(thread, box, voice, now):
-    """The spend outlived the wait: once it lands, give it back (the act never ran)."""
+def _late_refund(thread, box, voice, now, name=None, n=0, origin=None):
+    """The spend outlived the wait: once it lands, give it back (the act never ran), and journal the attempt it
+    recorded as cancelled, so no "attempted" line stays open."""
+    import lucytop.knowledge.grammar as lucy_grammar
     import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.journal as lucy_journal
+    import lucytop.plane.store as lucy_store
     thread.join(60)
     if box and box[0] is True:
         try:
             lucy_initiative.refund(voice, "acts_per_hour", now)
+            record, refs = _act_record(voice, name or "?", n, origin, "cancelled: it never ran (refunded)")
+            with lucy_store.connect() as db:
+                with db:
+                    lucy_journal.record_now(db, lucy_initiative.SOURCE, "action", lucy_grammar.say("initiative.act", record),
+                                            refs={"initiative": "cancelled", "attempt_at": now, **refs})
         except Exception:
             pass
 
@@ -2307,7 +2323,7 @@ def _initiative_gated(fn):
         worker.join(READ_WAIT)
         if worker.is_alive():
             cancel.set()
-            threading.Thread(target=_late_refund, args=(worker, box, voice, now), daemon=True).start()
+            threading.Thread(target=_late_refund, args=(worker, box, voice, now, name, n, origin), daemon=True).start()
             return "Error: the initiative budget could not be read in time; refused (try again)"
         if box[0] is not True:
             return ("Error: the initiative budget could not be read; refused (try again)" if box[0] is not False else

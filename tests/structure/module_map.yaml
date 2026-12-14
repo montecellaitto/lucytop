@@ -101,6 +101,7 @@ lucy_section_context.py: src/lucytop/ui/sections/context.py       # new in plan 
 lucy_section_knowledge.py: src/lucytop/ui/sections/knowledge.py   # new in plan 36 Task 4b: Control section 6
 lucy_section_settings.py: src/lucytop/ui/sections/settings.py     # new in plan 36 Task 4b: Control section 7
 lucy_section_plans.py: src/lucytop/ui/sections/plans.py           # new in plan 36 Task 4b: Control section 8
+lucy_section_stacks.py: src/lucytop/ui/sections/stacks.py         # new in plan 42 T10: Control section 9, Stacks
 lucy_home.py: src/lucytop/ui/home.py          # new in plan 36 Task 2: the Home grid (tiles, zoom, pin)
 lucy_console.py: src/lucytop/ui/console.py    # new in plan 36 Task 3: the Lucy Control console (sections 0-8)
 lucy_leafpane.py: src/lucytop/ui/leafpane.py  # new in plan 36 Task 8: Lucy Control's leaf pane (follow, edit, w)
