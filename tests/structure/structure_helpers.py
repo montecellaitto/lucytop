@@ -137,6 +137,7 @@ def security():
             "knowledge.selfmod": {"PROMPTS": list(selfmod.SCOPE["prompts"]),
                                   "TUNABLES": {k: list(v) for k, v in sorted(selfmod.SCOPE["tunables"].items())},
                                   "PROTECTED_PROMPTS": list(selfmod.PROTECTED_PROMPTS),
+                                  "OWNER_PROMPTS": list(selfmod.OWNER_PROMPTS),   # the laws (doc 48): owner-only
                                   "TUNABLE_ROOTS": list(selfmod.TUNABLE_ROOTS),
                                   "PROTECTED_KEYS": list(selfmod.PROTECTED_KEYS), "MAX_STEP_CAP": selfmod.MAX_STEP_CAP,
                                   "WRITERS": [w for w in settings.WRITERS],

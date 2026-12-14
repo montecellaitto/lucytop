@@ -1445,7 +1445,13 @@
    "selfmod_propose",
    "selfmod_judge",
    "optimize_recipe",
-   "optimize_sage"
+   "optimize_sage",
+   "laws",
+   "laws_librarian"
+  ],
+  "OWNER_PROMPTS": [
+   "laws",
+   "laws_librarian"
   ],
   "TUNABLE_ROOTS": [
    "memory",

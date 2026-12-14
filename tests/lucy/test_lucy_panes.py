@@ -157,6 +157,7 @@ class ArgsTests(unittest.TestCase):
         self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())], "env": {"LUCY_PANE": "C"}})
         prompt = args[args.index("--append-system-prompt")+1]
         self.assertEqual(prompt, lucy_panes.system_prompt())
+        self.assertTrue(prompt.startswith(lucy_config.prompt("laws")+"\n\n"))   # the laws come first
         self.assertIn("## Recipes", prompt)          # the operating book is included
         self.assertIn("runbook_save", prompt)
         self.assertNotIn("$runbook", prompt)
