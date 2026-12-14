@@ -5,11 +5,14 @@ stops between steps as soon as `idle()` says no (inside a long step, `awake()` c
 
 Steps (each a few seconds or one task queued): coalesce one cluster (≥ `memory.merge_min` members at least
 `memory.merge_similarity` alike → task `memory_coalesce`, whose text is only proposed: a `memory` action the owner approves,
-applied by `memory.coalesce` in one transaction) → recompute centroids (when members left) → archive faded memories (and,
+applied by `memory.coalesce` in one transaction) → fragment one memory whose parts don't belong together (at least
+`memory.fragment_min_chars`, its sentences in two or more groups at `memory.fragment_split` → task `memory_fragment`, its
+parts proposed the same way and applied by `memory.fragment`: parts, an `index` memory, links re-pointed; pinned never
+split) → recompute centroids (when members left) → archive faded memories (and,
 through the librarian's seam, soft chunks) → a catch-up indexing batch → re-summaries. The last three are seams the
 librarian (Task 7) and file summaries (Task 6) plug in; until then they do nothing.
 
-Model calls: only `memory_coalesce` through the task runner (daily budget there, F12 pauses it), never while paused, at most
+Model calls: only `memory_coalesce` and `memory_fragment` through the task runner (daily budget there, F12 pauses it), never while paused, at most
 `dream.calls_per_hour`. Publishes `dream.state {state}` (awake | dreaming | waiting) on change only and `dream.step
 {name, result}` after each step."""
 import hashlib
@@ -26,9 +29,11 @@ import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
 STATES = ("awake", "dreaming", "waiting")
-STEPS = ("coalesce", "centroids", "archive", "catch_up", "resummarise")
+STEPS = ("coalesce", "fragment", "centroids", "archive", "catch_up", "resummarise")
 OWNER_SOURCES = ("user", "lazy", "lucy-claude")   # journal sources that mean the owner (or a voice's turn) is active
 TASK = "memory_coalesce"
+FRAGMENT = "memory_fragment"
+FRAGMENTED = "dream.fragmented"                   # state meta: memories (id and text hash) already examined for a split
 SEEN = "dream.coalesced"                          # state meta: member sets already sent to memory_coalesce
 SEEN_KEEP = 500
 UNANSWERED = "tmux did not answer"
@@ -122,13 +127,13 @@ def archive_chunks(stop):
 
 
 class Dreamer:
-    def __init__(self, engine=None, *, catch_up=None, resummarise=None, archive_chunks=None, clock=time.time,
+    def __init__(self, engine=None, *, embedder=None, catch_up=None, resummarise=None, archive_chunks=None, clock=time.time,
                  monotonic=time.monotonic):
-        self.engine, self.clock, self.monotonic = engine, clock, monotonic
+        self.engine, self.embedder, self.clock, self.monotonic = engine, embedder, clock, monotonic
         self.seams = {"catch_up": catch_up, "resummarise": resummarise, "archive_chunks": archive_chunks}
         self.state, self.woken, self._last = None, False, monotonic()
         self.db, self.deadline, self.dreaming = None, float("inf"), False
-        self._recluster, self._cursor, self._looked = None, 0, {}
+        self._recluster, self._cursor, self._looked, self._split_after = None, 0, {}, ""
 
     def _seam(self, name):
         return self.seams[name] or globals()[name]
@@ -273,6 +278,63 @@ class Dreamer:
                 return group
         return None
 
+    def _fragment(self, db):
+        """Queue one memory_fragment run for the first active, unpinned memory (by id, from where the last step stopped)
+        whose sentences fall into two or more groups (memory.splits). Each memory is examined once per text (meta
+        FRAGMENTED); stop() is checked between memories."""
+        import lucytop.plane.tasks as lucy_tasks
+        if self.embedder is None or lucy_pause.blocks(db, "task") or FRAGMENT not in lucy_tasks.definitions():
+            return None
+        if db.execute("SELECT 1 FROM tasks WHERE name=? AND state IN ('queued','running','waiting')", (FRAGMENT,)).fetchone() \
+                or db.execute("SELECT 1 FROM actions WHERE kind='memory' AND state IN ('proposed','approved','running') AND "
+                              "json_extract(payload,'$.op')='fragment'").fetchone():
+            return None
+        now = self.clock()
+        if db.execute("SELECT COUNT(*) FROM tasks WHERE name IN (?,?) AND created>=?", (TASK, FRAGMENT, now-3600)).fetchone()[0] \
+                >= int(_cfg("calls_per_hour")):
+            return None
+        seen = lucy_memory._meta(db, FRAGMENTED, [])
+        known, examined, found = set(seen), 0, None
+        for r in self._long(db):
+            key = _key([r["id"], r["text"]])
+            if key in known:
+                continue
+            if examined and self.stop():
+                break
+            examined += 1
+            self._split_after = r["id"]
+            seen = (seen+[key])[-SEEN_KEEP:]
+            known.add(key)
+            if (groups := lucy_memory.splits(r["text"], self.embedder)):
+                found = (r, groups)
+                break
+        if examined:
+            with db:
+                lucy_memory._set_meta(db, FRAGMENTED, seen)
+        if found is None:
+            return None
+        r, groups = found
+        run = lucy_tasks.queue(db, FRAGMENT, "dream", now,
+                               input={"memory": {"id": r["id"], "text": r["text"], "form": r["form"]}, "groups": groups})
+        return f"queued {run} (split {r['id']} into {len(groups)})" if run else None
+
+    def _long(self, db):
+        """Active, unpinned, non-index memories of at least memory.fragment_min_chars, by id from the cursor round to it
+        again, PAGE rows at a time."""
+        least, start = int(lucy_config.get("memory.fragment_min_chars")), self._split_after
+        for after, upto in ((start, None), ("", start or None)):
+            while True:
+                rows = db.execute("SELECT id, text, form FROM memories WHERE status='active' AND COALESCE(pinned,0)=0 AND "
+                                  "COALESCE(hard,0)=0 AND form!='index' AND length(text)>=? AND id>? ORDER BY id LIMIT ?",
+                                  (least, after, lucy_memory.PAGE)).fetchall()
+                rows = [r for r in rows if upto is None or r["id"] <= upto]
+                if not rows:
+                    break
+                yield from rows
+                after = rows[-1]["id"]
+            if not start:
+                return
+
     def _centroids(self, db):
         """Recompute the clusters when members left them: resumable across steps (Recluster), within the step's budget."""
         if self.engine is None or not lucy_memory._meta(db, lucy_memory.DIRTY, None):
@@ -302,6 +364,30 @@ class Dreamer:
 
 def _key(group):
     return hashlib.sha256("\n".join(sorted(group)).encode()).hexdigest()[:16]
+
+
+def accept_fragment(db, run, body, got):
+    """The task runner's handler for a valid memory_fragment output: one proposed `memory` action (op fragment) the owner
+    approves; nothing is split before. Returns a rejection reason or None."""
+    import lucytop.plane.actions as lucy_actions
+    mid = (((run.get("input") or {}).get("input") or {}).get("memory") or {}).get("id")
+    if not mid:
+        return "the run carries no memory"
+    if (why := lucy_memory.stale(db, {"op": "fragment", "member": mid})):
+        return why
+    parts = []
+    for p in body.get("parts") or []:
+        text = lucy_store.mask_text(str((p or {}).get("text") or ""))[0].strip() if isinstance(p, dict) else ""
+        if text:
+            parts.append({"text": text, "form": p.get("form") if p.get("form") in lucy_memory.FORMS else None})
+    index = lucy_store.mask_text(str(body.get("index") or ""))[0].strip()
+    if len(parts) < 2 or not index:
+        return "a split needs two or more parts and an index"
+    body["proposed"] = lucy_actions.propose(
+        db, "memory", f"split {mid} into {len(parts)}: {index}"[:120], "safe", f"task:{run['name']}",
+        {"op": "fragment", "member": mid, "parts": parts, "index": index},
+        ttl=float(lucy_config.get("memory.ask_ttl_hours"))*3600)
+    return None
 
 
 def accept(db, run, body, got):

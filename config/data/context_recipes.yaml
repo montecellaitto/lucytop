@@ -41,3 +41,6 @@ recipes:
   memory_coalesce:
     budget_bytes: 8192        # max_in 262144; the members' texts are the run's input, not context
     sources: []
+  memory_fragment:
+    budget_bytes: 8192        # max_in 262144; the memory and its sentence groups are the run's input, not context
+    sources: []

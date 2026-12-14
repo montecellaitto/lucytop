@@ -224,6 +224,8 @@
 "lucytop.yaml:memory.join": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which a memory joins the nearest cluster (online leader clustering); below it starts one", "apply": "live"}
 "lucytop.yaml:memory.merge_similarity": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which cluster members are coalesced while dreaming", "apply": "live"}
 "lucytop.yaml:memory.merge_min": {"type": "int", "min": 2, "max": 100, "desc": "Members at least that alike a cluster needs before dreaming coalesces them", "apply": "live"}
+"lucytop.yaml:memory.fragment_split": {"type": "float", "min": 0, "max": 1, "desc": "Cosine under which a memory's sentence groups are split apart while dreaming", "apply": "live"}
+"lucytop.yaml:memory.fragment_min_chars": {"type": "int", "min": 50, "max": 100000, "desc": "Characters a memory needs before dreaming may split it", "apply": "live"}
 "lucytop.yaml:memory.reinforce": {"type": "float", "min": 0, "max": 1, "desc": "Strength a reinforcing item adds to a memory (strength is at most 1)", "apply": "live"}
 "lucytop.yaml:memory.half_life_days": {"type": "float", "min": 0.1, "max": 36500, "desc": "Days after which an unused memory's strength halves (pinned and hard memories never decay)", "apply": "live"}
 "lucytop.yaml:memory.explicit_half_life_days": {"type": "float", "min": 0.1, "max": 36500, "desc": "The same for memories the owner asked for with remember", "apply": "live"}
@@ -242,7 +244,7 @@
 "lucytop.yaml:dream.cpu_max": {"type": "int", "min": 1, "max": 100, "desc": "Dreaming only while system CPU is under this percent", "apply": "live"}
 "lucytop.yaml:dream.on_battery": {"type": "bool", "desc": "Dream on battery power too (off: only on AC)", "apply": "live"}
 "lucytop.yaml:dream.wake_ms": {"type": "int", "min": 50, "max": 10000, "desc": "Inside a long dreaming step, idleness is re-checked at most this often (milliseconds)", "apply": "live"}
-"lucytop.yaml:dream.calls_per_hour": {"type": "int", "min": 0, "max": 1000, "desc": "memory_coalesce runs dreaming queues per hour at most", "apply": "live"}
+"lucytop.yaml:dream.calls_per_hour": {"type": "int", "min": 0, "max": 1000, "desc": "memory_coalesce and memory_fragment runs dreaming queues per hour at most", "apply": "live"}
 "lucytop.yaml:dream.archive_batch": {"type": "int", "min": 1, "max": 100000, "desc": "Faded memories archived per dreaming step at most", "apply": "live"}
 "lucytop.yaml:dream.step_seconds": {"type": "float", "min": 0.05, "max": 60, "desc": "Time budget of one dreaming step; it stops between its units when spent (a cluster recompute resumes in the next step)", "apply": "live"}
 "lucytop.yaml:dream.group_max": {"type": "int", "min": 3, "max": 500, "desc": "Members of one cluster examined for coalescing at most (the nearest to its centroid)", "apply": "live"}

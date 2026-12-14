@@ -74,3 +74,13 @@ memory_coalesce:               # plan 29: dreaming queues one cluster of close m
   destination: result
   budget: {calls_per_day: 10, in_bytes_per_day: 10000000}
   enabled: true
+memory_fragment:               # plan 29: dreaming queues one memory whose parts don't belong together; the parts and the index are a
+  prompt: memory_fragment      # proposal the owner approves in Decisions (a memory action); approved, the original is superseded in one
+  profile: memory_text         # transaction and its links move to the index memory; pinned memories are never split
+  recipe: memory_fragment
+  trigger: {demand: memory_fragment}
+  tools: []
+  output: {schema: memory_fragment}
+  destination: result
+  budget: {calls_per_day: 10, in_bytes_per_day: 10000000}
+  enabled: true

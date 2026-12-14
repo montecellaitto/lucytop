@@ -590,6 +590,10 @@ def stale(db, payload) -> str | None:
             r = get(db, mid)
             if r is None or r["status"] != "active":
                 return f"changed since proposed: {mid} is no longer active"
+    elif payload.get("op") == "fragment":
+        r = get(db, payload.get("member"))
+        if r is None or r["status"] != "active" or r["pinned"] or r["hard"]:
+            return f"changed since proposed: {payload.get('member')} is no longer an active, unpinned memory"
     elif payload.get("op") != "add":
         return "not a memory proposal"
     return None
@@ -601,6 +605,9 @@ def carry(db, payload, now=None) -> str:
     if payload.get("op") == "coalesce":
         return "coalesced into " + coalesce(db, payload.get("members") or [], payload.get("text") or "",
                                             payload.get("form"), now=now)
+    if payload.get("op") == "fragment":
+        return "split into " + fragment(db, payload.get("member"), payload.get("parts") or [], payload.get("index") or "",
+                                        now=now)
     text, form = _text(payload.get("text") or ""), _form(payload.get("form"))
     with db:
         id = _insert(db, text, form, sources=payload.get("sources") or [], now=now)
@@ -611,6 +618,76 @@ def carry(db, payload, now=None) -> str:
                 pass   # its target went away since: the memory is kept without that link
         lucy_journal.record_now(db, "task", "finding", f"remembered {id}: {text}", refs={"memory": id})
     return f"remembered {id}"
+
+
+def _repoint(db, olds, new, now, keep=()):
+    """Inside the caller's transaction: every link touching one of olds is moved to new (a link between two of them, or
+    one that would repeat an existing link, is dropped), so references never dangle after a coalesce or a fragment. A
+    memory in keep stays active (pinned): its links stay and new gets a copy."""
+    olds = list(olds)
+    marks = ",".join("?"*len(olds))
+    for l in db.execute(f"SELECT rowid AS n, * FROM memory_links WHERE src IN ({marks}) OR dst IN ({marks})",
+                        olds+olds).fetchall():
+        src, dst = (new if l["src"] in olds else l["src"]), (new if l["dst"] in olds else l["dst"])
+        kept = l["src"] in keep or l["dst"] in keep
+        if not kept:
+            db.execute("DELETE FROM memory_links WHERE rowid=?", (l["n"],))
+        if src != dst and not db.execute("SELECT 1 FROM memory_links WHERE src=? AND dst=? AND kind=?",
+                                         (src, dst, l["kind"])).fetchone():
+            db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,?,?,?,?)",
+                       (src, dst, l["kind"], l["weight"], now, l["roles"]))
+
+
+def fragment(db, id, parts, index, now=None) -> str:
+    """Split one active memory, in ONE transaction: each part becomes a memory (the original's sources and form unless
+    given), an `index` memory groups them (`part_of` links from each part), its `history` keeps the original text; the
+    original is superseded (supersedes = the index) and its links move to the index. Pinned and hard memories are never
+    split (ValueError, nothing written). Returns the index memory's id."""
+    now = time.time() if now is None else now
+    index = _text(index)
+    parts = [(_text(p.get("text") or ""), p.get("form") if p.get("form") in FORMS else None) for p in parts or []]
+    if len(parts) < 2:
+        raise ValueError("a fragment needs at least two parts")
+    with db:
+        r = get(db, id)
+        if r is None or r["status"] != "active" or r["pinned"] or r["hard"]:
+            raise ValueError(f"{id} is not an active, unpinned memory")
+        common = dict(explicit=r["explicit"], sources=r["sources"], now=now, uses=int(r["uses"] or 0),
+                      maturity=r["maturity"] or "unverified", strength=strength(r, now))
+        top = _insert(db, index, "index", history=[{"at": now, "op": "fragment", "from": {"id": r["id"], "text": r["text"]}}],
+                      **common)
+        for text, form in parts:
+            part = _insert(db, text, form or r["form"], **common)
+            db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,'part_of',1,?,'')", (part, top, now))
+        db.execute("UPDATE memories SET status='superseded', supersedes=? WHERE id=? AND status='active'", (top, id))
+        _repoint(db, [id], top, now)
+        _set_meta(db, DIRTY, True)
+        lucy_journal.record_now(db, "task", "finding", f"split {id} into {len(parts)} parts under {top}: {index}",
+                                refs={"memory": top})
+    return top
+
+
+def splits(text, embedder) -> list | None:
+    """The sentence groups of a memory whose parts don't belong together: at least memory.fragment_min_chars long, its
+    sentences leader-clustered at memory.fragment_split fall into two or more groups. None otherwise."""
+    if len(text) < int(_cfg("fragment_min_chars")):
+        return None
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", text) if x.strip()]
+    if len(sentences) < 2:
+        return None
+    vecs = np.asarray(embedder.embed(sentences), dtype=np.float32)
+    split, cents, groups = float(_cfg("fragment_split")), [], []
+    for sentence, vec in zip(sentences, vecs):
+        vec = _unit(vec)
+        scores = [float(_dot(c, vec)) for c in cents]
+        best = int(np.argmax(scores)) if scores else -1
+        if best >= 0 and scores[best] >= split:
+            cents[best] = _unit(cents[best]*len(groups[best])+vec)
+            groups[best].append(sentence)
+        else:
+            cents.append(vec)
+            groups.append([sentence])
+    return groups if len(groups) >= 2 else None
 
 
 def coalesce(db, ids, text, form=None, now=None) -> str:
@@ -638,13 +715,7 @@ def coalesce(db, ids, text, form=None, now=None) -> str:
         for r in rows:
             if not r["pinned"]:
                 db.execute("UPDATE memories SET status='superseded', supersedes=? WHERE id=?", (new, r["id"]))
-        marks = ",".join("?"*len(ids))
-        for l in db.execute(f"SELECT * FROM memory_links WHERE src IN ({marks}) OR dst IN ({marks})", ids+ids).fetchall():
-            src, dst = (new if l["src"] in ids else l["src"]), (new if l["dst"] in ids else l["dst"])
-            if src != dst and not db.execute("SELECT 1 FROM memory_links WHERE src=? AND dst=? AND kind=?",
-                                             (src, dst, l["kind"])).fetchone():
-                db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,?,?,?,?)",
-                           (src, dst, l["kind"], l["weight"], now, l["roles"]))
+        _repoint(db, ids, new, now, keep={r["id"] for r in rows if r["pinned"]})
         _set_meta(db, DIRTY, True)
         lucy_journal.record_now(db, "task", "finding", f"coalesced {len(rows)} memories into {new}: {text}",
                                 refs={"memory": new})

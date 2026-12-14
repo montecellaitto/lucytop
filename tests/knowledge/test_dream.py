@@ -321,3 +321,85 @@ def test_big_memory_set_bounded_steps_and_writers_not_blocked(db, settings):
         t.join(30)
     assert max(spans) < 1.5, spans
     assert waits and max(waits) < 1.0, max(waits)
+
+
+# --- fragmenting (plan 29 "Changes to later tasks" → Task 9, fragmenting) ---------------------------------------------
+
+NGINX = ("The nginx proxy restarts after the config reload fails on port 443 every morning. Nginx logs show the reload "
+         "of the proxy config failing on port 443 before the restart. The proxy config reload on port 443 is what fails. ")
+PHOTOS = ("The owner keeps the photo library on the external Ark disk in the studio. Photos from the library move to the "
+          "Ark disk each week. The studio Ark disk holds the whole photo library and its backups. ")
+
+
+def fragmented(db, engine, emb, gateway, mid):
+    d = dream.Dreamer(engine=engine, embedder=emb)
+    assert d.step(db) == "fragment"
+    (run,) = tasks.runs(db, "memory_fragment")
+    body = run["input"]["input"]
+    assert body["memory"]["id"] == mid and len(body["groups"]) >= 2
+    gateway.answer({"parts": [{"text": NGINX.strip(), "form": "relation"}, {"text": PHOTOS.strip(), "form": "episode"}],
+                    "index": "Two separate things: the nginx reload failures and where the photo library lives"})
+    gateway.step(db)
+    gateway.step(db)
+    (act,) = actions.listing(db, kinds=("memory",))
+    assert memory.get(db, mid)["status"] == "active"           # only proposed so far
+    actions.decide(db, act.id, "approve", "control")
+    return memory.get(db, mid)["supersedes"]
+
+
+def test_fragment_splits_mixed_memory_into_parts_and_index(db, engine, fake_embedder, gateway):
+    mixed = memory.remember(NGINX+PHOTOS)
+    whole = memory.remember(NGINX*2)                           # one topic, as long: never split
+    memory.index(db, engine, fake_embedder)
+    index = fragmented(db, engine, fake_embedder, gateway, mixed)
+    row = memory.get(db, mixed)
+    assert row["status"] == "superseded" and index
+    idx = memory.get(db, index)
+    assert idx["form"] == "index" and idx["history"][0]["op"] == "fragment" and idx["history"][0]["from"]["text"] == (NGINX+PHOTOS).strip()
+    parts = [l["src"] for l in db.execute("SELECT src FROM memory_links WHERE dst=? AND kind='part_of'", (index,))]
+    assert sorted(memory.get(db, p)["text"] for p in parts) == sorted([NGINX.strip(), PHOTOS.strip()])
+    assert memory.get(db, whole)["status"] == "active"
+    assert dream.Dreamer(engine=engine, embedder=fake_embedder).step(db) != "fragment"   # nothing else to split
+
+
+def test_fragment_never_splits_pinned(db, engine, fake_embedder, gateway):
+    mixed = memory.remember(NGINX+PHOTOS, pinned=True)
+    memory.index(db, engine, fake_embedder)
+    assert dream.Dreamer(engine=engine, embedder=fake_embedder).step(db) != "fragment"
+    assert not tasks.runs(db, "memory_fragment")
+    with pytest.raises(ValueError):
+        memory.fragment(db, mixed, [{"text": "a", "form": "episode"}, {"text": "b", "form": "episode"}], "index")
+    act = actions.propose(db, "memory", "fragment", "safe", "task:memory_fragment",
+                          {"op": "fragment", "member": mixed, "parts": [{"text": "a", "form": "episode"},
+                                                                       {"text": "b", "form": "episode"}], "index": "i"})
+    with pytest.raises(ValueError):
+        actions.decide(db, act, "approve", "control")
+    assert memory.get(db, mixed)["status"] == "active" and db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 1
+
+
+def test_links_repointed_after_fragment_and_coalesce(db, engine, fake_embedder, gateway, settings):
+    mixed = memory.remember(NGINX+PHOTOS)
+    x, y = memory.remember("the morning checklist"), memory.remember("port 443 belongs to the proxy")
+    memory.link(x, mixed, "about")
+    memory.link(mixed, y, "supports")
+    memory.index(db, engine, fake_embedder)
+    index = fragmented(db, engine, fake_embedder, gateway, mixed)
+
+    def dangling():
+        return db.execute("SELECT COUNT(*) FROM memory_links l WHERE NOT EXISTS (SELECT 1 FROM memories m WHERE "
+                          "m.status='active' AND m.id=l.src) OR NOT EXISTS (SELECT 1 FROM memories m WHERE "
+                          "m.status='active' AND m.id=l.dst)").fetchone()[0]
+    assert dangling() == 0
+    assert [(l["dst"], l["kind"]) for l in memory.links(db, x)] == [(index, "about")]
+    assert (y, "supports") in [(l["dst"], l["kind"]) for l in memory.links(db, index)]
+    other = memory.remember("the nginx proxy and the photo library both matter on Mondays")
+    merged = memory.coalesce(db, [index, other], "nginx reload failures and the photo library, kept apart")
+    assert dangling() == 0
+    assert [(l["dst"], l["kind"]) for l in memory.links(db, x)] == [(merged, "about")]
+    assert (y, "supports") in [(l["dst"], l["kind"]) for l in memory.links(db, merged)]
+    assert len(db.execute("SELECT * FROM memory_links WHERE dst=? AND kind='part_of'", (merged,)).fetchall()) == 2
+
+
+def test_fragment_tunables_present():
+    import lucytop.core.config as lucy_config
+    assert lucy_config.get("memory.fragment_split") == 0.6 and lucy_config.get("memory.fragment_min_chars") == 400
