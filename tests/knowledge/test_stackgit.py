@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -61,7 +62,19 @@ REFUSED = {
     "voice_in_instructions": lambda root: stackgit.commit(root, ["instructions/a.md"], author="lucy", message="x"),
     "revert_by_a_voice": lambda root: stackgit.revert(stacks.page_path("projects", "a"), "0123abc", by="lucy"),
     "path_into_git": lambda root: stackgit.commit(root, [".git/config"], author="owner", message="x"),
+    "voice_without_git": lambda root: _without_git(root),
 }
+
+
+def _without_git(root):
+    """git unusable (ruling 8): the owner writes on, unversioned; a voice is refused before anything is written."""
+    with mock.patch.object(stackgit, "_git", return_value=None):
+        stacks.write(stacks.page_path("projects", "own"), "x", {}, author="owner", why="x")
+        assert (root/"projects"/"own.md").is_file() and not (root/".git").exists()
+        try:
+            stacks.write(stacks.page_path("projects", "a"), "x", {}, author="lucy", why="x")
+        finally:
+            assert not (root/"projects"/"a.md").exists()
 
 
 @pytest.mark.real_tools("git")
@@ -105,7 +118,13 @@ def _marked(root):
     return root
 
 
-ADOPTION = {"empty": (lambda root: root, True), "marked": (_marked, True),
+def _target_exists(root):
+    (root/"projects").mkdir(parents=True)
+    (root/"projects"/"a.md").write_text("the owner's page, before LucyTop\n")
+    return root
+
+
+ADOPTION = {"empty": (lambda root: root, True), "marked": (_marked, True), "target_exists_unmarked": (_target_exists, False),
             "foreign_repo": (_foreign_repo, False), "non_empty_unmarked": (_unmarked, False)}
 
 
@@ -116,10 +135,14 @@ def test_foreign_repo_never_adopted(folder, case):
     make(folder)
     root = stacks.folder()
     if not adopted:
+        before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
         with pytest.raises(stacks.Refused, match="not adopted|never adopted"):
             stackgit.ensure()
-        with pytest.raises(stacks.Refused):   # a page write into it is never committed there
-            stacks.write(stacks.page_path("projects", "a"), "x", {}, author="owner", why="x")
+        for act in (lambda: stacks.write(stacks.page_path("projects", "a"), "x", {}, author="owner", why="x"),
+                    lambda: stacks.archive(stacks.page_path("projects", "a"), author="owner")):
+            with pytest.raises(stacks.Refused, match="not adopted|never adopted"):   # refused before the disk
+                act()
+        assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
         assert not (root/stacks.MARKER).exists()
         assert case != "foreign_repo" or _git(root, "status", "--porcelain", "--untracked-files=no") == ""
         return

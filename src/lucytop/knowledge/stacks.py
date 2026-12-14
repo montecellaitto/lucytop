@@ -463,6 +463,32 @@ def _put(root, parts, data):
             os.unlink(tmp)
 
 
+NO_GIT = "page history isn't available — git is missing"
+_UNVERSIONED = []   # the one-line notice is logged once per process
+
+
+def versioned(root, author):
+    """Before a write or archive touches the disk: adopt the folder as LucyTop's Stacks repo (stackgit.ensure; a
+    foreign repo or an unmarked non-empty folder is refused, nothing written), or, with git unusable, refuse every
+    author but the owner (no revert path for them, ruling 8); the owner goes on unversioned, with a one-line notice."""
+    try:
+        import lucytop.knowledge.stackgit as lucy_stackgit
+    except ModuleNotFoundError as exc:
+        if exc.name == "lucytop.knowledge.stackgit":
+            return
+        raise
+    reason = lucy_stackgit.status()
+    if not reason:
+        lucy_stackgit.ensure(root)
+        return
+    if author != OWNER:
+        raise Refused(NO_GIT)
+    if not _UNVERSIONED:
+        _UNVERSIONED.append(reason)
+        import logging
+        logging.getLogger(__name__).warning("Stacks: %s", reason)
+
+
 def commit(root, paths, *, author, message):
     """The commit hook: plan 42 T2's knowledge/stackgit.py commit() when that module exists; until then nothing
     (the change is unversioned). paths are relative to root; message is masked already."""
@@ -548,6 +574,7 @@ def write(path, body, meta, *, author, base=None, why):
         raise Refused("archived pages are read-only (archive is a move, never a write)")
     kind = parts[0]
     with locked(root):
+        versioned(root, author)
         old_bytes = _read_bytes(root.joinpath(*parts))
         current = hashlib.sha256(old_bytes).hexdigest() if old_bytes is not None else ""
         if base is not None and base != current:
@@ -593,6 +620,7 @@ def archive(path, *, author, why=None):
         raise Refused("already archived")
     _owner_only(parts[0], {}, {}, author)
     with locked(root):
+        versioned(root, author)
         src = root.joinpath(*parts)
         data = _read_bytes(src)
         if data is None:

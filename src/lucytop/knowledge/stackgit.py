@@ -14,8 +14,8 @@ The boundaries here are in code (security list; pinned in tests/structure/securi
 - instructions/ (stacks.OWNER_KINDS) is committed only as the owner; a revert only through an owner door, as the owner.
 - One fcntl lock per repo (in the data folder), waited for at most stacks.lock_wait: a caller that cannot get it is
   refused, never blocked.
-- git missing or unusable (ruling 8): commit() records nothing and returns None (the owner's writes continue
-  unversioned); status() gives the reason for Control. Autonomous writers check available() first and stop."""
+- git missing or unusable (ruling 8): stacks.versioned() refuses every author but the owner before the disk is
+  touched; the owner's writes continue unversioned (commit() returns None); status() gives the reason for Control."""
 import fcntl
 import hashlib
 import os
@@ -209,7 +209,7 @@ def _files(root):
     return out
 
 
-def _ensure(root, fresh=()):
+def _ensure(root):
     root = Path(root)
     marker, dot = root/lucy_stacks.MARKER, root/".git"
     for p in (marker, dot):
@@ -223,7 +223,7 @@ def _ensure(root, fresh=()):
     if has_git:
         raise Refused(f"{root}: a git repo LucyTop did not make (no {lucy_stacks.MARKER}): never adopted; "
                       f"point stacks.folder at an empty folder")
-    others = sorted(set(_files(root)) - set(fresh) - {lucy_stacks.MARKER})
+    others = sorted(set(_files(root)) - {lucy_stacks.MARKER})
     if not has_marker:
         if others:
             raise Refused(f"{root} is not empty and carries no {lucy_stacks.MARKER}: not adopted; point stacks.folder "
@@ -274,7 +274,7 @@ def commit(root, paths, *, author, message):
     if not available():
         return None
     with locked(root):
-        _ensure(root, fresh=rels)
+        _ensure(root)   # adopted already by stacks.versioned() before the disk was touched; re-checked here
         return _commit(root, rels, author, message)
 
 

@@ -2467,6 +2467,7 @@
   "LOG_REFUSAL",
   "MARKER",
   "MEMBER",
+  "NO_GIT",
   "OWNER",
   "OWNER_FIELDS",
   "OWNER_KINDS",
@@ -2492,6 +2493,7 @@
   "reference",
   "render",
   "sets_depth",
+  "versioned",
   "wikilinks",
   "write"
  ],
