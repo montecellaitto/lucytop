@@ -548,6 +548,7 @@ install:                      # lucytop.py --install | --upgrade | --uninstall a
   min_rows: 30                # terminal rows the preflight asks for
   download_connect_timeout: 20 # seconds curl may take to connect for the micromamba (install.sh) and knowledge model downloads
   download_timeout: 300       # seconds allowed for one whole download (micromamba, or one knowledge model file)
+  probe_timeout: 10           # seconds for each --check dependency probe (tmux -V, swiftc/claude --version, the package imports); a probe past it is stopped
   toolchain:                  # the user-space toolchain (no root): pinned micromamba, then pinned python and tmux from conda-forge into <data folder>/tools/env
     version: "2.10.0-0"       # micromamba release; change it together with sha256 below
     url: "https://github.com/mamba-org/micromamba-releases/releases/download/{version}/micromamba-{platform}"   # HTTPS only
