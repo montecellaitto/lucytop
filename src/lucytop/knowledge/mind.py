@@ -92,6 +92,11 @@ def statement(subj, rel, obj, **roles):
     return st
 
 
+def _held(mind):
+    import lucytop.knowledge.facts as lucy_facts
+    return lucy_facts.held(mind)
+
+
 def connect(file=None):
     """A connection to mind.sqlite3 (created when missing) that the caller closes; the folder must be private."""
     file = Path(file) if file else path()
@@ -142,7 +147,8 @@ class Mind:
         self.inputs = {v: {} for v in VOICES}   # voice -> {node: gain} injected since the last tick
         self.seen = {}                    # job -> collected_at of the last reading perceived
         self.recent = []                  # [(at, node)] mentioned lately, for co_occurs within mind.window_seconds
-        self.held = held or (lambda: ())  # () -> {(src, kind, dst)} an open plan, chain or Decision refers to (exempt from the cap)
+        # () -> {(src, kind, dst)} an open plan, chain or Decision refers to (exempt from the cap): knowledge/facts.held
+        self.held = held or (lambda: _held(self))
 
     def state(self):
         if self._state is None:

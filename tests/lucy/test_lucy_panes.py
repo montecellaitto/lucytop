@@ -125,7 +125,8 @@ class ArgsTests(unittest.TestCase):
         self.assertEqual(allowed, list(lucy_tools.allowed("lucy")))
         self.assertEqual(allowed, ["mcp__lucytop__"+fn.__name__ for fn in lucy_mcp.TOOLS
                                    if fn not in (lucy_mcp.run_tests, lucy_mcp.lazy_request, lucy_mcp.dashboard_confirm,
-                                                 lucy_mcp.setting, lucy_mcp.approve, lucy_mcp.reject, lucy_mcp.pause)])
+                                                 lucy_mcp.setting, lucy_mcp.approve, lucy_mcp.reject, lucy_mcp.pause,
+                                                 lucy_mcp.dismiss_ask)])
         self.assertEqual(args[-2], "--allowedTools")
         server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lucytop"]
         self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())], "env": {"LUCY_PANE": "C"}})

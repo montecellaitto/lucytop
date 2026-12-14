@@ -84,9 +84,7 @@ test_chains::test_condition_ops['lo W' in ${s}-True]
 test_chains::test_condition_ops['x' in ${lst}-True]
 test_chains::test_condition_parse_errors_refused_at_validate[$(id) == 1]
 test_chains::test_condition_parse_errors_refused_at_validate[${x} ==]
-test_chains::test_condition_parse_errors_refused_at_validate[${x} has 'a']
 test_chains::test_condition_parse_errors_refused_at_validate[${x} is purple]
-test_chains::test_condition_parse_errors_refused_at_validate[${x} kind_of 'disk']
 test_chains::test_condition_parse_errors_refused_at_validate[${x} matches '(unclosed']
 test_chains::test_condition_parse_errors_refused_at_validate[${x} matches 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']
 test_chains::test_condition_parse_errors_refused_at_validate[${x} was-is 'a']
@@ -97,14 +95,11 @@ test_chains::test_condition_parse_errors_refused_at_validate[1 == 1)]
 test_chains::test_condition_parse_errors_refused_at_validate[1 === 1]
 test_chains::test_condition_parse_errors_refused_at_validate[1 eq 1]
 test_chains::test_condition_parse_errors_refused_at_validate[`id` == 1]
-test_chains::test_condition_parse_errors_refused_at_validate[any(${x})]
-test_chains::test_condition_parse_errors_refused_at_validate[count(${x}) > 1]
 test_chains::test_condition_parse_errors_refused_at_validate[in(${x}, 'a')]
 test_chains::test_deep_not_refused_at_validate
 test_chains::test_every_step_journaled
 test_chains::test_f12_stops_running_chain_within_one_check
 test_chains::test_for_each_over_json_list_and_lines
-test_chains::test_grammar_operators_named_in_refusal
 test_chains::test_heartbeat_fresh_while_chain_runs
 test_chains::test_heavy_step_creates_decision_and_waits
 test_chains::test_if_else_branches

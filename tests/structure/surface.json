@@ -1328,6 +1328,26 @@
   "templates",
   "tool_statements"
  ],
+ "lucy_facts.py": [
+  "Facts",
+  "HOPS",
+  "LIMIT",
+  "MAX_ANY",
+  "MAX_KEYS",
+  "MAX_VALUE",
+  "REFS",
+  "REF_CHARS",
+  "SCAN",
+  "SOURCES",
+  "VISITED",
+  "WAIT",
+  "find",
+  "held",
+  "mask",
+  "pattern",
+  "recipe_statements",
+  "tool_statements"
+ ],
  "lucy_memory.py": [
   "ASK_STATES",
   "CLUSTER",

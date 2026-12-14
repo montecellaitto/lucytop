@@ -64,3 +64,41 @@ class RouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_lazy_remember_and_forget_local(tmp_path, monkeypatch, capsys):
+    """Plan 29 Task 12: `remember …` and `forget …` typed in Lazy are the owner's own acts, handled locally: no model
+    call, no classifier, a memory written (or archived) at once; a real command of that name still runs."""
+    import io
+    import re
+    import lucytop.knowledge.memory as lucy_memory
+    import lucytop.lazy.terminal as lazy_terminal
+    import lucytop.plane.store as store
+    from lucytop.lazy.route import decide
+    assert decide("remember the backup disk is called Vault", "")[0] == "memory"
+    assert decide("forget m:0123456789ab", "")[0] == "memory"
+    assert decide("remember", "")[0] != "memory" and decide("remember the thing", "command")[0] != "memory"
+    assert decide("? remember the thing", "")[0] == "ask"
+    monkeypatch.setenv("LUCY_SESSION", str(tmp_path))
+    monkeypatch.setattr(lazy_terminal, "classify", lambda *a, **k: (_ for _ in ()).throw(AssertionError("classifier")))
+
+    def typed(line):
+        monkeypatch.setattr("sys.stdin", io.StringIO(line+"\n"))
+        code = lazy_terminal.helper(["--draft"])
+        return code, capsys.readouterr().out
+    code, out = typed("remember the backup disk is called Vault")
+    assert code == 1 and out.startswith("Remembered m:"), out
+    mid = re.search(r"m:[0-9a-f]{12}", out).group(0)
+    with store.connect() as db:
+        row = lucy_memory.get(db, mid)
+    assert row["status"] == "active" and row["text"] == "the backup disk is called Vault" and row["sources"] == ["owner"]
+    code, out = typed("forget Vault")   # not an id: the matches are listed, nothing is forgotten
+    assert code == 1 and mid in out and "forget <id>" in out
+    code, out = typed(f"forget {mid}")
+    assert code == 1 and out.startswith(f"Forgot {mid}")
+    with store.connect() as db:
+        assert lucy_memory.get(db, mid)["status"] == "archived"   # archived, never deleted
+    code, out = typed("forget m:000000000000")
+    assert code == 1 and "No memory" in out
+    from lucytop.core.config import ROOT
+    assert "remember <text>" in (ROOT/"src/lucytop/lazy/terminal.zsh").read_text()   # the help names them

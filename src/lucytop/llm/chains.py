@@ -1,6 +1,8 @@
 """Tool chains: a small declarative list of catalog tool steps with conditions and loops, run on the task runner through
 tools.dispatch with no model call. An approved chain is a shortcut (★). A chain is plain data, never code: templates only
-substitute ${var}, ${var.field} and ${item}; conditions are parsed by the hand-written parser below (never eval).
+substitute ${var}, ${var.field} and ${item}; conditions are parsed by the hand-written parser below (never eval). The
+grammar operators (design 32 §5: kind_of, part_of, has, possession, about, any/all/count, in, was/is) are answered by
+knowledge/facts.py from statements that may act, on resolved terms only, never by a model.
 
 Format (config/data/schemas/chains.yaml): name, purpose, role (lucy|luke|task), inputs (names with defaults), steps;
 a step is exactly one of tool, if, for_each, while, set, stop. A step whose grade the role may not run directly (task:
@@ -40,7 +42,12 @@ SOURCE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*")
 REF = re.compile(r"\$\{([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\}")
 TYPES = ("empty", "null", "number", "text", "list", "true", "false")
 WORD_OPS = ("like", "similar", "contains", "matches", "in")
-GRAMMAR = ("kind_of", "has", "part_of", "possession", "about", "any", "all", "count", "was", "was-is", "was_is", "in")
+# Design 32 §5, answered by knowledge/facts.py from statements that may act (never a model): kind_of, part_of, has,
+# about (comparisons), possession (${x}'s attr), any/all/count (quantifiers), in (context) and was/is (tense).
+GRAMMAR = ("kind_of", "has", "part_of", "possession", "about", "any", "all", "count", "was", "is", "in")
+GRAMMAR_OPS = ("kind_of", "part_of", "has", "about")
+QUANTIFIERS = ("any", "all")
+POSS = re.compile(r"'s\s+([A-Za-z_][A-Za-z0-9_]*)")
 MAX_TERMS = 20
 MAX_PATTERN = 200
 STATUSES = ("done", "stopped", "waiting", "rejected", "failed", "paused", "cancelled")
@@ -111,25 +118,22 @@ TOKEN = re.compile(r"""\s*(?:(?P<ref>\$\{[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+
   |(?P<word>[A-Za-z_][A-Za-z0-9_-]*))""", re.X)
 
 
-def _refused(word):
-    return ValueError(f"grammar operator {word} is not available yet (plan 29's grammar module enables it)")
-
-
 def _tokens(text):
     out, i, text = [], 0, str(text)
     while i < len(text):
         if not text[i:].strip():
             break
+        p = POSS.match(text, i) if out and out[-1][0] == "ref" else None
+        if p is not None:   # ${x}'s attr: possession, right after the reference
+            out.append(("poss", p.group(1)))
+            i = p.end()
+            continue
         m = TOKEN.match(text, i)
         if m is None:
             raise ValueError(f"unexpected {text[i:].lstrip()[:12]!r}")
         kind = m.lastgroup
         value = m.group(kind)
         i = m.end()
-        if kind == "word":
-            follows = text[i:].lstrip()[:1] == "("
-            if value in GRAMMAR and (value != "in" or follows):
-                raise _refused(value)
         if kind == "str":
             value = re.sub(r"\\(.)", r"\1", value[1:-1], flags=re.S)
         elif kind == "ref":
@@ -140,7 +144,7 @@ def _tokens(text):
 
 class _Parser:
     def __init__(self, text):
-        self.toks, self.i, self.terms, self.depth, self.nots = _tokens(text), 0, 0, 0, 0
+        self.toks, self.i, self.terms, self.depth, self.nots, self.inside = _tokens(text), 0, 0, 0, 0, 0
         self.most = int(_get("max_cond_depth"))
 
     def peek(self, kind=None, value=None):
@@ -197,14 +201,52 @@ class _Parser:
             self.take()
             self.depth -= 1
             return e
+        if self.peek("word") and self.toks[self.i][1] in QUANTIFIERS and self._call():
+            name = self.take()[1]
+            self.term()
+            ref, cond = self.quantified()
+            return ("quant", name, ref, cond)
         return self.compare()
+
+    def _call(self):
+        nxt = self.toks[self.i+1] if self.i+1 < len(self.toks) else None
+        return nxt == ("paren", "(")
+
+    def quantified(self):
+        """( ${list} [where <condition on it>] ): the list and the condition (None: the items themselves)."""
+        self.take()
+        kind, value = self.take("a list")
+        if kind != "ref":
+            raise ValueError(f"a quantifier takes a ${{list}}, got {value!r}")
+        cond = None
+        if self.peek("word", "where"):
+            self.take()
+            self.inside += 1
+            self.depth += 1
+            if self.depth > self.most:
+                raise ValueError(f"groups nest too deep (chains.max_cond_depth is {self.most})")
+            cond = self.any_of()
+            self.depth -= 1
+            self.inside -= 1
+        if not self.peek("paren", ")"):
+            raise ValueError("a quantifier ends with )")
+        self.take()
+        return value, cond
 
     def operand(self):
         kind, value = self.take("a value")
         if kind == "ref":
+            if self.peek("poss"):
+                return ("poss", value, self.take()[1])
             return ("ref", value)
         if kind in ("str", "num"):
             return ("lit", value)
+        if kind == "word" and value == "it":
+            if not self.inside:
+                raise ValueError("it is only used inside any(...), all(...) or count(...) after where")
+            return ("it",)
+        if kind == "word" and value == "count" and self.peek("paren", "("):
+            return ("count", *self.quantified())
         raise ValueError(f"expected a value, got {value!r}")
 
     def term(self):
@@ -219,6 +261,19 @@ class _Parser:
             op = value
         elif kind == "word" and value in WORD_OPS:
             op = value
+        elif kind == "word" and value in GRAMMAR_OPS:
+            right = self.operand()
+            self.term()
+            where, tense = None, None
+            while value != "about" and self.peek("word") and self.toks[self.i][1] in ("in", "was", "is"):
+                word = self.take()[1]
+                if word == "in" and where is None:
+                    where = self.operand()
+                elif word != "in" and tense is None:
+                    tense = word
+                else:
+                    raise ValueError(f"{word} given twice")
+            return ("gram", value, left, right, where, tense)
         elif kind == "word" and value == "not" and self.peek("word", "in"):
             self.take()
             op = "not in"
@@ -256,6 +311,8 @@ def parse_cond(text):
 
 
 def _refs(node):
+    if node is None:
+        return []
     if node[0] in ("or", "and"):
         return [r for n in node[1] for r in _refs(n)]
     if node[0] == "not":
@@ -264,7 +321,29 @@ def _refs(node):
         return _refs(node[2])
     if node[0] == "cmp":
         return _refs(node[2])+_refs(node[3])
-    return [node[1]] if node[0] == "ref" else []
+    if node[0] == "gram":
+        return _refs(node[2])+_refs(node[3])+_refs(node[4])
+    if node[0] == "quant":
+        return [node[2]]+_refs(node[3])
+    if node[0] == "count":
+        return [node[1]]+_refs(node[2])
+    return [node[1]] if node[0] in ("ref", "poss") else []
+
+
+def _sole_about(node):
+    """True when `about` alone can make the condition hold (design 32 §5: never the sole guard on a heavy step)."""
+    kind = node[0]
+    if kind == "gram":
+        return node[1] == "about"
+    if kind == "or":
+        return any(_sole_about(n) for n in node[1])
+    if kind == "and":
+        return all(_sole_about(n) for n in node[1])
+    if kind == "not":
+        return _sole_about(node[1])
+    if kind == "quant":
+        return node[3] is not None and _sole_about(node[3])
+    return False
 
 
 def _json(v):
@@ -378,23 +457,87 @@ def _is(v, typ):
     return v is want or (isinstance(v, str) and v.strip().lower() == typ)
 
 
-def _value(node, vars):
-    return resolve(node[1], vars) if node[0] == "ref" else node[1]
+class _Env:
+    """What a condition is evaluated against: the variables, the per-term check, the facts (opened on first use) and
+    the current item of a quantifier (`it`)."""
+    def __init__(self, vars, check=None, facts=None):
+        self.vars, self.check, self._facts, self.own, self.it = vars, check, facts, None, []
+
+    def facts(self):
+        if self._facts is None:
+            import lucytop.knowledge.facts as lucy_facts
+            self._facts = self.own = lucy_facts.Facts()
+        return self._facts() if callable(self._facts) else self._facts
+
+    def close(self):
+        if self.own is not None:
+            self.own.close()
 
 
-def _eval(node, vars, check=None):
+def _items(v):
+    """A quantifier's items: a JSON list, or the non-blank lines of a text; at most chains.max_iterations."""
+    j = _json(v)
+    items = j if isinstance(j, list) else [line for line in v.splitlines() if line.strip()] if isinstance(v, str) else \
+        [] if v is None else [v]
+    most = int(_get("max_iterations"))
+    if len(items) > most:
+        raise ValueError(f"a quantifier over {len(items)} items: more than max_iterations ({most})")
+    return items
+
+
+def _truthy(v):
+    return not _is(v, "empty") and not _is(v, "false") and _num(v) != 0
+
+
+def _matching(node, env):
+    """Per item of a quantifier (or count): whether it satisfies the condition (with none: whether it is truthy)."""
+    _, ref, cond = node[-3:] if node[0] == "quant" else node
+    out = []
+    for item in _items(resolve(ref, env.vars)):
+        env.it.append(item)
+        try:
+            ok = _eval(cond, env) if cond is not None else _truthy(item)
+        finally:
+            env.it.pop()
+        out.append(ok)
+    return out
+
+
+def _value(node, env):
+    kind = node[0]
+    if kind == "ref":
+        return resolve(node[1], env.vars)
+    if kind == "it":
+        return env.it[-1]
+    if kind == "poss":
+        return env.facts().possession(_text(resolve(node[1], env.vars)), node[2])
+    if kind == "count":
+        return sum(_matching(node, env))
+    return node[1]
+
+
+def _eval(node, env):
     kind = node[0]
     if kind == "or":
-        return any(_eval(n, vars, check) for n in node[1])
+        return any(_eval(n, env) for n in node[1])
     if kind == "and":
-        return all(_eval(n, vars, check) for n in node[1])
+        return all(_eval(n, env) for n in node[1])
     if kind == "not":
-        return not _eval(node[1], vars, check)
-    if check is not None:   # per term: the run's deadline and stop flag hold inside one condition too
-        check()
+        return not _eval(node[1], env)
+    if env.check is not None:   # per term: the run's deadline and stop flag hold inside one condition too
+        env.check()
     if kind == "is":
-        return _is(_value(node[2], vars), node[3]) != node[1]
-    op, a, b = node[1], _value(node[2], vars), _value(node[3], vars)
+        return _is(_value(node[2], env), node[3]) != node[1]
+    if kind == "quant":
+        seen = _matching(node, env)
+        return any(seen) if node[1] == "any" else all(seen)
+    if kind == "gram":
+        op, x, y = node[1], _text(_value(node[2], env)), _text(_value(node[3], env))
+        if op == "about":
+            return bool(env.facts().about(x, y))
+        where = None if node[4] is None else _text(_value(node[4], env))
+        return bool(getattr(env.facts(), op)(x, y, in_=where, tense=node[5] or "is"))
+    op, a, b = node[1], _value(node[2], env), _value(node[3], env)
     if op in ("==", "!=", "<", "<=", ">", ">="):
         na, nb = _num(a), _num(b)
         x, y = (na, nb) if na is not None and nb is not None else (_text(a), _text(b))
@@ -412,10 +555,15 @@ def _eval(node, vars, check=None):
     return _matches(_text(b), _text(a))
 
 
-def evaluate(expr, vars, check=None) -> bool:
+def evaluate(expr, vars, check=None, facts=None) -> bool:
     """True or False for a condition over vars; ValueError for a bad condition or an unknown variable. check() runs
-    before each term (a running chain's deadline and stop flag)."""
-    return bool(_eval(parse_cond(expr), vars, check))
+    before each term (a running chain's deadline and stop flag). facts: what answers the grammar operators (a
+    knowledge.facts.Facts, or a callable giving one; default one opened on first use and closed after)."""
+    env = _Env(vars, check, facts)
+    try:
+        return bool(_eval(parse_cond(expr), env))
+    finally:
+        env.close()
 
 
 # Templates ----------------------------------------------------------------------------------------------------------
@@ -550,7 +698,12 @@ def _walk(steps, where, depth, ctx):
             _name(s, "as", at, ctx)
         elif kind in ("if", "while"):
             try:
-                _check_refs(_refs(parse_cond(s[kind])), at, ctx)
+                tree = parse_cond(s[kind])
+                _check_refs(_refs(tree), at, ctx)
+                guarded = [n for b in ("then", "else", "do") for n in _tool_steps(s.get(b))]
+                if _sole_about(tree) and any(getattr(_tools.CATALOG.get(n), "grade", None) in ("heavy", "command")
+                                             for n in guarded):
+                    why.append(f"{at} {kind}: about may not be the sole guard on a heavy step (design 32 §5)")
             except ValueError as exc:
                 why.append(f"{at} {kind}: {exc}")
             for branch in (("then", "else") if kind == "if" else ("do",)):
@@ -620,6 +773,7 @@ class _Run:
         self.pending = state.get("action")
         self.began = _clock()
         self.most_seconds, self.most_iterations = float(_get("max_seconds")), int(_get("max_iterations"))
+        self._facts = None
 
     def elapsed(self):
         return self.spent+_clock()-self.began
@@ -674,7 +828,14 @@ class _Run:
             raise _Halt("failed", str(exc), where) from None
 
     def cond(self, expr, where):
-        return evaluate(expr, self.vars, lambda: self.limits(where))
+        return evaluate(expr, self.vars, lambda: self.limits(where), facts=self.facts)
+
+    def facts(self):
+        """The run's read-only facts (knowledge/facts.py), opened on its first grammar operator; closed by run()."""
+        if self._facts is None:
+            import lucytop.knowledge.facts as lucy_facts
+            self._facts = lucy_facts.Facts()
+        return self._facts
 
     def tool(self, s, where, decided=False):
         name, role = s["tool"], self.chain.role
@@ -816,6 +977,9 @@ def run(chain, inputs, run_id, *, db=None, resume=None, stop=None) -> ChainResul
         status, message, where, action = h.status, h.message, h.where, h.action
     except Exception as exc:
         status, message, where, action = "failed", f"{type(exc).__name__}: {exc}", None, None
+    finally:
+        if r._facts is not None:
+            r._facts.close()
     vars = lucy_store.mask_lines(r.vars)
     keep = status in ("waiting", "paused")
     if status != "waiting" or action is None:

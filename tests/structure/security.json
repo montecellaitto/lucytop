@@ -111,7 +111,14 @@
   "mcp__lucytop__preview",
   "mcp__lucytop__chains",
   "mcp__lucytop__chain_run",
-  "mcp__lucytop__chain_propose"
+  "mcp__lucytop__chain_propose",
+  "mcp__lucytop__recall",
+  "mcp__lucytop__mind",
+  "mcp__lucytop__facts",
+  "mcp__lucytop__remember",
+  "mcp__lucytop__pin",
+  "mcp__lucytop__forget",
+  "mcp__lucytop__note"
  ],
  "DENIED": [
   "lucytop.yaml:paths.*",
@@ -141,6 +148,7 @@
  "always_ask": [
   "approve",
   "dashboard_confirm",
+  "dismiss_ask",
   "lazy_request",
   "pause",
   "reject",
@@ -159,20 +167,28 @@
   "dashboard_confirm",
   "dashboard_key",
   "decisions",
+  "dismiss_ask",
   "drafts",
   "events",
+  "facts",
   "fix_layout",
   "focus",
+  "forget",
   "inspect",
   "layout",
   "lazy_feed",
   "lazy_request",
+  "mind",
+  "note",
   "pause",
+  "pin",
   "preview",
   "propose",
   "providers",
   "read_pane",
+  "recall",
   "reject",
+  "remember",
   "report",
   "restart_pane",
   "run_tests",
@@ -745,6 +761,63 @@
   ],
   "chain_propose": [
    "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "recall": [
+   "read",
+   [
+    "lucy",
+    "luke",
+    "task"
+   ]
+  ],
+  "mind": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "facts": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "remember": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "pin": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "forget": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "note": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "dismiss_ask": [
+   "heavy",
    [
     "lucy",
     "luke"

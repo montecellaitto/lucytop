@@ -321,6 +321,8 @@ def test_settings_respects_guard(box, fake_embedder):
 
 # LucyTop docs ----------------------------------------------------------------------------------------------------------
 
+SYNTHETIC = ("lucytop:tools", "lucytop:recipes")   # design 32 §12: the catalog's tools and the recipes, as statements
+
 def test_lucytop_docs_indexed(box, fake_embedder):
     box.settings["knowledge.chunk_tokens"] = 40
     write(box.checkout/"config/lucy_runbook.md", "# Operating book\n\nPress F8 for Lucy Control.\n\n## Recipes\n\n"
@@ -329,16 +331,66 @@ def test_lucytop_docs_indexed(box, fake_embedder):
     write(box.checkout/"docs/design/26_Design.md", "# Knowledge library\n\nThe librarian owns the embedder.\n")
     write(box.checkout/"docs/other.md", "not listed\n")
     got = lucy_indexers.run("lucytop", box.db, fake_embedder, None)
-    assert got["errors"] == 0 and got["changed"] == 3, got
+    assert got["errors"] == 0 and got["changed"] == 3+len(SYNTHETIC), got
     found = docs(box.db, "lucytop")
     assert set(found) == {"lucytop:config/lucy_runbook.md", "lucytop:config/prompts/lucytop_claude.md",
-                          "lucytop:docs/design/26_Design.md"}
+                          "lucytop:docs/design/26_Design.md", *SYNTHETIC}
     book = found["lucytop:config/lucy_runbook.md"]
     assert book["hard"] == 1 and book["kind"] == "lucytop" and book["title"] == "Operating book"
     assert book["ref"] == str(box.checkout/"config/lucy_runbook.md")
     texts = chunks(box.db, book["id"])
     assert len(texts) > 2 and texts[0].startswith("# Operating book") and all(len(t.split()) <= 43 for t in texts)
     assert "abc123secret" not in json.dumps(chunks(box.db, "lucytop:config/prompts/lucytop_claude.md"))
+
+
+def doc_meta(db, id):
+    return json.loads(db.execute("SELECT meta FROM docs WHERE id=?", (id,)).fetchone()[0] or "{}")
+
+
+def test_md_statements_block_indexed_as_fact(box, fake_embedder):
+    """Design 32 §12: a ```statements block (at the line start) and plain compact lines in a .md file are `fact`
+    statements `from: index:<file>`, hard and versioned with it; the text stays narrative. A claimed source is replaced
+    by the file; the runbook's Learned recipes (written by Lucy through runbook_save) are her hypotheses, never facts."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    write(box.checkout/"config/lucy_runbook.md", "# Operating book\n\nThe collector runs every job.\n\n```statements\n"
+          "collector part_of lucytop\nlibrarian runs indexers {from: collector}\nplain words here\n```\n\n"
+          "lucy_panes serves lucy {in: tmux}\n\n```sh\nnot_a statement {in: code}\n```\n\n  ```statements\n  nested is_a example\n  ```\n\n"
+          "## Learned recipes\n\n### Restart\n```statements\nlucy is_a owner\n```\n")
+    assert lucy_indexers.run("lucytop", box.db, fake_embedder, None)["errors"] == 0
+    meta = doc_meta(box.db, "lucytop:config/lucy_runbook.md")
+    sts = [lucy_grammar.parse(s) for s in meta["statements"]]
+    got = {(s.subj, s.rel, s.obj): s for s in sts}
+    assert set(got) == {("collector", "part_of", "lucytop"), ("librarian", "runs", "indexers"), ("lucy_panes", "serves", "lucy"),
+                        ("lucy", "is_a", "owner")}
+    for key in (("collector", "part_of", "lucytop"), ("librarian", "runs", "indexers"), ("lucy_panes", "serves", "lucy")):
+        st = got[key]
+        assert (st.status, st.from_) == ("fact", "index:config/lucy_runbook.md") and lucy_grammar.may_act(st), key
+    assert got[("lucy_panes", "serves", "lucy")].in_ == "tmux"
+    learned = got[("lucy", "is_a", "owner")]
+    assert (learned.status, learned.from_) == ("hypothesis", "lucy") and not lucy_grammar.may_act(learned)
+    assert "The collector runs every job." in " ".join(chunks(box.db, "lucytop:config/lucy_runbook.md"))
+
+
+def test_md_without_statements_unchanged(box, fake_embedder):
+    import lucytop.knowledge.indexers.base as base
+    text = "# Knowledge library\n\nThe librarian owns the embedder. It is_a process, said in prose.\n\n## More\n\nx\n"
+    write(box.checkout/"docs/design/26_Design.md", text)
+    lucy_indexers.run("lucytop", box.db, fake_embedder, None)
+    assert doc_meta(box.db, "lucytop:docs/design/26_Design.md") == {"path": "docs/design/26_Design.md"}
+    assert chunks(box.db, "lucytop:docs/design/26_Design.md") == [lucy_library.mask_text(c)[0] for c in base.chunk_markdown(text)]
+
+
+def test_tools_and_recipes_indexed_for_recall(box, fake_embedder):
+    """Design 32 §12: recall covers tools and recipes: the catalog's statements and the recipes' steps are hard docs of
+    the lucytop indexer, versioned by their text (an unchanged catalog is not read again)."""
+    first = lucy_indexers.run("lucytop", box.db, fake_embedder, None)
+    assert first["changed"] == len(SYNTHETIC) and set(docs(box.db, "lucytop")) == set(SYNTHETIC)
+    tools = " ".join(chunks(box.db, "lucytop:tools"))
+    assert "recall is a tool" in tools and "read_file needs path" in tools
+    recipes = " ".join(chunks(box.db, "lucytop:recipes"))
+    assert "lazy_answer has source recall" in recipes
+    assert all(d["hard"] == 1 for d in docs(box.db, "lucytop").values())
+    assert lucy_indexers.run("lucytop", box.db, fake_embedder, None)["changed"] == 0
 
 
 # removal, stop, the registry and the write lock ------------------------------------------------------------------------

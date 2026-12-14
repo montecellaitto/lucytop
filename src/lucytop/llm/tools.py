@@ -73,6 +73,7 @@ def run_command(cmd: str) -> str:
 
 
 _L, _LK, _LT, _T, _N = frozenset({"lucy"}), frozenset({"lucy", "luke"}), frozenset({"lucy", "task"}), frozenset({"task"}), frozenset({"lucy", "task", "native"})
+_LKT = frozenset({"lucy", "luke", "task"})
 CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("snapshot", "stored dashboard reading for a section", "read", _L, lucy_mcp.snapshot),
     Tool("inspect", "linked records for a port or pid", "read", _L, lucy_mcp.inspect),
@@ -108,6 +109,15 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("chains", "the approved shortcuts (tool chains) and their last runs", "read", _LK, lucy_mcp.chains),
     Tool("chain_run", "queue a run of an approved shortcut (step grades still apply)", "light", _LK, lucy_mcp.chain_run),
     Tool("chain_propose", "propose a tool chain as a shortcut decision (never runs it)", "light", _LK, lucy_mcp.chain_propose),
+    # plan 29 Task 12: memories are records (owner-approved Dec 13); recall is the one a task may be granted; dismiss_ask asks
+    Tool("recall", "find what LucyTop knows, by meaning and keywords", "read", _LKT, lucy_mcp.recall),
+    Tool("mind", "a voice's working set from the state of mind", "read", _LK, lucy_mcp.mind),
+    Tool("facts", "statements matching a role pattern (tools, recipes, docs, mind, memories)", "read", _LK, lucy_mcp.facts),
+    Tool("remember", "write a memory now (a record)", "light", _LK, lucy_mcp.remember),
+    Tool("pin", "pin a memory so it never fades", "light", _LK, lucy_mcp.pin),
+    Tool("forget", "archive a memory (never deleted)", "light", _LK, lucy_mcp.forget),
+    Tool("note", "a line in the voice's monologue or a task's focus", "light", _LK, lucy_mcp.note),
+    Tool("dismiss_ask", "dismiss an open remember-this ask", "heavy", _LK, lucy_mcp.dismiss_ask),
     Tool("approve", "approve an action", "heavy", _L, lucy_mcp.approve),
     Tool("reject", "reject an action", "heavy", _L, lucy_mcp.reject),
     Tool("pause", "F12 pause on or off", "heavy", _L, lucy_mcp.pause),
