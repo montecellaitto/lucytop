@@ -87,8 +87,20 @@ def stale(seconds):
         return False
 
 
-def age_mark(seconds):
-    return f"{lucy_config.get('ui.home.stale_word')} · {age_text(seconds)}" if stale(seconds) else age_text(seconds)
+def tile_stale(spec, samples, logs=None):
+    """A tile is stale past ui.home.stale_seconds and past its slowest job's own cadence (samples.stale: the
+    collector's stale_factor x its interval), so a slow job (the machine's hardware) never reads stale."""
+    if not stale(tile_age(spec, samples, logs)):
+        return False
+    if spec["source"] == "logs":
+        return True
+    check = getattr(samples, "stale", None)
+    return check is None or any(check(j) for j in tile_jobs(spec) if j in getattr(samples, "jobs", {j: 0}))
+
+
+def age_mark(spec, samples, logs=None):
+    seconds = tile_age(spec, samples, logs)
+    return f"{lucy_config.get('ui.home.stale_word')} · {age_text(seconds)}" if tile_stale(spec, samples, logs) else age_text(seconds)
 
 
 def keep_demand(samples):
@@ -537,7 +549,7 @@ class Home:
         state = "HELD" if self.held else "LIVE"
         if self.zoomed:
             spec = _spec(self.zoomed, self.specs)
-            head = f" ▾ {spec['title']} · {age_mark(tile_age(spec, self.samples, self.logs))}{'  📌 pinned' if self.pinned else ''}"
+            head = f" ▾ {spec['title']} · {age_mark(spec, self.samples, self.logs)}{'  📌 pinned' if self.pinned else ''}"
             hint = self.message or "Esc back  p pin  ↑↓ scroll  / find  F1 help"
         else:
             head, hint = f" Home  {state}", self.message or keys.notice() or ""
@@ -624,7 +636,7 @@ class Home:
         """One tile on one line: its title (▸: it opens; highlighted when selected) then its first card row,
         truncated per column (never a summary)."""
         focus = spec["name"] == self.focus
-        title = fit(f"▸ {spec['title']} {age_mark(tile_age(spec, self.samples, self.logs))}", tw-1).ljust(tw-1)+" "
+        title = fit(f"▸ {spec['title']} {age_mark(spec, self.samples, self.logs)}", tw-1).ljust(tw-1)+" "
         rest = max(0, w-tw)
         first = tile_rows(spec["name"], self.samples, rest, 1, self.logs, self.specs) if rest else []
         pieces = [(title, "title_on" if focus else "title")]+(first[0] if first else [(" "*rest, "norm")])
@@ -636,8 +648,7 @@ class Home:
         focus = spec["name"] == self.focus
         tl, tr, bl, br, side, bar = "┏┓┗┛┃━" if focus else "┌┐└┘│─"
         edge = "head" if focus else "grey"
-        seconds = tile_age(spec, self.samples, self.logs)
-        age, faded = f" {age_mark(seconds)} ", stale(seconds)
+        age, faded = f" {age_mark(spec, self.samples, self.logs)} ", tile_stale(spec, self.samples, self.logs)
         title = fit(f"▸ {spec['title']}", max(0, w-6-len(age)))
         if w >= 6+len(age) and title:
             top = [(tl+bar+" ", edge), (title, "title_on" if focus else "title"),
