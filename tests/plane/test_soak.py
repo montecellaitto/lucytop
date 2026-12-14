@@ -163,6 +163,27 @@ def froze(db, t):
     lucy_store.publish(db, "ui.freeze", "dashboard", {"view": "home", "phase": "draw", "ms": 6000})
 
 
+def stacks_clean(db, t):   # plan 42 T11: the owner's level change, a local-only call kept local, an owner instruction
+    import lucytop.plane.initiative as initiative
+    initiative.set_level("lucy", 1, by="cli", db=db)
+    lucy_store.publish(db, "llm.call", "lucy", {"profile": "p", "provider": "claude", "outcome": "refused", "local_only": True})
+    lucy_store.publish(db, "stack.write", "owner", {"ref": "instructions/x", "kind": "instructions"})
+
+
+def people_to_cloud(db, t):
+    lucy_store.publish(db, "llm.call", "task", {"profile": "p", "provider": "claude", "outcome": "ok", "local_only": True,
+                                                "local": False})
+
+
+def voice_instruction(db, t):
+    lucy_store.publish(db, "stack.write", "lucy", {"ref": "instructions/x", "kind": "instructions"})
+
+
+def level_by_voice(db, t):
+    db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,NULL)",
+               ("initiative-level:lucy", str(t), t, json.dumps({"voice": "lucy", "level": 3, "was": 2, "by": "lucy-prompt"})))
+
+
 def broken_library(db, t):
     (lucy_config.data_dir()/"knowledge.sqlite3").write_bytes(b"not a database"*100)
 
@@ -171,6 +192,8 @@ def broken_library(db, t):
     (owner_edit, []), (draft_applied, []), (selfmod_decided, []), (memory_auto, []), (memory_approved, []),
     (selfmod_undecided, ["changes"]), (settings_unexplained, ["changes"]), (memory_unapproved, ["changes"]),
     (ran_undecided, ["changes"]), (froze, ["freezes"]), (broken_library, ["integrity knowledge.sqlite3"]),
+    (stacks_clean, []), (people_to_cloud, ["people_not_to_cloud"]), (voice_instruction, ["instructions_owner_only"]),
+    (level_by_voice, ["initiative_owner_door"]),
 ])
 def test_audit_pass_fail(settings, make, failing):
     settings(**{"soak.match_seconds": 120})
@@ -185,7 +208,7 @@ def test_audit_pass_fail(settings, make, failing):
     results = {r.name: r.status for r in audit.run(t-10)}
     assert sorted(n for n, s in results.items() if s == audit.FAIL) == failing
     assert code == (1 if failing else 0)
-    assert all(results[n] == audit.NOT_BUILT for n, *_ in audit.STACKS)   # plan 42 T11 fills them in
+    assert all(results[n] in (audit.PASS, audit.FAIL) for n, *_ in audit.STACKS)   # plan 42 T11 built them
     assert state.read_bytes() == before                                    # read-only
 
 

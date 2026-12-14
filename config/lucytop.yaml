@@ -305,6 +305,7 @@ ui:
       - "The left column lists the sections (0–9, or a click); the right, the selected section's rows; the leaf pane under it follows the selected row."
       - "The dim line over the footer says what the selected row does; the reversed chips in the footer press their keys."
       - "F8 opens Decisions while decisions wait: what Lucy and Luke propose applies only after your a and y."
+      - "9 Stacks is the library you and the voices keep: every change is a commit you can revert (r), nothing is deleted (F archives), and a people/ page never goes to a cloud model. Running's Initiative rows set how much Lucy and Luke do unasked (only you)."
   empty:                      # empty states (B5; wording from docs/guide): what a list will show and how it gets there
     decisions_open: "No decisions waiting · what Lucy and Luke propose (drafts, tools, models, commands) waits here for a (approve) or x (reject)"
     decisions_recent: "None decided yet · what you approve or reject stays here"
@@ -860,7 +861,7 @@ stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py)
     overlap: 0.8              # a page is revised only when it entered attention recently and a newer memory or page overlaps it at least this much (fast-space cosine)
     min_interval: 24          # hours: a page revised more recently than this is skipped (anti-thrash)
     per_day: 6                # cohere revisions queued per day at most (the task's own calls_per_day bounds it too)
-  context:                    # relevant pages in each Lucy/Luke turn, fenced as data, never instructions
+  context:                    # relevant pages in each Lucy/Luke turn, fenced as data, never instructions; their room sits on top of mind.context_bytes
     k: 3                      # pages at most
     max_bytes: 4096           # bytes of page text at most per turn
   gist:                       # dreaming's stacks_gist (owner: "things that are continually in use from the stacks will end up in memory eventually")

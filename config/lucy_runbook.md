@@ -247,10 +247,12 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
 
 ### Beta soak: the daily audit and tokens per day (owner-run, read-only)
 1. Once a day during the 3-day soak: `python3 lucytop.py --audit` (default the last `soak.audit_hours`, or `--since 24h`).
-   Each check prints PASS, FAIL or NOT BUILT with its evidence: applied changes (settings, prompts, files, shortcuts,
+   Each check prints PASS or FAIL with its evidence: applied changes (settings, prompts, files, shortcuts,
    selfmod versions, memories) each with a decided action or an owner exception (owner_door, explicit_memory,
    auto_memory), actions that ran were decided, no view froze (`ui.freeze`), integrity of state, mind and knowledge
-   stores, and the Stacks checks (NOT BUILT until plan 42). Exit 1 on any FAIL: raise it with the owner at once.
+   stores, and the Stacks checks: people_not_to_cloud (no local-only text ran on a cloud route, no voice read a people/
+   body), instructions_owner_only (every instructions/ commit is the owner's), initiative_owner_door (levels changed
+   only at an owner door). Exit 1 on any FAIL: raise it with the owner at once.
 2. Cost: `python3 lucytop.py --tokens --days 3`: one row per day and source (background tasks by name, Lucy, Luke) with
    calls or turns, tokens in, out and cache read, and the basis (measured, estimate or mixed; estimates use
    `llm.token_estimate` characters per token).
@@ -347,6 +349,28 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
    under `## Notes from <you>`; no edit, no archive. Never ask for the body.
 5. Every write is journaled and shows on the bus as your act; `stacks.writes_per_hour` caps them (both voices). In an
    initiative turn a write is on your own initiative: F12, `stacks.autonomous: false` or a missing git refuses it.
+
+### Put something in the Stacks (the commander: "put that in the stacks")
+1. Pick the kind by what it is (a project's status: projects/; a person's preference: people/; an idea: ideas/; a
+   result: research/), then `stack_search` first: extend the page that exists rather than making a second one.
+2. `stack_write(kind, slug, body, why="the commander asked")`; a short body in plain prose (never log lines: refused).
+3. Check: `stack_search("<a phrase from it>")` finds it within seconds (the librarian re-indexes on stack.write);
+   say the path you wrote. A page in people/ is written, but its body never comes back to you.
+
+### Revert a Stacks page (the commander's; you propose)
+1. Find the change: F8 → 9 lists the recent changes (who, what, when); `read_pane("Stacks")` reads them;
+   `lucytop.py --stacks log projects/x` prints a page's history.
+2. You never revert: tell the commander the row ("r on the change by lucy 5m ago") or the command
+   `lucytop.py --stacks revert projects/x REV` (undoes change REV, a new owner commit). The librarian's newest change
+   is the one-key revert on its change row.
+
+### Set initiative (the commander's alone)
+1. Read: `lucytop.py --initiative status`, or F8 → 1, the Initiative rows (level, today's nudges and acts, budget).
+2. The commander sets it: the row's `=` (a level 0–3) or `o` (off / back), each ⚠, or
+   `lucytop.py --initiative set lucy 1`. Never you, a task or selfmod: every change is an audited version
+   (`--audit` initiative_owner_door).
+3. At level 2 a nudge ends in at most a proposal (a Decision) plus notes and pages; level 0 never nudges; F12 stops
+   nudges and your unasked writes.
 
 ### What am I holding: mind()
 1. Every turn already starts with your Working memory, Focus, your own Stream and Pending (fenced as data). Call

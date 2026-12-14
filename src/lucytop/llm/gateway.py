@@ -349,6 +349,7 @@ class Call:
         self._http, self._sock, self._scratch = False, None, None
         self._adapter = None   # the chosen route's adapter (its unwrap() reads a CLI's JSON answer and token counts)
         self._began = time.monotonic()   # the timeout counts from start(), route choice included
+        self.local_only, self.route_local = False, None   # the call carried the local-only mark; its route was local
 
     def _finish(self, outcome, error="", text="", out_bytes=0, truncated=False, ms=0, tokens=None):
         result = Result(text, {"in_bytes": self.in_bytes, "out_bytes": out_bytes, "truncated": truncated, **(tokens or {})},
@@ -368,6 +369,7 @@ class Call:
         """On the Call's own thread: choose the first usable route (availability and capability checks may probe a
         server or run a CLI's --version, never on the caller's thread), then run it here."""
         p, reasons, refused, fenced = self.profile, [], False, _fenced(prompt, data)
+        self.local_only = fenced
         for i, (chosen, chosen_model, _) in enumerate(routes):
             kept = fenced and not local_route(chosen)
             metered = f"{chosen}: {KEPT_LOCAL}" if kept else _metered(routes, i)
@@ -381,6 +383,7 @@ class Call:
         with self._lock:
             if chosen is not None:
                 self.provider, self.model = chosen, chosen_model
+                self.route_local = local_route(chosen)
                 self._http = ADAPTERS[chosen].http
             cancelled = self._cancelled
         if cancelled:
@@ -610,7 +613,8 @@ def _account(call, result):
     text = (f"llm {call.name} {provider}/{model or 'default'} in={usage['in_bytes']}B out={usage['out_bytes']}B "
             f"{result.ms}ms {result.outcome}")
     fields = {"profile": call.name, "role": p["role"], "provider": provider, "model": model, "ms": result.ms,
-              "in_bytes": usage["in_bytes"], "out_bytes": usage["out_bytes"], "outcome": result.outcome, "task": task}
+              "in_bytes": usage["in_bytes"], "out_bytes": usage["out_bytes"], "outcome": result.outcome, "task": task,
+              "local_only": bool(getattr(call, "local_only", False)), "local": getattr(call, "route_local", None)}   # --audit
     row = (time.time(), p["role"], provider, model, result.ms, usage["in_bytes"], usage["out_bytes"], result.outcome, task,
            usage.get("tokens_in"), usage.get("tokens_out"), usage.get("tokens_cache_read"))
 

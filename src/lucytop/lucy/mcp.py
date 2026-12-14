@@ -1959,7 +1959,7 @@ def stack_read(path: str) -> str:
         lines += ["(body kept local: this page never goes to a cloud model; add a note with stack_write)"] if hidden \
             else [_quoted(page.body, int(lucy_config.get("tasks.tool_result_bytes")))]
         if voice:
-            _stack_act(voice, "stack.read", ref)
+            _stack_act(voice, "stack.read", ref, body=not hidden)   # --audit: a kept-local body never read
         return _fenced(f"Stacks page {ref} ({ref.split('/')[0]}), written by {_by(page.meta)}", lines)
     return _stack_run(work, "reading the page")
 

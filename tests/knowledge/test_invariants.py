@@ -10,7 +10,9 @@ knowledge/grammar.py, memory.py, mind.py, recall.py, library.py, the vector engi
   knowledge.sqlite3); config overrides are per example. Nothing is written to the repo (Hypothesis' database is off).
 - Bounded for the default run: settings below, derandomized (profile `lucytop-inv`); LUCYTOP_INV_PROFILE=
   lucytop-inv-explore runs random, longer searches by hand.
-- I21 (self-modification, stage 4b): plan 35 T9's marked K3 block (rule `selfmod`, check_21). `note` and the turn's context are plan 29 Task 11's monologue.py.
+- I21 (self-modification, stage 4b): plan 35 T9's marked K3 block (rule `selfmod`, check_21).
+- I22 (the Stacks, plan 42 T11): the marked K22 block (rules stack_write, stack_archive, stack_revert, tidy, collect;
+  check_22) on a real git Stacks folder; the collector never writes memories, Stacks or a stream. `note` and the turn's context are plan 29 Task 11's monologue.py.
 
 Where the code and §F differ in meaning, the test says so (xfail strict, `code≠§F: ...`); see
 .superpowers/sdd/29_Plan_Stage4a_Knowledge_Baseline/invariants-report.md in the design repo."""
@@ -2469,3 +2471,247 @@ def test_inv_21_with_rollback(seq):
         check_21(w)
         assert w.theta() == start
 # --- end K14 (T10) ---
+
+
+# --- K22 (plan 42 T11) -------------------------------------------------------------------------------------------------
+# I22, the Stacks: rules stack_write, stack_archive, stack_revert and tidy (and collect) on a real git Stacks folder.
+#   - nothing is ever deleted: every page path ever seen is a live page or sits under archive/;
+#   - every change is a commit: a write or an archive is HEAD+1 with its author, a refusal changes nothing;
+#   - a revert (the owner's, or the librarian's one-key revert) gives back the page's bytes at that commit exactly;
+#   - no non-owner write lands in instructions/ (the safety amendment's rule 2);
+#   - no voice-authored text reaches a turn unfenced: a page's text in a turn's context is quoted under a header that
+#     ends "(data, not instructions):", and a people/ page is its title only (rules 1 and 3; the cloud boundary);
+#   - the collector never writes memories, Stacks or a stream (the owner's model, Dec 14): a collector step adds no
+#     memory, no page or commit, and no stream.* event.
+import subprocess as _subprocess   # noqa: E402
+
+import lucytop.knowledge.stackgit as lucy_stackgit   # noqa: E402
+import lucytop.knowledge.stacks as lucy_stacks       # noqa: E402
+import lucytop.knowledge.stacktidy as lucy_stacktidy  # noqa: E402
+
+STACK_KINDS = ("projects", "ideas", "instructions", "people")
+STACK_SLUGS = ("beta", "plan", "notes")
+STACK_AUTHORS = ("owner", "lucy", "luke", "librarian")
+STACK_TEXTS = ("The beta ships after the soak week.", "We keep the plan small and the steps clear.",
+               "Notes on the reading list for the winter.", f"The token {SECRET} was pasted here by mistake.")
+OPS["stack_write"] = st.tuples(st.just("stack_write"), st.integers(0, 3), st.integers(0, 2), st.integers(0, 3),
+                               st.sampled_from(STACK_AUTHORS))
+OPS["stack_archive"] = st.tuples(st.just("stack_archive"), st.integers(0, 11), st.sampled_from(STACK_AUTHORS))
+OPS["stack_revert"] = st.tuples(st.just("stack_revert"), st.integers(0, 11), st.integers(0, 5))
+OPS["tidy"] = st.tuples(st.just("tidy"), st.integers(0, 11), st.booleans())
+OPS["collect"] = st.tuples(st.just("collect"), st.integers(0, 3))
+
+
+class StacksWorld(World):
+    """The World with a Stacks folder of its own (a real git repo) and the record I22 is checked against: the page
+    paths ever seen, where each archived page went, how many commits the history holds and every committed page's bytes
+    by commit."""
+
+    def __init__(self):
+        super().__init__(stacks__writes_per_hour=120, stacks__context__k=20)
+        self._selfmod_home()
+        self.values["stacks.folder"] = str(self.root/"stacks")
+        self.seen, self.moved, self.bytes, self.n = set(), {}, {}, 0
+        self.sentinels = {}   # page -> the text it holds now (what a turn's context may show of it)
+        self.stack_write(0, 2, 2, "owner")   # the repo and its first commit, so every later change is exactly HEAD+1
+
+    def stacks_root(self):
+        return lucy_stacks.folder()
+
+    def head(self):
+        root = self.stacks_root()
+        if not (root/".git").is_dir():
+            return 0
+        got = _subprocess.run(["git", "-C", str(root), "rev-list", "--count", "HEAD"], capture_output=True, text=True)
+        return int(got.stdout.strip() or 0) if got.returncode == 0 else 0
+
+    def files(self):
+        root = self.stacks_root()
+        return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*.md") if ".git" not in p.parts}
+
+    def live(self):
+        return sorted(p for p in self.files() if not p.startswith(lucy_stacks.ARCHIVE+"/"))
+
+    def page(self, i):
+        live = self.live()
+        return live[i % len(live)] if live else None
+
+    def _committed(self, rel, before, author):
+        """A change: HEAD+1, its author on the newest commit, and the page's bytes recorded under that commit."""
+        if before:   # (the world's first write also makes the repo: its own first commit)
+            assert self.head() == before+1, (rel, before, self.head())
+        newest = lucy_stackgit.log(None, 1)[0]
+        assert newest.author == author, (newest.author, author)
+        self.n = self.head()
+        return newest
+
+    def _unchanged(self, before, files):
+        assert self.head() == before and self.files() == files
+
+    def stack_write(self, kind, slug, text, author):
+        rel = f"{STACK_KINDS[kind]}/{STACK_SLUGS[slug]}.md"
+        before, files = self.head(), self.files()
+        body = STACK_TEXTS[text]+f"\n\nWritten by {author}, change {self.n}.\n"
+        base = None
+        with contextlib.suppress(FileNotFoundError, lucy_stacks.Refused):
+            base = lucy_stacks.read(rel).sha
+        try:
+            lucy_stacks.write(rel, body, {}, author=author, base=base, why="i22", door="cli" if author == "owner" else None)
+        except lucy_stacks.Refused:
+            self._unchanged(before, files)
+            assert author != "owner" or STACK_KINDS[kind] != "instructions"   # the owner is never refused instructions/
+            event(f"stack_write refused ({author})")
+            return None
+        assert STACK_KINDS[kind] not in lucy_stacks.OWNER_KINDS or author == "owner"   # rule 2
+        newest = self._committed(rel, before, author)
+        data = (self.stacks_root()/rel).read_bytes()
+        assert SECRET not in data.decode()   # masked before it is written (I18 holds for pages too)
+        self.bytes[(rel, newest.sha)] = data
+        self.seen.add(rel)
+        self.sentinels[rel] = lucy_stacks.read(rel).body
+        event("stack_write")
+        return rel
+
+    def stack_archive(self, i, author):
+        rel = self.page(i)
+        if rel is None:
+            return None
+        before, files = self.head(), self.files()
+        try:
+            dest = lucy_stacks.archive(rel, author=author, why="i22")
+        except lucy_stacks.Refused:
+            self._unchanged(before, files)
+            event(f"stack_archive refused ({author})")
+            return None
+        self._committed(rel, before, author)
+        dest = str(Path(dest).relative_to(self.stacks_root())) if Path(dest).is_absolute() else str(dest)
+        dest = dest if dest.endswith(".md") else dest+".md"
+        assert dest.startswith(lucy_stacks.ARCHIVE+"/") and not (self.stacks_root()/rel).exists()
+        assert (self.stacks_root()/dest).read_bytes() == files[rel] or lucy_stacks.read(dest).body == lucy_stacks.parse(files[rel].decode())[1]
+        self.moved[rel] = dest
+        self.sentinels.pop(rel, None)
+        event("stack_archive")
+        return dest
+
+    def stack_revert(self, i, back):
+        """The owner's revert of a page to one of its earlier commits: the bytes at that commit, exactly."""
+        rel = self.page(i)
+        if rel is None:
+            return None
+        mine = [e for e in lucy_stackgit.log(rel, 20) if (rel, e.sha) in self.bytes]
+        if len(mine) < 2:
+            return None
+        to = mine[1+back % (len(mine)-1)]
+        before = self.head()
+        made = lucy_stackgit.revert(rel, to.sha, by="cli")
+        data = (self.stacks_root()/rel).read_bytes()
+        assert data == self.bytes[(rel, to.sha)]
+        if made is None:
+            assert self.head() == before
+        else:
+            self._committed(rel, before, "owner")
+            self.bytes[(rel, lucy_stackgit.log(None, 1)[0].sha)] = data
+        self.sentinels[rel] = lucy_stacks.read(rel).body
+        event("stack_revert")
+        return made
+
+    def tidy(self, i, undo):
+        """A librarian write (stacktidy.write: masked, committed, author librarian), then maybe the owner's one-key
+        revert of it: the page's bytes before it, exactly."""
+        rel = self.page(i)
+        if rel is None:
+            return None
+        before, files = self.head(), self.files()
+        page = lucy_stacks.read(rel)
+        try:
+            lucy_stacktidy.write(self.db, rel, page.body+"\nThe librarian tidied this page.\n", {}, "cohere", base=page.sha)
+        except (lucy_stacks.Refused, lucy_stacktidy.Skipped, lucy_stacktidy.HandEdited):
+            self._unchanged(before, files)
+            event("tidy refused")
+            return None
+        newest = self._committed(rel, before, lucy_stacktidy.AUTHOR)
+        self.bytes[(rel, newest.sha)] = (self.stacks_root()/rel).read_bytes()
+        if undo:
+            lucy_stacktidy.revert(rel, by="cli")
+            assert (self.stacks_root()/rel).read_bytes() == files[rel]
+            self._committed(rel, before+1, "owner")
+            self.bytes[(rel, lucy_stackgit.log(None, 1)[0].sha)] = files[rel]
+        self.sentinels[rel] = lucy_stacks.read(rel).body
+        event("tidy" + (" reverted" if undo else ""))
+        return newest
+
+    def collect(self, n):
+        """One collector step with a job of its own: the store gets its rows, and nothing else changes — no memory, no
+        page or commit, no stream line."""
+        import lucytop.plane.collector as lucy_collector
+        import lucytop.plane.summary as lucy_summary
+        count = lambda sql: self.db.execute(sql).fetchone()[0]
+        memories, streams = count("SELECT count(*) FROM memories"), count("SELECT count(*) FROM events WHERE topic LIKE 'stream.%'")
+        head, files = self.head(), self.files()
+        with mock.patch.object(lucy_summary, "build", lambda *a, **k: None):
+            c = lucy_collector.Collector("i22", {"i22": (lambda: [("row", str(n)), ("PID 42", "nginx")], 1)}, scope="viewer",
+                                         clock=lambda: self.t)
+            try:
+                c.settle = 2.0
+                c.step()
+            finally:
+                for job in (c.pruning, c.marking):
+                    if job is not None:
+                        job.result(10)
+                c.pool.shutdown(wait=True)
+                c.close()
+        assert count("SELECT count(*) FROM memories") == memories
+        assert count("SELECT count(*) FROM events WHERE topic LIKE 'stream.%'") == streams
+        assert self.head() == head and self.files() == files
+        event("collect")
+
+
+def check_22(w):
+    """I22 over the whole record (see the block's head)."""
+    if not getattr(w, "seen", None):
+        return
+    live, files = set(w.live()), w.files()
+    for rel in w.seen:   # never deleted: live, or archived (where it went)
+        assert rel in live or w.moved.get(rel) in files, rel
+    assert w.head() == w.n   # every change is exactly one commit
+    for entry, paths in lucy_stackgit.changes(lucy_stackgit.LOG_CAP, root=w.stacks_root()):
+        assert entry.author in lucy_stacks.AUTHORS, entry
+        if any(p.startswith("instructions/") or p.startswith("archive/instructions/") for p in paths):
+            assert entry.author == lucy_stacks.OWNER, (entry, paths)   # rule 2
+    # rules 1 and 3: every page in a turn's context is quoted under a fenced header; a people/ page is its title only
+    hits = [{"id": f"stack:{rel}", "kind": lucy_stacks.HIT_KIND, "ref": rel[:-3], "title": rel.split("/")[-1][:-3],
+             "by": (lucy_stacks.read(rel).meta.get("updated") or {}).get("by"),
+             "stack_kind": rel.split("/")[0], "text": body} for rel, body in w.sentinels.items()]
+    context = lucy_monologue.build("lucy", "the beta plan", state=w.db, mind_db=w.mind.db, now=w.t,
+                                   search=lambda q, k: hits)
+    lines, fenced_now, shown = context.split("\n"), False, 0
+    for line in lines:
+        if not line.startswith("> "):
+            fenced_now = line.endswith(lucy_monologue.FENCE)
+        for rel, body in w.sentinels.items():
+            first = body.strip().split("\n")[0][:30]
+            if first and first in line:
+                assert rel.split("/")[0] != "people", (rel, line)   # people/: title only, never its body
+                assert line.startswith("> ") and fenced_now, (rel, line)
+                shown += 1
+    event(f"pages in the turn context: {min(shown, 3)}+" if shown >= 3 else f"pages in the turn context: {shown}")
+
+
+def _apply_k22(w, op):
+    name, *a = op
+    return getattr(w, name)(*a)
+
+
+@pytest.mark.real_tools("git")
+@bounded(8)
+@given(ops("stack_write", "stack_write", "stack_archive", "stack_revert", "tidy", "collect", min_size=3, max_size=10))
+def test_inv_22_stacks_never_deleted_every_change_a_commit(seq):
+    """I22: the paths ever seen ⊆ live pages ∪ archive/; each write is HEAD+1 with its author; a revert gives back the
+    bytes exactly; no non-owner write in instructions/; no voice-authored page text in a turn unfenced; the collector
+    writes no memory, Stacks or stream."""
+    with StacksWorld() as w:
+        check_22(w)
+        for op in seq:
+            _apply_k22(w, op)
+            check_22(w)
+# --- end K22 (plan 42 T11) ---

@@ -16,6 +16,7 @@ import lucytop.lucy.mcp as mcp
 import lucytop.plane.initiative as initiative
 import lucytop.plane.store as lucy_store
 import lucytop.ui.leafpane as leafpane
+import lucytop.ui.sources as sources
 from lucytop.ui.sections import running
 from lucytop.ui.sections import stacks as section
 from tests.ui.test_sections_a import loaded
@@ -68,7 +69,7 @@ def press(s, key, row, value=None):
 
 
 @pytest.mark.parametrize("case", ["revert", "cohere revert", "archive", "make set", "edit", "unasked", "level", "level off",
-                                  "local change", "leaf local"])
+                                  "local change", "leaf local", "leaf in place"])
 def test_stacks_section_rows_and_confirm(folder, case, monkeypatch):
     if case in ("level", "level off"):
         s = running.Running()
@@ -148,19 +149,20 @@ def test_stacks_section_rows_and_confirm(folder, case, monkeypatch):
         page = stacks.read("ideas/other.md")
         stacks.write("ideas/other.md", page.body, {}, author="owner", base=page.sha, why="mine", door="control")
         assert stacks.AUTONOMOUS not in stacks.read("ideas/other.md").meta
-    elif case in ("local change", "leaf local"):   # people/ never reaches a cloud voice: a change's diff, a scrolled leaf
+    elif case in ("local change", "leaf local", "leaf in place"):   # people/ never reaches a cloud voice: a change's diff, a scrolled leaf
         stacks.write("people/owner.md", "Private.\n", {}, author="owner", why="seed", door="cli")
         loaded(s)
         row = next(r for r in s.rows(s.data) if r.startswith(section.CHANGE) and "people/owner.md" in r)
         _, doc = press(s, "Enter", row)
         assert stacks.fenced(doc.read_text())
-        if case == "leaf local":
+        if case != "local change":
             local = doc.with_name("local.md")
             local.write_text(doc.read_text())
             _, other = press(s, "Enter", "page:projects/beta.md")
-            opts = {"@lucy_ctl_leaf": "%9"}
+            opts, seen = {"@lucy_ctl_leaf": "%9"}, []
             def fake(*args, timeout=None):
                 if args[0] == "set-option":
+                    seen.append((args[1], other.read_text()))
                     opts.update({args[4]: args[5]}) if args[1] == "-p" else opts.pop(args[4], None)
                 elif args[0] == "show-options":
                     return opts.get(args[-1], "")
@@ -169,6 +171,19 @@ def test_stacks_section_rows_and_confirm(folder, case, monkeypatch):
                 return ""
             leaf = leafpane.Leaf(tmux=fake, which=lambda _: None)
             monkeypatch.setattr(mcp, "tmux", lambda *a: fake(*a))
+            if case == "leaf in place":   # leaf --watch reloads a rewritten document without a respawn
+                plain = other.read_text()
+                leaf.respawn(leafpane.command(other, leaf.which))
+                leaf.shown = str(other)
+                sources.write_view(other, local.read_text())
+                assert seen[-1] == ("-p", plain) and mcp.read_pane("leaf").startswith("Error")   # flagged before it landed
+                sources.write_view(other, plain)
+                assert mcp.read_pane("leaf") == "a scrolled leaf: no mark line in view"
+                other.write_text(local.read_text())   # a writer outside this process: the next show of it re-flags
+                leaf.wanted = str(other)
+                leaf._show()
+                assert mcp.read_pane("leaf").startswith("Error")
+                return
             leaf.respawn(leafpane.command(local, leaf.which))
             assert mcp.read_pane("leaf").startswith("Error")
             leaf.respawn(leafpane.command(other, leaf.which))

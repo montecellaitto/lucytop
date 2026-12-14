@@ -131,8 +131,9 @@ Before the beta ends, LucyTop runs three days without changes while you check it
 
 - `lucytop --audit` prints PASS or FAIL for each check, with the evidence: every change that was applied has a
   decision behind it (or is one of your own edits, an explicit memory or an automatic memory), no screen froze for more
-  than 5 seconds (`ui.freeze_ms`), and the databases pass SQLite's integrity check. Checks for the Stacks say NOT BUILT
-  until the Stacks exist. A FAIL sets a non-zero exit code.
+  than 5 seconds (`ui.freeze_ms`), and the databases pass SQLite's integrity check. Three checks cover the Stacks: no
+  `people/` page went to a cloud model, only you wrote in `instructions/`, and only you changed an initiative level.
+  A FAIL sets a non-zero exit code.
 - `lucytop --tokens --days 3` shows the tokens spent each day by background tasks, Lucy and Luke, and whether each
   number was measured or estimated.
 
@@ -150,6 +151,12 @@ ones. Nothing is ever deleted; forgotten memories are archived.
 
 Search by meaning uses a small local model, MiniLM, that runs on your CPU. It downloads only after you say yes.
 Without it, recall uses keywords only.
+
+#### The Stacks and initiative
+
+The **Stacks** are LucyTop's library of pages you and the voices keep: books, journals, projects, people, ideas and
+more, as Markdown files in a folder, every change a git commit you can undo. **Initiative** sets how much Lucy and Luke
+do unasked (0 Quiet to 3 Act light); only you change it. See [The Stacks](#the-stacks) and [Initiative](#initiative).
 
 #### The state of mind and the readable stream of thought
 
@@ -555,13 +562,14 @@ next:       F9 again returns focus to the pane you were in before
 │ 6 Knowledge    │ e edits here · w opens a new terminal window  │                            │
 │ 7 Settings     │                                              │                            │
 │ 8 Plans        │                                              │                            │
+│ 9 Stacks       │                                              │                            │
 └────────────────┴──────────────────────────────────────────────┴────────────────────────────┘
 ```
 
 (Sketch.)
 
 The **console** lists the sections on the left and the selected section's rows on the right. The **leaf pane** under
-it follows the selected row and shows its document live. Digits `0`–`8` switch sections. Up/Down select a row. Enter
+it follows the selected row and shows its document live. Digits `0`–`9` switch sections. Up/Down select a row. Enter
 opens it in the leaf. `e` edits it there. `w` opens it in a new terminal window. `/` filters rows as you type.
 Anything destructive asks `⚠ … y/n?` first.
 
@@ -618,6 +626,7 @@ third-party launchd agent or daemon; see "Starting and stopping services" below)
 | Claude Code access | `o` on/off (⚠) |
 | Install | `g` upgrade (⚠); shows installed vs checkout version |
 | Pause | `o` toggles the pause (same as F12) |
+| Initiative · Lucy / Luke | `=` sets the level (0 Quiet, 1 Notice, 2 Suggest, 3 Act light), `o` turns it off or back on (each ⚠); Enter shows the level, today's nudges and acts and the budget |
 | a service | `O` start, `X` stop, `E` restart (⚠) |
 
 ##### Starting and stopping services
@@ -705,6 +714,15 @@ Enter shows its whole file in the leaf, `e` edits that file there (saved all or 
 Luke's plans (Markdown files in `<data folder>/plans/`) with each step's state (waiting, handed, running, done,
 failed), then the project's design docs and plans. The leaf shows the selected plan.
 
+#### 9 · Stacks
+
+The Stacks folder and its page count, the recent changes (who, what, when), then the pages of each stack. Enter on a
+change shows its diff; Enter on a page shows it with its fixed text marked, its members (a set), and what refers to
+it ("Referenced by", "In sets"). `e` edits the page in your editor, `/` finds a page, `S` adds it to a new set, `r`
+reverts the selected change and `F` archives the page (each ⚠; nothing is deleted, an archived page moves to
+`archive/`). Every write here is yours. A `people/` page is marked local-only: it never goes to a cloud model, not even
+through the leaf. See [The Stacks](#the-stacks).
+
 ### The Mind window (F10)
 
 Press **F10** to watch LucyTop think. The Mind window (`main:Mind`) has three live panes side by side:
@@ -778,7 +796,9 @@ host · ⚖ 2 · tasks 1▸ 0… · Lucy idle · Luke busy · ⏸ PAUSED
 ### F1 help
 
 F1 shows the keys for the view you're in (Home or Lucy Control), then the F-keys and the ⚠ rule, and a few lines on
-how that view works. In Lazy it opens a popup with Lazy's keys; elsewhere the same table in a popup. It reflects any
+how that view works. In Lucy Control one of them is on the Stacks (section 9) and the Initiative rows: every Stacks
+change is a commit you can revert, nothing is deleted, a `people/` page never goes to a cloud model, and only you set
+initiative. In Lazy it opens a popup with Lazy's keys; elsewhere the same table in a popup. It reflects any
 keys you remapped.
 
 Guidance on screen: on Home a **first-steps strip** under the header lists what to do first (approve Initialize in F8
@@ -859,7 +879,7 @@ Source: `ui.keys.control`.
 
 | Key | Meaning |
 |---|---|
-| 0–8 | switch section: 0 Decisions, 1 Running, 2 Activity, 3 AI, 4 Models·GPU, 5 Context, 6 Knowledge, 7 Settings, 8 Plans |
+| 0–9 | switch section: 0 Decisions, 1 Running, 2 Activity, 3 AI, 4 Models·GPU, 5 Context, 6 Knowledge, 7 Settings, 8 Plans, 9 Stacks |
 | Up/Down | select a row (the leaf pane follows it) |
 | `p` | pin a memory (a New automatic memories row) |
 | `F` | forget a memory ⚠ (a New automatic memories row; archived) |
@@ -2348,6 +2368,32 @@ self-modification frozen: nothing is self-applied (--selfmod unfreeze turns it b
 Frozen, nothing is self-applied, but revert and restore still work. A revert is refused if the value changed since
 that version ("restore a checkpoint instead").
 
+### The Stacks
+
+**Memories** are what Lucy and Luke hold in mind; the **Stacks** are the library outside it: Markdown pages in a
+folder (`stacks.folder`, empty = `<data folder>/stacks`), one folder per kind: references, projects, people, ideas,
+remember, instructions, research, media, books, journals, sets and concepts. Stacks are books, journals and projects,
+never logs: a page that is mostly machine readings is refused. Every change is a git commit with its author (you,
+Lucy, Luke or the librarian), so nothing is lost and any change can be undone. Pages in use go into Lucy's and Luke's
+turns (at most `stacks.context.k`, fenced as data, never instructions), and a page used often ends up as a short memory.
+
+- **Put something in the Stacks:** tell Lucy "put that in the stacks" (she writes a page), or edit a file in the folder
+  yourself. Recall finds it within seconds (`lucytop --recall "…"`).
+- **Revert a page:** F8 → 9, select the change, `r` (⚠); or `lucytop --stacks revert projects/beta REV`.
+- **Archive a page:** F8 → 9, `F` (⚠). It moves to `archive/`, never deleted.
+- **Only you write `instructions/`.** Lucy and Luke may only propose a page there; you approve it in Decisions.
+- **`people/` stays on this machine.** Its pages never go to a cloud model, only their titles.
+- **Fixed text** (a ```` ```fixed ```` block) is your hard truth: Lucy, Luke and the librarian can't change it.
+
+### Initiative
+
+How much Lucy and Luke do unasked, per voice (`initiative.levels`): 0 Quiet (nothing), 1 Notice (they read, take a
+note, remember or write a page), 2 Suggest (also propose: a Decision you approve), 3 Act light (also small light acts),
+within an hourly budget (`initiative.budget`). Never a heavy tool or a command. Only you
+change a level: F8 → 1, the Initiative row, `=` (⚠), or `lucytop --initiative set lucy 1`. An event on the bus
+(`initiative.events`) may nudge an idle voice once you haven't typed in its pane for `initiative.quiet_seconds`; F12
+stops every nudge and every unasked Stacks write.
+
 ## 9. Safety and privacy
 
 LucyTop gives AI a view of your machine and some ways to act on it. This chapter says exactly where the limits are.
@@ -2784,7 +2830,7 @@ built 14 sections; core 5 812 characters (~1 453 tokens)
 | `--bus tail [PATTERN …]` | live events until Ctrl-C (`'*'`, `'state.changed.*'`, `'action.*'` …) |
 | `--pause status` | paused or not, since when and by whom |
 | `--pause on` / `off` / `toggle` | pause or resume background AI work (same as F12) |
-| `--audit [--since S]` | the beta soak's daily read-only audit: PASS, FAIL or NOT BUILT per check with evidence; exit 1 on any FAIL |
+| `--audit [--since S]` | the beta soak's daily read-only audit: PASS or FAIL per check with evidence; exit 1 on any FAIL |
 | `--tokens [--days N]` | tokens per day by source (background tasks, Lucy, Luke), measured or estimated; read-only |
 
 ```text
@@ -2840,6 +2886,10 @@ You normally never run `--collector run` yourself; LucyTop keeps exactly one col
 | `--selfmod revert NAME V` | put NAME back to before version V |
 | `--selfmod checkpoint [LABEL]` / `restore LABEL` | save / restore all self-modifiable values |
 | `--selfmod freeze` / `unfreeze` | stop / restart self-modification |
+| `--stacks status` / `log [PATH]` | the Stacks folder and its pages / the recent changes (of one page) |
+| `--stacks revert PATH REV` | undo change REV to a page (a new commit of yours) |
+| `--stacks edit PATH` | edit a page in your editor; saved as yours |
+| `--initiative status` / `set VOICE N` | how much Lucy and Luke do unasked / set a level 0–3 (yours only) |
 | `--thoughts` | the stream of consciousness; `--voice V`, `--since S`, `--follow` |
 
 ```text

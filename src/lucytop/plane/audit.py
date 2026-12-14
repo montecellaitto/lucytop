@@ -9,7 +9,7 @@ Applied changes (state.sqlite3, in the window):
 - every action that ran (running, done, failed, unknown) was decided (decided_by and decided_at set).
 Freezes: no ui.freeze event (plane/freeze.py) in the window.
 Integrity: PRAGMA integrity_check on state.sqlite3, mind.sqlite3 and knowledge.sqlite3 (a file not made yet is skipped).
-Stacks (plan 42): registered here; each reports NOT BUILT until its module and function exist (T11 fills them in).
+Stacks (plan 42 T11): people/ never to a cloud model, instructions/ written only by the owner, initiative set only at an owner door.
 A Stacks function is fn(db, since, until) -> (ok, [evidence lines])."""
 import importlib
 import importlib.util
@@ -29,7 +29,8 @@ RAN = ("running", "done", "failed", "unknown")
 DOORS = ("control", "lucy-prompt", "lazy", "cli")   # plane/actions.py DOORS
 CHECKPOINT = "selfmod-checkpoint"                    # knowledge/selfmod.py CHECKPOINT_KIND: a snapshot, not a change
 SELF = ("optimizer", "rollback")                     # plane/actions.py SELF_APPLIED
-CHANGE_KINDS = ("draft", "optimizer", "rollback", "shortcut")   # action kinds whose decision applies a versioned change
+CHANGE_KINDS = ("draft", "optimizer", "rollback", "shortcut")
+LEVEL_KIND = "initiative-level:"                     # plane/initiative.py LEVEL_KIND: an initiative level's audit row   # action kinds whose decision applies a versioned change
 
 # The owner's listed exceptions: an applied change with no decided action is still clean when one of these shows it.
 EXCEPTIONS = {
@@ -94,6 +95,8 @@ def _version(db, v, match):
     """(ok, evidence) for one versions row."""
     kind, at = v["kind"], v["created"]
     what = f"{_stamp(at)} version {kind}"
+    if kind.startswith(LEVEL_KIND):   # its door is the Stacks check initiative_owner_door's to judge (by in the row)
+        return True, f"{what}: an initiative level, checked by initiative_owner_door"
     selfmod = kind.startswith("selfmod:")
     row = _control_row(db, at, 1.0)
     if not selfmod and row is not None and "(self-modification)" in (row["text"] or ""):

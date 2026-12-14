@@ -208,7 +208,7 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
   and `set_min` 4 (a strong memory cluster proposed as a set, a draft only). Every tidy write is authored `librarian`,
   committed, journaled, narrated and revertable, counts against `stacks.writes_per_hour`, and runs only while
   dreaming: never under F12, while the owner is active, or with `stacks.autonomous` false.
-- `stacks.context.k` 3, `max_bytes` 4096: relevant pages per Lucy/Luke turn, fenced as data.
+- `stacks.context.k` 3, `max_bytes` 4096: relevant pages per Lucy/Luke turn, fenced as data. Their room sits on top of `mind.context_bytes` (a turn's context is at most `context_bytes` plus `max_bytes` plus a line per page); the page search and the library open are each bounded by `knowledge.fallback_wait`, so the turn hook spends at most about 0.45 s on them in the worst case.
 - `stacks.gist.min_episodes` 3, `min_days` 3, `window_days` 30, `max_chars` 400, `per_dream` 2: a page that entered
   attention (an assembled turn context; a recall hit alone never counts) in `min_episodes` distinct episodes on
   `min_days` distinct days within `window_days` gets one short gist memory, admitted through the auto gate or a memory
