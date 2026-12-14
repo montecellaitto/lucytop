@@ -137,7 +137,7 @@ def state(voice, db):
     journal entry), else ""."""
     key = VOICES[voice]
     prefix = f"lucy-claude|{key}|"
-    if db.execute("SELECT 1 FROM episodes WHERE ended IS NULL AND substr(id,1,?)=? LIMIT 1", (len(prefix), prefix)).fetchone():
+    if lucy_handoff.busy(db, key):
         return "busy"
     if voice == "lucy":
         return "●" if lucy_handoff.pending(db) else ""

@@ -81,7 +81,7 @@ def test_title_shows_other_voice_state(scratch_tmux):
         lucy_journal.record_now(db, "lucy-claude", "reply", "done", key="C", end=True)
         db.commit()
     handoff.save("p", "- [ ] one\n")
-    i = handoff.handoff("do one", "because", "p", 1)   # journaled in Luke's turn; his Stop hook ends it
+    i = handoff.handoff("do one", "because", "p", 1, sender="CC")   # journaled in Luke's turn; his Stop hook ends it
     with store.connect() as db:
         lucy_journal.record_now(db, "lucy-claude", "reply", "handed over", key="CC", end=True)
         db.commit()
@@ -89,7 +89,7 @@ def test_title_shows_other_voice_state(scratch_tmux):
     with store.connect() as db:
         db.execute("INSERT OR REPLACE INTO meta VALUES('handoff.delivered',?)", (str(i),))
         db.commit()
-    handoff.result(i, 1, "done", "ok")
+    handoff.result(i, 1, "done", "ok", sender="C")
     assert column.title("home", t) == "Lucy · acts (F4) ─ Luke ●"            # a result waits for him
     with store.connect() as db:
         lucy_journal.record_now(db, "lucy-claude", "request", "read it", key="CC")

@@ -821,6 +821,7 @@
   "runbook_save",
   "setting",
   "snapshot",
+  "start_handoff_watch",
   "summary",
   "task_cancel",
   "task_run",
@@ -1226,14 +1227,18 @@
   "lines"
  ],
  "lucy_handoff.py": [
+  "BUSY_SCREEN",
+  "Busy",
   "CURSOR",
   "LUCY_KEY",
   "LUKE_KEY",
   "NAME",
+  "NAMES",
   "RESULT_STATES",
   "STATES",
   "STEP",
   "VOICES",
+  "busy",
   "deliver",
   "folder",
   "handoff",
@@ -1246,7 +1251,8 @@
   "status",
   "steps",
   "type_into",
-  "voice_title"
+  "voice_title",
+  "watch"
  ],
  "lucy_column.py": [
   "DEFAULT",

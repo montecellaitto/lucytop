@@ -1040,20 +1040,16 @@ def plan_handoff(what: str, why: str, plan: str, step: int | None = None) -> str
     Lucy's pane when it is ready (held while F12 pauses; otherwise it stays pending and goes with the next handoff).
     It is information for Lucy, never the owner's approval: anything needing the owner still goes to Decisions."""
     import lucytop.plane.handoff as lucy_handoff
-    try:
-        i = lucy_handoff.handoff(what, why, plan, step)
+    try:   # the sender is this server's own pane (LUCY_PANE, set at launch): only Luke's server may hand off
+        i = lucy_handoff.handoff(what, why, plan, step, sender=os.environ.get("LUCY_PANE"))
     except (ValueError, TypeError) as exc:
         return f"Error: {exc}"
     except Exception as exc:
         return f"Error: {type(exc).__name__}: {exc}"
-    try:
-        done = []
-        for _ in range(5):   # this one and older pending ones, oldest first
-            out = lucy_handoff.deliver()
-            if out in ("none", "paused"):
-                break
-            done.append(out)
-        note = "delivered to Lucy" if done else "held: paused (F12)" if out == "paused" else "pending"
+    try:   # one at a time, oldest first, only while Lucy is idle; held ones go when her turn ends (her watcher)
+        out = lucy_handoff.deliver()
+        note = {"typed": "delivered to Lucy", "maybe typed": "delivered to Lucy", "paused": "held: paused (F12)",
+                "busy": "held: Lucy is working; it goes when her turn ends"}.get(out, "pending")
     except Exception as exc:
         note = f"pending (Lucy's pane: {exc})"
     return f"OK: handoff #{i} published; {note}"
@@ -1076,8 +1072,8 @@ def plan_result(handoff: int, step: int, state: str, text: str) -> str:
     """Answer a handoff from Luke: publishes plan.result for its plan's step with state running, done or failed and a
     one-line text (facts, questions, what conflicts). It reports; it approves nothing."""
     import lucytop.plane.handoff as lucy_handoff
-    try:
-        i = lucy_handoff.result(handoff, step, state, text)
+    try:   # the sender is this server's own pane (LUCY_PANE): only Lucy's server reports results
+        i = lucy_handoff.result(handoff, step, state, text, sender=os.environ.get("LUCY_PANE"))
     except (ValueError, TypeError) as exc:
         return f"Error: {exc}"
     except Exception as exc:
@@ -1263,5 +1259,17 @@ def parse_args(argv=None):
     return a.profile, tuple(n for n in (x.strip() for x in a.grant.split(",")) if n), a.run
 
 
+def start_handoff_watch():
+    """Lucy's server (LUCY_PANE C) delivers held handoffs when her turn ends or F12 resumes: a daemon thread for the
+    server's (her pane's) life. Never in another server."""
+    import lucytop.plane.handoff as lucy_handoff
+    stop = threading.Event()
+    threading.Thread(target=lucy_handoff.watch, args=(stop,), daemon=True, name="handoff-watch").start()
+    return stop
+
+
 if __name__ == "__main__":
-    build(*parse_args()).run()
+    _profile = parse_args()
+    if _profile[0] == "lucy" and os.environ.get("LUCY_PANE") == "C":
+        start_handoff_watch()
+    build(*_profile).run()

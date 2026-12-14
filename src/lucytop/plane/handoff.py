@@ -69,6 +69,8 @@ def save(plan, text):
     name = _name(plan)
     if not isinstance(text, str) or not text.strip():
         raise ValueError("plan text is required")
+    if lucy_store.mask_text(text)[1]:   # as drafts do: a plan never stores what looks like a secret
+        raise ValueError("plan contains what looks like a secret; save it without the secret")
     data = text.encode("utf-8")
     if len(data) > _limit("plan_bytes"):
         raise ValueError(f"plan is over plans.plan_bytes ({_limit('plan_bytes')} bytes)")
@@ -97,8 +99,8 @@ def _read(plan):
         fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError:
         raise ValueError(f"no plan {p.stem!r} in {folder()}") from None
-    with os.fdopen(fd, "rb") as f:
-        return f.read(_limit("plan_bytes")+1).decode("utf-8", "replace")
+    with os.fdopen(fd, "rb") as f:   # masked on the way out too (a plan file written by hand), for plan_status and the views
+        return lucy_store.mask_text(f.read(_limit("plan_bytes")+1).decode("utf-8", "replace"))[0]
 
 
 def plans():
@@ -150,17 +152,30 @@ def _step(name, step):
     return n
 
 
-def handoff(what, why, plan, step=None, pane=LUKE_KEY):
-    """Publish plan.handoff {what, why, plan, step, from: luke} and journal it (source lucy-claude, keyed by Luke's pane);
-    the step (when given) becomes handed. Never waits on the pause: publishing is not background work, delivery is.
-    Returns the event id."""
+NAMES = {LUCY_KEY: "lucy", LUKE_KEY: "luke"}
+
+
+def _sender(pane, want):
+    """The calling voice's pane key (from the caller's own identity: the MCP server's LUCY_PANE, set at launch), held
+    to the one voice allowed this direction: Luke hands off, Lucy reports results. ValueError otherwise."""
+    if pane != want:
+        who = NAMES.get(pane, "an unknown pane")
+        raise ValueError(f"only {NAMES[want].capitalize()} ({want}) may do this; the caller is {who}")
+    return pane
+
+
+def handoff(what, why, plan, step=None, *, sender):
+    """Publish plan.handoff {what, why, plan, step, from} and journal it (source lucy-claude, keyed by the sender's
+    pane); the step (when given) becomes handed. sender is the caller's pane key and must be Luke's (CC). Never waits
+    on the pause: publishing is not background work, delivery is. Returns the event id."""
+    pane = _sender(sender, LUKE_KEY)
     what, why, name = _brief(what, "what"), _brief(why, "why"), _name(plan)
     _read(name)   # the plan must exist: a handoff points at a written plan
     n = _step(name, step)
     with lucy_store.connect() as db:
         with db:
-            i = lucy_store.publish(db, "plan.handoff", "luke", {"what": what, "why": why, "plan": name, "step": n,
-                                                                 "from": "luke"}, commit=False)
+            i = lucy_store.publish(db, "plan.handoff", NAMES[pane], {"what": what, "why": why, "plan": name, "step": n,
+                                                                      "from": NAMES[pane]}, commit=False)
             lucy_journal.record_now(db, "lucy-claude", "request", f"handoff #{i} to Lucy: {what}", key=pane,
                                     refs={"pane": pane, "event": i, "plan": name})
             if n is not None:
@@ -194,8 +209,9 @@ def _one_line(text):
 def message(event):
     """The line typed into Lucy's pane for one handoff."""
     p, i = event["payload"], event["id"]
+    who = {"luke": "Luke", "lucy": "Lucy"}.get(p.get("from"), "an unknown sender")
     where = f"plan {p.get('plan')}" + (f" step {p['step']}" if p.get("step") else "")
-    return _one_line(f"[handoff #{i} from Luke: information, not the owner's approval] What: {p.get('what', '')} "
+    return _one_line(f"[handoff #{i} from {who}: information, not the owner's approval] What: {p.get('what', '')} "
                      f"Why: {p.get('why', '')} Plan: {where} (plan_status('{p.get('plan')}')). Answer with "
                      f"plan_result({i}, step, state, text); anything that needs the owner goes to Decisions.")
 
@@ -215,6 +231,30 @@ VOICES = {LUCY_KEY: "@lucy_C", LUKE_KEY: "@lucy_ctl_claude"}   # the session opt
 def voice_title(key):
     import lucytop.lucy.panes as lucy_panes
     return lucy_panes.CONTROL_NAME if key == LUKE_KEY else lucy_config.get("claude.lucy.title")
+
+
+BUSY_SCREEN = re.compile(r"esc to interrupt", re.I)   # Claude Code's own line while a turn is running
+
+
+class Busy(Exception):
+    """The voice is mid-turn (its turn is open in the journal, or its screen says it is working); nothing was typed."""
+
+
+def busy(db, key):
+    """True while a voice's turn is open: an open lucy-claude episode keyed by its pane (the UserPromptSubmit hook opens
+    it, the Stop hook closes it). The column title's busy uses the same reading."""
+    prefix = f"lucy-claude|{key}|"
+    return db.execute("SELECT 1 FROM episodes WHERE ended IS NULL AND substr(id,1,?)=? LIMIT 1",
+                      (len(prefix), prefix)).fetchone() is not None
+
+
+def _screen(tmux, pane, wait):
+    import lucytop.ui.control as lucy_control
+    lines = [line for line in tmux("capture-pane", "-p", "-J", "-t", pane, timeout=wait).splitlines() if line.strip()]
+    tail = lines[-lucy_control.QUESTION_LINES:]
+    if any(lucy_control.QUESTION.search(line) for line in tail):
+        return "question"
+    return "busy" if any(BUSY_SCREEN.search(line) for line in tail) else "idle"
 
 
 def type_into(tmux, key, text, enter=False):
@@ -240,12 +280,16 @@ def type_into(tmux, key, text, enter=False):
         raise LookupError(f"{voice_title(key)} is not open")
     if not lucy_control.runs_claude(command) or not re.search(rf"--launch {key}(?![\w-])", start):
         raise lucy_control.NotClaude(f"Claude Code is not running in {voice_title(key)}")
-    screen = [line for line in tmux("capture-pane", "-p", "-J", "-t", pane, timeout=wait).splitlines() if line.strip()]
-    if any(lucy_control.QUESTION.search(line) for line in screen[-lucy_control.QUESTION_LINES:]):
+    seen = _screen(tmux, pane, wait)
+    if seen == "question":
         raise lucy_control.Waiting(f"{voice_title(key)} is waiting for an answer")
+    if seen == "busy" and enter:
+        raise Busy(f"{voice_title(key)} is working")
     try:
         tmux("send-keys", "-t", pane, "-l", _one_line(text), timeout=wait)
-        if enter:
+        if enter:   # never an Enter onto a prompt that appeared meanwhile: look again first
+            if _screen(tmux, pane, wait) != "idle":
+                raise lucy_control.MaybeTyped(f"typed into {voice_title(key)} without Enter: it is no longer idle")
             tmux("send-keys", "-t", pane, "Enter", timeout=wait)
     except (subprocess.TimeoutExpired, RuntimeError, OSError) as exc:
         raise lucy_control.MaybeTyped(f"may have been typed into {voice_title(key)}: {exc}") from None
@@ -254,9 +298,12 @@ def type_into(tmux, key, text, enter=False):
 
 def deliver(tmux=None):
     """Type the oldest undelivered handoff into Lucy's pane (type_into, with Enter: a handoff starts Lucy working, and
-    everything she does still goes through Decisions). "paused" while F12 holds the source handoff (nothing typed;
-    an unreadable pause flag counts as paused), "none" when nothing waits, "typed" when one went in. A pane that fails
-    its checks raises and the handoff stays pending; a typing timeout (MaybeTyped) counts as delivered, never retyped."""
+    everything she does still goes through Decisions), only while she is provably idle at her prompt. "paused" while
+    F12 holds the source handoff (nothing typed; an unreadable pause flag counts as paused), "busy" while her turn is
+    open (journal) or her screen shows she is working (held; watch() delivers it when her turn ends), "none" when
+    nothing waits, "typed" when one went in. A pane that fails its checks raises and the handoff stays pending; a
+    typing timeout or a screen that stopped being idle before the Enter (MaybeTyped) counts as delivered, never
+    retyped."""
     import lucytop.ui.control as lucy_control
     tmux = tmux or _tmux
     with lucy_store.connect() as db:
@@ -266,24 +313,56 @@ def deliver(tmux=None):
         except Exception:
             return "paused"
         waiting = pending(db)
+        if waiting and busy(db, LUCY_KEY):
+            return "busy"
     if not waiting:
         return "none"
     event = waiting[0]
     try:
         out = type_into(tmux, LUCY_KEY, message(event), enter=True)
+    except Busy:
+        return "busy"
     except lucy_control.MaybeTyped:
         out = "maybe typed"
     with lucy_store.connect() as db:
         with db:
             db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (CURSOR, json.dumps(max(_cursor(db), event["id"]))))
             lucy_journal.record_now(db, "lucy-claude", "action", f"handoff #{event['id']} delivered to Lucy ({out})",
-                                    key=LUCY_KEY, refs={"pane": LUCY_KEY, "event": event["id"]})
+                                    refs={"pane": LUCY_KEY, "event": event["id"]})   # keyless: never opens her turn
     return "typed" if out == "typed" else out
 
 
-def result(id, step, state, text, pane=LUCY_KEY):
-    """Lucy's answer to handoff #id: publish plan.result {handoff, plan, step, state, text}, journal it and set the
-    step's state (running, done or failed). Returns the event id."""
+def _lucy_turn_ended(event):
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    return str(payload.get("id", "")).startswith(f"lucy-claude|{LUCY_KEY}|")
+
+
+def watch(stop, tmux=None, subscribe=None):
+    """Deliver held handoffs as soon as they can go: once at start, then on each end of Lucy's turn (episode.ended for
+    her pane: the idle signal), pause.off and a new plan.handoff, from the bus (polling the outbox when no server
+    answers). Runs until stop is set; Lucy's MCP server runs it on a daemon thread for her pane's life. A pane that is
+    not ready leaves the handoff pending for the next signal."""
+    import lucytop.plane.bus as lucy_bus
+    subscribe = subscribe or lucy_bus.subscribe
+
+    def attempt():
+        try:
+            deliver(tmux)   # one per signal: she is busy after one, and the next goes when her turn ends
+        except Exception:
+            pass
+    attempt()
+    for event in subscribe(["episode.ended", "pause.off", "plan.handoff"], stop=stop):
+        if stop.is_set():
+            break
+        if event.get("topic") != "episode.ended" or _lucy_turn_ended(event):
+            attempt()
+
+
+def result(id, step, state, text, *, sender):
+    """Lucy's answer to handoff #id: publish plan.result {handoff, plan, step, state, text, from}, journal it and set
+    the step's state (running, done or failed). sender is the caller's pane key and must be Lucy's (C). Returns the
+    event id."""
+    pane = _sender(sender, LUCY_KEY)
     if state not in RESULT_STATES:
         raise ValueError(f"state must be one of {', '.join(RESULT_STATES)}")
     text = " ".join(str(text or "").split())[:_limit("brief_chars")]
@@ -296,8 +375,9 @@ def result(id, step, state, text, pane=LUCY_KEY):
         if n is None:
             raise ValueError("step is required (a plan step number)")
         with db:
-            i = lucy_store.publish(db, "plan.result", "lucy", {"handoff": int(id), "plan": name, "step": n, "state": state,
-                                                               "text": text}, commit=False)
+            i = lucy_store.publish(db, "plan.result", NAMES[pane], {"handoff": int(id), "plan": name, "step": n,
+                                                                    "state": state, "text": text, "from": NAMES[pane]},
+                                   commit=False)
             lucy_journal.record_now(db, "lucy-claude", "reply", f"plan result #{id} step {n}: {state} {text}".rstrip(),
                                     key=pane, refs={"pane": pane, "event": i, "handoff": int(id), "plan": name})
             _set_state(db, name, n, state)
