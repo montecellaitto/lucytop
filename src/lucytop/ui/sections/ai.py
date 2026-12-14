@@ -1,7 +1,8 @@
 """Section 3, AI (design 28 §2.2): one row per role (lucy, luke, lazy, classify, summary, optimizer, librarian) with its
 provider and model, fallbacks, ready or why not; then the providers (availability, billing, 24 h usage) and the newest
 calls (control.ai_data / ai_lines), and the model tiers (design 38 §4): each profile a task uses, its model and those
-tasks (sources.model_tiers; = on its profile row sets the model). Enter shows a role's prompt or a profile's context preview; = sets a profile's
+tasks (sources.model_tiers; = on its profile row sets the model), and the novelty gate's calls and skips today per gated task
+(tasks.gate_counts). Enter shows a role's prompt or a profile's context preview; = sets a profile's
 model through lucy_settings."""
 import lucytop.core.text as lucy_layout
 import lucytop.lucy.panes as lucy_panes
@@ -54,6 +55,11 @@ class AI(sources.Base):
                 out.append((lucy_layout.fit(f"  {t['profile']:<14} {t['provider']}/{model} · {', '.join(t['tasks'])}", w), "norm"))
         elif isinstance(tiers, dict) and "error" in tiers:
             out.append((lucy_layout.fit(f"Model tiers unavailable: {tiers['error']}", w), "bad"))
+        gate = (got or {}).get("gate") if isinstance(got, dict) else None
+        if gate:   # the novelty gate (plan 35 correction 10): background calls made and skipped as not novel, today
+            out.append(("Novelty gate (today)", "head"))
+            for task, n in sorted(gate.items()):
+                out.append((lucy_layout.fit(f"  {task:<14} called {n['called']} · skipped {n['skipped']} (unchanged input)", w), "norm"))
         start = next((i for i, line in enumerate(listed) if line[0] == "Providers"), len(listed))
         out += [(lucy_layout.fit(text, w), style) for text, style, _ in listed[start:]]
         return out

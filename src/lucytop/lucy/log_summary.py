@@ -295,6 +295,8 @@ class Summaries:
             snap["status"] = f"Queued #{ids[0]}–{ids[-1]}"   # published; the runner has not taken it yet
         elif newest and newest["state"] in ("queued", "running"):
             snap["status"] = ("Queued " if newest["state"] == "queued" else "Summarizing ")+self._label(newest)
+        elif newest and newest["state"] == "skipped" and newest["error"] == lucy_tasks.GATE_ERROR:
+            snap["status"] = "Unchanged — the previous summary stands"   # the novelty gate made no model call
         elif newest and newest["state"] == "failed":
             reason = (newest["output"] or {}).get("reason") if isinstance(newest["output"], dict) else None
             snap["status"] = f"Summary unavailable — {reason or newest['error']}"[:200]

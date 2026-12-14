@@ -47,6 +47,7 @@ REQUEST_MAX = 65536   # bytes one request line may take
 QUERY_MAX = 2000      # characters of a query kept
 KINDS_MAX = 20       # default of knowledge.recall_kinds_max
 K_MAX = 100          # default of knowledge.recall_k_max
+SIMILAR_MAX = 64     # default of knowledge.similar_max
 
 
 def kinds_max():
@@ -504,6 +505,30 @@ def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=Fal
         return lucy_store.mask(hits)
     _state.notice = NOTICE
     return fallback(req)
+
+
+def similar(texts, wait):
+    """{"model", "vectors"}: the librarian's fast-space unit vectors for texts (the task runner's novelty gate, plan 35
+    correction 10) within wait seconds; None when nothing answers in time, it is keyword-only or the reply is bad.
+    Never loads a model."""
+    reply = ask({"similar": [mask(t) for t in texts]}, wait)
+    vecs = reply.get("vectors") if reply else None
+    if not (isinstance(vecs, list) and len(vecs) == len(texts) and all(isinstance(v, list) and v for v in vecs)):
+        return None
+    return {"model": str(reply.get("model") or ""), "vectors": vecs}
+
+
+def vectors(texts, embedder):
+    """The librarian's reply to a `similar` request: one unit vector per text (masked, cut to knowledge.query_chars), at
+    most knowledge.similar_max texts; {"keyword_only": True} without an embedder."""
+    if embedder is None:
+        return {"keyword_only": True}
+    most = lucy_config.number("knowledge.similar_max", SIMILAR_MAX)
+    if not (isinstance(texts, list) and 0 < len(texts) <= most and all(isinstance(t, str) for t in texts)):
+        return {"error": f"similar: a list of 1..{most} texts"}
+    chars = lucy_config.number("knowledge.query_chars", QUERY_MAX)
+    rows = embedder.embed([mask(t[:chars]) for t in texts])
+    return {"model": getattr(embedder, "model", None), "vectors": [[round(float(x), 5) for x in row] for row in rows]}
 
 
 def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, spaces=None):

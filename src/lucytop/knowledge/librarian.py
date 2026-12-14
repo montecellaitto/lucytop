@@ -386,6 +386,8 @@ class Librarian:
             import lucytop.knowledge.monologue as lucy_monologue
             prompt = message.get("prompt")
             return {"context": lucy_monologue.build(message["context"], prompt if isinstance(prompt, str) else None)}
+        if "similar" in message:   # the task runner's novelty gate (plan 35 correction 10): fast-space vectors, bounded
+            return lucy_recall.vectors(message["similar"], self.embedder if self.engine is not None else None)
         touched = set()
         kinds = message.get("kinds")
         got = lucy_recall.answer(message, lucy_library.path(), self.embedder, self.engine, self.lock, touched, self.on_recall,

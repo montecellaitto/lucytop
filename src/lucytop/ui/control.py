@@ -526,7 +526,7 @@ def ai_lines(got,width,selected=0,now=None):
         when=datetime.fromtimestamp(r["at"]).strftime("%H:%M:%S")
         text=(f"  {when}  {r['role'] or '-':<9} {r['provider']}/{r['model'] or 'default'}  {(r['ms'] or 0)/1000:.1f}s  {r['outcome']}  "
               f"{size_text(r['in_bytes'] or 0)}→{size_text(r['out_bytes'] or 0)}")
-        out.append((lucy_layout.fit(text,width),"bad" if r["outcome"]!="ok" else "norm",None))
+        out.append((lucy_layout.fit(text,width),"dim" if str(r["outcome"]).startswith("skipped") else "bad" if r["outcome"]!="ok" else "norm",None))
     if not got["calls"]:
         out.append(("  (no calls yet)","dim",None))
     return out
@@ -2137,7 +2137,8 @@ def running_row():
             if not isinstance(d,dict):
                 continue
             last=db.execute("SELECT state,created,ended FROM tasks WHERE name=? ORDER BY created DESC, rowid DESC LIMIT 1",(name,)).fetchone()
-            calls=db.execute("SELECT COUNT(*) FROM llm_calls WHERE at>=? AND task IN (SELECT id FROM tasks WHERE name=?)",(day,name)).fetchone()[0]
+            calls=db.execute("SELECT COUNT(*) FROM llm_calls WHERE at>=? AND COALESCE(outcome,'')<>? AND task IN (SELECT id FROM tasks WHERE name=?)",
+                           (day,lucy_tasks.GATE_OUTCOME,name)).fetchone()[0]
             trigger=d.get("trigger") if isinstance(d.get("trigger"),dict) else {}
             kind,value=next(iter(trigger.items()),("?",""))
             tasks.append({"name":name,"trigger":f"every {value}s" if kind=="every" else f"{kind} {value}","enabled":d.get("enabled") is not False,
@@ -2288,10 +2289,13 @@ def ai_data():
         known=all(provider in answered or provider not in lucy_llm.ADAPTERS for provider,_ in lucy_llm.route(name))
         profiles.append({"name":name,"role":p["role"],"provider":p["provider"],"model":p["model"],"fallbacks":p["fallbacks"] or [],
                          "problems":lucy_llm.check(name) if known else None})
+    import lucytop.plane.tasks as lucy_tasks
+    t=time.localtime()
     with lucy_store.connect() as db:
         calls=[dict(r) for r in db.execute("SELECT at,role,provider,model,ms,in_bytes,out_bytes,outcome FROM llm_calls "
                                            "ORDER BY id DESC LIMIT ?",(AI_CALLS,))]
-    return {"profiles":profiles,"providers":providers,"calls":calls}
+        gate=lucy_tasks.gate_counts(db,time.mktime((t.tm_year,t.tm_mon,t.tm_mday,0,0,0,0,0,-1)))
+    return {"profiles":profiles,"providers":providers,"calls":calls,"gate":gate}
 
 
 def _preview(name):
