@@ -44,11 +44,11 @@ def gone(pid, wait=3):
 
 def test_claude_argv_matches_legacy():
     assert lucy_llm.ClaudeCLI().argv("P", "haiku")[1:] == ["-p", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
-        "--no-session-persistence", "--setting-sources", "", "--system-prompt", "P", "--model", "haiku"]
+        "--no-session-persistence", "--setting-sources", "", "--system-prompt", "P", "--output-format", "json", "--model", "haiku"]
     legacy = ["CLI", "-p", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
-              "--setting-sources", "", "--system-prompt", "P"]   # lazy_terminal.claude_args before Task 4 removed it
+              "--setting-sources", "", "--system-prompt", "P", "--output-format", "json"]   # lazy_terminal.claude_args before Task 4 removed it, plus the JSON answer (plan 35 K8)
     assert lucy_llm.ClaudeCLI().argv("P", None, cli="CLI") == legacy
-    assert lucy_llm.ClaudeCLI().argv("P", "haiku", cli="CLI") == legacy+["--model", "haiku"]
+    assert lucy_llm.ClaudeCLI().argv("P", "haiku", cli="CLI") == legacy[:-2]+["--output-format", "json", "--model", "haiku"]
 
 
 def test_claude_argv_with_task_server():
@@ -468,3 +468,44 @@ def test_memory_text_needs_notools(settings, fake_cli, monkeypatch):
     assert lucy_llm.check("memory_text") == ["claude lacks notools (needed by memory_text)"]
     r = lucy_llm.call("memory_text", "p", "{}", source="task")
     assert r.outcome == "unavailable" and "claude lacks notools" in r.error
+
+
+TOKENS = "SELECT tokens_in, tokens_out, tokens_cache_read FROM llm_calls"
+
+
+def test_llm_calls_token_columns(fake_cli):
+    # the claude CLI's usage JSON fills the columns, and the answer is its "result"
+    fake_cli.out.write_text(json.dumps({"type": "result", "result": "hello", "usage": {
+        "input_tokens": 21, "output_tokens": 9, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 5}}))
+    r = lucy_llm.call("lazy_classify", "sys", "hi", source="lazy")
+    assert r.ok and r.text == "hello" and r.usage["out_bytes"] == 5
+    lucy_journal.flush(2)
+    with lucy_store.connect() as db:
+        assert [tuple(x) for x in db.execute(TOKENS)] == [(21, 9, 300)]
+    # plain text (no usage JSON): NULL, the text untouched
+    fake_cli.out.write_text("plain answer")
+    r = lucy_llm.call("lazy_classify", "sys", "hi", source="lazy")
+    assert r.text.strip() == "plain answer"
+    lucy_journal.flush(2)
+    with lucy_store.connect() as db:
+        assert [tuple(x) for x in db.execute(TOKENS+" ORDER BY id")][1:] == [(None, None, None)]
+
+
+def test_claude_argv_asks_for_json_usage():
+    assert lucy_llm.ClaudeCLI().argv("P", None, cli="CLI")[-2:] == ["--output-format", "json"]
+
+
+def test_llm_calls_gains_token_columns_on_an_existing_store():
+    import sqlite3
+    file = lucy_store.path()
+    file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    old = sqlite3.connect(file)
+    old.executescript("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES('schema_version','2');"
+                      "CREATE TABLE llm_calls(id INTEGER PRIMARY KEY, at REAL, role TEXT, provider TEXT, model TEXT, ms REAL,"
+                      " in_bytes INTEGER, out_bytes INTEGER, outcome TEXT, task TEXT);"
+                      "INSERT INTO llm_calls(at,role,provider,model,ms,in_bytes,out_bytes,outcome) VALUES(1,'task','claude','m',5,1,2,'ok');")
+    old.close()
+    with lucy_store.connect() as db:
+        assert [tuple(x) for x in db.execute("SELECT in_bytes, tokens_in, tokens_out, tokens_cache_read FROM llm_calls")] == [(1, None, None, None)]
+    with lucy_store.connect() as db:   # a second open changes nothing
+        assert db.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == 1

@@ -79,7 +79,9 @@
   "--setting-sources",
   "",
   "--system-prompt",
-  "PROMPT"
+  "PROMPT",
+  "--output-format",
+  "json"
  ],
  "ALLOWED": [
   "mcp__lucytop__snapshot",
@@ -870,6 +872,16 @@
  "task_tools": [
   "request_tool"
  ],
+ "knowledge.hypotest": {
+  "READ_ONLY": [
+   "facts",
+   "changes"
+  ],
+  "PROPOSED": [
+   "test",
+   "check"
+  ]
+ },
  "knowledge.selfmod": {
   "PROMPTS": [
    "memory_propose",

@@ -22,7 +22,12 @@ turns, the owner's questions). tick() spreads each voice's new inputs 2 hops (`m
 `mind.neighbours` open edges, damped by fan-out, stopping under `mind.spread_min`, never through `mind.stoplist` nodes.
 working_set()/render() give a voice's top `mind.working_set` nodes with a one-line statement and pointers (memory and
 concept ids). share() publishes `mind.share {from, to, nodes, reason}`; the receiver injects at `mind.share_gain`, tagged
-with the sender (never a confirmation). prune() keeps the file under `mind.max_mb`. Everything stored is masked; no
+with the sender (never a confirmation). Stage 4b (plan 35 T4, design 26 §4.7): tick(jumps=True) also lets a voice's
+top `mind.jump_nodes` active nodes jump to unlinked nodes the engine finds alike (`mind.jump_k` nearest, cosine at least
+`mind.thresholds.fast.jump_similar`); mark_used() turns a used jump into a `similar` edge through ingest (Hebbian).
+anticipate() predicts, from the current inputs and the last `mind.trajectory` working sets, what the next turn needs and
+keeps the engine's hits for it in `anticipated(voice, ref, score, at, used)`, at most `mind.anticipate` per voice;
+anticipation_rate() is the share of predictions used. prune() keeps the file under `mind.max_mb`. Everything stored is masked; no
 model is ever called here."""
 import json
 import math
@@ -58,6 +63,7 @@ CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, valid_to, weight);
 CREATE INDEX IF NOT EXISTS edges_source ON edges(source, valid_to);
 CREATE TABLE IF NOT EXISTS activation(voice TEXT, node TEXT, a REAL, t REAL, tag TEXT, PRIMARY KEY(voice, node));
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS anticipated(voice TEXT, ref TEXT, score REAL, at REAL, used INTEGER DEFAULT 0, PRIMARY KEY(voice, ref));
 """
 _PID = re.compile(r"\b(?:pid|PID)\s*[:#]?\s*(\d{1,7})\b")
 _PORT = re.compile(r"(?:\bport\s+|(?<=[\w\]*]):)(\d{1,5})\b", re.I)
@@ -71,6 +77,13 @@ def setting(key):
     return lucy_config.get("mind."+key)
 
 
+def threshold(name):
+    """A cosine threshold of the mind in the `fast` space (`mind.thresholds.fast.<name>`, the flat `mind.<name>` as
+    fallback; design 38 §3.3, plan 35 K-c)."""
+    import lucytop.knowledge.memory as lucy_memory
+    return lucy_memory.threshold(name, "mind")
+
+
 def path():
     return lucy_config.data_dir()/FILE
 
@@ -79,6 +92,7 @@ def mask(text):
     return lucy_store.mask_text(str(text))[0]
 
 
+JUMP_K_MAX = 5             # a semantic jump looks at no more than this many nearest neighbours (design 33 §F.5 bound)
 MAX_NOTE_STATEMENTS = 10   # formal statements of one note taken into the mind (knowledge/monologue.py keeps no more)
 DEFAULT_CONF = 0.5         # a voice's statement without its own conf
 FORMATS = ("mermaid", "cypher", "graphml", "json")   # --mind export
@@ -88,13 +102,18 @@ GRAPHML_NS = "".join(("http", "://graphml.graphdrawing.org/xmlns"))
 MONOLOGUE = "mind.monologue"   # the shared monologue's bus topic (knowledge/monologue.py); a voice's focus: focus.<voice>
 VIEWS = "views"            # <data_dir>/views: mind.md (the graph) and thoughts.md (the stream), rewritten on events
 ROLES = ("of", "for_", "in_", "not_")   # an edge's own statement roles (design 32 §4), beside status and source
+TEST = "test"              # a hypothesis's proposed test (plan 35 T8): kept in its statement, never run here (knowledge/hypotest.py)
+TEST_CHARS = 300           # longest proposed test kept
 
 
 def statement(subj, rel, obj, **roles):
     """An edge as a grammar Statement (knowledge/grammar.py, design 32): subject, relation, object and roles (of, for_,
     in_, not_, from_, status, conf). Its narrative face (grammar.narrate) is the edge's text; its compact form
     (grammar.render) the edge's roles column."""
-    st = lucy_grammar.Statement(text="", subj=subj, rel=rel, obj=obj, **{k: v for k, v in roles.items() if v not in (None, "")})
+    extra = {TEST: roles.pop(TEST)} if roles.get(TEST) not in (None, "") else {}
+    roles.pop(TEST, None)
+    st = lucy_grammar.Statement(text="", subj=subj, rel=rel, obj=obj, extra=extra,
+                                **{k: v for k, v in roles.items() if v not in (None, "")})
     st.text = lucy_grammar.narrate(lucy_grammar.Statement(text="", subj=subj, rel=rel, obj=obj,
                                                           **{k: v for k, v in roles.items() if k in ROLES and v}))
     return st
@@ -171,6 +190,8 @@ class Mind:
         self.inputs = {v: {} for v in VOICES}   # voice -> {node: gain} injected since the last tick
         self.seen = {}                    # job -> collected_at of the last reading perceived
         self.recent = []                  # [(at, node)] mentioned lately, for co_occurs within mind.window_seconds
+        self.trajectory = {v: deque(maxlen=max(1, int(setting("trajectory")))) for v in VOICES}   # recent working sets
+        self.jumps = {v: {} for v in VOICES}   # voice -> {dst: (src, cosine)}: jumps made, until used or mind.jumps_kept
         # () -> {(src, kind, dst)} an open plan, chain or Decision refers to (exempt from the cap): knowledge/facts.held
         self.held = held or (lambda: _held(self))
 
@@ -202,7 +223,8 @@ class Mind:
                     old = lucy_grammar.parse(roles or "")
                     st = statement(self.label(src), rel or kind, self.label(dst), from_=by, status=status,
                                    conf=None if conf in (None, 1.0) else round(float(conf), 3),
-                                   **({k: getattr(old, k) for k in ROLES} if old.formal() else {}))
+                                   **({k: getattr(old, k) for k in ROLES} if old.formal() else {}),
+                                   **({TEST: old.extra.get(TEST)} if old.formal() else {}))
                     self.db.execute("UPDATE edges SET text=?, roles=? WHERE rowid=?",
                                     (mask(st.text), mask(lucy_grammar.render(st)), rowid))
         return id
@@ -212,13 +234,19 @@ class Mind:
         return row[0] if row else id
 
     def edge(self, src, dst, kind, source, now=None, weight=1.0, confidence=1.0, created_by="collector", rel=None, hebbian=False,
-             status=None, **roles):
+             status=None, test=None, **roles):
         """Open (or strengthen) the edge src -kind-> dst. hebbian: weight += mind.eta·(1-weight) on an open one.
         The edge is a statement (design 32): roles of, for_, in_, not_ go with it; what the collector perceives is a
         `fact` `from: collector`. status "hypothesis" (a voice's or the model's uncertain belief, created_by the voice):
         not kept under thought.hypotheses.min_conf, and the cap is checked on write (cap_hypotheses). A `fact` or
         `confirmed` statement from anyone but the collector, an index or the owner (grammar.ACTORS) is refused
-        (ValueError, nothing written). The ends are masked like every node id."""
+        (ValueError, nothing written). The ends are masked like every node id.
+        test: a hypothesis's proposed test (plan 35 T8), masked, kept as the statement's `test` role and checked against
+        knowledge/hypotest.plan's shape; only a hypothesis carries one (ValueError otherwise). It is never run here: a
+        test that would act becomes a Decision when the hypothesis is tested.
+        A trusted fact with the ends and kind of an open hypothesis is that hypothesis's evidence: the same statement
+        confirms it (grammar.confirm: status confirmed, its source the fact's), the negated one contradicts it (closed,
+        kept) and is stored as the fact it is."""
         now = self.clock() if now is None else now
         if set(roles)-set(ROLES):
             raise TypeError(f"unknown statement roles {sorted(set(roles)-set(ROLES))}")
@@ -226,6 +254,8 @@ class Mind:
         if status in ("fact", "confirmed") and lucy_grammar._source(created_by) not in lucy_grammar.ACTORS:
             raise ValueError(f"a {status} comes only from {', '.join(lucy_grammar.ACTORS)}, not {created_by!r}")
         src, dst = mask(src), mask(dst)
+        if test not in (None, ""):
+            test = self._test(src, dst, kind, rel, status, test, now)
         clip = lambda x: min(1.0, max(0.0, float(x)))   # a cosine can be 1 + float noise: weights and confidences stay in [0, 1]
         weight, confidence = clip(weight), clip(confidence)
         guess = status == "hypothesis"
@@ -242,6 +272,10 @@ class Mind:
             row = None
         if fact and not self._functional(src, dst, kind, rel, roles, now):
             return False
+        if row is not None and fact and row[3] == "hypothesis":   # the trusted evidence of an open hypothesis
+            if self._evidence(row[0], created_by, status, roles, now):
+                return True
+            row = None   # contradicted and closed: the fact is stored as itself
         if row is not None:
             if hebbian:   # decayed first, then strengthened: an old link starts again from what is left of it
                 eta, w = float(setting("eta")), edge_decay(row[1], row[2], now)
@@ -252,13 +286,52 @@ class Mind:
             return False
         rel = rel or (kind if kind in STRUCTURAL+("mentions", "similar") else None)
         st = statement(self.label(src), rel or kind, self.label(dst), from_=created_by, status=status,
-                       conf=None if confidence == 1.0 else round(float(confidence), 3), **roles)
+                       conf=None if confidence == 1.0 else round(float(confidence), 3), test=test, **roles)
         self.db.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, "
                         "text, seen, status, roles) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (src, dst, kind, float(setting("eta")) if hebbian else weight, source, confidence, now, None,
                          created_by, rel, mask(st.text), now, status, mask(lucy_grammar.render(st))))
         if guess:
             self.cap_hypotheses(now)
+        return True
+
+    def _test(self, src, dst, kind, rel, status, test, now):
+        """A hypothesis's proposed test, masked, one line, braces made parentheses, capped; it must come back unchanged
+        from knowledge/hypotest.plan (its shape: a read-only check by name, or a Decision's command). ValueError else."""
+        import lucytop.knowledge.hypotest as lucy_hypotest
+        if status != "hypothesis":
+            raise ValueError("only a hypothesis carries a proposed test")
+        text = " ".join(mask(str(test)).replace("{", "(").replace("}", ")").split())[:TEST_CHARS]
+        text = text.rstrip(",").strip()
+        if not text:
+            raise ValueError("an empty proposed test")
+        st = statement(src, rel or kind, dst, status=status, test=text)
+        got = lucy_hypotest.plan({"src": src, "dst": dst, "kind": kind, "rel": rel, "roles": lucy_grammar.render(st),
+                                  "valid_from": now})
+        if (got["kind"] == "decision" and got["command"] == text) or \
+                (text.casefold() in lucy_hypotest.READ_ONLY and got["kind"] == text.casefold()):
+            return text
+        raise ValueError(f"a proposed test that does not read back as one: {text!r}")
+
+    def _evidence(self, rowid, by, status, roles, now):
+        """A trusted fact on the open hypothesis rowid (same ends and kind): True when it confirmed it (grammar.confirm;
+        the row becomes the confirmed statement, its source the fact's); False when it negated it (the hypothesis is
+        contradicted and closed, kept)."""
+        src, dst, kind, rel, old, conf = self.db.execute("SELECT src, dst, kind, rel, roles, confidence FROM edges WHERE rowid=?",
+                                                         (rowid,)).fetchone()
+        guess = lucy_grammar.parse(old or "")
+        h = lucy_grammar.Statement(text="h", subj=src, rel=rel or kind, obj=dst, not_=bool(guess.not_), status="hypothesis")
+        e = lucy_grammar.Statement(text="e", subj=src, rel=rel or kind, obj=dst, not_=bool(roles.get("not_")), status=status,
+                                   from_=by)
+        done = lucy_grammar.confirm(h, e)
+        if done.status != "confirmed":
+            self._contradict([rowid], now)
+            return False
+        st = statement(self.label(src), rel or kind, self.label(dst), from_=by, status="confirmed",
+                       conf=None if conf in (None, 1.0) else round(float(conf), 3),
+                       **{k: getattr(guess, k) for k in ROLES}, test=guess.extra.get(TEST))
+        self.db.execute("UPDATE edges SET status='confirmed', created_by=?, seen=?, text=?, roles=? WHERE rowid=?",
+                        (by, now, mask(st.text), mask(lucy_grammar.render(st)), rowid))
         return True
 
     def _contradict(self, rowids, now):
@@ -545,6 +618,19 @@ class Mind:
                 self.cooccur(nodes, now=now)
             self.inject("lucy", nodes)
             return nodes
+        if topic == "mind.jump":   # a used semantic jump (mark_used): a soft similar edge, Hebbian (plan 35 T4)
+            src, dst = mask(str(payload.get("src") or "")), mask(str(payload.get("dst") or ""))
+            try:
+                score = float(payload.get("score") or 0)
+            except (TypeError, ValueError):
+                return []
+            known = lambda n: self.db.execute("SELECT 1 FROM nodes WHERE id=?", (n,)).fetchone()
+            if not src or src == dst or not math.isfinite(score) or score < threshold("jump_similar") or \
+                    not known(src) or not known(dst):
+                return []
+            with self.db:
+                self.edge(src, dst, "similar", "engine", now, weight=score, confidence=score, created_by="engine", hebbian=True)
+            return [src, dst]
         if topic == "mind.share":
             to, sender = payload.get("to"), payload.get("from")
             if to in VOICES and sender in VOICES and to != sender:
@@ -593,8 +679,12 @@ class Mind:
                 continue
             src, dst = self._term(st.subj, now), self._term(st.obj, now)
             conf = min(1.0, max(0.0, float(st.conf))) if isinstance(st.conf, (int, float)) else lucy_config.number("mind.default_conf", DEFAULT_CONF)
-            self.edge(src, dst, "statement", f"journal#{entry}", now, confidence=conf, created_by=voice, rel=st.rel,
-                      status="hypothesis", of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_))
+            try:
+                self.edge(src, dst, "statement", f"journal#{entry}", now, confidence=conf, created_by=voice, rel=st.rel,
+                          status="hypothesis", of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_), test=st.extra.get(TEST))
+            except ValueError:   # a proposed test that is not one: the statement is kept without it
+                self.edge(src, dst, "statement", f"journal#{entry}", now, confidence=conf, created_by=voice, rel=st.rel,
+                          status="hypothesis", of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_))
             nodes += [src, dst]
         return nodes
 
@@ -624,7 +714,7 @@ class Mind:
             return
         for other, score in near[:int(setting("similar_k"))]:
             other = mask(other)
-            if other != id and score >= float(setting("similar")) and other.split(":", 1)[0] in ("memory", "episode") and \
+            if other != id and score >= threshold("similar") and other.split(":", 1)[0] in ("memory", "episode") and \
                     self.db.execute("SELECT 1 FROM nodes WHERE id=?", (other,)).fetchone():
                 self.edge(id, other, "similar", "engine", now, weight=float(score), confidence=float(score), created_by="engine")
 
@@ -669,12 +759,9 @@ class Mind:
         stop = {str(s).casefold() for s in (setting("stoplist") or [])}
         return stop
 
-    def tick(self, now=None):
-        """Spread each voice's inputs since the last tick, mind.hops hops; drop activations decayed under mind.floor."""
-        now = self.clock() if now is None else now
-        least, factor, hops = float(setting("spread_min")), float(setting("spread_factor")), int(setting("hops"))
-        stop = self._stopped()
-        labels = {}
+    def _stopper(self):
+        """stopped(node): the node or its label is on mind.stoplist (labels read once per call of this)."""
+        stop, labels = self._stopped(), {}
 
         def stopped(n):
             if not stop:
@@ -683,9 +770,26 @@ class Mind:
                 row = self.db.execute("SELECT label FROM nodes WHERE id=?", (n,)).fetchone()
                 labels[n] = (row[0] if row else "").casefold()
             return n.casefold() in stop or labels[n] in stop
+        return stopped
+
+    def _top(self, voice, n, now):
+        """[(node, decayed activation)] of the voice's top n nodes."""
+        rows = [(node, decayed(a, t, now)) for node, a, t in
+                self.db.execute("SELECT node, a, t FROM activation WHERE voice=?", (voice,))]
+        rows.sort(key=lambda r: (-r[1], r[0]))
+        return rows[:max(0, int(n))]
+
+    def tick(self, now=None, jumps=True):
+        """Spread each voice's inputs since the last tick, mind.hops hops, then (jumps) let a voice that had inputs jump
+        from its top active nodes to unlinked alike ones (_jump); note each voice's working set in its trajectory; drop
+        activations decayed under mind.floor."""
+        now = self.clock() if now is None else now
+        least, factor, hops = float(setting("spread_min")), float(setting("spread_factor")), int(setting("hops"))
+        stopped = self._stopper()
         with self.db:
             for voice in VOICES:
                 frontier, self.inputs[voice] = dict(self.inputs[voice]), {}
+                seeded = bool(frontier)
                 for _ in range(hops):
                     nxt = {}
                     for src, amount in frontier.items():
@@ -704,10 +808,152 @@ class Mind:
                     frontier = nxt
                     if not frontier:
                         break
+                if jumps and seeded:
+                    self._jump(voice, now, stopped)
+                ws = tuple(n for n, _ in self._top(voice, int(setting("working_set")), now))
+                if ws and (not self.trajectory[voice] or self.trajectory[voice][-1] != ws):
+                    self.trajectory[voice].append(ws)
             floor = float(setting("floor"))
             self.db.executemany("DELETE FROM activation WHERE voice=? AND node=?",
                                 [(v, n) for v, n, a, t in self.db.execute("SELECT voice, node, a, t FROM activation").fetchall()
                                  if decayed(a, t, now) < floor])
+
+    def _jump(self, voice, now, stopped):
+        """Semantic jumps (design 26 §4.7, plan 35 T4): from the voice's top mind.jump_nodes active nodes, the engine's
+        mind.jump_k (at most 5) nearest at cosine >= mind.thresholds.fast.jump_similar that are nodes with no open edge
+        to the source get a + a(src)·mind.spread_factor·cosine (one hop, never chained, under mind.spread_min none).
+        Bounded: at most jump_nodes·jump_k raises and jump_nodes engine queries. Each jump is kept (mind.jumps_kept per
+        voice, oldest dropped) until mark_used() makes it a similar edge."""
+        if self.similar is None:
+            return 0
+        most, k = int(setting("jump_nodes")), min(JUMP_K_MAX, int(setting("jump_k")))
+        if most <= 0 or k <= 0:
+            return 0
+        alike, factor, least = threshold("jump_similar"), float(setting("spread_factor")), float(setting("spread_min"))
+        kept, made = self.jumps[voice], 0
+        for src, a in [r for r in self._top(voice, 4*most, now) if not stopped(r[0])][:most]:
+            try:
+                near = list(self.similar(self.label(src), k))[:k]
+            except Exception:
+                continue
+            for dst, score in near:
+                dst = mask(dst)
+                try:
+                    score = min(1.0, float(score))
+                except (TypeError, ValueError):
+                    continue
+                if dst == src or not math.isfinite(score) or score < alike or stopped(dst):
+                    continue
+                if not self.db.execute("SELECT 1 FROM nodes WHERE id=?", (dst,)).fetchone() or self.db.execute(
+                        "SELECT 1 FROM edges WHERE valid_to IS NULL AND ((src=? AND dst=?) OR (src=? AND dst=?)) LIMIT 1",
+                        (src, dst, dst, src)).fetchone():
+                    continue
+                push = a*factor*score
+                if push < least:
+                    continue
+                self._raise(voice, dst, min(1.0, push), now)
+                kept.pop(dst, None)
+                kept[dst] = (src, score)
+                while len(kept) > max(0, int(setting("jumps_kept"))):
+                    kept.pop(next(iter(kept)))
+                made += 1
+        return made
+
+    # -- anticipation (plan 35 T4, design 26 §4.7) --------------------------------------------------------------------
+    def anticipate(self, voice, now=None):
+        """Predict what the voice's next turn needs and keep it in its anticipated tier: seeds are its current inputs
+        and its last mind.trajectory working sets (newest weigh most: 0.5 per step back), spread one hop in memory (the
+        activation table is not touched); the engine's mind.anticipate_hits nearest for the top predicted nodes, scored
+        prediction x cosine (without an engine: the predicted nodes themselves), become the open tier, at most
+        mind.anticipate rows per voice (used ones age out first). The refs, best first."""
+        if voice not in VOICES:
+            raise ValueError(f"unknown voice {voice!r}")
+        now = self.clock() if now is None else now
+        cap, most = int(setting("anticipate")), int(setting("max_inputs"))
+        factor, stopped = float(setting("spread_factor")), self._stopper()
+        seeds = {n: min(1.0, max(0.0, float(g))) for n, g in self.inputs[voice].items()}
+        snaps = list(self.trajectory[voice]) or [tuple(n for n, _ in self._top(voice, int(setting("working_set")), now))]
+        for back, snap in enumerate(reversed(snaps)):
+            for n in snap:
+                seeds[n] = max(seeds.get(n, 0.0), 0.5**back)
+        seeds = dict(sorted(seeds.items(), key=lambda kv: (-kv[1], kv[0]))[:most])
+        pred = dict(seeds)
+        for src, w in seeds.items():
+            if stopped(src):
+                continue
+            near, fan = self.neighbours(src, now)
+            damp = 1.0/math.log2(2+fan)
+            for dst, weight in near:
+                if not stopped(dst):
+                    pred[dst] = max(pred.get(dst, 0.0), w*factor*float(weight or 0)*damp)
+        top = [n for n, _ in sorted(pred.items(), key=lambda kv: (-kv[1], kv[0]))][:max(0, cap)]
+        items = {}
+        if self.similar is None:
+            items = {n: pred[n] for n in top}
+        else:
+            hits = int(setting("anticipate_hits"))
+            for n in top:
+                if len(items) >= cap:
+                    break
+                try:
+                    near = list(self.similar(self.label(n), hits))[:hits]
+                except Exception:
+                    continue
+                for ref, score in near:
+                    ref = mask(ref)
+                    try:
+                        value = pred[n]*min(1.0, max(0.0, float(score)))
+                    except (TypeError, ValueError):
+                        continue
+                    if ref != n and math.isfinite(value):
+                        items[ref] = max(items.get(ref, 0.0), value)
+        chosen = sorted(items.items(), key=lambda kv: (-kv[1], kv[0]))[:max(0, cap)]
+        with self.db:
+            self.db.execute("DELETE FROM anticipated WHERE voice=? AND used=0", (voice,))
+            self.db.executemany("INSERT OR REPLACE INTO anticipated(voice, ref, score, at, used) VALUES(?,?,?,?,0)",
+                                [(voice, ref, round(min(1.0, max(0.0, score)), 6), now) for ref, score in chosen])
+            self.db.execute("DELETE FROM anticipated WHERE voice=? AND rowid NOT IN (SELECT rowid FROM anticipated "
+                            "WHERE voice=? ORDER BY used, at DESC, score DESC LIMIT ?)", (voice, voice, max(0, cap)))
+            self._count(voice, made=len(chosen))
+        return [ref for ref, _ in chosen]
+
+    def _count(self, voice, made=0, used=0):
+        key = f"anticipated.{voice}"
+        row = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        got = json.loads(row[0]) if row else {}
+        got = {"made": int(got.get("made", 0))+made, "used": int(got.get("used", 0))+used}
+        self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (key, json.dumps(got)))
+        return got
+
+    def mark_used(self, voice, refs, now=None):
+        """What a turn of the voice actually used (refs: node ids or recall hit ids): anticipated items among them count
+        as used (once each); a semantic jump among them becomes a similar edge through ingest. The anticipated items
+        newly used."""
+        if voice not in VOICES:
+            raise ValueError(f"unknown voice {voice!r}")
+        now = self.clock() if now is None else now
+        refs = list(dict.fromkeys(mask(r) for r in refs if isinstance(r, str)))[:int(setting("max_inputs"))]
+        hit = 0
+        with self.db:
+            for ref in refs:
+                hit += self.db.execute("UPDATE anticipated SET used=1 WHERE voice=? AND ref=? AND used=0", (voice, ref)).rowcount
+            if hit:
+                self._count(voice, used=hit)
+        for ref in refs:
+            jump = self.jumps[voice].pop(ref, None)
+            if jump is not None:
+                self.ingest({"topic": "mind.jump", "payload": {"voice": voice, "src": jump[0], "dst": ref, "score": jump[1]},
+                             "at": now})
+        return hit
+
+    def anticipation_rate(self, voice=None):
+        """Anticipated items used / anticipated items made (one voice, or both), or None before any was made."""
+        made = used = 0
+        for v in ((voice,) if voice else VOICES):
+            row = self.db.execute("SELECT value FROM meta WHERE key=?", (f"anticipated.{v}",)).fetchone()
+            got = json.loads(row[0]) if row else {}
+            made, used = made+int(got.get("made", 0)), used+int(got.get("used", 0))
+        return used/made if made else None
 
     # -- reading -----------------------------------------------------------------------------------------------------
     def working_set(self, voice, n=None, now=None):

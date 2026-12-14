@@ -29,7 +29,7 @@ def test_mcp_memory_tools_registered_and_allowed():
         assert lucy_tools.CATALOG[name].fn is getattr(lucy_mcp, name)
         assert ("mcp__lucytop__"+name in lucy_panes.ALLOWED) == (name != "dismiss_ask"), name
     assert served["recall"].inputSchema["required"] == ["query"]
-    assert set(served["recall"].inputSchema["properties"]) == {"query", "kinds", "k"}
+    assert set(served["recall"].inputSchema["properties"]) == {"query", "kinds", "k", "rerank"}   # rerank: plan 35 T2
     # a task may be granted recall (read), never note or remember; the native profile is unchanged
     assert [fn.__name__ for fn in lucy_mcp.task_tools(("recall",), "r1")] == ["recall", "request_tool"]
     for name in ("note", "remember", "mind"):
@@ -41,7 +41,7 @@ def test_mcp_memory_tools_registered_and_allowed():
 def test_recall_tool_fenced_masked_with_notice(monkeypatch):
     seen = {}
 
-    def fake(query, kinds=None, k=10, since=None, agent=None, expand=0):
+    def fake(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False):
         seen.update(query=query, kinds=kinds, k=k, agent=agent)
         lucy_recall._state.notice = lucy_recall.NOTICE
         return [{"id": "c1", "kind": "manual", "ref": "man:lsof", "title": "lsof(8)", "score": 1.0, "why": "both",
@@ -209,3 +209,15 @@ def test_memory_paths_without_numpy(monkeypatch):
     facts = {"request": "where is the backup disk", "conversation": []}
     lazy_optimize.lookup(facts, baseline.Trace())   # never raises
 
+
+
+def test_recall_tool_rerank_for_voices_only(monkeypatch):
+    """plan 35 T2: Lucy and Luke may ask for rerank; a task (no pane) never reranks, whatever it passes."""
+    seen = []
+    monkeypatch.setattr(lucy_recall, "recall", lambda *a, rerank=False, **k: seen.append(rerank) or [])
+    monkeypatch.setenv("LUCY_PANE", "C")
+    lucy_mcp.recall("ports", rerank=True)
+    lucy_mcp.recall("ports")
+    monkeypatch.delenv("LUCY_PANE")
+    lucy_mcp.recall("ports", rerank=True)
+    assert seen == [True, False, False]

@@ -1071,11 +1071,12 @@ def _voice_statements(text, voice):
     return out
 
 
-def recall(query: str, kinds: str = "", k: int = 8) -> str:
+def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False) -> str:
     """Find what LucyTop knows, by meaning and by keywords: manuals, apps, settings, files, LucyTop's docs, tools and
     recipes, memories. kinds: comma-separated kinds to keep (e.g. "manual,memory"; empty: all); k: 1-100 hits. One
     block per hit: "[why] title — ref" and its text, quoted. Says so when only keywords were used (the librarian is not
-    running). Read-only."""
+    running). rerank: re-score the best hits by meaning (their stored vectors; Lucy and Luke only, ignored for a task).
+    Read-only."""
     import lucytop.knowledge.recall as lucy_recall
     q = query.strip() if isinstance(query, str) else ""
     if not q:
@@ -1086,9 +1087,10 @@ def recall(query: str, kinds: str = "", k: int = 8) -> str:
     if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= lucy_recall.k_max():
         return f"Error: k must be 1-{lucy_recall.k_max()}"
     voice = _voice()
+    rerank = rerank is True and voice is not None   # tasks and routing never rerank (plan 35 T2)
 
     def work():
-        hits = lucy_recall.recall(q, names or None, k, agent=voice)
+        hits = lucy_recall.recall(q, names or None, k, agent=voice, rerank=rerank)
         return hits, lucy_recall.notice()   # the notice is per thread: read it where recall ran
     try:
         done, got = _bounded(work, READ_WAIT)

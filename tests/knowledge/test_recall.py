@@ -176,3 +176,69 @@ def test_recall_bounded_wait(lib, settings):
     assert took < 0.3+0.2+0.25, took
     assert [h["why"] for h in hits] == ["keywords"]
     assert lucy_recall.notice().startswith("keyword search only")
+
+
+# ---- plan 35 T2 (K-b): rerank on the hits' stored vectors ----------------------------------------------------------
+
+def _rerank_library(lib, emb):
+    put(lib, emb, "m:kw", "disk full printer paper toner printer paper toner")   # keywords and a little meaning
+    put(lib, emb, "m:mean", "storage low space volume")                           # meaning only: the closest
+    put(lib, emb, "m:lp", "printer paper toner")                                  # neither
+    return engine_for(lib, emb)
+
+
+def test_rerank_reorders_by_meaning(lib, settings):
+    settings(knowledge__rerank__weight=0.5, knowledge__rerank__top=30)
+    emb = ConceptEmbedder()
+    eng = _rerank_library(lib, emb)
+    plain = lucy_recall.search(lib, "disk full", emb, eng, k=3)
+    assert plain[0]["id"] == "m:kw"                      # found both ways: fusion puts it first
+    ranked = lucy_recall.search(lib, "disk full", emb, eng, k=3, rerank=True)
+    assert ranked[0]["id"] == "m:mean"                   # the cosine of the stored vectors lifts the closest meaning
+    assert [h["score"] for h in ranked] == sorted((h["score"] for h in ranked), reverse=True)
+    assert all("skipped" not in h["why"] for h in ranked)
+    assert {h["id"] for h in ranked} == {h["id"] for h in plain}
+
+
+def test_rerank_bounded_keeps_order(lib, settings, monkeypatch):
+    settings(knowledge__rerank__weight=0.5, knowledge__recall_wait=0.3)
+    emb = ConceptEmbedder()
+    eng = _rerank_library(lib, emb)
+    plain = lucy_recall.search(lib, "disk full", emb, eng, k=3)
+    clock = iter(range(0, 10**6, 10))   # every reading is 10 s later: the deadline has passed by the first check
+    monkeypatch.setattr(lucy_recall, "_clock", lambda: float(next(clock)))
+    late = lucy_recall.search(lib, "disk full", emb, eng, k=3, rerank=True)
+    assert [h["id"] for h in late] == [h["id"] for h in plain]                  # the order is kept
+    assert [h["score"] for h in late] == [h["score"] for h in plain]
+    assert all(h["why"] == p["why"]+"+rerank skipped" for h, p in zip(late, plain))
+    keywords = lucy_recall.search(lib, "disk full", None, None, k=3, rerank=True)   # no vectors here: skipped, said so
+    assert keywords and all(h["why"].endswith("+rerank skipped") for h in keywords)
+
+
+def test_rerank_uses_stored_vectors_within_wait(lib, settings):
+    settings(knowledge__rerank__weight=0.5)
+    emb = ConceptEmbedder()
+    eng = _rerank_library(lib, emb)
+    read = []
+    real = eng.vector
+    eng.vector = lambda id: read.append(id) or real(id)
+    emb.calls.clear()
+    server = serve(lucy_library.path(), emb, eng)
+    try:
+        began = time.monotonic()
+        hits = lucy_recall.recall("disk full", k=3, rerank=True)
+        took = time.monotonic()-began
+    finally:
+        server.stop()
+    assert lucy_recall.notice() == ""
+    assert hits[0]["id"] == "m:mean" and all("skipped" not in h["why"] for h in hits)
+    assert emb.calls == [["disk full"]]          # only the query was embedded: no hit is re-embedded
+    assert read and all(i in eng.ids() for i in read)   # the hits' stored rows were read from the engine
+    assert took < 5   # within the librarian's answer (recall_wait bounds the caller; a hung rerank would fall back)
+
+
+def test_rerank_request_flag():
+    assert lucy_recall.request("disk")["rerank"] is False
+    assert lucy_recall.request("disk", rerank=True)["rerank"] is True
+    with pytest.raises(ValueError):
+        lucy_recall.request("disk", rerank="yes")

@@ -10,7 +10,7 @@ import time
 import urllib.parse
 
 import lucytop.core.config as lucy_config
-from lucytop.llm.adapters import Adapter
+from lucytop.llm.adapters import Adapter, tokens
 
 NEEDS_AUTH = "needs auth — not supported"
 BASE_CAPS = frozenset({"notools", "json", "stream"})
@@ -139,6 +139,13 @@ class Ollama(HTTPAdapter):
             raise ValueError("not an Ollama chat answer")
         return text
 
+    def usage(self, body):
+        try:
+            doc = json.loads(body)
+            return tokens(doc.get("prompt_eval_count"), doc.get("eval_count"))
+        except (ValueError, AttributeError):
+            return None
+
 
 class OpenAICompatible(HTTPAdapter):
     MODELS, CHAT = "/models", "/chat/completions"
@@ -161,3 +168,14 @@ class OpenAICompatible(HTTPAdapter):
         if not isinstance(text, str):
             raise ValueError("not a chat completion")
         return text
+
+    def usage(self, body):
+        try:
+            use = json.loads(body).get("usage")
+            if not isinstance(use, dict):
+                return None
+            more = use.get("prompt_tokens_details")
+            return tokens(use.get("prompt_tokens"), use.get("completion_tokens"),
+                          more.get("cached_tokens") if isinstance(more, dict) else None)
+        except (ValueError, AttributeError):
+            return None

@@ -33,6 +33,8 @@ import lucytop.plane.store as lucy_store
 STATES = ("queued", "running", "waiting", "done", "failed", "cancelled", "skipped")
 OPEN = ("queued", "running", "waiting")
 TRIGGERS = ("event", "demand", "after", "every")
+COALESCE = {"log_summary": "tasks.log_summary.min_interval_seconds"}   # event tasks whose runs are spaced (design 37 R1)
+HELD_MAX = 200   # most event ids held for one task (the oldest are dropped; the newest batches are the ones that matter)
 DESTINATIONS = ("result", "draft")
 PRIORITIES = ("high", "normal", "low")   # who goes first among waiting runs (after a demand run); default normal
 SCHEMAS = lucy_config.ROOT/"config"/"data"/"schemas"/"tasks"
@@ -201,7 +203,8 @@ def _parse(text):
 
 AFTER = {"optimize": "lucytop.lazy.optimize:accept", "optimize_sage": "lucytop.lazy.optimize:accept",
          "memory_propose": "lucytop.knowledge.memory:accept", "memory_coalesce": "lucytop.knowledge.dream:accept",
-         "memory_fragment": "lucytop.knowledge.dream:accept_fragment"}
+         "memory_fragment": "lucytop.knowledge.dream:accept_fragment",
+         "mind_reflect": "lucytop.knowledge.reflect:accept", "mind_label": "lucytop.knowledge.reflect:accept_label"}
 
 
 def _after(name):
@@ -331,6 +334,8 @@ class Runner:
         self.cursor = 0        # the newest event id step() was given
         self.reported = None
         self.parent = os.getppid()
+        self.held = {}         # task name -> ids of the events held back by its min interval (oldest first)
+        self.seen = {}         # task name -> digest of the newest event payload it was given (an unchanged one is dropped)
 
     def patterns(self, defs=None):
         defs = definitions() if defs is None else defs
@@ -368,13 +373,44 @@ class Runner:
                 if d["trigger"].get("after") == r["name"]:
                     queue(db, name, f"after:{r['name']}", now)
 
+    def _due(self, db, name, now):
+        """True when the task's coalescing interval (COALESCE) is over since its newest run was created (0: always)."""
+        key = COALESCE.get(name)
+        every = float(lucy_config.get(key, 0)) if key else 0
+        if every <= 0:
+            return True
+        last = db.execute("SELECT MAX(created) FROM tasks WHERE name=?", (name,)).fetchone()[0]
+        return last is None or now-last >= every
+
+    def _trigger(self, db, name, e, now):
+        """One triggering event: queued now, or held while the task's interval runs; an event whose payload equals the
+        previous one's changed nothing and is dropped (only tasks in COALESCE)."""
+        if name not in COALESCE:
+            queue(db, name, f"event:{e['topic']}", now, event=e.get("id"))
+            return
+        digest = json.dumps(e.get("payload"), sort_keys=True, default=str)
+        if self.seen.get(name) == digest:
+            return
+        self.seen[name] = digest
+        held = self.held.setdefault(name, [])
+        if held or not self._due(db, name, now):
+            held.append(e.get("id"))
+            del held[:-HELD_MAX]
+            return
+        queue(db, name, f"event:{e['topic']}", now, event=e.get("id"))
+
     def step(self, db, events=(), now=None):
         now = self.clock() if now is None else now
         defs = definitions()
         for e in events:
             for name, d in defs.items():
                 if "event" in d["trigger"] and fnmatch.fnmatchcase(e.get("topic", ""), d["trigger"]["event"]):
-                    queue(db, name, f"event:{e['topic']}", now, event=e.get("id"))
+                    self._trigger(db, name, e, now)
+        for name in [n for n in self.held if self.held[n]]:   # held batches run once their task's interval is over
+            if name in defs and self._due(db, name, now):
+                ids, self.held[name] = self.held[name], []
+                for i in ids:
+                    queue(db, name, "event:held", now, event=i)
         for name, d in defs.items():
             every = d["trigger"].get("every")
             if every and not db.execute("SELECT 1 FROM tasks WHERE name=? AND created>?", (name, now-every)).fetchone():

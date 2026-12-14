@@ -323,10 +323,13 @@ def test_mind_tunables_in_schema_and_readme():
     import lucytop.core.config as lucy_config
     schema = lucy_config.schema()
     readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key, value in lucy_config.get("mind").items():
+    for key, value in lucy_config.leaves(lucy_config.get("mind")):
         entry = schema[f"lucytop.yaml:mind.{key}"]
         assert lucy_config.validate_value(entry, value) == value
-        assert f"`mind.{key}`" in readme, key
+        if "." in key:   # per-space thresholds (plan 35 K-c): `mind.thresholds.<space>.*` and the leaf's own name
+            assert f"`mind.{key.split('.')[0]}." in readme and f"`{key.rsplit('.', 1)[-1]}`" in readme, key
+        else:
+            assert f"`mind.{key}`" in readme, key
 
 
 def test_loop_survives_a_failing_tick(monkeypatch, settings):
@@ -528,3 +531,95 @@ def test_mind_view_written(mind, state):
     text = path.read_text()
     assert path.name == "mind.md" and "## lucy" in text and "## luke" in text and "```mermaid" in text
     assert (path.stat().st_mode & 0o777) == 0o600
+
+
+# Plan 35 T4: anticipation and semantic jumps (design 26 §4.7, design 33 §F.5) ------------------------------------------
+
+def _concepts(m, names, links=()):
+    with m.db:
+        for name in names:
+            m.node(f"concept:{name}", "concept", name)
+        for a, b in links:
+            m.edge(f"concept:{a}", f"concept:{b}", "co_occurs", "mind", created_by="mind")
+
+
+def _activation(m, voice):
+    return {n: a for n, a in m.db.execute("SELECT node, a FROM activation WHERE voice=?", (voice,))}
+
+
+def test_anticipated_tier_capped_and_used_rate(state, settings):
+    settings(mind__anticipate=3, mind__anticipate_hits=2)
+    hits = {f"c{i}": [(f"doc:{i}:{j}", 0.9-0.1*j) for j in range(3)] for i in range(6)}
+    m = lucy_mind.Mind(state=state, similar=lambda text, k: hits.get(text, [])[:k])
+    try:
+        _concepts(m, [f"c{i}" for i in range(6)], [("c0", f"c{i}") for i in range(1, 6)])
+        m.inject("lucy", ["concept:c0"])
+        before = m.db.execute("SELECT * FROM activation ORDER BY voice, node").fetchall()
+        got = m.anticipate("lucy")
+        assert m.db.execute("SELECT * FROM activation ORDER BY voice, node").fetchall() == before   # a prediction only
+        assert got[0] == "doc:0:0" and 0 < len(got) <= 3 and all(r.startswith("doc:") for r in got)
+        rows = m.db.execute("SELECT voice, ref, score, used FROM anticipated").fetchall()
+        assert sorted(r[1] for r in rows) == sorted(got) and all(r[0] == "lucy" and 0 <= r[2] <= 1 and r[3] == 0 for r in rows)
+        assert m.anticipation_rate("lucy") == 0.0 and m.anticipation_rate("luke") is None
+        assert m.mark_used("lucy", [got[0], "doc:never"]) == 1
+        assert m.mark_used("lucy", [got[0]]) == 0          # a used item counts once
+        assert m.anticipation_rate("lucy") == pytest.approx(1/len(got)) and m.anticipation_rate() == pytest.approx(1/len(got))
+        for _ in range(4):                                  # predictions replace the open tier, never grow it past the cap
+            m.anticipate("lucy")
+        assert m.db.execute("SELECT COUNT(*) FROM anticipated WHERE voice='lucy'").fetchone()[0] <= 3
+        with pytest.raises(ValueError):
+            m.anticipate("nobody")
+    finally:
+        m.close()
+    plain = lucy_mind.Mind(state=state)                     # keyword only (no engine): the predicted nodes themselves
+    try:
+        plain.inject("luke", ["concept:c0"])
+        assert plain.anticipate("luke")[0] == "concept:c0"
+    finally:
+        plain.close()
+
+
+def test_jump_reaches_unlinked_similar_node(state, settings):
+    near = {"seed": [("concept:far", 0.9), ("concept:linked", 0.95), ("concept:low", 0.3), ("concept:nowhere", 0.99),
+                     ("concept:seed", 1.0)]}
+    calls = []
+    m = lucy_mind.Mind(state=state, similar=lambda text, k: calls.append((text, k)) or near.get(text, [])[:k])
+    try:
+        _concepts(m, ["seed", "far", "linked", "low"], [("seed", "linked")])
+        m.inject("lucy", ["concept:seed"])
+        m.tick()
+        act = _activation(m, "lucy")
+        assert act.get("concept:far", 0) > 0                         # reached with no recorded link
+        assert "concept:low" not in act and "concept:nowhere" not in act   # under mind.thresholds.fast.jump_similar; no node
+        assert set(m.jumps["lucy"]) == {"concept:far"} and not m.jumps["luke"]   # a linked node is spread to, never jumped
+        assert all(k <= 5 for _, k in calls) and len(calls) <= lucy_mind.setting("jump_nodes")
+        assert not _activation(m, "luke")                            # no input, no jump
+        calls.clear()
+        m.tick()                                                     # no new input: no jump (and no embedding)
+        assert not calls
+        settings(mind__jump_nodes=0)
+        m.inject("luke", ["concept:seed"])
+        m.tick()
+        assert not calls and "concept:far" not in _activation(m, "luke")
+    finally:
+        m.close()
+
+
+def test_used_jump_becomes_similar_edge(state):
+    m = lucy_mind.Mind(state=state, similar=lambda text, k: [("concept:far", 0.9)] if text == "seed" else [])
+    try:
+        _concepts(m, ["seed", "far"])
+        m.inject("lucy", ["concept:seed"])
+        m.tick()
+        assert not open_edges(m, "similar")
+        m.mark_used("lucy", ["concept:far"])
+        row = m.db.execute("SELECT src, dst, weight, confidence, created_by, status FROM edges WHERE kind='similar'").fetchone()
+        assert row == ("concept:seed", "concept:far", pytest.approx(lucy_mind.setting("eta")), pytest.approx(0.9), "engine",
+                       None)   # Hebbian (starts at eta, its cosine the confidence); soft, never a fact
+        m.inject("lucy", ["concept:seed"])
+        m.tick()                                                     # now linked: spread along the edge, not jumped
+        assert "concept:far" not in m.jumps["lucy"]
+        assert m.ingest({"topic": "mind.jump", "payload": {"src": "concept:seed", "dst": "concept:ghost", "score": 0.99}}) == []
+        assert m.ingest({"topic": "mind.jump", "payload": {"src": "concept:seed", "dst": "concept:far", "score": 0.1}}) == []
+    finally:
+        m.close()

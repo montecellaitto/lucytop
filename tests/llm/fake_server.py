@@ -47,8 +47,10 @@ class FakeServer:
                     if server.hang:
                         server._quit.wait(server.hang)
                     if path == "/api/chat":
-                        return self._send(200, {"model": body["model"], "message": {"role": "assistant", "content": server.reply}, "done": True})
-                    return self._send(200, {"choices": [{"index": 0, "message": {"role": "assistant", "content": server.reply}}]})
+                        return self._send(200, {"model": body["model"], "message": {"role": "assistant", "content": server.reply}, "done": True,
+                                                 "prompt_eval_count": 11, "eval_count": 7})
+                    return self._send(200, {"choices": [{"index": 0, "message": {"role": "assistant", "content": server.reply}}],
+                                      "usage": {"prompt_tokens": 13, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": 4}}})
                 return self._send(404, {"error": "not found"})
 
             def do_GET(self):

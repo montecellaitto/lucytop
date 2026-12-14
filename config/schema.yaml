@@ -166,6 +166,7 @@
 "lucytop.yaml:tasks.result_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days task results are kept (each task's newest always)", "apply": "live"}
 "lucytop.yaml:tasks.tool_result_bytes": {"type": "int", "min": 256, "max": 1048576, "desc": "Most bytes of an approved tool call's result handed back to a task", "apply": "live"}
 "lucytop.yaml:tasks.restart_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds before the collector restarts an exited task runner (doubling)", "apply": "live"}
+"lucytop.yaml:tasks.log_summary.min_interval_seconds": {"type": "int", "min": 0, "max": 86400, "desc": "Least seconds between two log summary runs (held Logs batches run once it is over; 0 = every batch)", "apply": "live"}
 "lucytop.yaml:tasks.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the task runner", "apply": "live"}
 "lucytop.yaml:log_summary.min_interval": {"type": "int", "min": 5, "max": 86400, "desc": "Least seconds between two Logs batches sent to the log summary task", "apply": "live"}
 "lucytop.yaml:log_summary.batch_bytes": {"type": "int", "min": 1024, "max": 49152, "desc": "Largest Logs batch (masked lines, JSON bytes) sent to the log summary task", "apply": "live"}
@@ -269,6 +270,8 @@
 "lucytop.yaml:knowledge.w_importance": {"type": "float", "min": 0, "max": 10, "desc": "Weight of an item's importance in recall's score", "apply": "live"}
 "lucytop.yaml:knowledge.half_life_days.*": {"type": "float", "min": 0.01, "max": 3650, "desc": "Recency half-life in days for this item kind (default: the rest)", "apply": "live"}
 "lucytop.yaml:knowledge.hit_chars": {"type": "int", "min": 80, "max": 10000, "desc": "Characters of a hit's text recall returns", "apply": "live"}
+"lucytop.yaml:knowledge.rerank.top": {"type": "int", "min": 1, "max": 100, "desc": "Hits recall with rerank re-scores at most (the best after fusion)", "apply": "live"}
+"lucytop.yaml:knowledge.rerank.weight": {"type": "float", "min": 0, "max": 1, "desc": "Share of the stored-vector cosine in a reranked hit's score", "apply": "live"}
 "lucytop.yaml:librarian.restart_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds before the collector restarts an exited librarian (doubling)", "apply": "live"}
 "lucytop.yaml:librarian.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the librarian", "apply": "live"}
 "lucytop.yaml:mind.tick_seconds": {"type": "float", "min": 1, "max": 3600, "desc": "Seconds between mind ticks without events", "apply": "live"}
@@ -355,6 +358,13 @@
 "lucytop.yaml:memory.link_discount": {"type": "float", "min": 0, "max": 1, "desc": "A memory reached through a link scores this share of the hit that led to it", "apply": "live"}
 "lucytop.yaml:memory.field_chars": {"type": "int", "min": 10, "max": 10000, "desc": "Longest id, kind or ref of an experience item handed to memory_propose", "apply": "live"}
 "lucytop.yaml:memory.page": {"type": "int", "min": 10, "max": 100000, "desc": "Memories read per page (archiving, listings, Lazy's memories field)", "apply": "live"}
+"lucytop.yaml:memory.repeat_uses": {"type": "int", "min": 1, "max": 1000, "desc": "Uses (reinforcements) after which an unverified memory becomes repeated; maturity never falls", "apply": "live"}
+"lucytop.yaml:memory.established_successes": {"type": "int", "min": 1, "max": 1000, "desc": "Verified successes after which a repeated memory becomes established", "apply": "live"}
+"lucytop.yaml:memory.thresholds.fast.novel_similarity": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which a soft item counts as alike when judging novelty (MiniLM's fast space; wins over the flat memory.novel_similarity, read only as a fallback)", "apply": "live"}
+"lucytop.yaml:memory.thresholds.fast.novel": {"type": "float", "min": 0, "max": 1, "desc": "A novel item is below this cosine to every memory cluster centroid; otherwise it reinforces the nearest memory (MiniLM's fast space; wins over the flat memory.novel, read only as a fallback)", "apply": "live"}
+"lucytop.yaml:memory.thresholds.fast.join": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which a memory joins the nearest cluster (online leader clustering); below it starts one (MiniLM's fast space; wins over the flat memory.join, read only as a fallback)", "apply": "live"}
+"lucytop.yaml:memory.thresholds.fast.merge_similarity": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which cluster members are coalesced while dreaming (MiniLM's fast space; wins over the flat memory.merge_similarity, read only as a fallback)", "apply": "live"}
+"lucytop.yaml:memory.thresholds.fast.fragment_split": {"type": "float", "min": 0, "max": 1, "desc": "Cosine under which a memory's sentence groups are split apart while dreaming (MiniLM's fast space; wins over the flat memory.fragment_split, read only as a fallback)", "apply": "live"}
 "lucytop.yaml:dream.seen_keep": {"type": "int", "min": 10, "max": 100000, "desc": "Newest cluster member sets remembered as already sent to memory_coalesce", "apply": "live"}
 "lucytop.yaml:mind.note_statements": {"type": "int", "min": 0, "max": 1000, "desc": "Formal statements of one note taken into the mind", "apply": "live"}
 "lucytop.yaml:mind.default_conf": {"type": "float", "min": 0, "max": 1, "desc": "Confidence of a voice's statement that gives none", "apply": "live"}
@@ -368,6 +378,30 @@
 "lucytop.yaml:mind.focus_close_scan": {"type": "int", "min": 10, "max": 1000000, "desc": "Focus entries read when closing idle focuses", "apply": "live"}
 "lucytop.yaml:mind.task_scan": {"type": "int", "min": 10, "max": 100000, "desc": "Entries of one task's focus read when it closes", "apply": "live"}
 "lucytop.yaml:mind.hook_busy_ms": {"type": "int", "min": 10, "max": 10000, "desc": "Milliseconds the prompt hook's state.sqlite3 read waits on a lock", "apply": "live"}
+"lucytop.yaml:mind.thresholds.fast.similar": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at least this makes a similar edge (fast space; wins over the flat mind.similar, read only as a fallback)", "apply": "live"}
+"lucytop.yaml:mind.thresholds.fast.jump_similar": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at least this lets activation jump to an unlinked nearest neighbour while spreading (fast space)", "apply": "live"}
+"lucytop.yaml:mind.anticipate": {"type": "int", "min": 0, "max": 100, "desc": "Items in a voice's anticipated tier at most (the engine's hits for what the next turn is predicted to need)", "apply": "live"}
+"lucytop.yaml:mind.anticipate_hits": {"type": "int", "min": 1, "max": 20, "desc": "Engine hits kept per predicted node in the anticipated tier", "apply": "live"}
+"lucytop.yaml:mind.trajectory": {"type": "int", "min": 1, "max": 50, "desc": "A voice's last this many working sets seed anticipation (newest weigh most)", "apply": "live"}
+"lucytop.yaml:mind.jump_nodes": {"type": "int", "min": 0, "max": 50, "desc": "Top active nodes of a voice with new inputs that jump each tick to unlinked alike nodes (0 = no jumps)", "apply": "live"}
+"lucytop.yaml:mind.jump_k": {"type": "int", "min": 1, "max": 5, "desc": "Engine nearest neighbours (at most 5) looked at per jumping node", "apply": "live"}
+"lucytop.yaml:mind.jumps_kept": {"type": "int", "min": 0, "max": 10000, "desc": "Jumps remembered per voice until a turn uses one (then a similar edge); oldest dropped", "apply": "live"}
+"lucytop.yaml:mind.snapshots_per_day": {"type": "int", "min": 0, "max": 1000, "desc": "State-of-mind snapshots written per day at most (0 = none)", "apply": "live"}
+"lucytop.yaml:mind.snapshot_chars": {"type": "int", "min": 200, "max": 100000, "desc": "Longest snapshot memory text (masked first)", "apply": "live"}
+"lucytop.yaml:mind.hypotest_batch": {"type": "int", "min": 0, "max": 1000, "desc": "Open hypotheses one testing step checks against trusted evidence (0 = none)", "apply": "live"}
+"lucytop.yaml:mind.hypotest_scan": {"type": "int", "min": 10, "max": 1000000, "desc": "Statements or change rows one hypothesis check reads at most", "apply": "live"}
+"lucytop.yaml:mind.bridge_max": {"type": "int", "min": 0, "max": 50, "desc": "New idea nodes one bridges() call makes at most (no model)", "apply": "live"}
+"lucytop.yaml:mind.bridge_active": {"type": "float", "min": 0, "max": 1, "desc": "A working-set entrant this active with little history becomes an idea", "apply": "live"}
+"lucytop.yaml:mind.bridge_history": {"type": "int", "min": 0, "max": 1000, "desc": "Most edges a node may have to count as having little history", "apply": "live"}
+"lucytop.yaml:mind.reflect_queue": {"type": "int", "min": 1, "max": 1000, "desc": "Open ideas not yet reflected on that make the mind want a reflection", "apply": "live"}
+"lucytop.yaml:mind.reflect_importance": {"type": "float", "min": 0, "max": 1000, "desc": "Summed activation of open unreflected ideas that makes the mind want a reflection", "apply": "live"}
+"lucytop.yaml:mind.reflect_nodes": {"type": "int", "min": 1, "max": 500, "desc": "Nodes of the working subgraph sent to mind_reflect at most", "apply": "live"}
+"lucytop.yaml:mind.reflect_bytes": {"type": "int", "min": 256, "max": 131072, "desc": "Bytes of the working subgraph sent to mind_reflect at most", "apply": "live"}
+"lucytop.yaml:mind.reflections_per_day": {"type": "int", "min": 0, "max": 1000, "desc": "mind_reflect runs queued per day at most", "apply": "live"}
+"lucytop.yaml:mind.labels_per_day": {"type": "int", "min": 0, "max": 1000, "desc": "mind_label runs queued per day at most", "apply": "live"}
+"lucytop.yaml:mind.label_min": {"type": "int", "min": 1, "max": 1000, "desc": "Memories a group needs before it is named (mind_label)", "apply": "live"}
+"lucytop.yaml:mind.label_rounds": {"type": "int", "min": 1, "max": 50, "desc": "Rounds of label propagation over the memory clusters and links", "apply": "live"}
+"lucytop.yaml:mind.label_members": {"type": "int", "min": 1, "max": 100, "desc": "Member texts sent to mind_label and about edges its concept gets, at most", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_records": {"type": "int", "min": 1, "max": 1000000, "desc": "Records one narrate call reads", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_statements": {"type": "int", "min": 1, "max": 1000000, "desc": "Statements one narrate call returns (it visits at most 4x this many templates)", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_depth": {"type": "int", "min": 1, "max": 64, "desc": "Nesting levels of a JSON path or record walked", "apply": "live"}
@@ -375,6 +409,13 @@
 "lucytop.yaml:thought.grammar.max_text": {"type": "int", "min": 50, "max": 1000000, "desc": "Characters of a statement's sentence", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_roles": {"type": "int", "min": 1, "max": 256, "desc": "Roles one statement carries", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_fields": {"type": "int", "min": 1, "max": 1000, "desc": "Fields of one record narrated", "apply": "live"}
+"lucytop.yaml:norms.window_days": {"type": "int", "min": 1, "max": 90, "desc": "Whole days a norm covers", "apply": "live"}
+"lucytop.yaml:norms.min_samples": {"type": "int", "min": 1, "max": 1000, "desc": "Hourly averages a metric label needs for a norm", "apply": "live"}
+"lucytop.yaml:norms.max_labels": {"type": "int", "min": 1, "max": 1000, "desc": "Labels per part one norm doc names at most", "apply": "live"}
+"lucytop.yaml:norms.max_rows": {"type": "int", "min": 100, "max": 10000000, "desc": "Rows one norm query reads at most", "apply": "live"}
+"lucytop.yaml:norms.chunk_lines": {"type": "int", "min": 1, "max": 1000, "desc": "Lines per chunk of a norm doc", "apply": "live"}
+"lucytop.yaml:norms.fold_batch": {"type": "int", "min": 1, "max": 100000, "desc": "Change-batch chunks one fold archives at most", "apply": "live"}
+"lucytop.yaml:norms.fold_kinds": {"type": "strlist", "max_length": 20, "desc": "Library doc kinds that are change batches, folded into norms", "apply": "live"}
 "lucytop.yaml:chains.max_terms": {"type": "int", "min": 1, "max": 1000, "desc": "Terms in one chain condition", "apply": "live"}
 "lucytop.yaml:chains.max_pattern": {"type": "int", "min": 1, "max": 10000, "desc": "Longest like / matches pattern in a chain condition", "apply": "live"}
 "lucytop.yaml:chains.similar_chars": {"type": "int", "min": 10, "max": 1000000, "desc": "Characters of each side the chain similar operator compares", "apply": "live"}

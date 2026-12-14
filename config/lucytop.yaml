@@ -76,6 +76,8 @@ tasks:                       # the task runner (collector scope tasks, a child t
   tool_result_bytes: 16384   # most bytes of one approved tool call's result handed back to a task (masked first)
   restart_seconds: 5         # the collector restarts an exited task runner after this many seconds, doubling
   restart_max_seconds: 300   # up to this many
+  log_summary:
+    min_interval_seconds: 300   # least seconds between two log_summary runs: batches arriving sooner are held and run once, and an unchanged batch never runs (design 37 R1)
 librarian:                   # the librarian (collector scope librarian, a child the collector of scope all/service supervises when knowledge.enabled)
   restart_seconds: 5         # the collector restarts an exited librarian after this many seconds, doubling
   restart_max_seconds: 300   # up to this many
@@ -312,6 +314,9 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   w_importance: 0.01          # weight of an item's importance (0..1) in recall's score
   half_life_days: {default: 30, episode: 7, memory: 60}   # recency half-life in days per item kind (default for the rest)
   hit_chars: 600              # characters of a hit's text returned by recall
+  rerank:                     # recall(rerank=True), plan 35 T2: Lucy's and Luke's own recall re-scored on the hits' stored vectors (no re-embedding; tasks and routing never ask for it)
+    top: 30                   # hits re-scored at most (the best ones after fusion)
+    weight: 0.5               # share of the cosine in the new score: (1-weight)·fused score (normalised) + weight·cosine
   # plan 29 config sweep: bounds that were constants in code (defaults unchanged)
   request_bytes: 65536        # bytes one recall socket request line may take
   query_chars: 2000           # characters of a recall query kept
@@ -381,6 +386,15 @@ memory:                       # fluid memories (state.sqlite3 memories, memory_l
   link_discount: 0.5          # a memory reached through a link scores this share of the hit that led to it
   field_chars: 200            # longest id, kind or ref of an experience item handed to memory_propose
   page: 500                   # memories read per page (archiving, listings, Lazy's memories field)
+  repeat_uses: 3              # an unverified memory becomes repeated after this many uses (reinforcements; maturity never falls)
+  established_successes: 3    # a repeated memory becomes established after this many verified successes (an action whose effect the collector saw)
+  thresholds:                 # cosine thresholds per embedding space (design 38 §3.3; cosines are never compared across spaces). These win; the flat keys above (novel_similarity, novel, join, merge_similarity, fragment_split) are read only as a fallback, when you changed one of them and not its per-space value
+    fast:                     # MiniLM's space (memories stay in fast for good); same meanings as the flat keys
+      novel_similarity: 0.75
+      novel: 0.72
+      join: 0.80
+      merge_similarity: 0.85
+      fragment_split: 0.6
 dream:                        # dreaming (knowledge/dream.py, design 26 §4.11): memory upkeep in small steps while the owner and the machine are idle, never on a timer
   idle_minutes: 5             # no owner input (LucyTop's tmux clients, the journal's user, lazy and lucy-claude entries) for this many minutes
   cpu_max: 30                 # and system CPU under this percent (the collector's cpu reading, else the load average per core)
@@ -444,6 +458,32 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   focus_close_scan: 5000      # focus entries read when closing idle focuses
   task_scan: 200              # entries of one task's focus read when it closes
   hook_busy_ms: 500           # milliseconds the prompt hook's state.sqlite3 read waits on a lock
+  anticipate: 10              # items in a voice's anticipated tier at most: what the mind predicts the next turn needs (design 26 §4.7)
+  anticipate_hits: 3          # the engine's nearest hits kept per predicted node in the anticipated tier
+  trajectory: 3               # a voice's last this many working sets seed anticipation (with its current inputs; newest weigh most)
+  jump_nodes: 3               # a voice that had inputs jumps from its top this many active nodes each tick (semantic jumps; 0 = none)
+  jump_k: 5                   # the engine's nearest this many (at most 5) looked at per jumping node; a jump needs cosine at least thresholds.fast.jump_similar
+  jumps_kept: 200             # jumps remembered per voice until a turn uses one (it then becomes a similar edge); oldest dropped
+  snapshots_per_day: 20      # state-of-mind snapshots (a voice's working set and focus kept as a memory of form snapshot on a notable event: focus closed, Decision approved, episode error, pin) written per day at most
+  snapshot_chars: 2000        # longest snapshot memory text (masked first); longer ones are cut with …
+  hypotest_batch: 20          # open hypotheses one testing step checks against trusted evidence (read-only checks; a check that would act becomes a Decision)
+  hypotest_scan: 2000         # statements or collector change rows one hypothesis check reads at most
+  bridge_max: 3              # new idea nodes one bridges() call makes at most (bridge ideas, no model; plan 35 T7)
+  bridge_active: 0.8          # a working-set entrant this active with little history becomes an idea
+  bridge_history: 1           # ...when it has at most this many edges (open or closed)
+  reflect_queue: 5            # open ideas not yet reflected on that make the mind want a reflection (task mind_reflect)
+  reflect_importance: 1.5     # ...or their activation summed over the voices reaching this
+  reflect_nodes: 60           # nodes of the working subgraph sent to mind_reflect at most (open ideas first, then the working sets)
+  reflect_bytes: 8192         # bytes of that subgraph at most (node ids, kinds, one-liners and the open edges among them)
+  reflections_per_day: 20     # mind_reflect runs queued per day at most (the task's own daily budget in tasks.yaml also applies)
+  labels_per_day: 10          # mind_label runs queued per day at most (one per new or changed group of memories)
+  label_min: 3                # memories a group needs before it is named
+  label_rounds: 5             # rounds of label propagation over the memory clusters and links
+  label_members: 8            # member texts sent to mind_label, and about edges its concept gets, at most
+  thresholds:                 # cosine thresholds per embedding space (design 38 §3.3). These win; the flat similar above is read only as a fallback, when you changed it and not its per-space value
+    fast:
+      similar: 0.75           # a similar edge at this cosine or more
+      jump_similar: 0.70      # a semantic jump (spreading over the engine's on-the-fly nearest neighbours) at this cosine or more
 thought:                      # statements the voices think (design 32)
   hypotheses:                 # uncertain beliefs (status hypothesis, not yet confirmed; design 32 §16); over a cap the weakest (confidence x decayed strength, oldest first) are retired: out of recall and the mind, kept in history, never deleted; pinned ones and those an open plan, chain or Decision refers to are exempt
     max: 2000                 # open hypotheses kept in all
@@ -465,6 +505,14 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
   margin: 0.04                # a trial candidate must beat the current version by this share on the probes to be promoted (ruling Dec 14)
   rollback_margin: 0.02       # a drop past this share after a promotion rolls it back; below margin on purpose (ruling Dec 14)
   review_threshold: 0.10      # drift in a measure past this share asks the Meta Prompter for a candidate (ruling Dec 14)
+norms:                        # what is normal per job (knowledge/norms.py, plan 35 T6): rolling baselines from the collector's metrics, history and changes, no model; one hard doc norm:<job> (source collector) per job, versioned by its window
+  window_days: 7              # whole days (UTC) a norm covers; a rebuild the same day is the same version
+  min_samples: 3              # hourly averages a metric label needs before it gets a mean, p10 and p90
+  max_labels: 50              # labels per part (metrics, changes) one norm doc names at most, the busiest first
+  max_rows: 200000            # rows one norm query reads at most (metrics hours, change labels, history jobs)
+  chunk_lines: 40             # lines per chunk of a norm doc
+  fold_kinds: [change]        # library doc kinds that are change batches (their meta names the job); folding archives them, never deletes
+  fold_batch: 500             # change-batch chunks one fold call archives at most
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at
