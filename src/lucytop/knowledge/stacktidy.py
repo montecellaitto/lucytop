@@ -59,6 +59,11 @@ class Skipped(Exception):
     """A tidy unit that is not done now (the reason is the message)."""
 
 
+class HandEdited(lucy_stacks.Refused):
+    """The page held an uncommitted hand edit (the owner's $EDITOR): it was committed as the owner's, and the librarian
+    does not write over it (a draft instead, where there is one)."""
+
+
 def _cfg(key, default):
     return lucy_config.get("stacks."+key, default)
 
@@ -117,9 +122,9 @@ def blocked(db) -> str | None:
 
 # Pages ---------------------------------------------------------------------------------------------------------------
 
-def pages(most=None):
+def pages(most=None, stop=None):
     """[(path, Page)] of the active pages (no archive/, no index page), kind by kind in config order, symlinks and dot
-    names never followed, at most stacks.index.max_pages."""
+    names never followed, at most stacks.index.max_pages; stop() (checked between pages) ends the read early: None."""
     most = int(most if most is not None else lucy_config.number("stacks.index.max_pages", 20000))
     root, out = lucy_stacks.folder(), []
     for kind in lucy_stacks.kinds():
@@ -131,6 +136,8 @@ def pages(most=None):
             for name in sorted(files):
                 if not name.endswith(".md") or name.startswith(".") or name == INDEX+".md":
                     continue
+                if stop is not None and stop():
+                    return None
                 rel = Path(here, name).relative_to(root).as_posix()
                 try:
                     out.append((rel, lucy_stacks.read(rel)))
@@ -163,12 +170,29 @@ def _commit_of(rel):
     return got[0].sha if got else None
 
 
+def keep_hand_edit(rel):
+    """Commit an uncommitted hand edit of the page (or a page written by hand and never committed) as the owner's, the
+    way stackgit.revert keeps one, so no librarian write ever loses it. Returns the commit id, or None when the page is
+    clean or missing."""
+    import lucytop.knowledge.stackgit as lucy_stackgit
+    root, parts = lucy_stacks._confined(rel)
+    if not os.path.lexists(root.joinpath(*parts)) or not lucy_stackgit.available():
+        return None
+    path = "/".join(parts)
+    with lucy_stacks.locked(root), lucy_stackgit.locked(root):
+        lucy_stackgit._ensure(root)
+        return lucy_stackgit._commit(root, [path], lucy_stacks.OWNER, f"keep the hand edit to {path[:-3]} before a librarian write")
+
+
 def write(db, rel, body, meta, why, *, base=None, now=None):
-    """One librarian write: the hourly budget (refunded when the write fails), stacks.write (masked, committed), then
+    """One librarian write: a hand edit on disk is first committed as the owner's and then never written over
+    (HandEdited); the hourly budget (refunded when the write fails), stacks.write (masked, committed), then
     the journal line and the bus act (stack.write, spoken as the Librarian) with the commit before and after, so one
     owner key puts it back (revert). Returns the new commit id."""
     import lucytop.knowledge.grammar as lucy_grammar
     now = time.time() if now is None else now
+    if keep_hand_edit(rel):
+        raise HandEdited(f"{rel}: the owner's hand edit was kept (committed); the librarian does not write over it")
     if not lucy_stacks.spend(now, db):
         raise Skipped(f"too many Stacks writes this hour (stacks.writes_per_hour {lucy_stacks.writes_limit()})")
     try:
@@ -212,8 +236,10 @@ def index(db, stop, now=None):
     changed; stop() between kinds. A result line, or None."""
     if not _cfg("tidy.index_pages", True) or blocked(db):
         return None
-    by_kind = {}
-    for rel, page in pages():
+    by_kind, got = {}, pages(stop=stop)
+    if got is None:
+        return None
+    for rel, page in got:
         by_kind.setdefault(rel.split("/")[0], []).append((rel, page))
     done = []
     for kind in lucy_stacks.kinds():
@@ -351,8 +377,9 @@ def note_attention(db, voice, placed, now=None):
         if len(got) > KEEP_PAGES:
             got = dict(sorted(got.items(), key=lambda kv: max(e[0] for e in kv[1]) if kv[1] else 0)[-KEEP_PAGES:])
         lucy_memory._set_meta(db, ATTENTION, got)   # inside the journal writer's batch transaction
-    except Exception:
-        pass
+    except Exception as exc:   # never fails the journal's batch; said once in the log
+        import logging
+        logging.getLogger(__name__).warning("Stacks attention not recorded: %s: %s", type(exc).__name__, exc)
 
 
 CAPS_WINDOW_DAYS = 365   # the attention record keeps a year at most, whatever stacks.gist.window_days says
@@ -414,7 +441,12 @@ def gist(db, stop, now=None):
         local = not lucy_stacks.cloud_ok(rel)
         sources = [f"doc:stacks/{rel}", f"stack:{rel}"]
         record = {"sha": page.sha, "at": now}
-        if lucy_memory.auto_verdict(db, text, None, now) == "small":
+        small = lucy_memory.auto_verdict(db, text, None, now) == "small"
+        if local and not small:   # a Decision's text can be rendered to a voice: a local page's gist is small or none
+            gists[rel] = {**record, "skipped": "local"}
+            _set(db, GISTS, gists)
+            continue
+        if small:
             try:
                 record["memory"] = lucy_memory.auto_write(db, text, "small", sources=sources, now=now, local_only=local)
             except ValueError:
@@ -561,6 +593,13 @@ def accept(db, run, body, got):
         return None
     try:
         body["applied"] = write(db, rel, new+"\n", {}, why, base=page.sha)
+    except HandEdited as exc:   # the hand edit is the owner's now: the revision is a draft against it, never over it
+        if meta.get("local"):
+            return str(exc)
+        try:
+            body["drafted"] = _draft(lucy_stacks.ref(rel), new+"\n", why, run=run.get("id"))
+        except ValueError as err:
+            return str(err)
     except (Skipped, lucy_stacks.Refused) as exc:
         return str(exc)
     return None

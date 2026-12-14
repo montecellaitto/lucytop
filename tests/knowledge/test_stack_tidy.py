@@ -45,7 +45,8 @@ def librarian_commits(rel):
 
 def attend(db, rel, days, now):
     for i in range(days):
-        tidy.note_attention(db, "lucy", [{"ref": rel}], now=now-i*DAY)
+        with db:   # note_attention writes inside its caller's transaction (the journal writer's batch)
+            tidy.note_attention(db, "lucy", [{"ref": rel}], now=now-i*DAY)
 
 
 def run_for(rel, sha, local=False):
@@ -90,7 +91,21 @@ def _concept(db):
     return rel, None
 
 
-@pytest.mark.parametrize("make", [_index, _cohere, _concept], ids=["index", "cohere", "concept"])
+def _hand_edit_kept(db):
+    """The owner edits the index page in $EDITOR, uncommitted; the next dream keeps the edit (committed as the owner's)
+    and writes nothing over it."""
+    rel, _ = _index(db)
+    path = stacks.folder()/rel
+    edited = path.read_text()+"\nMy own note on these projects.\n"
+    path.write_text(edited)
+    page("projects/c.md", "A third project page.")
+    assert dream.Dreamer(stacks_vectors=dict)._stacks_index(db) is None
+    assert path.read_text() == edited and stackgit.log(rel, 1)[0].author == "owner" and not stackgit.diff(
+        stackgit.log(rel, 1)[0].sha, rel)
+    return rel, None
+
+
+@pytest.mark.parametrize("make", [_index, _cohere, _concept, _hand_edit_kept], ids=["index", "cohere", "concept", "hand_edit"])
 def test_tidy_steps_commit_as_librarian_and_revertable(db, make):
     rel, old = make(db)
     assert len(librarian_commits(rel)) == 1 and stacks.read(rel).meta["updated"]["by"] == "librarian"
@@ -163,7 +178,7 @@ def _shrink(db, settings):
 def _fixed(db, settings):
     old = page("projects/f.md", BODY+"\n\n```fixed\nThe beta ships only with the owner's go.\n```", author="owner")
     body = {"body": BODY+"\n\n```fixed\nThe beta ships whenever.\n```", "summary": "x"}
-    assert "fixed" in tidy.accept(db, run_for("projects/f.md", old.sha), body, None)   # dropped, not even a draft
+    assert tidy.accept(db, run_for("projects/f.md", old.sha), body, None) is not None and "drafted" not in body
     assert stacks.read("projects/f.md").sha == old.sha
     return []
 
@@ -197,11 +212,18 @@ def _gist(db, settings):
     page("ideas/x.md", "An idea used three times on one day.")
     noon = time.mktime(time.localtime(now)[:3]+(12, 0, 0, 0, 0, -1))
     for h in range(3):                                                  # 3 episodes, 1 day: under stacks.gist.min_days
-        tidy.note_attention(db, "lucy", [{"ref": "ideas/x.md"}], now=noon+h*3600)
+        with db:
+            tidy.note_attention(db, "lucy", [{"ref": "ideas/x.md"}], now=noon+h*3600)
     attend(db, "projects/a.md", 2, now)
     assert tidy.gist(db, never, now=now) is None                        # below the threshold: no gist
     attend(db, "projects/a.md", 3, now)
-    attend(db, "people/sam.md", 3, now)
+    import lucytop.knowledge.librarian as lucy_librarian
+    import lucytop.plane.journal as lucy_journal
+    lib = object.__new__(lucy_librarian.Librarian)   # the librarian's own wiring: a turn's placed pages, recorded off-thread
+    for i in range(3):
+        lib.clock = lambda i=i: now-i*DAY
+        lib._attended("lucy", [{"ref": "people/sam.md", "title": "Sam"}])
+    assert lucy_journal.flush(5) == 0
     assert tidy.gist(db, never, now=now)
     rows = memory.listing(db)
     assert len(rows) == 2 and all(r["hints"].get("auto") == "small" and any(s.startswith("stack:") for s in r["sources"])
@@ -210,9 +232,23 @@ def _gist(db, settings):
     assert tidy.gist(db, never, now=now) is None                        # its gist is of this version
     page("projects/a.md", BODY+" The soak runs seven days with a daily audit and a token report."*4)
     settings(**{"stacks.gist.max_chars": 400})
+    page("people/kim.md", "Kim, a long local page. "+"Kim likes detailed weekly notes on the beta. "*8)
+    attend(db, "people/kim.md", 3, now)                                 # too long for the auto gate, local: no gist
     assert tidy.gist(db, never, now=now)                                # a page change made it stale
     assert db.execute("SELECT COUNT(*) FROM actions WHERE kind='memory'").fetchone()[0] == 1   # too long: a Decision
+    assert not any("kim" in str(r["sources"]) for r in memory.listing(db))  # never a Decision carrying local text
     return []
+
+
+def _hand_edit_draft(db, settings):
+    page("projects/a.md")
+    path = stacks.folder()/"projects"/"a.md"
+    edited = path.read_text()+"\nThe owner's own line.\n"
+    path.write_text(edited)
+    body = {"body": BODY+"\nMore from the model.", "summary": "more"}
+    assert tidy.accept(db, run_for("projects/a.md", stacks.read("projects/a.md").sha), body, None) is None
+    assert body["drafted"] and path.read_text() == edited and stackgit.log("projects/a.md", 1)[0].author == "owner"
+    return ["cohere:"]
 
 
 def _set(db, settings):
@@ -228,7 +264,8 @@ def _set(db, settings):
 
 CASES = {"duplicates": _duplicates, "owner_page": _owner_page, "shrink": _shrink, "fixed_bytes": _fixed,
          "cohere_queued": _cohere_queue, "nothing_new": lambda db, s: _cohere_queue(db, s, related=False),
-         "people_no_local_model": lambda db, s: _cohere_queue(db, s, people=True), "gist": _gist, "set": _set}
+         "people_no_local_model": lambda db, s: _cohere_queue(db, s, people=True), "gist": _gist, "set": _set,
+         "hand_edit": _hand_edit_draft}
 
 
 @pytest.mark.parametrize("case", sorted(CASES))
