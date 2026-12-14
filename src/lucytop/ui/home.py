@@ -6,13 +6,11 @@ process tables), or opens the unchanged Logs (system_log) and Connections views;
 `p` pins a zoom so a refresh (F6, the grid) or a click elsewhere keeps it.
 
 Never freeze: tick() and key() do no I/O. The store is read on the pool (StoreSamples, and the Logs tile's read
-below); tiles show the last reading and its age, and nothing in a tile ever runs a command."""
+below, from the journal); tiles show the last reading and its age, and nothing in a tile ever runs a command."""
 import curses
-import json
 import math
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 
 import lucytop.core.config as lucy_config
 import lucytop.core.keys as keys
@@ -94,7 +92,7 @@ def tile_lines(name, samples, w, h, logs=None, specs=None):
         out = [fit(logs["overview"], w)] if logs.get("overview") else []
         lines = logs.get("lines") or []
         out += [fit(t, w) for t in lines[-max(0, h-len(out)):]] if h > len(out) else []
-        return (out or [fit(logs.get("status") or "No log lines yet (F7 streams them)", w)])[:h]
+        return (out or [fit(logs.get("status") or "No journal entries yet", w)])[:h]
     panels = spec["panels"]
     share = [h//len(panels)+(1 if i < h % len(panels) else 0) for i in range(len(panels))]
     out = []
@@ -143,23 +141,13 @@ def zoom_lines(name, samples, w, specs=None):
 
 
 def read_logs():
-    """The Logs tile's store read (on the pool): the newest logs.batch lines and log_summary's newest overview."""
-    import lucytop.plane.store as lucy_store
-    import lucytop.plane.tasks as lucy_tasks
-    from lucytop.lucy.log_summary import overview_text
-    db = lucy_store.open_db(create=False)
-    with closing(db):
-        got = db.execute("SELECT at, payload FROM events WHERE topic='logs.batch' ORDER BY id DESC LIMIT 4").fetchall()
-        lines, at = [], None
-        for when, payload in reversed(got):
-            at = when
-            try:
-                lines += [str(r.get("text", "")) for r in json.loads(payload).get("lines", []) if isinstance(r, dict)]
-            except (ValueError, AttributeError):
-                continue
-        result = lucy_tasks.result(db, "log_summary")
-    body = result["body"] if result and isinstance(result.get("body"), dict) else {}
-    return {"lines": lines[-LOG_LINES:], "at": at, "overview": overview_text(body.get("overview")) if body else ""}
+    """The Logs tile's store read (on the pool): the newest entries of the plan 19 journal, which the collector, Lazy,
+    Lucy, tasks and the dashboard write whether or not a Logs view is open. Errors and findings are not filtered out."""
+    import lucytop.plane.journal as lucy_journal
+    items = lucy_journal.timeline(0, limit=LOG_LINES)
+    lines = [f"{time.strftime('%H:%M', time.localtime(i['at']))} {i['source']} {' '.join(str(i['text'] or '').split())}"
+             for i in items]
+    return {"lines": lines, "at": items[-1]["at"] if items else None, "overview": ""}
 
 
 class Home:
@@ -297,12 +285,13 @@ class Home:
             head = f" ▾ {spec['title']} · {age_text(tile_age(spec, self.samples, self.logs))}{'  📌 pinned' if self.pinned else ''}"
             hint = self.message or "Esc back  p pin  ↑↓ scroll  / find  F1 help"
         else:
-            head, hint = f" Home  {state}", self.message or "Enter zoom  arrows move  / find  F1 help"
+            head, hint = f" Home  {state}", self.message or keys.notice() or "Enter zoom  arrows move  / find  F1 help"
         head, hint = overview.fit_header(head, hint, w+1, back=False)
         out = [(head.ljust(max(0, w-len(hint)))+hint, "head")]
         body = h-1
         if self.help:
-            out += [(fit("  "+t, w), "norm") for t in lucy_help.lines("home", w-2)]
+            notice = keys.notice()
+            out += [(fit("  "+t, w), "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("home", w-2)]
         elif self.zoomed:
             lines = zoom_lines(self.zoomed, self.samples, w-2, self.specs) if not _spec(self.zoomed, self.specs)["source"] else []
             self.offset = max(0, min(self.offset, len(lines)-body))

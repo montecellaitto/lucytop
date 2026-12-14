@@ -178,6 +178,37 @@ def test_view_loop_draws_and_keys():
     assert any("Running" in t for t in screen.text)
 
 
+def test_destructive_question_comes_from_the_section_without_acting():
+    """The ⚠ repeats the section's exact item text (Decisions: id, kind, title, risk, h:<hash>), asked before act."""
+    c, secs = make(["d1", "d2"])
+    settle(c)
+    asked = []
+    exact = "⚠ Reject #7 draft “prompt lazy_answer” · safe · h:3f2a91?"
+    secs[0].question = lambda verb, key: asked.append((verb, key)) or exact
+    c.key("x")
+    assert asked == [("reject", "d1")] and secs[0].acted == []
+    assert c.confirm.text == exact and console.text(c, 24, 90)[-1].startswith(exact)
+    c.key("y")
+    assert secs[0].acted == [("reject", "d1")]
+    c.key("o")   # not destructive: no question asked, act runs at once
+    assert asked == [("reject", "d1")] and secs[0].acted[-1] == ("toggle", "d1")
+    del secs[0].question   # a section without the hook: the generic text
+    c.key("a")
+    assert c.confirm.text == "⚠ approve: Decisions · d1?" and secs[0].acted[-1] == ("toggle", "d1")
+    c.key("n")
+    secs[0].question = lambda verb, key: 1/0   # a failing hook never acts and falls back to the generic text
+    c.key("x")
+    assert c.confirm.text == "⚠ reject: Decisions · d1?" and secs[0].acted[-1] == ("toggle", "d1")
+
+
+def test_key_notice_shown(monkeypatch):
+    c, _ = make(["d1"])
+    monkeypatch.setattr(keys, "notice", lambda: "ui.keys is malformed: built-in keys in use")
+    assert "built-in keys in use" in console.text(c, 24, 120)[0]
+    c.key(curses.KEY_F1)
+    assert any("built-in keys in use" in line for line in console.text(c, 24, 120)[1:4])
+
+
 @pytest.mark.parametrize("size", sorted(SIZES))
 def test_console_golden_sizes(size):
     c, _ = make(["d1", "d2", "d3"])

@@ -1,7 +1,7 @@
 """Lucy Control's sections (design 28 §2.2), one module each, shown by the console (ui/console.py).
 
-A section module either is the section (module-level name, index, load, lines, rows, act, doc) or exposes one as
-SECTION. REGISTRY is discovered from this package's modules, never listed by hand: discover() imports each module
+A section module either is the section (module-level name, index, load, lines, rows, act, doc, optionally question)
+or exposes one as SECTION. REGISTRY is discovered from this package's modules, never listed by hand: discover() imports each module
 (names starting with _ are helpers), keeps one section per index 0-8 and reports what it could not use."""
 import importlib
 import pkgutil
@@ -31,6 +31,26 @@ class Section(Protocol):
 
     def doc(self, key) -> Path:
         """The file the leaf pane shows for row key."""
+
+    def question(self, verb: str, key) -> str:
+        """The ⚠ y/n text for verb on row key, asked before act runs; it never acts. Decisions repeats the exact item
+        (id, kind, title, risk, h:<hash>). Optional: without it the console asks default_question()."""
+        return default_question(self, verb, key)
+
+
+def default_question(section, verb, key):
+    """The generic ⚠ text: the verb's meaning, the section and the row key."""
+    from lucytop.core.keys import VERBS
+    return f"⚠ {VERBS.get(verb, verb)}: {section.name}" + (f" · {key}" if key is not None else "") + "?"
+
+
+def question(section, verb, key):
+    """section.question(verb, key) when the section has one (it must not act), else default_question()."""
+    ask = getattr(section, "question", None)
+    if ask is None:
+        return default_question(section, verb, key)
+    text = ask(verb, key)
+    return text if isinstance(text, str) and text.strip() else default_question(section, verb, key)
 
 
 PARTS = ("name", "index", "load", "lines", "rows", "act", "doc")

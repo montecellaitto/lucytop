@@ -127,7 +127,7 @@ ui:
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
     enabled: false            # the grid replaces Dashboard, Rail, Connections and Logs once the layout uses it (plan 36 T10)
     min_tile_w: 24            # narrowest tile in columns; fewer columns below that, then one line per tile
-    tiles:                    # reading order, two rows at full size; panels: ui.panels names (shown with panel_rows), source: logs | connections; first: row labels shown first
+    tiles:                    # reading order, two rows at full size; panels: ui.panels names (shown with panel_rows), source: logs (the newest journal entries) | connections (the stored reading); first: row labels shown first
       - {name: compute, title: Compute, panels: [resources], first: [CPU, RAM est., GPU, Top CPU, Load 1/5/15]}
       - {name: network, title: Network, panels: [network]}
       - {name: logs, title: Logs, source: logs}

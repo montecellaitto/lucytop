@@ -142,7 +142,7 @@ def test_tile_shows_age_never_runs_command():
     assert h.samples.ticks == 3
     tops = [line for line in lines if "Compute" in line]
     assert " 4s " in tops[0]   # the last reading's age, on every tile with a reading
-    assert "…" in [line for line in lines if "Logs" in line][0]   # no logs.batch yet: no age
+    assert "…" in [line for line in lines if "Logs" in line][0]   # no journal entry yet: no age
 
 
 def test_tick_reads_logs_on_the_pool_only():
@@ -160,6 +160,26 @@ def test_tick_reads_logs_on_the_pool_only():
     assert started and "logs" in h.pending
     h.tick()
     assert h.logs["overview"] == "ok"
+
+
+def test_logs_tile_reads_journal_without_logs_pane():
+    """The Logs tile stays live with no Logs pane: it reads the plan 19 journal from the store, never logs.batch."""
+    import time
+    import lucytop.plane.journal as lucy_journal
+    with store.connect() as db:
+        with db:
+            lucy_journal.record_now(db, "collector", "finding", "changes: docker 2")
+            lucy_journal.record_now(db, "lazy", "error", "provider unavailable")
+        store.publish(db, "logs.batch", "dashboard", {"lines": [{"id": 1, "text": "pane-only line"}], "pending": 0})
+    got = home.read_logs()
+    assert [line.split(" ", 1)[1] for line in got["lines"]] == ["collector changes: docker 2", "lazy provider unavailable"]
+    assert got["at"] is not None and time.time()-got["at"] < 60
+    h = make()
+    h.logs = got
+    text = "\n".join(home.tile_lines("logs", h.samples, 40, 4, logs=got))
+    assert "provider unavailable" in text and "pane-only" not in text
+    spec = next(t for t in h.specs if t["name"] == "logs")
+    assert home.age_text(home.tile_age(spec, h.samples, got)).endswith("s")
 
 
 @pytest.mark.parametrize("size", sorted(SIZES))

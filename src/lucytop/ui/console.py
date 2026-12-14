@@ -2,8 +2,8 @@
 
 The section list (0-8, from ui/sections' REGISTRY) runs full height on the left; the selected section's rows sit on
 the right. Digits switch sections, ↑↓ move the selection, which is bound by row key (item id), never by position.
-Every row verb goes through keys.dispatch: a destructive verb shows the ⚠ y/n first and the section's act runs only
-after y. F8 opens Decisions when it holds anything, else the last section used (@lucy_ctl_section).
+Every row verb goes through keys.dispatch: a destructive verb shows the ⚠ y/n first, worded by the section's
+non-acting question(verb, key), and the section's act runs only after y. F8 opens Decisions when it holds anything, else the last section used (@lucy_ctl_section).
 
 Never freeze: tick() and key() do no I/O. Sections load on the pool; tmux (the remembered section) is one bounded
 call on the pool."""
@@ -23,17 +23,6 @@ YES_HINT = "  Y yes · any other key cancels"
 def _tmux(*args):
     import lucytop.ui.control as lucy_control
     return lucy_control.tmux_call(*args, timeout=float(lucy_config.get("ui.marks_timeout")))
-
-
-def dispatch(scope, key, act, *, confirm_text):
-    """keys.dispatch when core/keys has it; until then the same contract: a destructive verb comes back as a Confirm
-    and act runs only after answer(confirm, "y"); any other verb runs act now."""
-    real = getattr(keys, "dispatch", None)
-    if real is not None:
-        return real(scope, key, act, confirm_text=confirm_text)
-    if keys.lookup(scope, key) in keys.DESTRUCTIVE:
-        return keys.Confirm(confirm_text, act)
-    return act()
 
 
 def question(text):
@@ -232,9 +221,13 @@ class Console:
                 got = got.action()    # the owner already said y to this verb's ⚠
             self._took(got)
             return got
-        label = f"{sec.name} · {key}" if key is not None else sec.name
+        import lucytop.ui.sections as lucy_sections
         try:
-            out = dispatch("control", keys.name(ch) or ch, act, confirm_text=f"⚠ {keys.VERBS.get(verb, verb)}: {label}?")
+            text = lucy_sections.question(sec, verb, key) if destructive else ""
+        except Exception:
+            text = lucy_sections.default_question(sec, verb, key)
+        try:
+            out = keys.dispatch("control", keys.name(ch) or ch, act, confirm_text=text)
         except Exception as exc:
             self.message = (f"{type(exc).__name__}: {exc}", True)
             return
@@ -281,7 +274,7 @@ class Console:
         w = max(1, w-1)   # curses never writes the last column
         sec = self.sections.get(self.current)
         head = " Lucy Control" + (f" · {sec.name}" if sec else "") + ("  HELD" if self.held else "")
-        notice = getattr(keys, "notice", lambda: None)()
+        notice = keys.notice()
         hint = self.message[0] or notice or "0–8 sections  ↑↓ select  Enter open  F1 help"
         hint = fit(hint, max(0, w-len(head)-2))
         out = [(fit(head.ljust(max(0, w-len(hint)))+hint, w), "red" if self.message[1] else "head")]
@@ -289,7 +282,7 @@ class Console:
         lw = min(18, max(12, w//6)) if w >= 50 else 4
         bw = max(1, w-lw-1)
         if self.help:
-            lines = [(t, "norm") for t in lucy_help.lines("control", w-2)]
+            lines = [(t, "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("control", w-2)]
             out += [(" "+t, s) for t, s in lines[:body]]
         else:
             right = self._body(bw)
