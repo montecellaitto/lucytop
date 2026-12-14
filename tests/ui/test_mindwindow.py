@@ -3,6 +3,8 @@ Enter for the full JSON), the Event bus row's live feed in the leaf pane, and MC
 import curses
 import json
 import threading
+
+import pytest
 from unittest import mock
 
 import lucytop.core.keys as keys
@@ -40,12 +42,15 @@ def test_bus_feed_live_filter_and_mask():
                       ev(101, "task.done", {"run": "r1"}), ev(102, "mind.working_set", {"voice": "luke"}))
     mw.run(feed, threading.Event(), sub)
     assert sub.seen[0][0] == ["*"] and isinstance(sub.seen[0][1], int)   # from the newest id: the backlog came from the store
+    assert "setting ui.leaf.debounce_ms changed" not in body(feed)       # a routine reading: hidden by bus.default_filter
+    feed.key("*")                                                         # *: every event
     text = body(feed)
-    assert "settings.changed" in text and "mind.share" in text and "task.done" in text   # one line per event, oldest first
-    assert SECRET not in text and "[redacted]" in text                                    # payloads masked
-    assert text.index("settings.changed") < text.index("task.done")
+    assert "setting ui.leaf.debounce_ms changed" in text                  # one plain sentence per event (narratives.yaml)
+    assert "mind.share" in text and "task.done" in text                   # no narrator says more: the topic and payload
+    assert SECRET not in text and "[redacted]" in text                    # payloads masked
+    assert text.index("setting ui.leaf") < text.index("task.done")        # oldest first
     line = next(l for l in mw.text(feed, 20, 120) if "task.done" in l)
-    assert line.startswith(mw._clock(1_700_000_101)) and "· collector ·" in line and '{"run":"r1"}' in line
+    assert '"run":"r1"' in line
     # / sets the fnmatch topic filter, typed in the pane
     feed.key("/")
     assert feed.input == "*"
@@ -53,7 +58,7 @@ def test_bus_feed_live_filter_and_mask():
         feed.key(ch)
     feed.key("\n")
     text = body(feed)
-    assert "filter mind.*" in text and "mind.share" in text and "mind.working_set" in text and "task.done" not in text
+    assert "topic mind.*" in text and "mind.share" in text and "working set moved" in text and "task.done" not in text
     # Space pauses the scroll: new events wait (counted) until Space again
     feed.key(" ")
     feed.event(ev(103, "mind.share", {"from": "luke"}))
@@ -74,10 +79,11 @@ def test_bus_feed_live_filter_and_mask():
 def test_bus_feed_enter_shows_json():
     feed = mw.BusFeed(tmux=lambda *a: "", pane="")
     mw.run(feed, threading.Event(), events_from(ev(1, "a.one", {"n": 1}), ev(2, "b.two", {"secret": f"pw {SECRET}", "deep": {"x": [1, 2]}})))
+    feed.key("*")                        # unknown topics are kind other: shown with every event
     feed.key("\n")                       # Enter with nothing selected: the newest event
     text = body(feed, 30)
-    assert "#2 · full JSON (masked)" in text and SECRET not in text
-    shown = text[text.index("{"):text.rindex("}")+1]
+    assert "#2 · Event · " in text and SECRET not in text and "b.two · " in text   # the raw topic only here
+    shown = text[text.index("\n{")+1:text.rindex("}")+1]
     got = json.loads(shown)
     assert got["topic"] == "b.two" and got["payload"]["deep"] == {"x": [1, 2]} and "[redacted]" in got["payload"]["secret"]
     feed.key("\x1b")                     # Esc returns to the feed, the selection kept
@@ -129,7 +135,7 @@ def test_read_pane_mind_thoughts_bus():
         for key, head in heads.items():
             got = lucy_mcp.read_pane(key, 20)
             assert got.lstrip().startswith(head), (key, got[:200])
-        assert "mind.share" in lucy_mcp.read_pane("bus", 20)
+        assert "shares with luke" in lucy_mcp.read_pane("bus", 20)
         assert not [c for c in calls if c[0] in ("capture-pane", "send-keys")]      # off-screen, never the pane
         listed = lucy_mcp.layout()
         for key in ("mind", "thoughts", "bus"):
@@ -153,6 +159,7 @@ def test_knowledge_mind_window_row_opens_it():
 # ---- the Mind pane: a Mermaid slice drawn by leaf (owner: "need it in terminal, ... mainly for the mind graph")
 import lucytop.core.config as lucy_config  # noqa: E402
 import lucytop.knowledge.mind as lucy_mind  # noqa: E402
+import lucytop.knowledge.monologue as lucy_monologue  # noqa: E402
 
 LONG = "a very long narrative about the database server that would never fit"
 
@@ -191,12 +198,18 @@ def test_mind_view_slice_and_subgraphs():
     assert groups == {"process:42": "lucy", "port:tcp:5432": "shared"}
     _, luke, _, groups = slice_view(voice="luke")
     assert groups["idea:slow"] == "luke" and groups["port:tcp:5432"] == "shared"
-    text = mw.mind_view(voice="luke")
-    block = text[text.index("```mermaid"):text.index("```", text.index("```mermaid")+3)]
+    def block_of(text):
+        return text[text.index("```mermaid"):text.index("```", text.index("```mermaid")+3)]
+    block = block_of(mw.mind_view(voice="luke"))
+    assert "subgraph" not in block                                        # flat by default (mind.graph_subgraphs)
+    real = lucy_config.get
+    with mock.patch.object(lucy_config, "get", lambda key, *d: True if key == "mind.graph_subgraphs" else real(key, *d)):
+        text = mw.mind_view(voice="luke")
+    block = block_of(text)
     assert "subgraph Luke" in block and "subgraph Shared" in block and "subgraph Lucy" not in block
-    assert '["port 5432/tcp"]' in block and LONG not in block and '["idea:slow"]' in block   # too long: the id
-    assert all(len(l.split('["', 1)[1].rstrip('"]')) <= 24 for l in block.splitlines() if '["' in l)
-    assert "## Working sets" in text and "lucy · working set" in text
+    assert '["port 5432/tcp"]' in block and LONG not in block and '["a very long n…"]' in block   # too long: cut
+    assert all(len(l.split('["', 1)[1].rstrip('"]')) <= 14 for l in block.splitlines() if '["' in l)
+    assert "## Working sets" in text and "lucy · 2 held" in text and "- port 5432/tcp" in text
     path = mw.write_mind_view("lucy")
     assert path.name == "mind-window.md" and oct(path.stat().st_mode & 0o777) == "0o600"
 
@@ -220,7 +233,7 @@ def test_mind_view_falls_back_to_adjacency(monkeypatch):
     text = mw.mind_view(focus="postgres")
     assert "```mermaid" not in text and "Too big to draw" in text
     assert "- postgres (pid 42) —listens_on→ port 5432/tcp" in text
-    assert "- postgres (pid 42) ┄slows_down→ idea:slow" in text
+    assert "- postgres (pid 42) ┄slows_down→ a very long narrative about…" in text   # list labels: twice as long
 
 
 def test_mind_focus_ego_graph():
@@ -274,3 +287,212 @@ def test_close_only_in_the_mind_window_never_the_leaf():
         assert not any(a[0] == "kill-pane" for a in calls), calls
         assert "only in the Mind window" in body(feed)
 
+
+# ---- beta round 1, B1/B2 (owner: "issues with the mermaid render", "over verbosity in the mind section"): the drawing is
+# measured against the pane before it shows, never wrapped; past the limits the slice is listed; one line per row.
+
+def framed(*rows, width=None):
+    """leaf's plain output for a drawing: the ┌─ mermaid ─┐ frame around rows."""
+    inner = max(len(r) for r in rows) if width is None else width
+    return "\n".join(["┌─ mermaid "+"─"*(inner-8)+"┐"]+[f"│ {r:<{inner}} │" for r in rows]+["└"+"─"*(inner+2)+"┘"])+"\n"
+
+
+def test_labels_are_short():
+    assert mw.label({"id": "process:42", "label": "postgres (pid 42)"}, 14) == "postgres"           # the parenthesis first
+    assert mw.label({"id": "process:42", "label": "postgres (pid 42)"}, 24) == "postgres (pid 42)"  # it fits: kept whole
+    got = mw.label({"id": "idea:slow", "label": LONG}, 14)
+    assert len(got) <= 14 and got.endswith("…") and got.startswith("a very")
+    assert mw.label({"id": "port:tcp:1", "label": ""}, 14) == "port:tcp:1"                          # no narrative: the id
+    assert mw.relation({"rel": "listens_on_forever"}, 10) == "listens_o…"
+
+
+def test_draw_graph_measures_before_showing():
+    small = framed("┌──────┐", "│ pg   │", "└──────┘")
+    lines, why = mw.draw_graph("flowchart LR", 40, 10, leaf=lambda path, width: small)
+    assert lines == ["┌──────┐", "│ pg   │", "└──────┘"] and why == ""                   # the frame is taken off
+    wide = framed("x"*70)
+    assert mw.draw_graph("flowchart LR", 60, 10, leaf=lambda p, w: wide) == (None, "it needs 70 columns, the pane has 60")
+    tall = framed(*["│"]*12)
+    assert mw.draw_graph("flowchart LR", 60, 10, leaf=lambda p, w: tall) == (None, "it needs 12 rows, 10 free")
+    refused = "┌─ mermaid · not rendered, needs 86 columns, has 64 ┐\n│ 1│ flowchart LR │\n└──┴──┘\n"
+    assert mw.draw_graph("flowchart LR", 60, 10, leaf=lambda p, w: refused) == (None, "it needs 82 columns, the pane has 60")
+    assert mw.draw_graph("flowchart LR", 60, 10, leaf=lambda p, w: None)[0] is None          # no leaf
+    assert mw.draw_graph("flowchart LR", 60, 2, leaf=lambda p, w: small)[0] is None          # no room at all
+    asked = []
+    mw.draw_graph("flowchart LR", 60, 10, leaf=lambda p, w: asked.append(w) or small)
+    assert asked == [64]                                                                     # room for leaf's own frame
+    assert mw.cells("ab界") == 4 and mw.fit_cells("界界界", 4) == "界…"
+
+
+def test_pane_fits_every_width_and_falls_back():
+    small_mind()
+    for width in (60, 90, 130):
+        wide = framed("x"*(width+1))
+        got = mw.pane_lines(focus="postgres", width=width, rows=40, leaf=lambda p, w: wide)
+        assert all(mw.cells(x) <= width for x in got), width                        # never wider than the pane
+        assert any(x.startswith("as a list: it needs") for x in got) and mw.LEGEND not in got
+        assert any("┄slows_down→" in x for x in got)
+    fits = framed("┌───┐", "│ a │", "└───┘")
+    got = mw.pane_lines(focus="postgres", width=90, rows=40, leaf=lambda p, w: fits)
+    assert got[0].startswith("around postgres (pid 42) · 1 hop(s) · 3 things · 2 statements") and mw.LEGEND in got and "│ a │" in got
+    assert "luke · 2 held" in got and "  port 5432/tcp" in got and "  a very long narrative about…" in got                       # working sets: one line per thing
+    assert all("\n" not in x for x in got)
+    # too tall for the pane: listed (rows less mind.graph_reserve_rows)
+    five = framed(*["│"]*5)
+    got = mw.pane_lines(focus="postgres", width=60, rows=10, leaf=lambda p, w: five)   # 10 - title - head/foot - 4 = 3 free
+    assert "as a list: it needs 5 rows, 3 free" in got
+    assert "as a list: no room to draw (2 rows free)" in mw.pane_lines(focus="postgres", width=60, rows=9, leaf=lambda p, w: five)
+    # past mind.graph_max_draw: listed without asking leaf
+    real = lucy_config.get
+    with mock.patch.object(lucy_config, "get", lambda key, *d: {"nodes": 1, "edges": 10} if key == "mind.graph_max_draw" else real(key, *d)):
+        got = mw.pane_lines(focus="postgres", width=60, rows=40, leaf=lambda p, w: pytest.fail("leaf asked"))
+    assert any("past mind.graph_max_draw" in x for x in got)
+    # the slice is mind.graph_pane_nodes things; things with no statement go on one line
+    with mock.patch.object(lucy_config, "get", lambda key, *d: 1 if key == "mind.graph_pane_nodes" else real(key, *d)):
+        got = mw.pane_lines(focus="postgres", width=90, rows=40, leaf=lambda p, w: fits)
+    assert "· 1 thing · 0 statements" in got[0] and any(x.startswith("no statement: ") for x in got)
+
+
+def test_mind_pane_reads_from_the_top_and_redraws_on_resize():
+    small_mind()
+    feed = mw.MindFeed(tmux=lambda *a: "", pane="")
+    sizes = []
+    with mock.patch.object(mw.MindFeed, "view_lines", lambda self, width, rows: sizes.append((width, rows)) or [f"line {i}" for i in range(30)]):
+        feed.load()
+        shown = mw.text(feed, 10, 61)
+        assert shown[1] == "line 0" and shown[-2] == "line 7"                     # the top first, not the bottom
+        feed.key(curses.KEY_DOWN)
+        assert mw.text(feed, 10, 61)[1] == "line 1"
+        feed.key(curses.KEY_END)
+        assert mw.text(feed, 10, 61)[-2] == "line 29"
+        feed.key(curses.KEY_HOME)
+        assert mw.text(feed, 10, 61)[1] == "line 0"
+        feed.pool.shutdown(wait=True)
+    assert sizes[0] == (100, 40) and (60, 8) in sizes                              # a new width or height redraws
+
+
+# ---- beta round 1, B13 (owner: "why is collector activity on the bus or in the mind" -> "its not readable")
+
+def bus_feed(*events):
+    feed = mw.BusFeed(tmux=lambda *a: "", pane="")
+    mw.run(feed, threading.Event(), events_from(*events))
+    return feed
+
+
+def thoughts_feed(*notes):
+    for voice, text in notes:
+        lucy_monologue.note(voice, text)
+    feed = mw.ThoughtsFeed(tmux=lambda *a: "", pane="")
+    feed.load()
+    return feed
+
+
+def body_lines(feed, w=120):
+    return [(t, st) for t, st in feed.render(30, w)[1:-1] if t.strip()]
+
+
+@pytest.mark.parametrize("kind", ["bus", "thoughts"])
+def test_chat_and_raw_views(kind):
+    """B18: Thoughts and Bus open on the chat (a configured speaker, grouped: a name only when it changes; repeats
+    folded into one line with × n), and t toggles the raw form as written (bus: topic and payload; thoughts: _line)."""
+    import lucytop.knowledge.monologue as lucy_monologue
+    if kind == "bus":
+        feed = bus_feed(*[ev(i, "task.finished", {"name": "log_summary", "state": "skipped"}, source="task") for i in (1, 2, 3)],
+                        ev(4, "pause.on", {"by": "owner"}, source="control"), ev(5, "pause.off", {"by": "owner"}, source="control"))
+        raw_mark, speakers = "task.finished · task ·", ["Tasks", "You"]
+    else:
+        feed = thoughts_feed(("lucy", "same thought"), ("lucy", "same thought"), ("lucy", "same thought"),
+                             ("luke", "a plan"), ("luke", "another plan"))
+        raw_mark, speakers = " · lucy · same thought · monologue", ["Lucy", "Luke"]
+    names = set((lucy_config.get("ui.mind_chat.speakers") or {}).values())
+    chat = body_lines(feed)
+    assert [t.split()[0] for t, _ in chat if not t.startswith(" ")] == speakers      # one name per run of one speaker
+    assert {t.split()[0] for t, _ in chat if not t.startswith(" ")} <= names
+    assert len(chat) == 3 and chat[0][0].endswith("× 3") and raw_mark not in "\n".join(t for t, _ in chat)
+    assert chat[0][1] == lucy_monologue.speaker(speakers[0].lower() if kind == "thoughts" else "task")[1]   # coloured per speaker
+    feed.key("T")   # B32: T, since t terminates a process on Home
+    raw = body_lines(feed)
+    assert len(raw) == 5 and raw_mark in raw[0][0]                                      # nothing folded, as written
+    feed.key("T")
+    assert body_lines(feed) == chat
+    assert keys.lookup("mind", "T") == "raw" and keys.check() == []
+
+
+def test_bus_default_filter_and_errors():
+    """B13: routine collector readings are hidden until * shows every event; an error state or outcome is red."""
+    feed = bus_feed(ev(1, "state.changed.cpu", {"count": 2}),
+                    ev(2, "llm.call", {"profile": "p", "provider": "x", "outcome": "timeout"}, source="lazy"))
+    shown = body_lines(feed)
+    assert len(shown) == 1 and shown[0][1] == "red"
+    feed.key("*")
+    assert len(body_lines(feed)) == 2
+    feed.key("\n")                                                                     # Enter: the raw topic and JSON
+    assert '"topic": "llm.call"' in "\n".join(mw.text(feed, 40, 120))
+
+
+def test_mind_pane_first_shows_what_they_think_about():
+    small_mind()
+    got = mw.sets_lines(width=90)
+    assert got[0].startswith("what they think about · lucy 2 · luke 2 · 1 shared")
+    text = "\n".join(got)
+    assert "Lucy · 1 thing" in text and "Luke · 1 thing" in text and "Shared · 1 thing" in text
+    assert "  postgres (pid 42) listens on port 5432/tcp." in got or any("listens on port 5432/tcp" in x for x in got)
+    assert text.index("Lucy · 1 thing") < text.index("Luke · 1 thing") < text.index("Shared · 1 thing")
+    assert all(mw.cells(x) <= 40 for x in mw.sets_lines(width=40))
+    assert "Luke · 1 thing" not in "\n".join(mw.sets_lines(voice="lucy", width=90))   # / voice: that voice and shared
+    facts = mw.facts_lines(width=90)
+    assert facts[0] == "every machine fact · 1" and any("listens" in x for x in facts[1:])   # collector facts only
+    assert not any("slows" in x or "similar" in x for x in facts)
+    # the pane: sets first, m the graph, A every machine fact, again (or Esc) back to the sets
+    feed = mw.MindFeed(tmux=lambda *a: "", pane="")
+    feed.load()
+    assert feed.view == "sets" and "working sets" in mw.text(feed, 30, 91)[0]
+    for key, view, head in (("m", "graph", "graph · voice active"), ("i", "facts", "machine facts")):   # B32: i, since M is the Monitor on Home
+        feed.key(key)
+        feed.pool.submit(lambda: None).result()
+        assert feed.view == view and head in mw.text(feed, 30, 91)[0]
+    feed.key("i")
+    assert feed.view == "sets"
+    feed.key("m")
+    feed.key("\x1b")
+    assert feed.view == "sets"
+    feed.pool.shutdown(wait=True)
+    assert keys.lookup("mind", "*") == "all" and keys.lookup("mind", "i") == "facts" and keys.lookup("mind", "m") == "graph"
+    assert keys.lookup("mind", "a") == "approve" and keys.lookup("mind", "A") == "always_allow"   # a/A mean what they mean everywhere
+    assert keys.check() == []                                                  # no collision, no override
+
+
+# ---- beta round 1, B35 (new-user tester: "Esc didn't leave it", "it seemed to freeze the session")
+
+@pytest.mark.parametrize("where, last, want", [
+    ("Mind", True, [("last-window", "-t", "%7")]),                                  # back where the owner came from
+    ("Mind", False, [("last-window", "-t", "%7"), ("select-window", "-t", mw.HOME)]),   # no last window: Home
+    ("Control", True, []),                                                           # Control's leaf: never leaves
+])
+def test_esc_leaves_the_mind_window(where, last, want):
+    calls = []
+
+    def tmux(*a):
+        if a[0] == "display-message":
+            return where
+        calls.append(a)
+        if a[0] == "last-window" and not last:
+            raise RuntimeError("tmux last-window: no last window")
+        return ""
+    for kind in ("mind", "thoughts", "bus"):
+        calls.clear()
+        feed = mw.make(kind, tmux=tmux, pane="%7", **({"draw": False} if kind == "mind" else {}))
+        feed.key("\x1b")
+        feed.pool.shutdown(wait=True)
+        assert calls == want, kind
+
+
+def test_bus_frames_do_no_work_between_events():
+    """The freeze: each frame re-read every event's kind from config (2000 events, ~1.4 s a frame). Now a frame
+    re-uses the folded lines until an event or a key changes them."""
+    feed = bus_feed(*[ev(i, "llm.call", {"profile": f"p{i}"}, source="lazy") for i in range(1, 200)])
+    feed.render(30, 120)
+    with mock.patch.object(mw, "kind_of", side_effect=AssertionError("per frame")), \
+            mock.patch.object(mw, "readable", side_effect=AssertionError("per frame")):
+        for _ in range(3):
+            feed.render(30, 120)

@@ -63,7 +63,7 @@ def test_selfmod_row_and_keys_confirm():
     body = text(s.lines(s.data, 300, None))
     line = dict(s.blocks(s.data, 300))["selfmod"][0]
     assert "Self-modification enabled" in line and "trial mind.eta 0.1→0.12" in line and "1/2 candidate runs" in line
-    assert "3 held-out pairs" in line and f"last promoted {NAME} v{v}" in line and "o freezes" in line
+    assert "3 held-out pairs" in line and f"last promoted {NAME} v{v}" in line and "o freezes" not in line
     assert f"{NAME} v{v} promote" in body and "checkpoint before-trial" in body
 
     # every acting key asks first; the questions name self-modification (so a voice's dashboard_confirm refuses them)

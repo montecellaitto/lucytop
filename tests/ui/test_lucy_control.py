@@ -893,7 +893,7 @@ def test_meta_lines_groups():
     assert [r[0] for r in rows if r[2] is None] == ["Open", "Recent"]
     assert rows[1][2] == 0 and "say more" in rows[1][0] and "drop me" in rows[3][0] and "rejected" in rows[3][0]
     empty = ctl.meta_lines({"open": [], "recent": [], "stale": {}}, 80)
-    assert [r[0] for r in empty] == ["Open", "  (nothing waiting on you)", "Recent", "  (none yet)"]
+    assert [(r[0].strip() != "", r[1]) for r in empty] == [(True, "head"), (True, "dim"), (True, "head"), (True, "dim")]
 
 
 def test_meta_refreshes_on_draft_events():
@@ -2024,10 +2024,10 @@ def test_access_needed_shown(monkeypatch):
     lines = [t for t, s in c.render(80, 200)]
     text = "\n".join(lines)
     at = text.index("Librarian")
-    for folder in ("Desktop", "Documents"):
-        line = next(l for l in lines if f"needs access to {folder}" in l)
-        assert "System Settings › Privacy & Security › Files and Folders" in line and text.index(line) > at
-    # The access lines belong to the Librarian row: selecting it marks only its first line.
+    line = next(l for l in lines if "Librarian" in l)          # one line per row: the folders on the Librarian row
+    assert "needs access: " in line and "Desktop" in line and "Documents" in line and "Librarian" in line
+    assert not any("needs access to" in l for l in lines)       # how to grant them: the leaf (Enter, --knowledge status)
+    # The Librarian row is one line: selecting it marks only it.
     to_row(c, "librarian")
     marked = [t for t, s in c.render(80, 200) if t.startswith("▶ ")]
     assert len(marked) == 1 and "Librarian" in marked[0]
@@ -2087,7 +2087,7 @@ def test_mind_row_counts(monkeypatch, leaf):
     c = knowledge_pane(monkeypatch)   # librarian down: the hypotheses come from the mind file itself
     c.which = ctl.shutil.which
     row = line_with(c, "Mind ")
-    assert "3 nodes" in row and "2 edges" in row and "working set lucy 2, luke 1" in row and "monologue 2 today" in row
+    assert "3 nodes" in row and "2 edges" in row and "held lucy 2, luke 1" in row and "2 notes today" in row
     assert "hypotheses 1/2000" in row
     # With the librarian up, its status's hypotheses value (design 32 §16: the count against the cap).
     monkeypatch.setattr(lucy_librarian, "status", lambda wait=None: dict(UP))
@@ -2119,7 +2119,7 @@ def test_thoughts_row_opens_the_stream(monkeypatch, leaf):
     c.which = ctl.shutil.which
     monkeypatch.setattr(ctl.subprocess, "run", fake_run)
     to_row(c, "thoughts")
-    assert "Enter" in line_with(c, "Thoughts")
+    assert "Enter" not in line_with(c, "Thoughts")             # one line per row, no key hints in it
     c.key("\n"); c.tick()
     c.run_leaf_job(Screen())
     (argv, kw), = seen

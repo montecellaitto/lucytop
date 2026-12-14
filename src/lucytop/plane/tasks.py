@@ -558,7 +558,8 @@ class Runner:
             if pending is not None and state == "done":
                 for entry in pending:
                     _ring_save(db, *entry)
-            _event(db, "task.finished", r["id"], r["name"], state=state)
+            _event(db, "task.finished", r["id"], r["name"], state=state,   # why: the Bus pane's sentence (narratives bus.task.finished)
+                   **({"why": lucy_store.mask_text(str(error))[0][:120]} if error else {}))
             lucy_journal.record_now(db, "task", "error" if state == "failed" else "reply",
                                     f"{r['name']} {state}" + (f": {error}" if error else ""), key=r["id"], end=True)
         _trial_note(db, r, state, error, output)

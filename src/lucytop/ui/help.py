@@ -46,6 +46,16 @@ def _hang(head, text, width):
     return [fit(head+parts[0], width)]+[fit(" "*len(head)+p, width) for p in parts[1:]]
 
 
+def empty(name, default):
+    """A list's empty state (B5, ui.empty.<name>: what will appear there and how), indented as a dim row; default when
+    an older config lacks it."""
+    try:
+        text = (lucy_config.get("ui.empty") or {}).get(name) or default
+    except Exception:
+        text = default
+    return "  "+str(text)
+
+
 def lines(scope, width):
     """The keys of scope (a view scope with the common keys it falls back to), then the F-keys and the ⚠ note."""
     table = keys.table()
@@ -56,7 +66,7 @@ def lines(scope, width):
     out += _block(_entries(binds, keys.VERBS), width)
     out += ["", fit("F-keys", width)] + _block(_entries(table["fkeys"], keys.FKEY_VERBS), width)
     try:   # a view's own lines (ui.home.help); a missing config never breaks help
-        extra = lucy_config.get(f"ui.{scope}.help") if scope == "home" else None
+        extra = lucy_config.get({"home": "ui.home.help", "control": "ui.console.help"}[scope]) if scope in ("home", "control") else None
     except Exception:
         extra = None
     out += ([""]+[p for t in extra for p in wrap(str(t), width)] if extra else [])   # wrapped, never cut (B34)

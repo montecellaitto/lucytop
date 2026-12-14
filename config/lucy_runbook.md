@@ -72,10 +72,14 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   R restore a checkpoint, each `⚠`). AI (3) also lists the model tiers. Settings (7): = set one value, e edit the whole file,
   u undo.
 - The Mind window (F10; also Knowledge's Mind window row, `--mind-window`; the owner's keys): in every pane z zooms it,
-  c closes it alone (F10 brings it back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: f focuses the
-  graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke). Thoughts:
-  / voice filter. Bus: / topic filter (fnmatch, e.g. `mind.*`; default `*`), ↑↓ select an event, Enter its full
-  masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
+  c closes it alone (F10 brings it back), Esc leaves the window (back to where you were, else Home; inside a detail or the graph it first steps back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: first what Lucy
+  and Luke think about (their working sets as short sentences, grouped Lucy / Luke / Shared), m the graph (leaf's
+  drawing, measured to fit the pane, else one line per statement), i every machine fact (m/i again or Esc: back); f
+  focuses the graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke).
+  Thoughts and Bus open as a chat (who said it, HH:MM, a sentence; one name per run, repeats × n), T the raw view.
+  Thoughts: / voice filter. Bus: one sentence per event (narratives `bus.<topic>`), coloured by kind, repeats `× n`;
+  routine collector readings hidden (`bus.default_filter`), * shows every event; / topic filter (fnmatch, e.g.
+  `mind.*`; default `*`), ↑↓ select a line, Enter its raw topic and masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
 - Clicks: a tile or a row selects it; a second click zooms the tile or opens the row; a section name opens it;
   the status line's `⚖ n` opens Decisions, `⏸ PAUSED` resumes (as F12), `Lucy …`/`Luke …` show that voice in the
   column; an AI column title swaps the voice; a click in any pane focuses it. The console's and the Mind window's
@@ -139,8 +143,9 @@ layout() to find it, restart_pane(key) for Home (the grid) or console.
 
 ### Layout looks wrong (panes squeezed, Lazy's banner or feed in the wrong column)
 fix_layout(). One call; it returns the new layout. Panes are moved, never restarted. Known cause: on a
-fresh start Lazy can create its banner and feed while F5 is being moved; LucyTop now rejoins them on
-start and on every resize, so this should be rare.
+fresh start Lazy can create its banner and feed while F5 is being moved (only with ui.lazy.companions on; off by
+default, a reattach closes them); LucyTop rejoins them on start and on every resize, so this should be rare. Lazy
+is one compact pane that grows while it answers or a draft waits (@lucy_lazy_state) and shrinks back after.
 
 ### Data looks stale ("stale 3m", "oldest reading ...") or the collector seems down
 1. The commander runs `python3 lucytop.py --collector status`: installed / loaded / alive / beat_age / disabled.

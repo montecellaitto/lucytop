@@ -46,12 +46,10 @@ class Knowledge(sources.Base):
                 "selfmod": sources._alone(control.selfmod_data)}
 
     def blocks(self, data, w):
-        out = [(key, lines+[lucy_layout.fit(sources.mind_extra_line(data.get("extra")), w-2)] if key == "mind" else lines)
-               for key, lines in sources.knowledge_lines(data, w-2, data.get("now"))]
+        out = list(sources.knowledge_lines(data, w-2, data.get("now")))   # one line per row; Stage 4b's line is Mind's Enter
         out += self.init_blocks(data.get("init"), w)
         extra = data.get("extra") or {}
-        out.append(("norms", [lucy_layout.fit(f"Norms      {'?' if extra.get('norms') is None else extra['norms']} jobs with a norm"
-                                              " (what is normal, learnt from history) · Enter lists them", w-2)]))
+        out.append(("norms", [lucy_layout.fit(f"Norms      {'?' if extra.get('norms') is None else extra['norms']} jobs with a norm", w-2)]))
         out += self.space_blocks(data.get("spaces"), w)
         mem = data.get("memories") or {}
         if "error" in mem:
@@ -59,13 +57,13 @@ class Knowledge(sources.Base):
         else:
             asks = mem.get("asks") or []
             out.append(("memories", [lucy_layout.fit(f"Memories   {mem.get('active', 0)} active · {mem.get('pinned', 0)} pinned"
-                                                     f" · {len(asks)} open ask{'' if len(asks) == 1 else 's'} · Enter lists them", w-2)]))
-            out += [(a["id"], [lucy_layout.fit(f"  ask      {a['text']} · x dismisses", w-2)]) for a in asks]
+                                                     f" · {len(asks)} open ask{'' if len(asks) == 1 else 's'}", w-2)]))
+            out += [(a["id"], [lucy_layout.fit(f"  ask      {a['text']}", w-2)]) for a in asks]
         out += self.auto_blocks(data.get("auto"), w)
         out += self.selfmod_blocks(data.get("selfmod"), w)
         window = data.get("window")
-        state = "not built" if window is None else ("open" if window.get("open") else "closed")+" · Enter opens it"
-        out.append((MIND_WINDOW, [lucy_layout.fit(f"Mind window: {state}", w-2)]))
+        state = "not built" if window is None else ("open" if window.get("open") else "closed")
+        out.append((MIND_WINDOW, [lucy_layout.fit(f"Mind window  {state} (F10)", w-2)]))
         return out
 
     @staticmethod
@@ -75,9 +73,8 @@ class Knowledge(sources.Base):
         if "error" in got:
             return [(AUTO, [lucy_layout.fit(f"New automatic memories unavailable: {got['error']}", w-2)])]
         rows = got.get("rows") or []
-        state = "" if got.get("enabled") else " · gate off (memory.auto.enabled)"
-        out = [(AUTO, [lucy_layout.fit(f"New automatic memories  {len(rows)} in {got.get('hours', 24):g} h{state}"
-                                       " · p pins · F forgets (⚠) · Enter lists them", w-2)])]
+        state = "" if got.get("enabled") else " · gate off"
+        out = [(AUTO, [lucy_layout.fit(f"New automatic memories  {len(rows)} in {got.get('hours', 24):g} h{state}", w-2)])]
         out += [(f"{AUTO}:{r['id']}", [lucy_layout.fit(f"  ✦ {r.get('why') or '?':<6} {r['text']}"+(" · pinned" if r.get("pinned") else ""), w-2)])
                 for r in rows]
         return out
@@ -98,10 +95,10 @@ class Knowledge(sources.Base):
             parts.append(f"running {cur.get('recipe')} {len(cur.get('done') or ())}/{len(cur.get('steps') or ())}")
         if consent.get("action"):
             parts.append(f"MiniLM Decision #{consent['action']} {got.get('action') or consent.get('state')}")
-        out = [(INIT, [lucy_layout.fit("Initialize "+" · ".join(parts)+" · g runs init.all", w-2)])]
+        out = [(INIT, [lucy_layout.fit("Initialize "+" · ".join(parts), w-2)])]
         for r in got.get("recipes") or ():
             out.append((INIT+":"+r["name"], [lucy_layout.fit(f"  {r['name'].removeprefix('init.'):<10} {sources.init_status(r, got)}"
-                                                          f" · {len(r['steps'])} steps · g runs it", w-2)]))
+                                                          f" · {len(r['steps'])} steps", w-2)]))
         out += [(INIT+":refused:"+n, [lucy_layout.fit(f"  {n} (yours) refused: {'; '.join(why)}", w-2)])
                 for n, why in (got.get("refused") or {}).items()]
         return out
@@ -129,12 +126,10 @@ class Knowledge(sources.Base):
             parts.append(f"last {last['op'].replace('_', ' ')} {last.get('name', '')}"
                          + (f" v{last['version']}" if last.get("version") else "")
                          + f" {time.strftime('%m-%d %H:%M', time.localtime(float(last.get('at') or 0)))}")
-        parts.append(("o freezes" if got.get("enabled") else "o unfreezes")+" · Enter versions")
         out = [(SELFMOD, [lucy_layout.fit("Self-modification "+" · ".join(parts), w-2)])]
         for n in got.get("names") or ():
             out.append((SM_NAME+n["name"], [lucy_layout.fit(f"  {n['name']} v{n['version']} {n['op']} "
-                                                            f"{time.strftime('%m-%d %H:%M', time.localtime(float(n['created'])))}"
-                                                            f" · r reverts v{n['version']}", w-2)]))
+                                                            f"{time.strftime('%m-%d %H:%M', time.localtime(float(n['created'])))}", w-2)]))
         for c in got.get("checkpoints") or ():
             out.append((SM_CP+c["label"], [lucy_layout.fit(f"  checkpoint {c['label']} "
                                                           f"{time.strftime('%m-%d %H:%M', time.localtime(float(c['created'])))}"
@@ -187,13 +182,13 @@ class Knowledge(sources.Base):
             elif sp["enabled"]:
                 state = "enabled"
             else:
-                state = "off · = long on a route row; the librarian files a model Decision that turns it on"
+                state = "off"
             if sp["name"] in (sw.get("enable") or []) or sp["name"] in (sw.get("moves") or {}).values():
                 state += f" · Decision #{sw.get('action')} {sw.get('state') or ''}".rstrip()
             out.append((f"space:{sp['name']}", [lucy_layout.fit(f"Space {sp['name']:<5} {sp['runtime']} · {state} · serves {sp['serves']} kinds", w-2)]))
         for r in got["routes"]:
             moving = "" if r["wish"] == r["serving"] else f" → {r['wish']} (waits on the model Decision)"
-            note = " · memories stay in fast" if r["pinned"] else " · = sets"
+            note = " · fixed" if r["pinned"] else ""
             out.append((f"route:{r['kind']}", [lucy_layout.fit(f"  {r['kind']:<13} {r['serving']}{moving}{note}", w-2)]))
         return out
 
@@ -279,6 +274,8 @@ class Knowledge(sources.Base):
             return self.show(key, lambda: f"# Ask {ask.get('id', key)} · {ask.get('voice') or 'any voice'}\n\n{ask.get('text', '')}\n\nx dismisses it.\n")
         if key == "norms":
             return self.show(key, sources.norms_view)
+        if key == "mind":   # the Stage 4b line left the row (one line per row): it heads the Mind row's leaf
+            return self.show(key, lambda: mind_doc(data.get("extra")))
         if key == AUTO or key.startswith(AUTO+":"):
             return self.show(key, lambda: auto_view(data.get("auto")))
         if key == INIT or key.startswith(INIT+":"):
@@ -299,6 +296,11 @@ class Knowledge(sources.Base):
         if got.get("switch"):
             lines += ["", f"Open switch: Decision #{got['switch'].get('action')} ({got['switch'].get('state')})"]
         return "\n".join(lines)+"\n"
+
+
+def mind_doc(extra):
+    """Enter on the Mind row: Stage 4b's numbers (ideas, reflections, labels, anticipation, norms), then --mind show."""
+    return "# Mind · Stage 4b\n\n"+sources.mind_extra_line(extra).strip()+"\n\n"+control.mind_view()
 
 
 def auto_data():

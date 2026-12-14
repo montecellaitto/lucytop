@@ -151,15 +151,16 @@ def old_layout(t):
 
 @pytest.mark.slow
 def test_reattach_keeps_voices_and_lazy(server):
-    """A reattach upgrades the old layout in place: Lucy, Lazy and Lazy's banner and feed keep their processes; the
-    Dashboard pane becomes the grid; Rail, Connections and Logs close; the old pane keys still name panes. A second
-    reattach changes nothing."""
+    """A reattach upgrades the old layout in place: Lucy and Lazy keep their processes, Lazy's banner and feed close
+    (ui.lazy.companions off, B19); the Dashboard pane becomes the grid; Rail, Connections and Logs close; the old pane
+    keys still name panes. A second reattach changes nothing."""
     t = server
     panes, ctl = old_layout(t)
-    pids = {key: t.fmt(panes[key], "#{pane_pid}") for key in ("C", "B", "header", "feed")}
+    pids = {key: t.fmt(panes[key], "#{pane_pid}") for key in ("C", "B")}
     attach(t)
     home = t.panes("LucyTop")
-    assert set(home) == {panes[k] for k in ("Home", "C", "B", "header", "feed")}
+    assert set(home) == {panes[k] for k in ("Home", "C", "B")}
+    assert not t.opt("feed") and not t.opt("header")
     for key, pid in pids.items():
         assert home[panes[key]][0] == pid, key                    # never restarted
     grid = panes["Home"]
@@ -180,22 +181,29 @@ def test_reattach_keeps_voices_and_lazy(server):
     attach(t)
     after = {**t.panes("LucyTop"), **t.panes("Control")}
     assert set(after) == set(before)
-    for pane in (panes["C"], panes["B"], panes["header"], panes["feed"], console, leaf, luke):
+    for pane in (panes["C"], panes["B"], console, leaf, luke):
         assert after[pane][0] == before[pane][0], pane
     assert t("show-options", "-qv", "-t", "main", "@lucy_upgraded") == "0"
 
 
-def test_narrow_ai_column_then_lazy():
-    """Below grid_min the AI column narrows first (to ai_min), then Lazy's rows give way (to lazy_min_rows)."""
-    lay = app.lucy_config.get("ui.layout")
-    wide, rows = app.home_geometry(220, 50)
-    assert wide == min(100, round(220*lay["ai_share"])) and rows == round(50*lay["lazy_rows_share"])
-    narrow, _ = app.home_geometry(lay["grid_min"]+30, 50)
+@pytest.mark.parametrize("companions,state", [(False, "ready"), (False, "answering"), (False, "review"), (False, "reply"),
+                                               (True, "ready"), (True, "answering")])
+def test_home_geometry_column_then_compact_lazy(companions, state, monkeypatch):
+    """Below grid_min the AI column narrows first (to ai_min). B19: Lazy is one compact pane of lazy_rows while ready,
+    lazy_rows_share of the height while it answers, asks or a draft waits (always that share with its companions on);
+    on a short window it gives way (down to lazy_min_rows); the width never takes Lazy's rows."""
+    get = app.lucy_config.get
+    monkeypatch.setattr(app.lucy_config, "get", lambda k: companions if k == "ui.lazy.companions" else get(k))
+    lay = get("ui.layout")
+    wide, rows = app.home_geometry(220, 50, state)
+    grown = companions or state != "ready"
+    assert wide == min(100, round(220*lay["ai_share"]))
+    assert rows == (round(50*lay["lazy_rows_share"]) if grown else lay["lazy_rows"])
+    narrow, _ = app.home_geometry(lay["grid_min"]+30, 50, state)
     assert lay["ai_min"] <= narrow < round((lay["grid_min"]+30)*lay["ai_share"])
-    assert app.home_geometry(70, 50)[0] == lay["ai_min"]
-    _, short = app.home_geometry(200, 20)
-    assert lay["lazy_min_rows"] <= short < round(20*lay["lazy_rows_share"])
-    assert app.home_geometry(70, 50)[1] == rows                  # the width never takes Lazy's rows
+    assert app.home_geometry(70, 50, state) == (lay["ai_min"], rows)
+    _, short = app.home_geometry(200, 20, state)
+    assert lay["lazy_min_rows"] <= short <= max(lay["lazy_min_rows"], 20-lay["grid_min_rows"]-1)
 
 
 def test_read_pane_old_keys_map():
@@ -342,3 +350,20 @@ def test_mind_window_heals_missing_pane(server, monkeypatch):
     again = app.mind_window(select=False)
     assert [t.geometry(again[k])[0] for k in ("mind", "thoughts", "bus")] == sorted(t.geometry(again[k])[0] for k in again)
     assert again["thoughts"] == healed["thoughts"] and again["bus"] == healed["bus"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("width", [40, 60, 100])
+def test_column_and_lazy_headers_hold_at_the_top(server, monkeypatch, width):
+    """B4/B19: Lucy's column header and Lazy's one-line header are tmux border titles (pane-border-status top: fixed,
+    never scrolled by the pane's output), cut to the pane's width, always starting with the voice's (or Lazy's) name."""
+    import lucytop.ui.column as lucy_column
+    t = server
+    monkeypatch.setattr(app.shutil, "get_terminal_size", lambda *a: os.terminal_size((width, 30)))
+    attach(t)
+    assert t("show-options", "-gv", "pane-border-status") == "top"
+    lucy, lazy = t.opt("C"), t.opt("B")
+    t("set-option", "-p", "-t", lucy, lucy_column.TITLE, "Lucy · acts (F4) ─ Luke busy ●")
+    for pane, name in ((lucy, "Lucy"), (lazy, "Lazy")):
+        shown = t.fmt(pane, t("show-options", "-gv", "pane-border-format")).strip()
+        assert shown.startswith(name) and len(shown) <= int(t.fmt(pane, "#{pane_width}")), (pane, shown)
