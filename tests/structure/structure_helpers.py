@@ -57,6 +57,7 @@ def security():
     term, panes, mcp, cfg, secrets, claude, cat, guard = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
                                                                              "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py",
                                                                              "lucy_tools.py", "lucy_guard.py"))
+    selfmod, settings = load("lucy_selfmod.py"), load("lucy_settings.py")
     tools = sorted(fn.__name__ for fn in mcp.TOOLS)
     return {"CHECKS": {k: list(v) for k, v in term.CHECKS.items()},
             "claude_args": claude.ClaudeCLI().argv("PROMPT", None, cli="CLI"),   # the provider sandbox flags (llm gateway)
@@ -78,7 +79,14 @@ def security():
                                           "mandoc": guard.TOOLS["mandoc"]("/FILE"),
                                           "mdfind": {q: guard.TOOLS["mdfind"]("/ROOT", q) for q in sorted(guard.QUERIES)},
                                           "mdls": guard.TOOLS["mdls"]("/FILE"), "brew": guard.TOOLS["brew"](),
-                                          "git": guard.TOOLS["git"]("/REPO", "2000-01-01")}}}
+                                          "git": guard.TOOLS["git"]("/REPO", "2000-01-01")}},
+            # guarded self-modification (plan 35 T9): what it may change, the code ranges, and what it may never touch
+            "knowledge.selfmod": {"PROMPTS": list(selfmod.SCOPE["prompts"]),
+                                  "TUNABLES": {k: list(v) for k, v in sorted(selfmod.SCOPE["tunables"].items())},
+                                  "PROTECTED_PROMPTS": list(selfmod.PROTECTED_PROMPTS),
+                                  "TUNABLE_ROOTS": list(selfmod.TUNABLE_ROOTS),
+                                  "PROTECTED_KEYS": list(selfmod.PROTECTED_KEYS), "MAX_STEP_CAP": selfmod.MAX_STEP_CAP,
+                                  "WRITERS": [w for w in settings.WRITERS]}}
 
 
 def scratch_env(home):

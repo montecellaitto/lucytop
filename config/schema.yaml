@@ -378,3 +378,9 @@
 "lucytop.yaml:chains.max_terms": {"type": "int", "min": 1, "max": 1000, "desc": "Terms in one chain condition", "apply": "live"}
 "lucytop.yaml:chains.max_pattern": {"type": "int", "min": 1, "max": 10000, "desc": "Longest like / matches pattern in a chain condition", "apply": "live"}
 "lucytop.yaml:chains.similar_chars": {"type": "int", "min": 10, "max": 1000000, "desc": "Characters of each side the chain similar operator compares", "apply": "live"}
+"lucytop.yaml:selfmod.enabled": {"type": "bool", "desc": "Guarded self-modification on; false freezes it (nothing is self-applied; revert and restore still work)", "apply": "live"}
+"lucytop.yaml:selfmod.max_step": {"type": "float", "min": 0.01, "max": 0.5, "desc": "Largest move of one self-modified tunable per change, as a share of its code range", "apply": "live"}
+"lucytop.yaml:selfmod.checkpoint_every": {"type": "int", "min": 1, "max": 1000, "desc": "Promotions between automatic self-modification checkpoints", "apply": "live"}
+"lucytop.yaml:selfmod.margin": {"type": "float", "min": 0.005, "max": 0.5, "desc": "Share by which a trial candidate must beat the current version on the probes to be promoted", "apply": "live"}
+"lucytop.yaml:selfmod.rollback_margin": {"type": "float", "min": 0.001, "max": 0.5, "desc": "Drop after a promotion that rolls it back (keep it below margin)", "apply": "live"}
+"lucytop.yaml:selfmod.review_threshold": {"type": "float", "min": 0.01, "max": 1, "desc": "Drift in a measure that asks the Meta Prompter for a self-modification candidate", "apply": "live"}

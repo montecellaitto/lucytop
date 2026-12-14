@@ -10,7 +10,7 @@ knowledge/grammar.py, memory.py, mind.py, recall.py, library.py, the vector engi
   knowledge.sqlite3); config overrides are per example. Nothing is written to the repo (Hypothesis' database is off).
 - Bounded for the default run: settings below, derandomized (profile `lucytop-inv`); LUCYTOP_INV_PROFILE=
   lucytop-inv-explore runs random, longer searches by hand.
-- I21 (self-modification, stage 4b) is not here. `note` and the turn's context are plan 29 Task 11's monologue.py.
+- I21 (self-modification, stage 4b): plan 35 T9's marked K3 block (rule `selfmod`, check_21). `note` and the turn's context are plan 29 Task 11's monologue.py.
 
 Where the code and §F differ in meaning, the test says so (xfail strict, `code≠§F: ...`); see
 .superpowers/sdd/29_Plan_Stage4a_Knowledge_Baseline/invariants-report.md in the design repo."""
@@ -35,6 +35,7 @@ import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.knowledge.recall as lucy_recall
+import lucytop.knowledge.selfmod as lucy_selfmod   # K3 (T9)
 import lucytop.plane.store as lucy_store
 from lucytop.knowledge.engine import NumpyEngine
 from tests.knowledge.conftest import FakeEmbedder
@@ -438,6 +439,49 @@ class World:
         assert chunks() == rows   # in chunks only last_access (column 9) moved
         self.touched = set()
 
+    # --- K3 (T9) ---
+    def _selfmod_home(self):
+        """Settings and prompt overrides in this example's own folder (never shared between examples)."""
+        if getattr(self, "selfmodded", False):
+            return
+        data = self.root/"data"
+        self.stack.enter_context(mock.patch.object(lucy_config, "data_dir", lambda platform=None: data))
+        self.stack.callback(lucy_config.reset)
+        lucy_config.reset()
+        self.selfmodded = True
+
+    def theta(self):
+        return {k: lucy_config.get(k) for k in lucy_selfmod.TUNABLES}, lucy_config.overrides(fresh=True), \
+            {p: lucy_selfmod._override(p) for p in lucy_selfmod.PROMPTS}
+
+    def selfmod(self, name, share, then, evidence):
+        """selfmod(k, θ) (§F.5): a step of share x max_step of k's code range (|share| > 1 is past the step; a name
+        outside SCOPE is refused), or a new prompt text; then maybe revert it, or restore the checkpoint taken before.
+        A refusal leaves Θ unchanged (I20); a revert or a restore gives back Θ exactly (I21)."""
+        self._selfmod_home()
+        before = self.theta()
+        label = lucy_selfmod.checkpoint() if then == "restore" else None
+        if name in lucy_selfmod.PROMPTS:
+            value = lucy_config.prompt_layers(name)["effective"] + f"\nnote: {evidence}"
+        else:
+            lo, hi = lucy_selfmod.TUNABLES.get(name, (0.0, 1.0))
+            value = (before[0].get(name) or lucy_config.get(name, 0.5)) + share*lucy_selfmod.step_share()*(hi-lo)
+        try:
+            n = lucy_selfmod.apply(name, value, {"why": evidence})
+        except ValueError:
+            assert self.theta() == before   # refused: Θ unchanged
+            return None
+        assert name in lucy_selfmod.PROMPTS or (name in lucy_selfmod.TUNABLES and abs(share) <= 1)
+        assert lucy_selfmod.versions(name)[-1]["version"] == n
+        if then == "revert":
+            lucy_selfmod.revert(name, n)
+            assert self.theta() == before
+        elif then == "restore":
+            lucy_selfmod.restore(label)
+            assert self.theta() == before
+        return n
+    # --- end K3 (T9) ---
+
 
 # The invariants (design 33 §F.3) as checks over a world -----------------------------------------------------------------
 
@@ -628,6 +672,27 @@ def check_19(w):
     assert set(seen) == soft, (set(seen) ^ soft)
 
 
+# --- K3 (T9) ---
+def check_21(w):
+    """I21: every self-applied Θ change is versioned: each SCOPE name's override is exactly what its newest selfmod
+    version left (no override when it has none, or when that version went back to the repo default)."""
+    if not getattr(w, "selfmodded", False):
+        return
+    for name in (*lucy_selfmod.TUNABLES, *lucy_selfmod.PROMPTS):
+        row = w.db.execute("SELECT body FROM versions WHERE kind=? ORDER BY rowid DESC LIMIT 1", ("selfmod:"+name,)).fetchone()
+        now = lucy_selfmod._override(name)
+        if row is None:
+            assert now == (False, None), name
+            continue
+        body = json.loads(row[0])
+        value = body.get("text") if name in lucy_selfmod.PROMPTS else body.get("value")
+        assert now == (bool(body["set"]), value if body["set"] else None), (name, now, body)
+        if name in lucy_selfmod.TUNABLES and body["set"]:
+            lo, hi = lucy_selfmod.TUNABLES[name]
+            assert lo <= value <= hi, (name, value)
+# --- end K3 (T9) ---
+
+
 # Operations as data: the focused tests run sequences of these ------------------------------------------------------------
 
 pick = st.integers(min_value=0, max_value=63)
@@ -672,6 +737,15 @@ OPS = {
                                                 f"idea:{SECRET} about process:42")), max_size=3)),
     "context": st.tuples(st.just("context"), voice, st.sampled_from((None, "why does nginx restart", f"token {SECRET}"))),
     "recall": st.tuples(st.just("recall"), st.sampled_from(QUERIES), st.sampled_from((None,)+VOICES)),
+    # --- K3 (T9) ---
+    "selfmod": st.tuples(st.just("selfmod"),
+                         st.sampled_from(tuple(lucy_selfmod.TUNABLES)+("memory_propose", "memory_coalesce", "memory.merge_min",
+                                                                       "collector.floor_seconds", "selfmod.max_step",
+                                                                       "lucytop_claude")),
+                         st.sampled_from((-1.0, -0.5, 0.25, 1.0, 1.5, -3.0, 40.0)),
+                         st.sampled_from((None, None, "revert", "restore")),
+                         st.sampled_from(("probe recall p95 better", f"saw {SECRET}"))),
+    # --- end K3 (T9) ---
 }
 
 
@@ -735,6 +809,10 @@ def apply(w, op):
         return w.context(*a)
     if name == "recall":
         return w.recall(a[0], a[1])
+    # --- K3 (T9) ---
+    if name == "selfmod":
+        return w.selfmod(*a)
+    # --- end K3 (T9) ---
     return None
 
 
@@ -868,6 +946,16 @@ class KnowledgeMachine(RuleBasedStateMachine):
     @rule(op=OPS["recall"])
     def recall(self, op):
         self._do(*op)
+
+    # --- K3 (T9) ---
+    @rule(op=OPS["selfmod"])
+    def selfmod(self, op):
+        self._do(*op)
+
+    @invariant()
+    def inv_21(self):
+        check_21(self.w)
+    # --- end K3 (T9) ---
 
     @invariant()
     def inv_1(self):
@@ -1227,3 +1315,58 @@ def test_inv_20_parameters_within_schema(i, how):
         assert (lucy_config.overrides(fresh=True), lucy_config.get(dotted)) == before   # refused: Θ unchanged
     for k, e in RANGED:   # Θ stays in its domain
         assert lucy_config.validate_value(e, lucy_config.get(k.partition(":")[2])) == lucy_config.get(k.partition(":")[2])
+
+
+# --- K3 (T9) ---
+SELFMOD_KEYS = sorted({*(k for k, _ in RANGED), *(f"lucytop.yaml:{k}" for k in lucy_selfmod.TUNABLES),
+                       "lucytop.yaml:selfmod.max_step", "lucytop.yaml:selfmod.enabled", "lucytop.yaml:collector.floor_seconds"})
+
+
+@bounded(25)
+@given(st.integers(0, len(SELFMOD_KEYS)-1), st.sampled_from(("below", "above", "text", "nan", "step", "half", "far")))
+def test_inv_20_parameters_within_schema_selfmod(i, how):
+    """I20 with selfmod: random edits through lucy_settings with by="selfmod": a refusal leaves Θ unchanged; an accepted
+    one is a SCOPE tunable that stays inside the schema and its code range, at most max_step from where it was."""
+    import lucytop.lucy.settings as lucy_settings
+    key = SELFMOD_KEYS[i]
+    dotted = key.partition(":")[2]
+    lo, hi = lucy_selfmod.TUNABLES.get(dotted, (0.0, 1.0))
+    current = lucy_config.get(dotted)
+    most = lucy_selfmod.step_share()*(hi-lo)
+    value = {"below": lo-1, "above": hi+1, "text": "lots", "nan": float("nan"), "step": current + most if
+             isinstance(current, (int, float)) else 1, "half": current - most/2 if isinstance(current, (int, float)) else 1,
+             "far": current + 3*most if isinstance(current, (int, float)) else 1}[how]
+    before = (lucy_config.overrides(fresh=True), {k: lucy_config.get(k.partition(":")[2]) for k in SELFMOD_KEYS})
+    try:
+        lucy_settings.set_value(key, value, by="selfmod")
+    except ValueError:
+        assert (lucy_config.overrides(fresh=True), {k: lucy_config.get(k.partition(":")[2]) for k in SELFMOD_KEYS}) == before
+    else:
+        assert dotted in lucy_selfmod.TUNABLES and how in ("step", "half"), (key, how)
+        got = lucy_config.get(dotted)
+        assert lo <= got <= hi and abs(got-current) <= most*(1+1e-9)
+    for k, e in RANGED:   # Θ stays in its domain
+        assert lucy_config.validate_value(e, lucy_config.get(k.partition(":")[2])) == lucy_config.get(k.partition(":")[2])
+
+
+@bounded(15)
+@given(ops("selfmod", "remember", min_size=2, max_size=10))
+def test_inv_21_selfmod_versioned_and_revertible(seq):
+    """I21: every self-applied Θ change has a version, and revert gives back the exact prior value (the World's selfmod
+    checks that after each revert and restore); the newest promotion still standing reverts exactly, and a checkpoint
+    taken at the start restores the whole start exactly."""
+    with World() as w:
+        w._selfmod_home()
+        start = w.theta()
+        lucy_selfmod.checkpoint("start")
+        run(w, seq, check_21)
+        for name in (*lucy_selfmod.TUNABLES, *lucy_selfmod.PROMPTS):
+            newest = (lucy_selfmod.versions(name) or [None])[-1]
+            if newest and newest["op"] == "promote":
+                lucy_selfmod.revert(name, newest["version"])
+                assert lucy_selfmod._override(name) == ((True, newest["prior"]) if newest["prior_set"] else (False, None))
+                check_21(w)
+        lucy_selfmod.restore("start")
+        check_21(w)
+        assert w.theta() == start
+# --- end K3 (T9) ---

@@ -869,5 +869,118 @@
  "catalog_deletes": [],
  "task_tools": [
   "request_tool"
- ]
+ ],
+ "knowledge.selfmod": {
+  "PROMPTS": [
+   "memory_propose",
+   "memory_coalesce",
+   "memory_fragment",
+   "file_summary",
+   "mind_reflect",
+   "mind_label"
+  ],
+  "TUNABLES": {
+   "memory.archive_floor": [
+    0.01,
+    0.2
+   ],
+   "memory.fragment_split": [
+    0.4,
+    0.8
+   ],
+   "memory.join": [
+    0.65,
+    0.95
+   ],
+   "memory.link_discount": [
+    0.2,
+    0.8
+   ],
+   "memory.merge_similarity": [
+    0.75,
+    0.97
+   ],
+   "memory.novel": [
+    0.55,
+    0.9
+   ],
+   "memory.novel_similarity": [
+    0.6,
+    0.9
+   ],
+   "memory.reinforce": [
+    0.05,
+    0.5
+   ],
+   "mind.eta": [
+    0.02,
+    0.5
+   ],
+   "mind.floor": [
+    0.001,
+    0.05
+   ],
+   "mind.gain": [
+    0.2,
+    1.0
+   ],
+   "mind.recall_gain": [
+    0.1,
+    0.8
+   ],
+   "mind.share_gain": [
+    0.05,
+    0.6
+   ],
+   "mind.similar": [
+    0.6,
+    0.9
+   ],
+   "mind.spread_factor": [
+    0.2,
+    0.8
+   ],
+   "mind.spread_min": [
+    0.01,
+    0.2
+   ]
+  },
+  "PROTECTED_PROMPTS": [
+   "lucytop_claude",
+   "lucy_control_claude",
+   "lazy_agent",
+   "lazy_intent",
+   "meta_prompter",
+   "selfmod_propose",
+   "optimize_recipe",
+   "optimize_sage"
+  ],
+  "TUNABLE_ROOTS": [
+   "memory",
+   "mind"
+  ],
+  "PROTECTED_KEYS": [
+   "selfmod.*",
+   "llm.*",
+   "tasks.*",
+   "knowledge.*",
+   "claude.*",
+   "paths.*",
+   "actions.*",
+   "pause.*",
+   "*calls_per_day*",
+   "*budget*",
+   "*provider*",
+   "*allow*",
+   "*never*",
+   "*guard*",
+   "*mask*",
+   "*secret*"
+  ],
+  "MAX_STEP_CAP": 0.5,
+  "WRITERS": [
+   null,
+   "selfmod"
+  ]
+ }
 }
