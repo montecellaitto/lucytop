@@ -357,8 +357,7 @@ def fkey_actions(home,lazy=""):
     f5=shlex.join(["if-shell","-F","#{==:#{pane_id},"+lazy+"}",shlex.join(["resize-pane","-Z","-t",lazy]),focus_lazy]) if lazy else focus_lazy
     out={"F2":grid,"F5":f5,"F8":control_action(),
          "F4":voice_action("lucy"),"F9":voice_action("luke"),
-         "F1":shlex.join(["if-shell","-F","#{@lucy_view}","send-keys F1",
-                          shlex.join(["display-popup","-E","-w","90%","-h","80%",shlex.join([sys.executable,LAUNCHER,"--keys-help"])])])}
+         "F1":shlex.join(["if-shell","-F","#{@lucy_view}","send-keys F1",help_popup(lazy)])}
     for key in FKEY_SENT:
         out[key]=grid+" ; "+shlex.join(["send-keys","-t",home,key])
     import lucytop.core.keys as lucy_keys
@@ -366,6 +365,13 @@ def fkey_actions(home,lazy=""):
     if mind and mind not in out:
         out[mind]=mind_action()
     return out
+
+
+def help_popup(lazy=""):
+    """F1 outside the views: a popup with the key grammar; in Lazy, Lazy's own keys first (B5, ui.lazy.help)."""
+    def popup(*scope):
+        return shlex.join(["display-popup","-E","-w","90%","-h","80%",shlex.join([sys.executable,LAUNCHER,"--keys-help",*scope])])
+    return shlex.join(["if-shell","-F","#{==:#{pane_id},"+lazy+"}",popup("lazy"),popup()]) if lazy else popup()
 
 
 TITLE_CLICK = "#{||:#{==:#{mouse_pane},#{@lucy_C}},#{==:#{mouse_pane},#{@lucy_ctl_claude}}}"   # the AI column's title
@@ -1191,13 +1197,17 @@ def voice_key(voice,window):
     return 0
 
 
-def keys_help():
-    """--keys-help (F1 outside the views): the key grammar, then waits for Enter."""
+def keys_help(scope="views"):
+    """--keys-help [lazy] (F1 outside the views): the key grammar (in Lazy: Lazy's keys, ui.lazy.help, then the
+    F-keys), then waits for Enter."""
     import lucytop.core.keys as lucy_keys
     import lucytop.ui.help as lucy_help
     width=max(40,shutil.get_terminal_size().columns-2)
     notice=lucy_keys.notice()
-    lines=([notice,""] if notice else [])+[*lucy_help.lines("home",width),"",*lucy_help.lines("control",width)]
+    if scope=="lazy":
+        lines=["Lazy Terminal (F5)",*[str(t) for t in lucy_config.get("ui.lazy.help") or []],"",*lucy_help.lines("fkeys",width)]
+    else:
+        lines=([notice,""] if notice else [])+[*lucy_help.lines("home",width),"",*lucy_help.lines("control",width)]
     print("\n".join(lines))
     try:
         input("\nEnter closes this help.")
@@ -1779,7 +1789,7 @@ def cli_main():
     parser.add_argument("--mind-pane",choices=("mind","thoughts","bus"),help=argparse.SUPPRESS)
     parser.add_argument("--column-voice",choices=("lucy","luke","swap"),help=argparse.SUPPRESS)   # F4/F9, an AI title click (--voice is --mind/--thoughts')
     parser.add_argument("--window",default="",help=argparse.SUPPRESS)
-    parser.add_argument("--keys-help",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--keys-help",nargs="?",const="views",default=None,help=argparse.SUPPRESS)
     parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--main-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--workspace", action="store_true", help="Open the optional multi-window tmux workspace")
@@ -1875,7 +1885,7 @@ def cli_main():
         ensure_tmux_path()
         raise SystemExit(voice_key(args.column_voice,args.window))
     if args.keys_help:
-        raise SystemExit(keys_help())
+        raise SystemExit(keys_help(args.keys_help))
     if args.snapshot=="connections":
         import lucytop.jobs.connections as lucy_connections
         lucy_connections.snapshot(fresh=args.fresh)

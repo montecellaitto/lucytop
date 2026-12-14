@@ -28,6 +28,7 @@ import lucytop.core.config as lucy_config
 import lucytop.core.install as lucy_install
 import lucytop.lucy.drafts as lucy_drafts
 import lucytop.core.text as lucy_layout
+import lucytop.ui.help as lucy_help
 import lucytop.lucy.panes as lucy_panes
 import lucytop.models.jobs as lucy_model_jobs
 import lucytop.plane.actions as lucy_actions
@@ -528,7 +529,7 @@ def ai_lines(got,width,selected=0,now=None):
               f"{size_text(r['in_bytes'] or 0)}→{size_text(r['out_bytes'] or 0)}")
         out.append((lucy_layout.fit(text,width),"dim" if str(r["outcome"]).startswith("skipped") else "bad" if r["outcome"]!="ok" else "norm",None))
     if not got["calls"]:
-        out.append(("  (no calls yet)","dim",None))
+        out.append((lucy_layout.fit(lucy_help.empty("ai_calls","(no calls yet)"),width),"dim",None))
     return out
 
 
@@ -622,14 +623,14 @@ def meta_lines(data,width,selected=0,now=None,looked=(),icons=None,soon=None):
     for i,(group,a) in enumerate(items):
         if group=="recent" and (i==0 or items[i-1][0]=="open"):
             if not any(g=="open" for g,_ in items):
-                out.append(("  (nothing waiting on you)","dim",None))
+                out.append((lucy_layout.fit(lucy_help.empty("decisions_open","(nothing waiting on you)"),width),"dim",None))
             out.append(("Recent","head",None))
         text,pieces=decision_row(a,width,now,icons,soon,stale.get(a.id),a.state=="proposed" and a.id not in looked,i==selected)
         out.append((text,pieces,i))
     if not any(g=="open" for g,_ in items) and not any(g=="recent" for g,_ in items):
-        out.append(("  (nothing waiting on you)","dim",None))
+        out.append((lucy_layout.fit(lucy_help.empty("decisions_open","(nothing waiting on you)"),width),"dim",None))
     if not any(g=="recent" for g,_ in items):
-        out+=[("Recent","head",None),("  (none yet)","dim",None)]
+        out+=[("Recent","head",None),(lucy_layout.fit(lucy_help.empty("decisions_recent","(none yet)"),width),"dim",None)]
     return out
 
 

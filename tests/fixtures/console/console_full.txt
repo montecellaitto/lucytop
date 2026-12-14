@@ -26,5 +26,5 @@
                   │
                   │
                   │
-                  │
+ Enter shows its detail in the leaf · a approves · x rejects (each asks ⚠) · e edits a draft first · ? asks Lucy about…
  Enter  open   Space  hold   w  window   Esc  back   F1  help

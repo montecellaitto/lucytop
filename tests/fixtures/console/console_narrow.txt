@@ -10,5 +10,5 @@
  8  │
     │
     │
-    │
+ Enter shows its detail in the leaf · a approv…
  Enter  open   Esc  back   F1  help

@@ -470,3 +470,20 @@ def test_row_regions_follow_headings_and_groups():
     assert len(rows) == 4
     c.key(("mouse", 0, 40, rows["row:2"]))
     assert c.selected() == "c"
+
+
+@pytest.mark.parametrize("index", range(9))
+def test_selected_row_hint_is_plain_and_never_a_question(index):
+    """B5: every section's selected row has a one-line hint over the footer (ui.console.hints), drawn dim on no click
+    region, gone while help shows; it never reads as a ⚠ question to MCP's screen guard."""
+    import lucytop.lucy.mcp as lucy_mcp
+    c, _ = make(["d1", "d2"])
+    settle(c)
+    c.key(str(index))
+    settle(c)
+    rows = c.render(30, 120)
+    tip = rows[-2]
+    assert tip[1] == "dim" and tip[0].strip().rstrip("…") and console.row_hint(c.sections[index], c.selected()).startswith(tip[0].strip().rstrip("…"))
+    assert not lucy_mcp.CONFIRMING.search(tip[0]) and not [r for r in c.click_map() if r[0] == 28]
+    c.key(curses.KEY_F1)
+    assert c.render(30, 120)[-2][1] != "dim" or not c.render(30, 120)[-2][0].strip()
