@@ -148,9 +148,9 @@ class McpControlTests(unittest.TestCase):
         self.assertNotIn(("send-keys", "-t", "%2", "-l", "y"), [c.args for c in tmux.call_args_list])
         with mock.patch("lucytop.lucy.mcp.tmux", side_effect=self.screen("nothing pending\n")) as tmux, mock.patch("time.sleep"):
             self.assertTrue(lucy_mcp.dashboard_key("T", "/ yarn").startswith("OK"))
-            self.assertTrue(lucy_mcp.dashboard_confirm("T").startswith("Error"))
+            self.assertTrue(lucy_mcp.dashboard_confirm("T", "x").startswith("Error"))
         with mock.patch("lucytop.lucy.mcp.tmux", side_effect=self.screen(question)) as tmux:
-            self.assertIn("Force kill python (123)?", lucy_mcp.dashboard_confirm("T"))
+            self.assertIn("Force kill python (123)?", lucy_mcp.dashboard_confirm("T", "⚠ Force kill python (123)?"))
         self.assertIn(("send-keys", "-t", "%2", "-l", "y"), [c.args for c in tmux.call_args_list])
 
     def test_click_by_text_and_coordinates(self):
@@ -619,10 +619,12 @@ def test_lucy_decisions_approve_reject():
     with store.connect() as db:
         assert actions.get(db, t).state == "proposed" and actions.get(db, c).state == "proposed"
     assert lucy_mcp.approve(t, tag.upper()).startswith("OK")
-    assert lucy_mcp.reject(c, "list tmp").startswith("OK")
+    assert "reject commands in Lucy Control" in lucy_mcp.reject(c, "list tmp")   # hotfix: never decided by a voice
     assert lucy_mcp.approve(99999, "x").startswith("Error")
     with store.connect() as db:
         assert (actions.get(db, t).decided_by, actions.get(db, t).state) == ("lucy-prompt", "approved")
+        assert actions.get(db, c).state == "proposed"
+        actions.decide(db, c, "reject", "control")
         assert actions.get(db, c).state == "rejected"
     assert f"#{t}" not in lucy_mcp.decisions("proposed") and f"#{c}" in lucy_mcp.decisions("all")
 
@@ -693,14 +695,16 @@ def test_dashboard_confirm_records_action():
     question = "list\n ⚠ Force kill python (123)?  [Y yes] [N no]\n"
     screen = lambda *a: "\n" if "@lucy_confirm" in a or "@lucy_modal" in a else {"show-options": "%2\n", "display-message": "Connections     F3\n", "capture-pane": question}.get(a[0], "")
     with mock.patch("lucytop.lucy.mcp.tmux", side_effect=screen):
-        assert lucy_mcp.dashboard_confirm("T").startswith("OK")
+        for wrong in ("", "Force kill", "Force kill python (124)?"):   # hotfix: expect names the exact question, else nothing
+            assert lucy_mcp.dashboard_confirm("T", wrong).startswith("Error"), wrong
+        assert lucy_mcp.dashboard_confirm("T", "force kill python (123)?").startswith("OK")
     with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: "\n" if "@lucy_confirm" in a or "@lucy_modal" in a else {"show-options": "%2\n", "display-message": "Connections     F3\n",
                                                                      "capture-pane": "nothing\n"}.get(a[0], "")):
-        assert lucy_mcp.dashboard_confirm("T").startswith("Error")
+        assert lucy_mcp.dashboard_confirm("T", "Force kill python (123)?").startswith("Error")
     with store.connect() as db:
         rows = actions.listing(db, states=None)
     assert [(a.state, a.decided_by, a.source, a.kind) for a in rows] == [("failed", "lucy-prompt", "lucy", "tool"),
-                                                                       ("done", "lucy-prompt", "lucy", "tool")]
+                                                                       ("done", "lucy-prompt", "lucy", "tool")]+[("failed", "lucy-prompt", "lucy", "tool")]*3
     assert "Force kill python" in rows[1].title
 
 
@@ -756,7 +760,7 @@ def test_long_approve_question_refused_at_any_width(width):
         assert "confirmation" in lucy_mcp.dashboard_click("console", "0,0")
         assert "confirmation" in lucy_mcp.dashboard_key("Home", "y")             # either view's confirm blocks
         assert not [a for a in calls if a[0] == "send-keys" and a[-1] in ("y", "Y", "Enter")]
-        assert lucy_mcp.dashboard_confirm("console").startswith("OK")            # the owner's way stays open
+        assert lucy_mcp.dashboard_confirm("console", c.confirm.text).startswith("OK")   # the owner's way stays open
 
 
 def test_unreadable_confirm_option_fails_closed():

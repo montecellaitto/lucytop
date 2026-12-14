@@ -775,9 +775,17 @@ def _footer(pane, y):
 OWNER_ONLY = "self-modification"   # a ⚠ question naming it is never answered by a voice (plan 35 T12)
 
 
-def dashboard_confirm(key: str):
+def _same(a, b):
+    """The ⚠ text a voice expects vs the one marked: whitespace and case folded, a leading ⚠/y/n marker ignored."""
+    norm = lambda t: " ".join(re.sub(r"\[[^\]]*\]", "", re.sub(r"^\s*(⚠\s*)?(y/n\?\s*)?", "", str(t or ""))).split()).casefold()
+    return bool(norm(a)) and norm(a) == norm(b)
+
+
+def dashboard_confirm(key: str, expect: str):
     """Answer yes to the y/n confirmation on a dashboard viewer (stop or kill a process, Wi-Fi, VPN or
-    Tailscale on/off, quit). Always asks the commander first. Returns what was confirmed."""
+    Tailscale on/off, quit). expect is the exact ⚠ question shown (read_pane), so the commander's prompt shows
+    what is confirmed; it must match the marked question (@lucy_confirm), else nothing is confirmed (fail closed).
+    Always asks the commander first. Returns what was confirmed."""
     try:
         pane = _viewer(key)
         try:   # the marked question first, and whether an owner-only row is selected: unreadable fails closed
@@ -793,6 +801,8 @@ def dashboard_confirm(key: str):
             # the owner's going-back and on/off questions: answered at the console only (a clipped footer or an
             # earlier ⚠ row on screen never hides the marked question)
             return _confirmed(key, question, "Error: a self-modification question is the commander's to answer at the console")
+        if not _same(expect, question):   # hotfix: the owner's prompt names what is confirmed (the marked one, else on screen)
+            return _confirmed(key, question, f"Error: expect must be the exact question shown ({question}); nothing confirmed")
         tmux("send-keys", "-t", pane, "-l", "y")
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return _confirmed(key, None, f"Error: {exc}")
