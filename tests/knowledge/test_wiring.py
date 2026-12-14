@@ -72,10 +72,10 @@ def gateway(monkeypatch, settings):
 
 @pytest.fixture
 def trial(monkeypatch):
-    """A stand-in for plan 35 T10's knowledge/trial.py (not in this base): review() is recorded."""
+    """A stand-in for plan 35 T10's knowledge/trial.py: review(stop) is recorded."""
     calls = []
     module = types.ModuleType("lucytop.knowledge.trial")
-    module.review = lambda: calls.append(1) or "queued selfmod_propose"
+    module.review = lambda stop=None: calls.append(stop) or "queued selfmod_propose"
     monkeypatch.setitem(sys.modules, "lucytop.knowledge.trial", module)
     return calls
 
@@ -99,11 +99,9 @@ def test_dream_order_with_4b_steps(state, trial):
     assert d.step(state) == "labels"
     steps = [json.loads(r[0])["name"] for r in state.execute("SELECT payload FROM events WHERE topic='dream.step' ORDER BY id")]
     assert steps[:5] == list(NEW)
-    # the shipped selfmod_review calls trial.review only when that module exists
-    assert dream.selfmod_review(lambda: False) == "queued selfmod_propose" and trial == [1]
-    sys.modules.pop("lucytop.knowledge.trial")
-    real = sys.modules.get("lucytop.knowledge.trial")
-    assert real is None and dream.selfmod_review(lambda: False) is None   # T10 not built: a no-op
+    # the shipped selfmod_review calls trial.review with the dream's stop (plan 35 T10)
+    stop = lambda: False
+    assert dream.selfmod_review(stop) == "queued selfmod_propose" and trial == [stop]
 
 
 def test_librarian_plugs_the_4b_seams(state):
@@ -170,7 +168,7 @@ def test_paused_no_4b_model_calls(state, mind, gateway, settings, trial):
         pause.off(state, "cli")
         d = lib.dreamer_for(kdb)
         names = [d.step(state) for _ in range(5)]
-        assert "labels" in names and "reflect" in names and "selfmod_review" in names and trial == [1]
+        assert "labels" in names and "reflect" in names and "selfmod_review" in names and len(trial) == 1 and callable(trial[0])
         assert tasks.runs(state, "mind_label") and tasks.runs(state, "mind_reflect")
     finally:
         kdb.close()

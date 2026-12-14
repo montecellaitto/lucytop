@@ -606,6 +606,44 @@ def selfmod_restore(values, prompts, note, *, by, also=None):
     sm = _selfmod_scope()
     if by not in sm.OWNER_DOORS:   # going back is the owner's act: never a model, a voice or a task
         raise ValueError(f"only the owner may revert or restore self-modification, not {by!r}")
+    return _selfmod_back(values, prompts, note, also)
+
+
+def selfmod_rollback(name, version, evidence, *, also=None):
+    """The trial watch's automatic going back (selfmod.rollback, plan 35 T10), narrow on purpose: ONE selfmod.SCOPE name
+    back to the exact prior value recorded by version, and only when version is the most recent version of that name,
+    made by self-modification itself (op promote, active), still in effect (the owner has not changed the name since),
+    and evidence is the watch's (a dict with its why). The value is read here from that version, never passed in.
+    Anything else is refused (ValueError, nothing written): an owner's version or change, an older version, a name
+    outside the scope, no evidence. Allowed while frozen: going back is always safe."""
+    sm = _selfmod_scope()
+    if name not in sm.PROMPTS and name not in sm.TUNABLES:
+        raise ValueError(f"{name!r} is outside self-modification's scope")
+    if not isinstance(evidence, dict) or not str(evidence.get("why") or "").strip():
+        raise ValueError("a rollback needs the watch's evidence (its why)")
+    with lucy_store.connect() as db:
+        row = db.execute("SELECT version, active, body FROM versions WHERE kind=? ORDER BY rowid DESC LIMIT 1",
+                         (sm.KIND+name,)).fetchone()
+    if row is None or str(row["version"]) != str(int(version)):
+        raise ValueError(f"{name} v{version} is not its most recent self-modification version; nothing rolled back")
+    body = json.loads(row["body"])
+    if not row["active"] or body.get("op") != "promote":
+        raise ValueError(f"{name} v{version} is not a self-applied promotion; nothing rolled back")
+    mine = body.get("text") if name in sm.PROMPTS else body.get("value")
+    if sm._override(name) != (bool(body.get("set")), mine if body.get("set") else None):
+        raise ValueError(f"{name} changed since v{version} (the owner's value stands); nothing rolled back")
+    prior = body.get("prior") if body.get("prior_set") else None
+    if name in sm.PROMPTS:
+        return _selfmod_back({}, {name: prior}, _rollback_note(name), also)
+    return _selfmod_back({name: prior}, {}, _rollback_note(name), also)
+
+
+def _rollback_note(name):
+    return f"self-modification: {name} rolled back (watch)"
+
+
+def _selfmod_back(values, prompts, note, also):
+    """selfmod_restore's and selfmod_rollback's write: all checked first, then all written, or none."""
     values, prompts = dict(values or {}), dict(prompts or {})
     checked, texts = {}, {}
     for name, value in values.items():

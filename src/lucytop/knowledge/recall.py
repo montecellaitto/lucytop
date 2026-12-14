@@ -24,6 +24,7 @@ the keywords' hits with notice LATE (notice() then says so, per thread).
 Readers never load an embedding model. Everything returned is masked again on the way out.
 
 Hit = {id, kind, ref, title, text, score, why ("meaning"|"keywords"|"both"|"link"), at, hard}."""
+import collections
 import json
 import math
 import os
@@ -52,6 +53,8 @@ QUERY_MAX = 2000      # characters of a query kept
 KINDS_MAX = 20       # default of knowledge.recall_kinds_max
 K_MAX = 100          # default of knowledge.recall_k_max
 SIMILAR_MAX = 64     # default of knowledge.similar_max
+# (time, ms) of this process's recent recall answers (the librarian's): self-modification's recall p50/p95 (knowledge/trial.py)
+LATENCIES = collections.deque(maxlen=1000)
 
 
 def kinds_max():
@@ -581,6 +584,7 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, 
     except (ValueError, AttributeError) as exc:
         return {"error": str(exc)}
     wait = float(setting("recall_deadline"))
+    began = time.monotonic()
     late = {"by": _clock()+wait}   # design 37 R2: the hard deadline of this answer
     db = open_library(path, float(setting("fallback_wait")))
     try:
@@ -588,6 +592,7 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, 
                       touched=touched, rerank=req["rerank"], spaces=spaces, deadline=time.monotonic()+wait, late=late)
     finally:
         db.close()
+    LATENCIES.append((time.time(), round((time.monotonic()-began)*1000, 1)))
     if on_recall is not None and req["agent"]:
         try:
             on_recall(req["agent"], hits)

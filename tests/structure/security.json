@@ -1169,6 +1169,8 @@
    "approve",
    "forget",
    "reject",
+   "restore",
+   "revert",
    "run",
    "stop",
    "undo"
@@ -1179,6 +1181,8 @@
   ],
   "VOICE_REFUSED": [
    "edit",
+   "restore",
+   "revert",
    "set",
    "window"
   ],
@@ -1306,6 +1310,7 @@
    "lazy_intent",
    "meta_prompter",
    "selfmod_propose",
+   "selfmod_judge",
    "optimize_recipe",
    "optimize_sage"
   ],

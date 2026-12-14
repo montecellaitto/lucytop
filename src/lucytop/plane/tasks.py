@@ -236,7 +236,10 @@ AFTER = {"optimize": "lucytop.lazy.optimize:accept", "optimize_sage": "lucytop.l
          "memory_propose": "lucytop.knowledge.memory:accept", "memory_coalesce": "lucytop.knowledge.dream:accept",
          "memory_fragment": "lucytop.knowledge.dream:accept_fragment",
          "mind_reflect": "lucytop.knowledge.reflect:accept", "mind_label": "lucytop.knowledge.reflect:accept_label",
-         "log_summary": "lucytop.lucy.log_summary:accept"}
+         "log_summary": "lucytop.lucy.log_summary:accept", "selfmod_propose": "lucytop.knowledge.trial:accept"}
+
+
+CODE_QUEUED = frozenset({"selfmod_propose"})   # queued only by their code with a meta (knowledge/trial.py review): no demand runs
 
 
 def _after(name):
@@ -279,6 +282,26 @@ def _event(db, topic, run, name, **more):
     lucy_store.publish(db, topic, "task", {"run": run, "name": name, **more}, commit=False)
 
 
+def _trial_prompt(db, r, d, body):
+    """A self-modification trial's candidate prompt for this run (knowledge/trial.py prompt_for: selfmod.trial_share of a
+    knowledge task's runs by a stable hash; the variant is recorded in the run's input), else None. Never fails a run."""
+    try:
+        import lucytop.knowledge.trial as lucy_trial
+        return lucy_trial.prompt_for(db, r["id"], r["name"], d.get("prompt"), body)
+    except Exception:
+        return None
+
+
+def _trial_note(db, r, state, error, output):
+    """A knowledge task's run ended: counted for the trial and the watch (knowledge/trial.py note_run). Never fails."""
+    try:
+        import lucytop.knowledge.trial as lucy_trial
+        if r["name"] in lucy_trial.RUN_TASKS:
+            lucy_trial.note_run(db, r["id"], r["name"], state, error, output)
+    except Exception:
+        pass
+
+
 def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None) -> str | None:
     """Queue a run; None when the task already has a queued run (triggers coalesce: a triggering event's id joins that
     run). input is the run's own data, sent to the model (masked); meta is kept for the task's handler only (AFTER).
@@ -306,6 +329,8 @@ def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None
 def queue_demand(db, name, now=None) -> str | None:
     """One run now (Lucy's task_run, Control's g): trigger demand. An event task is refused (ValueError): its input is
     the events that trigger it, so a demand run would have none."""
+    if name in CODE_QUEUED:
+        raise ValueError(f"{name} is queued only by its own review (its handler needs that review's data), never on demand")
     d = definitions().get(name)
     topic = (d or {}).get("trigger", {}).get("event")
     if topic is not None:
@@ -536,6 +561,7 @@ class Runner:
             _event(db, "task.finished", r["id"], r["name"], state=state)
             lucy_journal.record_now(db, "task", "error" if state == "failed" else "reply",
                                     f"{r['name']} {state}" + (f": {error}" if error else ""), key=r["id"], end=True)
+        _trial_note(db, r, state, error, output)
         if state == "done":
             for name, d in definitions().items():
                 if d["trigger"].get("after") == r["name"]:
@@ -712,7 +738,7 @@ class Runner:
         if not body.get("calls") and self._gate(db, r, d, data.get("input", context), now):
             return
         body["calls"] = int(body.get("calls") or 0)+1
-        prompt = lucy_config.prompt_layers(d["prompt"])["effective"]
+        prompt = _trial_prompt(db, r, d, body) or lucy_config.prompt_layers(d["prompt"])["effective"]
         payload = json.dumps({"context": context, **data, "messages": body.get("messages") or []}, ensure_ascii=False)
         with db:
             self._set(db, r["id"], state="running", started=r["started"] or now, input=body)

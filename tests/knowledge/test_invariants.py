@@ -2340,3 +2340,132 @@ def test_inv_19_two_spaces(seq):
         assert lucy_embed.active(w.kdb).get("man") == "long" and w.long_engine.size
         hits = w.recall_spaces("nginx config reload")
         assert any(h["kind"] == "man" for h in hits)
+
+
+# --- K14 (T10) ---------------------------------------------------------------------------------------------------------
+# Self-modification trials: a candidate is promoted only through decide() after a passed trial (probes better by margin),
+# and the watch rolls a promotion back to the exact prior value when the probes drop (I21 with rollback).
+import lucytop.knowledge.trial as lucy_trial   # noqa: E402
+
+PROBE = {"kind": "recall", "query": "nginx restarts", "expect": "memory:probe", "ref": "probe"}
+OPS["trial"] = st.tuples(st.just("trial"), st.sampled_from(tuple(lucy_selfmod.TUNABLES)[:3]+("memory_propose",)*3),
+                         st.sampled_from((-1.0, 0.5, 1.0, 2.0)), st.booleans())
+OPS["watch"] = st.tuples(st.just("watch"), st.booleans())
+
+
+def _probe_search(rank):
+    return lambda query, k: [{"id": f"memory:other{i}"} for i in range(rank-1)] + [{"id": PROBE["expect"]}]
+
+
+def _probe_ask(candidate, better):
+    """A fake gateway for the paired probes: valid answers; the judge scores the candidate's 9 (better) or 5, the base 5."""
+    import json as _json
+    import lucytop.llm.gateway as lucy_llm
+
+    def ask(profile, prompt, payload, tag):
+        if prompt == lucy_config.prompt_layers(lucy_trial.JUDGE)["effective"]:
+            body = _json.loads(payload)
+            pick = lambda t: (9 if better else 5) if "CAND" in t else 5
+            return lucy_llm.Result(_json.dumps({"a": pick(body["A"]), "b": pick(body["B"])}), {}, "x", None, 1, "ok", "")
+        who = "CAND" if prompt == candidate else "BASE"
+        return lucy_llm.Result(_json.dumps({"memories": [{"text": f"{who} fact", "form": "episode", "links": []}]}), {},
+                               "x", None, 1, "ok", "")
+    return ask
+
+
+def _world_trial(self, name, share, better):
+    """A trial four days old with enough runs of its own task that used the candidate, decided with paired probes on
+    which the candidate is (better) or is not better than the base. A prompt candidate is promoted only when better and
+    not held by the cooldown or the weekly cap; a tunable candidate (share x max_step away; it cannot run live) is never
+    self-applied: it becomes the owner's draft. Anything not promoted leaves Θ unchanged."""
+    import lucytop.plane.tasks as lucy_tasks
+    self._selfmod_home()
+    lucy_config.reset()
+    before, now = self.theta(), __import__("time").time()
+    prior = lucy_selfmod._override(name)
+    prompt = name in lucy_selfmod.PROMPTS
+    if prompt:
+        value = lucy_config.prompt_layers(name)["effective"] + f"\nnote {share}"
+    else:
+        lo, hi = lucy_selfmod.TUNABLES[name]
+        value = round(before[0][name] + share*lucy_selfmod.step_share()*(hi-lo), 6)
+    runs = [{"id": f"r{i}", "task": name, "variant": "candidate", "used": True, "ok": True, "invalid": False,
+             "cited": False} for i in range(int(lucy_config.get("selfmod.trial_min"))+2)]
+    trial = {"id": f"t{now}", "name": name, "kind": "prompt" if prompt else "tunable", "candidate": value,
+             "current": None if prompt else before[0][name], "started": now-4*86400, "measures": {}, "drift": {},
+             "runs": runs, "pairs": [{"run": f"p{i}", "data": {"input": {"i": i}}} for i in range(4)] if prompt else []}
+    with lucy_store.connect() as db, db:
+        lucy_trial._put(db, lucy_trial.TRIAL, trial)
+        lucy_trial._put(db, lucy_trial.PROBES, {"at": now, "items": [PROBE]})
+    context = lucy_tasks._context
+    lucy_tasks._context = lambda d: {}
+    try:
+        verdict, numbers = lucy_trial.decide(trial, now, _probe_search(1), ask=_probe_ask(value, better))
+    finally:
+        lucy_tasks._context = context
+    if verdict == "promoted":
+        assert better and prompt
+        assert lucy_config.prompt_layers(name)["effective"] == value
+        self.watched = (name, numbers["version"], prior)
+        event("trial promoted")
+    else:
+        assert verdict in ("discarded", "drafted") and self.theta() == before
+        assert verdict == "discarded" or not prompt
+        event(f"trial {verdict}: " + str(numbers.get("why", ""))[:20])
+    with lucy_store.connect() as db:
+        assert lucy_trial.current(db) is None
+    return verdict
+
+
+def _world_watch(self, drop):
+    """The watch after a promotion: a probe drop past rollback_margin rolls it back to the exact prior override (↺
+    recorded), unless the name changed since (then it is left as it is and the watch ends)."""
+    got = getattr(self, "watched", None)
+    if got is None:
+        return None
+    name, version, prior = got
+    state, _numbers = lucy_trial.watch(None, _probe_search(2 if drop else 1))
+    if drop and state == "over":   # changed since the promotion (another self-applied change, a revert or a restore)
+        assert "not rolled back" in _numbers["why"]
+        event("watch: changed since, not rolled back")
+    elif drop:   # that name back exactly (other names may have moved since, by their own versions)
+        assert state == "rolled back" and lucy_selfmod._override(name) == prior
+        newest = lucy_selfmod.versions(name)[-1]
+        assert newest["op"] == "rollback" and newest["reverts"] == version
+        event("watch rolled back")
+    else:
+        assert state in ("watching", "over")
+    self.watched = None if state != "watching" else got
+    return state
+
+
+World.trial, World.watch = _world_trial, _world_watch
+_apply_before_k14 = apply
+
+
+def apply(w, op):   # noqa: F811 (the K14 operations, then every earlier one)
+    if op[0] == "trial":
+        return w.trial(*op[1:])
+    if op[0] == "watch":
+        return w.watch(op[1])
+    return _apply_before_k14(w, op)
+
+
+KnowledgeMachine.trial = rule(op=OPS["trial"])(lambda self, op: self._do(*op))
+KnowledgeMachine.watch = rule(op=OPS["watch"])(lambda self, op: self._do(*op))
+
+
+@bounded(12)
+@given(ops("trial", "watch", "selfmod", min_size=2, max_size=8))
+def test_inv_21_with_rollback(seq):
+    """I21 with trials and rollback: every promotion and rollback is a version; the newest version always matches Θ; a
+    rollback gives back the exact prior value; a checkpoint at the start restores the whole start."""
+    with World() as w:
+        w._selfmod_home()
+        start = w.theta()
+        lucy_selfmod.checkpoint("start")
+        run(w, seq, check_21)
+        lucy_selfmod.restore("start", by="owner")
+        check_21(w)
+        assert w.theta() == start
+# --- end K14 (T10) ---

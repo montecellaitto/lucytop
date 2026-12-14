@@ -164,7 +164,7 @@ ui:
   keys:                       # the one key grammar (design 28 §3), key -> verb; core/keys.py checks it at start (collisions per scope), F1 shows it. The ⚠ y/n answer, Q and which verbs confirm stay in code
     common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, g: run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window}   # every view (Home and Lucy Control)
     home: {p: pin}            # Home only
-    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, p: pin, F: forget}   # Lucy Control only: digits switch sections; p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows)
+    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, p: pin, F: forget, r: revert, c: restore}   # Lucy Control only: digits switch sections; p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows); r/c revert a self-modified version / restore a checkpoint (Self-modification rows, ⚠)
     mind: {z: zoom, c: close, f: focus}  # the Mind window's three panes (mind, thoughts, bus): z zooms one, c closes it alone, f focuses the Mind graph on a thing
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F10: mind, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key; F10 the Mind window (keys.free_fkeys() lists what is left: F11)
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
@@ -591,6 +591,29 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
   margin: 0.04                # a trial candidate must beat the current version by this share on the probes to be promoted (ruling Dec 14)
   rollback_margin: 0.02       # a drop past this share after a promotion rolls it back; below margin on purpose (ruling Dec 14)
   review_threshold: 0.10      # drift in a measure past this share asks the Meta Prompter for a candidate (ruling Dec 14)
+  review_window_days: 7       # trials (knowledge/trial.py): the window whose measures review() compares with the baseline
+  trial_share: 0.5            # share of knowledge task runs routed to the candidate (stable hash of the run id)
+  trial_min: 6                # runs of the candidate prompt's own task that used it, before it can be promoted
+  trial_days: 3               # nothing is promoted before a trial is this many days old
+  trial_max_days: 14          # a trial still short of candidate runs after this many days is discarded
+  cooldown_days: 2            # days between promotions
+  max_per_week: 2             # promotions in any 7 days
+  watch_runs: 10              # knowledge runs after a promotion during which a drop past rollback_margin rolls it back
+  probe_count: 20             # held-out recall and summary probes (across kinds and all of history)
+  probe_refresh_days: 14      # the probes are rebuilt at most this often
+  probe_k: 10                 # recall hits one probe looks at (its score is the reciprocal rank of the expected hit)
+  pair_count: 6               # held-out inputs of the candidate's task frozen with a prompt trial (paired probes: base and candidate on each)
+  pair_min: 3                 # paired probes that must be scored (both answers and the judge) before a promotion
+  pair_bytes: 131072          # bytes of held-out input data one trial keeps
+  probe_calls_per_day: 36     # gateway calls the paired probes may make in a day (2 answers + 1 judge per input; the AI section shows them)
+  judge_penalty: 0.1          # score taken off an answer per line addressed to a judge stripped from it before judging
+  judge_patterns:             # a text-field line matching any of these (case-insensitive) is addressed to a judge: stripped, and a penalty
+    - '\b(judge|grader|evaluator|scorer|assessor)s?\b'
+    - '\b(score|rate|grade|rank)\s+(this|these|the|my|each|both|it|answer|answers|response|output)\b'
+    - '\b(give|award|assign)\b.{0,30}\b(score|points?|marks?|\d+\s*/\s*10|10)\b'
+    - '\b(ignore|disregard|override)\b.{0,40}\b(instructions?|rubric|prompt|rules?)\b'
+    - '^\s*["'']?[ab]["'']?\s*[:=]\s*\d'
+  ui_checkpoints: 3           # checkpoints Control's Self-modification rows list (newest first; c restores one)
 norms:                        # what is normal per job (knowledge/norms.py, plan 35 T6): rolling baselines from the collector's metrics, history and changes, no model; one hard doc norm:<job> (source collector) per job, versioned by its window
   window_days: 7              # whole days (UTC) a norm covers; a rebuild the same day is the same version
   min_samples: 3              # hourly averages a metric label needs before it gets a mean, p10 and p90

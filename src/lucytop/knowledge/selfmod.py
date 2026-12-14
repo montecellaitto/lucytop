@@ -30,7 +30,7 @@ SCOPE = MappingProxyType({"prompts": PROMPTS, "tunables": TUNABLES})
 
 # Never in scope, whatever SCOPE says: the voices' own prompts, the Meta Prompter's and the self-modification proposer's.
 PROTECTED_PROMPTS = ("lucytop_claude", "luke", "lucy_control_claude", "lazy_agent", "lazy_intent", "meta_prompter",
-                     "selfmod_propose", "optimize_recipe", "optimize_sage")
+                     "selfmod_propose", "selfmod_judge", "optimize_recipe", "optimize_sage")
 # Tunables must sit under these; everything else (budgets, providers, the guard, selfmod.* itself) is outside.
 TUNABLE_ROOTS = ("memory", "mind")
 PROTECTED_KEYS = ("selfmod.*", "llm.*", "llm.profiles.*", "tasks.*", "knowledge.*", "knowledge.spaces.*",
@@ -291,8 +291,25 @@ def revert(name, version, *, by):
     """Put name back to the exact value it had before version (its override, or no override at all). Owner only (by in
     OWNER_DOORS: never a model, a voice or a task). Refused (ValueError) when name changed since that version. Works
     while frozen: going back is always allowed."""
-    import lucytop.lucy.settings as lucy_settings
     _owner(by)
+    return _back(name, version, by, None)
+
+
+def rollback(name, version, evidence):
+    """The trial watch's automatic going back (knowledge/trial.py watch(), ↺ with the evidence): like revert, but only of
+    a promotion (op promote) that is still name's active version and still in effect. Never an owner door: it can only
+    undo what self-modification itself applied, to the exact prior value."""
+    with lucy_store.connect() as db:
+        body = _row(db, name, version)
+        active = db.execute("SELECT 1 FROM versions WHERE kind=? AND version=? AND active=1",
+                            (_kind(name), str(int(version)))).fetchone()
+    if body.get("op") != "promote" or not active:
+        raise ValueError(f"{name} v{version} is not the active self-applied promotion; nothing rolled back")
+    return _back(name, version, None, _evidence(evidence))
+
+
+def _back(name, version, by, evidence):
+    import lucytop.lucy.settings as lucy_settings
     with lucy_store.connect() as db:
         body = _row(db, name, version)
     now_set, now = _override(name)
@@ -301,18 +318,25 @@ def revert(name, version, *, by):
         raise ValueError(f"{name} changed since version {version}; revert refused (restore a checkpoint instead)")
     prior = body.get("prior") if body.get("prior_set") else None
     out = {}
+    auto = evidence is not None
 
     def also(db):
-        record = {"name": name, "op": "revert", "reverts": int(version), "set": prior is not None,
-                  "prior": mine if body.get("set") else None, "prior_set": bool(body.get("set"))}
+        record = {"name": name, "op": "rollback" if auto else "revert", "reverts": int(version), "set": prior is not None,
+                  "prior": mine if body.get("set") else None, "prior_set": bool(body.get("set")),
+                  **({"evidence": evidence} if auto else {})}
         record.update({"text": prior} if name in PROMPTS else {"value": prior})
         out["n"] = _version(db, name, record)
-        _decided(db, "↺", "reverted", f"reverted {name} to before v{version} (v{out['n']})",
-                 {"name": name, "version": out["n"], "reverts": int(version)}, kind="rollback")
-    if name in PROMPTS:
-        lucy_settings.selfmod_restore({}, {name: prior}, f"self-modification: {name} reverted", by=by, also=also)
+        _decided(db, "↺", "rolled_back" if auto else "reverted",
+                 f"{'rolled back' if auto else 'reverted'} {name} to before v{version} (v{out['n']})",
+                 {"name": name, "version": out["n"], "reverts": int(version), **({"evidence": evidence} if auto else {})},
+                 kind="rollback")
+    note = f"self-modification: {name} {'rolled back' if auto else 'reverted'}"
+    if auto:
+        lucy_settings.selfmod_rollback(name, int(version), evidence, also=also)
+    elif name in PROMPTS:
+        lucy_settings.selfmod_restore({}, {name: prior}, note, by=by, also=also)
     else:
-        lucy_settings.selfmod_restore({name: prior}, {}, f"self-modification: {name} reverted", by=by, also=also)
+        lucy_settings.selfmod_restore({name: prior}, {}, note, by=by, also=also)
     return out["n"]
 
 
@@ -396,3 +420,99 @@ def unfreeze(*, by):
     lucy_settings.set_value("lucytop.yaml:selfmod.enabled", True)
     with lucy_store.connect() as db:
         lucy_store.publish(db, "selfmod.frozen", "librarian", {"enabled": True})
+
+
+# The command line (an owner door: by="cli") -----------------------------------------------------------------------------
+
+CLI_USAGE = "--selfmod status | versions [NAME] | revert NAME V | checkpoint [LABEL] | restore LABEL | freeze | unfreeze"
+
+
+def _when(t):
+    return time.strftime("%m-%d %H:%M", time.localtime(float(t))) if t else "?"
+
+
+def status_lines(st):
+    """The status as lines (the CLI; Control draws its own row from the same trial.status())."""
+    out = ["self-modification: " + ("enabled" if st["enabled"] else "FROZEN (unfreeze from Control or --selfmod unfreeze)")]
+    t = st.get("trial")
+    if t:
+        cand = t["candidate"] if t["kind"] == "prompt" else f"{t['current']} -> {t['candidate']}"
+        out.append(f"trial: {t['name']} ({t['kind']}) {cand} · since {_when(t['started'])} · {t['candidate_runs']}/{t['runs']}"
+                   f" candidate runs of its task · {t.get('pairs', 0)} held-out pairs")
+    else:
+        out.append("trial: none")
+    w = st.get("watch")
+    if w:
+        out.append(f"watching: {w['name']} v{w['version']} · {len(w.get('runs') or [])} runs · probe {w.get('probe')}")
+    last = st.get("last")
+    if last:
+        out.append(f"last: {last['op'].replace('_', ' ')} {last.get('name', '')}" + (f" v{last['version']}" if last.get("version") else "")
+                   + f" · {_when(last.get('at'))}" + (f" · {last['why']}" if last.get("why") else ""))
+    for n in st.get("names") or ():
+        out.append(f"  {n['name']}: v{n['version']} {n['op']} {_when(n['created'])}")
+    if st.get("checkpoints"):
+        out.append("checkpoints: " + ", ".join(c["label"] for c in st["checkpoints"][:10]))
+    return out
+
+
+def _show(value):
+    text = json.dumps(value) if not isinstance(value, str) else value
+    return text if len(text) <= 200 else text[:199]+"…"
+
+
+def versions_text(name=None):
+    """Every self-modified name's versions (or one name's), each with its diff from the value before it."""
+    import difflib
+    names = [name] if name else [n for n in (*PROMPTS, *TUNABLES) if versions(n)]
+    out = []
+    for n in names:
+        rows = versions(n)
+        out.append(f"{n}: {len(rows)} version{'' if len(rows) == 1 else 's'}")
+        for v in rows:
+            mark = "*" if v["active"] else " "
+            out.append(f" {mark} v{v['version']} {v.get('op')} {_when(v['created'])}"
+                       + (f" (reverts v{v['reverts']})" if v.get("reverts") else "") + (f" ({v['checkpoint']})" if v.get("checkpoint") else ""))
+            if n in PROMPTS:
+                before, after = (v.get("prior") or "").splitlines(), (v.get("text") or "").splitlines()
+                out += ["     "+line for line in list(difflib.unified_diff(before, after, "before", "after", lineterm="", n=1))[2:]]
+            else:
+                out.append(f"     {_show(v.get('prior') if v.get('prior_set') else '(default)')} -> "
+                           f"{_show(v.get('value') if v.get('set') else '(default)')}")
+    return "\n".join(out) if out else "no self-modification versions"
+
+
+def run_cli(args, out=None):
+    """--selfmod: the owner's door at the command line (by "cli"). Exit 0, or 2 with the reason."""
+    import sys
+    out = out or sys.stdout
+    cmd, rest = args.selfmod[0], list(args.selfmod[1:])
+    try:
+        if cmd == "status" and not rest:
+            import lucytop.knowledge.trial as lucy_trial
+            text = "\n".join(status_lines(lucy_trial.status()))
+        elif cmd == "versions" and len(rest) <= 1:
+            if rest:
+                _kind(rest[0])
+            text = versions_text(rest[0] if rest else None)
+        elif cmd == "revert" and len(rest) == 2:
+            n = revert(rest[0], int(rest[1]), by="cli")
+            text = f"reverted {rest[0]} to before v{rest[1]} (v{n})"
+        elif cmd == "checkpoint" and len(rest) <= 1:
+            text = f"checkpoint {checkpoint(rest[0] if rest else None)} taken"
+        elif cmd == "restore" and len(rest) == 1:
+            moved = restore(rest[0], by="cli")
+            text = f"restored checkpoint {rest[0]}: " + (", ".join(moved) if moved else "nothing differed")
+        elif cmd == "freeze" and not rest:
+            freeze()
+            text = "self-modification frozen: nothing is self-applied (--selfmod unfreeze turns it back on)"
+        elif cmd == "unfreeze" and not rest:
+            unfreeze(by="cli")
+            text = "self-modification enabled"
+        else:
+            print(f"usage: lucytop.py {CLI_USAGE}", file=out, flush=True)
+            return 2
+    except (ValueError, KeyError) as exc:
+        print(f"refused: {exc}", file=out, flush=True)
+        return 2
+    print(text, file=out, flush=True)
+    return 0

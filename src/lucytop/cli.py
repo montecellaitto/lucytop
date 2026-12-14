@@ -1646,6 +1646,7 @@ def cli_main():
     lucy_recall.add_flags(parser)
     lucy_mind.add_flags(parser)
     lucy_monologue.add_flags(parser)
+    parser.add_argument("--selfmod",nargs="+",metavar="CMD",help="Guarded self-modification: status | versions [NAME] | revert NAME V | checkpoint [LABEL] | restore LABEL | freeze | unfreeze")
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
     parser.add_argument("--interval",type=int,default=lucy_config.get("intervals.default_refresh"),metavar="SECONDS")
@@ -1710,6 +1711,9 @@ def cli_main():
         raise SystemExit(lucy_recall.run_cli(args))
     if lucy_monologue.wanted(args):
         raise SystemExit(lucy_monologue.run_cli(args))
+    if args.selfmod:   # imported only here: selfmod checks its scope at import
+        import lucytop.knowledge.selfmod as lucy_selfmod
+        raise SystemExit(lucy_selfmod.run_cli(args))
     if args.collector:
         if args.collector in ("run","once"):
             from lucytop.plane.collector import main as collector_main

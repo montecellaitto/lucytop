@@ -573,6 +573,14 @@ def _input_state(pane):
         raise Unreadable(str(exc)) from None
 
 
+def _owner_row(pane):
+    """True while the console's selected row is owner-only (@lucy_owner_only, ui/console.py); Unreadable fails closed."""
+    try:
+        return bool(tmux("show-options", "-pqv", "-t", pane, "@lucy_owner_only").strip())
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Unreadable(str(exc)) from None
+
+
 def dashboard_key(key: str, keys: list[str] | str):
     """Press keys in a viewer pane, by key: Home (the grid, F2; Rail, Logs and T are its old keys) or console (Lucy
     Control's console, F8).
@@ -607,6 +615,17 @@ def dashboard_key(key: str, keys: list[str] | str):
                     return ("Error: a value line (=) is open in the console: only the commander types or saves there. "
                             "Change a setting with setting() (asks the commander) or propose() (a draft)")
             text = state == "find" if console else typing
+            if console and not text and any(lucy_keys.lookup(scope, ch) in lucy_keys.OWNER_ROW_REFUSED
+                                            for ch in ([k] if named else k)):
+                if i and named:
+                    time.sleep(SETTLE)   # let the console move its selection first (a character already waited)
+                try:
+                    owner = _owner_row(pane)
+                except Unreadable as exc:
+                    return f"Error: whether the selected row is the owner's could not be read ({exc}); {k} refused"
+                if owner:
+                    return ("Error: the selected row is the commander's (self-modification): a voice never freezes it or turns "
+                            "it back on. Tell the commander the exact key or the --selfmod command")
             if not named and not text:   # each character is a key here
                 bad = next((ch for ch in k if ch in refused), None)
                 if bad is not None:
@@ -686,18 +705,27 @@ def dashboard_click(key: str, target: str, button: str = "left", occurrence: int
     return f"OK: {button} click at {x},{y} on {key}"
 
 
+OWNER_ONLY = "self-modification"   # a ⚠ question naming it is never answered by a voice (plan 35 T12)
+
+
 def dashboard_confirm(key: str):
     """Answer yes to the y/n confirmation on a dashboard viewer (stop or kill a process, Wi-Fi, VPN or
     Tailscale on/off, quit). Always asks the commander first. Returns what was confirmed."""
     try:
         pane = _viewer(key)
-        try:
+        try:   # the marked question first, and whether an owner-only row is selected: unreadable fails closed
             marked = _marked(pane)
-        except Unreadable:
-            marked = ""
-        question = _confirming(pane, settle=0) or marked
+            owner = key == "console" and _owner_row(pane)
+        except Unreadable as exc:
+            return _confirmed(key, None, f"Error: the {key} pane's confirmation could not be read ({exc}); nothing confirmed")
+        shown = [line.strip() for line in _screen(pane) if CONFIRMING.search(line)]
+        question = marked or (shown[0] if shown else "")
         if not question:
             return _confirmed(key, None, f"Error: no confirmation is on the {key} pane")
+        if owner or any(OWNER_ONLY in q.casefold() for q in [marked, *shown]):
+            # the owner's going-back and on/off questions: answered at the console only (a clipped footer or an
+            # earlier ⚠ row on screen never hides the marked question)
+            return _confirmed(key, question, "Error: a self-modification question is the commander's to answer at the console")
         tmux("send-keys", "-t", pane, "-l", "y")
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return _confirmed(key, None, f"Error: {exc}")

@@ -2,7 +2,8 @@
 provider and model, fallbacks, ready or why not; then the providers (availability, billing, 24 h usage) and the newest
 calls (control.ai_data / ai_lines), and the model tiers (design 38 §4): each profile a task uses, its model and those
 tasks (sources.model_tiers; = on its profile row sets the model), and the novelty gate's calls and skips today per gated task
-(tasks.gate_counts). Enter shows a role's prompt or a profile's context preview; = sets a profile's
+(tasks.gate_counts), and self-modification's paired probe calls and tokens today against selfmod.probe_calls_per_day
+(trial.probe_spend). Enter shows a role's prompt or a profile's context preview; = sets a profile's
 model through lucy_settings."""
 import lucytop.core.text as lucy_layout
 import lucytop.lucy.panes as lucy_panes
@@ -60,6 +61,15 @@ class AI(sources.Base):
             out.append(("Novelty gate (today)", "head"))
             for task, n in sorted(gate.items()):
                 out.append((lucy_layout.fit(f"  {task:<14} called {n['called']} · skipped {n['skipped']} (unchanged input)", w), "norm"))
+        probes = (got or {}).get("probes") if isinstance(got, dict) else None
+        if isinstance(probes, dict):   # self-modification's paired probes (knowledge/trial.py), their own line
+            if "error" in probes:
+                out.append((lucy_layout.fit(f"Self-modification probes unavailable: {probes['error']}", w), "bad"))
+            else:
+                over = probes["calls"] >= probes["budget"]
+                out.append((lucy_layout.fit(f"Self-modification probes (today) {probes['calls']} calls · {probes['tokens']} "
+                                            f"tokens · budget {probes['budget']} calls a day (selfmod.probe_calls_per_day)",
+                                            w), "bad" if over and probes["budget"] else "norm"))
         start = next((i for i, line in enumerate(listed) if line[0] == "Providers"), len(listed))
         out += [(lucy_layout.fit(text, w), style) for text, style, _ in listed[start:]]
         return out

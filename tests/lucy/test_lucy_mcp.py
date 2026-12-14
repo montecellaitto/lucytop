@@ -787,12 +787,17 @@ def test_approve_shows_what_it_binds_to():
 
 
 # ---- final review C-1: @lucy_confirm, read before keys and clicks, fail closed
-def guard_tmux(option="", screen="rows\n", fail=False, calls=None, typing="", input_fail=False):
+def guard_tmux(option="", screen="rows\n", fail=False, calls=None, typing="", input_fail=False, owner="", owner_fail=False):
     """tmux for the guard tests: panes %1 (Home) and %2 (console); @lucy_confirm per pane (fail: unreadable);
-    @lucy_input on the console (typing: set, find or ""; input_fail: unreadable)."""
+    @lucy_input on the console (typing: set, find or ""; input_fail: unreadable); @lucy_owner_only on the console
+    (owner: "1" while an owner-only row is selected; owner_fail: unreadable)."""
     def fake(*a):
         if calls is not None:
             calls.append(a)
+        if a[0] == "show-options" and "@lucy_owner_only" in a:
+            if owner_fail:
+                raise lucy_mcp.TmuxError("timed out")
+            return (owner if a[a.index("-t")+1] == "%2" else "") + "\n"
         if a[0] == "show-options" and "@lucy_input" in a:
             if input_fail:
                 raise lucy_mcp.TmuxError("timed out")
