@@ -116,7 +116,12 @@ PROVIDER_CALL = re.compile(r"""["'](claude|codex|gemini|opencode|ollama)["']|\bC
                            r"""from\s+lucytop\.llm\s+import\s+adapters|claude_cli\(|claude_args|["']--system-prompt["']""")
 GATEWAY_EXEMPT = {"lucy/panes.py": "Lucy Claude's interactive panes are not stateless calls",
                   "plane/access.py": "Claude Code access registers the MCP server and hook (owner-run)",
-                  "cli.py": "the layout starts the panes and names the Control pane kind 'claude'"}
+                  "cli.py": "the layout starts the panes and names the Control pane kind 'claude'",
+                  # plan 34: model-server management (list, load, unload, pull, remove) names its servers; it never makes
+                  # a model call (test_models_never_chat) and never runs a server (START is handed to the owner in Lazy)
+                  "models/servers.py": "model-server adapters: management requests only, never a chat call",
+                  "models/jobs.py": "model-server discovery and collector jobs: read-only probes",
+                  "models/actions.py": "model actions: a start is a command handed to the owner, never run here"}
 # (module, exact snippet on the line): why it is not a provider call. Each entry is one known line.
 GATEWAY_ALLOWED = {
     ("core/config.py", "def claude_cli("): "the CLI lookup's own definition",
@@ -153,6 +158,15 @@ def test_no_provider_calls_outside_gateway():
         rel = path.relative_to(package).as_posix() if package in path.parents else path.name
         found += provider_calls(rel, path.read_text(encoding="utf-8"))
     assert not found, "LLM calls outside the gateway:\n"+"\n".join(found)
+
+
+def test_models_never_chat():
+    """models/ manages model servers; a model call (chat, completion, a prompt) goes only through the gateway."""
+    package = Path(__file__).resolve().parent.parent/"src"/"lucytop"/"models"
+    bad = [f"{p.name}:{n}: {line.strip()}" for p in sorted(package.glob("*.py"))
+           for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+           if re.search(r"/api/chat|chat/completions|/completions\b|[\"']prompt[\"']\s*:", line)]
+    assert not bad, bad
 
 
 @pytest.mark.parametrize("line", [

@@ -120,6 +120,10 @@
 "lucytop.yaml:actions.ttl_seconds": {"type": "int", "min": 60, "max": 604800, "desc": "Seconds a proposed action waits for the owner before it expires", "apply": "live"}
 "lucytop.yaml:actions.soon_seconds": {"type": "int", "min": 0, "max": 86400, "desc": "A proposed action expiring within this many seconds counts as expiring soon", "apply": "live"}
 "lucytop.yaml:actions.retention_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days closed actions are kept (open ones never go)", "apply": "live"}
+"lucytop.yaml:models.probe_timeout": {"type": "float", "min": 0.1, "max": 30, "desc": "Seconds for one HTTP read of a model server (probe, model list, loaded models)", "apply": "live"}
+"lucytop.yaml:models.action_timeout": {"type": "float", "min": 1, "max": 3600, "desc": "Seconds for one model act (load, unload, remove); bounds each read of a pull", "apply": "live"}
+"lucytop.yaml:models.pull_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Most seconds one model pull (download) may stream", "apply": "live"}
+"lucytop.yaml:models.max_ctx": {"type": "int", "min": 512, "max": 1048576, "desc": "Largest context size (num_ctx) a model load may ask for", "apply": "live"}
 "lucytop.yaml:tasks.enabled": {"type": "bool", "desc": "Run the task runner beside the collector", "apply": "restart"}
 "lucytop.yaml:tasks.concurrency": {"type": "int", "min": 1, "max": 4, "desc": "Task model calls at once", "apply": "live"}
 "lucytop.yaml:tasks.daily_calls": {"type": "int", "min": 0, "max": 100000, "desc": "Model calls all tasks together may make per day", "apply": "live"}

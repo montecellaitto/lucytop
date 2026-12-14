@@ -66,6 +66,11 @@ actions:                     # the action lifecycle (actions table): everything 
   ttl_seconds: 3600          # a proposed action not decided within this many seconds expires (a proposer may pass its own)
   soon_seconds: 600          # a proposed action expiring within this many seconds counts as expiring soon
   retention_days: 30         # closed actions (decided, expired, stale, finished) created before this are pruned; open ones never
+models:                      # local model servers and the GPU (src/lucytop/models/): discovered by probing, acted on through Decisions
+  probe_timeout: 2           # seconds for one HTTP read of a model server (probe, model list, loaded models)
+  action_timeout: 120        # seconds for one model act (load, unload, remove); a pull is bounded per read by it
+  pull_seconds: 7200         # most seconds one pull (download) may stream in total
+  max_ctx: 131072            # largest context size (num_ctx) a load may ask for
 tasks:                       # the task runner (collector scope tasks, a child the collector of scope all/service supervises); tasks in config/data/tasks.yaml
   enabled: true              # off: the collector starts no task runner
   concurrency: 1             # task model calls at once

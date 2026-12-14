@@ -1192,5 +1192,18 @@
   "save",
   "shortcuts",
   "validate"
+ ],
+ "lucy_models.py": [
+  "CAPS",
+  "ERRORS",
+  "ModelServer",
+  "OPTS",
+  "Ollama",
+  "OpenAICompat",
+  "START",
+  "Unsupported",
+  "adapter",
+  "check_opts",
+  "identify"
  ]
 }
