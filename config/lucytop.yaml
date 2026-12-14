@@ -462,6 +462,8 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   jump_nodes: 3               # a voice that had inputs jumps from its top this many active nodes each tick (semantic jumps; 0 = none)
   jump_k: 5                   # the engine's nearest this many (at most 5) looked at per jumping node; a jump needs cosine at least thresholds.fast.jump_similar
   jumps_kept: 200             # jumps remembered per voice until a turn uses one (it then becomes a similar edge); oldest dropped
+  snapshots_per_day: 20       # state-of-mind snapshots (a voice's working set and focus kept as a memory of form snapshot on a notable event: focus closed, Decision approved, episode error, pin) written per day at most
+  snapshot_chars: 2000        # longest snapshot memory text (masked first); longer ones are cut with …
   thresholds:                 # cosine thresholds per embedding space (design 38 §3.3). These win; the flat similar above is read only as a fallback, when you changed it and not its per-space value
     fast:
       similar: 0.75           # a similar edge at this cosine or more

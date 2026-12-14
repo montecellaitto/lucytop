@@ -385,6 +385,8 @@
 "lucytop.yaml:mind.jump_nodes": {"type": "int", "min": 0, "max": 50, "desc": "Top active nodes of a voice with new inputs that jump each tick to unlinked alike nodes (0 = no jumps)", "apply": "live"}
 "lucytop.yaml:mind.jump_k": {"type": "int", "min": 1, "max": 5, "desc": "Engine nearest neighbours (at most 5) looked at per jumping node", "apply": "live"}
 "lucytop.yaml:mind.jumps_kept": {"type": "int", "min": 0, "max": 10000, "desc": "Jumps remembered per voice until a turn uses one (then a similar edge); oldest dropped", "apply": "live"}
+"lucytop.yaml:mind.snapshots_per_day": {"type": "int", "min": 0, "max": 1000, "desc": "State-of-mind snapshots written per day at most (0 = none)", "apply": "live"}
+"lucytop.yaml:mind.snapshot_chars": {"type": "int", "min": 200, "max": 100000, "desc": "Longest snapshot memory text (masked first)", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_records": {"type": "int", "min": 1, "max": 1000000, "desc": "Records one narrate call reads", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_statements": {"type": "int", "min": 1, "max": 1000000, "desc": "Statements one narrate call returns (it visits at most 4x this many templates)", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_depth": {"type": "int", "min": 1, "max": 64, "desc": "Nesting levels of a JSON path or record walked", "apply": "live"}

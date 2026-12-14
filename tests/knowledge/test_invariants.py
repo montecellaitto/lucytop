@@ -1567,3 +1567,70 @@ def test_inv_8_archive_never_deletes_with_norms(seq):
     with World(memory__merge_min=2) as w:
         run(w, seq, check_8, check_18)
 # --- end K2 ---
+
+# --- K5 (T5, T8) ---------------------------------------------------------------------------------------------------------
+# Plan 35 Set 2, implementer K5: snapshot (T5) and test_hypothesis (T8) as conservative extensions (design 33 §F.5): an
+# OPS entry, a World method, an apply branch and an @rule each; the core and the K1/K2 blocks above are unchanged.
+import lucytop.knowledge.snapshot as lucy_snapshot  # noqa: E402
+
+OPS["snapshot"] = st.tuples(st.just("snapshot"), voice, st.sampled_from(tuple(lucy_snapshot.NOTABLE)+("whenever",)),
+                            st.sampled_from((None, "fix nginx")))
+
+
+def _world_snapshot(self, voice, reason, task):
+    """T5 snapshot(v, reason): one new memory of form snapshot through remember (rule 2), source the voice, its about
+    links only to memories that exist; nothing else in the memories changes (I8: only additions), within the daily cap;
+    an unknown reason is refused with nothing written."""
+    before, rows = self.memories(), self.memory_rows()
+    if reason not in lucy_snapshot.NOTABLE:
+        with pytest.raises(ValueError):
+            lucy_snapshot.snapshot(voice, reason, mind_db=self.mind.db, state=self.db, task=task, now=self.t)
+        assert self.memory_rows() == rows
+        return None
+    got = lucy_snapshot.snapshot(voice, reason, mind_db=self.mind.db, state=self.db, task=task, now=self.t)
+    after = self.memories()
+    if got is None:
+        assert self.memory_rows() == rows
+        event("snapshot skipped")
+        return None
+    self.synced = False
+    assert set(after)-set(before) == {got} and all(after[k] == v for k, v in before.items())
+    row = after[got]
+    assert row["form"] == "snapshot" and row["status"] == "active" and voice in row["sources"]
+    assert len(row["text"]) <= int(lucy_config.get("mind.snapshot_chars"))
+    for l in lucy_memory.links(self.db, got, active=False):
+        assert l["kind"] == "about" and l["dst"] in before, l
+    assert lucy_snapshot.today(self.db, self.t) <= int(lucy_config.get("mind.snapshots_per_day"))
+    event("snapshot written")
+    return got
+
+
+World.mind_snapshot = _world_snapshot   # (World.snapshot is the store snapshot)
+_k2_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the K5 operations, then the earlier ones)
+    name, *a = op
+    if name == "snapshot":
+        return w.mind_snapshot(*a)
+    return _k2_apply(w, op)
+
+
+def _rule_snapshot(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.snapshot = rule(op=OPS["snapshot"])(_rule_snapshot)
+
+
+@bounded(20)
+@given(ops("remember", "inject", "action", "journal", "tick", "note", "snapshot", "forget", "coalesce", "fragment",
+           "decay", min_size=3, max_size=16))
+def test_inv_8_archive_never_deletes_with_snapshots(seq):
+    """I8 with plan 35 T5: a snapshot only adds a memory and its about links (and I6, I18 hold: its links resolve, its
+    text is masked); the daily cap binds."""
+    with World(memory__merge_min=2, mind__snapshots_per_day=3) as w:
+        start = [("remember", 0, False, "owner"), ("action", "pid 42 restarted on port 5432"),
+                 ("note", "lucy", f"saw {SECRET} in the log", "fix nginx", []), ("journal",)]
+        run(w, start+seq+[("snapshot", "lucy", "focus_closed", "fix nginx")], check_6, check_8, check_18)
+# --- end K5 ---
