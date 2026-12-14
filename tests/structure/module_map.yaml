@@ -38,6 +38,7 @@ lucy_index_settings.py: src/lucytop/knowledge/indexers/settings.py  # new in pla
 lucy_index_lucytop_docs.py: src/lucytop/knowledge/indexers/lucytop_docs.py  # new in plan 29 Task 4: LucyTop's runbook, prompts and design docs
 lucy_index_filemap.py: src/lucytop/knowledge/indexers/filemap.py  # new in plan 29 Task 5: metadata-only file map, project docs, folder access
 lucy_index_usage.py: src/lucytop/knowledge/indexers/usage.py  # new in plan 29 Task 5: usage scores (Spotlight, journal, shell history tokens, git)
+lucy_memory.py: src/lucytop/knowledge/memory.py      # new in plan 29 Task 8: fluid memories, novelty, links, asks, clusters
 lucy_llm_http.py: src/lucytop/llm/adapters/http.py      # new in plan 20 Task 3: the ollama and openai-compatible adapters
 lucy_llm_plugins.py: src/lucytop/llm/plugins.py         # new in plan 20 Task 4: the agent-CLI plugin contract and loader
 lucy_llm_canary.py: src/lucytop/llm/canary.py           # new in plan 20 Task 4: the no-tools canary for CLI plugins

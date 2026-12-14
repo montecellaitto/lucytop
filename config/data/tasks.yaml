@@ -39,3 +39,13 @@ optimize_sage:                 # lazy optimize sage: a SAGE review of Lazy's pro
   destination: result
   budget: {calls_per_day: 20, in_bytes_per_day: 100000000}
   enabled: true
+memory_propose:                # plan 29: the librarian queues each novel experience item (memory.novel events join the queued run); each
+  prompt: memory_propose       # memory it writes is a proposal the owner approves in Decisions (a memory action), never written by itself
+  profile: memory_text
+  recipe: memory_propose
+  trigger: {demand: memory_propose}
+  tools: []
+  output: {schema: memory_propose}
+  destination: result
+  budget: {calls_per_day: 30, in_bytes_per_day: 20000000}
+  enabled: true

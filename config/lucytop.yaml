@@ -56,6 +56,7 @@ llm:
     lazy_classify: {role: stateless, provider: claude, model: haiku, fallbacks: [], needs: [], timeout: 20,  max_in_bytes: 262144,  max_out_bytes: 1024}
     log_summary:   {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 120, max_in_bytes: 65536,   max_out_bytes: 65536}
     optimize:      {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 180, max_in_bytes: 4194304, max_out_bytes: 262144}
+    memory_text:   {role: background, provider: claude, model: null, fallbacks: [ollama, lmstudio, llamacpp, vllm], needs: [notools], timeout: 120, max_in_bytes: 262144, max_out_bytes: 65536}   # plan 29 tasks: memory_propose, memory_coalesce (file_summary); local fallbacks, never metered
     test:          {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 30,  max_in_bytes: 1024,    max_out_bytes: 1024}
   availability_seconds: 60   # how long a provider's availability check is reused
   probe_seconds: 2           # seconds for one HTTP provider probe (model list, per-model capabilities)
@@ -111,8 +112,8 @@ ui:
   status_drop_narrow: [detach, Ctl, V, R, P, I, H, D]
   pause_key: F12              # root key (every window) toggling the global pause of background work (lucytop.py --pause toggle); applies on the next start or F8
   marks_timeout: 0.5          # seconds one tmux call setting the status marks (⏸ PAUSED, ⚖ n decisions) may take; best-effort
-  icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆"}   # action kind icons
-  icons_ascii: {draft: D, tool: T, model: M, command: ">", rollback: R, shortcut: "*", optimizer: O}   # the same where the terminal lacks those glyphs
+  icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆", memory: "✦"}   # action kind icons
+  icons_ascii: {draft: D, tool: T, model: M, command: ">", rollback: R, shortcut: "*", optimizer: O, memory: Y}   # the same where the terminal lacks those glyphs
   panels:
     resources: {title: "Compute & processes", short: Compute, jobs: [cpu, memory, gpu, workloads]}
     info: {title: "Machine & versions", short: Machine, jobs: [hardware, power, network]}
@@ -191,8 +192,8 @@ store:                        # global size budget of state.sqlite3 (used pages,
   max_mb: 2048                # hard ceiling in MB; over it the collector evicts down to target_pct, lowest priority first
   target_pct: 80              # eviction stops at this percent of max_mb (and of a table's table_max_mb)
   evict_batch: 2000           # rows deleted per batch; each batch is its own short transaction
-  evict_order: [history, metrics.minute, events, changes, metrics.hourly, metrics.daily, llm_calls, journal, episodes, tasks, task_results, actions, versions]   # lowest priority first, oldest rows first within each; latest, heartbeat, demand, cursors, active versions, open episodes, open actions, open task runs, each task's newest result and each job's newest history row are never evicted
-  table_max_mb: {history: 0, changes: 0, metrics: 0, events: 0, versions: 0, journal: 0, episodes: 0, llm_calls: 0, actions: 0, tasks: 0, task_results: 0}   # per-table soft maxes in MB (the table and its indexes; 0 = none), evicted the same way
+  evict_order: [history, metrics.minute, events, changes, metrics.hourly, metrics.daily, llm_calls, memory_asks, memory_links, journal, episodes, tasks, task_results, actions, versions]   # lowest priority first, oldest rows first within each; latest, heartbeat, demand, cursors, active versions, open episodes, open actions, open task runs, each task's newest result and each job's newest history row are never evicted
+  table_max_mb: {history: 0, changes: 0, metrics: 0, events: 0, versions: 0, journal: 0, episodes: 0, llm_calls: 0, actions: 0, tasks: 0, task_results: 0, memory_asks: 0, memory_links: 0}   # per-table soft maxes in MB (the table and its indexes; 0 = none), evicted the same way
   pass_seconds: 10            # most seconds one retention pass works; the rest waits for the next pass
   check_seconds: 60           # seconds between the collector's cheap size checks; over max_mb starts a pass early
   checkpoint_ms: 500          # most milliseconds the WAL checkpoint after an eviction waits on readers
@@ -274,6 +275,27 @@ knowledge:                    # the knowledge library (design 26): limits on wha
     journal_rows: 5000        # journal entries at most read per pass
   models:                     # repo-only (denied in code): the embedding model files and the sha256 each must match; downloaded only by the installer after a yes, into <data folder>/models/<name>/; an empty pin = never downloaded (keyword-only)
     minilm: {url_model: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model.onnx", url_tokenizer: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/tokenizer.json", sha256_model: "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452", sha256_tokenizer: "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"}
+memory:                       # fluid memories (state.sqlite3 memories, memory_links, memory_asks; knowledge/memory.py, design 26 §4.5): thresholds change by draft only
+  novel_min_neighbours: 3     # an experience item is novel when fewer than this many soft items are at least novel_similarity alike...
+  novel_similarity: 0.75      # (cosine) ...
+  novel: 0.72                 # ...and it is below this cosine to every memory cluster centroid; else it reinforces the nearest memory
+  join: 0.80                  # a memory joins the nearest cluster at this cosine or more (online leader clustering), else starts one
+  merge_similarity: 0.85      # cluster members this alike (cosine) are coalesced while dreaming...
+  merge_min: 3                # ...when at least this many are
+  reinforce: 0.2              # strength a reinforcing item adds (strength is at most 1)
+  half_life_days: 30          # a memory's strength halves after this many days without use (read-time decay; pinned and hard: none)
+  explicit_half_life_days: 180   # the same for memories the owner asked for (remember)
+  archive_floor: 0.05         # dreaming archives memories whose strength fell below this (never pinned, never deleted)
+  ask_patterns: ["always", "never", "i prefer", "from now on", "don't", "do not"]   # phrases marking an owner preference: "remember this?" is asked instead of recording
+  correct_patterns: ["actually", "not anymore", "no longer", "that's wrong", "instead of"]   # phrases marking a correction of the nearest memory: asked too
+  asks_per_day: 3             # "remember this?" asks at most per day
+  ask_ttl_hours: 24           # an unanswered ask (and a proposed memory waiting on the owner) expires after this many hours
+  effect_window: 600          # seconds after a novel action within which a change on something it mentions counts as its verified effect
+  item_chars: 2000            # characters of one experience item handed to memory_propose (masked first)
+  context_memories: 3         # nearest memories shown to memory_propose with each novel item (so it can link to them)
+  max_rows: 100000            # memories at most; past it new ones are refused and the oldest archived ones lose their history (rows are never deleted)
+  asks_days: 30               # answered, dismissed or expired asks older than this are pruned
+  links_days: 30              # links with no active end older than this are pruned
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at

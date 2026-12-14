@@ -13,7 +13,7 @@ import lucytop.plane.store as store
 
 
 TABLES = """meta hosts latest history changes metrics demand heartbeat cursors journal episodes memories
-versions tasks llm_calls knowledge_fts documents chunks vectors events""".split()
+memory_links memory_asks versions tasks llm_calls documents events""".split()
 
 
 class StoreTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class StoreTests(unittest.TestCase):
             names = {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
             for t in TABLES:
                 self.assertIn(t, names)
-            self.assertEqual(db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0], "1")
+            self.assertEqual(db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0], str(store.SCHEMA_VERSION))
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
         self.assertEqual(store.path().stat().st_mode & 0o777, 0o600)
 
@@ -681,3 +681,108 @@ class RetentionBudgetTests(unittest.TestCase):
         store.prune(self.db, now)
         self.assertLess(time.monotonic()-t, 5)
         self.assertEqual(self.count("SELECT COUNT(*) FROM history"), 1)
+
+
+# --- plan 29 Task 8 (correction 5): one migration at current + 1; memories, memory_links, memory_asks retention ---
+
+V1 = """
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE memories(id TEXT PRIMARY KEY, host TEXT, situation_signals TEXT, situation_text TEXT,
+  action TEXT, effect TEXT, sources TEXT, created REAL, last_used REAL, uses INTEGER, successes INTEGER, failures INTEGER,
+  explicit INTEGER, pinned INTEGER, strength REAL, half_life REAL, maturity TEXT, status TEXT, supersedes TEXT);
+CREATE VIRTUAL TABLE knowledge_fts USING fts5(kind, ref, text);
+CREATE TABLE chunks(doc TEXT, seq INTEGER, text TEXT, PRIMARY KEY(doc,seq));
+CREATE TABLE vectors(kind TEXT, ref TEXT, model TEXT, dim INTEGER, vec BLOB, PRIMARY KEY(kind,ref,model));
+INSERT INTO meta VALUES('schema_version','1');
+"""
+
+
+def _v1(rows=()):
+    import sqlite3
+    file = store.path()
+    file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    db = sqlite3.connect(file)
+    db.executescript(V1)
+    for sql in rows:
+        db.execute(sql)
+    db.commit()
+    db.close()
+
+
+def _cols(db, table):
+    return [r[1] for r in db.execute(f"SELECT * FROM pragma_table_info('{table}')")]
+
+
+def test_store_drops_empty_legacy_tables_only():
+    _v1(["INSERT INTO vectors VALUES('k','r','m',1,x'00')"])
+    with store.connect() as db:
+        names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert "chunks" not in names and "knowledge_fts" not in names
+        assert "vectors" in names and db.execute("SELECT COUNT(*) FROM vectors").fetchone()[0] == 1   # not empty: kept
+        assert {"text", "form", "hard", "history", "hints"} <= set(_cols(db, "memories")) and "host" not in _cols(db, "memories")
+        assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == str(store.SCHEMA_VERSION)
+    with store.connect() as db:    # once only
+        assert "vectors" in {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
+
+
+def test_store_migration_keeps_a_non_empty_legacy_memories_table():
+    _v1(["INSERT INTO memories(id, situation_text) VALUES('old', 'kept')"])
+    with store.connect() as db:
+        assert "text" in _cols(db, "memories")
+        assert db.execute("SELECT situation_text FROM memories_v1").fetchone()[0] == "kept"
+
+
+def _mem(db, id, status="active", history="[]", last=0.0):
+    db.execute("INSERT INTO memories(id,text,form,hard,pinned,explicit,strength,half_life,uses,successes,failures,maturity,"
+               "status,sources,created,last_used,history) VALUES(?,?,'episode',0,0,0,1,30,0,0,0,'unverified',?,'[]',?,?,?)",
+               (id, id, status, last, last, history))
+
+
+def test_prune_memory_asks():
+    now = time.time()
+    with store.connect() as db:
+        with db:
+            db.execute("INSERT INTO memory_asks VALUES('a1',?,'x',NULL,'answered',?)", (now-40*86400, now-39*86400))
+            db.execute("INSERT INTO memory_asks VALUES('a2',?,'x',NULL,'open',?)", (now-40*86400, now-39*86400))
+            db.execute("INSERT INTO memory_asks VALUES('a3',?,'x',NULL,'open',?)", (now-40*86400, now+3600))
+            db.execute("INSERT INTO memory_asks VALUES('a4',?,'x',NULL,'dismissed',?)", (now, now+3600))
+        got = store.prune(db, now)
+        assert got["memory_asks"] == 2
+        assert sorted(r[0] for r in db.execute("SELECT id FROM memory_asks")) == ["a3", "a4"]
+
+
+def test_prune_memory_links_only_between_archived_ends():
+    now = time.time()
+    with store.connect() as db:
+        with db:
+            _mem(db, "a"), _mem(db, "b", "archived"), _mem(db, "c", "superseded")
+            for src, dst in (("a", "b"), ("b", "c"), ("b", "gone")):
+                db.execute("INSERT INTO memory_links(src,dst,kind,weight,at) VALUES(?,?,'about',1,?)", (src, dst, now-40*86400))
+        got = store.prune(db, now)
+        assert got["memory_links"] == 2
+        assert [tuple(r) for r in db.execute("SELECT src, dst FROM memory_links")] == [("a", "b")]
+        assert db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 3     # memory rows never go
+
+
+def test_memory_history_compacted_over_max_rows_never_rows(settings):
+    settings(**{"memory.max_rows": 2})
+    now = time.time()
+    with store.connect() as db:
+        with db:
+            _mem(db, "old", "archived", '[{"text": "x"}]', now-100)
+            _mem(db, "new", "archived", '[{"text": "y"}]', now)
+            _mem(db, "live", "active", '[{"text": "z"}]', now-200)
+        got = store.prune(db, now)
+        assert got["memory_history"] == 1
+        assert dict(db.execute("SELECT id, history FROM memories").fetchall()) == {
+            "old": None, "new": '[{"text": "y"}]', "live": '[{"text": "z"}]'}
+
+
+def test_memory_tiers_are_evictable_in_order():
+    order = lucy_config_get("store.evict_order")
+    assert "memory_asks" in order and "memory_links" in order and "memories" not in store.TIERS
+
+
+def lucy_config_get(key):
+    import lucytop.core.config as lucy_config
+    return lucy_config.get(key)
