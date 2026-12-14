@@ -36,13 +36,20 @@ decides what goes through it, and only after a passed trial.
   promotion) or of the schema-valid rate past selfmod.rollback_margin rolls it back (selfmod.rollback: ↺ with the
   evidence).
 
+- replay(name, base, candidate, window) (plan 46 T2, design 45 §3): the offline paired replay for a NUMBER. The same
+  logged window is replayed with each value through the model's own pure computation and scored per item on the
+  tunable's signal (SIGNALS); a Result wins only by trial.replay.min_margin over trial.replay.min_pairs items. No model,
+  no judge, nothing live changes, no store is written; bounded by trial.replay.max_rows and max_seconds.
+
 The routing half (prompt_for, note_run, accept) never imports selfmod: the task runner's import path holds no revert,
 restore or unfreeze. Going back by the owner (revert, restore, unfreeze) is selfmod's, from the CLI or Control only."""
 import hashlib
+import itertools
 import json
 import math
 import re
 import time
+import typing
 
 import lucytop.core.config as lucy_config
 import lucytop.plane.pause as lucy_pause
@@ -874,3 +881,123 @@ def status(db=None) -> dict:
            db.execute("SELECT version, created FROM versions WHERE kind=? ORDER BY rowid DESC", (lucy_selfmod.CHECKPOINT_KIND,))]
     return {"enabled": lucy_selfmod.enabled(), "trial": trial, "watch": _meta(db, WATCH), "last": _meta(db, LAST),
             "names": names, "checkpoints": cps}
+
+
+# Replay for numbers (plan 46 T2, design 45 §3) ----------------------------------------------------------------------------
+# An offline, deterministic paired replay: the same logged window is replayed with the base and the candidate value of
+# one tunable through the model's own pure computation (mind.decayed, mind.edge_decay, memory.strength, memory._raised,
+# each called with the value as an override), and both are scored per item on the tunable's signal. No model, no judge;
+# nothing live changes and no store is written. A window row is one logged item: {"age": seconds from when its value was
+# set (activation, edge weight, strength) to when it was next needed or looked at, "used": 1 when it was needed then,
+# else 0, optional "a": its value when set (default 1)}; the need-curve rows (T1) and the activation and recall logs
+# carry these. A row without a finite age or a used flag is skipped.
+
+class Result(typing.NamedTuple):
+    name: str
+    base: float
+    candidate: float
+    pairs: int          # items scored under both values
+    delta: float        # mean paired difference (candidate - base; higher is better), 0.0 without pairs
+    win: bool           # the candidate beats the base by trial.replay.min_margin over at least trial.replay.min_pairs
+    reason: str         # one plain sentence
+
+
+EPOCH = 1e9   # a replayed memory's last use (a zero would read as "never used" in memory.strength)
+
+
+def _need(row):
+    return {"strength": row["a"], "pinned": 0, "hard": 0, "last_used": EPOCH, "created": EPOCH, "half_life": None}
+
+
+def _predict_models():
+    """name -> (signal, predict(value, row) -> the model's value for the row's item at its age). Thresholds predict
+    1 (kept) or 0 (dropped)."""
+    import lucytop.knowledge.memory as lucy_memory
+    import lucytop.knowledge.mind as lucy_mind
+    strength = lucy_memory.strength
+    return {
+        "mind.tau_minutes": ("need_fit", lambda v, r: lucy_mind.decayed(r["a"], 0.0, r["age"], tau_minutes=v)),
+        "mind.edge_half_life_days": ("need_fit", lambda v, r: lucy_mind.edge_decay(r["a"], 0.0, r["age"], half_life_days=v)),
+        "mind.floor": ("keep_fit", lambda v, r: float(lucy_mind.decayed(r["a"], 0.0, r["age"]) >= v)),
+        "memory.half_life_days": ("need_fit", lambda v, r: strength(_need(r), EPOCH+r["age"], half_life_days=v)),
+        "memory.reinforce": ("need_fit", lambda v, r: strength({**_need(r), "strength": lucy_memory._raised(r["a"], step=v)},
+                                                               EPOCH+r["age"])),
+        "memory.archive_floor": ("keep_fit", lambda v, r: float(strength(_need(r), EPOCH+r["age"]) >= v)),
+    }
+
+
+def replayable() -> tuple:
+    """The tunables replay() has a model for."""
+    return tuple(sorted(_predict_models()))
+
+
+def _fit(rows):
+    """Per item: minus the squared error of the model's prediction p against whether the item was used (Brier; higher
+    is better). A threshold's p is 0 or 1, so this is 0 for a right keep or drop and -1 for a wrong one."""
+    return [-(r["p"]-r["used"])**2 for r in rows]
+
+
+# signal -> score(rows) -> [per-item score or None (skipped)], higher is better; each row carries "p" (the model's
+# prediction under one value) and "used". The controller may point these at knowledge/signals.py once both are merged.
+SIGNALS = {"need_fit": _fit, "keep_fit": _fit}
+
+
+def _row(raw):
+    try:
+        age, used, a = float(raw["age"]), float(bool(raw["used"])), float(raw.get("a", 1.0))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    if not (math.isfinite(age) and math.isfinite(a)) or age < 0:
+        return None
+    return {"age": age, "used": used, "a": min(1.0, max(0.0, a))}
+
+
+def replay(name, base, candidate, window) -> Result:
+    """Replay window (rows, see above) with base and with candidate for tunable name, score both per item on its signal
+    and compare pairwise. At most trial.replay.max_rows rows (the first ones) and trial.replay.max_seconds; a win needs
+    at least trial.replay.min_pairs pairs and a mean paired gain of at least trial.replay.min_margin. Never raises for a
+    bad window or value: no win, with the reason."""
+    def no(reason, pairs=0, delta=0.0):
+        return Result(str(name), base, candidate, pairs, round(delta, 6), False, reason)
+    try:
+        base, candidate = float(base), float(candidate)
+    except (TypeError, ValueError):
+        return no("the values are not numbers")
+    if not (math.isfinite(base) and math.isfinite(candidate)):
+        return no("the values are not finite numbers")
+    model = _predict_models().get(name)
+    if model is None:
+        return no(f"{name} has no replay model")
+    if base == candidate:
+        return no("the candidate equals the base")
+    signal, predict = model
+    cap, most = int(lucy_config.get("trial.replay.max_rows")), float(lucy_config.get("trial.replay.max_seconds"))
+    least, margin = int(lucy_config.get("trial.replay.min_pairs")), float(lucy_config.get("trial.replay.min_margin"))
+    deadline, rows = time.monotonic()+most, []
+    for i, raw in enumerate(itertools.islice(window or (), max(0, cap))):
+        if i % 256 == 0 and time.monotonic() > deadline:
+            return no(f"the replay ran past {most:g} s")
+        row = _row(raw) if isinstance(raw, dict) else None
+        if row is not None:
+            rows.append(row)
+    if not rows:
+        return no("the window is empty")
+    try:
+        got = {v: SIGNALS[signal]([{**r, "p": float(predict(v, r))} for r in rows]) for v in (base, candidate)}
+    except (ArithmeticError, ValueError, TypeError) as e:
+        return no(f"the replay failed: {type(e).__name__}")
+    if time.monotonic() > deadline:
+        return no(f"the replay ran past {most:g} s")
+    diffs = [c-b for b, c in zip(got[base], got[candidate])
+             if b is not None and c is not None and math.isfinite(b) and math.isfinite(c)]
+    if not diffs:
+        return no("no item was scored under both values")
+    delta = math.fsum(diffs)/len(diffs)
+    if not any(abs(d) > 1e-12 for d in diffs):
+        return no(f"the window is flat: both values score the same on all {len(diffs)} items", len(diffs))
+    if len(diffs) < least:
+        return no(f"too few items: {len(diffs)} of the {least} needed", len(diffs), delta)
+    if delta < margin:
+        return no(f"the candidate gains {delta:+.4f} on {signal}, under the {margin:g} margin", len(diffs), delta)
+    return Result(str(name), base, candidate, len(diffs), round(delta, 6), True,
+                  f"the candidate gains {delta:+.4f} on {signal} over {len(diffs)} items")
