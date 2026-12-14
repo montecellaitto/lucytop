@@ -435,6 +435,13 @@ def no_real_collector(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_task_child(request, monkeypatch):
+    """A collector of scope all/service starts the task runner as a child; never in a test unless it swaps in its own."""
+    import lucytop.plane.collector as lucy_collector
+    monkeypatch.setattr(lucy_collector, "supervise", lambda stop: None)
+
+
+@pytest.fixture(autouse=True)
 def no_real_service_changes(monkeypatch):
     """No test may load, unload or enable a real LaunchAgent/systemd unit (a default argument once bound the real
     subprocess.run past a test's patch). Read-only queries (launchctl print, systemctl is-active) still pass through."""
@@ -459,10 +466,27 @@ def settings(monkeypatch):
     return lambda **kw: values.update({k.replace("__", "."): v for k, v in kw.items()})
 
 
+def _closed_port():
+    import socket
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+CLOSED_BASE = f"http://127.0.0.1:{_closed_port()}"
+
+
 @pytest.fixture(autouse=True)
-def llm_fresh():
-    """The gateway's provider-availability cache never carries over from one test (and its fake CLI) to the next."""
+def llm_fresh(monkeypatch):
+    """The gateway's provider-availability cache never carries over from one test (and its fake CLI) to the next; the
+    registry's HTTP providers point at a closed loopback port (never the owner's ollama or model server), and no API key
+    from the owner's environment makes a provider metered."""
     import lucytop.llm.gateway as lucy_llm
+    for adapter in lucy_llm.ADAPTERS.values():
+        if adapter.http:
+            monkeypatch.setattr(adapter, "base", CLOSED_BASE)
+    for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
     lucy_llm.reset()
     yield
     lucy_llm.reset()

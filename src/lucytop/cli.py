@@ -2,6 +2,7 @@
 """Lucy top — read-only macOS process and socket monitor."""
 import argparse
 import lucytop.core.config as lucy_config
+import lucytop.core.marks as lucy_marks
 import lucytop.lucy.panes as lucy_panes
 import curses as c
 import os
@@ -371,7 +372,7 @@ def status_tiers(buttons):
 
 def status_format(tiers):
     # Numeric comparison (e|>=); a plain >= compares the widths as strings.
-    return ("#{?#{e|>=:#{client_width},"+str(tiers["long"][0])+"},#{E:@bar_long},"
+    return (MARKS+"#{?#{e|>=:#{client_width},"+str(tiers["long"][0])+"},#{E:@bar_long},"
             "#{?#{e|>=:#{client_width},"+str(tiers["short"][0])+"},#{E:@bar_short},#{E:@bar_tiny}}}")
 
 
@@ -381,8 +382,9 @@ LOGS_TITLE = "Logs     F7"
 RAIL_TITLE = "Rail     F6"
 # Titles of older layouts that are only renamed: restore_main retitles them in place, nothing restarts for it.
 RENAMED = {"Home":("LucyTop     F2",),"Logs":("System Logs     F7",),"Rail":("System   F6",)}
-# Scripts that moved into src/lucytop (Task 14); their old paths stay as shims until Stage 3 (tests/structure/shims.yaml).
-# A pane whose start command still names one gets the new path when it is respawned, never restarted for it.
+CONTROL_RENAMED = {"meta":("Meta Prompter",)}   # the same for Lucy Control's panes (control_page)
+# Scripts that moved into src/lucytop (Task 14; the root shims went in Stage 3). A pane whose start command still names
+# an old path gets the new one when it is respawned, never restarted for it.
 MOVED = {"lucy_panes.py":"src/lucytop/lucy/panes.py","lucy_mcp.py":"src/lucytop/lucy/mcp.py",
          "lazy_terminal.py":"src/lucytop/lazy/terminal.py","lazy_header.py":"src/lucytop/lazy/header.py",
          "lazy_machine.py":"src/lucytop/lazy/machine.py"}
@@ -437,13 +439,35 @@ def control_command(kind):
 
 
 def control_action():
-    """Plain tmux, never a synchronous Python start: select Control if it exists, else heal it in the background."""
+    """Plain tmux, never a synchronous Python start: select Control if it exists, else heal it in the background. With
+    decisions open (the status mark @lucy_decisions is set) Command & Decisions gets the focus (run-shell -C runs a tmux
+    command, its target expanded from @lucy_ctl_meta)."""
     heal=shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--control","--select"])])
-    return shlex.join(["if-shell","-F","#{N/w:Control}","select-window -t main:Control",heal])
+    decisions=shlex.join(["if-shell","-F","#{@lucy_decisions}",'run-shell -C "select-pane -t #{@lucy_ctl_meta}"'])
+    return shlex.join(["if-shell","-F","#{N/w:Control}",f"select-window -t main:Control ; {decisions}",heal])
+
+
+def select_control():
+    """--control --select: the window, then Command & Decisions when decisions are open (as F8 does)."""
+    main_call("select-window","-t","main:Control")
+    pane=main_call("show-options","-qv","-t","main","@lucy_ctl_meta").strip()
+    if main_call("show-options","-gqv","@lucy_decisions").strip() and pane.startswith("%"):
+        main_call("select-pane","-t",pane)
 
 
 def bind_control():
     main_call("bind-key","-n","F8",control_action())
+
+
+MARKS = "#{@lucy_paused} #{@lucy_decisions} "   # tmux global options kept by core/marks.py (⏸ PAUSED, ⚖ n)
+
+
+def bind_pause():
+    """ui.pause_key (F12) toggles the global pause in the background on every window (a root binding; its output and
+    exit status are discarded, since tmux would show either in view mode in the focused pane); the marks lead status-right."""
+    main_call("bind-key","-n",str(lucy_config.get("ui.pause_key")),"run-shell","-b",
+              shlex.join([sys.executable,LAUNCHER,"--pause","toggle"])+" >/dev/null 2>&1 || true")
+    main_call("set-option","-t","main","status-right",MARKS)
 
 
 def start_control():
@@ -465,9 +489,10 @@ def control_back():
 
 
 def control_page():
-    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (middle top), Meta Prompter
-    (middle bottom, ui.control.meta_share of that column), Lucy Claude (Control) (right column, ui.control.claude_share
-    wide). Existing panes are kept (found by title); a missing Lucy Claude column and/or Meta Prompter is added alone,
+    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (middle top), Command &
+    Decisions (middle bottom, ui.control.meta_share of that column), Lucy Claude (Control) (right column, ui.control.claude_share
+    wide). Existing panes are kept (found by title; a title in CONTROL_RENAMED is retitled in place, never restarted); a
+    missing Lucy Claude column and/or Command & Decisions is added alone,
     a missing Settings, Services or Context & Prompts rebuilds the window.
     Serialized by a lock in the data folder, so F8 presses, start_control and a second client never make two windows."""
     import fcntl
@@ -484,6 +509,8 @@ def control_page():
                     raise RuntimeError("Lucy Control: another start holds control.lock")
                 time.sleep(.05)
         _control_page()
+    bind_pause()
+    lucy_marks.refresh_soon()
 
 
 def _control_page():
@@ -501,8 +528,10 @@ def _control_page():
         fields=line.split(" ",2)
         if len(fields)==3 and fields[0].startswith("%"):
             for kind,title in control_titles().items():
-                if fields[2]==title:
+                if fields[2]==title or fields[2] in CONTROL_RENAMED.get(kind,()):
                     found[kind]=(fields[0],fields[1])
+                    if fields[2]!=title:
+                        main_call("set-option","-p","-t",fields[0],"@lucy_title",title)
     def share(key,low,high,default):
         try:
             return max(low,min(high,round(float(lucy_config.get(key))*100)))
@@ -527,7 +556,7 @@ def _control_page():
             # Only the column is missing (e.g. an older three-pane window): add it across the full height, keep the rest.
             mark("claude",claude_column(found["settings"][0],"-f"))
         if "meta" not in found:
-            # Meta Prompter is missing (e.g. a window from before it): split it under Context & Prompts, keep the rest.
+            # Command & Decisions is missing (e.g. a window from before it): split it under Context & Prompts, keep the rest.
             mark("meta",meta_pane(found["prompts"][0]))
         return
     if window:
@@ -841,7 +870,9 @@ def main_page():
         if pane.startswith("%"):
             bind_focus(shortcut,pane,compact)
     bind_control()
+    bind_pause()
     bottom_bar(compact)
+    lucy_marks.refresh_soon()   # a pause or decisions stored before this start show at once (bounded: ui.marks_timeout)
     try:
         install_resize_hook()
     except RuntimeError as exc:
@@ -1334,11 +1365,12 @@ def cli_main():
     """The command line (the root lucytop.py launcher calls this after lucy_python.ensure)."""
     parser = argparse.ArgumentParser(description=__doc__)
     import lucytop.plane.readers as lucy_plane, lucytop.plane.summary as lucy_summary, lucytop.core.install as lucy_install
-    import lucytop.plane.journal as lucy_journal, lucytop.plane.bus as lucy_bus
+    import lucytop.plane.journal as lucy_journal, lucytop.plane.bus as lucy_bus, lucytop.plane.pause as lucy_pause
     lucy_config.use_tmux()
     lucy_plane.add_flags(parser)
     lucy_journal.add_flags(parser)
     lucy_bus.add_flags(parser)
+    lucy_pause.add_flags(parser)
     lucy_summary.add_flags(parser)
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
@@ -1367,7 +1399,7 @@ def cli_main():
     parser.add_argument("--lazy",action="store_true",help="Open Lazy Terminal and its live feed")
     parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
     parser.add_argument("--claude-access",choices=("on","off","status"),help="Give plain Claude Code read-only access to LucyTop's state (MCP server plus a SessionStart hook)")
-    parser.add_argument("--scope",choices=("all","service","interactive"),default="all",help="Job scope for --collector run|once")
+    parser.add_argument("--scope",choices=("all","service","interactive","tasks"),default="all",help="Job scope for --collector run|once (tasks: the task runner)")
     parser.add_argument("--journal-hook",metavar="KEY",help=argparse.SUPPRESS)
     lucy_install.add_flags(parser)
     args = parser.parse_args()
@@ -1386,6 +1418,8 @@ def cli_main():
         raise SystemExit(lucy_journal.run_cli(args))
     if lucy_bus.wanted(args):
         raise SystemExit(lucy_bus.run_cli(args))
+    if lucy_pause.wanted(args):
+        raise SystemExit(lucy_pause.run_cli(args))
     if lucy_plane.wanted(args):
         raise SystemExit(lucy_plane.run_cli(args))
     if args.summary:
@@ -1411,7 +1445,7 @@ def cli_main():
         ensure_tmux_path()
         control_page()
         if args.select:
-            main_call("select-window","-t","main:Control")
+            select_control()
         raise SystemExit
     if args.control_pane:
         import lucytop.ui.control as lucy_control

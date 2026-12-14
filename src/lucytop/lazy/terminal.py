@@ -655,14 +655,10 @@ def helper(args):
         try:
             print(lazy_optimize.operate(args[1:],folder))
         except BlockingIOError:
-            print("Another optimization is running.")
+            print("Another optimization is being queued or applied. Try again in a moment.")
             return 1
-        except sp.CalledProcessError as exc:
-            print(f"Claude exited with status {exc.returncode}. No changes applied.")
-            return 1
-        except (OSError,ValueError,sp.TimeoutExpired,baseline.sqlite3.Error) as exc:
-            print(exc if str(exc).startswith("Optimization unavailable") else
-                  f"Optimization unavailable {exc if not isinstance(exc,sp.TimeoutExpired) else 'Claude timed out'}")
+        except (OSError,ValueError,baseline.sqlite3.Error) as exc:
+            print(exc if str(exc).startswith("Optimization unavailable") else f"Optimization unavailable: {exc}")
             return 1
         return 0
     if args[0]=="--catalog":

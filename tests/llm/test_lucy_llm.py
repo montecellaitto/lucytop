@@ -51,10 +51,35 @@ def test_claude_argv_matches_legacy():
     assert lucy_llm.ClaudeCLI().argv("P", "haiku", cli="CLI") == legacy+["--model", "haiku"]
 
 
+def test_claude_argv_with_task_server():
+    server = ["/py", "/repo/src/lucytop/lucy/mcp.py", "--profile", "task", "--grant", "summary,events", "--run", "r1"]
+    plain = lucy_llm.ClaudeCLI().argv("P", None, cli="CLI")
+    got = lucy_llm.ClaudeCLI().argv("P", None, cli="CLI", server=server, grant=("summary", "events"))
+    i = got.index("--mcp-config")
+    assert got[:i] == plain[:5] and got[i+4:] == plain[5:]   # the sandbox flags stay; built-in tools stay off
+    assert json.loads(got[i+1]) == {"mcpServers": {"lucytop": {"type": "stdio", "command": "/py", "args": server[1:]}}}
+    assert got[i+2:i+4] == ["--allowedTools", "mcp__lucytop__summary,mcp__lucytop__events,mcp__lucytop__request_tool"]
+
+
+def test_task_server_only_for_task_calls_and_mcp_providers(fake_cli, monkeypatch):
+    server = ["/bin/echo", "x"]
+    for source, grant, srv in (("lazy", (), server), ("task", ("Bad name",), server), ("task", (), []),
+                               ("task", (), ["/bin/echo", 3])):
+        with pytest.raises(ValueError):
+            lucy_llm.start("log_summary", "p", "{}", source=source, grant=grant, server=srv)
+    assert lucy_llm.call("log_summary", "p", "{}", source="task", grant=("summary",), server=server).ok
+    argv = fake_cli.argv.read_text().splitlines()
+    assert "--mcp-config" in argv and argv[argv.index("--allowedTools")+1] == "mcp__lucytop__summary,mcp__lucytop__request_tool"
+    monkeypatch.setattr(lucy_llm.ADAPTERS["claude"], "serves_mcp", False)   # a provider without MCP: a need block instead
+    assert lucy_llm.call("log_summary", "p", "{}", source="task", grant=("summary",), server=server).ok
+    assert "--mcp-config" not in fake_cli.argv.read_text().splitlines()
+
+
 def test_caps_vocabulary_and_claude_caps():
     assert lucy_llm.CAPS == frozenset({"sessions", "tools", "mcp", "json", "stream", "local", "notools", "catalog"})
     claude = lucy_llm.ADAPTERS["claude"]
-    assert claude.name == "claude" and claude.caps == frozenset({"sessions", "tools", "mcp", "json", "stream", "notools"})
+    assert claude.name == "claude" and claude.caps == frozenset({"sessions", "tools", "mcp", "json", "stream", "notools",
+                                                                    "catalog"})   # catalog: it takes the task tool server
     assert all(a.caps <= lucy_llm.CAPS for a in lucy_llm.ADAPTERS.values())
 
 
@@ -346,13 +371,13 @@ def test_profile_keys_editable_and_checked():
     key = "lucytop.yaml:llm.profiles.lazy_answer."
     assert lucy_settings.validate(key+"provider", "claude") == "claude"
     with pytest.raises(ValueError):
-        lucy_settings.validate(key+"provider", "codex")
+        lucy_settings.validate(key+"provider", "nobody")   # a registry id (codex, ollama, ...) is a valid choice
     assert lucy_settings.validate(key+"model", "claude-sonnet-4-5[1m]") == "claude-sonnet-4-5[1m]"
     assert lucy_settings.validate(key+"model", None) is None
     with pytest.raises(ValueError):
         lucy_settings.validate(key+"model", "--dangerously-skip-permissions")
     assert lucy_settings.validate(key+"fallbacks", ["claude", "claude:haiku"]) == ["claude", "claude:haiku"]
-    for bad in (["claude:-x"], ["codex"], ["claude:"]):
+    for bad in (["claude:-x"], ["nobody"], ["claude:"]):
         with pytest.raises(ValueError):
             lucy_settings.validate(key+"fallbacks", bad)
     with pytest.raises(ValueError):

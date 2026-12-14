@@ -302,10 +302,10 @@ def test_control_meta_refreshes_on_follower(monkeypatch):
         c.tick()
     assert c.follower is not None
     polls = []
-    monkeypatch.setattr(ctl, "change_event", lambda: polls.append(1) or 0)
-    monkeypatch.setattr(ctl, "change_mark", lambda: polls.append(1) or (0, 0))
-    monkeypatch.setattr(ctl, "load_meta", lambda: {"drafts": [], "metas": [], "recent": [], "event": "loaded"})
-    pub("draft.created", {"id": "d1"}, "lucy")
+    monkeypatch.setattr(ctl, "change_event", lambda *a: polls.append(1) or 0)
+    monkeypatch.setattr(ctl, "change_mark", lambda *a: polls.append(1) or (0, 0))
+    monkeypatch.setattr(ctl, "load_meta", lambda: {"open": [], "recent": [], "stale": {}, "event": "loaded"})
+    pub("action.proposed", {"id": 1}, "control")
     assert until(lambda: c.tick() is not None and c.data is not None and c.data["event"] == "loaded")
     assert polls == []
     c.close()

@@ -8,6 +8,7 @@ lucy_python.py: src/lucytop/core/python.py
 lucy_secrets.py: src/lucytop/core/secrets.py
 lucy_layout.py: src/lucytop/core/text.py
 lucy_measure.py: src/lucytop/core/measure.py
+lucy_marks.py: src/lucytop/core/marks.py   # new in plan 20 Task 2 (no flat-layout file): the tmux status marks (paused, decisions)
 lucy_install.py: src/lucytop/core/install.py   # new in Task 15 (no flat-layout file): --install, --upgrade, --uninstall
 # collection plane
 lucy_store.py: src/lucytop/plane/store.py
@@ -18,9 +19,18 @@ lucy_summary.py: src/lucytop/plane/summary.py
 lucy_access.py: src/lucytop/plane/access.py
 lucy_journal.py: src/lucytop/plane/journal.py   # new in plan 19 Task 1 (no flat-layout file): the activity journal and episodes
 lucy_bus.py: src/lucytop/plane/bus.py           # new in plan 19 Task 2 (no flat-layout file): the event bus (bus.sock) and its outbox fallback
+lucy_actions.py: src/lucytop/plane/actions.py   # new in plan 20 Task 1 (no flat-layout file): the action lifecycle (everything that waits on the owner)
+lucy_pause.py: src/lucytop/plane/pause.py       # new in plan 20 Task 2 (no flat-layout file): the global pause (F12, --pause)
+lucy_tasks.py: src/lucytop/plane/tasks.py       # new in plan 20 Task 6 (no flat-layout file): the task runner (collector scope tasks) and its Supervisor
 # LLM gateway
 lucy_llm.py: src/lucytop/llm/gateway.py                 # new in plan 19 Task 3 (no flat-layout file): profiles, routes, calls, usage
 lucy_llm_claude.py: src/lucytop/llm/adapters/claude.py  # new in plan 19 Task 3: the claude adapter (its argv is the sandbox flags)
+lucy_llm_http.py: src/lucytop/llm/adapters/http.py      # new in plan 20 Task 3: the ollama and openai-compatible adapters
+lucy_llm_plugins.py: src/lucytop/llm/plugins.py         # new in plan 20 Task 4: the agent-CLI plugin contract and loader
+lucy_llm_canary.py: src/lucytop/llm/canary.py           # new in plan 20 Task 4: the no-tools canary for CLI plugins
+lucy_llm_recipes.py: src/lucytop/llm/recipes.py         # new in plan 20 Task 7: context recipes, sources, preview
+lucy_tools.py: src/lucytop/llm/tools.py                 # new in plan 20 Task 5 (no flat-layout file): the tool catalog (a security list)
+lucy_chains.py: src/lucytop/llm/chains.py               # new in plan 20 Task 12: tool chains (conditions, loops), approved as shortcuts
 # collector jobs
 lucy_metrics.py: src/lucytop/jobs/metrics.py
 lucy_storage.py: src/lucytop/jobs/storage.py

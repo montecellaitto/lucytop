@@ -1,0 +1,34 @@
+# Context recipes (llm/recipes.py): per LLM profile, the context fields its payload carries, in order, each from one
+# source with its own byte cap, and a total budget. Recipe schema:
+#   recipes.<profile>.budget_bytes   int >= 0: the sum of every entry's caps must not exceed it
+#   recipes.<profile>.sources[]      one entry per field:
+#     source          summary.core | summary.section:<name> | summary.matched | journal.slice | changes | events |
+#                     runbook | terminal.recent | task_result:<task> | tool:<read tool>   (anything else: invalid)
+#     field           the payload key it fills (a name, once per recipe)
+#     max_bytes       int >= 64: the text's cap in UTF-8 bytes, cut at a line boundary BEFORE JSON encoding, so the
+#                     JSON is never cut (summary.matched: the cap of its core)
+#     sections_bytes  summary.matched only: the cap of all its matched sections together, each cut at a line boundary
+#     since           journal.slice / changes: the window (30m, 6h, 2d; default 24h)
+#     topic           events: a topic pattern (default *)
+# Field types: every source gives masked text, and an empty one gives one line "(<source>: nothing)"; except
+# summary.matched, which gives Lazy's machine_reference object {source: summary, as_of, core, matched, sections{name:
+# text}} (every text inside masked and capped) and is left out when nothing matches (no summary, or no words in the
+# request), so Lazy keeps its Machine.md fallback.
+# Caps are derived from today's limits so nothing is cut for the owner: the summary core is at most summary.core_tokens
+# (1500) x 4 characters, 4 bytes each = 24000; Lazy adds at most summary.lazy_sections (2) sections of at most
+# summary.section_max_chars (20000) characters = 160000 bytes. The other three profiles carry no context fields today;
+# their budgets are headroom under the profile's llm max_in_bytes above the largest payload its caller builds.
+recipes:
+  lazy_answer:
+    budget_bytes: 184000
+    sources:
+      - {source: summary.matched, field: machine_reference, max_bytes: 24000, sections_bytes: 160000}
+  lazy_classify:
+    budget_bytes: 65536       # max_in 262144, the classify payload ~160 KB
+    sources: []
+  log_summary:
+    budget_bytes: 8192        # max_in 65536, a log batch ~52 KB
+    sources: []
+  optimize:
+    budget_bytes: 1048576     # max_in 4194304, SAGE ~2.14 MB plus the owner's SAGE skill file
+    sources: []

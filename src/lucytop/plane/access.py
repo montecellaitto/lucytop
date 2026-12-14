@@ -14,7 +14,7 @@ from pathlib import Path
 
 NAME = "lucytop-plane"
 REPO = Path(__file__).resolve().parents[3]   # the checkout (src/lucytop/plane/access.py)
-OLD_SERVER = REPO/"lucy_mcp.py"   # the pre-src path, a shim until Stage 3: `status` reports it, `on` re-registers
+OLD_SERVER = REPO/"lucy_mcp.py"   # the pre-src path (its shim is gone): `status` reports it, `on` re-registers
 NOT_FOUND = "Claude Code CLI not found; nothing changed"
 
 
@@ -71,7 +71,7 @@ def _server():
 
 
 def _old_path(entry):
-    """Our server registered at this checkout's pre-src path (the lucy_mcp.py shim)."""
+    """Our server registered at this checkout's pre-src path (the removed lucy_mcp.py shim)."""
     args = entry.get("args") if isinstance(entry.get("args"), list) else []
     return bool(args) and args[0] == str(OLD_SERVER)
 

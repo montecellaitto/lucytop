@@ -255,7 +255,7 @@ Closes 25 E6 and E7.
 ## Build order (owner, Dec 13: "yes, but 6 can wait till we have a working version with claude; consider them plugin capabilities")
 
 1. Plan 19: bus, journal, gateway.
-2. Plan 20 (design 24): tasks, the action lifecycle behind Decisions, the F12 pause, the tool catalog.
+2. Plan 20 (design 24): tasks, the action lifecycle behind Decisions, the F12 pause, the tool catalog. **Delivered Dec 14** (with context recipes, the HTTP local-model adapters, CLI plugin slots and tool chains); effect check due two weeks after merge.
 3. Platform layer for local Linux: every job behind a per-OS adapter, Linux versions of the macOS-only parts, the systemd service; tested in a Linux container.
 4. Home and Lucy Control rebuilt: tile grid, eight sections, Lucy and Luke, one key grammar.
 5. Model servers & GPU, through the platform layer (Metal; NVIDIA/AMD on Linux).

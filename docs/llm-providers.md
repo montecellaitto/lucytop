@@ -66,7 +66,11 @@ llm:
     optimize:      {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 180, max_in_bytes: 4194304, max_out_bytes: 262144}
 ```
 
-Examples of what you will be able to set (plan 20 adapters; the exact names follow that plan):
+Plan 20 makes `provider` and each fallback a registry `id` from `config/data/llm_providers.yaml` (`claude`, `codex`, `gemini`, `ollama`, `lmstudio`, `llamacpp`, `vllm`). `ollama` and the OpenAI-compatible servers (`lmstudio`, `llamacpp`, `vllm`) work now over HTTP (no credential is ever sent; a server that asks for one shows "needs auth — not supported"); `codex` and `gemini` stay "plugin not installed" until their plugins ship. Every shipped profile still uses `claude`.
+
+**Metered rule:** each registry entry has a `billing` (`subscription`, `local`, `metered`, `unknown`). The gateway only makes it stricter: `ANTHROPIC_API_KEY` (claude) or `OPENAI_API_KEY` (OpenAI-compatible servers) in the environment, or a server off this machine, makes it `metered`, and `unknown` counts as metered. A fallback never moves to a metered provider from one that isn't unless that fallback says so: `fallbacks: [{provider: claude, model: haiku, allow_metered: true}]`; otherwise the call is refused with "fallback claude is metered; the profile must allow_metered".
+
+Examples of what you can set (codex and gemini once their plugins are installed):
 
 ```yaml
 # Codex answers Lazy, Claude as the fallback
@@ -76,7 +80,7 @@ log_summary:   {provider: gemini, model: gemini-2.5-flash, fallbacks: ["claude"]
 # A local model classifies lines: nothing leaves the machine
 lazy_classify: {provider: ollama, model: "llama3.1", fallbacks: []}
 # An OpenAI-compatible local server (LM Studio, llama.cpp, vLLM) for the optimizer
-optimize:      {provider: openai-compatible, model: "qwen2.5-coder", fallbacks: ["claude"]}
+optimize:      {provider: lmstudio, model: "qwen2.5-coder", fallbacks: ["claude"]}
 ```
 
 When a provider is missing or lacks a capability a profile needs, the gateway tries the fallbacks in order; with none left, Lazy and Logs show "unavailable — <reason>", as they do today without `claude`.

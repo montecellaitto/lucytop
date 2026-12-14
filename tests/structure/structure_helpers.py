@@ -54,8 +54,9 @@ def surface(file):
 
 def security():
     """The security boundaries as data, so a move can be proven to change none of them."""
-    term, panes, mcp, cfg, secrets, claude = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
-                                                                 "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py"))
+    term, panes, mcp, cfg, secrets, claude, cat = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
+                                                                      "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py",
+                                                                      "lucy_tools.py"))
     tools = sorted(fn.__name__ for fn in mcp.TOOLS)
     return {"CHECKS": {k: list(v) for k, v in term.CHECKS.items()},
             "claude_args": claude.ClaudeCLI().argv("PROMPT", None, cli="CLI"),   # the provider sandbox flags (llm gateway)
@@ -66,7 +67,10 @@ def security():
             "native_tools": sorted(fn.__name__ for fn in mcp.native_tools()),
             "BLOCKED_KEYS": sorted(mcp.BLOCKED_KEYS), "NAMED_KEYS": sorted(mcp.NAMED_KEYS),
             "CONFIRMING": mcp.CONFIRMING.pattern,
-            "SECRET_RULES": [p.pattern for p, _ in secrets.SECRET_RULES]}
+            "SECRET_RULES": [p.pattern for p, _ in secrets.SECRET_RULES],
+            "catalog": {t.name: [t.grade, sorted(t.roles)] for t in cat.CATALOG.values()},   # the tool catalog's grades
+            "catalog_deletes": sorted(cat.DELETES),
+            "task_tools": [fn.__name__ for fn in mcp.task_tools((), "r")]}
 
 
 def scratch_env(home):

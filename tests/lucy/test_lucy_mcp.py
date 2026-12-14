@@ -646,5 +646,138 @@ def test_mcp_sensitive_args_and_results_omitted(monkeypatch):
     assert sum(t.endswith(lazy_catalog.OMIT) for t in texts if t.startswith("<lambda>")) == 3
 
 
+NEW_LUCY_TOOLS = ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview", "approve", "reject", "pause")
+
+
+def test_mcp_new_tools_registered_and_allowed():
+    import asyncio
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.lucy.panes as lucy_panes
+    served = {t.name for t in asyncio.run(lucy_mcp.build().list_tools())}
+    assert set(NEW_LUCY_TOOLS) <= served
+    for name in NEW_LUCY_TOOLS:
+        assert lucy_tools.CATALOG[name].fn is getattr(lucy_mcp, name)
+    for name in ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview"):
+        assert "mcp__lucytop__"+name in lucy_panes.ALLOWED
+    assert "lazy_put" not in served
+
+
+def test_approve_tool_is_not_preallowed():
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.lucy.panes as lucy_panes
+    for name in ("approve", "reject", "pause"):
+        assert "mcp__lucytop__"+name not in lucy_panes.ALLOWED and lucy_tools.CATALOG[name].grade == "heavy"
+
+
+def test_lucy_decisions_approve_reject():
+    import lucytop.plane.actions as actions
+    with store.connect() as db:
+        t = actions.propose(db, "tool", "read hosts", "spends", "task:r1", {"tool": "read_file", "args": {}, "why": "w", "run": "r1"})
+        c = actions.propose(db, "command", "list tmp", "spends", "task:r1", {"tool": "run_command", "args": {"cmd": "ls"},
+                                                                         "why": "w", "run": "r1"})
+    out = lucy_mcp.decisions()
+    assert f"#{t}" in out and f"#{c}" in out and "read hosts" in out and "spends" in out
+    with store.connect() as db:
+        tag = actions.get(db, t).args_hash[:8]
+    assert tag in out
+    assert "approve commands in Lucy Control" in lucy_mcp.approve(c, "list tmp")
+    for wrong in ("list tmp", "", "read", tag[:7], "deadbeef"):
+        assert lucy_mcp.approve(t, wrong).startswith("Error"), wrong
+    assert lucy_mcp.reject(c, "read hosts").startswith("Error")
+    with store.connect() as db:
+        assert actions.get(db, t).state == "proposed" and actions.get(db, c).state == "proposed"
+    assert lucy_mcp.approve(t, tag.upper()).startswith("OK")
+    assert lucy_mcp.reject(c, "list tmp").startswith("OK")
+    assert lucy_mcp.approve(99999, "x").startswith("Error")
+    with store.connect() as db:
+        assert (actions.get(db, t).decided_by, actions.get(db, t).state) == ("lucy-prompt", "approved")
+        assert actions.get(db, c).state == "rejected"
+    assert f"#{t}" not in lucy_mcp.decisions("proposed") and f"#{c}" in lucy_mcp.decisions("all")
+
+
+def test_lucy_tasks_run_cancel(monkeypatch):
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.tasks as lucy_tasks
+    out = lucy_mcp.tasks()
+    assert "log_summary  trigger event: logs.batch" in out and "optimize  trigger demand: optimize" in out
+    got = lucy_mcp.task_run("optimize")
+    assert got.startswith("OK: queued optimize run ")
+    run = got.rsplit(" ", 1)[1]
+    assert lucy_mcp.task_run("optimize") == "OK: optimize already has a queued run"
+    assert lucy_mcp.task_run("nope").startswith("Error: no runnable task")
+    assert lucy_mcp.task_run("log_summary").startswith("Error: log_summary runs on its logs.batch events")
+    with store.connect() as db:
+        lucy_pause.on(db, "control")
+    out = lucy_mcp.tasks()
+    assert out.startswith("Paused (F12)") and f"run {run}  queued" in out
+    assert lucy_mcp.task_cancel(run) == f"OK: cancelled run {run}"
+    assert lucy_mcp.task_cancel(run).startswith("Error: no open run")
+    with store.connect() as db:
+        assert lucy_tasks._get(db, run)["state"] == "cancelled"
+    monkeypatch.setattr(lucy_tasks, "_raw", lambda: {"bad": {"profile": "nope"}})
+    assert "bad  not run: unknown profile 'nope'" in lucy_mcp.tasks()
+
+
+def test_lucy_providers_lists_registry_bounded(monkeypatch):
+    import lucytop.llm.gateway as lucy_llm
+    out = lucy_mcp.providers()
+    lines = out.splitlines()
+    assert [l.split()[0] for l in lines] == list(lucy_llm.ADAPTERS)
+    assert all("billing: " in l and "canary: " in l and "caps: " in l for l in lines)
+    http = [pid for pid, a in lucy_llm.ADAPTERS.items() if a.http]
+    assert http and all("unavailable — " in l for l in lines if l.split()[0] in http)   # closed loopback port (conftest)
+    gate = threading.Event()
+    slow = next(iter(lucy_llm.ADAPTERS))
+    real = lucy_mcp._provider_line
+    def line(pid):
+        if pid == slow:
+            gate.wait(10)
+        return real(pid)
+    monkeypatch.setattr(lucy_mcp, "_provider_line", line)
+    monkeypatch.setattr(lucy_mcp, "READ_WAIT", 0.05)
+    monkeypatch.setattr(lucy_config, "get", lambda key, _get=lucy_config.get: 0.01 if key == "llm.probe_seconds" else _get(key))
+    started = time.monotonic()
+    out = lucy_mcp.providers()
+    gate.set()
+    assert time.monotonic()-started < 2 and f"{slow}  no answer within" in out
+
+
+def test_lucy_preview_masked_and_capped(monkeypatch):
+    import lucytop.llm.recipes as lucy_recipes
+    text = "# Context preview: x\n" + "ghp_" + "c"*36 + "\n" + "y"*5000
+    monkeypatch.setattr(lucy_recipes, "preview", lambda profile, request=None: text)
+    real = lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda key: 1000 if key == "claude.lucytop.preview_bytes" else real(key))
+    out = lucy_mcp.preview("x")
+    assert "ghp_" not in out and len(out.encode()) <= 1000 and "cut at 1000 bytes" in out
+    assert lucy_mcp.preview("").startswith("Error")
+    monkeypatch.undo()
+    assert "Invalid: no context recipe for 'nobody'" in lucy_mcp.preview("nobody")
+    assert lucy_mcp.preview("lazy_answer").startswith("# Context preview: lazy_answer")
+
+
+def test_dashboard_confirm_records_action():
+    import lucytop.plane.actions as actions
+    question = "list\n ⚠ Force kill python (123)?  [Y yes] [N no]\n"
+    screen = lambda *a: {"show-options": "%2\n", "display-message": "Connections     F3\n", "capture-pane": question}.get(a[0], "")
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=screen):
+        assert lucy_mcp.dashboard_confirm("T").startswith("OK")
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=lambda *a: {"show-options": "%2\n", "display-message": "Connections     F3\n",
+                                                                     "capture-pane": "nothing\n"}.get(a[0], "")):
+        assert lucy_mcp.dashboard_confirm("T").startswith("Error")
+    with store.connect() as db:
+        rows = actions.listing(db, states=None)
+    assert [(a.state, a.decided_by, a.source, a.kind) for a in rows] == [("failed", "lucy-prompt", "lucy", "tool"),
+                                                                       ("done", "lucy-prompt", "lucy", "tool")]
+    assert "Force kill python" in rows[1].title
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_approve_shows_what_it_binds_to():
+    import asyncio
+    tools = {t.name: t for t in asyncio.run(lucy_mcp.build().list_tools())}
+    for name in ("approve", "reject"):
+        assert tools[name].inputSchema["required"] == ["id", "expect"]

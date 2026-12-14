@@ -1,0 +1,41 @@
+# Background tasks the task runner (collector scope `tasks`) runs; nothing here applies a change by itself.
+# Each entry:
+#   name:
+#     prompt: <config/prompts/<name>.md>        profile: <llm.profiles.<name>>        recipe: <context recipe>
+#     trigger: {event: <bus topic pattern>} | {demand: <name>} | {after: <task>} | {every: <seconds, at least 60>}
+#                                              (shipped tasks use event, demand or after only: never a timer)
+#     tools: []                                read tools from the catalog this task may call (never command)
+#     output: {schema: <config/data/schemas/tasks/<name>.json>}
+#     destination: result | draft              draft also needs draft: {kind, target}
+#     budget: {calls_per_day: N, in_bytes_per_day: N}
+#     enabled: true
+log_summary:                   # the Logs pane's (F7) Live summary: one run per logs.batch the pane publishes
+  prompt: log_summary
+  profile: log_summary
+  recipe: log_summary
+  trigger: {event: logs.batch}
+  tools: []
+  output: {schema: log_summary}
+  destination: result
+  budget: {calls_per_day: 200, in_bytes_per_day: 20000000}
+  enabled: true
+optimize:                      # lazy optimize: proposes recipes from Lazy's filtered examples (each one an optimizer action)
+  prompt: optimize_recipe
+  profile: optimize
+  recipe: optimize
+  trigger: {demand: optimize}
+  tools: []
+  output: {schema: optimize}
+  destination: result
+  budget: {calls_per_day: 20, in_bytes_per_day: 100000000}
+  enabled: true
+optimize_sage:                 # lazy optimize sage: a SAGE review of Lazy's prompts and timings (GO guidance is an optimizer action)
+  prompt: optimize_sage
+  profile: optimize
+  recipe: optimize
+  trigger: {demand: optimize}
+  tools: []
+  output: {schema: optimize_sage}
+  destination: result
+  budget: {calls_per_day: 20, in_bytes_per_day: 100000000}
+  enabled: true

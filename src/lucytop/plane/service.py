@@ -264,11 +264,11 @@ def status(run=None, platform=sys.platform, loaded=None):
     try:
         with store.connect() as db:
             host = store.local_host()
-            row = db.execute("SELECT MAX(at) FROM heartbeat WHERE host=?", (host,)).fetchone()
+            row = db.execute("SELECT MAX(at) FROM heartbeat WHERE host=? AND scope IN ('all','service','interactive')", (host,)).fetchone()
             if row and row[0] is not None:
                 import time
                 beat_age = max(0.0, time.time()-row[0])
-            alive = store.alive(db, host, float(lucy_config.get("collector.alive_age")))
+            alive = store.alive(db, host, float(lucy_config.get("collector.alive_age")), ("all", "service", "interactive"))
     except (OSError, sqlite3.Error):
         pass
     return {"installed": path.exists(), "loaded": loaded, "alive": alive, "beat_age": beat_age, "disabled": disabled(), "unknown": unknown}
