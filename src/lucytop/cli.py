@@ -1366,12 +1366,14 @@ def cli_main():
     parser = argparse.ArgumentParser(description=__doc__)
     import lucytop.plane.readers as lucy_plane, lucytop.plane.summary as lucy_summary, lucytop.core.install as lucy_install
     import lucytop.plane.journal as lucy_journal, lucytop.plane.bus as lucy_bus, lucytop.plane.pause as lucy_pause
+    import lucytop.models.jobs as lucy_model_jobs
     import lucytop.knowledge.recall as lucy_recall, lucytop.knowledge.mind as lucy_mind, lucytop.knowledge.monologue as lucy_monologue
     lucy_config.use_tmux()
     lucy_plane.add_flags(parser)
     lucy_journal.add_flags(parser)
     lucy_bus.add_flags(parser)
     lucy_pause.add_flags(parser)
+    lucy_model_jobs.add_flags(parser)
     lucy_summary.add_flags(parser)
     lucy_recall.add_flags(parser)
     lucy_mind.add_flags(parser)
@@ -1424,6 +1426,8 @@ def cli_main():
         raise SystemExit(lucy_bus.run_cli(args))
     if lucy_pause.wanted(args):
         raise SystemExit(lucy_pause.run_cli(args))
+    if lucy_model_jobs.wanted(args):
+        raise SystemExit(lucy_model_jobs.run_cli(args))
     if lucy_plane.wanted(args):
         raise SystemExit(lucy_plane.run_cli(args))
     if args.summary:

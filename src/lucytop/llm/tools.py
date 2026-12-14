@@ -11,7 +11,7 @@ import lucytop.plane.store as lucy_store
 GRADES = ("read", "light", "heavy", "command")
 ROLES = ("lucy", "luke", "task", "native")
 PREALLOWED = ("read", "light")
-DELETES: frozenset[str] = frozenset()      # tools whose elevation is risk deletes; none yet
+DELETES: frozenset[str] = frozenset({"model_remove", "server_stop"})      # tools whose elevation is risk deletes
 PREFIX = "mcp__lucytop__"
 
 
@@ -118,6 +118,13 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("forget", "archive a memory (never deleted)", "light", _LK, lucy_mcp.forget),
     Tool("note", "a line in the voice's monologue or a task's focus", "light", _LK, lucy_mcp.note),
     Tool("dismiss_ask", "dismiss an open remember-this ask", "heavy", _LK, lucy_mcp.dismiss_ask),
+    Tool("models", "model servers, their models, the GPU and free memory (stored readings)", "read", _LKT, lucy_mcp.models),
+    Tool("model_load", "load a model (a Decision when memory would run short)", "light", _L, lucy_mcp.model_load),
+    Tool("model_unload", "unload a model", "light", _L, lucy_mcp.model_unload),
+    Tool("model_pull", "pull (download) a model: files a Decision", "heavy", _L, lucy_mcp.model_pull),
+    Tool("model_remove", "remove a model: files a Decision", "heavy", _L, lucy_mcp.model_remove),
+    Tool("server_start", "start a model server: a command handed to the owner in Lazy", "heavy", _L, lucy_mcp.server_start),
+    Tool("server_stop", "stop a model server: a Decision (or a command handed to the owner)", "heavy", _L, lucy_mcp.server_stop),
     Tool("approve", "approve an action", "heavy", _L, lucy_mcp.approve),
     Tool("reject", "reject an action", "heavy", _L, lucy_mcp.reject),
     Tool("pause", "F12 pause on or off", "heavy", _L, lucy_mcp.pause),

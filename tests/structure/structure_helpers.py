@@ -70,6 +70,7 @@ def security():
             "SECRET_RULES": [p.pattern for p, _ in secrets.SECRET_RULES],
             "catalog": {t.name: [t.grade, sorted(t.roles)] for t in cat.CATALOG.values()},   # the tool catalog's grades
             "catalog_deletes": sorted(cat.DELETES),
+            "model_start_argv": {k: list(v) for k, v in sorted(load("lucy_models.py").START.items())},   # plan 34: the only server start lines
             "task_tools": [fn.__name__ for fn in mcp.task_tools((), "r")],
             # the knowledge indexers' never-read list and fixed tools (argv built with placeholder arguments)
             "knowledge.guard": {"NEVER": list(guard.NEVER), "NAME_RULES": guard.NAME_RULES.pattern,

@@ -36,6 +36,8 @@ sources:
   collector.explorer_index: *reading
   collector.connections: *reading
   collector.exit_log: *reading
+  collector.model_servers: *reading   # plan 34: `Server · <id>` rows (models/jobs.py)
+  collector.model_list: *reading      # plan 34: `<server> · <model>` rows
   # Jobs that also keep structured records (latest.extra): docker's containers (ui/docker.py collect) and the
   # connections job's rows [group, name, state, detail] (jobs/connections.py collect).
   collector.docker.records:

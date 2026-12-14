@@ -118,7 +118,10 @@
   "mcp__lucytop__remember",
   "mcp__lucytop__pin",
   "mcp__lucytop__forget",
-  "mcp__lucytop__note"
+  "mcp__lucytop__note",
+  "mcp__lucytop__models",
+  "mcp__lucytop__model_load",
+  "mcp__lucytop__model_unload"
  ],
  "DENIED": [
   "lucytop.yaml:paths.*",
@@ -134,6 +137,7 @@
   "lucytop.yaml:llm.profiles.*.role",
   "lucytop.yaml:llm.profiles.*.needs",
   "lucytop.yaml:llm.profiles.*.timeout",
+  "lucytop.yaml:models.light_free_mb_min",
   "lucytop.yaml:knowledge.models.*",
   "data/lazy_route.yaml:careful",
   "data/lazy_route.yaml:careful.*",
@@ -150,9 +154,13 @@
   "dashboard_confirm",
   "dismiss_ask",
   "lazy_request",
+  "model_pull",
+  "model_remove",
   "pause",
   "reject",
   "run_tests",
+  "server_start",
+  "server_stop",
   "setting"
  ],
  "tools": [
@@ -179,6 +187,11 @@
   "lazy_feed",
   "lazy_request",
   "mind",
+  "model_load",
+  "model_pull",
+  "model_remove",
+  "model_unload",
+  "models",
   "note",
   "pause",
   "pin",
@@ -194,6 +207,8 @@
   "run_tests",
   "runbook",
   "runbook_save",
+  "server_start",
+  "server_stop",
   "setting",
   "snapshot",
   "summary",
@@ -864,9 +879,67 @@
    [
     "task"
    ]
+  ],
+  "models": [
+   "read",
+   [
+    "lucy",
+    "luke",
+    "task"
+   ]
+  ],
+  "model_load": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "model_unload": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "model_pull": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "model_remove": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "server_start": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "server_stop": [
+   "heavy",
+   [
+    "lucy"
+   ]
   ]
  },
- "catalog_deletes": [],
+ "catalog_deletes": [
+  "model_remove",
+  "server_stop"
+ ],
+ "model_start_argv": {
+  "lmstudio": [
+   "lms",
+   "server",
+   "start"
+  ],
+  "ollama": [
+   "ollama",
+   "serve"
+  ]
+ },
  "task_tools": [
   "request_tool"
  ]
