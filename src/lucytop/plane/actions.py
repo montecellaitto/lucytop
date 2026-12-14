@@ -327,8 +327,9 @@ def _check_for(db, a):
 
 
 MODEL_VERBS = ("load", "unload", "pull", "remove", "stop")   # what an approved model action may carry out (models/actions.py)
-LIBRARIAN_VERBS = ("reembed",)   # model actions the librarian carries out itself (knowledge/embed.py step_switch), never the
-MODEL_VERBS += LIBRARIAN_VERBS   # task runner: a re-embed of one or more kinds (plan 35 T3, design 26 §4.10)
+LIBRARIAN_VERBS = ("reembed", "install")   # model actions the librarian carries out itself (knowledge/embed.py step_switch), never the
+MODEL_VERBS += LIBRARIAN_VERBS   # task runner: a re-embed of one or more kinds (plan 35 T3, design 26 §4.10); install: the
+# initialization consent's MiniLM download through core/install.py step_model (plan 35 T14, knowledge/init.py)
 
 
 def _model_check(a):

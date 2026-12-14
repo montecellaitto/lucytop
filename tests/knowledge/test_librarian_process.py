@@ -23,6 +23,16 @@ import lucytop.plane.store as store
 LAUNCHER = os.path.join(app.REPO, "lucytop.py")
 
 
+@pytest.fixture(autouse=True)
+def quick_init(settings, monkeypatch):
+    """Plan 35 T14: a librarian's first start runs the initialization recipe init.all (its indexer order is the old
+    first pass). Here idle-gated steps never wait for idle, and the baseline jobs are stubs (no Machine.md build)."""
+    import lucytop.knowledge.init as lucy_init
+    settings(init__idle_wait_minutes=0)
+    for name in list(lucy_init.JOBS):
+        monkeypatch.setitem(lucy_init.JOBS, name, lambda runner, args: (0, "stub"))
+
+
 def until(test, limit=20.0):
     end = time.monotonic()+limit
     while time.monotonic() < end:
@@ -94,7 +104,7 @@ def test_first_start_order_and_progress_events():
         stop.set()
         t.join(10)
     assert log == ["manuals", "apps", "settings", "lucytop", "filemap", "usage"]   # summaries: the librarian's own step
-    done = [e for e in events("knowledge.progress") if e["done"] == e["total"]]
+    done = [e for e in events("knowledge.progress") if e["done"] == e["total"] and not e.get("step")]   # not init's own
     assert [e["indexer"] for e in done] == log+["summaries"]
     with store.connect() as db:
         assert store.alive(db, "h", 60, "librarian")

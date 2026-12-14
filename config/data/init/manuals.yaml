@@ -1,0 +1,8 @@
+# init.manuals (plan 35 T14): the man pages, local documentation folders and app Help Books (knowledge.doc_dirs, knowledge.app_dirs)
+# Format: config/data/schemas/init.yaml. Run with lucytop.py --init manuals or Lucy's chain_run init.manuals.
+name: init_manuals
+purpose: "the man pages, local documentation folders and app Help Books (knowledge.doc_dirs, knowledge.app_dirs)"
+role: task
+inputs: {}
+steps:
+  - {tool: init_step, args: {index: manuals, narrate: "init indexed $seen manual pages and help docs", statement: "library has $seen manuals {from: index, for: $recipe}"}}

@@ -1,0 +1,8 @@
+# init.lucytop (plan 35 T14): LucyTop's own docs, the tools and recipes docs and their grammar statements (knowledge.lucytop_docs)
+# Format: config/data/schemas/init.yaml. Run with lucytop.py --init lucytop or Lucy's chain_run init.lucytop.
+name: init_lucytop
+purpose: "LucyTop's own docs, the tools and recipes docs and their grammar statements (knowledge.lucytop_docs)"
+role: task
+inputs: {}
+steps:
+  - {tool: init_step, args: {index: lucytop, narrate: "init indexed $seen LucyTop docs", statement: "library has $seen lucytop_docs {from: index, for: $recipe}"}}

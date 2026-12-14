@@ -273,6 +273,9 @@
 "lucytop.yaml:memory.max_rows": {"type": "int", "min": 100, "max": 10000000, "desc": "Memories at most; past it new ones are refused and the oldest archived ones lose their history (rows never deleted)", "apply": "live"}
 "lucytop.yaml:memory.asks_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days answered, dismissed or expired asks are kept", "apply": "live"}
 "lucytop.yaml:memory.links_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days links with no active memory at either end are kept", "apply": "live"}
+"lucytop.yaml:init.first_start": {"type": "str", "pattern": "^([a-z][a-z0-9_]{0,47})?$", "desc": "The initialization recipe run once on first start, in the background (empty: none)", "apply": "restart"}
+"lucytop.yaml:init.idle_wait_minutes": {"type": "int", "min": 0, "max": 10080, "desc": "Minutes an idle-gated initialization step waits for the dream idle gate before it runs anyway", "apply": "live"}
+"lucytop.yaml:init.step_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Most seconds an initialization job or tool step may run before the run goes on without it", "apply": "live"}
 "lucytop.yaml:dream.idle_minutes": {"type": "int", "min": 1, "max": 1440, "desc": "Minutes without owner input (LucyTop's tmux clients, the journal) before dreaming may start", "apply": "live"}
 "lucytop.yaml:dream.cpu_max": {"type": "int", "min": 1, "max": 100, "desc": "Dreaming only while system CPU is under this percent", "apply": "live"}
 "lucytop.yaml:dream.on_battery": {"type": "bool", "desc": "Dream on battery power too (off: only on AC)", "apply": "live"}

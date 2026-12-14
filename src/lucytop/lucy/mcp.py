@@ -980,7 +980,9 @@ def chains() -> str:
 def chain_run(name: str, inputs: dict | None = None) -> str:
     """Queue one run of an approved shortcut (see chains()) on the task runner: no model call. inputs: values for the
     chain's declared inputs (defaults for the rest). Its steps keep their grades: a heavy step becomes a decision the
-    owner approves and the run waits on it. Waits while F12 pauses. Read the outcome with chains()."""
+    owner approves and the run waits on it. Waits while F12 pauses. Read the outcome with chains().
+    An initialization recipe (init.machine, init.apps, init.all, ...: config/data/init/) is not a shortcut: chain_run
+    init.<name> asks the librarian to run it (resumable, skips what is unchanged; progress in lucytop.py --init)."""
     import lucytop.llm.chains as lucy_chains
     import lucytop.plane.store as lucy_store
     import lucytop.plane.tasks as lucy_tasks
@@ -988,6 +990,17 @@ def chain_run(name: str, inputs: dict | None = None) -> str:
     given = {} if inputs is None else inputs
     if not isinstance(given, dict):
         return "Error: inputs must be an object"
+    if shortcut.startswith(("init.", "init_")):
+        import lucytop.knowledge.init as lucy_init
+
+        def asked():
+            try:
+                with lucy_store.connect() as db:
+                    got = lucy_init.request(db, shortcut, "lucy")
+            except ValueError as exc:
+                return f"Error: {exc}"
+            return f"OK: asked the librarian to run {got} (an initialization recipe; lucytop.py --init shows its progress)"
+        return _store_bounded(asked, "queueing")
 
     def work():
         with lucy_store.connect() as db:

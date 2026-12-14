@@ -877,6 +877,12 @@
     "task"
    ]
   ],
+  "init_step": [
+   "light",
+   [
+    "task"
+   ]
+  ],
   "run_command": [
    "command",
    [
