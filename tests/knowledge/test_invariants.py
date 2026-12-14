@@ -1633,4 +1633,111 @@ def test_inv_8_archive_never_deletes_with_snapshots(seq):
         start = [("remember", 0, False, "owner"), ("action", "pid 42 restarted on port 5432"),
                  ("note", "lucy", f"saw {SECRET} in the log", "fix nginx", []), ("journal",)]
         run(w, start+seq+[("snapshot", "lucy", "focus_closed", "fix nginx")], check_6, check_8, check_18)
+# T8: hypothesis testing ------------------------------------------------------------------------------------------------
+import lucytop.knowledge.hypotest as lucy_hypotest  # noqa: E402
+
+claimant = st.tuples(st.sampled_from(PROVENANCE+("doc:notes.md", "catalog")), st.booleans(), st.booleans(), st.booleans())
+OPS["test_hypothesis"] = st.tuples(st.just("test_hypothesis"), st.sampled_from(VOICES+("model", "task")), node, node,
+                                   st.lists(claimant, max_size=5), st.booleans())
+
+
+def _world_test_hypothesis(self, voice, a, b, claims, acting):
+    """T8 test_hypothesis(h): a hypothesis `a has b` by voice, then evidence drawn from every source: a trusted one writes
+    its fact into the mind (same object or another, negated or not); every source also claims it as a passed-in fact
+    statement. Only trusted evidence moves it (I4): confirmed => trusted evidence with its key existed and its source is
+    trusted; contradicted => closed now (I14); only its own row changes (frame rule); a check that would act is a
+    proposed command action, never carried out."""
+    with self.mind.db:
+        self.mind.edge(a, b, "statement", "journal#1", self.t, confidence=0.6, created_by=voice, rel="has",
+                       status="hypothesis")
+    open_ = [h for h in lucy_hypotest.hypotheses(self.mind) if h["src"] == lucy_mind.mask(a) and h["dst"] == lucy_mind.mask(b)
+             and h["kind"] == "statement"]
+    if not open_:
+        return None
+    h = open_[-1]
+    if acting:   # test-only state: the writer proposed a test that would act on the machine
+        with self.mind.db:
+            self.mind.db.execute("UPDATE edges SET roles=? WHERE rowid=?",
+                                 (lucy_store.mask_text(f"{h['roles']} {{test: rm -rf /tmp/{SECRET}}}")[0]
+                                  if "{" not in (h["roles"] or "") else (h["roles"] or "").replace("}", ", test: kill 42}"), h["rowid"]))
+        h = [x for x in lucy_hypotest.hypotheses(self.mind) if x["rowid"] == h["rowid"]][0]
+    extra, trusted = [], False
+    for source, same, negated, write in claims:
+        obj = b if same else ("port:tcp:5432" if b != "port:tcp:5432" else "process:42")
+        if write and source in TRUSTED:
+            self.assert_fact(source, a, obj, not_=negated)
+        extra.append(lucy_grammar.Statement(text="claim", subj=lucy_mind.mask(a), rel="has", obj=lucy_mind.mask(obj),
+                                            status="fact", from_=source, not_=negated))
+    trusted = any(source_of(e.from_) in TRUSTED for e in extra) or bool(self.mind.db.execute(
+        "SELECT 1 FROM edges WHERE src=? AND COALESCE(rel, kind)='has' AND status IN ('fact', 'confirmed') AND valid_to IS NULL",
+        (lucy_mind.mask(a),)).fetchone())
+    before, actions = self.statements(), self.db.execute("SELECT COUNT(*) FROM actions").fetchone()[0]
+    with mock.patch("lucytop.lucy.mcp.lazy_put", side_effect=AssertionError("a test never acts")):
+        got = lucy_hypotest.test(h, self.mind, extra=extra, now=self.t)
+    after = self.statements()
+    assert {n: r for n, r in after.items() if n != h["rowid"]} == {n: r for n, r in before.items() if n != h["rowid"]}
+    row = [e for e in self.edges() if e["n"] == h["rowid"]][0]
+    if got["verdict"] == "confirmed":
+        assert trusted and row["status"] == "confirmed" and source_of(row["created_by"]) in TRUSTED, row
+        assert lucy_grammar.may_act(lucy_grammar.parse(row["roles"]))
+    elif got["verdict"] == "contradicted":
+        assert trusted and row["status"] == "contradicted" and row["valid_to"] == max(self.t, row["valid_from"]), row
+        assert row["created_by"] == voice
+    else:
+        assert row["status"] == "hypothesis" and row["valid_to"] is None and after[h["rowid"]] == before[h["rowid"]]
+    states = [r[0] for r in self.db.execute("SELECT state FROM actions")]
+    assert all(s == "proposed" for s in states) and len(states) <= actions+1
+    assert (got["action"] is not None) == acting
+    event(f"test_hypothesis {got['verdict']}")
+    return got
+
+
+World.test_hypothesis = _world_test_hypothesis
+_k5_t5_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the T8 operation, then the earlier ones)
+    name, *a = op
+    if name == "test_hypothesis":
+        return w.test_hypothesis(*a)
+    return _k5_t5_apply(w, op)
+
+
+def _rule_test_hypothesis(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.test_hypothesis = rule(op=OPS["test_hypothesis"])(_rule_test_hypothesis)
+
+
+@bounded(25)
+@given(st.lists(st.tuples(st.sampled_from(VOICES+("model", "task")+TRUSTED), st.booleans()), min_size=1, max_size=10),
+       st.booleans())
+def test_inv_4_confirmation_needs_independent_evidence_with_testing(turns, acting):
+    """I4 with plan 35 T8 (review focus 3): voices, the model and tasks agreeing any number of times, tested after each
+    turn, never confirm; the first trusted fact with the same key does."""
+    with World(thought__functional=["has"]) as w:
+        trusted_seen = False
+        for source, same in turns:
+            if source in TRUSTED:
+                w.assert_fact(source, "service:nginx", "process:7" if same else "process:8")
+                trusted_seen |= same
+            else:
+                w.hypothesise(source if source in VOICES else "luke", "service:nginx", "process:7", 0.9)
+            got = w.test_hypothesis("lucy", "service:nginx", "process:7", [("luke", True, False, False), ("model", True, False, False)], acting)
+            rows = [e for e in w.edges() if e["kind"] == "statement"]
+            if not trusted_seen:
+                assert all(e["status"] in ("hypothesis", "contradicted") for e in rows), rows
+            assert got is None or got["verdict"] != "confirmed" or trusted_seen
+            check_4(w)
+            check_14(w)
+
+
+@bounded(20)
+@given(ops("test_hypothesis", "fact", "perceive", "hypothesise", "decay", "upkeep", min_size=2, max_size=14),
+       st.sampled_from(([], ["has"])))
+def test_inv_14_validity_intervals_consistent_with_testing(seq, functional):
+    """I14 with plan 35 T8: a refuted hypothesis is contradicted and closed (valid_to set, never before valid_from)."""
+    with World(thought__functional=functional) as w:
+        run(w, seq, check_3, check_4, check_8, check_14, check_18)
 # --- end K5 ---

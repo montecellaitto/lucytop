@@ -1,0 +1,208 @@
+"""Hypothesis testing against trusted evidence (plan 35 T8; design 26 §4.2, design 32 §6 and §16, design 33 §8.1 and
+§F.5 `test_hypothesis`).
+
+A hypothesis is an open mind statement (an edge with status `hypothesis`, written by a voice, the model or a task).
+- plan(h) -> dict picks ONE read-only check: `facts` (statements with the hypothesis's key, subject relation object,
+  where they are: the mind, then the catalog, recipes, docs and memories through knowledge/facts.py) for a core
+  relation, or `changes` (the collector's own change rows within `memory.effect_window` after the hypothesis was
+  made, naming its subject and object) for an open verb. A check the writer proposed (role `test` or `check`) that is
+  not one of those read-only kinds would act on the machine: the plan is a `decision`, and test() files it as a
+  `command` action for the owner (once per hypothesis; never run here, no tool, no command, no model).
+- test(h, mind) gathers the evidence, then judges it with the grammar (I4): only evidence that may act (a `fact` or
+  `confirmed` statement from the collector, an index or the owner: grammar.ACTORS) counts. A trusted match calls
+  grammar.confirm and the hypothesis becomes `confirmed`, its source the evidence's; a trusted conflict (the same
+  statement negated, or another object of a relation in thought.functional) makes it `contradicted` with
+  valid_to = now (I14; ruling Q5: never retired); trusted evidence both ways, or none, leaves it unchanged. Voices,
+  the model, tasks and documents agreeing any number of times confirm nothing: their likelihood ratio is 1.
+- test_hypotheses(mind) tests the next `mind.hypotest_batch` open hypotheses (a rowid cursor in mind meta, wrapping),
+  checking halt() between them: one bounded dreaming step (wired by plan 35 T11).
+Everything written is masked; nothing is deleted (I8): a status changes, the row stays."""
+import json
+import re
+import time
+
+import lucytop.core.config as lucy_config
+import lucytop.knowledge.facts as lucy_facts
+import lucytop.knowledge.grammar as lucy_grammar
+import lucytop.knowledge.mind as lucy_mind
+
+READ_ONLY = ("facts", "changes")   # the only checks run here; any other proposed check is a Decision (security in code)
+PROPOSED = ("test", "check")       # roles in which a writer proposes how to test its hypothesis
+SOURCES = ("tools", "recipes", "docs", "memories")   # where else facts() looks (the mind is read on its own connection)
+CURSOR = "hypotest.cursor"         # mind meta: the rowid of the last hypothesis tested
+ACTION_SOURCE = "mind:hypotest"
+COMMAND_CHARS = 300                # longest proposed check filed as a Decision
+_WORD = re.compile(r"[\w.-]{3,}")
+
+
+def setting(key):
+    return lucy_config.get("mind."+key)
+
+
+def _row(cur, r):
+    return dict(zip([d[0] for d in cur.description], r))
+
+
+def hypotheses(mind, after=0, limit=None) -> list:
+    """Open hypotheses (rowid > after, oldest first): {rowid, src, dst, kind, rel, roles, created_by, ...}."""
+    sql = "SELECT rowid, * FROM edges WHERE status='hypothesis' AND valid_to IS NULL AND rowid>? ORDER BY rowid"
+    cur = mind.db.execute(sql+(" LIMIT ?" if limit else ""), (after, int(limit)) if limit else (after,))
+    return [_row(cur, r) for r in cur.fetchall()]
+
+
+def _rel(h):
+    return h.get("rel") or h.get("kind")
+
+
+def _formal(h):
+    return lucy_grammar.parse(h.get("roles") or "")
+
+
+def plan(h) -> dict:
+    """The read-only check for hypothesis h (a row from hypotheses()), or the Decision for a check that would act."""
+    st, rel = _formal(h), _rel(h)
+    proposed = next((str(st.extra[k]).strip() for k in PROPOSED if st.extra.get(k) not in (None, "")), None)
+    if proposed is not None and proposed.casefold() not in READ_ONLY:
+        return {"kind": "decision", "read_only": False, "command": lucy_mind.mask(proposed)[:COMMAND_CHARS],
+                "read": plan({**h, "roles": ""})}
+    kind = proposed.casefold() if proposed else ("facts" if rel in lucy_grammar.CORE else "changes")
+    if kind == "facts":
+        return {"kind": "facts", "read_only": True, "pattern": {"subj": h["src"], "rel": rel, "obj": h["dst"]}}
+    since = float(h.get("valid_from") or 0)
+    return {"kind": "changes", "read_only": True, "since": since,
+            "until": since+float(lucy_config.get("memory.effect_window")), "subj": h["src"], "obj": h["dst"]}
+
+
+def _words(text):
+    return {w.casefold() for w in _WORD.findall(text or "")}
+
+
+def _labels(mind, h):
+    return mind.label(h["src"]), mind.label(h["dst"])
+
+
+def evidence(h, mind, check, extra=(), sources=SOURCES) -> list:
+    """Statements bearing on h from the check (bounded): mind statements in node ids, the other sources' and the
+    caller's extra ones as they are. Masked like everything the stores hold."""
+    out, rel = [], _rel(h)
+    if check["kind"] == "facts":
+        for st, ends, closed in lucy_facts._mind(mind.db, rel=rel, subj=h["src"]):
+            if not closed and ends:
+                st.subj, st.obj = ends
+                out.append(st)
+            if len(out) >= int(setting("hypotest_scan")):
+                break
+        label, _ = _labels(mind, h)
+        try:
+            out += lucy_facts.find({"subj": label, "rel": rel}, sources=sources)
+        except Exception:   # a store that can't be read gives no evidence
+            pass
+    elif check["kind"] == "changes":
+        subj, obj = (_words(x) for x in _labels(mind, h))
+        rows = mind.state().execute("SELECT label, before, after FROM changes WHERE at>=? AND at<=? ORDER BY at LIMIT ?",
+                                    (check["since"], check["until"], int(setting("hypotest_scan")))).fetchall()
+        for label, before, after in rows:
+            seen = _words(f"{label or ''} {before or ''} {after or ''}")
+            if subj & seen and obj & seen:
+                out.append(lucy_grammar.Statement(text=lucy_mind.mask(f"{label}: {after or before or ''}"), subj=h["src"],
+                                                  rel=rel, obj=h["dst"], status="fact", from_="collector"))
+                break
+    return out+list(extra)
+
+
+def _conflict(h, e):
+    """True when e (which may act) says otherwise: the same statement negated, or, for a relation in
+    thought.functional, another object."""
+    same = lambda a, b: (a or "").casefold() == (b or "").casefold()
+    if not (same(h.subj, e.subj) and same(h.rel, e.rel)):
+        return False
+    if same(h.obj, e.obj):
+        return bool(h.not_) != bool(e.not_)
+    return h.rel in set(lucy_config.get("thought.functional") or []) and not h.not_ and not e.not_
+
+
+def judge(h, mind, found):
+    """(confirming, conflicting) evidence: only statements that may act count (I4)."""
+    st = _formal(h)
+    label_src, label_dst = _labels(mind, h)
+    forms = [lucy_grammar.Statement(text="h", subj=s, rel=_rel(h), obj=d, not_=bool(st.not_), status="hypothesis",
+                                    from_=h.get("created_by")) for s, d in ((h["src"], h["dst"]), (label_src, label_dst))]
+    yes, no = [], []
+    for e in found:
+        if not lucy_grammar.may_act(e):
+            continue
+        if any(lucy_grammar.confirm(f, e).status == "confirmed" for f in forms):
+            yes.append(e)
+        elif any(_conflict(f, e) for f in forms):
+            no.append(e)
+    return yes, no
+
+
+def _rewrite(mind, h, status, by, now, close=False):
+    """The hypothesis row's new status (and source), its statement re-rendered and masked; closed when close."""
+    old = _formal(h)
+    st = lucy_mind.statement(mind.label(h["src"]), _rel(h), mind.label(h["dst"]), from_=by, status=status,
+                             conf=None if h.get("confidence") in (None, 1.0) else round(float(h["confidence"]), 3),
+                             **{k: getattr(old, k) for k in lucy_mind.ROLES})
+    sql = "UPDATE edges SET status=?, created_by=?, text=?, roles=?"+(", valid_to=MAX(?, valid_from)" if close else "")
+    args = [status, by, lucy_mind.mask(st.text), lucy_mind.mask(lucy_grammar.render(st))]+([now] if close else [])
+    return mind.db.execute(sql+" WHERE rowid=? AND status='hypothesis' AND valid_to IS NULL",
+                           args+[h["rowid"]]).rowcount == 1
+
+
+def _decide(mind, h, check):
+    """The command action for a check that would act: filed once per hypothesis, never run."""
+    import lucytop.plane.actions as lucy_actions
+    key = f"{h['src']} {h['kind']} {h['dst']}"
+    state = mind.state()
+    got = state.execute("SELECT id FROM actions WHERE source=? AND json_extract(payload, '$.hypothesis')=? ORDER BY id LIMIT 1",
+                        (ACTION_SOURCE, lucy_mind.mask(key))).fetchone()
+    if got:
+        return got[0]
+    return lucy_actions.propose(state, "command", f"test hypothesis: {check['command']}"[:120], "spends", ACTION_SOURCE,
+                                {"command": check["command"], "hypothesis": key, "statement": h.get("text") or "",
+                                 "why": "a proposed test of a hypothesis that would act on the machine: the owner decides"})
+
+
+def test(h, mind, *, extra=(), now=None, sources=SOURCES) -> dict:
+    """Test hypothesis h (see the module doc): {"verdict": confirmed|contradicted|unchanged|decision, "plan",
+    "evidence" (texts), "action" (the Decision's id, for an acting check)}."""
+    now = mind.clock() if now is None else float(now)
+    check, action = plan(h), None
+    if check["kind"] == "decision":
+        action = _decide(mind, h, check)
+        check = {**check["read"], "decision": check["command"]}
+    yes, no = judge(h, mind, evidence(h, mind, check, extra, sources))
+    out = {"plan": check, "action": action, "evidence": [lucy_mind.mask(e.text) for e in yes+no][:5], "verdict": "unchanged"}
+    if yes and not no:
+        if _rewrite(mind, h, "confirmed", lucy_mind.mask(yes[0].from_), now):   # judge() confirmed it (grammar.confirm)
+            out["verdict"] = "confirmed"
+    elif no and not yes:
+        if _rewrite(mind, h, "contradicted", h.get("created_by"), now, close=True):
+            out["verdict"] = "contradicted"
+    if out["verdict"] == "unchanged" and action is not None:
+        out["verdict"] = "decision"
+    return out
+
+
+def test_hypotheses(mind, now=None, halt=None, extra=()) -> dict:
+    """One bounded step: test the next mind.hypotest_batch open hypotheses after the cursor (wrapping to the oldest),
+    stopping between them when halt() says so. {"tested", "ids", "confirmed", "contradicted", "decisions"}."""
+    out = {"tested": 0, "ids": [], "confirmed": 0, "contradicted": 0, "decisions": 0}
+    most = max(0, int(setting("hypotest_batch")))
+    row = mind.db.execute("SELECT value FROM meta WHERE key=?", (CURSOR,)).fetchone()
+    after = int(json.loads(row[0])) if row else 0
+    batch = hypotheses(mind, after, most) if most else []
+    if len(batch) < most and after:
+        batch += [h for h in hypotheses(mind, 0, most-len(batch)) if h["rowid"] <= after]
+    for h in batch:
+        if halt is not None and halt():
+            break
+        got = test(h, mind, extra=extra, now=now)
+        out["tested"] += 1
+        out["ids"].append(h["rowid"])
+        key = {"confirmed": "confirmed", "contradicted": "contradicted", "decision": "decisions"}.get(got["verdict"])
+        if key:
+            out[key] += 1
+        mind.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)", (CURSOR, json.dumps(h["rowid"])))
+    return out
