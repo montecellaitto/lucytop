@@ -66,7 +66,8 @@ def fm(tmp_path, monkeypatch):
     inside, vet = os.path.realpath(tmp_path), lucy_guard._vet
 
     def only_tmp(path, *a, **k):
-        assert os.path.realpath(path).startswith(inside+os.sep), f"guard asked about {path}, outside tmp_path"
+        real = os.path.realpath(path)
+        assert real == inside or real.startswith(inside+os.sep), f"guard asked about {path}, outside tmp_path"
         return vet(path, *a, **k)
     monkeypatch.setattr(lucy_guard, "_vet", only_tmp)
     b.db = lucy_library.connect(tmp_path/"library"/"knowledge.sqlite3")
@@ -271,6 +272,119 @@ def test_eperm_folder_skipped_and_reported(fm):
     assert str(docs/"private.txt") in rows(fm.db)
 
 
+def secrets_home(fm):
+    """Never-read places in the scratch HOME, each holding one file."""
+    h = fm.home
+    for rel in (".aws/credentials", ".gnupg/pubring.kbx", "Library/Mail/V10/msg.emlx", "Library/Messages/chat.db",
+                "Library/Caches/c.bin"):
+        write(h/rel)
+    write(h/"notes/ok.md")
+    write(h/"Library/Preferences/com.example.plist")
+
+
+NEVER_BITS = (".aws", ".gnupg", "Library/Mail", "Library/Messages", "Library/Caches")
+
+
+def spied_scandir(monkeypatch):
+    listed, real = [], os.scandir
+    monkeypatch.setattr(os, "scandir", lambda p=".": (listed.append(str(p)), real(p))[1])
+    return listed
+
+
+def assert_never_bits_absent(fm, listed):
+    found = rows(fm.db)
+    for bit in NEVER_BITS:
+        assert not [p for p in found if bit in p], (bit, [p for p in found if bit in p])
+        assert not [p for p in listed if bit in p], bit
+
+
+def test_symlinked_root_walked_under_its_real_path(fm, monkeypatch):
+    secrets_home(fm)
+    link = fm.tmp/"other/link"
+    link.parent.mkdir()
+    link.symlink_to(fm.home)
+    fm.settings["knowledge.roots"] = [str(link), str(fm.tmp/"other")]
+    listed = spied_scandir(monkeypatch)
+    assert fm.run()["errors"] == 0
+    assert_never_bits_absent(fm, listed)
+    found = rows(fm.db)
+    assert str(fm.home/"notes/ok.md") in found and not [p for p in found if p.startswith(str(link))]
+
+
+def test_alias_root_never_lists_never_read_places(fm, monkeypatch):
+    """A firmlink-style alias (/System/Volumes/Data/...): simulated by a symlink the guard's canonical spelling does not
+    resolve, so only the (dev, ino) checks stand between the walk and HOME's never-read places."""
+    secrets_home(fm)
+    data = fm.tmp/"Data"
+    data.symlink_to(fm.tmp)   # Data/home is HOME, spelled otherwise
+    monkeypatch.setattr(lucy_guard, "checked_path", lambda path, *a, **k: os.path.normpath(os.fspath(path)))
+    for root in ([str(data)], [str(data/"home")], [str(data/"home/.aws")], [str(data/"home/Library")]):
+        fm.settings["knowledge.roots"] = root
+        listed = spied_scandir(monkeypatch)
+        assert fm.run()["errors"] == 0
+        assert_never_bits_absent(fm, listed)
+        assert not [p for p in rows(fm.db) if p.startswith(str(data/"home"))]
+        if root == [str(data)]:
+            assert str(data/"opt") in rows(fm.db)   # the alias was walked: only HOME under it was refused
+        if root == [str(data/"home/Library")]:
+            assert str(fm.home/"Library/Preferences") in rows(fm.db)
+    fm.settings["knowledge.roots"] = [str(data/"home")]   # the alias of HOME itself is walked as HOME
+    fm.run()
+    assert str(fm.home/"notes/ok.md") in rows(fm.db)
+
+
+def test_symlinks_inside_a_root_into_never_read_places(fm, monkeypatch):
+    secrets_home(fm)
+    for name, target in (("aws", ".aws"), ("gnupg", ".gnupg"), ("mail", "Library/Mail"), ("msgs", "Library/Messages")):
+        (fm.opt/name).symlink_to(fm.home/target)
+    listed = spied_scandir(monkeypatch)
+    assert fm.run()["errors"] == 0
+    assert_never_bits_absent(fm, listed)
+    assert not [p for p in rows(fm.db) if p.startswith(str(fm.opt)+"/") and os.path.basename(p) in ("aws", "gnupg", "mail", "msgs")]
+
+
+class Counting:
+    def __init__(self, it, counter):
+        self.it, self.counter = it, counter
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.it.close()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        item = next(self.it)
+        self.counter.append(item.name)
+        return item
+
+
+def test_huge_folder_read_in_chunks_and_resumed(fm, monkeypatch):
+    big = fm.opt/"big"
+    for i in range(50):
+        write(big/f"f{i:02}.txt")
+    fm.settings.update({"knowledge.roots": [str(fm.opt)], "knowledge.walk_batch": 10})
+    read, real = [], os.scandir
+    monkeypatch.setattr(os, "scandir", lambda p=".": Counting(real(p), read))
+    calls = []
+    fm.run(stop=lambda: calls.append(1) or len(calls) >= 3)   # stops at the 30th entry looked at
+    inbig = [p for p in rows(fm.db) if p.startswith(str(big)+"/")]
+    assert len(read) <= 31   # never one giant listing: read lazily and left where the stop came
+    assert 10 <= len(inbig) < 50   # the chunks read before the stop were written
+    assert lucy_library.meta(fm.db, "filemap.partial") == str(big)
+    assert fm.db.execute("SELECT mtime FROM files WHERE path=?", (str(big),)).fetchone()[0] is None
+    stats, real_stat = [], lucy_index_filemap._entry_stat
+    monkeypatch.setattr(lucy_index_filemap, "_entry_stat", lambda e: (stats.append(e.name), real_stat(e))[1])
+    fm.run()
+    assert len([p for p in rows(fm.db) if p.startswith(str(big)+"/")]) == 50
+    assert len([n for n in stats if n.startswith("f")]) == 50-len(inbig)   # resumed: the rows written are not stat'ed again
+    assert lucy_library.meta(fm.db, "filemap.partial") is None
+    assert fm.db.execute("SELECT mtime FROM files WHERE path=?", (str(big),)).fetchone()[0] == os.lstat(big).st_mtime
+
+
 # Usage ---------------------------------------------------------------------------------------------------------------
 
 NOW = 2_000_000_000.0
@@ -357,6 +471,26 @@ def test_usage_mdls_injection_never_sets_a_score(fm):
     assert score(fm, f["spot"]) == 0 and score(fm, f["all"]) == 0
 
 
+def test_usage_checks_stop_on_every_journal_entry_and_history_line(fm):
+    f = files_for_usage(fm)
+    fm.run()
+    fm.settings.update({"knowledge.usage.w_spot": 0, "knowledge.usage.w_git": 0})
+    with lucy_store.connect() as db:
+        for i in range(20):
+            lucy_journal.record_now(db, "lazy", "output", f"x{i}", refs={"read": str(f["journal"])}, at=NOW-i)
+        db.commit()
+    write(fm.home/".zsh_history", "".join(f"vim {f['shell']}\n" for _ in range(100)))
+    calls = []
+    lucy_index_usage.Usage().run(fm.db, lambda: calls.append(1) and False, now=NOW)
+    assert len(calls) >= 20+100   # once per journal entry and per history line (and between signals)
+    assert score(fm, f["shell"]) == pytest.approx(100.0)
+    fm.db.execute("UPDATE files SET score=NULL")
+    calls.clear()
+    counts = lucy_index_usage.Usage().run(fm.db, lambda: (calls.append(1), len(calls) > 25)[1], now=NOW)
+    assert 26 <= len(calls) <= 28 and counts["changed"] == 0   # stopped inside the history: nothing written
+    assert score(fm, f["shell"]) is None and score(fm, f["journal"]) is None
+
+
 def test_usage_is_a_pass_in_the_registry(fm):
     assert "filemap" in lucy_indexers.REGISTRY and "usage" in lucy_indexers.REGISTRY
     assert hasattr(lucy_indexers.REGISTRY["filemap"], "discover")
@@ -429,3 +563,4 @@ def test_filemap_usage_tunables_in_schema_and_readme():
         assert lucy_config.validate_value(entry, value) == value
         assert f"`{key}`" in readme or f"`{key.split('.')[-1]}`" in readme, key
     assert lucy_config.get("knowledge.roots") == ["~", "/Applications", "/opt/homebrew", "/usr/local"]
+

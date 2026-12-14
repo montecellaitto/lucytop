@@ -11,12 +11,18 @@ path a/b, or anchored at ~/ or /; "!pattern" takes back an earlier exclusion, ne
 followed nor recorded; FIFOs, sockets, devices and iCloud dataless placeholders (files or folders) are refused; a path
 that masking would change is skipped (never stored raw, F11). No file is opened or read, except the README head of a
 project folder, through the guard's checked read (lucy_guard.read), masked.
+Spellings: each root is walked under its real path (the guard's checked spelling, re-spelled under HOME as configured
+when it lies in HOME), so a symlinked root gets the same never-read list and ~/ exclusions; and every folder entered is
+compared by (st_dev, st_ino) with the never-read places and HOME: one of them under another spelling (a firmlink such as
+/System/Volumes/Data/..., an alias) is neither listed nor recorded.
 
 Incremental by folder mtime: a folder whose mtime matches its row is not listed again (its children come from the map);
 a changed one is listed (after its lstat), its children's rows written and the rows of children gone removed with
 everything under them. A folder's own mtime is written only after its children, so a stopped walk resumes. A change of
-roots, exclude, markers or the never-read list walks every folder once more. Writes go in batches of
-knowledge.walk_batch entries (one short transaction each), and the stop flag is checked every walk_batch entries.
+roots, exclude, markers or the never-read list walks every folder once more. A folder is read lazily and its rows
+written in chunks of knowledge.walk_batch entries (one short transaction each, so a huge folder is never one listing or
+one transaction); the stop flag is checked every walk_batch entries, and a folder stopped midway is resumed (meta
+filemap.partial: its children already written are taken as they are).
 
 Folder access: a folder macOS refuses (EPERM/EACCES) under HOME is skipped and recorded as meta access.<folder> =
 "needed" (guard.access_key); a complete walk clears every access.* key it did not set again."""
@@ -32,7 +38,8 @@ from pathlib import Path
 
 import lucytop.knowledge.guard as lucy_guard
 import lucytop.knowledge.library as lucy_library
-from lucytop.knowledge.indexers.base import pack, paragraphs, setting, stat, stopper
+import lucytop.core.config as lucy_config
+from lucytop.knowledge.indexers.base import pack, paragraphs, setting, stopper
 from lucytop.plane.store import mask_text
 
 COUNTED = 12   # file types (extensions) named in a project doc
@@ -83,6 +90,15 @@ def _entry_stat(entry):
     return entry.stat(follow_symlinks=False)
 
 
+def _identity(path, folder=False):
+    """(st_dev, st_ino) of what path leads to (symlinks followed), or None; folder=True: only for a folder."""
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    return None if folder and not statmod.S_ISDIR(st.st_mode) else (st.st_dev, st.st_ino)
+
+
 def _dataless(st):
     return bool(getattr(st, "st_flags", 0) & lucy_guard.SF_DATALESS)
 
@@ -103,14 +119,79 @@ class _Walk:
         self.db, self.stopped = db, stopper(stop)
         self.batch = max(1, int(setting("walk_batch")))
         self.home = os.path.normpath(os.path.expanduser("~"))
-        self.roots = list(dict.fromkeys(os.path.normpath(os.path.expanduser(str(r))) for r in (setting("roots") or [])
-                                        if str(r).strip()))
         self.patterns = [str(p) for p in (setting("exclude") or [])]
         self.excluded = excluder(self.patterns, self.home)
         self.markers = [str(m) for m in (setting("project_markers") or [])]
         self.ops, self.pending, self.seen, self.checks = [], 0, 0, 0
         self.failed, self.projects, self.owners = set(), [], {}
-        self.stats = {"files": 0, "dirs": 0, "listed": 0, "masked": 0, "refused": 0, "collisions": 0}
+        self.stats = {"files": 0, "dirs": 0, "listed": 0, "masked": 0, "refused": 0, "collisions": 0, "aliases": 0}
+        self.home_id = _identity(self.home)
+        self.never_ids = self._never_ids()
+        self.roots = self._roots()
+
+    # roots and identities --------------------------------------------------------------------------------------------
+
+    def _never_ids(self):
+        """(st_dev, st_ino) of every never-read folder the guard names by place (and the data folder): a folder reached
+        under another spelling (a firmlink such as /System/Volumes/Data/..., an alias root) is still refused. Only these
+        places themselves are stat'ed, never listed."""
+        ids = set()
+        for pattern in lucy_guard.NEVER:
+            if pattern.startswith("~/"):
+                place = os.path.join(self.home, pattern[2:])
+            elif pattern.startswith("/"):
+                place = pattern
+            else:
+                continue
+            if not any(c in place for c in "*?["):
+                ids.add(_identity(place, folder=True))
+        ids.add(_identity(str(lucy_config.data_dir()), folder=True))
+        ids.discard(None)
+        return ids
+
+    def _roots(self):
+        """Each configured root as its real path (the guard's checked spelling, after its full check), spelled under
+        HOME as configured when it lies inside HOME (whatever spelling the kernel gives HOME): the never-read list and
+        the ~/ exclusions then apply to everything walked under it. A missing root keeps its resolved spelling (its rows
+        go); a refused one is left out."""
+        out = []
+        for raw in (setting("roots") or []):
+            root = os.path.normpath(os.path.expanduser(str(raw)))
+            if not str(raw).strip() or self._skip(root):   # lexical, before anything touches it
+                continue
+            ok, why = lucy_guard.allowed(root, "list")
+            if ok:
+                try:
+                    root = lucy_guard.checked_path(root, "list")
+                except lucy_guard.Refused:
+                    continue
+            elif why == "missing":
+                root = os.path.realpath(root)
+            else:
+                continue
+            out.append(self._respell(os.path.normpath(root)))
+        return list(dict.fromkeys(out))
+
+    def _respell(self, path):
+        """path re-spelled under HOME as configured when it or an ancestor is HOME under another spelling."""
+        if self.home_id is None:
+            return path
+        parts = Path(path).parts
+        for n in range(len(parts), 0, -1):
+            head = os.path.join(*parts[:n])
+            if head == self.home:
+                return path
+            if _identity(head) == self.home_id:
+                return os.path.join(self.home, *parts[n:]) if n < len(parts) else self.home
+        return path
+
+    def _alias(self, path, st):
+        """True for a folder that is a never-read place, or HOME, under another spelling: not listed, not recorded."""
+        ident = (st.st_dev, st.st_ino)
+        if ident in self.never_ids or (ident == self.home_id and path != self.home):
+            self.stats["aliases"] += 1
+            return True
+        return False
 
     # walking ---------------------------------------------------------------------------------------------------------
 
@@ -155,20 +236,18 @@ class _Walk:
             self.stats["masked"] += 1
             return []
         try:
-            if is_root:   # a root may be a symlink: its target is checked lexically before it is stat'ed (base.stat)
-                st = stat(folder)
-                if st is None:
-                    if not os.path.lexists(folder):
-                        self._op(self._drop, folder, True)   # a root that is gone takes its rows with it
-                    return []
-            else:
-                st = os.lstat(folder)
+            if is_root and not os.path.lexists(folder):
+                self._op(self._drop, folder, True)   # a root that is gone takes its rows with it
+                return []
+            # roots are real paths already (_roots), and nothing below them is a symlink; a root still spelled through an
+            # alias the kernel keeps (a firmlink) is stat'ed through it, and the identity check below still applies
+            st = os.stat(folder) if is_root else os.lstat(folder)
         except PermissionError:
             self._refused(folder)
             return []
         except OSError:
             return []
-        if not statmod.S_ISDIR(st.st_mode) or _dataless(st):
+        if not statmod.S_ISDIR(st.st_mode) or _dataless(st) or self._alias(folder, st):
             return []
         row = self.db.execute("SELECT mtime, kind FROM files WHERE path=?", (folder,)).fetchone()
         if row is not None and row[1] == "dir" and row[0] is not None and row[0] == st.st_mtime:
@@ -178,41 +257,72 @@ class _Walk:
             self._project(folder, [os.path.basename(p) for p, _ in kids])
             return [p for p, kind in kids if kind == "dir" and not self._skip(p)]
         try:
-            with os.scandir(folder) as found:
-                entries = list(found)
+            listing = os.scandir(folder)
         except PermissionError:
             self._refused(folder)
             return []
         except OSError:
             return []
         self.stats["listed"] += 1
-        current = {}
-        for entry in entries:
-            if self._tick():
-                return None   # this folder's rows are not written: its mtime stays old, the next walk lists it again
-            path = entry.path
-            if self._skip(path):
-                continue
-            if not _clean(path):
-                self.stats["masked"] += 1
-                continue
-            try:
-                if entry.is_symlink():
+        # Read lazily, written in chunks of walk_batch: a huge folder is never one giant listing or transaction. Stopped
+        # midway, the chunks written stay and meta filemap.partial names the folder; the next listing of it takes the
+        # children already in the map as they are (no stat) and goes on. The folder's mtime is written only at the end.
+        existing = dict(self._children(folder))
+        resume = lucy_library.meta(self.db, "filemap.partial") == folder
+        names, kids, chunk = {}, [], []
+        with listing:
+            while True:
+                try:
+                    entry = next(listing)
+                except StopIteration:
+                    break
+                except OSError:   # the listing broke off: what was read is kept, the folder is listed again next time
+                    self._op(self._put, chunk, existing)
+                    return kids
+                if self._tick():
+                    self._op(self._put, chunk, existing)
+                    self._op(lucy_library.set_meta, self.db, "filemap.partial", folder)
+                    return None
+                path = entry.path
+                if self._skip(path):
                     continue
-                est = _entry_stat(entry)
-            except OSError:
-                continue
-            if _dataless(est):
-                continue
-            if statmod.S_ISDIR(est.st_mode):
-                current[path] = ("dir", est)
-            elif statmod.S_ISREG(est.st_mode):
-                current[path] = ("file", est)
-        self._op(self._apply, folder, st, current)
-        self._project(folder, [os.path.basename(p) for p in current])
+                if not _clean(path):
+                    self.stats["masked"] += 1
+                    continue
+                if resume and path in existing:   # written by the stopped listing: checked then
+                    names[path] = existing[path]
+                    if existing[path] == "dir":
+                        kids.append(path)
+                    continue
+                try:
+                    if entry.is_symlink():
+                        continue
+                    est = _entry_stat(entry)
+                except OSError:
+                    continue
+                if _dataless(est):
+                    continue
+                if statmod.S_ISDIR(est.st_mode):
+                    if self._alias(path, est):
+                        continue
+                    kind = "dir"
+                    kids.append(path)
+                elif statmod.S_ISREG(est.st_mode):
+                    kind = "file"
+                else:
+                    continue
+                names[path] = kind
+                chunk.append((path, kind, est))
+                if len(chunk) >= self.batch:
+                    self._op(self._put, chunk, existing)
+                    chunk = []
+                    self._flush()
+        self._op(self._put, chunk, existing)
+        self._op(self._finish, folder, st, existing, names)
+        self._project(folder, [os.path.basename(p) for p in names])
         if self.pending >= self.batch:
             self._flush()
-        return [p for p, (kind, _) in current.items() if kind == "dir"]
+        return kids
 
     def _refused(self, folder):
         self.stats["refused"] += 1
@@ -231,7 +341,7 @@ class _Walk:
 
     def _op(self, fn, *args):
         self.ops.append((fn, args))
-        self.pending += 1+(len(args[2]) if fn == self._apply else 0)
+        self.pending += 1+(len(args[0]) if fn == self._put else 0)
 
     def _flush(self):
         if not self.ops:
@@ -249,16 +359,12 @@ class _Walk:
                 self.owners[uid] = str(uid)
         return self.owners[uid]
 
-    def _apply(self, folder, st, current):
-        """Inside the batch transaction: the folder's children rows as listed, then the folder's own row and mtime."""
-        db, existing = self.db, dict(self._children(folder))
-        for path, kind in existing.items():
-            new = current.get(path)
-            if new is None:
-                self._drop(path, True)
-            elif kind == "dir" and new[0] == "file":
+    def _put(self, chunk, existing):
+        """Inside the batch transaction: rows for a chunk of a folder's children [(path, kind, lstat)]."""
+        db = self.db
+        for path, kind, est in chunk:
+            if existing.get(path) == "dir" and kind == "file":
                 self._drop(path, False)
-        for path, (kind, est) in current.items():
             owner = self._owner(est.st_uid)
             if kind == "file":
                 db.execute("INSERT INTO files(path, kind, size, mtime, owner) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE "
@@ -271,6 +377,16 @@ class _Walk:
                            "size=excluded.size, owner=excluded.owner", (path, est.st_size, owner))
             if existing.get(path) != kind:
                 self._fts(path, kind)
+
+    def _finish(self, folder, st, existing, names):
+        """Inside the batch transaction, after the folder's last chunk: rows of children gone are removed (with
+        everything under them), then the folder's own row and mtime."""
+        db = self.db
+        for path in existing:
+            if path not in names:
+                self._drop(path, True)
+        if lucy_library.meta(db, "filemap.partial") == folder:
+            lucy_library.set_meta(db, "filemap.partial", None)
         before = db.execute("SELECT kind FROM files WHERE path=?", (folder,)).fetchone()
         db.execute("INSERT INTO files(path, kind, size, mtime, owner) VALUES(?,'dir',?,?,?) ON CONFLICT(path) DO UPDATE "
                    "SET kind='dir', size=excluded.size, mtime=excluded.mtime, owner=excluded.owner",

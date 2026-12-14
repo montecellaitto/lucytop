@@ -14,7 +14,8 @@ journal or the history names is re-vetted by the guard's lexical check first. To
 last-used date only, and its output is parsed strictly (see spotlight_fields). The history is read through the guard (its last knowledge.max_file_kb when longer), masked
 (lucy_guard.clean), and only then split into tokens; only path tokens are looked at and nothing of a line is stored.
 A signal that fails (a missing tool, a store that cannot be read) is counted as an error and the others still count.
-Scores are written in one short transaction at the end; a stopped pass writes nothing."""
+Scores are written in one short transaction at the end; a stopped pass writes nothing. The stop flag is checked
+between signals and on every journal entry, history line, mdls call and git repo."""
 import datetime
 import math
 import os
@@ -167,6 +168,8 @@ class Usage:
     def journal(self, db, now, w, half, scores, stopped, counts):
         since = now-float(_usage("days"))*86400
         for item in lucy_journal.timeline(since, until=now, limit=max(0, int(_usage("journal_rows")))):
+            if stopped():
+                return
             paths = {p for p in map(path_of, _strings(item.get("refs"))) if p}
             for path in paths:
                 if self._row(db, path):
@@ -185,6 +188,8 @@ class Usage:
             if len(data) >= cap:   # the tail of a longer file: its first line is cut
                 data = data.split(b"\n", 1)[1] if b"\n" in data else b""
             for line in lucy_guard.clean(data).split("\n"):   # masked first, then tokenised
+                if stopped():
+                    return
                 found = _ZSH.match(line)
                 age = now-int(found.group(1)) if found else 0.0
                 words = _SPLIT.split(found.group(2) if found else line)
