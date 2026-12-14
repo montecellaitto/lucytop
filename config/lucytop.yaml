@@ -381,6 +381,13 @@ memory:                       # fluid memories (state.sqlite3 memories, memory_l
   link_discount: 0.5          # a memory reached through a link scores this share of the hit that led to it
   field_chars: 200            # longest id, kind or ref of an experience item handed to memory_propose
   page: 500                   # memories read per page (archiving, listings, Lazy's memories field)
+  thresholds:                 # cosine thresholds per embedding space (design 38 §3.3; cosines are never compared across spaces). These win; the flat keys above (novel_similarity, novel, join, merge_similarity, fragment_split) are read only as a fallback, when you changed one of them and not its per-space value
+    fast:                     # MiniLM's space (memories stay in fast for good); same meanings as the flat keys
+      novel_similarity: 0.75
+      novel: 0.72
+      join: 0.80
+      merge_similarity: 0.85
+      fragment_split: 0.6
 dream:                        # dreaming (knowledge/dream.py, design 26 §4.11): memory upkeep in small steps while the owner and the machine are idle, never on a timer
   idle_minutes: 5             # no owner input (LucyTop's tmux clients, the journal's user, lazy and lucy-claude entries) for this many minutes
   cpu_max: 30                 # and system CPU under this percent (the collector's cpu reading, else the load average per core)
@@ -444,6 +451,10 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   focus_close_scan: 5000      # focus entries read when closing idle focuses
   task_scan: 200              # entries of one task's focus read when it closes
   hook_busy_ms: 500           # milliseconds the prompt hook's state.sqlite3 read waits on a lock
+  thresholds:                 # cosine thresholds per embedding space (design 38 §3.3). These win; the flat similar above is read only as a fallback, when you changed it and not its per-space value
+    fast:
+      similar: 0.75           # a similar edge at this cosine or more
+      jump_similar: 0.70      # a semantic jump (spreading over the engine's on-the-fly nearest neighbours) at this cosine or more
 thought:                      # statements the voices think (design 32)
   hypotheses:                 # uncertain beliefs (status hypothesis, not yet confirmed; design 32 §16); over a cap the weakest (confidence x decayed strength, oldest first) are retired: out of recall and the mind, kept in history, never deleted; pinned ones and those an open plan, chain or Decision refers to are exempt
     max: 2000                 # open hypotheses kept in all

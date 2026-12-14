@@ -249,7 +249,7 @@ class Dreamer:
         rest = sorted(c for c in groups if c not in noted)
         self._cursor %= max(1, len(rest))
         order = noted+rest[self._cursor:]+rest[:self._cursor]
-        alike, least = float(lucy_config.get("memory.merge_similarity")), int(lucy_config.get("memory.merge_min"))
+        alike, least = lucy_memory.threshold("merge_similarity"), int(lucy_config.get("memory.merge_min"))
         most = int(_cfg("group_max"))
         active = {r[0] for r in db.execute("SELECT id FROM memories WHERE status='active'")}
         examined, places = 0, {c: i for i, c in enumerate(rest)}

@@ -288,11 +288,35 @@ def test_leader_clustering_joins_close_memories(db, engine, fake_embedder):
 def test_memory_tunables_are_in_schema_and_readme():
     schema = lucy_config.schema()
     readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key, value in lucy_config.get("memory").items():
+    for key, value in lucy_config.leaves(lucy_config.get("memory")):
         entry = schema[f"lucytop.yaml:memory.{key}"]
         assert lucy_config.validate_value(entry, value) == value, key
-        assert f"`{key}`" in readme, key
-    assert math.isclose(lucy_config.get("memory.novel"), 0.72) and lucy_config.get("memory.novel_min_neighbours") == 3
+        assert f"`{key.rsplit('.', 1)[-1]}`" in readme, key
+    assert math.isclose(memory.threshold("novel"), 0.72) and lucy_config.get("memory.novel_min_neighbours") == 3
+
+
+def test_thresholds_read_per_space(db, engine, fake_embedder, settings):
+    """Plan 35 K-c (design 38 §3.3): the cosine thresholds are read per embedding space (`fast`), values unchanged; the
+    old flat keys stay a fallback, so a personal override made before the move keeps working, and the owner's per-space
+    value wins over it."""
+    import lucytop.knowledge.mind as lucy_mind
+    old = {"novel_similarity": 0.75, "novel": 0.72, "join": 0.80, "merge_similarity": 0.85, "fragment_split": 0.6}
+    for name, value in old.items():
+        assert math.isclose(lucy_config.get(f"memory.thresholds.fast.{name}"), value), name
+        assert math.isclose(memory.threshold(name), value), name
+    assert math.isclose(lucy_config.get("mind.thresholds.fast.similar"), 0.75)
+    assert math.isclose(lucy_mind.threshold("similar"), 0.75)
+    assert 0 < lucy_mind.threshold("jump_similar") <= 1
+    settings(**{"memory.join": 0.9, "mind.similar": 0.5})            # an old flat override: still read
+    assert memory.threshold("join") == 0.9 and lucy_mind.threshold("similar") == 0.5
+    settings(**{"memory.thresholds.fast.join": 0.4})                   # the per-space value wins over it
+    assert memory.threshold("join") == 0.4
+    settings(**{"memory.thresholds.fast.join": -1.0, "memory.join": 0.80})
+    a, b = memory.remember(BASE), memory.remember(distinct(1))         # read where used: everything joins one cluster
+    memory.index(db, engine, fake_embedder)
+    assert [sorted(g["members"]) for g in memory.clusters(db).values()] == [sorted([a, b])]
+    with pytest.raises(KeyError):
+        memory.threshold("no_such_threshold")
 
 
 def test_novel_event_fits_the_event_cap_with_every_key(db, engine, fake_embedder):

@@ -71,6 +71,13 @@ def setting(key):
     return lucy_config.get("mind."+key)
 
 
+def threshold(name):
+    """A cosine threshold of the mind in the `fast` space (`mind.thresholds.fast.<name>`, the flat `mind.<name>` as
+    fallback; design 38 §3.3, plan 35 K-c)."""
+    import lucytop.knowledge.memory as lucy_memory
+    return lucy_memory.threshold(name, "mind")
+
+
 def path():
     return lucy_config.data_dir()/FILE
 
@@ -624,7 +631,7 @@ class Mind:
             return
         for other, score in near[:int(setting("similar_k"))]:
             other = mask(other)
-            if other != id and score >= float(setting("similar")) and other.split(":", 1)[0] in ("memory", "episode") and \
+            if other != id and score >= threshold("similar") and other.split(":", 1)[0] in ("memory", "episode") and \
                     self.db.execute("SELECT 1 FROM nodes WHERE id=?", (other,)).fetchone():
                 self.edge(id, other, "similar", "engine", now, weight=float(score), confidence=float(score), created_by="engine")
 

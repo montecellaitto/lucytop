@@ -355,6 +355,11 @@
 "lucytop.yaml:memory.link_discount": {"type": "float", "min": 0, "max": 1, "desc": "A memory reached through a link scores this share of the hit that led to it", "apply": "live"}
 "lucytop.yaml:memory.field_chars": {"type": "int", "min": 10, "max": 10000, "desc": "Longest id, kind or ref of an experience item handed to memory_propose", "apply": "live"}
 "lucytop.yaml:memory.page": {"type": "int", "min": 10, "max": 100000, "desc": "Memories read per page (archiving, listings, Lazy's memories field)", "apply": "live"}
+"lucytop.yaml:memory.thresholds.fast.novel_similarity": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which a soft item counts as alike when judging novelty (MiniLM's fast space; wins over the flat memory.novel_similarity, read only as a fallback)", "apply": "live"}
+"lucytop.yaml:memory.thresholds.fast.novel": {"type": "float", "min": 0, "max": 1, "desc": "A novel item is below this cosine to every memory cluster centroid; otherwise it reinforces the nearest memory (MiniLM's fast space; wins over the flat memory.novel, read only as a fallback)", "apply": "live"}
+"lucytop.yaml:memory.thresholds.fast.join": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which a memory joins the nearest cluster (online leader clustering); below it starts one (MiniLM's fast space; wins over the flat memory.join, read only as a fallback)", "apply": "live"}
+"lucytop.yaml:memory.thresholds.fast.merge_similarity": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which cluster members are coalesced while dreaming (MiniLM's fast space; wins over the flat memory.merge_similarity, read only as a fallback)", "apply": "live"}
+"lucytop.yaml:memory.thresholds.fast.fragment_split": {"type": "float", "min": 0, "max": 1, "desc": "Cosine under which a memory's sentence groups are split apart while dreaming (MiniLM's fast space; wins over the flat memory.fragment_split, read only as a fallback)", "apply": "live"}
 "lucytop.yaml:dream.seen_keep": {"type": "int", "min": 10, "max": 100000, "desc": "Newest cluster member sets remembered as already sent to memory_coalesce", "apply": "live"}
 "lucytop.yaml:mind.note_statements": {"type": "int", "min": 0, "max": 1000, "desc": "Formal statements of one note taken into the mind", "apply": "live"}
 "lucytop.yaml:mind.default_conf": {"type": "float", "min": 0, "max": 1, "desc": "Confidence of a voice's statement that gives none", "apply": "live"}
@@ -368,6 +373,8 @@
 "lucytop.yaml:mind.focus_close_scan": {"type": "int", "min": 10, "max": 1000000, "desc": "Focus entries read when closing idle focuses", "apply": "live"}
 "lucytop.yaml:mind.task_scan": {"type": "int", "min": 10, "max": 100000, "desc": "Entries of one task's focus read when it closes", "apply": "live"}
 "lucytop.yaml:mind.hook_busy_ms": {"type": "int", "min": 10, "max": 10000, "desc": "Milliseconds the prompt hook's state.sqlite3 read waits on a lock", "apply": "live"}
+"lucytop.yaml:mind.thresholds.fast.similar": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at least this makes a similar edge (fast space; wins over the flat mind.similar, read only as a fallback)", "apply": "live"}
+"lucytop.yaml:mind.thresholds.fast.jump_similar": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at least this lets activation jump to an unlinked nearest neighbour while spreading (fast space)", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_records": {"type": "int", "min": 1, "max": 1000000, "desc": "Records one narrate call reads", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_statements": {"type": "int", "min": 1, "max": 1000000, "desc": "Statements one narrate call returns (it visits at most 4x this many templates)", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_depth": {"type": "int", "min": 1, "max": 64, "desc": "Nesting levels of a JSON path or record walked", "apply": "live"}

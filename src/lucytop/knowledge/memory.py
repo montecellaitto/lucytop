@@ -66,6 +66,33 @@ def _cfg(key):
     return lucy_config.get("memory."+key)
 
 
+SPACE = "fast"   # the embedding space memories live in, for good (design 38 §3.3); cosines are never compared across spaces
+_MISSING = object()
+
+
+def _default(dotted):
+    node = lucy_config.base(lucy_config.MAIN)
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return _MISSING
+        node = node[part]
+    return node
+
+
+def threshold(name, section="memory", space=SPACE) -> float:
+    """A cosine threshold of one embedding space (design 38 §3.3, plan 35 K-c): `<section>.thresholds.<space>.<name>`.
+    The old flat key `<section>.<name>` is the fallback, so a personal override made before the move keeps working: it is
+    used when it differs from its repo default while the per-space value does not (the owner's per-space value wins).
+    KeyError when neither exists."""
+    spaced, flat = f"{section}.thresholds.{space}.{name}", f"{section}.{name}"
+    value, old = lucy_config.get(spaced, None), lucy_config.get(flat, None)
+    if value is None and old is None:
+        raise KeyError(f"{lucy_config.MAIN}: {spaced}")
+    if value is None or (old is not None and value == _default(spaced) and old != _default(flat)):
+        return float(old)
+    return float(value)
+
+
 def _clean(text):
     return lucy_store.mask_text(str(text))[0]
 
@@ -373,7 +400,7 @@ def _join(db, groups, mid, vec):
         s = float(c["centroid"] @ vec)
         if s > score:
             best, score = cid, s
-    if best is not None and score >= float(_cfg("join")):
+    if best is not None and score >= threshold("join"):
         c = groups[best]
         n = len(c["members"])
         c["centroid"] = _unit(c["centroid"]*n+vec).astype(np.float32)
@@ -442,7 +469,7 @@ class Recluster:
 
     def run(self, db, stop=lambda: False) -> bool:
         np = _numpy()
-        join = float(_cfg("join"))
+        join = threshold("join")
         while self.pos < len(self.ids):
             if stop():
                 return False
@@ -520,13 +547,13 @@ def candidate(item, *, db, engine, now=None) -> str | None:
     vec = _unit(item["vec"])
     near = engine.search(vec, 1, _memories(engine)) if engine.size else []
     best = (near[0][0][len(PREFIX):], near[0][1]) if near else None
-    novel = float(_cfg("novel"))
+    novel = threshold("novel")
     if best and best[1] >= novel and _matches(text, "correct_patterns"):
         return _ask(db, item, text, now)
     if _matches(text, "ask_patterns"):
         return _ask(db, item, text, now)
     need = int(_cfg("novel_min_neighbours"))
-    alike = float(_cfg("novel_similarity"))
+    alike = threshold("novel_similarity")
     hits = engine.search(vec, need+1, _soft(engine)) if engine.size else []
     neighbours = [h for h in hits if h[0] != str(item.get("id")) and h[1] >= alike]
     far = all(float(c["centroid"] @ vec) < novel for c in clusters(db).values())
@@ -751,7 +778,7 @@ def splits(text, embedder) -> list | None:
     if len(sentences) < 2:
         return None
     vecs = np.asarray(embedder.embed(sentences), dtype=np.float32)
-    split, cents, groups = float(_cfg("fragment_split")), [], []
+    split, cents, groups = threshold("fragment_split"), [], []
     for sentence, vec in zip(sentences, vecs):
         vec = _unit(vec)
         scores = [float(_dot(c, vec)) for c in cents]
@@ -785,7 +812,7 @@ def unmergeable(db, ids, engine=None) -> str | None:
         if any(v is None for v in vecs):
             return "a member has no vector yet"
         vecs = np.array([_unit(v) for v in vecs], dtype=np.float32)
-        if float(_dot(vecs, vecs.T).min()) < float(_cfg("merge_similarity")):
+        if float(_dot(vecs, vecs.T).min()) < threshold("merge_similarity"):
             return "the memories are not all memory.merge_similarity alike"
     return None
 

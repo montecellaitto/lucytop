@@ -323,10 +323,13 @@ def test_mind_tunables_in_schema_and_readme():
     import lucytop.core.config as lucy_config
     schema = lucy_config.schema()
     readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key, value in lucy_config.get("mind").items():
+    for key, value in lucy_config.leaves(lucy_config.get("mind")):
         entry = schema[f"lucytop.yaml:mind.{key}"]
         assert lucy_config.validate_value(entry, value) == value
-        assert f"`mind.{key}`" in readme, key
+        if "." in key:   # per-space thresholds (plan 35 K-c): `mind.thresholds.<space>.*` and the leaf's own name
+            assert f"`mind.{key.split('.')[0]}." in readme and f"`{key.rsplit('.', 1)[-1]}`" in readme, key
+        else:
+            assert f"`mind.{key}`" in readme, key
 
 
 def test_loop_survives_a_failing_tick(monkeypatch, settings):
