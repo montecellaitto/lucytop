@@ -154,6 +154,11 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
 - `stacks.autonomous` true: false stops the voices' own, dreaming's and the librarian's writes; F12 pauses them.
   The owner's writes, and the voices' writes in a turn the owner started, go on.
 - `stacks.max_page_kb` 64, `writes_per_hour` 30, `git_timeout` 10, `lock_wait` 5 (each under its cap in code).
+- `stacks.index_coalesce_ms` 2000 (plan 42 T4a): after a `stack.write`/`archive`/`revert`/`adopt` event the librarian
+  waits this long, then runs the `stacks` indexer once; only chunks whose hash changed are re-embedded, and the mtime
+  sweep (`knowledge.sweep_hours`) is the backstop for edits made by hand. Every page kind and every memory is in the
+  library (chunks, FTS, `fast`; `long` when `knowledge.route.stack` sends pages there) and in one fused recall;
+  `knowledge.archived_weight` 0.5 multiplies an archived page's or memory's score (found, ranked down, never dropped).
 - `stacks.log_like.min_lines` 8, `max_share` 0.5 (owner: "stacks are like books and journals and projects not logs"):
   a body of at least `min_lines` non-blank lines is refused when more than `max_share` of them look like machine
   history (a timestamp first, a JSON object, key=value pairs, a `label · value` reading row). This holds for every

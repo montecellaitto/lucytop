@@ -701,6 +701,7 @@
   "normalise",
   "path_text",
   "read",
+  "read_stack",
   "roff_safe",
   "run"
  ],
@@ -850,6 +851,15 @@
   "path_of",
   "spotlight_fields"
  ],
+ "lucy_index_stacks.py": [
+  "ARCHIVED_MEMORY",
+  "DEPTH",
+  "MEMORY_KIND",
+  "Memories",
+  "Stacks",
+  "memory_signature",
+  "statements"
+ ],
  "lucy_summaries.py": [
   "ARCHIVE_BELOW",
   "KEY_POINTS",
@@ -952,6 +962,7 @@
   "DREAM_WORDS",
   "FOCUS_CHUNK",
   "FOCUS_CHUNKS",
+  "FRESH",
   "IOPOL_SCOPE_PROCESS",
   "IOPOL_THROTTLE",
   "IOPOL_TYPE_DISK",
@@ -960,6 +971,7 @@
   "MEMORY_SECONDS",
   "ORDER",
   "SNAPSHOT",
+  "STACK_TOPICS",
   "SUMMARY_TASK",
   "TOPICS",
   "activity",
@@ -973,6 +985,8 @@
  ],
  "lucy_recall.py": [
   "ANSI",
+  "ARCHIVED",
+  "ARCHIVED_MEMORY",
   "DATA",
   "FILE",
   "KINDS_MAX",
@@ -1018,6 +1032,8 @@
  "lucy_mind.py": [
   "DEFAULT_CONF",
   "FILE",
+  "FIXED",
+  "FIXED_ROW",
   "FORMATS",
   "GRAPHML_NS",
   "JUMP_K_MAX",
