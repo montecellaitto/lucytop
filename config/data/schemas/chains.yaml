@@ -1,0 +1,19 @@
+# The tool chain format (src/lucytop/llm/chains.py reads it; the security rules stay in code). A chain is YAML:
+#   name: disk_watch                 lowercase letters, digits and _
+#   purpose: one line
+#   role: lucy | luke | task         whose tools the steps use (task: only read tools run directly)
+#   inputs: {limit: 80}              names with defaults; ${limit} in steps
+#   steps: [...]                     each step exactly one of the kinds below
+# Templates substitute ${var}, ${var.field} (a field of a JSON result) and ${item} only; nothing else is evaluated.
+# Conditions (<cond>): == != < <= > >=, like ('%' any run, '_' one character, case-insensitive, at most 200 characters), similar (difflib
+# ratio >= chains.similar_threshold), contains, matches (a regex of at most 200 characters, time-bounded), in / not in,
+# is / is not (empty, null, number, text, list, true, false), not, and/or (and binds tighter), parentheses.
+chain:
+  keys: [name, purpose, role, inputs, steps]
+steps:
+  tool: {required: [tool], optional: [args, as]}          # {tool: <catalog name>, args: {...}, as: <var>}
+  if: {required: [if, then], optional: [else]}           # {if: <cond>, then: [steps], else: [steps]}
+  for_each: {required: [for_each, do], optional: [as]}   # {for_each: <var or var.field>, as: item, do: [steps]}: a JSON list or text lines
+  while: {required: [while, do]}                         # {while: <cond>, do: [steps]}
+  set: {required: [set, value]}                          # {set: <var>, value: <template>}
+  stop: {required: [stop]}                               # {stop: <message>}

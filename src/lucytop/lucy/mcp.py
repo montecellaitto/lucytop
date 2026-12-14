@@ -954,9 +954,76 @@ def preview(profile: str) -> str:
     return lucy_tools.cap(text, int(lucy_config.get("claude.lucytop.preview_bytes")))
 
 
+def chains() -> str:
+    """The approved shortcuts (★, tool chains that run with no model call): name, role, purpose, inputs with defaults,
+    and each one's last runs (id, state, age, error or result). Read-only."""
+    import lucytop.llm.chains as lucy_chains
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.plane.store as lucy_store
+    import lucytop.plane.tasks as lucy_tasks
+
+    def run():
+        now, lines = time.time(), []
+        with lucy_store.connect() as db:
+            for c, at in lucy_chains.shortcuts(db):
+                lines.append(f"★ {c.name}  role {c.role}  inputs {json.dumps(c.inputs, default=str)}  approved "
+                             f"{_age(at, now)}  {c.purpose}")
+                for r in lucy_tasks.runs(db, lucy_tasks.CHAIN+c.name, TASK_RUNS):
+                    out = (r["output"] or {}).get("message") if isinstance(r["output"], dict) else None
+                    lines.append(f"  run {r['id']}  {r['state']}  {_age(r['created'], now)}"
+                                 + (f"  {r['error']}" if r["error"] else f"  {out}" if out else ""))
+        return lucy_tools.cap("\n".join(lines) or "No approved shortcuts.")
+    return _store_bounded(run)
+
+
+def chain_run(name: str, inputs: dict | None = None) -> str:
+    """Queue one run of an approved shortcut (see chains()) on the task runner: no model call. inputs: values for the
+    chain's declared inputs (defaults for the rest). Its steps keep their grades: a heavy step becomes a decision the
+    owner approves and the run waits on it. Waits while F12 pauses. Read the outcome with chains()."""
+    import lucytop.llm.chains as lucy_chains
+    import lucytop.plane.store as lucy_store
+    import lucytop.plane.tasks as lucy_tasks
+    shortcut = str(name or "").strip()
+    given = {} if inputs is None else inputs
+    if not isinstance(given, dict):
+        return "Error: inputs must be an object"
+
+    def work():
+        with lucy_store.connect() as db:
+            c = lucy_chains.approved(db, shortcut)
+            if c is None:
+                return f"Error: no approved shortcut {shortcut!r} (propose it with chain_propose; the owner approves it)"
+            if c.role not in ("lucy", "task"):
+                return f"Error: {shortcut} is a {c.role} chain"
+            unknown = sorted(set(given)-set(c.inputs))
+            if unknown:
+                return f"Error: unknown inputs {', '.join(unknown)} (the chain takes {', '.join(c.inputs) or 'none'})"
+            got = lucy_tasks.queue_chain(db, shortcut, given, "lucy")
+        return f"OK: queued shortcut {shortcut} run {got}" if got else f"OK: {shortcut} already has a queued run"
+    return _store_bounded(work, "queueing")
+
+
+def chain_propose(text: str, why: str) -> str:
+    """Propose a tool chain as a shortcut ★ (YAML: name, purpose, role lucy|task, inputs, steps of tool/if/for_each/
+    while/set/stop; format in config/data/schemas/chains.yaml). It is validated now and becomes a decision the owner
+    approves; nothing runs. Editing an approved shortcut is a new proposal with the same name. why: one line."""
+    import lucytop.llm.chains as lucy_chains
+    import lucytop.plane.store as lucy_store
+
+    def work():
+        try:
+            with lucy_store.connect() as db:
+                i = lucy_chains.propose(db, text, why, "lucy")
+        except ValueError as exc:
+            return f"Error: {exc}"
+        return f"OK: shortcut proposed as decision #{i}; the owner approves it in Decisions (nothing ran)"
+    return _store_bounded(work, "proposing")
+
+
 TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, events, read_pane, lazy_feed, focus, zoom, dashboard_key,
          dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
-         current, setting, run_tests, decisions, tasks, task_run, task_cancel, providers, preview, approve, reject, pause)
+         current, setting, run_tests, decisions, tasks, task_run, task_cancel, providers, preview, approve, reject, pause,
+         chains, chain_run, chain_propose)
 
 
 def journal_chars():
