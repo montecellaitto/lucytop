@@ -19,8 +19,8 @@ have to work it out again.
 
 ## Panes, tiles and sections
 
-Two windows: Home (F2) and Lucy Control (F8), each with an AI column on the right showing one voice: Lucy (F4) or
-Luke (F9). F4/F9 bring that voice into the column of the window you are on; the other voice moves to the other
+Three windows: Home (F2) and Lucy Control (F8), each with an AI column on the right showing one voice: Lucy (F4) or
+Luke (F9), and the Mind window (F10: Mind, Thoughts and Bus side by side, no AI column). F4/F9 bring that voice into the column of the window you are on; the other voice moves to the other
 window; nothing restarts. A click on the column's title swaps the voice. Window → pane → tile or section. Tools take the key.
 
 | Key | F-key | Pane | Notes |
@@ -65,7 +65,8 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   (g re-checks it; refused while the librarian is not running), Mind, Thoughts, Memories (Enter lists them), one row
   per open "remember this?" ask (x dismisses), Norms (Enter lists them), the spaces (fast always on; long off until
   the owner approves the model Decision) and one route row per kind (= fast/long; the librarian files the model
-  Decision), Mind window. AI (3) also lists the model tiers. Settings (7): = set one value, e edit the whole file,
+  Decision), Mind window, Self-modification (owner-only: o freeze/unfreeze, Enter versions with diffs, r revert,
+  c restore a checkpoint, each `⚠`). AI (3) also lists the model tiers. Settings (7): = set one value, e edit the whole file,
   u undo.
 - The Mind window (F10; also Knowledge's Mind window row, `--mind-window`; the owner's keys): in every pane z zooms it,
   c closes it alone (F10 brings it back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: f focuses the
@@ -392,6 +393,22 @@ the owner approves it in Decisions (F8, section 0). `u` undoes the last settings
   Change the spec from F8 section 5 (Context, row `summary_spec`), not by hand.
 - Heavy jobs such as `explorer_index` run only while a viewer's demand names them (`collector.on_demand`), so a store with no
   Inspector open may show an old or no index; Connections and the explorer index are collector jobs, the panes only read them.
+
+### Self-modification: see, revert, freeze
+Guarded self-modification (`knowledge/selfmod.py`, I21) is the one thing that applies itself: only the memory prompts
+(memory_propose, memory_coalesce, memory_fragment, file_summary, mind_reflect, mind_label) and a few `memory.*`/`mind.*`
+tunables, each step at most `selfmod.max_step` of a range fixed in code. Every change is a numbered version
+(`selfmod:<name>`) and a decided action (✓ in Decisions). Driving it is owner-only: a voice reads, never reverts or freezes.
+- See: `python3 lucytop.py --selfmod status` (enabled or frozen, the trial in hand, the last promotion or rollback);
+  `--selfmod versions [NAME]` lists a prompt's or tunable's versions. F8 → 6 Knowledge → Self-modification row shows the
+  same; Enter lists the versions with their diffs in the leaf pane.
+- Revert one: `--selfmod revert NAME V` puts version V's exact value back (row: `r`, `⚠`).
+- Checkpoint and restore all: `--selfmod checkpoint [LABEL]` saves every self-modifiable value (one is also taken every
+  `selfmod.checkpoint_every` promotions); `--selfmod restore LABEL` puts them all back in one go, or none (row: `c`, `⚠`).
+- Freeze: `--selfmod freeze` (row: `o`, `⚠`) sets `selfmod.enabled` false: nothing is self-applied, revert and restore
+  still work; `--selfmod unfreeze` (owner) turns it back on.
+- Trials, probes and automatic rollback (plan 35 T10, `knowledge/trial.py`) decide promotions; until they land, nothing
+  promotes on its own.
 
 ### Give plain Claude Code read-only access (owner-run)
 - `python3 lucytop.py --claude-access status` prints `cli`, `server`, `hook` (True/False; reads files only). `on` registers the

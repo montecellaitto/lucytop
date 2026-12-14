@@ -94,3 +94,4 @@ The one exception to "nothing an LLM writes applies itself" (design 26 §4.14, d
 - `selfmod.max_step` 0.10: the largest move of one tunable per change, as a share of its code range.
 - `selfmod.checkpoint_every` 5: promotions between automatic checkpoints (manual ones any time).
 - `selfmod.margin` 0.04, `selfmod.rollback_margin` 0.02, `selfmod.review_threshold` 0.10: promote, roll back and review shares for the trials (rulings of Dec 14).
+- Owner controls (runbook "Self-modification: see, revert, freeze"): `lucytop.py --selfmod status|versions [NAME]|revert NAME V|checkpoint [LABEL]|restore LABEL|freeze|unfreeze`, and Lucy Control's Knowledge section (F8 6), row Self-modification: `o` freeze, Enter versions with their diffs, `r` revert, `c` restore a checkpoint, each after a `⚠` confirmation; owner-only.
