@@ -53,12 +53,12 @@ def seed_actions():
     return tool, cmd, gone
 
 
-def run_confirm(c):
-    """Answer y: the Confirm's action runs and hands back its Future; its result is returned."""
-    got = []
-    c2 = keys.Confirm(c.text, lambda: got.append(c.action()))
-    assert keys.answer(c2, "y")
-    return got[0].result() if isinstance(got[0], Future) else got[0]
+def asked(s, verb, key):
+    """What the console does for a destructive verb (Set G's keys.dispatch): it asks question(), and on y calls act().
+    Returns (question, act's result)."""
+    q = s.question(verb, key)
+    assert s.needs_confirm(verb, key) and q
+    return q, s.act(verb, key).result()
 
 
 # ---- 0 Decisions
@@ -90,19 +90,20 @@ def test_decisions_approve_and_reject_through_the_control_door():
     tool, cmd, gone = seed_actions()
     s = decisions.Decisions()
     loaded(s)
-    c = keys.guard("approve", s.act("approve", tool))
-    assert isinstance(c, keys.Confirm) and f"#{tool}" in c.text and "h:" in c.text and c.text.startswith("⚠")
-    run_confirm(c)
+    q = s.question("approve", tool)
+    assert f"#{tool}" in q and "tool" in q and "read_file /x" in q and "spends" in q and "h:" in q   # the exact item
+    with lucy_store.connect() as db:
+        assert lucy_actions.get(db, tool).state == "proposed"   # asking acts on nothing
+    asked(s, "approve", tool)
     with lucy_store.connect() as db:
         a = lucy_actions.get(db, tool)
     assert a.state == "approved" and a.decided_by == "control"
     loaded(s)
-    refused = keys.guard("approve", s.act("approve", gone))   # closed: refused, still a Confirm so the guard holds
-    assert "nothing to approve" in refused.text and not refused.text.startswith("⚠")
-    keys.answer(refused, "y")
+    q, said = asked(s, "approve", gone)   # closed: refused, said as the question and as the result
+    assert "nothing to approve" in q and "nothing to approve" in said
     with lucy_store.connect() as db:
         assert lucy_actions.get(db, gone).state == "rejected"
-    run_confirm(keys.guard("reject", s.act("reject", cmd)))
+    asked(s, "reject", cmd)
     with lucy_store.connect() as db:
         assert lucy_actions.get(db, cmd).state == "rejected"
 
@@ -112,14 +113,13 @@ def test_decisions_A_always_allow():
     tool, cmd, gone = seed_actions()
     s = decisions.Decisions()
     loaded(s)
-    c = keys.guard("always_allow", s.act("always_allow", tool))
-    assert c.text.startswith("⚠") and "read_file" in c.text and "log_summary" in c.text
-    said = run_confirm(c)
+    q, said = asked(s, "always_allow", tool)
+    assert "read_file" in q and "log_summary" in q and f"#{tool}" in q
     with lucy_store.connect() as db:
         assert lucy_actions.get(db, tool).state == "approved"   # this one call, at the control door
     assert "grant" in said
-    other = keys.guard("always_allow", s.act("always_allow", cmd))   # only a task's tool request has a grant to widen
-    assert not other.text.startswith("⚠") and "tool" in other.text
+    q, said = asked(s, "always_allow", cmd)   # only a task's tool request has a grant to widen
+    assert q.startswith("⊘") and "tool" in said
 
 
 def test_decisions_open_writes_masked_detail(tmp_path):
@@ -194,10 +194,11 @@ def test_running_row_keys_follow_the_grammar():
     s = running.Running()
     s.data = running_data()
     for key in ("store", "summary", "install", "task:log_summary", "compact"):   # prune, rebuild, upgrade, run now, vacuum: g behind ⚠
-        c = keys.guard("run", s.act("run", key))
-        assert c.text.startswith("⚠"), key
-    assert keys.guard("toggle", s.act("toggle", "journal")).text.startswith("⚠")
-    assert s.act("run", "bus") is not None   # a row g can't run says so (a refusal, still guarded)
+        q = s.question("run", key)
+        assert s.needs_confirm("run", key) and q and not q.startswith("⊘"), key
+    assert s.needs_confirm("toggle", "journal") and "journal" in s.question("toggle", "journal")
+    assert not s.needs_confirm("toggle", "pause")   # o on Pause acts at once, as today
+    assert s.question("run", "bus").startswith("⊘")   # a row g can't run says so
 
 
 # ---- 2 Activity

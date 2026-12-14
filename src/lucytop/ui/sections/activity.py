@@ -42,7 +42,7 @@ class Activity(sources.Base):
                 out.append((lucy_layout.fit("    "+lucy_store.mask_text(line)[0], w), "norm"))
         return out
 
-    def act(self, verb, key, value=None):
+    def step(self, verb, key, value=None):
         if verb != "open":
             return None
         def text():

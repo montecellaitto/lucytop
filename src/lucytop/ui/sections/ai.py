@@ -53,7 +53,7 @@ class AI(sources.Base):
         p = next((p for p in self.profiles(self.data) if f"profile:{p['name']}" == key), None)
         return None if verb != "set" or p is None else p["model"] or "null"
 
-    def act(self, verb, key, value=None):
+    def step(self, verb, key, value=None):
         word = key[5:] if str(key).startswith("role:") else None
         name = key[8:] if str(key).startswith("profile:") else None
         if verb == "open" and word in ("lucy", "luke"):

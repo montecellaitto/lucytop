@@ -111,7 +111,7 @@ class Running(sources.Base):
     def ask(self, text, fn, *args):
         return self.confirm(text, self.work(fn, *args))
 
-    def act(self, verb, key, value=None):
+    def step(self, verb, key, value=None):
         extra = (self.data or {}).get("extra") or {}
         running = extra.get("running") or {}
         task = next((t for t in running.get("tasks") or () if f"task:{t['name']}" == key), None)
@@ -150,7 +150,7 @@ class Running(sources.Base):
                 return sources.done("still loading…")
             if status.get("installed") and not status.get("disabled"):
                 return self.ask("Turn the collector off?", control._turn_off)
-            return self.submit(self.work(control._turn_on))
+            return sources.Run(self.work(control._turn_on))
         if key == "access":
             status = extra.get("access")
             if status is None or "error" in status:
@@ -171,7 +171,7 @@ class Running(sources.Base):
         if task is not None:
             return self.ask(f"Turn {'off' if task['enabled'] else 'on'} task {task['name']}?", control._set_task, task["name"], not task["enabled"])
         if key == "pause":
-            return self.submit(self.work(control._toggle_pause))
+            return sources.Run(self.work(control._toggle_pause))
         return sources.done("o acts on Collector, Claude Code access, Journal, Task runner, a task and Pause")
 
 

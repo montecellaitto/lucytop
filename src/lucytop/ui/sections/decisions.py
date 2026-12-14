@@ -53,7 +53,7 @@ class Decisions(sources.Base):
     def find(self, key):
         return next((a for _, a in control.meta_items(self.data) if a.id == key), None)
 
-    def act(self, verb, key, value=None):
+    def step(self, verb, key, value=None):
         a = self.find(key)
         if a is None:
             return self.refuse("no decision selected") if verb in ("approve", "reject", "always_allow") else sources.done("no decision selected")
