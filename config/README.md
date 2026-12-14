@@ -35,7 +35,11 @@ the old constant, so behaviour is unchanged:
 
 Kept in code on purpose (security boundaries and fixed facts, not tunables): the never-read list and name rules, `ROFF_REQUESTS`, `BENIGN_ESCAPES`, the man-page `.so` include depth and the indexer tools' argv, environment and Spotlight queries (`knowledge/guard.py`); the model file size cap (`knowledge/embed.py`, part of the pinned-model check); the trusted sources `ACTORS` and the core relations (`knowledge/grammar.py`); the chain role grades `DIRECT` and the never-chained tools `NEVER` (`llm/chains.py`); numeric epsilons, SQLite batch sizes (the variable limit), I/O buffer sizes, file and topic names, and display cuts of log lines and titles.
 
-## Personal overrides
+## Stage 4b tunables (plan 35)
+
+- `knowledge.rerank.*` (`knowledge/recall.py`, T2): `top` 30 hits re-scored, `weight` 0.5 share of the cosine; see the `lucytop.yaml` row above.
+- `norms.*` (`knowledge/norms.py`, T6: what is normal per job, from the collector's own `metrics`, `history` and `changes`, no model; one hard doc `norm:<job>`, kind `norm`, source `collector`, versioned `<days>d@<last day>`, plus the collector's fact `job:<job> has norm:<job>`): `window_days` 7 whole UTC days covered, `min_samples` 3 hourly averages a metric label needs for its mean, p10 and p90, `max_labels` 50 labels per part named, `max_rows` 200000 rows one query reads, `chunk_lines` 40 lines per chunk, `fold_kinds` `[change]` doc kinds that are change batches (their meta names the `job`), `fold_batch` 500 chunks one fold archives (archived once a norm covers their job and they are older than its window; never deleted).
+
 
 Change a setting or prompt for yourself without editing these files: `<data folder>/settings.yaml` (keyed by file, e.g. `{"lucytop.yaml": {collector: {floor_seconds: 120}}}`) and `<data folder>/prompts/<name>.md` (same `$placeholders` as the repo prompt; an older `<name>.yaml` is converted on first read and kept as `.yaml.migrated`). Overrides are values only, are checked against `schema.yaml`, are versioned and can be undone, and never change the files here. Lucy Claude can change a setting with the `setting` tool, and you approve each change.
 

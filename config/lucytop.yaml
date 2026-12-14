@@ -461,6 +461,14 @@ thought:                      # statements the voices think (design 32)
     max_text: 1000            # characters of a statement's sentence
     max_roles: 16             # roles one statement carries
     max_fields: 40            # fields of one record narrated
+norms:                        # what is normal per job (knowledge/norms.py, plan 35 T6): rolling baselines from the collector's metrics, history and changes, no model; one hard doc norm:<job> (source collector) per job, versioned by its window
+  window_days: 7              # whole days (UTC) a norm covers; a rebuild the same day is the same version
+  min_samples: 3              # hourly averages a metric label needs before it gets a mean, p10 and p90
+  max_labels: 50              # labels per part (metrics, changes) one norm doc names at most, the busiest first
+  max_rows: 200000            # rows one norm query reads at most (metrics hours, change labels, history jobs)
+  chunk_lines: 40             # lines per chunk of a norm doc
+  fold_kinds: [change]        # library doc kinds that are change batches (their meta names the job); folding archives them, never deletes
+  fold_batch: 500             # change-batch chunks one fold call archives at most
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at

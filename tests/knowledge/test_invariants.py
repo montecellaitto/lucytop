@@ -442,6 +442,36 @@ class World:
         if agent:
             self.touch(hits, agent)
         return hits
+
+    def norms(self, jobs, old):
+        """Plan 35 T6: the collector's history (jobs: changes and hourly metrics, rows masked or not) becomes one hard
+        norm doc per job from source collector and the collector's fact `job has norm` (I3); a change batch of each job
+        `old` days before the clock is then folded: archived, never deleted (I8)."""
+        import lucytop.knowledge.norms as lucy_norms
+        host = lucy_store.local_host()
+        jobs = [lucy_store.mask_text(j)[0] for j in jobs]   # the collector masks what it stores
+        with self.db:
+            for i, job in enumerate(jobs):
+                self.db.execute("INSERT INTO changes VALUES(?,?,?,?,?,?,?)", (host, job, self.t-HOUR*(i+1), "changed",
+                                                                              f"{job} row {i}", "a", "b"))
+                for h in range(3):
+                    self.db.execute("INSERT INTO metrics VALUES(?,?,?,?,?,?,?)",
+                                    (host, job, "load", int((self.t-DAY+h*HOUR)//60), 0, float(h), 9))
+                self.items += 1
+                lucy_library.upsert_doc(self.kdb, {"id": f"chg:{self.items}", "kind": "change", "source": "collector",
+                                                   "ref": f"chg:{self.items}", "title": job, "at": self.t-old*DAY,
+                                                   "meta": {"job": job}}, [f"{job} changed {self.items}"])
+        chunks = self.kdb.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        before = self.statements()
+        with self.mind.db:
+            lucy_norms.build(self.db, self.kdb, self.t, mind=self.mind)
+        for kind, source, hard in self.kdb.execute("SELECT kind, source, hard FROM docs WHERE kind='norm'"):
+            assert (source, hard) == ("collector", 1)
+        for n, row in self.statements().items():
+            if n not in before:   # every new statement is the collector's fact
+                assert row[0] == "fact" and source_of(row[2]) in TRUSTED, row
+        lucy_norms.fold(self.kdb, self.t)
+        assert self.kdb.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] >= chunks   # archived, never deleted
     # --- end K2 ---
 
     def touch(self, hits, agent):
@@ -692,6 +722,8 @@ OPS = {
 }
 # --- K2 (T2, T6) ---
 OPS["recall_rerank"] = st.tuples(st.just("recall_rerank"), st.sampled_from(QUERIES), st.sampled_from((None,)+VOICES))
+OPS["norms"] = st.tuples(st.just("norms"), st.lists(st.sampled_from(("system_jobs", "docker", f"svc.{SECRET}", "workloads")),
+                                                    max_size=3), st.sampled_from((0.0, 3.0, 30.0)))
 # --- end K2 ---
 
 
@@ -758,6 +790,8 @@ def apply(w, op):
     # --- K2 (T2, T6) ---
     if name == "recall_rerank":
         return w.recall_rerank(a[0], a[1])
+    if name == "norms":
+        return w.norms(a[0], a[1])
     # --- end K2 ---
     return None
 
@@ -896,6 +930,10 @@ class KnowledgeMachine(RuleBasedStateMachine):
     # --- K2 (T2, T6) ---
     @rule(op=OPS["recall_rerank"])
     def recall_rerank(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["norms"])
+    def norms(self, op):
         self._do(*op)
     # --- end K2 ---
 
@@ -1272,4 +1310,20 @@ def test_inv_17_recall_is_a_query_with_rerank(queries, agent, seq):
         w.index()
         for q in queries:
             w.recall_rerank(q, agent)
+
+
+@bounded(25)
+@given(ops("fact", "hypothesise", "perceive", "action", "journal", "remember", "norms", max_size=12))
+def test_inv_3_facts_only_from_trusted_sources_with_norms(seq):
+    """I3 with plan 35 T6: norms write facts only as the collector."""
+    with World() as w:
+        run(w, seq+[("norms", ["system_jobs", "docker"], 30.0)], check_3)
+
+
+@bounded(20)
+@given(ops("norms", "remember", "forget", "coalesce", "index", "decay", min_size=2, max_size=12))
+def test_inv_8_archive_never_deletes_with_norms(seq):
+    """I8 with plan 35 T6: folding archives change batches and deletes nothing."""
+    with World(memory__merge_min=2) as w:
+        run(w, seq, check_8, check_18)
 # --- end K2 ---
