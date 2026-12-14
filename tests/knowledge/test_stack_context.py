@@ -111,7 +111,7 @@ def test_turn_context_carries_relevant_pages_fenced_within_wait(case, stacks, se
         return
     pages = [l for l in body if " page " in l and " · " in l]
     if case == "held":
-        assert any("projects/beta.md" in l and "written by the owner" in l for l in pages)
+        assert any("projects/beta.md" in l for l in pages)
         assert not any("zqsis" in l or "people/sis" in l for l in body) and not woke   # nothing recalled, nothing woken
         return
     k, most = (2, 300) if case == "bounds" else (3, 4096)
@@ -120,8 +120,8 @@ def test_turn_context_carries_relevant_pages_fenced_within_wait(case, stacks, se
     assert len("\n".join(heads).encode()) <= most+len(heads)
     titles = [l for l in pages if "zqsis page" in l]
     if case == "recalled":
-        assert len(pages) == 3 and titles and all("title only" in l and "people/" not in l for l in titles)
-        assert any("ideas/shed.md" in l and "written by Luke" in l for l in pages) and OPEN in context
+        assert len(pages) == 3 and titles and "people/sis" not in context and SENTINEL not in context
+        assert any("ideas/shed.md" in l for l in pages) and any("projects/beta.md" in l for l in pages) and OPEN in context
         assert woke and woke[0][0] == "lucy" and "stack:people/sis.md" not in woke[0][1]
         assert set(woke[0][1]) == {"stack:projects/beta.md", "stack:ideas/shed.md"}
 

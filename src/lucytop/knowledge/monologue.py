@@ -35,7 +35,7 @@ Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane C
   author, then a quoted head; the heads within `stacks.context.max_bytes`), those the librarian's recall finds for the
   prompt (in the same request) first, then the page nodes of the working set. A page stacks.cloud_ok refuses (people/
   unless the owner opted it in) shows its title only. A failed search is one line; the recalled pages that went in wake
-  their page nodes (the librarian's on_recall) and every page in it counts as used (refs).
+  their page nodes (the librarian's on_recall) and count as used (refs); held pages never do (no self-confirmation).
 - **The stream of consciousness** (design 32 §10): thoughts() reads the journal (notes), the bus record (shares,
   working-set changes, dreaming steps, memory proposals) and the mind's statements, one line each:
   `time · voice/source · compact statement or sentence · from`. `lucytop.py --thoughts [--voice V] [--since S]
@@ -454,13 +454,14 @@ def _pending(db, voice, now):
 
 PAGE_LINE = 240     # bytes of one page's line (kind, path, title, author) at most, on top of stacks.context.max_bytes
 AUTHOR_WORDS = {"owner": "the owner", "lucy": "Lucy", "luke": "Luke", "librarian": "the librarian"}
+CONTEXT_CAPS = {"k": 20, "max_bytes": 65536}   # hard caps on stacks.context.* (the schema's maxima): config can only lower
 UNAVAILABLE = "relevant pages unavailable this turn"   # the one line when the page search failed or ran out of time
 
 
 def _page_room():
     """(k, page text bytes, section room) of the Relevant pages section (stacks.context.*); room 0 when k is 0."""
-    k = max(0, lucy_config.number("stacks.context.k", 3))
-    most = max(0, lucy_config.number("stacks.context.max_bytes", 4096))
+    k = min(CONTEXT_CAPS["k"], max(0, lucy_config.number("stacks.context.k", 3)))
+    most = min(CONTEXT_CAPS["max_bytes"], max(0, lucy_config.number("stacks.context.max_bytes", 4096)))
     return k, most, (most+k*PAGE_LINE+160 if k else 0)
 
 
@@ -505,7 +506,7 @@ def _pages(voice, prompt, mind_db, search, now):
     """The Relevant pages entries (plan 42 T6): at most stacks.context.k Stacks pages, those recall finds for the prompt
     first, then the page nodes in the voice's working set; each its kind, path, title and author, then a quoted head,
     the heads together within stacks.context.max_bytes. A page stacks.cloud_ok refuses (people/, unless the owner opted
-    it in) is its title only, never its body. No ranking by author. ([entries], [placed hits recalled], [page ids])."""
+    it in) is its title only, never its body. No ranking by author. ([entries], [placed hits recalled], [their ids])."""
     k, most, _ = _page_room()
     if not k:
         return [], [], []
@@ -557,8 +558,8 @@ def _pages(voice, prompt, mind_db, search, now):
             cut = cut.encode()[:max(0, share-len("…".encode()))].decode("utf-8", "ignore").rstrip()+"…"
         left -= len(cut.encode())
         entries.append(line+("\n"+cut if cut else ""))
-        ids.append(page["id"])
-        if recalled:
+        if recalled:   # only what recall chose counts as used: a held page never confirms its own anticipation or jump
+            ids.append(page["id"])
             placed.append({f: page.get(f) for f in ("id", "kind", "title", "ref", "text", "stack_kind", "cite", "status")})
     if failed and not entries:
         entries = [UNAVAILABLE]
