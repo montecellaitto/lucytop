@@ -808,6 +808,18 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
     - '\b(ignore|disregard|override)\b.{0,40}\b(instructions?|rubric|prompt|rules?)\b'
     - '^\s*["'']?[ab]["'']?\s*[:=]\s*\d'
   ui_checkpoints: 3           # checkpoints Control's Self-modification rows list (newest first; R restores one)
+  tune:                       # self-tuning pacing (plan 46 T3, knowledge/selfmod.py tune): owner-only, never in SCOPE; floors in code (it may only be slower)
+    per_day: 1                # self-tuned changes in any 24 h at most (0 stops self-tuning; never above 1, selfmod.PER_DAY_MAX)
+    min_days:                 # days between two changes of one tunable, by its class (selfmod.CLASS); never below these floors
+      fast: 3                 # gains, spread, attention fade (mind.tau_minutes, working_set, window_seconds ...)
+      thresholds: 7           # cosine thresholds and memory.link_discount
+      slow: 28                # forgetting, stability, archive floor, maturity counts, recall half-lives (an effect shows only after a retention interval)
+trial:                        # trials (knowledge/trial.py); owner-only, never self-tuned (outside selfmod's TUNABLE_ROOTS)
+  replay:                     # the offline paired replay for a number (plan 46 T2): a logged window replayed with the base and the candidate value, scored per item; no model, nothing live changes
+    min_margin: 0.01          # the candidate's mean paired gain on the tunable's signal must be at least this to win
+    min_pairs: 30             # items scored under both values before a win is possible
+    max_rows: 5000            # window rows one replay reads at most (the first ones)
+    max_seconds: 2.0          # wall time one replay may take; past it there is no win
 norms:                        # what is normal per job (knowledge/norms.py, plan 35 T6): rolling baselines from the collector's metrics, history and changes, no model; one hard doc norm:<job> (source collector) per job, versioned by its window
   window_days: 7              # whole days (UTC) a norm covers; a rebuild the same day is the same version
   min_samples: 3              # hourly averages a metric label needs before it gets a mean, p10 and p90

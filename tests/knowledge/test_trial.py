@@ -673,3 +673,67 @@ def test_cli_selfmod_commands():
     with lucy_store.connect() as db:
         dec = [r[0] for r in db.execute("SELECT decided_by FROM actions WHERE kind='rollback'")]
     assert dec and set(dec) == {"selfmod"}
+
+
+# Replay for numbers (plan 46 T2): offline, paired, deterministic; no model ------------------------------------------------
+
+# name -> (the value that made the window, a worse one, the ages' scale in seconds, the starting value a)
+REPLAY = {"mind.tau_minutes": (30, 90, 3600, 1.0), "mind.edge_half_life_days": (7, 21, 14*DAY, 1.0),
+          "memory.half_life_days": (30, 90, 60*DAY, 1.0), "memory.reinforce": (0.1, 0.5, 30*DAY, 0.1),
+          "mind.floor": (0.01, 0.03, 3*3600, 1.0), "memory.archive_floor": (0.05, 0.15, 150*DAY, 1.0),
+          **{f"knowledge.half_life_days.{k}": (v, 3*v, 4*v*DAY, 1.0) for k, v in (("default", 30), ("memory", 60), ("episode", 7))}}
+
+
+def window(name, n=400):
+    """A logged window made by REPLAY[name]'s first value: an item is used with the model's predicted chance (a
+    threshold: exactly when the true value keeps it), drawn from a fixed seed."""
+    import random
+    true, _, scale, a = REPLAY[name]
+    rnd, predict = random.Random(name), lucy_trial._predict_models()[name][1]
+    rows = []
+    for _ in range(n):
+        row = {"age": rnd.random()*scale, "a": a, "used": 0}
+        p = predict(true, lucy_trial._row(row))
+        row["used"] = int(p >= 0.5) if name.endswith("floor") else int(rnd.random() < p)
+        rows.append(row)
+    return rows
+
+
+@pytest.mark.parametrize("name", sorted(REPLAY))
+def test_replay_a_known_better_candidate_wins(name):
+    assert sorted(REPLAY) == list(lucy_trial.replayable())
+    true, worse, _, _ = REPLAY[name]
+    rows = window(name)
+    won, lost = lucy_trial.replay(name, worse, true, rows), lucy_trial.replay(name, true, worse, rows)
+    assert won.win and won.pairs == len(rows) and won.delta >= lucy_config.get("trial.replay.min_margin")
+    assert not lost.win and lost.delta < 0
+
+
+@pytest.mark.parametrize("name, base, candidate, rows", [
+    ("mind.tau_minutes", 30, 90, []),                                              # empty
+    ("mind.tau_minutes", 30, 90, None),
+    ("mind.tau_minutes", 30, 90, [{"age": 0, "used": 1}]*100),                     # flat: every value predicts 1
+    ("memory.archive_floor", 0.05, 0.15, [{"age": 0, "used": 1}]*100),
+    ("mind.tau_minutes", 30, 30, [{"age": 60, "used": 1}]*100),                    # the candidate is the base
+    ("mind.tau_minutes", 90, 30, [{"age": 3600, "used": 0}]*5),                    # too few pairs
+    ("mind.tau_minutes", 90, 30, [{"age": "x", "used": 1}, {"used": 1}, "row"]*50),  # no readable row
+    ("mind.tau_minutes", 90, float("nan"), [{"age": 60, "used": 1}]*100),
+    ("safety.never", 0.1, 0.2, [{"age": 60, "used": 1}]*100),                       # no replay model
+])
+def test_replay_an_empty_or_flat_window_never_wins(name, base, candidate, rows):
+    got = lucy_trial.replay(name, base, candidate, rows)
+    assert not got.win and got.reason
+
+
+@pytest.mark.parametrize("name", ["mind.tau_minutes", "memory.half_life_days", "mind.floor"])
+def test_replay_is_deterministic_and_changes_nothing(name, monkeypatch):
+    true, worse, _, _ = REPLAY[name]
+    rows, before = window(name), lucy_config.get(name)
+    files = sorted(p.name for p in lucy_config.data_dir().iterdir())
+    first = lucy_trial.replay(name, worse, true, rows)
+    assert all(lucy_trial.replay(name, worse, true, list(rows)) == first for _ in range(3))
+    assert lucy_config.get(name) == before and sorted(p.name for p in lucy_config.data_dir().iterdir()) == files
+    get = lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda k, *a: 50 if k == "trial.replay.max_rows" else get(k, *a))
+    capped = lucy_trial.replay(name, worse, true, iter(rows))
+    assert capped.pairs <= 50
