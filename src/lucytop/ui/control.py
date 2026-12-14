@@ -34,6 +34,7 @@ import lucytop.lucy.panes as lucy_panes
 import lucytop.models.jobs as lucy_model_jobs
 import lucytop.plane.actions as lucy_actions
 import lucytop.plane.pause as lucy_pause
+import lucytop.core.keys as lucy_keys
 import lucytop.core.secrets as lucy_secrets
 import lucytop.plane.service as lucy_service
 import lucytop.lucy.settings as lucy_settings
@@ -197,6 +198,27 @@ def setting_value(entry,value):
     return show(value)+(" "+unit if unit else "")
 
 
+def setting_area(entry):
+    """B44: the part of LucyTop a setting belongs to, in plain words (ui.settings.areas: per file, or per top-level key
+    of lucytop.yaml); else its first key part, as words."""
+    areas=lucy_config.get("ui.settings.areas") or {}
+    got=areas.get(entry.get("file") or "lucytop.yaml")
+    first=entry["path"].split(".",1)[0]
+    if isinstance(got,dict):
+        got=got.get(first)
+    return str(got or first.replace("_"," ").capitalize())
+
+
+def setting_label(entry,most=None):
+    """B44: a setting's plain label: its area, then its description's first clause (schema.yaml desc), else its key
+    in words; cut to most cells (default ui.settings.words label_max)."""
+    desc=" ".join(str(entry.get("desc") or "").split())
+    short=re.split(r"; | \(|: | — ",desc,maxsplit=1)[0].rstrip(".") if desc else entry["path"].rsplit(".",1)[-1].replace("_"," ")
+    most=most or int((lucy_config.get("ui.settings.words") or {}).get("label_max") or 70)
+    area=f"{setting_area(entry)} › "
+    return area+lucy_layout.elide(short[:1].upper()+short[1:],max(6,most-len(area)),"end")
+
+
 def settings_lines(entries,width,filter="",selected=0):
     """One row per setting, cut to the width: path = value unit (yours; default …) · range · description [restart]. A
     regex, list or mapping value shows as a phrase (Enter shows it whole). A locked row shows 🔒 (and why, when selected)."""
@@ -207,14 +229,20 @@ def settings_lines(entries,width,filter="",selected=0):
     out=[]
     for i,e in enumerate(rows):
         mark="▶ " if i==selected else "  "
-        tail=(f"  [restart] {run_key()}" if i==selected else "  [restart]") if e.get("apply")=="restart" else ""   # ! restarts it (B37)
+        # B44: "after restart" in words (B37: ! restarts what reads it, said on the selected row)
+        tail=("  "+words["after_restart_selected"].format(key=run_key()) if i==selected else "  "+words["after_restart"]) if e.get("apply")=="restart" else ""
+        most=int(words.get("label_max") or 70)
         if not e["editable"]:
-            head=f"{e['path']}  🔒 {setting_value(e,e['default'])}"+(f"  {lock_reason(e['key'])}" if i==selected else "")
+            value=f"  🔒 {setting_value(e,e['default'])}"
+            head=setting_label(e,min(most,max(16,width-len(value)-4)))+value+(f"  {lock_reason(e['key'])}" if i==selected else "")+f" · {e['path']}"
             tail=""
         else:
-            head=f"{e['path']} = "+(words["yours"].format(value=setting_value(e,e["yours"]),default=setting_value(e,e["default"]))
-                                    if e["yours"] is not None else words["default"].format(value=setting_value(e,e["default"])))
-            head+="".join(f" · {part}" for part in (setting_range(e),e.get("desc") or "") if part)
+            value=" = "+(words["yours"].format(value=setting_value(e,e["yours"]),default=setting_value(e,e["default"]))
+                         if e["yours"] is not None else words["default"].format(value=setting_value(e,e["default"])))
+            if i==selected and tail and width-len(tail)-len(value)-4<16:   # narrow: the short mark, so label and value show
+                tail="  "+words["after_restart"]
+            head=setting_label(e,min(most,max(16,width-len(tail)-len(value)-4)))+value   # the value always shows
+            head+="".join(f" · {part}" for part in (setting_range(e),e["path"]) if part)   # the key last: experts find it, / finds it
         out.append(lucy_layout.fit(mark+head,width-len(tail))+tail)
     return out
 
@@ -690,7 +718,7 @@ def decision_row(a,width,now,icons,soon,stale=None,new=False,selected=False):
     kind=f" {icons.get(a.kind,'?')} {a.kind:<9} "
     risk=max(len(r) for r in lucy_actions.RISKS)
     room=max(1,width-len(head)-len(mark)-len(kind)-risk-max(len(tail),TAIL)-4)   # risk words and tails line up
-    title=lucy_layout.fit(" ".join(str(a.title).split()),room).ljust(room)
+    title=lucy_layout.fit(" ".join(str(a.title).split()),room).ljust(room)   # verbatim: what is approved is what runs
     pieces=[(head,base),(mark,tone),(kind+title+"  ",base),(a.risk,RISK_STYLE.get(a.risk,base)),(" "*(risk-len(a.risk)+2),base),(tail,tail_tone)]
     return "".join(p for p,_ in pieces),pieces
 
@@ -755,6 +783,32 @@ def tmux_call(*args,timeout=3):
     if result.returncode:
         raise RuntimeError(f"tmux {args[0]}: {result.stderr.strip() or result.returncode}")
     return result.stdout.strip()
+
+
+def detach():
+    """B40's quit: detach this terminal (the client showing this pane) (LucyTop, its voices and the collector keep
+    running; `lucytop` reattaches). Bounded tmux calls; runs on a daemon thread, never the curses one."""
+    pane=os.environ.get("TMUX_PANE")
+    wait=float(lucy_config.get("ui.marks_timeout"))*4
+    # only this terminal: the client showing this pane (another attached terminal stays attached)
+    client=tmux_call("display-message","-p","-t",pane,"#{client_name}",timeout=wait) if pane else ""
+    tmux_call("detach-client",*(("-t",client) if client else ()),timeout=wait)
+
+
+def quit_confirm():
+    """The ⚠ quit question (q at the top of Home, Q anywhere; owner ruling B40: it detaches only, never closes
+    anything): a keys.Confirm whose y starts detach() on a daemon thread."""
+    import threading
+    def run():
+        threading.Thread(target=lambda: _quietly(detach),name="lucytop-detach",daemon=True).start()
+    return lucy_keys.Confirm(str(lucy_config.get("ui.quit.question")),run)
+
+
+def _quietly(fn):
+    try:
+        fn()
+    except Exception:
+        pass
 
 
 def edit_copy_path(kind,name):

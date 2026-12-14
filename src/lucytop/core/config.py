@@ -496,9 +496,21 @@ def private_folder(path):
     return path
 
 
+def private(path):
+    """Create or tighten a data file to owner-only. SQLite copies the mode to -wal and -shm."""
+    if not path.exists():
+        os.close(os.open(path,os.O_CREAT|os.O_WRONLY,0o600))
+    for item in (path,path.with_name(path.name+"-wal"),path.with_name(path.name+"-shm")):
+        try:
+            if item.exists() and not item.is_symlink() and item.stat().st_mode & 0o077:
+                os.chmod(item,0o600)
+        except OSError:
+            pass
+    return path
+
+
 def write_private(path, text):
     """Atomic, owner-only write (0600 file in a 0700 data folder); text is written byte-exact."""
-    from lucytop.lazy.baseline import private
     private_folder(data_dir())  # the store insists on a private folder
     private_folder(path.parent)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")

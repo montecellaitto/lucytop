@@ -55,3 +55,42 @@ def log(exc, where=""):
             out.write(line)
     except Exception:
         pass
+
+
+_GLOSSARY = [None, []]   # (the ui.glossary value last compiled, [(pattern, plain)])
+
+
+def template(text):
+    """words() on a narrative template's own text only: every ${path} stays as written, so a value filled in later
+    (a command, its args, a title) is shown exactly as it will run (fw3b review)."""
+    import re
+    return "".join(part if part.startswith("${") else words(part) for part in re.split(r"(\$\{[^}]*\})", str(text)))
+
+
+def sentence(text):
+    """words(), then the first letter up (a Why line after a swap starts in capitals)."""
+    out = words(text)
+    return out[:1].upper()+out[1:]
+
+
+def words(text):
+    """B45/B65: insider terms in plain words (ui.glossary: [regex, plain] pairs, first to last) for what a card or a
+    list says to the owner; the raw details keep the original words. A bad pattern is skipped, never raised."""
+    import re
+    try:
+        rules = lucy_config.get("ui.glossary") or []
+    except Exception:
+        return str(text)
+    if _GLOSSARY[0] is not rules:
+        compiled = []
+        for rule in rules:
+            try:
+                compiled.append((re.compile(str(rule[0])), str(rule[1])))
+            except (re.error, IndexError, TypeError):
+                continue
+        _GLOSSARY[:] = [rules, compiled]
+    out = str(text)
+    for pattern, plain in _GLOSSARY[1]:
+        out = pattern.sub(plain, out)
+    return re.sub(r"  +", " ", out) if out != text else out
+

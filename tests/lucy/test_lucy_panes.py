@@ -106,20 +106,23 @@ class SessionTests(unittest.TestCase):
         self.assertFalse((self.data/"claude_sessions.json").exists())
 
 
-@pytest.mark.parametrize("cause", ["missing", "signin", "error", "exited"])
-def test_voice_card_instead_of_dead_pane(cause, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("cause, typed", [pytest.param(c, "", id=c) for c in ("missing", "signin", "error", "exited")]
+                         + [pytest.param("signin", "why is my fan loud", id="kept")])   # B41: a typed question is kept
+def test_voice_card_instead_of_dead_pane(cause, typed, tmp_path, monkeypatch, capsys):
     """Beta B22: a voice that is missing, not signed in, failed or closed shows its card (what failed, what to do) and
-    retries on Enter: the pane never dies into tmux's "Pane is dead"; the failed run's last line comes back masked."""
+    retries on Enter: the pane never dies into tmux's "Pane is dead"; the failed run's last line comes back masked.
+    B41: text typed on the card is kept (never both retried and discarded) and goes with the next start."""
     monkeypatch.setenv("HOME", str(tmp_path))
     for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     if cause == "error":
         (tmp_path/".claude.json").write_text('{"oauthAccount": {"x": 1}}')
     monkeypatch.setattr(lucy_config, "claude_cli", lambda: None if cause == "missing" else "/bin/true")
-    monkeypatch.setattr(lucy_panes, "_launch", lambda key, cli: 0 if cause == "exited" else 1)
+    firsts = []
+    monkeypatch.setattr(lucy_panes, "_launch", lambda key, cli, first="": firsts.append(first) or (0 if cause == "exited" else 1))
     monkeypatch.setattr(lucy_panes, "last_line", lambda skip=(): "boom token=" + "s"*30)
-    answers = iter([True, False])   # Enter once (retry), then no terminal
-    monkeypatch.setattr(lucy_panes, "_wait_enter", lambda: next(answers))
+    answers = iter(([typed] if typed else [])+["", None])   # (a question,) Enter on an empty line (retry), then no terminal
+    monkeypatch.setattr(lucy_panes, "_ask", lambda prompt: next(answers))
     marks = []
     monkeypatch.setattr(lucy_panes, "_mark_card", marks.append)   # `?` and handoffs see the card (handoff.type_into)
     assert lucy_panes.launch("C") == {"missing": 127, "exited": 0}.get(cause, 1)
@@ -128,6 +131,9 @@ def test_voice_card_instead_of_dead_pane(cause, tmp_path, monkeypatch, capsys):
     want = lucy_panes.card("C", cause, "boom")
     assert out.count(want[3].strip()[:20]) == 2 and "Pane is dead" not in out
     assert ("boom" in out) == (cause == "error")
+    if cause != "missing":
+        assert firsts == ["", typed]   # the kept question starts the next run, the retry never drops it
+    assert not typed or out.count(typed) >= 1   # said back as kept (wrapped at words, B60)
 
 
 class ArgsTests(unittest.TestCase):

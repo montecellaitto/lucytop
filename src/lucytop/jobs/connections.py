@@ -25,6 +25,8 @@ GROUPS = tuple(CONF["groups"])
 SENSORS = tuple(CONF["sensors"])
 GOOD, IDLE, BAD, QUIET = (set(CONF["states"][k]) for k in ("good","idle","bad","quiet"))
 TAILSCALE_APP = CONF["tailscale_app"]
+OPEN_WIFI = dict(CONF.get("open_wifi") or {"securities": ["none", "open"], "state": "Open network", "detail": "Open Wi-Fi, no password"})
+OPEN_WIFI["securities"] = {str(v).casefold() for v in OPEN_WIFI.get("securities") or ()}
 
 
 def read(*args, timeout=5, env=None):
@@ -64,8 +66,11 @@ def wifi_rows(ports, power, summary):
         return [("Wi-Fi",device,"Disconnected","Radio on, not joined to a network")]
     ssid=data.get("SSID","")
     name="SSID hidden (grant Location Services to show)" if not ssid or "redacted" in ssid else ssid
+    security=data.get("Security","")
     detail=[name,data.get("IPv4",""),"router "+data["Router"] if "Router" in data else "",
-            "security "+data["Security"] if "Security" in data else ""]
+            "security "+security if security else ""]
+    if security and security.strip().casefold() in OPEN_WIFI["securities"]:   # B63: an open network said plainly, first
+        return [("Wi-Fi",device,OPEN_WIFI["state"]," · ".join(filter(None,[OPEN_WIFI["detail"],*detail[:3]])))]
     return [("Wi-Fi",device,"Connected"," · ".join(filter(None,detail)))]
 
 
@@ -1396,7 +1401,7 @@ def view(screen, read_key, return_focus=None, interval=CONF["refresh"]["interval
             else:
                 menu=[]
                 spans=draw_chips(at,height-1,[("A","hide idle" if show_all else "show all","a"),("R","refresh","r"),
-                                 ("Space","resume" if paused else "pause"," "),("E","expand","e"),
+                                 ("Space","resume" if paused else "hold"," "),("E","expand","e"),   # B39: Space holds (one meaning); F12 pauses
                                  ("Enter","details","\r"),("Esc","back","\x1b")],width-1,key_style,palette["gray"],0)
             screen.refresh()
             try:

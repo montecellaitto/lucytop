@@ -30,7 +30,10 @@ class Settings(sources.Base):
         keys = self.rows(data)
         at = keys.index(sel) if sel in keys else -1
         out = [(line, "select" if i == at else "norm") for i, line in enumerate(control.settings_lines(data, w, self.filter, at))]
-        return out+([(f"  / {self.filter}", "dim")] if self.filter else [])
+        legend = str((lucy_config.get("ui.settings.words") or {}).get("legend") or "").format(key=control.run_key())
+        from lucytop.core.text import flow
+        head = [(line, "dim") for line in flow(legend, max(10, w-1), lead=" ")] if legend else []   # B44: what a row says
+        return head+out+([(f"  / {self.filter}", "dim")] if self.filter else [])
 
     def entry(self, key):
         return next((e for e in self.data or () if e["key"] == key), None)

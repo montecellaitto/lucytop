@@ -455,11 +455,12 @@ def bottom_bar(compact):
     if not home.startswith("%"):
         return
     actions = fkey_actions(home,option("B"))
-    buttons = [("quit","Q Quit","Quit","confirm-before -p 'Close LucyTop, Lucy Claude and Lazy Terminal? (y/n)' 'kill-session -t main'")]
+    # B40 (owner ruling): Quit detaches only, behind the same question as Q; nothing is closed, `lucytop` reattaches
+    buttons = [("quit","Q Quit","Quit",shlex.join(["confirm-before","-p",str(lucy_config.get("ui.quit.bar")),"detach-client"]))]
     lucy_long,lucy_short=lucy_config.get("claude.lucy.button")
     for key,label,short,fkey in [("Home","F2 Home","F2 Home","F2"),("T","F3 Connections","F3 Conn","F3"),("C",lucy_long,lucy_short,"F4"),
                                  ("B","F5 Lazy","F5 Lazy","F5"),("Rail","F6 Grid","F6 Grid","F6"),("Logs","F7 Logs","F7 Logs","F7"),
-                                 ("Ctl","F8 Lucy Control","F8 Ctl","F8"),("CC","F9 Luke","F9 Luke","F9"),("help","F1 Help","F1 Help","F1")]:
+                                 ("Ctl","F8 Lucy Control","F8 Control","F8"),("CC","F9 Luke","F9 Luke","F9"),("help","F1 Help","F1 Help","F1")]:
         buttons.append((key,label,short,actions[fkey]))
     import lucytop.core.keys as lucy_keys
     mind=lucy_keys.fkey("mind")   # the Mind window's button (F10 shipped), when it is bound
@@ -485,6 +486,9 @@ def bottom_bar(compact):
     main_call("set-option","-g",lucy_statusline.WIDE_WIDTH_OPTION,"9999")
     if not main_call("show-options","-gqv",lucy_statusline.WORK_WIDTH_OPTION).strip().isdigit():
         main_call("set-option","-g",lucy_statusline.WORK_WIDTH_OPTION,"9999")   # B10: no work words until the status line sets them   # words only once the status line set them (B26)
+    for name in (lucy_statusline.COMPACT_WIDTH_OPTION,lucy_statusline.BARE_WIDTH_OPTION,lucy_statusline.MIN_WIDTH_OPTION):   # B70: unset until the status line sets them
+        if not main_call("show-options","-gqv",name).strip().isdigit():
+            main_call("set-option","-g",name,"9999")
     main_call("set-option","-t","main","status-format[0]",status_format(tiers))
     commands=[shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.DECISIONS+"}",lucy_statusline.click_action()]),
               shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.NOW+"}",mind_action()])]   # plan 44 T5: the voices' focus opens F10
@@ -547,6 +551,10 @@ def status_format(tiers):
     def chosen(pick,i=0):   # the first tier (widest first) whose bar fits beside the status line, else tiny
         return pick("tiny") if i>=len(order) else "#{?"+room(tiers[order[i]][0])+","+pick(order[i])+","+chosen(pick,i+1)+"}"
     def line(t):   # B26: ⚖ n in words beside a long bar when both fit
+        if t=="tiny":   # B70: the narrowest bar never cuts a mark: the whole line, else compact, else bare (no own use), else ⚖ n and ⏸ alone
+            return ("#{?"+room(tiers[t][0])+",#{@lucy_status},#{?"+room(tiers[t][0],lucy_statusline.COMPACT_WIDTH_OPTION)+
+                    ",#{"+lucy_statusline.COMPACT_OPTION+"},#{?"+room(tiers[t][0],lucy_statusline.BARE_WIDTH_OPTION)+
+                    ",#{"+lucy_statusline.BARE_OPTION+"},#{"+lucy_statusline.MIN_OPTION+"}}}}")
         if not t.startswith("long"):
             return "#{@lucy_status}"
         return "#{?"+room(tiers[t][0],lucy_statusline.WIDE_WIDTH_OPTION)+",#{"+lucy_statusline.WIDE_OPTION+"},#{@lucy_status}}"
@@ -1778,7 +1786,7 @@ def monitor(screen, args):
             # this view (M or D) closes it again.
             if embedded and (key in ("q","Q","\x1b",c.KEY_BACKSPACE,"\x7f","\b") or
                              key==("D" if entry=="report" else "M") and (view=="report")==(entry=="report")):
-                return
+                return "quit" if key=="Q" and getattr(args,"home",False) else None   # B40: Q inside Home: back, then the grid's ⚠
             if not args.dashboard_pane and key=="Q":
                 return "quit"
             if key=="D" and getattr(args,"home",False) and view!="report":

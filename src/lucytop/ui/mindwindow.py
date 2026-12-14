@@ -141,6 +141,7 @@ class Feed:
             self.help = not self.help
             return None
         verb = keys.lookup("mind", ch)
+        verb = "back" if verb == "quit" else verb   # q goes back here (B40: only Home's top asks to quit)
         if self.help:
             self.help = False
             if verb == "back":

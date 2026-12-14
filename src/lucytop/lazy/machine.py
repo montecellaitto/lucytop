@@ -149,8 +149,10 @@ def schedule(command=None):
 def build(requested=None):
     target=database().with_name("Machine.md")
     root=target.parent
-    root.mkdir(parents=True,mode=0o700,exist_ok=True)
-    if root.is_symlink() or root.stat().st_uid!=os.getuid() or root.stat().st_mode & 0o077:
+    import lucytop.core.config as lucy_config
+    import lucytop.plane.store as lucy_store
+    lucy_config.private_folder(root)
+    if not lucy_store.private_dir(root):
         raise PermissionError("Expected private Lazy directory")
     from lucytop.lazy.baseline import private
     with private(root/"machine.lock").open("a") as lock:

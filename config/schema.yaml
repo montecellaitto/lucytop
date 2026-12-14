@@ -194,6 +194,10 @@
 "lucytop.yaml:ui.mouse.wheel_lines": {"type": "int", "min": 1, "max": 50, "desc": "Rows one mouse wheel notch scrolls: a Home tile with more rows than it shows, Lucy Control's console, its leaf pane and the Mind window panes", "apply": "live"}
 "lucytop.yaml:ui.mouse.frame_ms": {"type": "int", "min": 0, "max": 100, "desc": "Wheel reports (a trackpad's two-finger scroll) read within this many milliseconds are summed into one move of the view", "apply": "live"}
 "lucytop.yaml:ui.mouse.acceleration.window_ms": {"type": "int", "min": 0, "max": 2000, "desc": "Wheel notches seen within this many milliseconds set how much the wheel speeds up (B8: a fast flick goes further)", "apply": "live"}
+"lucytop.yaml:ui.home.own_seconds": {"type": "int", "min": 2, "max": 600, "desc": "How often Home's header re-reads LucyTop's own CPU and memory (one bounded ps read, in the background)", "apply": "live"}
+"lucytop.yaml:ui.status.own.seconds": {"type": "int", "min": 2, "max": 600, "desc": "How often the status line re-reads LucyTop's own CPU and memory", "apply": "live"}
+"lucytop.yaml:ui.status.own.warn_cpu": {"type": "int", "min": 1, "max": 1600, "desc": "LucyTop's own CPU use (percent of one core, all its processes) above which the status line and Home show it in yellow as high", "apply": "live"}
+"lucytop.yaml:ui.status.own.warn_gb": {"type": "float", "min": 0.1, "max": 256, "desc": "LucyTop's own memory use in GB above which the status line and Home show it in yellow as high", "apply": "live"}
 "lucytop.yaml:ui.home.stale_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "A Home tile whose oldest reading is older than this many seconds dims and its age reads stale", "apply": "live"}
 "lucytop.yaml:ui.busy.notice_ms": {"type": "int", "min": 0, "max": 10000, "desc": "Milliseconds a view waits on background work (the Connections view's refresh) before it shows a spinner, what it waits for and the elapsed time", "apply": "live"}
 "lucytop.yaml:ui.busy.slow_ms": {"type": "int", "min": 500, "max": 120000, "desc": "Milliseconds of waiting after which the busy mark says the work is slow and that Esc leaves", "apply": "live"}

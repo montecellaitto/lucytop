@@ -513,12 +513,12 @@ def test_click_map_is_exactly_what_looks_clickable(size, guide, monkeypatch):
         assert rows[-2][0].strip().startswith(h.specs[0]["title"]) and not [r for r in regions if r[0] == size[0]-2]
     foot = [a for row, c0, c1, a in regions if row == size[0]-1]
     if size == (40, 160):
-        assert foot == ["key:Enter", "key:D", "key:M", "key:I", "key:H", "key:/", "key:?", "key:w", "key:F1"]   # w: ⧉ pop out (B9)
+        assert foot == ["key:Enter", "key:D", "key:M", "key:I", "key:H", "key:/", "key:?", "key:w", "key:F1", "key:q"]   # w: ⧉ pop out (B9); q quit… (B40)
     # and every region does what it looks like: a title zooms its tile, a body selects it, a button presses its key
     # (D the classic dashboard, M the Monitor, I the Inspector, F1 help, the strip's ✕ hides the strip)
     effects = {"key:D": lambda: h.modal.label == "the classic dashboard", "key:M": lambda: h.modal is home.monitor_view,
                "key:I": lambda: h.modal.label == "the Inspector", "key:H": lambda: h.modal.label == "the process tree",
-               "key:F1": lambda: h.help, "key:h": lambda: h.guide is False,
+               "key:F1": lambda: h.help, "key:h": lambda: h.guide is False, "key:q": lambda: (h.confirm is not None, setattr(h, "confirm", None))[0],   # B40: asks ⚠, nothing runs
                "key:w": lambda: h.pending.pop("popout")[0].result(5) and opened.pop()[2] in ("--panel", "--connections", "--system-log"), "key:Enter": lambda: h.zoomed == h.focus}
     for row, c0, c1, action in [r for r in regions if not r[3].startswith(("key:/", "key:?"))]:
         h.modal, h.help, h.zoomed, h.pinned, h.guide, h.last_click = None, False, None, False, guide, (None, 0.0)
@@ -617,8 +617,9 @@ def test_view_marks_the_pane_while_a_modal_runs(monkeypatch):
     monkeypatch.setattr(control, "tmux_call", lambda *a, timeout=0: calls.append(a))
     h = make()
     drive_view(h, ["D", None], view=lambda s, r: home.view(s, r, h))
-    assert ("set-option", "-p", "-t", "%9", "@lucy_modal", "the classic dashboard") in calls
-    assert calls[-1] == ("set-option", "-p", "-t", "%9", "-u", "@lucy_modal")
+    assert ("set-option", "-p", "-t", "%9", "@lucy_modal", "the classic dashboard") in [c[:6] for c in calls]
+    assert calls[-1][:6] == ("set-option", "-p", "-t", "%9", "-u", "@lucy_modal")
+    assert "@lucy_live_title" in calls[0] and calls[-1][-2:] == ("-u", "@lucy_live_title")   # B69: the frame names the view
 
 
 @pytest.mark.parametrize("exc", [LookupError("Lucy Claude     F4 is not open"), LookupError("Luke · plans is not open"),

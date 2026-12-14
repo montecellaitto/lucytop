@@ -113,10 +113,12 @@ def _words(name):
     return lucy_config.get("ui.decisions."+name)
 
 
-def _done_words(a, which="approve_does"):
-    """What approving a does (approve_does) or did (done), in words by kind (ui.decisions; {draft}: a draft's kind)."""
+def _done_words(a, which="approve_does", plain=False):
+    """What approving a does (approve_does) or did (done), in words by kind (ui.decisions; {draft}: a draft's kind);
+    plain: the wording in plain words before {draft} is filled (B45)."""
     does = _words(which)
-    return str(does.get(a.kind) or does.get("other") or "").format(draft=(a.payload or {}).get("kind") or "change")
+    text = str(does.get(a.kind) or does.get("other") or "")
+    return (lucy_plain.words(text) if plain else text).format(draft=(a.payload or {}).get("kind") or "change")
 
 
 def summary(a, now=None):
@@ -136,6 +138,9 @@ def summary(a, now=None):
             pass
     try:
         mapping = lucy_grammar.narratives(f"decision.{a.kind}") or lucy_grammar.narratives("decision")
+        if mapping:   # B45: plain words in the template only, before ${…} is filled: payload values stay verbatim
+            said = [lucy_plain.template(t) for t in lucy_grammar.templates(mapping)]
+            mapping = {**mapping, "say": said} if isinstance(mapping, dict) else said
         what = [st.text for st in lucy_grammar.narrate_records([record], mapping)] if mapping else []
     except Exception:
         what = []
@@ -148,13 +153,14 @@ def summary(a, now=None):
     label = _words("labels")
     risk = _words("risk").get(a.risk, a.risk)
     left = a.expires-now
+    # B45: plain words in the narrative template and Why only; what will run (title, command, args) stays verbatim
     out = [f"# {label['title'].format(id=a.id, kind=a.kind, state=a.state)}", "",
            f"{label['what']} "+(" ".join(what) or record["title"]), "",
-           f"{label['why']} "+(" ".join(str(why).split()) if why else label["no_why"]), "",
+           f"{label['why']} "+(lucy_plain.sentence(" ".join(str(why).split())) if why else label["no_why"]), "",
            f"{label['risk']} {risk}", "",
-           f"{label['approve']} {_done_words(a)}", "",
+           f"{label['approve']} {_done_words(a, plain=True)}", "",
            f"{label['reject']} {_words('reject_does')}", "",
-           label["from"].format(source=a.source, left=control.age_text(left) if left > 0 else label["expired"]), "",
+           label["from"].format(source=lucy_plain.words(a.source), left=control.age_text(left) if left > 0 else label["expired"]), "",
            label["keys"]]
     return "\n".join(out)
 

@@ -1305,6 +1305,7 @@
    "keep",
    "kill",
    "let_go",
+   "quit",
    "restart_service",
    "restore",
    "revert",

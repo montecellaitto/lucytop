@@ -34,8 +34,64 @@ PAUSE_CELLS = 13   # width(" · ⏸ PAUSED") at most: the bar reserves it, so th
 WIDTH_OPTION = "@lucy_status_w"   # its drawn width (+1): the bar picks a tier that leaves room for it (cli.status_format)
 WIDE_OPTION, WIDE_WIDTH_OPTION = "@lucy_status_wide", "@lucy_status_wide_w"   # B26: the same line with ⚖ n in words
 # (ui.status.decisions_words), shown beside the long bar when both fit; its width is "unset" (never chosen) until set
-VOICES = {"C": "Lucy", "CC": "Luke"}   # handoff key -> the voice's name
+COMPACT_OPTION, COMPACT_WIDTH_OPTION = "@lucy_status_compact", "@lucy_status_compact_w"   # B70: the line without the host
+# and with LucyTop's use short, for the narrowest bar when the whole line does not fit beside it (never cut mid-mark)
+BARE_OPTION, BARE_WIDTH_OPTION = "@lucy_status_bare", "@lucy_status_bare_w"   # B70: compact without LucyTop's own use
+MIN_OPTION, MIN_WIDTH_OPTION = "@lucy_status_min", "@lucy_status_min_w"   # B70: ⚖ n and ⏸ alone, the last resort
+VOICES = {"C": "Lucy", "CC": "Luke"}   # handoff key -> the voice's name (their status range is NOW)
 NOW = "now"   # plan 44 T5: the status range over the voices ("Lucy: disk cleanup · Luke: idle"): a click opens the Mind window (F10)
+
+
+def own_usage():
+    """LucyTop's own processes (a command line naming this checkout or lucytop): summed CPU %, resident bytes and the
+    count, from one bounded ps read (collector.call_timeout); {"error": why} when ps fails. Never on a curses thread."""
+    root = str(lucy_config.ROOT)
+    try:
+        out = subprocess.run(["ps", "-Ao", "pid=,pcpu=,rss=,command="], capture_output=True, text=True,
+                             timeout=float(lucy_config.get("collector.call_timeout")), stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"error": str(exc) or type(exc).__name__}
+    cpu = rss = procs = 0
+    for row in out.splitlines():
+        parts = row.split(None, 3)
+        if len(parts) < 4:
+            continue
+        if root in parts[3] or "lucytop" in parts[3].lower():
+            try:
+                cpu, rss, procs = cpu+float(parts[1]), rss+int(parts[2])*1024, procs+1
+            except ValueError:
+                continue
+    return {"cpu": cpu, "rss": rss, "procs": procs}
+
+
+def own_high(own):
+    """B57: True when LucyTop's own use passes ui.status.own.warn_cpu (%) or warn_gb."""
+    words = lucy_config.get("ui.status.own")
+    return bool(own) and "error" not in own and (float(own.get("cpu") or 0) >= float(words["warn_cpu"])
+                                                   or float(own.get("rss") or 0) >= float(words["warn_gb"])*1024**3)
+
+
+def own_text(own, short=False):
+    """B57: LucyTop's own use in words (ui.status.own.text, or .short: {cpu} {mem} {procs}), with the high word past
+    the warn levels; "" when unknown."""
+    if not own or "error" in own:
+        return ""
+    import lucytop.core.text as lucy_text
+    words = lucy_config.get("ui.status.own")
+    text = str(words["short" if short else "text"]).format(cpu=f"{float(own.get('cpu') or 0):.0f}", mem=lucy_text.size_text(own.get("rss") or 0),
+                                     procs=own.get("procs", 0))
+    return text+(str(words["high"]) if own_high(own) else "")
+
+
+_own = [0.0, None]   # (when read, the reading): the status line reads ps at most every ui.status.own.seconds
+
+
+def own_now(now=None):
+    """own_usage(), cached for ui.status.own.seconds, so the status line's bus refreshes never run ps each time."""
+    now = time.monotonic() if now is None else now
+    if _own[1] is None or now-_own[0] >= float(lucy_config.get("ui.status.own.seconds")):
+        _own[:] = [now, own_usage()]
+    return _own[1]
 
 
 def path():
@@ -60,10 +116,11 @@ def words(decisions):
     return re.sub(r"⚖ (\d+)", lambda m: form.format(n=m.group(1), key=key), decisions)
 
 
-def line(db, marks=None, wide=False, focus=None):
+def line(db, marks=None, wide=False, focus=None, compact=False, own=True):
     """The status line's text (tmux markup) from the store; wide: ⚖ n in words (words()) and each voice's focus (plan 44
     T5: the line beside the long bar, shown only when both fit, so a focus never makes the bar drop a button); focus:
-    {voice: what} already read (mind.nows()), else read here."""
+    {voice: what} already read (mind.nows()), else read here; compact (B70): no host, and LucyTop's own use short;
+    own=False: without LucyTop's own use (the bare line, B70)."""
     import lucytop.plane.handoff as lucy_handoff
     import lucytop.plane.store as lucy_store
     paused, decisions = marks or _values(db)
@@ -72,7 +129,7 @@ def line(db, marks=None, wide=False, focus=None):
             decisions = words(decisions)
         except Exception:
             pass
-    parts = [lucy_store.local_host()]
+    parts = [] if compact else [lucy_store.local_host()]
     if decisions:
         parts.append(f"#[range=user|{DECISIONS}]{decisions}#[norange]")
     try:
@@ -102,6 +159,15 @@ def line(db, marks=None, wide=False, focus=None):
             continue
     if voices:
         parts.append(f"#[range=user|{NOW}]"+" · ".join(voices)+"#[norange]")
+    try:   # B57: LucyTop's own use, yellow past the warn levels
+        if not own:
+            raise LookupError("left out")
+        own = own_now()
+        text = own_text(own, short=compact)
+        if text:
+            parts.append(f"#[fg=yellow]{text}#[default]" if own_high(own) else text)
+    except Exception:
+        pass
     if paused:
         parts.append(f"#[range=user|{PAUSE}]{paused}#[norange]")
     return " · ".join(parts)
@@ -193,17 +259,18 @@ def refresh(db=None, changed_only=False, file=None, focus=None) -> None:
     changed_only: skip the tmux call when the values are what this process last set (the collector's tick).
     focus: the voices' mind.now already read (subscribe reads it once for the line and the titles)."""
     try:
+        def read(conn):
+            marks = _values(conn)
+            return (marks, write(conn, marks), line(conn, marks, wide=True, focus=focus), work(conn), line(conn, marks, compact=True),
+                    line(conn, marks, compact=True, own=False))
         if db is None:
             import lucytop.plane.store as lucy_store
             with closing(lucy_store.open_db(file, create=False)) as own:
-                marks = _values(own)
-                text, wide = write(own, marks), line(own, marks, wide=True, focus=focus)
-                busy = work(own)
+                marks, text, wide, busy, compact, bare = read(own)
         else:
-            marks = _values(db)
-            text, wide = write(db, marks), line(db, marks, wide=True, focus=focus)
-            busy = work(db)
-        values = (*marks, text, wide, busy)
+            marks, text, wide, busy, compact, bare = read(db)
+        least = " · ".join(f"#[range=user|{r}]{v}#[norange]" for r, v in ((DECISIONS, marks[1]), (PAUSE, marks[0])) if v)
+        values = (*marks, text, wide, busy, compact, bare, least)
         socket = target_socket()
         if socket is None:
             return None
@@ -214,7 +281,10 @@ def refresh(db=None, changed_only=False, file=None, focus=None) -> None:
                     "set-option", "-g", "@lucy_decisions", values[1], ";", "set-option", "-g", "@lucy_status", text,
                     ";", "set-option", "-g", WIDTH_OPTION, str(width(text)+1-paused_cells),
                     ";", "set-option", "-g", WIDE_OPTION, wide, ";", "set-option", "-g", WIDE_WIDTH_OPTION, str(width(wide)+1-paused_cells),
-                    ";", "set-option", "-g", WORK_OPTION, busy+" · " if busy else "", ";", "set-option", "-g", WORK_WIDTH_OPTION, str(width(busy)+3 if busy else 0)],
+                    ";", "set-option", "-g", WORK_OPTION, busy+" · " if busy else "", ";", "set-option", "-g", WORK_WIDTH_OPTION, str(width(busy)+3 if busy else 0),
+                    ";", "set-option", "-g", COMPACT_OPTION, compact, ";", "set-option", "-g", COMPACT_WIDTH_OPTION, str(width(compact)+1-paused_cells),
+                    ";", "set-option", "-g", BARE_OPTION, bare, ";", "set-option", "-g", BARE_WIDTH_OPTION, str(width(bare)+1-paused_cells),
+                    ";", "set-option", "-g", MIN_OPTION, least, ";", "set-option", "-g", MIN_WIDTH_OPTION, str(width(least)+1-paused_cells)],
                    capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=float(lucy_config.get("ui.marks_timeout")))
         if getattr(got, "returncode", 1) == 0:
             _last[socket] = values

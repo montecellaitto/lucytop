@@ -11,7 +11,7 @@ from typing import Callable
 import lucytop.core.config as lucy_config
 
 # The grammar's verbs and what help says for each. Config may bind keys only to these.
-VERBS = {"open": "open / zoom", "back": "back", "edit": "edit", "set": "set a value", "toggle": "on / off",
+VERBS = {"open": "open / zoom", "back": "back", "quit": "back (at the top of Home: quit, it asks ⚠ and detaches)", "edit": "edit", "set": "set a value", "toggle": "on / off",
          "run": "run / test / load", "stop": "stop / unload", "approve": "approve", "always_allow": "always allow (this kind)",
          "reject": "reject", "diff": "diff", "versions": "versions", "undo": "undo (restore a version)", "find": "find",
          "ask": "ask Lucy", "hold": "hold (freeze refresh)", "window": "open in a new terminal window",
@@ -50,18 +50,19 @@ RESERVED = frozenset({"y", "Y", "n", "N", "Q"})   # never bindable: the ⚠ answ
 # a new terminal window on the owner's desktop. Voices change settings only through setting() (asks) or propose().
 # Self-modification's revert and restore (plan 35 T12) are the owner's alone: never from a voice either.
 # A process signal from the Inspector (t/K, B12) is the owner's too. So is service control (B16): a voice proposes with
-# service_control (a Decision), it never presses O/X/E in a view.
+# service_control (a Decision), it never presses O/X/E in a view. Nor q (quit, B40): on Home it asks to quit LucyTop.
 # Steering a voice's mind (plan 44 T4: focus, keep, let go, confirm, wrong, ignore this kind) and talking back to it
 # (tell) are the owner's acts: a voice never presses them, in any scope.
 VOICE_REFUSED = frozenset({"edit", "set", "window", "revert", "restore", "terminate", "kill", "start_service", "stop_service",
-                           "restart_service", "focus", "keep", "let_go", "confirm", "wrong", "ignore", "tell"})
+                           "restart_service", "quit",   # quit (q, B40): back, and at Home's top the ⚠ quit (owner ruling)
+                           "focus", "keep", "let_go", "confirm", "wrong", "ignore", "tell"})
 # Verbs a voice never sends on an owner-only row (the Self-modification row's o: freeze/unfreeze, plan 35 T12): the
 # console marks @lucy_owner_only while such a row is selected and MCP dashboard_key refuses these (fail closed).
 OWNER_ROW_REFUSED = frozenset({"toggle", "approve", "always_allow", "reject"})   # hotfix: a Decision a voice never decides (actions.LUCY_REFUSED) is an owner-only row
 NAMED = ("Enter", "Esc", "Space", "Tab")
 # The shipped grammar (config/lucytop.yaml ui.keys), used only when ui.keys or one of its scopes is missing or malformed:
 # the views then fail closed to these keys with a notice, never to an empty table or an exception.
-DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit", "=": "set", "o": "toggle", "!": "run",
+DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "quit", "e": "edit", "=": "set", "o": "toggle", "!": "run",
                        "s": "stop", "a": "approve", "A": "always_allow", "x": "reject", "d": "diff", "v": "versions",
                        "u": "undo", "/": "find", "?": "ask", "Space": "hold", "w": "window",
                        "O": "start_service", "X": "stop_service", "E": "restart_service",

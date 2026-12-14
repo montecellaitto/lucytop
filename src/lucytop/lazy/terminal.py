@@ -1169,7 +1169,8 @@ def main():
     import fcntl
     base=Path(tempfile.gettempdir())/f"lucytop-{os.getuid()}"
     base.mkdir(mode=0o700,exist_ok=True)
-    if base.is_symlink() or base.stat().st_uid!=os.getuid() or base.stat().st_mode & 0o077:
+    from lucytop.plane.store import private_dir
+    if not private_dir(base):
         raise RuntimeError("Private LucyTop temporary directory unavailable")
     for old in base.glob("session-*"):
         if old.is_symlink() or not (old/"owner").is_file():

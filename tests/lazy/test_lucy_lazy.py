@@ -416,7 +416,10 @@ else:
                 Path("/tmp/lucy-unsafe-probe").unlink(missing_ok=True)
                 os.write(fd,b"rm unsafe\r")
                 self.assertIn(b"Context kept" if False else b"Nothing ran",until(b"Nothing ran"))
-                time.sleep(.1)
+                for _ in range(100):
+                    if record.exists() and record.read_text():
+                        break
+                    time.sleep(.05)
                 self.assertEqual(record.read_text(),"rm unsafe")
                 os.write(fd,b"\x15")  # Clear the retained line in this PTY.
                 os.write(fd,b"show my system\r")
@@ -445,7 +448,7 @@ else:
                 until(b"conversation cleared")
                 os.write(fd,b"go to Downloads\r\r")
                 until(b"Review")
-                time.sleep(.5)
+                time.sleep(.5)  # the shell settles into review: nothing observable to wait on
                 self.assertTrue((Path(tmp)/"called").exists())
                 self.assertFalse((Path(tmp)/"approved").exists())
                 os.write(fd,b"\r")

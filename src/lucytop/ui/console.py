@@ -120,6 +120,12 @@ def question(text):
     return (text if "?" in text else text+"?")+YES_HINT
 
 
+def quit_confirm():
+    """B40: the ⚠ quit (detach only) as a keys.Confirm (ui/control.quit_confirm)."""
+    import lucytop.ui.control as lucy_control
+    return lucy_control.quit_confirm()
+
+
 class Console:
     """State and keys for the console. tick() and key() never wait on I/O."""
     def __init__(self, pool=None, clock=time.monotonic, tmux=_tmux, sections=None, leaf=None, pane=None):
@@ -386,10 +392,14 @@ class Console:
             self.help = not self.help
             return None
         verb = keys.lookup("control", ch)
+        verb = "back" if verb == "quit" else verb   # q goes back here (B40: only Home's top asks to quit)
         if self.help:
             self.help = False
             if verb == "back":
                 return None
+        if ch == "Q":   # B40: Q quits LucyTop from anywhere, behind the ⚠ (detach only: everything keeps running)
+            self.confirm = quit_confirm()
+            return None
         if verb == "section":
             self.show(int(keys.name(ch)))
         elif ch in (curses.KEY_DOWN, curses.KEY_UP):
