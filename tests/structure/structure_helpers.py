@@ -114,7 +114,9 @@ def security():
                                  "OWNER_KINDS": list(load("lucy_stacks.py").OWNER_KINDS),
                                  "OWNER_FIELDS": list(load("lucy_stacks.py").OWNER_FIELDS),
                                  "CAPS": dict(load("lucy_stacks.py").CAPS),
-                                 "LOCAL_FENCE": load("lucy_stacks.py").LOCAL_FENCE}}
+                                 "LOCAL_FENCE": load("lucy_stacks.py").LOCAL_FENCE,
+                                 "MEMBER": load("lucy_stacks.py").MEMBER.pattern,
+                                 "SETS_DEPTH": [load("lucy_stacks.py").SETS_DEPTH_FLOOR, load("lucy_stacks.py").SETS_DEPTH_CAP]}}
 
 
 def _service_control(svc):

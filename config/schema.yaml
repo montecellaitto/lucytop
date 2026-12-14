@@ -548,6 +548,7 @@
 "lucytop.yaml:stacks.lock_wait": {"type": "float", "min": 0.1, "max": 30, "desc": "Seconds a Stacks write waits for the folder's lock before it is refused (cap 30 in code)", "apply": "live"}
 "lucytop.yaml:stacks.log_like.min_lines": {"type": "int", "min": 1, "max": 10000, "desc": "A page body with at least this many non-blank lines is checked for being a log", "apply": "live"}
 "lucytop.yaml:stacks.log_like.max_share": {"type": "float", "min": 0, "max": 1, "desc": "A page is refused as a log when more than this share of its lines look like machine readings or event lines", "apply": "live"}
+"lucytop.yaml:stacks.sets.max_depth": {"type": "int", "min": 2, "max": 32, "desc": "Levels of set membership followed at most (sets inside sets; floor 2, cap 32 in code); a write that would make a set contain itself is refused", "apply": "live"}
 "lucytop.yaml:stacks.tidy.enabled": {"type": "bool", "desc": "Dreaming tidies the Stacks (indexes, links; merges only as stack_merge Decisions)", "apply": "live"}
 "lucytop.yaml:stacks.tidy.pages_per_dream": {"type": "int", "min": 0, "max": 1000, "desc": "Stacks pages one dream looks at", "apply": "live"}
 "lucytop.yaml:stacks.tidy.merges_per_day": {"type": "int", "min": 0, "max": 100, "desc": "stack_merge proposals at most per day", "apply": "live"}

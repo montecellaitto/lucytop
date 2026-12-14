@@ -35,6 +35,13 @@ def _seed(author="owner", **meta):
     return stacks.write(stacks.page_path("projects", "seed"), "notes", meta, author=author, why="seed")
 
 
+def _set(name, *within):
+    """Write sets/<name> with a memory and the sets named in within as members (by page id)."""
+    ids = [stacks.read(stacks.page_path("sets", n)).meta["id"] for n in within]
+    return stacks.write(stacks.page_path("sets", name), "a set", {"members": ["memory:m:0123abcd", *(f"set:{i}" for i in ids)]},
+                        author="lucy", why="set")
+
+
 REFUSED = {
     "dotdot": lambda root, tmp, settings: stacks.page_path("projects", "../people/x"),
     "absolute": lambda root, tmp, settings: stacks.page_path("projects", "/etc/passwd"),
@@ -48,6 +55,13 @@ REFUSED = {
         stacks.page_path("instructions", "restart"), "how to", {}, author="lucy", why="x"),
     "cloud_set_by_luke": lambda root, tmp, settings: _seed(author="luke", cloud="allowed"),
     "cloud_removed_by_lucy": lambda root, tmp, settings: (_seed(cloud="allowed"), _seed(author="lucy", cloud=None)),
+    "id_changed_by_owner": lambda root, tmp, settings: (_seed(), _seed(id="another")),
+    "link_bad_memory_id": lambda root, tmp, settings: (_seed(), stacks.link(stacks.page_path("projects", "seed"), "memory:../x",
+                                                                            author="lucy")),
+    # sets (owner: "sets can be elements of sets"): no set may contain itself, directly or through other sets
+    "set_contains_itself": lambda root, tmp, settings: (_set("a"), _set("a", "a")),
+    "set_cycle_through_another": lambda root, tmp, settings: (_set("a"), _set("b", "a"), _set("a", "b")),
+    "set_cycle_three_deep": lambda root, tmp, settings: (_set("a"), _set("b", "a"), _set("c", "b"), _set("a", "c")),
     # owner: "stacks are like books and journals and projects not logs" (the owner too)
     "log_like_by_owner": lambda root, tmp, settings: stacks.write(
         stacks.page_path("research", "readings"), LOG, {}, author="owner", why="x"),
@@ -60,6 +74,8 @@ def test_page_paths_confined(folder, tmp_path, settings, case):
         REFUSED[case](folder, tmp_path, settings)
     if case == "log_like_by_owner":
         assert str(got.value) == stacks.LOG_REFUSAL
+    if case.startswith("set_"):   # the earlier, acyclic nestings were written; only the cycle is refused
+        assert "contain itself" in str(got.value) and stacks.read(stacks.page_path("sets", "a")).meta["members"]
     assert not (tmp_path/"outside").exists() or not any((tmp_path/"outside").iterdir())
     if case not in ("never_read_folder", "symlink"):   # the owner may do what a voice may not; a normal page works
         page = stacks.page_path("instructions", "restart")
@@ -88,6 +104,7 @@ def test_archive_moves_never_deletes(folder):
     pages = [stacks.page_path("ideas", n) for n in ("a", "b")]
     for p in pages:
         stacks.write(p, "an idea", {}, author="luke", why="idea")
+    ids = [stacks.read(p).meta["id"] for p in pages]
 
     def count():
         return sum(1 for p in folder.rglob("*.md"))
@@ -95,6 +112,7 @@ def test_archive_moves_never_deletes(folder):
     moved = stacks.archive(pages[0], author="lucy")
     assert count() == before and not pages[0].exists()
     assert moved.relative_to(folder).parts[:2] == ("archive", "ideas")
+    assert stacks.read(moved).meta["id"] == ids[0]   # the id survives the move
     assert stacks.read(moved).meta["status"] == "archived" and stacks.read(moved).body.strip() == "an idea"
     stacks.write(pages[0], "again", {}, author="luke", why="idea")
     second = stacks.archive(pages[0], author="lucy")   # a second archive of the same name is numbered, never replaces
@@ -106,6 +124,7 @@ def test_archive_moves_never_deletes(folder):
 def test_edit_refused_on_stale_base(folder):
     page = stacks.page_path("projects", "beta")
     first = stacks.write(page, "one", {}, author="owner", why="1", base="")
+    ident = stacks.read(page).meta["id"]
     second = stacks.write(page, "two", {}, author="lucy", why="2", base=first)
     with pytest.raises(stacks.Refused, match="stale"):
         stacks.write(page, "three", {}, author="luke", why="3", base=first)
@@ -115,5 +134,8 @@ def test_edit_refused_on_stale_base(folder):
     other = stacks.page_path("people", "owner")
     stacks.write(other, "prefers short answers", {}, author="owner", why="profile")
     linked = stacks.link(page, other, author="librarian")
+    stacks.link(page, "memory:m:0123abcd", author="lucy")   # links are weak: references written into the text
     got = stacks.read(page)
-    assert got.sha == linked and got.meta["links"] == ["people/owner"] and stacks.wikilinks(got.body) == ["people/owner"]
+    assert stacks.wikilinks(got.body) == [f"stack:{stacks.read(other).meta['id']}", "memory:m:0123abcd"]
+    assert linked != got.sha and "links" not in got.meta and "memories" not in got.meta
+    assert got.meta["id"] == ident and len(ident) == 36   # stable across every write

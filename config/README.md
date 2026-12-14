@@ -138,7 +138,7 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
 - `stacks.folder` "" (empty: `<data folder>/stacks`): an absolute folder of yours instead, e.g. `~/Documents/Stacks`.
   Never a never-read place, HOME or above. A non-empty folder or git repo is adopted only with `.lucytop-stacks` in it.
   Changing it later points at the new folder and leaves the old one untouched.
-- `stacks.kinds` [references, projects, people, ideas, remember, instructions, research, media, books, journals]: one folder each; journals are the voices' dated reflections (the no-logs rule applies to them too)
+- `stacks.kinds` [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets]: one folder each; journals are the voices' dated reflections (the no-logs rule applies to them too)
   (`archive` is reserved).
 - `stacks.cloud_kinds`: every kind except `people`. A page of another kind never reaches a cloud model (a CLI provider,
   or an http base off loopback); its text carries `LOCAL_FENCE`, which the gateway refuses on a non-loopback route.
@@ -150,6 +150,13 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
   a body of at least `min_lines` non-blank lines is refused when more than `max_share` of them look like machine
   history (a timestamp first, a JSON object, key=value pairs, a `label · value` reading row). This holds for every
   author, the owner too. Machine history stays in the store.
+- Page ids and links: every page carries a stable `id` (a uuid set at creation; no write may change or remove it, and a
+  rename or archive keeps it). Links are weak (owner: "just references written into the memory or stack"): a page
+  names a memory or another page as `[[memory:<id>]]` or `[[stack:<page id>]]` in its text, and `link(a, b)` only
+  appends such a reference.
+- Sets (owner: "or groups of them, sets can be elements of sets"): a page with `members: [memory:<id>, stack:<page id>,
+  set:<page id>]` (the `sets` kind holds them). A write that would make a set contain itself, directly or through other
+  sets, is refused. `stacks.sets.max_depth` 8: levels followed at most (floor 2, cap 32 in code; traversal stops there).
 - `stacks.tidy.*`: dreaming's tidy steps: `enabled` true, `pages_per_dream` 20, `merges_per_day` 3 (merges are
   `stack_merge` Decisions), `similar` 0.92 (duplicate cosine, fast space), `index_pages` true.
 - `stacks.context.k` 3, `max_bytes` 4096: relevant pages per Lucy/Luke turn, fenced as data.

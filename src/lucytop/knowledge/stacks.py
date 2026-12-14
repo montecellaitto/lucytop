@@ -25,6 +25,7 @@ import re
 import stat
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from types import MappingProxyType
@@ -43,13 +44,16 @@ OWNER_FIELDS = ("cloud",)         # front-matter fields only an owner write may 
 CLOUD_ALLOWED = "allowed"         # cloud: allowed, the per-page opt-in (owner ruling Dec 14)
 # Hard caps: config may lower these, never exceed them.
 CAPS = MappingProxyType({"max_page_kb": 512, "writes_per_hour": 120, "git_timeout": 60, "lock_wait": 30})
-FIELDS = ("title", "kind", "tags", "links", "people", "project", "created", "updated", "confidence", "status", "cloud")
+FIELDS = ("id", "title", "kind", "tags", "links", "people", "project", "created", "updated", "confidence", "status", "cloud", "members")
 STATUSES = ("active", "done", "archived")
 ARCHIVE = "archive"
 MARKER = ".lucytop-stacks"        # a folder carrying it is LucyTop's Stacks (adoption, open ruling 7)
 LOCAL_FENCE = "⟦lucytop:local-only⟧"   # ⟦lucytop:local-only⟧: never sent to a cloud model (T3's gateway)
 _KIND = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 _PART = 120                        # characters of one slug part
+MEMBER = re.compile(r"(memory|stack|set):([A-Za-z0-9][\w:.-]{0,79})")   # a set's member: a memory, a page or a set, by id
+SETS_DEPTH_FLOOR = 2              # stacks.sets.max_depth never below this (owner: "sets can be elements of sets")
+SETS_DEPTH_CAP = 32               # nor above this
 _LINK = re.compile(r"\[\[([^\[\]\n|]{1,300})(?:\|[^\[\]\n]*)?\]\]")
 
 
@@ -293,6 +297,11 @@ def _check_meta(meta):
     unknown = [k for k in meta if k not in FIELDS]
     if unknown:
         raise Refused(f"unknown front-matter fields: {', '.join(map(str, unknown))} (fields: {', '.join(FIELDS)})")
+    if "id" in meta and not isinstance(meta["id"], str):
+        raise Refused("id must be text")
+    if meta.get("members") is not None and not (isinstance(meta["members"], list) and
+                                                all(isinstance(v, str) and MEMBER.fullmatch(v) for v in meta["members"])):
+        raise Refused("members must be a list of memory:<id>, stack:<page id> or set:<page id>")
     for key in ("tags", "links", "people"):
         if key in meta and meta[key] is not None and not (isinstance(meta[key], list) and all(isinstance(v, str) for v in meta[key])):
             raise Refused(f"{key} must be a list of text")
@@ -433,9 +442,60 @@ def commit(root, paths, *, author, message):
     return lucy_stackgit.commit(root, paths, author=author, message=message)
 
 
+def sets_depth():
+    """How deep set membership is followed: stacks.sets.max_depth within [SETS_DEPTH_FLOOR, SETS_DEPTH_CAP]."""
+    return max(SETS_DEPTH_FLOOR, min(int(lucy_config.number("stacks.sets.max_depth", 8)), SETS_DEPTH_CAP))
+
+
+def _set_members(root):
+    """{page id: [set ids it lists as members]} over every page carrying members (archive included; .git and other
+    dot folders skipped, symlinks never followed)."""
+    out = {}
+    for top, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for name in files:
+            if not name.endswith(".md") or name.startswith("."):
+                continue
+            try:
+                data = _read_bytes(Path(top)/name)
+                meta = parse(data.decode("utf-8", errors="replace"))[0] if data else {}
+            except Refused:
+                continue
+            if isinstance(meta.get("id"), str) and isinstance(meta.get("members"), list):
+                out[meta["id"]] = [m[4:] for m in meta["members"] if isinstance(m, str) and m.startswith("set:")]
+    return out
+
+
+def _no_cycle(root, ident, members):
+    """Refuse members that would put this set inside itself, directly or through other sets (followed by page id,
+    sets_depth() levels at most: traversal stops there)."""
+    sets = [m[4:] for m in members if isinstance(m, str) and m.startswith("set:")]
+    if not sets:
+        return
+    if ident in sets:
+        raise Refused("a set cannot contain itself")
+    graph, depth = _set_members(root), sets_depth()
+    graph[ident] = sets
+    frontier, seen = list(sets), set()
+    for _ in range(depth):
+        nxt = []
+        for node in frontier:
+            if node in seen:
+                continue
+            seen.add(node)
+            for child in graph.get(node, []):
+                if child == ident:
+                    raise Refused(f"this set would contain itself through set {node} (sets cannot form a cycle)")
+                nxt.append(child)
+        frontier = nxt
+        if not frontier:
+            return
+
+
 def write(path, body, meta, *, author, base=None, why):
     """Write a page and return its new sha. meta holds the front-matter fields to set (FIELDS; the page's other
-    fields are kept, a field given as None is removed); kind, created and updated {by, at} are set here. Masked
+    fields are kept, a field given as None is removed); kind, created and updated {by, at} are set here, and id (a uuid
+    at creation, then never changed: a write that changes or removes it is refused, whoever writes). Masked
     (body, front matter, the commit message) before the disk, capped (page_cap), refused when base is given and
     is not the page's current sha (stale; "" or None-for-missing: base "" means the page must not exist yet), and
     refused for the owner-only kinds and fields unless author is the owner. Commits through commit()."""
@@ -459,12 +519,17 @@ def write(path, body, meta, *, author, base=None, why):
             raise Refused(f"stale: {'/'.join(parts)} changed since it was read (base {str(base)[:12]}, now {current[:12] or 'missing'})")
         old = parse(old_bytes.decode("utf-8", errors="replace"))[0] if old_bytes is not None else {}
         _owner_only(kind, old, meta, author)
+        if "id" in meta and meta["id"] != old.get("id"):
+            raise Refused("a page's id never changes (set at creation, kept on every write, rename and archive)")
         new = dict(old)
         for k, v in meta.items():
             if v is None:
                 new.pop(k, None)
             else:
                 new[k] = v
+        if not isinstance(new.get("id"), str) or not new["id"]:
+            new["id"] = str(uuid.uuid4())   # at creation (or a page written by hand without one): stable from now on
+        _no_cycle(root, new["id"], new.get("members") or [])
         stamp = {"by": author, "at": _now()}
         new["kind"] = kind
         new.setdefault("title", parts[-1][:-3])
@@ -510,18 +575,27 @@ def archive(path, *, author, why=None):
         return root.joinpath(*dest)
 
 
+def reference(target):
+    """The weak reference text for a link target (owner: "links are weak ... just references written into the memory or
+    stack"): "memory:<id>" stays as it is; a page becomes "stack:<its page id>". Refused: a malformed memory id, a
+    missing page, or a page without an id yet (a hand-written page gets one at its next write)."""
+    if isinstance(target, str) and target.startswith("memory:"):
+        if not MEMBER.fullmatch(target):
+            raise Refused(f"{target!r}: not a memory id")
+        return target
+    ident = read(target).meta.get("id")
+    if not isinstance(ident, str) or not MEMBER.fullmatch("stack:"+ident):
+        raise Refused(f"{ref(target)} has no page id yet: write it once to give it one")
+    return "stack:"+ident
+
+
 def link(a, b, *, author, why=None):
-    """Link page a to page b: b's reference goes into a's front-matter links and, when a's body does not name it yet,
-    a [[b]] line is appended. Both pages must exist; a write of a by author (all of write()'s rules). Returns a's sha."""
+    """Link page a to b, a page or a memory ("memory:<id>"): the weak reference [[memory:<id>]] or [[stack:<page id>]]
+    is appended to a's body unless it is there already. Nothing else changes; T4 reads references from the text. A
+    write of a by author (all of write()'s rules). Returns a's sha."""
     page = read(a)
-    target = ref(b)
-    read(b)   # b must exist (and be confined)
-    links = [x for x in (page.meta.get("links") or []) if isinstance(x, str)]
-    body = page.body
-    if target in links and target in wikilinks(body):
+    name = reference(b)
+    if name in wikilinks(page.body):
         return page.sha
-    if target not in links:
-        links.append(target)
-    if target not in wikilinks(body):
-        body = body.rstrip("\n")+("\n\n" if body.strip() else "")+f"[[{target}]]\n"
-    return write(a, body, {"links": links}, author=author, base=page.sha, why=why or f"link {ref(a)} → {target}")
+    body = page.body.rstrip("\n")+("\n\n" if page.body.strip() else "")+f"[[{name}]]\n"
+    return write(a, body, {}, author=author, base=page.sha, why=why or f"link {ref(a)} → {name}")
