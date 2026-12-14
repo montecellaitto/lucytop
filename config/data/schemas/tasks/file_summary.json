@@ -1,0 +1,49 @@
+{
+ "type": "object",
+ "required": [
+  "summaries"
+ ],
+ "properties": {
+  "summaries": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "path",
+     "what",
+     "purpose",
+     "key_points",
+     "related_paths"
+    ],
+    "properties": {
+     "path": {
+      "type": "string",
+      "maxLength": 1024
+     },
+     "what": {
+      "type": "string",
+      "maxLength": 300
+     },
+     "purpose": {
+      "type": "string",
+      "maxLength": 300
+     },
+     "key_points": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "maxLength": 200
+      }
+     },
+     "related_paths": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "maxLength": 1024
+      }
+     }
+    }
+   }
+  }
+ }
+}

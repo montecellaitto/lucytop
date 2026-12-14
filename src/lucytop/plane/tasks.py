@@ -31,6 +31,7 @@ STATES = ("queued", "running", "waiting", "done", "failed", "cancelled", "skippe
 OPEN = ("queued", "running", "waiting")
 TRIGGERS = ("event", "demand", "after", "every")
 DESTINATIONS = ("result", "draft")
+PRIORITIES = ("high", "normal", "low")   # who goes first among waiting runs (after a demand run); default normal
 SCHEMAS = lucy_config.ROOT/"config"/"data"/"schemas"/"tasks"
 FILE = "config/data/tasks.yaml"
 ANSWERS = {"rejected": "not approved", "expired": "not approved in time", "stale": "not approved (changed since asked)"}
@@ -107,6 +108,8 @@ def _check(name, d, names):
     elif d["destination"] == "draft" and not (isinstance(d.get("draft"), dict) and d["draft"].get("kind") and
                                                isinstance(d["draft"].get("target"), str)):
         why.append("destination draft needs draft: {kind, target}")
+    if d.get("priority", "normal") not in PRIORITIES:
+        why.append(f"priority must be one of {', '.join(PRIORITIES)}")
     budget = d.get("budget") or {}
     if not all(isinstance(budget.get(k), int) and budget[k] >= 0 for k in ("calls_per_day", "in_bytes_per_day")):
         why.append("budget needs calls_per_day and in_bytes_per_day")
@@ -349,8 +352,12 @@ class Runner:
 
     def _start_next(self, db, defs, now):
         most = max(1, int(lucy_config.get("tasks.concurrency")))
-        for row in db.execute("SELECT * FROM tasks WHERE state='queued' ORDER BY "
-                              "(json_extract(input,'$.trigger')='demand') DESC, created, rowid").fetchall():
+        rank = {name: PRIORITIES.index(d.get("priority", "normal")) for name, d in defs.items()}
+        waiting = db.execute("SELECT * FROM tasks WHERE state='queued' ORDER BY "
+                             "(json_extract(input,'$.trigger')='demand') DESC, created, rowid").fetchall()
+        # demand first, then by priority (a low task never makes a high one wait), then oldest first (the sort is stable)
+        waiting.sort(key=lambda x: (json.loads(x["input"]).get("trigger") != "demand", rank.get(x["name"], 1)))
+        for row in waiting:
             if len(self.inflight) >= most:
                 return
             r, d = _run(row), defs.get(row["name"])

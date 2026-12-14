@@ -397,3 +397,26 @@ def test_retention_and_eviction_keep_newest_result(db, settings):
     assert got["task_results"] == 2 and got["tasks"] == 1
     assert sorted(r[0] for r in db.execute("SELECT run FROM task_results")) == ["a:2", "b:0"]
     assert [r[0] for r in db.execute("SELECT id FROM tasks")] == ["y"]
+
+
+def test_log_summary_not_starved_by_file_summaries(setup, db):
+    """Priority (plan 29 Task 6): a low task queued first never makes a high one wait; demand still goes first."""
+    r, gw = setup({"file_summary": base(trigger={"event": "knowledge.summary_wanted"}, priority="low"),
+                   "log_summary": base(priority="high"), "d": base(trigger={"demand": "d"}, priority="low")},
+                  [None, None, None])
+    lucy_store.publish(db, "knowledge.summary_wanted", "librarian", {"path": "/x", "text": "t"})
+    lucy_store.publish(db, "logs.batch", "control", {"lines": []})
+    step(r, db)
+    assert [c["run"].split(":")[0] for c in gw.calls] == ["log_summary"]   # the older, low run waits its turn
+    done = tasks.runs(db, "log_summary")[0]["id"]
+    db.execute("UPDATE tasks SET state='done' WHERE id=?", (done,))
+    r.inflight.clear()
+    tasks.queue(db, "log_summary", "event:logs.batch")
+    tasks.queue(db, "d", "demand")
+    step(r, db)
+    assert [c["run"].split(":")[0] for c in gw.calls] == ["log_summary", "d"]
+
+
+def test_unknown_priority_reported(setup, db):
+    setup({"a": base(priority="urgent"), "b": base(priority="low")})
+    assert sorted(tasks.definitions()) == ["b"] and "priority" in tasks.problems()["a"][0]

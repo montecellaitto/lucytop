@@ -29,6 +29,9 @@ recipes:
   log_summary:
     budget_bytes: 8192        # max_in 65536, a log batch ~52 KB
     sources: []
+  memory_text:
+    budget_bytes: 8192        # max_in 131072, a batch of knowledge.summary_batch file events ~33 KB plus the prompt
+    sources: []
   optimize:
     budget_bytes: 1048576     # max_in 4194304, SAGE ~2.14 MB plus the owner's SAGE skill file
     sources: []

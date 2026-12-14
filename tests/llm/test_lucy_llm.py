@@ -457,3 +457,14 @@ def test_whole_file_save_refuses_locked_profile_fields():
         assert old in base
         with pytest.raises(ValueError, match="locked"):
             lucy_settings.check_file("lucytop.yaml", base.replace(old, new, 1))
+
+
+def test_memory_text_needs_notools(settings, fake_cli, monkeypatch):
+    """plan 29 Task 6: the memory_text profile (file summaries, memory write-ups) never runs where the model has tools."""
+    assert lucy_llm.profile("memory_text")["needs"] == ["notools"]
+    settings(**{"llm.profiles.memory_text.fallbacks": []})   # the local fallback (ollama) needs a server; the rule is claude's
+    assert lucy_llm.check("memory_text") == []
+    monkeypatch.setattr(lucy_llm.ClaudeCLI, "caps", lucy_llm.ClaudeCLI.caps-{"notools"})
+    assert lucy_llm.check("memory_text") == ["claude lacks notools (needed by memory_text)"]
+    r = lucy_llm.call("memory_text", "p", "{}", source="task")
+    assert r.outcome == "unavailable" and "claude lacks notools" in r.error
