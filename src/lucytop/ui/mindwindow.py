@@ -2089,8 +2089,9 @@ class MindWindow(Feed):
         self.voices = tuple(lucy_mind.VOICES)
         self.feeds = {"attention": AttentionFeed(self.tmux, self.pane, voice),
                       "thinking": ThoughtsFeed(self.tmux, self.pane), "happening": BusFeed(self.tmux, self.pane)}
-        self.graph = None          # T7's seam: the feed that takes the attention region on m (today the Mind graph)
-        self.left = "card"         # what the attention region shows: card (attention) or graph
+        self.graph = None          # the Mind pane's feed (i every machine fact, f's ego graph): left "mind"
+        self.atlas = None          # plan 44 T7: the attention graph (ui/mindgraph.GraphFeed), m: left "graph"
+        self.left = "card"         # what the attention region shows: card (attention), graph (the atlas) or mind
         self.focus = "attention"   # the focused pane (keys go to it; its border takes the voice's colour)
         self.zoom = False          # z: the focused pane alone
         self.hidden = set()        # c: panes closed in this view (Esc brings them back)
@@ -2128,6 +2129,8 @@ class MindWindow(Feed):
             a = self.feeds["attention"]
             if a.voice != voice:
                 a.voice, a.offset, a.sel, a.detail = voice, 0, None, None
+            if self.atlas is not None:
+                self.atlas.set_voice(voice)
             self.tell.target = voice
 
     def next_voice(self):
@@ -2139,15 +2142,19 @@ class MindWindow(Feed):
         self.raw = False
         for f in self.feeds.values():
             f.set_detail(self.level)
+        if self.__dict__.get("atlas") is not None:
+            self.atlas.set_detail(self.level)
 
     def pane_feed(self, name):
         """The Feed filling a named region (T3, T7 fill them)."""
-        if name == "attention" and self.left == "graph" and self.graph is not None:
+        if name == "attention" and self.left == "graph" and self.atlas is not None:
+            return self.atlas
+        if name == "attention" and self.left == "mind" and self.graph is not None:
             return self.graph
         return self.feeds[name]
 
     def closeables(self):
-        return [*self.feeds.values(), *([self.graph] if self.graph is not None else [])]
+        return [*self.feeds.values(), *[f for f in (self.graph, self.atlas) if f is not None]]
 
     # ---- data (subscriber thread)
     def load(self):
@@ -2181,11 +2188,12 @@ class MindWindow(Feed):
                     feed.event(e)
                 except Exception as exc:
                     feed.fail(exc)
-        if self.left == "graph" and self.graph is not None and any(fnmatch.fnmatchcase(topic, p) for p in self.graph.patterns):
+        shown = self.pane_feed("attention")
+        if shown in (self.graph, self.atlas) and shown is not None and any(fnmatch.fnmatchcase(topic, p) for p in shown.patterns):
             try:
-                self.graph.event(e)
+                shown.event(e)
             except Exception as exc:
-                self.graph.fail(exc)
+                shown.fail(exc)
         if topic in PRESENCE:
             self.presence_event(e)
         if topic in ("llm.offline", "llm.online", "llm.call"):   # B48: any call's outcome can change offline.state()
@@ -2312,8 +2320,8 @@ class MindWindow(Feed):
             what = (got or {}).get("item") or {}
             name = what.get("label") or what.get("text")
             self.tell.open(_say(self.tell.words().get("about"), item=_masked(name)) if name else "")
-        elif verb == "focus" and (self.focus == "attention" and self.left == "graph" or self.selection() is None and self.focus == "attention"):
-            self.show_graph(ch)   # the graph's own focus (T7's seam), or nothing selected: focus the graph on a thing
+        elif verb == "focus" and self.focus == "attention" and (self.left == "mind" or self.left == "card" and self.selection() is None):
+            self.show_graph(ch)   # the Mind pane's own focus, or nothing selected on the card: focus its graph on a thing
         elif verb in STEERS:
             self.steer(verb)
         elif verb == "zoom":
@@ -2337,6 +2345,8 @@ class MindWindow(Feed):
         """The focused pane's selected line as {section, item}: Attention's item (section focus, in_mind, ideas, ...),
         else {section: thinking | happening, item: {text: the sentence}}; None when nothing (or a title) is selected."""
         feed = self.pane_feed(self.focus)
+        if feed is self.atlas and feed is not None:   # T7: the attention graph's selected node
+            return feed.selected()
         if not isinstance(feed, Picks) or feed.sel is None:
             return None
         if isinstance(feed, AttentionFeed):
@@ -2498,18 +2508,30 @@ class MindWindow(Feed):
         self.pool.submit(read)
 
     def show_graph(self, ch):
-        """m / i / f in the attention region: the graph takes it (T7's seam), read on its pool; m or i again: the card."""
+        """m in the attention region: the attention graph (T7) or, again, the card; i / f: the Mind pane (every machine
+        fact, f's ego graph), read on its pool; i again: the card."""
         verb = keys.lookup("mind", ch)
+        if verb == "graph":
+            if self.atlas is None:
+                import lucytop.ui.mindgraph as lucy_mindgraph
+                self.atlas = lucy_mindgraph.GraphFeed(self.tmux, self.pane, self.voice)
+                self.atlas.in_window, self.atlas.closable = True, False
+                self.atlas.set_detail(self.level)
+            self.left = "card" if self.left == "graph" else "graph"
+            if self.left == "graph":
+                self.atlas.set_voice(self.voice)
+                self.atlas.event({})
+            return
         fresh = self.graph is None
         if fresh:
             self.graph = MindFeed(self.tmux, self.pane, draw=True)
             self.graph.closable = False
-        was, self.left = self.left, "graph"
+        was, self.left = self.left, "mind"
         if verb == "focus":
             if fresh:
                 self.graph.pool.submit(self.graph._reload)
             self.graph.key(ch)
-        elif was == "graph" and self.graph.view == verb:
+        elif was == "mind" and self.graph.view == verb:
             self.left = "card"
         elif self.graph.view != verb:
             self.graph.show_view(verb)
@@ -2520,7 +2542,7 @@ class MindWindow(Feed):
         """Esc: the focused pane's own back first (a detail, a selection, the graph's view), then a zoom, then closed
         panes, then the card; else it leaves the Mind window."""
         feed = self.pane_feed(self.focus)
-        if isinstance(feed, Picks) and (feed.detail is not None or feed.sel is not None):   # a card, then a selection
+        if (isinstance(feed, Picks) or feed is self.atlas) and (feed.detail is not None or feed.sel is not None):   # a card, then a selection
             feed.back()
         elif feed is self.graph and self.graph.view != "sets":
             self.graph.show_view(self.graph.view)
@@ -2528,7 +2550,7 @@ class MindWindow(Feed):
             self.zoom = False
         elif self.hidden:
             self.hidden.clear()
-        elif feed is self.graph:
+        elif feed is self.graph or feed is self.atlas:
             self.left = "card"
         else:
             for f in self.closeables():
@@ -2558,6 +2580,13 @@ class MindWindow(Feed):
             self.tell.open()
         elif kind == "legend":
             pass
+        elif kind == "graph" and self.atlas is not None:   # T7: a node selects (twice: its card), an edge says its statement
+            self.focus = "attention"
+            now = time.monotonic()
+            last, when = self.last_click
+            double = last == action and now-when <= float(lucy_config.get("ui.mouse.double_click_ms"))/1000
+            self.last_click = (None, 0.0) if double else (action, now)
+            self.atlas.click(arg, double)
         elif kind == "pane":
             name, _, row = arg.partition(":row:")
             self.focus = name if name in PANES and name not in self.hidden else self.focus
@@ -2729,6 +2758,8 @@ class MindWindow(Feed):
                     finally:
                         feed.pending = False
                 feed.pool.submit(job)
+        if hasattr(feed, "graph_regions"):   # T7: the graph draws for the body's rows
+            feed.body_rows = body
         lines = self.body(name, feed, cols, body)
         for i, (text, style) in enumerate(lines):
             if isinstance(style, list):   # coloured pieces in order (a chat line: time, speaker, mark, sentence)
@@ -2740,6 +2771,8 @@ class MindWindow(Feed):
         if feed.rows is True and feed.error is None:   # every listed line is selectable (B49); a card's lines are not
             start = feed.start
             regions += [(py+1+i, px, px+cols, f"pane:{name}:row:{start+i}") for i in range(len(lines)) if start+i < feed.selectable()]
+        if hasattr(feed, "graph_regions"):   # T7: every node and edge the graph placed
+            regions += feed.graph_regions(py+1, px)
         feed.body_rows = body
 
     def body(self, name, feed, cols, rows):

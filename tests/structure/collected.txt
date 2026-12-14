@@ -1888,6 +1888,11 @@ test_mind::test_tick_rate_capped
 test_mind::test_tick_under_50ms_at_10k_nodes
 test_mind::test_used_jump_becomes_similar_edge
 test_mind::test_working_set_per_voice_differs
+test_mindgraph::test_draw_is_bounded_at_graph_nodes[past]
+test_mindgraph::test_draw_is_bounded_at_graph_nodes[within]
+test_mindgraph::test_every_node_and_edge_is_a_click_region[40-120]
+test_mindgraph::test_every_node_and_edge_is_a_click_region[40-80]
+test_mindgraph::test_every_node_and_edge_is_a_click_region[55-200]
 test_mindwindow::test_bus_default_filter_and_errors
 test_mindwindow::test_bus_feed_enter_shows_json
 test_mindwindow::test_bus_feed_live_filter_and_mask

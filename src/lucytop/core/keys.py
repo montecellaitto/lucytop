@@ -23,7 +23,7 @@ VERBS = {"open": "open / zoom", "back": "back", "edit": "edit", "set": "set a va
          "terminate": "stop a process (SIGTERM, Inspector)", "kill": "kill a process (SIGKILL, Inspector)",
          "start_service": "start the selected service", "stop_service": "stop the selected service",
          "restart_service": "restart the selected service",
-         "graph": "the Mind graph (again: the working sets)", "all": "every event (again: the default filter)",
+         "graph": "the attention graph (again: the card)", "all": "every event (again: the default filter)",
          "facts": "every machine fact (again: the working sets)", "raw": "raw view (again: the chat)",
          "guide": "first steps: show / hide the strip", "next_pane": "next pane (the Mind window)",
          "top": "top (first row, oldest line)",

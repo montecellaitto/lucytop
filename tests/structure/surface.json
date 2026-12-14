@@ -2742,5 +2742,16 @@
   "wanted",
   "watch",
   "words"
+ ],
+ "lucy_mindgraph.py": [
+  "Drawing",
+  "GraphFeed",
+  "as_list",
+  "build",
+  "draw",
+  "edge_words",
+  "rings",
+  "setting",
+  "too_big"
  ]
 }

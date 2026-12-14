@@ -104,6 +104,7 @@ lucy_home.py: src/lucytop/ui/home.py          # new in plan 36 Task 2: the Home 
 lucy_console.py: src/lucytop/ui/console.py    # new in plan 36 Task 3: the Lucy Control console (sections 0-8)
 lucy_leafpane.py: src/lucytop/ui/leafpane.py  # new in plan 36 Task 8: Lucy Control's leaf pane (follow, edit, w)
 lucy_mindwindow.py: src/lucytop/ui/mindwindow.py  # new in Track K: the Mind window (live mind, thoughts and bus feeds)
+lucy_mindgraph.py: src/lucytop/ui/mindgraph.py    # new in plan 44 T7: the attention graph (the Mind window's left pane, m)
 lucy_column.py: src/lucytop/ui/column.py      # new in plan 36 Task 7: the AI column (Lucy/Luke swapped by F4/F9)
 lucy_busy.py: src/lucytop/ui/busy.py          # new in beta B6: the shared busy mark (spinner, what a view waits on, elapsed)
 lucy_scroll.py: src/lucytop/ui/scroll.py      # new in beta B8: fast navigation (wheel acceleration, a page)

@@ -1,0 +1,78 @@
+"""Plan 44 T7: the attention graph (ui/mindgraph.py) in the Mind window's left pane: every node and edge is a click
+region, and the drawing is bounded at mind.graph_nodes (the list past mind.graph_max_draw)."""
+import pytest
+
+import lucytop.core.config as lucy_config
+import lucytop.knowledge.mind as lucy_mind
+import lucytop.plane.store as store
+import lucytop.ui.mindgraph as mg
+import lucytop.ui.mindwindow as mw
+
+
+def small_mind(n=5):
+    """lucy holds n things, her focus (mind.now) the first: a chain of facts and one similarity back to the first."""
+    state = store.open_db()
+    m = lucy_mind.Mind(state=state)
+    ids = [f"entity:t{i}" for i in range(n)]
+    for i, x in enumerate(ids):
+        m.node(x, "entity", f"thing {i}")
+    for a, b in zip(ids, ids[1:]):
+        m.edge(a, b, "part_of", "collector")
+    m.edge(ids[-1], ids[0], "similar", "librarian", weight=0.9)
+    m.inject("lucy", ids)
+    m.db.commit()
+    m.set_now("lucy", "thing 0", ids[0], "owner")
+    m.close()
+    state.close()
+    return ids
+
+
+@pytest.mark.parametrize("h, w", [(55, 200), (40, 120), (40, 80)])
+def test_every_node_and_edge_is_a_click_region(h, w):
+    """m shows the graph (built on its pool): the focus and each thing in mind is a node region, each statement an edge
+    region; a click on a node selects it (the window's selection, what f + - ? act on), on an edge says its statement."""
+    small_mind()
+    win = mw.make(mw.LAYOUT, tmux=lambda *a: "", pane="")
+    try:
+        win.presence_reads = False
+        win.load()
+        win.legend = False
+        win.key("m")
+        for f in (win, *win.closeables()):
+            f.pool.submit(lambda: None).result()
+        win.render(h, w)
+        data = win.atlas.data
+        got = {a for _, _, _, a in win.click_map() if a.startswith("graph:")}
+        assert got == {f"graph:node:{i}" for i in range(-1, len(data["nodes"]))} | {f"graph:edge:{j}" for j in range(len(data["edges"]))}
+        assert len(data["edges"]) >= 4 and win.atlas.drawing.drawn
+        node = next(r for r in win.click_map() if r[3] == "graph:node:0")
+        win.key(("click", 0, node[1], node[0]))
+        assert win.selection()["item"]["id"] == data["nodes"][0]["id"]
+        edge = next(r for r in win.click_map() if r[3] == "graph:edge:0")
+        win.key(("click", 0, edge[1], edge[0]))
+        assert win.atlas.message[0] == mg.edge_words(data, 0)
+        win.key("m")
+        assert win.pane_feed("attention") is win.feeds["attention"]   # m again: the card
+    finally:
+        win.close()
+
+
+@pytest.mark.parametrize("n", ["within", "past"])
+def test_draw_is_bounded_at_graph_nodes(n, monkeypatch):
+    """However much is in mind, build keeps mind.graph_nodes things (the focus with them) and a draw places at most that
+    many nodes, exactly the body's rows; past mind.graph_max_draw the same things are listed, each still a region."""
+    cap = int(lucy_config.get("mind.graph_nodes"))
+    count = 5 if n == "within" else 3*cap
+    nodes = [{"id": f"x{i}", "label": f"thing {i}", "kind": "fact", "glyph": "●", "trend": "", "section": "in_mind"} for i in range(count)]
+    import lucytop.knowledge.attention as lucy_attention
+    monkeypatch.setattr(lucy_attention, "attention", lambda *a, **k: type("A", (), {"as_dict": lambda self: {"in_mind": nodes}})())
+    data = mg.build("lucy")
+    assert len(data["nodes"]) == min(count, cap-1)
+    data["center"], data["nodes"] = {"id": "x0", "label": "thing 0"}, data["nodes"][1:]   # the focus is the first
+    data["edges"] = [{"src": f"x{i}", "dst": f"x{i+1}", "rel": "part of", "dashed": i % 2 == 1} for i in range(len(data["nodes"]))]
+    drawing = mg.draw(data, "lucy", 100, 30)
+    regions = [a for _, _, _, a in drawing.regions]
+    assert len(drawing.rows) == 30 and drawing.drawn == (n == "within")
+    assert len({a for a in regions if a.startswith("node:")}) <= cap
+    if n == "within":
+        assert {a for a in regions if a.startswith("edge:")} == {f"edge:{j}" for j in range(len(data["edges"]))}
