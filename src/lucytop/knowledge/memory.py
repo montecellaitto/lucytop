@@ -630,6 +630,8 @@ def stale(db, payload) -> str | None:
             r = get(db, mid)
             if r is None or r["status"] != "active":
                 return f"changed since proposed: {mid} is no longer active"
+        if (why := unmergeable(db, payload.get("members") or [])):
+            return f"changed since proposed: {why}"
     elif payload.get("op") == "fragment":
         r = get(db, payload.get("member"))
         if r is None or r["status"] != "active" or r["pinned"] or r["hard"]:
@@ -732,18 +734,43 @@ def splits(text, embedder) -> list | None:
     return groups if len(groups) >= 2 else None
 
 
-def coalesce(db, ids, text, form=None, now=None) -> str:
-    """One new memory from active members, in ONE transaction: counters summed, sources and links united (links between
-    the members dropped), the highest maturity and strength, `history` keeping the originals' texts; the originals are
-    superseded (supersedes = the new id), pinned ones stay active. ValueError (nothing written) when a member is not
-    active. Returns the new id."""
+def unmergeable(db, ids, engine=None) -> str | None:
+    """Why these memories may not be coalesced (design 33 §F.2 coalesce), else None: at least memory.merge_min distinct
+    memories, all active and soft, all members of one cluster, and, where their vectors are at hand (engine), pairwise
+    at least memory.merge_similarity alike (a member without a vector is refused then)."""
+    ids = list(dict.fromkeys(ids))
+    least = int(_cfg("merge_min"))
+    if len(ids) < least:
+        return f"coalesce needs at least {least} memories (memory.merge_min)"
+    for i in ids:
+        r = get(db, i)
+        if r is None or r["status"] != "active" or r["hard"]:
+            return f"{i} is not an active, soft memory"
+    if not any(set(ids) <= set(c["members"]) for c in clusters(db).values()):
+        return "the memories are not in one cluster"
+    if engine is not None:
+        vecs = [engine.vector(PREFIX+i) for i in ids]
+        if any(v is None for v in vecs):
+            return "a member has no vector yet"
+        vecs = np.array([_unit(v) for v in vecs], dtype=np.float32)
+        if float(_dot(vecs, vecs.T).min()) < float(_cfg("merge_similarity")):
+            return "the memories are not all memory.merge_similarity alike"
+    return None
+
+
+def coalesce(db, ids, text, form=None, now=None, engine=None) -> str:
+    """One new memory from the members, in ONE transaction: counters summed, sources and links united (links between
+    the members dropped), the highest maturity, strength the maximum of their decayed strengths, `history` keeping the
+    originals' texts; the originals are superseded (supersedes = the new id), pinned ones stay active. ValueError
+    (nothing written) when the precondition fails (unmergeable: with engine, the pairwise similarity too). Returns the
+    new id."""
     now = time.time() if now is None else now
     text = _text(text)
     ids = list(dict.fromkeys(ids))
     with db:
+        if (why := unmergeable(db, ids, engine)):
+            raise ValueError(why)
         rows = [get(db, i) for i in ids]
-        if len(rows) < 2 or any(r is None or r["status"] != "active" for r in rows):
-            raise ValueError("coalesce needs at least two active memories")
         form = _form(form) if form in FORMS else rows[0]["form"]
         sources = []
         for r in rows:

@@ -393,6 +393,9 @@ def test_links_repointed_after_fragment_and_coalesce(db, engine, fake_embedder, 
     assert [(l["dst"], l["kind"]) for l in memory.links(db, x)] == [(index, "about")]
     assert (y, "supports") in [(l["dst"], l["kind"]) for l in memory.links(db, index)]
     other = memory.remember("the nginx proxy and the photo library both matter on Mondays")
+    settings(**{"memory.merge_min": 2, "memory.join": -1.0})   # coalesce's precondition: one cluster, merge_min members
+    memory.index(db, engine, fake_embedder)
+    memory.recluster(db, engine)
     merged = memory.coalesce(db, [index, other], "nginx reload failures and the photo library, kept apart")
     assert dangling() == 0
     assert [(l["dst"], l["kind"]) for l in memory.links(db, x)] == [(merged, "about")]

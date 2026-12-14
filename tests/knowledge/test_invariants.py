@@ -244,10 +244,11 @@ class World:
 
     def coalesce(self, ids, text):
         before, rows = self.memory_rows(), self.memories()
+        why = lucy_memory.unmergeable(self.db, ids, self.engine)
         try:
-            new = lucy_memory.coalesce(self.db, ids, text, now=self.t)
+            new = lucy_memory.coalesce(self.db, ids, text, now=self.t, engine=self.engine)
         except ValueError:
-            assert self.memory_rows() == before   # refused: nothing half-written
+            assert why and self.memory_rows() == before   # refused only when the precondition fails; nothing written
             event("coalesce refused")
             return None
         event("coalesce done")
@@ -257,10 +258,18 @@ class World:
         for key in ("uses", "successes", "failures"):
             assert got[key] == sum(int(m[key] or 0) for m in members), key
         assert got["maturity"] == max((m["maturity"] for m in members), key=MATURITY.index)
+        assert why is None and got["strength"] == max(lucy_memory.strength(m, self.t) for m in members)
         for m in members:   # pinned members stay active; the others are superseded by the new memory
             now = self.memories()[m["id"]]
             assert (now["status"], now["supersedes"]) == (("active", None) if m["pinned"] else ("superseded", new))
         return new
+
+    def cluster(self, pick):
+        """The active members of one synced cluster (indexed first), for a coalesce whose precondition can hold."""
+        self.index()
+        groups = sorted(lucy_memory.clusters(self.db).items())
+        live = set(self.ids("active"))
+        return [m for m in groups[pick % len(groups)][1]["members"] if m in live] if groups else []
 
     def fragment(self, mid, parts, index):
         before = self.memory_rows()
@@ -605,7 +614,7 @@ node = st.sampled_from(NODES)
 conf = st.sampled_from((0.05, 0.19, 0.2, 0.5, 0.9, 1.0))
 
 OPS = {
-    "remember": st.tuples(st.just("remember"), text_i, st.booleans(), st.sampled_from(SOURCES)),
+    "remember": st.tuples(st.just("remember"), st.one_of(st.integers(0, 2), text_i), st.booleans(), st.sampled_from(SOURCES)),
     "candidate": st.tuples(st.just("candidate"), text_i, st.booleans()),
     "reinforce": st.tuples(st.just("reinforce"), pick),
     "forget": st.tuples(st.just("forget"), pick, st.sampled_from(("owner", "lucy", "task:memory_coalesce"))),
@@ -614,7 +623,7 @@ OPS = {
     "experience": st.tuples(st.just("experience"), pick, st.integers(0, 5), st.integers(0, 3), st.integers(0, 2),
                             st.sampled_from(MATURITY)),
     "hard": st.tuples(st.just("hard"), pick),
-    "coalesce": st.tuples(st.just("coalesce"), st.lists(pick, min_size=2, max_size=4), text_i),
+    "coalesce": st.tuples(st.just("coalesce"), st.lists(pick, min_size=2, max_size=4), text_i, st.booleans()),
     "fragment": st.tuples(st.just("fragment"), pick, st.lists(text_i, min_size=2, max_size=3), text_i),
     "index": st.tuples(st.just("index")),
     "recluster": st.tuples(st.just("recluster")),
@@ -665,8 +674,9 @@ def apply(w, op):
         return w.experience(at(every, a[0]), *a[1:])
     if name == "hard" and active:
         return w.make_hard(at(active, a[0]))
-    if name == "coalesce" and every:
-        return w.coalesce([at(every, i) for i in a[0]], TEXTS[a[1]])
+    if name == "coalesce" and every:   # a[2]: a whole cluster (the precondition may hold), else any ids
+        ids = w.cluster(a[0][0]) if a[2] else [at(every, i) for i in a[0]]
+        return w.coalesce(ids, TEXTS[a[1]]) if ids else None
     if name == "fragment" and every:
         return w.fragment(at(every, a[0]), [TEXTS[i] for i in a[1]], TEXTS[a[2]])
     if name in ("index", "recluster", "upkeep", "tick"):
@@ -714,7 +724,8 @@ class KnowledgeMachine(RuleBasedStateMachine):
 
     def __init__(self):
         super().__init__()
-        self.w = World(thought__hypotheses__max=6, thought__hypotheses__max_per_voice=4, thought__functional=["has"])
+        self.w = World(thought__hypotheses__max=6, thought__hypotheses__max_per_voice=4, thought__functional=["has"],
+                       memory__merge_min=2)   # small Θ so caps bind and coalesce can happen
         self.w.library()
         self.h = History()
 
@@ -874,7 +885,7 @@ class KnowledgeMachine(RuleBasedStateMachine):
 
 
 TestKnowledgeMachine = KnowledgeMachine.TestCase
-TestKnowledgeMachine.settings = bounded(30, steps=40)
+TestKnowledgeMachine.settings = bounded(50, steps=40)
 
 
 # One focused test per invariant (§F.4) -------------------------------------------------------------------------------
@@ -970,14 +981,14 @@ def test_inv_5_share_moves_attention_not_truth(seq):
 @bounded(20)
 @given(ops("remember", "link", "coalesce", "fragment", "forget", "pin", "journal", min_size=4, max_size=16))
 def test_inv_6_no_dangling_references(seq):
-    with World() as w:
+    with World(memory__merge_min=2) as w:
         run(w, [("remember", i, False, "owner") for i in range(3)]+seq, check_6)
 
 
 @bounded(20)
 @given(ops("remember", "link", "coalesce", "fragment", "forget", "pin", min_size=4, max_size=16))
 def test_inv_7_supersedes_is_a_forest(seq):
-    with World() as w:
+    with World(memory__merge_min=2) as w:
         run(w, [("remember", i, False, "owner") for i in range(3)]+seq, check_7)
 
 
@@ -1084,16 +1095,17 @@ def test_inv_14_functional_newest_fact_wins(values):
 @given(ops("remember", "experience", "coalesce", "pin", "reinforce", min_size=4, max_size=14))
 def test_inv_15_coalesce_conserves_counters(seq):
     with World() as w:   # World.coalesce asserts the sums and the maximum on every coalesce
-        run(w, [("remember", i, False, "owner") for i in range(4)]+seq)
-        live = w.ids("active")
-        if len(live) >= 2:
-            w.coalesce(live[:3], TEXTS[0])
+        run(w, [("remember", i % 2, False, "owner") for i in range(6)]+seq)
+        for i in range(4):   # every cluster once (duplicates are one cluster, pairwise alike)
+            members = w.cluster(i)
+            if members:
+                w.coalesce(members, TEXTS[0])
 
 
 @bounded(20)
 @given(ops("remember", "reinforce", "experience", "coalesce", "candidate", "fragment", min_size=3, max_size=14))
 def test_inv_16_maturity_monotone(seq):
-    with World() as w:
+    with World(memory__merge_min=2) as w:
         run(w, seq, check_16)
 
 
@@ -1114,7 +1126,8 @@ def test_inv_17_recall_is_a_query(queries, agent, seq):
 def test_inv_18_everything_masked(seq):
     with World() as w:
         w.library()
-        planted = [("remember", 5, False, SOURCES[4]), ("link", 0, 1, "about", ROLES[2]), ("coalesce", [0, 1], 5),
+        planted = [("remember", 5, False, SOURCES[4]), ("link", 0, 1, "about", ROLES[2]), ("remember", 5, False, "owner"), ("remember", 5, False, "owner"),
+                   ("coalesce", [0], 5, True),
                    ("fragment", 2, [5, 6], 5), ("candidate", 5, False), ("perceive", [ROWS[3]], 0.0),
                    ("hypothesise", "lucy", NODES[4], NODES[0], 0.9), ("share", "lucy", [NODES[4]], f"saw {SECRET}"),
                    ("action", f"saw {SECRET} near /usr/local/bin/postgres"), ("journal",), ("recall", QUERIES[3], "luke")]
@@ -1124,7 +1137,7 @@ def test_inv_18_everything_masked(seq):
 @bounded(20)
 @given(ops("remember", "candidate", "forget", "coalesce", "fragment", "upkeep", "decay", "index", min_size=3, max_size=16))
 def test_inv_19_clusters_partition_active_soft(seq):
-    with World() as w:
+    with World(memory__merge_min=2) as w:
         run(w, seq, check_19)
         w.recluster()
         check_19(w)
