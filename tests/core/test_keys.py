@@ -106,7 +106,8 @@ def test_grammar_meanings():
 
 
 def test_destructive_keys_confirm():
-    assert keys.DESTRUCTIVE == frozenset({"approve", "always_allow", "reject", "run", "stop", "undo", "forget", "revert", "restore"})
+    assert keys.DESTRUCTIVE == frozenset({"approve", "always_allow", "reject", "run", "stop", "undo", "forget", "revert", "restore",
+                                          "terminate", "kill"})   # t / K: the Inspector's process signals (B12)
     assert isinstance(keys.DESTRUCTIVE, frozenset)
     for scope in SCOPES:
         for key, verb in keys.table()[scope].items():
@@ -234,9 +235,10 @@ def test_shipped_table_matches_builtin_and_no_notice():
 
 def test_dispatch_confirms_before_any_destructive_act():
     for verb in sorted(keys.DESTRUCTIVE):
-        key = next(k for scope in ("common", "control") for k, v in keys.table()[scope].items() if v == verb)
+        scope = "home" if verb in ("terminate", "kill") else "control"
+        key = next(k for sc in ("common", scope) for k, v in keys.table()[sc].items() if v == verb)
         called = []
-        got = keys.dispatch("control", key, lambda v: called.append(v) or "done", confirm_text=f"⚠ {verb}?")
+        got = keys.dispatch(scope, key, lambda v: called.append(v) or "done", confirm_text=f"⚠ {verb}?")
         assert isinstance(got, keys.Confirm) and got.text == f"⚠ {verb}?" and called == []
         for ch in ("n", "N", "\x1b", key, "a", "\n"):
             assert keys.answer(got, ch) is False and called == []
