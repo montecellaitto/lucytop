@@ -718,8 +718,7 @@ def decision_row(a,width,now,icons,soon,stale=None,new=False,selected=False):
     kind=f" {icons.get(a.kind,'?')} {a.kind:<9} "
     risk=max(len(r) for r in lucy_actions.RISKS)
     room=max(1,width-len(head)-len(mark)-len(kind)-risk-max(len(tail),TAIL)-4)   # risk words and tails line up
-    import lucytop.ui.plain as lucy_plain   # B45: the list row in plain words too (Enter twice: the raw details)
-    title=lucy_layout.fit(lucy_plain.words(" ".join(str(a.title).split())),room).ljust(room)
+    title=lucy_layout.fit(" ".join(str(a.title).split()),room).ljust(room)   # verbatim: what is approved is what runs
     pieces=[(head,base),(mark,tone),(kind+title+"  ",base),(a.risk,RISK_STYLE.get(a.risk,base)),(" "*(risk-len(a.risk)+2),base),(tail,tail_tone)]
     return "".join(p for p,_ in pieces),pieces
 
@@ -787,12 +786,13 @@ def tmux_call(*args,timeout=3):
 
 
 def detach():
-    """B40's quit: detach the terminal from this pane's tmux session (LucyTop, its voices and the collector keep
+    """B40's quit: detach this terminal (the client showing this pane) (LucyTop, its voices and the collector keep
     running; `lucytop` reattaches). Bounded tmux calls; runs on a daemon thread, never the curses one."""
     pane=os.environ.get("TMUX_PANE")
     wait=float(lucy_config.get("ui.marks_timeout"))*4
-    session=tmux_call("display-message","-p","-t",pane,"#{session_name}",timeout=wait) if pane else ""
-    tmux_call("detach-client","-s",session or "main",timeout=wait)
+    # only this terminal: the client showing this pane (another attached terminal stays attached)
+    client=tmux_call("display-message","-p","-t",pane,"#{client_name}",timeout=wait) if pane else ""
+    tmux_call("detach-client",*(("-t",client) if client else ()),timeout=wait)
 
 
 def quit_confirm():

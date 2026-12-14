@@ -42,7 +42,7 @@ layout() lists every key with its pane id; the old keys show as aliases.
 One grammar in both views (F1 shows it, with any key the owner remapped; `ui.keys.*`):
 - F-keys (every window; F3, F6 and F7 also leave a zoom): F1 help · F2 Home · F3 zoom Connections · F4 Lucy · F5 Lazy · F6 the grid · F7 zoom Logs ·
   F8 Lucy Control (opens Decisions while decisions wait) · F9 Luke · F10 the Mind window · F12 pause.
-- Rows and tiles: Enter open/zoom · Esc or q back · e edit · = set · o on/off · ! run · s stop · a approve · x reject ·
+- Rows and tiles: Enter open/zoom · Esc back · e edit · = set · o on/off · ! run · s stop · a approve · x reject ·
   d diff · v versions · u undo · / find · ? ask Lucy about it · Space hold · w pop out in a new terminal window.
   Moving (B8): ↑↓, PgUp/PgDn a page, Home/End or g/G the top/bottom, in every scrolling view; the wheel speeds up on a
   fast flick (ui.mouse.acceleration). g is no longer run: run is ! (the grammar moved it so g/G mean top/bottom everywhere).
@@ -63,7 +63,7 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   re-reads live state first ("Changed since last reading — refreshed"). It opens at once on the stored reading
   marked "refreshing…" until the collector's next one lands; past ui.busy.notice_ms the mark becomes
   "◐ reading connections… 0.4 s", past ui.busy.slow_ms it adds "slow — Esc leaves" (no collector beating?).
-  Logs zoomed (F7): Tab Summary state / Live summary / Live stream · arrows · Enter details · Space hold · q back.
+  Logs zoomed (F7): Tab Summary state / Live summary / Live stream · arrows · Enter details · Space hold · Esc back.
 - The console (key console): 0-8 open a section · Up/Down select a row (the leaf pane shows its document) · Enter
   opens it in the leaf · e edits it there (saved through lucy_settings when the file settles; a refused save keeps
   the copy and names it) · w opens it in a new terminal window. Decisions (0): a approve, x reject (each `⚠`
