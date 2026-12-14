@@ -220,6 +220,9 @@ sources:
   selfmod.explain.skipped:      # {why}: nothing tried (said once per reason)
     prose: true
     say: "Not tuning ${name} now: ${why}. Watch: nothing changed."
+  selfmod.explain.pruned:       # {count, from, to}: explanations the store pruned before they reached the Stacks journal
+    prose: true
+    say: "${count} explanations were pruned before the journal existed (dates ${from} to ${to}); the store keeps its journal for journal.days."
   # The Bus pane (Mind window, ui/mindwindow.py BusFeed; owner: "its not readable"): one plain sentence per event. The
   # source is bus.<topic>, else its shorter prefixes (bus.task.finished, bus.task, bus), the first template whose
   # ${path}s all find something wins. A record is the event's payload fields (empty ones left out) plus topic, source

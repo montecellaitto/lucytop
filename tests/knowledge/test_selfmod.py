@@ -546,6 +546,16 @@ def test_tune_refuses_out_of_range_or_over_step(settings, name, value):
     for away in (lo, hi):
         got = lucy_selfmod.proposal(name, away)
         assert len(got) == 1 and min(away, prior) <= got[0] <= max(away, prior) and got[0] != away, (away, got)
+    # owner ruling: toward the prior until a trial toward it loses, then along the gradient (either way), in range
+    away, was = (hi-most if lucy_selfmod._whole(name) else round(hi-most, 6)), lucy_selfmod.read(name)   # off the prior
+    lucy_settings.set_value(f"lucytop.yaml:{name}", away)
+    assert len(lucy_selfmod.proposal(name, away)) == 1                      # before a loss: only the step toward
+    assert lucy_selfmod.tune(name, window=[], signals=reading())[0] == "kept"   # an empty replay: the step toward lost
+    with lucy_store.connect() as db:
+        lost = lucy_selfmod._lost(db, name)
+    got = lucy_selfmod.proposal(name, away, lost=lost["toward"])
+    assert lost["toward"] and len(got) == 2 and got == lucy_selfmod.candidates(name, away) and all(lo <= v <= hi for v in got)
+    lucy_settings.set_value(f"lucytop.yaml:{name}", was)
     settings(**{"selfmod.max_step": 0})   # a hand edit to 0: nothing moves, a count neither
     assert lucy_selfmod.candidates(name) == () and lucy_selfmod.candidates("memory.repeat_uses") == ()
     with pytest.raises(ValueError):

@@ -13,7 +13,8 @@ checks the scope FIRST (a name outside TUNABLES never reaches a replay), then th
 3, thresholds 7, slow 28 days between changes of one name, floors in code; at most selfmod.tune.per_day, never above
 PER_DAY_MAX, in any 24 h of stored timestamps; a loss holds the name 2 x its days) and the tunable's SIGNAL (too few
 samples or under 7 days of baseline: nothing is tried). It replays the need-curve window (trial.replay) with the current
-value and one step toward the tunable's research prior (PRIOR; at the prior, one step either way), and applies only a
+value and one step toward the tunable's research prior (PRIOR) until a trial toward it loses, then one step either way
+(the signal's gradient; so too at the prior), and applies only a
 winner, as a selfmod:<name> version (op promote, via tune) carrying its evidence and its explanation in one transaction.
 Every explanation goes through knowledge/explain.py (plan 46 T4): the librarian's stream, the selfmod.explained bus act
 and, after the transaction, the Stacks journal journals/librarian.md.
@@ -79,7 +80,8 @@ SIGNAL = MappingProxyType({
     "memory.repeat_uses": "established_contradictions", "memory.established_successes": "established_contradictions",
     **{n: "recall_usefulness" for n in KNOWLEDGE}})
 # The research prior of each tunable (45a §2.1-2.2, column Prior; its "=" is the repo value): self-tuning moves a value
-# toward it, or along its signal's gradient once it sits there (meta_prompter.md "Self-tuning method", step 3).
+# toward it until a trial toward it loses, then along its signal's gradient (meta_prompter.md "Self-tuning method",
+# step 3; owner ruling).
 PRIOR = MappingProxyType({
     "memory.thresholds.fast.novel_similarity": 0.75, "memory.thresholds.fast.novel": 0.72,
     "memory.thresholds.fast.join": 0.8, "memory.thresholds.fast.merge_similarity": 0.85,
@@ -548,7 +550,7 @@ def unfreeze(*, by):
 
 # Self-tuning (plan 46 T3; design 45 §3, 45a §2 and §5) -------------------------------------------------------------------
 
-TUNE = "selfmod.tune"     # state meta: {"losses": {name: at}, "said": {name: reason}, "watch": {...}}
+TUNE = "selfmod.tune"     # state meta: {"losses": {name: {at, toward}}, "said": {name: reason}, "watch": {...}}
 DAY = 86400.0
 
 
@@ -595,7 +597,8 @@ def paced(db, name, now):
     last = db.execute("SELECT MAX(created) FROM versions WHERE kind=?", (KIND+name,)).fetchone()[0]
     if last is not None and now-float(last) < days*DAY:
         return f"{name} changed under {days:g} days ago ({CLASS[name]} class)"
-    lost = (_tmeta(db).get("losses") or {}).get(name)
+    lost = _lost(db, name)
+    lost = lost.get("at") if lost else None
     if lost is not None and now-float(lost) < 2*days*DAY:
         return f"{name} lost a replay under {2*days:g} days ago"
     most = per_day()
@@ -656,13 +659,21 @@ def candidates(name, current=None):
     return tuple(out)
 
 
-def proposal(name, current=None):
-    """The values tune tries (meta_prompter.md "Self-tuning method", step 3): one step toward the research prior
-    (PRIOR), never past it; at the prior, one step either way (the replay finds the signal's gradient). () when no
-    step fits (candidates())."""
+def _lost(db, name):
+    """name's recorded replay loss (tune's own record in TUNE losses): {at, toward} (toward: a trial toward the prior
+    lost), or None. An older record (a bare time) counts as not toward."""
+    got = (_tmeta(db).get("losses") or {}).get(name)
+    return got if isinstance(got, dict) else {"at": got, "toward": False} if got is not None else None
+
+
+def proposal(name, current=None, lost=False):
+    """The values tune tries (meta_prompter.md "Self-tuning method", step 3, owner ruling): one step toward the
+    research prior (PRIOR), never past it, until a trial toward the prior loses (lost: tune's recorded loss, _lost);
+    then, and at the prior, one step either way, so the replay follows the signal's gradient. Inside the code range,
+    at most max_move (candidates()); () when no step fits."""
     current = read(name) if current is None else current
     options, prior = candidates(name, current), PRIOR[name]
-    if not options or math.isclose(float(current), float(prior), rel_tol=0, abs_tol=1e-9):
+    if not options or lost or math.isclose(float(current), float(prior), rel_tol=0, abs_tol=1e-9):
         return options
     toward = [v for v in options if (v-current)*(prior-current) > 0]
     if not toward:
@@ -701,7 +712,9 @@ def tune(name, now=None, window=None, signals=None):
                 why = f"{sig} cannot be judged yet ({got.get('reason') or 'no reading'})"
         if why is None:
             current = read(name)
-            options = proposal(name, current)
+            lost = bool((_lost(db, name) or {}).get("toward"))
+            options = proposal(name, current, lost=lost)
+            toward = not lost and not math.isclose(float(current), float(PRIOR[name]), rel_tol=0, abs_tol=1e-9)
             if not options:
                 why = "no step fits inside its range"
         if why is not None:
@@ -718,7 +731,8 @@ def tune(name, now=None, window=None, signals=None):
             with db:
                 _explained(db, name, "rejected", {"old": current, "prior": PRIOR[name], "rows": len(rows),
                                                   "reasons": reasons, "days": 2*days})
-            _tput(db, losses={**(_tmeta(db).get("losses") or {}), name: now})
+            _tput(db, losses={**(_tmeta(db).get("losses") or {}),
+                              name: {"at": now, "toward": toward or bool((_lost(db, name) or {}).get("toward"))}})
             return "kept", numbers
         import lucytop.plane.pause as lucy_pause
         why = "frozen" if not enabled() else "paused (F12)" if lucy_pause.blocks(db, "task") else None

@@ -26,8 +26,8 @@ Self-tuning method (one tunable at a time; slowly; every step is required)
   2. Pick ONE. Take the tunable whose signal is worst relative to its target, skipping any changed within
      selfmod.tune.min_days (fast 3, thresholds 7, slow 28) and any trial still open. If today already has
      selfmod.tune.per_day (1) changes, stop.
-  3. Propose one value. Move it toward its research prior (given with the tunable) (or along the signal's
-     gradient when it already sits at the prior), inside its code range, at most selfmod.max_step of that
+  3. Propose one value. Move it toward its research prior (given with the tunable) until a trial toward the
+     prior loses; then along the signal's gradient. Inside its code range, at most selfmod.max_step of that
      range from now (a whole-number tunable whose range is 10 or less moves by exactly 1, in the slow class
      only).
   4. Run the paired trial. Base and candidate on the same frozen inputs: a prompt through the blind judge, a

@@ -282,6 +282,7 @@ test_explain::test_explanations_are_masked[rolled_back-why]
 test_explain::test_explanations_are_masked[skipped-why]
 test_explain::test_the_journal_is_append_only[existing page]
 test_explain::test_the_journal_is_append_only[new page]
+test_explain::test_the_journal_is_append_only[no final newline, rows pruned first]
 test_facts::test_about_uses_recall
 test_facts::test_facts_cover_tools_recipes_docs_mind_and_memories
 test_facts::test_facts_reads_never_create_stores

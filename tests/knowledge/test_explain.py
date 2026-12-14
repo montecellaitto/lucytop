@@ -102,22 +102,32 @@ def test_every_outcome_kind_explains(monkeypatch, kind):
     assert len(stream()) == 1 and len(said("selfmod.explained")) == 1
 
 
-@pytest.mark.parametrize("start", ["", "# Librarian\n\nThe owner's own line, kept byte for byte.\n"],
-                         ids=["new page", "existing page"])
-def test_the_journal_is_append_only(monkeypatch, start):
+@pytest.mark.parametrize("start, pruned", [("", 0), ("# Librarian\n\nThe owner's own line.\n\n\n", 0),
+                                            ("# Librarian\n\nno final newline", 2)],
+                         ids=["new page", "existing page", "no final newline, rows pruned first"])
+def test_the_journal_is_append_only(monkeypatch, start, pruned):
+    import lucytop.knowledge.trial as lucy_trial
     warned = []
     monkeypatch.setattr(lucy_config, "warn", warned.append)
+    gone = [explain("skipped", {"why": f"reason {i}"}) for i in range(pruned)]
+    with lucy_store.connect() as db, db:   # the store pruned them (journal.days) before Stacks existed
+        db.execute("DELETE FROM journal WHERE source='librarian' AND json_extract(refs, '$.serial')<=?", (pruned,))
     first = [explain(k, FACTS[k], v) for k, v in (("applied", 1), ("skipped", None))]
     assert lucy_explain.journal() == 0 and lucy_explain.journal() == 0 and len(warned) == 1   # no Stacks: said once
     pages = {lucy_explain.JOURNAL: start} if start else {}
     fake_stacks(monkeypatch, pages, stale=1)
     assert lucy_explain.journal() == 0 and pages.get(lucy_explain.JOURNAL, "") == start
-    assert lucy_explain.journal() == 2   # the stale write is tried again; nothing explained was lost meanwhile
+    assert lucy_explain.journal() == 2+bool(pruned)   # the stale write is tried again; the pruned ones said in one entry
     body = pages[lucy_explain.JOURNAL]
-    assert body.startswith(start.rstrip("\n")) and all(t in body for t in first) and body.count("## ") == 2
+    marks = lucy_explain.MARK.findall(body)
+    assert body.startswith(start) and all(t in body for t in first) and not any(t in body for t in gone)
+    assert len(marks) == len(set(marks)) == 2+bool(pruned) and (f"pruned:1-{pruned}" in marks) == bool(pruned)
+    with lucy_store.connect() as db, db:   # a crash between the Stacks write and the cursor: nothing written twice
+        lucy_trial._put(db, lucy_explain.CURSOR, None)
+    assert lucy_explain.journal() == 0 and pages[lucy_explain.JOURNAL] == body
     later = explain("rolled_back", FACTS["rolled_back"], 2)
     assert lucy_explain.journal() == 1 and lucy_explain.journal() == 0
-    assert pages[lucy_explain.JOURNAL].startswith(body.rstrip("\n")) and later in pages[lucy_explain.JOURNAL]
+    assert pages[lucy_explain.JOURNAL].startswith(body) and later in pages[lucy_explain.JOURNAL]
     assert pages[lucy_explain.JOURNAL].index(first[1]) < pages[lucy_explain.JOURNAL].index(later)   # dated, in order
 
 
