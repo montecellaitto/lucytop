@@ -75,6 +75,9 @@ def test_store_writes_by_a_live_collector_are_only_noted():
     mind, view = str(conftest.REAL/"Lazy"/"mind.sqlite3"), str(conftest.REAL/"Lazy"/"views"/"mind.md")
     assert conftest.explained({mind: (1, 1), view: (1, 1)}, {mind: (2, 1), view: (2, 1)}, True) == ([mind, view], [])
     assert conftest.explained({mind: (1, 1)}, {mind: (2, 1), view: (2, 1)}, True) == ([mind], [view])   # a new view file still fails
+    tmp, near = str(conftest.REAL/"Lazy"/".status.line.20885.x.tmp"), str(conftest.REAL/"Lazy"/".status.line.x")
+    assert conftest.explained({}, {tmp: (1, 1), near: (1, 1)}, True) == ([tmp], [near])   # only the live temp, only live
+    assert conftest.explained({}, {tmp: (1, 1)}, False) == ([], [tmp])
 
 
 def test_collector_running_reads_a_bounded_launchctl_list():
