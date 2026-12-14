@@ -140,11 +140,11 @@ def summary(a, now=None):
     risk = _words("risk").get(a.risk, a.risk)
     left = a.expires-now
     out = [f"# {label['title'].format(id=a.id, kind=a.kind, state=a.state)}", "",
-           f"**{label['what']}** "+(" ".join(what) or record["title"]), "",
-           f"**{label['why']}** "+(" ".join(str(why).split()) if why else label["no_why"]), "",
-           f"**{label['risk']}** {risk}", "",
-           f"**{label['approve']}** {_done_words(a)}", "",
-           f"**{label['reject']}** {_words('reject_does')}", "",
+           f"{label['what']} "+(" ".join(what) or record["title"]), "",
+           f"{label['why']} "+(" ".join(str(why).split()) if why else label["no_why"]), "",
+           f"{label['risk']} {risk}", "",
+           f"{label['approve']} {_done_words(a)}", "",
+           f"{label['reject']} {_words('reject_does')}", "",
            label["from"].format(source=a.source, left=control.age_text(left) if left > 0 else label["expired"]), "",
            label["keys"]]
     return "\n".join(out)
