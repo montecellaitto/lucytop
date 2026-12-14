@@ -15,6 +15,21 @@ import pytest
 REAL = Path(os.path.expanduser("~"))/"Library/Application Support/LucyTop"
 
 
+_cleanup = tempfile.TemporaryDirectory.cleanup
+
+
+def _cleanup_after_journal(self):
+    """A temporary folder (a test's HOME) is removed only once the journal's queued entries have landed (or been dropped),
+    so the background writer never writes into a folder while it is being removed."""
+    journal = sys.modules.get("lucytop.plane.journal")
+    if journal is not None:
+        journal.flush(2)
+    _cleanup(self)
+
+
+tempfile.TemporaryDirectory.cleanup = _cleanup_after_journal
+
+
 def listing(root):
     found = {}
     for folder, dirs, files in os.walk(root):

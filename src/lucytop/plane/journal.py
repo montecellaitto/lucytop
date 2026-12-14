@@ -19,7 +19,7 @@ SOURCES = ("dashboard", "lazy", "lucy-claude", "collector", "user", "control", "
 KINDS = ("action", "command", "output", "request", "reply", "finding", "approval", "error", "setting")
 
 _cv = threading.Condition()
-_queue = deque()      # (file, home, write, source): write(db) runs inside the writer's batch transaction
+_queue = deque()      # (file, home, write, source, folder existed): write(db) runs inside the writer's batch transaction
 _inflight = 0         # items the writer has taken and not yet committed; they count toward journal.queue_max
 _dropped = {}         # store file -> [entries dropped, source of the newest dropped entry]
 _last = {}            # (store file, source) -> (kind, text, time) of the newest entry, for dedupe
@@ -155,7 +155,7 @@ def _enqueue(file, write, source):
         if len(_queue)+_inflight >= most:   # every slot is in the writer's batch
             _drop(file, source)
             return
-        _queue.append((file, Path.home(), write, source))
+        _queue.append((file, Path.home(), write, source, file.parent.is_dir()))
         if _writer is None or not _writer.is_alive():
             _writer = threading.Thread(target=_run, name="lucy-journal", daemon=True)
             _writer.start()
@@ -176,6 +176,13 @@ def _lost(file, source, exc):
     if text not in _reported:
         _reported.add(text)
         print(f"journal: an entry could not be written and was dropped: {text}", file=sys.stderr)
+
+
+def _gone(items):
+    """The data folder these entries were recorded for no longer exists: drop them, counted, without a word."""
+    with _cv:
+        for item in items:
+            _drop(item[0], item[3])
 
 
 def _batch(db, items):
@@ -225,10 +232,14 @@ def _run():
         file, home = items[0][0], items[0][1]
         while True:
             if not Path(home).is_dir():   # the HOME it was recorded under is gone (a finished test): never recreate it
+                _gone(items)
                 break
             try:
-                with closing(lucy_store.open_db(file)) as db:
+                with closing(lucy_store.open_db(file, create=not items[0][4])) as db:   # a folder that existed is never remade
                     _batch(db, items)
+                break
+            except FileNotFoundError:
+                _gone(items)
                 break
             except Exception as exc:
                 if _busy(exc):

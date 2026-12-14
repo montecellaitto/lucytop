@@ -19,11 +19,23 @@ def sample(value,limit=None):
     return text if len(text)<=limit else text[:limit//2]+"\n…\n"+text[-limit//2:]
 
 
-def note(rid,kind,text,end=False):
-    """One entry of this request's journal episode (the record, beside the examples row). Queued, never blocks, never raises."""
+def suppressed(rid):
+    """True when the catalog blanked this request's content (a sensitive request or reply): its journal rows are blanked too."""
+    try:
+        with store() as db:
+            row=db.execute("SELECT ask,reply FROM examples WHERE id=?",(rid,)).fetchone()
+        return bool(row) and OMIT in tuple(row)
+    except Exception:
+        return False
+
+
+def note(rid,kind,text,end=False,related=False):
+    """One entry of this request's journal episode (the record, beside the examples row). Held to the catalog's own rule:
+    text it would blank (SENSITIVE), or content of a request it blanked (related), is stored as OMIT. Queued, never blocks, never raises."""
     try:
         import lucytop.plane.journal as lucy_journal
-        lucy_journal.record("lazy",kind,text,key=rid,end=end)
+        text=str(text)
+        lucy_journal.record("lazy",kind,OMIT if related or SENSITIVE.search(text) else text,key=rid,end=end)
     except Exception:
         pass
 
@@ -55,7 +67,8 @@ def complete(rid,status,steps,reply):
             reply=OMIT
         db.execute("UPDATE examples SET status=?,steps=?,reply=? WHERE id=?",
                    (status,json.dumps(steps),sample(reply),rid))
-    note(rid,"reply",f"{status}: {reply}"[:lucy_config.get("limits.log_line")],end=status not in ("command","draft"))
+    note(rid,"reply",f"{status}: {reply}"[:lucy_config.get("limits.log_line")],end=status not in ("command","draft"),
+         related=sample(reply)==OMIT or suppressed(rid))
 
 
 def executed(rid,command,output,code):

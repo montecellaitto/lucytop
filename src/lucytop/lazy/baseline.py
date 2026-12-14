@@ -148,9 +148,10 @@ class Recorder:
             if self.command:
                 import lucytop.lazy.catalog as lazy_catalog
                 lazy_catalog.executed(rid,self.command,excerpt if excerpt is not None else "[interactive output unavailable]",code)
-                lazy_catalog.note(rid,"command",f"{self.command} → exit {code}",end=excerpt is None)
+                hidden=lazy_catalog.suppressed(rid)
+                lazy_catalog.note(rid,"command",f"{self.command} → exit {code}",end=excerpt is None,related=hidden)
                 if excerpt is not None:
-                    lazy_catalog.note(rid,"output",excerpt,end=True)
+                    lazy_catalog.note(rid,"output",excerpt,end=True,related=hidden or lazy_catalog.SENSITIVE.search(self.command) is not None)
 
 
 def report(session,action,comment=""):

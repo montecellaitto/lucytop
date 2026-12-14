@@ -116,11 +116,15 @@ def _open(file):
         raise
 
 
-def open_db(file=None):
-    """A store connection the caller closes. Each helper commits its own work, so it holds no transaction between calls."""
+def open_db(file=None, create=True):
+    """A store connection the caller closes. Each helper commits its own work, so it holds no transaction between calls.
+    create=False never makes the data folder (the journal writer, for a folder that has since gone): FileNotFoundError."""
     file = file or path()
     root = file.parent
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if create:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    elif not root.is_dir():
+        raise FileNotFoundError(str(root))
     if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077 or file.is_symlink():
         raise PermissionError("Expected private LucyTop data directory")
     private(file)

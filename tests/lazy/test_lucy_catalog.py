@@ -9,7 +9,6 @@ class CatalogTests(unittest.TestCase):
     def setUp(self):
         directory=tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.addCleanup(lambda: __import__("lucytop.plane.journal",fromlist=["flush"]).flush(3))   # runs before the folder goes: queued journal entries land first
         env=patch.dict(os.environ,HOME=directory.name)
         env.start()
         self.addCleanup(env.stop)

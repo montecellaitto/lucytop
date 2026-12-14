@@ -755,3 +755,71 @@ def test_lazy_switch_off(tmp_path, monkeypatch, no_cli, settings):
     assert _rows() == []
     with baseline.connect(catalog=True) as db:
         assert db.execute("SELECT count(*) FROM examples").fetchone()[0] == 1
+
+
+# The journal holds Lazy to the catalog's own sensitivity rule: what the catalog blanks is stored as the omit marker.
+import lucytop.lazy.catalog as lazy_catalog
+
+SENSITIVE_LINES = ["my token is abc123def456", "the secret is swordfish", "cat ~/.ssh/id_rsa"]
+
+
+def _assert_omitted(secret, rows, kinds):
+    got = {r["kind"]: r["text"] for r in rows}
+    for kind in kinds:
+        assert got[kind] == lazy_catalog.OMIT, (kind, got)
+    assert all(secret not in r["text"] for r in rows)
+
+
+@pytest.mark.parametrize("line", SENSITIVE_LINES)
+def test_journal_omits_sensitive_request_and_reply(line, tmp_path, monkeypatch, no_cli):
+    lazy_catalog.start("rid-sens", "s", line)
+    lazy_catalog.complete("rid-sens", "answer", [], "all done")
+    rows = _rows()
+    assert rows[0]["text"] == lazy_catalog.OMIT and rows[1]["kind"] == "reply" and rows[1]["text"] == lazy_catalog.OMIT
+
+
+@pytest.mark.parametrize("line", SENSITIVE_LINES)
+def test_journal_omits_sensitive_check(line, tmp_path, monkeypatch, no_cli):
+    monkeypatch.setattr(lazy, "context", lambda: {})
+    s = lazy.Session(tmp_path)
+    try:
+        s.log("Check", line)
+        s.log("Result", line)
+    finally:
+        s.close()
+    rows = _rows()
+    assert [r["kind"] for r in rows] == ["command", "output"] and all(r["text"] == lazy_catalog.OMIT for r in rows)
+
+
+@pytest.mark.parametrize("line", SENSITIVE_LINES)
+def test_journal_omits_sensitive_command_and_output(line, tmp_path):
+    for command, excerpt in ((line, "fine"), ("ls", line)):
+        recorder = baseline.Recorder(tmp_path)
+        recorder.mark("S")
+        (tmp_path/"metrics.json").write_text(json.dumps(["command", [], 0, None, "rid-"+str(len(command)), []]))
+        recorder.mark("D")
+        (tmp_path/"running.json").write_text(json.dumps({"command": command}))
+        (tmp_path/"exit-code").write_text("0")
+        recorder.mark("B")
+        recorder.mark("E", excerpt=excerpt)
+        rows = [r for r in _rows() if f"|rid-{len(command)}|" in r["episode"]]
+        assert [r["kind"] for r in rows] == ["command", "output"]
+        assert rows[0]["text"] == (lazy_catalog.OMIT if command == line else "ls → exit 0")
+        assert rows[1]["text"] == lazy_catalog.OMIT
+        assert not any(w in r["text"] for r in rows for w in ("abc123def456", "swordfish", "id_rsa"))
+
+
+def test_journal_writer_never_recreates_a_gone_folder(tmp_path, monkeypatch, capsys):
+    folder = tmp_path/"data"
+    folder.mkdir(mode=0o700)
+    monkeypatch.setattr(lucy_store, "path", lambda: folder/"state.sqlite3")
+    with lucy_store.connect():
+        pass
+    import shutil
+    with lucy_journal._cv:   # the writer cannot take the entry until the folder is gone
+        lucy_journal.record("lazy", "request", "hello")
+        shutil.rmtree(folder)
+    lucy_journal.flush(3)
+    assert not folder.exists()
+    assert capsys.readouterr().err == ""
+    assert lucy_journal._dropped.get(folder/"state.sqlite3", [0])[0] == 1
