@@ -219,3 +219,39 @@ T2 and T3 implementers read the report and its mockup first. The mockup is the l
 - **T6 (B53):** no CLI flags in the UI. "more…" opens the full list.
 - **To track fw3, not this plan:** B48 (the offline banner, model steps backing off and pausing while the provider is unavailable, true role states, "Lucy offline") and B54 (the Bus attributing the librarian's proposals to "You").
 - **Tests:** folded as parametrized cases. The cap goes from 18 to 20 for confirm/wrong (an owner statement) and the voice refusal of the new keys.
+
+## Amendment: everyone listens to every stream (Dec 14; owner: "luke lucy and the librian are always listening to the stream"; this supersedes "voices read only their own stream")
+
+This goes into T1, within the cap.
+
+- **Writes are unchanged:** lucy, luke and librarian each write only their own stream.
+- **Listening:** every stream line feeds each listener's activation through the mind loop's existing share path. The speaker's own lines use `mind.gain`; other speakers' lines use `mind.share_gain`. It is event-driven through the bus subscription, with no new process or timer.
+- **Context:** the turn's monologue section becomes the recent tail of all three streams, interleaved by time, labelled Lucy / Luke / Librarian, fenced as data, within `context_pct_monologue`. The librarian's assessments read the same tail.
+- **No wake-ups:** a stream line never wakes or nudges a voice by itself. Only Initiative's nudges and the owner do.
+- **Tests:** cases folded into T1's tests:
+  - a Luke line raises Lucy's activation of its subject at share gain;
+  - the context tail carries all three streams, labelled;
+  - a stream line alone causes no nudge.
+
+## Amendment: wrapping, colour and look (Dec 14; owner via the UX reviewer; visual target /private/tmp/claude-501/s/516454790736/scratchpad/ux/runs/20261214-115527/mind.html)
+
+- **New task T8, text and palette.** It touches only `core/text.py` and `config/` and runs in parallel with T1, after which every view adopts it.
+  - **Wrapping helpers:**
+    - wrap at word boundaries, with a hanging indent;
+    - pids, ports, versions, hashes and names are never split; a path breaks only after "/";
+    - a list item takes at most 2 lines, then "… more (Enter)";
+    - the middle of a path or id is shortened, prose is shortened at its end, and numbers are never cut;
+    - repeats fold to "× n since HH:MM";
+    - key bars and status hints are never truncated: the lowest-priority hint drops first, and F1 is always kept.
+  - **Palette:** `ui.palette` in config, truecolor with 256-colour fallbacks, using the reviewer's values. Colour is never the only signal, and NO_COLOR is respected.
+  - **Tests (2):**
+    - no mid-word break and no cut number over the rendered fixtures (parametrized);
+    - key bars are never truncated, dropping hints by priority.
+- **Adoption:**
+  - **The Mind window:** T2 and T3 adopt the helpers and the palette. The focused pane's border is in its voice colour. Each voice header has a presence dot, coloured by state, that pulses while thinking and is driven by events, never a timer.
+  - **Home and F8:** track fw3b adopts them.
+  - **The Lucy/Luke pane:** fw3b checks whether the mid-word breaks there ("draf/ts") come from our header or voice card, or from Claude Code's own TUI. We fix only what we draw.
+- **Detail dial (T4):** one key cycles Calm / Normal / Everything, and the choice is remembered. It replaces the separate raw and internals toggles. Calm shows the human layer only, Normal adds Happening detail, and Everything adds internals.
+- **Diary voice (T3):** the narrators write stream lines as first-person diary sentences, from `config/data/narratives.yaml` only.
+- **Release checklist:** the e2e captures count "…" truncations, with a target of near zero on main paths. Today it is F10 47, Home 8, F8 2.
+- **Cap:** 22.
