@@ -45,17 +45,17 @@ REGISTRY = {ix.name: ix for ix in (manuals.Manuals(), apps.Apps(), settings.Sett
 SKIPPED = (Exception,)
 
 
-def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None" = None):
+def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None" = None, batch=None):
     """One pass of indexer `name` over db: {seen, changed, removed, errors}. stop (None, an Event or a callable) is
     checked between sources and between embedding slices; progress(name, counts) is called after each changed source
-    and at the end."""
+    and at the end. batch: texts embedded at once (default knowledge.embed_batch; an initialization recipe's step may set it)."""
     ix = REGISTRY[name]
     if not hasattr(ix, "discover"):
         return ix.run(db, stop)
     stopped = stopper(stop)
     counts, seen, complete, pending = {"seen": 0, "changed": 0, "removed": 0, "errors": 0}, set(), True, []
     model = getattr(embedder, "model", None) if embedder is not None else None
-    batch = max(1, int(setting("embed_batch")))
+    batch = max(1, int(batch or setting("embed_batch")))
     known = dict(db.execute("SELECT id, version FROM docs WHERE source=?", (name,)).fetchall())
 
     def failed(_why=None):

@@ -1,0 +1,27 @@
+# The initialization recipe format (src/lucytop/knowledge/init.py validates every recipe against this on load; plan 35
+# T14). A recipe is a plan 20 tool chain (config/data/schemas/chains.yaml: name init_<file stem>, purpose, role task,
+# inputs, steps) found in config/data/init/<stem>.yaml, or in <data folder>/init/<stem>.yaml (a personal copy: it wins
+# over the shipped file of the same stem, or adds a new recipe; a broken one is refused and the shipped one kept). Its
+# public name is init.<stem>. Nothing lists the recipes in code: adding, removing or reordering files changes what runs.
+# The security boundary stays in code: every step is a `tool` step naming a catalog tool (llm/tools.py); init_step
+# reaches only the librarian's indexers (knowledge/indexers REGISTRY, plus summaries) and the baseline jobs in
+# knowledge/init.py JOBS; any other tool must be a read-grade task tool (run as the chain role task would run it). No
+# shell, no paths: folders stay in the knowledge.* settings, referenced by the indexer that reads them.
+inputs:                      # recipe-wide values (the chain's inputs, with their defaults)
+  nice: {type: int, min: 10, max: 19}                   # the librarian's niceness while this recipe runs (only ever raised)
+  consent: {type: strlist, choices: [model, folders]}   # the items of the one up-front Decision (model: the MiniLM download when missing; folders: the macOS prompt note)
+  prompt_folders: {type: strlist, max_length: 20}       # the folders the note names (macOS asks once for each)
+init_step:                   # the arguments of a {tool: init_step, args: {...}} step: exactly one of index, job, recipe
+  one_of: [index, job, recipe]
+  args:
+    index: {type: text}                        # an indexer the librarian runs (manuals, apps, settings, lucytop, filemap, usage, summaries)
+    job: {type: text}                          # a baseline job (collector_pass, summary_build, machine_md)
+    recipe: {type: text}                       # another recipe, expanded in place (one level: it may not name a recipe itself)
+    idle: {type: bool}                         # start only under the dream idle gate (dream.idle_minutes, cpu_max, on_battery)
+    idle_wait_minutes: {type: int, min: 0, max: 10080}   # how long an idle-gated step waits for idle before it runs anyway (default init.idle_wait_minutes)
+    batch: {type: int, min: 1, max: 512}       # texts embedded at once in this indexer pass (default knowledge.embed_batch)
+    wait: {type: int, min: 0, max: 3600}       # seconds a job may wait (collector_pass: for the collector's first readings)
+    narrate: {type: text, max_length: 300}     # the thought said when the step ends: $seen $changed $removed $errors $count $result $step $recipe (string.Template: never evaluated)
+    statement: {type: text, max_length: 300}   # its compact statement (knowledge/grammar.py), same placeholders
+tool_step:                   # extra arguments any other step may carry (taken out before the tool is called)
+  args: [narrate, statement]

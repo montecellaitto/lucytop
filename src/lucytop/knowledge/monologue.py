@@ -7,6 +7,8 @@ Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane C
   statements}) and so fed to the mind (its loop ingests the journal from the bus). Optional statements in the compact
   form (knowledge/grammar.py) go with it; the mind keeps them as that voice's hypotheses, never as facts. The `Stop`
   hook adds the head of each turn's last reply to the shared monologue.
+- **narrate(text, statements)** is LucyTop's own narrator (plan 35 T14: initialization progress, "init indexed 412
+  apps"): journaled as source librarian with refs {narrator: lucytop, monologue: shared}; --thoughts shows it.
 - **A focus** is per task: it stays open until `note(voice, "done", task=...)` or `mind.focus_idle_hours` without an
   entry; then the librarian stores it as a soft experience item (knowledge.sqlite3 kind `focus`), which the memory
   candidates see like any other experience.
@@ -110,6 +112,37 @@ def note(voice, text, task=None, *, statements=(), db=None, now=None) -> None:
         if commit:
             d.rollback()
         raise
+    finally:
+        if own:
+            d.close()
+
+
+NARRATOR = "lucytop"   # LucyTop's own narrator (plan 35 T14: initialization progress); not a voice
+
+
+def narrate(text, statements=(), *, by=NARRATOR, db=None, now=None) -> None:
+    """A thought from LucyTop itself, not a voice: journaled (source librarian, kind finding, refs {narrator, monologue:
+    shared, statements}) so --thoughts shows it. Its statements are compact forms from the collector or an index
+    (knowledge/grammar.py); the mind does not take them as a voice's hypotheses."""
+    text = clean(text, int(setting("note_chars")))
+    if not text:
+        raise ValueError("an empty thought")
+    kept = []
+    for st in statements or ():
+        st = lucy_grammar.parse(clean(st, lucy_config.number('mind.statement_chars', STATEMENT_CHARS), lines=False))
+        if st.formal():
+            kept.append(clean(lucy_grammar.render(st), lucy_config.number('mind.statement_chars', STATEMENT_CHARS), lines=False))
+    refs = {"narrator": clean(by, 40, lines=False) or NARRATOR, "monologue": SHARED}
+    if kept:
+        refs["statements"] = kept[:lucy_config.number("mind.note_statements", lucy_mind.MAX_NOTE_STATEMENTS)]
+    own = db is None
+    d = lucy_store.open_db() if own else db
+    try:
+        if d.in_transaction and not own:
+            lucy_journal.record_now(d, "librarian", "finding", text, refs=refs, at=now)
+        else:
+            with d:
+                lucy_journal.record_now(d, "librarian", "finding", text, refs=refs, at=now)
     finally:
         if own:
             d.close()
@@ -428,7 +461,7 @@ def _line(at, who, what, source):
 def _gather(state, mind_db, since, voice, cursors, limit):
     """[(at, line)] after the cursors ({journal, events, edges, closed}), which it advances."""
     out = []
-    rows = state.execute("SELECT id, at, text, refs FROM journal WHERE source='lucy-claude' AND kind='finding' AND id>? AND at>=? "
+    rows = state.execute("SELECT id, at, text, refs FROM journal WHERE source IN ('lucy-claude','librarian') AND kind='finding' AND id>? AND at>=? "
                          "AND json_extract(refs, '$.monologue') IS NOT NULL ORDER BY id DESC LIMIT ?",
                          (cursors["journal"], since, limit)).fetchall()
     for id, at, text, refs in rows:
@@ -437,7 +470,7 @@ def _gather(state, mind_db, since, voice, cursors, limit):
             refs = json.loads(refs) if refs else {}
         except ValueError:
             refs = {}
-        who = refs.get("voice") or refs.get("pane") or "lucy-claude"
+        who = refs.get("voice") or refs.get("narrator") or refs.get("pane") or "lucy-claude"
         if voice and who != voice:
             continue
         where = f"focus: {refs['task']}"+(", done" if refs.get("done") else "") if refs.get("task") else "monologue"

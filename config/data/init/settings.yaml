@@ -1,0 +1,8 @@
+# init.settings (plan 35 T14): preference plists and dotfiles (knowledge.settings_dirs, settings_files; masked, the never-read list applies)
+# Format: config/data/schemas/init.yaml. Run with lucytop.py --init settings or Lucy's chain_run init.settings.
+name: init_settings
+purpose: "preference plists and dotfiles (knowledge.settings_dirs, settings_files; masked, the never-read list applies)"
+role: task
+inputs: {}
+steps:
+  - {tool: init_step, args: {index: settings, narrate: "init indexed $seen settings files", statement: "library has $seen settings_files {from: index, for: $recipe}"}}

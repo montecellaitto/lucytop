@@ -1,0 +1,9 @@
+# init.apps (plan 35 T14): the installed apps (knowledge.app_dirs), then their Help Books where the guard allows
+# Format: config/data/schemas/init.yaml. Run with lucytop.py --init apps or Lucy's chain_run init.apps.
+name: init_apps
+purpose: "the installed apps (knowledge.app_dirs), then their Help Books where the guard allows"
+role: task
+inputs: {}
+steps:
+  - {tool: init_step, args: {index: apps, narrate: "init indexed $seen apps", statement: "library has $seen apps {from: index, for: $recipe}"}}
+  - {tool: init_step, args: {index: manuals, narrate: "init indexed $seen manual pages and help docs", statement: "library has $seen manuals {from: index, for: $recipe}"}}

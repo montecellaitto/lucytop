@@ -287,7 +287,11 @@ def undo():
 
 
 def file_text(name):
-    """The effective YAML of one config file (repo base merged with your overrides), for editing as a whole file."""
+    """The effective YAML of one config file (repo base merged with your overrides), for editing as a whole file; an
+    initialization recipe's effective text (init/<stem>.yaml)."""
+    if _init(name):
+        import lucytop.knowledge.init as lucy_init
+        return lucy_init.text_of(name)
     if name not in file_names():
         raise ValueError(f"unknown config file: {name}")
     head = (f"# {name}: your effective settings (the repo file merged with your overrides; comments are in config/{name}).\n"
@@ -303,9 +307,18 @@ def _why_locked(key):
     return "locked (not in config/schema.yaml)"
 
 
+def _init(name):
+    """An initialization recipe target (init/<stem>.yaml, knowledge/init.py) rather than a config file."""
+    return isinstance(name, str) and name.startswith("init/")
+
+
 def check_file(name, text):
     """The overrides tree a whole edited config file stands for, validated all or nothing (schema, DENIED, YAML);
-    raises ValueError with every reason. Writes nothing."""
+    raises ValueError with every reason. Writes nothing. An initialization recipe (init/<stem>.yaml) is checked by
+    knowledge/init.py (format, schema, the catalog-only boundary) instead."""
+    if _init(name):
+        import lucytop.knowledge.init as lucy_init
+        return lucy_init.check_text(name, text)
     if name not in file_names():
         raise ValueError(f"unknown config file: {name}")
     if not isinstance(text, str) or len(text) > 1_000_000:
@@ -348,7 +361,11 @@ def check_file(name, text):
 def set_file(name, text):
     """Save a whole edited config file as personal overrides, all or nothing: every leaf that differs from the repo
     goes through the schema and DENIED; a locked change, a new key or a locked key removed refuses the whole file.
-    An editable key that was deleted goes back to its default. One settings version is recorded (undo works)."""
+    An editable key that was deleted goes back to its default. One settings version is recorded (undo works).
+    An initialization recipe (init/<stem>.yaml) is saved whole into <data folder>/init/, versioned as init:<stem>."""
+    if _init(name):
+        import lucytop.knowledge.init as lucy_init
+        return lucy_init.save(name, text)
     mine = check_file(name, text)
     stop = lucy_config.whole(name)
     current = _current()

@@ -406,6 +406,11 @@ the owner approves it in Decisions (F8, section 0). `u` on the row returns it to
   non-login HOME"); always set `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` when trying install or `--collector on`.
 - With HOME set to anything but the login home, the default collector service is refused (install, on/off, restart) and
   LucyTop falls back to the tmux `collector` window.
+- Initialization recipes (the first baseline: machine, apps, manuals, settings, files, lucytop, all): `lucytop.py --init`
+  shows whether the baseline is done, the run in hand and the MiniLM consent Decision; `chain_run("init.apps")` (or
+  `--init apps`) asks the librarian to run one; it resumes after an interruption and skips what is unchanged. The
+  recipes are `config/data/init/*.yaml`; to change one, `propose(kind="file", target="init/<name>.yaml", ...)` (validated:
+  catalog tool steps only, no shell, no paths). Its progress is in `--thoughts` ("init indexed 412 apps").
 
 ## Learned recipes
 

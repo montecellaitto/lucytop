@@ -43,7 +43,7 @@ import lucytop.plane.store as lucy_store
 
 ORDER = ("manuals", "apps", "settings", "lucytop", "filemap", "usage", "summaries")
 SNAPSHOT = "knowledge-vectors.npz"
-TOPICS = ("knowledge.reindex", "task.finished")
+TOPICS = ("knowledge.reindex", "task.finished", "init.run")   # init.run: an initialization recipe (knowledge/init.py)
 SUMMARY_TASK = "file_summary"   # its answers are stored here (knowledge/summaries.py apply), never by the task runner
 CANDIDATES = 50                 # soft items handed to memory.candidate() per call at most
 MEMORY_SECONDS = 5.0            # between memory upkeeps (embed new memories, candidates) while idle
@@ -120,6 +120,8 @@ class Librarian:
         self._db, self._sent, self._totals = None, float("-inf"), {}
         self.dreamer, self.finished, self._seamed = None, [], set()   # finished: file_summary runs waiting (paused)
         self.queue = []                   # the indexers waiting for a pass, the one in hand first (status: Control, --knowledge)
+        self.init = None                  # the initialization recipes' runner (knowledge/init.py) while run() runs
+        self.batches = {}                 # {indexer: embed batch} an initialization step asked for its next pass
 
     # -- state store (main thread) -----------------------------------------------------------------------------------
     def _state(self):
@@ -399,6 +401,15 @@ class Librarian:
             lucy_library.touch(kdb, ids, self.clock())
 
     # -- indexing ----------------------------------------------------------------------------------------------------
+    def load_model(self, kdb):
+        """Load the fast space's embedder now (after the initialization consent's download) and its engine."""
+        self.embedder = lucy_spaces.load("fast")
+        self.reason = lucy_embed.reason()
+        with lucy_library.write(kdb):
+            lucy_library.set_meta(kdb, "librarian.model", getattr(self.embedder, "model", None) or f"none: {self.reason}")
+        self._load_engine(kdb)
+        self.dreamer = None
+
     def _index(self, kdb, name, halt):
         """One indexer's pass. True when it finished (recorded in meta pass.<name>); False when stopped or paused."""
         import lucytop.knowledge.indexers as lucy_indexers
@@ -415,7 +426,7 @@ class Librarian:
         self._totals[name] = kdb.execute("SELECT COUNT(*) FROM docs WHERE source=?", (name,)).fetchone()[0]
         embedder = self.embedder if self.engine is not None else None
         if self.registry is None:
-            counts = lucy_indexers.run(name, kdb, embedder, halt, self.progress)
+            counts = lucy_indexers.run(name, kdb, embedder, halt, self.progress, batch=self.batches.pop(name, None))
         else:
             counts = ix.run(kdb, halt)
         if halt():
@@ -634,7 +645,14 @@ class Librarian:
             first = lucy_library.meta(kdb, "first_pass")
             if first:
                 self.first_done.set()
-            queue = self.queue = [] if first else list(ORDER)
+            import lucytop.knowledge.init as lucy_init
+            self.init = lucy_init.Runner(self)
+            try:
+                initial = self.init.boot()   # the first baseline (init.first_start) once, or an interrupted run resumed
+            except Exception as exc:
+                self.report("init", exc)
+                initial = False
+            queue = self.queue = [] if first or initial else list(ORDER)
             last_sweep = float(lucy_library.meta(kdb, "sweep.at") or first or 0)
             last_flush = last_memory = last_dream = time.monotonic()
 
@@ -648,6 +666,11 @@ class Librarian:
                     payload = e.get("payload") if isinstance(e.get("payload"), dict) else {}
                     if e.get("topic") == "task.finished" and payload.get("name") == SUMMARY_TASK and payload.get("state") == "done":
                         self.finished.append(payload.get("run"))
+                    if e.get("topic") == "init.run":
+                        try:
+                            self.init.start(payload.get("name"), payload.get("by") or "?")
+                        except Exception as exc:
+                            self.report("init", exc)
                     if e.get("topic") == "knowledge.reindex":
                         name = (e.get("payload") or {}).get("name") if isinstance(e.get("payload"), dict) else None
                         queue += [n for n in ([name] if name in ORDER else ORDER) if n not in queue]
@@ -659,9 +682,13 @@ class Librarian:
                         self.report(f"indexer {queue[0]}", exc)
                         done = True   # one failing indexer never stalls the rest; the next sweep tries again
                     if done:
+                        try:
+                            self.init.indexed(kdb, queue[0])
+                        except Exception as exc:
+                            self.report("init", exc)
                         queue.pop(0)
                         self.halted = False
-                        if not queue and full:
+                        if not queue and full and not self.init.active:
                             self._finished_pass(kdb, not self.first_done.is_set())
                             last_sweep = self.clock()
                             self.first_done.set()
@@ -669,6 +696,25 @@ class Librarian:
                         self.halted = True
                     continue
                 self.halted = bool(queue)
+                if not self.paused():   # an initialization step (F12 holds it), then the consent's approved download
+                    try:
+                        if self.init.consent_step(kdb) and "lucytop" not in queue:
+                            queue.append("lucytop")   # a pass embeds every chunk still missing a vector
+                        got = self.init.next(kdb) if not queue else None
+                    except Exception as exc:
+                        self.report("init", exc)
+                        got = None
+                    if got and got[0] == "index":
+                        if got[2]:
+                            self.batches[got[1]] = int(got[2])
+                        queue.append(got[1])
+                        continue
+                    if got and got[0] == "done" and got[2]:
+                        self._finished_pass(kdb, not self.first_done.is_set())
+                        last_sweep = self.clock()
+                        self.first_done.set()
+                    if queue:
+                        continue
                 while self.finished and not self.paused():
                     try:
                         self.summary_done(kdb, self.finished.pop(0))
@@ -694,7 +740,7 @@ class Librarian:
                         self.dream(kdb, halt)
                     except Exception as exc:
                         self.report("dreaming", exc)
-                if not queue and self.clock()-last_sweep >= float(setting("sweep_hours"))*3600:
+                if not queue and not self.init.active and self.clock()-last_sweep >= float(setting("sweep_hours"))*3600:
                     queue = self.queue = list(ORDER)
                     continue
                 if time.monotonic()-last_flush >= float(setting("access_flush_seconds")):
@@ -722,6 +768,8 @@ class Librarian:
                 stop.wait(.5)
         finally:
             mind_stop.set()
+            if self.init is not None:
+                self.init.stopping.set()
             if mind is not None:
                 mind.join(lucy_config.number("knowledge.stop_wait", 5))
             if server is not None:

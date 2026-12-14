@@ -1,0 +1,10 @@
+# init.files (plan 35 T14): the file map (knowledge.roots; metadata only) with its projects, then usage scores and the wanted file summaries; heavy: paced by the dream idle gate
+# Format: config/data/schemas/init.yaml. Run with lucytop.py --init files or Lucy's chain_run init.files.
+name: init_files
+purpose: "the file map (knowledge.roots; metadata only) with its projects, then usage scores and the wanted file summaries; heavy: paced by the dream idle gate"
+role: task
+inputs: {}
+steps:
+  - {tool: init_step, args: {index: filemap, idle: true, narrate: "init mapped $seen files and folders", statement: "library has $seen file_map_entries {from: index, for: $recipe}"}}
+  - {tool: init_step, args: {index: usage, idle: true, narrate: "init scored usage ($seen files)"}}
+  - {tool: init_step, args: {index: summaries, idle: true, narrate: "init asked for $seen file summaries"}}
