@@ -10,6 +10,7 @@ with the other adapters in plan 20."""
 import copy
 import os
 import re
+import selectors
 import signal
 import subprocess
 import threading
@@ -31,6 +32,7 @@ MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}")
 ERROR_CHARS = 400
 TEST_PROMPT = "Reply with the single word OK."
 KILL_AFTER = .4   # seconds between SIGTERM and SIGKILL on cancel (Lazy's sequence)
+ERR_KEEP = 65536  # stderr bytes kept for the error text
 
 _lock = threading.Lock()
 _avail = {}   # provider -> (monotonic time, (ok, reason))
@@ -169,9 +171,13 @@ class Call:
     def _finish(self, outcome, error="", text="", out_bytes=0, truncated=False, ms=0):
         result = Result(text, {"in_bytes": self.in_bytes, "out_bytes": out_bytes, "truncated": truncated},
                         self.provider, self.model, ms, outcome, error)
-        _account(self, result)
-        self._result = result
-        self._done.set()
+        try:
+            _account(self, result)
+        except Exception:
+            pass   # accounting never strands a call
+        finally:
+            self._result = result
+            self._done.set()
         return self
 
     def _start(self, argv, data, cwd, timeout):
@@ -185,31 +191,72 @@ class Call:
         return self
 
     def _wait(self, data, timeout, began):
-        proc, outcome, error, out, err = self._proc, "ok", "", b"", b""
+        """Read stdout and stderr as they come, keeping at most max_out_bytes+1 and ERR_KEEP bytes. Past the output cap
+        the process group is stopped and the call is ok, truncated; past the timeout it is killed (timeout)."""
+        proc, outcome, error = self._proc, "ok", ""
+        cap, out, err, truncated = int(self.profile["max_out_bytes"]), bytearray(), bytearray(), False
+        threading.Thread(target=_feed, args=(proc.stdin, data), daemon=True, name=f"llm-{self.name}-in").start()
+        sel, deadline = selectors.DefaultSelector(), began+timeout
         try:
-            out, err = proc.communicate(data, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _signal(proc.pid, signal.SIGKILL)
-            outcome, error = "timeout", f"no answer within {timeout:g} s"
-            try:
-                out, err = proc.communicate(timeout=2)
-            except (subprocess.TimeoutExpired, OSError, ValueError):
-                out = err = b""
+            for pipe, kept in ((proc.stdout, out), (proc.stderr, err)):
+                os.set_blocking(pipe.fileno(), False)
+                sel.register(pipe, selectors.EVENT_READ, kept)
+            while sel.get_map():
+                left = deadline-time.monotonic()
+                if left <= 0:
+                    outcome, error = "timeout", f"no answer within {timeout:g} s"
+                    break
+                for key, _ in sel.select(min(left, .5)):
+                    try:
+                        chunk = os.read(key.fd, 65536)
+                    except (BlockingIOError, InterruptedError):
+                        continue
+                    except OSError:
+                        chunk = b""
+                    if not chunk:
+                        sel.unregister(key.fileobj)
+                        continue
+                    kept = key.data
+                    kept += chunk[:max(0, (cap+1 if kept is out else ERR_KEEP)-len(kept))]
+                if len(out) > cap:
+                    truncated = True
+                    break
         except (OSError, ValueError) as exc:
-            _signal(proc.pid, signal.SIGKILL)
             outcome, error = "failed", _masked(str(exc))[:ERROR_CHARS]
+        finally:
+            sel.close()
+        if truncated:
+            _signal(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(KILL_AFTER)
+            except subprocess.TimeoutExpired:
+                pass
+        elif outcome == "ok":
+            try:
+                proc.wait(max(.01, deadline-time.monotonic()))
+            except subprocess.TimeoutExpired:
+                outcome, error = "timeout", f"no answer within {timeout:g} s"
+        if proc.poll() is None:   # still running (timeout, failure, or ignored SIGTERM): the group goes; never after
+            _signal(proc.pid, signal.SIGKILL)   # the leader is reaped, so its pid can never name another group
+            try:
+                proc.wait(2)
+            except subprocess.TimeoutExpired:
+                pass
+        for pipe in (proc.stdout, proc.stderr):
+            try:
+                pipe.close()
+            except OSError:
+                pass
         ms = int((time.monotonic()-began)*1000)
         with self._lock:
             cancelled = self._cancelled
         if cancelled:
             outcome, error = "cancelled", "cancelled"
-        elif outcome == "ok" and proc.returncode != 0:
-            text = (err or out or b"").decode("utf-8", "replace").strip()
+        elif outcome == "ok" and not truncated and proc.returncode != 0:
+            text = bytes(err or out).decode("utf-8", "replace").strip()
             outcome, error = "failed", (_masked(text) or f"exit {proc.returncode}")[:ERROR_CHARS]
-        cap = int(self.profile["max_out_bytes"])
-        out = out or b""
-        kept = out[:cap]
-        self._finish(outcome, error, kept.decode("utf-8", "replace") if outcome == "ok" else "", len(kept), len(out) > cap, ms)
+        kept = bytes(out[:cap])
+        self._finish(outcome, error, kept.decode("utf-8", "replace") if outcome == "ok" else "", len(kept), truncated, ms)
 
     def poll(self):
         return self._result if self._done.is_set() else None
@@ -231,21 +278,36 @@ class Call:
         timer.start()
 
 
+def _feed(pipe, data):
+    """stdin on its own thread: a child that never reads cannot hold the reader up (a kill breaks the pipe)."""
+    try:
+        if data:
+            pipe.write(data)
+    except (OSError, ValueError):
+        pass
+    finally:
+        try:
+            pipe.close()
+        except (OSError, ValueError):
+            pass
+
+
 def _account(call, result):
     """One llm_calls row, one journal entry and one llm.call event, written by the journal's queue writer."""
     p = call.profile
     model = None if result.model is None else _masked(str(result.model))[:80]
+    provider = _masked(str(result.provider))[:40]
+    task = None if call.task is None else _masked(str(call.task))[:200]
     usage = result.usage
-    text = (f"llm {call.name} {result.provider}/{model or 'default'} in={usage['in_bytes']}B out={usage['out_bytes']}B "
+    text = (f"llm {call.name} {provider}/{model or 'default'} in={usage['in_bytes']}B out={usage['out_bytes']}B "
             f"{result.ms}ms {result.outcome}")
-    fields = {"profile": call.name, "role": p["role"], "provider": result.provider, "model": model, "ms": result.ms,
-              "in_bytes": usage["in_bytes"], "out_bytes": usage["out_bytes"], "outcome": result.outcome, "task": call.task}
-    row = (time.time(), p["role"], result.provider, model, result.ms, usage["in_bytes"], usage["out_bytes"], result.outcome,
-           None if call.task is None else _masked(str(call.task))[:200])
+    fields = {"profile": call.name, "role": p["role"], "provider": provider, "model": model, "ms": result.ms,
+              "in_bytes": usage["in_bytes"], "out_bytes": usage["out_bytes"], "outcome": result.outcome, "task": task}
+    row = (time.time(), p["role"], provider, model, result.ms, usage["in_bytes"], usage["out_bytes"], result.outcome, task)
 
     def write(db):
         db.execute("INSERT INTO llm_calls(at,role,provider,model,ms,in_bytes,out_bytes,outcome,task) VALUES(?,?,?,?,?,?,?,?,?)", row)
-        lucy_journal.record_now(db, call.source, "action", text)
+        lucy_journal.record_now(db, call.source, "action", text, key=call.task)   # Lazy's calls join the request's episode
         lucy_store.publish(db, "llm.call", call.source, {**fields, "source": call.source}, commit=False)
     lucy_journal.later(write)
 

@@ -184,6 +184,40 @@ def test_output_capped(fake_cli, settings):
     assert r.ok and r.text == "0123456789" and r.usage == {"in_bytes": 4, "out_bytes": 10, "truncated": True}
 
 
+def test_endless_output_bounded_and_stopped(fake_cli, settings):
+    pids = fake_cli.bin.parent/"loop.pid"
+    fake_cli.claude(f'echo $$ > "{pids}"\nwhile :; do printf xxxxxxxxxxxxxxxx; done')
+    settings(**{"llm.profiles.lazy_answer.max_out_bytes": 1024})
+    began = time.monotonic()
+    r = lucy_llm.call("lazy_answer", "p", "{}", source="lazy", timeout=20)
+    assert time.monotonic()-began < 3
+    assert r.outcome == "ok" and r.usage["truncated"] is True and len(r.text.encode()) == 1024
+    assert gone(int(pids.read_text()))
+
+
+def test_child_that_never_reads_stdin_still_bounded(fake_cli, settings):
+    fake_cli.claude("echo early\nsleep 30")
+    began = time.monotonic()
+    r = lucy_llm.call("lazy_answer", "p", "x"*200000, source="lazy", timeout=1)
+    assert r.outcome == "timeout" and time.monotonic()-began < 5
+
+
+def test_accounting_failure_never_strands_the_call(fake_cli, monkeypatch, capfd):
+    monkeypatch.setattr(lucy_llm, "_account", lambda call, result: 1/0)
+    r = lucy_llm.start("lazy_classify", "sys", "x", source="lazy").wait(5)
+    assert r is not None and r.ok
+    assert capfd.readouterr().err == ""
+
+
+def test_provider_masked_everywhere(no_cli):
+    secret = "sk-ant-api03-"+"A"*40
+    r = lucy_llm.start("test", "p", "", provider=secret, source="control").wait(5)
+    assert r.outcome == "unavailable"
+    lucy_journal.flush(2)
+    dumped = dump_tables("llm_calls", "journal", "events")
+    assert secret not in dumped and "A"*40 not in dumped
+
+
 def test_failed_exit_masks_stderr(fake_cli):
     fake_cli.claude(f'echo "bad token {SECRET} {"y"*600}" >&2\nexit 3')
     r = lucy_llm.call("lazy_answer", "p", "{}", source="lazy")

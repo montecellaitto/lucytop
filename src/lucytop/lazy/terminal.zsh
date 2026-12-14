@@ -162,7 +162,7 @@ _lazy_accept() {
     zle -I
     printf '\033]777;%sS\a' "$LUCY_MARK"
     local first_kind
-    first_kind=$(whence -w -- "${${(z)BUFFER}[1]}" 2>/dev/null)
+    first_kind=$(whence -w -- "${${(Az)BUFFER}[1]}" 2>/dev/null)
     answer=$(LUCY_FIRST_KIND=${first_kind##*: } "$LUCY_PYTHON" "$LUCY_HELPER" "${draft_args[@]}" <<< "$BUFFER")
     local rc=$?
     if (( rc == 10 )) && [[ -z $answer ]]; then

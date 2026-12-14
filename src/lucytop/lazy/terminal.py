@@ -546,7 +546,7 @@ def classify(line,folder,turns,trace):
         payload["previous_turn"]=turns[-1]
     encoded=json.dumps(payload)
     trace.begin("classify",len(encoded.encode())+len(INTENT.encode()))
-    result=lucy_llm.call("lazy_classify",INTENT,encoded,model=os.getenv("LAZY_CLASSIFY_MODEL") or None,cwd=folder,source="lazy")
+    result=lucy_llm.call("lazy_classify",INTENT,encoded,model=os.getenv("LAZY_CLASSIFY_MODEL") or None,cwd=folder,source="lazy",task=trace.rid)
     if result.outcome=="failed":
         raise sp.CalledProcessError(1,"lazy_classify",stderr=result.error)
     if result.outcome=="timeout":
