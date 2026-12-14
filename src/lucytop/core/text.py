@@ -1,5 +1,6 @@
 """Pure terminal layout routines. Input records retain their original values. One unit style for sizes (B34):
 size_text, size_bytes and same_units, by ui.units."""
+import os
 import re
 import textwrap
 
@@ -115,3 +116,347 @@ def size_bytes(text):
 def same_units(text):
     """Every size in text rewritten in the one unit style (size_text); the rest of the text unchanged."""
     return _SIZE.sub(lambda m: size_text(size_bytes(m[0])), str(text))
+
+
+# Readable text (plan 44 T8): width-aware wrapping that never breaks a word or cuts a number, elision, repeat folding
+# and a key-bar fitter. Every routine walks its input once (no backtracking regex); widths are terminal cells.
+_NUMBER = re.compile(r"[+-]?\d[\d.,:_]*[A-Za-z%]{0,3}")   # 48049, 24GB, 12.5%, 11:52: never cut, never elided
+
+
+def cells(text):
+    """Terminal cells text takes: wide (East Asian W/F) characters count 2, combining marks 0."""
+    text = str(text)
+    if text.isascii():
+        return len(text)
+    import unicodedata
+    return sum(0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
+
+
+def _width(ch):
+    return 1 if ch < "\u0300" else cells(ch)   # below the combining marks: one cell
+
+
+def _clean(text):
+    return "".join(ch if ch.isprintable() else " " for ch in str(text))
+
+
+def _head(text, width):
+    """The longest prefix of text within width cells."""
+    used = 0
+    for i, ch in enumerate(text):
+        used += _width(ch)
+        if used > width:
+            return text[:i]
+    return text
+
+
+def _tail(text, width):
+    """The longest suffix of text within width cells."""
+    used = 0
+    for i in range(len(text)-1, -1, -1):
+        used += _width(text[i])
+        if used > width:
+            return text[i+1:]
+    return text
+
+
+def _whole_digits(text, size):
+    """size (a kept prefix's length in characters), moved back so the prefix never ends inside a digit run."""
+    if 0 < size < len(text) and text[size-1].isdigit() and text[size].isdigit():
+        while size and text[size-1].isdigit():
+            size -= 1
+    return size
+
+
+def _text(name, fallback):
+    try:
+        import lucytop.core.config as lucy_config
+        return str(lucy_config.get(f"ui.text.{name}") or fallback)
+    except Exception:
+        return fallback
+
+
+def elide(text, width, how=None):
+    """Text within width cells, shortened with "…": how="middle" keeps both ends (paths: ~/Documents/…/output; ids),
+    "end" keeps the start (prose); None picks middle for one token, end for text with spaces. A digit run is never
+    shown in part: it is kept whole or left out. A number token too wide for the line is returned whole."""
+    text = _clean(text)
+    if width <= 0:
+        return ""
+    if cells(text) <= width:
+        return text
+    if _NUMBER.fullmatch(text):
+        return text
+    if width == 1:
+        return "…"
+    how = how or ("end" if " " in text.strip() else "middle")
+    if how == "end":
+        head = _head(text, width-1)
+        cut = head.rfind(" ")
+        size = cut if cut > 0 else _whole_digits(text, len(head))
+        return text[:size].rstrip()+"…"
+    if "/" in text.strip("/"):
+        got = _path_middle(text, width)
+        if got:
+            return got
+    right = (width-1)//2
+    head, tail = _head(text, width-1-right), _tail(text, right)
+    lead = _whole_digits(text, len(head))
+    start = len(text)-len(tail)
+    while 0 < start < len(text) and text[start-1].isdigit() and text[start].isdigit():
+        start += 1
+    return text[:lead]+"…"+text[start:]
+
+
+def _path_middle(text, width):
+    """~/Documents/…/output: the most leading folders that fit with the last part, or None."""
+    stem, _, last = text.rstrip("/").rpartition("/")
+    last += text[len(text.rstrip("/")):]
+    tail = "/…/"+last
+    room = width-cells(tail)
+    if room <= 0:
+        return None
+    parts, keep, used = stem.split("/"), [], 0
+    for part in parts:
+        add = cells(part)+(1 if keep else 0)
+        if used+add > room:
+            break
+        keep.append(part)
+        used += add
+    if not keep:
+        return None
+    return "/".join(keep)+tail
+
+
+def _pieces(word):
+    """A path's pieces, each ending in "/" but the last: where it may break."""
+    out, start = [], 0
+    for i, ch in enumerate(word):
+        if ch == "/":
+            out.append(word[start:i+1])
+            start = i+1
+    if start < len(word):
+        out.append(word[start:])
+    return out
+
+
+def flow(text, width, lead="", hang=None, limit=None, more=None):
+    """Wrap text at word boundaries into lines of at most width cells. The first line starts with lead; continuation
+    lines are indented hang cells (default: lead's width), a hanging indent. A word is never split: pids, ports,
+    versions, hashes, ids and names stay whole; a path breaks only after "/"; a word wider than the line is shortened
+    in its middle (elide); a number (an address, a long count) is never cut: when it is wider than the indented
+    line it starts at the left edge, and one wider than the line keeps a line of its own, whole. Newlines are kept.
+    limit: at most this many lines; the last kept one then ends with more (ui.text.more, "… more (Enter)")."""
+    width = max(1, int(width))
+    lead = _clean(lead)
+    hang = cells(lead) if hang is None else max(0, int(hang))
+    hang = min(hang, width//2)
+    lines, indent = [], " "*hang
+    first = lead if cells(lead)+4 <= width else ""
+    if lead and not first:
+        lines.append(elide(lead, width, "end"))
+    line = [first or indent]
+    used, start = cells(line[0]), True   # start: the line holds only its lead or indent so far
+    floor = len(line[0])
+
+    def emit():
+        nonlocal line, used, start
+        lines.append("".join(line).rstrip())
+        line, used, start = [indent], hang, True
+
+    def put(piece, gap):
+        nonlocal used, start
+        space = gap and not start
+        line.append(" "*space+piece)
+        used += cells(piece)+space
+        start = False
+
+    full = limit+1 if limit else None
+    for n, para in enumerate(_clean_lines(text)):
+        if full and len(lines) >= full:
+            break
+        if n:
+            emit()
+        for word in para.split():
+            if full and len(lines) >= full:
+                break
+            w = cells(word)
+            if used+(not start)+w <= width:
+                put(word, True)
+                continue
+            if w <= width-hang and (not start or used > hang):
+                emit()
+                put(word, True)
+                continue
+            if "/" in word.strip("/"):
+                for i, piece in enumerate(_pieces(word)):
+                    if used+(i == 0 and not start)+cells(piece) > width and not start:
+                        emit()
+                    if cells(piece)+(i == 0 and not start) > width-used:
+                        piece = elide(piece, width-used-(i == 0 and not start), "middle")
+                    put(piece, i == 0)
+                continue
+            if not start or (used > hang and _NUMBER.fullmatch(word)):
+                emit()
+            if _NUMBER.fullmatch(word):
+                if w > width-hang:   # too wide for the indent: it starts at the left edge
+                    line, used = [""], 0
+                put(word, True)
+            else:
+                put(elide(word, width-used, "middle"), True)
+    if not start or not lines:
+        lines.append("".join(line).rstrip())
+    if limit and len(lines) > limit:
+        lines = lines[:limit]
+        more = _clean(more if more is not None else _text("more", "… more (Enter)"))
+        last, keep = lines[-1], (floor if limit == 1 and first else hang)
+        while cells(last)+1+cells(more) > width:
+            cut = last.rfind(" ", keep)
+            if cut <= keep:
+                last = last[:keep]
+                break
+            last = last[:cut]
+        tail = last.rstrip()+" "+more if last[keep:].strip() else last[:keep]+more
+        lines[-1] = tail if cells(tail) <= width else more if cells(more) <= width else "…"
+    return lines
+
+
+def _clean_lines(text):
+    return [_clean(p) for p in str(text).split("\n")]
+
+
+def fold_repeats(items, key=None, when=None):
+    """Fold repeats: [(item, n, since)] in time order, one row per key (default: the item itself) at its newest
+    occurrence, n times seen, since the first one's when(item) (or None). items run oldest first."""
+    key = key or (lambda item: item)
+    items = list(items)
+    seen = {}
+    for item in items:
+        k = key(item)
+        if k in seen:
+            seen[k][0] += 1
+        else:
+            seen[k] = [1, when(item) if when else None]
+    out, done = [], set()
+    for item in reversed(items):
+        k = key(item)
+        if k not in done:
+            done.add(k)
+            out.append((item, *seen[k]))
+    out.reverse()
+    return out
+
+
+def repeat_note(n, since=None):
+    """ "× 6 since 11:22" (ui.text.repeat; ui.text.repeat_bare without a time), or "" for a single occurrence."""
+    if n < 2:
+        return ""
+    import string
+    if since is None:
+        return string.Template(_text("repeat_bare", "× $n")).safe_substitute(n=n)
+    return string.Template(_text("repeat", "× $n since $since")).safe_substitute(n=n, since=since)
+
+
+def fit_hints(hints, width, sep="  ", cost=None):
+    """Key-bar hints that fit width, in their order. hints: [(text, priority, ...)], a higher priority stays longer
+    (ties: the rightmost goes first). A hint is never truncated, only dropped; one whose text starts with "F1" is
+    always kept. cost(hint) gives a hint's cells (default: its text's)."""
+    hints = list(hints)
+    cost = cost or (lambda hint: cells(hint[0]))
+    sizes = [cost(h) for h in hints]
+    keep, gap, count = [True]*len(hints), cells(sep), len(hints)
+    total = sum(sizes)+gap*max(0, count-1)
+    for i in sorted(range(count), key=lambda i: (hints[i][1], -i)):
+        if total <= width:
+            break
+        if str(hints[i][0]).split(" ", 1)[0] == "F1":
+            continue
+        keep[i], count = False, count-1
+        total -= sizes[i]+(gap if count else 0)
+    return [h for h, k in zip(hints, keep) if k]
+
+
+def key_bar(hints, width, sep="  "):
+    """The key bar's text: fit_hints' hints joined by sep."""
+    return sep.join(str(h[0]) for h in fit_hints(hints, width, sep))
+
+
+# Palette (plan 44 T8): ui.palette roles as curses attributes. Truecolor where curses has direct colour, else the
+# 256-colour index, else the 8-colour name, else attributes only (NO_COLOR, no colour). Colour is never the only
+# signal: callers keep their glyphs (✓, ?, the voice name).
+PALETTE_PAIRS = 200   # first colour pair the palette takes (the views' own pairs stay under 100)
+_EIGHT = ("black", "red", "green", "yellow", "blue", "magenta", "cyan", "white")
+_TONES = {}
+
+
+def palette_roles():
+    """{role: (hex, index256, name8, {"bold","dim"})} from ui.palette."""
+    try:
+        import lucytop.core.config as lucy_config
+        got = lucy_config.get("ui.palette") or {}
+    except Exception:
+        got = {}
+    out = {}
+    for role, spec in got.items():
+        parts = str(spec).split()
+        if len(parts) >= 3 and parts[0].startswith("#") and parts[1].isdigit() and parts[2] in _EIGHT:
+            out[role] = (parts[0], int(parts[1]), parts[2], set(parts[3:]))
+    return out
+
+
+def palette_depth(colors, extended=False, env=None):
+    """24 (truecolor), 256, 8 or 0 colours to draw with: 0 under NO_COLOR."""
+    env = os.environ if env is None else env
+    if "NO_COLOR" in env or not colors or colors < 8:
+        return 0
+    if extended and colors >= 2**24:
+        return 24
+    return 256 if colors >= 256 else 8
+
+
+def tones(fresh=False):
+    """{role: curses attribute} for ui.palette, set up once per process once curses has started."""
+    if _TONES and not fresh:
+        return _TONES
+    import curses
+    roles = palette_roles()
+    try:
+        has = curses.has_colors()
+        colors, pairs = curses.COLORS, curses.COLOR_PAIRS
+        extended = bool(getattr(curses, "has_extended_color_support", lambda: False)())
+    except Exception:   # curses has not started: attributes only, and not remembered
+        has, colors, pairs, extended, fresh = False, 0, 0, False, None
+    depth = palette_depth(colors if has else 0, extended)
+    if depth and pairs < PALETTE_PAIRS+len(roles)+1:
+        depth = 0
+    background = -1
+    if depth:
+        try:
+            curses.use_default_colors()
+        except curses.error:
+            background = curses.COLOR_BLACK
+    out = {}
+    for n, (role, (hexa, index, name, words)) in enumerate(roles.items(), PALETTE_PAIRS):
+        attr = curses.A_BOLD if "bold" in words else 0
+        if not depth:
+            out[role] = attr | (curses.A_DIM if "dim" in words else 0)
+            continue
+        colour = int(hexa[1:], 16) if depth == 24 else index if depth == 256 else _EIGHT.index(name)
+        try:
+            if role == "ground":
+                curses.init_pair(n, -1 if background == -1 else curses.COLOR_WHITE, colour)
+            else:
+                curses.init_pair(n, colour, background)
+            out[role] = curses.color_pair(n) | attr | (curses.A_DIM if depth == 8 and "dim" in words else 0)
+        except (curses.error, ValueError, OverflowError):
+            out[role] = attr | (curses.A_DIM if "dim" in words else 0)
+    if fresh is None:
+        return out
+    _TONES.clear()
+    _TONES.update(out)
+    return _TONES
+
+
+def tone(role):
+    """One ui.palette role's curses attribute (0 for an unknown role)."""
+    return tones().get(role, 0)
