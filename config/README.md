@@ -123,3 +123,38 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
 - `services.wording.*` (repo-only): what the views say: `question`, `how_user`, `how_system`, `changed`,
   `never_touch`, `wrong_state`. Placeholders are `$label`, `$domain`, `$action`, `$why` and `$how`.
 
+
+## New-user fixes (beta B20-B37)
+
+- `ui.internal_windows` (repo-only, default `collector*`): tmux windows LucyTop keeps for itself (the hidden collector
+  windows). A session that lands on one goes straight back to Home (`session-window-changed` hook). The collector window
+  is healed with `respawn-pane`, never `respawn-window`, which makes the window current.
+- `ui.focus.*` (repo-only): pane borders in every window, as tmux styles: `border` (other panes), `active_border` (the
+  focused pane) and `active_title` (the focused pane's title, shown reversed and bold by default), so the pane your
+  keys go to is plain to see. Applied when LucyTop starts or reattaches.
+- `ui.help_note`: F1's last line about ⚠ keys. Keep it unlike a pending question (no "y/n", no "?"): the tester's
+  "⚠ from a plain Escape/Enter" was the open help page (Escape still inside the escape delay) whose old line
+  "⚠ asks y/n first" read as a live confirmation. Home has no ⚠ of its own; a ⚠ only comes from a destructive verb and
+  names what it does.
+- `claude.card.*` (repo-only, like all of `claude`): the card a voice pane (Lucy F4, Luke F9) shows instead of tmux's
+  "Pane is dead": `names`, each voice's one-line `intro` (also `lazy`), and what failed with what to do: `missing`
+  (claude not found), `signin` (no API key, `~/.claude.json` account or credentials file: checked without network),
+  `error` (`$last`: the failed run's last line on screen, masked, cut to `last_chars`) with `error_hint`, `exited`.
+  Enter retries. Lazy's failed answers add the `missing`/`signin` line under the name `names.lazy`; `intro.lazy` is
+  printed once when LucyTop's Lazy pane starts (beta B31: what each of Lucy, Luke and Lazy is for).
+- `ui.errors.*` (repo-only; `ui/plain.py`): plain words for an error a view shows, never a raw exception. `known` rules
+  (exception `type` names, `|` for several, matched anywhere in its class's MRO; `match` a regex on the first line whose
+  named groups and `$message` fill `say`) map known errors (a voice not open, permission, timeout, a missing file, a
+  validation message); anything else shows `generic` (`$log` = the log's path) and its masked details are appended to
+  `log` in the data folder (0600, trimmed under `log_kb`). Home's `?`, the console, Lucy Control and the services view
+  use it; the Mind window is left to its own rework.
+- `ui.home.stale_seconds` (editable, live) and `ui.home.stale_word`: a Home tile whose oldest reading is older dims and
+  its age reads `stale · 26m`. Behind a zoom or any modal view Home keeps its demand alive from a daemon thread, so the
+  collector keeps the tiles fresh and a viewer collector never leaves while Home is open.
+- `ui.pause_words.*` (repo-only): while F12's pause is on, the status bar's pause button reads `resume` (a tmux
+  conditional on `@lucy_paused`, orange) and Home's header shows `banner` (what waits, what still works). The bar's
+  tiers reserve the status line's `⏸ PAUSED` (`statusline.PAUSE_CELLS`), so pausing never drops buttons.
+- `ui.restart.*` (repo-only): `g` on a Settings row marked `[restart]` restarts what reads it now, behind a ⚠ that
+  names it and its effect (`question`, `effects`): `panes` maps each restart target (`ui/control.restart_target`) to a
+  pane's session option (respawned with its own command) or `collector` (the login service's kickstart, else its
+  hidden window). Saving such a setting says "g restarts <target> to apply it".

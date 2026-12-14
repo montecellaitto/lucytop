@@ -152,6 +152,26 @@ def test_edit_flow_rejects_invalid_keeps_value():
     assert overrides() == {"lucytop.yaml": {"collector": {"floor_seconds": 120}}}
 
 
+@pytest.mark.parametrize("target", sorted({w for _, _, w in ctl.RESTART_TARGETS} | {"the dashboard panes"}))
+def test_every_restart_setting_has_a_restart(target, monkeypatch):
+    """Beta B37: whatever reads a [restart] setting can be restarted from it (g, behind a ⚠ naming it): the pane is
+    respawned with its own command, the collector kickstarted or its window respawned."""
+    import lucytop.ui.sections.settings as settings
+    calls = []
+    def tmux(*a):
+        calls.append(a)
+        return "%9" if a[0] == "show-options" else ""
+    monkeypatch.setattr(lucy_service, "status", lambda *a, **k: {"installed": False, "loaded": False})
+    assert ctl.restart_now(target, tmux) == f"Restarted {target}"
+    assert calls[-1][:3] == ("respawn-pane", "-k", "-t")
+    entry = next((e for e in lucy_settings.entries() if e.get("apply") == "restart" and ctl.restart_target(e) == target), None)
+    if entry:
+        sec = settings.Settings()
+        sec.data = [entry]
+        step = sec.step("run", entry["key"])
+        assert target in step.text and step.text.startswith("⚠") and step.job is not None
+
+
 def test_restart_setting_says_so():
     c = pane("settings")
     select(c, "limits.log_lines_kept")
@@ -161,7 +181,7 @@ def test_restart_setting_says_so():
     type_in(c, "3000")
     c.key("\n")
     c.tick()
-    assert "restart the Logs pane to apply" in c.message[0]
+    assert "restarts the Logs pane" in c.message[0]   # and g does it (B37)
     assert ctl.restart_target({"file": "lucytop.yaml", "path": "intervals.jobs.cpu"}) == "the collector"
     assert ctl.restart_target({"file": "lucytop.yaml", "path": "limits.read_pane_lines"}) == "Lucy Claude"
     assert ctl.restart_target({"file": "data/connections.yaml", "path": "groups"}) == "the Connections pane"

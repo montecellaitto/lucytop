@@ -462,10 +462,16 @@ def run():
     shutil.rmtree(folder, ignore_errors=True)
 
 
-def test_long_path_binds_in_private_fallback_and_clients_find_it(tmp_path, monkeypatch, capfd, run):
+@pytest.mark.parametrize("source", ["env", "confstr"])   # confstr: a process started without $TMPDIR (owner beta B20)
+def test_long_path_binds_in_private_fallback_and_clients_find_it(tmp_path, monkeypatch, capfd, run, source):
     want = long_path(tmp_path)
     monkeypatch.setattr(bus, "socket_path", lambda: want)
-    monkeypatch.setenv("XDG_RUNTIME_DIR" if bus.sys.platform.startswith("linux") else "TMPDIR", str(run))
+    var = "XDG_RUNTIME_DIR" if bus.sys.platform.startswith("linux") else "TMPDIR"
+    if source == "env":
+        monkeypatch.setenv(var, str(run))
+    else:
+        monkeypatch.delenv(var, raising=False)
+        monkeypatch.setattr(bus, "_user_tmp", lambda: str(run))
     assert not bus.fits(want)
     s = bus.Server()
     assert s.start(), s.error
@@ -473,7 +479,7 @@ def test_long_path_binds_in_private_fallback_and_clients_find_it(tmp_path, monke
     assert stat.S_IMODE(s.path.parent.stat().st_mode) == 0o700 and stat.S_IMODE(s.path.lstat().st_mode) == 0o600
     note = bus.pointer(want)
     assert note.read_text() == str(s.path) and stat.S_IMODE(note.stat().st_mode) == 0o600
-    assert "bus socket path too long" in capfd.readouterr().err
+    assert str(s.path) in capfd.readouterr().err
     assert bus.client_path(want) == s.path and bus.status()["up"]
     sink = Sink(["t.*"])
     assert until(lambda: bus.status()["clients"] == 1)

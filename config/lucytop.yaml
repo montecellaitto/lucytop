@@ -25,6 +25,21 @@ claude:
     runbook: config/lucy_runbook.md
     runbook_limits: {recipe_chars: 1500, book_kb: 64}
   lucytop: {timeouts: {snapshot: 60, inspect: 20, tmux: 3}, tail_lines: 200, result_lines: 300, preview_bytes: 65536}
+  # The card a voice pane shows instead of tmux's "Pane is dead" when Claude Code is missing, not signed in, failed or
+  # was closed (lucy/panes.py launch; owner beta B22, B31). Enter retries. $name is the voice; $last the failed run's last
+  # line on screen (masked). Wording from docs/guide (Introduction, Troubleshooting).
+  card:
+    names: {C: Lucy, CC: Luke, lazy: "Lazy's AI"}   # lazy: Lazy's failed answers add the missing/signin line
+    intro:
+      C: "Lucy acts: she reads the dashboard, inspects ports and processes, drafts changes and hands shell tasks to Lazy (F5)."
+      CC: "Luke advises: he researches, plans and hands steps to Lucy. He has LucyTop's tools only, no shell or files."
+      lazy: "Lazy (F5) is your shell: type a command and it runs; type a question and Lazy answers or drafts a command for your Enter."
+    missing: "$name isn't running: the claude CLI isn't installed (not found on PATH or in claude.search_paths). Install Claude Code from Anthropic, then press Enter to retry."
+    signin: "$name isn't running: the claude CLI isn't signed in. Run `claude` once in a terminal (Lazy, F5, works) to sign in, then press Enter to retry."
+    error: "$name stopped with an error: $last"
+    error_hint: "Press Enter to retry. If it keeps failing, run `claude` in a terminal (Lazy, F5) to see why."
+    exited: "$name has stopped. Press Enter to start $name again."
+    last_chars: 160                 # the failed run's last line is cut to this many characters
 limits:
   log_line: 2400
   run_logs_kept: 21
@@ -169,6 +184,29 @@ ui:
       - "The header on the border says Lazy's state; the pane grows while Lazy answers or a draft waits, then shrinks back. Alt-z (ui.lazy.zoom_key) or F5 in Lazy zooms it."
     hints: {ready: "⏎ run · ? ask · ?? write a command · ⌥z zoom", answering: "^C cancel · ^T advice", review: "⏎ runs it · ^C discards it", reply: "type your answer · ^G drops it"}
   mouse: {double_click_ms: 400, wheel_lines: 3, frame_ms: 16}   # the Home grid and Lucy Control's console (plan 36 T11): a second click on the same tile or row within this many ms zooms or opens it; wheel_lines: rows one wheel notch scrolls (a Home tile with "+N more", the console, the Mind window panes, the leaf pane); frame_ms: a trackpad's burst of wheel reports read within this many ms moves a view once (cli.read_key)
+  errors:                     # plain words for an error a view shows (ui/plain.py, owner beta B23): never a raw exception on screen. The first known rule whose type (a class name in the exception's MRO; | separates several) and match (a regex on its first line; named groups and $message fill say) win; anything else shows generic and its masked details go to log in the data folder (0600, kept under log_kb)
+    log: ui.errors.log
+    log_kb: 256
+    generic: "Something went wrong there. Try again; the details are in $log."
+    known:
+      - {type: LookupError, match: "^Lucy\\b.*is not open", say: "Lucy isn't open: press F4 to open her, then ask again (or ask Lazy: F5, start the line with ?)."}
+      - {type: LookupError, match: "^Luke\\b.*is not open", say: "Luke isn't open: press F9 to open him, then ask again."}
+      - {type: LookupError, match: "^(?P<name>.+?)\\s+is not open", say: "$name isn't open: open it, then try again."}
+      - {type: NotClaude, match: "Lucy Claude", say: "Lucy isn't running: her pane (F4) says why and what to do. Meanwhile ask Lazy (F5, start the line with ?)."}
+      - {type: NotClaude, match: "", say: "$message"}
+      - {type: PermissionError, match: "", say: "LucyTop isn't allowed to do that (permission denied)."}
+      - {type: TimeoutError|TimeoutExpired, match: "", say: "That took too long and was stopped. Try again in a moment."}
+      - {type: FileNotFoundError, match: "", say: "Something it needs is missing. Reattach LucyTop (run lucytop) to repair it, then try again."}
+      - {type: ValueError, match: ".", say: "$message"}
+  pause_words: {pause: Pause, resume: "▶ Resume", banner: "⏸ PAUSED: background AI work waits (tasks, handoffs, approved actions); Lazy, Lucy and Control still work · F12 resumes"}   # the status bar's pause button, which reads resume while paused, and Home's header banner while paused (owner beta B33)
+  restart:                    # g on a Settings row marked [restart] (owner beta B37): restart what reads it now, behind a ⚠ naming it and its effect; panes maps ui/control.restart_target()'s words to a pane's session option (@lucy_<key>) or collector (the login service's kickstart, else its hidden window)
+    panes: {"the collector": collector, "Lazy Terminal": B, "Lucy Claude": C, "Lucy Control": ctl_console, "the Logs pane": Home, "the Connections pane": Home, "the dashboard panes": Home}
+    effects: {"the collector": "readings pause for a few seconds", "Lazy Terminal": "its shell restarts; a running command stops", "Lucy Claude": "her conversation resumes where it was", "Lucy Control": "this console restarts", "the Logs pane": "the Home grid restarts", "the Connections pane": "the Home grid restarts", "the dashboard panes": "the Home grid restarts (Lucy Control on its next start)"}
+    question: "⚠ Restart $target now so $path applies? ($effect)"
+    none: "$target restarts on its next start; nothing to restart here"
+  help_note: "⚠ marks a key that asks before it acts: its question names what it will do, and only y goes ahead"   # F1's last line (ui/help.py); worded unlike a pending question (no "y/n", no "?"), which a reader or a tool took for a live ⚠ (owner beta B21)
+  focus: {border: "fg=colour245", active_border: "fg=colour81,bold", active_title: "reverse,bold"}   # pane borders in every window (owner beta B28): tmux styles for the other panes' border, the focused pane's border and its title (shown reversed so the pane your keys go to is plain to see); applied when LucyTop starts or reattaches
+  internal_windows: "collector*"   # tmux windows LucyTop keeps for itself (the hidden collector windows), an fnmatch pattern: a session that lands on one (the wheel over the status bar, a stray key, a respawn) goes back to Home at once (owner beta B20); repo only
   busy: {notice_ms: 300, slow_ms: 8000, poll_ms: 25}   # the busy mark a view shows while it waits on background work (ui/busy.py; the Connections view, F3): nothing below notice_ms, then a spinner, what it waits for and the elapsed time ("◐ reading connections… 0.4 s"); past slow_ms it says it is slow and that Esc leaves; poll_ms: how often a view that opened with no reading yet checks for the store's answer (then its usual 200 ms tick)
   mind_chat:                  # the chat form of the Thoughts and Bus panes and --thoughts (beta round 1, B18): who said it, a short time, a plain sentence; t in a pane (or --raw) shows the raw form
     view: chat                # the Thoughts and Bus panes' first view: chat or raw
@@ -202,6 +240,8 @@ ui:
       - {name: docker, title: Docker, panels: [docker]}
       - {name: connections, title: Connections, source: connections}
       - {name: logs, title: Logs, source: logs}
+    stale_seconds: 120        # a tile whose oldest reading is older than this dims and its age reads "stale · 26m" (owner beta B30; a safety net: Home keeps its demand alive behind a zoom or modal view)
+    stale_word: stale
     help:                     # lines F1 adds on Home under the keys (wording from docs/guide)
       - "Clickable things look alike: a ▸ title opens (zooms) its tile, a highlighted tile or row is the selected one, a reversed button presses its key; plain or dim text does nothing."
       - "Click a tile's ▸ title (or double-click it) to zoom it; the wheel scrolls a tile with +N more; the buttons below press their keys."

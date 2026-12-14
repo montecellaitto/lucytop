@@ -533,7 +533,8 @@ class EnsureCollectorTests(unittest.TestCase):
             self.assertFalse(any(a[0] in ("new-window","respawn-window") for a in self.calls))
             self.windows="@1 LucyTop 0\n@2 collector 1"
             self.assertEqual(app.ensure_collector(self.call),"window")
-            self.assertIn(("respawn-window","-t","@2"),self.calls)
+            self.assertIn(("respawn-pane","-t","@2"),self.calls)
+            self.assertFalse(any(a[0]=="respawn-window" for a in self.calls))   # B20: respawn-window makes it current
         install.assert_not_called()
 
     def test_interactive_window_with_service(self):
@@ -664,7 +665,7 @@ class ControlWindowTests(unittest.TestCase):
         with patch.object(app.lucy_config, "claude_cli", return_value="/x/claude"):
             self.assertEqual(app.control_command("claude")[-2:], ["--launch", "CC"])
         with patch.object(app.lucy_config, "claude_cli", return_value=None):
-            self.assertEqual(app.control_command("claude"), app.NO_CLAUDE)
+            self.assertEqual(app.control_command("claude")[-2:], ["--launch", "CC"])   # the card says Claude is missing (B22)
         for kind in ("settings", "services", "prompts", "meta", "console"):
             self.assertEqual(app.control_command(kind), app.console_command())
         with self.assertRaises(ValueError):

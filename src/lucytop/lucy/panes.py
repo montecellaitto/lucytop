@@ -373,11 +373,107 @@ def claude_argv(key):
     return [sys.executable, str(HERE), "--launch", key]
 
 
+def launch_argv(key):
+    """The pane command of a voice: launch() whether or not Claude Code is installed (missing, it shows the card)."""
+    return [sys.executable, str(HERE), "--launch", key]
+
+
+def signed_in(home=None):
+    """A best guess, with no network, that Claude Code can sign in: an API key or token in the environment, or its
+    local account record (~/.claude.json oauthAccount, ~/.claude/.credentials.json)."""
+    import os
+    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        return True
+    home = Path(home or Path.home())
+    try:
+        if json.loads((home/".claude.json").read_text(encoding="utf-8")).get("oauthAccount"):
+            return True
+    except (OSError, ValueError, AttributeError):
+        pass
+    return (home/".claude"/".credentials.json").exists()
+
+
+def last_line(skip=()):
+    """The last non-empty line on this pane's screen (what a failed claude printed), masked and cut; "" when unknown."""
+    import os
+    pane = os.environ.get("TMUX_PANE")
+    if not pane:
+        return ""
+    try:
+        got = subprocess.run(["tmux", "capture-pane", "-p", "-t", pane], capture_output=True, text=True, timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    lines = [line.strip() for line in got.splitlines() if line.strip() and line.strip() not in skip]
+    if not lines:
+        return ""
+    import lucytop.plane.store as lucy_store
+    from lucytop.core.text import fit
+    return fit(lucy_store.mask(lines[-1]), int(lucy_config.get("claude.card.last_chars")))
+
+
+def card(key, cause, last=""):
+    """The friendly card for a voice that is not running (cause: missing, signin, error, exited): its intro, what
+    happened and what to do, as plain lines."""
+    from string import Template
+    words = lucy_config.get("claude.card")
+    name = words["names"].get(key, key)
+    say = lambda text: Template(str(text)).safe_substitute(name=name, last=last or "(no message)")
+    out = ["", "  "+say(words["intro"].get(key, "")), "", "  "+say(words[cause])]
+    if cause == "error":
+        out.append("  "+say(words["error_hint"]))
+    return out
+
+
+def setup_hint(key):
+    """The card's what-to-do line when Claude Code is missing or not signed in, else "" (Lazy's failed answers too)."""
+    cause = "missing" if not lucy_config.claude_cli() else "" if signed_in() else "signin"
+    return card(key, cause)[3].strip() if cause else ""
+
+
+def _wait_enter():
+    """True once Enter is pressed (retry); False with no terminal (EOF)."""
+    try:
+        input()
+        return True
+    except (EOFError, OSError):
+        return False
+    except KeyboardInterrupt:
+        return True
+
+
 def launch(key):
-    cli = lucy_config.claude_cli()
-    if not cli:
-        print("Claude Code unavailable.")
-        return 127
+    """Run the voice; when it is missing, fails or ends, show its card (never tmux's "Pane is dead") and retry on Enter."""
+    while True:
+        cli = lucy_config.claude_cli()
+        code, last = (127, "") if not cli else (_launch(key, cli), "")
+        if cli:
+            last = last_line(set(banner().splitlines()))
+        cause = "missing" if not cli else "exited" if code == 0 else "error" if signed_in() else "signin"
+        print("\n".join(card(key, cause, last)), flush=True)
+        _mark_card(True)   # `?` and handoffs see the card, never type into it (plane/handoff.type_into)
+        try:
+            if not _wait_enter():
+                return code
+        finally:
+            _mark_card(False)
+
+
+CARD_OPTION = "@lucy_card"   # pane option set while a voice's pane shows its card
+
+
+def _mark_card(on):
+    import os
+    pane = os.environ.get("TMUX_PANE")
+    if not pane:
+        return
+    try:
+        subprocess.run(["tmux", "set-option", "-p", "-t", pane, *((CARD_OPTION, "1") if on else ("-u", CARD_OPTION))],
+                       capture_output=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _launch(key, cli):
     if key in PROMPTS:
         print(banner() if key == LUCY else banner().replace("LUCY CLAUDE", "LUKE · ADVISES", 1), flush=True)
         if not has_mcp():

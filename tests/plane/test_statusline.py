@@ -263,6 +263,10 @@ def test_status_width_leaves_room_for_the_marks(db, runner, monkeypatch):
     marks.refresh(db)
     got = options(runner[-1][0], every=True)
     assert int(got["@lucy_status_w"]) == marks.width(got["@lucy_status"])+1
+    pause.on(db, "cli")   # B33: the pause never changes the width the bar's tier is picked against (it is reserved)
+    paused = options(runner[-1][0], every=True)
+    assert paused["@lucy_status_w"] == got["@lucy_status_w"] and "PAUSED" in paused["@lucy_status"]
+    assert marks.width(" · ⏸ PAUSED") <= marks.PAUSE_CELLS
     assert marks.width("#[range=user|P]⏸ PAUSED#[norange]") == 9   # ⏸ is wide
     # bottom_bar sets the width option only when missing (a `set-option -o` on a set one failed and ended bottom_bar)
     import lucytop.cli as cli

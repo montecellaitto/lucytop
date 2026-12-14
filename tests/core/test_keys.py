@@ -193,6 +193,8 @@ def test_help_renders_scope_table():
     assert "open / zoom ⚠" not in text and "approve ⚠" in text
     home = "\n".join(lucy_help.lines("home", 80))
     assert "pin" in home and "0–8" not in home and "Home" in lucy_help.lines("home", 80)[0]
+    from lucytop.lucy.mcp import CONFIRMING   # beta B21: help never reads as a pending ⚠ question
+    assert not any(CONFIRMING.search(line) or "y/n" in line for line in lucy_help.lines("home", 200)+lines)
     narrow = lucy_help.lines("home", 30)
     assert narrow and all(len(line) <= 30 for line in narrow) and "pin" in "\n".join(narrow)
     assert len(lucy_help.lines("control", 120)) < len(lucy_help.lines("control", 40))   # two columns when wide

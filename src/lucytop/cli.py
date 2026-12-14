@@ -203,8 +203,8 @@ def _collector_window(call,scope):
     for extra,_ in found[1:]:
         call("kill-window","-t",extra)
     if found:
-        if found[0][1]=="1":
-            call("respawn-window","-t",found[0][0])
+        if found[0][1]=="1":   # respawn-pane, not respawn-window: that one makes the window current (owner beta B20)
+            call("respawn-pane","-t",found[0][0])
         return
     call("new-window","-d","-P","-F","#{window_id}","-t","main:","-n",name,*lucy_service.argv(scope))
 
@@ -401,6 +401,9 @@ def bind_keys(home,lazy=""):
         main_call("bind-key","-n",key,action)
     main_call("bind-key","-n","MouseDown1Border",shlex.join(["if-shell","-F",TITLE_CLICK,voice_action("swap"),"select-pane -t {mouse}"]))
     main_call("set-option","-g","mouse","on")   # every pane of every window: clicks focus, the wheel scrolls
+    # LucyTop's own windows (the hidden collector ones) are never shown: landing on one goes back to Home (beta B20)
+    main_call("set-hook","-t","main","session-window-changed[72]",shlex.join(
+        ["if-shell","-F","#{m:"+str(lucy_config.get("ui.internal_windows"))+",#{window_name}}","select-window -t main:LucyTop"]))
     for key,action in mouse_actions().items():
         main_call("bind-key","-n",key,action)
 
@@ -461,7 +464,9 @@ def bottom_bar(compact):
     mind=lucy_keys.fkey("mind")   # the Mind window's button (F10 shipped), when it is bound
     if mind and mind in actions:
         buttons.insert(-1,("Mind",f"{mind} Mind",f"{mind} Mind",actions[mind]))
-    buttons.append(("P",f"{lucy_config.get('ui.pause_key')} Pause","Pause",
+    words=lucy_config.get("ui.pause_words")   # while paused the button reads ▶ Resume (beta B33): a tmux conditional
+    paused=lambda text:"#{?#{@lucy_paused},"+str(words["resume"])+","+text+"}"
+    buttons.append(("P",paused(f"{lucy_config.get('ui.pause_key')} {words['pause']}"),paused(str(words["pause"])),
                     shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--pause","toggle"])+" >/dev/null 2>&1 || true"])))
     buttons.append(("zoom","Zoom","Zoom","resize-pane -Z"))
     buttons.append(("detach","Detach","Detach","detach-client"))
@@ -484,7 +489,7 @@ def bottom_bar(compact):
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the checkout (src/lucytop/cli.py)
 LAUNCHER = os.path.join(REPO,"lucytop.py")   # every pane and child runs LucyTop through the root launcher
-NO_CLAUDE = ["/bin/zsh","-c","echo 'Claude Code unavailable. Opening Zsh.'; exec /bin/zsh -l"]
+NO_CLAUDE = ["/bin/zsh","-c","echo 'Claude Code unavailable. Opening Zsh.'; exec /bin/zsh -l"]   # unused: a voice pane shows its card (beta B22)
 
 
 # Buttons dropped first from the narrowest status bar.
@@ -493,12 +498,18 @@ TINY_DROP=tuple(lucy_config.get("ui.status_drop_narrow"))
 
 def status_tiers(buttons):
     """Return {name: (visible width, tmux markup)} for the long, short and tiny bars."""
+    import re
+    def cells(text):   # a #{?cond,a,b} label: the wider of its two faces
+        got=re.fullmatch(r"#\{\?#\{[^}]*\},(.*),(.*)\}",text)
+        return max(len(got.group(1)),len(got.group(2))) if got else len(text)
     def render(items,short):
         texts=[(key,brief if short else label) for key,label,brief,_ in items]
         markup=" ".join("#[range=user|"+key+",bold,fg=colour232,bg="+
-                        ("colour210" if key=="quit" else "colour81" if key in ("Home","T","Logs","C","B","Rail","Ctl","CC") else "colour252")+
+                        ("colour210" if key=="quit" else "colour81" if key in ("Home","T","Logs","C","B","Rail","Ctl","CC")
+                         else "#{?#{@lucy_paused},colour214,colour252}" if key=="P" else "colour252")+
                         "] "+text+" #[norange,default]" for key,text in texts)
-        return sum(len(text)+2 for _,text in texts)+max(0,len(texts)-1),markup
+        # the status line's ⏸ PAUSED mark is reserved too, so pausing never drops buttons to a shorter tier (B33)
+        return sum(cells(text)+2 for _,text in texts)+max(0,len(texts)-1)+lucy_statusline.PAUSE_CELLS,markup
     return {"long":render(buttons,False),"short":render(buttons,True),
             "tiny":render([b for b in buttons if b[0] not in TINY_DROP],True)}
 
@@ -544,7 +555,7 @@ def lucy_title():
 
 def claude_command():
     """F4: Lucy Claude, Claude Code with the LucyTop tools, working in the LucyTop folder."""
-    return lucy_panes.claude_argv(lucy_panes.LUCY) or NO_CLAUDE,lucy_title()
+    return lucy_panes.launch_argv(lucy_panes.LUCY),lucy_title()   # missing Claude Code: the pane's card says so (B22)
 
 
 def home_command():
@@ -583,7 +594,7 @@ def control_command(kind):
     """Lucy Control's panes: the console (the old kinds settings, services, prompts and meta are its sections), the
     leaf pane and Luke (claude, the CC slot)."""
     if kind=="claude":
-        return lucy_panes.claude_argv(lucy_panes.CONTROL) or NO_CLAUDE
+        return lucy_panes.launch_argv(lucy_panes.CONTROL)
     if kind=="leaf":
         return leaf_start()
     if kind in ("console",*CONTROL_ALIASES):
@@ -882,6 +893,15 @@ BORDER_FORMAT=(" #{=/#{e|-:#{pane_width},5}/…:#{?#{@lucy_column_title},#{@lucy
                "#{?#{@lucy_live_title},#{@lucy_live_title},#{@lucy_title}}}} ")
 
 
+def border_options():
+    """The pane borders of every window (ui.focus, owner beta B28): the focused pane's border in active_border and its
+    title in active_title (commas become spaces: a comma would end the #{?} branch), the others plain."""
+    focus=lucy_config.get("ui.focus")
+    title=str(focus["active_title"]).replace(","," ")
+    return {"pane-border-style":str(focus["border"]),"pane-active-border-style":str(focus["active_border"]),
+            "pane-border-format":f"#{{?pane_active,#[{title}]{BORDER_FORMAT}#[default],{BORDER_FORMAT}}}"}
+
+
 def restore_main():
     """Repair the Home window on reattach, and upgrade an older one in place: the Dashboard pane becomes the grid
     (respawned in place), the Rail, Connections and Logs panes close once the grid is up, and Lucy (C) and Lazy (B,
@@ -897,7 +917,8 @@ def restore_main():
     if not panes:
         return option("Home")
     first=next(iter(panes))
-    main_call("set-option","-g","pane-border-format",BORDER_FORMAT)   # an older layout's static title shows the column's too
+    for name,value in border_options().items():   # an older layout's static title shows the column's too; the focus mark
+        main_call("set-option","-g",name,value)
     if main_call("display-message","-p","-t",first,"#{window_zoomed_flag}")=="1":
         main_call("resize-pane","-Z","-t",first)
     found={}
@@ -1120,9 +1141,7 @@ def build_main(width,height):
     try:
         for name,value in {
             "mouse":"on","status":"off","automatic-rename":"off",
-            "pane-border-status":"top","pane-border-style":"fg=colour245",
-            "pane-active-border-style":"fg=colour81,bold",
-            "pane-border-format":BORDER_FORMAT,
+            "pane-border-status":"top",**border_options(),
             "remain-on-exit":"on",
         }.items():
             main_call("set-option","-g",name,value)
@@ -1430,10 +1449,10 @@ def open_view(screen, args, key):
             return str(exc)
     if key=="L":
         from lucytop.ui.system_log import view
-        return view(screen,read_key)
+        return view(screen,getattr(args,"read_key",None) or read_key)
     if key=="connections":
         import lucytop.jobs.connections as lucy_connections
-        return lucy_connections.view(screen,read_key)
+        return lucy_connections.view(screen,getattr(args,"read_key",None) or read_key)
     if key in ("M","D"):
         child = copy.copy(args)
         child.view = "report" if key=="D" else "ports"
@@ -1450,7 +1469,7 @@ def open_view(screen, args, key):
         return focus_pane("5" if key=="T" else "6").stderr.strip()
     if key=="T":
         import lucytop.jobs.connections as lucy_connections
-        return lucy_connections.view(screen,read_key)
+        return lucy_connections.view(screen,getattr(args,"read_key",None) or read_key)
     argv = lucy_panes.claude_argv(lucy_panes.LUCY)
     if not argv:
         return "Claude Code unavailable"
@@ -1617,7 +1636,7 @@ def monitor(screen, args):
                 (yellow if svc and svc.confirm is not None else accent) | c.A_REVERSE)
             screen.refresh()
             try:
-                key = read_key(screen)
+                key = (getattr(args,"read_key",None) or read_key)(screen)   # a Home modal's: F3/F6/F7 leave it (beta B36)
                 if key is None:
                     continue
             except c.error:
@@ -1701,7 +1720,7 @@ def monitor(screen, args):
                 continue
             if key=="H" or (key in ("inspect","\n","\r",c.KEY_ENTER) and selected and view!="report"):
                 import lucytop.ui.explorer as lucy_explorer
-                result=lucy_explorer.explore(screen,read_key,"tree:" if key=="H" else "pid:"+selected[0])
+                result=lucy_explorer.explore(screen,getattr(args,"read_key",None) or read_key,"tree:" if key=="H" else "pid:"+selected[0])
                 screen.clear()
                 if result!="quit" or embedded:
                     continue

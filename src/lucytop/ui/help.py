@@ -70,5 +70,9 @@ def lines(scope, width):
     except Exception:
         extra = None
     out += ([""]+[p for t in extra for p in wrap(str(t), width)] if extra else [])   # wrapped, never cut (B34)
-    out += [""]+wrap("⚠ asks y/n first: y yes, any other key cancels", width)
+    try:   # never worded like a pending ⚠ question (beta B21); a missing config never breaks help
+        note = str(lucy_config.get("ui.help_note"))
+    except Exception:
+        note = ""
+    out += [""]+wrap(note, width) if note else []
     return out

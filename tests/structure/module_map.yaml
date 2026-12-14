@@ -9,6 +9,7 @@ lucy_secrets.py: src/lucytop/core/secrets.py
 lucy_layout.py: src/lucytop/core/text.py
 lucy_measure.py: src/lucytop/core/measure.py
 lucy_statusline.py: src/lucytop/plane/statusline.py   # plan 36 Task 9: the status line (status.line, its bus subscriber) and the tmux status marks (paused, decisions; core/marks.py from plan 20 Task 2 moved here)
+lucy_plain.py: src/lucytop/ui/plain.py         # new in beta B23 (no flat-layout file): plain words for an error a view shows
 lucy_keys.py: src/lucytop/core/keys.py         # new in plan 36 Task 1 (no flat-layout file): the one key grammar (ui.keys) and the key guard
 lucy_install.py: src/lucytop/core/install.py   # new in Task 15 (no flat-layout file): --install, --upgrade, --uninstall
 # collection plane

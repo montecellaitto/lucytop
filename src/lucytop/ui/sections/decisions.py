@@ -8,6 +8,7 @@ in words (B27)."""
 import time
 
 import lucytop.core.config as lucy_config
+import lucytop.ui.plain as lucy_plain
 
 import lucytop.lucy.drafts as lucy_drafts
 import lucytop.plane.store as lucy_store
@@ -157,7 +158,7 @@ def outcome(a, verb):
     try:
         got = str(control._decide(a.id, verb))
     except Exception as exc:
-        reason = str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}"
+        reason = lucy_plain.say(exc, "decisions")   # ValueError keeps its own words (ui.errors)
         return said["failed"].format(verb=verb, why=reason or said["unknown"])
     if verb == "reject":
         return said["rejected"]

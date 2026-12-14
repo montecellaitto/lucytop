@@ -25,6 +25,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 import lucytop.core.config as lucy_config
+import lucytop.ui.plain as lucy_plain
 import lucytop.core.keys as keys
 import lucytop.plane.store as lucy_store
 from lucytop.core.text import fit
@@ -99,7 +100,7 @@ class Feed:
             self.version += 1
 
     def fail(self, exc):
-        self.error = f"{type(exc).__name__}: {exc}"
+        self.error = lucy_plain.say(exc, "mind")
         self.bump()
 
     # ---- filter
@@ -236,7 +237,7 @@ class Feed:
             try:
                 self.tmux(*args, "-t", self.pane)
             except Exception as exc:
-                self.message = (f"{type(exc).__name__}: {exc}", True)
+                self.message = (lucy_plain.say(exc, "mind"), True)
                 self.bump()
         self.pool.submit(job)
 
@@ -262,7 +263,7 @@ class Feed:
                 else:
                     self.tmux("kill-pane", "-t", self.pane)
             except Exception as exc:
-                self.message = (f"{type(exc).__name__}: {exc}", True)
+                self.message = (lucy_plain.say(exc, "mind"), True)
             self.bump()
         self.pool.submit(job)
 
@@ -291,7 +292,7 @@ class Feed:
                 except Exception:
                     self.tmux("select-window", "-t", HOME)
             except Exception as exc:
-                self.message = (f"{type(exc).__name__}: {exc}", True)
+                self.message = (lucy_plain.say(exc, "mind"), True)
                 self.bump()
         self.pool.submit(job)
 

@@ -338,6 +338,13 @@ class Session:
         self.mode="Ask"
         if not result.ok:
             self.log("Claude",(result.error or result.outcome)[:400])
+            try:   # what to do when Claude Code is missing or not signed in (beta B22, B31)
+                import lucytop.lucy.panes as lucy_panes
+                hint=lucy_panes.setup_hint("lazy")
+            except Exception:
+                hint=""
+            if hint:
+                self.log("Next",hint)
             return ""
         response=result.text.strip()
         pad=self.facts["scratchpad"]
@@ -1150,6 +1157,11 @@ def main():
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 shutil.rmtree(old)
         except OSError:
+            pass
+    if os.getenv("LUCY_DASHBOARD") and os.isatty(1):   # LucyTop's Lazy pane: one line on what Lazy is for (beta B31)
+        try:
+            print("\033[2m"+str(lucy_config.get("claude.card.intro.lazy"))+"\033[0m",flush=True)
+        except Exception:
             pass
     with tempfile.TemporaryDirectory(prefix="session-",dir=base) as folder:
         lock=(Path(folder)/"owner").open("x")

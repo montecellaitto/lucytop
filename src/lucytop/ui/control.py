@@ -25,6 +25,7 @@ import lucytop.plane.access as lucy_access
 import lucytop.plane.bus as lucy_bus
 import lucytop.plane.journal as lucy_journal
 import lucytop.core.config as lucy_config
+import lucytop.ui.plain as lucy_plain
 import lucytop.core.install as lucy_install
 import lucytop.lucy.drafts as lucy_drafts
 import lucytop.core.text as lucy_layout
@@ -136,6 +137,28 @@ def restart_target(entry):
     return next((what for file,prefix,what in RESTART_TARGETS if name==file and path.startswith(prefix)),"the dashboard panes")
 
 
+def restart_now(target,tmux=None):
+    """Restart what reads a [restart] setting (beta B37; ui.restart.panes maps restart_target()'s words to a pane's
+    session option, or "collector"): the collector's login service (kickstart) or its hidden window, else the pane,
+    respawned with its own command. Runs on the pool after the ⚠."""
+    import lucytop.plane.service as lucy_service
+    tmux=tmux or tmux_call
+    what=(lucy_config.get("ui.restart.panes") or {}).get(target)
+    if what is None:
+        raise LookupError(f"{target} has no restart here")
+    if what=="collector":
+        state=lucy_service.status()
+        if state.get("installed") and state.get("loaded"):
+            return lucy_service.restart()
+        tmux("respawn-pane","-k","-t","main:collector")
+        return f"Restarted {target}"
+    pane=tmux("show-options","-qv","-t","main","@lucy_"+what)
+    if not pane.startswith("%"):
+        raise LookupError(f"{target} is not open")
+    tmux("respawn-pane","-k","-t",pane)
+    return f"Restarted {target}"
+
+
 def setting_unit(entry):
     """The unit of a setting, from ui.settings.units (its last path part's suffix -> unit); "" when none fits."""
     name=entry["path"].rsplit(".",1)[-1]
@@ -178,7 +201,7 @@ def settings_lines(entries,width,filter="",selected=0):
     out=[]
     for i,e in enumerate(rows):
         mark="▶ " if i==selected else "  "
-        tail="  [restart]" if e.get("apply")=="restart" else ""
+        tail=("  [restart] g" if i==selected else "  [restart]") if e.get("apply")=="restart" else ""   # g restarts it (B37)
         if not e["editable"]:
             head=f"{e['path']}  🔒 {setting_value(e,e['default'])}"+(f"  {lock_reason(e['key'])}" if i==selected else "")
             tail=""
@@ -1024,7 +1047,7 @@ class Control:
 
     def _entries(self,result,error):
         if error:
-            self.message=(f"Unavailable: {error}",True)
+            self.message=(lucy_plain.say(error,"control"),True)
         else:
             self.entries=result
             self.sel=min(self.sel,max(0,len(visible(result,self.filter))-1))
@@ -1032,7 +1055,7 @@ class Control:
     def _services(self,result,error):
         self.due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
         if error:
-            self.message=(f"Unavailable: {error}",True)
+            self.message=(lucy_plain.say(error,"control"),True)
         else:
             self.snap,self.loaded=result,result["status"].get("loaded")
 
@@ -1049,7 +1072,7 @@ class Control:
     def _meta(self,result,error):
         self.due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
         if error:
-            self.message=(f"Unavailable: {error}",True)
+            self.message=(lucy_plain.say(error,"control"),True)
             return
         was=item_key(self.item())   # the selection follows its draft (or prompt), not its row
         self.data,self.seen=result,result["event"]
@@ -1080,12 +1103,12 @@ class Control:
     def _names(self,result,error):
         self.names=result if not error else []
         if error:
-            self.message=(f"Unavailable: {error}",True)
+            self.message=(lucy_plain.say(error,"control"),True)
 
     def _layers(self,result,error):
         if error:
             self.retry[self.name() or ""]=self.clock()+5.0
-            self.message=(f"Unavailable: {error}",True)
+            self.message=(lucy_plain.say(error,"control"),True)
         else:
             self.layers[result[0]]=result[1]
 
@@ -1232,7 +1255,7 @@ class Control:
             self.mode,self.err=None,""
             note=f"saved {entry['path']} = {show(result['value'])}"
             if entry.get("apply")=="restart":
-                note+=f" · restart {restart_target(entry)} to apply"
+                note+=f" · g restarts {restart_target(entry)} to apply it"
             self.message=(note,False)
             self.need=True
             self.ai_due=0.0   # the AI view shows a model it just saved
@@ -1602,7 +1625,7 @@ class Control:
             elif isinstance(error,LookupError):
                 self.message=(ASK["open"],True)
             else:
-                self.message=(f"not sent: {error}",True)
+                self.message=(lucy_plain.say(error,"control"),True)
         self.work(lambda:lucy_column.ask_lucy(f"about decision #{a.id}: ","control",self.tmux),done,"asking Lucy…")
 
     def _prompt_done(self,name):
@@ -1614,7 +1637,7 @@ class Control:
 
     def _versions(self,result,error):
         if error:
-            self.message=(f"Unavailable: {error}",True)
+            self.message=(lucy_plain.say(error,"control"),True)
         else:
             self.versions,self.vsel=list(reversed(result)),0
 
@@ -1672,7 +1695,7 @@ class Control:
         try:
             lucy_config.write_private(path,text() if callable(text) else text)
         except (OSError,ValueError) as exc:
-            self.message=(f"leaf failed: {exc}",True)
+            self.message=(lucy_plain.say(exc,"control"),True)
             return
         try:
             watch=float(lucy_config.get("ui.control.edit_watch"))
@@ -2484,7 +2507,7 @@ def _compact():
 
 def _reset(entry):
     lucy_settings.reset(entry["key"])
-    return f"{entry['path']} reset to default"+(f" · restart {restart_target(entry)} to apply" if entry.get("apply")=="restart" else "")
+    return f"{entry['path']} reset to default"+(f" · g restarts {restart_target(entry)} to apply it" if entry.get("apply")=="restart" else "")
 
 
 def _turn_off():
@@ -2636,7 +2659,7 @@ def view(screen,kind,read_key,back,ctl=None):
                 try:
                     ctl.run_leaf_job(screen)
                 except Exception as exc:
-                    ctl.message=(f"{type(exc).__name__}: {exc}",True)
+                    ctl.message=(lucy_plain.say(exc, "control"),True)
             if ctl.external:
                 if mouse:
                     mouse_mode(False)
@@ -2645,7 +2668,7 @@ def view(screen,kind,read_key,back,ctl=None):
                 try:
                     ctl.run_external()
                 except Exception as exc:
-                    ctl.message=(f"{type(exc).__name__}: {exc}",True)
+                    ctl.message=(lucy_plain.say(exc, "control"),True)
                 finally:
                     curses.reset_prog_mode()
                     screen.refresh()

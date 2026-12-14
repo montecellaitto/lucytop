@@ -27,6 +27,7 @@ DECISIONS = "decisions"   # the status range a click on ⚖ reports (#{mouse_sta
 # (cli.bottom_bar binds each in MouseDown1Status), so ⏸ PAUSED toggles the pause as F12 does and a voice's mark shows
 # that voice in the window's AI column as F4/F9 do. Status-line clicks are the owner's mouse only: no MCP path.
 PAUSE = "P"
+PAUSE_CELLS = 13   # width(" · ⏸ PAUSED") at most: the bar reserves it, so the tier it picks never changes with the pause (B33)
 WIDTH_OPTION = "@lucy_status_w"   # its drawn width (+1): the bar picks a tier that leaves room for it (cli.status_format)
 WIDE_OPTION, WIDE_WIDTH_OPTION = "@lucy_status_wide", "@lucy_status_wide_w"   # B26: the same line with ⚖ n in words
 # (ui.status.decisions_words), shown beside the long bar when both fit; its width is "unset" (never chosen) until set
@@ -140,10 +141,11 @@ def refresh(db=None, changed_only=False, file=None) -> None:
             return None
         if changed_only and _last.get(socket) == values:
             return None
+        paused_cells = width(" · "+values[0]) if values[0] else 0   # reserved by the bar's tiers (B33)
         got = _run([lucy_config.tmux(), "-L", socket, "set-option", "-g", "@lucy_paused", values[0], ";",
                     "set-option", "-g", "@lucy_decisions", values[1], ";", "set-option", "-g", "@lucy_status", text,
-                    ";", "set-option", "-g", WIDTH_OPTION, str(width(text)+1),
-                    ";", "set-option", "-g", WIDE_OPTION, wide, ";", "set-option", "-g", WIDE_WIDTH_OPTION, str(width(wide)+1)],
+                    ";", "set-option", "-g", WIDTH_OPTION, str(width(text)+1-paused_cells),
+                    ";", "set-option", "-g", WIDE_OPTION, wide, ";", "set-option", "-g", WIDE_WIDTH_OPTION, str(width(wide)+1-paused_cells)],
                    capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=float(lucy_config.get("ui.marks_timeout")))
         if getattr(got, "returncode", 1) == 0:
             _last[socket] = values

@@ -2449,5 +2449,10 @@
   "FRAMES",
   "frame",
   "mark"
+ ],
+ "lucy_plain.py": [
+  "log",
+  "path",
+  "say"
  ]
 }

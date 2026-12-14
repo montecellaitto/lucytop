@@ -52,11 +52,22 @@ def pointer(path):
     return Path(path).with_name(Path(path).name+".path")
 
 
+def _user_tmp():
+    """macOS's per-user temporary folder (confstr _CS_DARWIN_USER_TEMP_DIR) for a process started without $TMPDIR
+    (a tmux server or ssh session that lost it); "" elsewhere or when it cannot be read."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        return os.confstr(65537) or ""
+    except (OSError, ValueError):
+        return ""
+
+
 def fallback_dir(path):
     """A private per-user folder for a socket whose data-folder path is too long: under $TMPDIR (macOS, per user) or
     $XDG_RUNTIME_DIR (Linux), never a shared /tmp. (folder, None) or (None, reason)."""
     var = "XDG_RUNTIME_DIR" if sys.platform.startswith("linux") else "TMPDIR"
-    base = os.environ.get(var, "")
+    base = os.environ.get(var, "") or _user_tmp()
     if not base or not os.path.isabs(base):
         return None, f"${var} is not set"
     real = os.path.realpath(base)
@@ -175,7 +186,8 @@ class Server:
             if not fits(path):
                 self.error = f"socket path too long ({len(os.fsencode(str(want)))} bytes) and the fallback {path} too"
                 return False
-            print(f"bus socket path too long ({len(os.fsencode(str(want)))} bytes): bound at {path}", file=sys.stderr, flush=True)
+            print(f"bus: the data folder's path is long ({len(os.fsencode(str(want)))} bytes), so the socket is at {path}",
+                  file=sys.stderr, flush=True)   # informational: the fallback worked (owner beta B20)
         self.path = path
         if _answers(path, _num("bus.hello_seconds")):
             self.error = "another bus server answers"

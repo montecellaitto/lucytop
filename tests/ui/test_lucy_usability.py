@@ -17,7 +17,7 @@ class StatusBarTests(unittest.TestCase):
                    button("L","L Logs","L Logs"), button("detach","Detach","Detach")]
         tiers = app.status_tiers(buttons)
         visible = re.sub(r"#\[[^]]*\]", "", tiers["long"][1])
-        self.assertEqual(tiers["long"][0], len(visible))
+        self.assertEqual(tiers["long"][0], len(visible)+app.lucy_statusline.PAUSE_CELLS)   # ⏸ PAUSED reserved (B33)
         self.assertLess(tiers["tiny"][0], tiers["short"][0])
         self.assertNotIn("Detach", tiers["tiny"][1])
         form = app.status_format(tiers)

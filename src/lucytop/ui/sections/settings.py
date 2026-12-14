@@ -2,6 +2,9 @@
 u undoes the last change, both through lucy_settings; / finds; each row says what the setting is, its unit and range
 (B29); Enter shows the setting (its whole value, a regex or JSON too) above its whole file and e edits a copy
 the leaf pane saves through lucy_settings.set_file. Rows are setting keys (<file>:<dotted path>)."""
+from string import Template
+
+import lucytop.core.config as lucy_config
 import lucytop.lucy.settings as lucy_settings
 import lucytop.ui.control as control
 import lucytop.ui.sources as sources
@@ -9,7 +12,7 @@ import lucytop.ui.sources as sources
 
 class Settings(sources.Base):
     name, index = "Settings", 7
-    verbs = ('open', 'edit', 'set', 'find', 'undo')   # the verbs its rows act on: the console's footer hints (a click runs the key)
+    verbs = ('open', 'edit', 'set', 'find', 'undo', 'run')   # run (g): restart what reads a [restart] setting (B37)   # the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def __init__(self):
         super().__init__()
@@ -60,8 +63,18 @@ class Settings(sources.Base):
             def saved():
                 got = lucy_settings.set_value(e["key"], value)
                 note = f"saved {e['path']} = {control.show(got['value'])}"
-                return note+(f" · restart {control.restart_target(e)} to apply" if e.get("apply") == "restart" else "")
+                return note+(f" · g restarts {control.restart_target(e)} to apply it" if e.get("apply") == "restart" else "")
             return self.submit(saved)
+        if verb == "run":   # g on a [restart] row: restart what reads it now, behind the ⚠ (beta B37)
+            if e.get("apply") != "restart":
+                return self.refuse(f"{e['path']} applies live: nothing to restart")
+            target = control.restart_target(e)
+            words = lucy_config.get("ui.restart")
+            if target not in (words.get("panes") or {}):
+                return self.refuse(Template(str(words["none"])).safe_substitute(target=target))
+            return self.confirm(Template(str(words["question"])).safe_substitute(target=target, path=e["path"],
+                                                                                   effect=words["effects"].get(target, "")),
+                                control.restart_now, target)
         if verb == "open":
             name = e["file"]
             return self.show(key, lambda: control.setting_detail(e, lucy_settings.file_text(name)))

@@ -13,6 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import lucytop.core.config as lucy_config
+import lucytop.ui.plain as lucy_plain
 import lucytop.core.keys as keys
 import lucytop.jobs.metrics as m
 import lucytop.ui.help as lucy_help
@@ -94,6 +95,57 @@ def age_text(seconds):
         return "…"
     seconds = max(0, int(seconds))
     return f"{seconds}s" if seconds < 60 else f"{seconds//60}m" if seconds < 3600 else f"{seconds//3600}h"
+
+
+def read_pause():
+    """True while the global pause (F12) is on (the store's meta), on the pool."""
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.store as lucy_store
+    with lucy_store.connect() as db:
+        return bool(lucy_pause.state(db))
+
+
+def stale(seconds):
+    """True past ui.home.stale_seconds (owner beta B30): the tile dims and its age reads "stale · 26m"."""
+    try:
+        return seconds is not None and seconds > float(lucy_config.get("ui.home.stale_seconds"))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def tile_stale(spec, samples, logs=None):
+    """A tile is stale past ui.home.stale_seconds and past its slowest job's own cadence (samples.stale: the
+    collector's stale_factor x its interval), so a slow job (the machine's hardware) never reads stale."""
+    if not stale(tile_age(spec, samples, logs)):
+        return False
+    if spec["source"] == "logs":
+        return True
+    check = getattr(samples, "stale", None)
+    return check is None or any(check(j) for j in tile_jobs(spec) if j in getattr(samples, "jobs", {j: 0}))
+
+
+def age_mark(spec, samples, logs=None):
+    seconds = tile_age(spec, samples, logs)
+    return f"{lucy_config.get('ui.home.stale_word')} · {age_text(seconds)}" if tile_stale(spec, samples, logs) else age_text(seconds)
+
+
+def keep_demand(samples):
+    """While a modal view runs (Home's loop is not ticking), keep Home's demand alive from a daemon thread so the
+    collector keeps the tiles fresh (beta B30); set the returned Event to stop it."""
+    import threading
+    stop = threading.Event()
+    want = getattr(samples, "_want", None)
+    if want is None:
+        return stop
+    def run():
+        while not stop.is_set():
+            try:
+                want()
+            except Exception:
+                pass
+            stop.wait(max(1.0, float(lucy_config.get("collector.demand_ttl"))/2))
+    threading.Thread(target=run, name="lucytop-home-demand", daemon=True).start()
+    return stop
 
 
 def tile_age(spec, samples, logs=None):
@@ -274,7 +326,7 @@ def classic_dashboard(pinned=None):
 def monitor_view(screen, read_key):
     """M: the stage-1 Monitor (1 ports, 2 processes, 3 services, 4 report; sort, filter, Enter or a click inspects a
     PID), embedded: Esc returns."""
-    return _open_view(screen, _stage1_args(), "M")
+    return _open_view(screen, _stage1_args(read_key=read_key), "M")   # its F3/F6/F7 leave it (beta B36)
 
 
 monitor_view.label = "the Monitor"
@@ -303,6 +355,7 @@ class Home:
         self.zoomed, self.pinned, self.held, self.help = None, False, False, False
         self.offset = 0
         self.logs, self.logs_due = None, 0.0
+        self.paused = False         # the global pause (F12), read on the pool with the logs: the header's banner (B33)
         self.modal = None           # fn(screen, read_key) the view loop runs next (Logs, Connections, the explorer)
         self.scroll = {}            # tile -> first card row shown (the wheel over a tile with "+N more")
         self.message = "; ".join(keys.check())   # once, at this view's start (keys.notice() shows in the header too)
@@ -329,6 +382,13 @@ class Home:
         if "logs" in self.names and "logs" not in self.pending and now >= self.logs_due:
             self.logs_due = now+float(lucy_config.get("collector.beat_seconds"))
             self.pending["logs"] = (self.pool.submit(self.read), self._logs)
+        if "pause" not in self.pending and now >= getattr(self, "pause_due", 0.0):
+            self.pause_due = now+float(lucy_config.get("collector.beat_seconds"))
+            self.pending["pause"] = (self.pool.submit(read_pause), self._pause)
+
+    def _pause(self, got, error):
+        if error is None:
+            self.paused = bool(got)
 
     def _guide(self, got, error):
         self.guide = bool(got) if error is None else self.guide
@@ -453,7 +513,7 @@ class Home:
         import lucytop.ui.column as lucy_column
 
         def done(got, error):
-            self.message = f"not sent: {error}" if error else "typed into Lucy (no Enter): finish the question there"
+            self.message = lucy_plain.say(error, "home") if error else "typed into Lucy (no Enter): finish the question there"
         if "ask" not in self.pending:
             self.pending["ask"] = (self.pool.submit(lucy_column.ask_lucy, text, "home"), done)
 
@@ -539,7 +599,7 @@ class Home:
         state = "HELD" if self.held else "LIVE"
         if self.zoomed:
             spec = _spec(self.zoomed, self.specs)
-            head = f" ▾ {spec['title']} · {age_text(tile_age(spec, self.samples, self.logs))}{'  📌 pinned' if self.pinned else ''}"
+            head = f" ▾ {spec['title']} · {age_mark(spec, self.samples, self.logs)}{'  📌 pinned' if self.pinned else ''}"
             hint = self.message or "Esc back  p pin  ↑↓ scroll  / find  F1 help"
         else:
             head, hint = f" Home  {state}", self.message or keys.notice() or ""
@@ -549,12 +609,15 @@ class Home:
         foot = self._footer(w) if h >= 3 and not self.zoomed else None
         strip = self._strip(w) if self.guide and not self.zoomed and not self.help and h >= 8 else None
         tip = self._tip(w) if foot is not None and h >= int(_setting("ui.home.hint_min_rows", 10) or 10) else None
-        body = h-1-(foot is not None)-(strip is not None)-(tip is not None)
+        banner = self.paused and not self.zoomed and h >= 8   # what F12 paused and what still works (beta B33)
+        body = h-1-(foot is not None)-(strip is not None)-(tip is not None)-bool(banner)
         extra = ()
+        if banner:   # its own line under the header, above the first-steps strip
+            out.append((fit(" "+str(lucy_config.get("ui.pause_words.banner")), w), "warn"))
         if strip is not None:   # the first-steps strip under the header: plain text, and its ✕ button (key:G)
             text, pieces, (c0, c1, name) = strip
+            extra = ((len(out), c0, c1, "key:"+name),)
             out.append((text, pieces))
-            extra = ((1, c0, c1, "key:"+name),)
         if self.help:
             notice = keys.notice()
             out += [(fit("  "+t, w), "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("home", w-2)][:body]
@@ -666,7 +729,7 @@ class Home:
         """One tile on one line: its title (▸: it opens; highlighted when selected) then its first card row,
         truncated per column (never a summary)."""
         focus = spec["name"] == self.focus
-        title = fit(f"▸ {spec['title']} {age_text(tile_age(spec, self.samples, self.logs))}", tw-1).ljust(tw-1)+" "
+        title = fit(f"▸ {spec['title']} {age_mark(spec, self.samples, self.logs)}", tw-1).ljust(tw-1)+" "
         rest = max(0, w-tw)
         first = tile_rows(spec["name"], self.samples, rest, 1, self.logs, self.specs) if rest else []
         pieces = [(title, "title_on" if focus else "title")]+(first[0] if first else [(" "*rest, "norm")])
@@ -678,7 +741,7 @@ class Home:
         focus = spec["name"] == self.focus
         tl, tr, bl, br, side, bar = "┏┓┗┛┃━" if focus else "┌┐└┘│─"
         edge = "head" if focus else "grey"
-        age = f" {age_text(tile_age(spec, self.samples, self.logs))} "
+        age, faded = f" {age_mark(spec, self.samples, self.logs)} ", tile_stale(spec, self.samples, self.logs)
         title = fit(f"▸ {spec['title']}", max(0, w-6-len(age)))
         if w >= 6+len(age) and title:
             top = [(tl+bar+" ", edge), (title, "title_on" if focus else "title"),
@@ -690,6 +753,8 @@ class Home:
         rows = [top]
         for j in range(h-2):
             line = body[j] if j < len(body) else [(" "*inner, "norm")]
+            if faded:   # a stale tile dims (beta B30)
+                line = [(t, "dim") for t, _ in line]
             rows.append([(side+" ", edge), *line, (" "+side, edge)])
         rows.append([((bl+bar*max(0, w-2)+br)[:w], edge)])
         return rows
@@ -745,13 +810,15 @@ def view(screen, read_key, home=None):
             while home.modal:
                 job, home.modal, leave = home.modal, None, None
                 mark_modal(getattr(job, "label", None) or "a view")   # MCP refuses a voice's keys and clicks on Home meanwhile
+                demand = keep_demand(home.samples)   # the tiles stay fresh behind the modal (beta B30)
                 try:
                     job(screen, modal_keys(read_key))
                 except _Leave as got:
                     leave = got.key
                 except Exception as exc:
-                    home.message = f"{type(exc).__name__}: {exc}"
+                    home.message = lucy_plain.say(exc, "home")
                 finally:
+                    demand.set()
                     if home.zoomed:
                         home.modal_done()
                     try:
