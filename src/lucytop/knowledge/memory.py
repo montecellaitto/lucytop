@@ -160,17 +160,6 @@ def remember(text, form="episode", pinned=False, source="owner", links=(), *, as
     return id
 
 
-def _set(id, sql, what, db=None):
-    with _db(db) as d:
-        with d:
-            if d.execute(sql, (id,)).rowcount != 1:
-                if d.execute("SELECT 1 FROM memories WHERE id=?", (id,)).fetchone() is None:
-                    raise ValueError(f"no memory {id}")
-                return False
-            lucy_journal.record_now(d, "user", "finding", f"{what} {id}", refs={"memory": id})
-    return True
-
-
 def pin(id, db=None, now=None) -> bool:
     """Pinned memories never decay and are never archived by upkeep or merged away. The strength is frozen at its
     decayed value now (design 33 §F.2 pin): pinning never raises it."""
@@ -187,9 +176,27 @@ def pin(id, db=None, now=None) -> bool:
     return True
 
 
-def forget(id, db=None) -> bool:
-    """Archive (never delete) an active memory; True when it changed."""
-    return _set(id, "UPDATE memories SET status='archived' WHERE id=? AND status='active'", "forgot", db)
+OWNER = ("owner", "user")   # who `forget` treats as the owner's own word
+
+
+def forget(id, db=None, source="owner") -> bool:
+    """Archive (never delete) an active memory; True when it changed. The owner's explicit forget wins over a pin: it
+    archives a pinned memory too, journaled as the owner's. Anyone else's (a voice's, a task's) forget of a pinned
+    memory is refused (ValueError, nothing written) (design 33 §F.2 archive)."""
+    owner = str(source) in OWNER
+    with _db(db) as d:
+        with d:
+            r = get(d, id)
+            if r is None:
+                raise ValueError(f"no memory {id}")
+            if r["pinned"] and not owner:
+                raise ValueError(f"{id} is pinned: only the owner forgets it")
+            if d.execute("UPDATE memories SET status='archived' WHERE id=? AND status='active'", (id,)).rowcount != 1:
+                return False
+            lucy_journal.record_now(d, _journal_source(source), "finding",
+                                    f"forgot {id}" + (" (pinned; the owner's forget)" if r["pinned"] else ""),
+                                    refs={"memory": id})
+    return True
 
 
 def _link(db, src, dst, kind, weight, roles, now):

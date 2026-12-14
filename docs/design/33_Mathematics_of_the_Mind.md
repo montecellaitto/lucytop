@@ -154,7 +154,7 @@ Every operation is a partial function $o : \mathcal{M} \times \mathrm{Args} \rig
 | `decay(Δ)` | $\Delta \ge 0$ | $t' = t + \Delta$. Nothing else is stored: $s$, $a$ and $w$ are lazy functions of $t$. | [beta] |
 | `coalesce(X)` | $X \subseteq$ one cluster, $\lvert X \rvert \ge$ `merge_min`, pairwise $\cos \ge$ `merge_similarity`, all soft and active | a new $m^{*}$: counters summed, srcs and links unioned, mat max, hist holds the originals. Each unpinned $x \in X$ gets ms = superseded and sup = $m^{*}$; pinned members stay active. Links and mind edges are contracted by $\pi$ (§5.3). | [beta] T9 |
 | `fragment(m)` | $\operatorname{split}(m)$ (§5.2), not pinned, active, soft | parts $q_1..q_r$ and an index $\iota$ with $q_a \xrightarrow{\text{part\_of}} \iota$; $m$ gets ms = superseded, sup = $\iota$; incoming links are re-pointed to $\iota$ | [beta] 7b |
-| `archive(m)` (= `forget`) | $m$ active, not pinned | ms = archived. The row and its history are kept. | [beta] T8, T9 |
+| `archive(m)` (= `forget`) | $m$ active. Pinned: only the owner's explicit forget ($\mathrm{src}$ = owner); a voice's or a task's forget of a pinned $m$ is refused. Upkeep (dreaming's archive pass) never archives a pinned or hard $m$ | ms = archived, journaled as the owner's action when the owner forgot it. The row and its history are kept. | [beta] T8, T9 |
 | `pin(m)` | $m$ exists | pinned = true, $h = \infty$, $s_0 = s_m(t)$ (frozen at its current value) | [beta] T8 |
 
 **Attention:**

@@ -200,9 +200,16 @@ class World:
     def reinforce(self, mid, source="journal:9"):
         lucy_memory.reinforce(self.db, mid, source, self.t)
 
-    def forget(self, mid):
+    def forget(self, mid, source="owner"):
+        """The owner's forget archives even a pinned memory; a voice's or a task's forget of a pinned one is refused."""
+        before, pinned = self.memory_rows(), self.memories()[mid]["pinned"]
+        try:
+            got = lucy_memory.forget(mid, db=self.db, source=source)
+        except ValueError:
+            assert pinned and source != "owner" and self.memory_rows() == before   # refused: nothing written
+            return False
         self.synced = False
-        return lucy_memory.forget(mid, db=self.db)
+        return got
 
     def pin(self, mid):
         """I9: pinning freezes the strength at its decayed value now; it never un-decays."""
@@ -601,7 +608,7 @@ OPS = {
     "remember": st.tuples(st.just("remember"), text_i, st.booleans(), st.sampled_from(SOURCES)),
     "candidate": st.tuples(st.just("candidate"), text_i, st.booleans()),
     "reinforce": st.tuples(st.just("reinforce"), pick),
-    "forget": st.tuples(st.just("forget"), pick),
+    "forget": st.tuples(st.just("forget"), pick, st.sampled_from(("owner", "lucy", "task:memory_coalesce"))),
     "pin": st.tuples(st.just("pin"), pick),
     "link": st.tuples(st.just("link"), pick, pick, st.sampled_from(lucy_memory.LINKS), st.sampled_from(ROLES)),
     "experience": st.tuples(st.just("experience"), pick, st.integers(0, 5), st.integers(0, 3), st.integers(0, 2),
@@ -649,7 +656,7 @@ def apply(w, op):
     if name == "reinforce" and active:
         return w.reinforce(at(active, a[0]))
     if name == "forget" and every:
-        return w.forget(at(every, a[0]))
+        return w.forget(at(every, a[0]), a[1])
     if name == "pin" and every:
         return w.pin(at(every, a[0]))
     if name == "link" and every:
