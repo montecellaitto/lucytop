@@ -1,6 +1,6 @@
 # 38 · Design: the right model for the right task (embedding spaces and LLM model routing)
 
-*Dec 14 2026. Status: **proposal, owner's yes to write it** ("yes"). Two rulings are open (§6). Builds on 23 ("Embedder", "Beta scope widened"), design 26 §4.10, plan 29, plan 35 (T2 rerank, T3 Ollama switch) and the measurements in `37_Performance_Estimates.md` §3.6. Where this conflicts with 23, 23 wins until the owner rules.*
+*Dec 14 2026. Status: **accepted**; the three rulings are answered (§6, recorded in 23). Builds on 23 ("Embedder", "Beta scope widened"), design 26 §4.10, plan 29, plan 35 (T2 rerank, T3 Ollama switch) and the measurements in `37_Performance_Estimates.md` §3.6. Where this conflicts with 23, 23 wins.*
 
 ## 1. Problem
 
@@ -83,6 +83,23 @@ On the LLM side, the token model in 37 §2 shows `log_summary` making up 62–83
 | A second snapshot file | 37 R3 applies to it as well |
 | Competes with a loaded LLM | GPU time and unified memory |
 
+### 3.7 Candidate model for `long`: Qwen3-Embedding-0.6B (measured, 37 §3.6)
+
+| | nomic-embed-text | Qwen3-Embedding-0.6B |
+|---|---|---|
+| Parameters, dims, context | 137M, 768, 8k | 596M (Q8_0), 1024, 32k |
+| Chunks/s at 256 / 1024 / 2048 tokens | 64 / 16 / — | 18.6 / 4.5 / 2.0 |
+| Query p50 | 11 ms | 47 ms (with its instruction prefix) |
+| 100k chunks of 1024 tokens | ~1.7 h | ~6 h, idle-only |
+| GPU memory pinned | ~0.3 GB | ~0.7 GB |
+| Vector memory per chunk | 3 KB | 4 KB |
+
+- Qwen is the stronger retriever by its published benchmarks; retrieval quality on LucyTop's own content is **not measured** yet.
+- It costs ~3.6× the GPU time of nomic, and its query latency (47 ms) still fits `query_wait` only if raised to ≥ 0.08 s.
+- It needs a **query template** per model (`Instruct: …\nQuery: `; documents go in plain), so `knowledge.spaces.<s>.query_prefix` joins the config.
+- Cutting it to 512-d changes 17% of the top-10 (37 §3.6), so it would be stored at 1024-d unless a quality probe shows otherwise.
+- **Proposal:** ship `long` with nomic (cheaper, fast enough), and treat Qwen as a measured upgrade the owner can switch to with a `model` Decision (a re-embed of the `long` kinds only, 3.5). The 4b recall probes can compare the two on the owner's own questions before the switch.
+
 ## 4. LLM model per task (Claude only in the beta)
 
 | Profile | Need | Proposed model | Today |
@@ -118,10 +135,11 @@ mind:
 
 Every key also goes in `config/schema.yaml` and `config/README.md` (23 "Everything a config option"). The set of spaces, their runtimes and the never-mix rule stay in code.
 
-## 6. Open rulings for the owner
+## 6. Rulings (answered, owner, Dec 14 2026; recorded in 23, "design 38 rulings")
 
-1. **A second space vs. "Ollama as a switch"** (23 "Embedder"). The `long` space keeps MiniLM and *adds* nomic for long kinds, instead of replacing one with the other. Proposal: allow it, off by default, enabled by a Decision.
-2. **LLM tiers** (§4): `log_summary` on haiku, `memory_text` on sonnet, and a new `memory_judge` profile on the default model.
+1. **A second space: yes.** `long` sits beside MiniLM's `fast`, off by default, enabled by a Decision, idle-only and GPU-gated; memories stay in `fast` for good. This widens 23's "Ollama as a switch".
+2. **Model for `long`: nomic-embed-text.** Qwen3-Embedding-0.6B (§3.7) comes later only through a `model` Decision (a re-embed of the `long` kinds), once the 4b recall probes have compared the two on the owner's questions.
+3. **LLM tiers: yes.** `log_summary` → haiku, `memory_text` → sonnet (local fallback, never metered), and a new `memory_judge` profile on the default model for coalesce, reflect and selfmod; all Settings edits.
 
 ## 7. Plan items (into plan 35, Track K; no new dependency or download beyond the 4b Ollama switch)
 
@@ -134,7 +152,7 @@ Every key also goes in `config/schema.yaml` and `config/README.md` (23 "Everythi
 | K-e | `long` space through ollama (idle only, GPU-free gate) | `embed.py`, `llm/adapters/http.py` | `test_long_space_idle_only`, `test_long_space_waits_for_gpu_free` (fake server) |
 | K-f | `memory_judge` profile | `config/lucytop.yaml`, `tasks.yaml` | `test_profiles_split_by_task` |
 
-K-a, K-b and K-c are safe in any case and should go first. K-d and K-e wait on ruling 1, and K-f on ruling 2.
+K-a, K-b and K-c are safe in any case and should go first. With the rulings answered, K-d, K-e and K-f follow them in Track K.
 
 **Measure afterwards** (37 §7 additions):
 - embed chunks/s on mixed lengths before and after K-a (target ≥ 1.5×);
