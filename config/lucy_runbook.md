@@ -352,11 +352,11 @@ command for anything the summary answers.
 
 ### Read the timeline (journal)
 - `python3 lucytop.py --journal --since 10m` prints entries oldest first, grouped under `── episode <source>|<key>|<start> ──`
-  headers (a header repeats when episodes interleave): `HH:MM:SS  source  kind  text`. Narrow with `--source dashboard|lazy|lucy-claude|collector|control|user|claude-code`
+  headers (a header repeats when episodes interleave): `HH:MM:SS  source  kind  text`. Narrow with `--source dashboard|lazy|lucy-claude|collector|control|user|claude-code|task|chain|librarian`
   or `--episode <id>`; at most `journal.view_rows` rows (the newest). Read-only; "No LucyTop store yet" means nothing was ever collected.
 - One Lazy request is one episode keyed by its request id (`lazy|<rid>|…`: request, error rows for rejected answers, reply);
   a native command is its own episode (command `→ exit N`, output). Lazy's model calls are rows `llm <profile> <provider>/<model> in=… out=… <ms> <outcome>`
-  (today in a keyless `lazy||…` episode); per request use `llm_calls.task` = the request id. One Lucy turn is `lucy-claude|C|…`: request, one row per MCP tool
+  in the request's own `lazy|<rid>|…` episode; per request also `llm_calls.task` = the request id. One Lucy turn is `lucy-claude|C|…`: request, one row per MCP tool
   (command = pre-allowed, approval = asks), reply. `collector  finding  changes: <job> <n> · …` rows are references: read the rows with `--changes --since`.
 - Lucy Control Running (1), Journal row: 24 h counts per source and open episodes; Enter opens the same timeline in leaf (view-only, masked); `o` stops or starts
   recording (asks `⚠ Stop/Start recording the journal?`). Event bus row: Enter shows the last 200 events.
