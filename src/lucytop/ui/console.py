@@ -34,7 +34,7 @@ POP = " ⧉ "                       # B9: the header's pop-out chip (a click reg
 MARK = "⚠ y/n? "                   # the footer's first characters while a ⚠ shows; the question is clipped after it
 YES_HINT = "  Y yes · any other key cancels"
 TYPED = ("set", "find", "make_set")   # verbs that open the input line, prefilled from the section's initial(verb, key)
-LABELS = {"set": "= {key}: ", "find": "/ ", "make_set": "set name: "}   # the input line's label per verb
+INPUT_LABELS = {"set": "= {key}: ", "find": "/ ", "make_set": "set name: "}   # the input line's label per verb
 BACKSPACE = (curses.KEY_BACKSPACE, "\x7f", "\b", 127, 8)
 SET_TAIL = "Enter saves · Esc cancels"   # the = line's footer tail: MCP reads it on screen when @lucy_input is unset
 MARK_TRIES = 2                     # tries of one @lucy_input/@lucy_confirm write (each bounded by ui.marks_timeout)
@@ -44,7 +44,7 @@ MARK_TRIES = 2                     # tries of one @lucy_input/@lucy_confirm writ
 # asks its ⚠ y/n. MCP dashboard_click never reaches the footer row (lucy/mcp.py): a voice presses keys by name only.
 SHARED_VERBS = ("hold", "window")
 LABELS = {"open": "open", "toggle": "on/off", "always_allow": "always", "versions": "versions", "undo": "undo",
-          "hold": "hold", "window": "⧉ pop out", "back": "back", "help": "help"}
+          "hold": "hold", "window": "⧉ pop out", "back": "back", "help": "help", "make_set": "add to set"}
 KEY_CHARS = {"Enter": "\n", "Esc": "\x1b", "Space": " ", "Tab": "\t", "F1": curses.KEY_F1}
 ROWMAP_MAX = 400                   # rows a section may have for the per-row line map; past it the bottom-aligned guess
 WHEEL = {64: -1, 65: 1}            # SGR wheel up / down: rows up / down (ui.mouse.wheel_lines a notch; a coalesced
@@ -62,13 +62,14 @@ def verb_key(verb, scope="control"):
     return None
 
 
-def chips(verbs, w):
-    """[(key name, text)] of footer hints that fit in w columns: verbs in order, Esc back and F1 help always last."""
-    out = []
+def chips(verbs, w, labels=None):
+    """[(key name, text)] of footer hints that fit in w columns: verbs in order, Esc back and F1 help always last. labels:
+    a section's own words for a verb (Stacks: forget is "archive"), over LABELS."""
+    out, labels = [], {**LABELS, **(labels or {})}
     for verb in verbs:
         key = verb_key(verb)
         if key is not None and all(k != key for k, _ in out):
-            out.append((key, f"{key} {LABELS.get(verb, verb)}"))
+            out.append((key, f"{key} {labels.get(verb, verb)}"))
     tail = [(verb_key("back") or "Esc", f"{verb_key('back') or 'Esc'} back"), ("F1", "F1 help")]
     room = w-sum(len(t)+4 for _, t in tail)
     kept = []
@@ -713,7 +714,7 @@ class Console:
         self.regions = tuple(regions)
         if self.input is not None and self.confirm is None:
             verb, key, typed = self.input
-            label = LABELS.get(verb, "= {key}: ").format(key=key)
+            label = INPUT_LABELS.get(verb, "= {key}: ").format(key=key)
             tail = "▏  "+("Enter keeps · Esc clears" if verb == "find" else SET_TAIL)
             room = max(1, w-len(label)-len(tail))
             foot = (label+typed[-room:])[:max(0, w-len(tail))]+tail   # the tail is clipped last: MCP's screen layer reads it
@@ -751,7 +752,7 @@ class Console:
         """The footer's key hints as chips (key in reverse, its label after), each a "key:K" region of click_map()."""
         verbs = tuple(getattr(sec, "verbs", ("open",)) or ()) if sec is not None else ()
         pieces, x, regions = [], 0, list(self.regions)
-        for key, text in chips(verbs+SHARED_VERBS, w):
+        for key, text in chips(verbs+SHARED_VERBS, w, getattr(sec, "labels", None)):
             name, label = text[:len(key)], text[len(key):]
             chip = [(" "+name+" ", "select"), (label+"  ", "dim")]
             width = sum(len(p) for p, _ in chip)

@@ -443,6 +443,7 @@ def kind_view(kind, pages):
 class Stacks(sources.Base):
     name, index = "Stacks", 9
     verbs = ('open', 'edit', 'find', 'make_set', 'revert', 'forget')   # the footer's chips (a click presses the key)
+    labels = {"forget": "archive"}   # the chips' words here: F puts a page away (archive, never a delete)
 
     def __init__(self):
         super().__init__()
@@ -463,9 +464,8 @@ class Stacks(sources.Base):
             head = f"Stacks     unavailable: {pages['error']}"
         else:
             count = sum(len(p) for _, p in pages.get("kinds") or ())
-            head = (f"Stacks     {pages.get('root', '?')} · {count} page{'' if count == 1 else 's'}"
-                    + (f" (+{pages['more']} more)" if pages.get("more") else "")
-                    + (" · not made yet" if pages.get("missing") else ""))
+            head = (f"Stacks     {count} page{'' if count == 1 else 's'}" + (f" (+{pages['more']} more)" if pages.get("more") else "")
+                    + (" · not made yet" if pages.get("missing") else "") + f" · {pages.get('root', '?')}")
         out.append((FOLDER, [lucy_layout.fit(head, w-2)]))
         rows = [] if "error" in changes else [c for c in changes.get("rows") or () if self._hit(c["by"], c["what"], c["rel"])]
         why = changes.get("error") or changes.get("why")
@@ -476,7 +476,7 @@ class Stacks(sources.Base):
                         [lucy_layout.fit(f"  {_age(c['at'], now):>4}  {c['by']:<9} {what} · {c['rel'][:-3]}", w-2)]))
         for kind, group in pages.get("kinds") or ():
             shown = [p for p in group if self._hit(p["title"], p["rel"], p["by"])]
-            if self.filter and not shown:
+            if not shown:   # an empty stack (or none matching /) takes no line; the folder row counts every page
                 continue
             out.append((KIND+kind, [lucy_layout.fit(f"{kind} ({len(group)})", w-2)]))
             for p in shown:
