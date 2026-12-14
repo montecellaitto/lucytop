@@ -526,7 +526,7 @@ WAITING = ("Lucy is waiting for an answer — answer it there first", True)
 
 
 @pytest.mark.parametrize("kw, expect", [
-    (dict(title="Luke · advises"), NOT_OPEN),                            # ? asks Lucy (plan 36 T10), never Luke's pane
+    (dict(title="Luke · plans"), NOT_OPEN),                            # ? asks Lucy (plan 36 T10), never Luke's pane
     (dict(pane=None), NOT_OPEN),
     (dict(gone=True), NOT_OPEN),                                         # an option naming a pane that is gone
     (dict(option="@lucy_ctl_claude"), NOT_OPEN),

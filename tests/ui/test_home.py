@@ -621,7 +621,7 @@ def test_view_marks_the_pane_while_a_modal_runs(monkeypatch):
     assert calls[-1] == ("set-option", "-p", "-t", "%9", "-u", "@lucy_modal")
 
 
-@pytest.mark.parametrize("exc", [LookupError("Lucy Claude     F4 is not open"), LookupError("Luke · advises is not open"),
+@pytest.mark.parametrize("exc", [LookupError("Lucy Claude     F4 is not open"), LookupError("Luke · plans is not open"),
                                  KeyError("internal_key"), RuntimeError("tmux display-message — no server"),
                                  PermissionError(13, "Permission denied")])
 def test_no_raw_exception_reaches_a_footer(exc, monkeypatch, tmp_path):

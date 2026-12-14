@@ -15,7 +15,7 @@ import lucytop.plane.handoff as lucy_handoff
 WINDOWS = {"home": "LucyTop", "control": "Control"}   # window key -> tmux window name in session main
 VOICES = {"lucy": lucy_handoff.LUCY_KEY, "luke": lucy_handoff.LUKE_KEY}   # voice -> pane key (C, CC)
 DEFAULT = {"home": "lucy", "control": "luke"}
-LABELS = {"lucy": ("Lucy · acts", "Lucy", "F4"), "luke": ("Luke · advises", "Luke", "F9")}
+LABELS = {"lucy": ("Lucy · acts", "Lucy", "F4"), "luke": ("Luke · plans", "Luke", "F9")}
 OPTION = "@lucy_voice_{}"
 PREVIOUS = "@lucy_voice_prev"   # window option: the pane that had focus before a voice key took it
 MAX_WIDTH = 100

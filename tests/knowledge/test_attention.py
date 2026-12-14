@@ -196,7 +196,7 @@ def test_steering_and_listening(case, state, mind, settings):
         loop.cycle(events, time.monotonic()+3600)
         mine = top+len(events)
         topics = {r[0] for r in state.execute("SELECT topic FROM events WHERE id>?", (mine,))}
-        assert loop.turns == set() and topics <= {"mind.working_set"} and len(conftest.fake_calls("tmux")) == panes
+        assert loop.turns == set() and topics <= {"mind.working_set", "mind.now"} and len(conftest.fake_calls("tmux")) == panes
 
 
 @pytest.mark.parametrize("call", ["voice_by", "voice_pane", "librarian_no_writer", "librarian_from_pane", "other_stream"])

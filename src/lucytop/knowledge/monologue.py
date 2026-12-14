@@ -143,12 +143,13 @@ def _voice(voice):
 NOTE_SOURCES = ("lucy-claude", "task")   # journal sources of monologue entries: a voice's own, a background task's
 
 
-def note(voice, text, task=None, *, statements=(), db=None, now=None, source="lucy-claude", writer=None) -> None:
+def note(voice, text, task=None, *, statements=(), db=None, now=None, source="lucy-claude", writer=None, extra=None) -> None:
     """One entry in the voice's own stream (no task) or in the voice's focus for task (see the module doc). db: the
     caller's state connection (committed here unless the caller holds a transaction open). source "task": a background
     task's note (the log summaries), journaled as source task and shown as from the task, never as the voice's words.
     voice "librarian": the librarian's own stream (no task), written only with writer="librarian" and never from a
-    voice's pane; any other writer is refused (Refused). writer, when given, must be the stream's own."""
+    voice's pane; any other writer is refused (Refused). writer, when given, must be the stream's own. extra (plan 44
+    T4d): more refs for the entry (inner(): confidence, condensed, expanded, act), masked; never the keys note sets."""
     if voice == LIBRARIAN:   # writer is checked in process: the librarian's own code passes it; a voice reaches note() only
         # through its MCP server, which names the pane's own voice (never this argument), and LUCY_PANE refuses it there
         if writer != LIBRARIAN or in_voice_pane() or task not in (None, ""):
@@ -175,6 +176,8 @@ def note(voice, text, task=None, *, statements=(), db=None, now=None, source="lu
         refs.update(task=task, done=text.casefold() == DONE)
     if kept:
         refs["statements"] = kept
+    for k, v in (lucy_store.mask(extra) if isinstance(extra, dict) else {}).items():
+        refs.setdefault(str(k), v)
     if source not in ("lucy-claude", LIBRARIAN):
         refs["from"] = source
     own = db is None
@@ -229,6 +232,60 @@ def narrate(text, statements=(), *, by=NARRATOR, db=None, now=None) -> None:
 def head(reply):
     """The head of a reply for the voice's stream: its first paragraph."""
     return next((p.strip() for p in re.split(r"\n\s*\n", reply or "") if p.strip()), "")
+
+
+CONFIDENCE = re.compile(r"^\s*confidence:\s*(low|medium|high|0(?:\.\d+)?|1(?:\.0+)?|\.\d+)\s*\.?\s*$", re.I)
+LEVELS = ("low", "medium", "high")
+
+
+def confidence(reply):
+    """(level, said, rest) from a reply's final "confidence: low|medium|high" (or 0..1) line (plan 44 T4d, ToM 3): level
+    low, medium or high (a number under mind.confidence.low_below is low, at or over high_from high), said as written,
+    rest the reply without that line; (None, None, reply) without one."""
+    lines = (reply or "").rstrip().split("\n")
+    got = CONFIDENCE.match(lines[-1]) if lines else None
+    if not got:
+        return None, None, reply or ""
+    said = got.group(1).lower()
+    if said in LEVELS:
+        level = said
+    else:
+        x = float(said)
+        level = "low" if x < float(lucy_config.get("mind.confidence.low_below")) else \
+            "high" if x >= float(lucy_config.get("mind.confidence.high_from")) else "medium"
+    return level, said, "\n".join(lines[:-1]).rstrip()
+
+
+def inner(reply):
+    """(line, extra) of a reply for the voice's stream (plan 44 T4d, ToM 6, condensed inner speech): by default one
+    short sentence (the first sentence of its head, cut to mind.inner.condensed_chars); its whole head when it
+    disagrees or is surprised (mind.inner.expand_on) or its confidence is low, then with the narratives' low-confidence
+    note (inner.low). extra: refs in a stable shape for later readers (plan 46 T4e: agreement and calibration):
+    {confidence: low|medium|high, confidence_said, condensed: bool, expanded: why}."""
+    level, said, rest = confidence(reply)
+    first = head(rest)
+    why = "low confidence" if level == "low" else "disagreement or surprise" if re.search(
+        str(lucy_config.get("mind.inner.expand_on") or r"(?!)"), first, re.I) else None
+    if why:
+        line = first
+    else:
+        sentence = re.split(r"(?<=[.!?])\s+", " ".join(first.split()), maxsplit=1)[0]
+        most = int(lucy_config.get("mind.inner.condensed_chars"))
+        line = sentence if len(sentence) <= most else sentence[:most-1].rstrip()+"…"
+    if level == "low":
+        line += " "+lucy_grammar.say("inner.low", {"line": ""})
+    extra = {"condensed": not why, **({"expanded": why} if why else {}),
+             **({"confidence": level, "confidence_said": said} if level else {})}
+    return line, extra
+
+
+def act(voice, tool, what, ok, why=None, *, db=None, now=None):
+    """An act's outcome back into the voice's own stream (plan 44 T4d): done, or failed and why (narratives
+    inner.done / inner.failed), refs act {tool, ok}."""
+    text = lucy_grammar.say("inner.done" if ok else "inner.failed",
+                            {"tool": tool, "what": clean(what, 120, False),
+                             "why": clean(why or "", int(lucy_config.get("mind.inner.why_chars")), False)})
+    note(voice, text, db=db, now=now, extra={"act": {"tool": tool, "ok": bool(ok)}})
 
 
 # -- reading the monologues ------------------------------------------------------------------------------------------
@@ -430,6 +487,22 @@ def used(voice, prompt, mind_db, now=None):
         pass
     hits = [ref for ref, label in found if any(w in f"{ref} {label}".casefold() for w in words)]
     return list(dict.fromkeys(hits))[:int(setting("max_inputs"))]
+
+
+def _now(voice, mind_db, now):
+    """The voice's current focus (mind.now, plan 44 T4d) as a fenced one-line section, or "" without one."""
+    try:
+        cur = lucy_mind.Mind(db=mind_db).now_of(voice) if mind_db is not None else None
+    except sqlite3.Error:
+        cur = None
+    if not cur:
+        return ""
+    import lucytop.knowledge.attention as lucy_attention
+    line = lucy_grammar.say("context.now", {"what": clean(cur["what"], int(setting("line_chars")), False),
+                                            "ago": lucy_attention._ago(now-float(cur.get("at") or now))} |
+                            ({"by": "owner"} if cur.get("by") == "owner" else {}))
+    title, _, said = line.partition(": ")
+    return f"{title} {FENCE}\n"+_quote(said or line)
 
 
 def _ideas(mind_db):
@@ -640,6 +713,8 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
         budget = int(setting("context_bytes"))
         top = f"The state of mind of {voice} in LucyTop, quoted below {FENCE}"
         left = budget-len(top.encode())-1
+        current = _now(voice, mind_db, now)   # plan 44 T4d: mind.now, first of all
+        left -= len(current.encode())+1 if current else 0
         focus = open_focus(state, voice, now)
         import lucytop.knowledge.attention as lucy_attention
         marks = lucy_attention.marks(state, voice)   # the owner's steering, read at the turn's start: never mid-turn
@@ -673,7 +748,7 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
             previous.clear()
             previous.update(sent)
         body = [done[k] for k in ("since", "working", "anticipated", "ideas", "focus", "monologue", "pending") if done[k]]
-        return "\n".join([top, *body])
+        return "\n".join([top, *([current] if current else []), *body])
     finally:
         if own_state:
             state.close()

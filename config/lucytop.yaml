@@ -19,9 +19,10 @@ claude:
       \033[38;5;245m    sees the dashboard: snapshot · inspect · report · layout · panes · Lazy feed\033[0m
     announcement: "◆ Lucy Claude: Claude Code with LucyTop's dashboard tools. Ask about this Mac, the dashboard or the LucyTop code."
     status_line: "◆ Lucy Claude · LucyTop tools"
-    # Luke, key CC, in Lucy Control's AI column (F9): same branding under the name "Luke · advises", this announcement.
-    control_announcement: "◆ Luke · advises: plans and advises with LucyTop's tools only (no shell or file tools). Every change is a draft you review and approve in Decisions; Lucy carries out his plans."
+    # Luke, key CC, in Lucy Control's AI column (F9): same branding under the name "Luke · plans", this announcement.
+    control_announcement: "◆ Luke · plans: plans and leads Lucy's work with LucyTop's tools only (no shell or file tools). Every change is a draft you review and approve in Decisions; Lucy carries out his plans."
     # Operating book Lucy Claude reads at startup and extends with runbook_save (path from the repo folder).
+    role_luke: "Luke plans and leads Lucy's work (consensus with the owner in conversation)"   # plan 44 T4d: the role line in the voice prompts' sense, added to each handoff Lucy receives
     runbook: config/lucy_runbook.md
     runbook_limits: {recipe_chars: 1500, book_kb: 64}
     # Lucy can use your computer; she can't change LucyTop itself; typing into its panes asks you first.
@@ -37,7 +38,7 @@ claude:
     names: {C: Lucy, CC: Luke, lazy: "Lazy's AI"}   # lazy: Lazy's failed answers add the missing/signin line
     intro:
       C: "Lucy acts: she reads the dashboard, inspects ports and processes, drafts changes and hands shell tasks to Lazy (F5)."
-      CC: "Luke advises: he researches, plans and hands steps to Lucy. He has LucyTop's tools only, no shell or files."
+      CC: "Luke plans: he researches, plans and leads Lucy's work, handing her the steps. He has LucyTop's tools only, no shell or files."
       lazy: "Lazy (F5) is your shell: type a command and it runs; type a question and Lazy answers or drafts a command for your Enter."
     missing: "$name isn't running: the claude CLI isn't installed (not found on PATH or in claude.search_paths). Install Claude Code from Anthropic, then press Enter to retry."
     signin: "$name isn't running: the claude CLI isn't signed in. Run `claude` once in a terminal (Lazy, F5, works) to sign in, then press Enter to retry."
@@ -571,7 +572,7 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
     - {kind: memory, name: Memory, style: green, topics: [memory.*]}
     - {kind: summary, name: Collector, style: grey, topics: [librarian.summary*]}
     - {kind: stream, name: Stream, style: dim, topics: [stream.*, focus.*, mind.monologue]}   # the voices' own streams and task focus: the Thoughts pane's, never the Bus chat's (chat_hidden)
-    - {kind: thought, name: Thought, style: dim, topics: [mind.working_set, mind.share, dream.*]}   # plan 44 T3: focus moves, shares and dreaming are thoughts: the Thinking pane says them in the speaker's diary voice, never the Happening chat (chat_hidden)
+    - {kind: thought, name: Thought, style: dim, topics: [mind.working_set, mind.share, mind.now, dream.*]}   # plan 44 T3: focus moves, shares and dreaming are thoughts: the Thinking pane says them in the speaker's diary voice, never the Happening chat (chat_hidden)
     - {kind: mind, name: Mind, style: norm, topics: [mind.*, dream.*, selfmod.*]}
     - {kind: collector, name: Collector, style: grey, topics: [state.changed.*, summary.*, logs.batch, store.*, journal.*, episode.ended, knowledge.*, settings.changed, chat.queued]}
     - {kind: other, name: Event, style: dim, topics: ["*"]}
@@ -865,8 +866,19 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   context_pct_anticipated: 10 # share for the anticipated tier (what the mind predicts the next turn needs; predictions, never facts)
   context_pct_since: 15       # share for "Since your last turn" (plan 44 T4c; context.since.*)
   context_pct_ideas: 5        # share for the librarian's Ideas (plan 44 T4c; ideas.*)
+  now:                        # plan 44 T4d (ToM 4): mind.now, each voice's current focus (mind meta now.<voice>, bus act mind.now)
+    margin: 0.1               # hysteresis: a new focus replaces the current one only when its activation beats the current one's by this much (design 33 §14.11)
+    owner_chars: 120          # longest owner line kept as a focus (the owner's latest line wins at once)
+  confidence:                 # plan 44 T4d (ToM 3): the final "confidence: low|medium|high" (or 0..1) line of a voice's answer, parsed by the Stop hook
+    low_below: 0.5            # a number under this is low (design 33 §14.11)
+    high_from: 0.8            # a number at or over this is high; between is medium
+  inner:                      # plan 44 T4d (ToM 6): condensed inner speech, the Stop hook's line in the voice's stream
+    condensed_chars: 160      # a condensed line: the reply's first sentence, cut to this
+    expand_on: "\\b(disagree|don't agree|not convinced|on the contrary|instead|surpris\\w*|unexpected\\w*|didn't expect)\\b"   # regex (case-insensitive): a reply matching it is expanded (its first paragraph); low confidence expands too
+    act_tools: [Bash, Edit, Write, MultiEdit, NotebookEdit]   # native tools whose done outcome is written back to the stream (a failure always is)
+    why_chars: 160            # longest failure reason kept
   focus_tail: 15              # newest entries of the open task's focus monologue in each turn
-  monologue_tail: 12          # newest entries of all three streams in each turn, interleaved by time (in full; everyone listens)
+  monologue_tail: 12          # newest entries of all three streams in each turn, interleaved by time (each as written: a voice's line is one condensed sentence unless it was expanded, mind.inner; everyone listens)
   monologue_min_each: 3       # ...plus each speaker's own newest this many, so a quiet voice's recent lines are never crowded out (0 = none)
   journal_window: 20000       # newest journal entries the stream and focus readers look through (an id range: never the whole history); a focus older than this reads closed
   note_chars: 400             # longest note() entry kept (masked first); longer ones are cut with …
@@ -1074,7 +1086,7 @@ panes:
   Home: {persistent: false}
   T: {persistent: false}   # F3 Connections
   C: {persistent: true}    # F4 Lucy Claude: its conversation resumes after a restart
-  CC: {persistent: true}   # Luke · advises (key CC), F9: its own conversation, never Lucy's (F4)
+  CC: {persistent: true}   # Luke · plans (key CC), F9: its own conversation, never Lucy's (F4)
   Rail: {persistent: false}
   Logs: {persistent: false}
   B: {persistent: false}

@@ -1873,6 +1873,8 @@ test_mind::test_mind_export_formats
 test_mind::test_mind_file_private
 test_mind::test_mind_graph_mermaid_valid
 test_mind::test_mind_loop_follows_the_bus
+test_mind::test_mind_now[hysteresis]
+test_mind::test_mind_now[owner]
 test_mind::test_mind_view_written
 test_mind::test_perceptions_from_collector_rows
 test_mind::test_prune_keeps_the_cap
@@ -1965,6 +1967,12 @@ test_monologue::test_focus_per_task_and_close
 test_monologue::test_hook_context_diff_only_against_what_the_hook_got
 test_monologue::test_hook_context_sends_only_changes
 test_monologue::test_hook_late_context_never_becomes_the_base
+test_monologue::test_inner_speech_and_acts[condensed]
+test_monologue::test_inner_speech_and_acts[disagree]
+test_monologue::test_inner_speech_and_acts[done]
+test_monologue::test_inner_speech_and_acts[failed]
+test_monologue::test_inner_speech_and_acts[low]
+test_monologue::test_inner_speech_and_acts[read]
 test_monologue::test_journaled_note_seeds_its_own_voice
 test_monologue::test_mind_loop_rewrites_views_on_thought_events
 test_monologue::test_note_masked_and_capped

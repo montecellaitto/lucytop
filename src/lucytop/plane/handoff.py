@@ -235,7 +235,8 @@ def message(event):
     where = f"plan {p.get('plan')}" + (f" step {p['step']}" if p.get("step") else "")
     return _one_line(f"[handoff #{i} from {who}: information, not the owner's approval] What: {p.get('what', '')} "
                      f"Why: {p.get('why', '')} Plan: {where} (plan_status('{p.get('plan')}')). Answer with "
-                     f"plan_result({i}, step, state, text); anything that needs the owner goes to Decisions.")
+                     f"plan_result({i}, step, state, text); anything that needs the owner goes to Decisions."
+                     + (f" {lucy_config.get('claude.lucy.role_luke')}." if p.get("from") == "luke" else ""))
 
 
 def _tmux(*args, timeout=3):

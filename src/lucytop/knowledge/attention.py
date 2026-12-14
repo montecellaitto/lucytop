@@ -438,7 +438,8 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
         focus = _focus(state, mind_db, voice, mark, now)
         said = [at for _, at, topic, _, _ in recent if topic == lucy_monologue.stream_topic(voice)]
         working = mark["focus"]["item"] if mark["focus"] else next((f["text"] for f in focus if f["kind"] == "task"), None)
-        header = words("attention.header", voice, working=working, count=str(len(listed)),
+        current = mind.now_of(voice) if mind else None   # plan 44 T4d: mind.now first in the voice's line
+        header = words("attention.header", voice, now=current["what"] if current else None, working=working, count=str(len(listed)),
                        ago=_ago(now-said[-1]) if said else None)
         return Attention(focus=focus, in_mind=in_mind[:_n("in_mind")], total=len(listed),
                          brought_back=back[:_n("brought_back")], ideas=ideas[:_n("ideas")], concepts=concepts[:_n("concepts")],

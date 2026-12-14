@@ -43,7 +43,7 @@ The owner's live session finds its panes through these identifiers. The keys of 
 | Leaf pane | `leaf` (`@lucy_ctl_leaf`) | `leaf` | new |
 | Mind window | tmux window `main:Mind`, `--mind-window` | | new (Track K) |
 | Mind, Thoughts, Bus panes | `mind`, `thoughts`, `bus` (`@lucy_mind_<kind>`; MCP read_pane renders them off-screen) | `Mind · state of mind`, `Thoughts · stream`, `Bus · live events` | new (Track K) |
-| Luke | key `CC` (`@lucy_ctl_claude`) | `Luke · advises` | `Lucy Claude · Control` (restarted as Luke: a new conversation) |
+| Luke | key `CC` (`@lucy_ctl_claude`) | `Luke · plans` (plan 44 T4d; `Luke · advises` before, retitled in place) | `Lucy Claude · Control` (restarted as Luke: a new conversation) |
 | Status line buttons | `quit`, `Home`, `T`, `C`, `B`, `Rail` (F6 Grid), `Logs`, `Ctl`, `CC`, `help`, `P` (pause), `zoom`, `detach`; range `decisions` (`⚖`) | | |
 
 ## Assistants

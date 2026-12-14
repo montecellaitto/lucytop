@@ -136,6 +136,7 @@ FORMATS = ("mermaid", "cypher", "graphml", "json")   # --mind export
 # package's no-download guard, tests/knowledge/test_embed.py, keeps meaning "no URL is ever used here")
 GRAPHML_NS = "".join(("http", "://graphml.graphdrawing.org/xmlns"))
 MONOLOGUE = "mind.monologue"   # the old shared monologue's bus topic (before streams; still counted); a voice's focus: focus.<voice>
+NOW = "now."                   # mind meta + voice: the voice's current focus (plan 44 T4d, mind.now)
 STREAM = "stream"              # a voice's own stream (knowledge/monologue.py note): bus topic stream.<voice>
 VIEWS = "views"            # <data_dir>/views: mind.md (the graph) and thoughts.md (the stream), rewritten on events
 ROLES = ("of", "for_", "in_", "not_")   # an edge's own statement roles (design 32 §4), beside status and source
@@ -1000,6 +1001,52 @@ class Mind:
             made, used = made+int(got.get("made", 0)), used+int(got.get("used", 0))
         return used/made if made else None
 
+    # -- mind.now (plan 44 T4d, ToM 4): each voice's current focus, with hysteresis --------------------------------
+    def now_of(self, voice):
+        """{what, ref, by, at} of the voice's current focus (mind meta now.<voice>), or None."""
+        row = self.db.execute("SELECT value FROM meta WHERE key=?", (NOW+voice,)).fetchone()
+        try:
+            got = json.loads(row[0]) if row else None
+        except ValueError:
+            got = None
+        return got if isinstance(got, dict) and got.get("what") else None
+
+    def _strength(self, cur, now):
+        """How strongly the current focus holds now: its node's decayed activation, or for the owner's line its
+        weight (1) decayed from when it was said."""
+        if cur.get("ref"):
+            row = self.db.execute("SELECT a, t FROM activation WHERE voice=? AND node=?", (cur["voice"], cur["ref"])).fetchone()
+            return decayed(row[0], row[1], now) if row else 0.0
+        return decayed(1.0, float(cur.get("at") or now), now)
+
+    def set_now(self, voice, what, ref=None, by="mind", now=None):
+        """Make what the voice's current focus at once (the owner's latest line; or update_now's winner): stored and
+        published as the bus act mind.now {voice, what, ref, by}. True when it changed."""
+        now = self.clock() if now is None else now
+        what = mask(" ".join(str(what).split()))[:int(setting("now.owner_chars")) if by == "owner" else int(setting("line_chars"))]
+        cur = self.now_of(voice)
+        if not what or (cur and cur.get("what") == what and cur.get("ref") == ref):
+            return False
+        got = {"voice": voice, "what": what, "ref": ref, "by": by, "at": now}
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (NOW+voice, json.dumps(got)))
+        lucy_store.publish(self.state(), "mind.now", voice, got)
+        return True
+
+    def update_now(self, voice, now=None):
+        """The voice's focus follows its working set's top thing only when that beats the current focus by
+        mind.now.margin (hysteresis: no flicker between near-equal things). True when it changed."""
+        now = self.clock() if now is None else now
+        top = next((i for i in self.working_set(voice, now=now) if i["kind"] != "idea"), None)
+        if top is None:
+            return False
+        cur = self.now_of(voice)
+        if cur and cur.get("ref") == top["id"]:
+            return False
+        if cur and float(top["a"]) < self._strength({**cur, "voice": voice}, now)+float(setting("now.margin")):
+            return False
+        return self.set_now(voice, top["label"], top["id"], "mind", now)
+
     # -- reading -----------------------------------------------------------------------------------------------------
     def working_set(self, voice, n=None, now=None):
         """The voice's top n (mind.working_set) nodes by decayed activation: [{id, kind, label, line, pointers, a, tag}]."""
@@ -1373,8 +1420,7 @@ class Loop(threading.Thread):
                 self.mind.ingest(e)
             except Exception as exc:
                 print(f"mind ingest failed: {mask(str(exc))}", file=sys.stderr, flush=True)
-        if self.ideas is not None:
-            self._step("hear", self._hear, events)
+        self._step("hear", self._hear, events)
         if any(e.get("topic") in self.THOUGHTS or (e.get("topic") in self.STREAM_JOURNALS and isinstance(
                 e.get("payload"), dict) and e["payload"].get("kind") == "finding") for e in events):
             self._step("thoughts view", self._thoughts)
@@ -1392,6 +1438,8 @@ class Loop(threading.Thread):
             self._step("tick", self.mind.tick)
             self._signals(began)
             self._step("attention", self._attend)
+            for voice in VOICES:
+                self._step("now", self.mind.update_now, voice)
             self.last_tick = now
             for voice in sorted(self.changed):
                 self._step("bridges", self._bridges, voice)
@@ -1405,7 +1453,7 @@ class Loop(threading.Thread):
             self._step("ideas", self.ideas.step, now)
 
     def _hear(self, events):
-        """What the ideas hear in a batch (plan 44 T4c): a stream line of a voice or the owner (a You? line is data,
+        """What the loop hears in a batch (plan 44 T4c, T4d): the owner's line sets mind.now at once; for the ideas, a stream line of a voice or the owner (a You? line is data,
         unheard), and a norm breach: one reading changing far more rows than the job's norm (a surprise)."""
         import lucytop.knowledge.ideas as lucy_ideas
         for e in events:
@@ -1414,8 +1462,13 @@ class Loop(threading.Thread):
                 entry = self._entry(p["id"])
                 refs = entry[3] if entry else {}
                 if refs.get("monologue") == STREAM and refs.get("voice") in (*VOICES, "owner") and refs.get("from") != "owner?":
-                    self.ideas.hear(refs["voice"], entry[2])
-            elif topic.startswith("state.changed.") and not p.get("baseline") and int(p.get("count") or 0) > 0:
+                    if self.ideas is not None:
+                        self.ideas.hear(refs["voice"], entry[2])
+                    if refs["voice"] == "owner":   # the owner's latest line is the focus at once (plan 44 T4d)
+                        to = [v for v in (refs.get("to") or VOICES) if v in VOICES] or list(VOICES)
+                        for v in to:
+                            self.mind.set_now(v, re.sub(r"^→ \w+: ", "", entry[2]), None, "owner")
+            elif self.ideas is not None and topic.startswith("state.changed.") and not p.get("baseline") and int(p.get("count") or 0) > 0:
                 job, count = topic[len("state.changed."):], int(p["count"])
                 row = self.mind.db.execute("SELECT meta FROM nodes WHERE id=?", (f"norm:{job}",)).fetchone()
                 try:

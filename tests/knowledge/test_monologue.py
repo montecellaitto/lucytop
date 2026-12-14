@@ -13,6 +13,7 @@ import time
 
 import pytest
 
+import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.librarian as lucy_librarian
 import lucytop.knowledge.library as lucy_library
 import lucytop.knowledge.mind as lucy_mind
@@ -310,6 +311,40 @@ def test_stop_hook_adds_head_to_monologue(state, tmp_path):
     assert rows[0] == ("finding", "Restarted nginx; it listens on 443 again.", "stream")
     assert rows[1][0] == "reply"
     assert state.execute("SELECT ended FROM episodes").fetchone()[0]   # the reply still ends the turn's episode
+
+
+@pytest.mark.parametrize("case", ["condensed", "disagree", "low", "failed", "done", "read"])
+def test_inner_speech_and_acts(case, state, tmp_path):
+    """plan 44 T4d (ToM 3, 6): a reply joins the stream as one condensed sentence, its first paragraph when it disagrees
+    or is unsure; a final confidence line is parsed into the entry's refs (stable shape), a low one adds the narratives'
+    note; an act's outcome comes back into the stream (a failure always, done only for acting tools)."""
+    reply = {"condensed": "Restarted nginx. It listens on 443 again.\n\nDetails.\nconfidence: high",
+             "disagree": "I disagree with Luke here. The cache is fine; the disk is the problem.\n\nMore.",
+             "low": "It may be the backup. Or the snapshots.\nconfidence: 0.3"}.get(case)
+    if reply:
+        talk = tmp_path/"t.jsonl"
+        talk.write_text(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": reply}]}})+"\n")
+        hook("C", {"hook_event_name": "Stop", "session_id": "s", "transcript_path": str(talk)})
+    else:
+        tool = "Read" if case == "read" else "Bash"
+        hook("C", {"hook_event_name": "PostToolUse", "session_id": "s", "tool_name": tool, "tool_input": {"command": "df -h"},
+                   "tool_response": {"is_error": True, "error": "permission denied"} if case == "failed" else {"stdout": "ok"}})
+    rows = [(r[0], json.loads(r[1])) for r in state.execute("SELECT text, refs FROM journal WHERE kind='finding' AND "
+                                                            "json_extract(refs, '$.monologue')='stream' ORDER BY id")]
+    if case == "read":
+        assert rows == []
+        return
+    (text, refs), = rows
+    first = lucy_monologue.head(lucy_monologue.confidence(reply)[2]) if reply else None
+    if case == "condensed":
+        assert text == "Restarted nginx." and refs["condensed"] and refs["confidence"] == "high"
+    elif case == "disagree":
+        assert text == first and refs["expanded"] and "confidence" not in refs
+    elif case == "low":
+        assert text.startswith(first) and text.endswith(lucy_grammar.say("inner.low", {})) and refs["confidence"] == "low" \
+            and refs["confidence_said"] == "0.3"
+    else:
+        assert refs["act"] == {"tool": "Bash", "ok": case == "done"} and ("permission denied" in text) == (case == "failed")
 
 
 # -- the stream of consciousness -------------------------------------------------------------------------------------

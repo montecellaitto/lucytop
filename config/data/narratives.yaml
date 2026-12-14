@@ -433,9 +433,10 @@ sources:
   attention.focus.task:      # {task, last}: the voice's open task focus and its newest step
     prose: true
     say: ["${task}: ${last}", "${task}"]
-  attention.header:          # {working, count, ago}
+  attention.header:          # {now (plan 44 T4d, mind.now: shown first), working, count, ago}
     prose: true
-    say: ["${name} · working on: ${working} · ${count} in mind · thought ${ago} ago", "${name} · working on: ${working} · ${count} in mind",
+    say: ["${name} · now: ${now} · ${count} in mind · thought ${ago} ago", "${name} · now: ${now} · ${count} in mind",
+          "${name} · working on: ${working} · ${count} in mind · thought ${ago} ago", "${name} · working on: ${working} · ${count} in mind",
           "${name} · ${count} in mind · thought ${ago} ago", "${name} · ${count} in mind"]
   attention.steer.focus:     # {item}: the owner's steering, a "You" line in the voice's stream
     prose: true
@@ -467,6 +468,18 @@ sources:
   context.streams:           # the turn's Streams section: the tail of every stream
     prose: true
     say: "Streams of Lucy, Luke and the librarian"
+  inner.low:                 # plan 44 T4d: added to a stream line whose answer said confidence low
+    prose: true
+    say: "(low confidence: recall, ask the other voice in the group chat, or ask the owner before acting)"
+  inner.done:                # plan 44 T4d: an act's outcome back in the voice's stream {tool, what}
+    prose: true
+    say: "done: ${tool} ${what}"
+  inner.failed:              # {tool, what, why}
+    prose: true
+    say: ["failed: ${tool} ${what}: ${why}", "failed: ${tool} ${what}"]
+  context.now:               # plan 44 T4d: the first line of a turn's context {what, by, ago}
+    prose: true
+    say: ["Now: ${what} (the ${by}'s line, ${ago} ago)", "Now: ${what} (since ${ago} ago)", "Now: ${what}"]
   context.ideas:             # plan 44 T4c: the turn's Ideas section: the librarian's ideas on the fly (hypotheses)
     prose: true
     say: "Ideas from the librarian (unconfirmed hypotheses)"

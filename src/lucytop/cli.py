@@ -834,6 +834,15 @@ def _voice_command(key):
 VOICE_OPTION = {"C":"C","CC":"ctl_claude"}   # each voice's pane key: @lucy_C (Lucy), @lucy_ctl_claude (Luke)
 
 
+def heal_titles(panes):
+    """Retitle a voice pane still showing an earlier title (lucy_panes.OLD_TITLES: "Luke · advises" before plan 44
+    T4d) in place: nothing restarts, the conversation stays. panes: {pane id: (dead, title)}."""
+    for pane,(_,t) in panes.items():
+        if t in lucy_panes.OLD_TITLES:
+            title(pane,lucy_panes.CONTROL_NAME)
+            panes[pane]=(panes[pane][0],lucy_panes.CONTROL_NAME)
+
+
 def _voice_title(key):
     return lucy_title() if key=="C" else lucy_panes.CONTROL_NAME
 
@@ -849,6 +858,7 @@ def _control_page():
         main_call("kill-window","-t",window)
         window=None
     lucy,luke=option("C"),option("ctl_claude")
+    heal_titles(panes)
     console=next((p for p,(_,t) in panes.items() if t==CONSOLE_TITLE),"")
     leaf=next((p for p,(_,t) in panes.items() if t==LEAF_TITLE),"")
     old=[p for p,(_,t) in panes.items() if t in OLD_CONTROL]
@@ -930,6 +940,7 @@ def restore_main():
     with its companions) are never restarted while alive; then reflow_main moves the AI column and Lazy into place.
     Returns the grid's pane id."""
     panes=_panes("main:LucyTop")
+    heal_titles(panes)
     start_collector()
     start_control()
     try:
