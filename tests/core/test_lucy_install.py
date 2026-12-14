@@ -741,7 +741,7 @@ MODEL, TOKENIZER = b"fake onnx bytes", b'{"fake": "tokenizer"}'
 
 
 def pin_model(monkeypatch, model=None, tokenizer=None):
-    """Pin (or clear) knowledge.models.minilm's sha256s in the loaded config (the repo's pins are empty)."""
+    """Pin (or clear) knowledge.models.minilm's sha256s in the loaded config (the repo pins the real MiniLM files)."""
     base = lucy_config.base(lucy_config.MAIN)
     knowledge = dict(base["knowledge"])
     models = dict(knowledge["models"])
@@ -771,7 +771,8 @@ def downloader(box, served):
 def test_install_model_step_asks_and_pins(box, monkeypatch):
     folder = data()/"models"/"minilm"
     curls = downloader(box, {"model": MODEL, "tokenizer": TOKENIZER})
-    assert inst.install(box.ctx(yes=True)) == 0, box.lines   # the repo's empty pins: skipped, nothing asked
+    pin_model(monkeypatch, None, None)
+    assert inst.install(box.ctx(yes=True)) == 0, box.lines   # empty pins: skipped, nothing asked
     assert any("knowledge model: not pinned — keyword-only" in l for l in box.lines) and not curls
     pin_model(monkeypatch, MODEL, None)   # one empty pin is still not pinned
     asked = []

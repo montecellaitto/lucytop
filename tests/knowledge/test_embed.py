@@ -46,8 +46,8 @@ def test_load_missing_files_none_with_reason(tmp_path):
     assert lucy_embed.load("minilm", folder=tmp_path/"nowhere", digests={"model": "a"*64, "tokenizer": "b"*64}) is None
     assert "missing" in lucy_embed.reason() and "model.onnx" in lucy_embed.reason()
     assert lucy_embed.folder("minilm") == lucy_config.data_dir()/"models"/"minilm"
-    assert lucy_embed.load() is None   # the repo's pins are empty until the owner pins a model
-    assert "not pinned" in lucy_embed.reason() and "keyword-only" in lucy_embed.reason()
+    assert lucy_embed.load() is None   # the repo pins MiniLM, but the scratch data folder has no model files
+    assert "missing" in lucy_embed.reason() and "keyword-only" in lucy_embed.reason()
     assert lucy_embed.load("nosuch") is None and "nosuch" in lucy_embed.reason()
 
 
@@ -210,6 +210,16 @@ def test_knowledge_tunables_are_in_schema_and_readme():
     pins = lucy_config.get("knowledge.models.minilm")
     assert set(pins) == {"url_model", "url_tokenizer", "sha256_model", "sha256_tokenizer"}
     assert all(str(pins[k]).startswith("https://") for k in ("url_model", "url_tokenizer"))
+    assert all(re.fullmatch(r"[0-9a-f]{64}", pins[k]) for k in ("sha256_model", "sha256_tokenizer"))   # pinned
+    assert all("/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/" in pins[k] for k in ("url_model", "url_tokenizer"))
+
+
+def test_empty_pins_still_mean_keyword_only(monkeypatch):
+    real = lucy_config.get
+    models = {**real("knowledge.models"), "minilm": dict(real("knowledge.models.minilm"), sha256_model="", sha256_tokenizer="")}
+    monkeypatch.setattr(lucy_config, "get", lambda key, *a: models if key == "knowledge.models" else real(key, *a))
+    assert lucy_embed.load() is None
+    assert "not pinned" in lucy_embed.reason() and "keyword-only" in lucy_embed.reason()
 
 
 @pytest.mark.needs_model
