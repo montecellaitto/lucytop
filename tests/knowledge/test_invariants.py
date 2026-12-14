@@ -1797,3 +1797,144 @@ def test_inv_14_validity_intervals_consistent_with_testing(seq, functional):
     with World(thought__functional=functional) as w:
         run(w, seq, check_3, check_4, check_8, check_14, check_18)
 # --- end K5 ---
+
+# --- K6 (T7) ---
+# Plan 35 Set 2, implementer K6: bridge ideas, reflection and concept labels (knowledge/reflect.py) as conservative
+# extensions (design 33 §F.5): rule 3 (what the model writes is only a hypothesis), I6 (an unknown cited id rejects the
+# whole result: nothing written, counted) and a bound per call. Fake model outputs, including unknown ids; no task runner.
+import lucytop.knowledge.reflect as lucy_reflect   # noqa: E402
+
+OPS["bridge"] = st.tuples(st.just("bridge"), voice)
+OPS["reflect"] = st.tuples(st.just("reflect"),
+                           st.lists(st.tuples(st.sampled_from(lucy_reflect.ITEM_KINDS), st.lists(pick, min_size=1, max_size=3),
+                                              st.sampled_from(lucy_reflect.RELS), text_i), min_size=0, max_size=4),
+                           st.sampled_from((None, "process:999", f"idea:{SECRET}x", "memory:m:gone")))
+OPS["label"] = st.tuples(st.just("label"), pick, st.sampled_from(("nginx restarts", f"token {SECRET}")))
+
+
+def _world_bridge(self, voice):
+    """bridges(v), no model: at most mind.bridge_max new open ideas, each only with `about` hypotheses created_by mind
+    to nodes that exist; no earlier node or memory is removed."""
+    nodes, rows = set(self.node_ids()), self.memory_rows()
+    made = lucy_reflect.bridges(self.mind, voice, now=self.t)
+    assert len(made) <= int(lucy_config.get("mind.bridge_max")) and set(made).isdisjoint(nodes)
+    assert nodes <= set(self.node_ids()) and self.memory_rows() == rows
+    for e in self.edges():
+        if e["src"] in made:
+            assert e["kind"] == "about" and e["status"] in ("hypothesis", "retired") and e["created_by"] == "mind", e   # retired: the cap
+            assert e["dst"] in nodes, e
+    event(f"bridges made {min(len(made), 2)}+")
+    return made
+
+
+def _world_reflect(self, items, unknown):
+    """accept_reflection(body): with an unknown cited id the whole result is rejected (nothing written, counted once);
+    otherwise at most MAX_ITEMS concept/idea nodes whose new edges are all hypotheses created_by model."""
+    nodes = self.node_ids()
+    if not nodes:
+        return None
+    body = {"items": [{"kind": k, "label": f"{TEXTS[t][:60]} {i}", "text": TEXTS[t],
+                       "edges": [{"rel": rel, "to": at(nodes, p)} for p in picks]+([{"rel": rel, "to": unknown}] if unknown and i == 0 else [])}
+                      for i, (k, picks, rel, t) in enumerate(items)]}
+    before, count, rows = (self.node_ids(), self.statements()), lucy_reflect.rejected_citations(self.mind), self.memory_rows()
+    old = {e["n"] for e in self.edges()}
+    why = lucy_reflect.accept_reflection(body, mind=self.mind, now=self.t)
+    assert self.memory_rows() == rows
+    if len(items) > lucy_reflect.MAX_ITEMS:   # too many: rejected whole before any id is looked up (not a citation count)
+        assert why and (self.node_ids(), self.statements()) == before and lucy_reflect.rejected_citations(self.mind) == count
+        return why
+    if unknown and items and unknown not in nodes:
+        assert why and (self.node_ids(), self.statements()) == before
+        assert lucy_reflect.rejected_citations(self.mind) == count+1
+        event("reflection rejected: unknown id")
+        return why
+    assert why is None and lucy_reflect.rejected_citations(self.mind) == count
+    for e in self.edges():
+        if e["n"] not in old:
+            assert e["status"] in ("hypothesis", "retired") and e["created_by"] == "model" and e["dst"] in nodes, e   # retired: the cap
+    event(f"reflection wrote {len(items)}")
+    return why
+
+
+def _world_label(self, p, label):
+    """accept_label for one group of the label propagation (a fake mind_label answer): the group's concept node gets
+    `about` hypotheses created_by model to memory nodes of active members only (so they resolve, I6)."""
+    groups = [g for g in sorted(lucy_reflect.propagate(self.db).items()) if len(g[1]) >= 2]
+    if not groups:
+        return None
+    g, members = at(groups, p)
+    run = {"id": "label:1", "input": {"meta": {"cluster": g, "members": members}}}
+    old = {e["n"] for e in self.edges()}
+    why = lucy_reflect.accept_label(self.db, run, {"label": label, "summary": f"about {label}"}, None, mind=self.mind, now=self.t)
+    active = set(self.ids("active"))
+    for e in self.edges():
+        if e["n"] in old:
+            continue
+        if e["src"] == f"concept:cluster:{g}":
+            assert e["kind"] == "about" and e["status"] in ("hypothesis", "retired") and e["created_by"] == "model", e
+            assert e["dst"][len("memory:"):] in active, e
+        else:   # a member's memory node joining the mind brings its engine similar edges (the core's ingest)
+            assert (e["kind"], e["created_by"]) == ("similar", "engine"), e
+    event(f"label {'written' if why is None else 'refused'}")
+    return why
+
+
+def check_k6(w):
+    """Rule 3 and I6 for the T7 writes: every edge the model or a bridge wrote is a hypothesis (or retired by the cap),
+    never a fact; an open one's ends are nodes; the rejected-citation count is a whole number."""
+    nodes = set(w.node_ids())
+    for e in w.edges():
+        if e["created_by"] in ("model", "mind") and e["kind"] in lucy_reflect.RELS:
+            assert e["status"] in ("hypothesis", "retired"), e
+            if e["valid_to"] is None:
+                assert e["src"] in nodes and e["dst"] in nodes, e
+    assert lucy_reflect.rejected_citations(w.mind) >= 0
+
+
+World.bridge, World.reflect, World.label = _world_bridge, _world_reflect, _world_label
+_k6_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the T7 operations, then the earlier ones)
+    name, *a = op
+    if name == "bridge":
+        return w.bridge(a[0])
+    if name == "reflect":
+        return w.reflect(a[0], a[1])
+    if name == "label":
+        return w.label(a[0], a[1])
+    return _k6_apply(w, op)
+
+
+def _rule_k6(self, op):
+    self._do(*op)
+
+
+def _inv_k6(self):
+    check_k6(self.w)
+
+
+KnowledgeMachine.bridge = rule(op=OPS["bridge"])(_rule_k6)
+KnowledgeMachine.reflect = rule(op=OPS["reflect"])(_rule_k6)
+KnowledgeMachine.label = rule(op=OPS["label"])(_rule_k6)
+KnowledgeMachine.inv_k6 = invariant()(_inv_k6)
+
+
+@bounded(25)
+@given(ops("remember", "link", "coalesce", "fragment", "forget", "pin", "journal", "recluster", "index", "inject", "tick",
+           "perceive", "concepts", "bridge", "reflect", "label", min_size=4, max_size=18))
+def test_inv_6_no_dangling_references_with_reflect(seq):
+    """I6 with plan 35 T7: reflection, labels and bridges cite only what exists; an unknown id writes nothing."""
+    with World(memory__merge_min=2, mind__bridge_active=0.3) as w:
+        run(w, [("remember", i, False, "owner") for i in range(3)]+[("concepts", [(0, 1)])]+seq, check_6, check_k6)
+
+
+@bounded(20)
+@given(ops("hypothesise", "fact", "perceive", "action", "journal", "remember", "recluster", "index", "inject", "tick",
+           "bridge", "reflect", "label", min_size=3, max_size=16))
+def test_inv_3_4_model_writes_only_hypotheses_with_reflect(seq):
+    """Rule 3 with plan 35 T7: nothing the model or a bridge writes is a fact or confirmed (I3, I4), all masked (I18)."""
+    with World(memory__merge_min=2, mind__bridge_active=0.3) as w:
+        run(w, [("remember", 3, False, "owner"), ("concepts", [(0, 1)]), ("inject", "lucy", list(CONCEPTS[:2]), 1.0)]+seq,
+            check_3, check_4, check_18, check_k6)
+# --- end K6 (T7) ---

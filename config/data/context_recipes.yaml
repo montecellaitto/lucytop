@@ -53,3 +53,9 @@ recipes:
   memory_fragment:
     budget_bytes: 8192        # max_in 262144; the memory and its sentence groups are the run's input, not context
     sources: []
+  mind_reflect:
+    budget_bytes: 8192        # the working subgraph (mind.reflect_bytes) is the run's input, not context
+    sources: []
+  mind_label:
+    budget_bytes: 8192        # the group's member texts are the run's input, not context
+    sources: []

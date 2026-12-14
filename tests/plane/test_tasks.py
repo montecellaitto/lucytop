@@ -118,7 +118,10 @@ def test_definitions_report_invalid(setup, db):
     assert set(problems) == {"bad_profile", "bad_trigger", "bad_grant"} and "read_file" in problems["bad_grant"][0]
 
 
-def test_shipped_definitions_valid():
+def test_shipped_definitions_valid(settings):
+    profiles = dict(lucy_config.get("llm.profiles"))   # plan 35 K-f's memory_judge (mind_reflect, mind_label) is defined in
+    profiles.setdefault("memory_judge", dict(profiles["memory_text"]))   # llm.profiles by another task: registered here
+    settings(**{"llm.profiles": profiles})
     assert tasks.problems() == {}
     assert json.loads((tasks.SCHEMAS/"log_summary.json").read_text())["type"] == "object"
 
