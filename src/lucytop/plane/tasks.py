@@ -256,8 +256,8 @@ def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None
             return None
         run = f"{name}:{int(now)}:{secrets.token_hex(3)}"
         body = {"trigger": lucy_store.mask_text(str(trigger))[0], "messages": [], "waiting_action": None, "calls": 0,
-                **({"input": lucy_store.mask(input)} if input is not None else {}),
-                **({"meta": lucy_store.mask(meta)} if meta is not None else {}),
+                **({"input": lucy_store.mask_lines(input)} if input is not None else {}),
+                **({"meta": lucy_store.mask_lines(meta)} if meta is not None else {}),
                 **({"events": [int(event)]} if event is not None else {})}
         db.execute("INSERT INTO tasks(id,name,state,created,input) VALUES(?,?,'queued',?,?)", (run, name, now, json.dumps(body)))
     return run
@@ -331,9 +331,9 @@ class Runner:
 
     def _set(self, db, run, **cols):
         if "input" in cols:
-            cols["input"] = json.dumps(lucy_store.mask(cols["input"]))
+            cols["input"] = json.dumps(lucy_store.mask_lines(cols["input"]))
         if "output" in cols:
-            cols["output"] = json.dumps(lucy_store.mask(cols["output"]))
+            cols["output"] = json.dumps(lucy_store.mask_lines(cols["output"]))
         db.execute(f"UPDATE tasks SET {', '.join(k+'=?' for k in cols)} WHERE id=?", (*cols.values(), run))
 
     def _end(self, db, r, state, error=None, output=None):
@@ -372,7 +372,10 @@ class Runner:
             got = call.poll()
             if got is not None:
                 del self.inflight[run]
-                self._finished(db, r, defs.get(r["name"]), got, began)
+                if began == CHAIN:
+                    self._chained(db, r, got)
+                else:
+                    self._finished(db, r, defs.get(r["name"]), got, began)
         for r in [_run(x) for x in db.execute("SELECT * FROM tasks WHERE state='waiting' ORDER BY created")]:
             self._decided(db, r, paused)
         if not paused:
@@ -402,15 +405,10 @@ class Runner:
             self._call(db, r, d, now)
 
     def _chain(self, db, r, d, now, resume=None):
-        """Run (or resume) a chain run with no model call: done/stopped -> done (output {status, message, vars}),
-        waiting -> waits on the step's decision, paused -> cancelled (paused), rejected -> cancelled, failed -> failed."""
+        """Start (or resume) a chain run with no model call: the chain runs on its own thread (chains.Call), held in
+        inflight like a model call, so this loop keeps its heartbeat, F12 and cancel; _chained takes its result."""
         import lucytop.llm.chains as lucy_chains
         body = r["input"]
-        if resume is None:
-            with db:
-                self._set(db, r["id"], state="running", started=r["started"] or now)
-                _event(db, "task.started", r["id"], r["name"], calls=0)
-                lucy_journal.record_now(db, "task", "request", f"{r['name']} started ({body.get('trigger')})", key=r["id"])
         try:
             chain = lucy_chains.approved(db, d["chain"])
         except ValueError as exc:
@@ -423,8 +421,18 @@ class Runner:
                 chain, why = None, f"shortcut {d['chain']} is a {chain.role} chain; this run may use task chains only"
         if chain is None:
             return self._end(db, r, "failed", why)
-        res = lucy_chains.run(chain, {**(d.get("inputs") or {}), **(body.get("input") or {})}, r["id"], db=db,
-                              resume=resume)
+        with db:
+            self._set(db, r["id"], state="running", started=r["started"] or now)
+            if resume is None:
+                _event(db, "task.started", r["id"], r["name"], calls=0)
+                lucy_journal.record_now(db, "task", "request", f"{r['name']} started ({body.get('trigger')})", key=r["id"])
+        self.inflight[r["id"]] = (lucy_chains.Call(chain, {**(d.get("inputs") or {}), **(body.get("input") or {})},
+                                                   r["id"], resume), CHAIN)
+
+    def _chained(self, db, r, res):
+        """A chain run's result: done/stopped -> done (output {status, message, vars}), waiting -> waits on the step's
+        decision, paused or rejected -> cancelled, failed -> failed; cancelled was ended by whoever cancelled it."""
+        body = r["input"]
         body["chain"], body["waiting_action"] = res.resume, res.pending_action
         if res.status == "waiting":
             with db:
@@ -443,7 +451,7 @@ class Runner:
             if not r["name"].startswith(CHAIN):
                 with db:
                     db.execute("INSERT OR REPLACE INTO task_results VALUES(?,?,?,?)",
-                               (r["name"], r["id"], self.clock(), json.dumps(lucy_store.mask(out), ensure_ascii=False)))
+                               (r["name"], r["id"], self.clock(), json.dumps(lucy_store.mask_lines(out), ensure_ascii=False)))
             return self._end(db, r, "done", None, out)
         state = "failed" if res.status == "failed" else "cancelled"
         return self._end(db, r, state, f"{res.status}: {message}"[:400])
@@ -558,7 +566,8 @@ class Runner:
         d = _definition(definitions(), r["name"])
         if d is not None and "chain" in d:
             a = lucy_actions.get(db, body.get("waiting_action"))
-            if paused or (a is not None and a.state == "proposed"):
+            if paused or (a is not None and a.state == "proposed") or \
+                    len(self.inflight) >= max(1, int(lucy_config.get("tasks.concurrency"))):
                 return
             if not body.get("chain"):
                 return self._end(db, r, "failed", "the chain's resume point was lost")
@@ -666,7 +675,7 @@ def ask(db, run, name, tool, args, why) -> int | None:
     grade = _grade(tool)
     if grade is None:
         return None
-    masked = lucy_store.mask(args)
+    masked = lucy_store.mask_lines(args)
     for row in db.execute("SELECT id, payload FROM actions WHERE json_extract(payload,'$.run')=? ORDER BY id", (run,)):
         p = _decode(row["payload"]) or {}
         if p.get("tool") == tool and p.get("args") == masked:

@@ -17,6 +17,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import time
 from typing import NamedTuple
 
@@ -139,7 +140,7 @@ def _tokens(text):
 
 class _Parser:
     def __init__(self, text):
-        self.toks, self.i, self.terms, self.depth = _tokens(text), 0, 0, 0
+        self.toks, self.i, self.terms, self.depth, self.nots = _tokens(text), 0, 0, 0, 0
         self.most = int(_get("max_cond_depth"))
 
     def peek(self, kind=None, value=None):
@@ -179,7 +180,12 @@ class _Parser:
     def unary(self):
         if self.peek("word", "not"):
             self.take()
-            return ("not", self.unary())
+            self.nots += 1
+            if self.nots > self.most:
+                raise ValueError(f"not nests too deep (chains.max_cond_depth is {self.most})")
+            e = ("not", self.unary())
+            self.nots -= 1
+            return e
         if self.peek("paren", "("):
             self.take()
             self.depth += 1
@@ -228,6 +234,8 @@ class _Parser:
         right = self.operand()
         if op == "matches" and right[0] == "lit":
             _pattern(right[1])
+        if op == "like" and right[0] == "lit":
+            _like_parts(right[1])
         self.term()
         return ("cmp", op, left, right)
 
@@ -302,23 +310,32 @@ def _in(item, box):
     return _text(item) in _text(box)
 
 
+def _like_parts(pattern):
+    """A LIKE pattern as its %-separated segments: (regex of literals and '.' from _, width). No quantifier, so no
+    backtracking. Longer than MAX_PATTERN characters is refused."""
+    if len(pattern) > MAX_PATTERN:
+        raise ValueError(f"like: pattern longer than {MAX_PATTERN} characters")
+    return [(re.compile("".join("." if c == "_" else re.escape(c) for c in seg), re.S), len(seg))
+            for seg in pattern.lower().split("%")]
+
+
 def _like(text, pattern):
-    """SQL LIKE, case-insensitive: % any run, _ one character. Wildcard matching that backtracks only to the last %
-    (at most len(text) x len(pattern) steps), never a regex."""
-    t, p = text.lower(), pattern.lower()
-    i = j = 0
-    star, mark = -1, 0
-    while i < len(t):
-        if j < len(p) and (p[j] == "_" or p[j] == t[i]) and p[j] != "%":
-            i, j = i+1, j+1
-        elif j < len(p) and p[j] == "%":
-            star, mark, j = j, i, j+1
-        elif star >= 0:
-            mark += 1
-            i, j = mark, star+1
-        else:
-            return False
-    return all(c == "%" for c in p[j:])
+    """SQL LIKE, case-insensitive: % any run, _ one character. The first segment is anchored at the start, the last
+    at the end, each middle one taken at its leftmost match: one regex search per segment over the text."""
+    t, parts = text.lower(), _like_parts(pattern)
+    if len(parts) == 1:
+        return parts[0][0].fullmatch(t) is not None
+    (first, wfirst), (last, wlast) = parts[0], parts[-1]
+    pos, end = wfirst, len(t)-wlast
+    if end < pos or not first.match(t) or not last.fullmatch(t, end):
+        return False
+    for seg, width in parts[1:-1]:
+        if width:
+            m = seg.search(t, pos, end)
+            if m is None:
+                return False
+            pos = m.end()
+    return True
 
 
 SIMILAR_CHARS = 2000   # similar compares at most this many characters of each side (difflib is quadratic)
@@ -365,14 +382,16 @@ def _value(node, vars):
     return resolve(node[1], vars) if node[0] == "ref" else node[1]
 
 
-def _eval(node, vars):
+def _eval(node, vars, check=None):
     kind = node[0]
     if kind == "or":
-        return any(_eval(n, vars) for n in node[1])
+        return any(_eval(n, vars, check) for n in node[1])
     if kind == "and":
-        return all(_eval(n, vars) for n in node[1])
+        return all(_eval(n, vars, check) for n in node[1])
     if kind == "not":
-        return not _eval(node[1], vars)
+        return not _eval(node[1], vars, check)
+    if check is not None:   # per term: the run's deadline and stop flag hold inside one condition too
+        check()
     if kind == "is":
         return _is(_value(node[2], vars), node[3]) != node[1]
     op, a, b = node[1], _value(node[2], vars), _value(node[3], vars)
@@ -393,9 +412,10 @@ def _eval(node, vars):
     return _matches(_text(b), _text(a))
 
 
-def evaluate(expr, vars) -> bool:
-    """True or False for a condition over vars; ValueError for a bad condition or an unknown variable."""
-    return bool(_eval(parse_cond(expr), vars))
+def evaluate(expr, vars, check=None) -> bool:
+    """True or False for a condition over vars; ValueError for a bad condition or an unknown variable. check() runs
+    before each term (a running chain's deadline and stop flag)."""
+    return bool(_eval(parse_cond(expr), vars, check))
 
 
 # Templates ----------------------------------------------------------------------------------------------------------
@@ -593,8 +613,9 @@ def _path(where):
 
 
 class _Run:
-    def __init__(self, chain, db, run_id, vars, state):
+    def __init__(self, chain, db, run_id, vars, state, stop=None):
         self.chain, self.db, self.run_id, self.vars, self.log = chain, db, run_id, vars, []
+        self.stop = stop or threading.Event()
         self.iterations, self.spent = int(state.get("iterations") or 0), float(state.get("seconds") or 0)
         self.pending = state.get("action")
         self.began = _clock()
@@ -604,15 +625,22 @@ class _Run:
         return self.spent+_clock()-self.began
 
     def note(self, where, kind, text, end=False):
-        line = lucy_store.mask_text(f"{_path(where)} {text}".replace("\n", " "))[0][:400]
+        line = lucy_store.mask_text(f"{_path(where)} {text}".replace("\n", " "))[0][:400]   # one journal line per step
         self.log.append(line)
         with self.db:
             lucy_journal.record_now(self.db, "chain", kind, f"{self.chain.name}: {line}", key=self.run_id, end=end,
                                     refs={"run": self.run_id})
 
-    def gate(self, where):
+    def limits(self, where):
+        """The cheap checks, also run per condition term and per loop iteration: wall time and the stop flag (the
+        runner sets it on F12 or task_cancel)."""
         if self.elapsed() > self.most_seconds:
             raise _Halt("failed", f"max_seconds ({self.most_seconds:g}s) reached", where)
+        if self.stop.is_set():
+            raise _Halt("cancelled", "stopped by the runner (F12 or cancel)", where)
+
+    def gate(self, where):
+        self.limits(where)
         if lucy_pause.blocks(self.db, "task"):
             raise _Halt("paused", "paused (F12): waits for resume", where)
         row = self.db.execute("SELECT state FROM tasks WHERE id=?", (self.run_id,)).fetchone()
@@ -620,6 +648,7 @@ class _Run:
             raise _Halt("cancelled", "cancelled by owner", where)
 
     def tick(self, where):
+        self.limits(where)
         self.iterations += 1
         if self.iterations > self.most_iterations:
             raise _Halt("failed", f"max_iterations ({self.most_iterations}) reached", where)
@@ -644,8 +673,8 @@ class _Run:
         except ValueError as exc:
             raise _Halt("failed", str(exc), where) from None
 
-    def cond(self, expr):
-        return evaluate(expr, self.vars)
+    def cond(self, expr, where):
+        return evaluate(expr, self.vars, lambda: self.limits(where))
 
     def tool(self, s, where, decided=False):
         name, role = s["tool"], self.chain.role
@@ -661,6 +690,7 @@ class _Run:
                 self.note(where, "approval", f"tool {name} waits on decision #{aid}")
                 raise _Halt("waiting", f"waits on decision #{aid}", where, aid)
             out = _tools.dispatch(name, args, role=role)
+            self.limits(where)
             self.note(where, "action", f"tool {name} {json.dumps(args, default=str, ensure_ascii=False)[:200]} → "
                                        f"{out[:160]}")
         if out.startswith("Error"):
@@ -711,7 +741,7 @@ class _Run:
         if resume:
             branch, rest = resume[0], resume[1:]
         else:
-            branch, rest = ("then" if self.cond(s["if"]) else "else"), None
+            branch, rest = ("then" if self.cond(s["if"], where) else "else"), None
             self.note(where, "action", f"if {s['if']} → {branch}")
         if s.get(branch):
             self.block(s[branch], where+[branch], rest)
@@ -745,7 +775,7 @@ class _Run:
         n, rest = (int(resume[0]["n"]), resume[1:]) if resume else (0, None)
         while True:
             if rest is None:
-                ok = self.cond(s["while"])
+                ok = self.cond(s["while"], where)
                 self.note(where, "action", f"while {s['while']} → {ok} (#{n})")
                 if not ok:
                     return
@@ -761,22 +791,22 @@ class _Run:
         raise _Halt("stopped", _text(render(s["stop"], self.vars)), where)
 
 
-def run(chain, inputs, run_id, *, db=None, resume=None) -> ChainResult:
+def run(chain, inputs, run_id, *, db=None, resume=None, stop=None) -> ChainResult:
     """Run a chain (or resume it from ChainResult.resume) with no model call. status: done, stopped (a stop step;
     its message is the last log line), waiting (pending_action names the Decision), rejected, failed (the log names the
     step path), paused (F12, before a step), cancelled (the run was cancelled)."""
     if db is None:
         with lucy_store.connect() as db:
-            return run(chain, inputs, run_id, db=db, resume=resume)
+            return run(chain, inputs, run_id, db=db, resume=resume, stop=stop)
     state = dict(resume or {})
     problems = validate(chain, chain.role)
     vars = dict(state["vars"]) if resume else {**(chain.inputs if isinstance(chain.inputs, dict) else {}),
-                                               **lucy_store.mask({k: v for k, v in (inputs or {}).items()
-                                                                  if isinstance(chain.inputs, dict) and k in chain.inputs})}
-    r = _Run(chain, db, run_id, vars, state)
+                                               **lucy_store.mask_lines({k: v for k, v in (inputs or {}).items()
+                                                                        if isinstance(chain.inputs, dict) and k in chain.inputs})}
+    r = _Run(chain, db, run_id, vars, state, stop)
     if problems:
         r.note(None, "error", "refused: " + "; ".join(problems)[:300], end=True)
-        return ChainResult("failed", lucy_store.mask(vars), r.log)
+        return ChainResult("failed", lucy_store.mask_lines(vars), r.log)
     if not resume:
         r.note(None, "request", f"chain {chain.name} started")
     try:
@@ -786,7 +816,7 @@ def run(chain, inputs, run_id, *, db=None, resume=None) -> ChainResult:
         status, message, where, action = h.status, h.message, h.where, h.action
     except Exception as exc:
         status, message, where, action = "failed", f"{type(exc).__name__}: {exc}", None, None
-    vars = lucy_store.mask(r.vars)
+    vars = lucy_store.mask_lines(r.vars)
     keep = status in ("waiting", "paused")
     if status != "waiting" or action is None:
         r.note(where, "error" if status == "failed" else "reply",
@@ -796,6 +826,36 @@ def run(chain, inputs, run_id, *, db=None, resume=None) -> ChainResult:
     state = {"at": where, "vars": vars, "iterations": r.iterations, "seconds": r.elapsed(),
              "action": action if status == "waiting" else None} if keep else None
     return ChainResult(status, vars, r.log, action if status == "waiting" else None, state)
+
+
+class Call:
+    """One chain run on its own thread and store connection, held by the task runner like a model call: poll() is
+    None until it ends (then its ChainResult); cancel() sets the stop flag the run checks before each step, per
+    condition term and per loop iteration, and after each tool call (a tool call itself is bounded and runs out)."""
+
+    def __init__(self, chain, inputs, run_id, resume=None):
+        self.stop, self.result = threading.Event(), None
+        self.thread = threading.Thread(target=self._work, args=(chain, inputs, run_id, resume), daemon=True,
+                                       name=f"lucytop-chain-{run_id}")
+        self.thread.start()
+
+    def _work(self, chain, inputs, run_id, resume):
+        try:
+            with lucy_store.connect() as db:
+                got = run(chain, inputs, run_id, db=db, resume=resume, stop=self.stop)
+        except Exception as exc:
+            got = ChainResult("failed", {}, [lucy_store.mask_text(f"{type(exc).__name__}: {exc}")[0][:400]])
+        self.result = got
+
+    def poll(self):
+        return self.result
+
+    def cancel(self):
+        self.stop.set()
+
+    def wait(self, timeout=None):
+        self.thread.join(timeout)
+        return self.result
 
 
 # Shortcuts ----------------------------------------------------------------------------------------------------------

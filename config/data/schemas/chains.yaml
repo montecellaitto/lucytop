@@ -5,7 +5,7 @@
 #   inputs: {limit: 80}              names with defaults; ${limit} in steps
 #   steps: [...]                     each step exactly one of the kinds below
 # Templates substitute ${var}, ${var.field} (a field of a JSON result) and ${item} only; nothing else is evaluated.
-# Conditions (<cond>): == != < <= > >=, like ('%' any run, '_' one character, case-insensitive), similar (difflib
+# Conditions (<cond>): == != < <= > >=, like ('%' any run, '_' one character, case-insensitive, at most 200 characters), similar (difflib
 # ratio >= chains.similar_threshold), contains, matches (a regex of at most 200 characters, time-bounded), in / not in,
 # is / is not (empty, null, number, text, list, true, false), not, and/or (and binds tighter), parentheses.
 chain:

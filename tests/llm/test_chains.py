@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 
 import pytest
@@ -318,6 +319,17 @@ def runner(monkeypatch):
     return r
 
 
+def drain(runner, db, rounds=5):
+    """step() until no chain is in flight: each chain runs on its own thread (chains.Call)."""
+    for _ in range(rounds):
+        runner.step(db)
+        if not runner.inflight:
+            return
+        for call, _ in list(runner.inflight.values()):
+            assert call.wait(10) is not None
+    runner.step(db)
+
+
 def approve_shortcut(db, text):
     assert lucy_mcp.chain_propose(text, "why").startswith("OK:")
     a = actions.listing(db, kinds=("shortcut",))[0]
@@ -334,7 +346,7 @@ def test_task_with_chain_runs_without_model(calls, db, runner, monkeypatch):
                                                                "trigger": {"demand": "lines"}, "enabled": True}})
     assert tasks.problems() == {} and "lines_task" in tasks.definitions()
     run_id = tasks.queue(db, "lines_task", "demand")
-    runner.step(db)
+    drain(runner, db)
     r = tasks.runs(db, "lines_task")[0]
     assert r["state"] == "done" and runner.gateway == [] and r["output"]["message"] == "said hi"
     assert [kw["text"] for n, kw in calls if n == "t_echo"] == ["hi alpha", "hi beta", "hi gamma"]
@@ -347,13 +359,13 @@ def test_runner_chain_waits_on_decision_and_resumes(calls, db, runner):
                                                                   {"stop": "${h}"}]})
     approve_shortcut(db, text)
     assert lucy_mcp.chain_run("hv", {}).startswith("OK:")
-    runner.step(db)
+    drain(runner, db)
     (r,) = tasks.runs(db, "chain:hv")
     assert r["state"] == "waiting" and calls == []
-    runner.step(db)
+    drain(runner, db)
     assert tasks.runs(db, "chain:hv")[0]["state"] == "waiting"
     actions.decide(db, r["input"]["waiting_action"], "approve", "control")
-    runner.step(db)
+    drain(runner, db)
     r = tasks.runs(db, "chain:hv")[0]
     assert r["state"] == "done" and r["output"]["message"] == "heavy /p" and runner.gateway == []
     assert "hv" in lucy_mcp.chains() and "done" in lucy_mcp.chains()
@@ -368,3 +380,124 @@ def test_every_step_journaled(calls, db):
     assert len(rows) >= 4 and SECRET not in json.dumps(texts)
     assert any("set a" in t for t in texts) and any("if" in t for t in texts) and any("t_echo" in t for t in texts)
     assert any("bye" in t for t in texts)
+
+
+@pytest.fixture
+def gate(monkeypatch):
+    """t_block (read, lucy/task): blocks until gate.release is set; gate.entered is set once it is called."""
+    g = type("Gate", (), {})()
+    g.entered, g.release, g.ran = threading.Event(), threading.Event(), []
+
+    def block(text=""):
+        g.ran.append(text)
+        g.entered.set()
+        assert g.release.wait(10)
+        return "unblocked " + text
+    monkeypatch.setitem(tools.CATALOG, "t_block", tools.Tool("t_block", "test tool", "read", LT, block))
+    yield g
+    g.release.set()
+
+
+BLOCKING = yaml.safe_dump({"name": "slow", "role": "lucy", "steps": [{"tool": "t_block", "args": {"text": "1"}},
+                                                                    {"tool": "t_block", "args": {"text": "2"}}]})
+
+
+def test_heartbeat_fresh_while_chain_runs(calls, gate, db, runner):
+    """The runner's step loop (which also beats) never waits on a chain: it returns at once while a step blocks."""
+    approve_shortcut(db, BLOCKING)
+    assert lucy_mcp.chain_run("slow", {}).startswith("OK:")
+    runner.step(db)
+    assert gate.entered.wait(5)
+    began = time.monotonic()
+    for _ in range(3):
+        runner.step(db)
+        lucy_store.beat(db, "h", 1, "tasks")
+    assert time.monotonic()-began < 1.0
+    assert lucy_store.alive(db, "h", 15, "tasks") and tasks.runs(db, "chain:slow")[0]["state"] == "running"
+    gate.release.set()
+    drain(runner, db)
+    r = tasks.runs(db, "chain:slow")[0]
+    assert r["state"] == "done" and gate.ran == ["1", "2"]
+
+
+def test_f12_stops_running_chain_within_one_check(calls, gate, db, runner):
+    approve_shortcut(db, BLOCKING)
+    lucy_mcp.chain_run("slow", {})
+    runner.step(db)
+    assert gate.entered.wait(5)
+    (call, _), = runner.inflight.values()
+    pause.on(db, "cli")
+    runner.step(db)
+    r = tasks.runs(db, "chain:slow")[0]
+    assert (r["state"], r["error"]) == ("cancelled", "paused") and call.stop.is_set() and not runner.inflight
+    gate.release.set()
+    got = call.wait(5)
+    assert got.status == "cancelled" and gate.ran == ["1"]        # the second step never started
+
+
+def test_cancel_stops_running_chain(calls, gate, db, runner):
+    approve_shortcut(db, BLOCKING)
+    lucy_mcp.chain_run("slow", {})
+    runner.step(db)
+    assert gate.entered.wait(5)
+    (run_id, (call, _)), = runner.inflight.items()
+    assert tasks.cancel(db, run_id)
+    runner.step(db)
+    gate.release.set()
+    assert call.wait(5).status == "cancelled" and gate.ran == ["1"]
+
+
+def test_pathological_like_is_fast_or_refused():
+    text = {"t": "a"*16000}
+    began = time.monotonic()
+    assert chains.evaluate("${t} like '%" + "a"*190 + "b'", text) is False
+    assert chains.evaluate("${t} like '%" + "a_"*95 + "b%'", text) is False
+    assert chains.evaluate("${t} like '%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%b'", text) is False
+    assert time.monotonic()-began < 0.5
+    with pytest.raises(ValueError, match="like"):
+        chains.parse_cond("${t} like '" + "%a"*101 + "'")
+    with pytest.raises(ValueError, match="like"):
+        chains.evaluate("${t} like ${p}", {"t": "x", "p": "%"*201})
+
+
+def test_twenty_term_condition_respects_time_cap(calls, settings, monkeypatch):
+    settings(**{"chains.max_seconds": 60})
+    now = [0.0]
+
+    def clock():
+        now[0] += 5
+        return now[0]
+    monkeypatch.setattr(chains, "_clock", clock)
+    cond = " and ".join(["1 == 1"]*20)
+    res = run(make([{"if": cond, "then": [{"tool": "t_echo", "args": {"text": "never"}}]}]))
+    assert res.status == "failed" and "max_seconds" in res.log[-1] and calls == []
+
+
+def test_deep_not_refused_at_validate():
+    with pytest.raises(ValueError, match="not"):
+        chains.parse_cond("not "*1500 + "1 == 1")
+    problems = chains.validate(make([{"if": "not "*1500 + "1 == 1", "then": [{"stop": "x"}]}]), "lucy")
+    assert problems and "not" in problems[0]
+    assert chains.evaluate("not not not not 1 == 1", {}) is True
+
+
+def test_multiline_values_keep_their_lines(calls, db, runner):
+    text = yaml.safe_dump({"name": "lines_in", "role": "task", "inputs": {"t": ""},
+                           "steps": [{"for_each": "t", "as": "line", "do": [{"tool": "t_echo", "args": {"text": "${line}"}}]},
+                                     {"tool": "t_heavy", "args": {"path": "${t}"}, "as": "h"},
+                                     {"for_each": "t", "as": "again", "do": [{"set": "last", "value": "${again}"}]}]})
+    approve_shortcut(db, text)
+    lucy_mcp.chain_run("lines_in", {"t": "a\nkey token=" + SECRET + "\nc"})
+    drain(runner, db)
+    (r,) = tasks.runs(db, "chain:lines_in")
+    assert r["state"] == "waiting" and SECRET not in json.dumps(r)
+    echoed = [kw["text"] for n, kw in calls if n == "t_echo"]
+    assert len(echoed) == 3 and echoed[0] == "a" and echoed[2] == "c" and SECRET not in echoed[1]
+    a = actions.get(db, r["input"]["waiting_action"])
+    assert a.payload["args"]["path"].count("\n") == 2 and SECRET not in a.payload["args"]["path"]
+    actions.decide(db, a.id, "approve", "control")
+    drain(runner, db)
+    r = tasks.runs(db, "chain:lines_in")[0]
+    assert r["state"] == "done" and r["output"]["vars"]["last"] == "c"      # the resumed vars kept their lines
+    (path,) = [kw["path"] for n, kw in calls if n == "t_heavy"]
+    assert path.count("\n") == 2

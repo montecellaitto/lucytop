@@ -58,7 +58,7 @@ def _write(db):
 
 def digest(payload):
     """sha256 of the masked payload as sorted JSON: what an approval binds to."""
-    return hashlib.sha256(json.dumps(lucy_store.mask(payload), sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(lucy_store.mask_lines(payload), sort_keys=True).encode()).hexdigest()
 
 
 def _text(value):
@@ -100,7 +100,7 @@ def _check(kind, risk, by=None):
 
 
 def _insert(db, kind, title, risk, source, payload, target_base, created, expires, state, decided_at=None, decided_by=None):
-    payload = lucy_store.mask(payload)
+    payload = lucy_store.mask_lines(payload)   # line breaks kept: a multi-line argument stays as the owner sees it
     return db.execute("INSERT INTO actions(kind,title,risk,source,payload,args_hash,target_base,created,expires,state,"
                       "decided_at,decided_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                       (kind, _text(title), risk, _text(source), json.dumps(payload, sort_keys=True), digest(payload),
