@@ -179,7 +179,7 @@ sources:
   # prose: true: plain sentences, never statements; masked and capped like every narration.
   bus.state.changed:
     prose: true
-    say: "${last} reading: ${count} rows changed"
+    say: "${last} reading changed (${count} rows)"
   bus.summary.built:
     prose: true
     say: ["state summary rebuilt (${sections} sections)", "state summary rebuilt"]

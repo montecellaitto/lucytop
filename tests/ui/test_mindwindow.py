@@ -393,13 +393,24 @@ def test_bus_reads_as_sentences_filtered_and_collapsed():
     assert styles["Error"] == "red" and styles["Decision"] == "yellow" and styles["Task"] == "green"
     feed.key("a")                                                             # a: every event
     text = mw.text(feed, 20, 120)
-    assert any("· Collector · cpu reading: 2 rows changed × 3" in t for t in text) and "· all ·" in text[0]
+    assert any("· Collector · cpu reading changed (2 rows) × 3" in t for t in text) and "· all ·" in text[0]
     feed.key("a")
     assert "filtered (a: all)" in mw.text(feed, 20, 120)[0]
     feed.key(curses.KEY_UP)                                                   # Enter: the raw topic and JSON
     feed.key("\n")
     detail = "\n".join(mw.text(feed, 30, 120))
     assert "#14 · Pause · everything paused by control" in detail and "pause.on · control ·" in detail and '"topic": "pause.on"' in detail
+
+
+def test_bus_collapses_interleaved_repeats():
+    feed = mw.BusFeed(tmux=lambda *a: "", pane="")
+    sub = events_from(*[ev(i, f"state.changed.{('cpu', 'disk')[i % 2]}", {"count": 1}) for i in range(1, 9)],
+                      ev(20, "pause.on", {"by": "owner"}))
+    mw.run(feed, threading.Event(), sub)
+    feed.key("a")
+    got = [t.split(" · ", 1)[1] for t in mw.text(feed, 20, 120)[1:-1] if t.strip()]
+    assert got == ["Collector · disk reading changed (1 rows) × 4", "Collector · cpu reading changed (1 rows) × 4",
+                   "Pause · everything paused by owner"]
 
 
 def test_task_finished_says_why():

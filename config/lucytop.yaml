@@ -315,6 +315,7 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
     - {kind: collector, name: Collector, style: grey, topics: [state.changed.*, summary.*, logs.batch, store.*, journal.*, episode.ended, knowledge.*, settings.changed]}
     - {kind: other, name: Event, style: dim, topics: ["*"]}
   error_values: [error, failed, timeout, unavailable, refused]   # an event whose payload state or outcome starts with one of these is an Error, whatever its topic
+  collapse_window: 4          # the Bus pane collapses an event saying what one of its last this-many lines says into that line (× n), moved down to the newest
   default_filter: [error, decision, pause, task, ai, plan, memory, mind]   # kinds the Bus pane shows until `a` shows all (routine collector readings hidden; they stay on the bus and in the mind)
 meta:                         # Meta Prompter drafts (<data folder>/drafts/): what Lucy proposes with propose(); nothing applies itself
   draft_bytes: 65536          # largest draft text in bytes

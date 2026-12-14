@@ -428,15 +428,20 @@ class BusFeed(Feed):
                 and (kinds is None or e.get("kind", kind_of(e)[0]) in kinds)]
 
     def groups(self):
-        """The visible events with repeats collapsed: [{id: the newest one's id, e: it, n: how many in a row}]."""
-        out = []
+        """The visible events with repeats collapsed: an event saying what one of the last bus.collapse_window lines
+        says joins it (× n), and that line moves down to the newest: [{id: the newest one's id, e: it, n}]."""
+        out, window = [], max(1, int(bus_setting("collapse_window")))
         for e in self.visible():
             if "said" not in e:
                 e = readable(e)
-            if out and (out[-1]["e"].get("kind"), out[-1]["e"].get("said")) == (e.get("kind"), e.get("said")):
-                out[-1].update(id=e["id"], e=e, n=out[-1]["n"]+1)
-            else:
+            key = (e.get("kind"), e.get("said"))
+            at = next((i for i in range(len(out)-1, max(-1, len(out)-1-window), -1)
+                       if (out[i]["e"].get("kind"), out[i]["e"].get("said")) == key), None)
+            if at is None:
                 out.append({"id": e["id"], "e": e, "n": 1})
+            else:
+                g = out.pop(at)
+                out.append({"id": e["id"], "e": e, "n": g["n"]+1})
         return out
 
     def move(self, step):
@@ -924,12 +929,13 @@ def sets_lines(voice=None, width=100, now=None):
     order = [voice, "shared"] if voice in lucy_mind.VOICES else [*lucy_mind.VOICES, "shared"]
     most = int(mind_setting("pane_sets_rows"))
     out = [f"what they think about · {' · '.join(f'{v} {len(sets[v])}' for v in lucy_mind.VOICES)} · {len(both)} shared"]
-    for g in order:
-        items = groups.get(g) or []
+    for g in order:   # a sentence said twice in a group (a port and its process share their fact) is said once
+        seen = set()
+        items = [x for x in (short_sentence(i) for i in groups.get(g) or ()) if not (x in seen or seen.add(x))]
         if not items:
             continue
         out += ["", f"{GROUP_NAMES[g]} · {len(items)} thing{'' if len(items) == 1 else 's'}"]
-        out += ["  "+short_sentence(i) for i in items[:most]]
+        out += ["  "+x for x in items[:most]]
         if len(items) > most:
             out.append(f"  … {len(items)-most} more")
     if not any(groups.values()):

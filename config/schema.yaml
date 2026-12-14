@@ -85,6 +85,7 @@
 "lucytop.yaml:bus.follower_max": {"type": "int", "min": 10, "max": 1000000, "desc": "Events a Follower holds before its oldest are dropped", "apply": "restart"}
 "lucytop.yaml:bus.mcp_chars": {"type": "int", "min": 500, "max": 200000, "desc": "Most characters one events() answer returns", "apply": "live"}
 "lucytop.yaml:bus.default_filter": {"type": "strlist", "max_length": 40, "desc": "Kinds of event the Bus pane shows until a shows all (bus.kinds names them)", "apply": "live"}
+"lucytop.yaml:bus.collapse_window": {"type": "int", "min": 1, "max": 50, "desc": "The Bus pane folds an event saying what one of its last this-many lines says into that line (x n)", "apply": "live"}
 "lucytop.yaml:bus.error_values": {"type": "strlist", "max_length": 40, "desc": "An event whose payload state or outcome starts with one of these shows as an Error in the Bus pane", "apply": "live"}
 "lucytop.yaml:mind.pane_view": {"type": "choice", "choices": ["sets", "graph", "facts"], "desc": "The Mind pane's first view: the working sets, the graph (m) or every machine fact (A)", "apply": "live"}
 "lucytop.yaml:mind.pane_sets_rows": {"type": "int", "min": 1, "max": 200, "desc": "Things of each group (Lucy, Luke, Shared) the Mind pane's working-sets view lists", "apply": "live"}

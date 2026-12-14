@@ -2087,7 +2087,7 @@ def test_mind_row_counts(monkeypatch, leaf):
     c = knowledge_pane(monkeypatch)   # librarian down: the hypotheses come from the mind file itself
     c.which = ctl.shutil.which
     row = line_with(c, "Mind ")
-    assert "3 nodes" in row and "2 edges" in row and "working set lucy 2, luke 1" in row and "monologue 2 today" in row
+    assert "3 nodes" in row and "2 edges" in row and "held lucy 2, luke 1" in row and "2 notes today" in row
     assert "hypotheses 1/2000" in row
     # With the librarian up, its status's hypotheses value (design 32 §16: the count against the cap).
     monkeypatch.setattr(lucy_librarian, "status", lambda wait=None: dict(UP))

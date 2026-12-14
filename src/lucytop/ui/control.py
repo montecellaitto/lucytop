@@ -419,7 +419,7 @@ def knowledge_lines(extra,width,now=None):
     else:
         h=st.get("hypotheses") or mind.get("hypotheses") or {}
         working=", ".join(f"{v} {n}" for v,n in (mind.get("working") or {}).items())
-        text=(f"{mind['nodes']} nodes · {mind['edges']} edges · working set {working} · monologue {mind['monologue']} today"
+        text=(f"{mind['nodes']} nodes · {mind['edges']} edges · held {working} · {mind['monologue']} notes today"
               +(f" · hypotheses {h['count']}/{h['max']}" if h else ""))
     out.append(("mind",[f"Mind       {text}"]))
     out.append(("thoughts",["Thoughts   the stream of consciousness"]))

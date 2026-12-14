@@ -70,10 +70,13 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   c restore a checkpoint, each `⚠`). AI (3) also lists the model tiers. Settings (7): = set one value, e edit the whole file,
   u undo.
 - The Mind window (F10; also Knowledge's Mind window row, `--mind-window`; the owner's keys): in every pane z zooms it,
-  c closes it alone (F10 brings it back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: f focuses the
-  graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke). Thoughts:
-  / voice filter. Bus: / topic filter (fnmatch, e.g. `mind.*`; default `*`), ↑↓ select an event, Enter its full
-  masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
+  c closes it alone (F10 brings it back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: first what Lucy
+  and Luke think about (their working sets as short sentences, grouped Lucy / Luke / Shared), m the graph (leaf's
+  drawing, measured to fit the pane, else one line per statement), A every machine fact (m/A again or Esc: back); f
+  focuses the graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke).
+  Thoughts: / voice filter. Bus: one sentence per event (narratives `bus.<topic>`), coloured by kind, repeats `× n`;
+  routine collector readings hidden (`bus.default_filter`), a shows every event; / topic filter (fnmatch, e.g.
+  `mind.*`; default `*`), ↑↓ select a line, Enter its raw topic and masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
 - Clicks: a tile or a row selects it; a second click zooms the tile or opens the row; a section name opens it;
   the status line's `⚖ n` opens Decisions; an AI column title swaps the voice. Wheel scrolls under the target.
 
