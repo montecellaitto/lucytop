@@ -50,7 +50,7 @@ When the src-layout move first lands in a checkout whose LucyTop is running, pro
 
 ## Never touch the live session
 
-The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, start a separate copy with `LUCYTOP_SOCKET=<name>` (it overrides `paths.tmux_socket`). Also give it a scratch `HOME`/`PATH` without `claude`, because the F4 pane resumes the user's real Claude conversation from `claude_sessions.json`, and `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` so any collector login service it installs uses the test label (without a label, a `LUCYTOP_SOCKET` copy never installs the service and runs a hidden collector window instead). Remove it afterwards with `--collector off` and `launchctl bootout gui/$(id -u)/io.lucytop.collector.test`. Never send keys to, kill or restart panes on `lucytop-main` unless asked.
+The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, start a separate copy with `LUCYTOP_SOCKET=<name>` (it overrides `paths.tmux_socket`). Also give it a scratch `HOME`/`PATH` without `claude`, because the F4 pane resumes the user's real Claude conversation from `claude_sessions.json`, and `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` so any collector login service it installs uses the test label (without a label, a `LUCYTOP_SOCKET` copy never installs the service and runs a hidden collector window instead). The service it installs carries `LUCYTOP_SOCKET`, the label and `XDG_DATA_HOME` (`plane/service.py` `ISOLATION`), and the status marks fail closed (no tmux call) on the default socket from a non-default label or a non-login HOME. Never `window-size manual` on a client-less scratch server (tmux 3.6a segfaults; runbook recipe). Remove it afterwards with `--collector off` and `launchctl bootout gui/$(id -u)/io.lucytop.collector.test`. Never send keys to, kill or restart panes on `lucytop-main` unless asked.
 
 ## Architecture
 
@@ -138,6 +138,7 @@ The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, s
 ## Conventions
 
 - **Settings live in `config/`, not code.** This covers `config/lucytop.yaml`, `config/data/*.yaml` and `config/prompts/*.md`, all read through `lucy_config` (`get("a.b")`, `load()`, `prompt(name, **values)`, which is a `string.Template`, so a literal `$` must be written `$$`). Add any new tunable value there and list it in `config/README.md`.
+- **Private folders:** create a data subfolder with `lucy_config.private_folder(path)`, never `Path.mkdir(mode=0o700, parents=True)` (its parents come out 0755); it also tightens a loose folder of LucyTop's own inside the data folder, never a symlink.
 - **Security boundaries stay in code:**
   - Lazy's `CHECKS` allowlist, the provider argv sandbox flags (`llm/adapters/claude.py` `ClaudeCLI.argv`; every stateless LLM call goes through the gateway `llm/gateway.py`, and `tests/test_guards.py` fails on a provider call anywhere else) and the `SENSITIVE`/secret redaction;
   - the MCP server command and Lucy Claude's `ALLOWED` list;
