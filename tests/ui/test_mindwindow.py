@@ -58,7 +58,7 @@ def test_bus_feed_live_filter_and_mask():
         feed.key(ch)
     feed.key("\n")
     text = body(feed)
-    assert "topic mind.*" in text and "mind.share" in text and "luke's working set moved" in text and "task.done" not in text
+    assert "topic mind.*" in text and "mind.share" in text and "working set moved" in text and "task.done" not in text
     # Space pauses the scroll: new events wait (counted) until Space again
     feed.key(" ")
     feed.event(ev(103, "mind.share", {"from": "luke"}))
@@ -135,7 +135,7 @@ def test_read_pane_mind_thoughts_bus():
         for key, head in heads.items():
             got = lucy_mcp.read_pane(key, 20)
             assert got.lstrip().startswith(head), (key, got[:200])
-        assert "lucy shares with luke" in lucy_mcp.read_pane("bus", 20)
+        assert "shares with luke" in lucy_mcp.read_pane("bus", 20)
         assert not [c for c in calls if c[0] in ("capture-pane", "send-keys")]      # off-screen, never the pane
         listed = lucy_mcp.layout()
         for key in ("mind", "thoughts", "bus"):

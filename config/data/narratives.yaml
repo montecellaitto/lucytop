@@ -175,7 +175,7 @@ sources:
   # The Bus pane (Mind window, ui/mindwindow.py BusFeed; owner: "its not readable"): one plain sentence per event. The
   # source is bus.<topic>, else its shorter prefixes (bus.task.finished, bus.task, bus), the first template whose
   # ${path}s all find something wins. A record is the event's payload fields (empty ones left out) plus topic, source
-  # (who published it), last (the topic's last part: state.changed.cpu -> cpu) and payload (the payload, short).
+  # (who published it; the chat shows it as the speaker, so a sentence need not repeat it), last (the topic's last part: state.changed.cpu -> cpu) and payload (the payload, short).
   # prose: true: plain sentences, never statements; masked and capped like every narration.
   bus.state.changed:
     prose: true
@@ -257,19 +257,19 @@ sources:
     say: ["new to remember? ${text}", "something new to remember"]
   bus.mind.working_set:
     prose: true
-    say: ["${voice} now thinks about ${entered}", "${voice} let go of ${left}", "${voice}'s working set moved"]
+    say: ["now thinking about ${entered}", "let go of ${left}", "working set moved"]
   bus.mind.share:
     prose: true
-    say: ["${from} shares ${nodes} with ${to}: ${reason}", "${from} shares with ${to}"]
+    say: ["shares ${nodes} with ${to}: ${reason}", "shares with ${to}"]
   bus.mind.focus:
     prose: true
     say: ["focus on ${focus}", "focus cleared: the working set"]
   bus.mind.monologue:
     prose: true
-    say: ["${source} notes: ${text}", "${source} noted something"]
+    say: ["${text}", "noted something"]
   bus.focus:
     prose: true
-    say: ["${last} notes on the task: ${text}", "${last} noted on the task"]
+    say: ["on the task: ${text}", "noted on the task"]
   bus.dream.state:
     prose: true
     say: ["dreaming ${state} (${why})", "dreaming ${state}"]
