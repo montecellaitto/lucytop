@@ -167,6 +167,27 @@ sources:
   norm.change:             # {job, label, per_day}: one per label, the most frequent first
     prose: true
     say: "${job} · ${label}: changes about ${per_day} times per day."
+  # A decision's "What:" line (ui/sections/decisions.py summary, B27): one record per action {id, kind, title, risk,
+  # source, payload, args (payload.args as "name value" words), new (a draft's short new text)}; decision.<kind> by the action's kind, else `decision`. prose: plain sentences; a line is kept only
+  # when every path finds something.
+  decision:
+    prose: true
+    say: "${title}"
+  decision.draft:          # payload {draft, kind, target}; new: the draft's text when short and one line
+    prose: true
+    say: ["Change the ${payload.kind} ${payload.target}.", "New value: ${new}."]
+  decision.tool:           # payload {tool, args, why, run}
+    prose: true
+    say: ["Run the tool ${payload.tool} once.", "With: ${args}."]
+  decision.command:        # payload {tool, args, ...} (a task's command tool) or {command, service} (a system daemon)
+    prose: true
+    say: ["Put this command into Lazy for you to run: ${payload.command}", "Run the command tool ${payload.tool} with: ${args}."]
+  decision.memory:         # payload {op, text, form, links, sources}
+    prose: true
+    say: "Remember: ${payload.text}"
+  decision.shortcut:       # payload {name, chain, why, base}
+    prose: true
+    say: "Store the shortcut ${payload.name}."
   # An automatic memory (knowledge/memory.py auto_write: small or highly unique, kept with no Decision): its journal
   # line, its thought (--thoughts) and its mention in the brief. prose: true: a plain sentence, never read as a statement.
   memory.auto:             # {id, text, why}: why is small or unique

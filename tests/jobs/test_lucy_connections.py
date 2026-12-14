@@ -228,7 +228,7 @@ class ConnectionTests(unittest.TestCase):
             found=dict(lc.details(app))
         self.assertEqual(found["Executable"],"/Applications/App")
         self.assertEqual(found["Sockets"],"2")
-        self.assertEqual([k for k,*_ in lc.actions(app)],["t","k","c"])
+        self.assertEqual([k for k,*_ in lc.actions(app)],["t","K","c"])
         self.assertEqual([k for k,*_ in lc.actions(("Wi-Fi","en0","Off",""))],["w","c"])
         self.assertIn("Turn Wi-Fi on",[l for _,l,_ in lc.actions(("Wi-Fi","en0","Off",""))])
         self.assertEqual([k for k,*_ in lc.actions(("VPN","Office","Connected",""))],["v","c"])
@@ -350,11 +350,11 @@ class StoreBackedTests(unittest.TestCase):
             self.assertEqual(stop(),"Sent SIGTERM to 4242: asked to quit")
         self.assertEqual(len(killed),1)
         # The word must match the program's basename, not a parent folder ("app" vs /Applications/...).
-        stop=next(run for key,_,run in lc.actions(("Listening","app (4243)","Open","")) if key=="k")
+        stop=next(run for key,_,run in lc.actions(("Listening","app (4243)","Open","")) if key=="K")
         with patch("lucytop.jobs.metrics.optional",return_value="/Applications/Other.app/Contents/MacOS/Other"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
             self.assertEqual(stop(),lc.CHANGED)
         # lsof truncates command names: a prefix of the basename still matches.
-        stop=next(run for key,_,run in lc.actions(("Outbound","Google (4244)","Open","")) if key=="k")
+        stop=next(run for key,_,run in lc.actions(("Outbound","Google (4244)","Open","")) if key=="K")
         with patch("lucytop.jobs.metrics.optional",return_value="/Applications/G.app/Contents/MacOS/Google Chrome Helper"),patch.object(lc.os,"kill",lambda *a:killed.append(a)):
             self.assertEqual(stop(),"Sent SIGKILL to 4244: killed")
         self.assertEqual(len(killed),2)

@@ -278,7 +278,7 @@ def resource_grid(rows,width,height=24,verbose=False):
     for i in range(0,len(fields),n):
         cells=[]
         for title,key in fields[i:i+n]:
-            amount=data.get(key,"—").removesuffix(" GiB")
+            amount=data.get(key,"—")   # with its unit (B34)
             cells.append(title+amount.rjust(max(len(amount)+1,span-len(title))))
         line("@data","   ".join(cells))
     pair("Swap used",data.get("Swap used","—"))
@@ -782,7 +782,9 @@ def overview(screen,args,read_key,open_view=None):
                         key=""
                     lines.extend((key if j==0 else "",s) for j,s in enumerate(parts))
                 if single and name=="resources":
-                    lines.extend(services.render_tables(services.process_table(samples.rows(m.workloads)),cw-4))
+                    tables=list(services.render_tables(services.process_table(samples.rows(m.workloads)),cw-4))
+                    # args.leaders_first (Home's zoom, ui.home.zoom_leaders_first; B24): Top CPU / Top RAM first
+                    lines=tables+[("","")]+lines if getattr(args,"leaders_first",False) and tables else lines+tables
                 sections[i]=[j for j,(k,v) in enumerate(lines) if k.startswith("── ")]
                 if name=="apps":
                     sections[i]=[j for j,t in app_targets.items() if j==0 or app_targets.get(j-1)!=t]
@@ -874,7 +876,7 @@ def overview(screen,args,read_key,open_view=None):
             if not areas:
                 put(1,0,"Enlarge terminal or press Enter for details",w-1)
             actions = [("Q Quit","Q"),("L Logs","L"),("/ Find","/"),("I Inspect","I"),("H Tree","H"),("V View","V"),("R Refresh","R"),("P Resume" if paused else "P Pause","P"),
-                       ("Z Back" if zoom else "Z Zoom","Z"),("M Monitor","M"),("D Report","D"),(CONNECTIONS_KEY+" Connections",CONNECTIONS_KEY),("? Help","?")]
+                       ("Z Back" if zoom else "Z Zoom","Z"),("M Monitor","M")]+([] if getattr(args,"home",False) else [("D Report","D")])+[(CONNECTIONS_KEY+" Connections",CONNECTIONS_KEY),("? Help","?")]   # B32: inside Home, D is the Dashboard
             if main_page:
                 actions=[]
             if confirming:

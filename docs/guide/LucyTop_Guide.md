@@ -679,7 +679,7 @@ The librarian and what it knows:
   `✦ unique`). `p` pins one; `F` forgets it (⚠, archived); Enter lists them.
 - **Self-modification**: enabled or FROZEN, the trial in progress, the last promotion; `o` freezes or unfreezes (⚠),
   Enter shows the versions with diffs. Under it, one row per changed name (`r` reverts its newest version, ⚠) and
-  per recent checkpoint (`c` restores it, ⚠). These rows are yours only; Lucy can't operate them.
+  per recent checkpoint (`R` restores it, ⚠). These rows are yours only; Lucy can't operate them.
 
 #### 7 · Settings
 
@@ -865,7 +865,7 @@ In the input line that `=` and `/` open: Enter saves (or keeps the filter), Esc 
 | 3 AI | Enter prompt or context preview, `=` set a profile's model |
 | 4 Models·GPU | `g` load ⚠, `s` unload ⚠ (model rows); `o` start/stop ⚠ (server rows) |
 | 5 Context | Enter effective text, `d` diff, `v` versions, `u` restore ⚠, `e` edit |
-| 6 Knowledge | `o` librarian on/off ⚠, `g` re-check / run a recipe ⚠, `x` dismiss an ask ⚠, `=` set a route, `p` pin / `F` forget ⚠ an automatic memory, `o` freeze/unfreeze ⚠, `r` revert ⚠, `c` restore ⚠ (Self-modification), Enter details |
+| 6 Knowledge | `o` librarian on/off ⚠, `g` re-check / run a recipe ⚠, `x` dismiss an ask ⚠, `=` set a route, `p` pin / `F` forget ⚠ an automatic memory, `o` freeze/unfreeze ⚠, `r` revert ⚠, `R` restore ⚠ (Self-modification), Enter details |
 | 7 Settings | `=` set, `e` edit the file, `u` undo ⚠, `/` find, Enter view the file |
 | 8 Plans | Enter view, `w` new window |
 
@@ -2297,7 +2297,7 @@ In F8 → 6:
 ```text
 Self-modification enabled · trial memory_propose v4 · day 1.6 · 5/11 candidate runs · 6 held-out pairs · last promote mind_label v2 12-12 09:14 · o freezes · Enter versions
   mind_label v2 promote 12-12 09:14 · r reverts v2
-  checkpoint cp-0003 12-12 09:14 · c restores it
+  checkpoint cp-0003 12-12 09:14 · R restores it
 ```
 
 `o` freezes or unfreezes, Enter shows each version with its diff, `r` reverts a name's newest version, `c` restores a

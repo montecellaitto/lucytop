@@ -52,7 +52,7 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
 - The grid (key Home): arrows/Tab move between tiles · Enter zooms the selected tile (Connections and Logs open their
   own views) · Esc returns · p pins a zoom so a refresh or click keeps it · / opens the inspector.
   Connections zoomed (F3): Enter details of the row · Up/Down or j/k · a all rows · e expand · r refresh · in a
-  row's details letter keys run actions (t stop, k kill, w Wi-Fi, v VPN, u Tailscale, c copy), each y/n. An action
+  row's details letter keys run actions (t stop, K kill, w Wi-Fi, v VPN, u Tailscale, c copy), each y/n. An action
   re-reads live state first ("Changed since last reading — refreshed"). It opens at once on the stored reading
   marked "refreshing…" until the collector's next one lands; past ui.busy.notice_ms the mark becomes
   "◐ reading connections… 0.4 s", past ui.busy.slow_ms it adds "slow — Esc leaves" (no collector beating?).
@@ -69,14 +69,14 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   per open "remember this?" ask (x dismisses), Norms (Enter lists them), the spaces (fast always on; long off until
   the owner approves the model Decision) and one route row per kind (= fast/long; the librarian files the model
   Decision), Mind window, Self-modification (owner-only: o freeze/unfreeze, Enter versions with diffs, r revert,
-  c restore a checkpoint, each `⚠`). AI (3) also lists the model tiers. Settings (7): = set one value, e edit the whole file,
+  R restore a checkpoint, each `⚠`). AI (3) also lists the model tiers. Settings (7): = set one value, e edit the whole file,
   u undo.
 - The Mind window (F10; also Knowledge's Mind window row, `--mind-window`; the owner's keys): in every pane z zooms it,
   c closes it alone (F10 brings it back), Esc leaves the window (back to where you were, else Home; inside a detail or the graph it first steps back), Space holds the scroll, ↑↓/PgUp/PgDn scroll, F1 help. Mind: first what Lucy
   and Luke think about (their working sets as short sentences, grouped Lucy / Luke / Shared), m the graph (leaf's
-  drawing, measured to fit the pane, else one line per statement), M every machine fact (m/M again or Esc: back); f
+  drawing, measured to fit the pane, else one line per statement), i every machine fact (m/i again or Esc: back); f
   focuses the graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke).
-  Thoughts and Bus open as a chat (who said it, HH:MM, a sentence; one name per run, repeats × n), t the raw view.
+  Thoughts and Bus open as a chat (who said it, HH:MM, a sentence; one name per run, repeats × n), T the raw view.
   Thoughts: / voice filter. Bus: one sentence per event (narratives `bus.<topic>`), coloured by kind, repeats `× n`;
   routine collector readings hidden (`bus.default_filter`), * shows every event; / topic filter (fnmatch, e.g.
   `mind.*`; default `*`), ↑↓ select a line, Enter its raw topic and masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.

@@ -1,7 +1,7 @@
 """F1 help: the key grammar (core/keys.py, ui.keys) for one scope, as plain lines the view draws in its own colours."""
 import lucytop.core.config as lucy_config
 import lucytop.core.keys as keys
-from lucytop.core.text import fit
+from lucytop.core.text import fit, wrap
 
 TITLES = {"common": "every view", "home": "Home", "control": "Lucy Control", "fkeys": "F-keys"}
 
@@ -35,7 +35,15 @@ def _block(entries, width):
         half = (len(cells)+1)//2
         left, right = cells[:half], cells[half:]
         return [fit((a.ljust(cell)+"   "+(right[i] if i < len(right) else "")).rstrip(), width) for i, a in enumerate(left)]
-    return [fit(c, width) for c in cells]
+    keyw += 2   # one column: a long meaning wraps under itself, never cut (B34)
+    return [line for k, m in entries for line in _hang(k.ljust(keyw-2)+"  ", m, width)]
+
+
+def _hang(head, text, width):
+    """head then text wrapped to width, the following lines indented under the text."""
+    room = max(8, width-len(head))
+    parts = wrap(text, room)
+    return [fit(head+parts[0], width)]+[fit(" "*len(head)+p, width) for p in parts[1:]]
 
 
 def empty(name, default):
@@ -61,6 +69,6 @@ def lines(scope, width):
         extra = lucy_config.get({"home": "ui.home.help", "control": "ui.console.help"}[scope]) if scope in ("home", "control") else None
     except Exception:
         extra = None
-    out += ([""]+[fit(str(t), width) for t in extra] if extra else [])
-    out += ["", fit("⚠ asks y/n first: y yes, any other key cancels", width)]
+    out += ([""]+[p for t in extra for p in wrap(str(t), width)] if extra else [])   # wrapped, never cut (B34)
+    out += [""]+wrap("⚠ asks y/n first: y yes, any other key cancels", width)
     return out

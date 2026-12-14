@@ -188,7 +188,8 @@ def zoom_lines(name, samples, w, specs=None):
         rows = overview.panel_rows(samples, panel, True)
         if panel == "resources":
             got = overview.resource_grid(samples.rows(m.cpu, m.memory, m.gpu), w, 40, True)
-            got = [(k, t) for k, t in got] + list(services.render_tables(services.process_table(samples.rows(m.workloads)), w))
+            tables = list(services.render_tables(services.process_table(samples.rows(m.workloads)), w))
+            got = tables+[("", "")]+got if lucy_config.get("ui.home.zoom_leaders_first") and tables else got+tables   # B24
         elif panel == "network":
             got = lucy_network.display(tuple(rows), w)
         elif panel == "docker":
@@ -234,7 +235,9 @@ def panel_zoom(panel):
     Connections, M/D the monitor and report, L logs, I / H the Inspector, Enter on a row, clicks on its links); C (a
     second Claude in this pane) is refused: F4 shows Lucy. Leaving the zoom (Esc, q, a click on its title) returns."""
     def run(screen, read_key):
-        return overview.overview(screen, _stage1_args(panel=panel, modal=True), read_key, _open_view)
+        return overview.overview(screen, _stage1_args(panel=panel, modal=True,
+                                                      leaders_first=bool(lucy_config.get("ui.home.zoom_leaders_first"))),
+                                 read_key, _open_view)
     run.panel = panel
     run.label = f"the {overview.PANELS[panel][0]} zoom"
     return run
@@ -244,7 +247,7 @@ def _stage1_args(**more):
     """The argparse namespace the stage-1 views (overview, cli.open_view, cli.monitor) read, standalone (never the
     old main-pane mode, which drove the Rail and other panes)."""
     import argparse
-    return argparse.Namespace(**{"panel": None, "main_pane": False, "rail": False, "verbose": False, "dashboard_pane": False,
+    return argparse.Namespace(**{"panel": None, "main_pane": False, "rail": False, "verbose": False, "dashboard_pane": False, "home": True,
                                  "view": "ports", "filter": "", "interval": lucy_config.get("intervals.default_refresh"), **more})
 
 
@@ -253,12 +256,14 @@ def _open_view(screen, args, key):
     import lucytop.cli as lucy_cli
     if key in ("C", "B"):
         return "F4 shows Lucy in the AI column" if key == "C" else "F5 goes to Lazy"
+    if key == "D":   # B32: D is the Dashboard on Home, never the Report inside its views (M, then 4)
+        return str(lucy_config.get("ui.home.report_hint"))
     return lucy_cli.open_view(screen, args, key)
 
 
 def classic_dashboard(pinned=None):
     """D: the classic dashboard, the unchanged stage-1 overview with all seven panels and every stage-1 key (1-7, Z,
-    V, S, R, [ ], M monitor 1-4, D report, L logs, N connections, I / H the Inspector, clicks on its links), in this
+    V, S, R, [ ], M monitor 1-4 (4 the report; D is the Dashboard on Home), L logs, N connections, I / H the Inspector, clicks on its links), in this
     terminal; q returns to the grid. pinned: a program pinned from Home's Inspector (F)."""
     def run(screen, read_key):
         return overview.overview(screen, _stage1_args(pinned=pinned), read_key, _open_view)
@@ -396,6 +401,9 @@ class Home:
             return True
         if fkey == "grid":                     # F6: the grid (a pinned zoom stays)
             self.grid()
+            return True
+        if fkey == "home":                     # F2 Home: always the grid, a pinned zoom too (B32)
+            self.unzoom()
             return True
         verb = keys.lookup("home", ch)
         if verb == "ask":                      # ?: ask Lucy about the focused tile, typed into her input (no Enter)
@@ -692,7 +700,7 @@ def text(home, h, w):
     return [t for t, _ in home.render(h, w)]
 
 
-LEAVES = ("grid", "connections", "logs")   # F6, F3, F7 inside a modal zoom: leave it, then act as on the grid
+LEAVES = ("home", "grid", "connections", "logs")   # F2, F6, F3, F7 inside a modal zoom: leave it, then act as on the grid
 
 
 class _Leave(BaseException):

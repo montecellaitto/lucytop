@@ -2165,3 +2165,19 @@ def test_cli_mind_show_and_status(monkeypatch):
     assert lucy_librarian.run_cli(["status"], out) == 0
     text = out.getvalue()
     assert "dreaming: waiting for idle" in text and "queue: apps" in text and "needs access to Documents" in text
+
+
+@pytest.mark.parametrize("find,shows,hides", [
+    ("collector.floor_seconds", ["300 s", "10–86400", "Cadence"], []),
+    ("lazy_route.yaml:continuation", ["(Enter shows it)"], ["^(yes"]),
+    ("connections.yaml:groups", ["a list of"], ["[\"Wi-Fi\""]),
+])
+def test_settings_rows_say_unit_range_and_keep_regex_and_json_behind_enter(find, shows, hides):
+    """B29: one line per row, cut to the width: the unit and range (schema min/max) and description; a regex or JSON
+    value is a phrase, its whole text is on Enter (setting_detail)."""
+    entries = lucy_settings.entries()
+    rows = [r for r in ctl.settings_lines(entries, 400, "") if f" {find.rpartition(':')[2]} " in r]
+    entry = next(e for e in entries if e["key"].endswith(find))
+    assert rows and all(s in rows[0] for s in shows) and not any(h in rows[0] for h in hides)
+    assert all(len(r) <= 60 for r in ctl.settings_lines(entries, 60, ""))
+    assert hides == [] or any(h in ctl.setting_detail(entry, "") for h in ("^(yes", "Wi-Fi"))

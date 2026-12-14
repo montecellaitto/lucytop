@@ -183,6 +183,30 @@ def test_decisions_open_writes_masked_detail(tmp_path):
     assert f"#{i}" in body and "a"*40 not in body
 
 
+def test_decisions_enter_shows_the_summary_then_the_raw_details():
+    """B27: Enter shows a readable summary first (no JSON); Enter again on the same row the raw payload."""
+    with lucy_store.connect() as db:
+        i = lucy_actions.propose(db, "tool", "read_file /y", "spends", "task:x", {"tool": "read_file", "args": {"path": "/y"}, "why": "check it"})
+    s = decisions.Decisions()
+    loaded(s)
+    first = s.act("open", i).result().read_text()
+    assert "check it" in first and "```json" not in first
+    assert "```json" in s.act("open", i).result().read_text()
+
+
+@pytest.mark.parametrize("verb,fail,said", [("approve", False, "approved"), ("reject", False, "rejected"), ("approve", True, "failed")])
+def test_decisions_outcome_is_said_in_words(monkeypatch, verb, fail, said):
+    """B27: after a / x the console gets ui.decisions.outcome's words, a failure included (never a bare "done")."""
+    tool, cmd, gone = seed_actions()
+    if fail:
+        monkeypatch.setattr(ctl, "_decide", lambda id, verb: (_ for _ in ()).throw(ValueError("stale target")))
+    s = decisions.Decisions()
+    loaded(s)
+    got = asked(s, verb, tool)[1]
+    words = lucy_config.get("ui.decisions.outcome")[said]
+    assert got.startswith(words.split("{")[0]) and ("stale target" in got) is fail
+
+
 def test_decisions_ask_goes_to_lucy(monkeypatch):
     tool, cmd, gone = seed_actions()
     typed = []

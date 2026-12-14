@@ -410,12 +410,12 @@ def test_chat_and_raw_views(kind):
     assert {t.split()[0] for t, _ in chat if not t.startswith(" ")} <= names
     assert len(chat) == 3 and chat[0][0].endswith("× 3") and raw_mark not in "\n".join(t for t, _ in chat)
     assert chat[0][1] == lucy_monologue.speaker(speakers[0].lower() if kind == "thoughts" else "task")[1]   # coloured per speaker
-    feed.key("t")
+    feed.key("T")   # B32: T, since t terminates a process on Home
     raw = body_lines(feed)
     assert len(raw) == 5 and raw_mark in raw[0][0]                                      # nothing folded, as written
-    feed.key("t")
+    feed.key("T")
     assert body_lines(feed) == chat
-    assert keys.lookup("mind", "t") == "raw" and keys.check() == []
+    assert keys.lookup("mind", "T") == "raw" and keys.check() == []
 
 
 def test_bus_default_filter_and_errors():
@@ -447,17 +447,17 @@ def test_mind_pane_first_shows_what_they_think_about():
     feed = mw.MindFeed(tmux=lambda *a: "", pane="")
     feed.load()
     assert feed.view == "sets" and "working sets" in mw.text(feed, 30, 91)[0]
-    for key, view, head in (("m", "graph", "graph · voice active"), ("M", "facts", "machine facts")):
+    for key, view, head in (("m", "graph", "graph · voice active"), ("i", "facts", "machine facts")):   # B32: i, since M is the Monitor on Home
         feed.key(key)
         feed.pool.submit(lambda: None).result()
         assert feed.view == view and head in mw.text(feed, 30, 91)[0]
-    feed.key("M")
+    feed.key("i")
     assert feed.view == "sets"
     feed.key("m")
     feed.key("\x1b")
     assert feed.view == "sets"
     feed.pool.shutdown(wait=True)
-    assert keys.lookup("mind", "*") == "all" and keys.lookup("mind", "M") == "facts" and keys.lookup("mind", "m") == "graph"
+    assert keys.lookup("mind", "*") == "all" and keys.lookup("mind", "i") == "facts" and keys.lookup("mind", "m") == "graph"
     assert keys.lookup("mind", "a") == "approve" and keys.lookup("mind", "A") == "always_allow"   # a/A mean what they mean everywhere
     assert keys.check() == []                                                  # no collision, no override
 

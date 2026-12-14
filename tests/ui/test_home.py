@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
+import lucytop.core.config as lucy_config
 import lucytop.jobs.metrics as m
 import lucytop.plane.store as store
 import lucytop.ui.home as home
@@ -123,7 +124,7 @@ def test_enter_zooms_into_the_original_overview_and_returns():
                                         ("apps", "apps"), ("users", "access"), ("docker", "docker")])
 def test_each_tile_zooms_its_panel_and_its_keys_reach_the_detail_views(tile, panel):
     """B12: each tile zooms the overview on its own panel; inside it the stage-1 keys reach the same detail views
-    through cli.open_view (M monitor: ports/processes/services, D report, L logs, N connections), and C (a second
+    through cli.open_view (M monitor: ports/processes/services and 4 the report, L logs, N connections), and C (a second
     Claude in the Home pane) is refused."""
     import lucytop.cli as cli
     h = make()
@@ -137,7 +138,8 @@ def test_each_tile_zooms_its_panel_and_its_keys_reach_the_detail_views(tile, pan
             patch.object(cli, "open_view", lambda screen, args, key: f"opened {key}"):
         h.modal("screen", "read")
     assert got == [panel]
-    assert opened[:4] == [("M", "opened M"), ("D", "opened D"), ("L", "opened L"), ("connections", "opened connections")]
+    assert opened[:4] == [("M", "opened M"), ("D", lucy_config.get("ui.home.report_hint")), ("L", "opened L"),
+                          ("connections", "opened connections")]   # B32: D is the Dashboard on Home, never the Report
     assert opened[4] == ("C", "F4 shows Lucy in the AI column")
 
 
@@ -613,3 +615,15 @@ def test_view_marks_the_pane_while_a_modal_runs(monkeypatch):
     drive_view(h, ["D", None], view=lambda s, r: home.view(s, r, h))
     assert ("set-option", "-p", "-t", "%9", "@lucy_modal", "the classic dashboard") in calls
     assert calls[-1] == ("set-option", "-p", "-t", "%9", "-u", "@lucy_modal")
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_compute_zoom_puts_top_cpu_first_only_when_asked(monkeypatch, first):
+    """B24: ui.home.zoom_leaders_first puts Top CPU / Top RAM ahead of the CPU grid in the zoom (the tile keeps its card)."""
+    real = lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda k, *a: first if k == "ui.home.zoom_leaders_first" else real(k, *a))
+    h = make({**readings(), m.workloads: [("Processes", "412"), ("Top CPU", "41.0% python · me · PID 77")]})
+    text = [t for t, _ in home.zoom_lines("compute", h.samples, 100)]
+    top = next(i for i, t in enumerate(text) if "TOP CPU" in t.upper())
+    cpu = next(i for i, t in enumerate(text) if t.startswith("CPU"))
+    assert (top < cpu) is first

@@ -136,24 +136,76 @@ def restart_target(entry):
     return next((what for file,prefix,what in RESTART_TARGETS if name==file and path.startswith(prefix)),"the dashboard panes")
 
 
+def setting_unit(entry):
+    """The unit of a setting, from ui.settings.units (its last path part's suffix -> unit); "" when none fits."""
+    name=entry["path"].rsplit(".",1)[-1]
+    units=lucy_config.get("ui.settings.units") or {}
+    found=next((unit for suffix,unit in units.items() if name==suffix.lstrip("_") or name.endswith(suffix)),"")
+    words=set(re.findall(r"[a-z]+",str(entry.get("desc") or "").lower()))   # else a unit word its description uses
+    return found or next((unit for word,unit in (lucy_config.get("ui.settings.desc_units") or {}).items() if word in words),"")
+
+
+def setting_range(entry):
+    """The allowed values in words, from the schema (min-max, choices, type)."""
+    words=lucy_config.get("ui.settings.words")
+    if "choices" in entry:
+        return " | ".join(map(show,entry["choices"]))
+    if "min" in entry or "max" in entry:
+        return f"{show(entry.get('min','…'))}–{show(entry.get('max','…'))}"
+    return words["types"].get(entry.get("type"),"")
+
+
+def setting_value(entry,value):
+    """A value as one short phrase: a regex, list or mapping goes behind Enter (B29), a number gets its unit."""
+    words=lucy_config.get("ui.settings.words")
+    if entry.get("type")=="regex":
+        return words["regex"]
+    if isinstance(value,(list,dict)):
+        return words["list" if isinstance(value,list) else "map"].format(n=len(value))
+    if isinstance(value,str) and len(value)>int(words["inline_max"]):
+        return words["text"].format(n=len(value.split()))
+    unit=setting_unit(entry) if isinstance(value,(int,float)) and not isinstance(value,bool) else ""
+    return show(value)+(" "+unit if unit else "")
+
+
 def settings_lines(entries,width,filter="",selected=0):
-    """One row per setting: path  yours→ value / default value  [restart]. A locked row shows 🔒 (and why, when selected)."""
+    """One row per setting, cut to the width: path = value unit (yours; default …) · range · description [restart]. A
+    regex, list or mapping value shows as a phrase (Enter shows it whole). A locked row shows 🔒 (and why, when selected)."""
     rows=visible(entries,filter)
     if not rows:
         return [lucy_layout.fit("No settings match"+(f" “{filter}”" if filter else ""),width)]
+    words=lucy_config.get("ui.settings.words")
     out=[]
     for i,e in enumerate(rows):
         mark="▶ " if i==selected else "  "
         tail="  [restart]" if e.get("apply")=="restart" else ""
         if not e["editable"]:
-            head=f"{e['path']}  🔒 {show(e['default'])}"+(f"  {lock_reason(e['key'])}" if i==selected else "")
+            head=f"{e['path']}  🔒 {setting_value(e,e['default'])}"+(f"  {lock_reason(e['key'])}" if i==selected else "")
             tail=""
-        elif e["yours"] is not None:
-            head=f"{e['path']}  yours→ {show(e['yours'])} / default {show(e['default'])}"
         else:
-            head=f"{e['path']}  default {show(e['default'])}"
+            head=f"{e['path']} = "+(words["yours"].format(value=setting_value(e,e["yours"]),default=setting_value(e,e["default"]))
+                                    if e["yours"] is not None else words["default"].format(value=setting_value(e,e["default"])))
+            head+="".join(f" · {part}" for part in (setting_range(e),e.get("desc") or "") if part)
         out.append(lucy_layout.fit(mark+head,width-len(tail))+tail)
     return out
+
+
+def setting_detail(entry,file_text):
+    """Enter on a setting (the leaf): what it is, its unit and range, its whole value (a regex or JSON value too), then
+    the file it lives in."""
+    words=lucy_config.get("ui.settings.words")
+    def whole(value):
+        return fenced("json",json.dumps(value,indent=1,ensure_ascii=False)) if isinstance(value,(list,dict)) else f"`{show(value)}`"
+    out=[f"# {entry['path']}","",entry.get("desc") or words["no_desc"],""]
+    for label,value in ((words["unit"],setting_unit(entry)),(words["range"],setting_range(entry)),
+                        (words["applies"],words["apply"].get(entry.get("apply"),""))):
+        if value:
+            out.append(f"- {label}: {value}")
+    out+=["",f"## {words['now']}","",whole(entry["effective"]),""]
+    if entry.get("yours") is not None:
+        out+=[f"## {words['default_head']}","",whole(entry["default"]),""]
+    out+=[f"## {entry['file']}","",words["file_note"],"",fenced("yaml",file_text)]
+    return "\n".join(out)
 
 
 def cadence(name,period,watched,metric,floor):
@@ -2266,9 +2318,11 @@ def selfmod_data():
 
 
 def selfmod_versions(name=None):
+    import lucytop.core.keys as lucy_keys
     import lucytop.knowledge.selfmod as lucy_selfmod
+    key=lambda verb:lucy_keys.key_for("control",verb) or "?"
     head=f"# Self-modification versions{' · '+name if name else ''}"
-    return f"{head}\n\n```\n{lucy_selfmod.versions_text(name)}\n```\n\nr reverts a name's newest version · c restores a checkpoint · o freezes or unfreezes (each ⚠)\n"
+    return f"{head}\n\n```\n{lucy_selfmod.versions_text(name)}\n```\n\n{key('revert')} reverts a name's newest version · {key('restore')} restores a checkpoint · {key('toggle')} freezes or unfreezes (each ⚠)\n"
 
 
 def selfmod_freeze(on):

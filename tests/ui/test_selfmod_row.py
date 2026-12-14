@@ -1,6 +1,6 @@
 """Plan 35 T12: the Self-modification row in Lucy Control's Knowledge section (F8 6): enabled or frozen, the trial with
 its numbers, the last promotion or rollback; o freezes/unfreezes, Enter shows versions with their diffs, r reverts the
-selected name's newest version, c restores a checkpoint, each behind the ⚠ y/n (Control passes by "control")."""
+selected name's newest version, R restores a checkpoint, each behind the ⚠ y/n (Control passes by "control")."""
 import time
 
 import pytest
@@ -67,7 +67,7 @@ def test_selfmod_row_and_keys_confirm():
     assert f"{NAME} v{v} promote" in body and "checkpoint before-trial" in body
 
     # every acting key asks first; the questions name self-modification (so a voice's dashboard_confirm refuses them)
-    for key, row in (("o", "selfmod"), ("r", "selfmod:"+NAME), ("c", "selfmod-cp:before-trial")):
+    for key, row in (("o", "selfmod"), ("r", "selfmod:"+NAME), ("R", "selfmod-cp:before-trial")):
         verb = lucy_keys.lookup("control", key)
         assert verb in ("toggle", "revert", "restore")
         assert s.needs_confirm(verb, row) and s.question(verb, row).startswith("Self-modification:")
@@ -95,9 +95,9 @@ def test_selfmod_row_and_keys_confirm():
     assert lucy_selfmod._override(NAME) == original
     assert lucy_selfmod.versions(NAME)[-1]["op"] == "revert"
 
-    # c restores the checkpoint (the promoted value), all or none
+    # R restores the checkpoint (the promoted value), all or none
     loaded(s)
-    question, said = press(s, "c", "selfmod-cp:before-trial")
+    question, said = press(s, "R", "selfmod-cp:before-trial")
     assert "restore checkpoint before-trial" in question and NAME in said
     assert lucy_selfmod._override(NAME) == (True, pytest.approx(step_value(0)))
     assert lucy_selfmod.versions(NAME)[-1]["op"] == "restore"

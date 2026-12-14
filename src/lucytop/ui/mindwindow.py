@@ -152,10 +152,11 @@ class Feed:
             self.back()
         elif verb == "raw":
             if self.kind == "mind":
-                self.message = ("t: in the Thoughts and Bus panes", False)
+                self.message = (f"{keys.key_for('mind', 'raw') or '?'}: in the Thoughts and Bus panes", False)
             else:
                 self.raw, self.offset = not self.raw, 0
-                self.message = ("raw: as written · t again: the chat" if self.raw else "the chat · t again: raw", False)
+                raw_key = keys.key_for("mind", "raw") or "?"   # the key from the table (B32: one meaning per key)
+                self.message = (f"raw: as written · {raw_key} again: the chat" if self.raw else f"the chat · {raw_key} again: raw", False)
         elif verb == "all":
             self.message = ("* shows every event in the Bus pane", False)
         elif verb in ("graph", "facts"):
@@ -1209,8 +1210,9 @@ class MindFeed(Feed):
         """m / A: that view, or again: back to the working sets; redrawn on the pool."""
         self.view = "sets" if self.view == view else view
         self.offset = 0
-        self.message = ({"sets": "the working sets · m graph · M facts", "graph": "the graph · m again: the working sets",
-                         "facts": "every machine fact · M again: the working sets"}[self.view], False)
+        g, f = keys.key_for("mind", "graph") or "?", keys.key_for("mind", "facts") or "?"   # from the table (B32)
+        self.message = ({"sets": f"the working sets · {g} graph · {f} facts", "graph": f"the graph · {g} again: the working sets",
+                         "facts": f"every machine fact · {f} again: the working sets"}[self.view], False)
         self.pool.submit(self._reload)
 
     def back(self):

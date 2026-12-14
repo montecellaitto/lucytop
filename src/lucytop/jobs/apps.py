@@ -122,8 +122,12 @@ def display(snapshot,width):
             groups[app["name"]].append(app)
     entries=[]
     workloads=defaultdict(list)
+    try:   # LucyTop's own helpers (ui.apps.hide_own, by script name) are not your running apps (B38)
+        own={str(t).casefold() for t in lucy_config.get("ui.apps.hide_own")}
+    except Exception:
+        own=set()
     for pid,proc in snapshot.procs.items():
-        if "task" not in proc:
+        if "task" not in proc or str(proc["task"]).casefold() in own:
             continue
         task=proc["task"]
         owner=proc["owner"][1] if proc["owner"][0]!="unknown" else ""
