@@ -560,6 +560,24 @@ def selfmod_restore(values, prompts, note, *, by, also=None):
     sm = _selfmod_scope()
     if by not in sm.OWNER_DOORS:   # going back is the owner's act: never a model, a voice or a task
         raise ValueError(f"only the owner may revert or restore self-modification, not {by!r}")
+    return _selfmod_back(values, prompts, note, also)
+
+
+def selfmod_rollback(name, value, note, *, also=None):
+    """The trial watch's automatic going back (selfmod.rollback, plan 35 T10): ONE selfmod.SCOPE name back to value (its
+    exact prior override, None = the repo default), checked like selfmod_restore (scope, code range) and written the same
+    way. selfmod.rollback calls it only for the active self-applied promotion of name; the owner's revert and restore
+    stay on selfmod_restore's doors."""
+    sm = _selfmod_scope()
+    if name in sm.PROMPTS:
+        return _selfmod_back({}, {name: value}, note, also)
+    if name in sm.TUNABLES:
+        return _selfmod_back({name: value}, {}, note, also)
+    raise ValueError(f"{name!r} is outside self-modification's scope")
+
+
+def _selfmod_back(values, prompts, note, also):
+    """selfmod_restore's and selfmod_rollback's write: all checked first, then all written, or none."""
     values, prompts = dict(values or {}), dict(prompts or {})
     checked, texts = {}, {}
     for name, value in values.items():

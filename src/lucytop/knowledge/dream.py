@@ -154,13 +154,10 @@ def test_hypotheses(stop):
 
 
 def selfmod_review(stop):
-    """The self-modification review (plan 35 T10, knowledge/trial.py review()): a no-op until that module exists."""
-    try:
-        import lucytop.knowledge.trial as lucy_trial
-    except ImportError:
-        return None
-    review = getattr(lucy_trial, "review", None)
-    return review() if callable(review) else None
+    """The self-modification review (plan 35 T10, knowledge/trial.py review(stop)): watch, decide or queue one proposal;
+    stops between probes when the owner returns."""
+    import importlib
+    return importlib.import_module("lucytop.knowledge.trial").review(stop=stop)
 
 
 class Dreamer:

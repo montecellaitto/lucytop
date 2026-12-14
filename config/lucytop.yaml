@@ -577,6 +577,18 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
   margin: 0.04                # a trial candidate must beat the current version by this share on the probes to be promoted (ruling Dec 14)
   rollback_margin: 0.02       # a drop past this share after a promotion rolls it back; below margin on purpose (ruling Dec 14)
   review_threshold: 0.10      # drift in a measure past this share asks the Meta Prompter for a candidate (ruling Dec 14)
+  review_window_days: 7       # trials (knowledge/trial.py): the window whose measures review() compares with the baseline
+  trial_share: 0.5            # share of knowledge task runs routed to the candidate (stable hash of the run id)
+  trial_min: 6                # candidate runs a trial needs before it can be promoted
+  trial_kinds: 2              # distinct task kinds among those candidate runs
+  trial_days: 3               # nothing is promoted before a trial is this many days old
+  trial_max_days: 14          # a trial still short of runs or kinds after this many days is discarded
+  cooldown_days: 2            # days between promotions
+  max_per_week: 2             # promotions in any 7 days
+  watch_runs: 10              # knowledge runs after a promotion during which a drop past rollback_margin rolls it back
+  probe_count: 20             # held-out recall and summary probes (across kinds and all of history)
+  probe_refresh_days: 14      # the probes are rebuilt at most this often
+  probe_k: 10                 # recall hits one probe looks at (its score is the reciprocal rank of the expected hit)
 norms:                        # what is normal per job (knowledge/norms.py, plan 35 T6): rolling baselines from the collector's metrics, history and changes, no model; one hard doc norm:<job> (source collector) per job, versioned by its window
   window_days: 7              # whole days (UTC) a norm covers; a rebuild the same day is the same version
   min_samples: 3              # hourly averages a metric label needs before it gets a mean, p10 and p90

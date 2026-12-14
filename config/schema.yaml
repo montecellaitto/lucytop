@@ -493,3 +493,15 @@
 "lucytop.yaml:selfmod.margin": {"type": "float", "min": 0.005, "max": 0.5, "desc": "Share by which a trial candidate must beat the current version on the probes to be promoted", "apply": "live"}
 "lucytop.yaml:selfmod.rollback_margin": {"type": "float", "min": 0.001, "max": 0.5, "desc": "Drop after a promotion that rolls it back (keep it below margin)", "apply": "live"}
 "lucytop.yaml:selfmod.review_threshold": {"type": "float", "min": 0.01, "max": 1, "desc": "Drift in a measure that asks the Meta Prompter for a self-modification candidate", "apply": "live"}
+"lucytop.yaml:selfmod.review_window_days": {"type": "int", "min": 1, "max": 90, "desc": "Days of measures the self-modification review compares with its baseline", "apply": "live"}
+"lucytop.yaml:selfmod.trial_share": {"type": "float", "min": 0.05, "max": 0.95, "desc": "Share of knowledge task runs routed to a trial's candidate (stable hash of the run id)", "apply": "live"}
+"lucytop.yaml:selfmod.trial_min": {"type": "int", "min": 1, "max": 1000, "desc": "Candidate runs a self-modification trial needs before promotion", "apply": "live"}
+"lucytop.yaml:selfmod.trial_kinds": {"type": "int", "min": 1, "max": 6, "desc": "Distinct task kinds among a trial's candidate runs before promotion", "apply": "live"}
+"lucytop.yaml:selfmod.trial_days": {"type": "float", "min": 1, "max": 60, "desc": "Days a self-modification trial runs at least before anything is promoted", "apply": "live"}
+"lucytop.yaml:selfmod.trial_max_days": {"type": "float", "min": 1, "max": 120, "desc": "Days after which a trial still short of runs or kinds is discarded", "apply": "live"}
+"lucytop.yaml:selfmod.cooldown_days": {"type": "float", "min": 0, "max": 60, "desc": "Days between self-modification promotions", "apply": "live"}
+"lucytop.yaml:selfmod.max_per_week": {"type": "int", "min": 0, "max": 20, "desc": "Self-modification promotions in any 7 days", "apply": "live"}
+"lucytop.yaml:selfmod.watch_runs": {"type": "int", "min": 1, "max": 1000, "desc": "Knowledge runs after a promotion during which a drop past rollback_margin rolls it back", "apply": "live"}
+"lucytop.yaml:selfmod.probe_count": {"type": "int", "min": 1, "max": 200, "desc": "Held-out recall and summary probes judging a trial", "apply": "live"}
+"lucytop.yaml:selfmod.probe_refresh_days": {"type": "float", "min": 1, "max": 365, "desc": "Days between rebuilds of the held-out probes", "apply": "live"}
+"lucytop.yaml:selfmod.probe_k": {"type": "int", "min": 1, "max": 50, "desc": "Recall hits one probe looks at", "apply": "live"}

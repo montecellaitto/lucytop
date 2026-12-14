@@ -290,8 +290,25 @@ def revert(name, version, *, by):
     """Put name back to the exact value it had before version (its override, or no override at all). Owner only (by in
     OWNER_DOORS: never a model, a voice or a task). Refused (ValueError) when name changed since that version. Works
     while frozen: going back is always allowed."""
-    import lucytop.lucy.settings as lucy_settings
     _owner(by)
+    return _back(name, version, by, None)
+
+
+def rollback(name, version, evidence):
+    """The trial watch's automatic going back (knowledge/trial.py watch(), ↺ with the evidence): like revert, but only of
+    a promotion (op promote) that is still name's active version and still in effect. Never an owner door: it can only
+    undo what self-modification itself applied, to the exact prior value."""
+    with lucy_store.connect() as db:
+        body = _row(db, name, version)
+        active = db.execute("SELECT 1 FROM versions WHERE kind=? AND version=? AND active=1",
+                            (_kind(name), str(int(version)))).fetchone()
+    if body.get("op") != "promote" or not active:
+        raise ValueError(f"{name} v{version} is not the active self-applied promotion; nothing rolled back")
+    return _back(name, version, None, _evidence(evidence))
+
+
+def _back(name, version, by, evidence):
+    import lucytop.lucy.settings as lucy_settings
     with lucy_store.connect() as db:
         body = _row(db, name, version)
     now_set, now = _override(name)
@@ -300,18 +317,25 @@ def revert(name, version, *, by):
         raise ValueError(f"{name} changed since version {version}; revert refused (restore a checkpoint instead)")
     prior = body.get("prior") if body.get("prior_set") else None
     out = {}
+    auto = evidence is not None
 
     def also(db):
-        record = {"name": name, "op": "revert", "reverts": int(version), "set": prior is not None,
-                  "prior": mine if body.get("set") else None, "prior_set": bool(body.get("set"))}
+        record = {"name": name, "op": "rollback" if auto else "revert", "reverts": int(version), "set": prior is not None,
+                  "prior": mine if body.get("set") else None, "prior_set": bool(body.get("set")),
+                  **({"evidence": evidence} if auto else {})}
         record.update({"text": prior} if name in PROMPTS else {"value": prior})
         out["n"] = _version(db, name, record)
-        _decided(db, "↺", "reverted", f"reverted {name} to before v{version} (v{out['n']})",
-                 {"name": name, "version": out["n"], "reverts": int(version)}, kind="rollback")
-    if name in PROMPTS:
-        lucy_settings.selfmod_restore({}, {name: prior}, f"self-modification: {name} reverted", by=by, also=also)
+        _decided(db, "↺", "rolled_back" if auto else "reverted",
+                 f"{'rolled back' if auto else 'reverted'} {name} to before v{version} (v{out['n']})",
+                 {"name": name, "version": out["n"], "reverts": int(version), **({"evidence": evidence} if auto else {})},
+                 kind="rollback")
+    note = f"self-modification: {name} {'rolled back' if auto else 'reverted'}"
+    if auto:
+        lucy_settings.selfmod_rollback(name, prior, note, also=also)
+    elif name in PROMPTS:
+        lucy_settings.selfmod_restore({}, {name: prior}, note, by=by, also=also)
     else:
-        lucy_settings.selfmod_restore({name: prior}, {}, f"self-modification: {name} reverted", by=by, also=also)
+        lucy_settings.selfmod_restore({name: prior}, {}, note, by=by, also=also)
     return out["n"]
 
 
@@ -395,3 +419,4 @@ def unfreeze(*, by):
     lucy_settings.set_value("lucytop.yaml:selfmod.enabled", True)
     with lucy_store.connect() as db:
         lucy_store.publish(db, "selfmod.frozen", "librarian", {"enabled": True})
+

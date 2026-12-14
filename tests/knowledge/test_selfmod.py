@@ -442,7 +442,8 @@ def test_unfreeze_only_from_control_or_the_cli():
     import lucytop.llm.chains as lucy_chains
     import lucytop.plane.tasks as lucy_tasks
     for module in (lucy_mcp, lucy_tools, lucy_chains, lucy_tasks):   # MCP, the catalog, chains and the task runner
-        assert "unfreeze" not in inspect.getsource(module) and "selfmod" not in inspect.getsource(module)
+        source = inspect.getsource(module)   # the task runner names the selfmod_propose task's handler (a proposal only)
+        assert "unfreeze" not in source and "knowledge.selfmod" not in source and "lucy_selfmod" not in source
     lucy_selfmod.unfreeze(by="cli")
     assert lucy_config.get("selfmod.enabled") is True
     lucy_selfmod.freeze()

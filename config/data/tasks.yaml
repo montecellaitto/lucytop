@@ -111,3 +111,14 @@ mind_label:                    # plan 35 T7: names one new or changed group of m
   gate: {enabled: true}        # the novelty gate (tasks.gate defaults): the group's members as one text
   priority: low
   enabled: true
+selfmod_propose:               # plan 35 T10: the self-modification review (knowledge/trial.py, a dream step) queues it when a measure drifts
+  prompt: selfmod_propose      # past selfmod.review_threshold, for ONE prompt or tunable at a time. The answer is only a proposal: it runs as
+  profile: memory_judge        # a trial and is applied (selfmod.apply) only after decide() passes it (I21). meta prompt, never self-modifiable
+  recipe: selfmod_propose
+  trigger: {demand: selfmod_propose}
+  tools: []
+  output: {schema: selfmod_propose}
+  destination: result
+  budget: {calls_per_day: 2, in_bytes_per_day: 2000000}
+  priority: low
+  enabled: true
