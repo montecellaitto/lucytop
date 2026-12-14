@@ -47,6 +47,16 @@ lucy_docker.py: src/lucytop/ui/docker.py
 lucy_system_log.py: src/lucytop/ui/system_log.py
 lucy_control.py: src/lucytop/ui/control.py
 lucy_help.py: src/lucytop/ui/help.py          # new in plan 36 Task 1: F1 help (the key grammar per scope)
+lucy_sources.py: src/lucytop/ui/sources.py    # new in plan 36 Task 4a: what the Control sections read that is stubbed until merge
+lucy_section_decisions.py: src/lucytop/ui/sections/decisions.py   # new in plan 36 Task 4a: Control section 0
+lucy_section_running.py: src/lucytop/ui/sections/running.py       # new in plan 36 Task 4a: Control section 1
+lucy_section_activity.py: src/lucytop/ui/sections/activity.py     # new in plan 36 Task 4a: Control section 2
+lucy_section_ai.py: src/lucytop/ui/sections/ai.py                 # new in plan 36 Task 4a: Control section 3
+lucy_section_models_gpu.py: src/lucytop/ui/sections/models_gpu.py # new in plan 36 Task 4b: Control section 4
+lucy_section_context.py: src/lucytop/ui/sections/context.py       # new in plan 36 Task 4b: Control section 5
+lucy_section_knowledge.py: src/lucytop/ui/sections/knowledge.py   # new in plan 36 Task 4b: Control section 6
+lucy_section_settings.py: src/lucytop/ui/sections/settings.py     # new in plan 36 Task 4b: Control section 7
+lucy_section_plans.py: src/lucytop/ui/sections/plans.py           # new in plan 36 Task 4b: Control section 8
 lucy_home.py: src/lucytop/ui/home.py          # new in plan 36 Task 2: the Home grid (tiles, zoom, pin)
 lucy_console.py: src/lucytop/ui/console.py    # new in plan 36 Task 3: the Lucy Control console (sections 0-8)
 # Lucy Claude

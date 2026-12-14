@@ -1236,5 +1236,74 @@
   "question",
   "text",
   "view"
+ ],
+ "lucy_sources.py": [
+  "Base",
+  "NOT_AVAILABLE",
+  "Run",
+  "STUBS",
+  "Step",
+  "ask_lucy",
+  "done",
+  "knowledge_data",
+  "knowledge_lines",
+  "knowledge_view",
+  "librarian_on",
+  "librarian_question",
+  "librarian_role",
+  "mind_window",
+  "models_gpu",
+  "open_mind_window",
+  "pick",
+  "plan_steps",
+  "plans",
+  "set_librarian",
+  "view_path",
+  "write_view"
+ ],
+ "lucy_section_decisions.py": [
+  "Decisions",
+  "SECTION"
+ ],
+ "lucy_section_running.py": [
+  "Running",
+  "SECTION",
+  "own_usage"
+ ],
+ "lucy_section_activity.py": [
+  "Activity",
+  "SECTION",
+  "episodes"
+ ],
+ "lucy_section_ai.py": [
+  "AI",
+  "ROLES",
+  "SECTION",
+  "VOICES"
+ ],
+ "lucy_section_models_gpu.py": [
+  "ModelsGPU",
+  "SECTION",
+  "TITLES",
+  "value"
+ ],
+ "lucy_section_context.py": [
+  "Context",
+  "RUNBOOK",
+  "SECTION"
+ ],
+ "lucy_section_knowledge.py": [
+  "Knowledge",
+  "MIND_WINDOW",
+  "SECTION"
+ ],
+ "lucy_section_settings.py": [
+  "SECTION",
+  "Settings"
+ ],
+ "lucy_section_plans.py": [
+  "Plans",
+  "SECTION",
+  "steps_text"
  ]
 }
