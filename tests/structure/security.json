@@ -102,7 +102,13 @@
   "mcp__lucytop__runbook_save",
   "mcp__lucytop__propose",
   "mcp__lucytop__drafts",
-  "mcp__lucytop__current"
+  "mcp__lucytop__current",
+  "mcp__lucytop__decisions",
+  "mcp__lucytop__tasks",
+  "mcp__lucytop__task_run",
+  "mcp__lucytop__task_cancel",
+  "mcp__lucytop__providers",
+  "mcp__lucytop__preview"
  ],
  "DENIED": [
   "lucytop.yaml:paths.*",
@@ -129,18 +135,23 @@
   "data/connections.yaml:tailscale_app"
  ],
  "always_ask": [
+  "approve",
   "dashboard_confirm",
   "lazy_request",
+  "pause",
+  "reject",
   "run_tests",
   "setting"
  ],
  "tools": [
+  "approve",
   "brief",
   "changes",
   "current",
   "dashboard_click",
   "dashboard_confirm",
   "dashboard_key",
+  "decisions",
   "drafts",
   "events",
   "fix_layout",
@@ -149,8 +160,12 @@
   "layout",
   "lazy_feed",
   "lazy_request",
+  "pause",
+  "preview",
   "propose",
+  "providers",
   "read_pane",
+  "reject",
   "report",
   "restart_pane",
   "run_tests",
@@ -159,6 +174,9 @@
   "setting",
   "snapshot",
   "summary",
+  "task_cancel",
+  "task_run",
+  "tasks",
   "zoom"
  ],
  "native_tools": [
@@ -197,5 +215,247 @@
   "\\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-)[\\w-]{8,}",
   "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b",
   "\\beyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+"
+ ],
+ "catalog": {
+  "snapshot": [
+   "read",
+   [
+    "lucy"
+   ]
+  ],
+  "inspect": [
+   "read",
+   [
+    "lucy"
+   ]
+  ],
+  "report": [
+   "read",
+   [
+    "lucy"
+   ]
+  ],
+  "layout": [
+   "read",
+   [
+    "lucy"
+   ]
+  ],
+  "brief": [
+   "read",
+   [
+    "lucy",
+    "native",
+    "task"
+   ]
+  ],
+  "summary": [
+   "read",
+   [
+    "lucy",
+    "native",
+    "task"
+   ]
+  ],
+  "changes": [
+   "read",
+   [
+    "lucy",
+    "native",
+    "task"
+   ]
+  ],
+  "events": [
+   "read",
+   [
+    "lucy",
+    "task"
+   ]
+  ],
+  "read_pane": [
+   "read",
+   [
+    "lucy"
+   ]
+  ],
+  "lazy_feed": [
+   "read",
+   [
+    "lucy"
+   ]
+  ],
+  "focus": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "zoom": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "dashboard_key": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "dashboard_click": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "dashboard_confirm": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "restart_pane": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "fix_layout": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "lazy_request": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "runbook": [
+   "read",
+   [
+    "lucy"
+   ]
+  ],
+  "runbook_save": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "propose": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "drafts": [
+   "read",
+   [
+    "lucy"
+   ]
+  ],
+  "current": [
+   "read",
+   [
+    "lucy"
+   ]
+  ],
+  "setting": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "run_tests": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "decisions": [
+   "read",
+   [
+    "lucy",
+    "task"
+   ]
+  ],
+  "tasks": [
+   "read",
+   [
+    "lucy"
+   ]
+  ],
+  "task_run": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "task_cancel": [
+   "light",
+   [
+    "lucy"
+   ]
+  ],
+  "providers": [
+   "read",
+   [
+    "lucy"
+   ]
+  ],
+  "preview": [
+   "read",
+   [
+    "lucy"
+   ]
+  ],
+  "approve": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "reject": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "pause": [
+   "heavy",
+   [
+    "lucy"
+   ]
+  ],
+  "journal_slice": [
+   "read",
+   [
+    "task"
+   ]
+  ],
+  "task_result": [
+   "read",
+   [
+    "task"
+   ]
+  ],
+  "read_file": [
+   "heavy",
+   [
+    "task"
+   ]
+  ],
+  "run_command": [
+   "command",
+   [
+    "task"
+   ]
+  ]
+ },
+ "catalog_deletes": [],
+ "task_tools": [
+  "request_tool"
  ]
 }

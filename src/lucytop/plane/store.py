@@ -45,10 +45,17 @@ CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY, kind TEXT, ref TEXT, h
 CREATE TABLE IF NOT EXISTS chunks(doc TEXT, seq INTEGER, text TEXT, PRIMARY KEY(doc,seq));
 CREATE TABLE IF NOT EXISTS vectors(kind TEXT, ref TEXT, model TEXT, dim INTEGER, vec BLOB, PRIMARY KEY(kind,ref,model));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, topic TEXT, source TEXT, payload TEXT);
+CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, kind TEXT, title TEXT, risk TEXT, source TEXT, payload TEXT,
+  args_hash TEXT, target_base TEXT, created REAL, expires REAL, state TEXT, decided_at REAL, decided_by TEXT,
+  result_ref TEXT, note TEXT);
 CREATE INDEX IF NOT EXISTS history_host_job_at ON history(host,job,at);
 CREATE INDEX IF NOT EXISTS changes_host_at ON changes(host,at);
 CREATE INDEX IF NOT EXISTS journal_at ON journal(at);
+CREATE INDEX IF NOT EXISTS actions_state_created ON actions(state, created);
 """
+SCHEMA_NAMES = tuple(sorted({line.split("EXISTS ", 1)[1].split("(", 1)[0].split()[0] for line in SCHEMA.splitlines()
+                             if line.startswith("CREATE")}))
+CLOSED = "state NOT IN ('proposed','approved','running')"   # actions an owner no longer waits on (plane/actions.py OPEN)
 
 
 class ExitRows(list):
@@ -92,7 +99,12 @@ def _current(db):
         if "no such table" in str(exc):
             return False
         raise
-    return row is not None and row[0] == str(SCHEMA_VERSION)
+    if row is None or row[0] != str(SCHEMA_VERSION):
+        return False
+    # a table or index added to SCHEMA later (no column changed, so no version bump) is created on the next open
+    found = db.execute(f"SELECT COUNT(*) FROM sqlite_master WHERE name IN ({','.join('?'*len(SCHEMA_NAMES))})",
+                       SCHEMA_NAMES).fetchone()[0]
+    return found >= len(SCHEMA_NAMES)
 
 
 def _open(file):
@@ -414,6 +426,7 @@ TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest f
     "journal": ("journal", "1", "id"),
     "episodes": ("episodes", "ended IS NOT NULL", "ended, rowid"),
     "llm_calls": ("llm_calls", "1", "id"),
+    "actions": ("actions", CLOSED, "created, id"),   # never an open (proposed, approved, running) action
 }
 
 
@@ -544,9 +557,10 @@ def _cuts(now):
 def _retain(p, now):
     """Time-based retention: thin and drop history, fold and drop metrics, drop old changes, events, expired demand and
     heartbeat rows, versions past versions_keep per kind (never the active one), journal entries and ended episodes
-    older than journal.days, and llm_calls older than llm.usage_days (skipped while that key is missing)."""
+    older than journal.days, llm_calls older than llm.usage_days (skipped while that key is missing), and closed actions
+    created before actions.retention_days."""
     full, hour, day, m_minute, m_hourly, m_day = _cuts(now)
-    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired", "journal", "episodes", "llm_calls"), 0)
+    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired", "journal", "episodes", "llm_calls", "actions"), 0)
     gone["history"] += _thin(p, hour, full, 3600)
     gone["history"] += _thin(p, day, hour, 86400)
     gone["history"] += p.delete("history", f"at<? AND rowid NOT IN ({NEWEST})", (day,), "at, rowid")[0]
@@ -569,6 +583,7 @@ def _retain(p, now):
         usage = None
     if usage is not None:
         gone["llm_calls"] += p.delete("llm_calls", "at<?", (now-usage*86400,), "id")[0]
+    gone["actions"] += p.delete("actions", f"{CLOSED} AND created<?", (now-_num("actions.retention_days")*86400,), "created, id")[0]
     return gone
 
 

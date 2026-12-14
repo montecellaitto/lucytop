@@ -21,11 +21,12 @@ from pathlib import Path
 import lucytop.core.config as lucy_config
 
 HERE = Path(__file__).resolve()
-# Fixed in code: the MCP server name, its command and the tools Lucy Claude may use without a prompt.
+# Fixed in code: the MCP server name, its command and the tools Lucy Claude may use without a prompt (a literal list; a
+# test holds it equal to llm/tools.py allowed("lucy")). approve, reject and pause always ask.
 ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "events", "read_pane", "lazy_feed",
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
-    "propose", "drafts", "current"))
+    "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview"))
 # A resume that fails this quickly means the saved Claude session is gone; start a new one.
 RESUME_WINDOW = lucy_config.get("claude.resume_window")
 
@@ -87,10 +88,11 @@ PROMPTS = {LUCY: "lucytop_claude", CONTROL: "lucy_control_claude"}
 
 
 def journal_hooks(key):
-    """This launch's Claude Code hooks (in --settings, never ~/.claude): each prompt and reply goes to the journal."""
+    """This launch's Claude Code hooks (in --settings, never ~/.claude): each prompt and reply goes to the journal, each
+    native tool call (PostToolUse) to the actions table as already decided."""
     hook = {"type": "command", "command": shlex.join([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key]),
             "timeout": int(lucy_config.get("journal.hook_timeout"))}
-    return {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop")}
+    return {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop", "PostToolUse")}
 
 
 def hook_output(key, payload):
@@ -162,9 +164,40 @@ def _hook_entry(key, payload):
     return None
 
 
+def _native_call(key, payload):
+    """(kind, title, payload, ok) for a native Claude Code tool call (PostToolUse), or None (a LucyTop MCP tool: its
+    server journals it). Held to Lazy's catalog rule like the journal: input it would blank is stored as OMIT."""
+    import lucytop.lazy.catalog as lazy_catalog
+    import lucytop.plane.store as lucy_store
+    name = payload.get("tool_name")
+    if payload.get("hook_event_name") != "PostToolUse" or not isinstance(name, str) or not name or name.startswith("mcp__lucytop__"):
+        return None
+    given = payload.get("tool_input")
+    text = given["command"] if isinstance(given, dict) and isinstance(given.get("command"), str) else \
+        json.dumps(given, default=str, sort_keys=True)
+    text = lucy_store.mask_text(" ".join(text.split()))[0]
+    text = lazy_catalog.OMIT if lazy_catalog.SENSITIVE.search(text) else text
+    response = payload.get("tool_response")
+    ok = not (isinstance(response, dict) and (response.get("is_error") or response.get("error") or response.get("success") is False))
+    session = payload.get("session_id")
+    return ("command" if name == "Bash" else "tool", f"{name} {text[:80]}", {"tool": name, "pane": key,
+            **({"session": session} if isinstance(session, str) else {})}, ok)
+
+
 def _hook_write(key, payload, deadline):
     import lucytop.plane.journal as lucy_journal
     import lucytop.plane.store as lucy_store
+    call = _native_call(key, payload)
+    if call is not None:
+        import lucytop.plane.actions as lucy_actions
+        db = lucy_store.open_db(create=False)
+        try:
+            db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")
+            if time.monotonic() < deadline:
+                lucy_actions.record_decided(db, call[0], call[1], "spends", "lucy", call[2], "lucy-prompt", call[3])
+        finally:
+            db.close()
+        return
     entry = _hook_entry(key, payload)
     if entry is None:
         return
@@ -197,8 +230,9 @@ def _within(fn, deadline):
 
 
 def journal_hook(key, stdin=None, out=None, started=None, hard=False):
-    """lucytop.py --journal-hook KEY: Claude Code's UserPromptSubmit/Stop hook for a Lucy pane. Records the prompt
-    (request) or the last reply (reply, ending the episode) as source lucy-claude, keyed by the pane. Prints only
+    """lucytop.py --journal-hook KEY: Claude Code's UserPromptSubmit/Stop/PostToolUse hook for a Lucy pane. Records the prompt
+    (request) or the last reply (reply, ending the episode) as source lucy-claude, keyed by the pane, and a native tool
+    call (PostToolUse) as an action already decided (actions.record_decided, by lucy-prompt). Prints only
     hook_output() (nothing yet), always returns 0 and finishes within journal.hook_timeout - 1 seconds: a slow input
     or a busy store drops the entry. The bound counts from started (the process start, time.time()) when given;
     hard=True (the --journal-hook process) also arms a timer that exits 0 at the deadline, whatever is still running.

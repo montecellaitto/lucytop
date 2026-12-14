@@ -1,0 +1,150 @@
+import asyncio
+
+import pytest
+
+import lucytop.llm.tools as tools
+import lucytop.lucy.mcp as lucy_mcp
+import lucytop.lucy.panes as lucy_panes
+import lucytop.plane.actions as actions
+import lucytop.plane.store as lucy_store
+
+SECRET = "ghp_" + "a"*36
+TODAY = ("snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "events", "read_pane", "lazy_feed",
+         "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
+         "propose", "drafts", "current")
+WIDENED = ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview")
+
+
+def test_allowed_lucy_exact():
+    want = tuple("mcp__lucytop__"+n for n in TODAY+WIDENED)
+    assert tools.allowed("lucy") == want
+    assert lucy_panes.ALLOWED == want
+
+
+def test_every_lucy_mcp_tool_in_catalog():
+    for fn in lucy_mcp.TOOLS:
+        assert "lucy" in tools.CATALOG[fn.__name__].roles, fn.__name__
+    assert set(tools.GRADES) == {"read", "light", "heavy", "command"}
+    assert all(t.grade in tools.GRADES and t.roles <= set(tools.ROLES) and t.purpose for t in tools.CATALOG.values())
+
+
+def test_heavy_tools_not_preallowed():
+    for name in ("dashboard_confirm", "lazy_request", "setting", "run_tests", "approve", "reject", "pause"):
+        assert tools.CATALOG[name].grade == "heavy", name
+    for role in tools.ROLES:
+        held = tools.allowed(role)
+        assert not [n for n in held if tools.CATALOG[n.removeprefix("mcp__lucytop__")].grade in ("heavy", "command")]
+    for name in ("approve", "reject", "pause"):
+        assert "mcp__lucytop__"+name not in lucy_panes.ALLOWED
+
+
+def test_task_role_tools():
+    for name in ("summary", "brief", "changes", "journal_slice", "events", "task_result", "decisions"):
+        assert tools.CATALOG[name].grade == "read" and "task" in tools.CATALOG[name].roles, name
+    assert tools.CATALOG["read_file"].grade == "heavy" and tools.CATALOG["run_command"].grade == "command"
+    assert "task" not in tools.CATALOG["dashboard_key"].roles
+
+
+def test_grant_only_read():
+    assert tools.check_grant(["summary", "journal_slice"]) == []
+    assert tools.check_grant(["read_file"])
+    assert tools.check_grant(["nope"])
+    assert tools.check_grant(["layout"])            # read, but not a task tool
+    assert tools.check_grant(["summary"], role="nobody")
+
+
+def test_command_never_granted():
+    problems = tools.check_grant(["run_command"])
+    assert problems and "never" in problems[0]
+    for role in tools.ROLES:
+        assert tools.check_grant(["run_command"], role=role)
+
+
+def names(app):
+    return {t.name for t in asyncio.run(app.list_tools())}
+
+
+def test_task_profile_exposes_grant_only():
+    assert names(lucy_mcp.build("task", grant=("summary",), run="r1")) == {"summary", "request_tool"}
+    assert names(lucy_mcp.build("task", run="r1")) == {"request_tool"}
+    with pytest.raises(ValueError):
+        lucy_mcp.build("task", grant=("read_file",), run="r1")
+    with pytest.raises(ValueError):
+        lucy_mcp.build("task", grant=("summary",))
+    assert lucy_mcp.parse_args(["--profile", "task", "--grant", "summary,events", "--run", "r1"]) == \
+        ("task", ("summary", "events"), "r1")
+    assert lucy_mcp.parse_args([]) == ("lucy", (), None)
+
+
+def test_request_tool_creates_action():
+    req = lucy_mcp.task_tools(("summary",), "r7")[-1]
+    out = req(name="read_file", args={"path": "/etc/hosts", "k": SECRET}, why="need the hosts file")
+    assert out.startswith("requested #") and out.endswith("this call will end and the run resumes when the owner decides")
+    with lucy_store.connect() as db:
+        a = actions.get(db, int(out.split("#")[1].split(";")[0]))
+    assert (a.kind, a.risk, a.state, a.source) == ("tool", "spends", "proposed", "task:r7")
+    assert a.payload["tool"] == "read_file" and a.payload["run"] == "r7" and a.payload["why"] == "need the hosts file"
+    assert a.payload["args"]["path"] == "/etc/hosts" and SECRET not in str(a.payload)
+    out = req(name="run_command", args={"cmd": "ls"}, why="list")
+    with lucy_store.connect() as db:
+        a = actions.get(db, int(out.split("#")[1].split(";")[0]))
+    assert (a.kind, a.risk) == ("command", "spends")
+    out = req(name="journal_slice", args={}, why="more context")
+    with lucy_store.connect() as db:
+        assert actions.get(db, int(out.split("#")[1].split(";")[0])).risk == "safe"
+
+
+def test_request_tool_unknown_refused():
+    req = lucy_mcp.task_tools((), "r1")[-1]
+    for name, args, why in (("nope", {}, "x"), ("dashboard_key", {}, "x"), ("setting", {}, "x"),
+                            ("read_file", "notadict", "x"), ("read_file", {}, "")):
+        assert req(name=name, args=args, why=why).startswith("Error:"), name
+    with lucy_store.connect() as db:
+        assert actions.listing(db) == []
+
+
+def test_dispatch_masks_and_caps(monkeypatch, settings):
+    big = "line " + SECRET + "\n" + "é"*50000
+    monkeypatch.setitem(tools.CATALOG, "summary", tools.CATALOG["summary"]._replace(fn=lambda **kw: big))
+    settings(tasks__tool_result_bytes=1000)
+    out = tools.dispatch("summary", {})
+    assert SECRET not in out and len(out.encode()) <= 1000
+    out.encode().decode()
+    assert tools.dispatch("nope", {}).startswith("Error:")
+    assert tools.dispatch("run_command", {"cmd": "rm -rf /"}).startswith("Error:")
+    monkeypatch.setitem(tools.CATALOG, "events", tools.CATALOG["events"]._replace(fn=lambda **kw: 1/0))
+    assert tools.dispatch("events", {}).startswith("Error: ZeroDivisionError")
+
+
+def test_later_tools_say_not_available():
+    for name in ("tasks", "task_run", "task_cancel", "providers", "task_result"):
+        role = "task" if "task" in tools.CATALOG[name].roles else "lucy"
+        args = {"name": "x"} if name == "task_run" else {"run": "x"} if name == "task_cancel" else {}
+        assert "not available yet" in tools.dispatch(name, args, role=role), name
+
+
+def cursors():
+    with lucy_store.connect() as db:
+        return {r[0]: r[1] for r in db.execute("SELECT client, last_change FROM cursors")}
+
+
+def test_task_brief_never_moves_lucy_cursor(monkeypatch):
+    import inspect
+    monkeypatch.setattr(lucy_mcp, "_core_or_build", lambda: type("S", (), {"text": "core"})())
+    lucy_mcp.brief("lucy")
+    before = cursors()["lucy"]
+    assert "client" not in inspect.signature(tools.CATALOG["brief"].fn).parameters
+    assert "core" in tools.dispatch("brief", {})
+    assert tools.dispatch("brief", {"client": "lucy"}).startswith("Error:")
+    brief = next(fn for fn in lucy_mcp.task_tools(("brief",), "r1") if fn.__name__ == "brief")
+    assert "client" not in inspect.signature(brief).parameters
+    assert "core" in brief()
+    after = cursors()
+    assert after["lucy"] == before and "task" in after
+
+
+def test_dispatch_refuses_tools_outside_role():
+    for name in ("dashboard_key", "dashboard_confirm", "lazy_request", "setting", "layout", "approve"):
+        assert tools.dispatch(name, {}).startswith("Error:"), name
+        assert "not a task tool" in tools.dispatch(name, {}, role="task")
+    assert tools.dispatch("summary", {}, role="nobody").startswith("Error:")

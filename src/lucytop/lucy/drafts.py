@@ -106,8 +106,30 @@ def create(kind, target, text, why, source="lucy-control"):
     meta = {"id": draft_id, "kind": kind, "target": target, "why": lucy_store.mask(why), "base_hash": _hash(kind, target),
             "created": now, "source": str(source)}
     lucy_config.write_private(path, "---\n"+yaml.safe_dump(meta, allow_unicode=True, sort_keys=False)+"---\n"+text+"\n")
+    try:
+        _propose(meta)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
     _journal(f"draft {kind} {target}: {meta['why']}", "draft.created", {"id": draft_id, "kind": kind, "target": target})
     return _read(path)
+
+
+def _propose(meta):
+    """The draft's action row (kind draft, target_base = its base hash), open as long as the draft is kept."""
+    import lucytop.plane.actions as lucy_actions
+    with lucy_store.connect() as db:
+        lucy_actions.propose(db, "draft", f"{meta['kind']} {meta['target']}: {meta['why']}", "safe", meta["source"],
+                             {"draft": meta["id"], "kind": meta["kind"], "target": meta["target"]},
+                             target_base=meta["base_hash"], ttl=float(lucy_config.get("meta.keep_days"))*86400)
+
+
+def _action(db, draft_id):
+    """The open action of a draft, or None (a draft made before actions, or one whose action closed)."""
+    import lucytop.plane.actions as lucy_actions
+    row = db.execute("SELECT id FROM actions WHERE kind='draft' AND state IN ('proposed','approved') "
+                     "AND json_extract(payload,'$.draft')=? ORDER BY id DESC LIMIT 1", (draft_id,)).fetchone()
+    return None if row is None else lucy_actions.get(db, row[0])
 
 
 def _read(path):
@@ -167,7 +189,31 @@ def _move(path, sub):
     return dest
 
 
-def apply(draft_id):
+def _decide(draft_id, verb, by):
+    """apply/reject through the draft's open action (actions.decide), else directly."""
+    import lucytop.plane.actions as lucy_actions
+    load(draft_id)
+    with lucy_store.connect() as db:
+        a = _action(db, draft_id)
+        if a is not None:
+            return lucy_actions.decide(db, a.id, verb, by)
+    return carry(draft_id, verb)
+
+
+def apply(draft_id, by="control"):
+    return _decide(draft_id, "approve", by)
+
+
+def reject(draft_id, by="control"):
+    return _decide(draft_id, "reject", by)
+
+
+def carry(draft_id, verb):
+    """The apply ("apply") or reject ("reject") itself; actions.decide calls it once the draft's action is decided."""
+    return _apply(draft_id) if verb == "apply" else _reject(draft_id)
+
+
+def _apply(draft_id):
     draft = load(draft_id)
     if _hash(draft.kind, draft.target) != draft.base_hash:
         raise ValueError(CHANGED)
@@ -196,7 +242,7 @@ def apply(draft_id):
     return f"Applied draft {draft.id}: {draft.kind} {draft.target}"
 
 
-def reject(draft_id):
+def _reject(draft_id):
     draft = load(draft_id)
     try:
         _move(draft.path, "rejected")
