@@ -114,14 +114,76 @@ def kinds():
     return tuple(out)
 
 
-def cloud_ok(kind, meta=None):
-    """True when a page of this kind may go to a cloud model (stacks.cloud_kinds), or this page's front matter
-    carries the owner's opt-in cloud: allowed. An unknown kind never may."""
+HIT_KIND = "stack"   # the knowledge library's kind for a Stacks page (plan 42 T4a's indexer)
+
+
+def _kind_ok(kind, meta):
     if kind not in kinds():
         return False
     if isinstance(meta, dict) and meta.get("cloud") == CLOUD_ALLOWED:
         return True
     return kind in tuple(lucy_config.get("stacks.cloud_kinds", []) or [])
+
+
+def _path_kind(text):
+    """The kind a page path names (kind/slug.md, archive/kind/..., stack:<path>), or "" when it names none."""
+    parts = [p for p in str(text or "").removeprefix("stack:").split("/") if p]
+    if parts and parts[0] == ARCHIVE:
+        parts = parts[1:]
+    return parts[0] if len(parts) > 1 else ""
+
+
+def _local(route):
+    """True when every provider of route (an id, or a profile's list of them) is local (llm/gateway.py local_route)."""
+    import lucytop.llm.gateway as lucy_gateway
+    routes = [route] if isinstance(route, str) else list(route or ())
+    try:
+        return bool(routes) and all(lucy_gateway.local_route(str(r)) for r in routes)
+    except Exception:
+        return False
+
+
+def cloud_ok(item, meta=None, *, route=None):
+    """The cloud boundary (plan 42 T3): True when item may reach the destination. Every producer that puts Stacks text
+    into a model's payload asks this, per item: recall hits, one-hop reference partners, set members, link or reference
+    text, page bodies.
+
+    item: a stack kind (with meta, the page's front matter), a page path (kind/slug.md, archive/kind/..., stack:<path>),
+    a Page, or a dict: a recall hit (library kind HIT_KIND; its ref the page path; stack_kind, cloud, local_only and
+    meta fields when the index carries them) or a page's front matter (kind a stack kind).
+    route: None means a cloud model (fail closed); a provider id, or a list of them (a profile's routes): when every
+    one is local (gateway.local_route: http on loopback, billing local) anything may go.
+    A kind in stacks.cloud_kinds, or a page whose front matter says cloud: allowed (the owner's opt-in), may go. An
+    unknown kind, a Stacks item whose kind can't be told, or local_only never may. A dict that is not a Stacks item (a
+    memory, a manual page) is not governed here: True."""
+    if route is not None and _local(route):
+        return True
+    if isinstance(item, Page):
+        return _kind_ok(item.meta.get("kind"), item.meta)
+    if isinstance(item, dict):
+        inner = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+        if item.get("local_only") or inner.get("local_only"):
+            return False
+        kind = item.get("stack_kind") or inner.get("stack_kind")
+        if kind is None and item.get("kind") == HIT_KIND:
+            kind = _path_kind(item.get("ref") or item.get("path"))
+        elif kind is None and item.get("kind") in kinds():
+            kind = item["kind"]
+        elif kind is None:
+            return True
+        cloud = item.get("cloud", inner.get("cloud"))
+        return _kind_ok(kind, {"cloud": cloud})
+    if not isinstance(item, str):
+        return False
+    if "/" in item or item.endswith(".md") or item.startswith("stack:"):
+        kind = _path_kind(item)
+        if meta is None and kind in kinds() and not _kind_ok(kind, None):
+            try:   # the page's own opt-in (cloud: allowed) lives in its front matter
+                meta = read(item.removeprefix("stack:")).meta
+            except (OSError, Refused, ValueError):
+                return False
+        return _kind_ok(kind, meta)
+    return _kind_ok(item, meta)
 
 
 def _slug_parts(slug):

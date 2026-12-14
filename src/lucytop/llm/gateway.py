@@ -10,7 +10,10 @@ api openai entries talk HTTP on the Call's thread, plugin entries are unavailabl
 listed in llm.plugins (llm/plugins.py); a CLI plugin runs in a private scratch folder under its lockdown and has notools
 only after its no-tools canary passed (llm/canary.py). Two
 rules stay in code: a call whose source the global pause blocks ends at once as paused, and a fallback never moves to a
-metered (or unknown) provider from one that isn't unless that fallback entry says allow_metered: true."""
+metered (or unknown) provider from one that isn't unless that fallback entry says allow_metered: true. The cloud
+boundary (plan 42 T3) is a third: a prompt or payload carrying stacks.LOCAL_FENCE goes only to a local route
+(local_route: http on loopback, billing local); every other route is skipped, fallbacks included, and with none left
+the call is refused, never sent."""
 import copy
 import http.client
 import os
@@ -35,6 +38,7 @@ from lucytop.llm.adapters.claude import ClaudeCLI
 from lucytop.llm.adapters.http import Ollama, OpenAICompatible
 
 import lucytop.plane.pause as lucy_pause
+from lucytop.knowledge.stacks import LOCAL_FENCE
 
 REGISTRY = "config/data/llm_providers.yaml"
 KINDS, APIS = ("cli", "http"), ("ollama", "openai")
@@ -117,6 +121,30 @@ def billing(provider):
     if base and not lucy_http.loopback(base):
         return "metered"
     return entry["billing"]
+
+
+KEPT_LOCAL = "kept local (stacks.cloud_kinds)"   # the reason a fenced call skips a cloud route
+
+
+def local_route(provider):
+    """True only for a provider whose text stays on this machine: an http entry whose base is on loopback and whose
+    billing (made stricter by billing()) is local. A CLI provider (claude, codex, gemini, any plugin) is never local,
+    nor is an unknown one."""
+    entry = next((e for e in registry() if e["id"] == provider), None)
+    if entry is None or entry["kind"] != "http" or entry.get("plugin"):
+        return False
+    base = getattr(ADAPTERS.get(provider), "base", None) or entry.get("base")
+    return bool(base) and lucy_http.loopback(base) and billing(provider) == "local"
+
+
+def local_profile(name):
+    """True when every route of a profile (the primary and each fallback) is local_route; ValueError for an unknown
+    profile."""
+    return all(local_route(provider) for provider, _ in route(name))
+
+
+def _fenced(prompt, data):
+    return LOCAL_FENCE in prompt or LOCAL_FENCE.encode() in data
 
 
 class Result(NamedTuple):
@@ -330,9 +358,10 @@ class Call:
     def _route(self, routes, prompt, data, cwd, timeout, scratch, tools=None):
         """On the Call's own thread: choose the first usable route (availability and capability checks may probe a
         server or run a CLI's --version, never on the caller's thread), then run it here."""
-        p, reasons, refused = self.profile, [], False
+        p, reasons, refused, fenced = self.profile, [], False, _fenced(prompt, data)
         for i, (chosen, chosen_model, _) in enumerate(routes):
-            metered = _metered(routes, i)
+            kept = fenced and not local_route(chosen)
+            metered = f"{chosen}: {KEPT_LOCAL}" if kept else _metered(routes, i)
             refused = refused or bool(metered)
             why = [metered] if metered else _problems(self.name, p, chosen, chosen_model)
             if not why:

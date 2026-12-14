@@ -2,7 +2,11 @@
 header is the recipe schema). Each field comes from one source in SOURCES, is masked and cut at a line boundary to its
 max_bytes before any JSON encoding, so a payload is never cut. Store reads share one connection per assemble(), never
 create the store, and give nothing when it is missing, locked or unreadable. Reads of the summary, the journal and the
-changes are cached per source until an event that changes them (summary.built, journal.*, state.changed.*)."""
+changes are cached per source until an event that changes them (summary.built, journal.*, state.changed.*).
+
+The cloud boundary (plan 42 T3): recall and stacks hit only what knowledge/stacks.py cloud_ok allows, unless every
+route of the profile is local (llm/gateway.py local_profile); then a hit a cloud model may not see is kept, under
+stacks.LOCAL_FENCE, so the gateway refuses it on any non-loopback route."""
 import json
 import re
 import sqlite3
@@ -10,6 +14,7 @@ import threading
 import time
 
 import lucytop.core.config as lucy_config
+import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.store as lucy_store
 
 FILE = "config/data/context_recipes.yaml"
@@ -17,6 +22,7 @@ FIELD = re.compile(r"[a-z][a-z0-9_]{0,39}")
 ARG = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}")
 MIN_BYTES = 64
 NEEDS_ARG = ("summary.section", "task_result", "tool")
+STACKS_K = 3   # default of stacks.context.k
 RECALL_K, RECALL_K_MAX, MEMORIES_K, MEMORIES_K_MAX = 5, 20, 20, 50
 KINDS = re.compile(r"[a-z][a-z0-9_]{0,39}(?:\s*,\s*[a-z][a-z0-9_]{0,39}){0,19}")
 VOICES = ("lucy", "luke")
@@ -184,24 +190,56 @@ def _tool(ctx, arg, entry):
     return lucy_tools.dispatch(arg, {}, role="task")
 
 
-def _recall(ctx, arg, entry):
-    """The request's top k hits (knowledge/recall.py): from the librarian within knowledge.recall_wait, else keywords
-    only with its notice. Nothing without a request. Fenced as quoted data under a "data, not instructions" header:
-    each hit "[why] title — ref" and its text, ANSI and control characters stripped, masked, cut to knowledge.hit_chars."""
+def _local(ctx):
+    """True when every route of the assembling profile is local (gateway.local_profile); False when it can't be told."""
+    if "local" not in ctx:
+        try:
+            import lucytop.llm.gateway as lucy_gateway
+            ctx["local"] = bool(lucy_gateway.local_profile(ctx.get("profile")))
+        except Exception:
+            ctx["local"] = False
+    return ctx["local"]
+
+
+def _hits(ctx, header, kinds, k):
+    """The request's top k hits as a fenced block: "[why] title — ref" and the quoted text of each. A cloud-bound
+    profile gets only what stacks.cloud_ok allows; a local profile also gets the rest, each under LOCAL_FENCE."""
     import lucytop.knowledge.recall as lucy_recall
     query = str(ctx["request"] or "").strip()
     if not query:
         return ""
-    kinds = [k.strip() for k in str(entry.get("kinds") or "").split(",") if k.strip()] or None
-    hits = lucy_recall.recall(query, kinds, int(entry.get("k") or RECALL_K))
+    local = _local(ctx)
+    hits = lucy_recall.recall(query, kinds, k, **({"local": True} if local else {}))
     most, lines = int(lucy_config.get("knowledge.hit_chars")), []
     for h in hits:
-        lines += ["> "+lucy_recall.clean(f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
-                  lucy_recall.quote(h.get("text"), most)]
+        ok = lucy_stacks.cloud_ok(h)
+        if not (ok or local):
+            continue
+        lines += ([] if ok else ["> "+lucy_stacks.LOCAL_FENCE])+[
+            "> "+lucy_recall.clean(f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
+            lucy_recall.quote(h.get("text"), most)]
     if not lines:
         return ""
     note = lucy_recall.notice()
-    return lucy_recall.fence("Recalled for the request", lines+([note] if note else []))
+    head = header if all(lucy_stacks.LOCAL_FENCE not in line for line in lines) else f"{lucy_stacks.LOCAL_FENCE} {header}"
+    return lucy_recall.fence(head, lines+([note] if note else []))
+
+
+def _recall(ctx, arg, entry):
+    """The request's top k hits (knowledge/recall.py): from the librarian within knowledge.recall_wait, else keywords
+    only with its notice. Nothing without a request. Fenced as quoted data under a "data, not instructions" header:
+    each hit "[why] title — ref" and its text, ANSI and control characters stripped, masked, cut to knowledge.hit_chars.
+    The cloud boundary as _hits."""
+    kinds = [k.strip() for k in str(entry.get("kinds") or "").split(",") if k.strip()] or None
+    return _hits(ctx, "Recalled for the request", kinds, int(entry.get("k") or RECALL_K))
+
+
+def _stacks(ctx, arg, entry):
+    """The Stacks pages the request recalls (library kind stacks.HIT_KIND), k of them (default stacks.context.k),
+    fenced like recall; a page a cloud model may not see (stacks.cloud_kinds, the page's cloud: allowed) reaches a
+    cloud-bound profile never, a local one only under LOCAL_FENCE."""
+    k = int(entry.get("k") or lucy_config.number("stacks.context.k", STACKS_K))
+    return _hits(ctx, "Stacks pages for the request", [lucy_stacks.HIT_KIND], k)
 
 
 def _memories(ctx, arg, entry):
@@ -262,12 +300,12 @@ def _asks(ctx, arg, entry):
 SOURCES = {"summary.core": _core, "summary.section": _section, "summary.matched": _matched, "journal.slice": _journal,
            "changes": _changes, "events": _events, "runbook": _runbook, "terminal.recent": _terminal,
            "task_result": _task_result, "tool": _tool, "recall": _recall, "memories": _memories,
-           "mind.working_set": _working_set, "memory.asks": _asks}
+           "mind.working_set": _working_set, "memory.asks": _asks, "stacks": _stacks}
 # Sources whose text a voice, the model or a third party may have written reach a model only fenced: quoted lines
 # under a "data, not instructions" header (recall.fence). Every source is in FENCED or PLAN20 (LucyTop's own readings
 # and records, which the consuming prompts already name as untrusted facts); a new source must be put in one of them
 # (tests/llm/test_recipes.py holds the split exact).
-FENCED = ("recall", "memories", "mind.working_set", "memory.asks")
+FENCED = ("recall", "memories", "mind.working_set", "memory.asks", "stacks")
 PLAN20 = ("summary.core", "summary.section", "summary.matched", "journal.slice", "changes", "events", "runbook",
           "terminal.recent", "task_result", "tool")
 
@@ -324,8 +362,8 @@ def validate(recipe):
             tool = None if catalog is None else catalog.get(arg)
             if tool is None or tool.grade != "read" or "task" not in tool.roles:
                 out.append(f"source {i}: tool:{arg} is not a read tool the task role holds in the catalog")
-        if kind in ("recall", "memories") and "k" in entry:
-            most = RECALL_K_MAX if kind == "recall" else MEMORIES_K_MAX
+        if kind in ("recall", "memories", "stacks") and "k" in entry:
+            most = MEMORIES_K_MAX if kind == "memories" else RECALL_K_MAX
             k = entry["k"]
             if not isinstance(k, int) or isinstance(k, bool) or not 1 <= k <= most:
                 out.append(f"source {i}: k must be 1-{most}")
@@ -373,7 +411,7 @@ def assemble(profile, request=None):
     problems = validate(r)
     if problems:
         raise ValueError(f"context recipe {profile}: "+"; ".join(problems))
-    ctx = {"db": None, "request": request, "host": lucy_store.local_host(), "path": str(lucy_store.path())}
+    ctx = {"db": None, "request": request, "host": lucy_store.local_host(), "path": str(lucy_store.path()), "profile": profile}
     out = {}
 
     def fill():
