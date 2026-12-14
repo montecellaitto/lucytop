@@ -1,29 +1,30 @@
- Home  LIVE                                                          Enter zoom  arrows move  / find  F1 help
-┏━ Compute ━━━━━━━━━━━━━━━━━━━━━ 4s ┓┌─ Network ──────────────────── 4s ┐┌─ Logs ──────────────────────── … ┐
-┃ CPU      ████░░░░░░░░░░░░░  23.0% ┃│ App firewall           Sampling… ││ 12:00 kernel wake                │
-┃ RAM est. ██████████░░░░░░░  61.0% ┃│ PF                     Sampling… ││ 12:01 docker started             │
-┃ GPU      █░░░░░░░░░░░░░░░░   8.0% ┃│ App rules              Sampling… ││ 12:01 sshd accepted              │
-┃ Top CPU              41.0% python ┃│ TCP owners                    14 ││                                  │
-┃ Load 1/5/15           1.2 1.0 0.9 ┃│ UDP sockets                    9 ││                                  │
-┃ Cores                          10 ┃│ Gateway                Sampling… ││                                  │
-┃ Swap used                 0.5 GiB ┃│ DNS                    Sampling… ││                                  │
-┃                                   ┃│ Block all              Sampling… ││                                  │
-┃                                   ┃│ Stealth                Sampling… ││                                  │
-┃                                   ┃│                                  ││                                  │
-┃                                   ┃│                                  ││                                  │
-┃                                   ┃│                                  ││                                  │
+ Home  LIVE                                                                                                  
+┏━ ▸ Compute & processes ━━━━━━━ 4s ┓┌─ ▸ Machine & versions ──────── … ┐┌─ ▸ Network & listeners ────── 4s ┐
+┃ CPU       ███░░░░░░░░░░░░   23.0% ┃│ hardware               Sampling… ││ Route     —                      │
+┃ Cores                          10 ┃│ power                  Sampling… ││ Gateway   …                      │
+┃ Load 1/5/15           1.2 1.0 0.9 ┃│ network                Sampling… ││ DNS       …                      │
+┃                                   ┃│                                  ││ Firewall  …   PF …               │
+┃ RAM est.  █████████░░░░░░   61.0% ┃│                                  ││ Sockets   0 TCP binds   9 UDP    │
+┃ Used / total                    — ┃│                                  ││ ── FIREWALL ──────────────────── │
+┃ +12 more                          ┃│                                  ││ +3 more                          │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────┘└──────────────────────────────────┘
-┌─ Docker ────────────────────── 4s ┐┌─ Connections ──────────────── 4s ┐┌─ Storage · Apps ───────────── 4s ┐
-│ Containers        4 up   1 exited ││ Wi-Fi                  Connected ││ Capacity             Unavailable │
-│ Alerts                          0 ││ Bluetooth            1 connected ││ Disk I/O               Sampling… │
-│ Context                         — ││ USB                            1 ││ Data SMART           Unavailable │
-│ db                        running ││                                  ││ Docker images                  — │
-│ web                       running ││                                  ││ App sizes              Sampling… │
-│                                   ││                                  ││ External mounts                — │
-│                                   ││                                  ││ Ghostty                    Front │
-│                                   ││                                  ││ Code                        Open │
-│                                   ││                                  ││                                  │
-│                                   ││                                  ││                                  │
-│                                   ││                                  ││                                  │
+┌─ ▸ Storage & mounts ────────── 4s ┐┌─ ▸ Running apps ───────────── 4s ┐┌─ ▸ Users & services ───────── 4s ┐
+│ Capacity              Unavailable ││ Front                            ││ Account                Sampling… │
+│ Disk I/O                Sampling… ││                                  ││ Logins                 Sampling… │
+│ Data SMART            Unavailable ││                                  ││ Processes                    412 │
+│ Docker images                   — ││                                  ││ Last nonzero         Unavailable │
+│ App sizes               Sampling… ││                                  ││ Daemons                Sampling… │
+│ External mounts                 — ││                                  ││ User jobs              Sampling… │
+│                                   ││                                  ││ +2 more                          │
+└───────────────────────────────────┘└──────────────────────────────────┘└──────────────────────────────────┘
+┌─ ▸ Docker ──────────────────── 4s ┐┌─ ▸ Connections ────────────── 4s ┐┌─ ▸ Logs ────────────────────── … ┐
+│ Docker …   Compose …              ││ Wi-Fi                  Connected ││ 12:00 kernel wake                │
+│ —   0/0 running                   ││ Bluetooth            1 connected ││ 12:01 docker started             │
+│ Engine …   Images —               ││ USB                            1 ││ 12:01 sshd accepted              │
+│ 0 alerts   0 paused               ││                                  ││                                  │
+│ 0 projects   0 port maps          ││                                  ││                                  │
+│ No containers in this context     ││                                  ││                                  │
 │                                   ││                                  ││                                  │
 └───────────────────────────────────┘└──────────────────────────────────┘└──────────────────────────────────┘
+
+ Enter Zoom   D Dashboard   M Monitor   I Inspect   H Tree   / Find   ? Ask Lucy   F1 Help

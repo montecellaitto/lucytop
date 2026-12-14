@@ -98,6 +98,11 @@ inspect("port:N") or inspect("pid:N"). One call. It asks for a fresh stored inde
 ### Open, zoom or show a tile
 dashboard_click("Home", "<tile title>") twice (select, then zoom), or move with arrows and dashboard_key("Home",
 "Enter"); then focus("Home"). Escape restores. F3/F7 zoom Connections/Logs directly.
+A tile's zoom, D (the classic dashboard), M (the Monitor), I (the Inspector on the selected tile) and H (the process
+tree) run in the Home pane as modal views: while one is open `@lucy_modal` is set on the pane and dashboard_key /
+dashboard_click refuse every key and click on Home (read_pane cannot show those views); the owner leaves them with Esc
+or q. Stopping a process is the owner's: F3 → a row with a PID → t / k, or I → a process → t (SIGTERM) / K (SIGKILL),
+each behind ⚠ y/n.
 
 ### Docker: failed or exited containers
 read_pane("docker", 40), or snapshot("docker", match="Exited").
@@ -332,7 +337,9 @@ with no client attached: tmux 3.6a then segfaults on the next `new-window` (Cont
 (exported, they leak into every pane and curses draws garbled), then `--resize-main`. Drive panes only with `tmux -L <name> send-keys`.
 The test label's collector service carries the copy's `LUCYTOP_SOCKET` (the status marks never fall back to
 `lucytop-main` from a test label or a scratch HOME). After `Esc`, wait about 0.6 s before the next key: a key within the
-escape delay is read as part of an escape sequence. Known gap
+escape delay is read as part of an escape sequence. Clicks: `send-keys -H` with the SGR bytes (`ESC [ < 0 ; x ; y M`
+then `m`, 1-based pane cells; button 64/65 = wheel) reaches a view only once it has asked for mouse reports
+(`#{mouse_any_flag}#{mouse_sgr_flag}` = `11`); with a real client, write the same bytes into the client's pty. Known gap
 (Dec 13): with no `~/.zshrc` aliases, a one-word command such as `ls` reaches Lazy as "'ls' is not a command" (`terminal.zsh`
 takes the first letter of a one-word line); use `ls -la` or Alt-Enter. The code is in `src/lucytop/`; panes still start through the root
 `lucytop.py` (the old root `lucy_panes.py`/`lucy_mcp.py`/`lazy_*.py` shims were removed in plan 20).

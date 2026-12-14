@@ -295,3 +295,33 @@ def patch_command_error():
     stack.enter_context(patch.object(m,"command",fake))
     stack.enter_context(patch.object(m,"app_inventory",lambda:[]))
     return stack
+
+
+def test_t_and_K_signal_the_selected_process_behind_a_marked_confirm(monkeypatch):
+    """B12: in the Inspector, t (SIGTERM) and K (SIGKILL) on a process ask ⚠ y/n first, mark @lucy_confirm on the pane
+    while asking (MCP refuses a voice's keys then), and act only on y, through signal_process (its live re-check and
+    journal entry). Both verbs are destructive and refused to voices."""
+    from unittest.mock import Mock
+    import lucytop.core.keys as keys
+    import lucytop.ui.explorer as ex
+    assert {"terminate", "kill"} <= keys.DESTRUCTIVE and {"terminate", "kill"} <= keys.VOICE_REFUSED
+    assert keys.lookup("home", "t") == "terminate" and keys.lookup("home", "K") == "kill"
+    idx = ex.Index()
+    idx.processes("42 1 me S 0.1 0.2 01:00 /bin/sleep\n")
+    monkeypatch.setattr(ex, "build", lambda fresh=False: idx)
+    monkeypatch.setenv("TMUX_PANE", "%7")
+    marks, sent, drawn = [], [], []
+    monkeypatch.setattr(ex.m, "optional", lambda *a, **k: marks.append(a) or "")
+    monkeypatch.setattr(ex, "signal_process", lambda pid, comm, sig: sent.append((pid, comm, sig)) or f"Sent {sig} to {pid}")
+    screen = Mock()
+    screen.getmaxyx.return_value = (30, 100)
+    screen.addnstr.side_effect = lambda y, x, text, *a: drawn.append(text)
+    keys_in = iter(["t", "n", "t", "y", "K", "Y", "\x1b"])
+    ex.explore(screen, lambda _: next(keys_in), "pid:42")
+    assert sent == [("42", "sleep", "SIGTERM"), ("42", "sleep", "SIGKILL")]
+    asked = [t for t in drawn if t.startswith("⚠ ")]
+    assert asked and "Stop sleep (PID 42) with SIGTERM? y/n" in asked[0]
+    sets = [a for a in marks if "@lucy_confirm" in a and "-u" not in a]
+    assert len(sets) == 3 and all(a[a.index("-t")+1] == "%7" for a in sets)
+    assert sum(1 for a in marks if "-u" in a and "@lucy_confirm" in a) == 3   # cleared after each answer
+    assert any("cancelled" in t for t in drawn) and any("Sent SIGTERM to 42" in t for t in drawn)
