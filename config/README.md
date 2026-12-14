@@ -160,3 +160,16 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
   names it and its effect (`question`, `effects`): `panes` maps each restart target (`ui/control.restart_target`) to a
   pane's session option (respawned with its own command) or `collector` (the login service's kickstart, else its
   hidden window). Saving such a setting says "g restarts <target> to apply it".
+
+
+## Text and palette (plan 44 T8)
+
+- `ui.palette.*`: the colour of each role as `"#truecolor 256-index 8-colour-name [bold] [dim]"`: `lucy`, `luke`,
+  `lazy`, `system` (the librarian, the collector, tasks), `you`, `idea`, `confirmed`, `waiting` (waiting on you,
+  offline), `error`, `dim` (time, ids, paths), `text` and `ground` (a background). `core/text.py` `tone(role)` gives the
+  curses attribute: truecolor where curses has direct colour, else the 256-colour index, else the 8-colour name, else
+  no colour (NO_COLOR or a plain terminal). `bold` applies in every mode, `dim` only in 8 colours or none. Colour is
+  never the only signal: views keep their glyphs (`?` for an idea, `✓` confirmed, a reversed chip for waiting) and
+  the voice names. Read once per process.
+- `ui.text.*`: wording of the text helpers: `more` ends a list item capped by `flow(limit=)`; `repeat` and
+  `repeat_bare` fold repeats (`repeat_note`: `$n` times, first at `$since`).

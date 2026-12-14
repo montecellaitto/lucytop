@@ -165,11 +165,26 @@
   "clean"
  ],
  "lucy_layout.py": [
+  "PALETTE_PAIRS",
+  "cells",
   "chip_spans",
   "columns",
   "draw_chips",
+  "elide",
   "fit",
+  "fit_hints",
+  "flow",
+  "fold_repeats",
+  "key_bar",
   "pair_lines",
+  "palette_depth",
+  "palette_roles",
+  "repeat_note",
+  "same_units",
+  "size_bytes",
+  "size_text",
+  "tone",
+  "tones",
   "wrap"
  ],
  "lucy_measure.py": [

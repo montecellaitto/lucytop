@@ -208,6 +208,20 @@ ui:
     none: "$target restarts on its next start; nothing to restart here"
   help_note: "⚠ marks a key that asks before it acts: its question names what it will do, and only y goes ahead"   # F1's last line (ui/help.py); worded unlike a pending question (no "y/n", no "?"), which a reader or a tool took for a live ⚠ (owner beta B21)
   focus: {border: "fg=colour245", active_border: "fg=colour81,bold", active_title: "reverse,bold"}   # pane borders in every window (owner beta B28): tmux styles for the other panes' border, the focused pane's border and its title (shown reversed so the pane your keys go to is plain to see); applied when LucyTop starts or reattaches
+  palette:                    # plan 44 T8 (core/text.py tones/tone): a role's colour as "#truecolor 256-index 8-colour-name [bold] [dim]": truecolor where curses has direct colour, else the 256 index, else the 8-colour name, else no colour (NO_COLOR, a plain terminal); bold applies in every mode, dim only in 8 colours or none. Colour is never the only signal: views keep their glyphs and names
+    lucy: "#ff7a59 209 red"
+    luke: "#7cc4ff 117 cyan"
+    lazy: "#e7c26b 179 yellow"
+    system: "#8a7d74 244 white dim"   # the librarian, the collector, tasks
+    you: "#ffffff 231 white bold"
+    idea: "#d6a8ff 183 magenta"       # unconfirmed (with "?")
+    confirmed: "#9bd48a 150 green"    # with "✓"
+    waiting: "#ffb15c 215 yellow"     # waiting on you, offline
+    error: "#ff6b6b 203 red"          # the first time only; repeats are dim
+    dim: "#9c8b7e 138 white dim"      # time, ids, paths
+    text: "#f1e6da 255 white"
+    ground: "#1b1512 233 black"       # a background: tone("ground") sets the background, not the text
+  text: {more: "… more (Enter)", repeat: "× $n since $since", repeat_bare: "× $n"}   # plan 44 T8 (core/text.py): flow(limit=) ends a capped list item with more; repeat_note folds repeats ($n times, first at $since; repeat_bare without a time)
   internal_windows: "collector*"   # tmux windows LucyTop keeps for itself (the hidden collector windows), an fnmatch pattern: a session that lands on one (the wheel over the status bar, a stray key, a respawn) goes back to Home at once (owner beta B20); repo only
   busy: {notice_ms: 300, slow_ms: 8000, poll_ms: 25}   # the busy mark a view shows while it waits on background work (ui/busy.py; the Connections view, F3): nothing below notice_ms, then a spinner, what it waits for and the elapsed time ("◐ reading connections… 0.4 s"); past slow_ms it says it is slow and that Esc leaves; poll_ms: how often a view that opened with no reading yet checks for the store's answer (then its usual 200 ms tick)
   mind_chat:                  # the chat form of the Thoughts and Bus panes and --thoughts (beta round 1, B18): who said it, a short time, a plain sentence; t in a pane (or --raw) shows the raw form
