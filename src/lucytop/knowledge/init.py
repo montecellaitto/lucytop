@@ -50,7 +50,7 @@ TOOL = "init_step"
 TOPIC = "init.run"
 CURSOR, DONE, CONSENT = "init.cursor", "init.done", "init.consent"
 TARGETS = ("index", "job", "recipe")
-DOORS = {"cli": "user", "lucy": "lucy-claude", "chain": "chain", "first-start": "librarian", "control": "control"}
+DOORS = {"cli": "user", "lucy": "lucy-claude", "luke": "lucy-claude", "chain": "chain", "first-start": "librarian", "control": "control"}
 MAX_TEXT = 64_000   # bytes of one recipe file
 
 
