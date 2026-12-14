@@ -343,6 +343,75 @@ def format_value(value):
     return f"{value:.1f}%" if isinstance(value,float) else str(value)
 
 
+# The original (stage 1) card, outside overview(): the Home grid's tiles draw it (B11). Colours by panel, in PANELS
+# order, as overview() pairs them (green, cyan, yellow, magenta, cyan, white, cyan); style names are ui/control.palette's.
+SERIAL_HIDDEN = "Hidden (S to show)"   # the serial number until S reveals it (overview()'s zoom; the Home tiles always)
+CARD_COLOURS = ("green","cyan","yellow","magenta","cyan","white","cyan")
+
+
+def card_lines(samples, name, inner, capacity, verbose=False):
+    """[(key, text)] of panel name's grid card, inner columns wide: the rows overview() draws in its grid (not zoomed),
+    unchanged (resource_grid, the docker, network and apps displays, glance + compact_line, wrapped rows)."""
+    rows = panel_rows(samples,name)
+    lines = []
+    if name=="apps":
+        lines = list(lucy_apps.display(samples.values.get(m.applications),inner)[0])
+    elif name=="docker":
+        lines = list(lucy_docker.display(samples.rows(*PANELS[name][1]),inner,False,None,None,verbose,False))
+    elif name=="resources":
+        leaders = [(k,v) for k,v in samples.rows(m.workloads) if k in ("Top CPU","Top RAM")]
+        lines = resource_grid(samples.rows(m.cpu,m.memory,m.gpu)+leaders,inner,capacity,verbose)
+    else:
+        readings = [(k,SERIAL_HIDDEN if k=="Serial" else v) for k,v in (rows if verbose else glance(name,rows))]   # as the zoom's S
+        if name=="info" and not verbose:
+            readings.sort(key=lambda pair:0 if pair[0] in ("Model","Chip","RAM","macOS","Battery") or pair[0].endswith((" IPv4"," MAC")) else 1)
+        if name=="network" and not verbose:
+            lines = list(lucy_network.dashboard(tuple(samples.rows(*PANELS[name][1])),inner))
+        elif verbose or name in ("info","storage"):
+            lines = wrapped_rows(readings,inner)
+        else:
+            for k,v in readings:
+                if name=="resources" and v=="":
+                    lines.append((k,v))
+                    continue
+                item = compact_line(k,v,inner)
+                if "…" in item[0] or ("…" in item[1] and "…" not in str(v)):
+                    lines.extend(wrapped_rows([(k,v)],inner))
+                else:
+                    lines.append(item)
+    return lines
+
+
+def card_row(name, key, text, j, inner):
+    """One card line as [(piece, style)] exactly inner wide, styled as overview()'s grid draws it (no link marks: a
+    tile's rows are not clickable on their own, the tile is)."""
+    colour = "p_"+CARD_COLOURS[list(PANELS).index(name)] if name in PANELS else "norm"
+    text = str(text)
+    if name=="resources" and str(key).startswith("@"):
+        style = {"@CPU":"p_green_b","@RAM":"p_cyan_b","@GPU":"p_magenta_b"}.get(key,"bold" if key!="@data" else "norm")
+        return [(fit(text,inner).ljust(inner),style)]
+    if name=="apps":
+        key = fit(str(key),inner) if key else ""
+        left = fit(text,max(0,inner-len(key)-(1 if key else 0)))
+        return [(left.ljust(inner-len(key)),"norm")]+([(key,"front" if key=="Front" else "norm")] if key else [])
+    if name=="network":
+        heading = str(key).startswith("── ")
+        style = colour+"_b" if heading or key=="primary" else "uline" if key=="header" else "norm"
+        return [(fit(key if heading else text,inner).ljust(inner),style)]
+    if name=="docker":
+        if str(key).startswith("── "):
+            return [(fit(key,inner).ljust(inner),colour+"_b")]
+        style = colour+"_bu" if key=="header" else "warn_text" if key=="alert" else "norm"
+        return [(fit(text,inner).ljust(inner),style)]
+    warning = issue_status(text) or (key in ("Alerts","Last nonzero") and text.isdigit() and text!="0")
+    bar = "█" in text or "░" in text
+    style = "front" if text=="Front" else "warn" if warning else "dim" if "Sampling" in text else \
+        (colour+"_b" if bar else "bold" if j==0 else "norm")
+    text = fit(text,inner)
+    label = fit(str(key),max(0,inner-len(text)))
+    return [(label.ljust(inner-len(text)),"norm"),(text,style)]
+
+
 # Visual order: left column first, then the center grid in reading order.
 ORDER = tuple(UI["order"])
 RAIL = tuple(UI["rail"])
@@ -537,6 +606,7 @@ def overview(screen,args,read_key,open_view=None):
     samples = cls(jobs, reader="rail" if rail else "home") if cls is not m.Samples else m.Samples(jobs)
     focus = list(PANELS).index(args.panel) if args.panel else visible[0]
     zoom = bool(args.panel)
+    modal = bool(getattr(args,"modal",False))
     offsets = [0]*7
     # Scroll positions kept separately for the grid and the zoomed panel.
     kept = {False:[0]*7, True:[0]*7}
@@ -546,7 +616,7 @@ def overview(screen,args,read_key,open_view=None):
     verbose = getattr(args,"verbose",False)
     reveal = paused = help_open = confirming = False
     notice = ""
-    pinned=None
+    pinned=getattr(args,"pinned",None)   # a program pinned from Home's Inspector (I, F)
     app_cursor=None
     show_exited=False
     container_id=top_task=top_sample=None
@@ -560,6 +630,8 @@ def overview(screen,args,read_key,open_view=None):
     try:
         os.write(1,b"\x1b[?1000h\x1b[?1006h")
         while True:
+            if modal and not zoom:   # a Home tile's zoom (args.modal): leaving the zoom returns to the Home grid
+                break
             if not paused:
                 samples.tick()
             screen.erase()

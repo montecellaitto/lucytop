@@ -49,49 +49,66 @@ def make(values=None, specs=None):
     return h
 
 
-def test_grid_2x3_from_config():
-    names = [t["name"] for t in home.tiles()]
-    assert names == ["compute", "network", "logs", "docker", "connections", "storage"]
+def test_grid_one_tile_per_panel_3x3_from_config():
+    """B12: every original panel has its own tile (none shared, none missing), plus Connections and Logs, 3x3."""
+    specs = home.tiles()
+    names = [t["name"] for t in specs]
+    assert names == ["compute", "machine", "network", "storage", "apps", "users", "docker", "connections", "logs"]
     assert "mind" not in names   # the Mind window opens from Control's Knowledge section, never a Home tile
+    panels = [p for t in specs for p in t["panels"]]
+    assert sorted(panels) == sorted(overview.PANELS) and all(len(t["panels"]) <= 1 for t in specs)
+    titles = {t["panels"][0]: t["title"] for t in specs if t["panels"]}
+    assert titles["info"] == "Machine & versions" and titles["access"] == "Users & services" and titles["apps"] == "Running apps"
     h = make()
     lines = home.text(h, 40, 160)
     tops = [i for i, line in enumerate(lines) if line.lstrip().startswith(("┌", "┏"))]
-    assert len(tops) == 2 and all(lines[i].count("┌")+lines[i].count("┏") == 3 for i in tops)   # two rows of three
+    assert len(tops) == 3 and all(lines[i].count("┌")+lines[i].count("┏") == 3 for i in tops)   # three rows of three
     assert h.layout_cols == 3
-    row = lines[tops[0]]
-    for title in ("Compute", "Network", "Logs"):
-        assert title in row
-    assert all(t in lines[tops[-1]] for t in ("Docker", "Connections", "Storage · Apps"))
+    for title in ("Compute & processes", "Machine & versions", "Network & listeners"):
+        assert "▸ "+title in lines[tops[0]]
+    assert all(t in lines[tops[-1]] for t in ("Docker", "Connections", "Logs"))
     custom = [{"name": "a", "title": "A", "panels": ["docker"], "source": None, "first": []},
               {"name": "b", "title": "B", "panels": ["storage"], "source": None, "first": []}]
     h2 = make(specs=custom)
     home.text(h2, 40, 160)
-    assert h2.layout_cols == 1   # two tiles: one column, two rows; the shape follows the configured tiles
+    assert h2.layout_cols == 2   # two tiles: side by side; the shape follows the configured tiles
 
 
-def test_tiles_reuse_panel_rows():
+def test_tiles_draw_the_original_cards():
+    """B11: a panel tile's body is the original grid card (overview.card_lines → card_row), unchanged rows cut at the
+    bottom with "+N more"; never glance's summary rewritten into sentences."""
     h = make()
-    with patch.object(overview, "panel_rows", wraps=overview.panel_rows) as rows:
-        lines = home.tile_lines("compute", h.samples, 30, 4)
-        home.tile_lines("storage", h.samples, 30, 4)
-    asked = [c.args[1] for c in rows.call_args_list]
-    assert asked == ["resources", "storage", "apps"]
-    assert lines[0].startswith("CPU") and "23.0%" in lines[0]   # config `first` puts CPU, RAM, GPU first
+    with patch.object(overview, "card_lines", wraps=overview.card_lines) as cards:
+        rows = home.tile_rows("compute", h.samples, 36, 5)
+        home.tile_rows("machine", h.samples, 36, 4)
+    assert [c.args[1] for c in cards.call_args_list] == ["resources", "info"]
+    texts = ["".join(p for p, _ in r) for r in rows]
+    want = overview.card_lines(h.samples, "resources", 36, 5)
+    assert all(len(t) == 36 for t in texts) and texts[0].startswith("CPU") and "23.0%" in texts[0]
+    assert texts[:4] == ["".join(p for p, _ in overview.card_row("resources", k, t, j, 36)) for j, (k, t) in enumerate(want[:4])]
+    assert texts[4].startswith(f"+{len(want)-4} more")
+    assert rows[0][0][1] == "p_green_b"   # the CPU meter in the Compute card's colour, as overview() draws it
+    assert home.tile_lines("compute", h.samples, 36, 5) == [t.rstrip() for t in texts]   # read_pane's text: the same card
 
 
-def test_enter_zooms_esc_returns():
+def test_enter_zooms_into_the_original_overview_and_returns():
+    """B12: Enter zooms a panel tile into the original overview on its panel (args.modal: leaving the zoom returns);
+    Logs and Connections zoom into their unchanged views; all run by the view loop."""
     h = make()
     h.key("\t")
-    assert h.focus == "network"
+    assert h.focus == "machine"
     h.key("\n")
-    assert h.zoomed == "network" and h.modal is None
-    zoomed = home.text(h, 30, 110)
-    assert "▾ Network" in zoomed[0] and not any("┌" in line for line in zoomed)
-    h.key("\x1b")
+    assert h.zoomed == "machine" and h.modal.panel == "info"
+    seen = []
+    with patch.object(overview, "overview", lambda screen, args, read_key, open_view: seen.append(args)):
+        h.modal("screen", "read")
+    assert seen[0].panel == "info" and seen[0].modal and not seen[0].main_pane and not seen[0].dashboard_pane
+    h.modal_done()
     assert h.zoomed is None and any("┌" in line or "┏" in line for line in home.text(h, 30, 110))
-    h.zoom("connections")   # Logs and Connections zoom into their unchanged views, run by the view loop
+    h.zoom("connections")
     import lucytop.jobs.connections as lc
-    assert h.modal is lc.view
+    assert h.modal.func is lc.view   # with the grid's stored reading, painted at once (B6)
+    assert h.modal.keywords["initial"] == (h.samples.values.get(lc.connections), getattr(h.samples, "collected", {}).get(lc.connections))
     h.modal = None
     h.zoom("logs")
     from lucytop.ui import system_log
@@ -100,6 +117,44 @@ def test_enter_zooms_esc_returns():
     with patch.object(system_log, "view", lambda *a, **k: called.append((a, k))):
         home.logs_zoom("screen", "read")
     assert called == [(("screen", "read", None, True), {"publish": False})]
+
+
+@pytest.mark.parametrize("tile,panel", [("compute", "resources"), ("machine", "info"), ("network", "network"), ("storage", "storage"),
+                                        ("apps", "apps"), ("users", "access"), ("docker", "docker")])
+def test_each_tile_zooms_its_panel_and_its_keys_reach_the_detail_views(tile, panel):
+    """B12: each tile zooms the overview on its own panel; inside it the stage-1 keys reach the same detail views
+    through cli.open_view (M monitor: ports/processes/services, D report, L logs, N connections), and C (a second
+    Claude in the Home pane) is refused."""
+    import lucytop.cli as cli
+    h = make()
+    h.zoom(tile)
+    got, opened = [], []
+    def fake_overview(screen, args, read_key, open_view):
+        got.append(args.panel)
+        for key in ("M", "D", "L", "connections", "C"):
+            opened.append((key, open_view(screen, args, key)))
+    with patch.object(overview, "overview", fake_overview), \
+            patch.object(cli, "open_view", lambda screen, args, key: f"opened {key}"):
+        h.modal("screen", "read")
+    assert got == [panel]
+    assert opened[:4] == [("M", "opened M"), ("D", "opened D"), ("L", "opened L"), ("connections", "opened connections")]
+    assert opened[4] == ("C", "F4 shows Lucy in the AI column")
+
+
+def test_overview_modal_returns_when_its_zoom_ends():
+    """args.modal: Esc (or q, or a click on the zoomed title) in the original overview returns to Home's grid
+    instead of showing the old seven-panel page."""
+    import argparse
+    from tests.ui.helpers import Screen
+    args = argparse.Namespace(panel="network", main_pane=False, rail=False, verbose=False, dashboard_pane=False, modal=True)
+    keys_in = iter(["\x1b"])
+    class Samples(FakeSamples):
+        pool = type("P", (), {"shutdown": lambda *a, **k: None})()
+        due = {}
+    with patch.object(curses, "has_colors", lambda: False), patch.object(curses, "curs_set", create=True), \
+            patch.object(overview, "samples_class", lambda v: lambda jobs, reader=None: Samples(readings())), \
+            patch.object(overview, "mark_busy", lambda *a, **k: None), patch.object(os, "write", lambda fd, b: len(b)):
+        overview.overview(Screen(), args, lambda s: next(keys_in))   # returns; a StopIteration would mean it kept going
 
 
 def test_enter_zooms_esc_returns_in_view_loop():
@@ -118,7 +173,7 @@ def test_fkeys_leave_a_modal_zoom_and_f7_works_after_connections():
     ran, keypad = [], []
 
     def modal(name):
-        def run(screen, read_key):   # a modal view: keypad off (as Connections), keys until its own Esc
+        def run(screen, read_key, **kw):   # a modal view: keypad off (as Connections), keys until its own Esc
             ran.append(name)
             screen.keypad(False)
             while True:
@@ -332,9 +387,9 @@ def test_click_selects_tile_double_click_zooms():
     h.clock = lambda: now[0]
     home.text(h, 30, 110)                  # lays the tiles out (the click map comes from the last draw)
     second = h.names[1]
-    x0, y0 = next((x, y) for name, y, x, _, _ in h.hits if name == second)
+    x0, y0 = next((x, y) for name, y, x, _, _, _ in h.hits if name == second)
     h.key(click(x0+2, y0+1))
-    assert h.focus == second and h.zoomed is None
+    assert h.focus == second and h.zoomed is None and h.modal is None
     now[0] += 5                            # long after: another single click, still no zoom
     h.key(click(x0+2, y0+1))
     assert h.zoomed is None
@@ -369,3 +424,183 @@ def test_narrow_tiles_one_line_then_a_list_that_keeps_focus():
     h.key(click(4, 2))
     assert h.focus == h.names[1]
     assert y >= 1
+
+
+class Raw:
+    """A keypad-off screen that hands read_key raw characters."""
+    def __init__(self, text): self.chars = list(text)
+    def get_wch(self):
+        if not self.chars:
+            raise curses.error()
+        return self.chars.pop(0)
+    def timeout(self, ms): pass
+
+
+def test_read_key_decodes_sgr_clicks():
+    """B7: tmux's SGR mouse reports decode to ("mouse", button, x, y), 0-based; a release (m) is no key; modifier bits
+    are dropped; the wheel keeps its button (64/65), which the grid ignores."""
+    import lucytop.cli as cli
+    assert cli.read_key(Raw("\x1b[<0;12;5M")) == ("mouse", 0, 11, 4)
+    assert cli.read_key(Raw("\x1b[<0;12;5m")) is None
+    assert cli.read_key(Raw("\x1b[<16;3;2M")) == ("mouse", 0, 2, 1)    # ctrl-click: still a left click
+    assert cli.read_key(Raw("\x1b[<64;3;2M")) == ("mouse", 64, 2, 1)
+    h = make()
+    home.text(h, 40, 160)
+    h.key(("mouse", 64, 50, 3))
+    assert h.focus == "compute" and h.zoomed is None
+
+
+def test_views_ask_tmux_for_the_mouse_and_again_after_a_modal(monkeypatch):
+    """B7 root cause: the Home and console views never asked the terminal for mouse reports, so tmux (mouse on) kept
+    every click for itself (select-pane) and the views never saw one. Both now send MOUSE_ON when stdout is a
+    terminal, Home again after every modal view (Connections and the overview turn it off on their way out), and
+    MOUSE_OFF when they end."""
+    import sys
+    import lucytop.ui.console as console
+    import lucytop.ui.control as control
+    sent = []
+    monkeypatch.setattr(control, "mouse_mode", lambda on: sent.append(on))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    h = make()
+    h.zoom = lambda name, z=h.zoom: (z(name), setattr(h, "modal", lambda s, r: sent.append("modal")))
+    drive_view(h, ["\n", None], view=lambda s, r: home.view(s, r, h))
+    assert sent == [True, "modal", True, False]
+    sent.clear()
+    con = console.Console(pool=None, tmux=lambda *a: "", sections=[], pane=None)
+    drive_view(con, [None], view=lambda s, r: console.view(s, r, con))
+    assert sent == [True, False]
+    sent.clear()
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: False, raising=False)
+    drive_view(make(), [None], view=lambda s, r: home.view(s, r, make()))
+    assert sent == []   # not a terminal (a test, a pipe): nothing written
+
+
+def test_click_on_a_title_zooms_a_click_in_a_body_selects():
+    """B7/B3: what looks clickable is: a tile's ▸ title (its top border row) zooms at once; a click in its body selects
+    it (a double click zooms); in the one-line list the title column zooms and the rest selects; off every tile
+    nothing happens."""
+    h = make()
+    home.text(h, 40, 160)
+    name, top, left, th, tw, _ = next(hit for hit in h.hits if hit[0] == "users")
+    assert h.hit(("mouse", 0, left+5, top)) == ("users", True)
+    assert h.hit(("mouse", 0, left+5, top+2)) == ("users", False)
+    assert h.hit(("mouse", 0, 3, 0)) == (None, False)            # the header line
+    h.key(("mouse", 0, left+5, top+2))
+    assert h.focus == "users" and h.zoomed is None
+    h.key(("mouse", 0, left+5, top))
+    assert h.zoomed == "users" and h.modal.panel == "access"
+    h.modal_done()
+    lines = home.text(h, 8, 60)                                    # one line per tile
+    y = next(i for i, line in enumerate(lines) if "Users & serv" in line)
+    assert lines[y].startswith("▸ ")
+    h.focus = "compute"
+    h.key(("mouse", 0, 40, y))
+    assert h.focus == "users" and h.zoomed is None
+    h.key(("mouse", 0, 2, y))
+    assert h.zoomed == "users"
+
+
+def test_click_map_covers_every_drawn_region_and_each_action_has_a_handler():
+    """B14: click_map() is the truth: every tile title zooms, every tile body row selects, every footer button presses
+    its key; each action names a handler Home has (select/zoom a tile it lists, a key its table binds); nothing
+    else on screen is in the map."""
+    import lucytop.core.keys as keys
+    h = make()
+    lines = home.text(h, 40, 160)
+    regions = h.click_map()
+    names = set(h.names)
+    bound = {**keys.table()["common"], **keys.table()["home"], keys.fkey("help"): "help"}
+    for row, c0, c1, action in regions:
+        kind, _, arg = action.partition(":")
+        assert kind in ("select", "zoom", "key") and c0 < c1 and 0 <= row < 40, action
+        assert (arg in names) if kind != "key" else (arg in bound), action
+    for name in names:   # every tile has its title and its body on the map
+        assert any(a == "zoom:"+name for *_, a in regions) and any(a == "select:"+name for *_, a in regions)
+    foot = [(c0, c1, a) for row, c0, c1, a in regions if row == 39]
+    assert [a for *_, a in foot] == ["key:Enter", "key:D", "key:M", "key:I", "key:H", "key:/", "key:?", "key:F1"]
+    for c0, c1, a in foot:   # each button is drawn where its region is
+        assert lines[39][c0:c1].strip().startswith(a[4:])
+    assert all(row != 0 for row, *_ in regions)   # the header is not clickable and is not drawn as a button
+
+
+def test_footer_buttons_press_their_keys():
+    """A click on a footer button does what its key does: D the classic dashboard, M the Monitor, I the Inspector on
+    the selected tile, H the tree, F1 help."""
+    h = make()
+    home.text(h, 40, 160)
+    spot = {a[4:]: (c0, row) for row, c0, c1, a in h.click_map() if a.startswith("key:")}
+    h.key(("mouse", 0, *spot["D"]))
+    assert h.modal.label == "the classic dashboard"
+    h.modal = None
+    h.key(("mouse", 0, *spot["M"]))
+    assert h.modal is home.monitor_view
+    h.modal = None
+    h.key(("mouse", 0, *spot["I"]))
+    assert h.modal.label == "the Inspector"
+    h.modal = None
+    h.key(("mouse", 0, *spot["F1"]))
+    assert h.help
+
+
+@pytest.mark.parametrize("tile,query", [("compute", "pid:"), ("machine", "app:"), ("network", "port:"), ("users", "service:"),
+                                        ("storage", "dep:"), ("apps", "app:"), ("docker", "port:"), ("connections", "connection:")])
+def test_d_m_i_h_reach_the_stage1_views(tile, query):
+    """B12: D runs the unchanged overview (all panels, standalone, never main-pane), M the Monitor through
+    cli.open_view("M"), I the Inspector with the stage-1 query for the selected tile (pin allowed), H the tree; C
+    and B are refused inside them; an Inspector pin opens the classic dashboard pinned."""
+    import lucytop.cli as cli
+    import lucytop.ui.explorer as ex
+    h = make()
+    h.focus = tile
+    seen = []
+    with patch.object(overview, "overview", lambda screen, args, read_key, open_view: seen.append(("ov", args.panel, getattr(args, "pinned", None), open_view(screen, args, "C"), open_view(screen, args, "B")))), \
+            patch.object(cli, "open_view", lambda screen, args, key: seen.append(("open", key))), \
+            patch.object(ex, "explore", lambda screen, read_key, q, typing=False, allow_pin=False, **k: (seen.append(("ex", q, allow_pin)), ("pin", "/Applications/X.app"))[1]):
+        h.key("D"); h.modal("s", "r")
+        h.key("M"); h.modal("s", "r")
+        h.key("I"); h.modal("s", "r"); h.modal("s", "r")   # the pin: the classic dashboard, pinned
+        h.key("H"); h.modal = h.modal and h.modal("s", "r") and None
+    assert seen[0] == ("ov", None, None, "F4 shows Lucy in the AI column", "F5 goes to Lazy")
+    assert seen[1] == ("open", "M")
+    assert seen[2] == ("ex", query, True) and seen[3][:3] == ("ov", None, "/Applications/X.app")
+    assert seen[4] == ("ex", "tree:", True)
+
+
+def test_wheel_scrolls_the_tile_under_the_pointer():
+    """The wheel over a tile with "+N more" scrolls its card by ui.mouse.wheel_lines; it stops at the last rows and at
+    the top; elsewhere it does nothing."""
+    h = make()
+    lines = home.text(h, 30, 110)
+    name, top, left, th, tw, _ = next(hit for hit in h.hits if hit[0] == "compute")
+    first = lines[top+1]
+    h.key(("mouse", 65, left+3, top+2))
+    assert h.scroll["compute"] == 3 and home.text(h, 30, 110)[top+1] != first
+    for _ in range(20):
+        h.key(("mouse", 65, left+3, top+2))
+        home.text(h, 30, 110)
+    last = home.text(h, 30, 110)[top+th-2][left:left+tw]
+    assert "more" not in last   # the end of the card is in view, not cut
+    for _ in range(20):
+        h.key(("mouse", 64, left+3, top+2))
+    assert h.scroll["compute"] == 0 and home.text(h, 30, 110)[top+1] == first
+    h.key(("mouse", 65, 1, 0))   # the header: nothing
+    assert h.focus == "compute" and h.zoomed is None
+
+
+def test_machine_tile_and_zoom_mask_the_serial():
+    h = make({**readings(), m.hardware: [("Model", "Mac"), ("Serial", "C02SECRET1"), ("Chip", "M4")]})
+    text = "\n".join(home.text(h, 40, 160)) + "\n".join(t for t, _ in home.zoom_lines("machine", h.samples, 100))
+    assert "C02SECRET1" not in text and "Hidden (S to show)" in text
+
+
+def test_view_marks_the_pane_while_a_modal_runs(monkeypatch):
+    """B12: @lucy_modal names the modal view while it runs in the Home pane (MCP then refuses a voice's keys and
+    clicks on Home: it can't see the view) and is cleared when the grid is back."""
+    import lucytop.ui.control as control
+    calls = []
+    monkeypatch.setenv("TMUX_PANE", "%9")
+    monkeypatch.setattr(control, "tmux_call", lambda *a, timeout=0: calls.append(a))
+    h = make()
+    drive_view(h, ["D", None], view=lambda s, r: home.view(s, r, h))
+    assert ("set-option", "-p", "-t", "%9", "@lucy_modal", "the classic dashboard") in calls
+    assert calls[-1] == ("set-option", "-p", "-t", "%9", "-u", "@lucy_modal")

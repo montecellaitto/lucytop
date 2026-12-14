@@ -1,5 +1,6 @@
 import re
 import unittest
+import pytest
 from unittest.mock import patch
 import lucytop.jobs.connections as lc
 
@@ -439,6 +440,55 @@ class StoreBackedTests(unittest.TestCase):
             screen=self.drive(lambda scr:any("en0" in t for t in scr.text))
         self.assertTrue(any("en0" in t for t in screen.text))
         self.assertFalse(any("Collection" in t and "Error" in t for t in screen.text))
+
+    def _open_blocked(self,initial):
+        """Open the view while the store read and the collector never answer (B6): returns (seconds to the first
+        paint, its text). The open must paint at once from what it holds, never waiting on a re-check."""
+        import threading,time,lucytop.plane.readers as lucy_plane
+        gate=threading.Event()
+        def stuck(*a,**k):
+            gate.wait(10)
+            raise AssertionError("the open path must not collect")
+        screen,first=self.Screen(),[]
+        refresh=screen.refresh
+        def read(scr):
+            raise self.Stop
+        def painted(s=screen):
+            first.append((time.perf_counter(),list(s.text)))
+        screen.refresh=painted
+        try:
+            with patch.object(lc.curses,"has_colors",return_value=False),patch.object(lc.curses,"curs_set",create=True),\
+                 patch.object(lc.os,"write"),patch.object(lucy_plane,"_spawn_check",return_value="spawned"),\
+                 patch.object(lucy_plane.StoreSamples,"_cycle",stuck),patch.object(lucy_plane.StoreSamples,"_want",stuck),\
+                 patch.object(lc,"collect",stuck):
+                t0=time.perf_counter()
+                with self.assertRaises(self.Stop):
+                    lc.view(screen,read,initial=initial)
+        finally:
+            gate.set()
+        return first[0][0]-t0,first[0][1]
+
+    def test_open_paints_held_reading_at_once_with_refreshing_mark(self):
+        from lucytop.plane.store import Records
+        rows=Records([(f"{g} · {n.strip()}",s) for g,n,s,_ in self.ROWS],[list(r) for r in self.ROWS])
+        _,text=self._open_blocked((rows,1.0))
+        self.assertTrue(any("en0" in t for t in text))                  # the stored rows, on the first paint
+        self.assertTrue(any("refreshing…" in t for t in text))          # marked as being refreshed
+        self.assertFalse(any("Sampling" in t for t in text))
+
+    def test_open_without_reading_never_waits(self):
+        _,text=self._open_blocked(None)
+        self.assertTrue(any("refreshing…" in t for t in text))
+        self.assertTrue(any("Sampling connections" in t for t in text))
+
+    @pytest.mark.slow
+    @pytest.mark.serial
+    def test_open_to_first_paint_within_150ms(self):
+        from lucytop.plane.store import Records
+        rows=Records([(f"{g} · {n.strip()}",s) for g,n,s,_ in self.ROWS],[list(r) for r in self.ROWS])
+        took,text=self._open_blocked((rows,1.0))
+        self.assertLess(took,.15)
+        self.assertTrue(any("en0" in t for t in text))
 
     def test_action_rechecks_live(self):
         calls=[]

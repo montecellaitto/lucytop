@@ -8,6 +8,8 @@ import re
 import time
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
+import lucytop.core.config as lucy_config
+import lucytop.core.keys as lucy_keys
 from lucytop.core.text import fit, pair_lines, wrap
 
 
@@ -363,6 +365,51 @@ def signal_process(pid,comm,sig):
     return f"Sent {sig} to {pid}"
 
 
+SIGNALS={"terminate":("SIGTERM","Stop"),"kill":("SIGKILL","Kill")}   # t / K (ui.keys.home): the Inspector's process verbs
+
+
+def _confirm_mark(text):
+    """Set (text) or clear (None) @lucy_confirm on this pane while a ⚠ y/n shows, as the console does: MCP refuses a
+    voice's keys and clicks then (fail closed). Bounded, best effort."""
+    pane=os.environ.get("TMUX_PANE")
+    if pane:
+        m.optional("tmux","-L",lucy_config.tmux_socket(),"set-option","-p","-t",pane,
+                   *(("@lucy_confirm",text[:200]) if text else ("-u","@lucy_confirm")))
+
+
+def signal_target(idx,node,target):
+    """(pid, name) of the process t / K would signal: the selected row's process, else the opened one; or None."""
+    for key in (target,node):
+        if key and key[0]=="pid" and key in idx.nodes:
+            return key[1],idx.nodes[key].get("Name",key[1])
+    return None
+
+
+def ask_signal(screen,read_key,put,h,pid,comm,verb):
+    """⚠ y/n for t (SIGTERM) / K (SIGKILL) on one process, then signal_process (its live re-check and journal entry).
+    Returns the outcome line."""
+    sig,word=SIGNALS[verb]
+    question=f"⚠ {word} {comm} (PID {pid}) with {sig}? y/n  Y yes · any other key cancels"
+    put(h-1,question,c.A_REVERSE|c.A_BOLD)
+    screen.refresh()
+    _confirm_mark(question)
+    try:
+        while True:
+            try:
+                answer=read_key(screen)
+            except c.error:
+                continue
+            break
+    finally:
+        _confirm_mark(None)
+    if answer not in ("y","Y"):
+        return "cancelled"
+    try:
+        return signal_process(pid,comm,sig)
+    except Exception as exc:
+        return f"{sig} failed: {str(exc).splitlines()[0] if str(exc) else type(exc).__name__}"
+
+
 def describe(idx,key):
     fields=idx.nodes[key]
     yield from (f"{k}  {v}" for k,v in fields.items() if k!="Name")
@@ -604,6 +651,7 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
         return
     published=None
     last=None
+    notice=""
     expanded=set()
     if workload is not None:
         node=workload_view(idx,*workload)
@@ -706,9 +754,12 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
         pin=pin_path(idx,node) if allow_pin and not typing else None
         if pin:
             put(h-1,"[F Pin program]  Esc back   R refresh   / search",c.A_REVERSE)
+        elif notice and not typing:   # the last t / K outcome, until the next key
+            put(h-1,notice,c.A_BOLD)
         else:
             # The back hint comes first so it survives narrow panes.
-            put(h-1,"Esc back   H tree   / search   R refresh   ! gaps" if not typing else "Esc cancel   Enter search   Type a name or port:5432")
+            sig=" t stop  K kill  " if signal_target(idx,node,lines[selected][1]) else " "
+            put(h-1,f"Esc back  {sig} H tree   / search   R refresh   ! gaps" if not typing else "Esc cancel   Enter search   Type a name or port:5432")
         screen.refresh()
         try:
             key=read_key(screen)
@@ -744,6 +795,12 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
             if not target:
                 continue
             key=" " if label.lstrip().startswith(("▸","▾")) and x<=len(label)-len(label.lstrip())+1 else "\n"
+        notice=""
+        verb=lucy_keys.lookup("home",key) if isinstance(key,str) and len(key)==1 else None
+        if verb in SIGNALS:   # t / K: stop or kill the selected process, behind ⚠ and the live re-check
+            got=signal_target(idx,node,lines[selected][1])
+            notice=ask_signal(screen,read_key,put,h,*got,verb) if got else "t / K act on a process: select one first"
+            continue
         # Esc, q, Q and Backspace all go back one level; only the dashboard quits.
         if key in ("\x1b","q","Q",c.KEY_BACKSPACE,"\x7f","\b"):
             return

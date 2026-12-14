@@ -71,7 +71,7 @@ class StoreSamples:
         self.error = None  # the last store failure, shown after start_grace instead of "Sampling…"
         self.last_read = self.last_want = self.last_spawn = float("-inf")
         self.alive = False
-        self.pending = self.spawning = None
+        self.pending = self.spawning = self.wanting = None
         self.service_wait = None  # clock time the viewers began waiting on a loaded login service
 
     def refresh(self):
@@ -83,6 +83,16 @@ class StoreSamples:
                 store.want_now(db, self.host)
         except (sqlite3.Error, OSError):
             pass
+
+    def seed(self, job, rows, collected_at):
+        """Start from a reading the caller already holds (the Home grid's, on a zoom), so a view paints it at once;
+        the next read skips it unless the store has a newer one."""
+        if rows is not None and job in self.jobs and job not in self.values:
+            self.values[job], self.collected[job] = rows, collected_at
+
+    def _want(self):
+        with store.connect() as db:
+            store.want(db, self.reader, self.host, list(self._byname), lucy_config.get("collector.demand_ttl"))
 
     def _cycle(self, want, since=None):
         ttl = lucy_config.get("collector.demand_ttl")
@@ -114,10 +124,12 @@ class StoreSamples:
                 self.error = lucy_secrets.clean(str(exc) or type(exc).__name__)  # keep the last values; try again next tick
         if self.pending is None and now >= self.last_read+READ_EVERY:
             self.last_read = now
-            want = now >= self.last_want+float(lucy_config.get("collector.demand_ttl"))/2
-            if want:
+            # The demand is a write that can wait on the collector's write lock (collector.busy_timeout_ms): its own
+            # task, so the read (WAL, never blocked by a writer) swaps in without it.
+            if now >= self.last_want+float(lucy_config.get("collector.demand_ttl"))/2 and (self.wanting is None or self.wanting.done()):
                 self.last_want = now
-            self.pending = self.pool.submit(self._cycle, want, {j.__name__: at for j, at in self.collected.items()})
+                self.wanting = self.pool.submit(self._want)
+            self.pending = self.pool.submit(self._cycle, False, {j.__name__: at for j, at in self.collected.items()})
         if self.spawning is not None and self.spawning.done():
             task, self.spawning = self.spawning, None
             try:

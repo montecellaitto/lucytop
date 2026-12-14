@@ -1168,11 +1168,13 @@
    "always_allow",
    "approve",
    "forget",
+   "kill",
    "reject",
    "restore",
    "revert",
    "run",
    "stop",
+   "terminate",
    "undo"
   ],
   "CONFIRM_YES": [
@@ -1181,9 +1183,11 @@
   ],
   "VOICE_REFUSED": [
    "edit",
+   "kill",
    "restore",
    "revert",
    "set",
+   "terminate",
    "window"
   ],
   "MCP_NAMED_KEYS": [

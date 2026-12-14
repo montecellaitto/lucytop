@@ -8,6 +8,7 @@ import lucytop.ui.sources as sources
 
 class Settings(sources.Base):
     name, index = "Settings", 7
+    verbs = ('open', 'edit', 'set', 'find', 'undo')   # the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def __init__(self):
         super().__init__()

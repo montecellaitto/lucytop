@@ -1,4 +1,5 @@
 """F1 help: the key grammar (core/keys.py, ui.keys) for one scope, as plain lines the view draws in its own colours."""
+import lucytop.core.config as lucy_config
 import lucytop.core.keys as keys
 from lucytop.core.text import fit
 
@@ -46,5 +47,10 @@ def lines(scope, width):
     out = [fit(f"Keys · {TITLES.get(scope, scope)}   (F1)", width)]
     out += _block(_entries(binds, keys.VERBS), width)
     out += ["", fit("F-keys", width)] + _block(_entries(table["fkeys"], keys.FKEY_VERBS), width)
+    try:   # a view's own lines (ui.home.help); a missing config never breaks help
+        extra = lucy_config.get(f"ui.{scope}.help") if scope == "home" else None
+    except Exception:
+        extra = None
+    out += ([""]+[fit(str(t), width) for t in extra] if extra else [])
     out += ["", fit("⚠ asks y/n first: y yes, any other key cancels", width)]
     return out

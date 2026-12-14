@@ -11,3 +11,4 @@
     │
     │
     │
+ Enter  open   Esc  back   F1  help
