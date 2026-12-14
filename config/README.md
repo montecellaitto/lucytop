@@ -209,6 +209,15 @@ level (the owner's doors); no voice tool, task or selfmod can (`initiative.*` an
   them, never exceed `initiative.CAPS` (30 nudges and 60 acts per hour, 4 MiB of hook bytes per day).
 - Level changes and nudges are journaled under the source `initiative` (`journal.sources.initiative`); each level
   change also leaves a versions row `initiative-level:<voice>` (the audit record). F12 pauses the source `initiative`.
+- A nudged turn is held to the level's tools (`initiative.GATE`, in code). It begins only on the line LucyTop typed:
+  `[initiative]` followed by the turn mark's own nonce. Heavy LucyTop tools and every tool outside LucyTop (built-in
+  and other servers' tools) are refused at every level, before any permission prompt (the hook denies when it can't
+  tell), and the voice is told to propose instead. Each act spends `acts_per_hour`, is journaled under `initiative`
+  ("attempted", then its outcome) and narrated "on my own initiative"; task and chain runs it queues carry the origin.
+  A handoff Luke makes in such a turn starts one for Lucy, at the lower of the two levels (dropped at her level 0,
+  held by F12).
+- `initiative.typing_seconds` 30 (5..300 in code): any other prompt is the owner's and ends the mark, unless the mark
+  is younger than this, when the turn stays gated (fail toward gating).
 
 ## New-user fixes (beta B20-B37)
 

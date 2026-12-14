@@ -1737,6 +1737,16 @@
    "heavy",
    "command"
   ],
+  "MARK": "[initiative]",
+  "NONCE": "\\s*\\[initiative\\] ([0-9a-f]{12})(?![0-9A-Za-z])",
+  "TYPING_SECONDS": [
+   5,
+   300
+  ],
+  "PRE_TOOL_HOOK": [
+   "pre:",
+   "^(?!mcp__lucytop__)"
+  ],
   "PAUSED_SOURCES": [
    "task",
    "handoff",

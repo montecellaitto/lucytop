@@ -587,6 +587,7 @@
 "lucytop.yaml:initiative.levels.luke": {"type": "int", "min": 0, "max": 3, "desc": "Luke's initiative: 0 Quiet, 1 Notice, 2 Suggest, 3 Act light (his light tools only; owner only)", "apply": "live"}
 "lucytop.yaml:initiative.events": {"type": "strlist", "max_length": 50, "desc": "Bus topics (fnmatch) that may nudge an idle voice", "apply": "live"}
 "lucytop.yaml:initiative.quiet_seconds": {"type": "int", "min": 30, "max": 86400, "desc": "A nudge goes only after the owner has not typed in that pane for this many seconds (floor 30 in code)", "apply": "live"}
+"lucytop.yaml:initiative.typing_seconds": {"type": "int", "min": 5, "max": 300, "desc": "How long a fresh initiative turn mark outlives a prompt without its nonce, so that turn stays gated (5..300 in code)", "apply": "live"}
 "lucytop.yaml:initiative.budget.nudges_per_hour": {"type": "int", "min": 0, "max": 30, "desc": "Nudged turns per voice per hour (capped in code)", "apply": "live"}
 "lucytop.yaml:initiative.budget.acts_per_hour": {"type": "int", "min": 0, "max": 60, "desc": "Self-started acts per voice per hour (capped in code)", "apply": "live"}
 "lucytop.yaml:initiative.budget.hook_bytes_per_day": {"type": "int", "min": 0, "max": 4194304, "desc": "Turn-hook bytes in and out per voice per day for initiative turns (capped in code)", "apply": "live"}
