@@ -359,6 +359,8 @@ def test_thoughts_view_written_private(state, mind):
     assert (path.parent.stat().st_mode & 0o777) == 0o700
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_mind_loop_rewrites_views_on_thought_events(state, monkeypatch):
     stop = threading.Event()
     loop = lucy_mind.Loop(stop)
