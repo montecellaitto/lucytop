@@ -934,3 +934,29 @@ def test_value_line_on_screen_without_the_mark_is_refused():
     with mock.patch("lucytop.lucy.mcp.tmux", side_effect=blind), mock.patch("time.sleep"):
         assert lucy_mcp.dashboard_key("console", "Enter").startswith("Error")
     assert not sent_keys(calls)
+
+
+def test_console_footer_hints_are_not_clickable_by_a_voice():
+    """Owner beta B14: a click on the console's footer hints runs their key, and some (e, =, w) are keys
+    dashboard_key refuses, so dashboard_click refuses the footer row (and fails closed on an unreadable height)."""
+    import lucytop.ui.console as console
+    from tests.ui.test_console import make, settle
+    c, _ = make(["d1"])
+    settle(c)
+    screen = "\n".join(console.text(c, 24, 90))+"\n"
+    base = guard_tmux("", screen)
+    def height(value):
+        def fake(*a):
+            if a[0] == "display-message" and "#{pane_height}" in a:
+                if value is None:
+                    raise lucy_mcp.TmuxError("timed out")
+                return value+"\n"
+            return base(*a)
+        return fake
+    with mock.patch("time.sleep"):
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=height("24")):
+            assert "footer" in lucy_mcp.dashboard_click("console", "2,23")
+            assert "footer" in lucy_mcp.dashboard_click("console", "F1")
+            assert lucy_mcp.dashboard_click("console", "2,1").startswith("OK")   # a section still clicks
+        with mock.patch("lucytop.lucy.mcp.tmux", side_effect=height(None)):
+            assert "footer" in lucy_mcp.dashboard_click("console", "2,1")
