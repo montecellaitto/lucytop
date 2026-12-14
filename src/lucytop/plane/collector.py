@@ -77,6 +77,14 @@ def _supervise(stop):
 SUPERVISE = supervise = _supervise   # tests swap supervise; SUPERVISE keeps the real one
 
 
+def _start_logs(stop):
+    import lucytop.lucy.log_summary as lucy_log_summary
+    return lucy_log_summary.start_publisher(stop)
+
+
+START_LOGS = start_logs = _start_logs   # tests swap start_logs; START_LOGS keeps the real one
+
+
 def _run(name, fn):
     try:
         return fn() or [(name, "No visible entries")], None
@@ -377,11 +385,23 @@ class Collector:
             self.report(exc, "bus")
             return None
 
+    def _logs(self, stop):
+        """The logs.batch publisher (lucy/log_summary.py Publisher) for the scopes that hold the collector-all lock:
+        one per data folder, whether or not any Logs view is open. None when log_summary.publisher is off."""
+        if self.scope not in ("all", "service"):
+            return None
+        try:
+            return start_logs(stop)
+        except Exception as exc:
+            self.report(exc, "logs publisher")
+            return None
+
     def run(self, stop=None):
         stop = stop or threading.Event()
         server = self._bus()
         done = threading.Event()   # set when this collector stops or leaves: its children go with it
         children = supervise(done) if self.scope in ("all", "service") else None
+        logs = self._logs(done)
         try:
             while not stop.is_set():
                 try:
@@ -396,6 +416,8 @@ class Collector:
             done.set()
             for child in children or ():
                 child.join(10)
+            if logs is not None:
+                logs.join(5)
             if server is not None:   # subscribers fall back to polling the events table
                 server.stop()
         self.close()

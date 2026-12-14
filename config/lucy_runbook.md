@@ -70,7 +70,9 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
 
 ### Brief: what's going on
 1. read_pane("Home", 40): every tile at a glance (compute, network, logs, Docker, connections, storage).
-2. read_pane("logs", 20): the Logs tile lists FAIL/anomaly items.
+2. read_pane("Home", 40) shows the Logs tile: the log summary's state line (`unchanged`, `Summary unavailable — <reason>`,
+   paused...), the newest summary with its FAIL/anomaly items, then the newest system log lines. summary("logs"): the
+   newest summaries in full.
 3. snapshot("connections", max_lines=3): the one-line status summary.
 4. Report bottom line first; focus the pane holding the worst item.
 
@@ -100,8 +102,9 @@ match="<interface or word>") for addresses and routes; report("Listening TCP por
 3. Tell the commander what will happen; dashboard_confirm("Home") only with their go. Otherwise "n".
 
 ### Recent problems in the system log
-read_pane("logs", 30): the Logs tile. For one item: dashboard_key("Home", "F7") zooms it, focus("Home"), move to it,
-dashboard_key("Home", "Enter"), read_pane("Home").
+summary("logs"): the log summary's state and the newest summaries (overview and every entry), read-only; the
+collector publishes the system log as logs.batch with no pane open. The commander's view: dashboard_key("Home", "F7")
+zooms the Logs tile into the Logs view (Live summary with its history, then the live stream), read_pane("Home").
 
 ### Hand a shell task to Lazy
 lazy_request("<plain English>") (or write_command=true for a draft), then lazy_feed(20) after a few
@@ -196,9 +199,9 @@ start and on every resize, so this should be rare.
 1. `tasks()`: each background task (`config/data/tasks.yaml`) with its trigger, tools, budget and last runs (id, state,
    age, error), then any definition that is not run and why.
 2. `task_run(name)` queues one run now (trigger demand, within its daily budget; waits while paused; never twice).
-   An event task is refused: `log_summary` runs once per `logs.batch` from Logs (F7), and on demand it would have no
+   An event task is refused: `log_summary` runs on the `logs.batch` the collector publishes, and on demand it would have no
    input. The commander's way: Lucy Control's Running section (1), the task's row, `g` (asks ⚠).
-3. `task_cancel(run)` cancels a queued, running or waiting run. Results: log_summary's appear in Logs (F7) Live summary,
+3. `task_cancel(run)` cancels a queued, running or waiting run. Results: log_summary's appear on the Home Logs tile (F7 zooms it) and in summary("logs"),
    the optimizer's as ◆ decisions. A task reads its own stored results with `task_result` (a task tool, not yours).
 
 ### Make a shortcut (chain)

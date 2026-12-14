@@ -279,20 +279,73 @@ def log_palette():
     return palette
 
 
-def view(screen, read_key, return_focus=None, summarize=False):
-    def launch(level):
-        return subprocess.Popen(["/usr/bin/log","stream","--style","compact","--level",level],
-                                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-    def stop(proc):
-        if proc:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-            proc.stdout.close()
+def launch_stream(level, nice=0):
+    """The macOS unified log stream (`log stream --style compact`) at level; nice > 0 runs it under /usr/bin/nice."""
+    argv = ["/usr/bin/log","stream","--style","compact","--level",level]
+    if nice and os.path.exists("/usr/bin/nice"):
+        argv = ["/usr/bin/nice","-n",str(int(nice))]+argv
+    return subprocess.Popen(argv, stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+
+
+def stop_stream(proc):
+    if proc:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        proc.stdout.close()
+
+
+class LogStream:
+    """The Logs view's reader without a screen: the unified log stream (non-blocking reads) plus the log files
+    (FileStream), as the view reads them. read() returns the new lines and never waits; close() stops the child.
+    Used by the collector's logs.batch publisher (lucy/log_summary.py Publisher)."""
+
+    def __init__(self, level="default", nice=0, launch=launch_stream, files=None):
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.partial = ""
+        try:
+            self.child = launch(level, nice)
+            os.set_blocking(self.child.stdout.fileno(), False)
+        except OSError:
+            self.child = None
+        self.files = files if files is not None else FileStream()
+
+    def read(self, most=65536):
+        lines = []
+        if self.child is not None:
+            try:
+                chunk = os.read(self.child.stdout.fileno(), most)
+            except BlockingIOError:
+                chunk = None
+            except OSError:
+                chunk = b""
+            if chunk is not None:
+                ended = not chunk
+                got = (self.partial+self.decoder.decode(chunk, final=ended)).split("\n")
+                self.partial = got.pop()[:16384]
+                if ended:
+                    if self.partial:
+                        got.append(self.partial)
+                    self.partial = ""
+                    stop_stream(self.child)
+                    self.child = None
+                lines += got
+        lines += self.files.poll()
+        return [line for line in lines if line.strip()]
+
+    def close(self):
+        stop_stream(self.child)
+        self.child = None
+
+
+def view(screen, read_key, return_focus=None, summarize=False, publish=True):
+    """The Logs view. summarize: show the Live summary; publish=False only follows the collector's batches (the Home
+    zoom), never publishing logs.batch itself (lucy/log_summary.py Summaries)."""
+    launch, stop = launch_stream, stop_stream
     level = "default"
     try:
         child = launch(level)
@@ -313,7 +366,7 @@ def view(screen, read_key, return_focus=None, summarize=False):
     summaries = None
     if summarize:
         from lucytop.lucy.log_summary import Summaries
-        summaries = Summaries()
+        summaries = Summaries(publish=publish)
     palette = log_palette() if summaries else {}
     yellow = palette.get(curses.COLOR_YELLOW, 0)
     summary_horizontal = 0

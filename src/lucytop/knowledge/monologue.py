@@ -78,10 +78,16 @@ def _voice(voice):
 
 # -- speaking --------------------------------------------------------------------------------------------------------
 
-def note(voice, text, task=None, *, statements=(), db=None, now=None) -> None:
+NOTE_SOURCES = ("lucy-claude", "task")   # journal sources of monologue entries: a voice's own, a background task's
+
+
+def note(voice, text, task=None, *, statements=(), db=None, now=None, source="lucy-claude") -> None:
     """One entry in the shared monologue (no task) or in the voice's focus for task (see the module doc). db: the
-    caller's state connection (committed here unless the caller holds a transaction open)."""
+    caller's state connection (committed here unless the caller holds a transaction open). source "task": a background
+    task's note (the log summaries), journaled as source task and shown as from the task, never as the voice's words."""
     _voice(voice)
+    if source not in NOTE_SOURCES:
+        raise ValueError(f"unknown note source {source!r}")
     text = clean(text, int(setting("note_chars")))
     if not text:
         raise ValueError("an empty note")
@@ -97,11 +103,13 @@ def note(voice, text, task=None, *, statements=(), db=None, now=None) -> None:
         refs.update(task=task, done=text.casefold() == DONE)
     if kept:
         refs["statements"] = kept
+    if source != "lucy-claude":
+        refs["from"] = source
     own = db is None
     d = lucy_store.open_db() if own else db
     commit = own or not d.in_transaction
     try:
-        entry = lucy_journal.record_now(d, "lucy-claude", "finding", text, key=PANE_OF[voice], refs=refs, at=now)
+        entry = lucy_journal.record_now(d, source, "finding", text, key=PANE_OF[voice], refs=refs, at=now)
         lucy_store.publish(d, f"focus.{voice}" if task else lucy_mind.MONOLOGUE, voice,
                            {**refs, "text": text, "journal": entry}, commit=False)
         if commit:
@@ -123,7 +131,7 @@ def head(reply):
 # -- reading the monologues ------------------------------------------------------------------------------------------
 
 def _entries(db, where, args, limit):
-    rows = db.execute("SELECT id, at, text, refs FROM journal WHERE source='lucy-claude' AND kind='finding' AND "
+    rows = db.execute("SELECT id, at, text, refs FROM journal WHERE source IN ('lucy-claude','task') AND kind='finding' AND "
                       f"json_extract(refs, '$.monologue') IS NOT NULL AND {where} ORDER BY at DESC, id DESC LIMIT ?",
                       (*args, int(limit))).fetchall()
     out = []
@@ -280,7 +288,10 @@ def _monologue(db, voice, now):
     out = []
     for e in _entries(db, "json_extract(refs, '$.monologue')='shared'", (), int(setting("monologue_tail"))):
         who = e.get("voice") if e.get("voice") in lucy_mind.VOICES else "?"
-        if who == voice:
+        if e.get("from"):   # a background task's note (the log summaries)
+            out.append(f"{_stamp(e['at'])} {e['from']}: {clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)} "
+                       f"(see journal {e['id']})")
+        elif who == voice:
             out.append(f"{_stamp(e['at'])} {who}: {clean(e['text'])}")
         else:
             out.append(f"{_stamp(e['at'])} {who}: {clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)} "
@@ -428,7 +439,7 @@ def _line(at, who, what, source):
 def _gather(state, mind_db, since, voice, cursors, limit):
     """[(at, line)] after the cursors ({journal, events, edges, closed}), which it advances."""
     out = []
-    rows = state.execute("SELECT id, at, text, refs FROM journal WHERE source='lucy-claude' AND kind='finding' AND id>? AND at>=? "
+    rows = state.execute("SELECT id, at, text, refs FROM journal WHERE source IN ('lucy-claude','task') AND kind='finding' AND id>? AND at>=? "
                          "AND json_extract(refs, '$.monologue') IS NOT NULL ORDER BY id DESC LIMIT ?",
                          (cursors["journal"], since, limit)).fetchall()
     for id, at, text, refs in rows:
@@ -439,6 +450,9 @@ def _gather(state, mind_db, since, voice, cursors, limit):
             refs = {}
         who = refs.get("voice") or refs.get("pane") or "lucy-claude"
         if voice and who != voice:
+            continue
+        if refs.get("from"):   # a task's note: its own line, never the voice's words
+            out.append((at, _line(at, refs["from"], text, "monologue")))
             continue
         where = f"focus: {refs['task']}"+(", done" if refs.get("done") else "") if refs.get("task") else "monologue"
         out.append((at, _line(at, who, text, where)))
