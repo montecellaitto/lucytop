@@ -204,3 +204,42 @@ def state(db, host=None) -> dict:
     return {"servers": records("model_servers"), "models": records("model_list"),
             "gpu": {r[0]: r[1] for r in gpu.rows if len(r) >= 2} if gpu is not None and gpu.error is None else {},
             "memory": {**memory_free(mem.rows if mem is not None and mem.error is None else ()), "threshold": threshold()}}
+
+
+def gb(n):
+    return "?" if n is None else f"{n/GIB:.1f} GB"
+
+
+def report(got, which="all") -> list:
+    """Text lines for state(): status = servers, GPU and memory; list = models; all = both (Lucy's models())."""
+    lines = []
+    if which in ("all", "status"):
+        lines += [f"{s['id']}  {server_value(s)}" for s in got["servers"]] or ["No model servers collected yet."]
+    if which in ("all", "list"):
+        lines += [f"{'  ' if which == 'all' else ''}{m.get('server')} · {m.get('name')}  {model_value(m)}" for m in got["models"]]
+        if which == "list" and not got["models"]:
+            lines.append("No models listed (no model server up, or none collected yet).")
+    if which in ("all", "status"):
+        if got["gpu"]:
+            lines.append("GPU  "+"  ".join(f"{k} {v}" for k, v in got["gpu"].items()))
+        mem = got["memory"]
+        lines.append(f"Memory  free+inactive {gb(mem['free'])} of {gb(mem['total'])}  load threshold {gb(mem['threshold'])}")
+    return [lucy_store.mask_text(line)[0] for line in lines]
+
+
+def add_flags(parser):
+    parser.add_argument("--models", choices=("status", "list"),
+                        help="Local model servers from the store (read-only): status (servers, GPU, memory) | list (models)")
+
+
+def wanted(args):
+    return bool(getattr(args, "models", None))
+
+
+def run_cli(args, out=None):
+    """Print the stored model-server state; exit 0. Reads the store only (the collector's jobs probe)."""
+    import sys
+    with lucy_store.connect() as db:
+        got = state(db)
+    print("\n".join(report(got, args.models)), file=out or sys.stdout, flush=True)
+    return 0

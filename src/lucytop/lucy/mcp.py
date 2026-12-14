@@ -1021,10 +1021,6 @@ def chain_propose(text: str, why: str) -> str:
     return _store_bounded(work, "proposing")
 
 
-def _gb(n):
-    return "?" if not n else f"{n/2**30:.1f} GB"
-
-
 def models() -> str:
     """The local model servers (up or down, kind, base, what each can do), their models (size, quantisation, context,
     loaded, memory, device) and the GPU and free memory (free + inactive) against the load threshold, from the stored
@@ -1034,14 +1030,7 @@ def models() -> str:
 
     def run():
         with lucy_store.connect() as db:
-            got = lucy_model_jobs.state(db)
-        lines = [f"{s['id']}  {lucy_model_jobs.server_value(s)}" for s in got["servers"]] or ["No model servers collected yet."]
-        lines += [f"  {m.get('server')} · {m.get('name')}  {lucy_model_jobs.model_value(m)}" for m in got["models"]]
-        gpu, mem = got["gpu"], got["memory"]
-        if gpu:
-            lines.append("GPU  "+"  ".join(f"{k} {v}" for k, v in gpu.items()))
-        lines.append(f"Memory  free+inactive {_gb(mem['free'])} of {_gb(mem['total'])}  load threshold {_gb(mem['threshold'])}")
-        return lucy_store.mask_text("\n".join(lines))[0]
+            return "\n".join(lucy_model_jobs.report(lucy_model_jobs.state(db)))
     return _store_bounded(run)
 
 
