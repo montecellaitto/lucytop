@@ -1366,73 +1366,113 @@
    "mind_label"
   ],
   "TUNABLES": {
+   "knowledge.half_life_days.default": [
+    7,
+    90
+   ],
+   "knowledge.half_life_days.episode": [
+    2,
+    30
+   ],
+   "knowledge.half_life_days.memory": [
+    14,
+    180
+   ],
    "memory.archive_floor": [
-    0.01,
-    0.2
+    0.02,
+    0.1
+   ],
+   "memory.established_successes": [
+    2,
+    5
+   ],
+   "memory.half_life_days": [
+    14,
+    120
    ],
    "memory.link_discount": [
-    0.2,
-    0.8
+    0.3,
+    0.7
    ],
    "memory.reinforce": [
-    0.05,
-    0.5
+    0.1,
+    0.4
+   ],
+   "memory.repeat_uses": [
+    2,
+    5
    ],
    "memory.thresholds.fast.fragment_split": [
-    0.4,
-    0.8
+    0.45,
+    0.7
    ],
    "memory.thresholds.fast.join": [
-    0.65,
-    0.95
+    0.7,
+    0.9
    ],
    "memory.thresholds.fast.merge_similarity": [
-    0.75,
-    0.97
+    0.8,
+    0.95
    ],
    "memory.thresholds.fast.novel": [
-    0.55,
-    0.9
+    0.62,
+    0.82
    ],
    "memory.thresholds.fast.novel_similarity": [
-    0.6,
-    0.9
+    0.65,
+    0.85
+   ],
+   "mind.edge_half_life_days": [
+    3,
+    60
    ],
    "mind.eta": [
-    0.02,
-    0.5
+    0.05,
+    0.3
    ],
    "mind.floor": [
-    0.001,
-    0.05
+    0.005,
+    0.02
    ],
    "mind.gain": [
-    0.2,
+    0.6,
     1.0
    ],
    "mind.recall_gain": [
-    0.1,
-    0.8
+    0.3,
+    0.7
    ],
    "mind.share_gain": [
-    0.05,
-    0.6
+    0.1,
+    0.5
    ],
    "mind.spread_factor": [
-    0.2,
-    0.8
+    0.3,
+    0.6
    ],
    "mind.spread_min": [
-    0.01,
-    0.2
+    0.02,
+    0.1
+   ],
+   "mind.tau_minutes": [
+    10,
+    120
    ],
    "mind.thresholds.fast.jump_similar": [
-    0.55,
-    0.9
+    0.6,
+    0.85
    ],
    "mind.thresholds.fast.similar": [
-    0.6,
-    0.9
+    0.65,
+    0.85
+   ],
+   "mind.window_seconds": [
+    60,
+    600
+   ],
+   "mind.working_set": [
+    20,
+    60
    ]
   },
   "PROTECTED_PROMPTS": [
@@ -1455,7 +1495,8 @@
   ],
   "TUNABLE_ROOTS": [
    "memory",
-   "mind"
+   "mind",
+   "stacks"
   ],
   "PROTECTED_KEYS": [
    "selfmod.*",
@@ -1509,7 +1550,114 @@
   "SELF_APPLIED": [
    "optimizer",
    "rollback"
-  ]
+  ],
+  "KNOWLEDGE": {
+   "knowledge.half_life_days.default": [
+    7,
+    90
+   ],
+   "knowledge.half_life_days.episode": [
+    2,
+    30
+   ],
+   "knowledge.half_life_days.memory": [
+    14,
+    180
+   ]
+  },
+  "CLASS": {
+   "knowledge.half_life_days.default": "slow",
+   "knowledge.half_life_days.episode": "slow",
+   "knowledge.half_life_days.memory": "slow",
+   "memory.archive_floor": "slow",
+   "memory.established_successes": "slow",
+   "memory.half_life_days": "slow",
+   "memory.link_discount": "thresholds",
+   "memory.reinforce": "slow",
+   "memory.repeat_uses": "slow",
+   "memory.thresholds.fast.fragment_split": "thresholds",
+   "memory.thresholds.fast.join": "thresholds",
+   "memory.thresholds.fast.merge_similarity": "thresholds",
+   "memory.thresholds.fast.novel": "thresholds",
+   "memory.thresholds.fast.novel_similarity": "thresholds",
+   "mind.edge_half_life_days": "slow",
+   "mind.eta": "fast",
+   "mind.floor": "fast",
+   "mind.gain": "fast",
+   "mind.recall_gain": "fast",
+   "mind.share_gain": "fast",
+   "mind.spread_factor": "fast",
+   "mind.spread_min": "fast",
+   "mind.tau_minutes": "fast",
+   "mind.thresholds.fast.jump_similar": "thresholds",
+   "mind.thresholds.fast.similar": "thresholds",
+   "mind.window_seconds": "fast",
+   "mind.working_set": "fast"
+  },
+  "WATCH_DAYS": {
+   "fast": 3,
+   "thresholds": 7,
+   "slow": 28
+  },
+  "COUNT_RANGE_MAX": 10,
+  "SIGNAL": {
+   "knowledge.half_life_days.default": "recall_usefulness",
+   "knowledge.half_life_days.episode": "recall_usefulness",
+   "knowledge.half_life_days.memory": "recall_usefulness",
+   "memory.archive_floor": "resurrection",
+   "memory.established_successes": "established_contradictions",
+   "memory.half_life_days": "resurrection",
+   "memory.link_discount": "recall_usefulness",
+   "memory.reinforce": "reuse",
+   "memory.repeat_uses": "established_contradictions",
+   "memory.thresholds.fast.fragment_split": "recall_usefulness",
+   "memory.thresholds.fast.join": "near_duplicate_share",
+   "memory.thresholds.fast.merge_similarity": "near_duplicate_share",
+   "memory.thresholds.fast.novel": "near_duplicate_share",
+   "memory.thresholds.fast.novel_similarity": "near_duplicate_share",
+   "mind.edge_half_life_days": "anticipation_hit",
+   "mind.eta": "anticipation_hit",
+   "mind.floor": "tick_p95_ms",
+   "mind.gain": "working_set_hit",
+   "mind.recall_gain": "recall_usefulness",
+   "mind.share_gain": "working_set_hit",
+   "mind.spread_factor": "anticipation_hit",
+   "mind.spread_min": "anticipation_hit",
+   "mind.tau_minutes": "working_set_hit",
+   "mind.thresholds.fast.jump_similar": "anticipation_hit",
+   "mind.thresholds.fast.similar": "anticipation_hit",
+   "mind.window_seconds": "anticipation_hit",
+   "mind.working_set": "anticipation_hit"
+  },
+  "PRIOR": {
+   "knowledge.half_life_days.default": 30,
+   "knowledge.half_life_days.episode": 7,
+   "knowledge.half_life_days.memory": 60,
+   "memory.archive_floor": 0.05,
+   "memory.established_successes": 3,
+   "memory.half_life_days": 30,
+   "memory.link_discount": 0.5,
+   "memory.reinforce": 0.2,
+   "memory.repeat_uses": 3,
+   "memory.thresholds.fast.fragment_split": 0.6,
+   "memory.thresholds.fast.join": 0.8,
+   "memory.thresholds.fast.merge_similarity": 0.85,
+   "memory.thresholds.fast.novel": 0.72,
+   "memory.thresholds.fast.novel_similarity": 0.75,
+   "mind.edge_half_life_days": 7,
+   "mind.eta": 0.2,
+   "mind.floor": 0.01,
+   "mind.gain": 1.0,
+   "mind.recall_gain": 0.5,
+   "mind.share_gain": 0.3,
+   "mind.spread_factor": 0.5,
+   "mind.spread_min": 0.05,
+   "mind.tau_minutes": 30,
+   "mind.thresholds.fast.jump_similar": 0.7,
+   "mind.thresholds.fast.similar": 0.75,
+   "mind.window_seconds": 120,
+   "mind.working_set": 40
+  }
  },
  "init": {
   "TARGETS": [

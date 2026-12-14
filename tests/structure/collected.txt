@@ -269,6 +269,20 @@ test_engine::test_engine_rejects_non_finite_and_zero[zero]
 test_engine::test_engine_save_load_atomic
 test_engine::test_engine_search_budget
 test_engine::test_engine_topk_matches_bruteforce
+test_explain::test_every_outcome_kind_explains[applied]
+test_explain::test_every_outcome_kind_explains[over]
+test_explain::test_every_outcome_kind_explains[owner_changed]
+test_explain::test_every_outcome_kind_explains[rejected]
+test_explain::test_every_outcome_kind_explains[rolled_back]
+test_explain::test_every_outcome_kind_explains[skipped]
+test_explain::test_every_outcome_kind_explains[unknown]
+test_explain::test_explanations_are_masked[applied-back_to]
+test_explain::test_explanations_are_masked[rejected-reasons]
+test_explain::test_explanations_are_masked[rolled_back-why]
+test_explain::test_explanations_are_masked[skipped-why]
+test_explain::test_the_journal_is_append_only[existing page]
+test_explain::test_the_journal_is_append_only[new page]
+test_explain::test_the_journal_is_append_only[no final newline, rows pruned first]
 test_facts::test_about_uses_recall
 test_facts::test_facts_cover_tools_recipes_docs_mind_and_memories
 test_facts::test_facts_reads_never_create_stores
