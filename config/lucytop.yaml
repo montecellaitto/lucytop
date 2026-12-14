@@ -75,7 +75,7 @@ models:                      # local model servers and the GPU (src/lucytop/mode
   max_ctx: 131072            # largest context size (num_ctx) a load may ask for
   discover_seconds: 10       # most seconds one discovery waits for all its probes together (each probe is bounded by probe_timeout)
   extra_ports: []            # loopback ports also probed for a model server, besides the registry bases (config/data/llm_providers.yaml)
-  process_names: [ollama, llama-server, "LM Studio", lms, vllm]   # listening processes (stored connections reading) whose name contains one of these are probed too
+  process_names: [ollama, llama-server, "LM Studio", lms, vllm]   # listening processes (a bounded lsof read, loopback included) whose name has one of these at a word start are probed too
   free_mb_min: 4096          # free-memory threshold (MB): a load that would leave less than this free (free + inactive) asks the owner first
   light_free_mb_min: 2048    # the threshold's floor (MB), locked (lucy_config.DENIED): free_mb_min below it counts as this
   defaults: {}               # saved per-model load options, "<server> · <model>": "num_ctx=8192 keep_alive=30m num_gpu=99"; Lucy proposes them as drafts

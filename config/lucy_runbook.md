@@ -180,13 +180,15 @@ start and on every resize, so this should be rare.
    Enter for the detail, `a` approve, `x` reject (each asks `⚠ …?`).
 3. Only on the commander's order for that one item: `approve(id, expect)` or `reject(id, expect)`, expect = its exact
    title or its `h:` tag from decisions() (a mismatch is refused, nothing is decided). Each asks the commander. Commands
-   (▶) are never approved through Lucy; a draft whose target changed is refused ("Changed since this draft").
+   (▶), memory proposals and model actions (⬇) are never approved through Lucy (refused: the commander approves them
+   in Decisions); a draft whose target changed is refused ("Changed since this draft").
 4. A task waiting on a ⚙ request resumes once it is decided; one left unanswered expires after `actions.ttl_seconds` and
    the run finishes with "not approved in time". Nothing a task asked for ever runs without the commander.
 
 ### Pause background AI (F12)
 1. F12 (any LucyTop window; `ui.pause_key`) or Lucy Control's Running section (1), Pause row, `o`: background AI work stops (tasks,
-   handoffs, approved actions). A running task call is cancelled, queued runs and approved actions wait. Lazy and Lucy
+   handoffs, approved actions). A running task call is cancelled, queued runs and approved actions wait, and Luke's handoffs are held (not typed
+   into Lucy's pane until resume). Lazy and Lucy
    keep working. The status line shows `⏸ PAUSED`; F12 again resumes and approved actions then run once.
 2. From Lucy: `pause(true)` / `pause(false)`, only on the commander's order (it always asks). From a shell:
    `python3 lucytop.py --pause status|on|off|toggle`.
@@ -220,12 +222,15 @@ start and on every resize, so this should be rare.
    it in Decisions (F8, section 0). Changing an approved one is a new proposal with the same name.
 4. `chain_run(name, inputs)` queues an approved one on the task runner (no model call; waits while paused). Its steps
    keep their grades: a heavy step becomes a decision and the run waits on it. Read the outcome with `chains()`.
+   A chain runs as the voice that queues it (this pane's launch identity): Lucy runs `lucy` and `task` chains, Luke
+   `luke` and `task` chains, each under its own role's grades; the other voice's chain is refused.
 
 ### Load or unload a local model (Models·GPU)
 1. `models()`: the model servers (up or down, kind, what each can do), their models (size, quantisation, context,
    loaded, memory, device) and free memory (free + inactive) against the load threshold, from the store. Shell:
    `python3 lucytop.py --models status|list`. Servers are discovered (registry bases, `models.extra_ports`, listening
-   processes named in `models.process_names`); nothing is assumed running.
+   sockets read with lsof, loopback included: a registry port gains its pid, and processes named in
+   `models.process_names` are probed on their ports); nothing is assumed running.
 2. `model_load(server, model, options)` loads now (options `num_ctx`, `num_gpu`, `keep_alive`; saved defaults in
    `models.defaults` apply first). If the model's size is unknown or the load would leave less than `models.free_mb_min`
    free, it files a ⬇ decision instead and says so: tell the commander. `model_unload(server, model)` frees it. Both
@@ -347,11 +352,11 @@ command for anything the summary answers.
 
 ### Read the timeline (journal)
 - `python3 lucytop.py --journal --since 10m` prints entries oldest first, grouped under `── episode <source>|<key>|<start> ──`
-  headers (a header repeats when episodes interleave): `HH:MM:SS  source  kind  text`. Narrow with `--source dashboard|lazy|lucy-claude|collector|control|user|claude-code`
+  headers (a header repeats when episodes interleave): `HH:MM:SS  source  kind  text`. Narrow with `--source dashboard|lazy|lucy-claude|collector|control|user|claude-code|task|chain|librarian`
   or `--episode <id>`; at most `journal.view_rows` rows (the newest). Read-only; "No LucyTop store yet" means nothing was ever collected.
 - One Lazy request is one episode keyed by its request id (`lazy|<rid>|…`: request, error rows for rejected answers, reply);
   a native command is its own episode (command `→ exit N`, output). Lazy's model calls are rows `llm <profile> <provider>/<model> in=… out=… <ms> <outcome>`
-  (today in a keyless `lazy||…` episode); per request use `llm_calls.task` = the request id. One Lucy turn is `lucy-claude|C|…`: request, one row per MCP tool
+  in the request's own `lazy|<rid>|…` episode; per request also `llm_calls.task` = the request id. One Lucy turn is `lucy-claude|C|…`: request, one row per MCP tool
   (command = pre-allowed, approval = asks), reply. `collector  finding  changes: <job> <n> · …` rows are references: read the rows with `--changes --since`.
 - Lucy Control Running (1), Journal row: 24 h counts per source and open episodes; Enter opens the same timeline in leaf (view-only, masked); `o` stops or starts
   recording (asks `⚠ Stop/Start recording the journal?`). Event bus row: Enter shows the last 200 events.

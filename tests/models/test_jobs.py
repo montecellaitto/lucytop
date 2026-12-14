@@ -1,5 +1,6 @@
 """Model-server discovery and the collector jobs (models/jobs.py): registry bases, models.extra_ports and listening
-processes from the stored connections reading; rows keyed by identity; state() is Track R's data API. Fakes only."""
+sockets (a fake, bounded lsof, loopback included); rows keyed by identity; state() is Track R's data API. Fakes only."""
+import os
 import sys
 import time
 from pathlib import Path
@@ -51,23 +52,36 @@ def test_discover_registry_and_extra_ports(fakes, registry, settings):
     assert [s["id"] for s in jobs.discover()] == ["ollama", "vllm"]
 
 
-def write_connections(db, rows):
-    lucy_store.write(db, lucy_store.local_host(), "connections",
-                     lucy_store.Records([(g, n, s, d) for g, n, s, d in rows], [list(r) for r in rows]), 60, kind="state")
+def fake_lsof(monkeypatch, tmp_path, listeners):
+    """A fake lsof on PATH printing `lsof -F pcn` records for [(pid, command, address)]."""
+    out = "".join(f"p{pid}\nc{cmd}\nn{addr}\n" for pid, cmd, addr in listeners)
+    conftest.fake_tool(tmp_path/"bin", "lsof", code=0, out=out, err="")
+    monkeypatch.setenv("PATH", f"{tmp_path/'bin'}:{os.environ['PATH']}")
 
 
-def test_discover_from_listening_process(fakes, registry):
+def test_discover_from_listening_process(fakes, registry, monkeypatch, tmp_path):
+    """Seam 4 I1: loopback listeners (127.0.0.1, ::1) are discovered from a bounded lsof read, with their pid."""
     srv = fakes()
     registry()
-    with lucy_store.connect() as db:
-        write_connections(db, [("Listening", "ollama (4242)", "Open", f"port {srv.port} on all interfaces"),
-                               ("Listening", "postgres (77)", "Open", "port 5432 on all interfaces")])
+    fake_lsof(monkeypatch, tmp_path, [(4242, "ollama", f"127.0.0.1:{srv.port}"), (77, "postgres", "*:5432"),
+                                      (88, "helms", "127.0.0.1:1")])
     (s,) = jobs.discover()
     assert s["id"] == f"ollama-{srv.port}" and s["pid"] == 4242 and s["up"] and s["kind"] == "ollama"
-    # a registry server on that port gains the pid instead of a second entry
+    # a registry server on that port gains the pid instead of a second entry, whatever the listener's name
     registry({"id": "ollama", "api": "ollama", "base": srv.base})
+    fake_lsof(monkeypatch, tmp_path, [(4243, "Ollama Helper", f"[::1]:{srv.port}"), (4243, "Ollama Helper", f"127.0.0.1:{srv.port}")])
     (s,) = jobs.discover()
-    assert s["id"] == "ollama" and s["pid"] == 4242
+    assert s["id"] == "ollama" and s["pid"] == 4243
+    # no lsof answer: discovery keeps the registry and loses only the pid
+    fake_lsof(monkeypatch, tmp_path, [])
+    (s,) = jobs.discover()
+    assert s["id"] == "ollama" and "pid" not in s
+
+
+def test_listener_hosts():
+    assert jobs._host("*") == jobs._host("127.0.0.1") == jobs._host("[::]") == "127.0.0.1"
+    assert jobs._host("[::1]") == "[::1]" and jobs._host("192.168.1.5") == "192.168.1.5"
+    assert jobs._named("lm studio helper", ["lm studio"]) and not jobs._named("helms", ["lms"]) and jobs._named("lms", ["lms"])
 
 
 def test_job_rows_keyed_by_identity(fakes, registry, settings):

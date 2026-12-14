@@ -4,14 +4,14 @@
 # profile's provider and fallbacks name; `kind` cli|http; `api` ollama|openai for http (POST {base}/api/chat or
 # {base}/chat/completions); `billing` subscription|local|metered|unknown (the gateway only makes it stricter: an API key
 # in the environment or a base off this machine makes it metered; unknown counts as metered); `tools` whether an openai
-# server accepts tool definitions; `plugin: true` = unavailable until its plugin is installed. Today every profile uses claude.
+# server accepts tool definitions; `plugin: true` = unavailable until its plugin is installed. Every shipped profile uses claude first.
 providers:
   - id: claude
     name: Claude Code
     kind: cli
     billing: subscription
     cli: claude
-    now: "Lazy Terminal, Lucy Claude (F4, F8), the log summary"
+    now: "Lazy Terminal, Lucy and Luke (F4, F9), the log summary, the background tasks"
     later: "the claude adapter: any role, through a profile"
   - id: codex
     name: Codex CLI
@@ -19,7 +19,7 @@ providers:
     plugin: true
     billing: unknown
     cli: codex
-    now: "nothing yet (Stage 3 gateway)"
+    now: "nothing until its plugin is installed and listed in llm.plugins"
     later: "the codex adapter: any role, through a profile"
   - id: gemini
     name: Gemini CLI
@@ -27,7 +27,7 @@ providers:
     plugin: true
     billing: unknown
     cli: gemini
-    now: "nothing yet (Stage 3 gateway)"
+    now: "nothing until its plugin is installed and listed in llm.plugins"
     later: "the gemini adapter: any role, through a profile"
   - id: ollama
     name: Ollama
@@ -38,7 +38,7 @@ providers:
     cli: ollama
     probe: "http://127.0.0.1:11434/api/tags"
     count: models             # JSON list key counted as models
-    now: "nothing yet (Stage 3 gateway)"
+    now: "any profile over HTTP (memory_text and memory_judge fall back to it); Models·GPU (F8 section 4) discovers it, lists, loads and unloads its models"
     later: "the ollama adapter: local models, data stays on this machine"
   - id: lmstudio
     name: LM Studio server
@@ -49,7 +49,7 @@ providers:
     billing: local
     probe: "http://127.0.0.1:1234/v1/models"
     count: data
-    now: "nothing yet (Stage 3 gateway)"
+    now: "any profile over HTTP; Models·GPU (F8 section 4) discovers it and lists its models (loaded state and load/unload where its replies show them)"
     later: "the OpenAI-compatible adapter: local models"
   - id: llamacpp
     name: llama.cpp server
@@ -60,7 +60,7 @@ providers:
     billing: local
     probe: "http://127.0.0.1:8080/v1/models"
     count: data
-    now: "nothing yet (Stage 3 gateway)"
+    now: "any profile over HTTP; Models·GPU (F8 section 4) discovers it and lists its model (context and slots from /props)"
     later: "the OpenAI-compatible adapter: local models"
   - id: vllm
     name: vLLM
@@ -71,5 +71,5 @@ providers:
     billing: local
     probe: "http://127.0.0.1:8000/v1/models"
     count: data
-    now: "nothing yet (Stage 3 gateway)"
+    now: "any profile over HTTP; Models·GPU (F8 section 4) discovers it and lists its models"
     later: "the OpenAI-compatible adapter: local or LAN models"
