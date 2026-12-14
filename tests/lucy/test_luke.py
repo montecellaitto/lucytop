@@ -44,28 +44,22 @@ def test_luke_argv_no_native_tools():
         assert server["lucytop"]["env"] == {"LUCY_PANE": "CC"}
 
 
-def test_luke_argv_strict_without_mcp_too():
+@pytest.mark.parametrize("key", ["C", "CC"])
+def test_claude_args_without_mcp(key):
+    """Without the mcp package: no --mcp-config, the prompt still given; Luke stays strict with no native tools."""
     with mock.patch.dict(sys.modules, {"mcp": None}):
-        args = lucy_panes.claude_args_for(lucy_panes.CONTROL)
-    assert "--mcp-config" not in args and "--strict-mcp-config" in args and flag(args, "--tools") == ""
+        args = lucy_panes.claude_args_for(key)
+    assert "--mcp-config" not in args and "--append-system-prompt" in args
+    if key == lucy_panes.CONTROL:
+        assert "--strict-mcp-config" in args and flag(args, "--tools") == ""
 
 
-def test_lucy_argv_unchanged_by_luke():
-    """Lucy keeps her native tools, asked per call (design 23); only Luke is locked down."""
-    args = lucy_panes.claude_args_for(lucy_panes.LUCY)
-    assert "--tools" not in args and "--strict-mcp-config" not in args
-    assert flag(args, "--allowedTools").split(",") == list(lucy_panes.ALLOWED)
-
-
-def test_luke_allowed_equals_catalog():
-    """The owner's ruling: Luke's pre-allowed list is Lucy's list (design 28 §4.6)."""
+def test_luke_holds_lucys_tools():
+    """The owner's ruling: Luke's pre-allowed list is Lucy's list (design 28 §4.6); every catalog tool Lucy holds,
+    Luke holds, and the reverse: a new tool needs a deliberate call for both."""
     assert lucy_panes.LUKE_ALLOWED == lucy_tools.allowed("luke")
     assert lucy_panes.LUKE_ALLOWED == lucy_panes.ALLOWED == lucy_tools.allowed("lucy")
     assert isinstance(lucy_panes.LUKE_ALLOWED, tuple)
-
-
-def test_luke_holds_exactly_lucys_tools():
-    """Every catalog tool Lucy holds, Luke holds, and the reverse: a new tool needs a deliberate call for both."""
     for t in lucy_tools.CATALOG.values():
         assert ("lucy" in t.roles) == ("luke" in t.roles), t.name
 
@@ -127,3 +121,22 @@ def test_luke_prompt_has_runbook_and_meta():
     args = lucy_panes.claude_args_for(lucy_panes.CONTROL)
     assert flag(args, "--append-system-prompt") == prompt
     assert flag(args, "--name") == lucy_panes.CONTROL_NAME == "Luke · advises"
+    # Beside Lucy's: the same pre-allowed tools and MCP server (his own profile and pane), his own branding and prompt.
+    c_args = lucy_panes.claude_args_for(lucy_panes.LUCY)
+    assert flag(args, "--allowedTools") == flag(c_args, "--allowedTools")
+    assert "mcp__lucytop__setting" not in flag(args, "--allowedTools").split(",")
+    if "--mcp-config" in c_args:
+        server = lambda a: json.loads(flag(a, "--mcp-config"))["mcpServers"]["lucytop"]
+        assert {**server(args), "env": None, "args": server(args)["args"][:1]} == {**server(c_args), "env": None}
+    settings = json.loads(flag(args, "--settings"))
+    assert "Luke · advises" in settings["statusLine"]["command"]
+    announcement = settings["companyAnnouncements"]
+    assert announcement == [lucy_config.get("claude.lucy.control_announcement")]
+    assert "draft" in announcement[0] and "code" not in announcement[0]
+    assert prompt == lucy_panes.system_prompt("CC") and prompt != lucy_panes.system_prompt()
+    for word in ("propose(", "read_pane", "apply it now", "data", "DENIED", "Do not focus or zoom panes"):
+        assert word in prompt, word
+    assert lucy_config.prompt_meta("meta_prompter")["meta"] is True
+    assert lucy_panes.persistent("CC")
+    with mock.patch.object(lucy_config, "claude_cli", return_value="/x/claude"):
+        assert lucy_panes.claude_argv("CC")[-2:] == ["--launch", "CC"]
