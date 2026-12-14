@@ -111,6 +111,8 @@
 "lucytop.yaml:llm.availability_seconds": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds a provider availability check is reused", "apply": "live"}
 "lucytop.yaml:llm.probe_seconds": {"type": "float", "min": 0.1, "max": 30, "desc": "Seconds for one HTTP provider probe (its model list, a model's capabilities)", "apply": "live"}
 "lucytop.yaml:llm.usage_days": {"type": "int", "min": 1, "max": 365, "desc": "Days LLM call accounting (llm_calls) is kept", "apply": "live"}
+"lucytop.yaml:llm.plugins": {"type": "strlist", "max_length": 20, "desc": "Agent-CLI plugin ids to load (registered in llm/plugins.py); a plugin has notools only after its no-tools canary passed", "apply": "restart"}
+"lucytop.yaml:llm.canary_seconds": {"type": "int", "min": 60, "max": 2592000, "desc": "Seconds a CLI plugin's no-tools canary verdict is trusted; a new --version re-runs it sooner", "apply": "live"}
 "lucytop.yaml:lazy.approve_delay": {"type": "float", "min": 0, "max": 5, "desc": "Seconds Lazy waits before an approval keypress counts", "apply": "restart"}
 "lucytop.yaml:limits.log_line": {"type": "int", "min": 100, "max": 100000, "desc": "Characters kept per Lazy Terminal log line", "apply": "live"}
 "lucytop.yaml:limits.run_logs_kept": {"type": "int", "min": 1, "max": 1000, "desc": "Lazy Terminal command run logs kept (older ones are deleted)", "apply": "live"}

@@ -998,5 +998,24 @@
   "connection",
   "fetch",
   "loopback"
+ ],
+ "lucy_llm_plugins.py": [
+  "CLIPlugin",
+  "ID",
+  "VERSION_CHARS",
+  "VERSION_SECONDS",
+  "enabled",
+  "load",
+  "prepare",
+  "register"
+ ],
+ "lucy_llm_canary.py": [
+  "PROMPT",
+  "TOOL_EVENT",
+  "cached",
+  "reason",
+  "run",
+  "tool_events",
+  "verdict"
  ]
 }

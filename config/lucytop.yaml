@@ -60,6 +60,8 @@ llm:
   availability_seconds: 60   # how long a provider's availability check is reused
   probe_seconds: 2           # seconds for one HTTP provider probe (model list, per-model capabilities)
   usage_days: 30             # llm_calls rows kept (store retention)
+  plugins: []               # agent-CLI plugin ids to load (llm/plugins.py); none ship in plan 20
+  canary_seconds: 86400      # a CLI plugin's no-tools canary verdict is trusted this long (and while its --version holds)
 intervals:
   default_refresh: 2
   jobs:

@@ -5,7 +5,9 @@ process group on a daemon thread, so start() and Call.poll() never block. Every 
 journal queue: one llm_calls row, one journal entry and one llm.call event.
 
 Providers are the registry config/data/llm_providers.yaml (one stable id per entry): claude runs the CLI, api ollama and
-api openai entries talk HTTP on the Call's thread, plugin entries are unavailable until their plugin is installed. Two
+api openai entries talk HTTP on the Call's thread, plugin entries are unavailable until their plugin is registered and
+listed in llm.plugins (llm/plugins.py); a CLI plugin runs in a private scratch folder under its lockdown and has notools
+only after its no-tools canary passed (llm/canary.py). Two
 rules stay in code: a call whose source the global pause blocks ends at once as paused, and a fallback never moves to a
 metered (or unknown) provider from one that isn't unless that fallback entry says allow_metered: true."""
 import copy
@@ -13,9 +15,11 @@ import http.client
 import os
 import re
 import selectors
+import shutil
 import signal
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 from typing import NamedTuple
@@ -24,6 +28,7 @@ import lucytop.core.config as lucy_config
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 import lucytop.llm.adapters.http as lucy_http
+import lucytop.llm.plugins as lucy_plugins
 from lucytop.llm.adapters import CAPS, Adapter, NotInstalled  # noqa: F401  (re-exported: the gateway's public contract)
 from lucytop.llm.adapters.claude import ClaudeCLI
 from lucytop.llm.adapters.http import Ollama, OpenAICompatible
@@ -51,7 +56,7 @@ KILL_AFTER = .4   # seconds between SIGTERM and SIGKILL on cancel (Lazy's sequen
 ERR_KEEP = 65536  # stderr bytes kept for the error text
 
 _lock = threading.Lock()
-_avail = {}   # provider -> (monotonic time, (ok, reason))
+_avail = {}   # provider -> (monotonic time, (ok, reason, canary)); canary: None, or why a CLI plugin lacks notools
 RAW_SLACK = 65536   # HTTP answer bytes allowed past 4 x max_out_bytes (JSON framing and escapes)
 
 
@@ -84,12 +89,12 @@ def registry(entries=None):
 
 
 def _adapters():
-    out = {}
+    out, plugins = {}, lucy_plugins.enabled()
     for e in registry():
         if e["id"] == "claude":
             out["claude"] = ClaudeCLI()
         elif e.get("plugin") or e["kind"] == "cli":
-            out[e["id"]] = NotInstalled(e["id"])
+            out[e["id"]] = plugins.get(e["id"]) or NotInstalled(e["id"])
         elif e["api"] == "ollama":
             out[e["id"]] = Ollama(e["base"], name=e["id"])
         else:
@@ -208,18 +213,36 @@ def _metered(routes, i):
 
 def available(provider):
     """(ok, reason) for a provider, cached for llm.availability_seconds."""
+    return _state(provider)[:2]
+
+
+def _state(provider):
+    """(ok, reason, canary), cached for llm.availability_seconds. canary is None, or for a CLI plugin whose cached
+    no-tools canary has not passed (for its current version, within llm.canary_seconds) the reason it lacks notools."""
     adapter = ADAPTERS.get(provider)
     if adapter is None:
-        return False, f"unknown provider {provider}"
+        return False, f"unknown provider {provider}", None
     now, ttl = time.monotonic(), float(lucy_config.get("llm.availability_seconds"))
     with _lock:
         hit = _avail.get(provider)
         if hit and now-hit[0] < ttl:
             return hit[1]
-    got = adapter.available()
+    got = (*adapter.available(), None)
+    if isinstance(adapter, lucy_plugins.CLIPlugin) and got[0]:
+        import lucytop.llm.canary as lucy_canary
+        got = (*got[:2], lucy_canary.verdict(adapter))
     with _lock:
         _avail[provider] = (now, got)
     return got
+
+
+def _caps(provider, model):
+    """The adapter's capabilities with this model; a CLI plugin's notools comes only from its passing canary."""
+    adapter = ADAPTERS[provider]
+    caps = adapter.caps_for(model)
+    if isinstance(adapter, lucy_plugins.CLIPlugin):
+        caps = (caps-{"notools"}) | ({"notools"} if _state(provider)[2] is None else set())
+    return caps
 
 
 def _problems(name, p, provider, model):
@@ -232,8 +255,9 @@ def _problems(name, p, provider, model):
     ok, why = available(provider)
     if not ok:
         return [f"{provider}: {why}"]
-    caps = ADAPTERS[provider].caps_for(model) if p["needs"] else ()
-    return [f"{provider} lacks {need} (needed by {name})" for need in p["needs"] or [] if need not in caps]
+    caps, canary = (_caps(provider, model), _state(provider)[2]) if p["needs"] else ((), None)
+    return [canary if need == "notools" and canary else f"{provider} lacks {need} (needed by {name})"
+            for need in p["needs"] or [] if need not in caps]
 
 
 def check(name):
@@ -276,11 +300,13 @@ class Call:
         self.provider, self.model, self.in_bytes = provider, model, in_bytes
         self._done, self._lock = threading.Event(), threading.Lock()
         self._result, self._proc, self._cancelled = None, None, False
-        self._http, self._sock = False, None
+        self._http, self._sock, self._scratch = False, None, None
 
     def _finish(self, outcome, error="", text="", out_bytes=0, truncated=False, ms=0):
         result = Result(text, {"in_bytes": self.in_bytes, "out_bytes": out_bytes, "truncated": truncated},
                         self.provider, self.model, ms, outcome, error)
+        if self._scratch is not None:
+            shutil.rmtree(self._scratch, ignore_errors=True)   # links are unlinked, never followed
         try:
             _account(self, result)
         except Exception:
@@ -290,11 +316,11 @@ class Call:
             self._done.set()
         return self
 
-    def _start(self, argv, data, cwd, timeout):
+    def _start(self, argv, data, cwd, timeout, env=None):
         began = time.monotonic()
         try:
             self._proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                          cwd=cwd, start_new_session=True)
+                                          cwd=cwd, env=env, start_new_session=True)
         except OSError as exc:
             return self._finish("failed", _masked(str(exc))[:ERROR_CHARS])
         threading.Thread(target=self._wait, args=(data, timeout, began), daemon=True, name=f"llm-{self.name}").start()
@@ -496,10 +522,11 @@ def _account(call, result):
     lucy_journal.later(write)
 
 
-def start(name, prompt, payload, *, model=None, cwd=None, source, task=None, timeout=None, provider=None):
+def start(name, prompt, payload, *, model=None, cwd=None, source, task=None, timeout=None, provider=None, scratch=None):
     """Start one call and return its Call at once. prompt is the system prompt, payload (str or bytes) goes to stdin.
     timeout: the caller's own limit (Lazy passes lazy.timeouts.total), else the profile's (locked) timeout.
-    provider: run on this provider only (test())."""
+    provider: run on this provider only (test()). A CLI plugin runs in scratch (the canary's, left in place) or in a
+    private temporary folder removed when the call ends; cwd is then its lockdown's."""
     lucy_journal._check(source, "action")
     p = profile(name)
     if _paused(source):
@@ -535,6 +562,15 @@ def start(name, prompt, payload, *, model=None, cwd=None, source, task=None, tim
         except ValueError as exc:
             return call._finish("unavailable", str(exc))
         return call._post(adapter, request, seconds)
+    if isinstance(adapter, lucy_plugins.CLIPlugin):
+        own = scratch is None
+        folder = tempfile.mkdtemp(prefix="lucytop-llm-") if own else scratch
+        call._scratch = folder if own else None
+        try:
+            spec = lucy_plugins.prepare(adapter, folder)
+        except (OSError, ValueError, NotImplementedError) as exc:
+            return call._finish("unavailable", _masked(f"{chosen}: lockdown failed: {exc}")[:ERROR_CHARS])
+        return call._start(adapter.argv(prompt, chosen_model)+spec["args"], data, spec["cwd"], seconds, spec["env"])
     return call._start(adapter.argv(prompt, chosen_model), data, cwd, seconds)
 
 
