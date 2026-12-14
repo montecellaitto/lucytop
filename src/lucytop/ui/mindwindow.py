@@ -543,7 +543,7 @@ class Picks:
         out, owners = [], []
         for key, lines in got:
             if key is not None and key == self.sel:
-                lines = [(t, [(p, st if not p.strip() else "button") for p, st in (s if isinstance(s, list) else [(t, s)])])
+                lines = [(t, [(p, st if not p.strip() else "sel:"+st) for p, st in (s if isinstance(s, list) else [(t, s)])])
                          for t, s in lines]
             out += lines
             owners += [key]*len(lines)
@@ -827,9 +827,12 @@ class BusFeed(Picks, Feed):
         from lucytop.core.text import fold_repeats
         if self.raw:   # raw: every event as it came, nothing folded
             return [{"id": e["id"], "e": e, "n": 1, "since": None} for e in self.visible()]
+        import lucytop.knowledge.monologue as lucy_monologue
         got = [e if "said" in e else readable(e) for e in self.visible()]
-        return [{"id": e["id"], "e": e, "n": n, "since": since if n > 1 else None}
-                for e, n, since in fold_repeats(got, key=lambda e: (e.get("kind"), e.get("said")), when=lambda e: e.get("at"))]
+        def key(e):   # who said what: Lucy's and Luke's same sentence stay two lines (a stable key: a repeat keeps the selection)
+            return (e.get("kind"), lucy_monologue.speaker(chat_source(e))[0], e.get("said"))
+        return [{"id": key(e), "e": e, "n": n, "since": since if n > 1 else None}
+                for e, n, since in fold_repeats(got, key=key, when=lambda e: e.get("at"))]
 
     def entries(self, w):
         rows = self.groups()
@@ -877,7 +880,7 @@ class BusFeed(Picks, Feed):
         if g is None:
             self.message = ("no events yet", False)
             return
-        self.sel, self.detail, self.offset = g["id"], g["e"], 0
+        self.sel, self.detail, self.offset = g["id"], g["id"], 0   # the group's key: a repeat arriving keeps the card open
 
     def selectable(self):
         return 0 if self.detail is not None else len(self.owners)
@@ -895,8 +898,10 @@ class BusFeed(Picks, Feed):
     def card(self, w):
         """Enter: the line whole (who, when, how often), then the raw topic and the masked JSON (only here)."""
         import lucytop.knowledge.monologue as lucy_monologue
-        d = self.detail
-        g = next((g for g in self.groups() if g["id"] == d.get("id")), None) or {"n": 1, "since": None}
+        g = next((g for g in self.groups() if g["id"] == self.detail), None)
+        if g is None:
+            return [("that line is gone from the list · Esc returns", "dim")]
+        d = g["e"]
         from lucytop.core.text import repeat_note
         words = setting("card") or {}
         name = lucy_monologue.speaker(chat_source(d))[0]
@@ -2416,6 +2421,7 @@ def view(screen, read_key, feed, stop=None, subscribe=None):
     styles = lucy_control.palette()
     if hasattr(feed, "tones"):   # the palette's roles (plan 44 T8) as "tone:<role>" styles
         styles.update(feed.tones())
+    styles.update({"sel:"+k: v | curses.A_REVERSE for k, v in list(styles.items())})   # a selected line: reversed, its tone kept
     import lucytop.ui.console as lucy_console
     import lucytop.plane.freeze as lucy_freeze
     lucy_console._mouse(True)

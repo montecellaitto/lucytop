@@ -236,7 +236,7 @@ sources:
     say: ["draft ${last}: ${kind} ${target}", "draft ${last}"]
   bus.action:
     prose: true
-    say: ["Decision #${id} ${last}: ${title}", "Decision #${id} ${last}"]
+    say: ["Decision ${last}: ${title}", "a decision ${last}"]   # plan 44 T3: no id in the chat (ids only on Enter)
   bus.task.started:
     prose: true
     say: "${name} started"
@@ -456,7 +456,7 @@ sources:
     say: ["Something new I may want to remember: ${text}", "Something new I may want to remember."]
   thought.idea:              # {text}: a statement the voice made that is still a hypothesis
     prose: true
-    say: ["Maybe ${text}.", "I have a new idea."]
+    say: ["An idea, unconfirmed: ${text}", "I have a new idea."]
   thought.contradicted:      # {text}: one of the voice's ideas the evidence went against
     prose: true
     say: ["I was wrong: ${text}.", "One of my ideas turned out wrong."]

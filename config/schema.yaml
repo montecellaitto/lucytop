@@ -85,7 +85,7 @@
 "lucytop.yaml:bus.follower_max": {"type": "int", "min": 10, "max": 1000000, "desc": "Events a Follower holds before its oldest are dropped", "apply": "restart"}
 "lucytop.yaml:bus.mcp_chars": {"type": "int", "min": 500, "max": 200000, "desc": "Most characters one events() answer returns", "apply": "live"}
 "lucytop.yaml:bus.default_filter": {"type": "strlist", "max_length": 40, "desc": "Kinds of event the Bus pane shows until * shows all (bus.kinds names them)", "apply": "live"}
-"lucytop.yaml:bus.collapse_window": {"type": "int", "min": 1, "max": 50, "desc": "The Bus pane folds an event saying what one of its last this-many lines says into that line (x n)", "apply": "live"}
+"lucytop.yaml:bus.collapse_window": {"type": "int", "min": 1, "max": 50, "desc": "--thoughts' chat folds a line saying what one of its last this-many lines says into that line (x n); the Mind window folds every repeat (x n since HH:MM)", "apply": "live"}
 "lucytop.yaml:bus.chat_hidden": {"type": "strlist", "max_length": 40, "desc": "Kinds of event the Bus chat never shows, not even with * (the raw view and --bus tail still do)", "apply": "live"}
 "lucytop.yaml:bus.summary.enabled": {"type": "bool", "desc": "The librarian's readable lines of collector activity for the Bus chat", "apply": "restart"}
 "lucytop.yaml:bus.summary.topics": {"type": "strlist", "max_length": 80, "desc": "Collector topics (fnmatch) the librarian coalesces into summary lines", "apply": "restart"}

@@ -1841,6 +1841,7 @@ test_mindwindow::test_event_bus_row_opens_live_feed
 test_mindwindow::test_happening_filters_raw[action.proposed-librarian-payload6-shown6]
 test_mindwindow::test_happening_filters_raw[journal.lucy-claude-lucy-claude-payload1-None]
 test_mindwindow::test_happening_filters_raw[librarian.summary-librarian-payload4-shown4]
+test_mindwindow::test_happening_filters_raw[llm.call-task-payload8-shown8]
 test_mindwindow::test_happening_filters_raw[mind.working_set-lucy-payload3-None]
 test_mindwindow::test_happening_filters_raw[pause.on-control-payload7-shown7]
 test_mindwindow::test_happening_filters_raw[plan.handoff-luke-payload5-shown5]

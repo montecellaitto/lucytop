@@ -87,7 +87,7 @@ def test_bus_feed_enter_shows_json():
     got = json.loads(shown)
     assert got["topic"] == "b.two" and got["payload"]["deep"] == {"x": [1, 2]} and "[redacted]" in got["payload"]["secret"]
     feed.key("\x1b")                     # Esc returns to the feed, the selection kept
-    assert "full JSON" not in body(feed) and feed.sel == 2
+    assert "full JSON" not in body(feed) and feed.sel == feed.groups()[-1]["id"]
     feed.key(curses.KEY_UP)
     feed.key("\n")
     assert '"topic": "a.one"' in body(feed, 30)
@@ -747,6 +747,8 @@ def test_thinking_dialogue_layout_and_fold(case):
         assert [r for r, _ in rows] == [rows[0][0]+i for i in range(len(lines))]          # every line selectable
         r, action = rows[-1]
         win.key(("mouse", 0, 3, r))
+        picked = feed.lines(feed.width)[0][1]                                               # selected: reversed, its tone kept
+        assert all(st.startswith("sel:") for p, st in picked if p.strip()) and ("sel:"+mw.speaker_tone(name)) in [st for _, st in picked]
         win.key(("mouse", 0, 3, r))                                                        # a double click: the card
         card = " ".join(" ".join(pane_body(win, "thinking")[0]).split())
         assert feed.detail is not None and said in card
@@ -765,6 +767,7 @@ def test_thinking_dialogue_layout_and_fold(case):
     ("plan.handoff", "luke", {"plan": "cleanup", "step": 1, "what": "a dry run"}, ("Luke", "act")),
     ("action.proposed", "librarian", {"id": 1, "kind": "model", "state": "proposed", "title": "Initialize"}, ("Librarian", "waiting")),
     ("pause.on", "control", {"by": "owner"}, ("You", None)),
+    ("llm.call", "task", {"profile": "mind_reflect", "provider": "claude", "outcome": "ok"}, ("Tasks", None)),   # B54: a task's call
 ])
 def test_happening_filters_raw(topic, source, payload, shown):
     """Happening shows the librarian's Collector lines, Lucy's and Luke's acts (▸), what waits on you (⚖) and You;
@@ -781,6 +784,7 @@ def test_happening_filters_raw(topic, source, payload, shown):
         name, mark = shown
         line = chat[0][0]
         assert line.split()[1] == name and len(chat) == len(feed.owners) == feed.selectable()
+        assert not any(f"#{payload.get('id')}" in t for t, _ in chat)                    # ids only on Enter
         marks = mw.setting("marks")
         assert (marks[mark] in line.split()[2:3]) if mark else not any(m in line for m in marks.values())
     raw = keys.key_for("mind", "raw")
@@ -791,7 +795,16 @@ def test_happening_filters_raw(topic, source, payload, shown):
     if shown is not None:
         feed.key("\n")
         card = "\n".join(mw.text(feed, 40, 80))
-        assert feed.detail is not None and f"{topic} · " in card and feed.detail["said"].split()[0] in card
+        said = feed.groups()[-1]["e"]["said"]
+        assert feed.detail is not None and f"{topic} · " in card and said.split()[0] in card
+        opened = feed.sel
+        feed.event(ev(2, topic, payload, source=source))                                 # a repeat: the card stays open
+        assert feed.sel == opened and feed.detail == opened and "× 2" in "\n".join(mw.text(feed, 40, 80))
+        import lucytop.knowledge.monologue as lucy_monologue
+        other = "luke" if source != "luke" else "lucy"                                   # the same sentence by another speaker
+        two = bus_feed(ev(1, topic, payload, source=source), ev(2, topic, payload, source=other))
+        speakers = {lucy_monologue.speaker(mw.chat_source(mw.readable(ev(1, topic, payload, source=s))))[0] for s in (source, other)}
+        assert len(two.groups()) == len(speakers)
 
 
 def thought(i):
