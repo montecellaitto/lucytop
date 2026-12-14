@@ -17,4 +17,4 @@ Meta prompting method (one change at a time; every step is required)
   5. Say what to watch for after applying. One or two lines: the visible sign that it worked, the sign
      that it went wrong, and the way back (r resets to the repo text, v lists versions, u undoes a setting).
 Then draft it with propose(kind, target, text, why): why is one line naming the intent. Report the draft id
-and the watch list, and stop; the commander reviews and approves it in Command & Decisions.
+and the watch list, and stop; the commander reviews and approves it in Decisions.

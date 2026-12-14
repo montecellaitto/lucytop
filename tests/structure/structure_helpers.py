@@ -57,10 +57,14 @@ def security():
     term, panes, mcp, cfg, secrets, claude, cat, guard = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
                                                                              "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py",
                                                                              "lucy_tools.py", "lucy_guard.py"))
+    keys = load("lucy_keys.py")
     tools = sorted(fn.__name__ for fn in mcp.TOOLS)
     return {"CHECKS": {k: list(v) for k, v in term.CHECKS.items()},
             "claude_args": claude.ClaudeCLI().argv("PROMPT", None, cli="CLI"),   # the provider sandbox flags (llm gateway)
             "ALLOWED": list(panes.ALLOWED),
+            "LUKE_ALLOWED": list(panes.LUKE_ALLOWED),   # plan 36 T5: Luke (CC), owner-approved = Lucy's list
+            "luke_flags": list(panes.LUKE_FLAGS),       # plan 36 T5: Luke's sandbox flags (no native tools)
+            "luke_tools": sorted(fn.__name__ for fn in mcp.luke_tools()),
             "DENIED": list(cfg.DENIED),
             "always_ask": [n for n in tools if "mcp__lucytop__"+n not in panes.ALLOWED],
             "tools": tools,
@@ -82,7 +86,9 @@ def security():
                                           "mandoc": guard.TOOLS["mandoc"]("/FILE"),
                                           "mdfind": {q: guard.TOOLS["mdfind"]("/ROOT", q) for q in sorted(guard.QUERIES)},
                                           "mdls": guard.TOOLS["mdls"]("/FILE"), "brew": guard.TOOLS["brew"](),
-                                          "git": guard.TOOLS["git"]("/REPO", "2000-01-01")}}}
+                                          "git": guard.TOOLS["git"]("/REPO", "2000-01-01")}},
+            "KEY_GUARD": {"DESTRUCTIVE": sorted(keys.DESTRUCTIVE), "CONFIRM_YES": sorted(keys.CONFIRM_YES),   # plan 36: the key guard
+                          "RESERVED": sorted(keys.RESERVED)}}
 
 
 def scratch_env(home):

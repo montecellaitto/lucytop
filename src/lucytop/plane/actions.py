@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from typing import Callable, NamedTuple
 
 import lucytop.core.config as lucy_config
-import lucytop.core.marks as lucy_marks
+import lucytop.plane.statusline as lucy_statusline
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
@@ -53,7 +53,7 @@ def _write(db):
     """One transaction; once it commits, the tmux status marks are refreshed (bounded, best-effort)."""
     with db:
         yield
-    lucy_marks.refresh(db)
+    lucy_statusline.refresh(db)
 
 
 def digest(payload):

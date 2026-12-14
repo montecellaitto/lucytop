@@ -94,11 +94,11 @@ class SessionTests(unittest.TestCase):
         log = self.fake_claude(0)
         self.assertEqual(lucy_panes.launch("C"), 0)
         self.assertEqual(lucy_panes.launch("CC"), 0)
-        saved = self.saved()
-        self.assertNotEqual(saved["CC"], saved["C"])
-        self.assertEqual(log.read_text().splitlines(), ["--session-id "+saved["C"], "--session-id "+saved["CC"]])
+        saved = self.saved()   # CC (Luke) saves under its own slot name, "luke" (plan 36)
+        self.assertNotEqual(saved["luke"], saved["C"])
+        self.assertEqual(log.read_text().splitlines(), ["--session-id "+saved["C"], "--session-id "+saved["luke"]])
         self.assertEqual(lucy_panes.launch("CC"), 0)
-        self.assertEqual(log.read_text().splitlines()[-1], "--resume "+saved["CC"])
+        self.assertEqual(log.read_text().splitlines()[-1], "--resume "+saved["luke"])
         self.assertEqual(self.saved(), saved)
 
     def test_launch_tells_hooks_the_pane(self):
@@ -156,9 +156,9 @@ class ArgsTests(unittest.TestCase):
         self.assertNotIn("mcp__lucytop__setting", args[args.index("--allowedTools")+1].split(","))
         if "--mcp-config" in c_args:
             server = lambda a: json.loads(a[a.index("--mcp-config")+1])["mcpServers"]["lucytop"]
-            self.assertEqual({**server(args), "env": None}, {**server(c_args), "env": None})
-        self.assertEqual(args[args.index("--name")+1], "Lucy Claude · Control")
-        self.assertIn("Lucy Claude · Control", json.loads(args[args.index("--settings")+1])["statusLine"]["command"])
+            self.assertEqual({**server(args), "env": None, "args": server(args)["args"][:1]}, {**server(c_args), "env": None})
+        self.assertEqual(args[args.index("--name")+1], "Luke · advises")
+        self.assertIn("Luke · advises", json.loads(args[args.index("--settings")+1])["statusLine"]["command"])
         announcement = json.loads(args[args.index("--settings")+1])["companyAnnouncements"]
         self.assertEqual(announcement, [lucy_config.get("claude.lucy.control_announcement")])
         self.assertIn("draft", announcement[0])
@@ -168,12 +168,12 @@ class ArgsTests(unittest.TestCase):
         self.assertNotEqual(prompt, lucy_panes.system_prompt())
         self.assertIn(lucy_config.prompt("meta_prompter"), prompt)
         self.assertIn("## Recipes", prompt)
-        for word in ("propose(", "read_pane", "apply it now", "data", "DENIED", "Do not focus or zoom Home panes"):
+        for word in ("propose(", "read_pane", "apply it now", "data", "DENIED", "Do not focus or zoom panes"):
             self.assertIn(word, prompt)
         self.assertNotIn("$meta_prompter", prompt)
         self.assertNotIn("$runbook", prompt)
         self.assertIs(lucy_config.prompt_meta("meta_prompter")["meta"], True)
-        self.assertIs(lucy_config.prompt_meta("lucy_control_claude")["meta"], False)
+        self.assertIs(lucy_config.prompt_meta("luke")["meta"], False)
         self.assertTrue(lucy_panes.persistent("CC"))
         with mock.patch.object(lucy_config, "claude_cli", return_value="/x/claude"):
             self.assertEqual(lucy_panes.claude_argv("CC")[-2:], ["--launch", "CC"])
@@ -219,9 +219,9 @@ class ArgsTests(unittest.TestCase):
             self.assertEqual(group["hooks"], hooks["UserPromptSubmit"][0]["hooks"])
 
     def test_mcp_json_env_per_pane(self):
-        for key in ("C", "CC"):
+        for key, profile in (("C", []), ("CC", ["--profile", "luke"])):
             server = json.loads(lucy_panes.mcp_json(key))["mcpServers"]["lucytop"]
-            self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())],
+            self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve()), *profile],
                                       "env": {"LUCY_PANE": key}})
         if lucy_panes.has_mcp():
             args = lucy_panes.claude_args_for("CC")

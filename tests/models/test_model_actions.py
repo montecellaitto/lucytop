@@ -300,12 +300,14 @@ BEFORE = ("snapshot", "inspect", "report", "layout", "brief", "summary", "change
 
 
 def test_allowed_gains_exactly_models_load_unload():
-    gained = set(lucy_panes.ALLOWED) - {"mcp__lucytop__"+n for n in BEFORE}
+    plans = {"plan_save", "plan_handoff", "plan_status", "plan_result"}   # plan 36 T6 (merged): not plan 34's
+    gained = set(lucy_panes.ALLOWED) - {"mcp__lucytop__"+n for n in (*BEFORE, *plans)}
     assert gained == {"mcp__lucytop__models", "mcp__lucytop__model_load", "mcp__lucytop__model_unload"}
     assert lucy_panes.ALLOWED == tools.allowed("lucy")
     assert tools.CATALOG["models"].grade == "read" and tools.CATALOG["models"].roles == {"lucy", "luke", "task"}
     for name in ("model_load", "model_unload"):
-        assert tools.CATALOG[name].grade == "light" and tools.CATALOG[name].roles == {"lucy"}
+        # Luke holds exactly Lucy's tools (owner ruling, design 28 §4.6, plan 36): light model tools for both voices
+        assert tools.CATALOG[name].grade == "light" and tools.CATALOG[name].roles == {"lucy", "luke"}
     for name in ("model_pull", "model_remove", "server_start", "server_stop"):
         assert tools.CATALOG[name].grade == "heavy" and "mcp__lucytop__"+name not in lucy_panes.ALLOWED
     assert {"model_remove", "server_stop"} <= tools.DELETES

@@ -1,6 +1,6 @@
 # LucyTop Nomenclature
 
-**Status:** Approved by owner Dec 11 2026 (Screen, Logs); other sections draft · **Updated Dec 13 for `23_Direction_Decisions.md`** (rows marked **(23)**; the section "Added Dec 13" holds the new words). Screen rows describe today's layout; Home and Lucy Control are being rebuilt (23).
+**Status:** Approved by owner Dec 11 2026 (Screen, Logs); other sections draft · **Updated Dec 13 for `23_Direction_Decisions.md`** (rows marked **(23)**; the section "Added Dec 13" holds the new words). **Updated Dec 14 for plan 36:** the Screen rows describe the rebuilt layout (Home grid, Lucy Control console); the replaced panes keep their keys as aliases.
 **Rule once approved:** code, docs, UI text and agent prompts use these words with these meanings. A word marked *avoid* is not used for that meaning.
 **Owner:** correct anything. Your word wins, and the code and docs get renamed to match.
 
@@ -8,40 +8,39 @@
 
 > **Owner:** "home is opening view showing everything current lucytop has, a window is a rendering of the terminal window with all the tmux panels in it, the rail is a specific group of panels on the home screen, the lucy control panel is another window view that replaces the home dashboard for controlling lucytop with all its tmux panels … a pane is a group of panels so the rail is a pane"
 
-Hierarchy: **Window → Pane → Panel**.
+Hierarchy: **Window → Pane → Tile or Section** (a tile on Home, a section in Lucy Control; inside a zoomed tile the older views still show **panels**).
 
 | Term | Meaning | Today in code / UI | Avoid |
 |---|---|---|---|
 | **LucyTop** | The whole application. | `lucytop.py` | |
-| **Window** | One rendering of the terminal window: all its tmux panes together. LucyTop has two: **Home** and **Lucy Control**. | tmux windows `main:LucyTop`, `main:Control` | "page", "screen" |
-| **Home** | The opening window. It shows everything current LucyTop has: Dashboard, Connections, Lucy Claude, Lazy Terminal, Rail and Logs. | `main:LucyTop` | Home as the name of the center pane only (the old usage) |
-| **Lucy Control** | The other window. It replaces Home's view and is for controlling LucyTop, with its own panes: Settings, Services & Tasks, Context & Prompts, the Meta Prompter under it, and the Lucy Claude (Control) column on the right (38% wide). Reached with F8. | `main:Control`, `lucy_control.py` | "Control window", "settings window" |
-| **Pane** | One tmux pane: a group of panels, or a terminal (Lucy Claude, Lazy). The Rail is a pane. | `@lucy_<key>` | "view", "tab", "panel" |
-| **Panel** | One titled box inside a pane, for example "Compute & processes", built from jobs. | `ui.panels` | "widget", "card", "section" |
-| **Rail** | The pane on Home holding a specific group of panels: Machine, Storage, Apps. | `ui.rail` | "sidebar" |
-| **Dashboard** *(owner confirmed)* | Home's large center pane with the Compute, Docker, Users and Network panels. It was called "Home" before; F2 focuses it. Title "Dashboard     F2"; status bar "F2 Dashboard" / "F2 Dash". | `ui.center`, `@lucy_Home` | "Home" for this pane |
-| **Logs** | The pane (F7) holding three panels (owner, Dec 11): **Summary state** (the current-state summary; was "Current state"), **Live summary** (rolling LLM summaries; was "Claude summaries"), **Live stream** (the live macOS log feed; was "Live feed"). Title "Logs     F7"; status bar "F7 Logs". | `lucy_system_log.py`, `lucy_log_summary.py` | "System Logs" as the pane name |
-| **Status bar** | The bottom line with key hints, including `Ctl`. | | |
+| **Window** | One rendering of the terminal window: all its tmux panes together. LucyTop has two: **Home** and **Lucy Control**. Each has an **AI column** on the right. | tmux windows `main:LucyTop`, `main:Control` | "page", "screen" |
+| **Home** | The opening window: the **grid** of live tiles, Lazy Terminal under it, and the AI column (Lucy by default). F2. | `main:LucyTop`, `ui/home.py` | |
+| **Grid** | Home's main pane: tiles read from the store. Enter zooms a tile, Esc returns, `p` pins a zoom; F6 returns to it. | `--home`, `@lucy_Home` | "Dashboard" (the old centre pane) |
+| **Tile** | One live part of the grid (Compute, Network, Logs, Docker, Connections, Storage · Apps). F3 zooms Connections, F7 Logs. | `ui.home.tiles` | "widget", "card", "panel" |
+| **Lucy Control** | The other window, for controlling LucyTop: the **console**, the **leaf pane** under it, and the AI column (Luke by default). F8. | `main:Control`, `ui/console.py` | "Control window", "settings window" |
+| **Console** | Lucy Control's main pane: the section list and the selected section's rows, one key grammar, `⚠` before anything destructive. | `--console`, `@lucy_ctl_console` | |
+| **Section** | One part of the console, by digit: 0 Decisions, 1 Running, 2 Activity, 3 AI, 4 Models·GPU, 5 Context, 6 Knowledge, 7 Settings, 8 Plans. | `ui/sections/*.py` | "tab", "pane" |
+| **AI column** | The right-hand column of each window, showing one voice: Lucy (F4) or Luke (F9). Pressing a voice's key brings it into the current window's column; the other voice moves to the other window; nothing restarts. A click on the column's title swaps the voice. | `ui/column.py`, `@lucy_voice_home`, `@lucy_voice_control` | |
+| **Pane** | One tmux pane: the grid, the console, the leaf, or a terminal (Lucy, Luke, Lazy). | `@lucy_<key>` | "view", "tab", "panel" |
+| **Panel** | One titled box in the older views a zoomed tile opens (Connections, Logs, the explorer). | `ui.panels` | "widget", "card" |
+| **Logs** | The tile (F7) whose zoom shows three panels: **Summary state**, **Live summary**, **Live stream**. | `lucy_system_log.py`, `lucy_log_summary.py` | "System Logs" |
+| **Status line** | The bottom line: F-key tabs on the left; host, `⚖ n` (Decisions), tasks, the voices' states and `⏸ PAUSED` on the right. A click on `⚖` opens Decisions. | `plane/statusline.py`, `@lucy_status` | "status bar" for the right-hand part |
 
 ### Internal keys (never renamed)
 
-The owner's live session finds its panes through these identifiers, so code keeps them while UI text uses the names above.
+The owner's live session finds its panes through these identifiers. The keys of the replaced panes stay as aliases (session options naming the new pane), so MCP tools and scripts that use them keep working; `read_pane` renders an old key's tile or section off-screen.
 
-| Name | Internal key / identifier | Pane title (`@lucy_title`) | Old titles upgraded on reattach |
+| Name | Internal key / identifier | Pane title (`@lucy_title`) | Upgraded on reattach from |
 |---|---|---|---|
 | Home (window) | tmux window `main:LucyTop` | | |
-| Lucy Control (window) | tmux window `main:Control`, `--control`, `@lucy_ctl_<kind>`; MCP `read_pane` keys `settings`, `services`, `prompts`, `meta` (`@lucy_ctl_meta`) | `Settings     F8`, `Services & Tasks`, `Context & Prompts`, `Command & Decisions` (was `Meta Prompter`, retitled in place) (headings say "Lucy Control · …") | |
-| Lucy Claude (Control) | key `CC` (`lucy_panes.py --launch CC`, its own saved session id), `@lucy_ctl_claude` | `Lucy Claude · Control` | |
-| Dashboard | key `Home` (`@lucy_Home`, MCP `read_pane("Home")`) | `Dashboard     F2` | `LucyTop     F2` |
-| Connections | key `T` | `Connections     F3` | `Terminal     F3`, `LucyTop Claude     F3` (restarted once) |
-| Lucy Claude | key `C` | `claude.lucy.title` | `Claude Code     F4` (restarted once) |
-| Lazy Terminal | key `B`, companions `feed`, `header` | `Lazy Terminal     F5` | |
-| Rail | key `Rail` | `Rail     F6`; status bar "F6 Rail" | `System   F6` |
-| Logs | key `Logs`, `--system-log-pane`, `lucy_system_log.py` | `Logs     F7` | `System Logs     F7` |
-| Logs panels | focus names `State`, `Summary`, `Raw` (`lucy_system_log.PANEL_TITLES`) | Summary state, Live summary, Live stream (drawn by the pane, not stored) | |
-| Status bar | button keys `Home`, `T`, `Logs`, `C`, `B`, `Rail`, `Ctl` | | |
-
-`restore_main()` retitles a pane whose title is in `lucytop.RENAMED` without restarting it; restarts happen only where restore already did them (non-persistent panes, and panes whose program changed).
+| Grid | key `Home` (`@lucy_Home`); aliases `T` (the Connections tile), `Rail` (the grid), `Logs` (the Logs tile) | `Home     F2` | the Dashboard pane (`Dashboard     F2`, `LucyTop     F2`), respawned in place; the Connections, Rail and Logs panes close |
+| Lucy | key `C` (`@lucy_C`) | `claude.lucy.title` | `Claude Code     F4` (restarted once); otherwise never restarted |
+| Lazy Terminal | key `B`, companions `feed`, `header` | `Lazy Terminal     F5` | never restarted while alive |
+| Lucy Control (window) | tmux window `main:Control`, `--control` | | |
+| Console | `console` (`@lucy_ctl_console`); aliases `settings` (section 7), `services` (1), `prompts` (5), `meta` (0) | `Lucy Control     F8` | the Settings pane, respawned in place; Services & Tasks, Context & Prompts and Command & Decisions close |
+| Leaf pane | `leaf` (`@lucy_ctl_leaf`) | `leaf` | new |
+| Luke | key `CC` (`@lucy_ctl_claude`) | `Luke · advises` | `Lucy Claude · Control` (restarted as Luke: a new conversation) |
+| Status line buttons | `quit`, `Home`, `T`, `C`, `B`, `Rail` (F6 Grid), `Logs`, `Ctl`, `CC`, `help`, `P` (pause), `zoom`, `detach`; range `decisions` (`⚖`) | | |
 
 ## Assistants
 
@@ -49,9 +48,9 @@ The owner's live session finds its panes through these identifiers, so code keep
 |---|---|---|
 | **Lucy** **(23)** | The operator AI: **execution and control.** One conversation, shown in the AI column of both Home (default there) and Lucy Control; F4 shows it. Uses LucyTop's MCP tools freely; its native shell/file tools ask per call. Played by Claude Code by default ("Lucy Claude" is that pairing). | "the agent". *(Before Dec 13: avoid "Lucy" alone, the Shiny app; the owner now names the operator Lucy.)* |
 | **Luke** **(23)** | The advisor AI: **management, advice and planning.** Long conversations, research, questions; never executes. Read-only plane tools; hands execution to Lucy over the bus (`plan.handoff`). Default in the AI column of Lucy Control; F9 shows it. Replaces Lucy Claude (Control) (`CC`), whose slot and session machinery it reuses. | "Control Claude", "Lucy Claude (Control)" |
-| **Meta Prompter** | *(Folded into **Command & Decisions** and `?` in plan 20; the old name is gone.)* The pane under Context & Prompts. It lists Lucy's drafts, the prompts marked `meta: true` and the last decisions. `n` types a request into Lucy Claude (Control); `a` applies and `x` rejects a draft after a `⚠` confirmation; Enter shows its diff in leaf; `e` edits it. Nothing Lucy writes applies itself. | "prompt manager" |
+| **Meta Prompter** | *(Folded into **Command & Decisions** in plan 20, then into the console's **Decisions** section in plan 36; the old name is gone.)* | "prompt manager" |
 | **Draft** | A change Lucy proposed with `propose()` (kind prompt, setting or file), kept in `<data folder>/drafts/` until the commander applies or rejects it. Refused at apply if its target changed since (base hash). | "patch", "suggestion" |
-| **leaf (in Control)** | The Markdown viewer/editor `leaf`. **(23)** In the rebuilt Lucy Control it is an **always-visible pane** under the section list showing the selected item live (`--watch`), editable in place; `w` opens the item in a new terminal window. Saves of settings, prompts and configs go through `lucy_settings`. *(Today, until the rebuild: run inside the Control pane with curses suspended.)* | |
+| **leaf (in Control)** | The Markdown viewer/editor `leaf`. **(23)** In the rebuilt Lucy Control it is an **always-visible pane** under the section list showing the selected item live (`--watch`), editable in place; `w` opens the item in a new terminal window. Saves of settings, prompts and configs go through `lucy_settings`. **Built (plan 36):** the leaf pane, key `leaf`, follows the selected row; `e` edits there, `w` opens a new terminal window. | |
 | **Markdown prompt** | A prompt in `config/prompts/<name>.md` with optional front matter (`description`, `meta`); personal override in `<data folder>/prompts/<name>.md`. | "prompt YAML" |
 | **Lazy Terminal / Lazy** | The AI shell in F5. Also runs standalone as the `lazy` CLI. | |
 | **Stateless LLM call** | A call with **no tools and no session, on any provider (23)** (claude `-p` by default; ollama or an openai-compatible server over HTTP). Used by Lazy, the classifier and tasks. | "Lucy" for these |
@@ -103,7 +102,7 @@ The owner's live session finds its panes through these identifiers, so code keep
 
 | Term | Meaning | Avoid |
 |---|---|---|
-| **Decisions** (title **Command & Decisions**) | Lucy Control's first section: everything waiting on the owner (drafts, tool requests, model actions, commands for Lazy, rollbacks, shortcut promotions, optimizer proposals), each with a kind icon, a risk word and colour, and a state marker. Home's status line shows its count `⚖ n`. **Built (plan 20)** as the Command & Decisions pane; the sectioned view comes with the Control rebuild. | "Inbox", "approvals queue" |
+| **Decisions** (title **Command & Decisions**) | Lucy Control's first section: everything waiting on the owner (drafts, tool requests, model actions, commands for Lazy, rollbacks, shortcut promotions, optimizer proposals), each with a kind icon, a risk word and colour, and a state marker. Home's status line shows its count `⚖ n`. **Built (plan 20)** as the Command & Decisions pane; **plan 36** made it the console's section 0 (F8 opens on it while decisions wait; a click on `⚖` too). | "Inbox", "approvals queue" |
 | **Action** | One record of something consequential: proposed → approved / rejected / expired → running → done / failed / unknown, tied to its exact arguments and re-checked before it runs. Decisions is its view. **Built (plan 20):** `plane/actions.py`. | "job" (a job is a collector function) |
 | **Global pause** | F12, from any pane: stops the task queue, in-flight model calls, model loads and approved-but-unstarted actions. Shows `⏸ PAUSED`. **Built (plan 20):** F12, `--pause`, Lucy's `pause()`; model loads joined with Models·GPU (plan 34). | "kill switch" |
 | **Task runner** | The process (`--collector run --scope tasks`) that runs background LLM **tasks** one at a time, with triggers, budgets and validated output. **Built (plan 20):** `plane/tasks.py`, supervised by the collector. | "agent", "daemon" |
@@ -113,10 +112,9 @@ The owner's live session finds its panes through these identifiers, so code keep
 | **Tool catalog** | The list in code of every tool LucyTop can hand a model, graded read / light / heavy / command, with the roles that may hold each. | |
 | **Elevation** | A background call asking the owner for a tool beyond its grant; it appears as a ⚙ Decision. | "escalation" |
 | **Handoff** | Luke passing a plan step to Lucy over the bus (`plan.handoff`); Lucy reports back with `plan.result`. | |
-| **Model server** | A local server that hosts models (Ollama, LM Studio, llama.cpp, vLLM…), managed in the Models·GPU section. **Built (plan 34):** `models/` (one Ollama adapter, one OpenAI-compatible adapter whose abilities come from the server's replies), jobs `model_servers` and `model_list`, the interim Models·GPU row in Services & Tasks, `--models status|list`. | |
+| **Model server** | A local server that hosts models (Ollama, LM Studio, llama.cpp, vLLM…), managed in the Models·GPU section. **Built (plan 34):** `models/` (one Ollama adapter, one OpenAI-compatible adapter whose abilities come from the server's replies), jobs `model_servers` and `model_list`, `--models status|list`; the console's Models·GPU section (plan 36) lists servers and models with their keys. | |
 | **Live view** | A generated Markdown document (often with Mermaid) that LucyTop rewrites when its state changes, shown in the leaf pane. | |
-| **Tile** | One live section in Home's grid (Compute, Network, Logs, Docker, Connections, Storage/Apps); Enter zooms it. | "widget", "card" |
-| **Section** | One part of Lucy Control's single view (Decisions, Running, Activity, AI, Models·GPU, Context, Knowledge, Settings, Plans). | "tab", "pane" |
+| **Tile**, **Section** | See Screen above (built in plan 36). | |
 
 ## Added Dec 14 (Stage 4a delivered, plan 29)
 

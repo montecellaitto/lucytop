@@ -1,0 +1,54 @@
+"""Section 2, Activity (design 28 §2.2): the journal timeline (plan 19), one row per episode, newest first, its entries
+under it (masked). Enter opens the episode in the leaf pane; the whole timeline is control.journal_view."""
+import time
+
+import lucytop.core.text as lucy_layout
+import lucytop.plane.journal as lucy_journal
+import lucytop.plane.store as lucy_store
+import lucytop.ui.control as control
+import lucytop.ui.sources as sources
+
+
+def episodes(items):
+    """[(episode key, [entries])], newest episode first, entries oldest first (as the timeline gives them)."""
+    groups = {}
+    for item in items:
+        groups.setdefault(str(item["episode"] or "-"), []).append(item)
+    return sorted(groups.items(), key=lambda kv: -max(e["at"] for e in kv[1]))
+
+
+class Activity(sources.Base):
+    name, index = "Activity", 2
+
+    def read(self):
+        return {"items": lucy_journal.timeline(0), "now": time.time()}
+
+    def rows(self, data):
+        return [] if data is None else [key for key, _ in episodes(data["items"])]
+
+    def lines(self, data, w, sel):
+        if data is None:
+            return [("loading…", "dim")]
+        groups = episodes(data["items"])
+        if not groups:
+            return [("  (no journal entries)", "dim")]
+        out = []
+        for key, items in groups:
+            first = items[0]
+            when = time.strftime("%H:%M:%S", time.localtime(first["at"]))
+            out.append(sources.pick(f"── {when}  {first['source']}  episode {key} · {len(items)} entr{'y' if len(items) == 1 else 'ies'}",
+                                    key == sel, w, "head"))
+            for line in lucy_journal.format_timeline(items, data["now"])[1:]:
+                out.append((lucy_layout.fit("    "+lucy_store.mask_text(line)[0], w), "norm"))
+        return out
+
+    def step(self, verb, key, value=None):
+        if verb != "open":
+            return None
+        def text():
+            lines = lucy_journal.format_timeline(lucy_journal.timeline(0, episode=None if key == "-" else key), time.time())
+            return f"# Episode {key} · view only\n\n"+control.fenced("", "\n".join(lines))
+        return self.show(key, text)
+
+
+SECTION = Activity()

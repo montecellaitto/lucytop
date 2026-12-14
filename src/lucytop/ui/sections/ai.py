@@ -1,0 +1,76 @@
+"""Section 3, AI (design 28 §2.2): one row per role (lucy, luke, lazy, classify, summary, optimizer, librarian) with its
+provider and model, fallbacks, ready or why not; then the providers (availability, billing, 24 h usage) and the newest
+calls (control.ai_data / ai_lines). Enter shows a role's prompt or a profile's context preview; = sets a profile's
+model through lucy_settings."""
+import lucytop.core.text as lucy_layout
+import lucytop.lucy.panes as lucy_panes
+import lucytop.lucy.settings as lucy_settings
+import lucytop.ui.control as control
+import lucytop.ui.sources as sources
+
+ROLES = {"lazy_answer": "lazy", "lazy_classify": "classify", "log_summary": "summary", "optimize": "optimizer"}   # profile -> role word
+VOICES = (("lucy", lucy_panes.LUCY, "Home, F4"), ("luke", lucy_panes.CONTROL, "Lucy Control, F9"))
+
+
+class AI(sources.Base):
+    name, index = "AI", 3
+
+    def read(self):
+        return {"ai": control.ai_data(), "knowledge": sources.knowledge_data()}
+
+    @staticmethod
+    def profiles(data):
+        got = (data or {}).get("ai") or {}
+        return [] if "error" in got else got.get("profiles") or []
+
+    def rows(self, data):
+        if data is None:
+            return []
+        return ["role:lucy", "role:luke"]+[f"profile:{p['name']}" for p in self.profiles(data)]+["role:librarian"]
+
+    def lines(self, data, w, sel):
+        if data is None:
+            return [("loading…", "dim")]
+        got = data.get("ai")
+        out = [("Roles", "head")]
+        for word, key, where in VOICES:
+            text = f"{word:<10} Claude Code (interactive, not a gateway call) · {where} · prompt {lucy_panes.PROMPTS[key]}"
+            out.append(sources.pick(text, sel == f"role:{word}", w))
+        listed = control.ai_lines(got, max(1, w-11), -1)
+        profiles = [line for line in listed if line[2] is not None]
+        for p, (text, style, _) in zip(self.profiles(data), profiles):
+            out.append(sources.pick(f"{ROLES.get(p['name'], p['name']):<10} {text.strip()}", sel == f"profile:{p['name']}", w,
+                                    "bad" if style == "bad" else "norm"))
+        if got is None or "error" in got:
+            out += [(text, style) for text, style, _ in listed]
+        librarian = sources.librarian_role(data.get("knowledge") or {}) or sources.NOT_AVAILABLE
+        out.append(sources.pick(f"{'librarian':<10} {librarian}", sel == "role:librarian", w))
+        start = next((i for i, line in enumerate(listed) if line[0] == "Providers"), len(listed))
+        out += [(lucy_layout.fit(text, w), style) for text, style, _ in listed[start:]]
+        return out
+
+    def initial(self, verb, key):
+        p = next((p for p in self.profiles(self.data) if f"profile:{p['name']}" == key), None)
+        return None if verb != "set" or p is None else p["model"] or "null"
+
+    def step(self, verb, key, value=None):
+        word = key[5:] if str(key).startswith("role:") else None
+        name = key[8:] if str(key).startswith("profile:") else None
+        if verb == "open" and word in ("lucy", "luke"):
+            prompt = lucy_panes.PROMPTS[dict((w, k) for w, k, _ in VOICES)[word]]
+            return self.show(key, lambda: lucy_settings.doc_layers(prompt)["effective"])
+        if verb == "open" and name:
+            return self.show(key, lambda: control._preview(name))
+        if verb == "set" and name:
+            if value is None:
+                return sources.done("= types the model name")
+            path = f"llm.profiles.{name}.model"
+            return self.submit(lambda: f"saved {path} = {control.show(lucy_settings.set_value(f'lucytop.yaml:{path}', value)['value'])}")
+        if verb == "set":
+            return sources.done("= sets a profile's model (lazy, classify, summary, optimizer)")
+        if verb == "open" and word == "librarian":
+            return self.show(key, lambda: sources.knowledge_view("librarian"))
+        return None
+
+
+SECTION = AI()

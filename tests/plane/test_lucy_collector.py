@@ -128,7 +128,7 @@ class CollectorTests(unittest.TestCase):
         self.want("cpu")
         c.last_prune = c.last_check = float("inf")  # the retention pass opens its own connection on the pool (tested apart)
         with patch.object(store, "open_db", wraps=store.open_db) as opened, \
-                patch.object(collector.lucy_marks, "refresh", lambda *a: None):   # so do the tmux marks (test_marks)
+                patch.object(collector.lucy_statusline, "refresh", lambda *a: None):   # so do the tmux marks (test_statusline)
             self.assertEqual(sorted(c.step()), ["cpu", "storage"])
             for t in (1, 2.1, 3):
                 self.clock.t = t

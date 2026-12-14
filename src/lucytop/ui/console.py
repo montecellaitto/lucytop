@@ -1,0 +1,551 @@
+"""Lucy Control: one console view with sections (design 28 §2.2), plan 36 Task 3.
+
+The section list (0-8, from ui/sections' REGISTRY) runs full height on the left; the selected section's rows sit on
+the right. Digits switch sections, ↑↓ move the selection, which is bound by row key (item id), never by position.
+Every row verb goes through keys.dispatch: a destructive verb shows the ⚠ y/n first, worded by the section's
+non-acting question(verb, key), and the section's act runs only after y. While a ⚠ shows, the pane option
+@lucy_confirm holds the question (masked, capped; cleared when it is answered), which MCP's dashboard_key/click read
+before y, Enter or a click (final review C-1); the footer starts with MARK, never clipped. F8 opens Decisions when it holds anything, else the last section used (@lucy_ctl_section).
+
+Never freeze: tick() and key() do no I/O. Sections load on the pool; tmux (the remembered section) is one bounded
+call on the pool."""
+import curses
+import os
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
+
+import lucytop.core.config as lucy_config
+import lucytop.core.keys as keys
+import lucytop.ui.help as lucy_help
+from lucytop.core.text import fit
+
+OPTION = "@lucy_ctl_section"
+CONFIRM_OPTION = "@lucy_confirm"   # set on this pane while a ⚠ shows: MCP refuses y, Enter and clicks (lucy/mcp.py)
+CONFIRM_CAP = 200                  # characters of the question kept in it
+MARK = "⚠ y/n? "                   # the footer's first characters while a ⚠ shows; the question is clipped after it
+YES_HINT = "  Y yes · any other key cancels"
+TYPED = ("set", "find")            # verbs that open the input line, prefilled from the section's initial(verb, key)
+BACKSPACE = (curses.KEY_BACKSPACE, "\x7f", "\b", 127, 8)
+
+
+def _tmux(*args):
+    import lucytop.ui.control as lucy_control
+    return lucy_control.tmux_call(*args, timeout=float(lucy_config.get("ui.marks_timeout")))
+
+
+def question(text):
+    """A ⚠ line the MCP guard recognises (⚠ … ?), with the y/n hint."""
+    text = str(text).strip()
+    text = text if text.startswith("⚠") else "⚠ "+text
+    return (text if "?" in text else text+"?")+YES_HINT
+
+
+class Console:
+    """State and keys for the console. tick() and key() never wait on I/O."""
+    def __init__(self, pool=None, clock=time.monotonic, tmux=_tmux, sections=None, leaf=None, pane=None):
+        self.pool, self.clock, self.tmux = pool or ThreadPoolExecutor(max_workers=2), clock, tmux
+        self.pane = pane or os.environ.get("TMUX_PANE")   # this console's pane: @lucy_confirm is set on it
+        self.marks = ThreadPoolExecutor(max_workers=1)    # @lucy_confirm writes, in order, off the curses thread
+        self._confirm = None
+        self._mark(None)                                   # a stale mark from a console that died mid-question goes
+        self.leaf = leaf            # the leaf pane (ui/leafpane.Leaf): follows the selected row's document; None in tests
+        problems = []
+        if sections is None:
+            import lucytop.ui.sections as lucy_sections
+            sections, problems = lucy_sections.discover()
+        self.sections = {s.index: s for s in sections}
+        self.order = sorted(self.sections)
+        self.current = self.order[0] if self.order else None
+        self.data, self.errors, self.rowkeys, self.sel, self.due = {}, {}, {}, {}, {}
+        self.pending = {}           # slot -> (future, done)
+        self.confirm = None         # a keys.Confirm on screen (a property: it marks @lucy_confirm)
+        self.input = None           # [verb, row key, text] while = or / types in the footer
+        problems += keys.check()    # once, at this view's start: collisions and the like (keys.notice() shows too)
+        self.message = ("; ".join(problems), True) if problems else ("", False)
+        self.held = self.help = False
+        self.offset, self.work = 0, 0
+        self.last, self.opening = None, False
+        self.submit("last", lambda: self.tmux("show-options", "-qv", "-t", "main", OPTION), self._last)
+
+    def close(self):
+        self._mark(None)
+        self.marks.shutdown(wait=False)   # the clear still runs
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+    @property
+    def confirm(self):
+        """The keys.Confirm on screen, or None; setting it marks or clears @lucy_confirm on the pool."""
+        return self._confirm
+
+    @confirm.setter
+    def confirm(self, value):
+        if value is not self._confirm:
+            self._mark(None if value is None else value.text)
+        self._confirm = value
+
+    def _mark(self, text):
+        """Set (text) or clear (None) @lucy_confirm on this pane: one bounded tmux call on the marks thread, never here."""
+        if not self.pane:
+            return
+        pane, tmux = self.pane, self.tmux
+        def job():
+            try:
+                if text is None:
+                    tmux("set-option", "-pu", "-t", pane, CONFIRM_OPTION)
+                else:
+                    import lucytop.plane.store as lucy_store
+                    tmux("set-option", "-p", "-t", pane, CONFIRM_OPTION, lucy_store.mask_text(" ".join(str(text).split()))[0][:CONFIRM_CAP] or "⚠")
+            except Exception:
+                pass   # unset: MCP still reads the never-clipped ⚠ marker on screen
+        try:
+            self.marks.submit(job)
+        except RuntimeError:
+            pass
+
+    # ---- background work
+    def submit(self, slot, fn, done):
+        if slot in self.pending:
+            return False
+        self.pending[slot] = (self.pool.submit(fn), done)
+        return True
+
+    def _last(self, got, error):
+        text = str(got or "").strip()
+        self.last = int(text) if error is None and text.isdigit() and int(text) in self.sections else None
+
+    def tick(self):
+        """Swap in finished work, resolve an F8 opening, start due loads. Returns True when the screen changed."""
+        changed = False
+        for slot, (future, done) in list(self.pending.items()):
+            if future.done():
+                del self.pending[slot]
+                try:
+                    result, error = future.result(), None
+                except Exception as exc:
+                    result, error = None, exc
+                done(result, error)
+                changed = True
+        if self.opening and 0 in self.sections and ("load", 0) not in self.pending and "last" not in self.pending \
+                and (0 in self.data or 0 in self.errors):
+            self.opening = False
+            self.show(0 if self.rowkeys.get(0) else self.last if self.last is not None else self.order[0], remember=False)
+            changed = True
+        if self.current is not None and not self.held and self.clock() >= self.due.get(self.current, 0.0):
+            changed |= self.load(self.current)
+        return changed
+
+    def load(self, index):
+        sec = self.sections[index]
+        if ("load", index) in self.pending:
+            return False
+        try:
+            future = sec.load(self.pool)
+        except Exception as exc:
+            self.errors[index] = f"{type(exc).__name__}: {exc}"
+            self.due[index] = self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
+            return True
+        self.pending[("load", index)] = (future, lambda got, error: self._loaded(index, got, error))
+        self.due[index] = float("inf")
+        return True
+
+    def _loaded(self, index, got, error):
+        self.due[index] = self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
+        if error is not None:
+            self.errors[index] = f"{type(error).__name__}: {error}"
+            return
+        self.errors.pop(index, None)
+        old = self.rowkeys.get(index, [])
+        try:
+            new = list(self.sections[index].rows(got))
+        except Exception as exc:
+            self.errors[index] = f"{type(exc).__name__}: {exc}"
+            return
+        self.data[index], self.rowkeys[index] = got, new
+        self.sel[index] = self._rebind(self.sel.get(index), old, new)
+
+    @staticmethod
+    def _rebind(sel, old, new):
+        """The row the selection is bound to after a reload: the same key, else the next surviving row after it in
+        the old order, else the one before it, else the first row."""
+        if sel in new:
+            return sel
+        if sel in old:
+            at = old.index(sel)
+            for key in old[at+1:]+old[:at][::-1]:
+                if key in new:
+                    return key
+        return new[0] if new else None
+
+    def reload(self):
+        if self.current is not None:
+            self.due[self.current] = 0.0
+
+    # ---- sections
+    def show(self, index, remember=True):
+        if index not in self.sections:
+            self.message = (f"no section {index}", True)
+            return
+        self.current, self.offset = index, 0
+        if index not in self.data:
+            self.due[index] = 0.0
+        if remember:
+            self.submit(("save", index), lambda: self.tmux("set-option", "-t", "main", OPTION, str(index)), lambda r, e: None)
+
+    def open_section(self):
+        """F8: Decisions when it holds anything, else the last section used. Resolved on the tick once Decisions
+        has loaded and @lucy_ctl_section was read."""
+        if 0 not in self.sections:
+            if self.last is not None:
+                self.show(self.last, remember=False)
+            return
+        self.opening = True
+        self.due[0] = 0.0
+        if not self.data.get(0) and ("load", 0) not in self.pending:
+            self.load(0)
+
+    def selected(self):
+        return self.sel.get(self.current)
+
+    def _move(self, step):
+        rows = self.rowkeys.get(self.current) or []
+        if not rows:
+            return
+        at = rows.index(self.selected()) if self.selected() in rows else -1
+        self.sel[self.current] = rows[max(0, min(len(rows)-1, at+step))]
+        self.follow()
+
+    def follow(self, path=None):
+        """Show path (default: the selected row's document) in the leaf pane, debounced there. Never does I/O here."""
+        if self.leaf is None or self.current is None:
+            return
+        try:
+            path = path or self.sections[self.current].doc(self.selected())
+        except Exception:
+            return
+        if path:
+            self.leaf.follow(path)
+
+    # ---- keys
+    def key(self, ch):
+        """Handle one key; returns "back" for Esc/q with nothing to close, else None. Never does I/O."""
+        if ch is None:
+            return None
+        if self.confirm is not None:
+            confirm, self.confirm = self.confirm, None
+            try:
+                yes = keys.answer(confirm, ch)
+            except Exception as exc:
+                self.message = (f"{type(exc).__name__}: {exc}", True)
+                return None
+            if yes:
+                self.reload()
+            self.message = ("", False) if yes else ("cancelled", False)
+            return None
+        if self.input is not None:
+            self._type(ch)
+            return None
+        self.message = ("", False)
+        if isinstance(ch, tuple):   # mouse: a section in the list, or a row (a second click on it opens it)
+            self._click(ch)
+            return None
+        if keys.name(ch) == "F1":
+            self.help = not self.help
+            return None
+        verb = keys.lookup("control", ch)
+        if self.help:
+            self.help = False
+            if verb == "back":
+                return None
+        if verb == "section":
+            self.show(int(keys.name(ch)))
+        elif ch in (curses.KEY_DOWN, curses.KEY_UP):
+            self._move(1 if ch == curses.KEY_DOWN else -1)
+        elif ch in (curses.KEY_NPAGE, curses.KEY_PPAGE):
+            self._move(10 if ch == curses.KEY_NPAGE else -10)
+        elif verb == "back":
+            return "back"
+        elif verb == "hold":
+            self.held = not self.held
+            self.message = ("held: no refresh until Space", False) if self.held else ("", False)
+        elif verb == "window" and self.current is not None:
+            self._window()
+        elif verb is not None and self.current is not None:
+            self._act(verb, ch)
+        return None
+
+    def _click(self, ch):
+        """A click: in the section list it opens that section; on a row it selects it (the leaf follows), and a second
+        click on the selected row within ui.mouse.double_click_ms opens it, as Enter does. The map is the last draw's."""
+        _, button, x, y = (tuple(ch)+(0, 0, 0, 0))[:4]
+        lw, top, shown = self.drawn
+        if button != 0 or not 1 <= y <= shown:
+            return
+        if x < lw:
+            if y-1 < len(self.order):
+                self.show(self.order[y-1])
+            return
+        rows = self.rowkeys.get(self.current) or []
+        at = y-1+self.offset-(self.body_len-len(rows))
+        if not 0 <= at < len(rows):
+            return
+        now, key = self.clock(), rows[at]
+        last, when = self.last_click
+        self.last_click = (key, now)
+        if key == self.selected() and last == key and now-when <= float(lucy_config.get("ui.mouse.double_click_ms"))/1000:
+            self.last_click = (None, 0.0)
+            self._act("open", "\n")
+            return
+        self.sel[self.current] = key
+        self.follow()
+
+    drawn = (0, 0, 0)          # (section list width, first body row, body rows) of the last draw, for clicks
+    body_len = 0               # lines in the current section's body at the last draw
+    last_click = (None, 0.0)   # (row key, clock) of the last row click, for the double click
+
+    # ---- the input line (= set, / find): typing is pure; the section's act saves on its pool
+    def _type(self, ch):
+        verb, key, text = self.input
+        if isinstance(ch, tuple):
+            return
+        n = keys.name(ch)
+        if n == "Esc":
+            self.input = None
+            if verb == "find":
+                self._find(key, "")
+                self.message = ("filter cleared", False)
+            else:
+                self.message = ("cancelled", False)
+            return
+        if n == "Enter":
+            if verb == "find":
+                self.input = None
+                self._find(key, text)
+                return
+            if not text.strip():
+                self.message = ("type a value · Esc cancels", True)
+                return
+            self.input = None
+            sec = self.sections[self.current]
+            try:
+                self._took(sec.act(verb, key, text), verb, sec, key)
+            except Exception as exc:
+                self.message = (f"{type(exc).__name__}: {exc}", True)
+            return
+        if ch in BACKSPACE:
+            text = text[:-1]
+        elif isinstance(ch, str) and len(ch) == 1 and ch.isprintable():
+            text += ch
+        else:
+            return
+        self.input[2] = text
+        if verb == "find":   # rows filter as you type
+            self._find(key, text)
+
+    def _find(self, key, text):
+        """/: the section's find (pure: it keeps the filter), then its rows again from the data already loaded."""
+        sec, index = self.sections[self.current], self.current
+        try:
+            got = sec.act("find", key, text)
+            if isinstance(got, Future) and got.done() and got.exception() is None and isinstance(got.result(), str):
+                self.message = (got.result(), False)
+            if index in self.data:
+                old, new = self.rowkeys.get(index, []), list(sec.rows(self.data[index]))
+                self.rowkeys[index] = new
+                self.sel[index] = self._rebind(self.sel.get(index), old, new)
+                self.offset = 0
+        except Exception as exc:
+            self.message = (f"{type(exc).__name__}: {exc}", True)
+
+    def _act(self, verb, ch):
+        sec, key = self.sections[self.current], self.selected()
+        if verb in TYPED:
+            try:
+                start = sec.initial(verb, key) if hasattr(sec, "initial") else None
+            except Exception:
+                start = None
+            if start is not None:   # else the section's act says why (locked, nothing to set, no find here)
+                self.input = [verb, key, str(start)]
+                self.message = ("", False)
+                return
+        destructive = verb in keys.DESTRUCTIVE
+        import lucytop.ui.sections as lucy_sections
+        asks = destructive or lucy_sections.needs_confirm(sec, verb, key)   # a state-changing row act asks like a destructive verb
+
+        def act(*_):
+            got = sec.act(verb, key)
+            if isinstance(got, keys.Confirm):
+                if not asks:   # a row that confirms today (o on/off) without needs_confirm: its own ⚠, answered next
+                    self.confirm = got
+                    return got
+                got = got.action()    # the owner already said y to this verb's ⚠
+            self._took(got, verb, sec, key)
+            return got
+        try:
+            text = lucy_sections.question(sec, verb, key) if asks else ""
+        except Exception:
+            text = lucy_sections.default_question(sec, verb, key)
+        if asks and not destructive:
+            self.confirm = keys.Confirm(text, lambda: act(verb))   # act runs only after y
+            return
+        try:
+            out = keys.dispatch("control", keys.name(ch) or ch, act, confirm_text=text)
+        except Exception as exc:
+            self.message = (f"{type(exc).__name__}: {exc}", True)
+            return
+        if isinstance(out, keys.Confirm):
+            self.confirm = out
+
+    def _window(self):
+        """w: the selected row's document in a new terminal window (ui/leafpane.open_window), on the pool."""
+        import lucytop.ui.leafpane as lucy_leafpane
+        try:
+            path = self.sections[self.current].doc(self.selected())
+        except Exception as exc:
+            self.message = (f"{type(exc).__name__}: {exc}", True)
+            return
+        def opened(result, error):
+            self.message = (f"{type(error).__name__}: {error}", True) if error else (str(result), False)
+        self.submit("window", lambda: lucy_leafpane.open_window(path) if path.exists() else "Enter first: nothing to open yet", opened)
+
+    def _took(self, got, verb=None, sec=None, key=None):
+        if isinstance(got, Future):
+            self.work += 1
+            index = self.current
+            def done(result, error):
+                self.message = (f"{type(error).__name__}: {error}", True) if error else (str(result) if isinstance(result, str) else "done", False)
+                self.due[index] = 0.0
+                if error is None and isinstance(result, Path) and self.leaf is not None:
+                    self._leaf(result, verb, sec, key)
+            self.pending[("work", self.work)] = (got, done)
+        elif isinstance(got, str):
+            self.message = (got, False)
+            self.reload()
+
+    def _leaf(self, path, verb, sec, key):
+        """A row's document came back: the leaf pane shows it; for e, an edit copy the leaf pane edits, saved through
+        the section's save (lucy_settings) by the stable-save watch."""
+        if verb == "edit" and sec is not None and hasattr(sec, "save"):
+            def save(text):
+                got = sec.save(key, text)
+                return got.result(float(lucy_config.get("ui.control.lock_wait"))) if isinstance(got, Future) else got
+            try:
+                self.leaf.edit(path, save)
+                self.message = (f"editing {path.name} in the leaf pane: saved when it settles", False)
+            except Exception as exc:
+                self.message = (f"{type(exc).__name__}: {exc}", True)
+        else:
+            self.leaf.follow(path)
+
+    # ---- drawing: rows of (text, style) or (text, [(piece, style)]) for control.draw
+    def _body(self, w):
+        index = self.current
+        if index is None:
+            return [("No sections found in ui/sections", "dim")]
+        if index in self.errors and index not in self.data:
+            return [(fit(f"unavailable — {self.errors[index]}", w), "red")]
+        if index not in self.data:
+            return [("loading…", "dim")]
+        try:
+            got = self.sections[index].lines(self.data[index], w, self.selected())
+        except Exception as exc:
+            return [(fit(f"{type(exc).__name__}: {exc}", w), "red")]
+        out = []
+        for item in got:
+            if isinstance(item, tuple):
+                text, style = item
+                if isinstance(style, list):
+                    text = "".join(p for p, _ in style)
+                out.append((text, style))
+            else:
+                out.append((str(item), "norm"))
+        return out
+
+    def render(self, h, w):
+        w = max(1, w-1)   # curses never writes the last column
+        sec = self.sections.get(self.current)
+        head = " Lucy Control" + (f" · {sec.name}" if sec else "") + ("  HELD" if self.held else "")
+        notice = keys.notice()
+        hint = self.message[0] or notice or "0–8 sections  ↑↓ select  Enter open  F1 help"
+        hint = fit(hint, max(0, w-len(head)-2))
+        out = [(fit(head.ljust(max(0, w-len(hint)))+hint, w), "red" if self.message[1] else "head")]
+        body = max(0, h-2)
+        lw = min(18, max(12, w//6)) if w >= 50 else 4
+        bw = max(1, w-lw-1)
+        if self.help:
+            lines = [(t, "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("control", w-2)]
+            out += [(" "+t, s) for t, s in lines[:body]]
+        else:
+            right = self._body(bw)
+            self.drawn, self.body_len = (lw, 1, body), len(right)
+            rows = self.rowkeys.get(self.current) or []
+            if self.selected() in rows and len(right) > body:
+                at = max(0, len(right)-len(rows))+rows.index(self.selected())
+                self.offset = min(max(self.offset, at-body+1), at)
+            self.offset = max(0, min(self.offset, max(0, len(right)-body)))
+            right = right[self.offset:self.offset+body]
+            for y in range(body):
+                left = self._entry(self.order[y], lw) if y < len(self.order) else (" "*lw, "norm")
+                text, style = right[y] if y < len(right) else ("", "norm")
+                text = fit(text, bw)
+                pieces = [left, ("│", "grey")] + ([(text, style)] if not isinstance(style, list) else
+                                                  [(fit(p, bw), s) for p, s in style])
+                out.append(("".join(p for p, _ in pieces), pieces))
+        while len(out) < h-1:
+            out.append(("", "norm"))
+        if self.input is not None and self.confirm is None:
+            verb, key, typed = self.input
+            label = f"= {key}: " if verb == "set" else "/ "
+            tail = "▏  Enter "+("saves" if verb == "set" else "keeps")+" · Esc "+("cancels" if verb == "set" else "clears")
+            room = max(1, w-len(label)-len(tail))
+            foot = label+typed[-room:]+tail
+            out.append((fit(foot, w), "yellow"))
+            return out[:h]
+        if self.confirm is not None:   # MARK first and never clipped: the MCP guard's text layer always sees it
+            foot = MARK+fit(question(self.confirm.text).removeprefix("⚠").strip(), max(0, w-len(MARK)))
+        else:
+            foot = ""
+        out.append((foot[:w], "yellow" if foot else "norm"))
+        return out[:h]
+
+    def _entry(self, index, lw):
+        sec = self.sections[index]
+        count = len(self.rowkeys.get(index) or []) if index == 0 and index in self.data else None
+        if lw <= 4:
+            text = f" {index}".ljust(lw)
+        else:
+            tail = f" {count}" if count else ""
+            text = fit(f" {index} {sec.name}", lw-len(tail)).ljust(lw-len(tail))+tail
+        return (text, "select" if index == self.current else "norm")
+
+
+def text(con, h, w):
+    """The rendered screen as plain lines (goldens, MCP read_pane)."""
+    return [t for t, _ in con.render(h, w)]
+
+
+def view(screen, read_key, con=None, back=None):
+    """The console pane loop: tick, draw, one key. back() runs on Esc/q with nothing to close; con is injectable."""
+    import lucytop.ui.control as lucy_control
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass
+    screen.timeout(100)
+    con = con or Console()
+    styles = lucy_control.palette()
+    try:
+        while True:
+            con.tick()
+            lucy_control.draw(screen, con, styles)
+            try:
+                key = read_key(screen)
+            except curses.error:
+                continue
+            if con.key(key) == "back" and back:
+                try:
+                    back()
+                except Exception:
+                    pass
+    finally:
+        con.close()

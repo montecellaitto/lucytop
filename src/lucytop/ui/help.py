@@ -1,0 +1,50 @@
+"""F1 help: the key grammar (core/keys.py, ui.keys) for one scope, as plain lines the view draws in its own colours."""
+import lucytop.core.keys as keys
+from lucytop.core.text import fit
+
+TITLES = {"common": "every view", "home": "Home", "control": "Lucy Control", "fkeys": "F-keys"}
+
+
+def _keys_text(names):
+    """Keys of one verb, digit runs shortened: ["0", ..., "8"] -> "0–8"."""
+    digits = sorted(int(k) for k in names if k.isdigit())
+    rest = [k for k in names if not k.isdigit()]
+    if len(digits) > 2 and digits == list(range(digits[0], digits[-1]+1)):
+        rest.append(f"{digits[0]}–{digits[-1]}")
+    else:
+        rest += [str(d) for d in digits]
+    return ", ".join(rest)
+
+
+def _entries(binds, meanings):
+    """[(keys text, meaning)] grouped by verb in table order; destructive verbs end with ⚠."""
+    by_verb = {}
+    for key, verb in binds.items():
+        by_verb.setdefault(verb, []).append(key)
+    return [(_keys_text(names), meanings[verb]+(" ⚠" if verb in keys.DESTRUCTIVE else "")) for verb, names in by_verb.items()]
+
+
+def _block(entries, width):
+    if not entries:
+        return []
+    keyw = max(len(k) for k, _ in entries)
+    cells = [f"{k.ljust(keyw)}  {m}" for k, m in entries]
+    cell = max(map(len, cells))
+    if 2*cell+3 <= width:   # two columns, filled down
+        half = (len(cells)+1)//2
+        left, right = cells[:half], cells[half:]
+        return [fit((a.ljust(cell)+"   "+(right[i] if i < len(right) else "")).rstrip(), width) for i, a in enumerate(left)]
+    return [fit(c, width) for c in cells]
+
+
+def lines(scope, width):
+    """The keys of scope (a view scope with the common keys it falls back to), then the F-keys and the ⚠ note."""
+    table = keys.table()
+    binds = dict(table.get(scope, {})) if scope != "fkeys" else {}
+    if scope in keys.VIEWS:
+        binds = {**{k: v for k, v in table["common"].items() if k not in binds}, **binds}
+    out = [fit(f"Keys · {TITLES.get(scope, scope)}   (F1)", width)]
+    out += _block(_entries(binds, keys.VERBS), width)
+    out += ["", fit("F-keys", width)] + _block(_entries(table["fkeys"], keys.FKEY_VERBS), width)
+    out += ["", fit("⚠ asks y/n first: y yes, any other key cancels", width)]
+    return out

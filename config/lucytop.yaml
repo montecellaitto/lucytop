@@ -19,8 +19,8 @@ claude:
       \033[38;5;245m    sees the dashboard: snapshot · inspect · report · layout · panes · Lazy feed\033[0m
     announcement: "◆ Lucy Claude: Claude Code with LucyTop's dashboard tools. Ask about this Mac, the dashboard or the LucyTop code."
     status_line: "◆ Lucy Claude · LucyTop tools"
-    # Lucy Claude (Control), key CC, in Lucy Control (F8): same branding under the name "Lucy Claude · Control", this announcement.
-    control_announcement: "◆ Lucy Claude · Control: tunes LucyTop's settings, prompts and context by meta prompting. Every change is a draft you review and approve in Command & Decisions."
+    # Luke, key CC, in Lucy Control's AI column (F9): same branding under the name "Luke · advises", this announcement.
+    control_announcement: "◆ Luke · advises: plans and advises with LucyTop's tools only (no shell or file tools). Every change is a draft you review and approve in Decisions; Lucy carries out his plans."
     # Operating book Lucy Claude reads at startup and extends with runbook_save (path from the repo folder).
     runbook: config/lucy_runbook.md
     runbook_limits: {recipe_chars: 1500, book_kb: 64}
@@ -137,15 +137,31 @@ intervals:
     projects: 300
     explorer_index: 5
 ui:
-  layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667}
-  control: {prompts_share: 0.58, claude_share: 0.38, meta_share: 0.4, refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5}   # service_seconds: how often Services & Tasks asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: the editor leaf opens with Ctrl-E (nano|vim|code|subl|emacs); edit_watch: seconds between checks of the copy leaf is editing in a Control pane; claude_share: width of the Lucy Claude (Control) column on the right of Lucy Control (prompts_share is of the width left); meta_share: Command & Decisions' share of the Context & Prompts column height (it sits under Context & Prompts)
+  layout: {rail_min: 22, lazy_share: 0.3, logs_share: 0.1667, ai_share: 0.36, ai_min: 24, grid_min: 60, lazy_rows_share: 0.4, grid_min_rows: 12, lazy_min_rows: 6}   # ai_share: the AI column (Lucy/Luke, F4/F9), at most 100 columns; narrow windows: the column gives way first (down to ai_min) so the grid keeps grid_min columns; Lazy (under the grid) takes lazy_rows_share of the height and gives way next (down to lazy_min_rows) so the grid keeps grid_min_rows; rail_min, lazy_share and logs_share sized the layout before plan 36 and are unused
+  control: {prompts_share: 0.58, claude_share: 0.38, meta_share: 0.4, refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5, terminal: "", leaf_share: 0.45}   # leaf_share: the leaf pane's share of Lucy Control's height, under the console; terminal: the app `w` opens a new window in (empty: the terminal this session runs in, from $__CFBundleIdentifier / $TERM_PROGRAM; Linux: x-terminal-emulator); service_seconds: how often Services & Tasks asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: the editor leaf opens with Ctrl-E (nano|vim|code|subl|emacs); edit_watch: seconds between checks of the copy leaf is editing in a Control pane; claude_share: width of the Lucy Claude (Control) column on the right of Lucy Control (prompts_share is of the width left); meta_share: Command & Decisions' share of the Context & Prompts column height (it sits under Context & Prompts)
+  mouse: {double_click_ms: 400}   # the Home grid and Lucy Control's console (plan 36 T11): a second click on the same tile or row within this many ms zooms or opens it
+  leaf: {debounce_ms: 150}    # the leaf pane under Lucy Control's console (ui/leafpane.py): ms of quiet after a selection before it shows that row's document
   logs: {source_width: 9, component_width: 18, state_width: 7}
   status_drop_narrow: [detach, Ctl, V, R, P, I, H, D]
-  pause_key: F12              # root key (every window) toggling the global pause of background work (lucytop.py --pause toggle); applies on the next start or F8
+  pause_key: F12              # root key (every window) toggling the global pause of background work (lucytop.py --pause toggle); applies on the next start or F8; F10-F12 (F1-F9 are taken: fkeys below)
+  keys:                       # the one key grammar (design 28 §3), key -> verb; core/keys.py checks it at start (collisions per scope), F1 shows it. The ⚠ y/n answer, Q and which verbs confirm stay in code
+    common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, g: run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window}   # every view (Home and Lucy Control)
+    home: {p: pin}            # Home only
+    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section}   # Lucy Control only: digits switch sections
+    fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key
+  home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
+    min_tile_w: 24            # narrowest tile in columns; fewer columns below that, then one line per tile
+    tiles:                    # reading order, two rows at full size; panels: ui.panels names (shown with panel_rows), source: logs (the newest journal entries) | connections (the stored reading); first: row labels shown first
+      - {name: compute, title: Compute, panels: [resources], first: [CPU, RAM est., GPU, Top CPU, Load 1/5/15]}
+      - {name: network, title: Network, panels: [network]}
+      - {name: logs, title: Logs, source: logs}
+      - {name: docker, title: Docker, panels: [docker]}
+      - {name: connections, title: Connections, source: connections}
+      - {name: storage, title: "Storage · Apps", panels: [storage, apps]}
   marks_timeout: 0.5          # seconds one tmux call setting the status marks (⏸ PAUSED, ⚖ n decisions) may take; best-effort
   icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆", memory: "✦"}   # action kind icons
   icons_ascii: {draft: D, tool: T, model: M, command: ">", rollback: R, shortcut: "*", optimizer: O, memory: Y}   # the same where the terminal lacks those glyphs
-  ascii_icons: false          # true: Command & Decisions shows icons_ascii (it does anyway when the terminal's encoding is not UTF-8)
+  ascii_icons: false          # true: Decisions shows icons_ascii (it does anyway when the terminal's encoding is not UTF-8)
   panels:
     resources: {title: "Compute & processes", short: Compute, jobs: [cpu, memory, gpu, workloads]}
     info: {title: "Machine & versions", short: Machine, jobs: [hardware, power, network]}
@@ -272,6 +288,10 @@ meta:                         # Meta Prompter drafts (<data folder>/drafts/): wh
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected
   keep_days: 30               # applied and rejected drafts are deleted after this many days
+plans:                        # Luke's plans (<data folder>/plans/<name>.md) and the plan.handoff / plan.result between Luke and Lucy
+  plan_bytes: 65536           # largest plan Luke may save, in bytes
+  brief_chars: 1000           # longest what / why of a handoff and text of a result (longer is cut)
+  max_held: 20                # most handoffs waiting for Lucy; the oldest beyond it expire (journaled)
 knowledge:                    # the knowledge library (design 26): limits on what its indexers read and run; the never-read list and the tool list are in code (knowledge/guard.py)
   max_file_kb: 1024           # files larger than this many KB are never read (listed only)
   tool_timeout: 30            # seconds at most for one indexer tool call (man, mandoc, mdfind, mdls, brew, git); a caller may ask for less

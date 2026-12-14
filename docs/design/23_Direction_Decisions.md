@@ -218,6 +218,7 @@ Closes 25 E3. Lucy Control becomes **one curses view** with a section list on th
 - The Meta Prompter's draft list becomes part of Decisions; asking Lucy for a change is `?` on any row.
 - Internal pane keys the live session relies on stay valid (the old `@lucy_ctl_*` keys map to sections; MCP `read_pane` keys map to sections).
 - Plan 19 Tasks 8–9 keep their data and row functions as section renderers; their split-pane layout steps are dropped.
+- **Built (plan 36, Dec 14):** Home is the grid of tiles with Lazy under it, Lucy Control is the console with sections and the leaf pane, each window has an AI column (F4 Lucy, F9 Luke); reattach upgrades the old layout in place (Lucy and Lazy kept, the old CC pane restarts as Luke) and the old pane keys stay as aliases.
 
 ## One Lucy, plus a Planner on the bus (owner, Dec 13)
 
@@ -477,3 +478,6 @@ Its plan (number assigned when written) follows design 27's in the build order.
 
 **Plans:** the coding session writes them from the approved designs (28, 23 §9.3, 26 §4b with 33 §F.5), checked by the design partner. Merge order: 29 → model servers and 4b (parallel) → 28 (it shows all of them).
 - (owner, Dec 14: "start on") **Guarded self-modification starts ON in the beta** (`selfmod.enabled: true`). It writes only the keys and prompts in the in-code scope list, only after a passed trial, versioned and auto-revertible: the exemption to drafts-only approved in design 26 §4.14. The owner sees the security.json diff.
+- (owner, Dec 14: "yes", design 38 rulings)
+  1. **Embedding spaces:** a second `long` space (nomic-embed-text through ollama) is allowed beside MiniLM. It's off by default and enabled by a Decision; it runs idle-only and is GPU-gated. Memories stay in `fast` for good. This widens "Ollama as a switch".
+  2. **LLM tiers:** `log_summary` → haiku, `memory_text` → sonnet (local fallback, never metered), and a new `memory_judge` profile on the default model for coalesce, reflect and selfmod. These are Settings edits.
