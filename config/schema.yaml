@@ -554,6 +554,25 @@
 "lucytop.yaml:norms.chunk_lines": {"type": "int", "min": 1, "max": 1000, "desc": "Lines per chunk of a norm doc", "apply": "live"}
 "lucytop.yaml:norms.fold_batch": {"type": "int", "min": 1, "max": 100000, "desc": "Change-batch chunks one fold archives at most", "apply": "live"}
 "lucytop.yaml:norms.fold_kinds": {"type": "strlist", "max_length": 20, "desc": "Library doc kinds that are change batches, folded into norms", "apply": "live"}
+"lucytop.yaml:signals.window_days": {"type": "float", "min": 0.1, "max": 30, "desc": "Days one mind signal value covers", "apply": "live"}
+"lucytop.yaml:signals.baseline_days": {"type": "int", "min": 1, "max": 60, "desc": "Daily values a mind signal's baseline averages (fewer: no baseline yet)", "apply": "live"}
+"lucytop.yaml:signals.min_samples": {"type": "int", "min": 1, "max": 100000, "desc": "Samples a mind signal or the need-curve fit needs", "apply": "live"}
+"lucytop.yaml:signals.keep_days": {"type": "int", "min": 7, "max": 3650, "desc": "Days of daily mind signal values kept", "apply": "live"}
+"lucytop.yaml:signals.at_least.*": {"type": "float", "min": 0, "max": 100000, "desc": "A mind signal's target: at least this", "apply": "live"}
+"lucytop.yaml:signals.at_most.*": {"type": "float", "min": 0, "max": 100000, "desc": "A mind signal's target: at most this", "apply": "live"}
+"lucytop.yaml:signals.resurrection_days": {"type": "float", "min": 1, "max": 365, "desc": "Days archived memories are watched for coming back", "apply": "live"}
+"lucytop.yaml:signals.resurrection_similar": {"type": "float", "min": 0.5, "max": 1, "desc": "Cosine at which a new memory re-creates an archived one", "apply": "live"}
+"lucytop.yaml:signals.adoption_days": {"type": "float", "min": 1, "max": 365, "desc": "Days within which a gist memory must be used to count as adopted", "apply": "live"}
+"lucytop.yaml:signals.gist_sources": {"type": "strlist", "max_length": 20, "desc": "Source prefixes that make a memory a gist", "apply": "live"}
+"lucytop.yaml:signals.contradiction_days": {"type": "float", "min": 1, "max": 365, "desc": "Days within which a contradicted established memory counts", "apply": "live"}
+"lucytop.yaml:signals.calibration_rows": {"type": "int", "min": 10, "max": 100000, "desc": "Newest resolved hypotheses the calibration reads", "apply": "live"}
+"lucytop.yaml:signals.focus_topics": {"type": "strlist", "max_length": 20, "desc": "Bus topics of focus changes the flicker counts", "apply": "live"}
+"lucytop.yaml:signals.skip_sample": {"type": "int", "min": 1, "max": 1000, "desc": "Novelty-gate skips in the weekly false-skip audit", "apply": "live"}
+"lucytop.yaml:signals.need_curve.top": {"type": "int", "min": 1, "max": 20, "desc": "Recalled items logged per recall in the need curve", "apply": "live"}
+"lucytop.yaml:signals.need_curve.used_window_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Seconds after a recall within which a use marks its need-curve row", "apply": "live"}
+"lucytop.yaml:signals.need_curve.max_rows": {"type": "int", "min": 100, "max": 1000000, "desc": "Need-curve rows kept", "apply": "live"}
+"lucytop.yaml:signals.need_curve.keep_days": {"type": "int", "min": 7, "max": 3650, "desc": "Days of need-curve rows kept", "apply": "live"}
+"lucytop.yaml:signals.need_curve.fit_rows": {"type": "int", "min": 50, "max": 100000, "desc": "Newest settled need-curve rows one fit reads", "apply": "live"}
 "lucytop.yaml:chains.max_terms": {"type": "int", "min": 1, "max": 1000, "desc": "Terms in one chain condition", "apply": "live"}
 "lucytop.yaml:chains.max_pattern": {"type": "int", "min": 1, "max": 10000, "desc": "Longest like / matches pattern in a chain condition", "apply": "live"}
 "lucytop.yaml:chains.similar_chars": {"type": "int", "min": 10, "max": 1000000, "desc": "Characters of each side the chain similar operator compares", "apply": "live"}
