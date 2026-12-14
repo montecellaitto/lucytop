@@ -581,6 +581,10 @@ def mark_busy(busy,view=None):
 
 
 def overview(screen,args,read_key,open_view=None):
+    try:   # views it opens (Monitor, report, Logs, Connections) read keys the same way: F3/F6/F7 leave a Home modal (B36)
+        args.read_key=read_key
+    except AttributeError:
+        pass
     mark_busy(False)  # a killed sub-view may have left the flag set; respawn keeps pane options
     screen.keypad(False)
     screen.timeout(200)

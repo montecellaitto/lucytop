@@ -244,7 +244,7 @@ def classic_dashboard(pinned=None):
 def monitor_view(screen, read_key):
     """M: the stage-1 Monitor (1 ports, 2 processes, 3 services, 4 report; sort, filter, Enter or a click inspects a
     PID), embedded: Esc returns."""
-    return _open_view(screen, _stage1_args(), "M")
+    return _open_view(screen, _stage1_args(read_key=read_key), "M")   # its F3/F6/F7 leave it (beta B36)
 
 
 monitor_view.label = "the Monitor"

@@ -1385,10 +1385,10 @@ def open_view(screen, args, key):
             return str(exc)
     if key=="L":
         from lucytop.ui.system_log import view
-        return view(screen,read_key)
+        return view(screen,getattr(args,"read_key",None) or read_key)
     if key=="connections":
         import lucytop.jobs.connections as lucy_connections
-        return lucy_connections.view(screen,read_key)
+        return lucy_connections.view(screen,getattr(args,"read_key",None) or read_key)
     if key in ("M","D"):
         child = copy.copy(args)
         child.view = "report" if key=="D" else "ports"
@@ -1405,7 +1405,7 @@ def open_view(screen, args, key):
         return focus_pane("5" if key=="T" else "6").stderr.strip()
     if key=="T":
         import lucytop.jobs.connections as lucy_connections
-        return lucy_connections.view(screen,read_key)
+        return lucy_connections.view(screen,getattr(args,"read_key",None) or read_key)
     argv = lucy_panes.claude_argv(lucy_panes.LUCY)
     if not argv:
         return "Claude Code unavailable"
@@ -1566,7 +1566,7 @@ def monitor(screen, args):
                 (yellow if svc and svc.confirm is not None else accent) | c.A_REVERSE)
             screen.refresh()
             try:
-                key = read_key(screen)
+                key = (getattr(args,"read_key",None) or read_key)(screen)   # a Home modal's: F3/F6/F7 leave it (beta B36)
                 if key is None:
                     continue
             except c.error:
@@ -1646,7 +1646,7 @@ def monitor(screen, args):
             message = ""
             if key=="H" or (key in ("inspect","\n","\r",c.KEY_ENTER) and selected and view!="report"):
                 import lucytop.ui.explorer as lucy_explorer
-                result=lucy_explorer.explore(screen,read_key,"tree:" if key=="H" else "pid:"+selected[0])
+                result=lucy_explorer.explore(screen,getattr(args,"read_key",None) or read_key,"tree:" if key=="H" else "pid:"+selected[0])
                 screen.clear()
                 if result!="quit" or embedded:
                     continue
