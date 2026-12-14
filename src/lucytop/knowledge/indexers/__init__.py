@@ -37,8 +37,9 @@ class Pass(Protocol):
 
 REGISTRY = {ix.name: ix for ix in (manuals.Manuals(), apps.Apps(), settings.Settings(), lucytop_docs.LucytopDocs())}
 
-# What a read may raise and still leave the pass going: the source is counted as an error and its stored doc kept.
-SKIPPED = (OSError, TimeoutError, ValueError, LookupError, UnicodeError)
+# What a read may raise and still leave the pass going: anything but the guard's refusal (and BaseExceptions such as
+# KeyboardInterrupt). The source is counted as an error and its stored doc kept: one bad file never ends a pass.
+SKIPPED = (Exception,)
 
 
 def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None" = None):
@@ -66,7 +67,7 @@ def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None"
             except Exception:
                 pass
 
-    for src in ix.discover(stop=stop, report=failed):
+    for src in _sources(ix, stop, failed):
         if stopped():
             complete = False
             break
@@ -111,6 +112,14 @@ def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None"
         counts["removed"] = lucy_library.orphans(db, seen, name)
     tell()
     return counts
+
+
+def _sources(ix, stop, failed):
+    """ix.discover(), with a discovery that raises counted as an error (the pass is then incomplete: nothing removed)."""
+    try:
+        yield from ix.discover(stop=stop, report=failed)
+    except Exception:
+        failed("discover")
 
 
 def _embed(db, embedder, hashes, counts):

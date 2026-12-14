@@ -980,7 +980,9 @@
   "QUERIES",
   "Refused",
   "SF_DATALESS",
+  "SO_DEPTH",
   "TOOLS",
+  "UNSAFE_REQUESTS",
   "access_key",
   "allowed",
   "checked_path",
@@ -988,6 +990,7 @@
   "never",
   "path_text",
   "read",
+  "roff_safe",
   "run"
  ],
  "lucy_embed.py": [
@@ -1036,11 +1039,15 @@
   "run"
  ],
  "lucy_index_base.py": [
+  "MAX_LINKS",
   "chunk",
   "chunk_markdown",
   "folders",
+  "is_dir",
+  "is_file",
   "pack",
   "paragraphs",
+  "parse_plist",
   "setting",
   "stat",
   "stopper",

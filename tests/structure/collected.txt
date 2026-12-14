@@ -921,3 +921,20 @@ test_indexers::test_progress_is_a_callback
 test_indexers::test_no_write_lock_across_embed
 test_indexers::test_knowledge_indexer_tunables_in_schema_and_readme
 test_guard::test_run_mandoc_descriptor_survives_a_swap_and_unzips
+test_indexers::test_man_includes_never_reach_outside_the_root
+test_indexers::test_tools_run_in_an_empty_private_folder
+test_indexers::test_roff_safe_drops_file_requests
+test_indexers::test_corrupt_plists_counted_not_fatal
+test_indexers::test_odd_brew_json_never_fatal[[1, 2]]
+test_indexers::test_odd_brew_json_never_fatal[{"formulae": {"a": 1}}]
+test_indexers::test_odd_brew_json_never_fatal[{"formulae": [1, "x", null]}]
+test_indexers::test_odd_brew_json_never_fatal[not json]
+test_indexers::test_odd_brew_json_never_fatal[{"formulae": [{"name": "jq", "versions": "1.7", "installed": 3}], "casks": [7]}]
+test_indexers::test_odd_brew_json_never_fatal[{"casks": [{"token": "arc", "name": "Arc", "installed": "1.0"}]}]
+test_indexers::test_folder_setting_into_never_read_place_indexes_nothing[knowledge.settings_dirs-~/.ssh]
+test_indexers::test_folder_setting_into_never_read_place_indexes_nothing[knowledge.app_dirs-~/Library/Containers]
+test_indexers::test_folder_setting_into_never_read_place_indexes_nothing[knowledge.doc_dirs-~/.gnupg]
+test_indexers::test_folder_setting_into_never_read_place_indexes_nothing[knowledge.settings_files-~/.ssh/config]
+test_indexers::test_folder_setting_into_never_read_place_indexes_nothing[knowledge.settings_dirs-~/linked-ssh]
+test_indexers::test_help_entities_masked_after_decoding
+test_indexers::test_no_stat_on_never_read_paths

@@ -4,11 +4,10 @@ minimum macOS, copyright and the permission prompts it declares. Bundles are fou
 level below, as /Applications/Utilities), never inside another bundle. Versioned by the bundle's version
 (CFBundleShortVersionString+CFBundleVersion). bundles() is shared with the manuals indexer (Help Books)."""
 import os
-import plistlib
 from pathlib import Path
 
 import lucytop.knowledge.guard as lucy_guard
-from lucytop.knowledge.indexers.base import chunk, folders, stopper
+from lucytop.knowledge.indexers.base import chunk, folders, parse_plist, stopper
 
 
 def bundles(stop=None):
@@ -40,7 +39,7 @@ def bundles(stop=None):
 
 def info(bundle):
     """The bundle's Info.plist as a dict (read through the guard). Raises Refused, OSError or ValueError."""
-    data = plistlib.loads(lucy_guard.read(os.path.join(bundle, "Contents", "Info.plist")))
+    data = parse_plist(lucy_guard.read(os.path.join(bundle, "Contents", "Info.plist")))
     if not isinstance(data, dict):
         raise ValueError("Info.plist is not a dictionary")
     return data
@@ -59,7 +58,7 @@ class Apps:
                 plist = info(bundle)
             except lucy_guard.Refused:
                 continue
-            except (OSError, ValueError, plistlib.InvalidFileException):
+            except Exception:   # any read or parse failure is this bundle's error (counted when read() retries it)
                 yield {"id": f"app:{bundle}", "ref": bundle, "version": None, "path": bundle}   # read() reports it
                 continue
             yield {"id": f"app:{bundle}", "ref": bundle, "path": bundle, "info": plist,

@@ -327,6 +327,27 @@
     "--since=2000-01-01",
     "--format="
    ]
-  }
+  },
+  "UNSAFE_REQUESTS": [
+   "so",
+   "mso",
+   "nx",
+   "rd",
+   "pso",
+   "sy",
+   "open",
+   "opena",
+   "cf",
+   "trf",
+   "pi",
+   "als",
+   "rn",
+   "do",
+   "cc",
+   "c2",
+   "ec",
+   "eo",
+   "lf"
+  ]
  }
 }

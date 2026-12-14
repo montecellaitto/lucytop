@@ -3,10 +3,15 @@ source versions, the stop flag, and chunking into about knowledge.chunk_tokens t
 
 Nothing here reads a file: indexers read only through lucy_guard.read() and run tools only through lucy_guard.run()."""
 import os
+import plistlib
 import re
+import stat as statmod
 
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.guard as lucy_guard
+
+
+MAX_LINKS = 32   # symlinks followed by stat() before giving up
 
 
 def setting(key):
@@ -31,23 +36,42 @@ def version(st):
 
 
 def stat(path):
-    """os.stat of a path the lexical guard allows (no syscall touches a never-read path), else None."""
-    if lucy_guard.never(path):
-        return None
-    try:
-        return os.stat(path)
-    except OSError:
-        return None
+    """The stat of what path leads to, or None: the guard's lexical check runs on the path, and on each symlink target
+    (read with readlink, no stat), before any lstat touches it, so a never-read path (or a symlink straight into one)
+    is never stat'ed. Folder symlinks inside a target are resolved by the kernel during the lstat (metadata only; every
+    read still goes through the guard's checked primitive)."""
+    path = os.path.abspath(os.fspath(path))
+    for _ in range(MAX_LINKS):
+        if lucy_guard.never(path):
+            return None
+        try:
+            st = os.lstat(path)
+            if not statmod.S_ISLNK(st.st_mode):
+                return st
+            path = os.path.normpath(os.path.join(os.path.dirname(path), os.readlink(path)))
+        except OSError:
+            return None
+    return None
+
+
+def is_dir(path):
+    st = stat(path)
+    return st is not None and statmod.S_ISDIR(st.st_mode)
+
+
+def is_file(path):
+    st = stat(path)
+    return st is not None and statmod.S_ISREG(st.st_mode)
 
 
 def walk(root, stop=None, depth=6, descend=None, files=None):
-    """Paths under root, folders first-level before deeper ones: each entry's name is checked by the guard's lexical
-    check before any stat, symlinked folders are never followed, a folder that cannot be listed is skipped.
+    """Paths under root, folders first-level before deeper ones: each entry is checked by the guard's lexical check
+    before any stat (a symlink's target too, see stat()), symlinked folders are never followed, a folder that cannot be listed is skipped.
     descend(path, level) decides which folders to enter (default all, to depth); files(path) which files to yield
     (default all regular files and symlinks to them). stop is checked every knowledge.walk_batch entries."""
     stopped, batch, seen = stopper(stop), max(1, int(setting("walk_batch"))), 0
     root = os.fspath(root)
-    if lucy_guard.never(root):
+    if not is_dir(root):   # lexical check of root (and of a symlink's target) before anything touches it
         return
     queue = [(root, 0)]
     while queue:
@@ -68,12 +92,21 @@ def walk(root, stop=None, depth=6, descend=None, files=None):
                     if level+1 < depth and (descend is None or descend(entry.path, level+1)):
                         queue.append((entry.path, level+1))
                     continue
-                if not entry.is_file():   # follows a symlink (the guard checks where it leads before reading)
-                    continue
             except OSError:
+                continue
+            if not is_file(entry.path):   # a symlink's target is checked lexically before it is stat'ed
                 continue
             if files is None or files(entry.path):
                 yield entry.path
+
+
+def parse_plist(data):
+    """plistlib.loads, with any parse failure (ExpatError, InvalidFileException, AttributeError, IndexError, ...) as
+    ValueError: one bad file is that file's error, never the pass's."""
+    try:
+        return plistlib.loads(data)
+    except Exception as exc:
+        raise ValueError(f"not a property list: {type(exc).__name__}") from None
 
 
 def tokens(text):

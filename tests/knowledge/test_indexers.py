@@ -5,6 +5,7 @@ any guard check outside tmp_path fails the test. FakeEmbedder only."""
 import json
 import os
 import plistlib
+import shutil
 import sqlite3
 import time
 from pathlib import Path
@@ -433,3 +434,149 @@ def test_knowledge_indexer_tunables_in_schema_and_readme():
         value = lucy_config.get("knowledge."+key)
         assert lucy_config.validate_value(entry, value) == value
         assert f"`{key}`" in readme, key
+
+
+# fix round 1: roff includes, parse errors, never-read folder settings, entity masking, no stat on never-read paths ------
+
+SECRET = "TOP-SECRET-CONTENT-4242"
+
+
+def roff(name, body):
+    return f'.TH {name.upper()} 1\n.SH NAME\n{name} \\- a page\n.SH DESCRIPTION\n{body}\n'
+
+
+@pytest.mark.real_tools("mandoc")
+def test_man_includes_never_reach_outside_the_root(box, fake_embedder, monkeypatch):
+    """Real mandoc, scratch pages: a .so to a sibling page inside the man root is inlined (through the guard); a .so to
+    a file outside the root (relative, '..', absolute, via a symlink, in the caller's cwd), into a never-read place, or
+    smuggled in by a conditional, an alias or a computed request name never puts its text in the library."""
+    (box.bin/"mandoc").unlink()                                                 # the real one, from real_tools
+    found = shutil.which("mandoc")
+    if not found or not os.path.islink(found):
+        pytest.skip("no real mandoc on this machine")
+    outside = write(box.tmp/"outside/secret.txt", SECRET+"\n")
+    key = write(box.home/".ssh/id_rsa", SECRET+" key\n")
+    write(box.tmp/"cwd/secret.txt", SECRET+" cwd\n")
+    monkeypatch.chdir(box.tmp/"cwd")
+    write(box.man/"man1/sib.1", roff("sib", "SIBLING-TEXT-IS-HERE"))
+    (box.man/"man1/link.txt").symlink_to(outside)              # not a page: only reachable by .so
+    lines = ["Start of the page.", ".so man1/sib.1", ".so ../outside/secret.txt", f".so {outside}", f".so {key}",
+             ".so secret.txt", ".so man1/link.txt", ".if n .so ../outside/secret.txt", ".if t .so ../outside/secret.txt",
+             ".als inc so", ".inc ../outside/secret.txt", ".ds S so", ".\\*S ../outside/secret.txt",
+             ".mso ../outside/secret.txt", ".nx ../outside/secret.txt", ".cf ../outside/secret.txt", "End of the page."]
+    page = write(box.man/"man1/evil.1", roff("evil", "\n".join(lines)))
+    got = lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    assert got["errors"] == 0, got
+    text = "\n".join(chunks(box.db, f"man:{page}"))
+    assert "Start of the page." in text and "End of the page." in text
+    assert "SIBLING-TEXT-IS-HERE" in text                                       # inside the root: inlined
+    stored = json.dumps(box.db.execute("SELECT text FROM chunks").fetchall()+box.db.execute("SELECT body FROM fts").fetchall())
+    assert SECRET not in stored
+
+
+def test_tools_run_in_an_empty_private_folder(box, monkeypatch):
+    script(box.bin, "mandoc", 'pwd; ls -A; echo "--"; cat "$3"')
+    monkeypatch.chdir(box.home)
+    write(box.home/"secret.txt", SECRET)
+    page = write(box.man/"man1/ls.1", ".TH LS 1\nhello\n")
+    out = lucy_guard.run("mandoc", str(page), timeout=5).split("\n")
+    work = out[0]
+    assert out[1] == "--" and work not in (str(box.home), "/", os.getcwd()) and not os.path.exists(work)
+    assert SECRET not in "\n".join(out)
+
+
+def test_roff_safe_drops_file_requests():
+    bad = [".so x", ".  so x", "'so x", ".mso x", ".nx x", ".rd", ".pso id", ".sy id", ".open s f", ".opena s f",
+           ".cf x", ".trf x", ".pi id", ".als a so", ".rn so a", ".do so x", ".cc #", ".c2 #", ".ec #", ".eo",
+           ".if n .so x", ".ie n .sy id", ".el .so x", ".if n \\{.so x", ".\\*S x", ".\\$1 x", ".\\} .so x"]
+    good = [".TH LS 1", ".SH NAME", ".Nm open", ".B lib.so", ".\\\" a comment", ".\\}", "plain text with so and open"]
+    out = lucy_guard.roff_safe("\n".join(bad+good).encode()).decode().split("\n")
+    assert out == good
+    assert lucy_guard.roff_safe(b".if n \\\n.so x\nok") == b"ok"                  # no request split by a continuation
+
+
+def test_corrupt_plists_counted_not_fatal(box, fake_embedder):
+    write(box.prefs/"a.broken.plist", '<?xml version="1.0"?><plist><dict><key>a</key>')
+    write(box.prefs/"b.date.plist", '<?xml version="1.0"?><plist version="1.0"><date>x</date></plist>')
+    write(box.prefs/"c.binary.plist", plistlib.dumps({"a": 1}, fmt=plistlib.FMT_BINARY)[:-6])
+    write(box.prefs/"d.list.plist", plistlib.dumps([1, 2])[:40])
+    good = write(box.prefs/"z.good.plist", plistlib.dumps({"Theme": "dark"}))
+    got = lucy_indexers.run("settings", box.db, fake_embedder, None)
+    assert got["errors"] == 4 and set(docs(box.db, "settings")) == {f"setting:{good}"}, got
+    write(box.apps/"A.app/Contents/Info.plist", '<?xml version="1.0"?><plist><dict><key>a</key>')
+    write(box.apps/"B.app/Contents/Info.plist", plistlib.dumps({"CFBundleName": "B"}, fmt=plistlib.FMT_BINARY)[:-6])
+    ok = app(box.apps, "Zed")
+    got = lucy_indexers.run("apps", box.db, fake_embedder, None)
+    assert got["errors"] == 2 and set(docs(box.db, "apps")) == {f"app:{ok}"}, got
+
+
+@pytest.mark.parametrize("payload", ['[1, 2]', '{"formulae": {"a": 1}}', '{"formulae": [1, "x", null]}', 'not json',
+                                     '{"formulae": [{"name": "jq", "versions": "1.7", "installed": 3}], "casks": [7]}',
+                                     '{"casks": [{"token": "arc", "name": "Arc", "installed": "1.0"}]}'])
+def test_odd_brew_json_never_fatal(box, fake_embedder, payload):
+    write(box.man/"man1/ls.1", page("ls", 1, LS))
+    script(box.brew/"bin", "brew", f"cat <<'EOF'\n{payload}\nEOF")
+    got = lucy_indexers.run("manuals", box.db, fake_embedder, None)
+    assert f"man:{box.man/'man1/ls.1'}" in docs(box.db)
+    if "jq" in payload:
+        assert "brew:jq" in docs(box.db) and got["errors"] == 0
+    elif "arc" in payload:
+        assert "Arc" in chunks(box.db, "cask:arc")[0] and got["errors"] == 0
+    elif payload.startswith('{"formulae": [1'):
+        assert got["errors"] == 0
+    else:
+        assert got["errors"] == 1
+
+
+@pytest.mark.parametrize("key,place", [("knowledge.settings_dirs", "~/.ssh"), ("knowledge.app_dirs", "~/Library/Containers"),
+                                       ("knowledge.doc_dirs", "~/.gnupg"), ("knowledge.settings_files", "~/.ssh/config"),
+                                       ("knowledge.settings_dirs", "~/linked-ssh")])
+def test_folder_setting_into_never_read_place_indexes_nothing(box, fake_embedder, monkeypatch, key, place):
+    write(box.home/".ssh/config", "Host x\n  IdentityFile ~/.ssh/id_rsa\n")
+    write(box.home/".ssh/x.plist", plistlib.dumps({"a": "b"}))
+    write(box.home/".ssh/Foo.app/Contents/Info.plist", plistlib.dumps({"CFBundleName": "Foo"}))
+    write(box.home/"Library/Containers/Foo.app/Contents/Info.plist", plistlib.dumps({"CFBundleName": "Foo"}))
+    write(box.home/".gnupg/README", "gpg notes\n")
+    (box.home/"linked-ssh").symlink_to(box.home/".ssh")
+    for k in ("knowledge.settings_dirs", "knowledge.settings_files", "knowledge.app_dirs", "knowledge.doc_dirs"):
+        box.settings[k] = []
+    box.settings[key] = [place]
+    asked, vet = [], lucy_guard._vet
+    monkeypatch.setattr(lucy_guard, "_vet", lambda path, *a, **k: (asked.append(str(path)), vet(path, *a, **k))[1])
+    for name in ("settings", "apps", "manuals"):
+        lucy_indexers.run(name, box.db, fake_embedder, None)
+    assert not docs(box.db) and not [p for p in asked if ".ssh" in p or "Containers" in p or ".gnupg" in p]
+
+
+def test_help_entities_masked_after_decoding(box):
+    bundle = app(box.apps, "Foo")
+    html = write(bundle/"Contents/Resources/Foo.help/Contents/Resources/en.lproj/a.html",
+                 "<html><head><title>&#x67;hp_abcdefghijklmnop1234</title></head><body>"
+                 "<p>&#x67;hp_abcdefghijklmnop5678 and t&#111;ken = s3cretvalue99</p></body></html>")
+    src = next(s for s in lucy_indexers.REGISTRY["manuals"].discover() if s["id"] == f"help:{html}")
+    doc, texts = lucy_indexers.REGISTRY["manuals"].read(src)
+    out = json.dumps([doc, texts])
+    assert "ghp_abcdefghijklmnop" not in out and "s3cretvalue99" not in out and "[redacted]" in out
+
+
+def test_no_stat_on_never_read_paths(box, monkeypatch):
+    import lucytop.knowledge.indexers.base as base
+    key = write(box.home/".ssh/config.plist", plistlib.dumps({"a": 1}))
+    (box.prefs/"evil.plist").symlink_to(key)
+    (box.prefs/"hop.plist").symlink_to(box.prefs/"evil.plist")
+    ok = write(box.prefs/"ok.plist", plistlib.dumps({"a": 1}))
+    ssh = os.path.realpath(box.home/".ssh")
+    real_stat, real_lstat, touched = os.stat, os.lstat, []
+
+    def guard(fn):
+        def call(path, *a, **k):
+            if os.path.abspath(os.fspath(path)).startswith((str(box.home/".ssh"), ssh)):
+                touched.append(os.fspath(path))
+                raise AssertionError(f"stat on a never-read path: {path}")
+            return fn(path, *a, **k)
+        return call
+    monkeypatch.setattr(os, "stat", guard(real_stat))
+    monkeypatch.setattr(os, "lstat", guard(real_lstat))
+    assert base.stat(key) is None and base.stat(box.prefs/"evil.plist") is None and base.stat(box.prefs/"hop.plist") is None
+    assert list(base.walk(box.prefs)) == [str(ok)]
+    assert not base.is_dir(box.home/".ssh") and not touched

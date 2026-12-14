@@ -6,6 +6,7 @@ the checkout re-reads nothing; versioned by mtime and size."""
 import glob
 import os
 import re
+import stat as statmod
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
@@ -34,7 +35,7 @@ class LucytopDocs:
                     return
                 rel = Path(path).relative_to(root).as_posix()
                 st = stat(path)
-                if rel in done or st is None or not os.path.isfile(path) or lucy_guard.path_text(path) is None:
+                if rel in done or st is None or not statmod.S_ISREG(st.st_mode) or lucy_guard.path_text(path) is None:
                     continue
                 done.add(rel)
                 yield {"id": f"lucytop:{rel}", "ref": path, "version": version(st), "path": path, "rel": rel}

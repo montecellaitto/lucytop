@@ -20,8 +20,8 @@ from pathlib import Path
 
 import lucytop.knowledge.guard as lucy_guard
 from lucytop.knowledge.indexers import apps as lucy_index_apps
-from lucytop.knowledge.indexers.base import (chunk, chunk_markdown, folders, pack, paragraphs, setting, stat, stopper,
-                                             version, walk)
+from lucytop.knowledge.indexers.base import (chunk, chunk_markdown, folders, is_dir, pack, paragraphs, setting, stat,
+                                             stopper, version, walk)
 
 PAGE = re.compile(r"^(?P<name>.+)\.(?P<section>[0-9n][\w]*?)(?:\.gz)?$")   # ls.1, ssl.3ssl, Tcl.n, cp.1.gz
 MAN_DIR = re.compile(r"^man[0-9n]\w*$")
@@ -61,7 +61,7 @@ def man_roots(report=None):
             found += [os.path.join(up, "share", "man"), os.path.join(up, "man")]
     out, real = [], set()
     for root in found:
-        if lucy_guard.never(root) or not os.path.isdir(root):
+        if not is_dir(root):
             continue
         key = os.path.realpath(root)
         if key not in real:
@@ -163,7 +163,7 @@ class Manuals:
                     continue
                 inodes.add((st.st_dev, st.st_ino))
                 m = PAGE.match(os.path.basename(path))
-                yield {"id": f"man:{path}", "ref": path, "version": version(st), "path": path, "type": "man",
+                yield {"id": f"man:{path}", "ref": path, "version": version(st), "path": path, "type": "man", "root": root,
                        "page": m["name"], "section": m["section"]}
 
     def _help_books(self, stop):
@@ -187,7 +187,7 @@ class Manuals:
         if prefix:
             roots.append(os.path.join(prefix, "share", "doc"))
         for root in roots:
-            if lucy_guard.never(root) or not os.path.isdir(root):
+            if not is_dir(root):
                 continue
             for path in walk(root, stop, depth=4, files=lambda p: Path(p).suffix.lower() in DOC_SUFFIXES):
                 st = stat(path)
@@ -209,16 +209,25 @@ class Manuals:
         try:
             info = json.loads(text)
         except ValueError:
+            info = None
+        if not isinstance(info, dict) or not all(isinstance(info.get(k) or [], list) for k in ("formulae", "casks")):
             if report:
                 report("brew json")
             return
         for item in info.get("formulae") or []:
+            if not isinstance(item, dict):
+                continue
             name = str(item.get("name") or "")
-            installed = [i.get("version") for i in item.get("installed") or [] if isinstance(i, dict)]
+            got = item.get("installed")
+            installed = [i.get("version") for i in (got if isinstance(got, list) else []) if isinstance(i, dict)]
+            versions = item.get("versions")
+            stable = versions.get("stable") if isinstance(versions, dict) else None
             if PACKAGE.fullmatch(name) and not name.startswith("-"):
-                yield {"id": f"brew:{name}", "ref": f"brew:{name}", "version": str(installed[-1] if installed else
-                       (item.get("versions") or {}).get("stable")), "type": "brew", "info": item}
+                yield {"id": f"brew:{name}", "ref": f"brew:{name}", "version": str(installed[-1] if installed else stable),
+                       "type": "brew", "info": item}
         for item in info.get("casks") or []:
+            if not isinstance(item, dict):
+                continue
             token = str(item.get("token") or "")
             if PACKAGE.fullmatch(token) and not token.startswith("-"):
                 yield {"id": f"cask:{token}", "ref": f"cask:{token}", "version": str(item.get("installed") or item.get("version")),
@@ -228,7 +237,7 @@ class Manuals:
         return getattr(self, "_read_"+src["type"])(src)
 
     def _read_man(self, src):
-        text = lucy_guard.clean(lucy_guard.run("mandoc", src["path"], timeout=_timeout()))
+        text = lucy_guard.clean(lucy_guard.run("mandoc", src["path"], timeout=_timeout(), root=src.get("root")))
         parts = [(t, b) for t, b in sections(text) if b]
         if not parts:
             return None
@@ -239,7 +248,8 @@ class Manuals:
         return {"kind": self.kind, "title": title, "meta": {"page": src["page"], "section": src["section"]}}, chunks
 
     def _read_help(self, src):
-        title, text = html_text(lucy_guard.clean(lucy_guard.read(src["path"])))
+        title, text = html_text(lucy_guard.read(src["path"]).decode("utf-8", errors="replace"))
+        title, text = lucy_guard.clean(title), lucy_guard.clean(text)   # masked after the entities are decoded
         if not text:
             return None
         return {"kind": self.kind, "title": f"{src['app']}: {title or Path(src['path']).stem}"[:200],
@@ -252,7 +262,8 @@ class Manuals:
         text = lucy_guard.clean(data)
         suffix = Path(src["path"]).suffix.lower()
         if suffix in (".html", ".htm"):
-            title, text = html_text(text)
+            title, text = html_text(data.decode("utf-8", errors="replace"))
+            title, text = lucy_guard.clean(title), lucy_guard.clean(text)   # masked after the entities are decoded
             return {"kind": self.kind, "title": title or Path(src["path"]).name}, chunk(text)
         title = f"{Path(src['path']).parent.name}/{Path(src['path']).name}"
         return {"kind": self.kind, "title": title}, (chunk_markdown(text) if suffix in (".md", ".markdown") else chunk(text))
@@ -265,7 +276,8 @@ class Manuals:
 
     def _read_cask(self, src):
         item = src["info"]
-        names = ", ".join(str(n) for n in item.get("name") or [])
+        got = item.get("name")
+        names = ", ".join(str(n) for n in (got if isinstance(got, list) else [got] if got else []))
         lines = [f"{item.get('token')} (Homebrew cask): {names}", f"Description: {item.get('desc') or ''}",
                  f"Installed version: {src['version']}", f"Homepage: {item.get('homepage') or ''}"]
         return {"kind": self.kind, "title": f"{names or item.get('token')} (brew cask)"}, chunk(lucy_guard.clean("\n".join(lines)))
@@ -283,6 +295,6 @@ def _subdirs(folder, suffix):
     out = []
     for name in names:
         path = os.path.join(folder, name)
-        if not lucy_guard.never(path) and os.path.isdir(path) and not os.path.islink(path):
+        if not lucy_guard.never(path) and not os.path.islink(path) and is_dir(path):
             out.append(path)
     return out

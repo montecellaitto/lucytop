@@ -6,12 +6,12 @@ their size only; any other file is read as text (a file with NUL bytes is skippe
 (browser and password-manager preferences, ~/.config/gh, .env files, FIFOs, files over knowledge.max_file_kb are never
 read) and masked (lucy_guard.clean) before chunking. Versioned by mtime and size."""
 import datetime
+import itertools
 import os
-import plistlib
 from pathlib import Path
 
 import lucytop.knowledge.guard as lucy_guard
-from lucytop.knowledge.indexers.base import folders, pack, stat, version, walk
+from lucytop.knowledge.indexers.base import folders, pack, parse_plist, stat, version, walk
 
 DEPTH = 12   # nesting levels of a plist flattened; deeper values are summarised
 
@@ -49,8 +49,9 @@ class Settings:
 
     def discover(self, stop=None, report=None):
         done = set()
-        paths = [p for root in folders("settings_dirs") for p in walk(root, stop, depth=4)]
-        for path in paths+folders("settings_files"):
+        paths = itertools.chain((p for root in folders("settings_dirs") for p in walk(root, stop, depth=4)),
+                                folders("settings_files"))
+        for path in paths:
             st = stat(path)
             if st is None or (st.st_dev, st.st_ino) in done or lucy_guard.path_text(path) is None:
                 continue
@@ -62,8 +63,8 @@ class Settings:
         data = lucy_guard.read(path)
         if _plist(path, data):
             try:
-                text = "\n".join(flatten(plistlib.loads(data)))
-            except (plistlib.InvalidFileException, ValueError, OverflowError) as exc:
+                text = "\n".join(flatten(parse_plist(data)))
+            except (ValueError, RecursionError, OverflowError) as exc:
                 raise ValueError(f"{path}: not a property list") from exc
             title = Path(path).stem
         else:

@@ -11,7 +11,8 @@ A security list, so it lives in code (never in config; knowledge.* settings only
   "read" at most knowledge.max_file_kb. FIFOs, sockets and devices are refused before anything opens them.
 - TOOLS: the only programs an indexer runs, each an argv builder with fixed argument shapes; run() is the only way
   to start one (own process group, stdin closed, bounded time, capped output, the whole group killed at the end).
-  mandoc is handed the checked file itself as /dev/fd/N (gzip unpacked here), never a path it would reopen.
+  mandoc is handed the checked file's text as /dev/fd/N (gzip unpacked, roff instructions that read files dropped and
+  .so includes resolved here through the guard), never a path it would reopen; every tool runs in an empty folder.
 - read(): the one read primitive (checked, opened O_NOFOLLOW|O_NONBLOCK, fstat and the kernel's path re-checked, capped).
 - clean(): decode, strip man overstrike, mask private key blocks, then store.mask_text, before anything is chunked,
   embedded or stored."""
@@ -21,6 +22,7 @@ import fnmatch
 import os
 import re
 import select
+import shutil
 import signal
 import stat
 import subprocess
@@ -391,100 +393,174 @@ _ENV = {"MANPAGER": "cat", "PAGER": "cat", "GIT_PAGER": "cat", "GIT_TERMINAL_PRO
 _KEEP = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "MANPATH")   # all a tool gets from the librarian's environment
 
 
-def run(tool, *args, timeout):
+def run(tool, *args, timeout, root=None):
     """Run one of TOOLS with its fixed argument shape and return stdout (utf-8, errors replaced), cut at
     knowledge.tool_output_kb. timeout is capped by knowledge.tool_timeout; past it the tool's whole process group is
-    killed and TimeoutError raised. When the tool exits, children it left behind are killed and not waited for."""
+    killed and TimeoutError raised. When the tool exits, children it left behind are killed and not waited for.
+    Every tool runs in a fresh, empty, private (0700) working folder, removed afterwards, so nothing it resolves by a
+    relative name can be found. mandoc gets the page as sanitised text (see roff_safe): root, the man folder the page
+    came from, is the only place a .so include may be taken from (through this guard); without it every .so is dropped."""
     if tool not in TOOLS:
         raise Refused(f"not an indexer tool: {tool!r}")
     if not isinstance(timeout, (int, float)) or timeout <= 0:
         raise Refused("timeout must be a positive number of seconds")
-    fds = []
+    if root is not None and tool not in _FDS:
+        raise Refused(f"{tool}: no root argument")
+    fds, work = [], None
     try:
         try:
-            TOOLS[tool](*args)   # shape first: nothing is touched for a malformed call
-            if tool in _FDS:     # the checked file itself, open: a path swapped after the check cannot redirect it
-                fds.append(_handoff(args[0]))
-                args = (f"/dev/fd/{fds[0]}", *args[1:])
-            elif tool in _PATHS:   # the tool gets the checked file's own spelling, never the path as asked
-                args = (checked_path(args[0], _PATHS[tool]), *args[1:])
-            argv = TOOLS[tool](*args)
-        except TypeError:
-            raise Refused(f"{tool}: wrong arguments") from None
-        limit = min(float(timeout), float(lucy_config.get("knowledge.tool_timeout")))
-        cap = int(lucy_config.get("knowledge.tool_output_kb"))*1024
-        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                start_new_session=True, pass_fds=tuple(fds),
-                                env={**{k: v for k, v in os.environ.items() if k in _KEEP}, **_ENV})
-    finally:
-        for fd in fds:   # the child holds its own copy
-            os.close(fd)
-    out, deadline, timed_out = bytearray(), time.monotonic()+limit, False
-    try:
-        fd = proc.stdout.fileno()
-        while len(out) < cap:
-            left = deadline-time.monotonic()
-            if left <= 0:
-                timed_out = True
-                break
-            ready, _, _ = select.select([fd], [], [], min(left, 0.05))
-            if ready:
-                chunk = os.read(fd, min(65536, cap-len(out)))
-                if not chunk:
+            try:
+                TOOLS[tool](*args)   # shape first: nothing is touched for a malformed call
+                if tool in _FDS:     # the checked text itself, open: a path swapped after the check cannot redirect it
+                    fds.append(_handoff(args[0], root))
+                    args = (f"/dev/fd/{fds[0]}", *args[1:])
+                elif tool in _PATHS:   # the tool gets the checked file's own spelling, never the path as asked
+                    args = (checked_path(args[0], _PATHS[tool]), *args[1:])
+                argv = TOOLS[tool](*args)
+            except TypeError:
+                raise Refused(f"{tool}: wrong arguments") from None
+            limit = min(float(timeout), float(lucy_config.get("knowledge.tool_timeout")))
+            cap = int(lucy_config.get("knowledge.tool_output_kb"))*1024
+            work = tempfile.mkdtemp(prefix="lucy-tool-")   # 0700, ours, empty
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    start_new_session=True, pass_fds=tuple(fds), cwd=work,
+                                    env={**{k: v for k, v in os.environ.items() if k in _KEEP}, **_ENV})
+        finally:
+            for fd in fds:   # the child holds its own copy
+                os.close(fd)
+        out, deadline, timed_out = bytearray(), time.monotonic()+limit, False
+        try:
+            fd = proc.stdout.fileno()
+            while len(out) < cap:
+                left = deadline-time.monotonic()
+                if left <= 0:
+                    timed_out = True
                     break
-                out += chunk
-            elif proc.poll() is not None:   # exited; whatever still holds stdout is a leftover child
-                break
+                ready, _, _ = select.select([fd], [], [], min(left, 0.05))
+                if ready:
+                    chunk = os.read(fd, min(65536, cap-len(out)))
+                    if not chunk:
+                        break
+                    out += chunk
+                elif proc.poll() is not None:   # exited; whatever still holds stdout is a leftover child
+                    break
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            proc.stdout.close()
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
     finally:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-        proc.stdout.close()
-        try:
-            proc.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            pass
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
     if timed_out:
         raise TimeoutError(f"{tool} took longer than {limit:g}s")
     return out.decode("utf-8", errors="replace")
 
 
-def _handoff(path):
-    """An open descriptor on the checked file for a tool to read as /dev/fd/N (the caller closes it). A gzipped file
-    (man pages often are) is unpacked here into an unlinked temporary file, refused past knowledge.max_file_kb."""
-    why, fd, _ = _vet(path, "read", None)
+def _content(fd, path):
+    """The bytes of an open checked file (at most knowledge.max_file_kb), gunzipped when gzipped (the unpacked text
+    capped too: a bomb is refused)."""
+    cap, data = _cap(), bytearray()
+    while len(data) < cap:
+        chunk = os.pread(fd, min(1 << 20, cap-len(data)), len(data))
+        if not chunk:
+            break
+        data += chunk
+    if bytes(data[:2]) != b"\x1f\x8b":
+        return bytes(data)
+    unzip = zlib.decompressobj(wbits=31)
+    try:
+        out = unzip.decompress(bytes(data), cap+1)
+    except zlib.error:
+        raise Refused(f"{os.fspath(path)}: not a gzip file") from None
+    if len(out) > cap or unzip.unconsumed_tail:
+        raise Refused(f"{os.fspath(path)}: too big")
+    return out
+
+
+def _checked_bytes(path):
+    why, fd, canon = _vet(path, "read", None)
     if why:
         raise Refused(f"{os.fspath(path)}: {why}")
     try:
-        if os.pread(fd, 2, 0) != b"\x1f\x8b":
-            return fd
-        cap, packed = _cap(), bytearray()
-        while len(packed) < cap:
-            chunk = os.read(fd, min(1 << 20, cap-len(packed)))
-            if not chunk:
-                break
-            packed += chunk
-        unzip = zlib.decompressobj(wbits=31)
-        try:
-            data = unzip.decompress(bytes(packed), cap+1)
-        except zlib.error:
-            raise Refused(f"{os.fspath(path)}: not a gzip file") from None
-        if len(data) > cap or unzip.unconsumed_tail:
-            raise Refused(f"{os.fspath(path)}: too big")
-        with tempfile.TemporaryFile() as tmp:   # unlinked: nothing else can open it by name
-            tmp.write(data)
-            tmp.flush()
-            out = os.dup(tmp.fileno())
-        os.lseek(out, 0, os.SEEK_SET)
+        return _content(fd, path), canon
+    finally:
         os.close(fd)
-        return out
-    except BaseException:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        raise
+
+
+# roff instructions that read a file, run a command, write a file or change how they are recognised (so a later line
+# could smuggle one of these in). mandoc ignores most of them as insecure; .so it would resolve from its working
+# folder. A control line naming one (at its start, or after a conditional's space or brace) is dropped, as is one whose
+# request name is computed (an escape where the name goes; a comment \" or \# and a block end \} are kept). .so is
+# resolved here, never by mandoc.
+UNSAFE_REQUESTS = ("so", "mso", "nx", "rd", "pso", "sy", "open", "opena", "cf", "trf", "pi", "als", "rn", "do", "cc", "c2",
+                   "ec", "eo", "lf")
+_UNSAFE = re.compile(rb"(?:^|[\s{])[.'][ \t]*(?:\\(?![\"#}])|(?:" + b"|".join(r.encode() for r in UNSAFE_REQUESTS)
+                     + rb")(?![^\s\\]))")
+_SO = re.compile(rb"^[.'][ \t]*so[ \t]+([^\s\\]+)[ \t]*$")
+SO_DEPTH = 4   # nested .so includes followed at most
+
+
+def roff_safe(data, root=None, depth=0, budget=None):
+    """roff text with no request that could make the formatter read another file or run anything. A .so naming a page
+    inside root (relative to root as man resolves it, or absolute) is read through this guard (every check, the target's
+    kernel path must still be inside root) and inlined, nested up to SO_DEPTH; any other .so is dropped. The whole text
+    stays within knowledge.max_file_kb."""
+    budget = [_cap()] if budget is None else budget
+    data = re.sub(rb"\\\r?\n", b"", data)   # continuation lines joined: a request cannot be split across them
+    out = []
+    for line in data.split(b"\n"):
+        so = _SO.match(line)
+        if so and root is not None and depth < SO_DEPTH:
+            out.append(_include(so.group(1), root, depth, budget))
+        elif not _UNSAFE.search(line):
+            out.append(line)
+    text = b"\n".join(out)
+    if depth == 0 and len(text) > _cap():
+        raise Refused("page too big with its includes")
+    return text
+
+
+def _include(target, root, depth, budget):
+    try:
+        target = os.fsdecode(target)
+        if ".." in Path(target).parts:
+            return b""
+        path = target if os.path.isabs(target) else os.path.join(root, target)
+        base = _kernel_path(root) if not never(root) else None
+        if base is None or never(path):
+            return b""
+        data, canon = _checked_bytes(path)
+        if not canon or not _under(_canon(canon), _canon(base)):
+            return b""
+        budget[0] -= len(data)
+        if budget[0] < 0:
+            raise Refused("page too big with its includes")
+        return roff_safe(data, root, depth+1, budget)
+    except Refused as exc:
+        if "too big with its includes" in str(exc):
+            raise
+        return b""
+    except (OSError, ValueError):
+        return b""
+
+
+def _handoff(path, root=None):
+    """An open descriptor for a tool to read as /dev/fd/N (the caller closes it): the checked file's text (gunzipped
+    when gzipped, refused past knowledge.max_file_kb), made safe by roff_safe, in an unlinked temporary file."""
+    data, _ = _checked_bytes(path)
+    data = roff_safe(data, root)
+    with tempfile.TemporaryFile() as tmp:   # unlinked: nothing else can open it by name
+        tmp.write(data)
+        tmp.flush()
+        out = os.dup(tmp.fileno())
+    os.lseek(out, 0, os.SEEK_SET)
+    return out
 
 
 # Masking -------------------------------------------------------------------------------------------------------------
