@@ -47,7 +47,7 @@ lazy:
 # editable. A payload over max_in_bytes is refused, never cut. lazy_answer's cap covers limits.terminal_capture_kb
 # (512 KiB) plus the request frame (64 KiB). Each cap sits above the largest payload its caller's own limits can build
 # (tests derive them): lazy_classify ~160 KB (the kept previous turn, ASCII-escaped), log_summary ~20 KB (one
-# log_summary.batch_bytes batch plus the prompt), optimize ~2.1 MB for SAGE (24 examples, two active versions, the summary) plus the SAGE skill file.
+# log_summary.batch_bytes batch plus the prompt), memory_text ~40 KB (knowledge.summary_batch file events plus the prompt; it never has tools, and its fallback is local, never metered), optimize ~2.1 MB for SAGE (24 examples, two active versions, the summary) plus the SAGE skill file.
 # A caller may pass its own owner-editable limit (Lazy: lazy.timeouts.total).
 # Environment variables LAZY_MODEL and LAZY_CLASSIFY_MODEL override the Lazy models for one run.
 llm:
@@ -55,6 +55,7 @@ llm:
     lazy_answer:   {role: stateless, provider: claude, model: null,  fallbacks: [], needs: [], timeout: 120, max_in_bytes: 589824,  max_out_bytes: 65536}
     lazy_classify: {role: stateless, provider: claude, model: haiku, fallbacks: [], needs: [], timeout: 20,  max_in_bytes: 262144,  max_out_bytes: 1024}
     log_summary:   {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 120, max_in_bytes: 65536,   max_out_bytes: 65536}
+    memory_text:   {role: task,      provider: claude, model: null,  fallbacks: [ollama], needs: [notools], timeout: 120, max_in_bytes: 131072, max_out_bytes: 65536}
     optimize:      {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 180, max_in_bytes: 4194304, max_out_bytes: 262144}
     test:          {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 30,  max_in_bytes: 1024,    max_out_bytes: 1024}
   availability_seconds: 60   # how long a provider's availability check is reused
@@ -75,6 +76,9 @@ tasks:                       # the task runner (collector scope tasks, a child t
   tool_result_bytes: 16384   # most bytes of one approved tool call's result handed back to a task (masked first)
   restart_seconds: 5         # the collector restarts an exited task runner after this many seconds, doubling
   restart_max_seconds: 300   # up to this many
+librarian:                   # the librarian (collector scope librarian, a child the collector of scope all/service supervises when knowledge.enabled)
+  restart_seconds: 5         # the collector restarts an exited librarian after this many seconds, doubling
+  restart_max_seconds: 300   # up to this many
 chains:                      # tool chains (src/lucytop/llm/chains.py; format config/data/schemas/chains.yaml): approved shortcuts run on the task runner with no model call
   max_steps: 50              # most steps in one chain, nested ones included
   max_depth: 3               # deepest nesting of if / for_each / while
@@ -84,6 +88,9 @@ chains:                      # tool chains (src/lucytop/llm/chains.py; format co
   similar_threshold: 0.8     # the similar operator: difflib ratio at or above this (case and spaces normalised)
   match_seconds: 1           # the matches operator: a regex search taking longer than this fails the run
   max_text_bytes: 20000      # longest chain text accepted
+  max_terms: 20              # terms in one condition
+  max_pattern: 200           # longest like / matches pattern
+  similar_chars: 2000        # characters of each side the similar operator compares (difflib is quadratic)
 log_summary:                 # the Logs pane (F7) Live summary: the pane publishes logs.batch events, the task log_summary summarises them
   min_interval: 30           # least seconds between two batches the pane publishes (one at a time: never while a run waits queued)
   batch_bytes: 16384         # largest logs.batch payload (masked lines with their ids, JSON-encoded); a longer single line is cut to fit
@@ -120,8 +127,8 @@ ui:
   status_drop_narrow: [detach, Ctl, V, R, P, I, H, D]
   pause_key: F12              # root key (every window) toggling the global pause of background work (lucytop.py --pause toggle); applies on the next start or F8
   marks_timeout: 0.5          # seconds one tmux call setting the status marks (⏸ PAUSED, ⚖ n decisions) may take; best-effort
-  icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆"}   # action kind icons
-  icons_ascii: {draft: D, tool: T, model: M, command: ">", rollback: R, shortcut: "*", optimizer: O}   # the same where the terminal lacks those glyphs
+  icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆", memory: "✦"}   # action kind icons
+  icons_ascii: {draft: D, tool: T, model: M, command: ">", rollback: R, shortcut: "*", optimizer: O, memory: Y}   # the same where the terminal lacks those glyphs
   ascii_icons: false          # true: Command & Decisions shows icons_ascii (it does anyway when the terminal's encoding is not UTF-8)
   panels:
     resources: {title: "Compute & processes", short: Compute, jobs: [cpu, memory, gpu, workloads]}
@@ -201,8 +208,8 @@ store:                        # global size budget of state.sqlite3 (used pages,
   max_mb: 2048                # hard ceiling in MB; over it the collector evicts down to target_pct, lowest priority first
   target_pct: 80              # eviction stops at this percent of max_mb (and of a table's table_max_mb)
   evict_batch: 2000           # rows deleted per batch; each batch is its own short transaction
-  evict_order: [history, metrics.minute, events, changes, metrics.hourly, metrics.daily, llm_calls, journal, episodes, tasks, task_results, actions, versions]   # lowest priority first, oldest rows first within each; latest, heartbeat, demand, cursors, active versions, open episodes, open actions, open task runs, each task's newest result and each job's newest history row are never evicted
-  table_max_mb: {history: 0, changes: 0, metrics: 0, events: 0, versions: 0, journal: 0, episodes: 0, llm_calls: 0, actions: 0, tasks: 0, task_results: 0}   # per-table soft maxes in MB (the table and its indexes; 0 = none), evicted the same way
+  evict_order: [history, metrics.minute, events, changes, metrics.hourly, metrics.daily, llm_calls, memory_asks, memory_links, journal, episodes, tasks, task_results, actions, versions]   # lowest priority first, oldest rows first within each; latest, heartbeat, demand, cursors, active versions, open episodes, open actions, open task runs, each task's newest result and each job's newest history row are never evicted
+  table_max_mb: {history: 0, changes: 0, metrics: 0, events: 0, versions: 0, journal: 0, episodes: 0, llm_calls: 0, actions: 0, tasks: 0, task_results: 0, memory_asks: 0, memory_links: 0}   # per-table soft maxes in MB (the table and its indexes; 0 = none), evicted the same way
   pass_seconds: 10            # most seconds one retention pass works; the rest waits for the next pass
   check_seconds: 60           # seconds between the collector's cheap size checks; over max_mb starts a pass early
   checkpoint_ms: 500          # most milliseconds the WAL checkpoint after an eviction waits on readers
@@ -223,7 +230,7 @@ summary:                      # the state summary built from the store (spec: co
   journal_chars: 500          # most characters of one Claude Code request kept in the journal
 journal:                      # the activity journal (journal and episodes tables): what the dashboard, Lazy, Lucy Claude and the collector did; lucytop.py --journal
   enabled: true               # off: nothing is recorded except Control's edit history (source control is always on)
-  sources: {dashboard: true, lazy: true, lucy-claude: true, collector: true, claude-code: true, user: true, task: true, chain: true}   # per-source switches
+  sources: {dashboard: true, lazy: true, lucy-claude: true, collector: true, claude-code: true, user: true, task: true, chain: true, librarian: true}   # per-source switches
   entry_chars: 2000           # longest entry text kept (masked first); longer ones are cut with …
   episode_gap_seconds: 120    # an entry with no request key joins its source's open episode when that episode's newest entry is this recent; the collector ends quieter episodes
   dedupe_seconds: 5           # a queued entry repeating its source's previous one (same kind and text) within this many seconds is dropped
@@ -247,6 +254,210 @@ meta:                         # Meta Prompter drafts (<data folder>/drafts/): wh
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected
   keep_days: 30               # applied and rejected drafts are deleted after this many days
+knowledge:                    # the knowledge library (design 26): limits on what its indexers read and run; the never-read list and the tool list are in code (knowledge/guard.py)
+  max_file_kb: 1024           # files larger than this many KB are never read (listed only)
+  tool_timeout: 30            # seconds at most for one indexer tool call (man, mandoc, mdfind, mdls, brew, git); a caller may ask for less
+  tool_output_kb: 4096        # KB of one tool's output kept; the tool is stopped there
+  threads: 2                  # intra-op threads for the embedding model (one ONNX session, in the librarian only)
+  max_tokens: 256             # tokens of one text the embedder reads; the rest is cut off
+  embed_batch: 32             # texts the embedder runs at once (peak memory grows with it: about 400 KB per text at 256 tokens)
+  idle_unload_s: 600          # seconds without an embedding before the model is unloaded (it loads again on the next use)
+  max_mb: 2048                # knowledge.sqlite3 size cap (used pages); over it the librarian evicts archived soft chunks, oldest first (hard chunks of present docs never)
+  target_pct: 90              # an eviction pass goes down to this percent of max_mb
+  evict_batch: 500            # chunks evicted per short write transaction
+  pass_seconds: 5             # most seconds one eviction pass may run (the rest waits for the next pass)
+  busy_timeout_ms: 5000       # milliseconds a knowledge.sqlite3 connection waits for a lock before failing
+  walk_batch: 2000            # folder entries an indexer's walk looks at between checks of its stop flag
+  chunk_tokens: 256           # about this many tokens per chunk (a word or 4 characters each); man pages are also cut at each section
+  app_dirs: ["/Applications", "~/Applications"]   # where the apps indexer looks for .app bundles (and one folder below); their Help Books are read by manuals
+  doc_dirs: ["/usr/share/doc"]                    # documentation folders the manuals indexer reads (Homebrew's <prefix>/share/doc is added when brew is on PATH)
+  settings_dirs: ["~/Library/Preferences", "/Library/Preferences", "~/.config"]   # folders whose preference plists and config files the settings indexer reads (masked; the never-read list applies)
+  settings_files: ["~/.zshrc", "~/.zprofile", "~/.bashrc", "~/.bash_profile", "~/.gitconfig", "~/.tmux.conf"]   # single config files the settings indexer reads (masked)
+  lucytop_docs: ["config/lucy_runbook.md", "config/README.md", "config/prompts/*.md", "docs/*.md", "docs/design/*.md"]   # LucyTop's own docs indexed, globs relative to the checkout
+  roots: ["~", "/Applications", "/opt/homebrew", "/usr/local"]   # folders the file map walks (metadata only: names, sizes, times; never contents); the never-read list in code applies
+  exclude: ["node_modules", ".git/objects", "__pycache__", ".cache", "Caches", ".Trash", "~/Library/*", "!~/Library/Preferences"]   # globs the file map skips: a name, a trailing path (a/b), ~/ or / anchored; "!" takes back an earlier exclusion (never the never-read list)
+  project_markers: [".git", "pyproject.toml", "setup.py", "package.json", "Cargo.toml", "go.mod", "Gemfile", "pom.xml", "build.gradle", "Package.swift", "CMakeLists.txt", "composer.json", "*.xcodeproj"]   # a folder holding one of these names is a project: it gets a small embedded doc
+  readme_chars: 1500          # characters of a project's README head kept in its doc (read through the guard, masked)
+  project_scan: 20000         # file-map rows at most counted for a project's file types (by extension)
+  usage:                      # the usage score of each file-map row: sum of the weighted signals, each halved every half_life_days of age
+    w_spot: 1.0               # weight of Spotlight's use count (log1p(kMDItemUseCount), aged by kMDItemLastUsedDate)
+    w_journal: 1.0            # weight of journal entries whose refs name the path (aged by the entry's time)
+    w_shell: 1.0              # weight of the path's mentions in the shell history (path tokens only; aged by the line's time when zsh recorded one)
+    w_git: 1.0                # weight of recent git changes to the file in repos the file map found (aged by the file's modification time)
+    half_life_days: 14        # days after which a signal counts half
+    days: 30                  # how far back the journal and git are read
+    spot_files: 200           # files at most asked of mdls per pass (Spotlight's own hits, re-checked by the guard)
+    max_repos: 50             # git repos at most read per pass (most recently changed first)
+    journal_rows: 5000        # journal entries at most read per pass
+    history: "~/.zsh_history" # the shell history read for path mentions ($HISTFILE is read too when set; the never-read list applies)
+  summary_threshold: 3.0      # a file whose usage score reaches this is summarised by the file_summary task (read through the guard, masked)
+  summary_batch: 8            # files at most asked for at once (one event each; the runner joins queued ones into one model call)
+  summary_chunks: 24          # chunks of a summarised file's own text kept beside its summary (the rest of a long file is not stored)
+  summary_retry_s: 3600       # seconds before a file whose summary was asked for and never came back is asked for again
+  half_life:                  # days a soft doc's weight halves once its source stops being used (the library's prune then evicts it)
+    file_summary: 30          # a file summary, once its file's score falls under half the summary_threshold
+  enabled: true               # run the librarian (collector scope librarian, started beside the task runner): indexing, embedding and the recall socket; off = keyword search over what is already indexed. F8 Services & Tasks: the Librarian row (o on/off, g re-index, Enter status), one row per indexer (g re-checks it), Mind and Thoughts; lucytop.py --knowledge status, --mind show [lucy|luke]
+  recall_wait: 0.3            # seconds recall() waits for the librarian's answer before searching keywords alone in the caller's process
+  hook_wait: 1.0              # seconds Lucy's prompt hook waits for the librarian's working memory (at most 1.5; on timeout it adds one line and the prompt goes on)
+  fallback_wait: 0.2          # seconds the keyword-only fallback search may take (it is cut off there)
+  max_clients: 8              # recall socket connections served at once; more are closed at once (the caller falls back to keywords)
+  client_seconds: 5           # seconds a recall client has to send its request line before it is dropped
+  sweep_hours: 24             # hours between the librarian's full re-check of every indexer (unchanged sources are skipped cheaply)
+  progress_seconds: 5         # at most one knowledge.progress event per this many seconds (each indexer's final count is always sent)
+  access_flush_seconds: 30    # seconds between the librarian's batched last_access updates for recalled chunks
+  recall_candidates: 50       # hits each leg of recall (vectors, keywords) brings to the fusion
+  query_terms: 8              # most keyword terms of one recall query (stop words dropped)
+  rrf_k: 60                   # reciprocal rank fusion constant: score = sum of 1/(rrf_k + rank)
+  w_recency: 0.01             # weight of the recency boost of soft items (halved every half_life_days of the item's kind; hard items none)
+  w_importance: 0.01          # weight of an item's importance (0..1) in recall's score
+  half_life_days: {default: 30, episode: 7, memory: 60}   # recency half-life in days per item kind (default for the rest)
+  hit_chars: 600              # characters of a hit's text returned by recall
+  # plan 29 config sweep: bounds that were constants in code (defaults unchanged)
+  request_bytes: 65536        # bytes one recall socket request line may take
+  query_chars: 2000           # characters of a recall query kept
+  recall_kinds_max: 20        # most kinds one recall may name
+  recall_k_max: 100           # most hits one recall may ask for (Lucy's recall tool too)
+  max_links: 32               # symlinks an indexer's stat follows before giving up
+  plist_depth: 12             # nesting levels of a plist the settings indexer flattens; deeper values are summarised
+  project_types: 12           # file types (extensions) named in a project doc
+  doc_suffixes: ["", ".txt", ".md", ".markdown", ".rst", ".html", ".htm"]   # file suffixes the manuals indexer reads in doc_dirs
+  doc_languages: ["en", "english", "base", "en_us", "en-us", "en_gb"]       # Help Book language folders preferred (else the first)
+  doc_depth: 4                # folder levels the manuals indexer walks below a doc folder or Help Book language
+  memory_candidates: 50       # soft items handed to memory upkeep per call at most
+  memory_seconds: 5.0         # seconds between the librarian's memory upkeeps while idle
+  dream_seconds: 30.0         # seconds between dream() calls while idle (dreaming itself checks the owner and the machine)
+  stop_wait: 5                # seconds the librarian waits for its threads (mind loop, keeper, recall server) when stopping
+  focus_importance: 0.5       # importance (0..1) of a closed focus monologue stored as a library doc
+  focus_chunk_chars: 1500     # characters per chunk of a closed focus
+  focus_chunks: 8             # chunks of a closed focus kept
+  summary_archive_below: 0.25 # a file summary whose decayed weight falls under this share is archived
+  summary_line_chars: 300     # characters kept of a file summary's what and purpose
+  summary_point_chars: 200    # characters kept of each key point of a file summary
+  summary_key_points: 8       # key points kept per file summary
+  summary_related: 8          # related paths kept per file summary
+  read_wait: 1.0              # seconds the lucytop indexer's read-only state.sqlite3 open waits on a lock (approved chains)
+  facts:                      # statements across stores (knowledge/facts.py: Lucy's facts tool, the chain grammar operators, held)
+    hops: 6                   # kind_of / part_of closure depth
+    scan: 5000                # rows read per source per query
+    limit: 200                # statements one facts() query returns at most
+    max_keys: 20              # roles in a pattern
+    max_value: 200            # characters of a pattern value
+    max_any: 20               # values in a pattern list (any of)
+    wait: 0.5                 # seconds a read-only store open waits on a lock
+    refs: 500                 # open Decisions, approved chains and open tasks the held provider reads, each
+    ref_chars: 20000          # characters of each of them it reads
+    visited: 2000             # terms one closure visits at most
+  guard:
+    extra_never_read: []      # more never-read paths (same forms as the built-in list: ~/x, /x or a name glob); can only ADD to the built-in list in code, never remove from it
+  models:                     # repo-only (denied in code): the embedding model files and the sha256 each must match; downloaded only by the installer after a yes, into <data folder>/models/<name>/; an empty pin = never downloaded (keyword-only)
+    minilm: {url_model: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model.onnx", url_tokenizer: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/tokenizer.json", sha256_model: "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452", sha256_tokenizer: "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"}
+memory:                       # fluid memories (state.sqlite3 memories, memory_links, memory_asks; knowledge/memory.py, design 26 §4.5): thresholds change by draft only
+  novel_min_neighbours: 3     # an experience item is novel when fewer than this many soft items are at least novel_similarity alike...
+  novel_similarity: 0.75      # (cosine) ...
+  novel: 0.72                 # ...and it is below this cosine to every memory cluster centroid; else it reinforces the nearest memory
+  join: 0.80                  # a memory joins the nearest cluster at this cosine or more (online leader clustering), else starts one
+  merge_similarity: 0.85      # cluster members this alike (cosine) are coalesced while dreaming...
+  merge_min: 3                # ...when at least this many are
+  fragment_split: 0.6         # dreaming splits a memory whose sentences fall into two or more groups below this cosine...
+  fragment_min_chars: 400     # ...when it has at least this many characters (task memory_fragment; pinned memories never split)
+  reinforce: 0.2              # strength a reinforcing item adds (strength is at most 1)
+  reinforce_form: saturating  # saturating: s + reinforce*(1 - s) (design 33 §3); add: min(1, s + reinforce)
+  initial_strength: 1.0       # a new memory's strength s0 (design 33 §F.2 Proposal)
+  half_life_days: 30          # a memory's strength halves after this many days without use (read-time decay; pinned and hard: none)
+  explicit_half_life_days: 180   # the same for memories the owner asked for (remember)
+  archive_floor: 0.05         # dreaming archives memories whose strength fell below this (never pinned, never deleted)
+  ask_patterns: ["always", "never", "i prefer", "from now on", "don't", "do not"]   # phrases marking an owner preference: "remember this?" is asked instead of recording
+  correct_patterns: ["actually", "not anymore", "no longer", "that's wrong", "instead of"]   # phrases marking a correction of the nearest memory: asked too
+  asks_per_day: 3             # "remember this?" asks at most per day
+  ask_ttl_hours: 24           # an unanswered ask (and a proposed memory waiting on the owner) expires after this many hours
+  effect_window: 600          # seconds after a novel action within which a change on something it mentions counts as its verified effect
+  item_chars: 2000            # characters of one experience item handed to memory_propose (masked first)
+  context_memories: 3         # nearest memories shown to memory_propose with each novel item (so it can link to them)
+  max_rows: 100000            # memories at most; past it new ones are refused and the oldest archived ones lose their history (rows are never deleted)
+  asks_days: 30               # answered, dismissed or expired asks older than this are pruned
+  links_days: 30              # links with no active end older than this are pruned
+  max_sources: 50             # newest sources kept per memory
+  max_statements: 20          # statements one memory carries
+  link_discount: 0.5          # a memory reached through a link scores this share of the hit that led to it
+  field_chars: 200            # longest id, kind or ref of an experience item handed to memory_propose
+  page: 500                   # memories read per page (archiving, listings, Lazy's memories field)
+dream:                        # dreaming (knowledge/dream.py, design 26 §4.11): memory upkeep in small steps while the owner and the machine are idle, never on a timer
+  idle_minutes: 5             # no owner input (LucyTop's tmux clients, the journal's user, lazy and lucy-claude entries) for this many minutes
+  cpu_max: 30                 # and system CPU under this percent (the collector's cpu reading, else the load average per core)
+  on_battery: false           # dream on battery power too (false: only on AC)
+  wake_ms: 500                # inside a long step, idleness is re-checked at most this often; dreaming stops between steps once the owner is back
+  calls_per_hour: 20          # memory_coalesce and memory_fragment runs dreaming queues per hour at most (each also counts against the task's daily budget)
+  archive_batch: 200          # faded memories archived per step at most
+  step_seconds: 3             # time budget of one step: it stops between its units when spent (a cluster recompute resumes in the next step)
+  group_max: 50               # members of one cluster examined for coalescing at most (the nearest to its centroid)
+  seen_keep: 500              # newest cluster member sets remembered as already sent to memory_coalesce
+mind:                         # the state of mind (design 26 §4.7): mind.sqlite3, kept by the librarian's mind loop; working sets of the voices lucy and luke
+  tick_seconds: 15            # seconds between ticks when no event arrives (spreading, decay clean-up, polling the workloads reading)
+  max_mb: 256                 # mind.sqlite3 size cap (used pages): over it closed edges, weak links and old ended episodes are pruned
+  prune_batch: 500            # rows deleted per short transaction while pruning
+  prune_weight: 0.1           # soft links (co_occurs, similar, mentions) whose decayed weight falls under this are dropped
+  episode_days: 14            # ended episodes older than this many days may be pruned (with their edges) when over the cap
+  window_seconds: 120         # things mentioned within this many seconds of each other co-occur (as do things in one episode)
+  eta: 0.2                    # Hebbian learning rate of co_occurs: weight += eta * (1 - weight) each time they occur together
+  cooccur_max: 20             # most nodes one mention or co-occurrence step links
+  similar: 0.75               # cosine at least this links a new memory or episode to a similar one (similar edge)
+  similar_k: 5                # the engine's top this many neighbours considered for similar edges
+  gain: 1.0                   # activation an input adds (capped at 1)
+  share_gain: 0.3             # activation a node shared by the other voice adds (tagged with the sender)
+  recall_gain: 0.5            # activation a recalled node adds to the voice that recalled it
+  max_inputs: 50              # most nodes injected, and spread per hop, in one step
+  hops: 2                     # spreading depth from each input
+  neighbours: 20              # strongest open edges followed from a node when spreading
+  spread_factor: 0.5          # share of a node's input passed along an edge of weight 1 (then damped by 1/log2(2 + fan-out))
+  spread_min: 0.05            # spreading stops below this much activation
+  tau_minutes: 30             # activation decays as exp(-minutes / tau_minutes)
+  floor: 0.01                 # activations decayed below this are dropped at the next tick
+  stoplist: []                # node ids or labels spreading never passes through (hubs that would light everything up)
+  working_set: 40             # nodes in a voice's working set
+  inject_form: saturating     # how an input raises activation a by gain g: saturating = a + g*(1 - a) (design 33 §6.3); add = min(1, a + g)
+  edge_half_life_days: 7      # a soft link (co_occurs, similar, mentions) loses half its weight every this many days unless seen again; under prune_weight it is dropped
+  gone_days: 7                # a thing the collector has not shown for this many days is dropped with its links and activation
+  retry_seconds: 1            # after a failed step the mind loop waits this long, doubling up to retry_max_seconds (a success resets it)
+  retry_max_seconds: 60       # the longest wait between retries of the mind loop
+  line_chars: 160             # characters of one working-set line
+  context_bytes: 6144         # most bytes of the working memory a voice gets each turn (working memory, focus, monologue, pending; plan 29 Task 11)
+  context_pct_pending: 10     # share (percent) of context_bytes for Pending (open handoffs, one memory ask); unused space flows to the next section
+  context_pct_focus: 30       # share for the open task's focus monologue
+  context_pct_working: 40     # share for the working set (narrative lines, then compact statements)
+  context_pct_monologue: 20   # share for the shared monologue tail
+  focus_tail: 15              # newest entries of the open task's focus monologue in each turn
+  monologue_tail: 12          # newest shared monologue entries in each turn (own in full, the other voice's as one line)
+  note_chars: 400             # longest note() entry kept (masked first); longer ones are cut with …
+  focus_idle_hours: 8         # a focus with no entry for this many hours closes (as note(voice, "done", task) does) and becomes experience
+  graph_nodes: 30             # nodes in the mind graph (views/mind.md, --mind graph): a voice's top working set
+  thoughts_lines: 200         # newest lines of the stream of consciousness (views/thoughts.md, --thoughts)
+  thought_chars: 300          # longest line of the stream of consciousness
+  note_statements: 10         # formal statements of one note taken into the mind
+  default_conf: 0.5           # confidence of a voice's statement that gives none
+  busy_timeout_ms: 5000       # milliseconds a mind.sqlite3 connection waits for a lock
+  prune_seconds: 60           # seconds between the mind loop's prune upkeeps
+  task_chars: 120             # longest task name of a focus kept
+  statement_chars: 400        # longest statement of a note kept
+  prompt_chars: 2000          # characters of the prompt sent to the librarian for a turn's working memory
+  focus_scan: 500             # newest focus entries of a voice read to find its open task
+  handoffs: 20                # newest handoffs looked at for Pending
+  focus_close_scan: 5000      # focus entries read when closing idle focuses
+  task_scan: 200              # entries of one task's focus read when it closes
+  hook_busy_ms: 500           # milliseconds the prompt hook's state.sqlite3 read waits on a lock
+thought:                      # statements the voices think (design 32)
+  hypotheses:                 # uncertain beliefs (status hypothesis, not yet confirmed; design 32 §16); over a cap the weakest (confidence x decayed strength, oldest first) are retired: out of recall and the mind, kept in history, never deleted; pinned ones and those an open plan, chain or Decision refers to are exempt
+    max: 2000                 # open hypotheses kept in all
+    max_per_voice: 1000       # open hypotheses kept per voice (lucy, luke)
+    min_conf: 0.2             # a hypothesis under this confidence is not kept at all
+  functional: []             # relations that hold one value at a time (a newer fact with another object contradicts the older); design 33 §7.4 Proposal: none
+  grammar:                    # safety bounds of statements and narrators (knowledge/grammar.py); a narrate call visits at most 4 x max_statements templates
+    max_records: 1000         # records one narrate call reads
+    max_statements: 1000      # statements one call returns
+    max_depth: 8              # nesting levels of a JSON path or record walked
+    max_term: 200             # characters of a subject, object or role value
+    max_text: 1000            # characters of a statement's sentence
+    max_roles: 16             # roles one statement carries
+    max_fields: 40            # fields of one record narrated
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at
@@ -261,8 +472,8 @@ install:                      # lucytop.py --install | --upgrade | --uninstall a
   offer_linger: true          # Linux: print the `loginctl enable-linger` line (never run) so the collector runs while logged out
   min_columns: 100            # terminal columns the preflight asks for
   min_rows: 30                # terminal rows the preflight asks for
-  download_connect_timeout: 20 # seconds install.sh allows curl to connect for the micromamba download
-  download_timeout: 300       # seconds install.sh allows for the whole micromamba download
+  download_connect_timeout: 20 # seconds curl may take to connect for the micromamba (install.sh) and knowledge model downloads
+  download_timeout: 300       # seconds allowed for one whole download (micromamba, or one knowledge model file)
   toolchain:                  # the user-space toolchain (no root): pinned micromamba, then pinned python and tmux from conda-forge into <data folder>/tools/env
     version: "2.10.0-0"       # micromamba release; change it together with sha256 below
     url: "https://github.com/mamba-org/micromamba-releases/releases/download/{version}/micromamba-{platform}"   # HTTPS only

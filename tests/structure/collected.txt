@@ -39,6 +39,246 @@ test_apply_flags::test_job_intervals_are_read_when_a_process_starts
 test_apply_flags::test_layout_shares_are_read_at_each_resize
 test_apply_flags::test_lazy_models_are_read_per_request_and_limits_at_start
 test_apply_flags::test_module_constants_are_restart
+test_chains::test_cancel_stops_running_chain
+test_chains::test_chain_propose_creates_shortcut_decision_never_runs
+test_chains::test_chain_run_refuses_unapproved
+test_chains::test_condition_not_and_grouping
+test_chains::test_condition_ops[${empty} is empty-True]
+test_chains::test_condition_ops[${host} like 'TEST-___'-True]
+test_chains::test_condition_ops[${host} like 'prod%'-False]
+test_chains::test_condition_ops[${host} like 'test-%'-True]
+test_chains::test_condition_ops[${lst} is not empty-True]
+test_chains::test_condition_ops[${none} is null-True]
+test_chains::test_condition_ops[${n} != 5-False]
+test_chains::test_condition_ops[${n} < 10-True]
+test_chains::test_condition_ops[${n} <= 5-True]
+test_chains::test_condition_ops[${n} == '5.0'-True]
+test_chains::test_condition_ops[${n} == 5-True]
+test_chains::test_condition_ops[${n} > 5-False]
+test_chains::test_condition_ops[${n} >= 5-True]
+test_chains::test_condition_ops[${n} is not null-True]
+test_chains::test_condition_ops[${n} is number-True]
+test_chains::test_condition_ops[${n} is text-False]
+test_chains::test_condition_ops[${obj.a} == 1-True]
+test_chains::test_condition_ops[${obj.zz} is null-True]
+test_chains::test_condition_ops[${rows} contains 'docker'-True]
+test_chains::test_condition_ops[${rows} is list-True]
+test_chains::test_condition_ops[${s} contains 'World'-True]
+test_chains::test_condition_ops[${s} contains 'world'-False]
+test_chains::test_condition_ops[${s} is text-True]
+test_chains::test_condition_ops[${s} matches '^Hel+o'-True]
+test_chains::test_condition_ops[${s} matches '^World'-False]
+test_chains::test_condition_ops[${s} similar 'goodbye'-False]
+test_chains::test_condition_ops[${s} similar 'hello  world'-True]
+test_chains::test_condition_ops[${t} is false-False]
+test_chains::test_condition_ops[${t} is true-True]
+test_chains::test_condition_ops['10' > '9'-True]
+test_chains::test_condition_ops['a' in ${obj}-True]
+test_chains::test_condition_ops['abc' == 'ABC'-False]
+test_chains::test_condition_ops['b' > 'a'-True]
+test_chains::test_condition_ops['b' not in ${obj}-True]
+test_chains::test_condition_ops['dock' in ${rows}-False]
+test_chains::test_condition_ops['docker' in ${rows}-True]
+test_chains::test_condition_ops['docker' not in ${rows}-False]
+test_chains::test_condition_ops['lo W' in ${s}-True]
+test_chains::test_condition_ops['x' in ${lst}-True]
+test_chains::test_condition_parse_errors_refused_at_validate[$(id) == 1]
+test_chains::test_condition_parse_errors_refused_at_validate[${x} ==]
+test_chains::test_condition_parse_errors_refused_at_validate[${x} is purple]
+test_chains::test_condition_parse_errors_refused_at_validate[${x} matches '(unclosed']
+test_chains::test_condition_parse_errors_refused_at_validate[${x} matches 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']
+test_chains::test_condition_parse_errors_refused_at_validate[${x} was-is 'a']
+test_chains::test_condition_parse_errors_refused_at_validate[${x}]
+test_chains::test_condition_parse_errors_refused_at_validate[(1 == 1]
+test_chains::test_condition_parse_errors_refused_at_validate[1 == 1 and]
+test_chains::test_condition_parse_errors_refused_at_validate[1 == 1)]
+test_chains::test_condition_parse_errors_refused_at_validate[1 === 1]
+test_chains::test_condition_parse_errors_refused_at_validate[1 eq 1]
+test_chains::test_condition_parse_errors_refused_at_validate[`id` == 1]
+test_chains::test_condition_parse_errors_refused_at_validate[in(${x}, 'a')]
+test_chains::test_deep_not_refused_at_validate
+test_chains::test_every_step_journaled
+test_chains::test_f12_stops_running_chain_within_one_check
+test_chains::test_for_each_over_json_list_and_lines
+test_chains::test_heartbeat_fresh_while_chain_runs
+test_chains::test_heavy_step_creates_decision_and_waits
+test_chains::test_if_else_branches
+test_chains::test_load_and_validate_ok
+test_chains::test_max_seconds_ends_run
+test_chains::test_multiline_values_keep_their_lines
+test_chains::test_pathological_like_is_fast_or_refused
+test_chains::test_pause_stops_before_next_step
+test_chains::test_rejected_ends_run
+test_chains::test_results_masked_and_capped
+test_chains::test_resume_after_approve
+test_chains::test_runner_chain_waits_on_decision_and_resumes
+test_chains::test_task_role_cannot_run_heavy_inline
+test_chains::test_task_with_chain_runs_without_model
+test_chains::test_templates_never_execute
+test_chains::test_twenty_term_condition_respects_time_cap
+test_chains::test_unknown_tool_refused
+test_chains::test_while_stops_at_max_iterations
+test_dream::test_big_memory_set_bounded_steps_and_writers_not_blocked
+test_dream::test_coalesce_creates_one_archives_originals
+test_dream::test_coalesce_never_archives_pinned
+test_dream::test_dream_calls_per_hour
+test_dream::test_dream_tunables_are_in_schema_and_readme
+test_dream::test_fragment_never_splits_pinned
+test_dream::test_fragment_splits_mixed_memory_into_parts_and_index
+test_dream::test_fragment_tunables_present
+test_dream::test_half_done_coalesce_rolls_back
+test_dream::test_idle_requires_all_conditions
+test_dream::test_idle_tmux_call_is_bounded
+test_dream::test_links_repointed_after_fragment_and_coalesce
+test_dream::test_paused_no_dream_model_calls
+test_dream::test_step_order_centroids_and_archive
+test_dream::test_wake_interrupts_between_steps
+test_embed::test_bad_model_hash_keyword_only
+test_embed::test_embedder_never_downloads
+test_embed::test_empty_pins_still_mean_keyword_only
+test_embed::test_fake_embedder_deterministic_unit
+test_embed::test_knowledge_tunables_are_in_schema_and_readme
+test_embed::test_load_caches_one_session_and_unloads
+test_embed::test_load_missing_files_none_with_reason
+test_embed::test_minilm_embeds_in_bounded_batches
+test_embed::test_minilm_mean_pools_over_the_mask_and_normalises
+test_embed::test_missing_runtime_keyword_only
+test_embed::test_onnxruntime_failure_keyword_only
+test_embed::test_real_minilm_similarity
+test_embed::test_symlinked_model_file_refused
+test_engine::test_engine_add_replaces_and_remove
+test_engine::test_engine_drops_non_finite_scores
+test_engine::test_engine_mask_filters
+test_engine::test_engine_rejects_non_finite_and_zero[huge]
+test_engine::test_engine_rejects_non_finite_and_zero[inf]
+test_engine::test_engine_rejects_non_finite_and_zero[nan]
+test_engine::test_engine_rejects_non_finite_and_zero[zero]
+test_engine::test_engine_save_load_atomic
+test_engine::test_engine_search_budget
+test_engine::test_engine_topk_matches_bruteforce
+test_filemap_usage::test_alias_root_never_lists_never_read_places
+test_filemap_usage::test_eperm_folder_skipped_and_reported
+test_filemap_usage::test_filemap_config_change_rewalks
+test_filemap_usage::test_filemap_dataless_refused
+test_filemap_usage::test_filemap_fts_rows_negative_and_searchable
+test_filemap_usage::test_filemap_incremental_by_dir_mtime
+test_filemap_usage::test_filemap_metadata_only_no_content
+test_filemap_usage::test_filemap_stop_bounded
+test_filemap_usage::test_filemap_usage_tunables_in_schema_and_readme
+test_filemap_usage::test_huge_folder_read_in_chunks_and_resumed
+test_filemap_usage::test_mdls_output_parsed_strictly
+test_filemap_usage::test_project_doc_for_marker_dirs
+test_filemap_usage::test_shell_history_histfile_and_tail
+test_filemap_usage::test_shell_history_secrets_never_stored
+test_filemap_usage::test_shell_history_tokens_only
+test_filemap_usage::test_symlinked_root_walked_under_its_real_path
+test_filemap_usage::test_symlinks_inside_a_root_into_never_read_places
+test_filemap_usage::test_usage_checks_stop_on_every_journal_entry_and_history_line
+test_filemap_usage::test_usage_is_a_pass_in_the_registry
+test_filemap_usage::test_usage_mdls_injection_never_sets_a_score
+test_filemap_usage::test_usage_missing_tools_counted_not_fatal
+test_filemap_usage::test_usage_score_combines_signals
+test_grammar::test_hypothesis_from_voice_may_not_act
+test_grammar::test_match_by_roles
+test_grammar::test_narrate_graph_result
+test_grammar::test_narrate_join_yields_several_statements
+test_grammar::test_narrate_json_paths_and_arrays
+test_grammar::test_narrate_reads_as_sentence
+test_grammar::test_narrate_rows_mapping_roles
+test_grammar::test_narrated_text_is_masked_and_bounded
+test_grammar::test_narrated_values_keep_field_context
+test_grammar::test_narratives_cover_collector_jobs_journal_and_catalog
+test_grammar::test_parse_render_roundtrip
+test_grammar::test_plain_text_is_valid_statement
+test_grammar::test_tool_statements_from_catalog
+test_grammar::test_two_voices_agreeing_does_not_confirm
+test_grammar::test_unknown_verb_kept_open
+test_grammar::test_unmapped_rows_fall_back_to_sentences
+test_guard::test_absolute_never_places_refused_in_any_case_lexically
+test_guard::test_clean_masks_tokens
+test_guard::test_every_never_name_refused_in_any_case[*.kdbx]
+test_guard::test_every_never_name_refused_in_any_case[*.key]
+test_guard::test_every_never_name_refused_in_any_case[*.keychain-db]
+test_guard::test_every_never_name_refused_in_any_case[*.keychain]
+test_guard::test_every_never_name_refused_in_any_case[*.keystore]
+test_guard::test_every_never_name_refused_in_any_case[*.p12]
+test_guard::test_every_never_name_refused_in_any_case[*.pem]
+test_guard::test_every_never_name_refused_in_any_case[.env*]
+test_guard::test_every_never_name_refused_in_any_case[.git-credentials]
+test_guard::test_every_never_name_refused_in_any_case[.netrc]
+test_guard::test_every_never_name_refused_in_any_case[.npmrc]
+test_guard::test_every_never_name_refused_in_any_case[.pgpass]
+test_guard::test_every_never_name_refused_in_any_case[id_*]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.aws]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.azure]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.claude]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.config/Bitwarden]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.config/doctl]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.config/gcloud]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.config/gh]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.config/keepassxc]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.config/op]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.docker/config.json]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.gnupg]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.kube]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.local/share/keyrings]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.netrc]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.oci]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.password-store]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.pypirc]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.ssh]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/.vault-token]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Application Support/1Password]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Application Support/Arc]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Application Support/Bitwarden]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Application Support/BraveSoftware]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Application Support/Chromium]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Application Support/Firefox]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Application Support/Google/Chrome]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Application Support/KeePassXC]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Application Support/LucyTop]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Application Support/Microsoft Edge]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Containers]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Cookies]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Group Containers]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Keychains]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Mail]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Messages]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Preferences/com.1password.1password*]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Preferences/com.agilebits.onepassword*]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Preferences/com.apple.Safari*]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Preferences/com.bitwarden.desktop*]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Preferences/com.brave.Browser*]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Preferences/com.google.Chrome*]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Preferences/com.microsoft.edgemac*]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Preferences/company.thebrowser.Browser*]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Preferences/org.chromium.Chromium*]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Preferences/org.keepassxc.keepassxc*]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Preferences/org.mozilla.firefox*]
+test_guard::test_every_never_root_refused_in_any_case_through_a_symlink[~/Library/Safari]
+test_guard::test_fifo_swapped_in_before_open_does_not_block
+test_guard::test_guard_canonical_spelling_cannot_bypass_never
+test_guard::test_guard_eperm_records_access_needed
+test_guard::test_guard_fails_closed
+test_guard::test_guard_refuses_data_folder_and_big_files
+test_guard::test_guard_refuses_each_never_pattern
+test_guard::test_guard_refuses_hard_links
+test_guard::test_guard_refuses_secret_shaped_paths_and_never_stores_them_raw
+test_guard::test_guard_refuses_special_files_before_open
+test_guard::test_guard_resolves_home_through_private_var
+test_guard::test_guard_resolves_symlinks
+test_guard::test_guard_tunables_are_in_schema_and_readme
+test_guard::test_read_is_checked_opened_and_capped
+test_guard::test_read_refuses_a_fifo_without_blocking
+test_guard::test_run_bounded_timeout
+test_guard::test_run_caps_output_and_closes_stdin
+test_guard::test_run_hands_the_tool_the_checked_path
+test_guard::test_run_keeps_output_written_just_before_exit
+test_guard::test_run_mandoc_descriptor_survives_a_swap_and_unzips
+test_guard::test_run_refuses_a_zero_timeout
+test_guard::test_run_refuses_unknown_tool
+test_guard::test_symlink_swapped_between_check_and_open_is_refused
+test_guard::test_tool_argv_shapes
 test_guards::test_a_tmux_collector_counts_as_live_too
 test_guards::test_collector_running_reads_a_bounded_launchctl_list
 test_guards::test_fake_tool_helper
@@ -81,6 +321,69 @@ test_http_adapters::test_plugin_entry_unavailable
 test_http_adapters::test_registry_http_providers_closed_in_tests
 test_http_adapters::test_registry_ids_unique_and_valid
 test_http_adapters::test_start_never_waits_on_a_hung_probe
+test_indexers::test_apps_info_plist_doc
+test_indexers::test_corrupt_plists_counted_not_fatal
+test_indexers::test_doc_folders_and_homebrew_indexed
+test_indexers::test_folder_setting_into_never_read_place_indexes_nothing[knowledge.app_dirs-~/Library/Containers]
+test_indexers::test_folder_setting_into_never_read_place_indexes_nothing[knowledge.doc_dirs-~/.gnupg]
+test_indexers::test_folder_setting_into_never_read_place_indexes_nothing[knowledge.settings_dirs-~/.ssh]
+test_indexers::test_folder_setting_into_never_read_place_indexes_nothing[knowledge.settings_dirs-~/linked-ssh]
+test_indexers::test_folder_setting_into_never_read_place_indexes_nothing[knowledge.settings_files-~/.ssh/config]
+test_indexers::test_help_book_text_indexed
+test_indexers::test_help_entities_masked_after_decoding
+test_indexers::test_indexer_removed_source_removed
+test_indexers::test_knowledge_indexer_tunables_in_schema_and_readme
+test_indexers::test_lucytop_docs_indexed
+test_indexers::test_man_includes_never_reach_outside_the_root
+test_indexers::test_manuals_discover_from_man_w_and_manpath
+test_indexers::test_manuals_mandoc_gets_checked_descriptor_never_a_reopened_path
+test_indexers::test_manuals_sections_chunked_and_versioned
+test_indexers::test_manuals_unchanged_not_reembedded
+test_indexers::test_missing_tool_skipped_and_counted
+test_indexers::test_no_stat_on_never_read_paths
+test_indexers::test_no_write_lock_across_embed
+test_indexers::test_odd_brew_json_never_fatal[[1, 2]]
+test_indexers::test_odd_brew_json_never_fatal[not json]
+test_indexers::test_odd_brew_json_never_fatal[{"casks": [{"token": "arc", "name": "Arc", "installed": "1.0"}]}]
+test_indexers::test_odd_brew_json_never_fatal[{"formulae": [1, "x", null]}]
+test_indexers::test_odd_brew_json_never_fatal[{"formulae": [{"name": "jq", "versions": "1.7", "installed": 3}], "casks": [7]}]
+test_indexers::test_odd_brew_json_never_fatal[{"formulae": {"a": 1}}]
+test_indexers::test_progress_is_a_callback
+test_indexers::test_registry_and_run_only_pass
+test_indexers::test_roff_safe_drops_file_requests
+test_indexers::test_roff_safe_keeps_a_common_page_with_strings
+test_indexers::test_roff_safe_keeps_real_world_pages[man]
+test_indexers::test_roff_safe_keeps_real_world_pages[mdoc]
+test_indexers::test_roff_safe_normalises_before_classifying[bom at start]
+test_indexers::test_roff_safe_normalises_before_classifying[bom before quote]
+test_indexers::test_roff_safe_normalises_before_classifying[bom mid-file]
+test_indexers::test_roff_safe_normalises_before_classifying[crlf page]
+test_indexers::test_roff_safe_normalises_before_classifying[line separator]
+test_indexers::test_roff_safe_normalises_before_classifying[lone cr]
+test_indexers::test_roff_safe_normalises_before_classifying[nbsp, zwsp, nel]
+test_indexers::test_roff_safe_normalises_before_classifying[nul before dot]
+test_indexers::test_roff_safe_output_rechecked_fails_closed
+test_indexers::test_roff_safe_stands_alone_against_expansion[block]
+test_indexers::test_roff_safe_stands_alone_against_expansion[carriage return]
+test_indexers::test_roff_safe_stands_alone_against_expansion[comment join with text]
+test_indexers::test_roff_safe_stands_alone_against_expansion[comment join]
+test_indexers::test_roff_safe_stands_alone_against_expansion[conditional]
+test_indexers::test_roff_safe_stands_alone_against_expansion[empty in a conditional]
+test_indexers::test_roff_safe_stands_alone_against_expansion[empty string]
+test_indexers::test_roff_safe_stands_alone_against_expansion[escaped dot]
+test_indexers::test_roff_safe_stands_alone_against_expansion[macro argument]
+test_indexers::test_roff_safe_stands_alone_against_expansion[macro]
+test_indexers::test_roff_safe_stands_alone_against_expansion[negated]
+test_indexers::test_roff_safe_stands_alone_against_expansion[nop]
+test_indexers::test_roff_safe_stands_alone_against_expansion[quote comment join]
+test_indexers::test_roff_safe_stands_alone_against_expansion[spaced comment join]
+test_indexers::test_roff_safe_stands_alone_against_expansion[split name]
+test_indexers::test_roff_safe_stands_alone_against_expansion[string]
+test_indexers::test_settings_masked
+test_indexers::test_settings_respects_guard
+test_indexers::test_stopped_pass_removes_nothing
+test_indexers::test_tools_run_in_an_empty_private_folder
+test_integration::test_doc_to_recall_to_memory_to_mind_to_dreaming
 test_lazy_cli::CliTests::test_doctor_reports_without_writing
 test_lazy_cli::CliTests::test_refuses_nested_start
 test_lazy_cli::CliTests::test_route_explains_without_running
@@ -113,6 +416,34 @@ test_lazy_summary_reference::test_schedule_runs_with_old_summary
 test_lazy_summary_reference::test_schedule_skips_with_fresh_summary
 test_lazy_summary_reference::test_schedule_survives_bad_meta
 test_lazy_summary_reference::test_summary_read_uses_one_connection
+test_librarian_process::test_alive_callers_ignore_librarian
+test_librarian_process::test_background_io_policy
+test_librarian_process::test_first_start_order_and_progress_events
+test_librarian_process::test_librarian_heartbeat_not_collector_alive
+test_librarian_process::test_librarian_own_lock_and_heartbeat
+test_librarian_process::test_librarian_restart_keys
+test_librarian_process::test_librarian_serves_recall_and_keeps_the_snapshot
+test_librarian_process::test_librarian_tunables_in_schema_and_readme
+test_librarian_process::test_main_lowers_cpu_and_io_priority
+test_librarian_process::test_pause_mid_pass_halts_and_resumes
+test_librarian_process::test_pause_stops_indexing_until_resumed
+test_librarian_process::test_progress_rate_limited
+test_librarian_process::test_reindex_event_reruns_one_indexer
+test_librarian_process::test_supervisor_starts_librarian_when_enabled
+test_library::test_connect_private_wal_in_data_dir
+test_library::test_connect_refuses_loose_folder
+test_library::test_doc_fields_masked
+test_library::test_fts_hit_maps_back_to_chunk
+test_library::test_fts_rows_follow_chunks_across_vacuum
+test_library::test_knowledge_library_tunables_in_schema_and_readme
+test_library::test_no_write_transaction_while_embedding
+test_library::test_prune_bounded_by_pass_seconds
+test_library::test_prune_keeps_hard_chunks
+test_library::test_put_vecs_skips_non_finite_and_zero
+test_library::test_remove_doc_removes_chunks_vecs_fts
+test_library::test_text_masked_before_storing
+test_library::test_upsert_only_new_hashes_need_vectors
+test_library::test_write_error_not_masked
 test_log_summary::StructureTests::test_fold_and_attention
 test_log_summary::StructureTests::test_raw_map_is_bounded
 test_log_summary::test_contiguous_batches_merge_into_one_entry
@@ -260,6 +591,7 @@ test_lucy_connections::StoreBackedTests::test_tailscale_cli_mode_without_termina
 test_lucy_connections::StoreBackedTests::test_view_reads_store_not_collect
 test_lucy_connections::StoreBackedTests::test_wifi_failed_probe_counts_as_changed
 test_lucy_control::test_access_toggle_confirms
+test_lucy_control::test_ai_view_profiles_providers_and_calls
 test_lucy_control::test_apply_confirms_then_applies
 test_lucy_control::test_apply_refusal_shown
 test_lucy_control::test_bad_editor_env_is_shown_not_fatal
@@ -271,6 +603,10 @@ test_lucy_control::test_compact_runs_vacuum
 test_lucy_control::test_confirm_prompts_use_warning_form
 test_lucy_control::test_context_lists_summary_spec
 test_lucy_control::test_data_folder_total
+test_lucy_control::test_decisions_approve_confirms_exact_action
+test_lucy_control::test_decisions_refresh_on_action_events
+test_lucy_control::test_decisions_rows_icons_risk_markers
+test_lucy_control::test_decisions_stale_cannot_approve
 test_lucy_control::test_edit_draft_revalidates
 test_lucy_control::test_edit_flow_rejects_invalid_keeps_value
 test_lucy_control::test_edit_saves_on_each_write
@@ -308,6 +644,7 @@ test_lucy_control::test_prompt_lines_diff_mode
 test_lucy_control::test_prompt_reset_via_versions_restore_of_reset
 test_lucy_control::test_prompts_pane_shows_a_draft_applied_elsewhere
 test_lucy_control::test_prune_confirms
+test_lucy_control::test_question_key_types_into_lucy_without_enter
 test_lucy_control::test_rebuild_summary_on_the_pool
 test_lucy_control::test_recent_age_counts_from_the_decision
 test_lucy_control::test_request_only_to_titled_lucy_pane
@@ -322,11 +659,13 @@ test_lucy_control::test_rows_fail_alone
 test_lucy_control::test_rows_fail_alone_and_keep_the_message
 test_lucy_control::test_save_text_drops_the_newline_an_editor_adds
 test_lucy_control::test_selection_follows_the_draft_not_the_row
+test_lucy_control::test_services_cursor_stays_on_its_row_when_the_list_changes
 test_lucy_control::test_services_lines_ages_and_watched
 test_lucy_control::test_services_pane_checks_launchctl_rarely
 test_lucy_control::test_services_pane_loads_cadence_from_settings
 test_lucy_control::test_services_rows_journal_and_bus
 test_lucy_control::test_services_rows_summary_store_access
+test_lucy_control::test_services_rows_task_runner_tasks_pause
 test_lucy_control::test_services_selection_marks_each_row
 test_lucy_control::test_settings_enter_opens_file_and_equals_inline
 test_lucy_control::test_settings_lines_lock_uneditable
@@ -415,6 +754,9 @@ test_lucy_install::test_first_previous_link_target_is_kept
 test_lucy_install::test_foreign_link_is_never_replaced_under_yes
 test_lucy_install::test_foreign_link_replaced_only_on_an_explicit_yes_and_put_back
 test_lucy_install::test_help_lists_the_install_flags
+test_lucy_install::test_install_model_hash_mismatch_keeps_nothing
+test_lucy_install::test_install_model_step_asks_and_pins
+test_lucy_install::test_install_model_temp_is_unpredictable_private_and_cleaned
 test_lucy_install::test_install_records_providers
 test_lucy_install::test_install_sh_bounds_micromamba
 test_lucy_install::test_install_sh_brew_prefix_not_writable_is_not_offered
@@ -582,6 +924,7 @@ test_lucy_llm::test_fallback_used_when_primary_unknown
 test_lucy_llm::test_gateway_masks_before_send
 test_lucy_llm::test_lazy_answer_cap_covers_terminal_capture
 test_lucy_llm::test_masked_json_payload_still_parses
+test_lucy_llm::test_memory_text_needs_notools
 test_lucy_llm::test_migrate_moves_legacy_model_override
 test_lucy_llm::test_migrate_runs_at_collector_start_and_install
 test_lucy_llm::test_move_key_nothing_to_move
@@ -617,8 +960,10 @@ test_lucy_main::ControlWindowTests::test_control_page_creates_window_and_three_p
 test_lucy_main::ControlWindowTests::test_control_page_idempotent
 test_lucy_main::ControlWindowTests::test_extra_control_windows_are_killed_by_id
 test_lucy_main::ControlWindowTests::test_f8_binding_and_status_button
+test_lucy_main::ControlWindowTests::test_f8_opens_on_decisions_when_open
 test_lucy_main::ControlWindowTests::test_heal_adds_meta_alone
 test_lucy_main::ControlWindowTests::test_heal_recreates_cc_by_title
+test_lucy_main::ControlWindowTests::test_meta_pane_retitled_not_restarted
 test_lucy_main::ControlWindowTests::test_meta_share_is_clamped
 test_lucy_main::ControlWindowTests::test_prompts_share_is_clamped
 test_lucy_main::ControlWindowTests::test_restore_main_keeps_control_window
@@ -760,6 +1105,7 @@ test_lucy_overview::SnapshotPlaneTests::test_report_has_live_header
 test_lucy_overview::SnapshotPlaneTests::test_snapshot_fresh_collects
 test_lucy_overview::SnapshotPlaneTests::test_snapshot_reads_store_without_running_jobs
 test_lucy_panes::ArgsTests::test_branding_has_journal_hooks
+test_lucy_panes::ArgsTests::test_branding_merges_hooks_dict
 test_lucy_panes::ArgsTests::test_cc_prompt_includes_meta_prompter
 test_lucy_panes::ArgsTests::test_claude_args_without_mcp
 test_lucy_panes::ArgsTests::test_claude_argv_is_wrapper
@@ -774,6 +1120,7 @@ test_lucy_panes::MachineCardTests::test_system_prompt_has_machine_card
 test_lucy_panes::SessionTests::test_cc_has_own_session
 test_lucy_panes::SessionTests::test_corrupt_saved_id_is_replaced
 test_lucy_panes::SessionTests::test_first_launch_saves_new_id
+test_lucy_panes::SessionTests::test_launch_tells_hooks_the_pane
 test_lucy_panes::SessionTests::test_nonpersistent_pane_starts_fresh
 test_lucy_panes::SessionTests::test_resume_failure_starts_new
 test_lucy_panes::SessionTests::test_resume_success_keeps_id
@@ -957,11 +1304,19 @@ test_lucy_store::StoreTests::test_repeated_strings_are_masked_once
 test_lucy_store::StoreTests::test_write_commits_immediately
 test_lucy_store::StoreTests::test_write_masks_secrets_keeps_ids
 test_lucy_store::StoreTests::test_write_read_roundtrip_with_extra
+test_lucy_store::test_memory_history_compacted_over_max_rows_never_rows
+test_lucy_store::test_memory_tiers_are_evictable_in_order
+test_lucy_store::test_migration_races_two_openers_both_succeed_no_rows_lost
+test_lucy_store::test_prune_memory_asks
+test_lucy_store::test_prune_memory_links_only_between_archived_ends
+test_lucy_store::test_store_drops_empty_legacy_tables_only
+test_lucy_store::test_store_migration_keeps_a_non_empty_legacy_memories_table
 test_lucy_summary::test_build_saves_documents_and_core
 test_lucy_summary::test_changes_section_lists_recent_changes
 test_lucy_summary::test_cli_build_core_show_validate
 test_lucy_summary::test_cli_core_quiet_is_silent_and_creates_nothing
 test_lucy_summary::test_cli_core_quiet_prints_the_summary
+test_lucy_summary::test_cli_core_quiet_silent_in_a_lucy_pane
 test_lucy_summary::test_cli_core_quiet_with_store_but_no_summary
 test_lucy_summary::test_cli_validate_checks_the_personal_copy
 test_lucy_summary::test_collector_logs_build_failure_masked
@@ -1006,6 +1361,67 @@ test_marks::test_marks_never_raises[error2]
 test_marks::test_marks_refresh_sets_options
 test_marks::test_marks_yellow_when_soon
 test_marks::test_pause_and_action_changes_refresh
+test_memory::test_ask_on_preference_pattern
+test_memory::test_ask_on_unverified_action_and_on_correction
+test_memory::test_close_to_a_memory_is_not_novel_even_without_neighbours
+test_memory::test_decay_at_read_time_pinned_and_hard_never
+test_memory::test_forget_archives_never_deletes
+test_memory::test_hard_items_never_candidates
+test_memory::test_leader_clustering_joins_close_memories
+test_memory::test_links_followed_by_recall_expand
+test_memory::test_memory_actions_only_at_owner_doors_never_through_lucy
+test_memory::test_memory_tunables_are_in_schema_and_readme
+test_memory::test_model_proposal_becomes_memory_only_on_owner_approval
+test_memory::test_novel_event_fits_the_event_cap_with_every_key
+test_memory::test_novel_item_queues_propose
+test_memory::test_novelty_budget_on_empty_store
+test_memory::test_rejected_proposal_writes_nothing
+test_memory::test_remember_direct_write_embedded_later
+test_memory::test_remember_masks_secrets_and_checks_its_input
+test_memory::test_similar_item_reinforces
+test_mind::test_cooccurs_hebbian
+test_mind::test_docker_records_perceived
+test_mind::test_entity_gone_sets_valid_to
+test_mind::test_gone_nodes_cleared_after_retention
+test_mind::test_hypothesis_cap_retires_weakest_and_respects_config
+test_mind::test_loop_stopped_shows_its_reason
+test_mind::test_loop_survives_a_failing_tick
+test_mind::test_mentions_rules
+test_mind::test_mind_cli_graph_and_export
+test_mind::test_mind_export_formats
+test_mind::test_mind_file_private
+test_mind::test_mind_graph_mermaid_valid
+test_mind::test_mind_loop_follows_the_bus
+test_mind::test_mind_tunables_in_schema_and_readme
+test_mind::test_mind_view_written
+test_mind::test_perceptions_from_collector_rows
+test_mind::test_prune_keeps_the_cap
+test_mind::test_pruning_a_node_keeps_exempt_hypotheses
+test_mind::test_share_injects_reduced_gain
+test_mind::test_soft_edges_decay_and_are_pruned
+test_mind::test_spread_bounded_and_damped
+test_mind::test_tick_under_50ms_at_10k_nodes
+test_mind::test_working_set_per_voice_differs
+test_monologue::test_closed_focus_becomes_soft_experience
+test_monologue::test_context_budget_respected
+test_monologue::test_context_fenced_and_masked
+test_monologue::test_focus_per_task_and_close
+test_monologue::test_journaled_note_seeds_its_own_voice
+test_monologue::test_mind_loop_rewrites_views_on_thought_events
+test_monologue::test_note_masked_and_capped
+test_monologue::test_note_shared_and_focus_journaled_and_published
+test_monologue::test_note_statements_become_voice_hypotheses
+test_monologue::test_other_voice_one_liners_only
+test_monologue::test_pending_handoffs_and_one_ask
+test_monologue::test_prompt_hook_adds_context_json
+test_monologue::test_prompt_hook_never_blocks
+test_monologue::test_session_start_compact_reseeds
+test_monologue::test_stop_hook_adds_head_to_monologue
+test_monologue::test_thoughts_cli_and_follow
+test_monologue::test_thoughts_stream_lines
+test_monologue::test_thoughts_view_written_private
+test_monologue::test_voice_of_a_pane
+test_monologue::test_working_memory_lines_carry_kind_and_provenance
 test_optimize::OptimizationTests::test_queued_refresh
 test_optimize::OptimizationTests::test_reference
 test_optimize::OptimizationTests::test_validation
@@ -1046,6 +1462,14 @@ test_prompts_markdown::test_override_starting_with_rule_round_trips
 test_prompts_markdown::test_prompt_meta_flag
 test_prompts_markdown::test_set_prompt_writes_md
 test_prompts_markdown::test_yaml_override_migrates_once
+test_recall::test_hits_masked
+test_recall::test_query_terms_bounded
+test_recall::test_recall_bounded_wait
+test_recall::test_recall_fallback_never_creates_the_library
+test_recall::test_recall_falls_back_to_fts
+test_recall::test_recall_hybrid_rrf_order
+test_recall::test_recall_kinds_and_since_filters
+test_recall::test_recall_recency_boost_soft_only
 test_recipes::test_cache_invalidated_by_event
 test_recipes::test_cap_cuts_text_not_json
 test_recipes::test_empty_source_says_so
@@ -1082,16 +1506,32 @@ test_structure::test_public_surface_kept[lucy_account.py]
 test_structure::test_public_surface_kept[lucy_actions.py]
 test_structure::test_public_surface_kept[lucy_apps.py]
 test_structure::test_public_surface_kept[lucy_bus.py]
+test_structure::test_public_surface_kept[lucy_chains.py]
 test_structure::test_public_surface_kept[lucy_collector.py]
 test_structure::test_public_surface_kept[lucy_config.py]
 test_structure::test_public_surface_kept[lucy_connections.py]
 test_structure::test_public_surface_kept[lucy_control.py]
 test_structure::test_public_surface_kept[lucy_docker.py]
 test_structure::test_public_surface_kept[lucy_drafts.py]
+test_structure::test_public_surface_kept[lucy_dream.py]
+test_structure::test_public_surface_kept[lucy_embed.py]
+test_structure::test_public_surface_kept[lucy_engine.py]
 test_structure::test_public_surface_kept[lucy_explorer.py]
+test_structure::test_public_surface_kept[lucy_grammar.py]
+test_structure::test_public_surface_kept[lucy_guard.py]
+test_structure::test_public_surface_kept[lucy_index_apps.py]
+test_structure::test_public_surface_kept[lucy_index_base.py]
+test_structure::test_public_surface_kept[lucy_index_filemap.py]
+test_structure::test_public_surface_kept[lucy_index_lucytop_docs.py]
+test_structure::test_public_surface_kept[lucy_index_manuals.py]
+test_structure::test_public_surface_kept[lucy_index_settings.py]
+test_structure::test_public_surface_kept[lucy_index_usage.py]
+test_structure::test_public_surface_kept[lucy_indexers.py]
 test_structure::test_public_surface_kept[lucy_install.py]
 test_structure::test_public_surface_kept[lucy_journal.py]
 test_structure::test_public_surface_kept[lucy_layout.py]
+test_structure::test_public_surface_kept[lucy_librarian.py]
+test_structure::test_public_surface_kept[lucy_library.py]
 test_structure::test_public_surface_kept[lucy_llm.py]
 test_structure::test_public_surface_kept[lucy_llm_canary.py]
 test_structure::test_public_surface_kept[lucy_llm_claude.py]
@@ -1102,19 +1542,24 @@ test_structure::test_public_surface_kept[lucy_log_summary.py]
 test_structure::test_public_surface_kept[lucy_marks.py]
 test_structure::test_public_surface_kept[lucy_mcp.py]
 test_structure::test_public_surface_kept[lucy_measure.py]
+test_structure::test_public_surface_kept[lucy_memory.py]
 test_structure::test_public_surface_kept[lucy_metrics.py]
+test_structure::test_public_surface_kept[lucy_mind.py]
+test_structure::test_public_surface_kept[lucy_monologue.py]
 test_structure::test_public_surface_kept[lucy_network.py]
 test_structure::test_public_surface_kept[lucy_overview.py]
 test_structure::test_public_surface_kept[lucy_panes.py]
 test_structure::test_public_surface_kept[lucy_pause.py]
 test_structure::test_public_surface_kept[lucy_plane.py]
 test_structure::test_public_surface_kept[lucy_python.py]
+test_structure::test_public_surface_kept[lucy_recall.py]
 test_structure::test_public_surface_kept[lucy_secrets.py]
 test_structure::test_public_surface_kept[lucy_service.py]
 test_structure::test_public_surface_kept[lucy_services.py]
 test_structure::test_public_surface_kept[lucy_settings.py]
 test_structure::test_public_surface_kept[lucy_storage.py]
 test_structure::test_public_surface_kept[lucy_store.py]
+test_structure::test_public_surface_kept[lucy_summaries.py]
 test_structure::test_public_surface_kept[lucy_summary.py]
 test_structure::test_public_surface_kept[lucy_system_log.py]
 test_structure::test_public_surface_kept[lucy_tasks.py]
@@ -1124,6 +1569,17 @@ test_structure::test_restore_main_respawns_an_old_header_at_its_new_path
 test_structure::test_security_lists_unchanged
 test_structure::test_service_and_claude_access_commands_point_at_existing_files
 test_structure::test_swift_sources_found_and_built_in_the_data_folder
+test_summaries::test_answer_schema_validates
+test_summaries::test_apply_refuses_what_was_never_asked
+test_summaries::test_ask_publishes_masked_event_per_file_and_coalesces
+test_summaries::test_long_file_is_cut_to_fit_the_event
+test_summaries::test_prompt_names_every_payload_key
+test_summaries::test_resummarise_on_change_only
+test_summaries::test_summaries_decay_when_the_score_falls
+test_summaries::test_summary_result_stored_with_text_chunks
+test_summaries::test_task_is_shipped_valid_and_never_on_a_timer
+test_summaries::test_usage_never_summarises_guarded
+test_summaries::test_wanted_threshold_and_guard
 test_tasks::test_a_repeated_request_reuses_its_action
 test_tasks::test_budget_skip_recorded_once_per_day
 test_tasks::test_cancel_queued_and_running
@@ -1135,8 +1591,11 @@ test_tasks::test_demand_runs_first
 test_tasks::test_draft_destination_creates_draft_and_action
 test_tasks::test_elevation_approved_resumes_with_result
 test_tasks::test_elevation_expires_and_run_finishes
+test_tasks::test_event_task_not_queued_on_demand
 test_tasks::test_event_trigger_queues_and_coalesces
 test_tasks::test_invalid_output_kept_not_stored
+test_tasks::test_log_summary_not_starved_by_file_summaries
+test_tasks::test_owner_cancel_during_dispatch_sticks
 test_tasks::test_pause_cancels_inflight_task
 test_tasks::test_pause_holds_approved_actions
 test_tasks::test_reconcile_running_to_unknown
@@ -1144,6 +1603,7 @@ test_tasks::test_request_tool_action_makes_the_run_wait
 test_tasks::test_result_destination_writes_task_results
 test_tasks::test_retention_and_eviction_keep_newest_result
 test_tasks::test_shipped_definitions_valid
+test_tasks::test_unknown_priority_reported
 test_tasks::test_waiting_run_resumes_after_a_crash_mid_action[done]
 test_tasks::test_waiting_run_resumes_after_a_crash_mid_action[failed]
 test_tasks::test_waiting_run_resumes_after_a_crash_mid_action[running]

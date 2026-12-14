@@ -40,7 +40,7 @@ import lucytop.plane.summary as lucy_summary
 TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","meta":"Command & Decisions"}
 HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit · r reset · u undo · / filter · Esc clear · F files · q back",
        "files":"↑↓ file · Enter view · e edit the whole file · F keys · q back",
-       "services":"↑↓ row · o on/off (Collector, Claude Code access, Journal, Task runner, a task, Pause) · g run task now · Enter view Journal / Event bus / AI · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
+       "services":"↑↓ row · o on/off (Collector, Claude Code access, Journal, Task runner, a task, Pause, Librarian) · g run task now / re-index · Enter view Journal / Event bus / AI / Librarian / Mind / Thoughts · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
        "ai":"↑↓ profile · Enter context preview · = model · q back",
        "prompts":"↑↓ prompt or spec · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
        "versions":"↑↓ version · Enter view · r restore · q back",
@@ -67,10 +67,16 @@ RISK_STYLE={"safe":"green","spends":"yellow","deletes":"red"}
 AI_CALLS=12   # recent llm_calls rows the AI view lists
 TAIL=11       # the width a decision row keeps for its age, ◷ time left or "<state> <age>"
 UNSEEN=object()   # no event id read yet
+VIEWS={"journal":("journal_view","reading the journal…"),"bus":("bus_view","reading the events…"),
+       "librarian":("knowledge_view","reading the librarian's status…"),"mind":("mind_view","reading the state of mind…"),
+       "thoughts":("thoughts_view","reading the thoughts…")}   # Services & Tasks rows whose Enter opens a text view in leaf: (function, label)
 MANAGED=("collector","summary","store","access","journal","bus","install")   # the Services & Tasks rows ↑↓ selects (o acts on collector, access and journal, u on install, Enter views journal and bus); Control.managed() adds the Running rows (runner, one per task, pause) and AI
 BUS_VIEW=200   # events the Event bus row's Enter shows in leaf
 EDITORS=("nano","vim","code","subl","emacs")   # what leaf --editor accepts
 KEPT="unsaved copy kept in"                   # in run_leaf's message whenever the working copy must stay
+ACCESS_PATH="System Settings › Privacy & Security › Files and Folders"   # where the owner lets the librarian read a refused folder
+THOUGHTS_SINCE="24h"   # the stream of consciousness the Thoughts row's Enter shows (lucytop.py --thoughts --since)
+THOUGHTS_WAIT=10.0     # seconds that --thoughts run may take before it is stopped
 
 
 def leaf_hint(editor):
@@ -346,6 +352,70 @@ def running_lines(extra,width,now=None):
         pause="running · o pauses background work (F12)"
     out.append(("pause",f"Pause      {pause}"))
     return [(key,lucy_layout.fit(line,width)) for key,line in out]
+
+
+def librarian_running(got,now=None):
+    """The librarian is running when its recall socket answers or its heartbeat (scope librarian) is fresh."""
+    if not got or "error" in got:
+        return False
+    now=time.time() if now is None else now
+    beat=got.get("beat")
+    return bool((got.get("status") or {}).get("up")) or (beat is not None and now-beat<=got["alive"])
+
+
+def knowledge_lines(extra,width,now=None):
+    """[(row key, [lines])]: Librarian (alive, embedder or "keyword only: <reason>", vectors, awake | dreaming: <step> |
+    waiting for idle, queue, indexing progress, knowledge.enabled; then one "needs access to <folder>" line per folder
+    macOS refused), one row per indexer (docs, last run, errors), Mind (nodes, open edges, each voice's working-set
+    size, monologue entries today, hypotheses against their cap) and Thoughts (Enter opens the stream)."""
+    now=time.time() if now is None else now
+    got,mind=extra.get("knowledge"),extra.get("mind",UNSEEN)
+    out=[]
+    if got is None or "error" in got:
+        why="checking…" if got is None else f"unavailable: {got['error']}"
+        out.append(("librarian",[f"Librarian  {why}"]))
+        st={}
+    else:
+        st=got.get("status") or {}
+        beat=got.get("beat")
+        parts=["running" if librarian_running(got,now) else "not running",
+               "no heartbeat" if beat is None else f"heartbeat {age_text(max(0,now-beat))} ago"]
+        if st.get("up"):
+            parts.append(f"keyword only: {st.get('reason') or 'no model'}" if st.get("keyword_only") else f"model {st.get('model')}")
+            parts.append(f"{st.get('vectors',0)} vectors")
+            if st.get("halted"):
+                parts.append("paused (F12)")
+            parts.append(got.get("dream") or "awake")
+            queue=st.get("queue") or []
+            parts.append(f"queue {len(queue)}")
+            if queue:
+                p=got.get("progress") or {}
+                parts.append(f"indexing {queue[0]}"+(f" {p.get('done')}/{p.get('total')}" if p.get("indexer")==queue[0] else ""))
+        parts.append("on" if got.get("enabled") else "off")
+        out.append(("librarian",["Librarian  "+" · ".join(parts)]+[f"  needs access to {f} ({ACCESS_PATH})" for f in got.get("access") or ()]))
+        for ix in got.get("indexers") or ():
+            last,docs=ix.get("last"),ix.get("docs",0)
+            count=f"{docs} doc{'' if docs==1 else 's'}"
+            if last:
+                errors=int(last.get("errors") or 0)
+                body=f"{count} · last {age_text(max(0,now-float(last['at'])))} ago · {errors} error{'' if errors==1 else 's'}"
+            else:
+                body=f"{count} · not run yet"
+            out.append((f"index:{ix['name']}",[f"  {ix['name']:<10} {body} · g re-checks"]))
+    if mind is UNSEEN:
+        text="checking…"
+    elif isinstance(mind,dict) and "error" in mind:
+        text=f"unavailable: {mind['error']}"
+    elif mind is None:
+        text="not started yet (the librarian starts it)"
+    else:
+        h=st.get("hypotheses") or mind.get("hypotheses") or {}
+        working=", ".join(f"{v} {n}" for v,n in (mind.get("working") or {}).items())
+        text=(f"{mind['nodes']} nodes · {mind['edges']} edges · working set {working} · monologue {mind['monologue']} today"
+              +(f" · hypotheses {h['count']}/{h['max']}" if h else "")+" · Enter shows")
+    out.append(("mind",[f"Mind       {text}"]))
+    out.append(("thoughts",[f"Thoughts   the stream of consciousness · Enter opens the last {THOUGHTS_SINCE}"]))
+    return [(key,[lucy_layout.fit(line,width) for line in lines]) for key,lines in out]
 
 
 def ai_line(extra,width):
@@ -1050,9 +1120,12 @@ class Control:
         self.submit("work",lambda:lucy_settings.set_value(entry["key"],text),done)
 
     def managed(self):
-        """The rows ↑↓ selects: MANAGED, then the Running rows (Task runner, one per task, Pause) and AI."""
+        """The rows ↑↓ selects: MANAGED, then the Running rows (Task runner, one per task, Pause), AI, and the knowledge
+        rows (Librarian, one per indexer, Mind, Thoughts)."""
         got=self.extra.get("running") or {}
-        return MANAGED+("runner",*(f"task:{t['name']}" for t in got.get("tasks") or ()),"pause","ai")
+        know=self.extra.get("knowledge") or {}
+        return MANAGED+("runner",*(f"task:{t['name']}" for t in got.get("tasks") or ()),"pause","ai",
+                        "librarian",*(f"index:{i['name']}" for i in know.get("indexers") or ()),"mind","thoughts")
 
     def here(self):
         """The selected Services & Tasks row's key; a row that is gone (its task left tasks.yaml) clamps to AI, whose o
@@ -1102,7 +1175,7 @@ class Control:
                 verb="Stop" if on else "Start"
                 self.confirm=(f"⚠ {verb} recording the journal?  Y yes · any other key cancels",
                               lambda:self.work(lambda:_set_journal(not on),self._finished(),f"working… ({verb.lower()}ping the journal)" if on else "working… (starting the journal)"))
-        elif key in ENTER and here in ("journal","bus"):
+        elif key in ENTER and here in VIEWS:
             self.view_rows(here)
         elif key in ENTER and here=="ai":
             self.aiview,self.sel,self.ai_due=True,0,0.0
@@ -1124,12 +1197,29 @@ class Control:
         elif key=="g" and here.startswith("task:"):
             name=here[5:]
             self.work(lambda:_run_task(name),self._finished(),f"queueing {name}…")
+        elif key=="g" and (here=="librarian" or here.startswith("index:")):
+            name=None if here=="librarian" else here[6:]
+            got=self.extra.get("knowledge")
+            if got is None:
+                self.message=("still loading…",False)
+            elif not librarian_running(got):
+                self.message=("the librarian is not running: nothing would re-check"+("" if got.get("enabled") else " · o turns it on"),True)
+            else:
+                self.work(lambda:_reindex(name),self._finished(),f"asking the librarian to re-check {name or 'every indexer'}…")
         elif key=="g":
-            self.message=("g runs a task now: select one of the task rows",False)
+            self.message=("g runs a task now or re-indexes: select a task, the Librarian or an indexer row",False)
+        elif key=="o" and here=="librarian":
+            got=self.extra.get("knowledge")
+            if got is None or "error" in got:
+                self.message=("still loading…" if got is None else "the librarian state is unavailable",False)
+            else:
+                on=bool(got["enabled"])
+                self.confirm=(f"⚠ Turn the librarian {'off' if on else 'on'}? (knowledge.enabled: indexing, embedding, recall by meaning)  Y yes · any other key cancels",
+                              lambda:self.work(lambda:_set_knowledge(not on),self._finished(),"working… (librarian)"))
         elif key=="o" and here=="pause":
             self.work(_toggle_pause,self._finished(),"working… (pause)")
         elif key=="o" and here!="collector":
-            self.message=("o acts on Collector, Claude Code access, the Journal, the Task runner, a task and Pause; b rebuilds the summary, p prunes the store, v compacts it, u upgrades",False)
+            self.message=("o acts on Collector, Claude Code access, the Journal, the Task runner, a task, Pause and the Librarian; b rebuilds the summary, p prunes the store, v compacts it, u upgrades",False)
         elif key=="u":
             got=self.extra.get("install")
             if got is None:
@@ -1185,10 +1275,10 @@ class Control:
             self.work(lambda:_preview(name),done,f"reading the {name} preview…")
 
     def view_rows(self,which):
-        """Enter on Journal or Event bus: the timeline or the last events in leaf, view-only. The store is read on the pool;
-        leaf opens on the next tick."""
+        """Enter on Journal, Event bus, Librarian, Mind or Thoughts: its text view in leaf, view-only (VIEWS). Read on the
+        pool; leaf opens on the next tick."""
         if not self.leaf:
-            self.message=("leaf is not on PATH; Enter views the journal and bus in leaf",True)
+            self.message=("leaf is not on PATH; Enter views the journal, bus, librarian, mind and thoughts in leaf",True)
             return
         def done(result,error):
             self.working=""
@@ -1196,7 +1286,8 @@ class Control:
                 self.message=(str(error) or type(error).__name__,True)
             else:
                 self.leaf_view(f"{which}.view",result)
-        self.work(journal_view if which=="journal" else bus_view,done,"reading the journal…" if which=="journal" else "reading the events…")
+        fn,label=VIEWS[which]
+        self.work(globals()[fn],done,label)
 
     def on_prompts(self,key):
         if self.versions is not None:
@@ -1602,6 +1693,7 @@ class Control:
         blocks=[("collector",lines[:1]),(None,lines[1:2]),("summary",m[:1]),("store",m[1:-1]),("access",m[-1:]),
                 ("journal",[journal_line(self.extra,width-2)]),("bus",[bus_line(self.extra,width-2)]),("install",[install_line(self.extra,width-2)])]
         blocks+=[(key,[line]) for key,line in running_lines(self.extra,width-2)]+[("ai",[ai_line(self.extra,width-2)])]
+        blocks+=knowledge_lines(self.extra,width-2)
         rows=self.managed()
         here=self.here()
         head,at=[],0
@@ -1951,6 +2043,89 @@ def running_row():
             "paused":paused,"tasks":tasks}
 
 
+def knowledge_row():
+    """The Librarian and indexer rows' data: its heartbeat (scope librarian), knowledge.enabled, its socket status
+    (bounded by knowledge.recall_wait), what it last said on the bus (dream state, indexing progress), and from
+    knowledge.sqlite3 (read-only, never created) each indexer's docs and last pass and the folders macOS refused."""
+    import lucytop.knowledge.librarian as lucy_librarian
+    import lucytop.knowledge.library as lucy_library
+    import lucytop.knowledge.recall as lucy_recall
+    with lucy_store.connect() as db:
+        beat=db.execute("SELECT MAX(at) FROM heartbeat WHERE host=? AND scope='librarian'",(lucy_store.local_host(),)).fetchone()[0]
+        act=lucy_librarian.activity(db)
+    docs,passes,access={},{},[]
+    try:
+        kdb=lucy_recall.open_library(wait=.5)
+    except FileNotFoundError:
+        kdb=None
+    if kdb is not None:
+        try:
+            docs=dict(kdb.execute("SELECT source, COUNT(*) FROM docs GROUP BY source").fetchall())
+            for name in lucy_librarian.ORDER:
+                raw=lucy_library.meta(kdb,f"pass.{name}")
+                passes[name]=json.loads(raw) if raw else None
+            access=sorted(k[len("access."):] for (k,) in kdb.execute("SELECT key FROM meta WHERE key LIKE 'access.%'"))
+        finally:
+            kdb.close()
+    return {"enabled":bool(lucy_config.get("knowledge.enabled")),"beat":beat,"alive":float(lucy_config.get("collector.alive_age")),
+            "status":lucy_librarian.status(),"dream":act["dream"],"progress":act["progress"],"access":access,
+            "indexers":[{"name":n,"docs":docs.get(n,0),"last":passes.get(n)} for n in lucy_librarian.ORDER]}
+
+
+def mind_row():
+    """The Mind row's data (knowledge/mind.py overview, read-only; None before the mind has started)."""
+    import lucytop.knowledge.mind as lucy_mind
+    return lucy_mind.overview()
+
+
+def _cli_text(fn,args):
+    import io
+    out=io.StringIO()
+    fn(args,out)
+    return out.getvalue()
+
+
+def knowledge_view():
+    """Enter on the Librarian row: `--knowledge status` as text for leaf."""
+    import lucytop.knowledge.librarian as lucy_librarian
+    return "# Librarian · view only · q returns\n\n"+fenced("",lucy_store.mask_text(_cli_text(lucy_librarian.run_cli,["status"]))[0])
+
+
+def mind_view():
+    """Enter on the Mind row: `--mind show` (both voices) as text for leaf."""
+    import lucytop.knowledge.mind as lucy_mind
+    return "# State of mind · view only · q returns\n\n"+fenced("",lucy_store.mask_text(_cli_text(lucy_mind.run_cli,["show"]))[0])
+
+
+def thoughts_view():
+    """Enter on the Thoughts row: `lucytop.py --thoughts --since THOUGHTS_SINCE` (the stream of consciousness, design 32
+    §10; it never calls a model) run as a child bounded by THOUGHTS_WAIT, as text for leaf; a failed run says its last
+    error line."""
+    argv=[sys.executable,str(lucy_service.REPO/"lucytop.py"),"--thoughts","--since",THOUGHTS_SINCE]
+    try:
+        got=subprocess.run(argv,capture_output=True,text=True,stdin=subprocess.DEVNULL,timeout=THOUGHTS_WAIT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"the thoughts stream took over {THOUGHTS_WAIT:.0f}s; try lucytop.py --thoughts") from None
+    if got.returncode!=0:
+        last=(got.stderr.strip().splitlines() or [f"exit {got.returncode}"])[-1]
+        raise RuntimeError("thoughts: "+lucy_store.mask_text(last)[0][:200])
+    text=lucy_store.mask_text(got.stdout)[0]
+    return f"# Thoughts · last {THOUGHTS_SINCE} · view only · q returns\n\n"+(fenced("",text) if text.strip() else "No thoughts yet.\n")
+
+
+def _set_knowledge(on):
+    lucy_settings.set_value("lucytop.yaml:knowledge.enabled",on)
+    return f"Librarian turned {'on' if on else 'off'} · restart the collector to apply"
+
+
+def _reindex(name):
+    """g on the Librarian (every indexer) or an indexer row: knowledge.reindex for the running librarian."""
+    import lucytop.knowledge.librarian as lucy_librarian
+    with lucy_store.connect() as db:
+        lucy_librarian.reindex(db,name)
+    return f"Asked the librarian to re-check {name or 'every indexer'}"
+
+
 def ai_data():
     """The AI view's data: each LLM profile (provider/model, fallbacks, its check() problems), each registry provider
     (available or why, billing, 24 h usage) and the newest llm_calls. Providers are probed on their own threads (the
@@ -2031,10 +2206,10 @@ def _set_journal(on):
 
 
 def load_rows(check=True):
-    """The Summary, Store, Claude Code access, Install and Running rows of Services & Tasks, on the pool. Each read fails alone (its row
+    """The Summary, Store, Claude Code access, Install, Running and knowledge (Librarian, indexers, Mind) rows of Services & Tasks, on the pool. Each read fails alone (its row
     shows "unavailable: …"). With check (the service_seconds cadence, or right after an action) the store budget
     and ~/.claude.json (lucy_access.status, possibly several MB) are read too; otherwise the last ones stay."""
-    reads=[("summary",summary_row),("size",store_size),("running",running_row)]+([("budget",store_budget),("access",lucy_access.status),("journal",journal_row),("bus",bus_row),("install",lucy_install.status)] if check else [])
+    reads=[("summary",summary_row),("size",store_size),("running",running_row),("knowledge",knowledge_row),("mind",mind_row)]+([("budget",store_budget),("access",lucy_access.status),("journal",journal_row),("bus",bus_row),("install",lucy_install.status)] if check else [])
     out={}
     for key,fn in reads:
         try:

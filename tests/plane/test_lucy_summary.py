@@ -386,3 +386,15 @@ def test_versions_reader_shape():
     assert [set(v) for v in got] == [{"version", "created", "text", "active", "redacted"}]*2
     assert [v["text"] == "" for v in got] == [False, True] and [v["active"] for v in got] == [False, True]
     assert not any(v["redacted"] for v in got)
+
+
+def test_cli_core_quiet_silent_in_a_lucy_pane(seeded_db, capsys, monkeypatch):
+    """Plan 29 correction 10: a Lucy pane gets its context from its own hook, so the user-scope SessionStart hook
+    (--summary core --quiet) prints nothing there."""
+    import argparse
+    parser = argparse.ArgumentParser()
+    lucy_summary.add_flags(parser)
+    lucy_summary.build()
+    monkeypatch.setenv("LUCY_PANE", "C")
+    assert lucy_summary.run_cli(parser.parse_args(["--summary", "core", "--quiet"])) == 0
+    assert capsys.readouterr().out == ""

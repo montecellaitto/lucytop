@@ -152,9 +152,9 @@ Every operation is a partial function $o : \mathcal{M} \times \mathrm{Args} \rig
 | `touch(hits)` | the hits came from a recall | batched `last_access` bump on chunks; and `inject` when `agent` is given | [beta] T7 |
 | `reinforce(m, src)` | $m$ active, soft | $u' = u + 1$, $\mathrm{srcs}' = \mathrm{srcs} \cup \{src\}$, $s_0' = s_m(t) + \alpha_r(1 - s_m(t))$ (step not yet set, §3), $t_0' = t$. mat rises if a threshold is crossed. | [beta] T8 |
 | `decay(Δ)` | $\Delta \ge 0$ | $t' = t + \Delta$. Nothing else is stored: $s$, $a$ and $w$ are lazy functions of $t$. | [beta] |
-| `coalesce(X)` | $X \subseteq$ one cluster, $\lvert X \rvert \ge$ `merge_min`, pairwise $\cos \ge$ `merge_similarity`, all soft and active | a new $m^{*}$: counters summed, srcs and links unioned, mat max, hist holds the originals. Each unpinned $x \in X$ gets ms = superseded and sup = $m^{*}$; pinned members stay active. Links and mind edges are contracted by $\pi$ (§5.3). | [beta] T9 |
+| `coalesce(X)` | $X \subseteq$ one cluster, $\lvert X \rvert \ge$ `merge_min`, pairwise $\cos \ge$ `merge_similarity`, all soft and active | a new $m^{*}$: counters summed, srcs and links unioned, mat max, $s_0(m^{*}) = \max_{x \in X} s_x(t)$ and $t_0 = t$ (§F is otherwise silent on strength: the maximum, so consolidation never weakens the strongest member), hist holds the originals. Each unpinned $x \in X$ gets ms = superseded and sup = $m^{*}$; pinned members stay active. Links and mind edges are contracted by $\pi$ (§5.3). The operation checks its own precondition and refuses (writes nothing) when it fails: count, status, softness and one cluster always; the pairwise similarity wherever the vectors are at hand (dreaming and the librarian hold the engine; an owner's approval in another process re-checks the rest). | [beta] T9 |
 | `fragment(m)` | $\operatorname{split}(m)$ (§5.2), not pinned, active, soft | parts $q_1..q_r$ and an index $\iota$ with $q_a \xrightarrow{\text{part\_of}} \iota$; $m$ gets ms = superseded, sup = $\iota$; incoming links are re-pointed to $\iota$ | [beta] 7b |
-| `archive(m)` (= `forget`) | $m$ active, not pinned | ms = archived. The row and its history are kept. | [beta] T8, T9 |
+| `archive(m)` (= `forget`) | $m$ active. Pinned: only the owner's explicit forget ($\mathrm{src}$ = owner); a voice's or a task's forget of a pinned $m$ is refused. Upkeep (dreaming's archive pass) never archives a pinned or hard $m$ | ms = archived, journaled as the owner's action when the owner forgot it. The row and its history are kept. | [beta] T8, T9 |
 | `pin(m)` | $m$ exists | pinned = true, $h = \infty$, $s_0 = s_m(t)$ (frozen at its current value) | [beta] T8 |
 
 **Attention:**
@@ -891,7 +891,7 @@ $$
 
 The result's `history` keeps the originals' texts. Each original is set to `superseded` with `supersedes` pointing to $m^{*}$, **in one transaction**, so a half-done coalesce rolls back (`test_half_done_coalesce_rolls_back`). Pinned memories are never archived. They may be merged *into*, and they stay.
 
-The consolidated strength is **not yet set**. **Proposal:** a noisy-OR of the decayed strengths, $s^{*} = 1 - \prod_{m\in M}(1 - s_m(t))$, so that consolidation never weakens what it combines.
+The consolidated strength in the beta is the **maximum** of the decayed strengths, $s^{*} = \max_{m\in M} s_m(t)$ (§F.2 `coalesce`), so consolidation never weakens the strongest member. **Proposal (later):** a noisy-OR, $s^{*} = 1 - \prod_{m\in M}(1 - s_m(t))$, which also rewards agreement.
 
 ### 5.2 Fragment [beta: plan 29 Task 7b additions, moved from 4b on Dec 14]
 

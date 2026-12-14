@@ -1,0 +1,1229 @@
+"""The formal model's invariants (design 33 §F.3) as property tests (its test table, §F.4), run against the real code:
+knowledge/grammar.py, memory.py, mind.py, recall.py, library.py, the vector engine, lucy/settings.py and plan 20's chains.
+
+- One Hypothesis RuleBasedStateMachine (`TestKnowledgeMachine`): one rule per §F.2 operation built here, arguments from
+  small alphabets (a handful of texts, nodes and sources), a fake clock (`decay` advances it) and the FakeEmbedder. Every
+  state invariant is an @invariant checked after every step; the operation-level ones (I5, I12, I15, I17, and the
+  refusal convention: a refused operation changes nothing) are checked inside the operation itself (World below).
+- `test_inv_<n>_...`: one focused test per invariant, named as §F.4 lists them, generating what its row says.
+- Each example runs in its own scratch folder under the test's scratch HOME (state.sqlite3, mind.sqlite3,
+  knowledge.sqlite3); config overrides are per example. Nothing is written to the repo (Hypothesis' database is off).
+- Bounded for the default run: settings below, derandomized (profile `lucytop-inv`); LUCYTOP_INV_PROFILE=
+  lucytop-inv-explore runs random, longer searches by hand.
+- I21 (self-modification, stage 4b) is not here. `note` and the turn's context are plan 29 Task 11's monologue.py.
+
+Where the code and §F differ in meaning, the test says so (xfail strict, `code≠§F: ...`); see
+.superpowers/sdd/29_Plan_Stage4a_Knowledge_Baseline/invariants-report.md in the design repo."""
+import contextlib
+import json
+import math
+import os
+import shutil
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+import pytest
+from hypothesis import HealthCheck, event, given, settings, strategies as st
+from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
+
+import lucytop.core.config as lucy_config
+import lucytop.knowledge.grammar as lucy_grammar
+import lucytop.knowledge.library as lucy_library
+import lucytop.knowledge.memory as lucy_memory
+import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.monologue as lucy_monologue
+import lucytop.knowledge.recall as lucy_recall
+import lucytop.plane.store as lucy_store
+from lucytop.knowledge.engine import NumpyEngine
+from tests.knowledge.conftest import FakeEmbedder
+
+settings.register_profile("lucytop-inv", derandomize=True, database=None, deadline=None, print_blob=False,
+                          suppress_health_check=[HealthCheck.too_slow, HealthCheck.function_scoped_fixture,
+                                                 HealthCheck.filter_too_much, HealthCheck.data_too_large])
+settings.register_profile("lucytop-inv-explore", settings.get_profile("lucytop-inv"), derandomize=False, max_examples=300,
+                          stateful_step_count=60)
+PROFILE = settings.get_profile(os.environ.get("LUCYTOP_INV_PROFILE", "lucytop-inv"))
+EXPLORE = PROFILE.max_examples > 100
+
+
+def bounded(n, steps=None):
+    """This file's settings: n examples (the explore profile keeps its own, larger, numbers)."""
+    if EXPLORE:
+        return PROFILE
+    return settings(PROFILE, max_examples=n, **({"stateful_step_count": steps} if steps else {}))
+
+
+T0 = 1_800_000_000.0
+HOUR, DAY = 3600.0, 86400.0
+SECRET = "ghp_" + "a"*36
+TEXTS = ("nginx restarts after the config reload fails on port 443",
+         "nginx restarts after the config reload fails on port 8443",
+         "nginx restarts after the config reload fails on port 443 every morning",
+         "postgres listens on port 5432 for the shop app",
+         "the backup job runs nightly at two and writes to the archive disk",
+         f"the token {SECRET} was pasted into the shell",
+         "password=hunter2 sits in the env file of the shop app")
+ROLES = ("", "{in: docker}", f"{{because: the token {SECRET} leaked}}", "{for: the shop app, in: launchd}")
+SOURCES = ("owner", "lucy", "luke", "task:memory_propose", f"journal:{SECRET}")
+TRUSTED = lucy_grammar.ACTORS                                   # A
+VOICES = lucy_mind.VOICES                                       # V
+PROVENANCE = TRUSTED + VOICES + ("model", "task")               # P
+NODES = ("service:com.example.db", "process:42", "port:tcp:5432", "service:com.example.web", f"idea:{SECRET}",
+         "episode:7", "concept:latency")
+ROWS = (("System · com.example.db", "PID 42"), ("System · com.example.web", "PID 43"), ("System · com.example.db", "PID 44"),
+        (f"System · svc.{SECRET}", "PID 45"), ("System · com.example.idle", "inactive"))
+QUERIES = ("nginx config reload", "postgres port", "backup disk", f"token {SECRET}", "printer toner")
+DOCS = (("man:nginx", "nginx reloads its config on SIGHUP and restarts workers"),
+        ("man:pg", "postgres listens on port 5432 unless configured otherwise"),
+        ("note:secret", f"deploy token {SECRET} lives in the keychain"),
+        ("man:backup", "the backup tool writes snapshots to the archive disk nightly"))
+MATURITY = lucy_memory.MATURITY
+
+
+def source_of(created_by):
+    return lucy_grammar._source(created_by or "")
+
+
+# The world: the real modules over one scratch folder ------------------------------------------------------------------
+
+class World:
+    """The formal state M over the real stores: the clock t, memories/links/clusters (state.sqlite3), the mind graph,
+    activation and hypotheses (mind.sqlite3), the library (knowledge.sqlite3) and the vector engine. Each method is one
+    §F.2 operation; it checks the operation's own postconditions (and that a refusal changes nothing)."""
+
+    def __init__(self, **overrides):
+        self.stack = contextlib.ExitStack()
+        self.root = Path(tempfile.mkdtemp(prefix="inv-", dir=os.environ["HOME"]))
+        os.chmod(self.root, 0o700)
+        state = self.root/"state.sqlite3"
+        self.values = {k.replace("__", "."): v for k, v in overrides.items()}
+        real = lucy_config.get
+        self.stack.enter_context(mock.patch.object(lucy_config, "get",
+                                                   lambda k, *a: self.values[k] if k in self.values else real(k, *a)))
+        self.stack.enter_context(mock.patch.object(lucy_store, "path", lambda: state))
+        self.t = T0
+        self.db = lucy_store.open_db(state)
+        self.emb = FakeEmbedder()
+        self.engine = NumpyEngine(self.emb.model, self.emb.dim)
+        self.mind = lucy_mind.Mind(db=lucy_mind.connect(self.root/"mind.sqlite3"), state=self.db, clock=lambda: self.t,
+                                   similar=self.similar)
+        self.kdb = lucy_library.connect(self.root/"knowledge.sqlite3")
+        self.items, self.journal_seen, self.synced, self.touched = 0, 0, False, set()
+
+    def close(self):
+        for db in (self.mind.db, self.db, self.kdb):
+            with contextlib.suppress(Exception):
+                db.close()
+        self.stack.close()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def similar(self, text, k):
+        return self.engine.search(self.emb.embed([text])[0], k) if self.engine.size else []
+
+    # -- reading the state ---------------------------------------------------------------------------------------------
+    def memories(self):
+        return {r["id"]: lucy_memory._row(r) for r in self.db.execute("SELECT * FROM memories")}
+
+    def ids(self, status=None):
+        sql, args = "SELECT id FROM memories", ()
+        if status:
+            sql, args = sql+" WHERE status=?", (status,)
+        return [r[0] for r in self.db.execute(sql+" ORDER BY created, rowid", args)]
+
+    def links(self):
+        return [dict(r) for r in self.db.execute("SELECT * FROM memory_links")]
+
+    def edges(self):
+        cur = self.mind.db.execute("SELECT rowid AS n, * FROM edges")
+        names = [d[0] for d in cur.description]
+        return [dict(zip(names, r)) for r in cur.fetchall()]
+
+    def statements(self):
+        """S's truth-bearing roles: (rowid) -> (status, confidence, created_by, source)."""
+        return {r[0]: r[1:] for r in self.mind.db.execute("SELECT rowid, status, confidence, created_by, source FROM edges")}
+
+    def snapshot(self):
+        """Every row of every store (the activation table and last_access aside are part of it too)."""
+        out = {}
+        for name, db in (("state", self.db), ("mind", self.mind.db), ("library", self.kdb)):
+            for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
+                                       "AND name NOT LIKE 'fts_%'").fetchall():
+                out[f"{name}.{table}"] = sorted(repr(tuple(r)) for r in db.execute(f"SELECT * FROM {table}").fetchall())
+        return out
+
+    def memory_rows(self):
+        return {"memories": sorted(repr(tuple(r)) for r in self.db.execute("SELECT * FROM memories").fetchall()),
+                "links": sorted(repr(tuple(r)) for r in self.db.execute("SELECT src, dst, kind, weight, roles FROM memory_links").fetchall())}
+
+    def res(self, mid):
+        """Resolution: follow supersedes to its end (None when an id is missing or the chain loops)."""
+        seen = set()
+        while mid is not None and mid not in seen:
+            seen.add(mid)
+            row = self.db.execute("SELECT status, supersedes FROM memories WHERE id=?", (mid,)).fetchone()
+            if row is None:
+                return None
+            if row[1] is None:
+                return mid
+            mid = row[1]
+        return None
+
+    def node_ids(self):
+        return [r[0] for r in self.mind.db.execute("SELECT id FROM nodes ORDER BY id")]
+
+    # -- memories ------------------------------------------------------------------------------------------------------
+    def remember(self, text, pinned=False, source="owner"):
+        self.synced = False
+        return lucy_memory.remember(text, "episode", pinned, source, db=self.db, now=self.t)
+
+    def candidate(self, text, hard=False, voice=None):
+        self.items += 1
+        vec = self.emb.embed([text])[0]
+        id = f"j:{self.items}"
+        self.engine.add([id], vec[None, :], [{"kind": "journal", "at": self.t, "hard": hard}])
+        before = self.memory_rows() if hard else None
+        got = lucy_memory.candidate({"id": id, "kind": "journal", "text": text, "vec": vec, "hard": hard, "at": self.t,
+                                     "ref": f"journal:{id}", "voice": voice}, db=self.db, engine=self.engine, now=self.t)
+        if hard:   # a hard item is never a candidate: refused, nothing written
+            assert got is None and self.memory_rows() == before
+        self.synced = self.synced and got != "reinforced"
+        event(f"candidate {got}")
+        return got
+
+    def reinforce(self, mid, source="journal:9"):
+        lucy_memory.reinforce(self.db, mid, source, self.t)
+
+    def forget(self, mid, source="owner"):
+        """The owner's forget archives even a pinned memory; a voice's or a task's forget of a pinned one is refused."""
+        before, pinned = self.memory_rows(), self.memories()[mid]["pinned"]
+        try:
+            got = lucy_memory.forget(mid, db=self.db, source=source)
+        except ValueError:
+            assert pinned and source != "owner" and self.memory_rows() == before   # refused: nothing written
+            return False
+        self.synced = False
+        return got
+
+    def pin(self, mid):
+        """I9: pinning freezes the strength at its decayed value now; it never un-decays."""
+        r = self.memories()[mid]
+        was = lucy_memory.strength(r, self.t)
+        got = lucy_memory.pin(mid, db=self.db, now=self.t)
+        assert lucy_memory.strength(self.memories()[mid], self.t+1000*DAY) == (was if got else lucy_memory.strength(r, self.t))
+        return got
+
+    def link(self, a, b, kind, roles=""):
+        before = self.memory_rows()
+        try:
+            lucy_memory.link(a, b, kind, 1.0, roles, db=self.db, now=self.t)
+        except ValueError:
+            assert self.memory_rows() == before   # refused: nothing half-written
+            return False
+        return True
+
+    def experience(self, mid, uses, successes, failures, maturity):
+        """Test-only state: counters and maturity as experience would leave them (the code has no success path yet);
+        maturity only ever rises."""
+        row = self.db.execute("SELECT maturity FROM memories WHERE id=?", (mid,)).fetchone()
+        mat = max(MATURITY.index(row[0]) if row[0] in MATURITY else 0, MATURITY.index(maturity))
+        with self.db:
+            self.db.execute("UPDATE memories SET uses=uses+?, successes=successes+?, failures=failures+?, maturity=? "
+                            "WHERE id=?", (uses, successes, failures, MATURITY[mat], mid))
+
+    def make_hard(self, mid):
+        """Test-only state: a hard memory (memory.py only writes soft ones; hard items are the baseline's)."""
+        with self.db:
+            self.db.execute("UPDATE memories SET hard=1 WHERE id=?", (mid,))
+
+    def coalesce(self, ids, text):
+        before, rows = self.memory_rows(), self.memories()
+        why = lucy_memory.unmergeable(self.db, ids, self.engine)
+        try:
+            new = lucy_memory.coalesce(self.db, ids, text, now=self.t, engine=self.engine)
+        except ValueError:
+            assert why and self.memory_rows() == before   # refused only when the precondition fails; nothing written
+            event("coalesce refused")
+            return None
+        event("coalesce done")
+        self.synced = False
+        got, members = self.memories()[new], [rows[i] for i in dict.fromkeys(ids)]
+        # I15: counters conserved, maturity the maximum
+        for key in ("uses", "successes", "failures"):
+            assert got[key] == sum(int(m[key] or 0) for m in members), key
+        assert got["maturity"] == max((m["maturity"] for m in members), key=MATURITY.index)
+        assert why is None and got["strength"] == max(lucy_memory.strength(m, self.t) for m in members)
+        for m in members:   # pinned members stay active; the others are superseded by the new memory
+            now = self.memories()[m["id"]]
+            assert (now["status"], now["supersedes"]) == (("active", None) if m["pinned"] else ("superseded", new))
+        return new
+
+    def cluster(self, pick):
+        """The active members of one synced cluster (indexed first), for a coalesce whose precondition can hold."""
+        self.index()
+        groups = sorted(lucy_memory.clusters(self.db).items())
+        live = set(self.ids("active"))
+        return [m for m in groups[pick % len(groups)][1]["members"] if m in live] if groups else []
+
+    def fragment(self, mid, parts, index):
+        before = self.memory_rows()
+        try:
+            top = lucy_memory.fragment(self.db, mid, [{"text": p} for p in parts], index, now=self.t)
+        except ValueError:
+            assert self.memory_rows() == before   # refused: nothing half-written
+            event("fragment refused")
+            return None
+        event("fragment done")
+        self.synced = False
+        row = self.memories()[mid]
+        assert (row["status"], row["supersedes"]) == ("superseded", top)
+        return top
+
+    def index(self):
+        lucy_memory.index(self.db, self.engine, self.emb, now=self.t)
+        self.synced = True
+
+    def recluster(self):
+        self.index()
+        lucy_memory.recluster(self.db, self.engine)
+        self.synced = True
+
+    def upkeep(self):
+        """Dreaming's archive pass and the hypothesis cap: pinned and hard memories are never archived by it (I9)."""
+        keep = [r[0] for r in self.db.execute("SELECT id FROM memories WHERE status='active' AND (pinned=1 OR hard=1)")]
+        if lucy_memory.archive_decayed(self.db, now=self.t):
+            self.synced = False
+        with self.mind.db:
+            self.mind.cap_hypotheses(self.t)
+        assert all(self.memories()[k]["status"] == "active" for k in keep)
+
+    def decay(self, dt):
+        assert dt >= 0
+        self.t += dt
+
+    # -- the mind ------------------------------------------------------------------------------------------------------
+    def perceive(self, rows, late=0.0):
+        """A collector reading of system_jobs (late: read that long before the clock, i.e. out of order)."""
+        self.mind.perceive("system_jobs", list(rows), self.t-late)
+
+    def ingest_journal(self):
+        rows = self.db.execute("SELECT id FROM journal WHERE id>? ORDER BY id LIMIT 6", (self.journal_seen,)).fetchall()
+        for (jid,) in rows:
+            self.mind.ingest({"topic": "journal.finding", "payload": {"id": jid}, "at": self.t})
+            self.journal_seen = jid
+
+    def action(self, text):
+        self.mind.ingest({"topic": "action.done", "payload": {"text": text}, "at": self.t})
+
+    def hypothesise(self, voice, a, b, conf, kind="suspects"):
+        with self.mind.db:
+            return self.mind.edge(a, b, kind, "mind", self.t, confidence=conf, created_by=voice, status="hypothesis")
+
+    def assert_fact(self, source, a, b, status="fact", not_=False):
+        """A fact (or a confirmed statement) written by source: refused unless source is trusted (I3, I4)."""
+        before = self.statements()
+        try:
+            with self.mind.db:
+                self.mind.edge(a, b, "has", "test", self.t, created_by=source, status=status, not_=not_)
+        except ValueError:
+            assert self.statements() == before   # refused: nothing half-written
+            return False
+        return True
+
+    def pin_hypothesis(self, pick):
+        rows = self.mind.db.execute("SELECT src, dst, kind FROM edges WHERE status='hypothesis' AND valid_to IS NULL "
+                                    "ORDER BY rowid").fetchall()
+        if rows:
+            self.mind.pin(*rows[pick % len(rows)])
+
+    def inject(self, voice, nodes, gain):
+        self.mind.inject(voice, nodes, gain, now=self.t)
+
+    def tick(self):
+        """One tick; I12: at most |seeds|·(n + n²) activation updates (n = mind.neighbours), within mind.hops hops."""
+        seeds = {v: len(self.mind.inputs[v]) for v in VOICES}
+        n, hops = int(lucy_config.get("mind.neighbours")), int(lucy_config.get("mind.hops"))
+        count, real = {v: 0 for v in VOICES}, self.mind._raise
+
+        def counted(voice, *a, **k):
+            count[voice] += 1
+            return real(voice, *a, **k)
+        calls = []
+        real_near = self.mind.neighbours
+
+        def near(node, now=None):
+            calls.append(node)
+            return real_near(node, now)
+        with mock.patch.object(self.mind, "_raise", counted), mock.patch.object(self.mind, "neighbours", near):
+            self.mind.tick(self.t)
+        assert hops <= 2
+        for v in VOICES:
+            assert count[v] <= seeds[v]*(n+n*n), (v, count[v], seeds[v])
+        assert len(calls) <= sum(seeds.values())*(1+n)
+        return count
+
+    def note(self, voice, text, task=None, statements=()):
+        """A voice's note (plan 29 Task 11), ingested by the mind. I5: it adds the voice's hypotheses but changes no
+        earlier statement's status, confidence or source (the cap may retire a hypothesis: I13)."""
+        before = self.statements()
+        lucy_monologue.note(voice, text, task, statements=statements, db=self.db, now=self.t)
+        self.ingest_journal()
+        after = self.statements()
+        event(f"note added statements: {len(after) > len(before)}")
+        for n, (status, conf, by, source) in before.items():
+            got = after[n]
+            assert got[1:] == (conf, by, source) and (got[0] == status or (status == "hypothesis" and got[0] == "retired")), (n, got)
+
+    def context(self, voice, prompt=None):
+        """A turn's working memory (plan 29 Task 11, the labelled working-memory lines): reads only, within
+        mind.context_bytes, masked; the thoughts view reads only too."""
+        before = self.snapshot()
+        out = lucy_monologue.build(voice, prompt, state=self.db, mind_db=self.mind.db, now=self.t)
+        lucy_monologue.thoughts(state=self.db, mind_db=self.mind.db, now=self.t)
+        assert self.snapshot() == before
+        assert len(out.encode()) <= int(lucy_config.get("mind.context_bytes"))
+        assert not any(lucy_store.mask_text(line)[1] for line in out.split("\n"))
+        return out
+
+    def share(self, sender, nodes, reason):
+        """I5: sharing moves attention, not truth: no statement's status, confidence or source changes."""
+        to = VOICES[1-VOICES.index(sender)]
+        before = self.statements()
+        self.mind.share(sender, to, nodes, reason)
+        topic, payload = self.db.execute("SELECT topic, payload FROM events WHERE topic='mind.share' ORDER BY id DESC "
+                                         "LIMIT 1").fetchone()
+        got = self.mind.ingest({"topic": topic, "payload": json.loads(payload), "at": self.t})
+        assert self.statements() == before
+        return got
+
+    # -- the library -----------------------------------------------------------------------------------------------------
+    def library(self):
+        for id, text in DOCS:
+            doc = {"id": id, "ref": id, "kind": id.split(":")[0], "source": "test", "title": id, "at": self.t}
+            missing = lucy_library.upsert_doc(self.kdb, doc, [text], model=self.emb.model)
+            if missing:
+                lucy_library.put_vecs(self.kdb, self.emb.model, missing,
+                                      self.emb.embed(list(lucy_library.texts(self.kdb, missing).values())))
+        rows = self.kdb.execute("SELECT c.id, c.hash, c.kind, c.at, c.archived, c.hard, v.vec FROM chunks c JOIN vecs v "
+                                "ON v.hash=c.hash AND v.model=?", (self.emb.model,)).fetchall()
+        self.engine.add([lucy_recall.engine_id(r[0], r[1]) for r in rows],
+                        np.array([np.frombuffer(r[6], dtype=np.float32) for r in rows]),
+                        [{"kind": r[2], "at": r[3], "archived": r[4], "hard": r[5]} for r in rows])
+
+    def recall(self, query, agent=None):
+        """I17: recall is a query (the stores are unchanged); touch then writes only last_access and activation."""
+        before, touched = self.snapshot(), set()
+        hits = lucy_recall.search(self.kdb, query, self.emb, self.engine, expand=1, now=self.t, touched=touched)
+        assert self.snapshot() == before
+        self.touched |= touched
+        if agent:
+            self.touch(hits, agent)
+        return hits
+
+    def touch(self, hits, agent):
+        chunks = lambda: sorted(tuple(r[:9])+tuple(r[10:]) for r in self.kdb.execute("SELECT * FROM chunks").fetchall())
+        before, rows = self.snapshot(), chunks()
+        lucy_library.touch(self.kdb, sorted(self.touched), self.t)
+        self.mind.on_recall(agent, hits)
+        after = self.snapshot()
+        changed = {k for k in before if before[k] != after[k]}
+        assert changed <= {"library.chunks", "mind.activation"}, changed
+        assert chunks() == rows   # in chunks only last_access (column 9) moved
+        self.touched = set()
+
+
+# The invariants (design 33 §F.3) as checks over a world -----------------------------------------------------------------
+
+def check_1(w):
+    """I1: every stored statement and memory has narrative text."""
+    for r in w.memories().values():
+        assert r["text"] and r["text"].strip(), r["id"]
+    for e in w.edges():
+        assert e["text"] and e["text"].strip(), e
+    for l in w.links():
+        assert l["roles"] and l["roles"].strip(), l
+
+
+def check_3(w):
+    """I3: a fact comes from a trusted source (collector, index, owner)."""
+    for e in w.edges():
+        if e["status"] == "fact":
+            assert source_of(e["created_by"]) in TRUSTED, e
+        st = lucy_grammar.parse(e["roles"] or "")
+        if st.status == "fact":
+            assert source_of(st.from_) in TRUSTED, e
+
+
+def check_4(w):
+    """I4: a confirmed statement's source is trusted (a voice, the model or a task never confirms)."""
+    for e in w.edges():
+        if e["status"] == "confirmed":
+            assert source_of(e["created_by"]) in TRUSTED, e
+
+
+def check_6(w):
+    """I6: every link end, every memory node of the mind and every resolution resolves to a kept memory: active, or
+    archived (kept)."""
+    rows = w.memories()
+
+    def ok(mid):
+        end = w.res(mid)
+        return end is not None and rows[end]["status"] in ("active", "archived")
+    for l in w.links():
+        assert ok(l["src"]) and ok(l["dst"]), l
+    for node in w.node_ids():
+        if node.startswith("memory:"):
+            assert ok(node[len("memory:"):]), node
+
+
+def check_7(w):
+    """I7: supersedes is a forest, and set exactly on superseded memories."""
+    rows = w.memories()
+    for mid, r in rows.items():
+        assert (r["supersedes"] is not None) == (r["status"] == "superseded"), r
+        if r["supersedes"] is not None:
+            assert r["supersedes"] in rows, r
+        assert w.res(mid) is not None, f"supersedes loops at {mid}"
+
+
+class History:
+    """What earlier steps saw, for the invariants over time (I8, I16)."""
+
+    def __init__(self):
+        self.memories, self.edges, self.links, self.maturity = set(), set(), set(), {}
+
+
+def check_8(w, h):
+    """I8: nothing is deleted: memory ids and statement ids only grow; a link is kept, or moved by coalesce/fragment
+    to the resolution of its ends (contraction, §5.3), or dropped only as a self-loop."""
+    mems, edges = set(w.ids()), {e["n"] for e in w.edges()}
+    assert h.memories <= mems, h.memories-mems
+    assert h.edges <= edges, h.edges-edges
+    now = {(l["src"], l["dst"], l["kind"]) for l in w.links()}
+    for src, dst, kind in h.links:
+        a, b = w.res(src), w.res(dst)
+        assert (src, dst, kind) in now or (a, b, kind) in now or a == b, (src, dst, kind)
+    h.memories, h.edges, h.links = mems, edges, now
+
+
+def check_9(w):
+    """I9: hard and pinned memories don't decay."""
+    for r in w.memories().values():
+        if r["pinned"] or r["hard"]:
+            assert lucy_memory.strength(r, w.t) == lucy_memory.strength(r, w.t+1000*DAY) == float(r["strength"]), r["id"]
+
+
+def check_10(w):
+    """I10: with no write, strength, activation and soft edge weights never rise as time passes."""
+    later = (w.t, w.t+HOUR, w.t+DAY, w.t+90*DAY)
+    for r in w.memories().values():
+        s = [lucy_memory.strength(r, t) for t in later]
+        assert all(a >= b for a, b in zip(s, s[1:])), (r["id"], s)
+    for a, t in w.mind.db.execute("SELECT a, t FROM activation"):
+        s = [lucy_mind.decayed(a, t, x) for x in later]
+        assert all(p >= q for p, q in zip(s, s[1:])), s
+    for weight, seen in w.mind.db.execute("SELECT weight, seen FROM edges"):
+        s = [lucy_mind.edge_decay(weight, seen, x) for x in later]
+        assert all(p >= q for p, q in zip(s, s[1:])), s
+
+
+def unit(x):
+    return x is None or (math.isfinite(float(x)) and 0.0 <= float(x) <= 1.0)
+
+
+def check_11(w):
+    """I11: strength, activation, weight and confidence stay in [0, 1]."""
+    for r in w.memories().values():
+        assert unit(r["strength"]) and unit(lucy_memory.strength(r, w.t)), (r["id"], r["strength"])
+    for a, t in w.mind.db.execute("SELECT a, t FROM activation"):
+        assert unit(a) and unit(lucy_mind.decayed(a, t, w.t)), a
+    for weight, conf in w.mind.db.execute("SELECT weight, confidence FROM edges"):
+        assert unit(weight) and unit(conf), (weight, conf)
+
+
+def check_13(w):
+    """I13: the hypothesis caps hold (the exempt, pinned ones aside), every open hypothesis is at least min_conf, and a
+    voice's working set and rendered context stay within their sizes."""
+    most, per = int(lucy_config.get("thought.hypotheses.max")), int(lucy_config.get("thought.hypotheses.max_per_voice"))
+    least = float(lucy_config.get("thought.hypotheses.min_conf"))
+    rows = w.mind.db.execute("SELECT created_by, confidence, pinned FROM edges WHERE status='hypothesis' "
+                             "AND valid_to IS NULL").fetchall()
+    free = [r for r in rows if not r[2]]
+    assert len(free) <= most, (len(free), most)
+    for v in VOICES:
+        assert sum(1 for r in free if r[0] == v) <= per, v
+    assert all(float(r[1]) >= least for r in rows)
+    for v in VOICES:
+        assert len(w.mind.working_set(v, now=w.t)) <= int(lucy_config.get("mind.working_set"))
+        for budget in (0, 40, 400):
+            assert len(w.mind.render(v, budget, now=w.t).encode()) <= budget
+
+
+def check_14(w):
+    """I14: valid_from <= valid_to; a contradicted statement is closed; a declared-functional relation has at most one
+    open fact per subject (and place)."""
+    functional = set(lucy_config.get("thought.functional") or [])
+    open_facts = {}
+    for e in w.edges():
+        if e["valid_to"] is not None:
+            assert e["valid_from"] <= e["valid_to"], e
+        if e["status"] == "contradicted":
+            assert e["valid_to"] is not None, e
+        rel = e["rel"] or e["kind"]
+        if e["status"] == "fact" and e["valid_to"] is None and rel in functional:
+            st = lucy_grammar.parse(e["roles"] or "")
+            open_facts.setdefault((e["src"], rel, st.in_), set()).add(e["dst"])
+    for key, objs in open_facts.items():
+        assert len(objs) <= 1, (key, objs)
+
+
+def check_16(w, h):
+    """I16: a memory's maturity never decreases."""
+    for mid, r in w.memories().items():
+        level = MATURITY.index(r["maturity"])
+        assert level >= h.maturity.get(mid, 0), (mid, r["maturity"])
+        h.maturity[mid] = level
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, bytes):
+        return
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _strings(v)
+
+
+def check_18(w):
+    """I18: no stored string matches a secret rule."""
+    for name, db in (("state", w.db), ("mind", w.mind.db), ("library", w.kdb)):
+        for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
+                                   "AND name NOT LIKE 'fts_%'").fetchall():
+            for row in db.execute(f"SELECT * FROM {table}").fetchall():
+                for text in _strings(tuple(row)):
+                    for line in text.split("\n"):
+                        assert not lucy_store.mask_text(line)[1], (name, table, line[:120])
+
+
+def check_19(w):
+    """I19 (once the librarian's pass synced the clusters): the cluster member sets partition the active soft
+    memories, and every centroid is a unit vector."""
+    if not w.synced:
+        return
+    groups = lucy_memory.clusters(w.db)
+    seen = []
+    for c in groups.values():
+        seen += c["members"]
+        assert abs(float(np.linalg.norm(c["centroid"]))-1.0) < 1e-4
+    soft = {r[0] for r in w.db.execute("SELECT id FROM memories WHERE status='active' AND COALESCE(hard,0)=0")}
+    assert len(seen) == len(set(seen)), "a memory in two clusters"
+    assert set(seen) == soft, (set(seen) ^ soft)
+
+
+# Operations as data: the focused tests run sequences of these ------------------------------------------------------------
+
+pick = st.integers(min_value=0, max_value=63)
+text_i = st.integers(min_value=0, max_value=len(TEXTS)-1)
+small_dt = st.sampled_from((0.0, 60.0, HOUR, DAY, 30*DAY, 200*DAY))
+voice = st.sampled_from(VOICES)
+node = st.sampled_from(NODES)
+conf = st.sampled_from((0.05, 0.19, 0.2, 0.5, 0.9, 1.0))
+
+OPS = {
+    "remember": st.tuples(st.just("remember"), st.one_of(st.integers(0, 2), text_i), st.booleans(), st.sampled_from(SOURCES)),
+    "candidate": st.tuples(st.just("candidate"), text_i, st.booleans()),
+    "reinforce": st.tuples(st.just("reinforce"), pick),
+    "forget": st.tuples(st.just("forget"), pick, st.sampled_from(("owner", "lucy", "task:memory_coalesce"))),
+    "pin": st.tuples(st.just("pin"), pick),
+    "link": st.tuples(st.just("link"), pick, pick, st.sampled_from(lucy_memory.LINKS), st.sampled_from(ROLES)),
+    "experience": st.tuples(st.just("experience"), pick, st.integers(0, 5), st.integers(0, 3), st.integers(0, 2),
+                            st.sampled_from(MATURITY)),
+    "hard": st.tuples(st.just("hard"), pick),
+    "coalesce": st.tuples(st.just("coalesce"), st.lists(pick, min_size=2, max_size=4), text_i, st.booleans()),
+    "fragment": st.tuples(st.just("fragment"), pick, st.lists(text_i, min_size=2, max_size=3), text_i),
+    "index": st.tuples(st.just("index")),
+    "recluster": st.tuples(st.just("recluster")),
+    "upkeep": st.tuples(st.just("upkeep")),
+    "decay": st.tuples(st.just("decay"), small_dt),
+    "perceive": st.tuples(st.just("perceive"), st.lists(st.sampled_from(ROWS), max_size=4),
+                          st.sampled_from((0.0, 0.0, HOUR, 2*DAY))),
+    "journal": st.tuples(st.just("journal")),
+    "action": st.tuples(st.just("action"), st.sampled_from(("pid 42 restarted on port 5432", "service com.example.db",
+                                                            f"saw {SECRET} near /usr/local/bin/postgres", "mind.eta"))),
+    "hypothesise": st.tuples(st.just("hypothesise"), st.sampled_from(VOICES+("model", "task")), node, node, conf),
+    "fact": st.tuples(st.just("fact"), st.sampled_from(PROVENANCE), node, node, st.sampled_from(("fact", "confirmed")),
+                      st.booleans()),
+    "pin_hypothesis": st.tuples(st.just("pin_hypothesis"), pick),
+    "inject": st.tuples(st.just("inject"), voice, st.lists(node, max_size=4), st.sampled_from((0.0, 0.3, 1.0))),
+    "tick": st.tuples(st.just("tick")),
+    "share": st.tuples(st.just("share"), voice, st.lists(node, max_size=4), st.sampled_from(("why", f"saw {SECRET}"))),
+    "note": st.tuples(st.just("note"), voice, st.sampled_from(("the proxy keeps failing", f"saw {SECRET} in the log", "done")),
+                      st.sampled_from((None, "fix nginx")),
+                      st.lists(st.sampled_from(("nginx runs worker {conf: 0.7}", "service:com.example.db listens_on port:tcp:5432",
+                                                "the proxy has a leak {not: true, conf: 0.4}", "plain words only",
+                                                f"idea:{SECRET} about process:42")), max_size=3)),
+    "context": st.tuples(st.just("context"), voice, st.sampled_from((None, "why does nginx restart", f"token {SECRET}"))),
+    "recall": st.tuples(st.just("recall"), st.sampled_from(QUERIES), st.sampled_from((None,)+VOICES)),
+}
+
+
+def ops(*names, min_size=1, max_size=14):
+    return st.lists(st.one_of(*[OPS[n] for n in names]), min_size=min_size, max_size=max_size)
+
+
+def at(seq, i):
+    return seq[i % len(seq)] if seq else None
+
+
+def apply(w, op):
+    """Run one generated operation on the world (ids are picked modulo the memories there are)."""
+    name, *a = op
+    every = w.ids()
+    active = w.ids("active")
+    if name == "remember":
+        return w.remember(TEXTS[a[0]], a[1], a[2])
+    if name == "candidate":
+        return w.candidate(TEXTS[a[0]], a[1])
+    if name == "reinforce" and active:
+        return w.reinforce(at(active, a[0]))
+    if name == "forget" and every:
+        return w.forget(at(every, a[0]), a[1])
+    if name == "pin" and every:
+        return w.pin(at(every, a[0]))
+    if name == "link" and every:
+        return w.link(at(every, a[0]), at(every, a[1]), a[2], a[3])
+    if name == "experience" and every:
+        return w.experience(at(every, a[0]), *a[1:])
+    if name == "hard" and active:
+        return w.make_hard(at(active, a[0]))
+    if name == "coalesce" and every:   # a[2]: a whole cluster (the precondition may hold), else any ids
+        ids = w.cluster(a[0][0]) if a[2] else [at(every, i) for i in a[0]]
+        return w.coalesce(ids, TEXTS[a[1]]) if ids else None
+    if name == "fragment" and every:
+        return w.fragment(at(every, a[0]), [TEXTS[i] for i in a[1]], TEXTS[a[2]])
+    if name in ("index", "recluster", "upkeep", "tick"):
+        return getattr(w, name)()
+    if name == "decay":
+        return w.decay(a[0])
+    if name == "perceive":
+        return w.perceive(a[0], a[1])
+    if name == "journal":
+        return w.ingest_journal()
+    if name == "action":
+        return w.action(a[0])
+    if name == "hypothesise":
+        return w.hypothesise(*a)
+    if name == "fact":
+        return w.assert_fact(*a)
+    if name == "pin_hypothesis":
+        return w.pin_hypothesis(a[0])
+    if name == "inject":
+        return w.inject(*a)
+    if name == "share":
+        return w.share(*a)
+    if name == "note":
+        return w.note(*a)
+    if name == "context":
+        return w.context(*a)
+    if name == "recall":
+        return w.recall(a[0], a[1])
+    return None
+
+
+def run(w, seq, *checks, history=None):
+    """Apply each operation, checking the invariants after every one (and once before any)."""
+    h = history or History()
+    for check in checks:
+        check(w, h) if check in (check_8, check_16) else check(w)
+    for op in seq:
+        apply(w, op)
+        for check in checks:
+            check(w, h) if check in (check_8, check_16) else check(w)
+    return h
+
+
+# The state machine ------------------------------------------------------------------------------------------------------
+
+class KnowledgeMachine(RuleBasedStateMachine):
+    """Random interleavings of every operation, every state invariant checked after every step (small hypothesis caps
+    so the caps bind)."""
+
+    def __init__(self):
+        super().__init__()
+        self.w = World(thought__hypotheses__max=6, thought__hypotheses__max_per_voice=4, thought__functional=["has"],
+                       memory__merge_min=2)   # small Θ so caps bind and coalesce can happen
+        self.w.library()
+        self.h = History()
+
+    def teardown(self):
+        self.w.close()
+
+    def _do(self, *op):
+        apply(self.w, op)
+
+    @rule(op=OPS["remember"])
+    def remember(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["candidate"])
+    def candidate(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["reinforce"])
+    def reinforce(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["forget"])
+    def forget(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["pin"])
+    def pin(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["link"])
+    def link(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["experience"])
+    def experience(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["coalesce"])
+    def coalesce(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["fragment"])
+    def fragment(self, op):
+        self._do(*op)
+
+    @rule()
+    def index(self):
+        self.w.index()
+
+    @rule()
+    def recluster(self):
+        self.w.recluster()
+
+    @rule()
+    def upkeep(self):
+        self.w.upkeep()
+
+    @rule(dt=small_dt)
+    def decay(self, dt):
+        self.w.decay(dt)
+
+    @rule(op=OPS["perceive"])
+    def perceive(self, op):
+        self._do(*op)
+
+    @rule()
+    def ingest_journal(self):
+        self.w.ingest_journal()
+
+    @rule(op=OPS["action"])
+    def action(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["hypothesise"])
+    def hypothesise(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["fact"])
+    def assert_fact(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["pin_hypothesis"])
+    def pin_hypothesis(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["inject"])
+    def inject(self, op):
+        self._do(*op)
+
+    @rule()
+    def tick(self):
+        self.w.tick()
+
+    @rule(op=OPS["share"])
+    def share(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["note"])
+    def note(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["context"])
+    def context(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["recall"])
+    def recall(self, op):
+        self._do(*op)
+
+    @invariant()
+    def inv_1(self):
+        check_1(self.w)
+
+    @invariant()
+    def inv_3(self):
+        check_3(self.w)
+
+    @invariant()
+    def inv_4(self):
+        check_4(self.w)
+
+    @invariant()
+    def inv_6(self):
+        check_6(self.w)
+
+    @invariant()
+    def inv_7(self):
+        check_7(self.w)
+
+    @invariant()
+    def inv_8(self):
+        check_8(self.w, self.h)
+
+    @invariant()
+    def inv_9(self):
+        check_9(self.w)
+
+    @invariant()
+    def inv_10(self):
+        check_10(self.w)
+
+    @invariant()
+    def inv_11(self):
+        check_11(self.w)
+
+    @invariant()
+    def inv_13(self):
+        check_13(self.w)
+
+    @invariant()
+    def inv_14(self):
+        check_14(self.w)
+
+    @invariant()
+    def inv_16(self):
+        check_16(self.w, self.h)
+
+    @invariant()
+    def inv_18(self):
+        check_18(self.w)
+
+    @invariant()
+    def inv_19(self):
+        check_19(self.w)
+
+
+TestKnowledgeMachine = KnowledgeMachine.TestCase
+TestKnowledgeMachine.settings = bounded(40, steps=40)
+
+
+# One focused test per invariant (§F.4) -------------------------------------------------------------------------------
+
+json_leaf = st.one_of(st.none(), st.booleans(), st.integers(-10**6, 10**6), st.floats(allow_nan=False, width=32),
+                      st.text(max_size=12), st.just(SECRET))
+records = st.recursive(json_leaf, lambda inner: st.one_of(st.lists(inner, max_size=4),
+                                                          st.dictionaries(st.sampled_from(("name", "port", "items", "x", "")),
+                                                                          inner, max_size=4)), max_leaves=12)
+MAPPINGS = (None, "${name} runs ${port}", "${items[].name} listens_on ${items[].port}", "${missing} has ${x}",
+            "the ${name} thing", "{ not a template", "${name} is_a service {in: ${x}}", ["${name} has ${x}", "${x}"],
+            {"say": "${name} serves ${port}"})
+
+
+@bounded(40)
+@given(st.lists(records, max_size=4), st.sampled_from(MAPPINGS), st.lists(st.text(max_size=40), max_size=4))
+def test_inv_1_narrative_always_present(recs, mapping, lines):
+    for st_ in lucy_grammar.narrate_records(recs, mapping):
+        assert st_.text and st_.text.strip(), (recs, mapping)
+        assert not lucy_store.mask_text(st_.text)[1]
+    for line in lines:
+        parsed = lucy_grammar.parse(line)
+        if lucy_grammar._flat(line):   # a line with anything in it is a statement with text
+            assert parsed.text, line
+        if parsed.formal():
+            assert lucy_grammar.narrate(parsed)
+    with World() as w:
+        for line in lines:
+            if lucy_store.mask_text(line)[0].strip():
+                w.remember(line)
+            else:
+                with pytest.raises(ValueError):
+                    w.remember(line)
+        check_1(w)
+
+
+guard = st.builds(lambda subj, rel, status, src: lucy_grammar.Statement(text="t", subj=subj, rel=rel, status=status, from_=src),
+                  st.sampled_from(("nginx", None)), st.sampled_from(("runs", "is_a", None)),
+                  st.sampled_from(lucy_grammar.STATUS+(None,)), st.sampled_from(PROVENANCE+("collector:docker", None)))
+
+
+@bounded(20)
+@given(st.lists(guard, max_size=5), st.sampled_from(("read", "light", "heavy", "command")), st.booleans())
+def test_inv_2_only_trusted_facts_act(guards, grade, about):
+    """I2: act(step, Γ) happened ⇒ ∀σ∈Γ may_act(σ). chains.act is the gate every tool step under a grammar guard
+    passes; Γ must be non-empty, and an about-only guard (Γ empty) runs only a step below heavy."""
+    import lucytop.llm.chains as lucy_chains
+    import lucytop.llm.tools as lucy_tools
+    for g in guards:   # the predicate the gate must use
+        assert lucy_grammar.may_act(g) == (g.formal() and g.status in ("fact", "confirmed")
+                                           and source_of(g.from_) in TRUSTED)
+    name = next(t.name for t in lucy_tools.CATALOG.values() if t.grade == grade)
+    acted = lucy_chains.act({"tool": name}, guards, about=about)
+    if acted:
+        assert all(lucy_grammar.may_act(g) for g in guards)
+    assert acted == (all(lucy_grammar.may_act(g) for g in guards) and
+                     (bool(guards) or (about and grade not in ("heavy", "command"))))
+    lucy_chains.parse_cond("${service} kind_of 'service'")   # the grammar operators are enabled
+
+
+@bounded(25)
+@given(ops("fact", "hypothesise", "perceive", "action", "journal", "remember", max_size=12))
+def test_inv_3_facts_only_from_trusted_sources(seq):
+    with World() as w:
+        run(w, seq, check_3)
+        for source in PROVENANCE:   # every source in P tries a fact: only A is kept
+            assert w.assert_fact(source, "service:x", f"port:tcp:{len(source)}") == (source in TRUSTED)
+        check_3(w)
+
+
+@bounded(25)
+@given(st.lists(st.tuples(st.sampled_from(VOICES+("model", "task")+TRUSTED), st.booleans()), min_size=1, max_size=10))
+def test_inv_4_confirmation_needs_independent_evidence(turns):
+    h = lucy_grammar.parse("nginx runs worker {status: hypothesis, from: lucy, conf: 0.6}")
+    trusted_seen = False
+    for source, same in turns:
+        claim = lucy_grammar.parse(f"nginx runs {'worker' if same else 'master'} {{status: fact, from: {source}}}")
+        h = lucy_grammar.confirm(h, claim)
+        trusted_seen |= same and source in TRUSTED
+        assert (h.status == "confirmed") == trusted_seen
+        if h.status == "confirmed":
+            assert source_of(h.from_) in TRUSTED and lucy_grammar.may_act(h)
+    with World() as w:   # in the mind: voices agreeing any number of times confirm nothing
+        for source, _ in turns:
+            w.hypothesise("lucy" if source != "luke" else "luke", "service:nginx", "process:7", 0.6)
+            w.assert_fact(source, "service:nginx", "process:7", status="confirmed")
+        check_4(w)
+        check_3(w)
+
+
+@bounded(20)
+@given(ops("hypothesise", "fact", "perceive", "share", "note", "inject", "tick", "context", max_size=12))
+def test_inv_5_share_moves_attention_not_truth(seq):
+    with World() as w:
+        run(w, seq)   # World.share and World.note assert no earlier statement's truth changed
+
+
+@bounded(20)
+@given(ops("remember", "link", "coalesce", "fragment", "forget", "pin", "journal", min_size=4, max_size=16))
+def test_inv_6_no_dangling_references(seq):
+    with World(memory__merge_min=2) as w:
+        run(w, [("remember", i, False, "owner") for i in range(3)]+seq, check_6)
+
+
+@bounded(20)
+@given(ops("remember", "link", "coalesce", "fragment", "forget", "pin", min_size=4, max_size=16))
+def test_inv_7_supersedes_is_a_forest(seq):
+    with World(memory__merge_min=2) as w:
+        run(w, [("remember", i, False, "owner") for i in range(3)]+seq, check_7)
+
+
+@bounded(15)
+@given(ops(*OPS, min_size=4, max_size=16))
+def test_inv_8_archive_never_deletes(seq):
+    with World() as w:
+        w.library()
+        run(w, seq, check_8)
+
+
+@bounded(20)
+@given(ops("remember", "pin", "hard", "decay", "upkeep", "reinforce", "candidate", min_size=3, max_size=14))
+def test_inv_9_hard_and_pinned_never_decay(seq):
+    with World() as w:
+        run(w, seq, check_9)   # World.upkeep asserts it never archives a pinned or hard memory
+        w.candidate(TEXTS[0], hard=True)   # a hard item is never a candidate (asserted inside)
+
+
+@bounded(20)
+@given(ops("remember", "reinforce", "inject", "action", "perceive", "decay", min_size=2, max_size=10),
+       st.lists(st.floats(min_value=0, max_value=400*DAY), min_size=2, max_size=6))
+def test_inv_10_decay_monotone_without_events(seq, times):
+    with World() as w:
+        run(w, seq)
+        mems = list(w.memories().values())
+        acts = w.mind.db.execute("SELECT a, t FROM activation").fetchall()
+        weights = w.mind.db.execute("SELECT weight, seen FROM edges").fetchall()
+        times = sorted(w.t+x for x in times)
+        for r in mems:
+            s = [lucy_memory.strength(r, t) for t in times]
+            assert all(a >= b for a, b in zip(s, s[1:]))
+        for a, t0 in acts:
+            s = [lucy_mind.decayed(a, t0, t) for t in times]
+            assert all(p >= q for p, q in zip(s, s[1:]))
+        for weight, seen in weights:
+            s = [lucy_mind.edge_decay(weight, seen, t) for t in times]
+            assert all(p >= q for p, q in zip(s, s[1:]))
+        check_10(w)
+
+
+@bounded(20)
+@given(ops("remember", "reinforce", "inject", "action", "tick", "hypothesise", "decay", "journal", "share",
+           min_size=4, max_size=18), st.sampled_from(("add", "saturating")))
+def test_inv_11_bounded_in_unit_interval(seq, form):
+    with World(mind__inject_form=form, memory__reinforce_form=form) as w:
+        run(w, [("remember", 0, False, "owner")]+[("reinforce", 0)]*3+seq, check_11)
+
+
+@bounded(20)
+@given(st.lists(st.tuples(st.integers(0, 11), st.integers(0, 11)), min_size=1, max_size=60),
+       st.lists(st.integers(0, 11), min_size=1, max_size=6), st.integers(1, 4))
+def test_inv_12_spread_terminates_and_is_bounded(pairs, seeds, n):
+    with World(mind__neighbours=n, mind__spread_min=0.0) as w:   # every push counts: the bound must hold anyway
+        names = [f"concept:{i}" for i in range(12)]
+        with w.mind.db:
+            for i in range(12):
+                w.mind.node(names[i], "concept", f"c{i}", now=w.t)
+            for a, b in pairs+[(0, i) for i in range(1, 12)]:   # node 0 is a hub; the pairs make cycles
+                if a != b:
+                    w.mind.edge(names[a], names[b], "co_occurs", "mind", w.t, created_by="mind", hebbian=True)
+        w.inject("lucy", [names[i] for i in seeds], 1.0)
+        w.inject("luke", [names[seeds[0]]], 0.3)
+        w.tick()   # asserts the count; it returns, so it terminated
+        assert w.mind.inputs == {v: {} for v in VOICES}
+        check_11(w)
+
+
+@bounded(20)
+@given(ops("hypothesise", "note", "pin_hypothesis", "upkeep", "decay", "context", min_size=5, max_size=30), st.integers(1, 6), st.integers(1, 4))
+def test_inv_13_caps_hold(seq, most, per):
+    with World(thought__hypotheses__max=most, thought__hypotheses__max_per_voice=per) as w:
+        flood = [("hypothesise", v, a, b, c) for v, a, b, c in
+                 zip(VOICES*4, NODES, NODES[1:]+NODES[:1], (0.5, 0.9, 0.3, 0.2, 0.7, 0.4, 1.0))]
+        run(w, flood+seq, check_13)
+
+
+@bounded(20)
+@given(ops("perceive", "fact", "decay", min_size=2, max_size=14), st.sampled_from(([], ["has"], ["runs", "has"])))
+def test_inv_14_validity_intervals_consistent(seq, functional):
+    with World(thought__functional=functional) as w:
+        run(w, seq, check_14)
+
+
+@bounded(10)
+@given(st.lists(st.sampled_from(("value:1", "value:2", "value:3")), min_size=2, max_size=5, unique=True))
+def test_inv_14_functional_newest_fact_wins(values):
+    with World(thought__functional=["has"]) as w:
+        for value in values:
+            w.assert_fact("collector", "setting:a", value)
+            w.decay(60)
+            check_14(w)
+        rows = {e["dst"]: e for e in w.edges()}
+        assert [d for d, e in rows.items() if e["valid_to"] is None] == [values[-1]]   # the newest fact wins
+        assert all(e["status"] == "contradicted" for d, e in rows.items() if d != values[-1])
+        w.assert_fact("owner", "setting:a", values[-1], not_=True)   # a flipped `not` supersedes, never dropped
+        st = [lucy_grammar.parse(e["roles"]) for e in w.edges() if e["valid_to"] is None]
+        assert len(st) == 1 and st[0].not_
+        w.assert_fact("collector", "setting:a", values[-1], not_=False, )
+        check_14(w)
+
+
+@bounded(20)
+@given(ops("remember", "experience", "coalesce", "pin", "reinforce", min_size=4, max_size=14))
+def test_inv_15_coalesce_conserves_counters(seq):
+    with World() as w:   # World.coalesce asserts the sums and the maximum on every coalesce
+        run(w, [("remember", i % 2, False, "owner") for i in range(6)]+seq)
+        for i in range(4):   # every cluster once (duplicates are one cluster, pairwise alike)
+            members = w.cluster(i)
+            if members:
+                w.coalesce(members, TEXTS[0])
+
+
+@bounded(20)
+@given(ops("remember", "reinforce", "experience", "coalesce", "candidate", "fragment", min_size=3, max_size=14))
+def test_inv_16_maturity_monotone(seq):
+    with World(memory__merge_min=2) as w:
+        run(w, seq, check_16)
+
+
+@bounded(20)
+@given(st.lists(st.one_of(st.sampled_from(QUERIES), st.text(max_size=30)), min_size=1, max_size=5),
+       st.sampled_from((None,)+VOICES), ops("remember", "index", "link", min_size=1, max_size=6))
+def test_inv_17_recall_is_a_query(queries, agent, seq):
+    with World() as w:
+        w.library()
+        run(w, seq)
+        w.index()
+        for q in queries:
+            w.recall(q, agent)   # asserts the snapshot is unchanged, and after touch only last_access and activation
+
+
+@bounded(20)
+@given(ops(*OPS, min_size=3, max_size=14))
+def test_inv_18_everything_masked(seq):
+    with World() as w:
+        w.library()
+        planted = [("remember", 5, False, SOURCES[4]), ("link", 0, 1, "about", ROLES[2]), ("remember", 5, False, "owner"), ("remember", 5, False, "owner"),
+                   ("coalesce", [0], 5, True),
+                   ("fragment", 2, [5, 6], 5), ("candidate", 5, False), ("perceive", [ROWS[3]], 0.0),
+                   ("hypothesise", "lucy", NODES[4], NODES[0], 0.9), ("share", "lucy", [NODES[4]], f"saw {SECRET}"),
+                   ("action", f"saw {SECRET} near /usr/local/bin/postgres"), ("journal",), ("recall", QUERIES[3], "luke"),
+                   ("note", "lucy", f"saw {SECRET} in the log", "fix nginx", [f"idea:{SECRET} about process:42"]),
+                   ("context", "luke", f"token {SECRET}")]
+        run(w, [("remember", i, False, "owner") for i in range(4)]+planted+seq, check_18)
+
+
+@bounded(20)
+@given(ops("remember", "candidate", "forget", "coalesce", "fragment", "upkeep", "decay", "index", min_size=3, max_size=16))
+def test_inv_19_clusters_partition_active_soft(seq):
+    with World(memory__merge_min=2) as w:
+        run(w, seq, check_19)
+        w.recluster()
+        check_19(w)
+
+
+def _ranged():
+    """The numeric settings of the knowledge library and the mind that the owner may change, with their domains."""
+    out = []
+    for key, entry in lucy_config.schema().items():
+        name = key.partition(":")[2]
+        if key.startswith("lucytop.yaml:") and name.split(".")[0] in ("memory", "mind", "thought", "knowledge", "dream") \
+                and "*" not in name and entry.get("type") in ("int", "float") and "min" in entry and "max" in entry:
+            out.append((key, entry))
+    return sorted(out)
+
+
+RANGED = _ranged()
+
+
+@bounded(25)
+@given(st.integers(0, len(RANGED)-1), st.sampled_from(("below", "above", "text", "inside", "nan")))
+def test_inv_20_parameters_within_schema(i, how):
+    import lucytop.lucy.settings as lucy_settings
+    key, entry = RANGED[i]
+    span = float(entry["max"])-float(entry["min"])
+    value = {"below": entry["min"]-max(1, span), "above": entry["max"]+max(1, span), "text": "lots",
+             "inside": entry["min"], "nan": float("nan")}[how]
+    if entry["type"] == "int" and how in ("below", "above", "inside"):
+        value = int(value)
+    dotted = key.partition(":")[2]
+    before = (lucy_config.overrides(fresh=True), lucy_config.get(dotted))
+    if how == "inside":
+        lucy_settings.set_value(key, value)
+        assert lucy_config.get(dotted) == value
+    else:
+        with pytest.raises(ValueError):
+            lucy_settings.set_value(key, value)
+        assert (lucy_config.overrides(fresh=True), lucy_config.get(dotted)) == before   # refused: Θ unchanged
+    for k, e in RANGED:   # Θ stays in its domain
+        assert lucy_config.validate_value(e, lucy_config.get(k.partition(":")[2])) == lucy_config.get(k.partition(":")[2])

@@ -54,9 +54,9 @@ def surface(file):
 
 def security():
     """The security boundaries as data, so a move can be proven to change none of them."""
-    term, panes, mcp, cfg, secrets, claude, cat = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
-                                                                      "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py",
-                                                                      "lucy_tools.py"))
+    term, panes, mcp, cfg, secrets, claude, cat, guard = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
+                                                                             "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py",
+                                                                             "lucy_tools.py", "lucy_guard.py"))
     tools = sorted(fn.__name__ for fn in mcp.TOOLS)
     return {"CHECKS": {k: list(v) for k, v in term.CHECKS.items()},
             "claude_args": claude.ClaudeCLI().argv("PROMPT", None, cli="CLI"),   # the provider sandbox flags (llm gateway)
@@ -70,7 +70,15 @@ def security():
             "SECRET_RULES": [p.pattern for p, _ in secrets.SECRET_RULES],
             "catalog": {t.name: [t.grade, sorted(t.roles)] for t in cat.CATALOG.values()},   # the tool catalog's grades
             "catalog_deletes": sorted(cat.DELETES),
-            "task_tools": [fn.__name__ for fn in mcp.task_tools((), "r")]}
+            "task_tools": [fn.__name__ for fn in mcp.task_tools((), "r")],
+            # the knowledge indexers' never-read list and fixed tools (argv built with placeholder arguments)
+            "knowledge.guard": {"NEVER": list(guard.NEVER), "NAME_RULES": guard.NAME_RULES.pattern,
+                                "ROFF_REQUESTS": sorted(guard.ROFF_REQUESTS), "BENIGN_ESCAPES": guard.BENIGN_ESCAPES,
+                                "TOOLS": {"man_w": guard.TOOLS["man_w"]("PAGE"), "man": guard.TOOLS["man"]("PAGE"),
+                                          "mandoc": guard.TOOLS["mandoc"]("/FILE"),
+                                          "mdfind": {q: guard.TOOLS["mdfind"]("/ROOT", q) for q in sorted(guard.QUERIES)},
+                                          "mdls": guard.TOOLS["mdls"]("/FILE"), "brew": guard.TOOLS["brew"](),
+                                          "git": guard.TOOLS["git"]("/REPO", "2000-01-01")}}}
 
 
 def scratch_env(home):
