@@ -201,7 +201,7 @@ ui:
     hint: "{title}: {open} or a click on its ▸ title opens it{also} · {inspect} inspects it · {ask} asks Lucy about it"   # the dim line over the footer naming what the selected tile does ({title}, the keys ui.keys binds to {open} {inspect} {ask}; {also} is hint_fkey when an F-key zooms the tile); plain text, never clickable
     hint_fkey: " · {fkey} zooms it from anywhere"
     hint_min_rows: 10         # the hint line shows only when Home is at least this many rows tall
-    guide: "First steps: ① approve Initialize in F8 Decisions (a, y) ② F1 shows the keys ③ proposals wait in F8 Decisions ④ F10 Mind"   # the first-start strip under Home's header (B5, wording from docs/guide); its ✕ button (or G) hides it, remembered in <data folder>/ui_state.json
+    guide: "First steps: ① approve Initialize in F8 Decisions ② F1 shows the keys ③ proposals wait in F8 Decisions ④ F10 Mind"   # the first-start strip under Home's header (B5, wording from docs/guide); its ✕ button (or G) hides it, remembered in <data folder>/ui_state.json
     guide_button: "✕ G hide"
     empty_logs: "No log lines yet · the collector publishes the system log here and Lucy's log summary follows"   # the Logs tile before the first line
     buttons: {open: Zoom, dashboard: Dashboard, monitor: Monitor, inspect: Inspect, tree: Tree, find: Find, ask: Ask Lucy, help: Help}   # the footer's buttons, verb -> label, in order; each shows the key ui.keys binds to the verb (F1 for help) and a click on it presses that key

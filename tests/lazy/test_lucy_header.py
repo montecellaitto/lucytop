@@ -63,7 +63,7 @@ def test_state_follows_the_helper_exit_codes(args, rc, state, tmp_path):
     assert [c.args[0] for c in said.call_args_list] == ([state] if state else [])
     if state:
         assert ("set-option", "-p", "-t", "%4", lazy_header.LIVE_TITLE, lazy_header.title(state)) in calls
-        assert ("resize-pane", "-t", "%4", "-y", str(lazy_header.rows(51, state))) in calls
+        assert ("resize-pane", "-t", "%4", "-y", str(lazy_header.rows(51, state)-2)) in calls
         calls.clear()
         assert real(state, tmp_path, "%4", tmux) is False and calls == []   # unchanged: no tmux call
         other = "answering" if state != "answering" else "ready"

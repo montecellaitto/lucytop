@@ -161,7 +161,9 @@ def announce(state,folder=None,pane=None,tmux=None):
         call("set-option","-p","-t",pane,LIVE_TITLE,title(state,"lucytop"))
         got=call("display-message","-p","-t",pane,"#{window_height} #{window_zoomed_flag}").split()
         if len(got)==2 and got[1]=="0":
-            call("resize-pane","-t",pane,"-y",str(rows(int(got[0])+1,state)))
+            # the same split as cli.size_main (the grid gets height-rows-1 of height = window_height+1): Lazy's own
+            # rows are what is left under its border line
+            call("resize-pane","-t",pane,"-y",str(max(1,rows(int(got[0])+1,state)-2)))
         elif len(got)==2:
             call("set-option","-t","main","@lucy_resize_pending","1")
         return True

@@ -858,7 +858,7 @@ def _window_size(window):
 # header, lazy/header.LIVE_TITLE), else @lucy_title; cut to the pane's width with "…" so it never wraps or spills, and
 # it starts with the voice's (or pane's) name, so the name is what always stays. The border is tmux's, fixed at the
 # top of the pane: it never scrolls with the pane's output.
-BORDER_FORMAT=(" #{=/#{e|-:#{pane_width},3}/…:#{?#{@lucy_column_title},#{@lucy_column_title},"
+BORDER_FORMAT=(" #{=/#{e|-:#{pane_width},5}/…:#{?#{@lucy_column_title},#{@lucy_column_title},"
                "#{?#{@lucy_live_title},#{@lucy_live_title},#{@lucy_title}}}} ")
 
 
