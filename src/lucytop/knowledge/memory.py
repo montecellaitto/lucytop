@@ -1,0 +1,845 @@
+"""Fluid memories (design 26 §4.5, §6a.2-6a.5; plan 29 Task 8): short masked text documents in state.sqlite3
+`memories`, with strength, provenance (`sources`) and history, linked to each other by `memory_links`. A memory is never a
+pointer to a file or the current truth about the machine (the collector and the baseline are).
+
+- **The owner's own words write directly:** `remember`, `pin`, `forget` (archives, never deletes) and `link` are records,
+  journaled kind `finding`; the librarian embeds new memories on its next pass (`index`).
+- **Experience items are candidates** (`candidate`, called by the librarian for each soft item it embeds; hard items never):
+  novel when fewer than `memory.novel_min_neighbours` soft items are at least `memory.novel_similarity` alike and it is
+  below `memory.novel` to every cluster centroid. A novel item is published as `memory.novel` and joins the queued
+  `memory_propose` run; whatever the model writes is only **proposed** (a `memory` action), and becomes a memory when the
+  owner approves it at an owner door (`actions.decide` → `carry`). Not novel: it reinforces the nearest memory.
+- **Asks** ("remember this?", `memory_asks`): an owner preference (`memory.ask_patterns`), a correction of the nearest
+  memory (`memory.correct_patterns`) or a novel action without a verified effect (a change on something it mentions
+  within `memory.effect_window`) is asked instead of recorded, at most `memory.asks_per_day`; answered through
+  `remember(..., ask=id)` or `dismiss_ask(id)`.
+- **Clusters:** online leader clustering (`memory.join`) of active memories' vectors, one state meta row per cluster
+  (`memory.cluster.<id>`: centroid and members); dreaming recomputes them (`recluster`) and coalesces close members.
+- **Decay** is computed when read (`strength`): `strength·exp(-Δt·ln2/half_life)` from the last use; pinned and hard none.
+
+A link is a statement (design 32, knowledge/grammar.py): `memory_links.roles` holds its compact form
+`src kind dst {role: value, ...}` (masked); roles that are not in the compact form are kept after it as text."""
+import json
+import math
+import re
+import secrets
+import time
+from contextlib import contextmanager
+
+import lucytop.core.config as lucy_config
+import lucytop.plane.journal as lucy_journal
+import lucytop.plane.store as lucy_store
+
+class Unavailable(ImportError):
+    """numpy is missing: memory clustering, novelty and fragmenting are off (the one-line reason is the message).
+    Writing, listing, pinning and forgetting memories never need it."""
+
+
+def _numpy():
+    """numpy, imported when first needed (never at module import, so Lazy, the MCP tools and the memory records work
+    without it); Unavailable with a one-line reason when it is not installed."""
+    try:
+        import numpy
+    except ImportError:
+        raise Unavailable("memories off: numpy is not installed (pip install numpy, or run ./install.sh)") from None
+    return numpy
+
+
+FORMS = ("episode", "relation", "hypothesis", "snapshot", "index")
+LINKS = ("part_of", "about", "supports", "contradicts", "derived_from", "follows")
+STATUS = ("active", "archived", "superseded")
+MATURITY = ("unverified", "repeated", "established")
+ASK_STATES = ("open", "answered", "dismissed", "expired")
+KIND = "memory"                 # a memory's kind in the vector engine, where its id is PREFIX + id
+PREFIX = "memory:"
+CLUSTER = "memory.cluster."     # state meta, one row per cluster: {"c": centroid, "m": member ids}
+MERGE = "memory.merge"          # state meta: cluster ids noted as merge candidates (dreaming looks at them first)
+DIRTY = "memory.clusters_dirty"  # state meta: set when members left their clusters; dreaming recomputes the centroids
+MAX_SOURCES = 50                # newest sources kept per memory
+MAX_STATEMENTS = 20             # statements one memory carries
+LINK_DISCOUNT = 0.5
+FIELD_CHARS = 200
+PAGE = 500                      # memories read per page by archive_decayed               # longest id, kind or ref of an item in a memory.novel event             # a linked memory's score in expand(): its hit's score times the link weight times this
+
+
+def _cfg(key):
+    return lucy_config.get("memory."+key)
+
+
+def _clean(text):
+    return lucy_store.mask_text(str(text))[0]
+
+
+@contextmanager
+def _db(db):
+    if db is not None:
+        yield db
+        return
+    with lucy_store.connect() as own:
+        yield own
+
+
+def _loads(text, default):
+    try:
+        return json.loads(text) if text else default
+    except ValueError:
+        return default
+
+
+def _row(r):
+    if r is None:
+        return None
+    out = dict(r)
+    out["sources"], out["history"], out["hints"] = _loads(r["sources"], []), _loads(r["history"], []), _loads(r["hints"], {})
+    return out
+
+
+def get(db, id):
+    return _row(db.execute("SELECT * FROM memories WHERE id=?", (id,)).fetchone())
+
+
+def listing(db, status="active", limit=1000):
+    return [_row(r) for r in db.execute("SELECT * FROM memories WHERE status=? ORDER BY created, rowid LIMIT ?",
+                                         (status, int(limit)))]
+
+
+def strength(row, now=None):
+    """The memory's strength now: decayed from its last use by its half-life (days); pinned and hard memories keep theirs."""
+    s = float(row["strength"] or 0)
+    if row["pinned"] or row["hard"]:
+        return s
+    now = time.time() if now is None else now
+    age = max(0.0, now-float(row["last_used"] or row["created"] or now))
+    return s*math.exp(-age*math.log(2)/(max(float(row["half_life"] or _cfg("half_life_days")), 1e-6)*86400))
+
+
+VOICES = ("lucy", "luke")      # a voice's own records journal as lucy-claude (the pane's source)
+
+
+def _journal_source(source):
+    source = str(source)
+    if source in VOICES:
+        return "lucy-claude"
+    return source if source in lucy_journal.SOURCES else "task" if source.startswith("task") else "user"
+
+
+def _insert(db, text, form, *, pinned=False, explicit=False, sources=(), now, uses=0, successes=0, failures=0,
+            maturity="unverified", strength=None, history=(), hints=None):
+    """One active memory inside the caller's transaction (text and sources masked), its strength memory.initial_strength
+    unless given. ValueError past memory.max_rows."""
+    strength = float(_cfg("initial_strength")) if strength is None else strength
+    if db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] >= int(_cfg("max_rows")):
+        raise ValueError(f"memory.max_rows ({_cfg('max_rows')}) reached: no new memories")
+    id = "m:"+secrets.token_hex(6)
+    half = _cfg("explicit_half_life_days" if explicit else "half_life_days")
+    db.execute("INSERT INTO memories(id,text,form,hard,pinned,explicit,strength,half_life,uses,successes,failures,maturity,"
+               "status,supersedes,sources,created,last_used,history,hints) VALUES(?,?,?,0,?,?,?,?,?,?,?,?,'active',NULL,?,?,?,?,?)",
+               (id, text, form, int(bool(pinned)), int(bool(explicit)), float(strength), float(half), int(uses),
+                int(successes), int(failures), maturity, json.dumps(_sources([], sources)), now, now,
+                json.dumps(lucy_store.mask(list(history))), json.dumps(lucy_store.mask(hints or {}))))
+    return id
+
+
+def _sources(old, new):
+    out = list(old)
+    for s in new:
+        s = _clean(s)
+        if s and s not in out:
+            out.append(s)
+    return out[-lucy_config.number("memory.max_sources", MAX_SOURCES):]
+
+
+def _text(text):
+    text = _clean(text).strip()
+    if not text:
+        raise ValueError("a memory needs text")
+    return text
+
+
+def _form(form):
+    if form not in FORMS:
+        raise ValueError(f"form must be one of {', '.join(FORMS)}")
+    return form
+
+
+def remember(text, form="episode", pinned=False, source="owner", links=(), *, ask=None, db=None, now=None,
+             statements=()) -> str:
+    """The owner's (or a voice's on the owner's word) memory, written at once: masked, explicit, journaled kind finding.
+    links: (dst, kind) pairs or {to, kind} dicts. ask: the memory_asks row this answers. statements: its formal face,
+    compact lines kept in hints["statements"] (masked; design 32 §4). Returns the new id."""
+    text, form = _text(text), _form(form)
+    now = time.time() if now is None else now
+    hints = {"statements": [_clean(s) for s in statements][:lucy_config.number("memory.max_statements", MAX_STATEMENTS)]} if statements else None
+    with _db(db) as d:
+        with d:
+            id = _insert(d, text, form, pinned=pinned, explicit=True, sources=[source], now=now, hints=hints)
+            for l in links:
+                dst, kind = (l.get("to"), l.get("kind")) if isinstance(l, dict) else l
+                _link(d, id, dst, kind, 1.0, "", now)
+            if ask is not None:
+                d.execute("UPDATE memory_asks SET state='answered' WHERE id=? AND state='open'", (ask,))
+            lucy_journal.record_now(d, _journal_source(source), "finding", f"remembered {id}: {text}", refs={"memory": id})
+    return id
+
+
+def pin(id, db=None, now=None, source="owner") -> bool:
+    """Pinned memories never decay and are never archived by upkeep or merged away. The strength is frozen at its
+    decayed value now (design 33 §F.2 pin): pinning never raises it. source: who pinned it (journal)."""
+    now = time.time() if now is None else now
+    with _db(db) as d:
+        with d:
+            r = get(d, id)
+            if r is None:
+                raise ValueError(f"no memory {id}")
+            if r["pinned"]:
+                return False
+            d.execute("UPDATE memories SET pinned=1, strength=? WHERE id=?", (strength(r, now), id))
+            lucy_journal.record_now(d, _journal_source(source), "finding", f"pinned {id}", refs={"memory": id})
+    return True
+
+
+OWNER = ("owner", "user")   # who `forget` treats as the owner's own word
+
+
+def forget(id, db=None, source="owner") -> bool:
+    """Archive (never delete) an active memory; True when it changed. The owner's explicit forget (an owner door, e.g.
+    Lazy's `forget <id>`) wins over a pin: it archives a pinned memory too, journaled as an owner action. Anyone
+    else's (a voice's, a task's) forget of a pinned memory is refused (ValueError, nothing written) (design 33 §F.2
+    archive)."""
+    owner = str(source) in OWNER
+    with _db(db) as d:
+        with d:
+            r = get(d, id)
+            if r is None:
+                raise ValueError(f"no memory {id}")
+            if r["pinned"] and not owner:
+                raise ValueError(f"{id} is pinned: only the owner forgets it (forget {id} in Lazy)")
+            if d.execute("UPDATE memories SET status='archived' WHERE id=? AND status='active'", (id,)).rowcount != 1:
+                return False
+            lucy_journal.record_now(d, _journal_source(source), "action" if r["pinned"] else "finding",
+                                    f"{'owner forgot pinned' if r['pinned'] else 'forgot'} {id}", refs={"memory": id})
+    return True
+
+
+def _link(db, src, dst, kind, weight, roles, now):
+    if kind not in LINKS:
+        raise ValueError(f"link kind must be one of {', '.join(LINKS)}")
+    if src == dst or any(db.execute("SELECT 1 FROM memories WHERE id=?", (x,)).fetchone() is None for x in (src, dst)):
+        raise ValueError(f"no such memory pair {src} -> {dst}")
+    if db.execute("SELECT 1 FROM memory_links WHERE src=? AND dst=? AND kind=?", (src, dst, kind)).fetchone() is None:
+        db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,?,?,?,?)",
+                   (src, dst, kind, float(weight), now, link_statement(src, kind, dst, roles)))
+
+
+def link_statement(src, kind, dst, roles=""):
+    """The link as a grammar statement in its compact form, masked: roles ("{in: docker}") join it when they parse."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    roles = _clean(roles or "").strip()
+    st = lucy_grammar.parse(f"{src} {kind} {dst} {roles}".strip())
+    return _clean(lucy_grammar.render(st) if st.formal() and st.rel == kind else f"{src} {kind} {dst} {roles}".strip())
+
+
+def link(src, dst, kind, weight=1.0, roles="", db=None, now=None) -> None:
+    """src -kind-> dst between two memories; roles: the statement's roles, e.g. "{in: docker}" (link_statement)."""
+    with _db(db) as d:
+        with d:
+            _link(d, src, dst, kind, weight, roles, time.time() if now is None else now)
+
+
+def links(db, id, active=True) -> list:
+    """The memory's outgoing links ({src, dst, kind, weight, at, roles}); active: only those to an active memory."""
+    sql = "SELECT l.* FROM memory_links l LEFT JOIN memories m ON m.id=l.dst WHERE l.src=?"
+    sql += " AND m.status='active'" if active else ""
+    return [dict(r) for r in db.execute(sql+" ORDER BY l.at, l.rowid", (id,))]
+
+
+def expand(db, hits) -> list:
+    """recall(..., expand=1): after each memory hit, the active memories it links to or from (one hop, never twice),
+    with why "link" and a discounted score. Other hits pass through unchanged."""
+    out, seen = [], {h.get("id") for h in hits}
+    for hit in hits:
+        out.append(hit)
+        if not str(hit.get("id", "")).startswith(PREFIX):
+            continue
+        mid = hit["id"][len(PREFIX):]
+        for r in db.execute("SELECT m.*, l.weight AS lw FROM memory_links l JOIN memories m ON m.id=CASE WHEN l.src=? "
+                            "THEN l.dst ELSE l.src END WHERE (l.src=? OR l.dst=?) AND m.status='active' ORDER BY l.at, l.rowid",
+                            (mid, mid, mid)):
+            if PREFIX+r["id"] in seen:
+                continue
+            seen.add(PREFIX+r["id"])
+            out.append({"id": PREFIX+r["id"], "kind": KIND, "ref": r["id"], "title": r["form"], "text": r["text"],
+                        "score": float(hit.get("score") or 0)*float(r["lw"] or 1)*lucy_config.number("memory.link_discount", LINK_DISCOUNT), "why": "link",
+                        "at": r["last_used"] or r["created"], "hard": bool(r["hard"])})
+    return out
+
+
+# Asks --------------------------------------------------------------------------------------------------------------
+
+def _day(now):
+    t = time.localtime(now)
+    return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+def _ask(db, item, text, now):
+    """One "remember this?" row, at most memory.asks_per_day; the same open text is asked once."""
+    text = text[:int(_cfg("item_chars"))]
+    with db:
+        if db.execute("SELECT 1 FROM memory_asks WHERE state='open' AND text=?", (text,)).fetchone():
+            return "asked"
+        if db.execute("SELECT COUNT(*) FROM memory_asks WHERE at>=?", (_day(now),)).fetchone()[0] >= int(_cfg("asks_per_day")):
+            return "skipped"
+        db.execute("INSERT INTO memory_asks VALUES(?,?,?,?,'open',?)", ("ask:"+secrets.token_hex(6), now, text,
+                   item.get("voice"), now+float(_cfg("ask_ttl_hours"))*3600))
+    return "asked"
+
+
+def asks(db, voice=None, now=None) -> list:
+    """Open, unexpired asks, oldest first (voice: that conversation's and those for any voice)."""
+    now = time.time() if now is None else now
+    sql, args = "SELECT * FROM memory_asks WHERE state='open' AND expires>=?", [now]
+    if voice is not None:
+        sql, args = sql+" AND (voice IS NULL OR voice=?)", args+[voice]
+    return [dict(r) for r in db.execute(sql+" ORDER BY at, rowid", args)]
+
+
+def dismiss_ask(id, db=None) -> None:
+    with _db(db) as d:
+        with d:
+            if d.execute("UPDATE memory_asks SET state='dismissed' WHERE id=? AND state='open'", (id,)).rowcount != 1:
+                raise ValueError(f"no open ask {id}")
+
+
+def _matches(text, key):
+    return any(re.search(r"(?<!\w)"+re.escape(str(p))+r"(?!\w)", text, re.IGNORECASE) for p in _cfg(key) or ())
+
+
+def _effect(db, item, text):
+    """A change on something the item mentions within memory.effect_window after it."""
+    at = float(item.get("at") or 0)
+    words = {w for w in re.findall(r"[\w.-]{4,}", text.lower())}
+    for label, after in db.execute("SELECT label, after FROM changes WHERE at>=? AND at<=? ORDER BY at LIMIT 2000",
+                                   (at, at+float(_cfg("effect_window")))):
+        seen = f"{label or ''} {after or ''}".lower()
+        if any(w in seen for w in words):
+            return True
+    return False
+
+
+# Clusters ----------------------------------------------------------------------------------------------------------
+
+def clusters(db) -> dict:
+    """{cluster id: {"centroid": unit array, "members": [memory ids]}} from state meta."""
+    np = _numpy()
+    out = {}
+    for key, value in db.execute("SELECT key, value FROM meta WHERE key LIKE ?", (CLUSTER+"%",)):
+        c = _loads(value, None)
+        if isinstance(c, dict) and c.get("m"):
+            out[key[len(CLUSTER):]] = {"centroid": np.asarray(c["c"], dtype=np.float32), "members": list(c["m"])}
+    return out
+
+
+def _unit(vec):
+    np = _numpy()
+    vec = np.asarray(vec, dtype=np.float64)
+    n = float(np.linalg.norm(vec))
+    return vec/n if n else vec
+
+
+def _dot(a, b):
+    """a @ b with Accelerate's spurious floating-point flags on unit rows silenced (as engine.search); a non-finite
+    result counts as no similarity."""
+    np = _numpy()
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        out = np.asarray(a @ b)
+    return np.where(np.isfinite(out), out, -np.inf)
+
+
+def _save(db, cid, centroid, members):
+    if members:
+        db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (CLUSTER+cid, json.dumps(
+            {"c": [round(float(x), 6) for x in centroid], "m": list(members)})))
+    else:
+        db.execute("DELETE FROM meta WHERE key=?", (CLUSTER+cid,))
+
+
+def _join(db, groups, mid, vec):
+    """Leader clustering, inside the caller's transaction: the nearest cluster at memory.join or more takes the memory
+    (centroid updated incrementally), else it starts one. Returns the cluster id."""
+    np = _numpy()
+    vec = _unit(vec)
+    best, score = None, -2.0
+    for cid, c in groups.items():
+        s = float(c["centroid"] @ vec)
+        if s > score:
+            best, score = cid, s
+    if best is not None and score >= float(_cfg("join")):
+        c = groups[best]
+        n = len(c["members"])
+        c["centroid"] = _unit(c["centroid"]*n+vec).astype(np.float32)
+        c["members"].append(mid)
+    else:
+        best = secrets.token_hex(4)
+        groups[best] = {"centroid": vec.astype(np.float32), "members": [mid]}
+    _save(db, best, groups[best]["centroid"], groups[best]["members"])
+    return best
+
+
+def _set_meta(db, key, value):
+    if value is None:
+        db.execute("DELETE FROM meta WHERE key=?", (key,))
+    else:
+        db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (key, json.dumps(value)))
+
+
+def _meta(db, key, default=None):
+    row = db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    return default if row is None else _loads(row[0], default)
+
+
+def index(db, engine, embedder, now=None) -> int:
+    """The librarian's pass over memories: embeds active memories missing from the engine (outside any transaction),
+    adds them (kind memory) and joins them to clusters; drops memories no longer active from the engine and their
+    clusters. Returns how many were embedded."""
+    np = _numpy()
+    have = {i[len(PREFIX):] for i in engine.ids() if i.startswith(PREFIX)}
+    active = {r["id"]: r for r in db.execute("SELECT id, text, created, hard FROM memories WHERE status='active'")}
+    gone = sorted(have-set(active))
+    new = [active[i] for i in active if i not in have]
+    if gone:
+        engine.remove([PREFIX+i for i in gone])
+        with db:
+            for cid, c in clusters(db).items():
+                left = [m for m in c["members"] if m not in gone]
+                if len(left) != len(c["members"]):
+                    _save(db, cid, c["centroid"], left)
+                    _set_meta(db, DIRTY, True)
+    if not new:
+        return 0
+    vecs = np.asarray(embedder.embed([r["text"] for r in new]), dtype=np.float32)
+    engine.add([PREFIX+r["id"] for r in new], vecs, [{"kind": KIND, "at": r["created"], "hard": bool(r["hard"])} for r in new])
+    with db:
+        groups = clusters(db)
+        for r, vec in zip(new, vecs):
+            _join(db, groups, r["id"], vec)
+    return len(new)
+
+
+class Recluster:
+    """Leader clustering of every active memory (dreaming's "recompute centroids"), resumable in slices: `run(db, stop)`
+    computes in memory with no transaction held, checking stop() between slices of SLICE memories, and returns False
+    when stopped (call again to go on). Once computed, the clusters are written in WRITE_BATCH-row transactions (new rows
+    first, then the old ones deleted), so no writer waits on more than one short batch. The dirty mark is cleared only when
+    the active memories did not change meanwhile."""
+    SLICE, WRITE_BATCH = 256, 200
+
+    def __init__(self, db, engine):
+        np = _numpy()
+        self.engine = engine
+        self.ids = [r[0] for r in db.execute("SELECT id FROM memories WHERE status='active' ORDER BY created, rowid")]
+        self.pos, self.cents, self.members = 0, np.zeros((0, engine.dim), dtype=np.float32), []
+        self.written = None
+
+    def run(self, db, stop=lambda: False) -> bool:
+        np = _numpy()
+        join = float(_cfg("join"))
+        while self.pos < len(self.ids):
+            if stop():
+                return False
+            for mid in self.ids[self.pos:self.pos+self.SLICE]:
+                vec = self.engine.vector(PREFIX+mid)
+                if vec is None:
+                    continue
+                vec = _unit(vec).astype(np.float32)
+                k = len(self.members)
+                scores = _dot(self.cents[:k], vec) if k else np.zeros(0)
+                best = int(np.argmax(scores)) if k else -1
+                if best >= 0 and scores[best] >= join:
+                    n = len(self.members[best])
+                    self.cents[best] = _unit(self.cents[best]*n+vec)
+                    self.members[best].append(mid)
+                else:
+                    if k == len(self.cents):
+                        self.cents = np.vstack([self.cents, np.zeros((max(16, k), self.engine.dim), dtype=np.float32)])
+                    self.cents[k] = vec
+                    self.members.append([mid])
+            self.pos += self.SLICE
+        if self.written is None:
+            self.written = [(secrets.token_hex(4), self.cents[i], m) for i, m in enumerate(self.members)]
+            self.old = [r[0] for r in db.execute("SELECT key FROM meta WHERE key LIKE ?", (CLUSTER+"%",))]
+        while self.written:
+            if stop():
+                return False
+            batch, self.written = self.written[:self.WRITE_BATCH], self.written[self.WRITE_BATCH:]
+            with db:
+                for cid, c, m in batch:
+                    _save(db, cid, c, m)
+        while self.old:
+            if stop():
+                return False
+            batch, self.old = self.old[:self.WRITE_BATCH], self.old[self.WRITE_BATCH:]
+            with db:
+                db.executemany("DELETE FROM meta WHERE key=?", [(k,) for k in batch])
+        now = [r[0] for r in db.execute("SELECT id FROM memories WHERE status='active' ORDER BY created, rowid")]
+        if now == self.ids:
+            with db:
+                _set_meta(db, DIRTY, None)
+        return True
+
+    @property
+    def count(self):
+        return len(self.members)
+
+
+def recluster(db, engine) -> int:
+    """Recompute every cluster from the active memories' vectors at once (Recluster run to the end). Returns the number
+    of clusters."""
+    r = Recluster(db, engine)
+    r.run(db)
+    return r.count
+
+
+# Candidates --------------------------------------------------------------------------------------------------------
+
+def _soft(engine):
+    return engine.mask({"hard": False, "archived": False}) & ~engine.mask({"kinds": [KIND]})
+
+
+def _memories(engine):
+    return engine.mask({"kinds": [KIND], "archived": False})
+
+
+def candidate(item, *, db, engine, now=None) -> str | None:
+    """One soft experience item the librarian embedded (`{id, kind, text, vec, hard, at, ref}`, optional `voice` and
+    `action`): None for a hard item; "asked"/"skipped" (asks cap) for a preference, a correction or an unverified novel
+    action; "novel" when queued for memory_propose; "reinforced" when the nearest memory took it; "known" otherwise."""
+    if item.get("hard"):
+        return None
+    now = time.time() if now is None else now
+    text = _clean(item.get("text") or "").strip()
+    vec = _unit(item["vec"])
+    near = engine.search(vec, 1, _memories(engine)) if engine.size else []
+    best = (near[0][0][len(PREFIX):], near[0][1]) if near else None
+    novel = float(_cfg("novel"))
+    if best and best[1] >= novel and _matches(text, "correct_patterns"):
+        return _ask(db, item, text, now)
+    if _matches(text, "ask_patterns"):
+        return _ask(db, item, text, now)
+    need = int(_cfg("novel_min_neighbours"))
+    alike = float(_cfg("novel_similarity"))
+    hits = engine.search(vec, need+1, _soft(engine)) if engine.size else []
+    neighbours = [h for h in hits if h[0] != str(item.get("id")) and h[1] >= alike]
+    far = all(float(c["centroid"] @ vec) < novel for c in clusters(db).values())
+    if len(neighbours) < need and far:
+        if item.get("action") and not _effect(db, item, text):
+            return _ask(db, item, text, now)
+        _propose(db, engine, item, text, vec)
+        return "novel"
+    if best is None:
+        return "known"
+    _reinforce(db, best[0], item, now)
+    return "reinforced"
+
+
+def _size(payload):
+    return len(json.dumps(lucy_store.mask(payload)).encode())
+
+
+def fit(payload, limit) -> dict:
+    """The memory.novel payload cut to fit the event cap (`store.publish` would otherwise replace it with a truncated
+    string): every key stays, the near memories' texts are cut first, then the item's text, measured as the masked JSON
+    the event stores (non-ASCII counts as its escapes)."""
+    payload = {**payload, "near": [dict(n) for n in payload.get("near") or []]}
+    for _ in range(64):
+        over = _size(payload)-limit
+        if over <= 0:
+            return payload
+        texts = [n for n in payload["near"] if n.get("text")]
+        if texts:   # the longest near text loses its share of the excess (escapes count up to 6 bytes a character)
+            n = max(texts, key=lambda x: len(x["text"]))
+            n["text"] = n["text"][:max(0, len(n["text"])-max(16, over//2))]
+        elif payload.get("text"):
+            payload["text"] = payload["text"][:max(0, len(payload["text"])-max(16, over//2))]
+        elif payload["near"]:
+            payload["near"].pop()
+        else:
+            break
+    while payload["near"] and _size(payload) > limit:
+        payload["near"].pop()
+    return payload
+
+
+def _propose(db, engine, item, text, vec):
+    """Publish the item as memory.novel and add it to the queued memory_propose run (one queued run at most)."""
+    import lucytop.plane.tasks as lucy_tasks
+    k = int(_cfg("context_memories"))
+    near = engine.search(vec, k, _memories(engine)) if k and engine.size else []
+    shown = []
+    for eid, _ in near:
+        r = get(db, eid[len(PREFIX):])
+        if r and r["status"] == "active":
+            shown.append({"id": r["id"], "text": r["text"]})
+    FIELD = lucy_config.number("memory.field_chars", FIELD_CHARS)
+    payload = {"id": _clean(item.get("id"))[:FIELD], "kind": _clean(item.get("kind") or "")[:FIELD],
+               "ref": _clean(item.get("ref") or item.get("id"))[:FIELD], "at": item.get("at"),
+               "text": text[:int(_cfg("item_chars"))], "near": shown}
+    event = lucy_store.publish(db, "memory.novel", "librarian", fit(payload, int(lucy_config.get("collector.event_bytes"))))
+    try:
+        lucy_tasks.queue(db, "memory_propose", "memory.novel", event=event)
+    except ValueError:
+        pass   # the task is switched off or not runnable: the item stays an event only
+
+
+def reinforce(db, id, source, now=None) -> None:
+    """Design 33 §F.2 reinforce(m, src): what a non-novel experience item does to its nearest memory (one more use, the
+    source kept, strength raised by memory.reinforce in memory.reinforce_form, the decay clock restarted)."""
+    _reinforce(db, id, {"ref": source}, time.time() if now is None else now)
+
+
+def _raised(s):
+    step = float(_cfg("reinforce"))
+    return s+step*(1-s) if _cfg("reinforce_form") == "saturating" else min(1.0, s+step)
+
+
+def _reinforce(db, mid, item, now):
+    with db:
+        r = get(db, mid)
+        if r is None or r["status"] != "active":
+            return
+        db.execute("UPDATE memories SET uses=COALESCE(uses,0)+1, strength=?, last_used=?, sources=? WHERE id=?",
+                   (_raised(strength(r, now)), now,
+                    json.dumps(_sources(r["sources"], [item.get("ref") or item.get("id")])), mid))
+        for cid, c in clusters(db).items():
+            if mid in c["members"] and len(c["members"]) >= int(_cfg("merge_min")):
+                noted = _meta(db, MERGE, [])
+                if cid not in noted:
+                    _set_meta(db, MERGE, noted+[cid])
+
+
+# Model proposals: actions the owner decides --------------------------------------------------------------------------
+
+def _items(db, run):
+    ids = [int(i) for i in (run.get("input") or {}).get("events") or []]
+    if not ids:
+        return []
+    rows = db.execute(f"SELECT payload FROM events WHERE id IN ({','.join('?'*len(ids))}) ORDER BY id", ids).fetchall()
+    return [p for p in (_loads(r[0], None) for r in rows) if isinstance(p, dict)]
+
+
+def accept(db, run, body, got):
+    """The task runner's handler for a valid memory_propose output: each memory becomes a proposed `memory` action (it is
+    written only when the owner approves it); links to anything but an active memory are dropped. Returns None."""
+    import lucytop.plane.actions as lucy_actions
+    items = _items(db, run)
+    refs = {str(i.get("id")): i.get("ref") or i.get("id") for i in items}
+    proposed = []
+    for m in body.get("memories") or []:
+        try:
+            text, form = _text(m.get("text") or ""), _form(m.get("form"))
+        except ValueError:
+            continue
+        ref = refs.get(str(m.get("item"))) or (next(iter(refs.values())) if len(refs) == 1 else None)
+        kept = []
+        for l in m.get("links") or []:
+            to = str(l.get("to") or "")
+            r = get(db, to)
+            if l.get("kind") in LINKS and r is not None and r["status"] == "active":
+                kept.append([to, l["kind"]])
+        payload = {"op": "add", "text": text, "form": form, "links": kept,
+                   "sources": [f"task:{run['name']}"]+([ref] if ref else [])}
+        proposed.append(lucy_actions.propose(db, "memory", f"remember: {text}"[:120], "safe", f"task:{run['name']}",
+                                             payload, ttl=float(_cfg("ask_ttl_hours"))*3600))
+    body["proposed"] = proposed
+    return None
+
+
+def stale(db, payload) -> str | None:
+    """Why an approved memory action can no longer be carried out, else None."""
+    if payload.get("op") == "coalesce":
+        for mid in payload.get("members") or []:
+            r = get(db, mid)
+            if r is None or r["status"] != "active":
+                return f"changed since proposed: {mid} is no longer active"
+        if (why := unmergeable(db, payload.get("members") or [])):
+            return f"changed since proposed: {why}"
+    elif payload.get("op") == "fragment":
+        r = get(db, payload.get("member"))
+        if r is None or r["status"] != "active" or r["pinned"] or r["hard"]:
+            return f"changed since proposed: {payload.get('member')} is no longer an active, unpinned memory"
+    elif payload.get("op") != "add":
+        return "not a memory proposal"
+    return None
+
+
+def carry(db, payload, now=None) -> str:
+    """Write an approved memory action (actions._carry, after an owner door approved it)."""
+    now = time.time() if now is None else now
+    if payload.get("op") == "coalesce":
+        return "coalesced into " + coalesce(db, payload.get("members") or [], payload.get("text") or "",
+                                            payload.get("form"), now=now)
+    if payload.get("op") == "fragment":
+        return "split into " + fragment(db, payload.get("member"), payload.get("parts") or [], payload.get("index") or "",
+                                        now=now)
+    text, form = _text(payload.get("text") or ""), _form(payload.get("form"))
+    with db:
+        id = _insert(db, text, form, sources=payload.get("sources") or [], now=now)
+        for to, kind in payload.get("links") or []:
+            try:
+                _link(db, id, to, kind, 1.0, "", now)
+            except ValueError:
+                pass   # its target went away since: the memory is kept without that link
+        lucy_journal.record_now(db, "task", "finding", f"remembered {id}: {text}", refs={"memory": id})
+    return f"remembered {id}"
+
+
+def _repoint(db, olds, new, now, keep=()):
+    """Inside the caller's transaction: every link touching one of olds is moved to new (a link between two of them, or
+    one that would repeat an existing link, is dropped), so references never dangle after a coalesce or a fragment. A
+    memory in keep stays active (pinned): its links stay and new gets a copy."""
+    olds = list(olds)
+    marks = ",".join("?"*len(olds))
+    for l in db.execute(f"SELECT rowid AS n, * FROM memory_links WHERE src IN ({marks}) OR dst IN ({marks})",
+                        olds+olds).fetchall():
+        src, dst = (new if l["src"] in olds else l["src"]), (new if l["dst"] in olds else l["dst"])
+        kept = l["src"] in keep or l["dst"] in keep
+        if not kept:
+            db.execute("DELETE FROM memory_links WHERE rowid=?", (l["n"],))
+        if src != dst and not db.execute("SELECT 1 FROM memory_links WHERE src=? AND dst=? AND kind=?",
+                                         (src, dst, l["kind"])).fetchone():
+            db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,?,?,?,?)",
+                       (src, dst, l["kind"], l["weight"], now,   # the statement names its new ends
+                        (l["roles"] or "").replace(l["src"], src).replace(l["dst"], dst)))
+
+
+def fragment(db, id, parts, index, now=None) -> str:
+    """Split one active memory, in ONE transaction: each part becomes a memory (the original's sources and form unless
+    given), an `index` memory groups them (`part_of` links from each part), its `history` keeps the original text; the
+    original is superseded (supersedes = the index) and its links move to the index. Pinned and hard memories are never
+    split (ValueError, nothing written). Returns the index memory's id."""
+    now = time.time() if now is None else now
+    index = _text(index)
+    parts = [(_text(p.get("text") or ""), p.get("form") if p.get("form") in FORMS else None) for p in parts or []]
+    if len(parts) < 2:
+        raise ValueError("a fragment needs at least two parts")
+    with db:
+        r = get(db, id)
+        if r is None or r["status"] != "active" or r["pinned"] or r["hard"]:
+            raise ValueError(f"{id} is not an active, unpinned memory")
+        common = dict(explicit=r["explicit"], sources=r["sources"], now=now, uses=int(r["uses"] or 0),
+                      maturity=r["maturity"] or "unverified", strength=strength(r, now))
+        top = _insert(db, index, "index", history=[{"at": now, "op": "fragment", "from": {"id": r["id"], "text": r["text"]}}],
+                      **common)
+        for text, form in parts:
+            part = _insert(db, text, form or r["form"], **common)
+            db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,'part_of',1,?,?)",
+                       (part, top, now, link_statement(part, "part_of", top)))
+        db.execute("UPDATE memories SET status='superseded', supersedes=? WHERE id=? AND status='active'", (top, id))
+        _repoint(db, [id], top, now)
+        _set_meta(db, DIRTY, True)
+        lucy_journal.record_now(db, "task", "finding", f"split {id} into {len(parts)} parts under {top}: {index}",
+                                refs={"memory": top})
+    return top
+
+
+def splits(text, embedder) -> list | None:
+    """The sentence groups of a memory whose parts don't belong together: at least memory.fragment_min_chars long, its
+    sentences leader-clustered at memory.fragment_split fall into two or more groups. None otherwise."""
+    np = _numpy()
+    if len(text) < int(_cfg("fragment_min_chars")):
+        return None
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", text) if x.strip()]
+    if len(sentences) < 2:
+        return None
+    vecs = np.asarray(embedder.embed(sentences), dtype=np.float32)
+    split, cents, groups = float(_cfg("fragment_split")), [], []
+    for sentence, vec in zip(sentences, vecs):
+        vec = _unit(vec)
+        scores = [float(_dot(c, vec)) for c in cents]
+        best = int(np.argmax(scores)) if scores else -1
+        if best >= 0 and scores[best] >= split:
+            cents[best] = _unit(cents[best]*len(groups[best])+vec)
+            groups[best].append(sentence)
+        else:
+            cents.append(vec)
+            groups.append([sentence])
+    return groups if len(groups) >= 2 else None
+
+
+def unmergeable(db, ids, engine=None) -> str | None:
+    """Why these memories may not be coalesced (design 33 §F.2 coalesce), else None: at least memory.merge_min distinct
+    memories, all active and soft, all members of one cluster, and, where their vectors are at hand (engine), pairwise
+    at least memory.merge_similarity alike (a member without a vector is refused then)."""
+    np = _numpy()
+    ids = list(dict.fromkeys(ids))
+    least = int(_cfg("merge_min"))
+    if len(ids) < least:
+        return f"coalesce needs at least {least} memories (memory.merge_min)"
+    for i in ids:
+        r = get(db, i)
+        if r is None or r["status"] != "active" or r["hard"]:
+            return f"{i} is not an active, soft memory"
+    if not any(set(ids) <= set(c["members"]) for c in clusters(db).values()):
+        return "the memories are not in one cluster"
+    if engine is not None:
+        vecs = [engine.vector(PREFIX+i) for i in ids]
+        if any(v is None for v in vecs):
+            return "a member has no vector yet"
+        vecs = np.array([_unit(v) for v in vecs], dtype=np.float32)
+        if float(_dot(vecs, vecs.T).min()) < float(_cfg("merge_similarity")):
+            return "the memories are not all memory.merge_similarity alike"
+    return None
+
+
+def coalesce(db, ids, text, form=None, now=None, engine=None) -> str:
+    """One new memory from the members, in ONE transaction: counters summed, sources and links united (links between
+    the members dropped), the highest maturity, strength the maximum of their decayed strengths, `history` keeping the
+    originals' texts; the originals are superseded (supersedes = the new id), pinned ones stay active. ValueError
+    (nothing written) when the precondition fails (unmergeable: with engine, the pairwise similarity too). Returns the
+    new id."""
+    np = _numpy()
+    now = time.time() if now is None else now
+    text = _text(text)
+    ids = list(dict.fromkeys(ids))
+    with db:
+        if (why := unmergeable(db, ids, engine)):
+            raise ValueError(why)
+        rows = [get(db, i) for i in ids]
+        form = _form(form) if form in FORMS else rows[0]["form"]
+        sources = []
+        for r in rows:
+            sources = _sources(sources, r["sources"])
+        new = _insert(db, text, form, explicit=any(r["explicit"] for r in rows), sources=sources, now=now,
+                      uses=sum(int(r["uses"] or 0) for r in rows), successes=sum(int(r["successes"] or 0) for r in rows),
+                      failures=sum(int(r["failures"] or 0) for r in rows),
+                      maturity=max((r["maturity"] for r in rows), key=lambda m: MATURITY.index(m) if m in MATURITY else 0),
+                      strength=max(strength(r, now) for r in rows),
+                      history=[{"at": now, "op": "coalesce", "from": [{"id": r["id"], "text": r["text"]} for r in rows]}])
+        for r in rows:
+            if not r["pinned"]:
+                db.execute("UPDATE memories SET status='superseded', supersedes=? WHERE id=?", (new, r["id"]))
+        _repoint(db, ids, new, now, keep={r["id"] for r in rows if r["pinned"]})
+        _set_meta(db, DIRTY, True)
+        lucy_journal.record_now(db, "task", "finding", f"coalesced {len(rows)} memories into {new}: {text}",
+                                refs={"memory": new})
+    return new
+
+
+def archive_decayed(db, now=None, limit=200, stop=lambda: False) -> int:
+    """Dreaming: archive at most `limit` active memories (never pinned or hard) whose strength fell under
+    memory.archive_floor, oldest use first, reading PAGE rows at a time and checking stop() between pages. Returns how
+    many."""
+    now = time.time() if now is None else now
+    floor, gone, after = float(_cfg("archive_floor")), [], ""
+    while len(gone) < int(limit) and not stop():
+        rows = [_row(r) for r in db.execute("SELECT * FROM memories WHERE status='active' AND COALESCE(pinned,0)=0 AND "
+                                             "COALESCE(hard,0)=0 AND id>? ORDER BY id LIMIT ?", (after, lucy_config.number("memory.page", PAGE)))]
+        if not rows:
+            break
+        after = rows[-1]["id"]
+        gone += [r["id"] for r in rows if strength(r, now) < floor]
+    gone = gone[:int(limit)]
+    if gone:
+        with db:
+            db.executemany("UPDATE memories SET status='archived' WHERE id=? AND status='active'", [(i,) for i in gone])
+            lucy_journal.record_now(db, "task", "finding", f"archived {len(gone)} faded memories")
+    return len(gone)

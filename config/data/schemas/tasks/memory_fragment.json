@@ -1,0 +1,35 @@
+{
+ "type": "object",
+ "required": [
+  "parts",
+  "index"
+ ],
+ "properties": {
+  "parts": {
+   "type": "array",
+   "minItems": 2,
+   "maxItems": 8,
+   "items": {
+    "type": "object",
+    "required": [
+     "text",
+     "form"
+    ],
+    "properties": {
+     "text": {
+      "type": "string",
+      "maxLength": 1200
+     },
+     "form": {
+      "type": "string",
+      "maxLength": 12
+     }
+    }
+   }
+  },
+  "index": {
+   "type": "string",
+   "maxLength": 400
+  }
+ }
+}

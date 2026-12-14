@@ -3,13 +3,20 @@
 #   recipes.<profile>.budget_bytes   int >= 0: the sum of every entry's caps must not exceed it
 #   recipes.<profile>.sources[]      one entry per field:
 #     source          summary.core | summary.section:<name> | summary.matched | journal.slice | changes | events |
-#                     runbook | terminal.recent | task_result:<task> | tool:<read tool>   (anything else: invalid)
+#                     runbook | terminal.recent | task_result:<task> | tool:<read tool> | recall | memories |
+#                     mind.working_set | memory.asks   (anything else: invalid)
 #     field           the payload key it fills (a name, once per recipe)
 #     max_bytes       int >= 64: the text's cap in UTF-8 bytes, cut at a line boundary BEFORE JSON encoding, so the
 #                     JSON is never cut (summary.matched: the cap of its core)
 #     sections_bytes  summary.matched only: the cap of all its matched sections together, each cut at a line boundary
 #     since           journal.slice / changes: the window (30m, 6h, 2d; default 24h)
 #     topic           events: a topic pattern (default *)
+#     k               recall: hits (1-20, default 5) for the request; memories: memories shown (1-50, default 20)
+#     kinds           recall: comma-separated kinds to keep (default all)
+#     voice           mind.working_set: lucy or luke (default lucy)
+# recall: the request's hits from the librarian ("[why] title — ref" and the text, quoted), keywords only with a notice
+# when it isn't running; memories: active memories, pinned and explicit first, then by strength; mind.working_set: a
+# voice's working set (never creating mind.sqlite3); memory.asks: the open "remember this?" asks.
 # Field types: every source gives masked text, and an empty one gives one line "(<source>: nothing)"; except
 # summary.matched, which gives Lazy's machine_reference object {source: summary, as_of, core, matched, sections{name:
 # text}} (every text inside masked and capped) and is left out when nothing matches (no summary, or no words in the
@@ -20,15 +27,29 @@
 # their budgets are headroom under the profile's llm max_in_bytes above the largest payload its caller builds.
 recipes:
   lazy_answer:
-    budget_bytes: 184000
+    budget_bytes: 196288      # max_in 589824
     sources:
       - {source: summary.matched, field: machine_reference, max_bytes: 24000, sections_bytes: 160000}
+      - {source: recall, field: recall, max_bytes: 8192, k: 5}      # 5 hits of knowledge.hit_chars (600) plus their heads
+      - {source: memories, field: memories, max_bytes: 4096}
   lazy_classify:
     budget_bytes: 65536       # max_in 262144, the classify payload ~160 KB
     sources: []
   log_summary:
     budget_bytes: 8192        # max_in 65536, a log batch ~52 KB
     sources: []
+  memory_text:
+    budget_bytes: 8192        # max_in 131072, a batch of knowledge.summary_batch file events ~33 KB plus the prompt
+    sources: []
   optimize:
     budget_bytes: 1048576     # max_in 4194304, SAGE ~2.14 MB plus the owner's SAGE skill file
+    sources: []
+  memory_propose:
+    budget_bytes: 8192        # max_in 262144; the novel items and their nearest memories are the run's input, not context
+    sources: []
+  memory_coalesce:
+    budget_bytes: 8192        # max_in 262144; the members' texts are the run's input, not context
+    sources: []
+  memory_fragment:
+    budget_bytes: 8192        # max_in 262144; the memory and its sentence groups are the run's input, not context
     sources: []

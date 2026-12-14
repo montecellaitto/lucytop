@@ -28,6 +28,8 @@ DENIED = ("lucytop.yaml:paths.*", "lucytop.yaml:claude.*", "lucytop.yaml:collect
           # LLM profiles: what a profile is for, what it needs from a provider and how long it may run stay fixed.
           "lucytop.yaml:llm.profiles.*.role", "lucytop.yaml:llm.profiles.*.needs", "lucytop.yaml:llm.profiles.*.timeout",
           "lucytop.yaml:models.light_free_mb_min",   # the free-memory threshold's floor: Lucy's free loads never go below it
+          # what the installer downloads for the knowledge library (URLs) and the sha256 each file must match.
+          "lucytop.yaml:knowledge.models.*",
           # data tables: what feeds a safety or privacy judgement stays in the repo file.
           "data/lazy_route.yaml:careful", "data/lazy_route.yaml:careful.*",          # destructive commands (second opinion)
           "data/connections.yaml:telemetry", "data/connections.yaml:telemetry.*",    # what is flagged as telemetry
@@ -346,13 +348,32 @@ def reset():
 load.cache_clear = reset
 
 
-def get(path):
+_REQUIRED = object()
+
+
+def get(path, default=_REQUIRED):
+    """The value at a dotted path of lucytop.yaml (personal overrides applied); KeyError when it is missing, unless a
+    default is given (the value code used before the setting existed, so behaviour is unchanged without it)."""
     node = config()
     for part in path.split("."):
         if not isinstance(node, dict) or part not in node:
+            if default is not _REQUIRED:
+                return default
             raise KeyError(f"{MAIN}: {path}")
         node = node[part]
     return node
+
+
+def number(path, default):
+    """get(path, default) as the default's type (int or float): a tunable read where it is used."""
+    try:
+        value = get(path)
+    except KeyError:
+        return default
+    try:
+        return type(default)(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def claude_cli():

@@ -15,6 +15,7 @@ import platform as _platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 import urllib.request
@@ -627,6 +628,70 @@ def step_providers(ctx, rec):
     return True
 
 
+# Knowledge model -----------------------------------------------------------------------------------------------------
+
+def _sha256(path):
+    """sha256 of a regular file (no symlink followed), or None."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    digest = hashlib.sha256()
+    with os.fdopen(fd, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def step_model(ctx, rec, kind="minilm"):
+    """Knowledge model: the embedding model's files (knowledge.models.<kind>, repo-only), downloaded over HTTPS only
+    after an explicit yes (default no, so --yes never downloads) into <data folder>/models/<kind>/, each checked
+    against its pinned sha256 before it is kept; files whose hash matches are kept (--upgrade too). An empty pin skips
+    the step: nothing is offered or downloaded, and LucyTop's recall is keyword-only."""
+    import lucytop.knowledge.embed as lucy_embed
+    entry, want = lucy_config.get("knowledge.models").get(kind) or {}, lucy_embed.pins(kind)
+    if not all(want.values()):
+        ctx.line(OK, f"knowledge model: not pinned — keyword-only (knowledge.models.{kind} in config/lucytop.yaml)")
+        return True
+    folder = lucy_embed.folder(kind)
+    todo = [(name, file) for name, file in lucy_embed.FILES.items() if _sha256(folder/file) != want[name]]
+    if not todo:
+        ctx.line(OK, f"knowledge model {kind} in {folder}")
+        return True
+    urls = {name: str(entry.get(f"url_{name}") or "") for name, _ in todo}
+    if [u for u in urls.values() if not u.startswith("https://")]:
+        ctx.line(FAILED, f"knowledge model: knowledge.models.{kind} needs HTTPS URLs; not downloaded")
+        return False
+    if ctx.check:
+        ctx.line(CHANGED, f"would offer the knowledge model {kind} (download into {folder}, default no; keyword-only without it)")
+        return True
+    if not ctx.ask(f"Download the knowledge model MiniLM ({', '.join(urls.values())}; checked against the sha256 pinned "
+                   f"in config/lucytop.yaml) into {folder}? Without it recall is keyword-only", False):
+        ctx.line(OK, "knowledge model: not downloaded (keyword-only; rerun ./install.sh and answer y to add it)")
+        return True
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    wait = float(setting("download_timeout"))
+    for name, file in todo:
+        fd, tmp = tempfile.mkstemp(prefix=f".{file}.", suffix=".part", dir=folder)   # random name, 0600, O_EXCL
+        os.close(fd)
+        tmp = Path(tmp)
+        try:
+            got = ctx.run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout",
+                           str(int(setting("download_connect_timeout"))), "--max-time", str(int(wait)), "-o", str(tmp),
+                           urls[name]], timeout=wait+30)
+            if got.returncode != 0 or _sha256(tmp) != want[name]:
+                ctx.line(FAILED, f"knowledge model: {file} " + (f"download failed ({urls[name]})" if got.returncode else
+                         "sha256 differs from the pin; not kept"), *(got.stderr or "").strip().splitlines()[-2:])
+                return False
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, folder/file)
+        finally:
+            tmp.unlink(missing_ok=True)   # gone already after os.replace; never left behind otherwise
+    rec.setdefault("models", {})[kind] = str(folder)
+    ctx.line(CHANGED, f"knowledge model {kind} in {folder} (sha256 checked)")
+    return True
+
+
 # Verify and record ---------------------------------------------------------------------------------------------------
 
 def heartbeat(wait):
@@ -706,7 +771,7 @@ def install(ctx):
     if not step_preflight(ctx, rec) or not step_tools(ctx, rec):
         return 2
     lucy_config.use_tmux()
-    for step in (step_data, step_settings, step_venv, step_commands, step_swift, step_service, step_linger, step_access, step_providers):
+    for step in (step_data, step_settings, step_venv, step_commands, step_swift, step_service, step_linger, step_access, step_providers, step_model):
         step(ctx, rec)
     if not ctx.failed:
         step_verify(ctx, rec)
@@ -732,6 +797,7 @@ def upgrade(ctx):
     step_swift(ctx, rec)
     if ctx.mac and not ctx.check:
         prune_helpers(ctx)
+    step_model(ctx, rec)
     if service_record(rec):
         import lucytop.plane.service as lucy_service
         with _label(service_record(rec).get("label")):

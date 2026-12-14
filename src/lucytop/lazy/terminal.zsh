@@ -59,6 +59,8 @@ lazy route <line>   Show how a line would be handled
 lazy doctor         Check Python, Claude, tmux and data files
 ? <question>        Ask Lazy
 ?? <task>           Have Lazy write a command for you to edit
+remember <text>     Remember something now (Lucy and Luke recall it)
+forget <id>         Forget a memory (archived); forget <words> lists the ids
 Alt-Enter           Run the line exactly as typed
 Ctrl-T  Add advice while Claude works
 Ctrl-L  Activity feed

@@ -1367,6 +1367,7 @@ def cli_main():
     import lucytop.plane.readers as lucy_plane, lucytop.plane.summary as lucy_summary, lucytop.core.install as lucy_install
     import lucytop.plane.journal as lucy_journal, lucytop.plane.bus as lucy_bus, lucytop.plane.pause as lucy_pause
     import lucytop.models.jobs as lucy_model_jobs
+    import lucytop.knowledge.recall as lucy_recall, lucytop.knowledge.mind as lucy_mind, lucytop.knowledge.monologue as lucy_monologue
     lucy_config.use_tmux()
     lucy_plane.add_flags(parser)
     lucy_journal.add_flags(parser)
@@ -1374,6 +1375,9 @@ def cli_main():
     lucy_pause.add_flags(parser)
     lucy_model_jobs.add_flags(parser)
     lucy_summary.add_flags(parser)
+    lucy_recall.add_flags(parser)
+    lucy_mind.add_flags(parser)
+    lucy_monologue.add_flags(parser)
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
     parser.add_argument("--interval",type=int,default=lucy_config.get("intervals.default_refresh"),metavar="SECONDS")
@@ -1401,7 +1405,7 @@ def cli_main():
     parser.add_argument("--lazy",action="store_true",help="Open Lazy Terminal and its live feed")
     parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
     parser.add_argument("--claude-access",choices=("on","off","status"),help="Give plain Claude Code read-only access to LucyTop's state (MCP server plus a SessionStart hook)")
-    parser.add_argument("--scope",choices=("all","service","interactive","tasks"),default="all",help="Job scope for --collector run|once (tasks: the task runner)")
+    parser.add_argument("--scope",choices=("all","service","interactive","tasks","librarian"),default="all",help="Job scope for --collector run|once (tasks: the task runner; librarian: the knowledge library)")
     parser.add_argument("--journal-hook",metavar="KEY",help=argparse.SUPPRESS)
     lucy_install.add_flags(parser)
     args = parser.parse_args()
@@ -1428,6 +1432,10 @@ def cli_main():
         raise SystemExit(lucy_plane.run_cli(args))
     if args.summary:
         raise SystemExit(lucy_summary.run_cli(args))
+    if lucy_recall.wanted(args):
+        raise SystemExit(lucy_recall.run_cli(args))
+    if lucy_monologue.wanted(args):
+        raise SystemExit(lucy_monologue.run_cli(args))
     if args.collector:
         if args.collector in ("run","once"):
             from lucytop.plane.collector import main as collector_main

@@ -295,7 +295,8 @@ def test_saved_defaults_apply_to_a_load(fake, db, settings):
 BEFORE = ("snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "events", "read_pane", "lazy_feed",
           "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
           "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
-          "chains", "chain_run", "chain_propose")
+          "chains", "chain_run", "chain_propose",
+          "recall", "mind", "facts", "remember", "pin", "forget", "note")   # plan 29's memory tools (merged from main)
 
 
 def test_allowed_gains_exactly_models_load_unload():

@@ -34,6 +34,7 @@ STATES = ("queued", "running", "waiting", "done", "failed", "cancelled", "skippe
 OPEN = ("queued", "running", "waiting")
 TRIGGERS = ("event", "demand", "after", "every")
 DESTINATIONS = ("result", "draft")
+PRIORITIES = ("high", "normal", "low")   # who goes first among waiting runs (after a demand run); default normal
 SCHEMAS = lucy_config.ROOT/"config"/"data"/"schemas"/"tasks"
 FILE = "config/data/tasks.yaml"
 ANSWERS = {"rejected": "not approved", "expired": "not approved in time", "stale": "not approved (changed since asked)"}
@@ -133,6 +134,8 @@ def _check(name, d, names):
     elif d["destination"] == "draft" and not (isinstance(d.get("draft"), dict) and d["draft"].get("kind") and
                                                isinstance(d["draft"].get("target"), str)):
         why.append("destination draft needs draft: {kind, target}")
+    if d.get("priority", "normal") not in PRIORITIES:
+        why.append(f"priority must be one of {', '.join(PRIORITIES)}")
     budget = d.get("budget") or {}
     if not all(isinstance(budget.get(k), int) and budget[k] >= 0 for k in ("calls_per_day", "in_bytes_per_day")):
         why.append("budget needs calls_per_day and in_bytes_per_day")
@@ -196,7 +199,9 @@ def _parse(text):
 
 # Runs --------------------------------------------------------------------------------------------------------------
 
-AFTER = {"optimize": "lucytop.lazy.optimize:accept", "optimize_sage": "lucytop.lazy.optimize:accept"}
+AFTER = {"optimize": "lucytop.lazy.optimize:accept", "optimize_sage": "lucytop.lazy.optimize:accept",
+         "memory_propose": "lucytop.knowledge.memory:accept", "memory_coalesce": "lucytop.knowledge.dream:accept",
+         "memory_fragment": "lucytop.knowledge.dream:accept_fragment"}
 
 
 def _after(name):
@@ -412,7 +417,7 @@ class Runner:
         for a in lucy_actions.listing(db, states=("approved",), kinds=("model",)):
             if a.id in self.model_runs or a.payload.get("run"):
                 continue
-            if not lucy_actions.start(db, a.id, check=lucy_actions._checks()["model"]):
+            if not lucy_actions.start(db, a.id, check=lucy_actions._model_check):
                 continue
             stop = threading.Event()
             thread = threading.Thread(target=_carry_model, args=(a, stop), name=f"lucytop-model-{a.id}", daemon=True)
@@ -421,8 +426,12 @@ class Runner:
 
     def _start_next(self, db, defs, now):
         most = max(1, int(lucy_config.get("tasks.concurrency")))
-        for row in db.execute("SELECT * FROM tasks WHERE state='queued' ORDER BY "
-                              "(json_extract(input,'$.trigger')='demand') DESC, created, rowid").fetchall():
+        rank = {name: PRIORITIES.index(d.get("priority", "normal")) for name, d in defs.items()}
+        waiting = db.execute("SELECT * FROM tasks WHERE state='queued' ORDER BY "
+                             "(json_extract(input,'$.trigger')='demand') DESC, created, rowid").fetchall()
+        # demand first, then by priority (a low task never makes a high one wait), then oldest first (the sort is stable)
+        waiting.sort(key=lambda x: (json.loads(x["input"]).get("trigger") != "demand", rank.get(x["name"], 1)))
+        for row in waiting:
             if len(self.inflight) >= most:
                 return
             r, d = _run(row), _definition(defs, row["name"])
@@ -737,31 +746,33 @@ def ask(db, run, name, tool, args, why) -> int | None:
 
 
 class Supervisor(threading.Thread):
-    """Keeps the tasks process (argv) running as a child in its own session while the collector runs: restarted
-    tasks.restart_seconds after it exits, doubling to tasks.restart_max_seconds (reset after a run that long);
-    terminated (SIGTERM, then SIGKILL) when stop is set."""
+    """Keeps one collector child (argv: the task runner, or the librarian with name="librarian") running in its own
+    session while the collector runs: restarted <name>.restart_seconds after it exits, doubling to
+    <name>.restart_max_seconds (reset after a run that long); terminated (SIGTERM, then SIGKILL) when stop is set."""
 
-    def __init__(self, argv, stop):
-        super().__init__(name="lucytop-tasks-supervisor", daemon=True)
-        self.argv, self.stop, self.proc, self.delays = list(argv), stop, None, []
+    def __init__(self, argv, stop, name="tasks"):
+        super().__init__(name=f"lucytop-{name}-supervisor", daemon=True)
+        self.argv, self.stop, self.proc, self.delays, self.child = list(argv), stop, None, [], name
 
     def run(self):
         delay = None
+        what = "runner" if self.child == "tasks" else "process"
         while not self.stop.is_set():
             began = time.monotonic()
             try:
                 self.proc = subprocess.Popen(self.argv, stdin=subprocess.DEVNULL, start_new_session=True)
             except OSError as exc:
-                print(f"tasks: could not start the runner: {exc}", file=sys.stderr, flush=True)
+                print(f"{self.child}: could not start the {what}: {exc}", file=sys.stderr, flush=True)
             while self.proc is not None and self.proc.poll() is None and not self.stop.wait(.2):
                 pass
             if self.stop.is_set():
                 break
-            first, most = float(lucy_config.get("tasks.restart_seconds")), float(lucy_config.get("tasks.restart_max_seconds"))
+            first = float(lucy_config.get(f"{self.child}.restart_seconds"))
+            most = float(lucy_config.get(f"{self.child}.restart_max_seconds"))
             delay = first if delay is None or time.monotonic()-began >= most else min(most, delay*2)
             self.delays.append(delay)
             if self.proc is not None:
-                print(f"tasks: runner exited ({self.proc.returncode}); restarting in {delay:g}s", file=sys.stderr, flush=True)
+                print(f"{self.child}: {what} exited ({self.proc.returncode}); restarting in {delay:g}s", file=sys.stderr, flush=True)
             self.stop.wait(delay)
         self._terminate()
 

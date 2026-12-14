@@ -25,11 +25,33 @@ lucy_tasks.py: src/lucytop/plane/tasks.py       # new in plan 20 Task 6 (no flat
 # LLM gateway
 lucy_llm.py: src/lucytop/llm/gateway.py                 # new in plan 19 Task 3 (no flat-layout file): profiles, routes, calls, usage
 lucy_llm_claude.py: src/lucytop/llm/adapters/claude.py  # new in plan 19 Task 3: the claude adapter (its argv is the sandbox flags)
+# knowledge library (plan 29; knowledge/__init__.py stays empty and unmapped)
+lucy_guard.py: src/lucytop/knowledge/guard.py      # new in plan 29 Task 3: the never-read list, the fixed indexer tools, masking
+lucy_embed.py: src/lucytop/knowledge/embed.py      # new in plan 29 Task 1: the MiniLM embedder over pinned local model files
+lucy_library.py: src/lucytop/knowledge/library.py  # new in plan 29 Task 2: knowledge.sqlite3 (docs, chunks, vectors, FTS, file map, budget)
+lucy_engine.py: src/lucytop/knowledge/engine.py    # new in plan 29 Task 2: the numpy vector engine (exact cosine top-k, atomic snapshot)
+lucy_indexers.py: src/lucytop/knowledge/indexers/__init__.py  # new in plan 29 Task 4: the indexer registry and run() (embeds outside write transactions)
+lucy_index_base.py: src/lucytop/knowledge/indexers/base.py  # new in plan 29 Task 4: bounded guarded walks, source versions, chunking
+lucy_index_manuals.py: src/lucytop/knowledge/indexers/manuals.py  # new in plan 29 Task 4: man pages, Help Books, doc folders, Homebrew
+lucy_index_apps.py: src/lucytop/knowledge/indexers/apps.py  # new in plan 29 Task 4: one doc per app bundle from Info.plist
+lucy_index_settings.py: src/lucytop/knowledge/indexers/settings.py  # new in plan 29 Task 4: preference plists and config files, masked
+lucy_index_lucytop_docs.py: src/lucytop/knowledge/indexers/lucytop_docs.py  # new in plan 29 Task 4: LucyTop's runbook, prompts and design docs
+lucy_index_filemap.py: src/lucytop/knowledge/indexers/filemap.py  # new in plan 29 Task 5: metadata-only file map, project docs, folder access
+lucy_index_usage.py: src/lucytop/knowledge/indexers/usage.py  # new in plan 29 Task 5: usage scores (Spotlight, journal, shell history tokens, git)
+lucy_summaries.py: src/lucytop/knowledge/summaries.py  # new in plan 29 Task 6: file summaries (wanted files, the task's events, the stored answer, decay)
+lucy_memory.py: src/lucytop/knowledge/memory.py      # new in plan 29 Task 8: fluid memories, novelty, links, asks, clusters
+lucy_dream.py: src/lucytop/knowledge/dream.py        # new in plan 29 Task 9: dreaming, idle upkeep that wakes on activity
+lucy_librarian.py: src/lucytop/knowledge/librarian.py  # new in plan 29 Task 7: the librarian process (scope librarian): indexing, the engine snapshot, the recall socket
+lucy_recall.py: src/lucytop/knowledge/recall.py  # new in plan 29 Task 7: recall() (hybrid RRF search) and its keyword-only fallback
+lucy_mind.py: src/lucytop/knowledge/mind.py  # new in plan 29 Task 10: the state of mind (mind.sqlite3: perceptions, links, activation, working sets)
+lucy_monologue.py: src/lucytop/knowledge/monologue.py  # new in plan 29 Task 11: monologues, the working memory in every turn, the stream of consciousness
 lucy_llm_http.py: src/lucytop/llm/adapters/http.py      # new in plan 20 Task 3: the ollama and openai-compatible adapters
 lucy_llm_plugins.py: src/lucytop/llm/plugins.py         # new in plan 20 Task 4: the agent-CLI plugin contract and loader
 lucy_llm_canary.py: src/lucytop/llm/canary.py           # new in plan 20 Task 4: the no-tools canary for CLI plugins
 lucy_llm_recipes.py: src/lucytop/llm/recipes.py         # new in plan 20 Task 7: context recipes, sources, preview
 lucy_tools.py: src/lucytop/llm/tools.py                 # new in plan 20 Task 5 (no flat-layout file): the tool catalog (a security list)
+lucy_grammar.py: src/lucytop/knowledge/grammar.py  # new in plan 29 Task 7b: statements (narrative and formal face), compact form, narrators
+lucy_facts.py: src/lucytop/knowledge/facts.py  # new in plan 29 Task 12: statements across stores (facts tool), chain grammar operators, the held provider
 lucy_chains.py: src/lucytop/llm/chains.py               # new in plan 20 Task 12: tool chains (conditions, loops), approved as shortcuts
 # collector jobs
 lucy_metrics.py: src/lucytop/jobs/metrics.py
