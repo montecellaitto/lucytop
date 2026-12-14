@@ -60,6 +60,9 @@ CLASS = MappingProxyType({**{n: "thresholds" for n in TUNABLES if ".thresholds."
 # Days between two changes of one name, per class: floors (selfmod.tune.min_days.<class> may only be longer).
 MIN_DAYS = MappingProxyType({"fast": 3, "thresholds": 7, "slow": 28})
 PER_DAY_MAX = 1           # self-tuned changes in any 24 h at most (selfmod.tune.per_day may only be lower)
+# A whole-number tunable whose max_step x range is under 1 moves by exactly 1, never more (ruling, 23): only for a code
+# range of at most COUNT_RANGE_MAX and only in the slow class (28 days); nothing moves while max_step is 0.
+COUNT_RANGE_MAX = 10
 # The signal (knowledge/signals.py NAMES) each tunable is judged and watched on (45a §2.1-2.3).
 SIGNAL = MappingProxyType({
     **{n: "near_duplicate_share" for n in ("memory.thresholds.fast.novel_similarity", "memory.thresholds.fast.novel",
@@ -161,6 +164,8 @@ def violations(scope):
             continue
         if entry["type"] == "int" and not (lo.is_integer() and hi.is_integer()):
             out.append(f"tunable {name}: a count's range must be whole numbers")
+        if entry["type"] == "int" and hi-lo <= COUNT_RANGE_MAX and CLASS.get(name) != "slow":
+            out.append(f"tunable {name}: a small count (range at most {COUNT_RANGE_MAX}) moves by 1, so only in the slow class")
         if not entry["min"] <= lo < hi <= entry["max"]:
             out.append(f"tunable {name}: range {lo}..{hi} is outside the schema's {entry['min']}..{entry['max']}")
     return out
@@ -188,6 +193,21 @@ def step_share():
         return min(max(float(lucy_config.get("selfmod.max_step")), 0.0), MAX_STEP_CAP)
     except (TypeError, ValueError, KeyError):
         return 0.0
+
+
+def max_move(name):
+    """The largest move of tunable name in one change: selfmod.max_step of its code range; for a count whole steps, and
+    exactly 1 when that share is under 1 (COUNT_RANGE_MAX, slow class); 0 while max_step is 0."""
+    lo, hi = TUNABLES[name]
+    share = step_share()
+    if share <= 0:
+        return 0.0
+    most = share*(hi-lo)
+    if (lucy_config.spec(f"lucytop.yaml:{name}") or {}).get("type") == "int":
+        if most < 1:
+            return 1.0 if hi-lo <= COUNT_RANGE_MAX and CLASS.get(name) == "slow" else 0.0
+        return float(math.floor(most+1e-9))
+    return most
 
 
 def read(name):
@@ -299,16 +319,21 @@ def _explained(db, name, outcome, text, version=None):
                        commit=False)
 
 
-def apply(name, value, evidence, *, via=None, explain=None) -> int:
+def apply(name, value, evidence, *, via=None, explain=None, guard=None) -> int:
     """One self-applied change: a tunable moved at most selfmod.max_step of its code range, or a prompt's whole text
     (masked before it is stored). Written through lucy_settings (by="selfmod", which re-checks all of it) with its
     version, a selfmod.promoted event and a closed ✓ action in one transaction. Returns the version number; ValueError
     (nothing changed) when frozen, out of scope, out of range or past the step. via: what decided it ("tune": a replay
-    winner); explain(version, value) -> the sentence recorded with it (_explained) in the same transaction."""
+    winner); explain(version, value) -> the sentence recorded with it (_explained) in the same transaction; guard(db)
+    runs first inside that transaction (the write lock held) and raises ValueError to refuse (nothing changes)."""
     import lucytop.lucy.settings as lucy_settings
+    import lucytop.plane.pause as lucy_pause
     _kind(name)   # an out-of-scope name never reaches the settings
     if not enabled():
         raise ValueError("self-modification is frozen (selfmod.enabled is false)")
+    with lucy_store.connect() as db:
+        if lucy_pause.blocks(db, "task"):
+            raise ValueError("paused (F12): nothing is self-applied")
     prior_set, prior = _override(name)
     evidence, out = _evidence(evidence), {}
     if name in PROMPTS:
@@ -317,6 +342,8 @@ def apply(name, value, evidence, *, via=None, explain=None) -> int:
         text = lucy_store.mask_text(value)[0] if isinstance(value, str) else value
 
         def also(db):
+            if guard is not None:
+                guard(db)
             out["n"] = _version(db, name, {"name": name, "op": "promote", "text": text, "set": True, "prior": prior,
                                            "prior_set": prior_set, "evidence": evidence})
             _decided(db, "✓", "promoted", f"self-applied prompt {name} v{out['n']}",
@@ -326,6 +353,8 @@ def apply(name, value, evidence, *, via=None, explain=None) -> int:
         key = f"lucytop.yaml:{name}"
 
         def also(db):
+            if guard is not None:
+                guard(db)
             new = lucy_settings.validate(key, value)
             out["n"] = _version(db, name, {"name": name, "op": "promote", "value": new, "set": True, "prior": prior,
                                            "prior_set": prior_set, "evidence": evidence, **({"via": via} if via else {})})
@@ -452,14 +481,13 @@ def restore(label, *, by):
     if body.get("redacted"):
         raise ValueError(f"checkpoint {label!r} holds prompts with secrets ({', '.join(body['redacted'])}); not restored")
     values, prompts = {}, {}
-    for name in TUNABLES:
-        want, now = body.get("tunables", {}).get(name), _override(name)[1]
-        if want != now:
-            values[name] = want
+    held, texts = body.get("tunables") or {}, body.get("prompts") or {}
+    for name in TUNABLES:   # only the names the checkpoint holds: an older one never wipes a newer name's override
+        if name in held and held[name] != _override(name)[1]:
+            values[name] = held[name]
     for name in PROMPTS:
-        want, now = body.get("prompts", {}).get(name), _override(name)[1]
-        if want != now:
-            prompts[name] = want
+        if name in texts and texts[name] != _override(name)[1]:
+            prompts[name] = texts[name]
     if not values and not prompts:
         return []
     before = {name: _override(name)[1] for name in (*values, *prompts)}
@@ -587,15 +615,13 @@ def _signals(signals, now, name):
 
 
 def candidates(name, current=None):
-    """The values one step either way from current (selfmod.max_step of the code range, whole steps for a count, clipped
-    to the range); () when current is outside the range or no step fits."""
+    """The values one step either way from current (max_move: selfmod.max_step of the code range, whole steps for a
+    count, 1 for a small slow count), clipped to the range; () when current is outside the range or no step fits."""
     lo, hi = TUNABLES[name]
     current = read(name) if current is None else current
     if isinstance(current, bool) or not isinstance(current, (int, float)) or not lo <= current <= hi:
         return ()
-    most = step_share()*(hi-lo)
-    if _whole(name):
-        most = float(math.floor(most+1e-9))
+    most = max_move(name)
     if most <= 0:
         return ()
     out = []
@@ -661,62 +687,111 @@ def tune(name, now=None, window=None, signals=None):
             return _skip(db, name, f"{why}, during the replay: nothing applied", numbers)
     evidence = {"via": "tune", "class": CLASS[name], "signal": SIGNAL[name], "value": numbers["value"],
                 "baseline": numbers["baseline"], "n": numbers["n"], "rows": len(rows), "replay": best._asdict()}
+    prior_set, prior = _override(name)
+    back_to = _back_to(prior_set, prior, current)
 
     def say(n, new):
         return (f"{name} {current:g} -> {new:g} (applied, v{n}): {SIGNAL[name]} is {numbers['value']} against a baseline "
                 f"of {numbers['baseline']}, and a replay of {best.pairs} logged items gained {best.delta:+.4f} with it. "
                 f"Watch: {SIGNAL[name]} should not fall more than {back:g} for {days:g} days; if it does, or owner "
-                f"corrections rise, it goes back to {current:g} (revert {name} {n}).")
+                f"corrections rise, it goes back to {back_to} (revert {name} {n}).")
+    watch = {"name": name, "at": now, "signal": SIGNAL[name], "value": numbers["value"],
+             "corrections": numbers["corrections"], "prior": prior, "prior_set": prior_set, "current": current}
+
+    def guard(db):   # inside apply's transaction, the write lock held: pacing and the watch re-read, the watch written
+        import lucytop.knowledge.trial as lucy_trial
+        why = paced(db, name, now) or ("another change is still watched" if _tmeta(db).get("watch") else None)
+        if why:
+            raise ValueError(why)
+        lucy_trial._put(db, TUNE, {**_tmeta(db), "watch": {**watch, "version": _next(db, KIND+name)}})
     try:
-        n = apply(name, best.candidate, evidence, via="tune", explain=say)
+        with _tune_lock():
+            n = apply(name, best.candidate, evidence, via="tune", explain=say, guard=guard)
     except ValueError as exc:
         with lucy_store.connect() as db:
             return _skip(db, name, f"not applied: {exc}", numbers)
-    with lucy_store.connect() as db:
-        _tput(db, watch={"name": name, "version": n, "at": now, "signal": SIGNAL[name], "value": numbers["value"],
-                         "corrections": numbers["corrections"], "prior": current})
     return "applied", {**numbers, "version": n, "candidate": best.candidate}
+
+
+def _back_to(prior_set, prior, effective):
+    """The value a revert puts back, as the owner would see it: their override, or the repo default."""
+    return f"{prior:g}" if prior_set and isinstance(prior, (int, float)) else \
+        str(prior) if prior_set else f"the default ({effective:g})"
+
+
+class _tune_lock:
+    """One self-tuning apply at a time across processes (settings.yaml is written before the transaction): an
+    exclusive, non-blocking flock on <data folder>/selfmod-tune.lock; busy -> ValueError (that attempt is skipped)."""
+    def __enter__(self):
+        import fcntl
+        import os
+        self.fd = os.open(lucy_config.data_dir()/"selfmod-tune.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(self.fd)
+            raise ValueError("another self-tuning change is being applied") from None
+        return self
+
+    def __exit__(self, *exc):
+        import os
+        os.close(self.fd)   # closing releases the lock
+        return False
 
 
 def watch_tune(now=None, signals=None):
     """The watch on the newest self-tuned change: ("rolled back" | "watching" | "over" | None, numbers). Its signal
     worse than at apply by more than selfmod.rollback_margin (signals.worse), or owner corrections higher, rolls it back
-    exactly (rollback, explained); after min_days of the name the watch is over. Works while frozen."""
+    exactly (rollback, explained); after min_days of the name the watch is over (explained). An unreadable signal is
+    unknown, never good: the watch goes on (said once) up to 2 x min_days, then ends explained. Works while frozen."""
     import lucytop.knowledge.signals as lucy_signals
     now = time.time() if now is None else float(now)
     with lucy_store.connect() as db:
         w = _tmeta(db).get("watch")
     if not isinstance(w, dict):
         return None, {}
-    name = w["name"]
+    name, days = w["name"], min_days(w["name"])
     sig, got, corrections = _signals(signals, now, name)
     back = float(lucy_config.get("selfmod.rollback_margin"))
     drop = lucy_signals.worse(sig, w.get("value"), got.get("value"))
     numbers = {"name": name, "version": w["version"], "signal": sig, "at_apply": w.get("value"), "value": got.get("value"),
                "drop": drop}
+    back_to = _back_to(w.get("prior_set"), w.get("prior"), w.get("current", 0))
+    age = now-float(w["at"])
+
+    def end(outcome, text):
+        with lucy_store.connect() as db:
+            with db:
+                _explained(db, name, outcome, text, w["version"])
+            _tput(db, watch=None)
+        return "over", {**numbers, "why": text}
     why = None
     if drop > back:
         why = f"{sig} fell {drop:g} past the {back:g} margin ({w.get('value')} -> {got.get('value')})"
     elif corrections.get("value") is not None and w.get("corrections") is not None \
             and float(corrections["value"]) > float(w["corrections"]):
         why = f"owner corrections rose ({w['corrections']} -> {corrections['value']})"
-    over = why is None and now-float(w["at"]) >= min_days(name)*DAY
     if why is not None:
         def say(n):
-            return (f"{name} went back to {w.get('prior')} (rolled back, v{n}): {why}. It is not tried again for "
-                    f"{min_days(name):g} days.")
+            return f"{name} went back to {back_to} (rolled back, v{n}): {why}. It is not tried again for {days:g} days."
         try:
             rollback(name, int(w["version"]), {**numbers, "why": why}, explain=say)
         except ValueError as exc:   # the owner changed it since: their value stands
-            why, over = f"not rolled back: {exc}", True
-        else:
-            with lucy_store.connect() as db:
-                _tput(db, watch=None)
-            return "rolled back", {**numbers, "why": why}
-    if over:
+            return end("owner_changed", f"{name} v{w['version']} was not rolled back ({why}): {exc}; the owner's "
+                                        f"value stands and the watch ends.")
         with lucy_store.connect() as db:
             _tput(db, watch=None)
-        return "over", {**numbers, **({"why": why} if why else {})}
+        return "rolled back", {**numbers, "why": why}
+    if got.get("value") is None:   # unknown: neither a drop nor a pass
+        if age >= 2*days*DAY:
+            return end("over", f"The watch on {name} v{w['version']} ends unjudged: {sig} could not be read for "
+                               f"{2*days:g} days. The change stands; revert {name} {w['version']} goes back to {back_to}.")
+        with lucy_store.connect() as db:
+            _skip(db, name, f"{sig} cannot be read while watching v{w['version']}; still watching", numbers)
+        return "watching", {**numbers, "unknown": True}
+    if age >= days*DAY:
+        return end("over", f"The watch on {name} v{w['version']} is over: {sig} held at {got.get('value')} "
+                           f"(was {w.get('value')}) for {days:g} days, so the change stands.")
     return "watching", numbers
 
 

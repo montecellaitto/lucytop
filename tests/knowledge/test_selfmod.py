@@ -32,8 +32,8 @@ def step(name, share=1.0):
     """A move of share x max_step of name's code range from its effective value."""
     lo, hi = lucy_selfmod.SCOPE["tunables"][name]
     move = share*lucy_selfmod.step_share()*(hi-lo)
-    if lucy_selfmod._whole(name):   # a count moves by whole steps
-        return int(lucy_selfmod.read(name) + int(move))
+    if lucy_selfmod._whole(name):   # a count moves by whole steps (exactly 1 for a small slow count)
+        return int(lucy_selfmod.read(name) + (1 if share > 0 else -1)*lucy_selfmod.max_move(name))
     return round(lucy_selfmod.read(name) + move, 6)
 
 
@@ -234,7 +234,7 @@ def test_checkpoint_restore_all():
     lucy_selfmod.apply("memory_coalesce", prompt_text("memory_coalesce", "Other."), {})
     lucy_selfmod.restore("mid", by="owner")
     assert lucy_config.prompt_layers("memory_coalesce")["yours"] == mid
-    # all or nothing: a checkpoint holding one value outside the code range restores none of them
+    # all or nothing: a checkpoint holding one value outside the schema's range restores none of them
     lucy_selfmod.apply(NAME, step(NAME, 1.0), {})
     lucy_selfmod.checkpoint("bad")
     with lucy_store.connect() as db, db:
@@ -249,6 +249,30 @@ def test_checkpoint_restore_all():
     assert {k: lucy_selfmod.read(k) for k in start} == now and len(rows("%")) == count
     with pytest.raises(ValueError):
         lucy_selfmod.restore("no such checkpoint", by="owner")
+    # a checkpoint that lacks a name (one made before plan 46 T3) never touches it: the owner's override survives; going
+    # back accepts any schema-valid value, so one outside a range narrowed since comes back exactly (I21)
+    lucy_settings.set_value("lucytop.yaml:mind.tau_minutes", 45)
+    lucy_settings.set_value("lucytop.yaml:memory.reinforce", 0.45)   # inside the schema, outside T3's 0.1-0.4
+    lucy_selfmod.checkpoint("pre")
+    with lucy_store.connect() as db, db:
+        body = json.loads(db.execute("SELECT body FROM versions WHERE kind=? AND version='pre'",
+                                     (lucy_selfmod.CHECKPOINT_KIND,)).fetchone()[0])
+        for k in ("mind.tau_minutes", "mind.working_set", "mind.edge_half_life_days", "mind.window_seconds",
+                  "memory.half_life_days", "memory.repeat_uses", "memory.established_successes", *lucy_selfmod.KNOWLEDGE):
+            body["tunables"].pop(k)
+        db.execute("UPDATE versions SET body=? WHERE kind=? AND version='pre'", (json.dumps(body), lucy_selfmod.CHECKPOINT_KIND))
+    for tau in (50, 60):   # the owner moves it after the checkpoint: every restore of it leaves it alone
+        lucy_settings.set_value("lucytop.yaml:mind.tau_minutes", tau)
+        lucy_settings.set_value("lucytop.yaml:memory.reinforce", 0.3)
+        lucy_selfmod.restore("pre", by="owner")
+        assert lucy_selfmod.read("memory.reinforce") == 0.45 and lucy_selfmod.read("mind.tau_minutes") == tau
+    # a promotion made before the narrowing (prior 0.45) still reverts exactly
+    lucy_settings.set_value("lucytop.yaml:memory.reinforce", 0.48)
+    with lucy_store.connect() as db, db:
+        n = lucy_selfmod._version(db, "memory.reinforce", {"name": "memory.reinforce", "op": "promote", "value": 0.48,
+                                                           "set": True, "prior": 0.45, "prior_set": True, "evidence": {}})
+    lucy_selfmod.revert("memory.reinforce", n, by="cli")
+    assert lucy_selfmod.read("memory.reinforce") == 0.45
 
 
 def test_checkpoint_every_promotions(settings):
@@ -500,20 +524,24 @@ def tuned_versions(name=TUNED):
 @pytest.mark.parametrize("name, value", [
     ("mind.tau_minutes", 9), ("mind.tau_minutes", 30+12),              # under the range; past one step (11 minutes)
     ("mind.working_set", 45), ("mind.working_set", 40.5),              # past one step (4); not a count
-    ("memory.repeat_uses", 4),                                         # a count whose step rounds to 0: never moves
+    ("memory.repeat_uses", 5), ("memory.repeat_uses", 3.5),            # a small slow count: exactly 1, never more
     ("knowledge.half_life_days.memory", 200),                          # past the carve-out's range (14-180)
     ("knowledge.half_life_days.episode", 7+3),                         # past one step (2.8 days)
 ])
-def test_tune_refuses_out_of_range_or_over_step(name, value):
+def test_tune_refuses_out_of_range_or_over_step(settings, name, value):
     before = overrides()
     with pytest.raises(ValueError):
         lucy_selfmod.apply(name, value, {"t": 1}, via="tune")
     assert overrides() == before and not rows()
     lo, hi = lucy_selfmod.TUNABLES[name]
-    most = lucy_selfmod.step_share()*(hi-lo)
+    most = lucy_selfmod.max_move(name)
     for v in lucy_selfmod.candidates(name):   # what tune itself would try: inside the range, within one step
         assert lo <= v <= hi and abs(v-lucy_selfmod.read(name)) <= most*(1+1e-9)
-    assert lucy_selfmod.candidates("memory.repeat_uses") == ()
+    assert lucy_selfmod.candidates("memory.repeat_uses") == (2, 4) and lucy_selfmod.max_move("memory.repeat_uses") == 1
+    settings(**{"selfmod.max_step": 0})   # a hand edit to 0: nothing moves, a count neither
+    assert lucy_selfmod.candidates(name) == () and lucy_selfmod.candidates("memory.repeat_uses") == ()
+    with pytest.raises(ValueError):
+        lucy_selfmod.apply("memory.repeat_uses", 4, {"t": 1}, via="tune")
 
 
 @pytest.mark.parametrize("name, rng", [
@@ -524,10 +552,15 @@ def test_tune_refuses_out_of_range_or_over_step(name, value):
     ("knowledge.half_life_days.memory", (1, 400)),      # the carve-out with a wider range than the code's
     ("stacks.gist.min_episodes", (2, 5)),               # plan 42's key: not in the schema on this branch
     ("mind.anticipate", (5, 15)),                       # not in TUNABLES: no class, no signal
+    ("knowledge.half_life_days..", (7, 90)), ("knowledge.half_life_days.default.x", (7, 90)),   # near the carve-out
+    ("stacks.gist.model", (1, 5)), ("stacks.budget.calls_per_day", (1, 5)),   # under the stacks root, on a security list
+    ("mind.working_set", (20, 25)),                     # a small count moves by 1: only in the slow class
 ])
 def test_tune_refuses_names_outside_tunables(monkeypatch, name, rng):
     import lucytop.knowledge.trial as lucy_trial
     assert lucy_selfmod.violations({"tunables": {name: rng}}), name
+    if name in ("stacks.gist.model", "stacks.budget.calls_per_day"):
+        assert any("PROTECTED_KEYS" in why for why in lucy_selfmod.violations({"tunables": {name: rng}})), name
     with pytest.raises(AssertionError):
         lucy_selfmod.check_scope({"prompts": (), "tunables": {**lucy_selfmod.TUNABLES, name: rng}})
     if name in lucy_selfmod.TUNABLES:
@@ -541,11 +574,13 @@ def test_tune_refuses_names_outside_tunables(monkeypatch, name, rng):
 
 
 @pytest.mark.parametrize("name", ["mind.tau_minutes", "mind.thresholds.fast.similar", "memory.half_life_days",
-                                  "knowledge.half_life_days.default"])
+                                  "knowledge.half_life_days.default", "memory.repeat_uses"])
 def test_tune_paces_per_class_and_per_day(settings, name):
     settings(**{"selfmod.cooldown_days": 0})   # the trials' own cooldown off: only the class and the day pace here
     days = lucy_selfmod.min_days(name)
     assert days == lucy_selfmod.MIN_DAYS[lucy_selfmod.CLASS[name]]
+    if lucy_selfmod._whole(name) and lucy_selfmod.max_move(name) == 1:   # a count moved by 1 is always slow (28 days)
+        assert lucy_selfmod.CLASS[name] == "slow" and days == 28
     settings(**{f"selfmod.tune.min_days.{lucy_selfmod.CLASS[name]}": 1})   # a setting under the floor never speeds it up
     assert lucy_selfmod.min_days(name) == days
     t0 = __import__("time").time()
@@ -589,13 +624,29 @@ def test_tune_freeze_blocks_and_revert_restores_exactly(settings, monkeypatch, w
 
 
 @pytest.mark.parametrize("drop, corrections, want", [
-    (0.1, 0, "rolled back"), (0.0, 3, "rolled back"), (0.001, 0, "watching")])
+    (0.1, 0, "rolled back"), (0.0, 3, "rolled back"), (0.001, 0, "watching"),
+    (None, 0, "watching"),          # an unreadable signal is unknown: the watch goes on
+    ("owner", 0, "over"),           # the owner moved it since: their value stands, the watch ends explained
+])
 def test_tune_rolls_back_on_regression(settings, drop, corrections, want):
     settings(**{"selfmod.max_step": 0.5})
     t0, before = __import__("time").time(), overrides()
     assert lucy_selfmod.tune(TUNED, now=t0, window=winning(TUNED, 85, 6*3600), signals=reading())[0] == "applied"
-    outcome, _ = lucy_selfmod.watch_tune(t0+DAY, signals=reading(0.4-drop, corrections))
+    if drop == "owner":
+        lucy_settings.set_value(f"lucytop.yaml:{TUNED}", 70)
+    value = None if drop is None else 0.4-(0.1 if drop == "owner" else drop)
+    outcome, _ = lucy_selfmod.watch_tune(t0+DAY, signals=reading(value, corrections))
     assert outcome == want
+    with lucy_store.connect() as db:   # every outcome but a plain watch is explained
+        said = [json.loads(p)["outcome"] for (p,) in db.execute(
+            "SELECT payload FROM events WHERE topic='selfmod.explained' ORDER BY id")]
+    assert said[0] == "applied" and (len(said) > 1) == (drop != 0.001)
+    if drop == "owner":
+        assert lucy_selfmod.read(TUNED) == 70 and lucy_selfmod.watch_tune(t0+2*DAY, signals=reading())[0] is None
+        return
+    if drop is None:   # unknown past 2 x min_days: ends explained, the change stands
+        assert lucy_selfmod.watch_tune(t0+7*DAY, signals=reading(None))[0] == "over" and lucy_selfmod.read(TUNED) == 85
+        return
     if want == "rolled back":
         assert overrides() == before and lucy_selfmod.read(TUNED) == 30
         with lucy_store.connect() as db:

@@ -1481,6 +1481,7 @@
    "slow": 28
   },
   "PER_DAY_MAX": 1,
+  "COUNT_RANGE_MAX": 10,
   "SIGNAL": {
    "knowledge.half_life_days.default": "recall_usefulness",
    "knowledge.half_life_days.episode": "recall_usefulness",

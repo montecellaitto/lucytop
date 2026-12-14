@@ -104,7 +104,7 @@ def security():
                                   # plan 46 T3: self-tuning's carve-out, pacing classes and floors, and signals
                                   "KNOWLEDGE": {k: list(v) for k, v in sorted(selfmod.KNOWLEDGE.items())},
                                   "CLASS": dict(sorted(selfmod.CLASS.items())), "MIN_DAYS": dict(selfmod.MIN_DAYS),
-                                  "PER_DAY_MAX": selfmod.PER_DAY_MAX, "SIGNAL": dict(sorted(selfmod.SIGNAL.items()))},
+                                  "PER_DAY_MAX": selfmod.PER_DAY_MAX, "COUNT_RANGE_MAX": selfmod.COUNT_RANGE_MAX, "SIGNAL": dict(sorted(selfmod.SIGNAL.items()))},
             # pre-beta security pass: constants that bound what init, approved model actions, MCP keys and embedders may do
             "init": {"TARGETS": list(load("lucy_init.py").TARGETS), "JOBS": sorted(load("lucy_init.py").JOBS)},
             "MODEL_VERBS": list(load("lucy_actions.py").MODEL_VERBS),
