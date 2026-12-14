@@ -586,7 +586,8 @@ next:       the setting is saved as a new version; the row moves to the closed l
 
 Every background process, under a header with LucyTop's own CPU, memory and store size, and a `⏸ PAUSED` banner
 when paused. Rows: the collector, the librarian, the task runner and one row per task, the event bus, the journal,
-model servers, then Summary, Store, Claude Code access, Install and Pause.
+model servers, then Summary, Store, Claude Code access, Install and Pause, then **Services** (one row per
+third-party launchd agent or daemon; see "Starting and stopping services" below).
 
 | Row | Keys |
 |---|---|
@@ -599,6 +600,28 @@ model servers, then Summary, Store, Claude Code access, Install and Pause.
 | Claude Code access | `o` on/off (⚠) |
 | Install | `g` upgrade (⚠); shows installed vs checkout version |
 | Pause | `o` toggles the pause (same as F12) |
+| a service | `O` start, `X` stop, `E` restart (⚠) |
+
+##### Starting and stopping services
+
+LucyTop can start, stop and restart launchd services. You can do it in three places: the Services rows here, the
+services view (Users & services zoom: `n`/`b` selects a job; Monitor `M`, view `3`: the selected row), or a Decision
+that Lucy or Luke filed. Press `O` to start, `X` to stop or `E` to restart. Each one asks ⚠ y/n first, and the
+question names the label, the domain and what will run.
+
+- **Re-check:** right before acting, LucyTop reads the service live with `launchctl print`. If it's gone, or isn't in
+  the state you saw, nothing runs. You see "Changed since last reading — refreshed".
+- **Your agents (`gui/<uid>`):** LucyTop runs the fixed line itself: `launchctl kickstart -k` (restart), `bootout`
+  (stop) or `bootstrap` (start). A start needs the agent's plist in `~/Library/LaunchAgents`, owned by you.
+- **System daemons:** these need root, and LucyTop never uses sudo. It types the exact `sudo launchctl …` line into
+  Lazy without Enter. You run it there.
+- **Never touched:** launchd, WindowServer, loginwindow, securityd, opendirectoryd, coreservicesd, mds and other core
+  services are refused before the ⚠. So is LucyTop's own collector, which has its own row.
+  `services.never_touch_extra` can add labels to the list, never remove them.
+- **Voices:** Lucy and Luke only propose (`service_control`). You approve in Decisions, and then the same re-check
+  runs. They can never press `O`, `X` or `E`.
+
+Every act is journaled and published as the `service.action` event.
 
 ```text
 example output (Store row)
@@ -793,6 +816,7 @@ Source: `ui.keys.common`. ⚠ = asks y/n first.
 | ? | ask | ask Lucy about this (types "about …: " into her input, no Enter) |
 | Space | hold | hold (freeze refresh) |
 | w | window | open in a new terminal window |
+| O, X, E | start_service, stop_service, restart_service | start, stop, restart the selected launchd service ⚠ (the services view, Running's Services rows; never from a voice) |
 
 ### Home only
 

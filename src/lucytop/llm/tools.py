@@ -146,6 +146,8 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("model_remove", "remove a model: files a Decision", "heavy", _L, lucy_mcp.model_remove),
     Tool("server_start", "start a model server: a command handed to the owner in Lazy", "heavy", _L, lucy_mcp.server_start),
     Tool("server_stop", "stop a model server: a Decision (or a command handed to the owner)", "heavy", _L, lucy_mcp.server_stop),
+    # B16: a voice only proposes a service start/stop/restart (a Decision); the owner's approval runs ui/services.py act()
+    Tool("service_control", "start, stop or restart a launchd service: files a Decision (never runs it)", "heavy", _L, lucy_mcp.service_control),
     Tool("approve", "approve an action", "heavy", _L, lucy_mcp.approve),
     Tool("reject", "reject an action", "heavy", _L, lucy_mcp.reject),
     Tool("pause", "F12 pause on or off", "heavy", _L, lucy_mcp.pause),

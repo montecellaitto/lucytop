@@ -70,6 +70,19 @@ def needs_confirm(section, verb, key):
         return True
 
 
+def refusal(section, verb, key):
+    """section.refusal(verb, key): why verb on row key is refused before its ⚠ is even asked (the never-touch list of
+    service control), else None. Optional; a failing check refuses nothing here (the act re-checks)."""
+    check = getattr(section, "refusal", None)
+    if check is None:
+        return None
+    try:
+        got = check(verb, key)
+    except Exception:
+        return None
+    return got if isinstance(got, str) and got.strip() else None
+
+
 PARTS = ("name", "index", "load", "lines", "rows", "act", "doc")
 
 

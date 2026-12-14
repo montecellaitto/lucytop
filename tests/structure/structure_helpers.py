@@ -105,7 +105,21 @@ def security():
             "init": {"TARGETS": list(load("lucy_init.py").TARGETS), "JOBS": sorted(load("lucy_init.py").JOBS)},
             "MODEL_VERBS": list(load("lucy_actions.py").MODEL_VERBS),
             "mcp_keys": {"SEQUENCE": mcp.SEQUENCE.pattern, "GUARDED": sorted(mcp.GUARDED)},
-            "embedding": {"SPACES": dict(load("lucy_spaces.py").SPACES), "RUNTIMES": list(load("lucy_embed.py").RUNTIMES)}}
+            "embedding": {"SPACES": dict(load("lucy_spaces.py").SPACES), "RUNTIMES": list(load("lucy_embed.py").RUNTIMES)},
+            # B16 service control: the only launchctl lines that change a service, the sudo line handed to Lazy for a
+            # system daemon, the read-only re-check, the states each action acts on and the never-touch list
+            "service_control": _service_control(load("lucy_services.py"))}
+
+
+def _service_control(svc):
+    return {"ACTIONS": list(svc.SERVICE_ACTIONS), "VERBS": dict(svc.SERVICE_VERBS),
+            "LAUNCHCTL": {k: list(v) for k, v in sorted(svc.LAUNCHCTL.items())}, "PRINT": list(svc.LAUNCHCTL_PRINT),
+            "SUDO": list(svc.SUDO), "PLIST_DIRS": {k: list(v) for k, v in sorted(svc.PLIST_DIRS.items())},
+            "NEEDS": {k: list(v) for k, v in sorted(svc.NEEDS.items())}, "NEVER_TOUCH": list(svc.NEVER_TOUCH),
+            "LABEL_RULE": svc.LABEL_RULE.pattern,
+            "argv": {a: [w.replace(svc.user_domain(), "gui/UID") for w in svc.launchctl_argv(a, svc.user_domain(), "LABEL", "/PLIST")]
+                     for a in svc.SERVICE_ACTIONS},
+            "sudo": {a: svc.sudo_command(a, "LABEL", "/PLIST") for a in svc.SERVICE_ACTIONS}}
 
 
 def scratch_env(home):

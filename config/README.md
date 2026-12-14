@@ -103,3 +103,23 @@ Trials (plan 35 T10, `src/lucytop/knowledge/trial.py`). The dream step `selfmod_
 - `selfmod.ui_checkpoints` 3: checkpoints listed under Lucy Control's Self-modification row (F8 6).
 
 The owner's doors: Lucy Control's Knowledge section has a Self-modification row (enabled or frozen, the trial with its numbers, the last promotion, discard or rollback) with one row per self-modified name and per recent checkpoint: `o` freezes or unfreezes, Enter shows the versions with their diffs in the leaf, `r` reverts the selected name's newest version, `c` restores the selected checkpoint (each behind the `⚠` y/n). The CLI: `lucytop.py --selfmod status | versions [NAME] | revert NAME V | checkpoint [LABEL] | restore LABEL | freeze | unfreeze`. Revert, restore and unfreeze are reachable only from these two doors (`selfmod.OWNER_DOORS`/`UNFREEZE_DOORS`), never from MCP, the tool catalog, tasks or chains.
+
+## Service control (`services.*`, B16)
+
+The owner starts, stops and restarts launchd services with `O`/`X`/`K` (`ui.keys.common`: verbs `start_service`,
+`stop_service`, `restart_service`, destructive and voice-refused in `core/keys.py`). The keys work in the services view
+(the Users & services zoom, Monitor view 3) and on Lucy Control's Running → Services rows (`ui/services.py`). Each act
+asks ⚠ y/n first and re-checks the label live (`launchctl print`, bounded by `collector.call_timeout`). It's journaled
+and published as `service.action`. User agents run fixed launchctl lines. A system daemon's `sudo launchctl …` line
+is typed into Lazy for you to run. Voices only propose (`service_control`, a Decision). The launchctl lines, the sudo
+prefix and the never-touch list are in code, pinned in `tests/structure/security.json`.
+
+- `services.never_touch_extra` []: more labels never started, stopped or restarted. An entry covers itself and the
+  labels under it (`entry.`). It can only add to the list in code.
+- `services.plist_max_kb` 512: the largest plist a start, or the plist scan, reads.
+- `services.scan_max` 500: the most plists read per folder when the views list services by their plists.
+- `services.overlay_seconds` 60: how long the services view keeps showing the state an act found, until the stored
+  reading catches up.
+- `services.wording.*` (repo-only): what the views say: `question`, `how_user`, `how_system`, `changed`,
+  `never_touch`, `wrong_state`. Placeholders are `$label`, `$domain`, `$action`, `$why` and `$how`.
+
