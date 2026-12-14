@@ -291,6 +291,7 @@ def test_librarian_serves_recall_and_keeps_the_snapshot(fake_embedder):
         assert lucy_recall.notice() == "" and hits[0]["id"] == "m:ls" and hits[0]["why"] == "both"
         st = lucy_librarian.status(1.0)
         assert st["up"] and (st["mind"] == "running" or st["mind"].startswith("retrying"))
+        assert "hypotheses" in st                         # count against the cap, for the Knowledge row (Task 13)
     finally:
         stop.set()
         t.join(10)

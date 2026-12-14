@@ -320,6 +320,11 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   retry_seconds: 1            # after a failed step the mind loop waits this long, doubling up to retry_max_seconds (a success resets it)
   retry_max_seconds: 60       # the longest wait between retries of the mind loop
   line_chars: 160             # characters of one working-set line
+thought:                      # statements the voices think (design 32)
+  hypotheses:                 # uncertain beliefs (status hypothesis, not yet confirmed; design 32 §16); over a cap the weakest (confidence x decayed strength, oldest first) are retired: out of recall and the mind, kept in history, never deleted; pinned ones and those an open plan, chain or Decision refers to are exempt
+    max: 2000                 # open hypotheses kept in all
+    max_per_voice: 1000       # open hypotheses kept per voice (lucy, luke)
+    min_conf: 0.2             # a hypothesis under this confidence is not kept at all
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at

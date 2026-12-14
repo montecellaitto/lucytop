@@ -41,13 +41,15 @@ from lucytop.lazy.baseline import private
 FILE = "mind.sqlite3"
 VOICES = ("lucy", "luke")
 STRUCTURAL = ("runs", "listens_on", "serves", "contains")
+PRUNABLE = "COALESCE(status, '') NOT IN ('hypothesis', 'retired')"   # pruning never deletes hypotheses: the cap retires them
 SOFT = ("co_occurs", "similar", "mentions")   # soft statements: their weight fades (mind.edge_half_life_days) and they are pruned
 KINDS = ("entity", "episode", "memory", "concept", "idea")
 PERCEIVED = ("workloads", "system_jobs", "docker")   # jobs with structural parsers; workloads is a metric job: polled
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY, kind TEXT, label TEXT, ref TEXT, created REAL, last_seen REAL, meta TEXT);
 CREATE TABLE IF NOT EXISTS edges(src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT NOT NULL, weight REAL, source TEXT,
-  confidence REAL, valid_from REAL, valid_to REAL, created_by TEXT, rel TEXT, text TEXT, seen REAL);
+  confidence REAL, valid_from REAL, valid_to REAL, created_by TEXT, rel TEXT, text TEXT, seen REAL, status TEXT,
+  pinned INTEGER DEFAULT 0);
 CREATE UNIQUE INDEX IF NOT EXISTS edges_open ON edges(src, dst, kind) WHERE valid_to IS NULL;
 CREATE INDEX IF NOT EXISTS edges_src ON edges(src, valid_to, weight);
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, valid_to, weight);
@@ -94,8 +96,11 @@ def connect(file=None):
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
-        if "seen" not in {r[1] for r in db.execute("PRAGMA table_info(edges)")}:   # files made before soft decay
-            db.execute("ALTER TABLE edges ADD COLUMN seen REAL")
+        have = {r[1] for r in db.execute("PRAGMA table_info(edges)")}   # files made before soft decay and the cap
+        for column, kind in (("seen", "REAL"), ("status", "TEXT"), ("pinned", "INTEGER DEFAULT 0")):
+            if column not in have:
+                db.execute(f"ALTER TABLE edges ADD COLUMN {column} {kind}")
+        db.execute("CREATE INDEX IF NOT EXISTS edges_status ON edges(status, valid_to)")
         db.create_function("mind_decay", 3, edge_decay, deterministic=True)
     except BaseException:
         db.close()
@@ -120,13 +125,14 @@ class Mind:
     """The state of mind over one mind.sqlite3 connection (one owner thread: the librarian's mind loop), reading the
     collector's store and journal through `state` (a state.sqlite3 connection, opened when first needed)."""
 
-    def __init__(self, db=None, state=None, clock=time.time, similar=None, publish=None):
+    def __init__(self, db=None, state=None, clock=time.time, similar=None, publish=None, held=None):
         self.db = db if db is not None else connect()
         self._state, self.clock, self.similar = state, clock, similar
         self.publish = publish            # (topic, payload) -> id; default lucy_store.publish on the state store
         self.inputs = {v: {} for v in VOICES}   # voice -> {node: gain} injected since the last tick
         self.seen = {}                    # job -> collected_at of the last reading perceived
         self.recent = []                  # [(at, node)] mentioned lately, for co_occurs within mind.window_seconds
+        self.held = held or (lambda: ())  # () -> {(src, kind, dst)} an open plan, chain or Decision refers to (exempt from the cap)
 
     def state(self):
         if self._state is None:
@@ -160,9 +166,15 @@ class Mind:
         row = self.db.execute("SELECT label FROM nodes WHERE id=?", (id,)).fetchone()
         return row[0] if row else id
 
-    def edge(self, src, dst, kind, source, now=None, weight=1.0, confidence=1.0, created_by="collector", rel=None, hebbian=False):
-        """Open (or strengthen) the edge src -kind-> dst. hebbian: weight += mind.eta·(1-weight) on an open one."""
+    def edge(self, src, dst, kind, source, now=None, weight=1.0, confidence=1.0, created_by="collector", rel=None, hebbian=False,
+             status=None):
+        """Open (or strengthen) the edge src -kind-> dst. hebbian: weight += mind.eta·(1-weight) on an open one.
+        status "hypothesis" (a voice's or the model's uncertain belief, created_by the voice): not kept under
+        thought.hypotheses.min_conf, and the cap is checked on write (cap_hypotheses)."""
         now = self.clock() if now is None else now
+        guess = status == "hypothesis"
+        if guess and float(confidence) < float(lucy_config.get("thought.hypotheses.min_conf")):
+            return False
         row = self.db.execute("SELECT rowid, weight, seen FROM edges WHERE src=? AND dst=? AND kind=? AND valid_to IS NULL",
                               (src, dst, kind)).fetchone()
         if row is not None:
@@ -176,10 +188,56 @@ class Mind:
         rel = rel or (kind if kind in STRUCTURAL+("mentions", "similar") else None)
         text = mask(statement(self.label(src), rel or kind, self.label(dst)))
         self.db.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, "
-                        "text, seen) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "text, seen, status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (src, dst, kind, float(setting("eta")) if hebbian else weight, source, confidence, now, None,
-                         created_by, rel, text, now))
+                         created_by, rel, text, now, status))
+        if guess:
+            self.cap_hypotheses(now)
         return True
+
+    def pin(self, src, dst, kind, on=True):
+        """Pin (or unpin) the open edge src -kind-> dst: a pinned hypothesis is never retired by the cap."""
+        self.db.execute("UPDATE edges SET pinned=? WHERE src=? AND dst=? AND kind=? AND valid_to IS NULL",
+                        (1 if on else 0, src, dst, kind))
+
+    # -- the uncertain-belief cap (design 32 §16) ----------------------------------------------------------------------
+    def cap_hypotheses(self, now=None):
+        """Retire open hypotheses under thought.hypotheses.min_conf, then the weakest (confidence × decayed strength,
+        oldest first) while a voice is over thought.hypotheses.max_per_voice or all are over thought.hypotheses.max.
+        Retired: status "retired" and closed (valid_to), so out of recall and the mind, kept in history, never deleted.
+        Pinned ones and those self.held() names are exempt. Checked on write; dreaming calls it too. Returns how many."""
+        now = self.clock() if now is None else now
+        cap, per_voice = int(lucy_config.get("thought.hypotheses.max")), int(lucy_config.get("thought.hypotheses.max_per_voice"))
+        least = float(lucy_config.get("thought.hypotheses.min_conf"))
+        held = {tuple(h) for h in (self.held() or ())}
+        rows = self.db.execute("SELECT rowid, src, kind, dst, created_by, confidence, weight, seen, valid_from, pinned "
+                               "FROM edges WHERE status='hypothesis' AND valid_to IS NULL").fetchall()
+        count, voices = len(rows), {}
+        for r in rows:
+            voices[r[4]] = voices.get(r[4], 0)+1
+        weakest = sorted((r for r in rows if not r[9] and (r[1], r[2], r[3]) not in held),
+                         key=lambda r: (float(r[5] or 0)*(edge_decay(r[6], r[7], now) if r[2] in SOFT else float(r[6] or 0)), r[8]))
+        retire = [r for r in weakest if float(r[5] or 0) < least]
+        for r in retire:
+            count, voices[r[4]] = count-1, voices[r[4]]-1
+        for r in weakest:
+            if r in retire:
+                continue
+            if (r[4] in VOICES and voices[r[4]] > per_voice) or count > cap:
+                retire.append(r)
+                count, voices[r[4]] = count-1, voices[r[4]]-1
+        if retire:
+            self.db.executemany("UPDATE edges SET status='retired', valid_to=? WHERE rowid=?", [(now, r[0]) for r in retire])
+        return len(retire)
+
+    def hypotheses(self):
+        """For the Knowledge row (Task 13): open hypotheses against the cap and how many were retired."""
+        per = dict(self.db.execute("SELECT created_by, COUNT(*) FROM edges WHERE status='hypothesis' AND valid_to IS NULL "
+                                   "AND created_by IN (?, ?) GROUP BY created_by", VOICES).fetchall())
+        return {"count": self.db.execute("SELECT COUNT(*) FROM edges WHERE status='hypothesis' AND valid_to IS NULL").fetchone()[0],
+                "max": int(lucy_config.get("thought.hypotheses.max")), "per_voice": {v: per.get(v, 0) for v in VOICES},
+                "max_per_voice": int(lucy_config.get("thought.hypotheses.max_per_voice")),
+                "retired": self.db.execute("SELECT COUNT(*) FROM edges WHERE status='retired'").fetchone()[0]}
 
     # -- perceptions -------------------------------------------------------------------------------------------------
     def _rows(self, job):
@@ -600,17 +658,20 @@ class Mind:
         page, count, free = (self.db.execute(f"PRAGMA {p}").fetchone()[0] for p in ("page_size", "page_count", "freelist_count"))
         return (count-free)*page/(1 << 20)
 
-    def _drop_nodes(self, ids):
-        """Delete nodes with their edges and activation, in the caller's transaction."""
+    def _drop_nodes(self, ids, now):
+        """Delete nodes with their edges and activation, in the caller's transaction; their hypotheses are retired
+        instead (kept in history, never deleted)."""
         for start in range(0, len(ids), 500):
             part = ids[start:start+500]
             marks = ",".join("?"*len(part))
-            self.db.execute(f"DELETE FROM edges WHERE src IN ({marks})", part)
-            self.db.execute(f"DELETE FROM edges WHERE dst IN ({marks})", part)
+            for end in ("src", "dst"):
+                self.db.execute(f"UPDATE edges SET status='retired', valid_to=? WHERE {end} IN ({marks}) AND "
+                                f"status='hypothesis' AND valid_to IS NULL", [now]+part)
+                self.db.execute(f"DELETE FROM edges WHERE {end} IN ({marks}) AND {PRUNABLE}", part)
             self.db.execute(f"DELETE FROM activation WHERE node IN ({marks})", part)
             self.db.execute(f"DELETE FROM nodes WHERE id IN ({marks})", part)
 
-    def _batches(self, select, args, nodes=False, until_cap=False):
+    def _batches(self, select, args, nodes=False, until_cap=False, now=None):
         """Run select (rowids of edges, or node ids) in mind.prune_batch batches, deleting each; until_cap: only while over
         mind.max_mb. Returns how many went."""
         batch, gone = int(setting("prune_batch")), 0
@@ -618,7 +679,7 @@ class Mind:
             with self.db:
                 ids = [r[0] for r in self.db.execute(select+" LIMIT ?", (*args, batch))]
                 if nodes:
-                    self._drop_nodes(ids)
+                    self._drop_nodes(ids, now)
                 else:
                     self.db.executemany("DELETE FROM edges WHERE rowid=?", [(i,) for i in ids])
             gone += len(ids)
@@ -630,15 +691,17 @@ class Mind:
         """Upkeep, every pass: soft edges whose decayed weight fell under mind.prune_weight, and things the collector
         has not shown for mind.gone_days (with their edges and activation). Then, while over mind.max_mb, the oldest and
         weakest first: closed edges, soft edges by decayed weight, ended episodes past mind.episode_days, then any node
-        the collector does not show now, least recently seen first. Each in mind.prune_batch short transactions."""
+        the collector does not show now, least recently seen first. Each in mind.prune_batch short transactions.
+        Hypotheses are never deleted here: the cap (cap_hypotheses) retires them, and retired ones stay."""
         now = self.clock() if now is None else now
         soft = ",".join(f"'{k}'" for k in SOFT)
         weak = float(setting("prune_weight"))
-        dropped = self._batches(f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND mind_decay(weight, seen, ?)<?", (now, weak))
+        dropped = self._batches(f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND mind_decay(weight, seen, ?)<? AND {PRUNABLE}",
+                                (now, weak))
         dropped += self._batches("SELECT id FROM nodes WHERE json_extract(meta,'$.gone')<?",
-                                 (now-86400*float(setting("gone_days")),), nodes=True)
-        steps = (("SELECT rowid FROM edges WHERE valid_to IS NOT NULL ORDER BY valid_to", (), False),
-                 (f"SELECT rowid FROM edges WHERE kind IN ({soft}) ORDER BY mind_decay(weight, seen, ?), seen", (now,), False),
+                                 (now-86400*float(setting("gone_days")),), nodes=True, now=now)
+        steps = ((f"SELECT rowid FROM edges WHERE valid_to IS NOT NULL AND {PRUNABLE} ORDER BY valid_to", (), False),
+                 (f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND {PRUNABLE} ORDER BY mind_decay(weight, seen, ?), seen", (now,), False),
                  ("SELECT id FROM nodes WHERE kind='episode' AND json_extract(meta,'$.ended')<? ORDER BY last_seen",
                   (now-86400*float(setting("episode_days")),), True),
                  ("SELECT id FROM nodes WHERE NOT (kind='entity' AND json_extract(meta,'$.gone') IS NULL AND "
@@ -646,7 +709,7 @@ class Mind:
         for select, args, nodes in steps:
             if self.used_mb() <= float(setting("max_mb")):
                 break
-            dropped += self._batches(select, args, nodes, until_cap=True)
+            dropped += self._batches(select, args, nodes, until_cap=True, now=now)
         return dropped
 
 
@@ -660,6 +723,7 @@ class Loop(threading.Thread):
         self.stop, self.similar, self.mind, self.ready = stop, similar, None, threading.Event()
         self.recalls = deque(maxlen=100)   # (agent, hits) from the recall socket's thread, applied on this one
         self.error, self.failing = "", 0
+        self.hypotheses = {}               # Mind.hypotheses() after the last upkeep, for the librarian's status
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
@@ -684,6 +748,12 @@ class Loop(threading.Thread):
             print(f"mind {self.error}", file=sys.stderr, flush=True)
             self.stop.wait(min(float(setting("retry_max_seconds")), float(setting("retry_seconds"))*2**(self.failing-1)))
             return None
+
+    def _upkeep(self):
+        self.mind.prune()
+        with self.mind.db:
+            self.mind.cap_hypotheses()
+        self.hypotheses = self.mind.hypotheses()
 
     def _close(self):
         if self.mind is not None:
@@ -727,7 +797,7 @@ class Loop(threading.Thread):
                     self._step("tick", self.mind.tick)
                     last_tick = now
                 if now-last_prune >= 60:
-                    self._step("prune", self.mind.prune)
+                    self._step("prune", self._upkeep)
                     last_prune = now
                 self.stop.wait(.5)
             self.error = self.error if self.failing else "stopped with the librarian"

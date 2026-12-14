@@ -265,9 +265,9 @@ def test_tick_under_50ms_at_10k_nodes(mind):
     with mind.db:
         mind.db.executemany("INSERT INTO nodes VALUES(?,?,?,?,?,?,?)",
                             [(f"n{i}", "entity", f"node {i}", "", now, now, "{}") for i in range(10_000)])
-        mind.db.executemany("INSERT OR IGNORE INTO edges VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        mind.db.executemany("INSERT OR IGNORE INTO edges VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             [(f"n{rnd.randrange(10_000)}", f"n{rnd.randrange(10_000)}", "co_occurs", rnd.random(), "test", 1.0,
-                              now, None, "test", None, "", now) for _ in range(30_000)])
+                              now, None, "test", None, "", now, None, 0) for _ in range(30_000)])
     mind.inject("lucy", [f"n{i}" for i in range(10)], now=now)
     mind.inject("luke", [f"n{i}" for i in range(10, 20)], now=now)
     began = time.perf_counter()
@@ -357,3 +357,49 @@ def test_loop_stopped_shows_its_reason(monkeypatch):
     loop.start()
     loop.join(10)
     assert loop.status() == "stopped (KeyboardInterrupt: gone)"
+
+
+def test_hypothesis_cap_retires_weakest_and_respects_config(state, settings):
+    import fnmatch
+    import lucytop.core.config as lucy_config
+    for key, value in (("max", 2000), ("max_per_voice", 1000), ("min_conf", 0.2)):   # defaults, editable in Settings
+        assert lucy_config.get(f"thought.hypotheses.{key}") == value
+        entry = lucy_config.schema()[f"lucytop.yaml:thought.hypotheses.{key}"]
+        assert lucy_config.validate_value(entry, value) == value
+        assert not any(fnmatch.fnmatchcase(f"lucytop.yaml:thought.hypotheses.{key}", d) for d in lucy_config.DENIED)
+        assert f"`thought.hypotheses.{key}`" in (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
+    settings(thought__hypotheses__max=4, thought__hypotheses__max_per_voice=3, thought__hypotheses__min_conf=0.2)
+    held = {("h", "about", "x5")}                       # an open plan, chain or Decision refers to it
+    m = lucy_mind.Mind(state=state, held=lambda: held)
+    try:
+        def guess(voice, dst, conf, at):
+            return m.edge("h", dst, "about", voice, at, confidence=conf, created_by=voice, status="hypothesis")
+        with m.db:
+            for n in ("h", "x1", "x2", "x3", "x4", "x5", "y1", "y2"):
+                m.node(n, "entity", n, now=0.0)
+            assert not guess("lucy", "x1", 0.1, 1.0)    # under min_conf: not kept at all
+            guess("lucy", "x1", 0.9, 1.0)
+            guess("lucy", "x2", 0.3, 2.0)               # equal strength, older: goes first
+            guess("lucy", "x3", 0.3, 3.0)
+            m.pin("h", "x2", "about")                   # pinned: exempt
+            guess("lucy", "x4", 0.5, 4.0)               # lucy over max_per_voice 3: the weakest unpinned, x3, retires
+            guess("lucy", "x5", 0.25, 5.0)        # held by a plan: exempt; lucy over again, x4 (0.5) retires
+        def open_(): return {r[0] for r in m.db.execute("SELECT dst FROM edges WHERE status='hypothesis' AND valid_to IS NULL")}
+        assert open_() == {"x1", "x2", "x5"}
+        retired = m.db.execute("SELECT dst, valid_to FROM edges WHERE status='retired' ORDER BY dst").fetchall()
+        assert [r[0] for r in retired] == ["x3", "x4"] and all(r[1] is not None for r in retired)   # kept, never deleted
+        assert "x3" not in [n for n, _ in m.neighbours("h", now=6.0)[0]]                              # out of the mind
+        with m.db:
+            guess("luke", "y1", 0.8, 6.0)
+            guess("luke", "y2", 0.4, 7.0)               # total over max 4: the weakest unexempt across voices, y2, retires
+        assert open_() == {"x1", "x2", "x5", "y1"}
+        assert m.hypotheses() == {"count": 4, "max": 4, "per_voice": {"lucy": 3, "luke": 1}, "max_per_voice": 3, "retired": 3}
+        settings(thought__hypotheses__max=10, thought__hypotheses__max_per_voice=10, thought__hypotheses__min_conf=0.2)
+        with m.db:
+            assert m.cap_hypotheses(8.0) == 0           # a larger cap retires nothing (and brings nothing back)
+        settings(thought__hypotheses__max=10, thought__hypotheses__max_per_voice=10, thought__hypotheses__min_conf=0.85)
+        with m.db:
+            assert m.cap_hypotheses(9.0) == 1           # a raised min_conf: y1 (0.8) goes; pinned x2, held x5 stay
+        assert open_() == {"x1", "x2", "x5"}
+    finally:
+        m.close()

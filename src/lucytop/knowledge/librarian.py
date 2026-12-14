@@ -203,7 +203,8 @@ class Librarian:
         if message.get("status") is True:
             return {"pid": os.getpid(), "model": getattr(self.embedder, "model", None), "keyword_only": self.engine is None,
                     "reason": self.reason, "vectors": self.engine.size if self.engine is not None else 0,
-                    "first_pass": self.first_done.is_set(), "halted": self.halted, "mind": self.mind_status()}
+                    "first_pass": self.first_done.is_set(), "halted": self.halted, "mind": self.mind_status(),
+                    "hypotheses": dict(self.mind.hypotheses) if self.mind is not None else {}}
         touched = set()
         got = lucy_recall.answer(message, lucy_library.path(), self.embedder, self.engine, self.lock, touched, self.on_recall)
         with self.touch_lock:
@@ -426,6 +427,10 @@ def run_cli(args, out=None):
              f"{st['vectors']} vectors{', paused' if st.get('halted') else ''})" if st["up"] else ""), file=out)
     if st["up"]:
         print(f"mind: {st.get('mind', 'unknown')}", file=out)
+        h = st.get("hypotheses") or {}
+        if h:
+            print(f"hypotheses: {h['count']} of {h['max']} (lucy {h['per_voice'].get('lucy', 0)}, luke "
+                  f"{h['per_voice'].get('luke', 0)} of {h['max_per_voice']} each; {h['retired']} retired)", file=out)
     try:
         db = lucy_recall.open_library(wait=.5)
     except (OSError, sqlite3.Error):

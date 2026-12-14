@@ -257,3 +257,6 @@
 "lucytop.yaml:mind.gone_days": {"type": "float", "min": 0.01, "max": 3650, "desc": "Days after which a thing the collector no longer shows is dropped from the mind", "apply": "live"}
 "lucytop.yaml:mind.retry_seconds": {"type": "float", "min": 0.01, "max": 3600, "desc": "First wait after a failed mind loop step (doubling)", "apply": "live"}
 "lucytop.yaml:mind.retry_max_seconds": {"type": "float", "min": 0.01, "max": 86400, "desc": "Longest wait between mind loop retries", "apply": "live"}
+"lucytop.yaml:thought.hypotheses.max": {"type": "int", "min": 1, "max": 1000000, "desc": "Open hypotheses kept in all; over it the weakest are retired", "apply": "live"}
+"lucytop.yaml:thought.hypotheses.max_per_voice": {"type": "int", "min": 1, "max": 1000000, "desc": "Open hypotheses kept per voice", "apply": "live"}
+"lucytop.yaml:thought.hypotheses.min_conf": {"type": "float", "min": 0, "max": 1, "desc": "A hypothesis under this confidence is not kept", "apply": "live"}
