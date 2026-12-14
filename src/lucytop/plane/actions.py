@@ -258,9 +258,9 @@ def counts(db, now) -> dict:
 
 
 VERBS = ("approve", "reject")
-AT_ONCE = ("draft", "optimizer", "command")   # carried out by the deciding door itself; tool/model by the task runner
-OWNER = ("draft", "command", "optimizer")   # the owner's own act at an owner door: never paused (a draft or an optimizer
-# proposal applies, a command goes to Lazy); F12 pauses background AI work only
+AT_ONCE = ("draft", "optimizer", "command", "shortcut")   # carried out by the deciding door itself; tool/model by the task runner
+OWNER = ("draft", "command", "optimizer", "shortcut")   # the owner's own act at an owner door: never paused (a draft or an
+# optimizer proposal applies, a command goes to Lazy, a shortcut is stored); F12 pauses background AI work only
 WAITING = "paused (F12): waiting for resume"
 
 
@@ -273,8 +273,8 @@ def _command_text(a):
 
 
 def _carry(db, a):
-    """Run an approved draft/optimizer/command action now (start -> finish); ValueError (failed) when it cannot."""
-    check = _draft_check if a.kind == "draft" else None
+    """Run an approved draft/optimizer/command/shortcut action now (start -> finish); ValueError (failed) when it cannot."""
+    check = _checks().get(a.kind)
     if not (_begin(db, a.id, check) if a.kind in OWNER else start(db, a.id, check)):
         raise _moved(db, a.id) if get(db, a.id).state != "approved" else ValueError(WAITING)
     try:
@@ -284,6 +284,9 @@ def _carry(db, a):
         elif a.kind == "optimizer":
             import lucytop.lazy.optimize as lazy_optimize
             out, note = lazy_optimize.operate(["apply", str(int(a.payload.get("version")))], None), ""
+        elif a.kind == "shortcut":   # payload {name, chain (the parsed chain, masked), why, base}: stored, never run
+            import lucytop.llm.chains as lucy_chains
+            out, note = lucy_chains.save(db, a), "stored"
         else:
             import lucytop.lucy.mcp as lucy_mcp
             out = lucy_mcp.lazy_put(_command_text(a))
@@ -297,6 +300,11 @@ def _carry(db, a):
     return out
 
 
+def _checks():
+    import lucytop.llm.chains as lucy_chains
+    return {"draft": _draft_check, "shortcut": lucy_chains.check}
+
+
 def _draft_check(a):
     import lucytop.lucy.drafts as lucy_drafts
     try:
@@ -308,7 +316,8 @@ def _draft_check(a):
 
 def decide(db, id, verb, by) -> str:
     """The one function every owner door calls. approve: a draft is applied (its target unchanged), an optimizer
-    proposal applied, a command typed into Lazy without Enter (never approved through Lucy: by lucy-prompt is refused);
+    proposal applied, a command typed into Lazy without Enter (never approved through Lucy: by lucy-prompt is refused), a
+    shortcut stored as the document chain:<name> (stale when the approved version moved since; never run here);
     tool/model rows are only approved, the task runner carries them out (it waits while F12 pauses). Drafts, optimizer
     proposals and commands (OWNER) are the owner's own act and are never paused. reject: the row is rejected and its
     draft or optimizer proposal withdrawn.
@@ -340,7 +349,7 @@ def decide(db, id, verb, by) -> str:
     if a.kind in AT_ONCE:
         if a.kind not in OWNER and _blocked(db):
             raise ValueError(WAITING)
-        return _carry(db, approve(db, id, by, _draft_check if a.kind == "draft" else None))
+        return _carry(db, approve(db, id, by, _checks().get(a.kind)))
     if a.kind in ("tool", "model"):
         approve(db, id, by)
         return f"approved #{id} {a.kind}: " + (WAITING if _blocked(db) else "the task runner carries it out")

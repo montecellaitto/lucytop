@@ -72,7 +72,7 @@ def run_command(cmd: str) -> str:
     return "Error: run_command never runs here; it is handed to the owner"
 
 
-_L, _LT, _T, _N = frozenset({"lucy"}), frozenset({"lucy", "task"}), frozenset({"task"}), frozenset({"lucy", "task", "native"})
+_L, _LK, _LT, _T, _N = frozenset({"lucy"}), frozenset({"lucy", "luke"}), frozenset({"lucy", "task"}), frozenset({"task"}), frozenset({"lucy", "task", "native"})
 CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("snapshot", "stored dashboard reading for a section", "read", _L, lucy_mcp.snapshot),
     Tool("inspect", "linked records for a port or pid", "read", _L, lucy_mcp.inspect),
@@ -105,6 +105,9 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("task_cancel", "cancel a task run", "light", _L, lucy_mcp.task_cancel),
     Tool("providers", "LLM providers: availability, caps, billing, canary", "read", _L, lucy_mcp.providers),
     Tool("preview", "a context recipe's assembled payload", "read", _L, lucy_mcp.preview),
+    Tool("chains", "the approved shortcuts (tool chains) and their last runs", "read", _LK, lucy_mcp.chains),
+    Tool("chain_run", "queue a run of an approved shortcut (step grades still apply)", "light", _LK, lucy_mcp.chain_run),
+    Tool("chain_propose", "propose a tool chain as a shortcut decision (never runs it)", "light", _LK, lucy_mcp.chain_propose),
     Tool("approve", "approve an action", "heavy", _L, lucy_mcp.approve),
     Tool("reject", "reject an action", "heavy", _L, lucy_mcp.reject),
     Tool("pause", "F12 pause on or off", "heavy", _L, lucy_mcp.pause),

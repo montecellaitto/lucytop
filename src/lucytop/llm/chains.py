@@ -1,0 +1,879 @@
+"""Tool chains: a small declarative list of catalog tool steps with conditions and loops, run on the task runner through
+tools.dispatch with no model call. An approved chain is a shortcut (★). A chain is plain data, never code: templates only
+substitute ${var}, ${var.field} and ${item}; conditions are parsed by the hand-written parser below (never eval).
+
+Format (config/data/schemas/chains.yaml): name, purpose, role (lucy|luke|task), inputs (names with defaults), steps;
+a step is exactly one of tool, if, for_each, while, set, stop. A step whose grade the role may not run directly (task:
+read only; lucy/luke: read and light) becomes a Decision (an action, kind tool or command) and the run waits; it
+resumes from that step once decided. Commands are never run here: an approved command went to the owner in Lazy.
+Caps (chains.*): steps, nesting, loop iterations across all loops, wall seconds, condition depth; every loop is bounded.
+
+Shortcuts: chain_propose creates a Decision of kind shortcut (payload: the parsed chain, masked); approving it stores
+the chain as the document chain:<name> plus an active versions row (base hash: an edit approved meanwhile makes it
+stale). chain_run queues an approved shortcut on the task runner."""
+import difflib
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import time
+from typing import NamedTuple
+
+import yaml
+
+import lucytop.core.config as lucy_config
+import lucytop.llm.tools as _tools
+import lucytop.plane.actions as lucy_actions
+import lucytop.plane.journal as lucy_journal
+import lucytop.plane.pause as lucy_pause
+import lucytop.plane.store as lucy_store
+
+ROLES = ("lucy", "luke", "task")
+DIRECT = {"task": ("read",), "lucy": ("read", "light"), "luke": ("read", "light")}   # run inline; others: a Decision
+NEVER = ("chain_run", "chain_propose", "approve", "reject", "pause")   # a chain never runs or proposes a chain, decides or pauses
+SCHEMA = "config/data/schemas/chains.yaml"
+NAME = re.compile(r"[a-z][a-z0-9_]{0,47}")
+VAR = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+SOURCE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*")
+REF = re.compile(r"\$\{([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\}")
+TYPES = ("empty", "null", "number", "text", "list", "true", "false")
+WORD_OPS = ("like", "similar", "contains", "matches", "in")
+GRAMMAR = ("kind_of", "has", "part_of", "possession", "about", "any", "all", "count", "was", "was-is", "was_is", "in")
+MAX_TERMS = 20
+MAX_PATTERN = 200
+STATUSES = ("done", "stopped", "waiting", "rejected", "failed", "paused", "cancelled")
+HANDED = "handed to the owner (commands are never run by LucyTop)"
+NUMBER = re.compile(r"\s*-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s*")
+
+
+def _get(key):
+    return lucy_config.get(f"chains.{key}")
+
+
+def _clock():
+    return time.monotonic()
+
+
+class Chain(NamedTuple):
+    name: str
+    purpose: str
+    role: str
+    inputs: dict
+    steps: list
+    keys: tuple = ()
+
+
+class ChainResult(NamedTuple):
+    status: str
+    vars: dict
+    log: list
+    pending_action: int | None = None
+    resume: dict | None = None
+
+
+def load(text) -> Chain:
+    """A chain from its YAML (or JSON) text; ValueError when it is not a mapping. validate() reports the rest."""
+    if not isinstance(text, str):
+        raise ValueError("a chain is YAML text")
+    if len(text.encode()) > int(_get("max_text_bytes")):
+        raise ValueError(f"longer than chains.max_text_bytes ({_get('max_text_bytes')})")
+    try:
+        d = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"not YAML: {str(exc).splitlines()[0]}") from None
+    return from_dict(d)
+
+
+def from_dict(d) -> Chain:
+    if not isinstance(d, dict):
+        raise ValueError("a chain is a mapping: name, purpose, role, inputs, steps")
+    return Chain(str(d.get("name") or ""), str(d.get("purpose") or ""), str(d.get("role") or ""),
+                 d.get("inputs") if d.get("inputs") is not None else {}, d.get("steps"), tuple(str(k) for k in d))
+
+
+def as_dict(chain) -> dict:
+    return {"name": chain.name, "purpose": chain.purpose, "role": chain.role, "inputs": chain.inputs, "steps": chain.steps}
+
+
+def _schema():
+    return lucy_config.base(SCHEMA)
+
+
+# Conditions ---------------------------------------------------------------------------------------------------------
+
+TOKEN = re.compile(r"""\s*(?:(?P<ref>\$\{[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*\})
+  |(?P<str>'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")
+  |(?P<num>-?\d+(?:\.\d+)?(?![\w.]))
+  |(?P<op>==|!=|<=|>=|<|>)
+  |(?P<paren>[()])
+  |(?P<word>[A-Za-z_][A-Za-z0-9_-]*))""", re.X)
+
+
+def _refused(word):
+    return ValueError(f"grammar operator {word} is not available yet (plan 29's grammar module enables it)")
+
+
+def _tokens(text):
+    out, i, text = [], 0, str(text)
+    while i < len(text):
+        if not text[i:].strip():
+            break
+        m = TOKEN.match(text, i)
+        if m is None:
+            raise ValueError(f"unexpected {text[i:].lstrip()[:12]!r}")
+        kind = m.lastgroup
+        value = m.group(kind)
+        i = m.end()
+        if kind == "word":
+            follows = text[i:].lstrip()[:1] == "("
+            if value in GRAMMAR and (value != "in" or follows):
+                raise _refused(value)
+        if kind == "str":
+            value = re.sub(r"\\(.)", r"\1", value[1:-1], flags=re.S)
+        elif kind == "ref":
+            value = value[2:-1]
+        out.append((kind, value))
+    return out
+
+
+class _Parser:
+    def __init__(self, text):
+        self.toks, self.i, self.terms, self.depth = _tokens(text), 0, 0, 0
+        self.most = int(_get("max_cond_depth"))
+
+    def peek(self, kind=None, value=None):
+        t = self.toks[self.i] if self.i < len(self.toks) else None
+        if t is None or (kind and t[0] != kind) or (value and t[1] != value):
+            return None
+        return t
+
+    def take(self, what="more"):
+        if self.i >= len(self.toks):
+            raise ValueError(f"expected {what} at the end")
+        self.i += 1
+        return self.toks[self.i-1]
+
+    def parse(self):
+        if not self.toks:
+            raise ValueError("empty condition")
+        e = self.any_of()
+        if self.i < len(self.toks):
+            raise ValueError(f"unexpected {self.toks[self.i][1]!r}")
+        return e
+
+    def any_of(self):
+        parts = [self.all_of()]
+        while self.peek("word", "or"):
+            self.take()
+            parts.append(self.all_of())
+        return parts[0] if len(parts) == 1 else ("or", parts)
+
+    def all_of(self):
+        parts = [self.unary()]
+        while self.peek("word", "and"):
+            self.take()
+            parts.append(self.unary())
+        return parts[0] if len(parts) == 1 else ("and", parts)
+
+    def unary(self):
+        if self.peek("word", "not"):
+            self.take()
+            return ("not", self.unary())
+        if self.peek("paren", "("):
+            self.take()
+            self.depth += 1
+            if self.depth > self.most:
+                raise ValueError(f"groups nest too deep (chains.max_cond_depth is {self.most})")
+            e = self.any_of()
+            if not self.peek("paren", ")"):
+                raise ValueError("unbalanced parentheses")
+            self.take()
+            self.depth -= 1
+            return e
+        return self.compare()
+
+    def operand(self):
+        kind, value = self.take("a value")
+        if kind == "ref":
+            return ("ref", value)
+        if kind in ("str", "num"):
+            return ("lit", value)
+        raise ValueError(f"expected a value, got {value!r}")
+
+    def term(self):
+        self.terms += 1
+        if self.terms > MAX_TERMS:
+            raise ValueError(f"more than {MAX_TERMS} terms")
+
+    def compare(self):
+        left = self.operand()
+        kind, value = self.take("an operator")
+        if kind == "op":
+            op = value
+        elif kind == "word" and value in WORD_OPS:
+            op = value
+        elif kind == "word" and value == "not" and self.peek("word", "in"):
+            self.take()
+            op = "not in"
+        elif kind == "word" and value == "is":
+            neg = bool(self.peek("word", "not")) and bool(self.take())
+            _, typ = self.take("a type")
+            if typ not in TYPES:
+                raise ValueError(f"is: unknown type {typ!r} (one of {', '.join(TYPES)})")
+            self.term()
+            return ("is", neg, left, typ)
+        else:
+            raise ValueError(f"unknown operator {value!r}")
+        right = self.operand()
+        if op == "matches" and right[0] == "lit":
+            _pattern(right[1])
+        self.term()
+        return ("cmp", op, left, right)
+
+
+def _pattern(p):
+    if len(p) > MAX_PATTERN:
+        raise ValueError(f"matches: pattern longer than {MAX_PATTERN} characters")
+    try:
+        re.compile(p)
+    except re.error as exc:
+        raise ValueError(f"matches: bad pattern: {exc}") from None
+    return p
+
+
+def parse_cond(text):
+    """The condition's tree; ValueError with the reason (never evaluates anything)."""
+    return _Parser(text).parse()
+
+
+def _refs(node):
+    if node[0] in ("or", "and"):
+        return [r for n in node[1] for r in _refs(n)]
+    if node[0] == "not":
+        return _refs(node[1])
+    if node[0] == "is":
+        return _refs(node[2])
+    if node[0] == "cmp":
+        return _refs(node[2])+_refs(node[3])
+    return [node[1]] if node[0] == "ref" else []
+
+
+def _json(v):
+    if isinstance(v, str) and v.strip()[:1] in ("[", "{"):
+        try:
+            return json.loads(v)
+        except ValueError:
+            return v
+    return v
+
+
+def _num(v):
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str) and NUMBER.fullmatch(v):
+        return float(v)
+    return None
+
+
+def _text(v):
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (list, dict)):
+        return json.dumps(v, ensure_ascii=False)
+    return str(v)
+
+
+def _eq(a, b):
+    na, nb = _num(a), _num(b)
+    return na == nb if na is not None and nb is not None else _text(a) == _text(b)
+
+
+def _in(item, box):
+    box = _json(box)
+    if isinstance(box, list):
+        return any(_eq(item, x) for x in box)
+    if isinstance(box, dict):
+        return _text(item) in box
+    return _text(item) in _text(box)
+
+
+def _like(text, pattern):
+    """SQL LIKE, case-insensitive: % any run, _ one character. Wildcard matching that backtracks only to the last %
+    (at most len(text) x len(pattern) steps), never a regex."""
+    t, p = text.lower(), pattern.lower()
+    i = j = 0
+    star, mark = -1, 0
+    while i < len(t):
+        if j < len(p) and (p[j] == "_" or p[j] == t[i]) and p[j] != "%":
+            i, j = i+1, j+1
+        elif j < len(p) and p[j] == "%":
+            star, mark, j = j, i, j+1
+        elif star >= 0:
+            mark += 1
+            i, j = mark, star+1
+        else:
+            return False
+    return all(c == "%" for c in p[j:])
+
+
+SIMILAR_CHARS = 2000   # similar compares at most this many characters of each side (difflib is quadratic)
+
+
+def _norm(v):
+    return " ".join(_text(v).lower().split())[:SIMILAR_CHARS]
+
+
+MATCHER = "import json,re,sys;p,t=json.load(sys.stdin);sys.stdout.write('1' if re.search(p,t) else '0')"
+
+
+def _matches(pattern, text):
+    """re.search in a child interpreter, killed after chains.match_seconds: a pathological pattern never hangs a run."""
+    _pattern(pattern)
+    limit = float(_get("match_seconds"))
+    try:
+        got = subprocess.run([sys.executable, "-I", "-c", MATCHER], input=json.dumps([pattern, text]), text=True,
+                             capture_output=True, timeout=limit)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"matches: took longer than {limit:g}s") from None
+    if got.returncode != 0 or got.stdout not in ("0", "1"):
+        raise ValueError("matches: the pattern could not run")
+    return got.stdout == "1"
+
+
+def _is(v, typ):
+    j = _json(v)
+    if typ == "empty":
+        return v is None or (isinstance(j, str) and not j.strip()) or (isinstance(j, (list, dict)) and not j)
+    if typ == "null":
+        return v is None
+    if typ == "number":
+        return _num(v) is not None
+    if typ == "text":
+        return isinstance(v, str) and _num(v) is None and not isinstance(j, (list, dict))
+    if typ == "list":
+        return isinstance(j, list)
+    want = typ == "true"
+    return v is want or (isinstance(v, str) and v.strip().lower() == typ)
+
+
+def _value(node, vars):
+    return resolve(node[1], vars) if node[0] == "ref" else node[1]
+
+
+def _eval(node, vars):
+    kind = node[0]
+    if kind == "or":
+        return any(_eval(n, vars) for n in node[1])
+    if kind == "and":
+        return all(_eval(n, vars) for n in node[1])
+    if kind == "not":
+        return not _eval(node[1], vars)
+    if kind == "is":
+        return _is(_value(node[2], vars), node[3]) != node[1]
+    op, a, b = node[1], _value(node[2], vars), _value(node[3], vars)
+    if op in ("==", "!=", "<", "<=", ">", ">="):
+        na, nb = _num(a), _num(b)
+        x, y = (na, nb) if na is not None and nb is not None else (_text(a), _text(b))
+        return {"==": x == y, "!=": x != y, "<": x < y, "<=": x <= y, ">": x > y, ">=": x >= y}[op]
+    if op == "like":
+        return _like(_text(a), _text(b))
+    if op == "similar":
+        return difflib.SequenceMatcher(None, _norm(a), _norm(b)).ratio() >= float(_get("similar_threshold"))
+    if op == "contains":
+        return _in(b, a)
+    if op == "in":
+        return _in(a, b)
+    if op == "not in":
+        return not _in(a, b)
+    return _matches(_text(b), _text(a))
+
+
+def evaluate(expr, vars) -> bool:
+    """True or False for a condition over vars; ValueError for a bad condition or an unknown variable."""
+    return bool(_eval(parse_cond(expr), vars))
+
+
+# Templates ----------------------------------------------------------------------------------------------------------
+
+def resolve(path, vars):
+    """${var}, ${var.field}, ${var.0}: a field of a JSON text result is read from its parsed JSON; a missing field is
+    None. An unknown variable is a ValueError."""
+    parts = path.split(".")
+    if parts[0] not in vars:
+        raise ValueError(f"unknown variable ${{{parts[0]}}}")
+    v = vars[parts[0]]
+    for p in parts[1:]:
+        v = _json(v)
+        if isinstance(v, dict):
+            v = v.get(p)
+        elif isinstance(v, list) and p.isdigit() and int(p) < len(v):
+            v = v[int(p)]
+        else:
+            v = None
+    return v
+
+
+def render(value, vars):
+    """Substitute ${...} references only (a value that is exactly one reference keeps its type); nothing else in the
+    text means anything: backticks, $(...) and ${__x__} stay literal."""
+    if isinstance(value, str):
+        m = REF.fullmatch(value)
+        if m:
+            return resolve(m.group(1), vars)
+        return REF.sub(lambda m: _text(resolve(m.group(1), vars)), value)
+    if isinstance(value, list):
+        return [render(v, vars) for v in value]
+    if isinstance(value, dict):
+        return {k: render(v, vars) for k, v in value.items()}
+    return value
+
+
+def _template_refs(value):
+    if isinstance(value, str):
+        return REF.findall(value)
+    if isinstance(value, list):
+        return [r for v in value for r in _template_refs(v)]
+    if isinstance(value, dict):
+        return [r for v in value.values() for r in _template_refs(v)]
+    return []
+
+
+# Validation ---------------------------------------------------------------------------------------------------------
+
+def _kind(step, schema):
+    if not isinstance(step, dict):
+        return None, "a step is a mapping"
+    kinds = [k for k in schema if k in step]
+    if len(kinds) != 1:
+        return None, f"a step is exactly one of {', '.join(schema)}"
+    spec = schema[kinds[0]]
+    extra = set(step)-set(spec.get("required", []))-set(spec.get("optional", []))
+    missing = [k for k in spec.get("required", []) if k not in step]
+    if extra or missing:
+        return None, f"{kinds[0]}: " + "; ".join([f"unknown key {k!r}" for k in sorted(extra, key=str)] +
+                                                [f"needs {k}" for k in missing])
+    return kinds[0], None
+
+
+def validate(chain, role=None) -> list[str]:
+    """Problems with a chain for a role (default its own): unknown tools, tools the role may not use, unknown variables,
+    too many steps, too deep, bad conditions (including matches patterns over 200 characters)."""
+    role = role or chain.role
+    schema = _schema()
+    why = []
+    extra = [k for k in chain.keys if k not in schema["chain"]["keys"]]
+    if extra:
+        why.append(f"unknown keys: {', '.join(extra)}")
+    if not NAME.fullmatch(chain.name):
+        why.append("name: lowercase letters, digits and _ (at most 48)")
+    if chain.role not in ROLES:
+        why.append(f"role: one of {', '.join(ROLES)}")
+    if role not in ROLES:
+        why.append(f"unknown role {role!r}")
+        return why
+    inputs = chain.inputs
+    if not isinstance(inputs, dict) or not all(isinstance(k, str) and VAR.fullmatch(k) for k in inputs):
+        why.append("inputs: a mapping of names to defaults")
+        inputs = {}
+    if not isinstance(chain.steps, list) or not chain.steps:
+        why.append("steps: a non-empty list")
+        return why
+    ctx = {"count": 0, "role": role, "why": why, "known": set(inputs), "schema": schema["steps"],
+           "max_steps": int(_get("max_steps")), "max_depth": int(_get("max_depth"))}
+    _walk(chain.steps, "steps", 0, ctx)
+    return why
+
+
+def _check_refs(refs, at, ctx):
+    for r in refs:
+        base = r.split(".")[0]
+        if base not in ctx["known"]:
+            ctx["why"].append(f"{at}: unknown variable ${{{base}}}")
+
+
+def _walk(steps, where, depth, ctx):
+    why = ctx["why"]
+    if not isinstance(steps, list) or not steps:
+        why.append(f"{where}: a non-empty list of steps")
+        return
+    if depth > ctx["max_depth"]:
+        why.append(f"{where}: nested deeper than chains.max_depth ({ctx['max_depth']})")
+        return
+    for i, s in enumerate(steps):
+        at = f"{where}[{i}]"
+        ctx["count"] += 1
+        if ctx["count"] > ctx["max_steps"]:
+            why.append(f"more than chains.max_steps ({ctx['max_steps']}) steps")
+            ctx["count"] = float("-inf")
+            return
+        kind, bad = _kind(s, ctx["schema"])
+        if bad:
+            why.append(f"{at}: {bad}")
+            continue
+        if kind == "tool":
+            name = s["tool"]
+            t = _tools.CATALOG.get(name) if isinstance(name, str) else None
+            if t is None:
+                why.append(f"{at}: {name!r} is not in the tool catalog")
+            elif name in NEVER:
+                why.append(f"{at}: {name}: a chain never runs or proposes a chain, decides an action or pauses")
+            elif ctx["role"] not in t.roles:
+                why.append(f"{at}: {name} is not a {ctx['role']} tool")
+            if not isinstance(s.get("args", {}), dict):
+                why.append(f"{at}: args must be a mapping")
+            _check_refs(_template_refs(s.get("args") or {}), at, ctx)
+            _name(s, "as", at, ctx)
+        elif kind in ("if", "while"):
+            try:
+                _check_refs(_refs(parse_cond(s[kind])), at, ctx)
+            except ValueError as exc:
+                why.append(f"{at} {kind}: {exc}")
+            for branch in (("then", "else") if kind == "if" else ("do",)):
+                if branch in s:
+                    _walk(s[branch], f"{at}.{branch}", depth+1, ctx)
+        elif kind == "for_each":
+            src = str(s["for_each"]).strip()
+            src = src[2:-1] if src.startswith("${") and src.endswith("}") else src
+            if not SOURCE.fullmatch(src):
+                why.append(f"{at}: for_each names a variable or var.field")
+            else:
+                _check_refs([src], at, ctx)
+            _name({"as": s.get("as", "item")}, "as", at, ctx)
+            _walk(s["do"], f"{at}.do", depth+1, ctx)
+        elif kind == "set":
+            _check_refs(_template_refs(s["value"]), at, ctx)
+            _name(s, "set", at, ctx)
+        else:
+            _check_refs(_template_refs(s["stop"]), at, ctx)
+
+
+def _name(s, key, at, ctx):
+    if key not in s:
+        return
+    if not isinstance(s[key], str) or not VAR.fullmatch(s[key]):
+        ctx["why"].append(f"{at}: {key} must be a variable name")
+    else:
+        ctx["known"].add(s[key])
+
+
+def _tool_steps(steps):
+    for s in steps if isinstance(steps, list) else ():
+        if isinstance(s, dict):
+            if "tool" in s:
+                yield s["tool"]
+            for key in ("then", "else", "do"):
+                yield from _tool_steps(s.get(key))
+
+
+def risk(chain) -> str:
+    """The Decision risk from the chain's highest-grade step: deletes when the catalog says so, heavy or command ->
+    spends, else safe."""
+    names = list(_tool_steps(chain.steps))
+    if any(n in _tools.DELETES for n in names):
+        return "deletes"
+    grades = {getattr(_tools.CATALOG.get(n), "grade", None) for n in names}
+    return "spends" if grades & {"heavy", "command"} else "safe"
+
+
+# Running ------------------------------------------------------------------------------------------------------------
+
+class _Halt(Exception):
+    def __init__(self, status, message, where=None, action=None):
+        super().__init__(message)
+        self.status, self.message, self.where, self.action = status, message, where, action
+
+
+def _path(where):
+    return "/".join(f"#{f['n']}" if isinstance(f, dict) else str(f) for f in where or ()) or "-"
+
+
+class _Run:
+    def __init__(self, chain, db, run_id, vars, state):
+        self.chain, self.db, self.run_id, self.vars, self.log = chain, db, run_id, vars, []
+        self.iterations, self.spent = int(state.get("iterations") or 0), float(state.get("seconds") or 0)
+        self.pending = state.get("action")
+        self.began = _clock()
+        self.most_seconds, self.most_iterations = float(_get("max_seconds")), int(_get("max_iterations"))
+
+    def elapsed(self):
+        return self.spent+_clock()-self.began
+
+    def note(self, where, kind, text, end=False):
+        line = lucy_store.mask_text(f"{_path(where)} {text}".replace("\n", " "))[0][:400]
+        self.log.append(line)
+        with self.db:
+            lucy_journal.record_now(self.db, "chain", kind, f"{self.chain.name}: {line}", key=self.run_id, end=end,
+                                    refs={"run": self.run_id})
+
+    def gate(self, where):
+        if self.elapsed() > self.most_seconds:
+            raise _Halt("failed", f"max_seconds ({self.most_seconds:g}s) reached", where)
+        if lucy_pause.blocks(self.db, "task"):
+            raise _Halt("paused", "paused (F12): waits for resume", where)
+        row = self.db.execute("SELECT state FROM tasks WHERE id=?", (self.run_id,)).fetchone()
+        if row is not None and row[0] == "cancelled":
+            raise _Halt("cancelled", "cancelled by owner", where)
+
+    def tick(self, where):
+        self.iterations += 1
+        if self.iterations > self.most_iterations:
+            raise _Halt("failed", f"max_iterations ({self.most_iterations}) reached", where)
+
+    def block(self, steps, where, resume=None):
+        first = resume[0] if resume else 0
+        for i in range(first, len(steps)):
+            self.step(steps[i], where+[i], resume[1:] if resume and i == first else None)
+
+    def step(self, s, where, resume):
+        try:
+            if resume == []:
+                resume = None
+                if self.pending is not None and "tool" in s:
+                    return self.tool(s, where, decided=True)
+            if resume is None:
+                self.gate(where)
+            kind = next(k for k in ("tool", "if", "for_each", "while", "set", "stop") if k in s)
+            if kind == "tool":
+                return self.tool(s, where)
+            getattr(self, "_"+kind)(s, where, resume)
+        except ValueError as exc:
+            raise _Halt("failed", str(exc), where) from None
+
+    def cond(self, expr):
+        return evaluate(expr, self.vars)
+
+    def tool(self, s, where, decided=False):
+        name, role = s["tool"], self.chain.role
+        t = _tools.CATALOG.get(name)
+        if t is None or name in NEVER or role not in t.roles:
+            raise ValueError(f"{name}: not a {role} tool")
+        if decided:
+            out = self.carry(name, where)
+        else:
+            args = render(s.get("args") or {}, self.vars)
+            if t.grade not in DIRECT[role]:
+                aid = self.ask(name, args, t.grade, where)
+                self.note(where, "approval", f"tool {name} waits on decision #{aid}")
+                raise _Halt("waiting", f"waits on decision #{aid}", where, aid)
+            out = _tools.dispatch(name, args, role=role)
+            self.note(where, "action", f"tool {name} {json.dumps(args, default=str, ensure_ascii=False)[:200]} → "
+                                       f"{out[:160]}")
+        if out.startswith("Error"):
+            raise ValueError(f"{name}: {out}")
+        if s.get("as"):
+            self.vars[s["as"]] = out
+
+    def ask(self, name, args, grade, where):
+        """The Decision for a step the role may not run directly (request_tool's rules: kind command for a command
+        tool, else tool; risk from the catalog, never from the chain)."""
+        title = f"{self.chain.name}: {name} {json.dumps(args, default=str, sort_keys=True)}"[:120]
+        r = "deletes" if name in _tools.DELETES else "safe" if grade == "read" else "spends"
+        return lucy_actions.propose(self.db, "command" if grade == "command" else "tool", title, r,
+                                    f"chain:{self.chain.name}",
+                                    {"tool": name, "args": args, "why": f"chain {self.chain.name} step {_path(where)}",
+                                     "run": self.run_id, "chain": self.chain.name, "step": _path(where)})
+
+    def carry(self, name, where):
+        """The decided step: run an approved tool once (never a command), or end the run."""
+        aid, self.pending = self.pending, None
+        a = lucy_actions.get(self.db, aid)
+        if a is None or a.payload.get("run") != self.run_id or a.payload.get("tool") != name:
+            raise _Halt("rejected", f"decision #{aid} is gone or not this step's", where)
+        if a.state == "proposed":
+            raise _Halt("waiting", f"waits on decision #{aid}", where, aid)
+        if a.state in ("rejected", "expired", "stale"):
+            self.note(where, "approval", f"decision #{aid} {a.state}")
+            raise _Halt("rejected", f"decision #{aid} {a.state}", where)
+        if a.kind == "command":
+            if a.state != "done":
+                raise ValueError(f"command #{aid} {a.state}: {a.note or 'no reason'}")
+            self.note(where, "approval", f"command #{aid} {HANDED}")
+            return HANDED
+        if a.state != "approved":
+            raise ValueError(f"decision #{aid} outcome unknown ({a.state})")
+        if not lucy_actions.start(self.db, aid, check=lambda x: None if x.args_hash == lucy_actions.digest(x.payload)
+                                  else "arguments changed since approval"):
+            if lucy_actions.get(self.db, aid).state == "approved":
+                raise _Halt("waiting", f"decision #{aid} approved; waits for resume", where, aid)
+            raise _Halt("rejected", f"decision #{aid} {lucy_actions.get(self.db, aid).state}", where)
+        out = _tools.dispatch(name, a.payload.get("args") or {}, role=self.chain.role)
+        ok = not out.startswith("Error")
+        lucy_actions.finish(self.db, aid, ok, result_ref=self.run_id, note="" if ok else out[:200])
+        self.note(where, "action", f"tool {name} (decision #{aid}) → {out[:160]}")
+        return out
+
+    def _if(self, s, where, resume):
+        if resume:
+            branch, rest = resume[0], resume[1:]
+        else:
+            branch, rest = ("then" if self.cond(s["if"]) else "else"), None
+            self.note(where, "action", f"if {s['if']} → {branch}")
+        if s.get(branch):
+            self.block(s[branch], where+[branch], rest)
+
+    def items(self, source):
+        src = str(source).strip()
+        src = src[2:-1] if src.startswith("${") and src.endswith("}") else src
+        v = resolve(src, self.vars)
+        j = _json(v)
+        if isinstance(j, list):
+            return j
+        if isinstance(v, str):
+            return [line for line in v.splitlines() if line.strip()]
+        raise ValueError(f"for_each: {src} is not a list or text")
+
+    def _for_each(self, s, where, resume):
+        if resume:
+            items, n, rest = resume[0]["items"], int(resume[0]["n"]), resume[1:]
+        else:
+            items, n, rest = self.items(s["for_each"]), 0, None
+            self.note(where, "action", f"for_each {s['for_each']}: {len(items)} items")
+        name = s.get("as") or "item"
+        while n < len(items):
+            if rest is None:
+                self.tick(where)
+            self.vars[name] = items[n]
+            self.block(s["do"], where+[{"items": items, "n": n}], rest)
+            rest, n = None, n+1
+
+    def _while(self, s, where, resume):
+        n, rest = (int(resume[0]["n"]), resume[1:]) if resume else (0, None)
+        while True:
+            if rest is None:
+                ok = self.cond(s["while"])
+                self.note(where, "action", f"while {s['while']} → {ok} (#{n})")
+                if not ok:
+                    return
+                self.tick(where)
+            self.block(s["do"], where+[{"n": n}], rest)
+            rest, n = None, n+1
+
+    def _set(self, s, where, resume):
+        self.vars[s["set"]] = v = render(s["value"], self.vars)
+        self.note(where, "action", f"set {s['set']} = {_text(v)[:160]}")
+
+    def _stop(self, s, where, resume):
+        raise _Halt("stopped", _text(render(s["stop"], self.vars)), where)
+
+
+def run(chain, inputs, run_id, *, db=None, resume=None) -> ChainResult:
+    """Run a chain (or resume it from ChainResult.resume) with no model call. status: done, stopped (a stop step;
+    its message is the last log line), waiting (pending_action names the Decision), rejected, failed (the log names the
+    step path), paused (F12, before a step), cancelled (the run was cancelled)."""
+    if db is None:
+        with lucy_store.connect() as db:
+            return run(chain, inputs, run_id, db=db, resume=resume)
+    state = dict(resume or {})
+    problems = validate(chain, chain.role)
+    vars = dict(state["vars"]) if resume else {**(chain.inputs if isinstance(chain.inputs, dict) else {}),
+                                               **lucy_store.mask({k: v for k, v in (inputs or {}).items()
+                                                                  if isinstance(chain.inputs, dict) and k in chain.inputs})}
+    r = _Run(chain, db, run_id, vars, state)
+    if problems:
+        r.note(None, "error", "refused: " + "; ".join(problems)[:300], end=True)
+        return ChainResult("failed", lucy_store.mask(vars), r.log)
+    if not resume:
+        r.note(None, "request", f"chain {chain.name} started")
+    try:
+        r.block(chain.steps, [], state.get("at") if resume else None)
+        status, message, where, action = "done", "done", None, None
+    except _Halt as h:
+        status, message, where, action = h.status, h.message, h.where, h.action
+    except Exception as exc:
+        status, message, where, action = "failed", f"{type(exc).__name__}: {exc}", None, None
+    vars = lucy_store.mask(r.vars)
+    keep = status in ("waiting", "paused")
+    if status != "waiting" or action is None:
+        r.note(where, "error" if status == "failed" else "reply",
+               f"{status}: {message}" if status != "stopped" else f"stop: {message}", end=not keep)
+    if status == "stopped":
+        r.log.append(lucy_store.mask_text(message)[0])
+    state = {"at": where, "vars": vars, "iterations": r.iterations, "seconds": r.elapsed(),
+             "action": action if status == "waiting" else None} if keep else None
+    return ChainResult(status, vars, r.log, action if status == "waiting" else None, state)
+
+
+# Shortcuts ----------------------------------------------------------------------------------------------------------
+
+def _doc(name):
+    return f"chain:{name}"
+
+
+def digest(chain) -> str:
+    return hashlib.sha256(json.dumps(as_dict(chain), sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _row(db, name):
+    return db.execute("SELECT text, at, meta FROM documents WHERE id=? AND kind='chain'", (_doc(name),)).fetchone()
+
+
+def approved(db, name) -> Chain | None:
+    """The approved shortcut by name, or None."""
+    row = _row(db, str(name))
+    return None if row is None else load(row["text"])
+
+
+def base(db, name) -> str | None:
+    """The approved version's hash: what an edit proposes against (None for a new shortcut)."""
+    row = _row(db, name)
+    return None if row is None else json.loads(row["meta"] or "{}").get("hash")
+
+
+def shortcuts(db) -> list:
+    """[(Chain, approved at)] by name."""
+    return [(load(r["text"]), r["at"]) for r in db.execute("SELECT text, at FROM documents WHERE kind='chain' ORDER BY ref")]
+
+
+def propose(db, text, why, source="lucy") -> int:
+    """Validate a chain and create its Decision (kind shortcut, risk from its highest-grade step); never runs it."""
+    chain = load(text)
+    problems = validate(chain, chain.role)
+    if problems:
+        raise ValueError("; ".join(problems[:6]))
+    why = str(why or "").strip()[:300]
+    b = base(db, chain.name)
+    return lucy_actions.propose(db, "shortcut", f"shortcut {chain.name}: {chain.purpose or why}"[:120], risk(chain), source,
+                                {"name": chain.name, "chain": as_dict(chain), "why": why, "base": b}, target_base=b)
+
+
+CHANGED = "Changed since this draft — ask Lucy again"
+
+
+def check(a) -> str | None:
+    """Why an approved shortcut must not be stored (stale): the approved version moved since it was proposed, or the
+    chain no longer validates."""
+    p = a.payload
+    try:
+        chain = from_dict(p.get("chain"))
+    except ValueError as exc:
+        return str(exc)
+    if chain.name != p.get("name"):
+        return "the shortcut's name changed"
+    with lucy_store.connect() as db:
+        if base(db, chain.name) != p.get("base"):
+            return CHANGED
+    problems = validate(chain, chain.role)
+    return "; ".join(problems[:6]) if problems else None
+
+
+def save(db, a) -> str:
+    """Store an approved shortcut Decision: the document chain:<name> and its active versions row, journaled."""
+    import lucytop.lucy.settings as lucy_settings
+    chain = from_dict(a.payload["chain"])
+    text = yaml.safe_dump(as_dict(chain), sort_keys=False, allow_unicode=True)
+    now = time.time()
+    with db:
+        db.execute("UPDATE versions SET active=0 WHERE kind=?", (_doc(chain.name),))
+        db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,?)",
+                   (_doc(chain.name), str(time.time_ns()), now, text, json.dumps({"action": a.id})))
+        db.execute("INSERT OR REPLACE INTO documents(id,kind,ref,host,at,text,meta) VALUES(?,?,?,?,?,?,?)",
+                   (_doc(chain.name), "chain", chain.name, lucy_store.local_host(), now, text,
+                    json.dumps({"hash": digest(chain), "action": a.id, "role": chain.role})))
+        lucy_settings.journal(db, f"shortcut {chain.name} approved (#{a.id})")
+    lucy_store.publish(db, "chain.saved", "control", {"name": chain.name, "action": a.id})
+    return f"saved shortcut ★ {chain.name}"

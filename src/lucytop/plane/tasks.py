@@ -6,6 +6,9 @@ while an elevation (a tool or command the model asked for) waits on the owner. I
 waiting_action, calls}; its output the validated body, or the rejected output with the reason. A waiting run holds no
 call: once its action is decided the runner queues a new call that replays the masked messages plus the outcome.
 Nothing a task writes applies itself: destinations are `result` (task_results) or `draft` (a draft plus its action).
+A task may name an approved shortcut (`chain: <name>` with `inputs`) instead of a prompt: the runner runs the chain
+(llm/chains.py) with no model call, recorded as a run like any other; it waits on a chain step's decision the same way.
+chain_run queues an approved shortcut as run name `chain:<name>`.
 
 Wiring: _tools is llm/tools.py (the catalog: check_grant, dispatch, CATALOG); _context is llm/recipes.py assemble();
 _start is the gateway call, which hands a task with a grant its task tool server, task_server(grant, run) (lucy/mcp.py
@@ -37,6 +40,7 @@ ANSWERS = {"rejected": "not approved", "expired": "not approved in time", "stale
 LOST = {"unknown": "outcome unknown (interrupted)", "running": "outcome unknown (interrupted)",
         "done": "approved and run, but its result was lost (interrupted)", "failed": "failed"}
 NOT_COMMANDS = "not run: commands are handed to the owner"
+CHAIN = "chain:"   # the run name of a shortcut queued by chain_run
 
 import lucytop.llm.tools as _tools   # the tool catalog; tests swap in a fake (CATALOG, check_grant, dispatch)
 
@@ -72,9 +76,39 @@ def _schema(name):
     return json.loads((SCHEMAS/f"{name}.json").read_text(encoding="utf-8"))
 
 
+def _trigger(d, names):
+    trigger = d.get("trigger")
+    if not isinstance(trigger, dict) or len(trigger) != 1 or next(iter(trigger)) not in TRIGGERS:
+        return [f"unknown trigger {trigger!r}"]
+    if "after" in trigger and trigger["after"] not in names:
+        return [f"after: unknown task {trigger['after']!r}"]
+    if "every" in trigger and not (isinstance(trigger["every"], (int, float)) and trigger["every"] >= 60):
+        return ["every: seconds, at least 60"]
+    if not isinstance(next(iter(trigger.values())), (str, int, float)):
+        return [f"bad trigger {trigger!r}"]
+    return []
+
+
+def _check_chain(d, names):
+    """A chain task: chain (an approved shortcut's name, checked when it runs), inputs, trigger; destination result."""
+    why = _trigger(d, names)
+    if not isinstance(d.get("chain"), str) or not d["chain"]:
+        why.append("chain must name an approved shortcut")
+    if not isinstance(d.get("inputs", {}), dict):
+        why.append("inputs must be a mapping")
+    if d.get("destination", "result") != "result":
+        why.append("a chain task's destination is result")
+    extra = set(d)-{"chain", "inputs", "trigger", "destination", "enabled"}
+    if extra:
+        why.append(f"a chain task takes no {', '.join(sorted(map(str, extra)))}")
+    return why
+
+
 def _check(name, d, names):
     if not isinstance(d, dict):
         return ["not a mapping"]
+    if "chain" in d:
+        return _check_chain(d, names)
     why = []
     if d.get("profile") not in (lucy_config.get("llm.profiles") or {}):
         why.append(f"unknown profile {d.get('profile')!r}")
@@ -84,15 +118,7 @@ def _check(name, d, names):
         why.append(f"unknown prompt {d.get('prompt')!r}")
     if not isinstance(d.get("recipe"), str) or not d["recipe"]:
         why.append("recipe must name a context recipe")
-    trigger = d.get("trigger")
-    if not isinstance(trigger, dict) or len(trigger) != 1 or next(iter(trigger)) not in TRIGGERS:
-        why.append(f"unknown trigger {trigger!r}")
-    elif "after" in trigger and trigger["after"] not in names:
-        why.append(f"after: unknown task {trigger['after']!r}")
-    elif "every" in trigger and not (isinstance(trigger["every"], (int, float)) and trigger["every"] >= 60):
-        why.append("every: seconds, at least 60")
-    elif not isinstance(next(iter(trigger.values())), (str, int, float)):
-        why.append(f"bad trigger {trigger!r}")
+    why += _trigger(d, names)
     grant = d.get("tools") or []
     if not isinstance(grant, list) or not all(isinstance(t, str) for t in grant):
         why.append("tools must be a list of tool names")
@@ -217,7 +243,7 @@ def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None
     """Queue a run; None when the task already has a queued run (triggers coalesce: a triggering event's id joins that
     run). input is the run's own data, sent to the model (masked); meta is kept for the task's handler only (AFTER).
     Unknown task: ValueError."""
-    if name not in definitions():
+    if name not in definitions() and not name.startswith(CHAIN):
         raise ValueError(f"no runnable task {name!r}")
     now = time.time() if now is None else now
     with db:
@@ -235,6 +261,11 @@ def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None
                 **({"events": [int(event)]} if event is not None else {})}
         db.execute("INSERT INTO tasks(id,name,state,created,input) VALUES(?,?,'queued',?,?)", (run, name, now, json.dumps(body)))
     return run
+
+
+def queue_chain(db, chain, inputs, by, now=None) -> str | None:
+    """Queue a run of an approved shortcut (chain_run): run name chain:<name>, its inputs, the role that asked (by)."""
+    return queue(db, CHAIN+chain, "demand", now, input=dict(inputs or {}), meta={"by": by})
 
 
 def cancel(db, run_id) -> bool:
@@ -353,9 +384,12 @@ class Runner:
                               "(json_extract(input,'$.trigger')='demand') DESC, created, rowid").fetchall():
             if len(self.inflight) >= most:
                 return
-            r, d = _run(row), defs.get(row["name"])
+            r, d = _run(row), _definition(defs, row["name"])
             if d is None:
                 self._end(db, r, "skipped", "task not runnable")
+                continue
+            if "chain" in d:
+                self._chain(db, r, d, now)
                 continue
             if _spent(db, r["name"], d, now):
                 if db.execute("SELECT 1 FROM tasks WHERE name=? AND state='skipped' AND error='budget' AND created>=?",
@@ -366,6 +400,53 @@ class Runner:
                     self._end(db, r, "skipped", "budget")
                 continue
             self._call(db, r, d, now)
+
+    def _chain(self, db, r, d, now, resume=None):
+        """Run (or resume) a chain run with no model call: done/stopped -> done (output {status, message, vars}),
+        waiting -> waits on the step's decision, paused -> cancelled (paused), rejected -> cancelled, failed -> failed."""
+        import lucytop.llm.chains as lucy_chains
+        body = r["input"]
+        if resume is None:
+            with db:
+                self._set(db, r["id"], state="running", started=r["started"] or now)
+                _event(db, "task.started", r["id"], r["name"], calls=0)
+                lucy_journal.record_now(db, "task", "request", f"{r['name']} started ({body.get('trigger')})", key=r["id"])
+        try:
+            chain = lucy_chains.approved(db, d["chain"])
+        except ValueError as exc:
+            chain, why = None, f"shortcut {d['chain']} unreadable: {exc}"
+        else:
+            why = f"no approved shortcut {d['chain']!r}"
+        if chain is not None:
+            by = (body.get("meta") or {}).get("by") if r["name"].startswith(CHAIN) else None
+            if chain.role not in ("task",)+((by,) if by else ()):
+                chain, why = None, f"shortcut {d['chain']} is a {chain.role} chain; this run may use task chains only"
+        if chain is None:
+            return self._end(db, r, "failed", why)
+        res = lucy_chains.run(chain, {**(d.get("inputs") or {}), **(body.get("input") or {})}, r["id"], db=db,
+                              resume=resume)
+        body["chain"], body["waiting_action"] = res.resume, res.pending_action
+        if res.status == "waiting":
+            with db:
+                self._set(db, r["id"], state="waiting", input=body)
+                _event(db, "task.waiting", r["id"], r["name"], action=res.pending_action)
+                lucy_journal.record_now(db, "task", "approval", f"{r['name']} waits on action #{res.pending_action}",
+                                        key=r["id"])
+            return
+        with db:
+            self._set(db, r["id"], input=body)
+        if res.status == "cancelled":
+            return
+        message = res.log[-1] if res.log else res.status
+        if res.status in ("done", "stopped"):
+            out = {"status": res.status, "message": message if res.status == "stopped" else "done", "vars": res.vars}
+            if not r["name"].startswith(CHAIN):
+                with db:
+                    db.execute("INSERT OR REPLACE INTO task_results VALUES(?,?,?,?)",
+                               (r["name"], r["id"], self.clock(), json.dumps(lucy_store.mask(out), ensure_ascii=False)))
+            return self._end(db, r, "done", None, out)
+        state = "failed" if res.status == "failed" else "cancelled"
+        return self._end(db, r, state, f"{res.status}: {message}"[:400])
 
     def _call(self, db, r, d, now):
         body = r["input"]
@@ -474,6 +555,14 @@ class Runner:
         resume without it. An action that ended without its result reaching the run (the runner died between start,
         finish and resume) resumes it once with that outcome: a run never waits forever."""
         body = r["input"]
+        d = _definition(definitions(), r["name"])
+        if d is not None and "chain" in d:
+            a = lucy_actions.get(db, body.get("waiting_action"))
+            if paused or (a is not None and a.state == "proposed"):
+                return
+            if not body.get("chain"):
+                return self._end(db, r, "failed", "the chain's resume point was lost")
+            return self._chain(db, r, d, self.clock(), resume=body["chain"])
         a = lucy_actions.get(db, body.get("waiting_action"))
         if a is None:
             return self._resume(db, r, body, "not approved", None)
@@ -540,6 +629,13 @@ class Runner:
             if follower is not None:
                 follower.close()
             db.close()
+
+
+def _definition(defs, name):
+    """A run's definition: the task's, or for chain:<name> (chain_run) the shortcut's own."""
+    if name in defs:
+        return defs[name]
+    return {"chain": name[len(CHAIN):], "inputs": {}, "destination": "result"} if name.startswith(CHAIN) else None
 
 
 def _grade(tool):

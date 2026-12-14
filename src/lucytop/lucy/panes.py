@@ -26,7 +26,8 @@ HERE = Path(__file__).resolve()
 ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "events", "read_pane", "lazy_feed",
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
-    "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview"))
+    "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
+    "chains", "chain_run", "chain_propose"))
 # A resume that fails this quickly means the saved Claude session is gone; start a new one.
 RESUME_WINDOW = lucy_config.get("claude.resume_window")
 

@@ -30,6 +30,7 @@ lucy_llm_plugins.py: src/lucytop/llm/plugins.py         # new in plan 20 Task 4:
 lucy_llm_canary.py: src/lucytop/llm/canary.py           # new in plan 20 Task 4: the no-tools canary for CLI plugins
 lucy_llm_recipes.py: src/lucytop/llm/recipes.py         # new in plan 20 Task 7: context recipes, sources, preview
 lucy_tools.py: src/lucytop/llm/tools.py                 # new in plan 20 Task 5 (no flat-layout file): the tool catalog (a security list)
+lucy_chains.py: src/lucytop/llm/chains.py               # new in plan 20 Task 12: tool chains (conditions, loops), approved as shortcuts
 # collector jobs
 lucy_metrics.py: src/lucytop/jobs/metrics.py
 lucy_storage.py: src/lucytop/jobs/storage.py
