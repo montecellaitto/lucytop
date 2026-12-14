@@ -23,7 +23,7 @@
 - The mappings are data (narratives(); format config/data/schemas/narratives.yaml): every narrator, the way a relation
   reads in a sentence (be, verbs), the state of mind's perceptions of collector jobs (perceive rules, knowledge/mind.py)
   and the phrasing of the catalog's and the recipes' statements (tool_statements, recipe_statements build the records
-  only). A personal copy <data folder>/narratives.yaml wins as a whole when valid; a broken one is refused with its
+  only); a `prose: true` source is plain sentences with ${path}s (the norms' rule text, knowledge/norms.py). A personal copy <data folder>/narratives.yaml wins as a whole when valid; a broken one is refused with its
   reasons (narratives_status) and the shipped file keeps working. Narratives always exist (I1): without any mapping a
   relation reads as its words and a record as one plain sentence. Saving a copy is lucy_settings' (file target
   data/narratives.yaml); this module only reads and checks."""
@@ -553,6 +553,31 @@ def _matched(record, mapping):
     return out
 
 
+def _prose_records(records, lines):
+    """A prose mapping (`prose: true`): each template is a sentence, never read as the compact form; its ${path}s are
+    filled (masked, capped values) and the line is kept when every path finds something. A record no template can say
+    anything about reads as one plain sentence."""
+    out = []
+    for record in records:
+        if len(out) >= limit_of("statements"):
+            break
+        before = len(out)
+        for line in lines:
+            missing = []
+            def one(m):
+                value = _resolve(m.group(1), record, {}) if isinstance(record, Mapping) else None
+                if value is None or value == "":
+                    missing.append(m.group(1))
+                    return ""
+                return _value_text(value)
+            text = _PLACEHOLDER.sub(one, _flat(line))
+            if not missing and text.strip():
+                out.append(Statement(text=_cap(_mask(text), limit_of("text"))))
+        if len(out) == before:
+            out.append(plain(record))
+    return [st for st in out if st.text][:limit_of("statements")]
+
+
 def _spread(made, roles):
     """Each key of `roles` (a record's mapping) as one more role of the statements just made from it."""
     extra = {}
@@ -575,6 +600,8 @@ def narrate_records(records, mapping):
     records = [records] if isinstance(records, Mapping) else list(itertools.islice(records, limit_of("records")))
     if isinstance(mapping, Mapping) and mapping.get("graph"):
         return _graph(records, mapping["graph"], mapping.get("from"))
+    if isinstance(mapping, Mapping) and mapping.get("prose"):
+        return _prose_records(records, templates(mapping))
     parsed = _parsed(tuple(templates(mapping)))
     picky = isinstance(mapping, Mapping) and (mapping.get("match") or mapping.get("find"))
     spread = mapping.get("roles_from") if isinstance(mapping, Mapping) else None
@@ -659,7 +686,10 @@ def _regex_ok(pattern, at, schema):
 
 def _value_ok(kind, value, at, schema, spec):
     """Problems with one value of the narratives file against its schema type (config/data/schemas/narratives.yaml)."""
-    if kind == "int":
+    if kind == "bool":
+        if not isinstance(value, bool):
+            return [f"{at}: true or false"]
+    elif kind == "int":
         if isinstance(value, bool) or not isinstance(value, int) or not spec.get("min", value) <= value <= spec.get("max", value):
             return [f"{at}: a whole number between {spec.get('min')} and {spec.get('max')}"]
     elif kind == "text":

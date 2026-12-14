@@ -353,6 +353,8 @@ def test_narratives_cover_collector_jobs_journal_and_catalog():
     columns = {t: [r[1] for r in db.execute(f"PRAGMA table_info({t})")] for t in ("journal", "examples", "advice")}
     columns["changes"] = ["at", "job", "kind", "label", "before", "after"]   # readers.changes()' SELECT
     for name, entry in sources.items():
+        if isinstance(entry, dict) and entry.get("prose"):
+            continue   # plain sentences by design (the norms' rule text)
         for template in g.templates(entry):
             assert g.parse(template).formal(), (name, template)
     assert set(sources["journal"]["columns"]) <= set(columns["journal"])

@@ -156,3 +156,14 @@ sources:
     say: "${step} stops run {from: recipe:${recipe}, in: ${recipe}, status: fact}"
   recipe.step.follows:     # {recipe, step, prev}: each step follows the one before it in the same block
     say: "${step} follows ${prev} {from: recipe:${recipe}, in: ${recipe}, status: fact}"
+  # The norms' rule text (knowledge/norms.py render): one sentence per record, a norm doc's lines. prose: true: plain
+  # sentences with ${path}, never read as statements.
+  norm:                    # {job, version, per_day}
+    prose: true
+    say: "What is normal for ${job} (${version}): about ${per_day} changed readings per day."
+  norm.metric:             # {job, label, mean, p10, p90, hours}: one per label, the busiest first
+    prose: true
+    say: "${job} · ${label}: mean ${mean}, p10 ${p10}, p90 ${p90} over ${hours} hours."
+  norm.change:             # {job, label, per_day}: one per label, the most frequent first
+    prose: true
+    say: "${job} · ${label}: changes about ${per_day} times per day."

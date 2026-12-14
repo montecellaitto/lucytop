@@ -21,6 +21,7 @@ top:                        # the keys of the file
 source:                     # the keys of one source (its name: letters, digits, _ . -)
   columns: {type: strlist}  # names for rows that come as plain sequences
   say: {type: templates}    # one template or a list; prose templates fill only their text
+  prose: {type: bool}       # true: every template is a plain sentence with ${path}s, never read as the compact form
   graph: {type: graph}      # true, or {name: <property>}: nodes and relationships (labels -> is_a, types -> the relation)
   from: {type: text}        # the source role of a graph's statements
   roles_from: {type: text}  # a record field holding a mapping: each of its keys becomes one more role

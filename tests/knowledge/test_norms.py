@@ -116,3 +116,21 @@ def test_fold_archives_covered_old_changes(stores):
     assert kdb.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == total   # archived, never deleted
     assert lucy_norms.fold(kdb, NOW) == []   # nothing left to fold
     assert kdb.execute("SELECT archived FROM chunks WHERE doc='norm:system_jobs'").fetchone()[0] == 0   # norms stay
+
+
+def test_norm_text_reads_the_narratives():
+    """The norms' rule text is the narratives' (prose sources norm, norm.metric, norm.change): your copy changes it."""
+    import lucytop.core.config as lucy_config
+    import lucytop.knowledge.grammar as lucy_grammar
+    import lucytop.lucy.settings as lucy_settings
+    norm = {"readings_per_day": 3.0, "metrics": {"CPU": {"mean": 55, "p10": 19, "p90": 91, "hours": 40}},
+            "changes": {"Battery": 2.0}}
+    assert lucy_norms.render("power", norm, "7d@x") == ["What is normal for power (7d@x): about 3 changed readings per day.",
+                                                        "power · CPU: mean 55, p10 19, p90 91 over 40 hours.",
+                                                        "power · Battery: changes about 2 times per day."]
+    shipped = (lucy_config.ROOT/lucy_grammar.NARRATIVES).read_text(encoding="utf-8")
+    mine = shipped.replace('say: "${job} · ${label}: changes about ${per_day} times per day."',
+                           'say: "On ${job}, ${label} changes ${per_day} times a day."')
+    assert mine != shipped
+    lucy_settings.set_file(lucy_grammar.TARGET, mine)
+    assert lucy_norms.render("power", norm, "7d@x")[2] == "On power, Battery changes 2 times a day."
