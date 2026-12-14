@@ -926,6 +926,7 @@ def view(screen, read_key, feed, stop=None, subscribe=None):
     try:
         while True:
             lucy_control.draw(screen, feed, styles)
+            lucy_console.dump_clicks(feed, feed.kind)
             try:
                 key = read_key(screen)
             except curses.error:

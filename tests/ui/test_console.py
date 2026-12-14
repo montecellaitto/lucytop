@@ -536,3 +536,20 @@ def test_wheel_moves_the_selection_by_wheel_lines_and_steps(monkeypatch):
     assert c.selected() == "d10"
     c.key(("mouse", 66, 30, 5))     # sideways: nothing here is wider than the pane
     assert c.selected() == "d10"
+
+
+def test_click_dump_only_with_the_env_folder(tmp_path, monkeypatch):
+    import json
+    tmp_path = tmp_path/"dump"
+    tmp_path.mkdir()
+    c, _ = make(["d1"])
+    c.pane = "%7"
+    settle(c)
+    console.text(c, 24, 120)
+    monkeypatch.delenv(console.DUMP_ENV, raising=False)
+    console.dump_clicks(c, "console")
+    assert not list(tmp_path.iterdir())
+    monkeypatch.setenv(console.DUMP_ENV, str(tmp_path))
+    console.dump_clicks(c, "console")
+    got = json.loads((tmp_path/"click-7.json").read_text())
+    assert got["kind"] == "console" and got["selected"] == 0 and [tuple(r) for r in got["regions"]] == c.click_map()

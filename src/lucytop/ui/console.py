@@ -684,6 +684,7 @@ def view(screen, read_key, con=None, back=None):
         while True:
             con.tick()
             lucy_control.draw(screen, con, styles)
+            dump_clicks(con, "console")
             try:
                 key = read_key(screen)
             except curses.error:
@@ -696,6 +697,36 @@ def view(screen, read_key, con=None, back=None):
     finally:
         _mouse(False)
         con.close()
+
+
+DUMP_ENV = "LUCYTOP_CLICK_DUMP"   # a folder: the views write their click map there after each draw that changed it (e2e)
+_dumped = {}
+
+
+def dump_clicks(view, kind):
+    """Debug (the e2e click_audit, only when $LUCYTOP_CLICK_DUMP names an existing folder): write the view's
+    click_map(), size and selection to <folder>/click-<pane>.json when it changed since the last write. Never raises."""
+    folder = os.environ.get(DUMP_ENV)
+    if not folder or not os.path.isdir(folder) or os.path.islink(folder):
+        return
+    try:
+        import json
+        pane = str(getattr(view, "pane", None) or os.environ.get("TMUX_PANE") or "none").lstrip("%")
+        rows = getattr(view, "rowkeys", {}).get(getattr(view, "current", None)) if kind == "console" else None
+        sel = getattr(view, "selected", lambda: None)() if kind == "console" else None
+        text = json.dumps({"pane": "%"+pane, "kind": kind, "section": getattr(view, "current", None),
+                           "selected": rows.index(sel) if rows and sel in rows else None, "rows": len(rows or []),
+                           "offset": getattr(view, "offset", 0), "regions": [list(r) for r in view.click_map()]})
+        path = os.path.join(folder, f"click-{pane}.json")
+        if _dumped.get(path) == text:
+            return
+        tmp = path+".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+        _dumped[path] = text
+    except Exception:
+        pass
 
 
 def _mouse(on):
