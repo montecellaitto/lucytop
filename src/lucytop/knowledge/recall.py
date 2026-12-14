@@ -23,8 +23,11 @@ bounded by it; vector legs that end after it (or wait past it for the engine loc
 the keywords' hits with notice LATE (notice() then says so, per thread).
 Readers never load an embedding model. Everything returned is masked again on the way out.
 
-Hit = {id, kind, ref, title, text, score, why ("meaning"|"keywords"|"both"|"link"), at, hard}, plus, from the doc's
+Hit = {id, kind, ref, title, text, score, why ("meaning"|"keywords"|"both"|"link"|"set"), at, hard}, plus, from the doc's
 meta, local_only: true for a doc a cloud model may not see and a Stacks page's stack_kind and cloud (plan 42 T3).
+References and sets (plan 42 T4b, _linked): after the top k, the docs the direct Stacks and memory hits reference and a
+direct set's members follow, one hop and one set level only, at most stacks.recall.link_max ("link") and set_max ("set"),
+each with `via` (the hit it came through) and scored below every direct hit, each checked like any hit.
 
 One fused recall over the library and memories (plan 42 T4a): a Stacks page (kind "stack", id stack:<path>, ref its
 path) and a memory (kind "memory", id memory:<id>) carry `cite`, the reference a voice writes ([[stack:<page id>]] or
@@ -481,6 +484,10 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
             ranked = again if again is not None else [(t, hit, why+SKIPPED) for t, hit, why in ranked]
         ranked = ranked[:k]
         hits = [_out(hit, total, why) for total, hit, why in ranked]
+        try:
+            hits += _linked(db, hits, kinds, local)
+        except sqlite3.Error:   # interrupted at the deadline, or an older library: the direct hits alone
+            pass
         if expand:
             hits = _expand(hits)
         if not local:
@@ -563,6 +570,65 @@ def _memories(keys):
         return {}
     finally:
         db.close()
+
+
+LINK_MAX, SET_MAX = 3, 5   # defaults of stacks.recall.link_max / set_max
+LINK_SHARE = 0.5          # an expanded hit's score: this share of the lowest direct hit's, then less for each next one
+
+
+def _linked(db, hits, kinds=None, local=False):
+    """One hop and one set level (plan 42 T4b): the docs the direct Stacks and memory hits reference ([[memory:<id>]],
+    [[stack:<page id>]]; why "link") and the members of a direct set hit (why "set"), at most stacks.recall.link_max and
+    set_max, each once and never a direct hit again, each carrying `via` (the hit it came through) and scored below
+    every direct hit. References only: no similarity, no second hop, no nested set's members. Every one is checked as
+    any hit (stacks.cloud_ok: a people/ page or a local-only memory never reaches a cloud recall; hidden memories never
+    show; archived ones ranked down), and only a hit a cloud recall may see is expanded there."""
+    most = {"link": max(0, int(lucy_config.number("stacks.recall.link_max", LINK_MAX))),
+            "set": max(0, int(lucy_config.number("stacks.recall.set_max", SET_MAX)))}
+    parents = [h for h in hits if (h.get("kind") in (lucy_stacks.HIT_KIND, "memory")) and (local or not h.get("local_only"))]
+    if not parents or not any(most.values()):
+        return []
+    metas = {}
+    ids = [h["id"] for h in parents]
+    for id, meta in db.execute(f"SELECT id, meta FROM docs WHERE id IN ({','.join('?'*len(ids))})", ids):
+        metas[id] = _meta(meta)
+    wanted, have = [], {h["id"] for h in hits}
+    for h in parents:
+        meta = metas.get(h["id"]) or {}
+        for why, names in (("link", meta.get("refs")), ("set", meta.get("members"))):
+            for name in names if isinstance(names, list) else []:
+                if isinstance(name, str) and ":" in name:
+                    wanted.append((why, name, h))
+    pages = [n.split(":", 1)[1] for _, n, _ in wanted if not n.startswith(MEMORY)]
+    found = {}
+    for start in range(0, len(pages), 500):
+        part = pages[start:start+500]
+        for id, pid, status in db.execute(
+                "SELECT id, json_extract(meta,'$.page_id'), json_extract(meta,'$.status') FROM docs WHERE source='stacks' "
+                f"AND json_extract(meta,'$.page_id') IN ({','.join('?'*len(part))})", part):
+            if pid not in found or status != ARCHIVED:
+                found[pid] = id
+    lowest = min((float(h["score"]) for h in hits), default=1.0)
+    picked, counts = [], {"link": 0, "set": 0}
+    for why, name, parent in wanted:
+        doc = name if name.startswith(MEMORY) else found.get(name.split(":", 1)[1])
+        if doc is None or doc in have or counts[why] >= most[why]:
+            continue
+        if doc.startswith(MEMORY):
+            row = _memories([doc]).get(doc)
+        else:
+            first = db.execute("SELECT id FROM chunks WHERE doc=? ORDER BY seq LIMIT 1", (doc,)).fetchone()
+            row = _chunks(db, [first[0]]).get(first[0]) if first else None
+        if row is None or row.get("hidden") or row.get("archived") or (kinds and row["kind"] not in kinds) or (
+                not local and (row.get("local_only") or not lucy_stacks.cloud_ok(row))):
+            continue
+        have.add(doc)
+        counts[why] += 1
+        score = lowest*LINK_SHARE**(1+len(picked))*(_archived_weight() if row.get("status") == ARCHIVED else 1.0)
+        out = _out(row, score, why)
+        out["via"] = mask(parent.get("cite") or parent["id"])
+        picked.append(out)
+    return picked
 
 
 def _expand(hits):

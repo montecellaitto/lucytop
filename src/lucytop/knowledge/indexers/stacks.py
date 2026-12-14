@@ -27,6 +27,7 @@ it refuses) and hidden (superseded, or forgotten by the owner) go with it."""
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import stat as statmod
 from pathlib import Path
@@ -39,6 +40,28 @@ from lucytop.knowledge.indexers.base import chunk_markdown, stopper, version
 
 DEPTH, PAGES = 8, 20000            # defaults of stacks.index.max_depth / max_pages (folders below a kind, pages a pass)
 MEMORY_KIND = "memory"
+REFS_MAX = 200   # references (and set members) one doc keeps in its meta, in order, each once (plan 42 T4b)
+REF = re.compile(r"\[\[(memory|stack|set):([A-Za-z0-9][\w:.-]{0,79})(?:\|[^\[\]\n]{0,300})?\]\]")   # [[stack:<id>|path hint]]
+
+
+def references(text):
+    """The weak references a (masked) text carries, in order, each once, at most REFS_MAX: "memory:<id>" or
+    "stack:<page id>" ([[set:<id>]] is a page too). A path after | is only a hint for the reader."""
+    out = []
+    for m in REF.finditer(text or ""):
+        name = f"{'memory' if m.group(1) == 'memory' else 'stack'}:{m.group(2)}"
+        if name not in out:
+            out.append(name)
+            if len(out) >= REFS_MAX:
+                break
+    return out
+
+
+def members(meta):
+    """A page's set members (front matter members: memory:<id>, stack:<page id>, set:<page id>), valid ones only, in
+    order, each once, at most REFS_MAX."""
+    got = meta.get("members") if isinstance(meta.get("members"), list) else []
+    return list(dict.fromkeys(m for m in got if isinstance(m, str) and lucy_stacks.MEMBER.fullmatch(m)))[:REFS_MAX]
 ARCHIVED_MEMORY = "memory.archived"   # engine meta kind of an archived memory's chunk (memory.py's own rows keep "memory")
 
 
@@ -46,6 +69,8 @@ def _owner_facts(lines, source):
     """Compact statements among the lines of the owner's fixed text: owner facts (may_act), from owner@<source>."""
     out = []
     for st in lucy_grammar.md_statements("```statements\n"+"\n".join(lines)+"\n```", source):
+        if st.rel in lucy_grammar.HYPOTHESES_ONLY:
+            continue   # an analogy or an example stays a hypothesis even in fixed text (statements() keeps it as one)
         st.status, st.from_ = "fact", f"{lucy_stacks.OWNER}@{source}"
         st.text = lucy_grammar.narrate(st)
         out.append(st)
@@ -68,7 +93,9 @@ def statements(meta, body, rel, archived=False, recorded=frozenset()):
     facts = [] if archived else _owner_facts(lines(trusted), source)
     untrusted = [span for span in spans if archived or span not in trusted]
     guesses = ([] if whole else lucy_grammar.md_statements(body, source)) + \
-        lucy_grammar.md_statements("```statements\n"+"\n".join(lines(untrusted))+"\n```", source)
+        lucy_grammar.md_statements("```statements\n"+"\n".join(lines(untrusted))+"\n```", source) + \
+        [st for st in lucy_grammar.md_statements("```statements\n"+"\n".join(lines(trusted))+"\n```", source)
+         if not archived and st.rel in lucy_grammar.HYPOTHESES_ONLY]
     return [lucy_grammar.render(st) for st in guesses], [lucy_grammar.render(st) for st in facts]
 
 
@@ -128,14 +155,21 @@ class Stacks:
         ident = meta.get("id") if isinstance(meta.get("id"), str) and lucy_stacks.MEMBER.fullmatch("stack:"+meta["id"]) else None
         updated = meta.get("updated") if isinstance(meta.get("updated"), dict) else {}
         spans = meta.get("fixed") is True or bool(lucy_stacks.fixed_spans(body))
-        guesses, facts = statements(meta, body, rel, archived,
-                                    lucy_stacks.fixed_recorded(rel) if spans and not archived else frozenset())
+        listed = members(meta)
+        recorded = lucy_stacks.fixed_recorded(rel) if (spans or listed) and not archived else frozenset()
+        guesses, facts = statements(meta, body, rel, archived, recorded)
         info = {"stack_kind": kind, "path": rel, "page_id": ident, "status": "archived" if archived else "active",
                 "by": updated.get("by") if updated.get("by") in lucy_stacks.AUTHORS else None, "fixed": spans}
         if meta.get("cloud") == lucy_stacks.CLOUD_ALLOWED:
             info["cloud"] = lucy_stacks.CLOUD_ALLOWED
         if not lucy_stacks.cloud_ok(kind, meta):
             info["local_only"] = True   # its text, statements and facts stay local (recall and facts re-check live too)
+        refs = references(body)
+        if refs:
+            info["refs"] = refs   # the weak references (plan 42 T4b): the librarian makes them mention edges
+        if listed:   # a set: its members are part_of statements, the owner's only when an owner door recorded them
+            info["members"] = listed
+            info["owner_set"] = lucy_stacks.fixed_hash("members", "\n".join(listed)) in recorded
         if guesses or facts:
             info["statements"] = guesses+facts
         if facts:
@@ -207,5 +241,8 @@ class Memories:
             meta["hidden"] = True
         if active:
             meta["vectorless"] = True
+        refs = references(lucy_guard.clean(src["text"].encode()))
+        if refs:
+            meta["refs"] = refs
         return {"kind": self.kind, "title": str(src.get("form") or "memory")[:200], "meta": meta,
                 "at": float(src.get("created") or 0) or None}, chunk_markdown(lucy_guard.clean(src["text"].encode()))

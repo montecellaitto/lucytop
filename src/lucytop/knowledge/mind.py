@@ -289,6 +289,8 @@ class Mind:
         if set(roles)-set(ROLES):
             raise TypeError(f"unknown statement roles {sorted(set(roles)-set(ROLES))}")
         status = status or ("fact" if created_by == "collector" else None)
+        if (rel or kind) in lucy_grammar.HYPOTHESES_ONLY:
+            status = "hypothesis"   # an analogy or an example is always a hypothesis, whoever says it (plan 42 T4b)
         if status in ("fact", "confirmed") and lucy_grammar._source(created_by) not in lucy_grammar.ACTORS:
             raise ValueError(f"a {status} comes only from {', '.join(lucy_grammar.ACTORS)}, not {created_by!r}")
         src, dst = mask(src), mask(dst)
@@ -1183,6 +1185,79 @@ class Mind:
                        str(hit.get("ref") or ""), now, **meta)
         self._similar(id, str(hit.get("text") or ""), now)
         return id
+
+    def references(self, docs, nodes, gone=(), now=None):
+        """The weak references and sets of changed library docs into the mind (plan 42 T4b; owner: "links are weak"):
+        docs [{id, refs: [doc ids], members: [doc ids], owner: bool, conf}] (refs and members already resolved and
+        cloud-checked by the librarian), nodes {doc id: (node kind page|memory, label, ref)} for every end. Each
+        reference is a soft `mentions` edge doc -> target (source the doc, created_by librarian); each set member a
+        soft `mentions` edge member -> set whose statement is `member part_of set` (source the set): a hypothesis, a
+        `fact` from the owner only when owner is set (an owner door recorded the members). They are the existing soft
+        edges: they fade (mind.edge_half_life_days) and are strengthened when the doc changes again. A doc's edges it no
+        longer lists, and every edge of a doc in gone, are closed (kept). Nothing is stored about the link itself.
+        Returns the edges written or strengthened."""
+        now = self.clock() if now is None else now
+        made = 0
+
+        def end(id):
+            if id not in nodes:
+                return None
+            kind, label, ref = nodes[id]
+            return self.node(id, kind, str(label or id)[:200], ref, now, **({"memory": ref} if kind == "memory" else {}))
+        with self.db:
+            for doc in docs:
+                src = end(doc["id"])
+                if src is None:
+                    continue
+                keep = set()
+                for target in doc.get("refs") or ():
+                    dst = end(target)
+                    if dst is not None and dst != src:
+                        self.edge(src, dst, "mentions", src, now, created_by="librarian")
+                        made += 1
+                        keep.add((src, dst))
+                for member in doc.get("members") or ():
+                    one = end(member)
+                    if one is not None and one != src:
+                        made += 1
+                        self._member(one, src, bool(doc.get("owner")), doc.get("conf"), now)
+                        keep.add((one, src))
+                for rowid, a, b in self.db.execute("SELECT rowid, src, dst FROM edges WHERE source=? AND kind='mentions' AND "
+                                                   "created_by IN ('librarian', 'owner') AND valid_to IS NULL", (src,)).fetchall():
+                    if (a, b) not in keep:
+                        self.db.execute("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (now, rowid))
+            for doc in gone:
+                self.db.execute("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE source=? AND kind='mentions' AND "
+                                "created_by IN ('librarian', 'owner') AND valid_to IS NULL", (now, mask(doc)))
+        return made
+
+    def _member(self, member, set_node, owner, conf, now):
+        """member part_of set_node as a soft `mentions` edge (one per pair: a member that also names the set in its
+        text keeps this one, the set's statement): a hypothesis from the librarian, or the owner's fact."""
+        status, by = ("fact", "owner") if owner else ("hypothesis", "librarian")
+        conf = float(conf) if isinstance(conf, (int, float)) and not isinstance(conf, bool) and 0 < conf <= 1 else 1.0
+        row = self.db.execute("SELECT rowid, rel, status FROM edges WHERE src=? AND dst=? AND kind='mentions' AND "
+                              "valid_to IS NULL", (member, set_node)).fetchone()
+        if row is not None and (row[1] != "part_of" or row[2] != status):
+            st = statement(self.label(member), "part_of", self.label(set_node), from_=by, status=status,
+                           conf=None if conf == 1.0 else round(conf, 3))
+            self.db.execute("UPDATE edges SET rel='part_of', status=?, created_by=?, source=?, confidence=?, weight=1.0, "
+                            "seen=?, text=?, roles=? WHERE rowid=?", (status, by, set_node, conf, now, mask(st.text),
+                                                                      mask(lucy_grammar.render(st)), row[0]))
+            return
+        self.edge(member, set_node, "mentions", set_node, now, confidence=conf, created_by=by, rel="part_of", status=status)
+
+    def backlinks(self, node, n=None):
+        """What "Referenced by" and "In sets" show for node, computed now from the open mention edges (never stored):
+        {"referenced_by": [ids], "in_sets": [ids]}, each at most n (mind.branch_limit), cloud-checked (stacks.cloud_ok)."""
+        most = int(setting("branch_limit") if n is None else n)
+        node = mask(node)
+        refs = [r[0] for r in self.db.execute("SELECT src FROM edges WHERE dst=? AND kind='mentions' AND COALESCE(rel, "
+                                              "'mentions')='mentions' AND valid_to IS NULL ORDER BY seen DESC LIMIT ?",
+                                              (node, most)) if self.cloud_node(r[0])]
+        sets = [r[0] for r in self.db.execute("SELECT dst FROM edges WHERE src=? AND kind='mentions' AND rel='part_of' AND "
+                                              "valid_to IS NULL ORDER BY seen DESC LIMIT ?", (node, most)) if self.cloud_node(r[0])]
+        return {"referenced_by": refs, "in_sets": sets}
 
     def on_recall(self, agent, hits):
         """What an agent recalled joins its activation (design 26 §4.6 step 5): hits that are nodes already, and every

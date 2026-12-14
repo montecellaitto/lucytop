@@ -199,10 +199,14 @@ def fixed_hash(what, text):
 
 
 def fixed_hashes(meta, body):
-    """The hash of each ```fixed span of body, and of the whole body when meta says fixed: true."""
+    """The hash of each ```fixed span of body, of the whole body when meta says fixed: true, and of a set's members
+    list (plan 42 T4b: a set is the owner's, its part_of statements facts, only while that hash is recorded)."""
     out = {fixed_hash("span", span) for span in fixed_spans(body or "")}
     if (meta or {}).get("fixed") is True:
         out.add(fixed_hash("page", body))
+    listed = (meta or {}).get("members")
+    if isinstance(listed, list) and listed:
+        out.add(fixed_hash("members", "\n".join(dict.fromkeys(m for m in listed if isinstance(m, str) and MEMBER.fullmatch(m)))))
     return sorted(out)
 
 
@@ -798,8 +802,19 @@ def _no_cycle(root, ident, members):
         return
     if ident in sets:
         raise Refused("a set cannot contain itself")
-    graph, depth = _set_members(root), sets_depth()
+    graph = _set_members(root)
     graph[ident] = sets
+    set_cycle(graph, ident)
+
+
+def set_cycle(graph, ident, depth=None):
+    """Refused when set ident ({set page id: [set page ids it lists]}) contains itself through other sets, or still
+    nests past depth (sets_depth()) levels: fail closed. The write-time check (_no_cycle) and the librarian's
+    resolution of hand-edited sets into part_of statements (plan 42 T4b) both use it."""
+    depth = sets_depth() if depth is None else depth
+    sets = list(graph.get(ident) or [])
+    if ident in sets:
+        raise Refused("a set cannot contain itself")
     frontier, seen = list(sets), set()
     for _ in range(depth):
         nxt = []

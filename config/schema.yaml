@@ -567,6 +567,9 @@
 "lucytop.yaml:stacks.index_coalesce_ms": {"type": "int", "min": 0, "max": 60000, "desc": "Milliseconds the librarian waits after a Stacks change event before re-indexing the Stacks once", "apply": "live"}
 "lucytop.yaml:stacks.index.max_depth": {"type": "int", "min": 1, "max": 32, "desc": "Folders below a Stacks kind's folder the indexer walks at most", "apply": "live"}
 "lucytop.yaml:stacks.index.max_pages": {"type": "int", "min": 1, "max": 1000000, "desc": "Stacks pages one index pass reads at most (past it the pass is incomplete; nothing indexed is removed)", "apply": "live"}
+"lucytop.yaml:stacks.index.check_seconds": {"type": "int", "min": 30, "max": 86400, "desc": "Seconds between the librarian's idle stat-only checks of the Stacks tree (mtime and size); a changed page is re-indexed (floor 30 in code)", "apply": "live"}
+"lucytop.yaml:stacks.recall.link_max": {"type": "int", "min": 0, "max": 20, "desc": "Docs the direct recall hits reference that recall adds at most, below the direct hits", "apply": "live"}
+"lucytop.yaml:stacks.recall.set_max": {"type": "int", "min": 0, "max": 50, "desc": "Members of a direct set hit that recall adds at most (one set level), below the direct hits", "apply": "live"}
 "lucytop.yaml:stacks.lock_wait": {"type": "float", "min": 0.1, "max": 30, "desc": "Seconds a Stacks write waits for the folder's lock before it is refused (cap 30 in code)", "apply": "live"}
 "lucytop.yaml:stacks.log_like.min_lines": {"type": "int", "min": 1, "max": 10000, "desc": "A page body with at least this many non-blank lines is checked for being a log", "apply": "live"}
 "lucytop.yaml:stacks.log_like.max_share": {"type": "float", "min": 0, "max": 1, "desc": "A page is refused as a log when more than this share of its lines look like machine readings or event lines", "apply": "live"}
