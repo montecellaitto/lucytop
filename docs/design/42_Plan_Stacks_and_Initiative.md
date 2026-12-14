@@ -486,3 +486,113 @@ This is folded into T4, the indexer, with the test in T4's table.
    - after a write of each kind plus a memory, each one has `fast` vectors and FTS rows within the coalesce window, and recall finds each;
    - an archived page is still found, but ranked lower;
    - `people/` hits are absent from a cloud-route recall and present in a local one.
+
+## Amendment: memories and pages point to each other (Dec 14, owner: "the memories and stack docs can point to each other")
+
+There is no new store: links reuse `memory_links` and the mind's edges.
+
+- **T1:** front matter gets a stable `id` (a uuid set at creation and never changed) and a `memories:` list. A rename keeps the id, and the path is kept only as a hint.
+- **T4:** links are parsed from `[[memory:<id>]]` in the body, `memories:` in the front matter, and a memory's `refs: [stack:<path|id>]`.
+  - Backlinks are computed, so a link written on one side shows on both.
+  - Each link becomes a mind edge.
+  - A link to an archived page or a forgotten memory stays, shown "(archived)".
+  - Link text is masked.
+  - Recall may add a linked partner as a labelled one-hop companion, bounded by `recall.link_hops` (1) and `recall.link_max`, and ranked below direct hits. The cloud boundary applies: a `people/` partner never reaches a cloud route.
+- **T5:**
+  - `stack_link` accepts memory ids;
+  - `remember` and `memory_propose` accept `ref=stack:<path>`;
+  - voice links are journaled and published as bus acts.
+- **T9:** the gist links both ways automatically.
+- **T10:**
+  - a page shows "Memories pointing here", and a memory shows its "Pages";
+  - both are in Control's Stacks section and Memories rows (clickable, opening the other) and in the leaf;
+  - the owner can link from a row with a key that passes keys.check().
+- **Plan 44 T7:** links are graph edges.
+- **Tests:** one parametrized test inside T4's count:
+  - a link written on either side shows both ways;
+  - recall brings the partner exactly once;
+  - an archived target still resolves;
+  - a `people/` partner is absent from a cloud recall.
+
+## Amendment: sets (Dec 14, owner: "or groups of them, sets can be elements of sets")
+
+There is no new store.
+
+- **T1 (now, with the stable id):**
+  - add the kind `sets/` to `stacks.kinds`;
+  - add front matter `members: [memory:<id>, stack:<page id>, set:<page id>]`;
+  - `write` refuses a cycle (direct or transitive) with a plain message;
+  - add `stacks.sets.max_depth` (config, floor in code).
+- **T4:**
+  - **Membership:** it is computed both ways ("In sets: …") and becomes mind `part_of` edges and grammar statements `x part_of <set>`. Those are hypotheses unless the owner made the set. They work with `in`, `part_of`, `any`, `all` and `count` in chains and in `facts()`.
+  - **Recall:** a set hit may expand to its top members, and a member hit is labelled with its sets. This goes one level only, bounded by `recall.set_max`, and ranks below direct hits. The cloud boundary applies to `people/` members.
+- **T5:** voices make sets through `stack_write` and `stack_link`. These are journaled and published as bus acts.
+- **T9:** dreaming may PROPOSE a set from a strong memory cluster, as a draft for the owner. It never creates one.
+- **T10:** sets are shown with ◇ and members with ○ ▤ ◇. Everything is clickable. The owner can make a set from a row with a key that passes keys.check().
+- **Plan 44 T7:** a set is a graph node with `part_of` edges.
+- **Archiving a set** never archives its members. A member archived elsewhere is listed as "(archived)".
+- **Tests:** a cycle refusal case goes into T1's write table. One parametrized T4 test covers the rest:
+  - a nested set resolves;
+  - membership shows both ways;
+  - recall expansion is bounded;
+  - `count` and `part_of` work over a nested set.
+
+## Amendment: the librarian auto-links (Dec 14, owner: "the librarian can auto link")
+
+This reuses the link forms of the two-way-links amendment.
+
+- **T4: event-driven.** Right after a new or changed page or memory is embedded (coalesced), the librarian links it when either of these holds:
+  - fast-space similarity is at least `stacks.autolink.min_similar`;
+  - there is an explicit mention: a page names a memory's subject, or a project or person in front matter matches.
+
+  The rules for these links:
+  - **No model call.**
+  - **A cap:** at most `stacks.autolink.max_per_item` links per item, best first. Settings are in config, with floors in code.
+  - **Marked as automatic:** each link is marked `by: librarian, auto: true, score`. It is never `may_act`.
+  - **Removals are permanent:** a pair the owner removed is remembered and never re-linked.
+  - **Pausing:** F12 pauses it.
+  - **Visible:** each link is published as a coalesced bus act ("Librarian: linked … ↔ …") and journaled.
+  - **Privacy:** link text never carries a `people/` body to a cloud route.
+- **T9: a dreaming pass** applies the same rule over older items, under the idle gate and F12.
+- **Sets:** auto-linking never adds members to anyone's set. Dreaming proposals stay drafts. The librarian may keep only its own librarian-made sets updated.
+- **T10:** an auto link is shown as "auto" in lists. Two keys that pass keys.check() let the owner confirm one (it becomes a plain link) or remove it (remembered).
+- **Plan 44 T7:** an auto link is a dashed edge.
+- **Tests:** one parametrized T4 test:
+  - an auto link above the threshold shows both ways;
+  - the per-item cap holds;
+  - a removed pair is never re-linked;
+  - F12 stops linking;
+  - no model is called.
+
+## Amendment: links are weak (Dec 14, owner; SUPERSEDES the two-way-links and auto-link amendments above)
+
+The owner said: "links are weak ... just refeneces written into the memory or stack and expressed through semantic connection which is realized explcitly in the state of mind graph and stream and conscienceness".
+
+- **A link** is only a reference in the text of a memory or page: `[[memory:<id>]]` or `[[stack:<page id>]]`, with the path as a hint.
+  - T4b parses references at index time into the mind's existing mention edges.
+  - There is no link table, no `memory_links` addition, no `memories:` front matter, no confirm or remove keys, no auto or removed-pair records, and no bus act per link.
+- **Semantic connection** is the mind's existing similarity edges. The librarian keeps them current on embed events. It never writes anything into memories or pages.
+- **Where connections show:**
+  - the mind graph (mention edges solid, similarity dashed);
+  - attention ("brought back … via projects/x");
+  - the stream, when a voice notices one.
+
+  "Referenced by" and "In sets" are computed from mention edges at display time and never stored.
+- **Sets stay.** A `sets/` page's `members:` are references.
+  - Nesting is allowed, and cycles are refused at write (T1).
+  - Recall's set and one-hop expansion follows references only, and stays bounded.
+- **RAG coverage and freshness stay** as amended.
+- **T4 split:**
+  - T4a: indexing all kinds, freshness and fused recall.
+  - T4b: reference parsing into mention edges, set resolution and the cycle check.
+  - T10 drops its link keys.
+
+## Amendment: things decay (Dec 14, owner: "this is not meant to be super complicated things decay allowing for neuro plasticity")
+
+This adds no new mechanism. Every new Stacks piece uses the existing decay and reinforcement:
+- **Page nodes, reference/mention edges and set-membership edges** decay like other soft edges (`mind.edge_half_life_days`, `prune_weight`). Seeing or using them again re-strengthens them. The text reference stays; only its weight in the mind fades.
+- **Gist memories** decay like any memory (`memory.half_life_days`).
+- **Attention items** fade by `mind.tau_minutes`.
+- **Pages themselves never decay.** The library stays the library; only a page's presence in the mind fades.
+
+Review rule for every task in plans 42 and 44: a bespoke decay, score or lifecycle where an existing one fits is a review failure and gets cut.
