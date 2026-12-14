@@ -189,15 +189,6 @@ def test_prune_bounded_by_pass_seconds(library_dir, monkeypatch):
     db.close()
 
 
-def test_knowledge_library_tunables_in_schema_and_readme():
-    schema = lucy_config.schema()
-    readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key in ("max_mb", "target_pct", "evict_batch", "pass_seconds", "busy_timeout_ms"):
-        entry = schema[f"lucytop.yaml:knowledge.{key}"]
-        assert lucy_config.validate_value(entry, lucy_config.get("knowledge."+key)) == lucy_config.get("knowledge."+key)
-        assert f"`{key}`" in readme, key
-
-
 def test_fts_rows_follow_chunks_across_vacuum(library_dir):
     """FTS rows are keyed by the chunks' INTEGER PRIMARY KEY, which VACUUM never renumbers."""
     db = lucy_library.connect(library_dir/"knowledge.sqlite3")

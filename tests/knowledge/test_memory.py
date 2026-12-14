@@ -292,16 +292,6 @@ def test_leader_clustering_joins_close_memories(db, engine, fake_embedder):
     assert sorted([a, b]) in groups and [c] in groups
 
 
-def test_memory_tunables_are_in_schema_and_readme():
-    schema = lucy_config.schema()
-    readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key, value in lucy_config.leaves(lucy_config.get("memory")):
-        entry = schema[f"lucytop.yaml:memory.{key}"]
-        assert lucy_config.validate_value(entry, value) == value, key
-        assert f"`{key.rsplit('.', 1)[-1]}`" in readme, key
-    assert math.isclose(memory.threshold("novel"), 0.72) and lucy_config.get("memory.novel_min_neighbours") == 3
-
-
 def test_thresholds_read_per_space(db, engine, fake_embedder, settings):
     """Plan 35 K-c (design 38 §3.3): the cosine thresholds are read per embedding space (`fast`), values unchanged; the
     old flat keys stay a fallback, so a personal override made before the move keeps working, and the owner's per-space

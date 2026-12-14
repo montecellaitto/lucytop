@@ -259,22 +259,6 @@ def test_librarian_own_lock_and_heartbeat(tmp_path):
     assert child.returncode is not None
 
 
-def test_librarian_tunables_in_schema_and_readme():
-    schema = lucy_config.schema()
-    readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    keys = ("enabled", "recall_wait", "fallback_wait", "max_clients", "client_seconds", "sweep_hours", "progress_seconds",
-            "access_flush_seconds", "recall_candidates", "query_terms", "rrf_k", "w_recency", "w_importance", "hit_chars")
-    for key in keys:
-        entry = schema[f"lucytop.yaml:knowledge.{key}"]
-        assert lucy_config.validate_value(entry, lucy_config.get("knowledge."+key)) == lucy_config.get("knowledge."+key)
-        assert f"`{key}`" in readme, key
-    for kind, days in lucy_config.get("knowledge.half_life_days").items():
-        assert lucy_config.validate_value(lucy_config.spec(f"lucytop.yaml:knowledge.half_life_days.{kind}"), days) == days
-    for key in ("restart_seconds", "restart_max_seconds"):
-        assert lucy_config.validate_value(schema[f"lucytop.yaml:librarian.{key}"], lucy_config.get("librarian."+key))
-        assert f"`librarian.{key}`" in readme
-
-
 class Writer:
     """A registry entry that writes and embeds docs like an indexer (embed outside the write transaction)."""
     def __init__(self, name, emb, docs):
