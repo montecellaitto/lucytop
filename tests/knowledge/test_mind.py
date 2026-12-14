@@ -427,3 +427,104 @@ def test_pruning_a_node_keeps_exempt_hypotheses(state, settings):
         assert {r[0] for r in m.db.execute("SELECT id FROM nodes")} == {"h", "a", "b"}   # their nodes stay
     finally:
         m.close()
+
+
+# -- the mind graph (design 32 §14, plan 29 Tasks 11-12) -------------------------------------------------------------
+
+def graph_mind(mind, state):
+    machine(state)
+    mind.ingest({"topic": "state.changed.system_jobs", "payload": {"count": 2}})
+    mind.resync(["workloads"])
+    mind.node('idea:a "quoted" <b>|x', "idea", 'a "quoted" <b>|x')
+    mind.edge("process:42", 'idea:a "quoted" <b>|x', "statement", "voice", created_by="luke", rel="slows_down",
+              status="hypothesis", confidence=0.5)
+    mind.inject("lucy", ["process:42", "port:tcp:5432", "service:com.example.db", 'idea:a "quoted" <b>|x'])
+    mind.inject("lucy", ["port:tcp:5433"], 0.3, tag="from luke")
+    return mind
+
+
+def check_mermaid(text):
+    """A small structural check of the flowchart Mermaid accepts: a header, node lines with quoted labels free of the
+    characters that break them, and edges only between declared nodes."""
+    import re
+    lines = [l.strip() for l in text.strip().splitlines() if l.strip()]
+    assert lines[0] in ("flowchart LR", "flowchart TD")
+    nodes, edges = set(), []
+    for line in lines[1:]:
+        if m := re.fullmatch(r'(n\d+)\["([^"<>|\n]*)"\](?::::(\w+))?', line):
+            nodes.add(m.group(1))
+        elif m := re.fullmatch(r'(n\d+) (-->|-\.->|--x) ?\|([^|"<>\n]*)\| ?(n\d+)', line):
+            edges.append((m.group(1), m.group(4)))
+        elif re.fullmatch(r"classDef \w+ [\w:#;,.-]+", line):
+            pass
+        else:
+            raise AssertionError(f"not Mermaid: {line!r}")
+    assert all(a in nodes and b in nodes for a, b in edges)
+    return nodes, edges
+
+
+def test_mind_graph_mermaid_valid(mind, state):
+    graph_mind(mind, state)
+    nodes, edges = mind.graph("lucy")
+    text = lucy_mind.mermaid(nodes, edges)
+    declared, drawn = check_mermaid(text)
+    assert len(declared) == len(nodes) and drawn
+    assert "-.->|slows_down|" in text                       # a hypothesis is dashed
+    assert "-->|listens_on|" in text                        # a fact is solid
+    assert "from luke" in text                              # the other voice's shared item is tagged
+    assert len(mind.graph("lucy", n=2)[0]) == 2             # top mind.graph_nodes
+    around, _ = mind.graph(around="port:tcp:5432", hops=1)
+    assert {"port:tcp:5432", "process:42"} <= {n["id"] for n in around} and \
+        'idea:a "quoted" <b>|x' not in {n["id"] for n in around}
+    texts = lucy_mind.compact(edges)
+    assert any(t.startswith("postgres (pid 42) listens_on port 5432/tcp") for t in texts)
+
+
+def test_mind_export_formats(mind, state):
+    import xml.etree.ElementTree as ET
+    graph_mind(mind, state)
+    mind.node("entity:secret", "entity", "token ghp_" + "a"*36)
+    nodes, edges = mind.graph()                             # no voice, no node: the whole graph
+    assert {"process:42", "entity:secret"} <= {n["id"] for n in nodes}
+    out = {fmt: "\n".join(lucy_mind.export(nodes, edges, fmt)) for fmt in lucy_mind.FORMATS}
+    assert set(out) == {"mermaid", "cypher", "graphml", "json"}
+    for text in out.values():
+        assert "ghp_"+"a"*36 not in text
+    check_mermaid(out["mermaid"])
+    got = json.loads(out["json"])
+    assert {n["id"] for n in got["nodes"]} == {n["id"] for n in nodes} and len(got["edges"]) == len(edges)
+    root = ET.fromstring(out["graphml"])
+    ns = {"g": "http://graphml.graphdrawing.org/xmlns"}
+    assert len(root.findall(".//g:node", ns)) == len(nodes) and len(root.findall(".//g:edge", ns)) == len(edges)
+    cypher = out["cypher"].splitlines()
+    assert sum(l.startswith("CREATE (") for l in cypher) == len(nodes)
+    assert sum(l.startswith("MATCH ") for l in cypher) == len(edges) and all(l.endswith(";") for l in cypher)
+    assert "\\'" in out["cypher"] or '"quoted"' in out["cypher"]
+    before = mind.db.total_changes
+    list(lucy_mind.export(nodes, edges, "json"))
+    assert mind.db.total_changes == before                 # read-only
+
+
+def test_mind_cli_graph_and_export(mind, state, capsys):
+    import argparse
+    graph_mind(mind, state)
+    mind.close()
+    import lucytop.knowledge.recall as lucy_recall
+    parser = argparse.ArgumentParser()
+    lucy_recall.add_flags(parser)   # --mind lives with --recall and --knowledge
+    lucy_mind.add_flags(parser)
+    for argv, want in ((["--mind", "graph"], "flowchart"), (["--mind", "graph", "--text"], "listens_on port 5432/tcp"),
+                       (["--mind", "export", "--format", "cypher"], "CREATE ("),
+                       (["--mind", "graph", "--voice", "luke"], "flowchart")):
+        args = parser.parse_args(argv)
+        assert lucy_mind.wanted(args) and lucy_mind.run_cli(args) == 0, argv
+        assert want in capsys.readouterr().out
+    assert lucy_mind.run_cli(parser.parse_args(["--mind", "bogus"])) == 2
+
+
+def test_mind_view_written(mind, state):
+    graph_mind(mind, state)
+    path = lucy_mind.write_graph_view(mind)
+    text = path.read_text()
+    assert path.name == "mind.md" and "## lucy" in text and "## luke" in text and "```mermaid" in text
+    assert (path.stat().st_mode & 0o777) == 0o600

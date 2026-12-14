@@ -46,6 +46,7 @@ TOPICS = ("knowledge.reindex", "task.finished")
 SUMMARY_TASK = "file_summary"   # its answers are stored here (knowledge/summaries.py apply), never by the task runner
 CANDIDATES = 50                 # soft items handed to memory.candidate() per call at most
 MEMORY_SECONDS = 5.0            # between memory upkeeps (embed new memories, candidates) while idle
+FOCUS_CHUNK, FOCUS_CHUNKS = 1500, 8   # characters per chunk of a closed focus, and chunks kept
 DREAM_SECONDS = 30.0            # between dream() calls while idle (dreaming itself checks the owner and the machine)
 LOAD = object()   # Librarian(embedder=LOAD): load the configured model at start
 
@@ -218,6 +219,10 @@ class Librarian:
                     "reason": self.reason, "vectors": self.engine.size if self.engine is not None else 0,
                     "first_pass": self.first_done.is_set(), "halted": self.halted, "mind": self.mind_status(),
                     "hypotheses": dict(self.mind.hypotheses) if self.mind is not None else {}}
+        if "context" in message:   # a voice's working memory for its turn (knowledge/monologue.py, plan 29 Task 11)
+            import lucytop.knowledge.monologue as lucy_monologue
+            prompt = message.get("prompt")
+            return {"context": lucy_monologue.build(message["context"], prompt if isinstance(prompt, str) else None)}
         touched = set()
         got = lucy_recall.answer(message, lucy_library.path(), self.embedder, self.engine, self.lock, touched, self.on_recall)
         with self.touch_lock:
@@ -305,6 +310,42 @@ class Librarian:
             with lucy_library.write(kdb):
                 lucy_library.set_meta(kdb, "memory.candidates_at", rows[-1][3])
         return len(rows)
+
+    def focus(self, kdb):
+        """Each focus closed since the last call (knowledge/monologue.py closed_focus) becomes a soft experience item:
+        doc focus:<voice>:<task>, kind focus, embedded when there is an embedder, so the memory candidates see it.
+        Not while paused. Returns how many were stored."""
+        if self.paused():
+            return 0
+        import lucytop.knowledge.monologue as lucy_monologue
+        since = float(lucy_library.meta(kdb, "focus.closed_at") or 0)
+        closed = lucy_monologue.closed_focus(self._state(), since, now=self.clock())
+        model = getattr(self.embedder, "model", None) if self.embedder not in (None, LOAD) else None
+        stored = 0
+        for item in closed:
+            text = item["text"]
+            chunks = [text[i:i+FOCUS_CHUNK] for i in range(0, min(len(text), FOCUS_CHUNK*FOCUS_CHUNKS), FOCUS_CHUNK)]
+            doc = {"id": f"focus:{item['voice']}:{item['task']}", "kind": "focus", "source": "monologue", "hard": False,
+                   "ref": f"journal {item['last']}", "title": f"{item['voice']} focus: {item['task']}", "at": self.clock(),
+                   "importance": 0.5, "meta": {"voice": item["voice"], "task": item["task"], "closed": item["closed"]}}
+            try:
+                hashes = lucy_library.upsert_doc(kdb, doc, chunks, model)
+            except ValueError:
+                continue   # a task name masking would change is never stored as an id
+            stored += 1
+            if hashes:
+                texts = lucy_library.texts(kdb, hashes)
+                try:
+                    vecs = self.embedder.embed([texts[h] for h in hashes])   # outside any transaction
+                    lucy_library.put_vecs(kdb, model, hashes, vecs)
+                except Exception as exc:
+                    self.report("focus embed", exc)
+        if closed:
+            with lucy_library.write(kdb):
+                lucy_library.set_meta(kdb, "focus.closed_at", closed[-1]["closed"])
+        if stored and self.engine is not None:
+            self.sync(kdb)
+        return stored
 
     def memories(self, kdb):
         """Memory upkeep while idle: embed new memories into the engine (memory.index; saved with the snapshot), then
@@ -455,6 +496,10 @@ class Librarian:
                         self.report("file summary", exc)
                 if not queue and time.monotonic()-last_memory >= MEMORY_SECONDS:
                     last_memory = time.monotonic()
+                    try:
+                        self.focus(kdb)
+                    except Exception as exc:
+                        self.report("focus", exc)
                     try:
                         self.memories(kdb)
                     except Exception as exc:

@@ -294,6 +294,7 @@ knowledge:                    # the knowledge library (design 26): limits on wha
     file_summary: 30          # a file summary, once its file's score falls under half the summary_threshold
   enabled: true               # run the librarian (collector scope librarian, started beside the task runner): indexing, embedding and the recall socket; off = keyword search over what is already indexed
   recall_wait: 0.3            # seconds recall() waits for the librarian's answer before searching keywords alone in the caller's process
+  hook_wait: 1.0              # seconds Lucy's prompt hook waits for the librarian's working memory (at most 1.5; on timeout it adds one line and the prompt goes on)
   fallback_wait: 0.2          # seconds the keyword-only fallback search may take (it is cut off there)
   max_clients: 8              # recall socket connections served at once; more are closed at once (the caller falls back to keywords)
   client_seconds: 5           # seconds a recall client has to send its request line before it is dropped
@@ -369,6 +370,18 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   retry_seconds: 1            # after a failed step the mind loop waits this long, doubling up to retry_max_seconds (a success resets it)
   retry_max_seconds: 60       # the longest wait between retries of the mind loop
   line_chars: 160             # characters of one working-set line
+  context_bytes: 6144         # most bytes of the working memory a voice gets each turn (working memory, focus, monologue, pending; plan 29 Task 11)
+  context_pct_pending: 10     # share (percent) of context_bytes for Pending (open handoffs, one memory ask); unused space flows to the next section
+  context_pct_focus: 30       # share for the open task's focus monologue
+  context_pct_working: 40     # share for the working set (narrative lines, then compact statements)
+  context_pct_monologue: 20   # share for the shared monologue tail
+  focus_tail: 15              # newest entries of the open task's focus monologue in each turn
+  monologue_tail: 12          # newest shared monologue entries in each turn (own in full, the other voice's as one line)
+  note_chars: 400             # longest note() entry kept (masked first); longer ones are cut with …
+  focus_idle_hours: 8         # a focus with no entry for this many hours closes (as note(voice, "done", task) does) and becomes experience
+  graph_nodes: 30             # nodes in the mind graph (views/mind.md, --mind graph): a voice's top working set
+  thoughts_lines: 200         # newest lines of the stream of consciousness (views/thoughts.md, --thoughts)
+  thought_chars: 300          # longest line of the stream of consciousness
 thought:                      # statements the voices think (design 32)
   hypotheses:                 # uncertain beliefs (status hypothesis, not yet confirmed; design 32 §16); over a cap the weakest (confidence x decayed strength, oldest first) are retired: out of recall and the mind, kept in history, never deleted; pinned ones and those an open plan, chain or Decision refers to are exempt
     max: 2000                 # open hypotheses kept in all

@@ -2,6 +2,7 @@
 budget, saved as documents. It never collects: every reader here is a bounded store read."""
 import json
 import re
+import os
 import sqlite3
 import sys
 import time
@@ -440,7 +441,10 @@ def add_flags(parser):
 
 
 def _quiet_core(say):
-    """The SessionStart hook form: the core summary, or nothing at all (exit 0, no folders created)."""
+    """The SessionStart hook form: the core summary, or nothing at all (exit 0, no folders created). Nothing in a Lucy
+    pane (LUCY_PANE set): it gets its working memory through its own hook (plan 29 correction 10)."""
+    if os.environ.get("LUCY_PANE"):
+        return 0
     try:
         if not store.path().exists():
             return 0

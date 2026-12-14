@@ -101,6 +101,15 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(log.read_text().splitlines()[-1], "--resume "+saved["CC"])
         self.assertEqual(self.saved(), saved)
 
+    def test_launch_tells_hooks_the_pane(self):
+        """Claude Code's hooks inherit LUCY_PANE, so the user-scope --summary core hook stays quiet in a Lucy pane."""
+        seen = []
+        with mock.patch.object(lucy_panes.subprocess, "call", side_effect=lambda argv, **kw: seen.append(kw) or 0), \
+                mock.patch.object(lucy_panes.lucy_config, "claude_cli", return_value="/bin/true"), \
+                mock.patch.object(lucy_panes, "claude_args_for", return_value=[]):
+            self.assertEqual(lucy_panes.launch("CC"), 0)
+        self.assertEqual(seen[0]["env"]["LUCY_PANE"], "CC")
+
     def test_nonpersistent_pane_starts_fresh(self):
         log = self.fake_claude(0)
         with mock.patch.object(lucy_panes, "persistent", return_value=False):
@@ -183,8 +192,8 @@ class ArgsTests(unittest.TestCase):
             settings = json.loads(lucy_panes.branding(key)[3])
             self.assertIn("statusLine", settings)
             self.assertIn("companyAnnouncements", settings)
-            self.assertEqual(sorted(settings["hooks"]), ["PostToolUse", "Stop", "UserPromptSubmit"])
-            for event in ("UserPromptSubmit", "Stop", "PostToolUse"):
+            self.assertEqual(sorted(settings["hooks"]), ["PostToolUse", "SessionStart", "Stop", "UserPromptSubmit"])
+            for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart"):
                 (entry,) = settings["hooks"][event]
                 (one,) = entry["hooks"]
                 self.assertEqual(one["type"], "command")
@@ -192,6 +201,18 @@ class ArgsTests(unittest.TestCase):
                 argv = shlex.split(one["command"])
                 self.assertEqual(argv, [sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key])
                 self.assertTrue(Path(argv[1]).is_file())
+
+    def test_branding_merges_hooks_dict(self):
+        """Plan 29 Task 11: SessionStart (startup, resume, compact) re-seeds the voice through the same hook, in the one
+        hooks dict of --settings (never ~/.claude); one entry per event, each the pane's journal hook."""
+        for key in ("C", "CC"):
+            args = lucy_panes.branding(key)
+            self.assertEqual(args.count("--settings"), 1)
+            hooks = json.loads(args[args.index("--settings")+1])["hooks"]
+            self.assertEqual(hooks, lucy_panes.journal_hooks(key))
+            self.assertEqual(set(hooks), {"UserPromptSubmit", "Stop", "PostToolUse", "SessionStart"})
+            (group,) = hooks["SessionStart"]
+            self.assertEqual(group["hooks"], hooks["UserPromptSubmit"][0]["hooks"])
 
     def test_mcp_json_env_per_pane(self):
         for key in ("C", "CC"):
