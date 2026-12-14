@@ -1257,7 +1257,12 @@ def read_key(screen):
         return ("mouse", button & ~28, x-1, y-1)
     return {"A":c.KEY_UP,"B":c.KEY_DOWN,"C":c.KEY_RIGHT,"D":c.KEY_LEFT,
             "H":c.KEY_HOME,"F":c.KEY_END,"1~":c.KEY_HOME,"4~":c.KEY_END,
-            "5~":c.KEY_PPAGE,"6~":c.KEY_NPAGE}.get(seq[1:])
+            "5~":c.KEY_PPAGE,"6~":c.KEY_NPAGE,**FKEY_SEQUENCES}.get(seq[1:])
+
+
+# F1-F12 as raw sequences (a view that turned keypad off, e.g. Connections): xterm/tmux SS3 and CSI forms.
+FKEY_SEQUENCES = {**{f: c.KEY_F1+i for i,f in enumerate("PQRS")},
+                  **{f"{n}~": c.KEY_F1+i for i,n in enumerate((11,12,13,14,15,17,18,19,20,21,23,24))}}
 
 
 def open_view(screen, args, key):
