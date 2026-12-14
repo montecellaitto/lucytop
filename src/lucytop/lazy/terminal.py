@@ -30,6 +30,7 @@ import time
 import threading
 import lucytop.lazy.baseline as baseline
 import lucytop.lazy.catalog as catalog
+import lucytop.llm.gateway as lucy_llm
 
 CHECKS={
     "network":("/sbin/ifconfig","-a"),
@@ -287,7 +288,7 @@ class Session:
         self.payload=json.dumps(facts,ensure_ascii=False).encode()+b"\n"
         self.trace.begin("claude",len(self.payload)+len(PROMPT.encode()))
         self.call_started=time.monotonic()
-        self.child=sp.Popen(claude_args(cli,PROMPT,setting("LAZY_MODEL","lazy.models.answer")),
+        self.child=sp.Popen(claude_args(cli,PROMPT,os.getenv("LAZY_MODEL") or lucy_llm.profile("lazy_answer")["model"]),
             cwd=self.folder,stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.PIPE,start_new_session=True)
         self.mode="Thinking"
 
@@ -544,8 +545,8 @@ def classify(line,folder,turns,trace):
         payload["previous_turn"]=turns[-1]
     encoded=json.dumps(payload)
     trace.begin("classify",len(encoded.encode())+len(INTENT.encode()))
-    result=sp.run(claude_args(cli,INTENT,setting("LAZY_CLASSIFY_MODEL","lazy.models.classify")),cwd=folder,input=encoded,
-                  text=True,capture_output=True,timeout=lucy_config.get("claude.timeouts.classify"),check=True)
+    result=sp.run(claude_args(cli,INTENT,os.getenv("LAZY_CLASSIFY_MODEL") or lucy_llm.profile("lazy_classify")["model"]),cwd=folder,input=encoded,
+                  text=True,capture_output=True,timeout=lucy_llm.profile("lazy_classify")["timeout"],check=True)
     verdict=result.stdout.strip()
     if verdict not in ("YES","NO"):
         raise ValueError("Invalid classification")

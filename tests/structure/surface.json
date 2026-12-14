@@ -64,6 +64,7 @@
  "lucy_config.py": [
   "DENIED",
   "MAIN",
+  "MOVED_KEYS",
   "ROOT",
   "STAT_EVERY",
   "base",
@@ -191,7 +192,8 @@
   "collect_once",
   "default_jobs",
   "lock",
-  "main"
+  "main",
+  "migrate_settings"
  ],
  "lucy_service.py": [
   "REPO",
@@ -752,6 +754,7 @@
   "file_names",
   "file_text",
   "journal",
+  "move_key",
   "prompt_versions",
   "reset",
   "reset_doc",
@@ -928,6 +931,7 @@
   "step_providers",
   "step_record",
   "step_service",
+  "step_settings",
   "step_swift",
   "step_tools",
   "step_venv",
@@ -944,5 +948,29 @@
   "venv_or_current",
   "venv_warnings",
   "wanted"
+ ],
+ "lucy_llm.py": [
+  "ADAPTERS",
+  "Call",
+  "ERROR_CHARS",
+  "FIELDS",
+  "KILL_AFTER",
+  "MODEL",
+  "OUTCOMES",
+  "Result",
+  "TEST_PROMPT",
+  "available",
+  "call",
+  "check",
+  "migrate",
+  "profile",
+  "reset",
+  "route",
+  "start",
+  "test",
+  "usage"
+ ],
+ "lucy_llm_claude.py": [
+  "ClaudeCLI"
  ]
 }

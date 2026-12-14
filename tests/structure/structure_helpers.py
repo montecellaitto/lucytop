@@ -54,11 +54,11 @@ def surface(file):
 
 def security():
     """The security boundaries as data, so a move can be proven to change none of them."""
-    term, panes, mcp, cfg, secrets = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
-                                                         "lucy_config.py", "lucy_secrets.py"))
+    term, panes, mcp, cfg, secrets, claude = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
+                                                                 "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py"))
     tools = sorted(fn.__name__ for fn in mcp.TOOLS)
     return {"CHECKS": {k: list(v) for k, v in term.CHECKS.items()},
-            "claude_args": term.claude_args("CLI", "PROMPT"),
+            "claude_args": claude.ClaudeCLI().argv("PROMPT", None, cli="CLI"),   # the provider sandbox flags (llm gateway)
             "ALLOWED": list(panes.ALLOWED),
             "DENIED": list(cfg.DENIED),
             "always_ask": [n for n in tools if "mcp__lucytop__"+n not in panes.ALLOWED],

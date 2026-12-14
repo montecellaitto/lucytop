@@ -148,6 +148,33 @@ def set_value(key, value):
     return {"key": key, "value": value, "effective": _effective(key)}
 
 
+def move_key(old, new):
+    """Move a personal override from a key that moved (lucy_config.MOVED_KEYS) to its new key, as one settings version
+    (journaled; undo puts it back). A value already at new wins; a value new's schema refuses is dropped. False when
+    there is nothing to move."""
+    current = _current()
+    value = _leaf(current, old)
+    if value is _MISSING:
+        return False
+    relpath, dotted = _split(old)
+    _drop_leaf(current[relpath], dotted)
+    if not current[relpath]:
+        del current[relpath]
+    note = f"{old} moved to {new}"
+    if _leaf(current, new) is not _MISSING:
+        note = f"{old} dropped ({new} is already set)"
+    else:
+        try:
+            value = validate(new, value)
+            _set_leaf(current.setdefault(_split(new)[0], {}), _split(new)[1], value)
+        except ValueError as exc:
+            note = f"{old} dropped ({exc})"
+    _store(current)
+    with lucy_store.connect() as db:
+        _record(db, "settings", json.dumps(lucy_store.mask(current)), note, "settings.changed", {"key": new, "moved_from": old}, [old, new])
+    return True
+
+
 def reset(key):
     if spec(key) is None:
         raise ValueError("not editable")

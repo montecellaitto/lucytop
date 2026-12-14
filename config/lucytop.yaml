@@ -8,7 +8,6 @@ paths:                        # not editable from Control (lucy_config.DENIED); 
   tmux_socket: lucytop-main
 claude:
   search_paths: ["~/.local/bin"]
-  timeouts: {classify: 20, optimize: 180}
   resume_window: 5
   # F4: Claude Code with LucyTop's dashboard tools. Everything here is shown so it is clear which Claude this is.
   lucy:
@@ -39,11 +38,24 @@ limits:
   read_pane_lines: 5000
   log_lines_kept: 5000
 lazy:
-  # Environment variables LAZY_MODEL, LAZY_CLASSIFY_MODEL, LAZY_CALL_TIMEOUT and LAZY_TIMEOUT override these.
-  models: {answer: null, classify: haiku}
+  # Environment variables LAZY_CALL_TIMEOUT and LAZY_TIMEOUT override these (models: llm.profiles below).
   timeouts: {call: 50, total: 120}
   context: {keep_hours: 4, question_minutes: 30, selection_minutes: 5}
   approve_delay: 0.35
+# The LLM gateway (src/lucytop/llm): every stateless LLM call names a profile. role, needs and timeout are locked
+# (lucy_config.DENIED, in code); provider, model, fallbacks ("provider" or "provider:model") and the byte caps are
+# editable. A payload over max_in_bytes is refused, never cut. lazy_answer's cap covers limits.terminal_capture_kb
+# (512 KiB) plus the request frame (64 KiB). A caller may pass its own owner-editable limit (Lazy: lazy.timeouts.total).
+# Environment variables LAZY_MODEL and LAZY_CLASSIFY_MODEL override the Lazy models for one run.
+llm:
+  profiles:
+    lazy_answer:   {role: stateless, provider: claude, model: null,  fallbacks: [], needs: [], timeout: 120, max_in_bytes: 589824,  max_out_bytes: 65536}
+    lazy_classify: {role: stateless, provider: claude, model: haiku, fallbacks: [], needs: [], timeout: 20,  max_in_bytes: 16384,   max_out_bytes: 1024}
+    log_summary:   {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 120, max_in_bytes: 65536,   max_out_bytes: 65536}
+    optimize:      {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 180, max_in_bytes: 1048576, max_out_bytes: 262144}
+    test:          {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 30,  max_in_bytes: 1024,    max_out_bytes: 1024}
+  availability_seconds: 60   # how long a provider's availability check is reused
+  usage_days: 30             # llm_calls rows kept (store retention)
 intervals:
   default_refresh: 2
   jobs:

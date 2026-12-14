@@ -359,6 +359,17 @@ class Collector:
         self.pool.shutdown(wait=False, cancel_futures=True)
 
 
+def migrate_settings():
+    """Move personal overrides of keys that moved (lazy.models.* -> llm.profiles.*.model) once, as the collector starts;
+    a failure is logged and never stops the collector."""
+    try:
+        import lucytop.llm.gateway as lucy_llm
+        for old in lucy_llm.migrate():
+            print(f"settings: moved your override {old} (lucy_config.MOVED_KEYS)", file=sys.stderr)
+    except Exception as exc:
+        print(f"settings: moving old overrides failed: {exc}", file=sys.stderr)
+
+
 def collect_once(names, host=None, source="reader"):
     """Run the named jobs now (outside any connection) and store them as a reader's readings."""
     host = host or store.local_host()
@@ -399,6 +410,7 @@ def main(argv, sleep=None, tries=None):
         held = lock(args.scope)
     if held is None:
         return 0
+    migrate_settings()
     try:
         Collector(host, default_jobs(args.scope), args.scope).run(stop)
     finally:

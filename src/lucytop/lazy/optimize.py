@@ -10,6 +10,7 @@ from pathlib import Path
 import lucytop.core.config as lucy_config
 import lucytop.lazy.baseline as baseline
 import lucytop.lazy.catalog as catalog
+import lucytop.llm.gateway as lucy_llm
 
 
 RECIPE=lucy_config.prompt("optimize_recipe")
@@ -118,7 +119,7 @@ def generate(kind,folder):
     start=time.monotonic()
     print(f"Analyzing {len(batch)} filtered examples • {source}",flush=True)
     response=subprocess.run(claude_args(cli,prompt),input=encoded,text=True,capture_output=True,
-                            cwd=folder,timeout=lucy_config.get("claude.timeouts.optimize"),check=True)
+                            cwd=folder,timeout=lucy_llm.profile("optimize")["timeout"],check=True)
     result=validate(kind,json.loads(response.stdout),{x["id"] for x in batch.values()})
     state="pending"
     if kind=="sage" and result["decision"]!="GO":

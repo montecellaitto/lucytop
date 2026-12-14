@@ -214,3 +214,57 @@ def bus_socket(monkeypatch):
     for thing in list(lucy_bus._live):
         thing.close()
     shutil.rmtree(folder, ignore_errors=True)
+
+
+class FakeBin:
+    """A scratch bin first on PATH (shbox-style): failing curl, sudo, launchctl and systemctl, an optional fake
+    `claude`, and no real provider CLI (claude, codex, gemini, opencode, ollama) anywhere on PATH."""
+    PROVIDERS = ("claude", "codex", "gemini", "opencode", "ollama")
+
+    def __init__(self, folder, monkeypatch):
+        self.bin, self.seen = folder/"bin", folder/"stdin.seen"
+        self.bin.mkdir()
+        for tool in ("curl", "sudo", "launchctl", "systemctl"):
+            self._script(tool, f'echo "LucyTop tests: {tool} is not available here" >&2\nexit 1')
+        keep = [d for d in ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
+                if not any(os.path.exists(os.path.join(d, p)) for p in self.PROVIDERS)]
+        monkeypatch.setenv("PATH", os.pathsep.join([str(self.bin), *keep]))
+        import lucytop.llm.gateway as lucy_llm
+        lucy_llm.reset()
+
+    def _script(self, name, body):
+        path = self.bin/name
+        path.write_text("#!/bin/sh\n"+body+"\n")
+        path.chmod(0o755)
+        return path
+
+    def claude(self, body):
+        return self._script("claude", body)
+
+    def stdin_seen(self):
+        return self.seen.read_text() if self.seen.exists() else ""
+
+
+@pytest.fixture
+def no_cli(tmp_path, monkeypatch):
+    """No provider CLI on PATH."""
+    return FakeBin(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def fake_cli(tmp_path, monkeypatch):
+    """A fake `claude` that keeps its argv and stdin (fake.stdin_seen()) and prints OK, or fake.out when set."""
+    fake = FakeBin(tmp_path, monkeypatch)
+    fake.argv, fake.out = tmp_path/"argv.seen", tmp_path/"stdout.text"
+    fake.claude(f'printf "%s\\n" "$@" > "{fake.argv}"\ncat > "{fake.seen}"\n'
+                f'if [ -f "{fake.out}" ]; then cat "{fake.out}"; else echo OK; fi')
+    return fake
+
+
+@pytest.fixture
+def slow_cli(tmp_path, monkeypatch):
+    """A fake `claude` that writes its pid and a child's pid to fake.pids, then waits 30 s."""
+    fake = FakeBin(tmp_path, monkeypatch)
+    fake.pids = tmp_path/"pids"
+    fake.claude(f'cat > /dev/null\nsleep 30 &\necho $$ $! > "{fake.pids}"\nwait')
+    return fake

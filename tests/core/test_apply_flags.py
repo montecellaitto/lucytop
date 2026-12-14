@@ -93,10 +93,10 @@ def test_lazy_models_are_read_per_request_and_limits_at_start():
     import inspect
     import lucytop.lazy.terminal as lazy_terminal
     # read inside Session (per request), not into a module constant
-    assert 'setting("LAZY_MODEL","lazy.models.answer")' in inspect.getsource(lazy_terminal.Session)
+    assert 'lucy_llm.profile("lazy_answer")["model"]' in inspect.getsource(lazy_terminal.Session)
     assert "lucy_config.get(\"lazy.context.selection_minutes\")" in inspect.getsource(lazy_terminal.Session)
     assert lazy_terminal.CALL_LIMIT and lazy_terminal.L
-    assert apply("lucytop.yaml:lazy.models.answer") == "live"
+    assert apply("lucytop.yaml:llm.profiles.lazy_answer.model") == "live"
     assert apply("lucytop.yaml:lazy.timeouts.call") == "restart"     # CALL_LIMIT, a module constant
     assert apply("lucytop.yaml:limits.checks_total") == "restart"    # L, read at import into the agent prompt
 

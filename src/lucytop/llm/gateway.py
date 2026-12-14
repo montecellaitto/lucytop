@@ -1,0 +1,315 @@
+"""The LLM gateway: every stateless LLM call names a profile (config llm.profiles: role, provider, model, fallbacks,
+needs, timeout, byte caps). The prompt and payload are masked and size-capped before any provider sees them (over the
+cap is refused, never cut); the first route whose adapter is available and has every needed capability runs in its own
+process group on a daemon thread, so start() and Call.poll() never block. Every finished call is accounted through the
+journal queue: one llm_calls row, one journal entry and one llm.call event.
+
+Plan 19 ships one adapter (claude), so route() can only ever reach claude: the schema allows no other provider in
+provider or fallbacks. The no-tools canary and the refusal of a hidden fallback to a metered or API-key provider come
+with the other adapters in plan 20."""
+import copy
+import os
+import re
+import signal
+import subprocess
+import threading
+import time
+from typing import NamedTuple
+
+import lucytop.core.config as lucy_config
+import lucytop.plane.journal as lucy_journal
+import lucytop.plane.store as lucy_store
+from lucytop.llm.adapters import CAPS, Adapter  # noqa: F401  (re-exported: the gateway's public contract)
+from lucytop.llm.adapters.claude import ClaudeCLI
+
+ADAPTERS = {"claude": ClaudeCLI()}
+OUTCOMES = ("ok", "failed", "timeout", "cancelled", "refused", "unavailable")
+FIELDS = ("role", "provider", "model", "fallbacks", "needs", "timeout", "max_in_bytes", "max_out_bytes")
+# A model name lands in argv after --model: never a leading "-" (checked here too, since model= and env values such as
+# LAZY_MODEL bypass the schema).
+MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}")
+ERROR_CHARS = 400
+TEST_PROMPT = "Reply with the single word OK."
+KILL_AFTER = .4   # seconds between SIGTERM and SIGKILL on cancel (Lazy's sequence)
+
+_lock = threading.Lock()
+_avail = {}   # provider -> (monotonic time, (ok, reason))
+
+
+class Result(NamedTuple):
+    text: str
+    usage: dict
+    provider: str
+    model: str | None
+    ms: int
+    outcome: str
+    error: str
+
+    @property
+    def ok(self):
+        return self.outcome == "ok"
+
+
+def reset():
+    """Forget cached availability (tests, or after the owner installs a CLI)."""
+    with _lock:
+        _avail.clear()
+
+
+def _legacy(name):
+    """A personal lazy.models.* override not yet moved by migrate(), read-only; None when absent or not a model name."""
+    new = f"lucytop.yaml:llm.profiles.{name}.model"
+    old = next((o for o, n in lucy_config.MOVED_KEYS.items() if n == new), None)
+    if old is None:
+        return None
+    mine = lucy_config.overrides().get("lucytop.yaml") or {}
+    node = mine
+    for part in new.partition(":")[2].split("."):
+        node = node.get(part) if isinstance(node, dict) else None
+    if node is not None:
+        return None   # the new key is set: it wins
+    node = mine
+    for part in old.partition(":")[2].split("."):
+        node = node.get(part) if isinstance(node, dict) else None
+    return node if isinstance(node, str) and MODEL.fullmatch(node) else None
+
+
+def profile(name):
+    """llm.profiles.<name> as a dict (plus "name"); ValueError for an unknown profile. Never writes anything."""
+    if not isinstance(name, str) or name not in (lucy_config.get("llm.profiles") or {}):
+        raise ValueError(f"unknown LLM profile {name!r}")
+    out = {field: copy.deepcopy(lucy_config.get(f"llm.profiles.{name}.{field}")) for field in FIELDS}
+    legacy = _legacy(name)
+    if legacy is not None:
+        out["model"] = legacy
+    out["name"] = name
+    return out
+
+
+def migrate():
+    """Move personal lazy.models.* overrides to their llm.profiles keys (one settings version each). Run once from the
+    collector's start and from --install/--upgrade, never from profile(). Returns the old keys that moved."""
+    import lucytop.lucy.settings as lucy_settings
+    return [old for old, new in lucy_config.MOVED_KEYS.items() if lucy_settings.move_key(old, new)]
+
+
+def _model(model):
+    if model is not None and not (isinstance(model, str) and MODEL.fullmatch(model)):
+        raise ValueError(f"bad model name {str(model)[:80]!r}")
+    return model
+
+
+def route(name, model=None):
+    """[(provider, model)]: the profile's primary (model= overrides its model only), then each fallback."""
+    p = profile(name)
+    out = [(p["provider"], _model(model) if model is not None else p["model"])]
+    for item in p["fallbacks"] or []:
+        provider, _, fallback = str(item).partition(":")
+        out.append((provider, fallback or None))
+    return out
+
+
+def available(provider):
+    """(ok, reason) for a provider, cached for llm.availability_seconds."""
+    adapter = ADAPTERS.get(provider)
+    if adapter is None:
+        return False, f"unknown provider {provider}"
+    now, ttl = time.monotonic(), float(lucy_config.get("llm.availability_seconds"))
+    with _lock:
+        hit = _avail.get(provider)
+        if hit and now-hit[0] < ttl:
+            return hit[1]
+    got = adapter.available()
+    with _lock:
+        _avail[provider] = (now, got)
+    return got
+
+
+def _problems(name, p, provider, model):
+    if provider not in ADAPTERS:
+        return [f"unknown provider {provider}"]
+    try:
+        _model(model)
+    except ValueError as exc:
+        return [f"{provider}: {exc}"]
+    ok, why = available(provider)
+    if not ok:
+        return [f"{provider}: {why}"]
+    return [f"{provider} lacks {need} (needed by {name})" for need in p["needs"] or [] if need not in ADAPTERS[provider].caps]
+
+
+def check(name):
+    """Problems per route (unknown provider, not available, a missing capability); empty means ready."""
+    p, out = profile(name), []
+    for provider, model in route(name):
+        out += [x for x in _problems(name, p, provider, model) if x not in out]
+    return out
+
+
+def _signal(pid, sig):
+    try:
+        os.killpg(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _masked(text):
+    return lucy_store.mask_text(text)[0]
+
+
+class Call:
+    """A running (or finished) gateway call. poll() never blocks; wait(timeout) waits at most timeout seconds."""
+
+    def __init__(self, name, p, source, task, provider, model, in_bytes):
+        self.name, self.profile, self.source, self.task = name, p, source, task
+        self.provider, self.model, self.in_bytes = provider, model, in_bytes
+        self._done, self._lock = threading.Event(), threading.Lock()
+        self._result, self._proc, self._cancelled = None, None, False
+
+    def _finish(self, outcome, error="", text="", out_bytes=0, truncated=False, ms=0):
+        result = Result(text, {"in_bytes": self.in_bytes, "out_bytes": out_bytes, "truncated": truncated},
+                        self.provider, self.model, ms, outcome, error)
+        _account(self, result)
+        self._result = result
+        self._done.set()
+        return self
+
+    def _start(self, argv, data, cwd, timeout):
+        began = time.monotonic()
+        try:
+            self._proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                          cwd=cwd, start_new_session=True)
+        except OSError as exc:
+            return self._finish("failed", _masked(str(exc))[:ERROR_CHARS])
+        threading.Thread(target=self._wait, args=(data, timeout, began), daemon=True, name=f"llm-{self.name}").start()
+        return self
+
+    def _wait(self, data, timeout, began):
+        proc, outcome, error, out, err = self._proc, "ok", "", b"", b""
+        try:
+            out, err = proc.communicate(data, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _signal(proc.pid, signal.SIGKILL)
+            outcome, error = "timeout", f"no answer within {timeout:g} s"
+            try:
+                out, err = proc.communicate(timeout=2)
+            except (subprocess.TimeoutExpired, OSError, ValueError):
+                out = err = b""
+        except (OSError, ValueError) as exc:
+            _signal(proc.pid, signal.SIGKILL)
+            outcome, error = "failed", _masked(str(exc))[:ERROR_CHARS]
+        ms = int((time.monotonic()-began)*1000)
+        with self._lock:
+            cancelled = self._cancelled
+        if cancelled:
+            outcome, error = "cancelled", "cancelled"
+        elif outcome == "ok" and proc.returncode != 0:
+            text = (err or out or b"").decode("utf-8", "replace").strip()
+            outcome, error = "failed", (_masked(text) or f"exit {proc.returncode}")[:ERROR_CHARS]
+        cap = int(self.profile["max_out_bytes"])
+        out = out or b""
+        kept = out[:cap]
+        self._finish(outcome, error, kept.decode("utf-8", "replace") if outcome == "ok" else "", len(kept), len(out) > cap, ms)
+
+    def poll(self):
+        return self._result if self._done.is_set() else None
+
+    def wait(self, timeout):
+        self._done.wait(timeout)
+        return self._result
+
+    def cancel(self):
+        """SIGTERM to the process group now, SIGKILL KILL_AFTER seconds later (on a timer, so this never waits)."""
+        with self._lock:
+            if self._done.is_set() or self._proc is None or self._cancelled:
+                return
+            self._cancelled = True
+        pid = self._proc.pid
+        _signal(pid, signal.SIGTERM)
+        timer = threading.Timer(KILL_AFTER, _signal, (pid, signal.SIGKILL))
+        timer.daemon = True
+        timer.start()
+
+
+def _account(call, result):
+    """One llm_calls row, one journal entry and one llm.call event, written by the journal's queue writer."""
+    p = call.profile
+    model = None if result.model is None else _masked(str(result.model))[:80]
+    usage = result.usage
+    text = (f"llm {call.name} {result.provider}/{model or 'default'} in={usage['in_bytes']}B out={usage['out_bytes']}B "
+            f"{result.ms}ms {result.outcome}")
+    fields = {"profile": call.name, "role": p["role"], "provider": result.provider, "model": model, "ms": result.ms,
+              "in_bytes": usage["in_bytes"], "out_bytes": usage["out_bytes"], "outcome": result.outcome, "task": call.task}
+    row = (time.time(), p["role"], result.provider, model, result.ms, usage["in_bytes"], usage["out_bytes"], result.outcome,
+           None if call.task is None else _masked(str(call.task))[:200])
+
+    def write(db):
+        db.execute("INSERT INTO llm_calls(at,role,provider,model,ms,in_bytes,out_bytes,outcome,task) VALUES(?,?,?,?,?,?,?,?,?)", row)
+        lucy_journal.record_now(db, call.source, "action", text)
+        lucy_store.publish(db, "llm.call", call.source, {**fields, "source": call.source}, commit=False)
+    lucy_journal.later(write)
+
+
+def start(name, prompt, payload, *, model=None, cwd=None, source, task=None, timeout=None, provider=None):
+    """Start one call and return its Call at once. prompt is the system prompt, payload (str or bytes) goes to stdin.
+    timeout: the caller's own limit (Lazy passes lazy.timeouts.total), else the profile's (locked) timeout.
+    provider: run on this provider only (test())."""
+    lucy_journal._check(source, "action")
+    p = profile(name)
+    prompt = _masked(str(prompt))
+    if isinstance(payload, (bytes, bytearray)):
+        payload = bytes(payload).decode("utf-8", "replace")
+    data = _masked("" if payload is None else str(payload)).encode()
+    n = len(prompt.encode())+len(data)
+    try:
+        routes = [(provider, _model(model) if model is not None else p["model"])] if provider else route(name, model)
+    except ValueError as exc:
+        return Call(name, p, source, task, provider or p["provider"], None, n)._finish("refused", str(exc))
+    call = Call(name, p, source, task, *routes[0], n)
+    cap = int(p["max_in_bytes"])
+    if n > cap:
+        return call._finish("refused", f"input {n} bytes over the {name} cap {cap}")
+    reasons = []
+    for chosen, chosen_model in routes:
+        why = _problems(name, p, chosen, chosen_model)
+        if not why:
+            break
+        reasons += [x for x in why if x not in reasons]
+    else:
+        return call._finish("unavailable", "; ".join(reasons))
+    call.provider, call.model = chosen, chosen_model
+    argv = ADAPTERS[chosen].argv(prompt, chosen_model)
+    return call._start(argv, data, cwd, float(timeout if timeout is not None else p["timeout"]))
+
+
+def call(name, prompt, payload, **same):
+    """start(...) and wait for the Result (at most the timeout + 1 s). Blocks: never call it on a UI thread."""
+    handle = start(name, prompt, payload, **same)
+    limit = float(same.get("timeout") or handle.profile["timeout"])
+    result = handle.wait(limit+1)
+    if result is None:
+        handle.cancel()
+        result = handle.wait(2)
+    return result or Result("", {"in_bytes": handle.in_bytes, "out_bytes": 0, "truncated": False}, handle.provider,
+                            handle.model, int((limit+3)*1000), "timeout", "no answer")
+
+
+def test(provider, model=None):
+    """Run profile llm.test (one short fixed prompt) through provider; for Control's provider test (after a ⚠ confirm)."""
+    return call("test", TEST_PROMPT, "", provider=provider, model=model, source="control")
+
+
+def usage(since, host=None):
+    """LLM calls since a time (epoch seconds, or text such as 24h, 2d or an ISO date), grouped by provider and model,
+    busiest first. The store is per host: another host's name returns nothing."""
+    if host is not None and host != lucy_store.local_host():
+        return []
+    if isinstance(since, str):
+        import lucytop.plane.readers as lucy_plane
+        since = lucy_plane.parse_since(since, time.time())
+    with lucy_store.connect() as db:
+        rows = db.execute("SELECT provider, model, COUNT(*), SUM(outcome='ok'), AVG(ms), SUM(in_bytes), SUM(out_bytes) "
+                          "FROM llm_calls WHERE at>=? GROUP BY provider, model ORDER BY COUNT(*) DESC, provider, model",
+                          (float(since),)).fetchall()
+    return [{"provider": r[0], "model": r[1], "calls": r[2], "ok": r[3] or 0, "failed": r[2]-(r[3] or 0),
+             "ms_avg": round(float(r[4] or 0), 1), "in_bytes": r[5] or 0, "out_bytes": r[6] or 0} for r in rows]

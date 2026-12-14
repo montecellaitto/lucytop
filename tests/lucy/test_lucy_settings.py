@@ -101,7 +101,7 @@ def test_validate_rejects_out_of_range():
     with pytest.raises(ValueError):
         lucy_settings.validate("lucytop.yaml:ui.order", [1, 1, 0, 2, 3, 4, 5])
     with pytest.raises(ValueError):
-        lucy_settings.validate("lucytop.yaml:lazy.models.answer", "--dangerously-skip-permissions")
+        lucy_settings.validate("lucytop.yaml:llm.profiles.lazy_answer.model", "--dangerously-skip-permissions")
 
 
 def test_unschema_key_not_editable():
@@ -140,7 +140,10 @@ def test_no_security_key_is_editable():
     for key in ("lucytop.yaml:collector.label", "lucytop.yaml:claude.lucy.runbook", "lucytop.yaml:claude.search_paths"):
         assert lucy_settings.spec(key) is None
     # Even a wildcard cannot cover a denied leaf.
-    assert lucy_settings.spec("lucytop.yaml:lazy.models.answer") is not None
+    assert lucy_settings.spec("lucytop.yaml:llm.profiles.lazy_answer.model") is not None
+    for key in ("lucytop.yaml:llm.profiles.lazy_answer.role", "lucytop.yaml:llm.profiles.lazy_answer.needs",
+                "lucytop.yaml:llm.profiles.lazy_answer.timeout"):
+        assert lucy_settings.spec(key) is None
     assert lucy_settings.spec("lucytop.yaml:intervals.jobs.cpu") is not None
 
 
@@ -272,7 +275,7 @@ def test_runtime_never_writes_repo_config():
 
 
 def test_wildcard_covers_only_known_children():
-    for key in ("lucytop.yaml:intervals.jobs.typo", "lucytop.yaml:intervals.jobs.", "lucytop.yaml:lazy.models.other",
+    for key in ("lucytop.yaml:intervals.jobs.typo", "lucytop.yaml:intervals.jobs.", "lucytop.yaml:llm.profiles.other.model",
                 "lucytop.yaml:intervals.jobs.cpu.x"):
         assert lucy_settings.spec(key) is None, key
         with pytest.raises(ValueError, match="not editable"):

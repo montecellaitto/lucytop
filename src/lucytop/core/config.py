@@ -25,6 +25,8 @@ MAIN = "config/lucytop.yaml"
 DENIED = ("lucytop.yaml:paths.*", "lucytop.yaml:claude.*", "lucytop.yaml:collector.label", "lucytop.yaml:collector.background",
           "lucytop.yaml:collector.metric", "lucytop.yaml:collector.interactive", "lucytop.yaml:ui.commands.*",
           "lucytop.yaml:ui.panels.*", "lucytop.yaml:ui.groups.*", "lucytop.yaml:panes.*",
+          # LLM profiles: what a profile is for, what it needs from a provider and how long it may run stay fixed.
+          "lucytop.yaml:llm.profiles.*.role", "lucytop.yaml:llm.profiles.*.needs", "lucytop.yaml:llm.profiles.*.timeout",
           # data tables: what feeds a safety or privacy judgement stays in the repo file.
           "data/lazy_route.yaml:careful", "data/lazy_route.yaml:careful.*",          # destructive commands (second opinion)
           "data/connections.yaml:telemetry", "data/connections.yaml:telemetry.*",    # what is flagged as telemetry
@@ -32,6 +34,9 @@ DENIED = ("lucytop.yaml:paths.*", "lucytop.yaml:claude.*", "lucytop.yaml:collect
           "data/connections.yaml:sensors", "data/connections.yaml:sensors.*",        # mic/camera/speaker in use
           "data/connections.yaml:tailscale_app")                                     # a program LucyTop runs
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
+# Overrides of keys that moved; llm.gateway reads them (read-only) until llm.gateway.migrate() moves them.
+MOVED_KEYS = {"lucytop.yaml:lazy.models.answer": "lucytop.yaml:llm.profiles.lazy_answer.model",
+              "lucytop.yaml:lazy.models.classify": "lucytop.yaml:llm.profiles.lazy_classify.model"}
 
 
 def warn(message):
@@ -53,6 +58,16 @@ def schema():
     return base("config/schema.yaml")
 
 
+_wild = [None, ()]
+
+
+def _wildcards(table):
+    """The schema's wildcard keys as (relpath:segments, entry); "*" stands for exactly one segment, anywhere."""
+    if _wild[0] is not table:
+        _wild[:] = [table, tuple((k.split("."), v) for k, v in table.items() if "*" in k)]
+    return _wild[1]
+
+
 def spec(key):
     """The schema entry that covers "<relpath>:<dotted.path>", or None. Denied keys are never covered."""
     if any(fnmatch.fnmatchcase(key, pattern) for pattern in DENIED):
@@ -60,17 +75,21 @@ def spec(key):
     table = schema()
     if key in table:
         return table[key]
-    head, _, last = key.rpartition(".")
-    if not head or not last or head+".*" not in table:
+    parts = key.split(".")
+    entry = table.get(key.rpartition(".")[0]+".*") if len(parts) > 1 and parts[-1] else None
+    if entry is None:
+        entry = next((v for pattern, v in _wildcards(table) if len(pattern) == len(parts) and
+                      all(p == "*" and q or p == q for p, q in zip(pattern, parts))), None)
+    if entry is None:
         return None
-    # A wildcard covers only children that exist in the base file, so a typo cannot add a new job or key.
+    # A wildcard covers only children that exist in the base file, so a typo cannot add a new job, profile or key.
     relpath, _, dotted = key.partition(":")
     node = base(f"config/{relpath}")
     for part in dotted.split("."):
         if not isinstance(node, dict) or part not in node:
             return None
         node = node[part]
-    return table[head+".*"]
+    return entry
 
 
 def validate_value(entry, value):
@@ -108,6 +127,8 @@ def validate_value(entry, value):
             raise ValueError("must be one of " + ", ".join(map(str, entry["choices"])))
         return value
     if kind == "str":
+        if entry.get("nullable") and (value is None or value in ("null", "~")):
+            return None
         if not isinstance(value, str):
             raise ValueError("expected text")
         if "pattern" in entry and not re.fullmatch(entry["pattern"], value):
@@ -123,6 +144,8 @@ def validate_value(entry, value):
             raise ValueError("expected a list like [a, b]")
         if not all(_text(item, 200) for item in value):
             raise ValueError("list items must be text (1-200 characters; quote words like On or Off)")
+        if "item_pattern" in entry and not all(re.fullmatch(entry["item_pattern"], item) for item in value):
+            raise ValueError("a list item is not an allowed value")
         if len(value) > entry.get("max_length", 500):
             raise ValueError(f"list may have at most {entry.get('max_length', 500)} items")
         return list(value)
@@ -248,6 +271,8 @@ def _merged(relpath, mine):
     out = copy.deepcopy(base(relpath))
     name = _relkey(relpath)
     for dotted, value in leaves(mine, stop=whole(name)):
+        if f"{name}:{dotted}" in MOVED_KEYS:
+            continue  # read by llm.gateway until migrate() moves it; no warning
         entry = spec(f"{name}:{dotted}")
         try:
             if entry is None:
