@@ -2531,5 +2531,21 @@
   "script",
   "terminal",
   "view_argv"
+ ],
+ "lucy_llm_offline.py": [
+  "DECISIVE",
+  "FLOOR_MAX",
+  "FLOOR_SECONDS",
+  "META",
+  "clear",
+  "delay",
+  "doing",
+  "down",
+  "entries",
+  "held",
+  "mark",
+  "settle",
+  "state",
+  "words"
  ]
 }

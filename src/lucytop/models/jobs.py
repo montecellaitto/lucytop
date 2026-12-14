@@ -159,9 +159,20 @@ def _size(n):
     return "?" if not n else f"{n/GIB:.1f} GB"
 
 
+def not_running(text, base=""):
+    """B66: an optional server nothing runs ("no server at <base> (ConnectionRefusedError)") in plain words
+    (models.not_running), else None."""
+    import re
+    from string import Template
+    got = re.match(r"(?:\S+: )?no server at (\S+)", str(text or ""))
+    if not got:
+        return None
+    return Template(str(lucy_config.get("models.not_running"))).safe_substitute(base=base or got.group(1))
+
+
 def server_value(s):
     if not s["up"]:
-        return f"down · {s['base']} · {s.get('error') or 'no answer'}"
+        return not_running(s.get("error"), s["base"]) or f"down · {s['base']} · {s.get('error') or 'no answer'}"
     parts = [f"up · {s['kind']}"+(f" {s['version']}" if s.get("version") else ""), s["base"],
              "caps "+(",".join(s["caps"]) or "none")]
     if s.get("pid"):

@@ -111,7 +111,7 @@ def test_down_server_row_not_error(registry):
     registry({"id": "ollama", "api": "ollama", "base": CLOSED}, {"id": "lmstudio", "api": "openai", "base": CLOSED2+"/v1"})
     rows, error = lucy_collector._run("model_servers", jobs.model_servers)
     assert error is None and [r[0] for r in rows] == ["Server · ollama", "Server · lmstudio"]
-    assert all(r[1].startswith("down · ") for r in rows)
+    assert all("not running" in r[1] and "Error" not in r[1] for r in rows)   # B66: never the raw exception
     rows, error = lucy_collector._run("model_list", jobs.model_list)
     assert error is None and rows == [("model_list", "No visible entries")]
 
