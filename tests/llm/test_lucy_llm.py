@@ -316,3 +316,46 @@ def test_migrate_runs_at_collector_start_and_install(monkeypatch, capsys):
     assert lucy_install.step_settings(ctx, {}) and "lazy.models.classify" in ctx.lines[0][1][0]
     assert lucy_config.overrides(fresh=True)["lucytop.yaml"] == {"llm": {"profiles": {"lazy_classify": {"model": "sonnet"}}}}
     assert "step_settings" in inspect.getsource(lucy_install.install) and "step_settings" in inspect.getsource(lucy_install.upgrade)
+
+
+def test_undo_of_migration_restores_hand_written_override():
+    legacy = {"lucytop.yaml": {"lazy": {"models": {"answer": "sonnet"}}}}
+    write_overrides(legacy)                                                 # by hand: no settings version holds it
+    assert lucy_llm.migrate() == ["lucytop.yaml:lazy.models.answer"]
+    assert lucy_config.overrides(fresh=True)["lucytop.yaml"] == {"llm": {"profiles": {"lazy_answer": {"model": "sonnet"}}}}
+    lucy_settings.undo()
+    assert lucy_config.overrides(fresh=True) == legacy
+    lucy_config.reset()
+    assert lucy_llm.profile("lazy_answer")["model"] == "sonnet"
+
+
+def test_whole_file_save_before_migration_keeps_override():
+    legacy = {"lucytop.yaml": {"lazy": {"models": {"answer": "sonnet"}}}}
+    write_overrides(legacy)
+    text = lucy_settings.file_text("lucytop.yaml").replace("floor_seconds: ", "floor_seconds: 1", 1)
+    got = lucy_settings.set_file("lucytop.yaml", text)
+    assert "llm.profiles.lazy_answer.model" in got["changed"]
+    lucy_config.reset()
+    assert lucy_llm.profile("lazy_answer")["model"] == "sonnet"
+    mine = lucy_config.overrides(fresh=True)["lucytop.yaml"]
+    assert "lazy" not in mine and mine["llm"]["profiles"]["lazy_answer"]["model"] == "sonnet"
+    lucy_settings.undo()                                                    # back to the hand-written file
+    assert lucy_config.overrides(fresh=True) == legacy
+
+
+def test_whole_file_save_sets_new_key_itself():
+    write_overrides({"lucytop.yaml": {"lazy": {"models": {"answer": "sonnet"}}}})
+    text = lucy_settings.file_text("lucytop.yaml").replace(
+        "lazy_answer:\n      role: stateless\n      provider: claude\n      model: null", "lazy_answer:\n      role: stateless\n      provider: claude\n      model: opus", 1)
+    assert "model: opus" in text
+    lucy_settings.set_file("lucytop.yaml", text)
+    lucy_config.reset()
+    assert lucy_llm.profile("lazy_answer")["model"] == "opus"
+
+
+def test_whole_file_save_refuses_locked_profile_fields():
+    base = lucy_settings.file_text("lucytop.yaml")
+    for old, new in (("role: stateless", "role: task"), ("timeout: 120", "timeout: 999"), ("needs: []", "needs: [local]")):
+        assert old in base
+        with pytest.raises(ValueError, match="locked"):
+            lucy_settings.check_file("lucytop.yaml", base.replace(old, new, 1))
