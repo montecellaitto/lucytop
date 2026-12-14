@@ -44,6 +44,7 @@ class CollectorTests(unittest.TestCase):
         self.addCleanup(c.pool.shutdown, wait=False, cancel_futures=True)
         self.addCleanup(c.close)
         self.addCleanup(lambda: c.pruning is not None and wait([c.pruning], timeout=10))  # the pass on the pool, before HOME goes
+        self.addCleanup(lambda: c.marking is not None and wait([c.marking], timeout=10))  # the marks refresh opens the store too
         return c
 
     def want(self, *names):
