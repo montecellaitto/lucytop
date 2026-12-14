@@ -2315,9 +2315,11 @@ def selfmod_data():
 
 
 def selfmod_versions(name=None):
+    import lucytop.core.keys as lucy_keys
     import lucytop.knowledge.selfmod as lucy_selfmod
+    key=lambda verb:lucy_keys.key_for("control",verb) or "?"
     head=f"# Self-modification versions{' · '+name if name else ''}"
-    return f"{head}\n\n```\n{lucy_selfmod.versions_text(name)}\n```\n\nr reverts a name's newest version · c restores a checkpoint · o freezes or unfreezes (each ⚠)\n"
+    return f"{head}\n\n```\n{lucy_selfmod.versions_text(name)}\n```\n\n{key('revert')} reverts a name's newest version · {key('restore')} restores a checkpoint · {key('toggle')} freezes or unfreezes (each ⚠)\n"
 
 
 def selfmod_freeze(on):

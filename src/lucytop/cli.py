@@ -293,7 +293,7 @@ OLD_HOME = {"Home":(DASHBOARD_TITLE,"LucyTop     F2"),"T":(CONNECTIONS_TITLE,),"
             "Rail":(RAIL_TITLE,"System   F6")}
 OLD_CONTROL = ("Settings     F8","Services & Tasks","Context & Prompts","Command & Decisions","Meta Prompter")
 OLD_CC = ("Lucy Claude · Control",)   # the CC pane before Luke (plan 36 T5): respawned as Luke, a new conversation
-FKEY_SENT = {"F3":"connections","F6":"grid","F7":"logs"}   # F-keys the grid handles itself (zoom a tile, back to the grid)
+FKEY_SENT = {"F2":"home","F3":"connections","F6":"grid","F7":"logs"}   # F-keys the grid handles itself (zoom a tile, back to the grid; F2 Home: always the grid, B32)
 # The Mind window (main:Mind, Track K; ui/mindwindow.py): three panes side by side, found by title (KINDS, TITLES):
 # mind (the live state of mind), thoughts (the live stream of thought) and bus (the live event feed); session options
 # @lucy_mind_<kind>. Opened by F10 (ui.keys.fkeys mind), Knowledge's Mind window row and --mind-window.
@@ -360,7 +360,7 @@ def voice_action(voice):
 def fkey_actions(home,lazy=""):
     """The tmux command each F-key runs (bound as root keys and used by the status bar's buttons)."""
     grid="select-window -t main:LucyTop ; "+shlex.join(["select-pane","-t",home])
-    out={"F2":grid,"F5":"select-window -t main:LucyTop ; "+shlex.join(["select-pane","-t",lazy or home]),"F8":control_action(),
+    out={"F5":"select-window -t main:LucyTop ; "+shlex.join(["select-pane","-t",lazy or home]),"F8":control_action(),
          "F4":voice_action("lucy"),"F9":voice_action("luke"),
          "F1":shlex.join(["if-shell","-F","#{@lucy_view}","send-keys F1",
                           shlex.join(["display-popup","-E","-w","90%","-h","80%",shlex.join([sys.executable,LAUNCHER,"--keys-help"])])])}
@@ -1569,7 +1569,8 @@ def monitor(screen, args):
             if embedded and editor is None:
                 x=0
                 put(height-2,0," "*max(0,width-1))
-                for label,action in [(" Esc Back ","\x1b"),(" R Refresh ","R"),(" D Report ","D"),(" M Monitor ","M")]:
+                report=(" 4 Report ","4") if getattr(args,"home",False) else (" D Report ","D")   # B32: on Home, D is the Dashboard
+                for label,action in [(" Esc Back ","\x1b"),(" R Refresh ","R"),report,(" M Monitor ","M")]:
                     put(height-2,x,label,cyan | c.A_REVERSE)
                     buttons.append((height-2,x,x+len(label),action))
                     x+=len(label)+1
@@ -1676,6 +1677,9 @@ def monitor(screen, args):
                 return
             if not args.dashboard_pane and key=="Q":
                 return "quit"
+            if key=="D" and getattr(args,"home",False) and view!="report":
+                message=str(lucy_config.get("ui.home.report_hint"))   # B32: D is the Dashboard on Home; the Report is 4
+                continue
             if key in ("R","P","D","M") and not args.dashboard_pane:
                 key={"R":"r","P":" ","D":"4","M":"1"}[key]
             if args.dashboard_pane and key == "Q":

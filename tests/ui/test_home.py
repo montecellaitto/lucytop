@@ -124,7 +124,7 @@ def test_enter_zooms_into_the_original_overview_and_returns():
                                         ("apps", "apps"), ("users", "access"), ("docker", "docker")])
 def test_each_tile_zooms_its_panel_and_its_keys_reach_the_detail_views(tile, panel):
     """B12: each tile zooms the overview on its own panel; inside it the stage-1 keys reach the same detail views
-    through cli.open_view (M monitor: ports/processes/services, D report, L logs, N connections), and C (a second
+    through cli.open_view (M monitor: ports/processes/services and 4 the report, L logs, N connections), and C (a second
     Claude in the Home pane) is refused."""
     import lucytop.cli as cli
     h = make()
@@ -138,7 +138,8 @@ def test_each_tile_zooms_its_panel_and_its_keys_reach_the_detail_views(tile, pan
             patch.object(cli, "open_view", lambda screen, args, key: f"opened {key}"):
         h.modal("screen", "read")
     assert got == [panel]
-    assert opened[:4] == [("M", "opened M"), ("D", "opened D"), ("L", "opened L"), ("connections", "opened connections")]
+    assert opened[:4] == [("M", "opened M"), ("D", lucy_config.get("ui.home.report_hint")), ("L", "opened L"),
+                          ("connections", "opened connections")]   # B32: D is the Dashboard on Home, never the Report
     assert opened[4] == ("C", "F4 shows Lucy in the AI column")
 
 

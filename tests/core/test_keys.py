@@ -94,8 +94,8 @@ def test_grammar_meanings():
     assert [keys.lookup("control", str(n)) for n in range(9)] == ["section"]*9 and keys.lookup("home", "3") is None
     assert keys.lookup("control", "f") is None and keys.lookup("home", "f") is None   # no refresh key: views refresh on events
     assert keys.lookup("control", "b") is None
-    # plan 35 T12: Lucy Control's r reverts a self-modified version, c restores a checkpoint (Knowledge); not on Home
-    assert keys.lookup("control", "r") == "revert" and keys.lookup("control", "c") == "restore"
+    # plan 35 T12: Lucy Control's r reverts a self-modified version, R restores a checkpoint (Knowledge); not on Home
+    assert keys.lookup("control", "r") == "revert" and keys.lookup("control", "R") == "restore"
     assert keys.lookup("home", "r") is None and keys.lookup("home", "c") is None
     # curses codes name the same keys
     import curses
@@ -255,3 +255,15 @@ def test_memory_verbs_in_control_no_collision():
     assert "forget" in keys.DESTRUCTIVE and "pin" not in keys.DESTRUCTIVE
     assert keys.lookup("control", "f") is None and keys.check() == []
     assert keys.lookup("home", "F") is None   # control only
+
+
+@pytest.mark.parametrize("control,crossed", [(None, False), ({"c": "restore"}, True)])
+def test_check_warns_on_one_key_with_two_meanings_across_journeys(monkeypatch, control, crossed):
+    """B32: keys.check() reports a key bound to different verbs in two scopes a user moves between (ui.key_journeys);
+    the shipped table has none (Control's restore is R, the Mind window's c closes a pane)."""
+    real = lucy_config.get
+    shipped = dict(real("ui.keys"))
+    if control:
+        monkeypatch.setattr(lucy_config, "get", lambda path: {**shipped, "control": {**shipped["control"], **control}}
+                            if path == "ui.keys" else real(path))
+    assert any("one key, one meaning" in p and "'c'" in p for p in keys.check()) is crossed

@@ -876,7 +876,7 @@ def overview(screen,args,read_key,open_view=None):
             if not areas:
                 put(1,0,"Enlarge terminal or press Enter for details",w-1)
             actions = [("Q Quit","Q"),("L Logs","L"),("/ Find","/"),("I Inspect","I"),("H Tree","H"),("V View","V"),("R Refresh","R"),("P Resume" if paused else "P Pause","P"),
-                       ("Z Back" if zoom else "Z Zoom","Z"),("M Monitor","M"),("D Report","D"),(CONNECTIONS_KEY+" Connections",CONNECTIONS_KEY),("? Help","?")]
+                       ("Z Back" if zoom else "Z Zoom","Z"),("M Monitor","M")]+([] if getattr(args,"home",False) else [("D Report","D")])+[(CONNECTIONS_KEY+" Connections",CONNECTIONS_KEY),("? Help","?")]   # B32: inside Home, D is the Dashboard
             if main_page:
                 actions=[]
             if confirming:

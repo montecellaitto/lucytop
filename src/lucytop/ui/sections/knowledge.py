@@ -20,6 +20,7 @@ restores the selected checkpoint; each asks its ⚠ first (Control is an owner d
 dashboard_confirm never answers a self-modification question)."""
 import time
 
+import lucytop.core.keys as lucy_keys
 import lucytop.core.text as lucy_layout
 import lucytop.ui.control as control
 import lucytop.ui.sources as sources
@@ -29,6 +30,11 @@ AUTO = "auto"   # the New automatic memories row; auto:<memory id> per memory un
 INIT = "init"   # the Initialize row; init:<recipe> per recipe (plan 35 T14)
 SELFMOD, SM_NAME, SM_CP = "selfmod", "selfmod:", "selfmod-cp:"   # the Self-modification row, a name's row, a checkpoint's
 
+
+
+def _key(verb):
+    """The key Lucy Control binds to verb (the one key grammar), for the hints."""
+    return lucy_keys.key_for("control", verb) or "?"
 
 class Knowledge(sources.Base):
     name, index = "Knowledge", 6
@@ -132,7 +138,7 @@ class Knowledge(sources.Base):
         for c in got.get("checkpoints") or ():
             out.append((SM_CP+c["label"], [lucy_layout.fit(f"  checkpoint {c['label']} "
                                                           f"{time.strftime('%m-%d %H:%M', time.localtime(float(c['created'])))}"
-                                                          " · c restores it", w-2)]))
+                                                          f" · {_key('restore')} restores it", w-2)]))
         return out
 
     @staticmethod
@@ -160,7 +166,7 @@ class Knowledge(sources.Base):
         if verb == "restore":
             c = next((c for c in got.get("checkpoints") or () if SM_CP+c["label"] == key), None)
             if c is None:
-                return self.refuse("c restores on a checkpoint's row (under Self-modification)")
+                return self.refuse(f"{_key('restore')} restores on a checkpoint's row (under Self-modification)")
             return self.confirm(f"Self-modification: restore checkpoint {c['label']}? Every self-modifiable prompt and "
                                 "tunable goes back to it, all or none", control.selfmod_restore, c["label"])
         if verb == "open":
@@ -227,7 +233,7 @@ class Knowledge(sources.Base):
                 return sources.done(f"{r['id']} is pinned already") if r.get("pinned") else sources.Run(lambda: pin_memory(r["id"]))
             return self.confirm(f"Forget automatic memory {r['id']} “{r['text']}”? (archived, never deleted)", forget_memory, r["id"])
         if verb in ("revert", "restore"):
-            return self.refuse(f"{'r reverts' if verb == 'revert' else 'c restores'} on the Self-modification rows")
+            return self.refuse(f"{_key('revert')+' reverts' if verb == 'revert' else _key('restore')+' restores'} on the Self-modification rows")
         if verb == "toggle" and key == "librarian":
             return self.confirm(sources.librarian_question(data), sources.set_librarian, sources.librarian_on(data))
         if verb == "run" and (key == "librarian" or key.startswith("index:")):

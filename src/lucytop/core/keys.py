@@ -53,7 +53,7 @@ DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit",
                        "u": "undo", "/": "find", "?": "ask", "Space": "hold", "w": "window",
                        "O": "start_service", "X": "stop_service", "E": "restart_service"},
             "home": {"p": "pin", "D": "dashboard", "M": "monitor", "I": "inspect", "H": "tree", "t": "terminate", "K": "kill"},
-            "control": {**{str(n): "section" for n in range(9)}, "p": "pin", "F": "forget", "r": "revert", "c": "restore"},
+            "control": {**{str(n): "section" for n in range(9)}, "p": "pin", "F": "forget", "r": "revert", "R": "restore"},
             "mind": {"z": "zoom", "c": "close", "f": "focus"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
                       "F7": "logs", "F8": "control", "F9": "luke", "F10": "mind", "F12": "pause"}}
@@ -153,7 +153,8 @@ def lookup(scope, key):
 
 
 def check():
-    """Problems with the key table (collisions within a scope, reserved keys, unknown verbs, the pause key); run once at start."""
+    """Problems with the key table (collisions within a scope, reserved keys, unknown verbs, the pause key, and a key with
+    different verbs in two scopes a user moves between: crossings()); run once at start."""
     problems = list(_scanned()[1])
     try:
         pause = str(lucy_config.get("ui.pause_key"))
@@ -162,7 +163,37 @@ def check():
     bound = _scanned()[0]["fkeys"].get(pause)
     if bound not in (None, "pause"):
         problems.append(f"ui.pause_key {pause} collides with ui.keys.fkeys ({pause} is {bound})")
-    return problems
+    return problems+crossings()
+
+
+JOURNEYS = (("home", "control"), ("home", "mind"), ("control", "mind"))   # scopes a user moves between (F2, F8, F10):
+# the shipped fallback of ui.key_journeys; one key keeps one meaning across each pair (B32)
+
+
+def crossings(clean=None):
+    """Keys bound to different verbs in two scopes a user moves between (ui.key_journeys), each as a problem line."""
+    clean = clean or _scanned()[0]
+    try:
+        pairs = [tuple(p) for p in lucy_config.get("ui.key_journeys") if len(p) == 2]
+    except Exception:
+        pairs = list(JOURNEYS)
+    out = []
+    for a, b in pairs:
+        left, right = clean.get(a, {}), clean.get(b, {})
+        for key in sorted(set(left) & set(right)):
+            if left[key] != right[key]:
+                out.append(f"ui.keys: {key!r} is {left[key]} in {a} but {right[key]} in {b} (one key, one meaning)")
+    return out
+
+
+def key_for(scope, verb):
+    """The key the table binds to verb in scope (a view scope falls back to common), or None."""
+    clean = _scanned()[0]
+    for table_ in ((clean.get(scope, {}), clean["common"]) if scope in VIEWS else (clean.get(scope, {}),)):
+        found = next((k for k, v in table_.items() if v == verb), None)
+        if found:
+            return found
+    return None
 
 
 def fkey(verb):
