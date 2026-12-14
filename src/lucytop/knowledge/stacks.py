@@ -468,7 +468,7 @@ def _set_members(root):
 
 def _no_cycle(root, ident, members):
     """Refuse members that would put this set inside itself, directly or through other sets (followed by page id,
-    sets_depth() levels at most: traversal stops there)."""
+    sets_depth() levels at most). Fail closed: set members still found past that depth refuse the write."""
     sets = [m[4:] for m in members if isinstance(m, str) and m.startswith("set:")]
     if not sets:
         return
@@ -490,6 +490,8 @@ def _no_cycle(root, ident, members):
         frontier = nxt
         if not frontier:
             return
+    if any(node not in seen for node in frontier):   # fail closed: still more sets past the depth limit
+        raise Refused(f"this set nests deeper than {depth} levels (stacks.sets.max_depth)")
 
 
 def write(path, body, meta, *, author, base=None, why):

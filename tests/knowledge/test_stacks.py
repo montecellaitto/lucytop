@@ -61,6 +61,8 @@ REFUSED = {
     # sets (owner: "sets can be elements of sets"): no set may contain itself, directly or through other sets
     "set_contains_itself": lambda root, tmp, settings: (_set("a"), _set("a", "a")),
     "set_cycle_through_another": lambda root, tmp, settings: (_set("a"), _set("b", "a"), _set("a", "b")),
+    "set_nests_too_deep": lambda root, tmp, settings: (settings(**{"stacks.sets.max_depth": 2}), _set("a"), _set("b", "a"),
+                                                        _set("c", "b"), _set("d", "c")),
     "set_cycle_three_deep": lambda root, tmp, settings: (_set("a"), _set("b", "a"), _set("c", "b"), _set("a", "c")),
     # owner: "stacks are like books and journals and projects not logs" (the owner too)
     "log_like_by_owner": lambda root, tmp, settings: stacks.write(
@@ -74,8 +76,8 @@ def test_page_paths_confined(folder, tmp_path, settings, case):
         REFUSED[case](folder, tmp_path, settings)
     if case == "log_like_by_owner":
         assert str(got.value) == stacks.LOG_REFUSAL
-    if case.startswith("set_"):   # the earlier, acyclic nestings were written; only the cycle is refused
-        assert "contain itself" in str(got.value) and stacks.read(stacks.page_path("sets", "a")).meta["members"]
+    if case.startswith("set_"):   # the earlier, acyclic nestings were written; only the cycle or the too-deep one is refused
+        assert ("nests deeper than 2" if case == "set_nests_too_deep" else "contain itself") in str(got.value) and stacks.read(stacks.page_path("sets", "a")).meta["members"]
     assert not (tmp_path/"outside").exists() or not any((tmp_path/"outside").iterdir())
     if case not in ("never_read_folder", "symlink"):   # the owner may do what a voice may not; a normal page works
         page = stacks.page_path("instructions", "restart")

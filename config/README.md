@@ -156,7 +156,7 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
   appends such a reference.
 - Sets (owner: "or groups of them, sets can be elements of sets"): a page with `members: [memory:<id>, stack:<page id>,
   set:<page id>]` (the `sets` kind holds them). A write that would make a set contain itself, directly or through other
-  sets, is refused. `stacks.sets.max_depth` 8: levels followed at most (floor 2, cap 32 in code; traversal stops there).
+  sets, is refused. `stacks.sets.max_depth` 8: levels followed at most (floor 2, cap 32 in code). Fail closed: a set whose membership still goes on past that depth is refused ("this set nests deeper than N levels").
 - `stacks.tidy.*`: dreaming's tidy steps: `enabled` true, `pages_per_dream` 20, `merges_per_day` 3 (merges are
   `stack_merge` Decisions), `similar` 0.92 (duplicate cosine, fast space), `index_pages` true.
 - `stacks.context.k` 3, `max_bytes` 4096: relevant pages per Lucy/Luke turn, fenced as data.
