@@ -1,0 +1,17 @@
+{
+ "type": "object",
+ "required": [
+  "body",
+  "summary"
+ ],
+ "properties": {
+  "body": {
+   "type": "string",
+   "maxLength": 65536
+  },
+  "summary": {
+   "type": "string",
+   "maxLength": 300
+  }
+ }
+}

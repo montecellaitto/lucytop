@@ -14,5 +14,6 @@ nothing is worth saying. Each item requires:
 - kind: concept or idea;
 - label: a short name, at most 120 characters;
 - text: one or two plain sentences, at most 400 characters;
-- edges: one or more {rel, to}: rel one of supports, contradicts, derived_from, about; to the id of a node in
-  input.nodes, copied exactly. Never cite an id that is not in input.nodes: one unknown id rejects the whole answer.
+- edges: one or more {rel, to}: rel one of supports, contradicts, derived_from, about, example_of, like; to the id of a
+  node in input.nodes, copied exactly. Never cite an id that is not in input.nodes: one unknown id rejects the whole answer.
+For a concept, include the nodes that are examples of it (example_of) and, when one fits, an analogy (like).

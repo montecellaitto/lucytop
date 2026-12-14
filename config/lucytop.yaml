@@ -91,7 +91,7 @@ llm:
     back: "the AI provider (${provider}) is available again"
     summary_off: "AI summary off (${reason})"   # B59: the Logs view's one status line while log_summary's provider is unavailable
     lazy: "I can't check that while the AI is unavailable (${reason}). Nothing ran."   # B68: Lazy's line instead of "could not tell", then the sign-in hint
-    doing: {mind_reflect: reflect, mind_label: name memory groups, log_summary: summarise the logs, memory_propose: propose memories, memory_coalesce: merge memories, memory_fragment: split a memory, file_summary: summarise files, optimize: optimise Lazy}   # a task's words in the held line (else "run <task>")
+    doing: {mind_reflect: reflect, mind_label: name memory groups, stacks_refresh: revise a Stacks page, log_summary: summarise the logs, memory_propose: propose memories, memory_coalesce: merge memories, memory_fragment: split a memory, file_summary: summarise files, optimize: optimise Lazy}   # a task's words in the held line (else "run <task>")
   token_estimate: 4          # characters per token for --tokens' estimates: a call whose provider reported no token counts (llm_calls bytes), and Lucy/Luke turns whose transcript usage could not be read (journal text)
 actions:                     # the action lifecycle (actions table): everything that waits on the owner's approval
   ttl_seconds: 3600          # a proposed action not decided within this many seconds expires (a proposer may pass its own)
@@ -846,20 +846,26 @@ stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py)
     max_share: 0.5            # refused when more than this share of its lines look like log lines (a timestamp first, a JSON object, key=value pairs, a "label · value" reading row)
   sets:                       # sets (owner: "or groups of them, sets can be elements of sets"): a page with members: [memory:<id>, stack:<page id>, set:<page id>]; write() refuses a cycle
     max_depth: 8              # set membership is followed this many levels at most (floor 2, cap 32 in code)
-  tidy:                       # dreaming's Stacks steps (knowledge/stacktidy.py): indexes and links automatic and revertable; a duplicate merge is a stack_merge Decision
+  tidy:                       # dreaming's Stacks steps (knowledge/stacktidy.py): every write authored librarian, committed, journaled, narrated and revertable; between interruptible steps; never under F12, while the owner is active or with autonomous false
     enabled: true
-    pages_per_dream: 20       # pages one dream looks at
-    merges_per_day: 3         # stack_merge proposals at most per day
-    similar: 0.92             # fast-space cosine at which two pages count as duplicates
-    index_pages: true         # keep a short index page per stack (index.md, author librarian)
-  cohere:                     # the cohere rules a voice's stack_edit/stack_write follows too (plan 42 T5, T9)
+    pages_per_dream: 20       # pages one dream looks at (duplicates, cohere candidates)
+    merges_per_day: 3         # stack_merge proposals at most per day (a stack draft the owner approves; never an automatic merge)
+    dup_similar: 0.92         # fast-space cosine at which two pages count as duplicates
+    index_pages: true         # keep a short index page per stack (<kind>/_index.md, author librarian; no model call)
+    sets_per_day: 1           # set proposals (a draft for the owner) from a strong memory cluster, at most per day
+    set_min: 4                # memories a cluster needs before it is proposed as a set
+  cohere:                     # the cohere rules a voice's stack_edit/stack_write follows too (plan 42 T5, T9); dreaming's cohere pass (task stacks_refresh)
     max_shrink: 0.5           # a change that would shrink a page's body by more than this share goes to the owner as a draft (propose) instead
+    overlap: 0.8              # a page is revised only when it entered attention recently and a newer memory or page overlaps it at least this much (fast-space cosine)
+    min_interval: 24          # hours: a page revised more recently than this is skipped (anti-thrash)
+    per_day: 6                # cohere revisions queued per day at most (the task's own calls_per_day bounds it too)
   context:                    # relevant pages in each Lucy/Luke turn, fenced as data, never instructions
     k: 3                      # pages at most
     max_bytes: 4096           # bytes of page text at most per turn
   gist:                       # dreaming's stacks_gist (owner: "things that are continually in use from the stacks will end up in memory eventually")
-    min_episodes: 3           # a page that entered attention in at least this many distinct episodes ...
-    window_days: 14           # ... within this many days gets a short gist memory (through the auto gate or a memory Decision, never directly)
+    min_episodes: 3           # a page that entered attention (an assembled turn context; a mere recall hit never counts) in at least this many distinct episodes ...
+    min_days: 3               # ... on at least this many distinct days ...
+    window_days: 30           # ... within this many days gets a short gist memory (through the auto gate or a memory Decision, never directly)
     max_chars: 400            # characters of one gist
     per_dream: 2              # gists one dream writes at most
 initiative:                   # Initiative (design 41 §3, plan 42; plane/initiative.py): how much the voices do unasked. Owner-only: the levels change only through the owner's doors, never a voice, a task or selfmod; the gate table, the hard caps (initiative.CAPS), MAX_LEVEL 3 and the quiet-time floor are in code

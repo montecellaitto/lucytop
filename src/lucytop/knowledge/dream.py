@@ -8,7 +8,8 @@ Steps (each a few seconds or one task queued): coalesce one cluster (≥ `memory
 applied by `memory.coalesce` in one transaction) → fragment one memory whose parts don't belong together (at least
 `memory.fragment_min_chars`, its sentences in two or more groups at `memory.fragment_split` → task `memory_fragment`, its
 parts proposed the same way and applied by `memory.fragment`: parts, an `index` memory, links re-pointed; pinned never
-split) → recompute centroids (when members left) → archive faded memories (and,
+split) → tidy the Stacks (plan 42 T9, knowledge/stacktidy.py: index pages, stack_merge proposals, gists, cohere,
+concept pages, set proposals; each once per dream) → recompute centroids (when members left) → archive faded memories (and,
 through the librarian's seam, soft chunks) → the uncertain-belief cap (design 32 §16) → a catch-up indexing batch →
 re-summaries. Chunk archiving and the last three are seams the librarian (Task 7) plugs in (with the mind's cap and file
 summaries, Task 6); without them they do nothing.
@@ -30,9 +31,12 @@ import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
 STATES = ("awake", "dreaming", "waiting")
-STEPS = ("coalesce", "fragment", "labels", "reflect", "norms", "test_hypotheses", "selfmod_review", "centroids", "archive",
+STEPS = ("coalesce", "fragment", "stacks_index", "stacks_merge", "stacks_gist", "stacks_cohere", "stacks_concepts",
+         "stacks_sets", "labels", "reflect", "norms", "test_hypotheses", "selfmod_review", "centroids", "archive",
          "hypotheses", "catch_up", "resummarise")
 ONCE = ("labels", "reflect", "norms", "test_hypotheses", "selfmod_review")   # Stage 4b steps: at most once per dream()
+STACKS = ("stacks_index", "stacks_merge", "stacks_gist", "stacks_cohere", "stacks_concepts", "stacks_sets")   # plan 42 T9
+ONCE += STACKS   # (knowledge/stacktidy.py): each at most once per dream(), never while stacktidy.blocked()
 OWNER_SOURCES = ("user", "lazy", "lucy-claude")   # journal sources that mean the owner (or a voice's turn) is active
 TASK = "memory_coalesce"
 FRAGMENT = "memory_fragment"
@@ -162,12 +166,13 @@ def selfmod_review(stop):
 
 class Dreamer:
     def __init__(self, engine=None, *, embedder=None, catch_up=None, resummarise=None, archive_chunks=None, hypotheses=None,
-                 labels=None, reflect=None, norms=None, test_hypotheses=None, selfmod_review=None,
+                 labels=None, reflect=None, norms=None, test_hypotheses=None, selfmod_review=None, stacks_vectors=None,
                  clock=time.time, monotonic=time.monotonic):
         self.engine, self.embedder, self.clock, self.monotonic = engine, embedder, clock, monotonic
         self.seams = {"catch_up": catch_up, "resummarise": resummarise, "archive_chunks": archive_chunks,
                       "hypotheses": hypotheses, "labels": labels, "reflect": reflect, "norms": norms,
                       "test_hypotheses": test_hypotheses, "selfmod_review": selfmod_review}
+        self.stacks_vectors = stacks_vectors   # () -> {page path: unit fast-space vector} (default: stacktidy.page_vectors)
         self.ran = set()   # the ONCE steps already run in this dream()
         self.state, self.woken, self._last = None, False, monotonic()
         self.db, self.deadline, self.dreaming = None, float("inf"), False
@@ -423,6 +428,48 @@ class Dreamer:
 
     def _selfmod_review(self, db):
         return None if lucy_pause.blocks(db, "task") else self._seam("selfmod_review")(self.stop)
+
+    # Plan 42 T9: dreaming tidies the Stacks (knowledge/stacktidy.py). Each writes as the librarian, stops between its
+    # units (stop(): the step budget, F12, the owner back) and does nothing while stacktidy.blocked() says why.
+    def _tidy(self):
+        import lucytop.knowledge.stacktidy as lucy_stacktidy
+        return lucy_stacktidy
+
+    def _safe(self, work):
+        """A tidy step's result; a failing one (a Stacks folder refused, git or the library unreadable) is logged once
+        per dream and counts as nothing to do, so it never stops the other steps."""
+        try:
+            return work()
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("dreaming: Stacks tidy step failed: %s: %s", type(exc).__name__, exc)
+            return None
+
+    def _vectors(self):
+        if self.stacks_vectors is not None:
+            return self.stacks_vectors()
+        return self._tidy().page_vectors(self.engine)
+
+    def _stacks_index(self, db):
+        return self._safe(lambda: self._tidy().index(db, self.stop, now=self.clock()))
+
+    def _stacks_merge(self, db):
+        t = self._tidy()
+        return None if t.blocked(db) else self._safe(lambda: t.duplicates(db, self.stop, self._vectors(), now=self.clock()))
+
+    def _stacks_gist(self, db):
+        return self._safe(lambda: self._tidy().gist(db, self.stop, now=self.clock()))
+
+    def _stacks_cohere(self, db):
+        t = self._tidy()
+        return None if t.blocked(db) else self._safe(lambda: t.cohere(db, self.stop, self._vectors(), self.engine,
+                                                                         now=self.clock()))
+
+    def _stacks_concepts(self, db):
+        return self._safe(lambda: self._tidy().concepts(db, self.stop, now=self.clock()))
+
+    def _stacks_sets(self, db):
+        return self._safe(lambda: self._tidy().sets(db, self.stop, now=self.clock()))
 
     def _catch_up(self, db):
         return self._seam("catch_up")(self.stop)

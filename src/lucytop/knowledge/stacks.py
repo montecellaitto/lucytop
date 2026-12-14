@@ -628,6 +628,14 @@ def _owner_only(kind, old, new, author):
             raise Refused(f"only the owner may set, change or remove {field}: (a {author} write tried to)")
 
 
+def owners(page):
+    """True when a page counts as the owner's (fail closed): created by the owner or by no known author (a page made by
+    hand), or last updated by the owner. A voice or the librarian changes such a page only by a draft."""
+    stamp = lambda f: page.meta.get(f) if isinstance(page.meta.get(f), dict) else {}
+    made = stamp("created").get("by")
+    return made == OWNER or made not in AUTHORS or stamp("updated").get("by") == OWNER
+
+
 def _author(author):
     if author not in AUTHORS:
         raise Refused(f"author must be one of {', '.join(AUTHORS)}, not {author!r}")
@@ -768,6 +776,57 @@ def commit(root, paths, *, author, message):
             return None
         raise
     return lucy_stackgit.commit(root, paths, author=author, message=message)
+
+
+WRITES = "stacks.writes"   # store meta: autonomous and voice write stamps over the last hour (stacks.writes_per_hour)
+HOUR = 3600
+
+
+def writes_limit():
+    """Page writes per rolling hour by the voices' stack_* tools and dreaming's tidy, all together:
+    stacks.writes_per_hour, never above CAPS."""
+    return max(0, min(int(lucy_config.number("stacks.writes_per_hour", 30)), CAPS["writes_per_hour"]))
+
+
+def _stamps(db, now=None):
+    row = db.execute("SELECT value FROM meta WHERE key=?", (WRITES,)).fetchone()
+    try:
+        stamps = json.loads(row[0]) if row else []
+    except (TypeError, ValueError):
+        stamps = []
+    if not isinstance(stamps, list):
+        return []
+    return [t for t in stamps if isinstance(t, (int, float)) and (now is None or now-HOUR < t <= now+1)]
+
+
+def spend(now, db=None):
+    """Count one write against writes_limit() (rolling hour) in one write transaction (BEGIN IMMEDIATE): False, nothing
+    counted, when the hour is full."""
+    if db is None:
+        with lucy_store.connect() as own:
+            return spend(now, own)
+    with db:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        stamps = _stamps(db, now)
+        if len(stamps) >= writes_limit():
+            return False
+        db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (WRITES, json.dumps(stamps+[now])))
+        return True
+
+
+def refund(at, db=None):
+    """Give back the write counted at `at` (the write failed)."""
+    if db is None:
+        with lucy_store.connect() as own:
+            return refund(at, own)
+    with db:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        stamps = _stamps(db)
+        if at in stamps:
+            stamps.remove(at)
+            db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (WRITES, json.dumps(stamps)))
 
 
 def sets_depth():
