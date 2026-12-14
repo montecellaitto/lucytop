@@ -475,31 +475,6 @@ def test_views_ask_tmux_for_the_mouse_and_again_after_a_modal(monkeypatch):
     assert sent == []   # not a terminal (a test, a pipe): nothing written
 
 
-def test_click_on_a_title_zooms_a_click_in_a_body_selects():
-    """B7/B3: what looks clickable is: a tile's ▸ title (its top border row) zooms at once; a click in its body selects
-    it (a double click zooms); in the one-line list the title column zooms and the rest selects; off every tile
-    nothing happens."""
-    h = make()
-    home.text(h, 40, 160)
-    name, top, left, th, tw, _ = next(hit for hit in h.hits if hit[0] == "users")
-    assert h.hit(("mouse", 0, left+5, top)) == ("users", True)
-    assert h.hit(("mouse", 0, left+5, top+2)) == ("users", False)
-    assert h.hit(("mouse", 0, 3, 0)) == (None, False)            # the header line
-    h.key(("mouse", 0, left+5, top+2))
-    assert h.focus == "users" and h.zoomed is None
-    h.key(("mouse", 0, left+5, top))
-    assert h.zoomed == "users" and h.modal.panel == "access"
-    h.modal_done()
-    lines = home.text(h, 8, 60)                                    # one line per tile
-    y = next(i for i, line in enumerate(lines) if "Users & serv" in line)
-    assert lines[y].startswith("▸ ")
-    h.focus = "compute"
-    h.key(("mouse", 0, 40, y))
-    assert h.focus == "users" and h.zoomed is None
-    h.key(("mouse", 0, 2, y))
-    assert h.zoomed == "users"
-
-
 @pytest.mark.parametrize("size,guide", [((40, 160), True), ((40, 160), False), ((30, 110), True), ((14, 60), True)])
 def test_click_map_is_exactly_what_looks_clickable(size, guide):
     """B3/B14: click_map() is the truth, and it is exactly what is drawn as clickable: every ▸ title (its drawn span,
@@ -534,26 +509,31 @@ def test_click_map_is_exactly_what_looks_clickable(size, guide):
     foot = [a for row, c0, c1, a in regions if row == size[0]-1]
     if size == (40, 160):
         assert foot == ["key:Enter", "key:D", "key:M", "key:I", "key:H", "key:/", "key:?", "key:F1"]
+    # and every region does what it looks like: a title zooms its tile, a body selects it, a button presses its key
+    # (D the classic dashboard, M the Monitor, I the Inspector, F1 help, the strip's ✕ hides the strip)
+    effects = {"key:D": lambda: h.modal.label == "the classic dashboard", "key:M": lambda: h.modal is home.monitor_view,
+               "key:I": lambda: h.modal.label == "the Inspector", "key:H": lambda: h.modal.label == "the process tree",
+               "key:F1": lambda: h.help, "key:G": lambda: h.guide is False, "key:Enter": lambda: h.zoomed == h.focus}
+    for row, c0, c1, action in [r for r in regions if not r[3].startswith(("key:/", "key:?"))]:
+        h.modal, h.help, h.zoomed, h.pinned, h.guide, h.last_click = None, False, None, False, guide, (None, 0.0)
+        h.render(*size)
+        h.key(("mouse", 0, c1-1, row))
+        kind, _, arg = action.partition(":")
+        if kind == "zoom":
+            assert h.zoomed == arg and h.focus == arg, action
+        elif kind == "select":
+            assert h.focus == arg and h.zoomed is None or (row, c1-1) in [(r, x) for r, x0, x1, a in regions
+                                                                           if a.startswith("zoom:") for x in range(x0, x1)], action
+        else:
+            assert effects[action](), action
+    h.modal, h.help, h.zoomed = None, False, None
+    h.render(*size)
+    h.key(("mouse", 0, 3, 0))                                        # the header: nothing happens
+    assert h.zoomed is None and h.modal is None
 
 
-def test_footer_buttons_press_their_keys():
-    """A click on a footer button does what its key does: D the classic dashboard, M the Monitor, I the Inspector on
-    the selected tile, H the tree, F1 help."""
-    h = make()
-    home.text(h, 40, 160)
-    spot = {a[4:]: (c0, row) for row, c0, c1, a in h.click_map() if a.startswith("key:")}
-    h.key(("mouse", 0, *spot["D"]))
-    assert h.modal.label == "the classic dashboard"
-    h.modal = None
-    h.key(("mouse", 0, *spot["M"]))
-    assert h.modal is home.monitor_view
-    h.modal = None
-    h.key(("mouse", 0, *spot["I"]))
-    assert h.modal.label == "the Inspector"
-    h.modal = None
-    h.key(("mouse", 0, *spot["F1"]))
-    assert h.help
-    # B5: the first-steps strip's ✕ hides it, remembered in the data folder (on the pool); G brings it back
+def test_first_steps_strip_is_remembered():
+    """B5: the first-steps strip's ✕ hides it, remembered in the data folder (on the pool); G brings it back."""
     h = make()
     h.pending.pop("guide")[0].result(5)
     h.guide = True
