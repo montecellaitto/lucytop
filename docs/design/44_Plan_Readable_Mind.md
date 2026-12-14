@@ -42,6 +42,15 @@
 
 **Cap: 18.**
 
+**The librarian's stream** (owner: "the librian is meta cognition"):
+- T1 adds a third stream id, `librarian`, alongside lucy and luke.
+  - Only the librarian writes it; `note()` refuses any other writer.
+  - Lucy and Luke read it as fenced data.
+- T3 shows it as a third speaker, "Librarian", in dim italic from config.
+- Plan 42 T9 narrates reflect, labels, concepts and cohere into it.
+- Self-assessment signals and self-tuning are plan 46 (Beta 3).
+- The writer check folds into T1's steer test as a case, so there is no new test function.
+
 **Order:** T1 → T2 → {T3 ∥ T4 ∥ T7} → T5 → T6. Per-task review for T1 and T4.
 
 **The graph (T7) draws what plan 42 produces:**
@@ -186,3 +195,27 @@ It needs 42 T4a/T4b on main. Until then the graph shows the existing node kinds 
 A region without a handler fails the release. Each owning task (42 T10, fw2, soak, 44 T2–T7) adds its regions to click_map.
 
 **Decay (owner: "things decay allowing for neuro plasticity").** ▲▼ and fading use the existing `mind.tau_minutes` and edge half-life. Plan 44 adds no decay or scoring of its own; a bespoke one is a review failure.
+
+## Amendment: UX study B47–B55 (Dec 14; report at /private/tmp/claude-501/s/516454790736/scratchpad/ux/runs/20261214-115236/report.md, which includes the ASCII mockup)
+
+T2 and T3 implementers read the report and its mockup first. The mockup is the layout target.
+
+- **T1 (B50, B51): the human layer.**
+  - `attention()` leads with focus sentences: at most 3, plain, under "Right now Lucy is focused on". Then **Ideas (unconfirmed)** with evidence counts, **Concepts**, and a "Recently set aside" line.
+  - Raw process entities (pids, mdworker ids, process↔process co_occurs) are excluded by default, behind `include_internals`. Routine collector entities are attenuated.
+  - A focus with no statements explains itself from its first-seen record.
+- **T3 (B49, B55): selectable lines and plain words.**
+  - Every line in Attention, Thinking and Happening is selectable, and nothing is cut off in detail.
+  - The detail card shows the sources ("why she thinks it"), the links, and the keys open, confirm, wrong, ignore this kind and ask.
+  - Plain labels only: Attention, In mind, Ideas, Happening. "Working set", "held", "statements", "hops", "co_occurs", "episode" and "voice" stay off screen. The F1 glossary explains them.
+- **T4 (B47, B49, B52): talk back and steering.**
+  - A "Tell <voice> ›" input line goes through `ui/column.ask_lucy` (or the Luke equivalent): types without Enter, with the same checks. `v` selects the voice.
+  - **Confirm and wrong** on an Idea record an owner statement through the existing hypotest path: confirmed, or contradicted with `valid_to`.
+  - **Ignore this kind** adds the kind to a per-voice attenuation list (config `mind.attenuate.<voice>`, written through `lucy_settings`). It never deletes anything.
+  - All of these are owner keys in VOICE_REFUSED.
+  - The pane with focus is visible, and Tab cycles panes.
+  - `/` filters text in every pane; the voice filter moves to `v`.
+  - The internals toggle `I` stays off the footer.
+- **T6 (B53):** no CLI flags in the UI. "more…" opens the full list.
+- **To track fw3, not this plan:** B48 (the offline banner, model steps backing off and pausing while the provider is unavailable, true role states, "Lucy offline") and B54 (the Bus attributing the librarian's proposals to "You").
+- **Tests:** folded as parametrized cases. The cap goes from 18 to 20 for confirm/wrong (an owner statement) and the voice refusal of the new keys.

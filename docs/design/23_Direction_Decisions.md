@@ -647,3 +647,18 @@ This is an owner-approved exception to "experience becomes a memory only through
   - **The owner's fixed statements are hard truths:** facts that may act, like the owner's other statements. In the mind they're hard and don't decay, like pinned memories.
   - **Conflicts:** if a trusted collector fact contradicts a fixed truth, nothing changes automatically; it comes to the owner as a Decision.
   - **Seeds:** the seed book's core model is shipped as fixed.
+- (owner, Dec 14: "those parameters are self tuning by self assessment functions we included" … "in the meta prompter for the librarian to use and execute") **Self-tuning, carried out by the librarian under the meta prompter.**
+  - **Method:** the meta prompter (`config/prompts/meta_prompter.md`, owner-authored and protected from selfmod) gains a **self-tuning method** that the librarian follows: measure the self-assessment signals, choose one tunable, propose a value inside its code range and at most `selfmod.max_step` away, run the paired trial, and **apply the winner itself** as a version (`selfmod:<name>`), revertable, with the trial's evidence attached.
+  - **What this changes:** today a tunable candidate only becomes an owner draft. This makes tunables a new self-apply exception, alongside selfmod prompts and automatic memories.
+  - **Bounds:** only names in `TUNABLES` (code), within their code ranges. Safety, budgets, providers, the guard, `memory.auto.*` and `selfmod.*` stay out. `selfmod.enabled` false freezes it; revert, restore and unfreeze remain the owner's doors.
+  - **Visible:** every self-tune shows on the bus and in Control's Self-modification row, with its diff and evidence.
+  - **Inputs:** the neuroscience and psychology research (Dec 14) supplies priors (config defaults), ranges (code) and the signal each tunable follows.
+  - **Timing:** Beta 3, unless the owner places it in Beta 2.
+  - (owner, Dec 14: "the librarian can change the mind slowly and explain what it has done and why")
+    - **Slowly:** one tunable at a time, at most `selfmod.max_step` per change, and at most `selfmod.tune.per_day` changes a day. Each tunable waits `selfmod.tune.min_days` between changes, so its effect can be observed. Floors are in code.
+    - **Explained:** every change is told in plain words: what changed (old → new), why (the signal and its trend, the trial's result) and what to watch. It appears as a line in the librarian's stream, as a bus act, and as a dated entry in the librarian's journal (`journals/librarian.md` in Stacks), so the record of how the mind has changed is readable as a book.
+- (owner, Dec 14: "the librarian allows for self assessment and reflection and has its own stream ... the librarian is meta cognition") **The librarian is metacognition.**
+  - **Its role:** it is LucyTop's thinking about its own thinking. It observes Lucy's and Luke's streams, the bus and attention. It assesses (the self-assessment signals), reflects (dreaming's reflect, labels and cohere) and tunes (the self-tuning method), slowly and with explanations.
+  - **Its stream:** it has **its own stream**, a third voice in Thoughts ("Librarian"), shown distinct from Lucy and Luke. It holds its assessments and reflections in plain words: e.g. "Lucy has returned to the disk question 4 times today; the cleanup page may be missing the volume answer."
+  - **Who reads it:** the voices may read the librarian's stream (read-only), so metacognition can inform their consciousness. Only the librarian writes it.
+  - **What it does not do:** it never acts on the machine. Its acts are knowledge upkeep and self-tuning within their rules.
