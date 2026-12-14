@@ -262,8 +262,8 @@ def voice_title(key):
 BUSY_SCREEN = re.compile(r"esc to interrupt", re.I)   # Claude Code's own line while a turn is running
 # Claude Code's input line with nothing typed in it: ">" alone, inside its box or between its rules. Anything after
 # the ">" (the owner's half-typed text, a placeholder) is not positive evidence of an empty input.
-EMPTY_PROMPT = re.compile(r"^\s*[│|]?\s*>\s*[│|]?\s*$")
-PROMPT_LINE = re.compile(r"^\s*[│|]?\s*>\s?(.*?)\s*[│|]?\s*$")
+EMPTY_PROMPT = re.compile(r"^\s*[│|]?\s*[>❯]\s*[│|]?\s*$")   # both prompt marks Claude Code has used: > and ❯
+PROMPT_LINE = re.compile(r"^\s*[│|]?\s*[>❯]\s?(.*?)\s*[│|]?\s*$")
 
 
 class Busy(Exception):
@@ -303,7 +303,7 @@ def _screen(tmux, pane, wait):
         return "question"
     if any(BUSY_SCREEN.search(line) for line in tail):
         return "busy"
-    prompts = [line for line in tail if PROMPT_LINE.match(line) and ">" in line]
+    prompts = [line for line in tail if PROMPT_LINE.match(line)]
     if not prompts:
         return "unknown"
     if EMPTY_PROMPT.match(prompts[-1]):
@@ -424,6 +424,21 @@ def deliver(tmux=None):
     return "typed"
 
 
+def recover():
+    """Put handoffs left in delivering (a watcher that crashed mid-delivery) back to pending, each journaled; run when
+    a watcher starts. Returns their ids. Only one watcher runs (Lucy's server), so none of them is still in flight."""
+    with lucy_store.connect() as db:
+        _table(db)
+        with db:
+            stuck = [r[0] for r in db.execute("SELECT id FROM handoffs WHERE state='delivering' ORDER BY id")]
+            for i in stuck:
+                db.execute("UPDATE handoffs SET state='pending', note='recovered: was delivering' WHERE id=? AND "
+                           "state='delivering'", (i,))
+                lucy_journal.record_now(db, "lucy-claude", "action", f"handoff #{i} back to pending: its delivery was "
+                                        "interrupted", refs={"pane": LUCY_KEY, "event": i})
+    return stuck
+
+
 def _lucy_turn_ended(event):
     payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
     return str(payload.get("id", "")).startswith(f"lucy-claude|{LUCY_KEY}|")
@@ -442,6 +457,10 @@ def watch(stop, tmux=None, subscribe=None):
             deliver(tmux)   # one per signal: one handoff per prompt
         except Exception:
             pass
+    try:
+        recover()
+    except Exception:
+        pass
     attempt()
     for event in subscribe(["episode.ended", "pause.off", "plan.handoff"], stop=stop):
         if stop.is_set():

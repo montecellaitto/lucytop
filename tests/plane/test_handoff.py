@@ -412,3 +412,33 @@ def test_held_queue_capped(plan, monkeypatch):
         assert db.execute("SELECT COUNT(*) FROM journal WHERE text LIKE ?", (f"handoff #{ids[0]} expired%",)).fetchone()[0] == 1
         assert [e["id"] for e in handoff.pending(db)] == ids[1:]
     assert lucy_config.get("plans.max_held") == 20
+
+
+def test_watcher_start_recovers_stuck_delivering(plan):
+    i = handoff.handoff("one", "w", plan, sender="CC")
+    with store.connect() as db:
+        assert handoff._claim(db, i)                     # a watcher took it and crashed before settling
+    assert held(i) == "delivering"
+    import threading
+    stop, tmux = threading.Event(), VoiceTmux()
+    def events(patterns, stop):
+        stop.set()
+        return iter(())
+    handoff.watch(stop, tmux, subscribe=events)
+    assert held(i) == "delivered" and len(tmux.sends()) == 2   # back to pending, then delivered on start
+    with store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM journal WHERE text LIKE ?", (f"handoff #{i} back to pending%",)).fetchone()[0] == 1
+    assert handoff.recover() == []
+
+
+def test_chevron_prompt_variant(plan):
+    i = handoff.handoff("one", "w", plan, sender="CC")
+    half = VoiceTmux(screen="────\n❯ restart the\n────\n  ? for shortcuts")
+    assert handoff.deliver(half) == "busy" and half.sends() == []
+    tmux = VoiceTmux(screen="────\n❯ \n────\n  ? for shortcuts")
+    real = tmux.__call__
+    def call(*args, timeout=None):   # typed text shows after the ❯ prompt
+        out = real(*args, timeout=timeout)
+        return out.replace("❯ \n", f"❯ {tmux.input}\n", 1) if args[0] == "capture-pane" else out
+    assert handoff.deliver(call) == "typed" and held(i) == "delivered"
+    assert [a[-1] for a in tmux.sends()][-1] == "Enter"
