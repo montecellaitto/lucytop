@@ -55,6 +55,7 @@ LUKE_FLAGS = ("--strict-mcp-config", "--tools", "", "--disallowedTools", ",".joi
 # module or import, and this interpreter's real path (PYTHON, resolved once at import). dangerouslyDisableSandbox is the
 # documented ask rule for unsandboxed retries (settings-reference#sandbox-allowunsandboxedcommands, permissions#match-by-
 # input-parameter). Rules can't see indirection (a script, sh -c, a renamed or copied binary): those stay the owner's call.
+# osascript is not asked (hotfix 3, owner: "Lucy is a control plane, it must be able to interact with the computer").
 PYTHON = os.path.realpath(sys.executable)
 VOICE_SHELL_ASK = ("Bash(tmux *)", "Bash(/*/tmux *)", "Bash(/*/tmux)",
                    "Bash(lucytop *)", "Bash(/*/lucytop *)", "Bash(/*/lucytop)", "Bash(~/*/lucytop *)", "Bash(~/*/lucytop)",
@@ -62,22 +63,42 @@ VOICE_SHELL_ASK = ("Bash(tmux *)", "Bash(/*/tmux *)", "Bash(/*/tmux)",
                    "Bash(lazy *)", "Bash(/*/lazy *)", "Bash(/*/lazy)", "Bash(./lazy *)", "Bash(./lazy)",
                    "Bash(~/*/lazy *)", "Bash(~/*/lazy)",
                    "Bash(*venv/bin/python*)", "Bash(*import lucytop*)", "Bash(*-m lucytop*)", f"Bash(*{PYTHON}*)",
-                   "Bash(*osascript*)", "Bash(dangerouslyDisableSandbox:true)")
+                   "Bash(dangerouslyDisableSandbox:true)")
 # What a voice must never change unprompted: code and config that run outside the sandbox. The journal hook and the MCP
 # server run this checkout with the owner's rights, and a new file anywhere in it (a json.py beside lucytop.py) could be
 # imported, so the whole checkout is protected (its .claude, CLAUDE.md, .mcp.json and .git included), and in a linked
 # worktree the main checkout too (its .claude/settings.local.json, the shared .git). Also the venv (sys.prefix), the data
-# folder, and these home paths: Claude Code's own config, the launcher links, shell startup files, login agents, git
-# config and ssh ("/" ends a folder). Real paths, computed at launch; a home path that is a link counts both ways.
-PROTECTED_HOME = ("~/.claude/", "~/.claude.json", "~/.local/bin/",
-                  "~/.zshenv", "~/.zshrc", "~/.zprofile", "~/.zlogin", "~/.bashrc", "~/.bash_profile", "~/.profile",
-                  "~/Library/LaunchAgents/", "~/.gitconfig", "~/.config/git/", "~/.ssh/")
-# Lucy's shell sandbox (claude.lucy.sandbox strict, the default): no unsandboxed retries, no start without a working
-# sandbox, tmux's socket folder neither readable nor writable, the protected paths not writable (her cwd is the checkout,
-# which the sandbox otherwise lets her write; a denyWrite entry narrows that default and wins over any allow:
-# settings-reference#sandbox-filesystem, agent-sdk/typescript#sandboxfilesystemconfig, sandbox-environments), network only to claude.lucy.sandbox_domains. No unix-socket allow and no
-# excludedCommands, ever (tests and security.json pin it).
+# folder, and PROTECTED_HOME: the voices' own settings, hooks and MCP config (~/.claude/settings*.json, ~/.claude.json)
+# and the lazy launcher link. Lucy's memory under ~/.claude/projects stays free. Strict adds STRICT_HOME: the rest of
+# ~/.claude, the launcher folder, shell startup files, login agents, git config and ssh ("/" ends a folder; a "*" is a
+# glob, which Edit rules (permissions#read-and-edit) and macOS sandbox paths (settings-reference#where-wildcards-work-in-
+# sandbox-paths) both take). Real paths, computed at launch; a home path that is a link counts both ways.
+PROTECTED_HOME = ("~/.claude/settings*.json", "~/.claude.json", "~/.local/bin/lazy")
+STRICT_HOME = ("~/.claude/", "~/.local/bin/",
+               "~/.zshenv", "~/.zshrc", "~/.zprofile", "~/.zlogin", "~/.bashrc", "~/.bash_profile", "~/.profile",
+               "~/Library/LaunchAgents/", "~/.gitconfig", "~/.config/git/", "~/.ssh/")
+# Lucy's shell sandbox, claude.lucy.sandbox (lucytop.yaml, owner only):
+#   guard (the default; any unknown value): Lucy can use the computer. No unsandboxed retries, no start without a
+#     working sandbox; writes everywhere (allowWrite / and ~) except denyWrite on the protected paths and tmux's socket
+#     folder (a denyWrite entry wins over any allow: settings-reference#sandbox-filesystem-denywrite, sandbox-
+#     environments "denyWrite takes precedence over allowWrite"); tmux's socket folder also denyRead; network open: no
+#     allowedDomains and no strictAllowlist, so each new host goes to the permission mode (sandbox-reference#hosts-
+#     outside-your-allowed-domains; the docs have no "every host" entry); every unix socket (allowAllUnixSockets: the
+#     docs' allowUnixSockets is a list of socket paths with no "all but" form); localhost ports (allowLocalBinding). Seatbelt's denyRead does not stop a
+#     connect() to a socket inside that folder: `tmux -L` fails (it can't read the folder) but `tmux -S <path>` connects,
+#     so tmux stays behind the ask rules above, not the sandbox.
+#   strict (hotfix 2): the same flags, no allowWrite, no unix-socket allow, tmux's folder denyRead and denyWrite, the
+#     guard and strict paths denyWrite, network only to claude.lucy.sandbox_domains with strictAllowlist.
+#   off: no sandbox block. No excludedCommands, ever (tests and security.json pin it).
+SANDBOX_MODES = ("guard", "strict", "off")
 SANDBOX_STRICT = {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}
+GUARD_WRITE = ("/", "~")
+
+
+def sandbox_mode():
+    """claude.lucy.sandbox as the launch reads it: strict or off when set so, else guard."""
+    mode = lucy_config.get("claude.lucy.sandbox")
+    return mode if mode in SANDBOX_MODES else "guard"
 
 
 def tmux_socket_dir():
@@ -99,12 +120,14 @@ def main_checkout(root):
     return None
 
 
-def protected_paths():
-    """[(real path, is_dir)] a voice may not change unprompted, computed at launch: the checkout first."""
+def protected_paths(mode=None):
+    """[(real path, is_dir)] a voice may not change unprompted, computed at launch: the checkout first. Guard and off
+    protect LucyTop and PROTECTED_HOME; strict adds STRICT_HOME."""
+    mode = mode or sandbox_mode()
     root = os.path.realpath(lucy_config.ROOT)
     found = [(root, True), (main_checkout(root), True), (os.path.realpath(sys.prefix), True),
              (os.path.realpath(lucy_config.data_dir()), True)]
-    for entry in PROTECTED_HOME:
+    for entry in PROTECTED_HOME + (STRICT_HOME if mode == "strict" else ()):
         path = os.path.expanduser(entry.rstrip("/"))
         found += [(path, entry.endswith("/")), (os.path.realpath(path), entry.endswith("/"))]
     out = {}
@@ -121,13 +144,20 @@ def edit_ask():
 
 
 def sandbox_settings():
-    """Lucy's --settings sandbox block, or None when the owner set claude.lucy.sandbox: off (any other value is strict).
-    Sandbox paths are plain absolute; a folder covers what is under it (settings-reference#sandbox-path-prefixes)."""
-    if lucy_config.get("claude.lucy.sandbox") == "off":
+    """Lucy's --settings sandbox block for claude.lucy.sandbox (guard, strict), or None for off. Sandbox paths are plain
+    absolute or ~/; a folder covers what is under it (settings-reference#sandbox-path-prefixes)."""
+    mode = sandbox_mode()
+    if mode == "off":
         return None
     folder = tmux_socket_dir()
+    deny = [folder, *(p for p, _ in protected_paths(mode))]
+    if mode == "guard":
+        # https://code.claude.com/docs/en/settings-reference#sandbox-network-allowallunixsockets
+        return {**SANDBOX_STRICT, "filesystem": {"allowWrite": list(GUARD_WRITE), "denyRead": [folder], "denyWrite": deny},
+                # localhost services too: https://code.claude.com/docs/en/settings-reference#sandbox-network-allowlocalbinding
+                "network": {"allowAllUnixSockets": True, "allowLocalBinding": True}}
     domains = [d for d in (lucy_config.get("claude.lucy.sandbox_domains") or ()) if isinstance(d, str) and d]
-    return {**SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": [folder, *(p for p, _ in protected_paths())]},
+    return {**SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": deny},
             # strictAllowlist: hosts off the list are refused, not left to the permission mode (bypass would connect)
             # https://code.claude.com/docs/en/settings-reference#sandbox-network-strictallowlist
             "network": {"allowedDomains": domains, "strictAllowlist": True}}

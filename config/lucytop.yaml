@@ -24,11 +24,11 @@ claude:
     # Operating book Lucy Claude reads at startup and extends with runbook_save (path from the repo folder).
     runbook: config/lucy_runbook.md
     runbook_limits: {recipe_chars: 1500, book_kb: 64}
-    # Lucy's shell is sandboxed: no network, no tmux; writes only in her folder. Set off to allow. (strict | off; owner
-    # only: no voice path sets claude.*, and in strict her shell can't write this file; with off only the Edit prompt
-    # guards it.) Read at each launch.
-    sandbox: strict
-    sandbox_domains: []               # hosts Lucy's sandboxed shell may reach (e.g. pypi.org); empty: none pre-allowed
+    # Lucy can use your computer; she can't change LucyTop itself; typing into its panes asks you first.
+    # (guard | strict | off; owner only: no voice path sets claude.*, and in guard or strict her shell can't write this
+    # file; with off only the Edit prompt guards it. Read at each launch. config/README.md says what each does.)
+    sandbox: guard
+    sandbox_domains: []               # strict only: hosts Lucy's sandboxed shell may reach (e.g. pypi.org)
   lucytop: {timeouts: {snapshot: 60, inspect: 20, tmux: 3}, tail_lines: 200, result_lines: 300, preview_bytes: 65536}
   # The card a voice pane shows instead of tmux's "Pane is dead" when Claude Code is missing, not signed in, failed or
   # was closed (lucy/panes.py launch; owner beta B22, B31). Enter retries. $name is the voice; $last the failed run's last

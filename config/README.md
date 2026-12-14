@@ -137,18 +137,30 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
   "⚠ from a plain Escape/Enter" was the open help page (Escape still inside the escape delay) whose old line
   "⚠ asks y/n first" read as a live confirmation. Home has no ⚠ of its own; a ⚠ only comes from a destructive verb and
   names what it does.
-- `claude.lucy.sandbox` (`strict` | `off`, default `strict`) and `claude.lucy.sandbox_domains` (list, default empty),
-  repo-only like all of `claude`: no voice path sets them (DENIED: never a setting; PROTECTED_KEYS: never a
-  self-modification), and in strict mode Lucy's shell can't write this file; with `off` the Edit prompt below is the only
-  guard. Lucy's shell is sandboxed: no network, no tmux; writes only outside the checkout (her folder is the checkout, which she can't write). Set
-  off to allow. Strict puts Claude Code's `sandbox` block in Lucy's per-launch `--settings` (`lucy/panes.py`
-  `sandbox_settings`: enabled, failIfUnavailable, no unsandboxed retries, tmux's socket folder denied, `denyWrite` on
-  the protected paths, `network.allowedDomains` = `sandbox_domains` with `strictAllowlist`, so other hosts are refused in
-  every mode). In both modes both voices' `permissions.ask` names those paths as `Edit(//…)` rules (`protected_paths`:
-  the whole checkout (and a linked worktree's main checkout), the venv, the data folder, `~/.claude`, `~/.claude.json`,
-  `~/.local/bin`, shell startup files, `~/Library/LaunchAgents`, git config and `~/.ssh`), because the journal hook and
-  the MCP server run that code unsandboxed (the hook and `ensure()`'s re-exec run with `-P`, so a stray file at the
-  checkout's top can't shadow the stdlib).
+- `claude.lucy.sandbox` (`guard` | `strict` | `off`, default `guard`; any other value counts as `guard`) and
+  `claude.lucy.sandbox_domains` (list, default empty, used by `strict` only), repo-only like all of `claude`: no voice
+  path sets them (DENIED: never a setting; PROTECTED_KEYS: never a self-modification), and in guard or strict Lucy's
+  shell can't write this file; with `off` the Edit prompt below is the only guard. `lucy/panes.py` `sandbox_settings`
+  puts Claude Code's `sandbox` block in Lucy's per-launch `--settings` (Luke has no shell):
+  - `guard`: Lucy can use your computer; she can't change LucyTop itself; typing into its panes asks you first. Sandbox on
+    (enabled, failIfUnavailable, no unsandboxed retries); writes allowed everywhere (`allowWrite` `/` and `~`) except
+    `denyWrite` on the protected paths below and tmux's socket folder (deny wins over allow); tmux's socket folder is
+    also `denyRead`, so `tmux -L`/default can't find it; network open (no `allowedDomains`, no `strictAllowlist`: a new
+    host goes to the permission mode, so manual mode asks and bypass connects); every unix socket allowed
+    (`allowAllUnixSockets`, since Claude Code has no "all but this folder" form) and localhost services
+    (`allowLocalBinding`: listen on ports and connect to any localhost port). A sandbox read deny doesn't stop a
+    connect to a socket path, so `tmux -S <path>` still reaches tmux: there the `Bash(tmux …)` ask rules are the guard.
+  - `strict`: the hotfix-2 sandbox. No network beyond `sandbox_domains` (`strictAllowlist`, refused in every mode), no
+    unix sockets, no tmux, writes only in the working folder and temp, and `denyWrite` on the strict paths too.
+  - `off`: no sandbox block; the ask rules still apply.
+
+  In every mode both voices' `permissions.ask` names the protected paths as `Edit(//…)` rules (`protected_paths`): the
+  whole checkout (and a linked worktree's main checkout), the venv, the data folder, `~/.claude/settings*.json`,
+  `~/.claude.json` and `~/.local/bin/lazy`, because the journal hook and the MCP server run that code unsandboxed (the
+  hook and `ensure()`'s re-exec run with `-P`, so a stray file at the checkout's top can't shadow the stdlib). Lucy's
+  memory under `~/.claude/projects` never prompts in guard or off. Strict adds the rest of `~/.claude`, `~/.local/bin`,
+  shell startup files, `~/Library/LaunchAgents`, git config and `~/.ssh`. Shell calls to tmux, lucytop, lazy or the
+  venv python, and any unsandboxed retry, always ask.
 - `claude.card.*` (repo-only, like all of `claude`): the card a voice pane (Lucy F4, Luke F9) shows instead of tmux's
   "Pane is dead": `names`, each voice's one-line `intro` (also `lazy`), and what failed with what to do: `missing`
   (claude not found), `signin` (no API key, `~/.claude.json` account or credentials file: checked without network),
