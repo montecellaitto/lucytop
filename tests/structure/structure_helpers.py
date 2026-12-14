@@ -62,6 +62,9 @@ def security():
     return {"CHECKS": {k: list(v) for k, v in term.CHECKS.items()},
             "claude_args": claude.ClaudeCLI().argv("PROMPT", None, cli="CLI"),   # the provider sandbox flags (llm gateway)
             "ALLOWED": list(panes.ALLOWED),
+            "LUKE_ALLOWED": list(panes.LUKE_ALLOWED),   # plan 36 T5: Luke (CC), owner-approved = Lucy's list
+            "luke_flags": list(panes.LUKE_FLAGS),       # plan 36 T5: Luke's sandbox flags (no native tools)
+            "luke_tools": sorted(fn.__name__ for fn in mcp.luke_tools()),
             "DENIED": list(cfg.DENIED),
             "always_ask": [n for n in tools if "mcp__lucytop__"+n not in panes.ALLOWED],
             "tools": tools,

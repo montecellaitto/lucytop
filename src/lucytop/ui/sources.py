@@ -9,8 +9,8 @@ so a section renders it as an unavailable row. Each stub's body is replaced at m
   models_gpu                                                      Track M's model servers (until then the GPU and memory
                                                                   the collector already reads, and no servers)
   mind_window, open_mind_window                                   Track K's Mind window
-  plan_steps                                                      plan 36 Task 6's handoff.steps(plan_path)
-  ask_lucy                                                        plan 36 Task 7's column.ask_lucy(text)
+Merged (no longer stubs): plan_steps (plan 36 Task 6, handoff.steps) and ask_lucy (Task 7, column.ask_lucy: `?` goes
+to Lucy, never to the CC pane, which is Luke since Task 5).
 Everything here that reads runs on a section's pool, never on the curses thread."""
 import re
 import time
@@ -25,7 +25,7 @@ from lucytop.core.keys import DESTRUCTIVE, VERBS
 
 NOT_AVAILABLE = "not available in this build"
 STUBS = ("knowledge_data", "knowledge_lines", "knowledge_view", "librarian_role", "set_librarian", "models_gpu", "mind_window", "open_mind_window",
-         "plan_steps", "ask_lucy")
+         )
 
 
 # ---- plumbing shared by the sections
@@ -207,15 +207,19 @@ def open_mind_window():
 
 
 def plan_steps(path):
-    """Stub for plan 36 Task 6 (handoff.steps(plan_path)): [{step, state}], or None while step state is not built."""
-    return None
+    """A Luke plan's steps [{step, text, state}] (plane.handoff.steps, masked), or None when it is not a readable plan."""
+    import lucytop.plane.handoff as lucy_handoff
+    try:
+        return lucy_handoff.steps(Path(path).stem)
+    except (ValueError, OSError):
+        return None
 
 
 def ask_lucy(text):
-    """Stub for plan 36 Task 7 (column.ask_lucy(text)): until the AI column merges, ? types into Lucy Claude · Control
-    after its pane checks (control.send_request; nothing is typed when they fail). Returns "typed"."""
-    import lucytop.ui.control as control
-    return control.send_request(control.tmux_call, text)
+    """`?` in Lucy Control: bring Lucy into Control's AI column and type text into her input without Enter, after her
+    pane checks (column.ask_lucy; nothing is typed when they fail). Never the CC pane: that is Luke. Returns "typed"."""
+    import lucytop.ui.column as lucy_column
+    return lucy_column.ask_lucy(text, "control")
 
 
 # ---- real sources

@@ -14,10 +14,11 @@ TODAY = ("snapshot", "inspect", "report", "layout", "brief", "summary", "changes
          "propose", "drafts", "current")
 WIDENED = ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview")
 CHAINS = ("chains", "chain_run", "chain_propose")   # plan 20 Task 12 (owner sees the security.json diff)
+PLANS = ("plan_save", "plan_handoff", "plan_status", "plan_result")   # plan 36 Task 6 (owner sees the security.json diff)
 
 
 def test_allowed_lucy_exact():
-    want = tuple("mcp__lucytop__"+n for n in TODAY+WIDENED+CHAINS)
+    want = tuple("mcp__lucytop__"+n for n in TODAY+WIDENED+CHAINS+PLANS)
     assert tools.allowed("lucy") == want
     assert lucy_panes.ALLOWED == want
 

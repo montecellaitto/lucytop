@@ -1021,10 +1021,65 @@ def chain_propose(text: str, why: str) -> str:
     return _store_bounded(work, "proposing")
 
 
+# Plans and the handoff between Luke and Lucy (plan 36 T6, plane/handoff.py). A plan is a document, not a change; a
+# handoff is information for Lucy, never the owner's approval.
+def plan_save(name: str, text: str) -> str:
+    """Save a plan (the whole Markdown text) as <data folder>/plans/<name>.md: name is 1-64 of a-z, 0-9, _ and -. Its
+    checklist lines ("- [ ] step") are its steps, numbered from 1. A plan is a document, not a change: nothing applies
+    or runs from it."""
+    import lucytop.plane.handoff as lucy_handoff
+    try:
+        p = lucy_handoff.save(name, text)
+    except (ValueError, OSError) as exc:
+        return f"Error: {exc}"
+    return f"OK: saved plan {p.stem} ({len(lucy_handoff.steps(p.stem))} steps)"
+
+
+def plan_handoff(what: str, why: str, plan: str, step: int | None = None) -> str:
+    """Hand work to Lucy: publishes plan.handoff (what, why, the plan's name, optionally a step) and queues it; Lucy's
+    watcher types it into her pane when she is idle at an empty prompt, one per prompt (held while F12 pauses).
+    It is information for Lucy, never the owner's approval: anything needing the owner still goes to Decisions."""
+    import lucytop.plane.handoff as lucy_handoff
+    try:   # the sender is this server's own pane (LUCY_PANE, set at launch): only Luke's server may hand off
+        i = lucy_handoff.handoff(what, why, plan, step, sender=os.environ.get("LUCY_PANE"))
+    except (ValueError, TypeError) as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    # One delivery path: Lucy's own watcher types it in when she is idle at an empty prompt (never from here).
+    return f"OK: handoff #{i} published; Lucy receives it when she is idle at her prompt (held while F12 pauses)"
+
+
+def plan_status(plan: str = "") -> str:
+    """Luke's plans with step counts (plan empty), or one plan's steps with their states (waiting, handed, running,
+    done, failed) from plan.handoff and plan.result; also how many handoffs wait to be delivered."""
+    import lucytop.plane.handoff as lucy_handoff
+    try:
+        done, text = _bounded(lambda: lucy_handoff.status(str(plan or "").strip()), READ_WAIT)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return text if done else "Error: store read timed out"
+
+
+def plan_result(handoff: int, step: int, state: str, text: str) -> str:
+    """Answer a handoff from Luke: publishes plan.result for its plan's step with state running, done or failed and a
+    one-line text (facts, questions, what conflicts). It reports; it approves nothing."""
+    import lucytop.plane.handoff as lucy_handoff
+    try:   # the sender is this server's own pane (LUCY_PANE): only Lucy's server reports results
+        i = lucy_handoff.result(handoff, step, state, text, sender=os.environ.get("LUCY_PANE"))
+    except (ValueError, TypeError) as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return f"OK: plan.result #{i} published"
+
+
 TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, events, read_pane, lazy_feed, focus, zoom, dashboard_key,
          dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
          current, setting, run_tests, decisions, tasks, task_run, task_cancel, providers, preview, approve, reject, pause,
-         chains, chain_run, chain_propose)
+         chains, chain_run, chain_propose, plan_save, plan_handoff, plan_status, plan_result)
 
 
 def journal_chars():
@@ -1067,11 +1122,11 @@ def _lucy_record(kind, name, detail):
         pass
 
 
-def _lucy_journaled(fn):
-    """Lucy Claude's tool fn, journaled: "<tool> <json args>" as command, or approval for a tool outside ALLOWED (it ran
-    only because the user approved it); an Error: result or an exception adds an error entry."""
+def _lucy_journaled(fn, allowed=None):
+    """Lucy Claude's tool fn, journaled: "<tool> <json args>" as command, or approval for a tool outside ALLOWED (Luke's:
+    LUKE_ALLOWED; it ran only because the user approved it); an Error: result or an exception adds an error entry."""
     import lucytop.lucy.panes as lucy_panes
-    kind = "command" if "mcp__lucytop__"+fn.__name__ in lucy_panes.ALLOWED else "approval"
+    kind = "command" if "mcp__lucytop__"+fn.__name__ in (lucy_panes.ALLOWED if allowed is None else allowed) else "approval"
 
     @functools.wraps(fn)
     def tool(**kwargs):
@@ -1164,14 +1219,24 @@ def task_tools(grant, run):
     return (*(_granted(n) for n in grant), request_tool)
 
 
-PROFILES = {"lucy": lambda: tuple(_lucy_journaled(fn) for fn in TOOLS), "native": native_tools, "task": task_tools}
+def luke_tools():
+    """Luke's profile (the CC slot, plan 36): the Lucy tools whose catalog entry role luke holds, journaled like Lucy's
+    (keyed by LUCY_PANE). Decisions go through the same lucy-prompt door, so every refusal Lucy has, Luke has."""
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.lucy.panes as lucy_panes
+    return tuple(_lucy_journaled(fn, lucy_panes.LUKE_ALLOWED) for fn in TOOLS
+                 if fn.__name__ in lucy_tools.CATALOG and "luke" in lucy_tools.CATALOG[fn.__name__].roles)
+
+
+PROFILES = {"lucy": lambda: tuple(_lucy_journaled(fn) for fn in TOOLS), "luke": luke_tools, "native": native_tools,
+            "task": task_tools}
 
 
 def build(profile="lucy", grant=(), run=None):
     if profile not in PROFILES:
         raise ValueError(f"unknown profile {profile!r}; one of {', '.join(PROFILES)}")
     from mcp.server.fastmcp import FastMCP
-    app = FastMCP({"lucy": "lucytop", "native": "lucytop-plane"}.get(profile, "lucytop-task"))
+    app = FastMCP({"lucy": "lucytop", "luke": "lucytop", "native": "lucytop-plane"}.get(profile, "lucytop-task"))
     for fn in (task_tools(grant, run) if profile == "task" else PROFILES[profile]()):
         app.tool()(fn)
     return app
@@ -1182,12 +1247,24 @@ def parse_args(argv=None):
     import argparse
     parser = argparse.ArgumentParser(description="LucyTop MCP server (stdio)")
     parser.add_argument("--profile", choices=tuple(PROFILES), default="lucy",
-                        help="lucy: Lucy Claude's tools; native: read-only brief, summary, changes; task: a task's grant")
+                        help="lucy: Lucy Claude's tools; luke: Luke's (catalog role luke); native: read-only brief, summary, changes; task: a task's grant")
     parser.add_argument("--grant", default="", help="task: comma-separated catalog read tools")
     parser.add_argument("--run", default=None, help="task: the run id")
     a = parser.parse_args(argv)
     return a.profile, tuple(n for n in (x.strip() for x in a.grant.split(",")) if n), a.run
 
 
+def start_handoff_watch():
+    """Lucy's server (LUCY_PANE C) delivers held handoffs when her turn ends or F12 resumes: a daemon thread for the
+    server's (her pane's) life. Never in another server."""
+    import lucytop.plane.handoff as lucy_handoff
+    stop = threading.Event()
+    threading.Thread(target=lucy_handoff.watch, args=(stop,), daemon=True, name="handoff-watch").start()
+    return stop
+
+
 if __name__ == "__main__":
-    build(*parse_args()).run()
+    _profile = parse_args()
+    if _profile[0] == "lucy" and os.environ.get("LUCY_PANE") == "C":
+        start_handoff_watch()
+    build(*_profile).run()

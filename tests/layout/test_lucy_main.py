@@ -579,7 +579,7 @@ ORIG_GET=app.lucy_config.get
 
 
 class ControlWindowTests(unittest.TestCase):
-    TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","claude":"Lucy Claude · Control",
+    TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","claude":"Luke · advises",
             "meta":"Command & Decisions"}
 
     def run_page(self,listing=""):
@@ -638,7 +638,7 @@ class ControlWindowTests(unittest.TestCase):
         self.assertIn("-h",split)
         self.assertEqual(split[split.index("-l")+1],"38%")
         self.assertIn(("set-option","-t","main","@lucy_ctl_claude","%21"),calls)
-        self.assertIn(("set-option","-p","-t","%21","@lucy_title","Lucy Claude · Control"),calls)
+        self.assertIn(("set-option","-p","-t","%21","@lucy_title","Luke · advises"),calls)
         # The other three keep their arrangement in the remaining width.
         prompts=next(a for a in calls if a[0]=="split-window" and a[-1]=="prompts")
         self.assertEqual(prompts[prompts.index("-t")+1],"%20")
@@ -663,16 +663,16 @@ class ControlWindowTests(unittest.TestCase):
         self.assertEqual(split[split.index("-c")+1],app.REPO)
         self.assertEqual(split[split.index("-t")+1],"%30")   # the Settings pane, found by its title
         self.assertIn(("set-option","-t","main","@lucy_ctl_claude","%20"),calls)
-        self.assertIn(("set-option","-p","-t","%20","@lucy_title","Lucy Claude · Control"),calls)
+        self.assertIn(("set-option","-p","-t","%20","@lucy_title","Luke · advises"),calls)
         for kind,pane in (("settings","%30"),("services","%31"),("prompts","%32")):
             self.assertIn(("set-option","-t","main","@lucy_ctl_"+kind,pane),calls)
         # A viewer missing still rebuilds the window, with the column.
-        calls=self.run_page("%30 0 Settings     F8\n%33 0 Lucy Claude · Control")
+        calls=self.run_page("%30 0 Settings     F8\n%33 0 Luke · advises")
         self.assertIn(("kill-window","-t","@7"),calls)
         self.assertEqual([a[0] for a in calls].count("new-window"),1)
-        self.assertTrue(any(a[0]=="set-option" and a[-2:]==("@lucy_title","Lucy Claude · Control") for a in calls))
+        self.assertTrue(any(a[0]=="set-option" and a[-2:]==("@lucy_title","Luke · advises") for a in calls))
         # A dead column is respawned in place, in the repo.
-        dead=four+"\n%33 1 Lucy Claude · Control"
+        dead=four+"\n%33 1 Luke · advises"
         with patch.object(app.lucy_config,"claude_cli",return_value="/x/claude"):
             calls=self.run_page(dead)
         self.assertFalse(any(a[0] in ("new-window","split-window","kill-window") for a in calls))
@@ -802,7 +802,7 @@ class ControlWindowTests(unittest.TestCase):
     def test_heal_adds_meta_alone(self):
         three="\n".join(f"%{30+i} 0 {t}" for i,t in enumerate(list(self.TITLES.values())[:3]))
         # Only Meta Prompter is missing (a window from before it): split it under Context & Prompts, nothing else.
-        calls=self.run_page(three+"\n%33 0 Lucy Claude · Control")
+        calls=self.run_page(three+"\n%33 0 Luke · advises")
         self.assertFalse(any(a[0] in ("new-window","kill-window","kill-pane","respawn-pane") for a in calls))
         split,=[a for a in calls if a[0]=="split-window"]
         self.assertEqual(split[-4:],tuple(app.control_command("meta")))
@@ -823,20 +823,20 @@ class ControlWindowTests(unittest.TestCase):
         self.assertEqual(meta[-4:],tuple(app.control_command("meta")))
         self.assertEqual(meta[meta.index("-t")+1],"%32")
         # A dead Meta Prompter is respawned in place.
-        calls=self.run_page(three+"\n%33 0 Lucy Claude · Control\n%34 1 Meta Prompter")
+        calls=self.run_page(three+"\n%33 0 Luke · advises\n%34 1 Meta Prompter")
         self.assertEqual([a for a in calls if a[0]=="respawn-pane"],[("respawn-pane","-t","%34",*app.control_command("meta"))])
         self.assertEqual(app.control_command("meta")[-2:],["--control-pane","meta"])
 
     def test_meta_pane_retitled_not_restarted(self):
         three="\n".join(f"%{30+i} 0 {t}" for i,t in enumerate(list(self.TITLES.values())[:3]))
         # An older window: the pane under Context & Prompts still has its old title. Found by it, kept, retitled.
-        calls=self.run_page(three+"\n%33 0 Lucy Claude · Control\n%34 0 Meta Prompter")
+        calls=self.run_page(three+"\n%33 0 Luke · advises\n%34 0 Meta Prompter")
         self.assertFalse(any(a[0] in ("new-window","split-window","kill-window","kill-pane","respawn-pane") for a in calls))
         self.assertIn(("set-option","-t","main","@lucy_ctl_meta","%34"),calls)
         self.assertIn(("set-option","-p","-t","%34","@lucy_title","Command & Decisions"),calls)
         self.assertEqual(app.control_titles()["meta"],"Command & Decisions")
         # Already retitled: nothing to retitle, still one pane.
-        calls=self.run_page(three+"\n%33 0 Lucy Claude · Control\n%34 0 Command & Decisions")
+        calls=self.run_page(three+"\n%33 0 Luke · advises\n%34 0 Command & Decisions")
         self.assertFalse(any(a[0] in ("split-window","respawn-pane") or a[-2:-1]==("@lucy_title",) for a in calls))
 
     def test_f8_opens_on_decisions_when_open(self):

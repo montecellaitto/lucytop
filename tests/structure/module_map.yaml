@@ -23,6 +23,7 @@ lucy_bus.py: src/lucytop/plane/bus.py           # new in plan 19 Task 2 (no flat
 lucy_actions.py: src/lucytop/plane/actions.py   # new in plan 20 Task 1 (no flat-layout file): the action lifecycle (everything that waits on the owner)
 lucy_pause.py: src/lucytop/plane/pause.py       # new in plan 20 Task 2 (no flat-layout file): the global pause (F12, --pause)
 lucy_tasks.py: src/lucytop/plane/tasks.py       # new in plan 20 Task 6 (no flat-layout file): the task runner (collector scope tasks) and its Supervisor
+lucy_handoff.py: src/lucytop/plane/handoff.py   # new in plan 36 Task 6 (no flat-layout file): Luke's plans, plan.handoff and plan.result
 # LLM gateway
 lucy_llm.py: src/lucytop/llm/gateway.py                 # new in plan 19 Task 3 (no flat-layout file): profiles, routes, calls, usage
 lucy_llm_claude.py: src/lucytop/llm/adapters/claude.py  # new in plan 19 Task 3: the claude adapter (its argv is the sandbox flags)
@@ -59,6 +60,7 @@ lucy_section_settings.py: src/lucytop/ui/sections/settings.py     # new in plan 
 lucy_section_plans.py: src/lucytop/ui/sections/plans.py           # new in plan 36 Task 4b: Control section 8
 lucy_home.py: src/lucytop/ui/home.py          # new in plan 36 Task 2: the Home grid (tiles, zoom, pin)
 lucy_console.py: src/lucytop/ui/console.py    # new in plan 36 Task 3: the Lucy Control console (sections 0-8)
+lucy_column.py: src/lucytop/ui/column.py      # new in plan 36 Task 7: the AI column (Lucy/Luke swapped by F4/F9)
 # Lucy Claude
 lucy_panes.py: src/lucytop/lucy/panes.py
 lucy_mcp.py: src/lucytop/lucy/mcp.py

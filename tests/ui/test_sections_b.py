@@ -31,7 +31,7 @@ def test_sections_have_names_and_digits():
 # ---- the stubbed data interface
 def test_sources_stub_names_are_stable():
     assert sources.STUBS == ("knowledge_data", "knowledge_lines", "knowledge_view", "librarian_role", "set_librarian", "models_gpu",
-                             "mind_window", "open_mind_window", "plan_steps", "ask_lucy")
+                             "mind_window", "open_mind_window")
     for name in sources.STUBS:
         assert callable(getattr(sources, name)), name
     assert list(inspect.signature(sources.models_gpu).parameters) == []
@@ -139,3 +139,15 @@ def test_plans_lists_luke_and_design_docs():
     assert "Luke's plans" in body and "Design docs and plans" in body and "tidy-store" in body
     assert s.doc(s.rows(data)[0]) == folder/"tidy-store.md"
     assert s.act("open", s.rows(data)[0]).result() == folder/"tidy-store.md"
+
+
+# ---- merged with Set V: plans' step states and ? routing to Lucy
+def test_plan_steps_and_ask_lucy_use_set_v(monkeypatch):
+    import lucytop.plane.handoff as lucy_handoff
+    import lucytop.ui.column as lucy_column
+    lucy_handoff.save("tidy", "- [ ] one\n- [x] two\n")
+    assert [s["state"] for s in sources.plan_steps(lucy_handoff.path("tidy"))] == ["waiting", "done"]
+    assert [p["steps"] for p in sources.plans() if p["kind"] == "luke"][0][0]["text"] == "one"
+    calls = []
+    monkeypatch.setattr(lucy_column, "ask_lucy", lambda text, window, tmux=None: calls.append((text, window)) or "typed")
+    assert sources.ask_lucy("about decision #3: ") == "typed" and calls == [("about decision #3: ", "control")]
