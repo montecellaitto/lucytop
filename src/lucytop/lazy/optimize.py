@@ -3,7 +3,6 @@ import fcntl
 import hashlib
 import json
 import re
-import subprocess
 import time
 from pathlib import Path
 
@@ -94,7 +93,7 @@ def validate(kind,result,ids):
 
 
 def generate(kind,folder):
-    from lucytop.lazy.terminal import claude_args, PROMPT, INTENT
+    from lucytop.lazy.terminal import PROMPT, INTENT
     with catalog.store() as db:
         setup(db)
         previous=active(db)
@@ -115,12 +114,12 @@ def generate(kind,folder):
                     flow="Classify, read session history, match recipes and machine index, plan, checks, answer or draft, human approval.",
                     active=[json.loads(row["payload"]) for row in previous[:2]])
     encoded=json.dumps(data,ensure_ascii=False)
-    cli=lucy_config.claude_cli() or str(Path.home()/".local/bin/claude")
     start=time.monotonic()
     print(f"Analyzing {len(batch)} filtered examples • {source}",flush=True)
-    response=subprocess.run(claude_args(cli,prompt),input=encoded,text=True,capture_output=True,
-                            cwd=folder,timeout=lucy_llm.profile("optimize")["timeout"],check=True)
-    result=validate(kind,json.loads(response.stdout),{x["id"] for x in batch.values()})
+    response=lucy_llm.call("optimize",prompt,encoded,cwd=folder,source="lazy")
+    if not response.ok:
+        raise ValueError(f"Optimization unavailable: {response.error or response.outcome}")
+    result=validate(kind,json.loads(response.text),{x["id"] for x in batch.values()})
     state="pending"
     if kind=="sage" and result["decision"]!="GO":
         state="report"
@@ -130,7 +129,7 @@ def generate(kind,folder):
         version=db.execute("""INSERT INTO optimization(kind,base,state,payload,fingerprints,elapsed_ms,sent,received,source)
             VALUES(?,?,?,?,?,?,?,?,?)""",(kind,previous[0]["id"] if previous else 0,state,json.dumps(result),
             json.dumps(list(batch)),(time.monotonic()-start)*1000,len(encoded.encode())+len(prompt.encode()),
-            len(response.stdout.encode()),source)).lastrowid
+            response.usage["out_bytes"],source)).lastrowid
     return display(version,state,result)
 
 

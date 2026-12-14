@@ -193,6 +193,15 @@ def settings(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def llm_fresh():
+    """The gateway's provider-availability cache never carries over from one test (and its fake CLI) to the next."""
+    import lucytop.llm.gateway as lucy_llm
+    lucy_llm.reset()
+    yield
+    lucy_llm.reset()
+
+
+@pytest.fixture(autouse=True)
 def journal_drained():
     """Journal entries queued by a test are written (or given up on) before its HOME goes."""
     yield

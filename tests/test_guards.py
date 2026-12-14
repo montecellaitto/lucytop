@@ -105,3 +105,24 @@ def test_a_tmux_collector_counts_as_live_too():
     assert conftest.owner_collector_live("x", fake(True, False))
     assert conftest.owner_collector_live("x", fake(False, True))
     assert not conftest.owner_collector_live("x", fake(False, False))
+
+
+def test_no_provider_calls_outside_gateway():
+    """Only the LLM gateway (llm/) builds a provider argv or calls a provider CLI. Lucy Claude's interactive panes
+    (lucy/panes.py), Claude Code access (plane/access.py) and the layout (cli.py) are not stateless calls; core/config.py
+    may only define claude_cli()."""
+    from pathlib import Path
+    repo = Path(__file__).resolve().parent.parent
+    package = repo/"src"/"lucytop"
+    exempt = {"lucy/panes.py", "plane/access.py", "cli.py"}
+    found = []
+    for path in sorted([*package.rglob("*.py"), repo/"lucytop.py"]):
+        rel = path.relative_to(package).as_posix() if package in path.parents else path.name
+        if rel.startswith("llm/") or rel in exempt:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if rel == "core/config.py" and line.startswith("def claude_cli("):
+                continue
+            if any(word in line for word in ("claude_cli(", '"--system-prompt"', "claude_args")):
+                found.append(f"{rel}:{number}: {line.strip()}")
+    assert not found, "LLM calls outside the gateway:\n"+"\n".join(found)

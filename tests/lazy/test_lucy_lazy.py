@@ -14,6 +14,7 @@ class LazyTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.addCleanup(self.s.close)
         self.context=patch("lucytop.lazy.terminal.context",return_value={}).start()
+        patch.object(lazy.lucy_config,"claude_cli",return_value=None).start()  # no provider unless a test gives a fake
         self.addCleanup(patch.stopall)
 
     def wait(self):
@@ -39,7 +40,8 @@ else:
     print("READY")
 """)
         cli.chmod(0o700)
-        self.s.ask("move to downloads",str(cli))
+        patch.object(lazy.lucy_config,"claude_cli",return_value=str(cli)).start()
+        self.s.ask("move to downloads")
         self.s.execute("echo early")
         self.wait()
         self.assertEqual(self.s.mode,"Review")
@@ -79,7 +81,7 @@ else:
 
     def test_local_routing(self):
         for command in ("pwd","cd ~/Downloads","ls -la | head","echo hello && pwd","FOO=1 env","./tool","/bin/ls"):
-            self.s.ask(command,cli="/never/call/claude")
+            self.s.ask(command)
             self.assertEqual((self.s.mode,self.s.last),("Review",command))
             self.assertIsNone(self.s.shell)
             self.s.cancel()
@@ -91,7 +93,7 @@ else:
         self.s.ask("alias mypwd=pwd")
         self.s.execute(self.s.last)
         self.wait()
-        self.s.ask("mypwd",cli="/never/call/claude")
+        self.s.ask("mypwd")
         self.assertEqual(self.s.mode,"Review")
         self.s.execute(self.s.last)
         self.wait()
@@ -360,7 +362,8 @@ else:
 
 class DiagnosticTests(unittest.TestCase):
     def test_log_first_then_local_check(self):
-        with tempfile.TemporaryDirectory() as temp,patch("lucytop.lazy.terminal.context",return_value={}):
+        with tempfile.TemporaryDirectory() as temp,patch("lucytop.lazy.terminal.context",return_value={}), \
+                patch.object(lazy.lucy_config,"claude_cli",return_value=str(Path(temp)/"simulator")):
             folder=Path(temp)
             lazy.event(folder,"Local","private-local-argument")
             lazy.event(folder,"Exit","1  0s")
@@ -393,7 +396,7 @@ else:
 """)
             cli.chmod(0o700)
             s=lazy.Session(folder)
-            s.ask("what version is this Mac running?",str(cli),force=True)
+            s.ask("what version is this Mac running?",force=True)
             for _ in range(250):
                 if s.mode!="Thinking":
                     break
@@ -477,3 +480,166 @@ class SecretFilterTests(unittest.TestCase):
         for text in ("a"*9000,"a."*4500,"a:"*4500,"x=-"*3000):
             lazy.clean(text)
         self.assertLess(time.perf_counter()-start,0.1)
+
+
+# Every Lazy model call goes through the gateway (lucy_llm): answers with Call.poll(), classify with call().
+import json
+import os
+import subprocess
+
+import pytest
+
+import lucytop.llm.gateway as lucy_llm
+
+
+def _result(text="", outcome="ok", error=""):
+    return lucy_llm.Result(text, {"in_bytes": 1, "out_bytes": len(text.encode()), "truncated": False}, "claude", None, 5, outcome, error)
+
+
+class FakeCall:
+    def __init__(self, result):
+        self.result, self.cancelled = result, False
+
+    def poll(self):
+        return self.result
+
+    def wait(self, timeout):
+        return self.result
+
+    def cancel(self):
+        self.cancelled = True
+
+
+def _answer(s, limit=300):
+    for _ in range(limit):
+        if s.mode != "Thinking":
+            return
+        s.review()
+        time.sleep(.01)
+    raise AssertionError("Lazy did not finish")
+
+
+@pytest.fixture
+def session(tmp_path, monkeypatch, no_cli):
+    monkeypatch.setattr(lazy, "context", lambda: {})
+    s = lazy.Session(tmp_path)
+    yield s
+    s.close()
+
+
+def test_lazy_answer_via_gateway(session, monkeypatch, tmp_path):
+    seen = []
+
+    def start(*a, **k):
+        seen.append((a, k))
+        return FakeCall(_result("PLAN Read the OS version\nASK Which Mac?"))
+    monkeypatch.setattr(lucy_llm, "start", start)
+    monkeypatch.delenv("LAZY_MODEL", raising=False)
+    session.ask("what version is this Mac running?", force=True)
+    _answer(session)
+    assert session.last == "ASK Which Mac?" and session.mode == "Ask"
+    (name, prompt, payload), k = seen[0]
+    assert (name, prompt) == ("lazy_answer", lazy.PROMPT)
+    assert json.loads(payload)["request"] == "what version is this Mac running?"
+    assert k == {"model": None, "cwd": tmp_path, "source": "lazy", "task": session.trace.rid, "timeout": lazy.TOTAL_LIMIT}
+    assert [s[0] for s in session.trace.steps].count("claude") == 1
+
+
+def test_lazy_unavailable_message(session, no_cli):
+    session.ask("what version is this Mac running?", force=True)
+    _answer(session)
+    assert session.mode == "Ask" and session.last == ""
+    line = [e for e in session.events if "  Claude  " in e][-1]
+    assert "Claude  claude" in line and "claude CLI not found" in line
+
+
+def test_lazy_env_model_override(session, monkeypatch):
+    seen = []
+    monkeypatch.setattr(lucy_llm, "start", lambda *a, **k: seen.append(k) or FakeCall(_result("PLAN x\nASK y?")))
+    monkeypatch.setenv("LAZY_MODEL", "opus")
+    session.ask("explain the load", force=True)
+    _answer(session)
+    assert seen[0]["model"] == "opus"
+
+
+def test_lazy_failed_call_logs_the_error(session, monkeypatch):
+    monkeypatch.setattr(lucy_llm, "start", lambda *a, **k: FakeCall(_result(outcome="failed", error="Not logged in")))
+    session.ask("explain the load", force=True)
+    _answer(session)
+    assert session.last == "" and session.mode == "Ask"
+    assert "Claude  Not logged in" in session.events[-1]
+
+
+def test_lazy_retry_cancels_the_slow_call_and_asks_again(session, monkeypatch):
+    calls = []
+
+    def start(*a, **k):
+        calls.append(FakeCall(None if not calls else _result("PLAN x\nASK again?")))
+        return calls[-1]
+    monkeypatch.setattr(lucy_llm, "start", start)
+    monkeypatch.setattr(lazy, "CALL_LIMIT", 0)
+    session.ask("explain the load", force=True)
+    _answer(session)
+    assert len(calls) == 2 and calls[0].cancelled and session.last == "ASK again?"
+    assert any("Retry" in e for e in session.events)
+
+
+def test_lazy_cancel_stops_the_provider_process(tmp_path, monkeypatch, slow_cli):
+    monkeypatch.setattr(lazy, "context", lambda: {})
+    session = lazy.Session(tmp_path)
+    session.ask("explain the load", force=True)
+    for _ in range(300):
+        if slow_cli.pids.exists() and slow_cli.pids.read_text().strip():
+            break
+        time.sleep(.01)
+    pids = [int(p) for p in slow_cli.pids.read_text().split()]
+    began = time.monotonic()
+    session.cancel()
+    assert time.monotonic()-began < 1 and session.mode == "Ask" and session.child is None
+    for _ in range(200):
+        alive = []
+        for pid in pids:
+            try:
+                os.kill(pid, 0)
+                alive.append(pid)
+            except ProcessLookupError:
+                pass
+        if not alive:
+            break
+        time.sleep(.01)
+    assert not alive
+    assert "Cancelled  Thinking" in session.events[-1]
+    session.close()
+
+
+@pytest.mark.parametrize("outcome,error", [("failed", subprocess.CalledProcessError), ("timeout", subprocess.TimeoutExpired),
+                                           ("unavailable", OSError), ("refused", OSError), ("cancelled", OSError)])
+def test_classify_errors_map(monkeypatch, tmp_path, outcome, error, no_cli):
+    monkeypatch.setattr(lucy_llm, "call", lambda *a, **k: _result(outcome=outcome, error="why"))
+    with pytest.raises(error):
+        lazy.classify("ls foo", tmp_path, [], lazy.baseline.Trace())
+
+
+def test_classify_via_gateway(monkeypatch, tmp_path, no_cli):
+    seen = []
+    monkeypatch.setattr(lucy_llm, "call", lambda *a, **k: seen.append((a, k)) or _result("YES\n"))
+    monkeypatch.setenv("LAZY_CLASSIFY_MODEL", "sonnet")
+    assert lazy.classify("ls foo", tmp_path, [{"request": "a"}], lazy.baseline.Trace()) == "YES"
+    (name, prompt, payload), k = seen[0]
+    assert (name, prompt, json.loads(payload)) == ("lazy_classify", lazy.INTENT, {"line": "ls foo", "previous_turn": {"request": "a"}})
+    assert k == {"model": "sonnet", "cwd": tmp_path, "source": "lazy"}
+    monkeypatch.setattr(lucy_llm, "call", lambda *a, **k: _result("maybe"))
+    with pytest.raises(ValueError):
+        lazy.classify("ls foo", tmp_path, [], lazy.baseline.Trace())
+
+
+def test_classify_payload_fits_its_cap():
+    """The largest previous turn the helper keeps (request 1500 and reply 6000 characters, a PATH_MAX cwd, one 350-char
+    finding per `limits.rounds` round), in astral characters (12 bytes each once classify's json.dumps escapes them),
+    plus a 4096-character typed line, stays under lazy_classify's max_in_bytes."""
+    wide = "\U0001F600"
+    turn = {"request": wide*1500, "kind": "answer", "reply": wide*6000, "cwd": wide*256, "time": time.time(),
+            "findings": [wide*350]*int(lazy.lucy_config.get("limits.rounds"))}
+    encoded = json.dumps({"line": wide*4096, "previous_turn": turn})
+    n = len(encoded.encode())+len(lazy.INTENT.encode())
+    assert n <= lucy_llm.profile("lazy_classify")["max_in_bytes"], n

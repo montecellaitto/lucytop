@@ -794,7 +794,6 @@
   "Session",
   "TOTAL_LIMIT",
   "classify",
-  "claude_args",
   "context",
   "event",
   "helper",

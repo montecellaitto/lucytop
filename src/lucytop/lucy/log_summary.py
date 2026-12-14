@@ -4,13 +4,12 @@ from dataclasses import dataclass, field as datafield
 import json
 from pathlib import Path
 import sqlite3
-import subprocess
 import tempfile
 import time
 
 import lucytop.core.config as lucy_config
+import lucytop.llm.gateway as lucy_llm
 from lucytop.lazy.catalog import sample
-from lucytop.lazy.terminal import claude_args
 
 PROMPT = lucy_config.prompt("log_summary")
 
@@ -121,7 +120,6 @@ class Summaries:
         self.overview = "Waiting for the first summary."
         self.pending = 0
         self.child = None
-        self.output = None
         self.history = deque(maxlen=240)
         self.raw = OrderedDict()  # log id -> raw line, the newest RAW_KEEP lines
         self.previous = None
@@ -168,22 +166,18 @@ class Summaries:
             return
         now = time.monotonic()
         if self.child is not None:
-            code = self.child.poll()
-            if code is None and now-self.started < 90:
+            result = self.child.poll()
+            if result is None and now-self.started < 90:
                 return
-            if code is None:
-                self.child.kill()
-                self.child.wait()
+            if result is None:
+                self.child.cancel()
             self.child = None
-            self.output.seek(0)
-            raw = self.output.read(65537)
-            self.output.close()
-            self.output = None
-            if code != 0:
-                self.retry("Claude timed out" if code is None else f"Claude exit {code}",now)
+            if result is None or not result.ok:
+                self.retry("Claude timed out" if result is None or result.outcome == "timeout"
+                           else f"Summary unavailable — {result.error or result.outcome}",now)
                 return
             try:
-                response = json.loads(raw)
+                response = json.loads(result.text)
                 entries = response["entries"]
                 if not isinstance(entries,list) or not 1<=len(entries)<=40:
                     raise ValueError("expected 1–40 entries")
@@ -260,29 +254,15 @@ class Summaries:
                 break
             records.append((rid,message))
         self.low,self.high = records[0][0],records[-1][0]
-        cli = lucy_config.claude_cli() or str(Path.home()/".local/bin/claude")
-        self.output = tempfile.TemporaryFile(dir=self.folder.name)
-        try:
-            with tempfile.TemporaryFile(dir=self.folder.name) as data:
-                data.write(json.dumps(records,ensure_ascii=False).encode())
-                data.seek(0)
-                self.child = subprocess.Popen(claude_args(cli,PROMPT),cwd=self.folder.name,
-                    stdin=data,stdout=self.output,stderr=subprocess.DEVNULL)
-        except OSError:
-            self.output.close()
-            self.output = None
-            self.retry("Claude unavailable",now)
-            return
+        self.child = lucy_llm.start("log_summary",PROMPT,json.dumps(records,ensure_ascii=False),cwd=self.folder.name,
+                                    source="dashboard")
         self.started = now
         self.status = f"Summarizing #{self.low}–{self.high}"
 
     def stop_child(self):
-        if self.child is not None and self.child.poll() is None:
-            self.child.kill()
-            self.child.wait()
-        if self.output:
-            self.output.close()
-        self.child = self.output = None
+        if self.child is not None:
+            self.child.cancel()
+        self.child = None
 
     def close(self):
         self.stop_child()

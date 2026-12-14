@@ -222,7 +222,7 @@ class Session:
         with path.open("a") as f:
             f.write(line+"\n")
 
-    def ask(self,request,cli=None,force=False):
+    def ask(self,request,force=False):
         if self.mode!="Ask" or not request.strip():
             return
         entries=recent_log(self.folder)
@@ -234,7 +234,6 @@ class Session:
             self.mode,self.last=proposal(request.removeprefix(":"))
             self.log("Local draft",self.last)
             return
-        cli=cli or lucy_config.claude_cli() or str(Path.home()/".local/bin/claude")
         self.target=context()
         if self.target and time.time()-self.target.get("time",0)>lucy_config.get("lazy.context.selection_minutes")*60:
             self.log("Context","Dashboard selection is too old. Continuing without it.")
@@ -266,7 +265,6 @@ class Session:
                 self.trace.end("failed")
                 self.log("Context","Reference unavailable")
         self.facts=facts
-        self.cli=cli
         try:
             columns=os.get_terminal_size(2).columns
         except OSError:
@@ -283,20 +281,17 @@ class Session:
         if self.busy:
             self.busy.label=("Reviewing results" if self.rounds else
                              "Preparing response" if self.facts["scratchpad"] else "Planning next steps")
-        cli=self.cli
         facts=self.facts
         self.payload=json.dumps(facts,ensure_ascii=False).encode()+b"\n"
         self.trace.begin("claude",len(self.payload)+len(PROMPT.encode()))
         self.call_started=time.monotonic()
-        self.child=sp.Popen(claude_args(cli,PROMPT,os.getenv("LAZY_MODEL") or lucy_llm.profile("lazy_answer")["model"]),
-            cwd=self.folder,stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.PIPE,start_new_session=True)
+        self.child=lucy_llm.start("lazy_answer",PROMPT,self.payload,model=os.getenv("LAZY_MODEL") or None,cwd=self.folder,
+                                  source="lazy",task=self.trace.rid,timeout=TOTAL_LIMIT)
         self.mode="Thinking"
 
     def review(self):
-        try:
-            payload,self.payload=self.payload,None
-            out,err=self.child.communicate(input=payload,timeout=.01)
-        except sp.TimeoutExpired:
+        result=self.child.wait(.01)
+        if result is None:
             now=time.monotonic()
             if now-self.started>TOTAL_LIMIT:
                 self.trace.outcome="timeout"
@@ -310,14 +305,13 @@ class Session:
                 self.log("Retry",f"No reply after {CALL_LIMIT} seconds. Asking Claude again.")
                 self.generate()
             return None
-        code=self.child.returncode
-        self.trace.end("failed" if code else "ok",len(out))
+        self.trace.end("ok" if result.ok else "timeout" if result.outcome=="timeout" else "failed",result.usage["out_bytes"])
         self.child=None
         self.mode="Ask"
-        if code:
-            self.log("Claude", (err or out).decode(errors="replace")[:400] or f"Exit {code}")
+        if not result.ok:
+            self.log("Claude",(result.error or result.outcome)[:400])
             return ""
-        response=out.decode(errors="replace").strip()
+        response=result.text.strip()
         pad=self.facts["scratchpad"]
         stage="FINDING" if pad else "PLAN"
         update,_,action=response.partition("\n")
@@ -489,7 +483,10 @@ class Session:
                     self.log("Limit","Saved excerpt capped at 512 KiB. Live tail continues.")
 
     def cancel(self,quiet=False):
-        obj=self.child if self.mode=="Thinking" else self.shell if self.mode=="Running" else None
+        if self.mode=="Thinking" and self.child:
+            self.child.cancel()
+            self.child.wait(lucy_llm.KILL_AFTER+.1)
+        obj=self.shell if self.mode=="Running" else None
         if obj and obj.poll() is None:
             try:
                 os.killpg(obj.pid,signal.SIGTERM)
@@ -533,24 +530,23 @@ def event(folder,kind,text):
 INTENT=lucy_config.prompt("lazy_intent")
 
 
-def claude_args(cli,prompt,model=None):
-    args=[cli,"-p","--tools","","--strict-mcp-config","--disable-slash-commands",
-          "--no-session-persistence","--setting-sources","","--system-prompt",prompt]
-    return args+["--model",model] if model else args
-
 def classify(line,folder,turns,trace):
-    cli=lucy_config.claude_cli() or str(Path.home()/".local/bin/claude")
     payload={"line":line}
     if turns:
         payload["previous_turn"]=turns[-1]
     encoded=json.dumps(payload)
     trace.begin("classify",len(encoded.encode())+len(INTENT.encode()))
-    result=sp.run(claude_args(cli,INTENT,os.getenv("LAZY_CLASSIFY_MODEL") or lucy_llm.profile("lazy_classify")["model"]),cwd=folder,input=encoded,
-                  text=True,capture_output=True,timeout=lucy_llm.profile("lazy_classify")["timeout"],check=True)
-    verdict=result.stdout.strip()
+    result=lucy_llm.call("lazy_classify",INTENT,encoded,model=os.getenv("LAZY_CLASSIFY_MODEL") or None,cwd=folder,source="lazy")
+    if result.outcome=="failed":
+        raise sp.CalledProcessError(1,"lazy_classify",stderr=result.error)
+    if result.outcome=="timeout":
+        raise sp.TimeoutExpired("lazy_classify",lucy_llm.profile("lazy_classify")["timeout"])
+    if not result.ok:
+        raise OSError(result.error or result.outcome)
+    verdict=result.text.strip()
     if verdict not in ("YES","NO"):
         raise ValueError("Invalid classification")
-    trace.end(received=len(result.stdout.encode()))
+    trace.end(received=result.usage["out_bytes"])
     return verdict
 
 class BusyLine:
@@ -655,7 +651,8 @@ def helper(args):
             print(f"Claude exited with status {exc.returncode}. No changes applied.")
             return 1
         except (OSError,ValueError,sp.TimeoutExpired,baseline.sqlite3.Error) as exc:
-            print("Optimization unavailable",exc if not isinstance(exc,sp.TimeoutExpired) else "Claude timed out")
+            print(exc if str(exc).startswith("Optimization unavailable") else
+                  f"Optimization unavailable {exc if not isinstance(exc,sp.TimeoutExpired) else 'Claude timed out'}")
             return 1
         return 0
     if args[0]=="--catalog":

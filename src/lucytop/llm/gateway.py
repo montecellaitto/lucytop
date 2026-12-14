@@ -283,10 +283,15 @@ def start(name, prompt, payload, *, model=None, cwd=None, source, task=None, tim
 
 
 def call(name, prompt, payload, **same):
-    """start(...) and wait for the Result (at most the timeout + 1 s). Blocks: never call it on a UI thread."""
+    """start(...) and wait for the Result (at most the timeout + 1 s). Blocks: never call it on a UI thread. An
+    interrupt (Ctrl-C) while waiting cancels the call before it propagates."""
     handle = start(name, prompt, payload, **same)
     limit = float(same.get("timeout") or handle.profile["timeout"])
-    result = handle.wait(limit+1)
+    try:
+        result = handle.wait(limit+1)
+    except BaseException:
+        handle.cancel()
+        raise
     if result is None:
         handle.cancel()
         result = handle.wait(2)

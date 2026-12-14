@@ -90,7 +90,7 @@ The user's LucyTop runs on tmux socket `lucytop-main`. To drive a real layout, s
 
 - **Settings live in `config/`, not code.** This covers `config/lucytop.yaml`, `config/data/*.yaml` and `config/prompts/*.md`, all read through `lucy_config` (`get("a.b")`, `load()`, `prompt(name, **values)`, which is a `string.Template`, so a literal `$` must be written `$$`). Add any new tunable value there and list it in `config/README.md`.
 - **Security boundaries stay in code:**
-  - Lazy's `CHECKS` allowlist, the `claude_args` sandbox flags and the `SENSITIVE`/secret redaction;
+  - Lazy's `CHECKS` allowlist, the provider argv sandbox flags (`llm/adapters/claude.py` `ClaudeCLI.argv`; every stateless LLM call goes through the gateway `llm/gateway.py`, and `tests/test_guards.py` fails on a provider call anywhere else) and the `SENSITIVE`/secret redaction;
   - the MCP server command and Lucy Claude's `ALLOWED` list;
   - the confirmation guard.
 - **Discover, don't hard-code:** hardware, sensors and devices are discovered at runtime (see the `jobs/connections.py` collectors). Never hard-code device names or paths.

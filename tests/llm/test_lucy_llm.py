@@ -6,7 +6,6 @@ import pytest
 import yaml
 
 import lucytop.core.config as lucy_config
-import lucytop.lazy.terminal as lazy_terminal
 import lucytop.llm.gateway as lucy_llm
 import lucytop.lucy.settings as lucy_settings
 import lucytop.plane.journal as lucy_journal
@@ -46,8 +45,10 @@ def gone(pid, wait=3):
 def test_claude_argv_matches_legacy():
     assert lucy_llm.ClaudeCLI().argv("P", "haiku")[1:] == ["-p", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
         "--no-session-persistence", "--setting-sources", "", "--system-prompt", "P", "--model", "haiku"]
-    assert lucy_llm.ClaudeCLI().argv("P", None, cli="CLI") == lazy_terminal.claude_args("CLI", "P")
-    assert lucy_llm.ClaudeCLI().argv("P", "haiku", cli="CLI") == lazy_terminal.claude_args("CLI", "P", "haiku")
+    legacy = ["CLI", "-p", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
+              "--setting-sources", "", "--system-prompt", "P"]   # lazy_terminal.claude_args before Task 4 removed it
+    assert lucy_llm.ClaudeCLI().argv("P", None, cli="CLI") == legacy
+    assert lucy_llm.ClaudeCLI().argv("P", "haiku", cli="CLI") == legacy+["--model", "haiku"]
 
 
 def test_caps_vocabulary_and_claude_caps():
@@ -154,6 +155,26 @@ def test_cancel(slow_cli):
     assert gone(parent) and gone(child)
     lucy_journal.flush(2)
     assert col("SELECT outcome FROM llm_calls") == ["cancelled"]
+
+
+def test_call_interrupted_cancels_the_process(slow_cli, monkeypatch):
+    """Ctrl-C while call() waits (Lazy's classify, the optimizer) stops the provider, as subprocess.run did."""
+    real, seen = lucy_llm.Call.wait, []
+
+    def wait(self, timeout):
+        if not seen:
+            seen.append(self)
+            deadline = time.monotonic()+5
+            while not slow_cli.pids.exists() and time.monotonic() < deadline:
+                time.sleep(.02)
+            raise KeyboardInterrupt
+        return real(self, timeout)
+    monkeypatch.setattr(lucy_llm.Call, "wait", wait)
+    with pytest.raises(KeyboardInterrupt):
+        lucy_llm.call("lazy_classify", "p", "{}", source="lazy")
+    parent, child = map(int, slow_cli.pids.read_text().split())
+    assert gone(parent) and gone(child)
+    assert real(seen[0], 5).outcome == "cancelled"
 
 
 def test_output_capped(fake_cli, settings):
