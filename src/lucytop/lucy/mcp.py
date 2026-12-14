@@ -1021,10 +1021,74 @@ def chain_propose(text: str, why: str) -> str:
     return _store_bounded(work, "proposing")
 
 
+# Plans and the handoff between Luke and Lucy (plan 36 T6, plane/handoff.py). A plan is a document, not a change; a
+# handoff is information for Lucy, never the owner's approval.
+def plan_save(name: str, text: str) -> str:
+    """Save a plan (the whole Markdown text) as <data folder>/plans/<name>.md: name is 1-64 of a-z, 0-9, _ and -. Its
+    checklist lines ("- [ ] step") are its steps, numbered from 1. A plan is a document, not a change: nothing applies
+    or runs from it."""
+    import lucytop.plane.handoff as lucy_handoff
+    try:
+        p = lucy_handoff.save(name, text)
+    except (ValueError, OSError) as exc:
+        return f"Error: {exc}"
+    return f"OK: saved plan {p.stem} ({len(lucy_handoff.steps(p.stem))} steps)"
+
+
+def plan_handoff(what: str, why: str, plan: str, step: int | None = None) -> str:
+    """Hand work to Lucy: publishes plan.handoff (what, why, the plan's name, optionally a step) and types it into
+    Lucy's pane when it is ready (held while F12 pauses; otherwise it stays pending and goes with the next handoff).
+    It is information for Lucy, never the owner's approval: anything needing the owner still goes to Decisions."""
+    import lucytop.plane.handoff as lucy_handoff
+    try:
+        i = lucy_handoff.handoff(what, why, plan, step)
+    except (ValueError, TypeError) as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    try:
+        done = []
+        for _ in range(5):   # this one and older pending ones, oldest first
+            out = lucy_handoff.deliver()
+            if out in ("none", "paused"):
+                break
+            done.append(out)
+        note = "delivered to Lucy" if done else "held: paused (F12)" if out == "paused" else "pending"
+    except Exception as exc:
+        note = f"pending (Lucy's pane: {exc})"
+    return f"OK: handoff #{i} published; {note}"
+
+
+def plan_status(plan: str = "") -> str:
+    """Luke's plans with step counts (plan empty), or one plan's steps with their states (waiting, handed, running,
+    done, failed) from plan.handoff and plan.result; also how many handoffs wait to be delivered."""
+    import lucytop.plane.handoff as lucy_handoff
+    try:
+        done, text = _bounded(lambda: lucy_handoff.status(str(plan or "").strip()), READ_WAIT)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return text if done else "Error: store read timed out"
+
+
+def plan_result(handoff: int, step: int, state: str, text: str) -> str:
+    """Answer a handoff from Luke: publishes plan.result for its plan's step with state running, done or failed and a
+    one-line text (facts, questions, what conflicts). It reports; it approves nothing."""
+    import lucytop.plane.handoff as lucy_handoff
+    try:
+        i = lucy_handoff.result(handoff, step, state, text)
+    except (ValueError, TypeError) as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return f"OK: plan.result #{i} published"
+
+
 TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, events, read_pane, lazy_feed, focus, zoom, dashboard_key,
          dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
          current, setting, run_tests, decisions, tasks, task_run, task_cancel, providers, preview, approve, reject, pause,
-         chains, chain_run, chain_propose)
+         chains, chain_run, chain_propose, plan_save, plan_handoff, plan_status, plan_result)
 
 
 def journal_chars():

@@ -111,7 +111,11 @@
   "mcp__lucytop__preview",
   "mcp__lucytop__chains",
   "mcp__lucytop__chain_run",
-  "mcp__lucytop__chain_propose"
+  "mcp__lucytop__chain_propose",
+  "mcp__lucytop__plan_save",
+  "mcp__lucytop__plan_handoff",
+  "mcp__lucytop__plan_status",
+  "mcp__lucytop__plan_result"
  ],
  "LUKE_ALLOWED": [
   "mcp__lucytop__snapshot",
@@ -143,7 +147,11 @@
   "mcp__lucytop__preview",
   "mcp__lucytop__chains",
   "mcp__lucytop__chain_run",
-  "mcp__lucytop__chain_propose"
+  "mcp__lucytop__chain_propose",
+  "mcp__lucytop__plan_save",
+  "mcp__lucytop__plan_handoff",
+  "mcp__lucytop__plan_status",
+  "mcp__lucytop__plan_result"
  ],
  "luke_flags": [
   "--strict-mcp-config",
@@ -175,6 +183,10 @@
   "lazy_feed",
   "lazy_request",
   "pause",
+  "plan_handoff",
+  "plan_result",
+  "plan_save",
+  "plan_status",
   "preview",
   "propose",
   "providers",
@@ -247,6 +259,10 @@
   "lazy_feed",
   "lazy_request",
   "pause",
+  "plan_handoff",
+  "plan_result",
+  "plan_save",
+  "plan_status",
   "preview",
   "propose",
   "providers",
@@ -543,6 +559,34 @@
    ]
   ],
   "chain_propose": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "plan_save": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "plan_handoff": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "plan_status": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "plan_result": [
    "light",
    [
     "lucy",
