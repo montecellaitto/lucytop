@@ -35,7 +35,7 @@ def body(feed, h=20, w=120):
 def test_bus_feed_live_filter_and_mask():
     with store.connect() as db:
         store.publish(db, "settings.changed", "control", {"key": "ui.leaf.debounce_ms"})
-    feed = mw.BusFeed(tmux=lambda *a: "", pane="%9")
+    feed = mw.BusFeed(tmux=lambda *a: "Mind" if a[0] == "display-message" else "", pane="%9")   # in main:Mind
     sub = events_from(ev(100, "mind.share", {"from": "lucy", "note": f"token {SECRET}"}),
                       ev(101, "task.done", {"run": "r1"}), ev(102, "mind.working_set", {"voice": "luke"}))
     mw.run(feed, threading.Event(), sub)
@@ -62,11 +62,12 @@ def test_bus_feed_live_filter_and_mask():
     assert "HELD" not in body(feed) and body(feed).count("mind.share") == 2
     # z and c go to tmux on this pane (zoom, close it alone), off the curses thread
     calls = []
-    feed.tmux = lambda *a: calls.append(a)
+    feed.tmux = lambda *a: calls.append(a) or ("Mind" if a[0] == "display-message" else "")
     feed.key("z")
     feed.key("c")
     feed.pool.shutdown(wait=True)
-    assert calls == [("resize-pane", "-Z", "-t", "%9"), ("kill-pane", "-t", "%9")]
+    assert calls == [("resize-pane", "-Z", "-t", "%9"), ("display-message", "-p", "-t", "%9", "#{window_name}"),
+                     ("kill-pane", "-t", "%9")]
     assert keys.lookup("mind", "z") == "zoom" and keys.lookup("mind", "c") == "close" and keys.lookup("mind", "/") == "find"
 
 
@@ -251,3 +252,24 @@ def test_mind_focus_ego_graph():
                         run=lambda argv, **kw: ran.append((argv, kw)) or mock.Mock(returncode=0, stdout="┌─┐"))
     assert got == "┌─┐" and ran[0][0] == ["/bin/leaf", "--inline", "plain:80", "/x.md"] and ran[0][1]["timeout"] > 0
     assert mw.leaf_plain("/x.md", 80, which=lambda n: None) is None
+
+
+def test_close_only_in_the_mind_window_never_the_leaf():
+    """Seam 5 R-1: the bus feed in Control's leaf (or anywhere outside main:Mind, or when tmux cannot tell) never kills
+    its pane on c, and its hint does not offer c."""
+    for window in ("Control", None):
+        calls = []
+
+        def tmux(*a, window=window):
+            calls.append(a)
+            if window is None:
+                raise RuntimeError("tmux: no server")
+            return window if a[0] == "display-message" else ""
+        feed = mw.BusFeed(tmux=tmux, pane="%4")
+        mw.run(feed, threading.Event(), events_from(ev(1, "a.one", {"n": 1})))
+        assert feed.closable is False and "c close" not in body(feed)
+        feed.closable = None   # even before the check ran, c checks first
+        feed.key("c")
+        feed.pool.shutdown(wait=True)
+        assert not any(a[0] == "kill-pane" for a in calls), calls
+        assert "only in the Mind window" in body(feed)

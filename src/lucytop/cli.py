@@ -1111,7 +1111,7 @@ def console_pane(screen):
     import lucytop.ui.leafpane as lucy_leafpane
     stop=threading.Event()
     lucy_views.start(stop)
-    con=lucy_console.Console(leaf=lucy_leafpane.Leaf())
+    con=lucy_console.Console(leaf=lucy_leafpane.Leaf(heal=start_control))   # a missing leaf pane: --control repairs it
     con.open_section()
     try:
         lucy_console.view(screen,read_key,con,control_back)

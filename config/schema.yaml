@@ -109,6 +109,7 @@
 "lucytop.yaml:mind.graph_max_draw.edges": {"type": "int", "min": 5, "max": 1000, "desc": "Past this many statements the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
 "lucytop.yaml:ui.mouse.double_click_ms": {"type": "int", "min": 100, "max": 1500, "desc": "A second click on the same Home tile or Lucy Control row within this many milliseconds zooms or opens it", "apply": "live"}
 "lucytop.yaml:ui.leaf.debounce_ms": {"type": "int", "min": 0, "max": 2000, "desc": "Milliseconds of quiet after a selection before Lucy Control's leaf pane shows that row's document", "apply": "live"}
+"lucytop.yaml:ui.leaf.heal_seconds": {"type": "float", "min": 1, "max": 600, "desc": "How often Lucy Control's console checks its leaf pane exists (and re-creates a missing one in the background)", "apply": "live"}
 "lucytop.yaml:ui.control.terminal": {"type": "str", "pattern": "^([A-Za-z0-9][A-Za-z0-9 ._-]{0,63})?$", "desc": "The terminal app `w` opens a new window in (empty: the one this session runs in)", "apply": "live"}
 "lucytop.yaml:ui.layout.ai_min": {"type": "int", "min": 12, "max": 100, "desc": "Narrowest the AI column gets on a narrow window (it gives way before the grid)", "apply": "live"}
 "lucytop.yaml:ui.layout.grid_min": {"type": "int", "min": 20, "max": 200, "desc": "Columns the Home grid keeps before the AI column narrows", "apply": "live"}

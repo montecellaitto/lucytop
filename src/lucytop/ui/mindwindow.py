@@ -77,6 +77,7 @@ class Feed:
         self.offset = 0         # lines scrolled back from the newest (0: follow the bottom)
         self.help = False
         self.error = None       # why the feed could not be read, shown in place of the items
+        self.closable = None    # c (close) only in the Mind window's own panes, never in Control's leaf (seam 5 R-1)
 
     def keep(self):
         return 2000
@@ -125,7 +126,10 @@ class Feed:
         elif verb == "zoom":
             self._pane("resize-pane", "-Z")
         elif verb == "close":
-            self._pane("kill-pane")
+            if self.closable is False:
+                self.message = ("c closes only in the Mind window (F10), not here", True)
+            else:
+                self._close()
         elif verb == "hold":
             with self.lock:
                 self.held = None if self.held is not None else list(self.items)
@@ -174,6 +178,32 @@ class Feed:
                 self.bump()
         self.pool.submit(job)
 
+    def in_mind_window(self) -> bool:
+        """True when this pane is in the Mind window (tmux main:Mind); False when not, or when it cannot be read
+        (fail closed: the leaf's bus feed must never kill Control's leaf pane). One bounded tmux call: off the
+        curses thread only."""
+        try:
+            return bool(self.pane) and self.tmux("display-message", "-p", "-t", self.pane, "#{window_name}") == WINDOW
+        except Exception:
+            return False
+
+    def _close(self):
+        """c: kill this pane, after checking on the pool that it is one of the Mind window's (the window heals it)."""
+        if not self.pane:
+            self.message = ("not in a tmux pane", True)
+            return
+        def job():
+            try:
+                self.closable = self.in_mind_window()
+                if not self.closable:
+                    self.message = ("c closes only in the Mind window (F10), not here", True)
+                else:
+                    self.tmux("kill-pane", "-t", self.pane)
+            except Exception as exc:
+                self.message = (f"{type(exc).__name__}: {exc}", True)
+            self.bump()
+        self.pool.submit(job)
+
     def move(self, step):
         self.offset = max(0, self.offset+step)
 
@@ -220,7 +250,7 @@ class Feed:
         elif self.message[0]:
             foot, style = self.message[0], "red" if self.message[1] else "norm"
         else:
-            foot, style = self.hint, "dim"
+            foot, style = self.hint if self.closable is not False else self.hint.replace(" · c close", ""), "dim"
         out.append((fit(foot, w), style))
         return out[:h]
 
@@ -752,6 +782,7 @@ def run(feed, stop, subscribe=None):
     poll fallback; a failure waits bus.reconnect_seconds and resumes from the last id)."""
     import lucytop.plane.bus as lucy_bus
     subscribe = subscribe or lucy_bus.subscribe
+    feed.closable = feed.in_mind_window()   # the hint drops "c close" outside the Mind window (Control's leaf)
     try:
         after = feed.load()
     except Exception as exc:

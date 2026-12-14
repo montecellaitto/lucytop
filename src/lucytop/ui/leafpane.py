@@ -58,10 +58,14 @@ class Live:
 
 
 class Leaf:
-    """The leaf pane's follower: follow() only records the wanted document and (re)starts the debounce timer."""
-    def __init__(self, tmux=None, which=shutil.which):
-        self.tmux, self.which = tmux or _tmux, which
+    """The leaf pane's follower: follow() only records the wanted document and (re)starts the debounce timer.
+    heal: called (at most once per ui.leaf.heal_seconds) when the leaf pane is gone, e.g. a `c` in a live feed or a
+    kill: LucyTop's console passes the background `--control` repair that restore_main runs (seam 5 R-1)."""
+    def __init__(self, tmux=None, which=shutil.which, heal=None, clock=None):
+        import time
+        self.tmux, self.which, self.heal, self.clock = tmux or _tmux, which, heal, clock or time.monotonic
         self.lock, self.timer, self.wanted, self.shown = threading.Lock(), None, None, None
+        self.healed = None   # when heal last ran (clock)
 
     def follow(self, path):
         """Show path in the leaf pane after ui.leaf.debounce_ms without another follow(). Never blocks."""
@@ -128,7 +132,35 @@ class Leaf:
         return got
 
     def respawn(self, argv):
-        self.tmux("respawn-pane", "-k", "-t", self.pane(), *argv, timeout=_wait())
+        try:
+            self.tmux("respawn-pane", "-k", "-t", self.pane(), *argv, timeout=_wait())
+        except (LookupError, RuntimeError):   # no leaf pane, or a stale @lucy_ctl_leaf: repaired in the background
+            self.repair()
+            raise
+
+    def check(self) -> bool:
+        """True when the leaf pane exists; else repair() and False. Bounded tmux calls: off the curses thread only."""
+        try:
+            pane = self.pane()
+            if str(self.tmux("display-message", "-p", "-t", pane, "#{pane_id}", timeout=_wait()) or "").strip() == pane:
+                return True
+        except (LookupError, RuntimeError, OSError, subprocess.SubprocessError):
+            pass
+        self.repair()
+        return False
+
+    def repair(self):
+        """Run heal, at most once per ui.leaf.heal_seconds; never raises."""
+        if self.heal is None:
+            return
+        now = self.clock()
+        if self.healed is not None and now-self.healed < float(lucy_config.get("ui.leaf.heal_seconds")):
+            return
+        self.healed = now
+        try:
+            self.heal()
+        except Exception:
+            pass
 
 
 _default = []

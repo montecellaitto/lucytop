@@ -56,6 +56,7 @@ class Console:
         self.leaf = leaf            # the leaf pane (ui/leafpane.Leaf): follows the selected row's document; None in tests
         problems = []
         if sections is None:
+        self.leaf_due = 0.0         # when tick next checks that the leaf pane exists (ui.leaf.heal_seconds)
             import lucytop.ui.sections as lucy_sections
             sections, problems = lucy_sections.discover()
         self.sections = {s.index: s for s in sections}
@@ -156,6 +157,10 @@ class Console:
 
     def load(self, index):
         sec = self.sections[index]
+        check = getattr(self.leaf, "check", None)   # seam 5 R-1: a missing leaf pane is re-created, as restore_main would
+        if check is not None and self.clock() >= self.leaf_due:
+            self.leaf_due = self.clock()+float(lucy_config.get("ui.leaf.heal_seconds"))
+            self.submit("leaf", check, lambda got, error: None)
         if ("load", index) in self.pending:
             return False
         try:
