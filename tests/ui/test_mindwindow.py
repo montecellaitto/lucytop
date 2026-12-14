@@ -38,17 +38,17 @@ def test_bus_feed_live_filter_and_mask():
     with store.connect() as db:
         store.publish(db, "settings.changed", "control", {"key": "ui.leaf.debounce_ms"})
     feed = mw.BusFeed(tmux=lambda *a: "Mind" if a[0] == "display-message" else "", pane="%9")   # in main:Mind
-    sub = events_from(ev(100, "mind.share", {"from": "lucy", "note": f"token {SECRET}"}),
-                      ev(101, "task.done", {"run": "r1"}), ev(102, "mind.working_set", {"voice": "luke"}))
+    sub = events_from(ev(100, "mind.other", {"from": "lucy", "note": f"token {SECRET}"}),
+                      ev(101, "task.done", {"run": "r1"}), ev(102, "mind.focus", {"voice": "luke"}))
     mw.run(feed, threading.Event(), sub)
     assert sub.seen[0][0] == ["*"] and isinstance(sub.seen[0][1], int)   # from the newest id: the backlog came from the store
     assert "setting ui.leaf.debounce_ms changed" not in body(feed)       # a raw collector event: hidden
     feed.key("*")                                                         # *: every kind but the chat-hidden ones
     text = body(feed)
     assert "setting ui.leaf.debounce_ms changed" not in text              # a raw collector event: never in the chat
-    assert "mind.share" in text and "task.done" in text                   # no narrator says more: the topic and payload
+    assert "mind.other" in text and "task.done" in text                   # no narrator says more: the topic and payload
     assert SECRET not in text and "[redacted]" in text                    # payloads masked
-    assert text.index("mind.share") < text.index("task.done")             # oldest first
+    assert text.index("mind.other") < text.index("task.done")             # oldest first
     line = next(l for l in mw.text(feed, 20, 120) if "task.done" in l)
     assert '"run":"r1"' in line
     # / sets the fnmatch topic filter, typed in the pane
@@ -58,13 +58,13 @@ def test_bus_feed_live_filter_and_mask():
         feed.key(ch)
     feed.key("\n")
     text = body(feed)
-    assert "topic mind.*" in text and "mind.share" in text and "working set moved" in text and "task.done" not in text
+    assert "topic mind.*" in text and "mind.other" in text and "focus cleared" in text and "task.done" not in text
     # Space pauses the scroll: new events wait (counted) until Space again
     feed.key(" ")
-    feed.event(ev(103, "mind.share", {"from": "luke"}))
-    assert "HELD" in body(feed) and "+1 new" in body(feed) and body(feed).count("mind.share") == 1
+    feed.event(ev(103, "mind.other", {"from": "luke"}))
+    assert "HELD" in body(feed) and "+1 new" in body(feed) and body(feed).count("mind.other") == 1
     feed.key(" ")
-    assert "HELD" not in body(feed) and body(feed).count("mind.share") == 2
+    assert "HELD" not in body(feed) and body(feed).count("mind.other") == 2
     # z and c go to tmux on this pane (zoom, close it alone), off the curses thread
     calls = []
     feed.tmux = lambda *a: calls.append(a) or ("Mind" if a[0] == "display-message" else "")
@@ -126,6 +126,7 @@ def test_event_bus_row_opens_live_feed():
 def test_read_pane_mind_thoughts_bus():
     with store.connect() as db:
         store.publish(db, "mind.share", "librarian", {"from": "lucy", "to": "luke"})
+        store.publish(db, "task.finished", "task", {"name": "log_summary", "state": "done"})
     calls = []
     def tmux(*a):
         calls.append(a)
@@ -135,7 +136,7 @@ def test_read_pane_mind_thoughts_bus():
         for key, head in heads.items():
             got = lucy_mcp.read_pane(key, 20)
             assert got.lstrip().startswith(head), (key, got[:200])
-        assert "shares with luke" in lucy_mcp.read_pane("bus", 20)
+        assert "log_summary done" in lucy_mcp.read_pane("bus", 20)
         whole = lucy_mcp.read_pane("window", 30)                                      # plan 44 T2: the whole view
         names = [mw._say(mw.setting("titles")[k], name="Lucy") for k in mw.PANES]
         assert all(n in whole for n in names) and [whole.index(n) for n in names] == sorted(whole.index(n) for n in names)
@@ -407,12 +408,13 @@ def test_chat_and_raw_views(kind):
         feed = thoughts_feed(("lucy", "same thought"), ("lucy", "same thought"), ("lucy", "same thought"),
                              ("luke", "a plan"), ("luke", "another plan"))
         raw_mark, speakers = " · lucy · same thought · stream of lucy", ["Lucy", "Luke"]
+    import re
     names = set((lucy_config.get("ui.mind_chat.speakers") or {}).values())
     chat = body_lines(feed)
-    assert [t.split()[0] for t, _ in chat if not t.startswith(" ")] == speakers      # one name per run of one speaker
-    assert {t.split()[0] for t, _ in chat if not t.startswith(" ")} <= names
-    assert len(chat) == 3 and chat[0][0].endswith("× 3") and raw_mark not in "\n".join(t for t, _ in chat)
-    assert chat[0][1] == lucy_monologue.speaker(speakers[0].lower() if kind == "thoughts" else "task")[1]   # coloured per speaker
+    named = [t.split()[1] for t, _ in chat if re.match(r"\s*\d\d:\d\d \S", t)]     # HH:MM, then the name when it changes
+    assert named == speakers and set(named) <= names                                  # one name per run of one speaker
+    assert len(chat) == 3 and "× 3" in chat[0][0] and raw_mark not in "\n".join(t for t, _ in chat)
+    assert any(p.strip() == speakers[0] and st == mw.speaker_tone(speakers[0]) for p, st in chat[0][1])   # coloured per speaker
     feed.key("T")   # B32: T, since t terminates a process on Home
     raw = body_lines(feed)
     assert len(raw) == 5 and raw_mark in raw[0][0]                                      # nothing folded, as written
@@ -432,8 +434,8 @@ def test_bus_default_filter_and_errors():
         if star:
             feed.key("*")
         shown = body_lines(feed)
-        assert len(shown) == 2 and shown[-1][1] == "red", shown
-        assert shown[0][0].split()[0] == "Collector" and "2 listeners opened by postgres and node" in shown[0][0]
+        assert len(shown) == 2 and any(st == "tone:error" for _, st in shown[-1][1]), shown
+        assert shown[0][0].split()[1] == "Collector" and "2 listeners opened by postgres and node" in shown[0][0]
     raw_key = keys.key_for("mind", "raw")
     assert raw_key not in [k for k, _ in feed.hints()]                                  # raw: off the footer
     feed.key(raw_key)
@@ -676,5 +678,166 @@ def test_empty_states(pane):
             assert all(flow(t, cols, lead="  ")[0] in body for t in want)
         else:
             assert body[0] == flow(empty[pane], cols)[0]
+    finally:
+        win.close()
+
+
+# ---- plan 44 T3: THINKING (the streams as a dialogue) and HAPPENING (what was done, raw hidden) ---------------------
+
+WORDS = " ".join(f"w{i}" for i in range(60))   # a long thought: wraps, then … more (Enter)
+
+
+def pane_body(win, pane, width=80, h=40):
+    """The pane's body lines as drawn, and its row regions, with that pane focused (one pane at 80 columns)."""
+    win.legend = False
+    while win.focus != pane:
+        win.key("\t")
+    out = mw.text(win, h, width)
+    name, y, x, rows, cols = win.rects[0]
+    lines = [line[x:x+cols].rstrip() for line in out[y+1:y+rows]]
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines, [(r, a) for r, _, _, a in win.click_map() if a.startswith(f"pane:{pane}:row:")]
+
+
+@pytest.mark.parametrize("case", ["lucy", "luke", "librarian", "you", "focus_move", "fold"])
+def test_thinking_dialogue_layout_and_fold(case):
+    """Thinking: Lucy flush left, Luke ui.mind_window.luke_indent in, the librarian a third speaker in its own tone
+    (ui.palette: dim italic), your steering and focus moves as lines (the diary voice, from narratives; plumbing like a
+    pid left out), repeats folded with × n since HH:MM; a thought wraps under itself to item_lines, every line is a
+    selectable row and Enter opens it whole."""
+    import time
+    import lucytop.knowledge.attention as lucy_attention
+    from lucytop.core.text import palette_roles, repeat_note
+    t = time.time()
+    said, name = WORDS, {"luke": "Luke", "librarian": "Librarian", "you": "You"}.get(case, "Lucy")
+    if case in ("lucy", "luke"):
+        lucy_monologue.note(case, WORDS)
+    elif case == "librarian":
+        lucy_monologue.note("librarian", WORDS, writer="librarian")
+    elif case == "you":
+        said = lucy_attention.steer("lucy", "focus", "disk")["text"]
+    elif case == "focus_move":
+        with store.connect() as db:
+            store.publish(db, "mind.working_set", "lucy", {"voice": "lucy", "entered": ["disk"], "left": ["claude (pid 42)"]})
+        said = lucy_monologue._diary("working_set", None, entered="disk")
+    else:
+        said = "same thought"
+        for i in range(3):
+            lucy_monologue.note("lucy", said, now=t-300+60*i)
+    win = window()
+    try:
+        lines, rows = pane_body(win, "thinking")
+        feed = win.pane_feed("thinking")
+        indent = int(mw.setting("luke_indent")) if name == "Luke" else 0
+        hang = indent+len("HH:MM ")+int(mw.setting("name_width"))+1
+        assert lines[0][indent:indent+5].replace(":", "").isdigit() and lines[0][indent+6:].split()[0] == name
+        assert all(not l[:hang].strip() and l[hang] != " " for l in lines[1:])       # wrapped under the sentence, never split
+        assert all(mw.cells(l) <= 79 for l in lines) and "pid 42" not in "\n".join(lines)
+        pieces = feed.lines(feed.width)[0][1]
+        assert (name.ljust(int(mw.setting("name_width")))+" ", mw.speaker_tone(name)) in pieces   # each speaker's colour
+        if case == "librarian":
+            assert "italic" in palette_roles()["librarian"][3] and pieces[-1][1] == mw.speaker_tone(name)
+        if said == WORDS:
+            assert len(lines) == int(mw.setting("item_lines")) and lines[-1].endswith(lucy_config.get("ui.text.more"))
+        else:
+            assert " ".join(" ".join(l.split()) for l in lines).count(said) == 1
+        if case == "fold":
+            assert len(lines) == 1 and repeat_note(3, mw._hhmm(t-300)) in lines[0]
+        assert [r for r, _ in rows] == [rows[0][0]+i for i in range(len(lines))]          # every line selectable
+        r, action = rows[-1]
+        win.key(("mouse", 0, 3, r))
+        win.key(("mouse", 0, 3, r))                                                        # a double click: the card
+        card = " ".join(" ".join(pane_body(win, "thinking")[0]).split())
+        assert feed.detail is not None and said in card
+        win.key("\x1b")
+        assert feed.detail is None and feed.sel is not None
+    finally:
+        win.close()
+
+
+@pytest.mark.parametrize("topic, source, payload, shown", [
+    ("state.changed.cpu", "collector", {"count": 2}, None),                     # the collector's raw readings
+    ("journal.lucy-claude", "lucy-claude", {"kind": "request"}, None),
+    ("stream.lucy", "lucy", {"text": "a stream line"}, None),                   # Thinking's, never Happening's
+    ("mind.working_set", "lucy", {"voice": "lucy", "entered": ["disk"]}, None),
+    ("librarian.summary", "librarian", {"text": "2 listeners opened by postgres and node"}, ("Collector", None)),
+    ("plan.handoff", "luke", {"plan": "cleanup", "step": 1, "what": "a dry run"}, ("Luke", "act")),
+    ("action.proposed", "librarian", {"id": 1, "kind": "model", "state": "proposed", "title": "Initialize"}, ("Librarian", "waiting")),
+    ("pause.on", "control", {"by": "owner"}, ("You", None)),
+])
+def test_happening_filters_raw(topic, source, payload, shown):
+    """Happening shows the librarian's Collector lines, Lucy's and Luke's acts (▸), what waits on you (⚖) and You;
+    raw collector events, the streams and focus moves never show in it, not even with *, only in the raw view (a
+    debugging key off the footer). Every line is selectable and Enter shows it whole, then its topic and JSON."""
+    feed = bus_feed(ev(1, topic, payload, source=source))
+    for star in (False, True):
+        if star:
+            feed.key("*")
+        chat = body_lines(feed, 80)
+        if shown is None:
+            assert not chat or all(topic not in t and "a stream line" not in t for t, _ in chat), chat
+            continue
+        name, mark = shown
+        line = chat[0][0]
+        assert line.split()[1] == name and len(chat) == len(feed.owners) == feed.selectable()
+        marks = mw.setting("marks")
+        assert (marks[mark] in line.split()[2:3]) if mark else not any(m in line for m in marks.values())
+    raw = keys.key_for("mind", "raw")
+    assert raw not in [k for k, _ in feed.hints()]
+    feed.key(raw)
+    assert any(topic in t for t, _ in body_lines(feed, 80))                             # raw: debugging only
+    feed.key(raw)
+    if shown is not None:
+        feed.key("\n")
+        card = "\n".join(mw.text(feed, 40, 80))
+        assert feed.detail is not None and f"{topic} · " in card and feed.detail["said"].split()[0] in card
+
+
+def thought(i):
+    who = ("lucy", "luke", "librarian")[i % 3]
+    return {"at": 1_700_000_000+i, "who": who, "what": f"thought {i}", "where": f"stream of {who}",
+            "said": f"thought number {i} about the disk and the fan, which wraps in a narrow pane", "line": f"raw {i}"}
+
+
+@pytest.mark.parametrize("measure", ["work", pytest.param("clock", marks=[pytest.mark.slow, pytest.mark.serial])])
+def test_draw_is_bounded_with_2000_lines(measure):
+    """2,000 thoughts and 2,000 events: a frame redraws from what was worked out (no folding, flowing or narrating on
+    the draw path), a new event flows only its own line, and (clock) frames stay fast."""
+    import time
+    import lucytop.core.text as text
+    win = window()
+    try:
+        win.legend = False
+        thinking, happening = win.feeds["thinking"], win.feeds["happening"]
+        happening.all = True
+        thinking.items.extend(thought(i) for i in range(2000))
+        for i in range(2000):
+            happening.event(ev(10+i, "task.finished", {"name": f"job{i}", "state": "done"}, source="task"))
+        assert len(thinking.items) == len(happening.items) == 2000
+        start = time.perf_counter()
+        mw.text(win, 50, 200)
+        first = time.perf_counter()-start
+        if measure == "work":
+            with mock.patch.object(mw, "chat_entry", side_effect=AssertionError("per frame")), \
+                    mock.patch.object(mw, "readable", side_effect=AssertionError("per frame")), \
+                    mock.patch.object(text, "fold_repeats", side_effect=AssertionError("per frame")):
+                for _ in range(3):
+                    mw.text(win, 50, 200)
+            happening.event(ev(5000, "task.finished", {"name": "new", "state": "done"}, source="task"))
+            with mock.patch.object(mw, "chat_entry", wraps=mw.chat_entry) as made:
+                mw.text(win, 50, 200)
+            assert made.call_count <= 2   # the new line, and the new oldest one (its name now shows: the oldest left)
+        else:
+            frames = []
+            for i in range(20):
+                start = time.perf_counter()
+                mw.text(win, 50, 200)
+                frames.append(time.perf_counter()-start)
+            happening.event(ev(5000, "task.finished", {"name": "new", "state": "done"}, source="task"))
+            start = time.perf_counter()
+            mw.text(win, 50, 200)
+            change = time.perf_counter()-start
+            assert max(frames) < 0.05 and change < 0.25 and first < 2.0, (max(frames), change, first)
     finally:
         win.close()

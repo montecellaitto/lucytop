@@ -87,7 +87,13 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   and Luke think about (their working sets as short sentences, grouped Lucy / Luke / Shared), m the graph (leaf's
   drawing, measured to fit the pane, else one line per statement), i every machine fact (m/i again or Esc: back); f
   focuses the graph on a thing (a name or id: its ego graph; empty: back to the working set), / one voice (lucy|luke).
-  Thoughts and Bus open as a chat (who said it, HH:MM, a sentence; one name per run, repeats × n), T the raw view.
+  Thinking and Happening open as a chat (HH:MM, who said it, a sentence wrapped under itself, at most 2 lines then
+  "… more (Enter)"; one name per run, repeats "× n since HH:MM"), T the raw view. Plan 44 T3: Thinking is a dialogue
+  of Lucy's (flush left), Luke's (indented) and the librarian's (dim italic) streams, with your steering and focus
+  moves as lines, in the diary voice (narratives `thought.*`); Happening is the librarian's Collector lines, Lucy's and
+  Luke's acts (▸), what waits on you (⚖) and You, never raw events or the streams. Every line in Attention, Thinking
+  and Happening is selectable: ↑↓ pick, a click selects, Enter or a double click opens its card whole (where it was
+  said, how often, as written; on Happening the topic and masked JSON too), Esc returns.
   Thoughts: / voice filter. Bus: one sentence per event (narratives `bus.<topic>`), coloured by kind, repeats `× n`;
   routine collector readings hidden (`bus.default_filter`), * shows every event; / topic filter (fnmatch, e.g.
   `mind.*`; default `*`), ↑↓ select a line, Enter its raw topic and masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.

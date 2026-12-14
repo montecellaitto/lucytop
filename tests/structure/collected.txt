@@ -1829,6 +1829,8 @@ test_mindwindow::test_chat_and_raw_views[bus]
 test_mindwindow::test_chat_and_raw_views[thoughts]
 test_mindwindow::test_close_only_in_the_mind_window_never_the_leaf
 test_mindwindow::test_draw_graph_measures_before_showing
+test_mindwindow::test_draw_is_bounded_with_2000_lines[clock]
+test_mindwindow::test_draw_is_bounded_with_2000_lines[work]
 test_mindwindow::test_empty_states[attention]
 test_mindwindow::test_empty_states[happening]
 test_mindwindow::test_empty_states[thinking]
@@ -1836,6 +1838,14 @@ test_mindwindow::test_esc_leaves_the_mind_window[Control-True-want2]
 test_mindwindow::test_esc_leaves_the_mind_window[Mind-False-want1]
 test_mindwindow::test_esc_leaves_the_mind_window[Mind-True-want0]
 test_mindwindow::test_event_bus_row_opens_live_feed
+test_mindwindow::test_happening_filters_raw[action.proposed-librarian-payload6-shown6]
+test_mindwindow::test_happening_filters_raw[journal.lucy-claude-lucy-claude-payload1-None]
+test_mindwindow::test_happening_filters_raw[librarian.summary-librarian-payload4-shown4]
+test_mindwindow::test_happening_filters_raw[mind.working_set-lucy-payload3-None]
+test_mindwindow::test_happening_filters_raw[pause.on-control-payload7-shown7]
+test_mindwindow::test_happening_filters_raw[plan.handoff-luke-payload5-shown5]
+test_mindwindow::test_happening_filters_raw[state.changed.cpu-collector-payload0-None]
+test_mindwindow::test_happening_filters_raw[stream.lucy-lucy-payload2-None]
 test_mindwindow::test_header_is_always_present[140-help]
 test_mindwindow::test_header_is_always_present[200-plain]
 test_mindwindow::test_header_is_always_present[200-thinking]
@@ -1856,6 +1866,12 @@ test_mindwindow::test_pane_order_and_stacking_by_width[140-stack]
 test_mindwindow::test_pane_order_and_stacking_by_width[200-side]
 test_mindwindow::test_pane_order_and_stacking_by_width[80-one]
 test_mindwindow::test_read_pane_mind_thoughts_bus
+test_mindwindow::test_thinking_dialogue_layout_and_fold[focus_move]
+test_mindwindow::test_thinking_dialogue_layout_and_fold[fold]
+test_mindwindow::test_thinking_dialogue_layout_and_fold[librarian]
+test_mindwindow::test_thinking_dialogue_layout_and_fold[lucy]
+test_mindwindow::test_thinking_dialogue_layout_and_fold[luke]
+test_mindwindow::test_thinking_dialogue_layout_and_fold[you]
 test_model_actions::test_allowed_gains_exactly_models_load_unload
 test_model_actions::test_approved_pull_streams_progress
 test_model_actions::test_defaults_are_validated_drafts

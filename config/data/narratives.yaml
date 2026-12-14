@@ -266,10 +266,10 @@ sources:
     say: ["resumed by ${by}", "resumed"]
   bus.plan.handoff:
     prose: true
-    say: ["${source} hands off ${plan} step ${step}: ${what}", "${source} hands off a plan step"]
+    say: ["hands off ${plan} step ${step}: ${what}", "hands off a plan step"]
   bus.plan.result:
     prose: true
-    say: ["${source} reports on ${plan} step ${step}", "${source} reports on a plan step"]
+    say: ["reports on ${plan} step ${step}", "reports on a plan step"]
   bus.chain.saved:
     prose: true
     say: ["shortcut ${name} saved", "a shortcut was saved"]
@@ -428,3 +428,38 @@ sources:
   bus.mind.steer:
     prose: true
     say: ["${text}", "steered attention"]
+  # The Thinking pane's diary voice (plan 44 T3, knowledge/monologue.py _gather_items): what each kind of thought says in
+  # the chat, first person, as the speaker would write it in a diary; the raw form (--thoughts --raw, the pane's raw
+  # view) keeps the record as written. A record has the fields named per source; the first template whose ${path}s all
+  # find something wins.
+  thought.working_set:       # {entered, left}: labels of what came into the voice's attention and what left it
+    prose: true
+    say: ["I'm thinking about ${entered} now, and I've set ${left} aside.", "I'm thinking about ${entered} now.",
+          "I've set ${left} aside.", "My attention moved."]
+  thought.share:             # {things, to, reason}: the voice passed things on to the other voice
+    prose: true
+    say: ["I'm passing ${things} to ${to}: ${reason}.", "I'm passing ${things} to ${to}.", "I passed something to ${to}."]
+  thought.focus:             # {task, text}: a note on the voice's open task
+    prose: true
+    say: ["Working on ${task}: ${text}", "Working on ${task}."]
+  thought.done:              # {task, text}: the note that closed the task
+    prose: true
+    say: ["Done with ${task}: ${text}", "Done with ${task}."]
+  thought.dream_step:        # {name, result}: a step the librarian ran while dreaming
+    prose: true
+    say: ["While dreaming I ran ${name}: ${result}.", "While dreaming I ran ${name}."]
+  thought.dream_state:       # {state, why}
+    prose: true
+    say: ["Dreaming: ${state} (${why}).", "Dreaming: ${state}."]
+  thought.novel:             # {text}: something new that may become a memory
+    prose: true
+    say: ["Something new I may want to remember: ${text}", "Something new I may want to remember."]
+  thought.idea:              # {text}: a statement the voice made that is still a hypothesis
+    prose: true
+    say: ["Maybe ${text}.", "I have a new idea."]
+  thought.contradicted:      # {text}: one of the voice's ideas the evidence went against
+    prose: true
+    say: ["I was wrong: ${text}.", "One of my ideas turned out wrong."]
+  thought.retired:           # {text}
+    prose: true
+    say: ["I've let go of the idea that ${text}.", "I've let go of an idea."]

@@ -227,7 +227,8 @@ ui:
     lucy: "#ff7a59 209 red"
     luke: "#7cc4ff 117 cyan"
     lazy: "#e7c26b 179 yellow"
-    system: "#8a7d74 244 white dim"   # the librarian, the collector, tasks
+    librarian: "#8a7d74 244 white dim italic"   # the librarian's own stream (plan 44: a third speaker in the Thinking pane)
+    system: "#8a7d74 244 white dim"   # the collector, tasks
     you: "#ffffff 231 white bold"
     idea: "#d6a8ff 183 magenta"       # unconfirmed (with "?")
     confirmed: "#9bd48a 150 green"    # with "✓"
@@ -282,6 +283,30 @@ ui:
       - "Attention: what the voice holds in mind now. Thinking: what Lucy, Luke and the librarian say. Happening: the machine and the voices' acts."
       - "● a fact the machine reported · ○ a memory · ◌ an idea (unconfirmed) · ◆ a concept · ▲ rising · ▼ fading"
       - "Tab moves between panes · F1 shows this again"
+    luke_indent: 4            # plan 44 T3: the Thinking pane is a dialogue: Lucy's lines sit flush left, Luke's this many columns in
+    name_width: 9             # columns for the speaker's name in Thinking and Happening (Librarian, Collector fit)
+    item_lines: 2             # most lines a thought or an event takes in a list, then "… more (Enter)"; Enter shows it whole
+    tones: {Lucy: lucy, Luke: luke, Librarian: librarian, You: you, Collector: system, Tasks: system, Lazy: lazy, Shared: dim}   # a speaker's ui.palette role in Thinking and Happening (its name; the name and Luke's indent stay, so colour is never the only signal)
+    tone_text: [Librarian, Collector, Shared]   # speakers whose sentence takes their colour too, not only their name (the librarian's dim italic)
+    acts: [Lucy, Luke]        # Happening: whose events are acts, marked with marks.act
+    marks: {act: "▸", waiting: "⚖"}   # repo only: Happening's marks: an act of Lucy's or Luke's, something waiting on you
+    waiting: {states: [proposed], topics: [task.waiting]}   # repo only: an event waits on you (⚖) when its payload state is one of states or its topic matches one of topics
+    card_keys: [confirm, wrong, ignore, ask]   # repo only: the verbs a detail card (Enter) names, each only once the key table binds it in scope mind
+    card:                     # repo only: the detail card's words (Enter on any line; Esc returns)
+      thought: "${name} · ${time}"
+      said_in: "Said in"
+      seen: "Seen"
+      written: "As written"
+      kind: "What it is"
+      evidence: "Evidence"
+      evidence_text: "${supports} for · ${contradicts} against"
+      ref: "Refers to"
+      pending: "Applies on ${her} next turn"
+      back: "Esc returns"
+      section: "${title}: everything listed"
+      trend: {up: rising, down: fading}
+      where: {"stream of *": "${name}'s own stream", "focus: *": "${name}'s notes on ${task}", "working set": "what came into and left ${name}'s attention", mind.share: "what ${name} passed on", dream: "the librarian's dreaming", memory: "something new to remember", narration: "narration", "note statement": "a statement in ${name}'s note", "*from *": "a note from a background task", "shared (before streams)": "the old shared stream"}   # a thought's source in plain words (fnmatch, the first that matches; else as written)
+      kinds: {fact: "a fact the machine reported", thing: "a thing seen on the machine", memory: "a memory", page: "a page", hypothesis: "an idea, unconfirmed", concept: "a concept: what ties things together", episode: "something that happened", owner: "your focus for ${name}", task: "what ${name} is working on", empty: "${name} isn't working on anything", set_aside: "set aside recently"}
   leaf: {debounce_ms: 150, heal_seconds: 5, shown: "shown in the pane below ↓", less: ["-R", "-Ps↑↓ PgUp PgDn scroll?e — end of the document."]}   # the leaf pane under Lucy Control's console (ui/leafpane.py): ms of quiet after a selection before it shows that row's document; how often the console checks the pane exists and, when it is gone, re-creates it in the background (lucytop.py --control); shown: what the console says when Enter put a document there (B27); less: the options of the view-only pager when leaf is not installed (B34: a prompt with no file path or "(END)")
   logs: {source_width: 9, component_width: 18, state_width: 7}
   status_drop_narrow: [detach, zoom, W, Rail, Logs, T, help, Mind]   # status-bar button keys (cli.bottom_bar) dropped first on the narrowest bar
@@ -524,13 +549,14 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
     - {kind: memory, name: Memory, style: green, topics: [memory.*]}
     - {kind: summary, name: Collector, style: grey, topics: [librarian.summary*]}
     - {kind: stream, name: Stream, style: dim, topics: [stream.*, focus.*, mind.monologue]}   # the voices' own streams and task focus: the Thoughts pane's, never the Bus chat's (chat_hidden)
+    - {kind: thought, name: Thought, style: dim, topics: [mind.working_set, mind.share, dream.*]}   # plan 44 T3: focus moves, shares and dreaming are thoughts: the Thinking pane says them in the speaker's diary voice, never the Happening chat (chat_hidden)
     - {kind: mind, name: Mind, style: norm, topics: [mind.*, dream.*, selfmod.*]}
     - {kind: collector, name: Collector, style: grey, topics: [state.changed.*, summary.*, logs.batch, store.*, journal.*, episode.ended, knowledge.*, settings.changed]}
     - {kind: other, name: Event, style: dim, topics: ["*"]}
   error_values: [error, failed, timeout, unavailable, refused]   # an event whose payload state or outcome starts with one of these is an Error, whatever its topic
   collapse_window: 4          # the Bus pane collapses an event saying what one of its last this-many lines says into that line (× n), moved down to the newest
   default_filter: [summary, error, decision, pause, task, ai, plan, memory, mind]   # kinds the Bus pane shows until `*` shows all (routine collector readings hidden; they stay on the bus and in the mind)
-  chat_hidden: [collector, stream]   # kinds the Bus chat never shows, not even with `*` (owner: "raw is not really shown"; "the stream is the narrative voice ... doing action is Lucy and Luke on the bus"): the librarian's summary lines (kind summary) say what the collector did, the Thoughts pane shows the streams; the raw events stay for debugging only (--bus tail, the raw view's toggle)
+  chat_hidden: [collector, stream, thought]   # kinds the Bus chat never shows, not even with `*` (owner: "raw is not really shown"; "the stream is the narrative voice ... doing action is Lucy and Luke on the bus"): the librarian's summary lines (kind summary) say what the collector did, the Thoughts pane shows the streams; the raw events stay for debugging only (--bus tail, the raw view's toggle)
   summary:                    # the librarian's readable lines of collector activity for the Bus chat (knowledge/digest.py, a thread of the librarian process; phrasing: config/data/narratives.yaml digest.*; rule-based, never a model)
     enabled: true             # false: no summary lines (the collector's raw events are still on the bus)
     topics: [state.changed.*, store.evicted, logs.batch]   # collector topics coalesced (fnmatch); a topic with no digest.<topic> narrator says nothing

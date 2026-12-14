@@ -132,7 +132,7 @@ class Feed:
                 return None
         nav = keys.navigation("mind", ch)   # B8: PgUp/PgDn a page, Home/End and g/G the oldest/newest line
         if ch in (curses.KEY_UP, curses.KEY_DOWN):
-            self.move(1 if ch == curses.KEY_UP else -1)
+            self.pick(1 if ch == curses.KEY_UP else -1)
         elif nav:
             page = lucy_scroll.page(self.body_rows)
             self.move({"page_up": page, "page_down": -page, "top": 1 << 30, "bottom": -(1 << 30)}[nav])
@@ -278,6 +278,15 @@ class Feed:
     def move(self, step):
         self.offset = max(0, self.offset+step)
 
+    def pick(self, step):
+        """↑ (step 1) / ↓ (-1): a feed with selectable entries moves its selection (Picks); else it scrolls."""
+        self.move(step)
+
+    def tones(self):
+        """The palette's roles (plan 44 T8) as styles "tone:<role>" (control.draw's styles)."""
+        from lucytop.core.text import tones
+        return {"tone:"+k: v for k, v in tones().items()}
+
     body_rows = 10   # the body's height at the last draw (a page)
 
     def popout(self):
@@ -393,6 +402,224 @@ class Feed:
         self.pool.shutdown(wait=False, cancel_futures=True)
 
 
+# ---- selectable lines and the readable chat (plan 44 T3, B49/B55) ---------------------------------------------------
+# Every body line of Attention, Thinking and Happening belongs to an entry: ↑↓ pick one, a click selects it, a second
+# click or Enter opens its card in place (whole, never cut; Esc returns). Entries are worked out once per change
+# (cached on stamp() and the width) and each entry's wrapped lines are kept by its key, so a new event flows only the
+# new line: nothing on the draw path does work in proportion to the history (the Bus freeze lesson, B35).
+
+def _hhmm(at):
+    try:
+        return time.strftime("%H:%M", time.localtime(float(at)))
+    except (TypeError, ValueError, OverflowError):
+        return "--:--"
+
+
+def speaker_tone(name):
+    """The style of a speaker's name: "tone:<ui.palette role>" from ui.mind_window.tones, else norm."""
+    role = (setting("tones") or {}).get(str(name))
+    return f"tone:{role}" if role else "norm"
+
+
+def text_tone(name):
+    """The style of a speaker's sentence: their tone when ui.mind_window.tone_text names them, else norm."""
+    return speaker_tone(name) if str(name) in (setting("tone_text") or ()) else "norm"
+
+
+def chat_entry(name, at, said, width, n=1, since=None, indent=0, mark="", limit=None, style=None, show_name=True):
+    """[(text, pieces)] of one chat line of Thinking or Happening: indent, HH:MM, the speaker's name (blank when it
+    continues the same speaker), a mark (▸ an act, ⚖ waiting on you), then the sentence wrapped under itself (a hanging
+    indent; a word, pid, port or path never split), × n since HH:MM when it repeats; at most limit lines, then
+    "… more (Enter)". Colour is never the only signal: the name, the indent and the marks stay."""
+    from lucytop.core.text import cells, elide, flow, repeat_note
+    width = max(1, int(width))
+    most = int(setting("name_width"))
+    who = str(name) if show_name else ""
+    who = elide(who, most) if cells(who) > most else who
+    tone, style = speaker_tone(name), style or text_tone(name)
+    parts = [(" "*indent, "norm"), (_hhmm(at)+" ", "dim"), (who+" "*(most-cells(who))+" ", tone)]
+    if mark:
+        parts.append((mark+" ", tone))
+    lead = "".join(p for p, _ in parts)
+    note = repeat_note(n, _hhmm(since) if since is not None else None)
+    more = str(lucy_config.get("ui.text.more") or "")
+    got = flow(str(said)+(" "+note if note else ""), width, lead=lead, limit=limit)
+
+    def tail(rest):
+        for marker in (note, more):
+            if marker and rest.endswith(marker) and rest != marker:
+                return [(rest[:-len(marker)], style), (marker, "dim")]
+        return [(rest, "dim" if rest in (note, more) else style)]
+    out = []
+    for i, line in enumerate(got):
+        if i == 0 and line.startswith(lead):
+            pieces = [p for p in parts if p[0]]+tail(line[len(lead):])
+        else:
+            pad = len(line)-len(line.lstrip(" "))
+            pieces = ([(line[:pad], "norm")] if pad else [])+tail(line[pad:])
+        out.append((line, [p for p in pieces if p[0]]))
+    return out
+
+
+def card_lines(title, body, rows, width, style="head"):
+    """A detail card (Enter): its title, the text whole (wrapped, never cut), then (label, value) rows, the keys it
+    takes (ui.mind_window.card_keys bound in scope mind) and how to go back. [(text, style)]."""
+    from lucytop.core.text import flow
+    words = setting("card") or {}
+    out = [(x, style) for x in flow(title, width)]
+    out += [(x, "norm") for x in flow(body, width)] if body else []
+    out.append(("", "norm"))
+    for label, value in rows:
+        if value not in (None, ""):
+            out += [(x, "dim") for x in flow(str(value), width, lead=f"{label}: " if label else "")]
+    import lucytop.ui.console as lucy_console
+    chips = []
+    for verb in setting("card_keys") or ():
+        key = lucy_console.verb_key(verb, "mind")
+        if key is not None:
+            chips.append(f"{key} {keys.VERBS.get(verb, verb).split(' (')[0].split(' / ')[0]}")
+    tail = " · ".join(x for x in chips+[str(words.get("back") or "")] if x)
+    if tail:
+        out += [("", "norm")]+[(x, "dim") for x in flow(tail, width)]
+    return out
+
+
+class Picks:
+    """Selectable entries (mixed into a Feed). The feed gives entries(w): [(key, [(text, style or pieces)])] (key None:
+    a spacer, never selected) and card_lines(w) for self.detail; stamp(): what the entries depend on besides the
+    width. sel: the selected entry's key; detail: what the card shows (None: the list)."""
+    rows = True
+    sel = None
+    detail = None
+    from_top = False    # True: the body reads from the top (Attention); else the newest at the bottom
+    follow = False      # the selection moved: window() brings it into view once
+    owners = ()         # each listed line's entry key, at the last draw
+    width = 80          # the width of the last draw (key() works on what was drawn)
+
+    def stamp(self):
+        return (self.version, self.held is None, self.raw)
+
+    def entries(self, w):
+        return []
+
+    def card(self, w):
+        return []
+
+    def built(self, w=None):
+        """The entries for width w (the last draw's when None), worked out once per change."""
+        w = self.width if w is None else w
+        key = (self.stamp(), w)
+        cached = getattr(self, "_built", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        got = self.entries(w)
+        self._built = (key, got)
+        return got
+
+    def memo(self, key, make):
+        """An entry's lines by key (its text, count, width and look): wrapped once, kept while the width holds."""
+        store = getattr(self, "_memo", None)
+        if store is None or len(store) > 4*max(1, self.items.maxlen or 1000):
+            store = self._memo = {}
+        got = store.get(key)
+        if got is None:
+            got = store[key] = make()
+        return got
+
+    def lines(self, w):
+        self.width = w
+        if self.detail is not None:   # the card, worked out once per change too
+            self.owners = ()
+            key = (self.stamp(), w, id(self.detail) if isinstance(self.detail, dict) else self.detail)
+            cached = getattr(self, "_card", None)
+            if cached is None or cached[0] != key:
+                cached = self._card = (key, self.card(w))
+            return cached[1]
+        got = self.built(w)
+        flat = getattr(self, "_flat", None)
+        if flat is not None and flat[0] == (self._built[0], self.sel):
+            self.owners = flat[2]
+            return flat[1]
+        out, owners = [], []
+        for key, lines in got:
+            if key is not None and key == self.sel:
+                lines = [(t, [(p, st if not p.strip() else "button") for p, st in (s if isinstance(s, list) else [(t, s)])])
+                         for t, s in lines]
+            out += lines
+            owners += [key]*len(lines)
+        self._flat = ((self._built[0], self.sel), out, owners)
+        self.owners = owners
+        return out
+
+    def entry_keys(self):
+        return [k for k, _ in self.built() if k is not None]
+
+    def selected(self):
+        """The selected entry's key (T4's seam: f, p, x and ? act on it), or None."""
+        return self.sel
+
+    def pick(self, step):
+        """↑ (1) older, ↓ (-1) newer; from no selection ↑ takes the newest (↓ the first when the body reads from the
+        top); past the newest the selection ends (the list follows the newest again)."""
+        order = self.entry_keys()
+        if not order:
+            return
+        at = order.index(self.sel) if self.sel in order else (-1 if self.from_top else len(order))
+        at -= step
+        if at >= len(order) and not self.from_top:
+            self.sel = None
+        else:
+            self.sel = order[max(0, min(len(order)-1, at))]
+        self.detail, self.follow = None, True
+
+    def window(self, got, body):
+        if self.follow and self.detail is None and self.sel in self.owners:
+            first = self.owners.index(self.sel)
+            last = len(self.owners)-self.owners[::-1].index(self.sel)
+            if self.from_top or self.detail is not None:
+                self.offset = min(self.offset, first) if first < self.offset else max(self.offset, last-body)
+            else:
+                end = len(got)-self.offset
+                if first < end-body:
+                    self.offset = len(got)-(first+body)
+                elif last > end:
+                    self.offset = len(got)-last
+            self.follow = False
+        if self.from_top or self.detail is not None:   # a card reads from the top
+            self.offset = max(0, min(self.offset, max(0, len(got)-body)))
+            self.start = self.offset
+            return got[self.offset:self.offset+body]
+        return Feed.window(self, got, body)
+
+    def selectable(self):
+        return 0 if self.detail is not None else len(self.owners)
+
+    def click_row(self, at, double):
+        """A click selects the line's entry; a second click on it opens its card (Enter)."""
+        if not 0 <= at < len(self.owners) or self.owners[at] is None:
+            return
+        self.sel, self.detail = self.owners[at], None
+        if double:
+            self.open()
+
+    def open(self):
+        order = self.entry_keys()
+        if not order:
+            self.message = ("nothing to open yet", False)
+            return
+        if self.sel not in order:
+            self.sel = order[0] if self.from_top else order[-1]
+        self.detail, self.offset = self.sel, 0
+
+    def back(self):
+        if self.detail is not None:
+            self.detail, self.follow = None, True
+        elif self.sel is not None:
+            self.sel, self.offset = None, 0
+        else:
+            Feed.back(self)
+
+
 # ---- the bus feed ---------------------------------------------------------------------------------------------------
 
 def patterns_of(text):
@@ -503,18 +730,29 @@ def chat_source(e):
     return e.get("source")
 
 
-class BusFeed(Feed):
+def waiting(e):
+    """True when an event waits on you (ui.mind_window.waiting: its payload state, or its topic)."""
+    rule = setting("waiting") or {}
+    p = e.get("payload") if isinstance(e.get("payload"), dict) else {}
+    return str(p.get("state") or "") in {str(x) for x in rule.get("states") or ()} or \
+        any(fnmatch.fnmatchcase(str(e.get("topic") or ""), str(t)) for t in rule.get("topics") or ())
+
+
+class BusFeed(Picks, Feed):
+    """Happening (plan 44 T3): the librarian's Collector lines, Lucy's and Luke's acts (▸), what waits on you (⚖) and
+    You, one plain sentence each, repeats folded (× n since HH:MM); raw collector events and the streams never show in
+    the chat (bus.chat_hidden), only in the raw view (debugging, off the footer). Enter opens a line's card: the
+    sentence whole, who and when, then the raw topic and masked JSON."""
     kind = "bus"
     verbs = ("open", "all", "find", "hold", "back", "zoom", "window", "close")   # raw (t) still works, off the footer: debugging only
-    labels = {"open": "JSON", "raw": "raw", "all": "all", "find": "topic", "window": "⧉ pop out"}
-    rows = True
+    labels = {"open": "open", "raw": "raw", "all": "all", "find": "topic", "window": "⧉ pop out"}
 
     def __init__(self, tmux=None, pane=None, pattern="*"):
         super().__init__(tmux, pane)
         self.pattern = pattern or "*"
         self.all = False     # a: every kind, not only bus.default_filter's
         self.sel = None      # the selected line's (newest) event id (None: follow the newest)
-        self.detail = None   # the event whose JSON shows (Enter), or None
+        self.detail = None   # the event whose card shows (Enter), or None
 
     def keep(self):
         return int(setting("bus_keep"))
@@ -569,12 +807,15 @@ class BusFeed(Feed):
         return [e for e in self.shown() if any(fnmatch.fnmatchcase(str(e.get("topic")), p) for p in pats)
                 and (kinds is None or (e.get("kind") or kind_of(e)[0]) in kinds) and (e.get("kind") or kind_of(e)[0]) not in hidden]
 
+    def stamp(self):
+        return (self.version, self.held is None, self.all, self.raw, self.pattern, tuple(self.kinds()),
+                tuple(bus_setting("chat_hidden") or ()))
+
     def groups(self):
-        """The visible events with repeats collapsed: an event saying what one of the last bus.collapse_window lines
-        says joins it (× n), and that line moves down to the newest: [{id: the newest one's id, e: it, n}]."""
+        """The visible events with repeats folded (core/text.py fold_repeats: an event saying what an earlier one said
+        joins it at the newest, × n since the first): [{id: the newest one's id, e: it, n, since}]."""
         # worked out once per change, never per frame (owner beta B35: re-reading every kind each frame froze the pane)
-        stamp = (self.version, self.held is None, self.all, self.raw, self.pattern, tuple(self.kinds()),
-                 bus_setting("collapse_window"), tuple(bus_setting("chat_hidden") or ()))
+        stamp = self.stamp()
         cached = getattr(self, "_groups", None)
         if cached is not None and cached[0] == stamp:
             return cached[1]
@@ -583,23 +824,38 @@ class BusFeed(Feed):
         return out
 
     def _fold(self):
+        from lucytop.core.text import fold_repeats
         if self.raw:   # raw: every event as it came, nothing folded
-            return [{"id": e["id"], "e": e, "n": 1} for e in self.visible()]
-        out, window = [], max(1, int(bus_setting("collapse_window")))
-        for e in self.visible():
-            if "said" not in e:
-                e = readable(e)
-            key = (e.get("kind"), e.get("said"))
-            at = next((i for i in range(len(out)-1, max(-1, len(out)-1-window), -1)
-                       if (out[i]["e"].get("kind"), out[i]["e"].get("said")) == key), None)
-            if at is None:
-                out.append({"id": e["id"], "e": e, "n": 1})
-            else:
-                g = out.pop(at)
-                out.append({"id": e["id"], "e": e, "n": g["n"]+1})
+            return [{"id": e["id"], "e": e, "n": 1, "since": None} for e in self.visible()]
+        got = [e if "said" in e else readable(e) for e in self.visible()]
+        return [{"id": e["id"], "e": e, "n": n, "since": since if n > 1 else None}
+                for e, n, since in fold_repeats(got, key=lambda e: (e.get("kind"), e.get("said")), when=lambda e: e.get("at"))]
+
+    def entries(self, w):
+        rows = self.groups()
+        if not rows:
+            if self.pattern != "*":
+                return [(None, [(f"no events match {self.pattern} yet", "dim")])]
+            return [(None, [("no events yet" if self.all else "nothing yet beyond routine readings · * shows every kind", "dim")])]
+        if self.raw:   # as before B13: time, topic, source, short payload; every event the filters let through, unfolded
+            return [(g["id"], [(event_line(g["e"], w), "norm")]) for g in rows]
+        import lucytop.knowledge.monologue as lucy_monologue
+        marks, acts, limit = setting("marks") or {}, set(setting("acts") or ()), int(setting("item_lines"))
+        out, last, cfg = [], None, (limit, setting("name_width"))
+        for g in rows:   # who published it (ui.mind_chat.speakers), a name only when it changes; an Error stays red
+            e = g["e"]
+            name = lucy_monologue.speaker(chat_source(e))[0]
+            mark = str(marks.get("waiting") or "") if waiting(e) else str(marks.get("act") or "") if name in acts else ""
+            style = "tone:error" if e.get("kind") == "error" else None
+            said = e.get("said") or e.get("topic", "")
+            look = (g["id"], g["n"], g["since"], w, name, name == last, mark, style, cfg)
+            out.append((g["id"], self.memo(look, lambda: chat_entry(name, e.get("at"), said, w, g["n"], g["since"], mark=mark,
+                                                                     limit=limit, style=style, show_name=name != last))))
+            last = name
         return out
 
     def move(self, step):
+        """↑↓ and the wheel move the selection (the newest at the bottom); past the newest it follows the newest."""
         rows = self.groups()
         if not rows:
             return
@@ -607,7 +863,13 @@ class BusFeed(Feed):
         at = ids.index(self.sel) if self.sel in ids else len(ids)
         at = at-step
         self.sel = None if at >= len(ids) else ids[max(0, at)]
-        self.detail = None
+        self.detail, self.follow = None, True
+
+    def pick(self, step):
+        self.move(step)
+
+    def entry_keys(self):
+        return [g["id"] for g in self.groups()]
 
     def open(self):
         rows = self.groups()
@@ -617,25 +879,8 @@ class BusFeed(Feed):
             return
         self.sel, self.detail, self.offset = g["id"], g["e"], 0
 
-    def back(self):
-        if self.detail is not None:
-            self.detail = None
-        elif self.sel is not None:
-            self.sel, self.offset = None, 0
-        else:
-            super().back()
-
     def selectable(self):
-        return 0 if self.detail is not None else len(self.groups())
-
-    def click_row(self, at, double):
-        """A click selects the line; a second click on it opens its full JSON (Enter)."""
-        rows = self.groups()
-        if not 0 <= at < len(rows):
-            return
-        self.sel, self.detail = rows[at]["id"], None
-        if double:
-            self.open()
+        return 0 if self.detail is not None else len(self.owners)
 
     def head(self):
         rows = self.groups()
@@ -647,49 +892,56 @@ class BusFeed(Feed):
         topic = "" if self.pattern == "*" else f" · topic {self.pattern}"
         return f"{TITLES['bus']} · {'raw' if self.raw else 'chat'} · {what}{topic} · {len(rows)} shown{new}"
 
-    def lines(self, w):
-        if self.detail is not None:
-            d = self.detail
-            text = event_json(d)
-            return [(fit(f"#{d.get('id')} · {d.get('kind_name', 'Event')} · {d.get('said', '')} · full JSON (masked) · Esc returns", w), "yellow"),
-                    (fit(event_line(d, w), w), "dim")] + [(fit(line, w), "norm") for line in text.splitlines()]
-        rows = self.groups()
-        if not rows:
-            if self.pattern != "*":
-                return [(f"no events match {self.pattern} yet", "dim")]
-            return [("no events yet" if self.all else "nothing yet beyond routine readings · * shows every kind", "dim")]
-        if self.raw:   # as before B13: time, topic, source, short payload; every event the filters let through, unfolded
-            return [(event_line(g["e"], w), "select" if g["id"] == self.sel else "norm") for g in rows]
+    def card(self, w):
+        """Enter: the line whole (who, when, how often), then the raw topic and the masked JSON (only here)."""
         import lucytop.knowledge.monologue as lucy_monologue
-        out, last = [], None
-        for g in rows:   # the chat: who published it (ui.mind_chat.speakers), grouped; an Error stays red
-            e = g["e"]
-            name, style = lucy_monologue.speaker(chat_source(e))
-            out.append((lucy_monologue.chat_line("" if name == last else name, e.get("at"), e.get("said") or e.get("topic", ""), g["n"], w),
-                        "select" if g["id"] == self.sel else ("red" if e.get("kind") == "error" else style)))
-            last = name
-        return out
-
-    def render(self, h, w):
-        if self.detail is None and self.sel is not None:   # keep the selected line on screen
-            ids = [g["id"] for g in self.groups()]
-            if self.sel in ids:
-                below = len(ids)-1-ids.index(self.sel)
-                body = max(1, h-2)
-                if below < self.offset:
-                    self.offset = below
-                elif below >= self.offset+body:
-                    self.offset = below-body+1
-        return super().render(h, w)
+        d = self.detail
+        g = next((g for g in self.groups() if g["id"] == d.get("id")), None) or {"n": 1, "since": None}
+        from lucytop.core.text import repeat_note
+        words = setting("card") or {}
+        name = lucy_monologue.speaker(chat_source(d))[0]
+        top = card_lines(_say(words.get("thought"), name=name, time=_clock(d.get("at"))), d.get("said") or d.get("topic", ""),
+                         [(words.get("seen") or "Seen", repeat_note(g["n"], _hhmm(g["since"]) if g["since"] else None))],
+                         w, speaker_tone(name))
+        return top+[("", "norm"), (fit(f"#{d.get('id')} · {d.get('kind_name', 'Event')} · {d.get('topic', '')} · full JSON (masked)", w), "dim"),
+                    (fit(event_line(d, w), w), "dim")]+[(fit(line, w), "norm") for line in event_json(d).splitlines()]
 
 
 # ---- the stream of thought ------------------------------------------------------------------------------------------
 
-class ThoughtsFeed(Feed):
+def thinking_items(cursors, voice=None, now=None):
+    """THINKING's one read (plan 44 T3): the thoughts after cursors ({journal, events, edges, closed}, advanced), oldest
+    first, masked: Lucy's, Luke's and the librarian's streams, your steering, focus moves (what came into a voice's
+    attention and what left it), shares, ideas and dreaming, each with its diary sentence (said) and its raw line.
+    None when there is no store yet. Everything the Thinking pane (and MCP read_pane "thoughts" / "window") shows comes
+    through here: plan 42's cloud boundary (stacks.cloud_ok) filters it in this one place when the two plans meet."""
+    import lucytop.knowledge.mind as lucy_mind
+    import lucytop.knowledge.monologue as lucy_monologue
+    if not lucy_store.path().exists():
+        return None
+    state = lucy_store.open_db(create=False)
+    mind_db = lucy_mind.read_only()
+    try:
+        now = time.time() if now is None else now
+        got = lucy_monologue._gather_items(state, mind_db, now-86400, voice, cursors, int(lucy_monologue.setting("thoughts_lines")))
+    finally:
+        state.close()
+        if mind_db is not None:
+            mind_db.close()
+    return [{**t, "line": lucy_store.mask_text(t["line"])[0], "said": lucy_store.mask_text(t["said"])[0]}
+            for _, t in sorted(got, key=lambda t: t[0])]
+
+
+class ThoughtsFeed(Picks, Feed):
+    """Thinking (plan 44 T3): Lucy's, Luke's and the librarian's streams as a dialogue, newest at the bottom: Lucy flush
+    left, Luke ui.mind_window.luke_indent columns in, the librarian a third speaker in dim italic (ui.mind_window.tones,
+    ui.palette); your steering and focus moves are lines too; repeats fold (× n since HH:MM). Plumbing (a collector's
+    fact, a pid) stays out unless asked (internals); T the raw lines as written."""
     kind = "thoughts"
-    patterns = ("mind.*", "focus.*", "stream.*", "dream.*", "memory.*", "episode.ended")
-    verbs = ("find", "hold", "zoom", "window", "close")   # raw (T) still works, off the footer: debugging only
-    labels = {"raw": "raw", "find": "voice", "window": "⧉ pop out"}
+    patterns = ("mind.*", "focus.*", "stream.*", "dream.*", "memory.*", "episode.ended", "journal.librarian", "journal.user")
+    verbs = ("open", "find", "hold", "zoom", "window", "close")   # raw (T) still works, off the footer: debugging only
+    labels = {"open": "open", "raw": "raw", "find": "voice", "window": "⧉ pop out"}
+    internals = False   # T4's dial (Everything) shows the plumbing too
 
     def __init__(self, tmux=None, pane=None, voice=None):
         super().__init__(tmux, pane)
@@ -701,27 +953,16 @@ class ThoughtsFeed(Feed):
         return int(setting("thoughts_keep"))
 
     def _gather(self, fresh):
-        import lucytop.knowledge.mind as lucy_mind
-        import lucytop.knowledge.monologue as lucy_monologue
-        if not lucy_store.path().exists():
-            self.error = "no store yet: no thoughts"
-            return []
         with self.io:
             if fresh or self.cursors is None:
+                import lucytop.knowledge.monologue as lucy_monologue
                 self.cursors = lucy_monologue._cursors()
-            state = lucy_store.open_db(create=False)
-            mind_db = lucy_mind.read_only()
-            try:
-                now = time.time()
-                got = lucy_monologue._gather_items(state, mind_db, now-86400, self.voice, self.cursors,
-                                                   int(lucy_monologue.setting("thoughts_lines")))
-            finally:
-                state.close()
-                if mind_db is not None:
-                    mind_db.close()
+            got = thinking_items(self.cursors, self.voice)
+        if got is None:
+            self.error = "no store yet: no thoughts"
+            return []
         self.error = None
-        return [{**t, "line": lucy_store.mask_text(t["line"])[0], "said": lucy_store.mask_text(t["said"])[0]}
-                for _, t in sorted(got, key=lambda t: t[0])]
+        return got
 
     def load(self):
         lines = self._gather(True)
@@ -748,7 +989,7 @@ class ThoughtsFeed(Feed):
             voice = None
         if voice is not None and voice not in lucy_mind.VOICES:
             raise ValueError(f"voice: {' or '.join(lucy_mind.VOICES)} (empty: both)")
-        self.voice, self.offset = voice, 0
+        self.voice, self.offset, self.sel, self.detail = voice, 0, None, None
         self.pool.submit(self._reload)
         return f"voice: {voice or 'both'}"
 
@@ -764,25 +1005,65 @@ class ThoughtsFeed(Feed):
     def head(self):
         return f"{TITLES['thoughts']} · {'raw' if self.raw else 'chat'} · voice {self.voice or 'both'} · {len(self.shown())} thoughts"
 
-    def lines(self, w):
-        """The chat (who, HH:MM, the sentence; grouped, repeats folded), or t: the raw lines as written."""
-        import lucytop.knowledge.monologue as lucy_monologue
-        got = self.shown()
-        if not got:
-            return [("no thoughts yet", "dim")]
-        stamp = (self.version, self.held is None, self.raw, w, len(got))   # worked out once per change, not per frame (B35)
-        cached = getattr(self, "_lines", None)
-        if cached is not None and cached[0] == stamp:
+    def stamp(self):
+        return (self.version, self.held is None, self.raw, self.internals)
+
+    def groups(self):
+        """The thoughts shown, repeats folded (core/text.py fold_repeats: one speaker saying the same again joins the
+        line at its newest, × n since the first): [{id: (speaker, sentence), t, n, since}], once per change."""
+        cached = getattr(self, "_groups", None)
+        if cached is not None and cached[0] == self.stamp():
             return cached[1]
-        out = self._chat(got, w)
-        self._lines = (stamp, out)
+        import lucytop.knowledge.monologue as lucy_monologue
+        from lucytop.core.text import fold_repeats
+        got = [x if isinstance(x, dict) else {"said": str(x), "line": str(x)} for x in self.shown()]
+        got = [x for x in got if self.internals or not x.get("internal")]
+        out = [{"id": (lucy_monologue.speaker(t.get("who"))[0], t.get("said")), "t": t, "n": n, "since": since if n > 1 else None}
+               for t, n, since in fold_repeats(got, key=lambda t: (lucy_monologue.speaker(t.get("who"))[0], t.get("said")),
+                                               when=lambda t: t.get("at"))]
+        self._groups = (self.stamp(), out)
         return out
 
-    def _chat(self, got, w):
-        import lucytop.knowledge.monologue as lucy_monologue
+    def entries(self, w):
+        """The dialogue (who, HH:MM, the sentence; Luke indented), or T: the raw lines as written."""
+        got = self.shown()
+        if not got:
+            return [(None, [("no thoughts yet", "dim")])]
         if self.raw:
-            return [(fit(x["line"] if isinstance(x, dict) else x, w), "norm") for x in got]
-        return [(fit(t, w), st) for t, st in lucy_monologue.chat([x if isinstance(x, dict) else {"said": x} for x in got], w)]
+            return [(("raw", i), [(fit(x["line"] if isinstance(x, dict) else x, w), "norm")]) for i, x in enumerate(got)]
+        indent = {"Luke": int(setting("luke_indent"))}
+        limit, out, last = int(setting("item_lines")), [], None
+        cfg = (indent["Luke"], limit, setting("name_width"))   # a live settings change flows the lines again
+        for g in self.groups():
+            name, said = g["id"]
+            look = (g["id"], g["n"], g["since"], w, name == last, cfg)
+            out.append((g["id"], self.memo(look, lambda: chat_entry(name, g["t"].get("at"), said, w, g["n"], g["since"],
+                                                                     indent=indent.get(name, 0), limit=limit, show_name=name != last))))
+            last = name
+        return out
+
+    def card(self, w):
+        """Enter: the thought whole, where it was said, how often, and the line as written (ids only here)."""
+        from lucytop.core.text import repeat_note
+        import lucytop.knowledge.monologue as lucy_monologue
+        words = setting("card") or {}
+        if isinstance(self.detail, tuple) and self.detail[:1] == ("raw",):
+            got = self.shown()
+            t = got[self.detail[1]] if self.detail[1] < len(got) else {}
+            t = t if isinstance(t, dict) else {"said": str(t), "line": str(t)}
+            g = {"n": 1, "since": None, "t": t}
+        else:
+            g = next((g for g in self.groups() if g["id"] == self.detail), None)
+            if g is None:
+                return [("that thought is gone from the list · Esc returns", "dim")]
+            t = g["t"]
+        name = lucy_monologue.speaker(t.get("who"))[0]
+        where = str(t.get("where") or "")
+        place = next((v for k, v in (words.get("where") or {}).items() if fnmatch.fnmatchcase(where, str(k))), where)
+        return card_lines(_say(words.get("thought"), name=name, time=_clock(t.get("at"))), t.get("said"),
+                          [(words.get("said_in") or "Said in", _say(place, name=name, task=where.partition(": ")[2])),
+                           (words.get("seen") or "Seen", repeat_note(g["n"], _hhmm(g["since"]) if g["since"] else None)),
+                           (words.get("written") or "As written", t.get("line"))], w, speaker_tone(name))
 
 
 # ---- the state of mind: a Mermaid slice of the graph, drawn in the terminal by leaf ---------------------------------
@@ -1376,8 +1657,8 @@ GROUP = re.compile(r"^(Lucy|Luke|Shared) · \d+ things?$")
 LAYOUT = "window"                                 # the Mind window's one view (--mind-pane window)
 PANES = ("attention", "thinking", "happening")    # left to right (stacked: top to bottom)
 TITLES[LAYOUT] = "Mind"
-PRESENCE = ("journal.lucy-claude", "episode.ended")
-DEBUG_VERBS = ("raw",)   # debugging toggles: their keys work, never as footer hints   # a voice's turn opening (each step) and closing: the dot moves
+PRESENCE = ("journal.lucy-claude", "episode.ended")   # a voice's turn opening (each step) and closing: the dot moves
+DEBUG_VERBS = ("raw",)   # debugging toggles: their keys work, never as footer hints
 
 
 def mode_for(width, body=None, panes=3):
@@ -1446,13 +1727,14 @@ def _masked(text):
     return " ".join(lucy_store.mask_text(str(text or ""))[0].split())
 
 
-class AttentionFeed(Feed):
+class AttentionFeed(Picks, Feed):
     """The attention region: the voice's focus card, In mind n of m and Brought back (knowledge/attention.py), read for
     both voices (the header needs each one's line) on the feed's pool, coalesced: one read per burst of events."""
     kind = "attention"
     patterns = ("mind.*", "stream.*", "focus.*", "journal.lucy-claude", "journal.user", "journal.librarian", "episode.ended")
-    verbs = ("graph", "focus", "zoom", "window", "close")
-    labels = {"graph": "graph", "focus": "focus", "window": "⧉ pop out"}
+    verbs = ("open", "graph", "focus", "zoom", "window", "close")
+    labels = {"open": "open", "graph": "graph", "focus": "focus", "window": "⧉ pop out"}
+    from_top = True   # the card reads from the top
 
     def __init__(self, tmux=None, pane=None, voice=None):
         super().__init__(tmux, pane)
@@ -1494,37 +1776,107 @@ class AttentionFeed(Feed):
         got = self.got.get(voice)
         return _masked(got.get("header")) if got else None
 
-    def lines(self, w):
+    def stamp(self):
+        return (self.version, self.voice)
+
+    SECTIONS = ("focus", "in_mind", "ideas", "concepts", "brought_back", "set_aside")   # top to bottom
+
+    def section_items(self, got, name):
+        return list(got.get(name) or ())
+
+    @staticmethod
+    def item_text(name, item):
+        text = _masked(item.get("text"))
+        if name == "ideas" and (item.get("supports") is not None or item.get("contradicts") is not None):
+            words = setting("card") or {}
+            text += "  ("+_say(words.get("evidence_text"), supports=item.get("supports") or 0, contradicts=item.get("contradicts") or 0)+")"
+        if name == "set_aside" and item.get("at"):
+            text += f" ({_hhmm(item['at'])})"
+        return text
+
+    def entries(self, w):
+        """The card, every line selectable: each section's title (its card lists everything in it) and each item
+        (focus sentences, In mind n of m, Ideas, Concepts, Brought back, Recently set aside; an empty Ideas, Concepts
+        or set-aside section is left out), each item at most two lines, then … more (Enter)."""
         import lucytop.knowledge.attention as lucy_attention
         from lucytop.core.text import flow
         got = self.got.get(self.voice)
         empty = setting("empty") or {}
         who = _voice_words(self.voice)
         if not got:
-            return [(x, "dim") for x in flow(_say(empty.get("loading"), **who), w)]
-        out = [(lucy_attention.title("focus", self.voice), "head")]
-        for f in got["focus"]:
-            out += [(x, "norm" if f.get("kind") not in ("empty", "unavailable") else "dim")
-                    for x in flow(_masked(f.get("text")), w, lead="  • ", limit=2)]
-        shown, total = len(got["in_mind"]), int(got["total"])
-        out += [("", "norm"), (lucy_attention.title("in_mind", self.voice)+" · "+_say(setting("count"), shown=shown, total=total), "head")]
-        for i in got["in_mind"]:
-            mark = " ".join(x for x in (i.get("glyph"), i.get("trend")) if x) or "·"
-            out += [(x, "dim" if i.get("routine") else "norm") for x in flow(_masked(i.get("text")), w, lead=f"  {mark} ", limit=2)]
-        if not got["in_mind"]:
-            out += [(x, "dim") for x in flow(_say(empty.get("in_mind"), **who), w, lead="  ")]
-        out += [("", "norm"), (lucy_attention.title("brought_back", self.voice), "head")]
-        for b in got["brought_back"]:
-            out += [(x, "norm") for x in flow(_masked(b.get("text")), w, lead=f"  {b.get('glyph') or '·'} ", limit=2)]
-        if not got["brought_back"]:
-            out += [(x, "dim") for x in flow(_say(empty.get("brought_back"), **who), w, lead="  ")]
+            return [(None, [(x, "dim") for x in flow(_say(empty.get("loading"), **who), w)])]
+        out = []
+        for name in self.SECTIONS:
+            items = self.section_items(got, name)
+            if not items and name in ("ideas", "concepts", "set_aside"):
+                continue
+            if out:
+                out.append((None, [("", "norm")]))
+            title = lucy_attention.title(name, self.voice) or name.replace("_", " ").capitalize()
+            if name == "in_mind":
+                title += " · "+_say(setting("count"), shown=len(items), total=int(got.get("total") or 0))
+            out.append((("section", name), [(title, "head")]))
+            if name == "set_aside":   # one line of what was set aside, newest first
+                text = ", ".join(self.item_text(name, i) for i in items)
+                out.append((("set_aside", 0), [(x, "dim") for x in flow(text, w, lead="  ", limit=2)]))
+                continue
+            for n, i in enumerate(items):
+                if name == "focus":
+                    lead, style = "  • ", "norm" if i.get("kind") not in ("empty", "unavailable") else "dim"
+                elif name == "in_mind":
+                    lead, style = "  "+(" ".join(x for x in (i.get("glyph"), i.get("trend")) if x) or "·")+" ", "dim" if i.get("routine") else "norm"
+                else:
+                    lead, style = f"  {i.get('glyph') or '·'} ", "norm"
+                out.append(((name, n), [(x, style) for x in flow(self.item_text(name, i), w, lead=lead, limit=2)]))
+            if not items and name in ("in_mind", "brought_back"):
+                out.append((None, [(x, "dim") for x in flow(_say(empty.get(name), **who), w, lead="  ")]))
         return out
 
-    # the card reads from the top
-    def window(self, got, body):
-        self.offset = max(0, min(self.offset, max(0, len(got)-body)))
-        self.start = self.offset
-        return got[self.offset:self.offset+body]
+    def selected(self):
+        """The selected item (T4's seam: f, p, x and ? act on it): {section, item} or None (a section's title: item
+        None)."""
+        got = self.got.get(self.voice) or {}
+        if not isinstance(self.sel, tuple):
+            return None
+        name, n = self.sel
+        if name == "section":
+            return {"section": n, "item": None}
+        items = self.section_items(got, name)
+        return {"section": name, "item": items[n] if isinstance(n, int) and n < len(items) else None}
+
+    def card(self, w):
+        """Enter: the item whole, what kind of thing it is and why it is here (its trend, its evidence), what it refers
+        to, and the keys it takes; on a section's title, everything in the section, whole."""
+        import lucytop.knowledge.attention as lucy_attention
+        from lucytop.core.text import flow
+        words, who = setting("card") or {}, _voice_words(self.voice)
+        got = self.selected() if isinstance(self.detail, tuple) else None
+        if not got:
+            return [("that item has left the card · Esc returns", "dim")]
+        title = lucy_attention.title(got["section"], self.voice) or got["section"]
+        if got["item"] is None:
+            items = self.section_items(self.got.get(self.voice) or {}, got["section"])
+            out = [(x, "head") for x in flow(_say(words.get("section"), title=title), w)]
+            for i in items:
+                out += [(x, "norm") for x in flow(self.item_text(got["section"], i), w, lead="  • ")]
+            return out+[("", "norm"), (str(words.get("back") or ""), "dim")]
+        i = got["item"]
+        kind = i.get("kind") or {"in_mind": "thing", "set_aside": "set_aside"}.get(got["section"], got["section"])
+        if got["section"] == "set_aside":
+            kind = "set_aside"
+        marks = {str(v): k for k, v in (lucy_config.get("mind.attention.trends") or {}).items()}
+        trend = (words.get("trend") or {}).get(marks.get(str(i.get("trend")))) if i.get("trend") else None
+        what = _say((words.get("kinds") or {}).get(kind) or kind, **who)
+        what += f" · {i.get('trend')} {trend}" if trend else ""
+        rows = [(words.get("kind") or "What it is", what)]
+        if got["section"] == "ideas":
+            rows.append((words.get("evidence") or "Evidence", _say(words.get("evidence_text"), supports=i.get("supports") or 0,
+                                                                     contradicts=i.get("contradicts") or 0)))
+        rows.append((words.get("ref") or "Refers to", _masked(i.get("ref") or i.get("id") or "")))
+        if i.get("pending"):
+            rows.append(("", _say(words.get("pending"), **who)))
+        text = self.item_text(got["section"], i) if got["section"] == "set_aside" else _masked(i.get("text"))
+        return card_lines(title, text, rows, w, "tone:"+self.voice)
 
     def move(self, step):
         self.offset = max(0, self.offset-step)
@@ -1746,7 +2098,7 @@ class MindWindow(Feed):
         """Esc: the focused pane's own back first (a detail, a selection, the graph's view), then a zoom, then closed
         panes, then the card; else it leaves the Mind window."""
         feed = self.pane_feed(self.focus)
-        if isinstance(feed, BusFeed) and (feed.detail is not None or feed.sel is not None):
+        if isinstance(feed, Picks) and (feed.detail is not None or feed.sel is not None):   # a card, then a selection
             feed.back()
         elif feed is self.graph and self.graph.view != "sets":
             self.graph.show_view(self.graph.view)
@@ -1795,11 +2147,6 @@ class MindWindow(Feed):
 
     # ---- drawing
     rects = ()
-
-    def tones(self):
-        """The palette roles as style names "tone:<role>" (control.draw's styles)."""
-        from lucytop.core.text import tones
-        return {"tone:"+k: v for k, v in tones().items()}
 
     def render(self, h, w):
         from lucytop.core.text import cells, elide, flow, fit_hints
@@ -1936,8 +2283,13 @@ class MindWindow(Feed):
                 feed.pool.submit(job)
         lines = self.body(name, feed, cols, body)
         for i, (text, style) in enumerate(lines):
-            put(py+1+i, px, text, style if isinstance(style, str) else "norm", cols)
-        if feed.rows is True and feed.error is None and (feed is not self.feeds["happening"] or feed.detail is None):
+            if isinstance(style, list):   # coloured pieces in order (a chat line: time, speaker, mark, sentence)
+                x = px
+                for piece, st in style:
+                    x += put(py+1+i, x, piece, st, px+cols-x)
+            else:
+                put(py+1+i, px, text, style, cols)
+        if feed.rows is True and feed.error is None:   # every listed line is selectable (B49); a card's lines are not
             start = feed.start
             regions += [(py+1+i, px, px+cols, f"pane:{name}:row:{start+i}") for i in range(len(lines)) if start+i < feed.selectable()]
         feed.body_rows = body
@@ -1953,14 +2305,6 @@ class MindWindow(Feed):
             return got[:rows]
         if feed.error is not None and not (name == "attention" and self.left == "card" and feed.got):
             return [(x, "red") for x in flow(f"unavailable — {feed.error}", cols)][:rows]
-        if isinstance(feed, BusFeed) and feed.detail is None and feed.sel is not None:   # keep the selection in view
-            ids = [g["id"] for g in feed.groups()]
-            if feed.sel in ids:
-                below = len(ids)-1-ids.index(feed.sel)
-                if below < feed.offset:
-                    feed.offset = below
-                elif below >= feed.offset+max(1, rows):
-                    feed.offset = below-max(1, rows)+1
         return feed.window(feed.lines(cols), rows)
 
     @staticmethod
