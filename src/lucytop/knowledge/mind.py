@@ -196,6 +196,8 @@ class Mind:
         if status in ("fact", "confirmed") and lucy_grammar._source(created_by) not in lucy_grammar.ACTORS:
             raise ValueError(f"a {status} comes only from {', '.join(lucy_grammar.ACTORS)}, not {created_by!r}")
         src, dst = mask(src), mask(dst)
+        clip = lambda x: min(1.0, max(0.0, float(x)))   # a cosine can be 1 + float noise: weights and confidences stay in [0, 1]
+        weight, confidence = clip(weight), clip(confidence)
         guess = status == "hypothesis"
         if guess and float(confidence) < float(lucy_config.get("thought.hypotheses.min_conf")):
             return False
