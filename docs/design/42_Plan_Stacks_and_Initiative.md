@@ -418,3 +418,16 @@ The owner said: "attention is what is actually in the context and relational min
 - **Thoughts is the narrative voice that guides consciousness.** It holds the monologue's notes, intentions and focus moves, and it has no tool-call narration.
 - **A focus change is a stream line**, e.g. "Lucy: focus → stacks/projects/LucyTop". That line sets the focus marked in the Attention view.
 - **Amendments 1 and 3 stand.** Amendment 1's Attention view now also marks the current focus.
+
+## Amendment: who reads and writes what (Dec 14, owner; quotes in 23)
+
+- **Stacks are books, journals and projects, never logs** (owner: "stacks are like books and journals and projects not logs"). This is T1.
+  - The `write` path refuses a page that is mostly machine readings or event lines. A heuristic plus `stacks.log_like.*` thresholds in config decide it.
+  - Machine history stays in the store.
+  - Tested as a parametrized case of T1's write test.
+- **I22 (T11)** gains a line: the collector never writes memories, Stacks or a stream.
+- **Done outside plan 42, on the Mind track (feature/mind2):**
+  - the Bus chat shows the librarian's readable summaries;
+  - a stream per voice replaces the shared monologue.
+
+  T6 builds on the per-voice streams once mind2 has merged.
