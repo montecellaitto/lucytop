@@ -448,10 +448,7 @@ else:
                 until(b"conversation cleared")
                 os.write(fd,b"go to Downloads\r\r")
                 until(b"Review")
-                for _ in range(100):
-                    if (Path(tmp)/"called").exists():
-                        break
-                    time.sleep(.05)
+                time.sleep(.5)  # the shell settles into review: nothing observable to wait on
                 self.assertTrue((Path(tmp)/"called").exists())
                 self.assertFalse((Path(tmp)/"approved").exists())
                 os.write(fd,b"\r")
