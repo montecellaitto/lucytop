@@ -19,9 +19,9 @@ Phase 1 implemented. Collect baseline measurements before changing routing.
 
 ### Operator commands
 
-- `lazy optimize` sends up to 24 changed, filtered examples per batch to Claude for recipe clustering. It includes bounded request, command and output samples, public workflow steps, metrics, comments and Ctrl-T advice. Filtering is best effort. Check `lazy catalog` before running. Repeat to process more batches.
+- `lazy optimize` queues the task runner's `optimize` task with up to 24 changed, filtered examples per batch for recipe clustering (`lazy optimize sage` queues `optimize_sage`; `--wait` waits for the run). It includes bounded request, command and output samples, public workflow steps, metrics, comments and Ctrl-T advice. Filtering is best effort. Check `lazy catalog` before running. Repeat to process more batches.
 - `optimize sage` analyzes up to 24 recent distinct examples, the timing summary, prompts, current guidance and workflow description. It records a decision and report. GO may include proposed supplemental guidance. REVISE and BLOCK remain reports. This does not rewrite source code.
-- `lazy optimize list` shows saved runs. Inspect with `lazy optimize show 1`, enable with `lazy optimize apply 1`, withdraw with `lazy optimize rollback 1`. Replace 1 with the displayed version. Apply a proposal before generating the next one. A stale pending version must be withdrawn and regenerated.
+- `lazy optimize list` shows the newest runs and the saved versions. A pending version is also an `optimizer` decision; approving it applies it. Inspect with `lazy optimize show 1`, enable with `lazy optimize apply 1`, withdraw with `lazy optimize rollback 1`. Replace 1 with the displayed version. Apply a proposal before generating the next one. A stale pending version must be withdrawn and regenerated.
 - Machine excerpts and matching approved guidance are supplied after gathering session context. Matches are hints only. Generated commands still require review. Timings show recipe and machine hits or misses. Versions used are appended to code revision in `lazy timings summary`. The summary is observational and cannot establish causality.
 
 ### Catalog and in-the-moment operator advice

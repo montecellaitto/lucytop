@@ -51,7 +51,7 @@ lazy machine [refresh | show]
 lazy catalog [advice | ID | delete ID]
 lazy timings [summary]
 lazy comment <feedback>
-lazy optimize
+lazy optimize [--wait]   Queue the optimizer task (--wait: until it ends)
 lazy optimize list
 lazy optimize show | apply | rollback ID
 optimize sage

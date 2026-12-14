@@ -345,6 +345,7 @@
   "wanted"
  ],
  "lucy_tasks.py": [
+  "AFTER",
   "ANSWERS",
   "DESTINATIONS",
   "FILE",
@@ -839,14 +840,21 @@
  "lucy_log_summary.py": [
   "Entry",
   "Folded",
+  "PAUSED",
   "PROMPT",
   "RAW_KEEP",
+  "RUNNER_OFF",
+  "STATES",
   "Summaries",
+  "TASK",
+  "ago",
   "attention",
+  "entries",
   "evidence_label",
   "field",
   "fold",
-  "fold_key"
+  "fold_key",
+  "overview_text"
  ],
  "lazy_terminal.py": [
   "BusyLine",
@@ -934,16 +942,19 @@
  "lazy_optimize.py": [
   "RECIPE",
   "SAGE",
+  "TASKS",
+  "accept",
   "active",
+  "build",
   "display",
   "evidence",
-  "generate",
   "lookup",
   "operate",
   "setup",
   "summary_reference",
   "terms",
-  "validate"
+  "validate",
+  "wait"
  ],
  "lucy_install.py": [
   "CHANGED",

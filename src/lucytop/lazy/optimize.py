@@ -3,13 +3,13 @@ import fcntl
 import hashlib
 import json
 import re
+import sqlite3
 import time
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
 import lucytop.lazy.baseline as baseline
 import lucytop.lazy.catalog as catalog
-import lucytop.llm.gateway as lucy_llm
 
 
 RECIPE=lucy_config.prompt("optimize_recipe")
@@ -92,45 +92,118 @@ def validate(kind,result,ids):
     return {"recipes":valid}
 
 
-def generate(kind,folder):
+TASKS={"recipes":"optimize","sage":"optimize_sage"}   # the task runner's tasks (config/data/tasks.yaml)
+
+
+def build(kind,folder):
+    """The run's input (the filtered examples; for sage also the owner's SAGE method, Lazy's prompts, the timing summary
+    and the two newest active versions) and its meta (kind, base version, fingerprints, source), or None with no new
+    eligible examples."""
     from lucytop.lazy.terminal import PROMPT, INTENT
     with catalog.store() as db:
         setup(db)
         previous=active(db)
         batch=evidence(db,kind)
     if not batch:
-        return "No new eligible examples. Claude was not called."
+        return None
     source="recipe clustering"
-    prompt=RECIPE
     data={"examples":list(batch.values())}
     if kind=="sage":
         skill=next((Path.home()/base/"skills/sage-analysis/SKILL.md" for base in (".claude",".codex")
                     if (Path.home()/base/"skills/sage-analysis/SKILL.md").is_file()),None)
         if not skill:
             raise ValueError("SAGE analysis skill not found. No report generated.")
-        source=f"{skill.parent.parent.parent.name} SAGE instructions via print mode"
-        prompt=skill.read_text()+"\n"+SAGE
-        data.update(prompts=[INTENT,PROMPT],summary=baseline.report(folder.name,"summary"),
+        source=f"{skill.parent.parent.parent.name} SAGE instructions"
+        data.update(method=skill.read_text(),prompts=[INTENT,PROMPT],summary=baseline.report(folder.name,"summary"),
                     flow="Classify, read session history, match recipes and machine index, plan, checks, answer or draft, human approval.",
                     active=[json.loads(row["payload"]) for row in previous[:2]])
-    encoded=json.dumps(data,ensure_ascii=False)
-    start=time.monotonic()
-    print(f"Analyzing {len(batch)} filtered examples • {source}",flush=True)
-    response=lucy_llm.call("optimize",prompt,encoded,cwd=folder,source="lazy")
-    if not response.ok:
-        raise ValueError(f"Optimization unavailable: {response.error or response.outcome}")
-    result=validate(kind,json.loads(response.text),{x["id"] for x in batch.values()})
+    return data,{"kind":kind,"base":previous[0]["id"] if previous else 0,"fingerprints":list(batch),"source":source}
+
+
+def accept(db,run,body,got):
+    """The task runner's handler for a valid optimize/optimize_sage output: the version row in Lazy's optimization table
+    (pending, report or empty) and, for a pending one, an optimizer action pointing at it. Returns a rejection reason."""
+    meta=run["input"].get("meta") or {}
+    kind=meta.get("kind")
+    if kind not in TASKS:
+        return "the run carries no optimizer kind"
+    examples=(run["input"].get("input") or {}).get("examples") or []
+    try:
+        result=validate(kind,body,{x.get("id") for x in examples if isinstance(x,dict)})
+    except ValueError as exc:
+        return str(exc)
     state="pending"
     if kind=="sage" and result["decision"]!="GO":
         state="report"
     if kind=="recipes" and not result["recipes"]:
         state="empty"
-    with catalog.store() as db:
-        version=db.execute("""INSERT INTO optimization(kind,base,state,payload,fingerprints,elapsed_ms,sent,received,source)
-            VALUES(?,?,?,?,?,?,?,?,?)""",(kind,previous[0]["id"] if previous else 0,state,json.dumps(result),
-            json.dumps(list(batch)),(time.monotonic()-start)*1000,len(encoded.encode())+len(prompt.encode()),
-            response.usage["out_bytes"],source)).lastrowid
-    return display(version,state,result)
+    with catalog.store() as cat:
+        setup(cat)
+        version=cat.execute("""INSERT INTO optimization(kind,base,state,payload,fingerprints,elapsed_ms,sent,received,source)
+            VALUES(?,?,?,?,?,?,?,?,?)""",(kind,int(meta.get("base") or 0),state,json.dumps(result),
+            json.dumps(meta.get("fingerprints") or []),got.ms,got.usage.get("in_bytes"),got.usage.get("out_bytes"),
+            str(meta.get("source") or ""))).lastrowid
+    if state=="pending":
+        import lucytop.plane.actions as lucy_actions
+        what="SAGE guidance" if kind=="sage" else "recipes: "+", ".join(r["title"] for r in result["recipes"])
+        lucy_actions.propose(db,"optimizer",f"Lazy {what}"[:120]+f" (version {version})","safe",f"task:{run['name']}",
+                             {"version":version})
+    body.clear()
+    body.update(result,version=version,state=state)
+    return None
+
+
+def _runner_note(db):
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.store as lucy_store
+    if not lucy_store.alive(db,lucy_store.local_host(),lucy_config.get("collector.alive_age"),"tasks"):
+        return "\nThe task runner isn't running; the run starts when the collector does."
+    if lucy_pause.state(db) is not None:
+        return "\nThe task runner is paused (F12): the run starts after F12 resumes."
+    return ""
+
+
+def wait(run,name):
+    """Poll the run (this CLI only) until it ends, bounded by twice the optimize timeout plus a minute."""
+    import lucytop.plane.store as lucy_store
+    import lucytop.plane.tasks as lucy_tasks
+    deadline=time.monotonic()+2*float(lucy_config.get("llm.profiles.optimize.timeout"))+60
+    state="queued"
+    while time.monotonic()<deadline:
+        with lucy_store.connect() as db:
+            r=next((x for x in lucy_tasks.runs(db,name,20) if x["id"]==run),None)
+            got=lucy_tasks.result(db,name)
+        if r is None:
+            raise ValueError("Optimization unavailable: the run is gone")
+        state=r["state"]
+        if state=="done" and got and got["run"]==run:
+            body=got["body"]
+            return display(body["version"],body["state"],body)
+        if state in ("failed","cancelled","skipped"):
+            out=r["output"] if isinstance(r["output"],dict) else {}
+            raise ValueError(f"Optimization unavailable: {out.get('reason') or r['error']}")
+        time.sleep(.5)
+    return f"Still {state}; see lazy optimize list"
+
+
+def _settle(version,verb):
+    """A version applied or rolled back here: its open optimizer action is decided at the cli door the same way."""
+    import lucytop.plane.actions as lucy_actions
+    import lucytop.plane.store as lucy_store
+    with lucy_store.connect() as db:
+        for a in lucy_actions.listing(db,states=("proposed","approved"),kinds=("optimizer",)):
+            if a.payload.get("version")!=version:
+                continue
+            try:
+                if verb=="rollback":
+                    lucy_actions.reject(db,a.id,"cli")
+                    continue
+                if a.state=="proposed":
+                    lucy_actions.approve(db,a.id,"cli")
+                if lucy_actions.start(db,a.id):
+                    lucy_actions.finish(db,a.id,True,note="applied with lazy optimize apply")
+            except ValueError:
+                pass
 
 
 def display(version,state,result):
@@ -146,18 +219,46 @@ def display(version,state,result):
 
 
 def operate(args,folder):
+    import lucytop.plane.store as lucy_store
+    import lucytop.plane.tasks as lucy_tasks
+    waiting="--wait" in args
+    args=[a for a in args if a!="--wait"]
     with catalog.store() as db:
         setup(db)
+    if not args or args==["sage"]:
+        kind="sage" if args else "recipes"
+        name=TASKS[kind]
+        with baseline.private(baseline.database().parent/"optimize.lock").open("a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            built=build(kind,folder)
+            if not built:
+                return "No new eligible examples. The model was not called."
+            data,meta=built
+            with lucy_store.connect() as db:
+                run=lucy_tasks.queue(db,name,"demand",input=data,meta=meta)
+                note=_runner_note(db)
+        if run is None:
+            return f"An optimization ({name}) is already queued; see lazy optimize list"
+        head=(f"Queued {name} run {run} ({len(data['examples'])} filtered examples • {meta['source']}); "
+              f"see lazy optimize list"+note)
+        if not waiting or "isn't running" in note:
+            return head
+        print(head,flush=True)
+        return wait(run,name)
     with baseline.private(baseline.database().parent/"optimize.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if not args or args==["sage"]:
-            return generate("sage" if args else "recipes",folder)
         with catalog.store() as db:
             if args==["list"]:
-                return "\n".join(f"{r['id']:4} {r['created']} UTC  {r['kind']}  {r['state']}  {r['elapsed_ms']/1000:.1f}s  {r['source']}"
-                                 for r in db.execute("SELECT * FROM optimization ORDER BY id DESC LIMIT 30")) or "No versions yet."
+                with lucy_store.connect() as store:
+                    runs=sorted((r for name in TASKS.values() for r in lucy_tasks.runs(store,name,5)),
+                                key=lambda r:r["created"],reverse=True)[:5]
+                lines=[f"run {r['id']}  {r['state']}"+(f"  {r['error']}" if r["state"] in ("failed","skipped","cancelled") else "")
+                       for r in runs]
+                lines+=[f"{r['id']:4} {r['created']} UTC  {r['kind']}  {r['state']}  {(r['elapsed_ms'] or 0)/1000:.1f}s  {r['source']}"
+                        for r in db.execute("SELECT * FROM optimization ORDER BY id DESC LIMIT 30")]
+                return "\n".join(lines) or "No versions yet."
             if len(args)!=2 or not args[1].isdigit():
-                raise ValueError("Use lazy optimize [list | show ID | apply ID | rollback ID]")
+                raise ValueError("Use lazy optimize [sage] [--wait] | list | show ID | apply ID | rollback ID")
             row=db.execute("SELECT * FROM optimization WHERE id=?",(args[1],)).fetchone()
             if not row:
                 raise ValueError("Version not found")
@@ -173,7 +274,11 @@ def operate(args,folder):
             else:
                 raise ValueError("Invalid operation for this version")
             db.execute("UPDATE optimization SET state=? WHERE id=?",(state,row["id"]))
-            return f"Version {row['id']}  {state}"
+        try:
+            _settle(row["id"],args[0])
+        except (OSError,sqlite3.Error) as exc:
+            print(f"Version {row['id']} {state}; its decision was not updated: {exc}",flush=True)
+        return f"Version {row['id']}  {state}"
 
 
 def terms(text):

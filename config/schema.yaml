@@ -123,6 +123,8 @@
 "lucytop.yaml:tasks.tool_result_bytes": {"type": "int", "min": 256, "max": 1048576, "desc": "Most bytes of an approved tool call's result handed back to a task", "apply": "live"}
 "lucytop.yaml:tasks.restart_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds before the collector restarts an exited task runner (doubling)", "apply": "live"}
 "lucytop.yaml:tasks.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the task runner", "apply": "live"}
+"lucytop.yaml:log_summary.min_interval": {"type": "int", "min": 5, "max": 86400, "desc": "Least seconds between two Logs batches sent to the log summary task", "apply": "live"}
+"lucytop.yaml:log_summary.batch_bytes": {"type": "int", "min": 1024, "max": 49152, "desc": "Largest Logs batch (masked lines, JSON bytes) sent to the log summary task", "apply": "live"}
 "data/tasks.yaml:*.enabled": {"type": "bool", "desc": "Run this task", "apply": "live"}
 "data/tasks.yaml:*.budget.calls_per_day": {"type": "int", "min": 0, "max": 100000, "desc": "Model calls this task may make per day", "apply": "live"}
 "data/tasks.yaml:*.budget.in_bytes_per_day": {"type": "int", "min": 0, "max": 10000000000, "desc": "Input bytes this task may send per day", "apply": "live"}

@@ -1,0 +1,20 @@
+{
+ "type": "object",
+ "required": [
+  "decision",
+  "report"
+ ],
+ "properties": {
+  "decision": {
+   "type": "string"
+  },
+  "report": {
+   "type": "string",
+   "maxLength": 12000
+  },
+  "guidance": {
+   "type": "string",
+   "maxLength": 900
+  }
+ }
+}

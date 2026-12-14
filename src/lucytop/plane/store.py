@@ -736,9 +736,10 @@ def alive(db, host, max_age, scope="all"):
     return db.execute(sql, args).fetchone() is not None
 
 
-def publish(db, topic, source, payload, commit=True):
-    """Append an event (masked, size-capped). commit=False joins the caller's open transaction instead."""
-    limit = int(lucy_config.get("collector.event_bytes"))
+def publish(db, topic, source, payload, commit=True, limit=None):
+    """Append an event (masked, size-capped at limit, default collector.event_bytes). commit=False joins the caller's
+    open transaction instead."""
+    limit = int(limit or lucy_config.get("collector.event_bytes"))
     text = json.dumps(mask(payload))
     if len(text.encode()) > limit:
         keep = text[:limit]

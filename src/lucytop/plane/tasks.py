@@ -178,6 +178,28 @@ def _parse(text):
 
 # Runs --------------------------------------------------------------------------------------------------------------
 
+AFTER = {"optimize": "lucytop.lazy.optimize:accept", "optimize_sage": "lucytop.lazy.optimize:accept"}
+
+
+def _after(name):
+    """The code that takes a task's valid output further (AFTER, in code, never config): handler(db, run, body, result)
+    returns a reason to reject the output, or None; it may add keys to body before it is stored."""
+    import importlib
+    module, _, func = AFTER[name].partition(":")
+    return getattr(importlib.import_module(module), func)
+
+
+def _input(db, body):
+    """The run's data for the model: its input, or the payloads of the events that triggered it (oldest first)."""
+    if "input" in body:
+        return {"input": body["input"]}
+    ids = [int(i) for i in body.get("events") or []]
+    if not ids:
+        return {}
+    rows = db.execute(f"SELECT payload FROM events WHERE id IN ({','.join('?'*len(ids))}) ORDER BY id", ids).fetchall()
+    return {"input": [_decode(r[0]) for r in rows]}
+
+
 def _decode(text):
     try:
         return json.loads(text) if text else None
@@ -199,16 +221,26 @@ def _event(db, topic, run, name, **more):
     lucy_store.publish(db, topic, "task", {"run": run, "name": name, **more}, commit=False)
 
 
-def queue(db, name, trigger: str, now=None) -> str | None:
-    """Queue a run; None when the task already has a queued run (triggers coalesce). Unknown task: ValueError."""
+def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None) -> str | None:
+    """Queue a run; None when the task already has a queued run (triggers coalesce: a triggering event's id joins that
+    run). input is the run's own data, sent to the model (masked); meta is kept for the task's handler only (AFTER).
+    Unknown task: ValueError."""
     if name not in definitions():
         raise ValueError(f"no runnable task {name!r}")
     now = time.time() if now is None else now
     with db:
-        if db.execute("SELECT 1 FROM tasks WHERE name=? AND state='queued'", (name,)).fetchone():
+        queued = db.execute("SELECT id, input FROM tasks WHERE name=? AND state='queued'", (name,)).fetchone()
+        if queued:
+            body = _decode(queued["input"]) or {}
+            if event is not None and event not in body.get("events", []):
+                body["events"] = body.get("events", [])+[int(event)]
+                db.execute("UPDATE tasks SET input=? WHERE id=?", (json.dumps(body), queued["id"]))
             return None
         run = f"{name}:{int(now)}:{secrets.token_hex(3)}"
-        body = {"trigger": lucy_store.mask_text(str(trigger))[0], "messages": [], "waiting_action": None, "calls": 0}
+        body = {"trigger": lucy_store.mask_text(str(trigger))[0], "messages": [], "waiting_action": None, "calls": 0,
+                **({"input": lucy_store.mask(input)} if input is not None else {}),
+                **({"meta": lucy_store.mask(meta)} if meta is not None else {}),
+                **({"events": [int(event)]} if event is not None else {})}
         db.execute("INSERT INTO tasks(id,name,state,created,input) VALUES(?,?,'queued',?,?)", (run, name, now, json.dumps(body)))
     return run
 
@@ -299,7 +331,7 @@ class Runner:
         for e in events:
             for name, d in defs.items():
                 if "event" in d["trigger"] and fnmatch.fnmatchcase(e.get("topic", ""), d["trigger"]["event"]):
-                    queue(db, name, f"event:{e['topic']}", now)
+                    queue(db, name, f"event:{e['topic']}", now, event=e.get("id"))
         for name, d in defs.items():
             every = d["trigger"].get("every")
             if every and not db.execute("SELECT 1 FROM tasks WHERE name=? AND created>?", (name, now-every)).fetchone():
@@ -347,7 +379,8 @@ class Runner:
         body = r["input"]
         body["calls"] = int(body.get("calls") or 0)+1
         prompt = lucy_config.prompt_layers(d["prompt"])["effective"]
-        payload = json.dumps({"context": _context(d), "messages": body.get("messages") or []}, ensure_ascii=False)
+        payload = json.dumps({"context": _context(d), **_input(db, body), "messages": body.get("messages") or []},
+                             ensure_ascii=False)
         with db:
             self._set(db, r["id"], state="running", started=r["started"] or now, input=body)
             _event(db, "task.started", r["id"], r["name"], calls=body["calls"])
@@ -383,6 +416,12 @@ class Runner:
         why = why or validate(parsed, _schema(d["output"]["schema"]))
         if why is None and d["destination"] == "draft":
             why = self._draft(db, r, d, parsed)
+        if why is None and r["name"] in AFTER:
+            parsed = lucy_store.mask(parsed)
+            try:
+                why = _after(r["name"])(db, r, parsed, got)
+            except Exception as exc:
+                why = lucy_store.mask_text(f"{type(exc).__name__}: {exc}")[0][:400]
         if why:
             return self._end(db, r, "failed", "invalid output", {"rejected": text[:20000], "reason": why})
         parsed = lucy_store.mask(parsed)
