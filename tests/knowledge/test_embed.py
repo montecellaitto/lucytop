@@ -153,6 +153,40 @@ def test_minilm_mean_pools_over_the_mask_and_normalises():
     assert emb.embed([]).shape == (0, 4)
 
 
+def test_minilm_embeds_in_bounded_batches(monkeypatch):
+    """However many texts, each session run sees at most knowledge.embed_batch of them (bounded peak memory)."""
+    from tokenizers import Tokenizer, models, pre_tokenizers
+    tok = Tokenizer(models.WordLevel({"[PAD]": 0, "[UNK]": 1, "a": 2, "b": 3}, unk_token="[UNK]"))
+    tok.pre_tokenizer = pre_tokenizers.Whitespace()
+    tok.enable_padding(pad_id=0, pad_token="[PAD]")
+    sizes = []
+
+    class Port:
+        def __init__(self, name, shape=None):
+            self.name, self.shape = name, shape
+
+    class Session:
+        def get_inputs(self):
+            return [Port("input_ids"), Port("attention_mask")]
+
+        def get_outputs(self):
+            return [Port("out", ["batch", "seq", 2])]
+
+        def run(self, names, feeds):
+            ids = feeds["input_ids"]
+            sizes.append(len(ids))
+            return [np.stack([ids*1.0, ids*0.0+1], axis=-1).astype(np.float32)]
+    real = lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda key: 4 if key == "knowledge.embed_batch" else real(key))
+    texts = [("a " if i % 2 else "b ")*(i % 5+1) for i in range(11)]
+    emb = lucy_embed.MiniLM("minilm", Session(), tok)
+    rows = emb.embed(texts)
+    assert sizes == [4, 4, 3] and rows.shape == (11, 2) and rows.dtype == np.float32
+    sizes.clear()
+    assert np.allclose(rows, np.concatenate([emb.embed(texts[i:i+1]) for i in range(11)]), atol=1e-6)   # slicing changes no row
+    assert np.allclose(np.linalg.norm(rows, axis=1), 1.0, atol=1e-6)
+
+
 def test_embedder_never_downloads():
     """The knowledge package loads model files from a local folder only: no hub, no URL fetch (preflight F3)."""
     banned = re.compile(r"from_pretrained|urllib|requests|https?:|http\.client|hf_hub")
@@ -164,7 +198,7 @@ def test_embedder_never_downloads():
 def test_knowledge_tunables_are_in_schema_and_readme():
     schema = lucy_config.schema()
     readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key in ("threads", "idle_unload_s", "max_tokens", "max_file_kb", "tool_timeout", "tool_output_kb"):
+    for key in ("threads", "idle_unload_s", "max_tokens", "embed_batch", "max_file_kb", "tool_timeout", "tool_output_kb"):
         entry = schema[f"lucytop.yaml:knowledge.{key}"]
         value = lucy_config.get("knowledge."+key)
         assert lucy_config.validate_value(entry, value) == value

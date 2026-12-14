@@ -15,6 +15,7 @@ import platform as _platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 import urllib.request
@@ -671,17 +672,21 @@ def step_model(ctx, rec, kind="minilm"):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     wait = float(setting("download_timeout"))
     for name, file in todo:
-        tmp = folder/f".{file}.{os.getpid()}.part"
-        got = ctx.run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout",
-                       str(int(setting("download_connect_timeout"))), "--max-time", str(int(wait)), "-o", str(tmp), urls[name]],
-                      timeout=wait+30)
-        if got.returncode != 0 or _sha256(tmp) != want[name]:
-            tmp.unlink(missing_ok=True)
-            ctx.line(FAILED, f"knowledge model: {file} " + (f"download failed ({urls[name]})" if got.returncode else
-                     "sha256 differs from the pin; not kept"), *(got.stderr or "").strip().splitlines()[-2:])
-            return False
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, folder/file)
+        fd, tmp = tempfile.mkstemp(prefix=f".{file}.", suffix=".part", dir=folder)   # random name, 0600, O_EXCL
+        os.close(fd)
+        tmp = Path(tmp)
+        try:
+            got = ctx.run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout",
+                           str(int(setting("download_connect_timeout"))), "--max-time", str(int(wait)), "-o", str(tmp),
+                           urls[name]], timeout=wait+30)
+            if got.returncode != 0 or _sha256(tmp) != want[name]:
+                ctx.line(FAILED, f"knowledge model: {file} " + (f"download failed ({urls[name]})" if got.returncode else
+                         "sha256 differs from the pin; not kept"), *(got.stderr or "").strip().splitlines()[-2:])
+                return False
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, folder/file)
+        finally:
+            tmp.unlink(missing_ok=True)   # gone already after os.replace; never left behind otherwise
     rec.setdefault("models", {})[kind] = str(folder)
     ctx.line(CHANGED, f"knowledge model {kind} in {folder} (sha256 checked)")
     return True

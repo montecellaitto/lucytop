@@ -803,6 +803,40 @@ def test_install_model_hash_mismatch_keeps_nothing(box, monkeypatch):
     assert not (folder/"model.onnx").exists() and not [p for p in folder.iterdir() if p.name.startswith(".")]
 
 
+def test_install_model_temp_is_unpredictable_private_and_cleaned(box, monkeypatch):
+    """The download goes to a mkstemp file (random name, created 0600 with O_EXCL before curl runs), never a
+    predictable .<file>.<pid>.part; a runner that raises still leaves no temp behind."""
+    folder, temps = data()/"models"/"minilm", []
+    curls = downloader(box, {"model": MODEL, "tokenizer": TOKENIZER})
+    inner = box.run
+
+    def run(argv, timeout=None, env=None, **kw):
+        if os.path.basename(str(argv[0])) == "curl":
+            tmp = Path(str(argv[list(map(str, argv)).index("-o")+1]))
+            temps.append((tmp, tmp.exists() and tmp.stat().st_mode & 0o777))
+        return inner(argv, timeout=timeout, env=env, **kw)
+    run.calls, run.ran, run.loaded = inner.calls, inner.ran, inner.loaded
+    box.run = run
+    pin_model(monkeypatch, MODEL, TOKENIZER)
+    assert inst.install(box.ctx(answer=lambda q: "y" if "MiniLM" in q else "")) == 0, box.lines
+    assert len(temps) == 2 and len(curls) == 2
+    for tmp, mode in temps:
+        assert tmp.parent == folder and mode == 0o600, (tmp, mode)
+        assert tmp.name not in (f".model.onnx.{os.getpid()}.part", f".tokenizer.json.{os.getpid()}.part")
+        assert not tmp.exists()
+    (folder/"model.onnx").unlink()
+
+    def boom(argv, timeout=None, env=None, **kw):
+        if os.path.basename(str(argv[0])) == "curl":
+            raise OSError("runner failed")
+        return inner(argv, timeout=timeout, env=env, **kw)
+    boom.calls, boom.ran, boom.loaded = inner.calls, inner.ran, inner.loaded
+    box.run = boom
+    with pytest.raises(OSError):
+        inst.install(box.ctx(answer=lambda q: "y" if "MiniLM" in q else ""))
+    assert sorted(p.name for p in folder.iterdir()) == ["tokenizer.json"]
+
+
 def test_install_tunables_are_in_schema_and_readme():
     schema = lucy_config.schema()
     readme = (REPO/"config/README.md").read_text()

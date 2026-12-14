@@ -96,7 +96,7 @@ def _read(path):
 
 
 class MiniLM:
-    """One ONNX session and its tokenizer; embed() batches, mean-pools over the attention mask and normalises."""
+    """One ONNX session and its tokenizer; embed() runs in slices of knowledge.embed_batch, mean-pools over the attention mask and normalises."""
 
     def __init__(self, kind, session, tokenizer):
         self.model, self._session, self._tokenizer = kind, session, tokenizer
@@ -105,10 +105,20 @@ class MiniLM:
         self.dim = last if isinstance(last, int) else 384
 
     def embed(self, texts):
+        """Rows for texts, run in slices of knowledge.embed_batch texts, so peak memory is bounded whatever len(texts)."""
         import numpy as np
         texts = [str(t) for t in texts]
         if not texts:
             return np.zeros((0, self.dim), dtype=np.float32)
+        size = max(1, int(lucy_config.get("knowledge.embed_batch")))
+        out = np.empty((len(texts), self.dim), dtype=np.float32)
+        for start in range(0, len(texts), size):
+            out[start:start+size] = self._batch(texts[start:start+size])
+        _touch()
+        return out
+
+    def _batch(self, texts):
+        import numpy as np
         enc = self._tokenizer.encode_batch(texts)
         mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
         given = {"input_ids": np.array([e.ids for e in enc], dtype=np.int64), "attention_mask": mask,
@@ -116,9 +126,7 @@ class MiniLM:
         hidden = self._session.run(None, {k: v for k, v in given.items() if k in self._inputs})[0]
         weights = mask[..., None].astype(np.float32)
         pooled = (hidden*weights).sum(axis=1)/np.clip(weights.sum(axis=1), 1e-9, None)
-        rows = pooled/np.clip(np.linalg.norm(pooled, axis=1, keepdims=True), 1e-12, None)
-        _touch()
-        return rows.astype(np.float32)
+        return pooled/np.clip(np.linalg.norm(pooled, axis=1, keepdims=True), 1e-12, None)
 
 
 def _build(kind, model, tokenizer, threads, max_tokens):
