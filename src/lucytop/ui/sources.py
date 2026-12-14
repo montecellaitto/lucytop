@@ -357,7 +357,7 @@ def model_tiers():
     return out
 
 
-# ---- stubs for Track K (replaced at its merge; see the module docstring)
+# ---- Track K: the initialization recipes
 def init_data():
     """Plan 35 T14: the initialization recipes as the Initialize rows show them: {done, cursor, consent, action,
     recipes: [{name, steps: [step ids], purpose}], refused: {name: [why]}}; read on the pool, never creates the store."""

@@ -261,3 +261,13 @@ def test_reflect_tunables_in_schema_and_readme():
         entry = schema[f"lucytop.yaml:mind.{key}"]
         assert lucy_config.validate_value(entry, lucy_config.get(f"mind.{key}")) == lucy_config.get(f"mind.{key}")
         assert f"`mind.{key}`" in readme, key
+
+
+def test_gated_skips_count_toward_no_daily_cap(state):
+    """Seam 3 M2 (correction 10): a run the novelty gate skipped does not use up mind.reflections_per_day/labels_per_day."""
+    now = time.time()
+    with state:
+        for i, (st, err) in enumerate((("done", None), ("skipped", tasks.GATE_ERROR), ("failed", "x"))):
+            state.execute("INSERT INTO tasks(id,name,state,created,input,error) VALUES(?,?,?,?,?,?)",
+                          (f"r{i}", reflect.REFLECT, st, now, "{}", err))
+    assert reflect._today(state, reflect.REFLECT, now) == 2

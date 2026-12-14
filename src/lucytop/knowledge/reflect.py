@@ -78,7 +78,9 @@ def _kind(mind, node):
 def _today(db, name, now):
     t = time.localtime(now)
     day = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
-    return db.execute("SELECT COUNT(*) FROM tasks WHERE name=? AND created>=?", (name, day)).fetchone()[0]
+    import lucytop.plane.tasks as lucy_tasks   # a run the novelty gate skipped counts toward no cap (correction 10)
+    return db.execute("SELECT COUNT(*) FROM tasks WHERE name=? AND created>=? AND NOT (state='skipped' AND "
+                      "COALESCE(error, '')=?)", (name, day, lucy_tasks.GATE_ERROR)).fetchone()[0]
 
 
 def _busy(db, name):
