@@ -96,7 +96,8 @@ def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None"
         doc = {"id": id, "ref": src.get("ref"), "version": src.get("version"), "source": name,
                "hard": int(bool(getattr(ix, "hard", True))), **doc}
         try:
-            pending += lucy_library.upsert_doc(db, doc, texts, model=model)
+            vectorless = isinstance(doc.get("meta"), dict) and doc["meta"].get("vectorless")
+            pending += lucy_library.upsert_doc(db, doc, texts, model=None if vectorless else model)
         except ValueError:   # an id or ref that masking would change: never stored
             continue
         seen.add(id)

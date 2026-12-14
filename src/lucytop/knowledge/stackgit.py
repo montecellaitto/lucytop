@@ -355,6 +355,21 @@ def log(path=None, n=20, *, root=None):
         return _parse_log(_run(root, "log", n=str(n), paths=[_rel(root, path)] if path else []).stdout)
 
 
+def owner_text(path, *, root=None):
+    """The page's text at its newest commit authored owner (among the newest LOG_CAP of its commits), or None: no git,
+    no repo, or no owner commit of that path (plan 42 T4a: fixed text counts as the owner's only when it is there)."""
+    root = Path(root or lucy_stacks.folder())
+    if not available() or not os.path.isdir(root/".git"):
+        return None
+    rel = _rel(root, path)
+    with locked(root):
+        entries = _parse_log(_run(root, "log", n=str(LOG_CAP), paths=[rel]).stdout)
+        sha = next((e.sha for e in entries if e.author == lucy_stacks.OWNER), None)
+        if sha is None:
+            return None
+        return _run(root, "cat-file", rev=_rev(sha), path=rel).stdout
+
+
 def show(rev, path, *, root=None):
     """The commit rev and its change to path (header line, then the patch)."""
     root = Path(root or lucy_stacks.folder())

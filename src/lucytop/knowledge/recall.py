@@ -29,8 +29,9 @@ meta, local_only: true for a doc a cloud model may not see and a Stacks page's s
 One fused recall over the library and memories (plan 42 T4a): a Stacks page (kind "stack", id stack:<path>, ref its
 path) and a memory (kind "memory", id memory:<id>) carry `cite`, the reference a voice writes ([[stack:<page id>]] or
 [[memory:<id>]]), so they can be cited. A memory's library chunk (FTS; an archived memory's vector) is folded into its
-memory:<id> key, so its keyword and meaning legs fuse. An archived page or memory stays found with status "archived",
-its score times knowledge.archived_weight (ranked down, never dropped).
+memory:<id> key, so its keyword and meaning legs fuse. An archived page or a faded memory stays found with status
+"archived", its score times knowledge.archived_weight (ranked down, never dropped); a superseded or forgotten memory is
+never a hit, and a local-only memory (stacks.cloud_ok) is local_only.
 
 The cloud boundary (plan 42 T3) applies here, at recall, never at indexing: recall(local=False), the default, drops
 every hit that knowledge/stacks.py cloud_ok() refuses (a people/ page, a local_only doc, a Stacks hit whose kind can't
@@ -225,6 +226,8 @@ def _chunks(db, ids):
             found[cid].update({k: meta[k] for k in ("stack_kind", "cloud") if isinstance(meta.get(k), str)})
             if meta.get("status") == ARCHIVED:
                 found[cid]["status"] = ARCHIVED
+            if meta.get("hidden"):
+                found[cid]["hidden"] = True   # a superseded or forgotten memory's chunk: never a hit
             if isinstance(meta.get("page_id"), str):
                 found[cid]["cite"] = "stack:"+meta["page_id"]
             found[cid]["local_only"] = not lucy_stacks.cloud_ok({**found[cid], "meta": meta})
@@ -449,7 +452,7 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
         best = {}
         for key, base in score.items():
             hit = rows.get(key)
-            if hit is None or hit.get("archived") or (kinds and hit["kind"] not in kinds) or (
+            if hit is None or hit.get("archived") or hit.get("hidden") or (kinds and hit["kind"] not in kinds) or (
                     since is not None and float(hit["at"] or 0) < since) or (not local and hit.get("local_only")):
                 continue
             total = (base+_boost(hit, now))*(_archived_weight() if hit.get("status") == ARCHIVED else 1.0)
@@ -520,21 +523,41 @@ def _fold(db, keys):
     return out
 
 
+def _loads(text, default):
+    if isinstance(text, (dict, list)):
+        return text
+    try:
+        got = json.loads(text) if text else default
+    except (TypeError, ValueError):
+        return default
+    return got if isinstance(got, type(default)) else default
+
+
+def memory_hidden(status, hints):
+    """True for a memory recall never shows: superseded, or forgotten (memory.forget marks hints.forgotten). One that
+    faded (archived by decay) stays, ranked down."""
+    return status == "superseded" or (status != "active" and bool(_loads(hints, {}).get("forgotten")))
+
+
 def _memories(keys):
     """{"memory:<id>": row} for the memories among the hits (active ones from the engine's vectors of knowledge/memory.py,
-    any from their library chunks); an archived or superseded memory has status "archived"."""
+    any from their library chunks); a faded memory has status "archived"; a superseded or forgotten one is hidden; a
+    local-only one (stacks.cloud_ok refuses its hints or sources) is local_only."""
     db = _state_db() if keys else None
     if db is None:
         return {}
     try:
         found = {}
         ids = [k[len(MEMORY):] for k in keys]
-        for r in db.execute(f"SELECT id, form, text, created, last_used, hard, status FROM memories WHERE "
+        for r in db.execute(f"SELECT id, form, text, created, last_used, hard, status, hints, sources FROM memories WHERE "
                             f"id IN ({','.join('?'*len(ids))})", ids):
             found[MEMORY+r["id"]] = {"id": MEMORY+r["id"], "kind": "memory", "ref": r["id"], "title": r["form"] or "",
                                      "text": r["text"] or "", "at": r["last_used"] or r["created"] or 0, "hard": bool(r["hard"]),
                                      "importance": 0.0, "archived": False, "cite": MEMORY+r["id"],
-                                     **({"status": ARCHIVED} if r["status"] != "active" else {})}
+                                     **({"status": ARCHIVED} if r["status"] != "active" else {}),
+                                     **({"hidden": True} if memory_hidden(r["status"], r["hints"]) else {}),
+                                     **({"local_only": True} if not lucy_stacks.cloud_ok(
+                                         {"kind": "memory", "hints": r["hints"], "sources": r["sources"]}) else {})}
         return found
     except sqlite3.Error:
         return {}
@@ -550,11 +573,16 @@ def _expand(hits):
     try:
         import lucytop.knowledge.memory as lucy_memory
         out = lucy_memory.expand(db, hits)
+        linked = [str(h["id"])[len(MEMORY):] for h in out if h.get("why") == "link" and str(h["id"]).startswith(MEMORY)]
+        local = {MEMORY+r[0] for r in db.execute(f"SELECT id, hints, sources FROM memories WHERE id IN "
+                                                  f"({','.join('?'*len(linked))})", linked)
+                 if not lucy_stacks.cloud_ok({"kind": "memory", "hints": r[1], "sources": r[2]})}
     except sqlite3.Error:
         return hits
     finally:
         db.close()
-    return [h if h.get("why") != "link" else _out({**h, "importance": 0.0}, h["score"], "link") for h in out]
+    return [h if h.get("why") != "link" else _out({**h, "importance": 0.0, **({"local_only": True} if h["id"] in local else {})},
+                                                   h["score"], "link") for h in out]
 
 
 def fallback(req, wait=None):

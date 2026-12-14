@@ -40,6 +40,7 @@ import time
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 
@@ -332,6 +333,8 @@ def _anticipated(voice, mind_db):
     except sqlite3.Error:   # a mind file from before anticipation
         return []
     most = int(setting("line_chars"))
+    mind = lucy_mind.Mind(db=mind_db)
+    rows = [r for r in rows if mind.cloud_node(r[0])]   # the one boundary: never a people/ page node or its terms
     return [(ref, label or ref, f"prediction ({float(score or 0):.2f}, unconfirmed): {clean(label or ref, most, False)}"
              + (f" [{clean(ref, 120, False)}]" if label and label != ref else "")) for ref, score, label in rows]
 

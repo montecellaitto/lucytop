@@ -47,6 +47,7 @@ from pathlib import Path
 
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.grammar as lucy_grammar
+import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.store as lucy_store
 from lucytop.lazy.baseline import private
 
@@ -427,10 +428,11 @@ class Mind:
                     self.edge(src, dst, "statement", source, now, created_by="owner", rel=st.rel, status="fact",
                               of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_))
                     got = self.db.execute("SELECT rowid FROM edges WHERE src=? AND dst=? AND kind='statement' AND valid_to IS "
-                                          "NULL AND created_by='owner' AND status IN ('fact', 'confirmed')", (src, dst)).fetchone()
+                                          "NULL AND created_by='owner' AND status IN ('fact', 'confirmed') AND source=?",
+                                          (src, dst, source)).fetchone()
                     if got is None:
-                        continue
-                    self.db.execute("UPDATE edges SET pinned=1, source=? WHERE rowid=?", (source, got[0]))
+                        continue   # held already as another owner statement (not this page's): never taken over
+                    self.db.execute("UPDATE edges SET pinned=1 WHERE rowid=?", (got[0],))
                     keep.add(got[0])
                     held += 1
                     for orow in self.db.execute("SELECT dst, roles FROM edges WHERE src=? AND COALESCE(rel, kind)=? AND "
@@ -472,8 +474,11 @@ class Mind:
         if got:
             return got[0]
         text = mask(f"Fixed truth in {source.removeprefix(FIXED)}: {fixed} — observed: {seen}")[:400]
-        return lucy_actions.propose(state, "memory", mask(f"fixed truth vs observed: {fixed}")[:120], "safe", "librarian",
-                                    {"text": text, "fixed": key, "page": source,
+        local = not lucy_stacks.cloud_ok({"source": source})   # a people/ page: its title names nothing (decisions())
+        title = "fixed truth vs observed (a local-only page: see Control)" if local else f"fixed truth vs observed: {fixed}"
+        return lucy_actions.propose(state, "memory", mask(title)[:120], "safe", "librarian",
+                                    {"text": text, "form": "episode", "fixed": key, "page": source, "sources": [source],
+                                     **({"local_only": True} if local else {}),
                                      "why": "the machine contradicts one of your fixed truths; nothing was changed: approve to "
                                             "remember the conflict, then edit the page if the truth changed"})
 
@@ -1068,21 +1073,38 @@ class Mind:
         rows.sort(key=lambda r: -r[1])
         out = []
         for node, a, tag in rows[:n]:
+            if not self.cloud_node(node):
+                continue   # a page node of a Stacks page no cloud model may see (people/), or a term only it names
             got = self.db.execute("SELECT kind, label FROM nodes WHERE id=?", (node,)).fetchone()
             kind, label = got if got else ("entity", node)
             out.append({"id": node, "kind": kind, "label": label, "line": self._line(node, label),
                         "pointers": self._pointers(node), "a": round(a, 4), "tag": tag})
         return lucy_store.mask(out)
 
+    def cloud_node(self, node):
+        """True when a cloud model may see node (stacks.cloud_ok, the one boundary): not a refused page's node, and not a
+        term that only refused pages name (every open edge on it, among its newest mind.branch_limit, has such a
+        source)."""
+        if str(node).startswith(FIXED) and not lucy_stacks.cloud_ok({"src": node}):
+            return False
+        most = int(setting("branch_limit"))
+        sources = [str(r[0] or "") for r in self.db.execute(
+            "SELECT source FROM (SELECT source FROM edges WHERE src=? AND valid_to IS NULL LIMIT ?) UNION ALL "
+            "SELECT source FROM (SELECT source FROM edges WHERE dst=? AND valid_to IS NULL LIMIT ?)", (node, most, node, most))]
+        pages = [s for s in sources if lucy_stacks.STACK_REF in s]
+        return len(pages) < len(sources) or not pages or any(lucy_stacks.cloud_ok({"source": s}) for s in pages)
+
     def _line(self, node, label):
         """The node's newest structural facts (each direction its own indexed branch with its own LIMIT: a hub's soft
         links are never read, design 37 R5), else its label."""
         cap, kinds = int(setting("line_chars")), ",".join("'"+k.replace("'", "''")+"'" for k in structural() or ("",))
         facts = [r[0] for r in self._indexed(
-            f"SELECT text FROM (SELECT text, valid_from FROM (SELECT text, valid_from FROM edges {{src}} WHERE src=? AND kind IN "
-            f"({kinds}) AND valid_to IS NULL ORDER BY valid_from DESC LIMIT 3) UNION ALL SELECT text, valid_from FROM (SELECT "
-            f"text, valid_from FROM edges {{dst}} WHERE dst=? AND kind IN ({kinds}) AND valid_to IS NULL ORDER BY valid_from DESC "
-            "LIMIT 3)) ORDER BY valid_from DESC LIMIT 3", (node, node), src="INDEXED BY edges_src_kind", dst="INDEXED BY edges_dst_kind")]
+            f"SELECT text, source FROM (SELECT text, valid_from, source FROM (SELECT text, valid_from, source FROM edges {{src}} "
+            f"WHERE src=? AND kind IN ({kinds}) AND valid_to IS NULL ORDER BY valid_from DESC LIMIT 3) UNION ALL SELECT text, "
+            f"valid_from, source FROM (SELECT text, valid_from, source FROM edges {{dst}} WHERE dst=? AND kind IN ({kinds}) AND "
+            "valid_to IS NULL ORDER BY valid_from DESC LIMIT 3)) ORDER BY valid_from DESC LIMIT 3", (node, node),
+            src="INDEXED BY edges_src_kind", dst="INDEXED BY edges_dst_kind")
+            if lucy_stacks.STACK_REF not in str(r[1] or "") or lucy_stacks.cloud_ok({"source": r[1]})]
         line = " · ".join(facts) if facts else label
         return line if len(line) <= cap else line[:cap-1]+"…"
 
@@ -1199,7 +1221,11 @@ class Mind:
                 (f"SELECT {cols} FROM edges {{h}} WHERE src=? AND valid_to IS NOT NULL AND status='contradicted' AND dst IN ({marks})",
                  "INDEXED BY edges_src")) for r in self._indexed(sql, (i, *keep), h=hint)]
         names = cols.split(", ")
-        return lucy_store.mask(nodes), lucy_store.mask([dict(zip(names, r)) for r in found])
+        nodes = [x for x in nodes if self.cloud_node(x["id"])]   # the one boundary: no people/ page or its terms
+        edges = [e for e in (dict(zip(names, r)) for r in found)
+                 if not any(lucy_stacks.STACK_REF in str(e[k] or "") for k in ("source", "src", "dst")) or lucy_stacks.cloud_ok(
+                     {k: e[k] for k in ("source", "src", "dst")})]
+        return lucy_store.mask(nodes), lucy_store.mask(edges)
 
     # -- the cap -----------------------------------------------------------------------------------------------------
     def used_mb(self):

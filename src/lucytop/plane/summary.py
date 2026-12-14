@@ -210,8 +210,9 @@ def _source_lines(db, host, s, now):
         import lucytop.knowledge.memory as lucy_memory
         total = db.execute("SELECT COUNT(*) FROM memories WHERE status='active' AND json_extract(hints, '$.auto') IS NOT NULL "
                            "AND created>=?", (since,)).fetchone()[0]
-        return [f"{r['id']} ({r['why']}): {r['text']} ({_ago(r['created'], now)})"
-                for r in lucy_memory.auto_recent(db, since, limit)], total
+        import lucytop.knowledge.stacks as lucy_stacks
+        return [f"{r['id']} ({r['why']}): {r['text'] if lucy_stacks.cloud_ok(r) else '(local only)'} ({_ago(r['created'], now)})"
+                for r in lucy_memory.auto_recent(db, since, limit)], total   # the one boundary: a local-only gist stays
     if s["from"] == "changes":
         total = db.execute("SELECT COUNT(*) FROM changes WHERE host=? AND at>=?", (host, since)).fetchone()[0]
         return [_change(c, now) for c in lucy_plane.changes(None, since, host, limit)], total

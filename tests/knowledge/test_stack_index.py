@@ -46,16 +46,35 @@ def find(lib, kdb, query, local=True):
 
 
 KINDS = tuple(lucy_config.get("stacks.kinds"))
+SECRET = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
 
 
-@pytest.mark.parametrize("case", [*KINDS, "archived page", "memory owner", "memory voice pinned", "memory forgotten"])
-def test_every_page_and_memory_indexed_and_recalled(lib, case):
-    """Each kind, an archived page and memories of any source, pinned or forgotten: fast vectors and FTS rows, found by
-    meaning and keywords in one fused, labelled list (kind, path, cite); archived ones ranked down, never dropped;
-    people/ only in a local recall."""
+@pytest.mark.parametrize("case", [*KINDS, "archived page", "masked secret", "media card", "memory owner",
+                                  "memory voice pinned", "memory forgotten", "memory faded", "memory superseded"])
+def test_every_page_and_memory_indexed_and_recalled(lib, monkeypatch, case):
+    """Each kind, an archived page and memories of any source, pinned or faded: fast vectors and FTS rows, found by
+    meaning and keywords in one fused, labelled list (kind, path, cite); archived pages and faded memories ranked down,
+    never dropped; forgotten and superseded memories never shown; people/ only in a local recall. A page is masked
+    before it is indexed; a media card is indexed and its binary never read. An active memory's library chunk gets no
+    vector (the engine's memory:<id> is its vector)."""
     lib, kdb = lib
     db = lib._state()
     word = "zq"+"".join(ch for ch in case if ch.isalpha())
+    if case in ("masked secret", "media card"):
+        root, read = lucy_stacks.folder(), []
+        real = lucy_guard.read_stack
+        monkeypatch.setattr(lucy_guard, "read_stack", lambda path: read.append(str(path)) or real(path))
+        (root/"media").mkdir(parents=True, exist_ok=True)
+        (root/"media"/"shed.jpg").write_bytes(b"\xff\xd8\xff zqbinary "+SECRET.encode())
+        (root/"media"/"shed.md").write_text(f"---\ntitle: shed\nsource: {root/'media'/'shed.jpg'}\n---\nA {word} photo "
+                                            f"of the garden shed. token={SECRET}\n")
+        index(lib, kdb, "stacks")
+        stored = " ".join(str(r) for r in kdb.execute("SELECT c.text, f.* FROM chunks c, fts f"))+" ".join(
+            r[0] for r in kdb.execute("SELECT meta FROM docs"))
+        assert SECRET not in stored and "zqbinary" not in stored and word in stored
+        assert read == [str(root/"media"/"shed.md")] and [h["id"] for h in find(lib, kdb, f"{word} garden shed")][:1] == \
+            ["stack:media/shed.md"]
+        return
     if case in KINDS:
         page(case, "item", f"# About {word}\n\nThe {word} notes about the garden shed.")
         index(lib, kdb, "stacks")
@@ -76,17 +95,24 @@ def test_every_page_and_memory_indexed_and_recalled(lib, case):
         return
     pinned, source = "pinned" in case, "lucy" if "voice" in case else "owner"
     kept = lucy_memory.remember(f"the {word} key hangs by the garden shed", pinned=pinned, source=source, db=db)
-    other = lucy_memory.remember(f"the {word} key hangs by the garden shed door", db=db) if "forgotten" in case else None
-    if other:
+    other = lucy_memory.remember(f"the {word} key hangs by the garden shed door", db=db) if case in (
+        "memory forgotten", "memory faded", "memory superseded") else None
+    if case == "memory forgotten":
         lucy_memory.forget(other, db=db)
+    elif other:
+        with db:
+            db.execute("UPDATE memories SET status=? WHERE id=?", ("archived" if "faded" in case else "superseded", other))
     index(lib, kdb, "memories")
     hits = {h["id"]: h for h in find(lib, kdb, f"{word} key garden shed")}
     assert hits["memory:"+kept]["why"] == "both" and hits["memory:"+kept]["cite"] == "memory:"+kept
-    assert "memory:"+kept in lib.engine.ids()
-    if other:
+    assert "memory:"+kept in lib.engine.ids() and not lucy_library.missing(kdb, lib.embedder.model)
+    assert not kdb.execute("SELECT 1 FROM chunks c JOIN vecs v ON v.hash=c.hash WHERE c.doc=?", ("memory:"+kept,)).fetchone()
+    if case == "memory faded":
         assert hits["memory:"+other]["status"] == "archived" and hits["memory:"+other]["why"] == "both"
         assert hits["memory:"+kept]["score"] > hits["memory:"+other]["score"]
         assert "memory:"+other not in lib.engine.ids()   # its vector is its library chunk's, under its own kind
+    elif other:
+        assert "memory:"+other not in hits   # forgotten by the owner or superseded: never recalled
 
 
 @pytest.mark.parametrize("how", ["event", "sweep"])
@@ -121,21 +147,29 @@ FIXED = "```fixed\nshedpg listens_on p5432\n```\n"
 PLAIN = "```statements\nshedpg listens_on p5432\n```\n"
 
 
-@pytest.mark.parametrize("body,meta,archive,acts", [
-    (FIXED, {}, False, True),                       # a fixed block: an owner fact
-    (PLAIN, {"fixed": True}, False, True),          # a fixed page: every statement is
-    (PLAIN, {}, False, False),                      # a plain statement: a hypothesis
-    (FIXED, {}, True, False),                       # archived: hypotheses only
-], ids=["fixed block", "fixed page", "plain", "archived"])
-def test_fixed_statements_hard_owner_facts_and_one_decision(lib, settings, body, meta, archive, acts):
-    """Statements in the owner's fixed text are owner facts (may_act), pinned and hard in the mind; other page
-    statements are hypotheses. A collector reading that contradicts a fixed truth opens one deduplicated Decision and
-    changes nothing."""
+@pytest.mark.parametrize("body,meta,how,acts", [
+    (FIXED, {}, None, True),                        # a fixed block: an owner fact
+    (PLAIN, {"fixed": True}, None, True),           # a fixed page: every statement is
+    (PLAIN, {}, None, False),                       # a plain statement: a hypothesis
+    (FIXED, {}, "archive", False),                  # archived: hypotheses only
+    (FIXED, {}, "hand", False),                     # a fixed block not in the owner's last commit: a hypothesis
+    (FIXED, {}, "people", True),                    # a people/ page: its fact holds, its Decision stays local
+], ids=["fixed block", "fixed page", "plain", "archived", "fixed by hand", "people"])
+@pytest.mark.real_tools("git")   # fixed text is the owner's only as at the page's newest owner commit
+def test_fixed_statements_hard_owner_facts_and_one_decision(lib, settings, body, meta, how, acts):
+    """Statements in the owner's fixed text are owner facts (may_act), pinned and hard in the mind, only where the text
+    is as at the page's newest owner commit; other page statements are hypotheses. A collector reading that contradicts
+    a fixed truth opens one deduplicated Decision and changes nothing; a people/ page's Decision, once carried, is a
+    local-only memory."""
     lib, kdb = lib
     settings(thought__functional=["listens_on"])
-    page("references", "db", body, **meta)
-    if archive:
-        lucy_stacks.archive(lucy_stacks.page_path("references", "db"), author="owner")
+    kind = "people" if how == "people" else "references"
+    page(kind, "db", "intro\n" if how == "hand" else body, **meta)
+    if how == "archive":
+        lucy_stacks.archive(lucy_stacks.page_path(kind, "db"), author="owner")
+    elif how == "hand":   # plain file access, no owner commit of this text
+        path = lucy_stacks.folder()/kind/"db.md"
+        path.write_text(path.read_text()+body)
     mind = lucy_mind.Mind(state=lib._state())
     with mind.db:
         for n in ("shedpg", "p5432", "p5433"):
@@ -150,8 +184,13 @@ def test_fixed_statements_hard_owner_facts_and_one_decision(lib, settings, body,
             mind.edge("shedpg", "p5433", "listens_on", "collector:ports", now=lib.clock()+when)
             mind.edge("shedpg", "p5432", "listens_on", "collector:ports", now=lib.clock()+when, not_=True)
         lib.fixed_truths(kdb)
-    decisions = lib._state().execute("SELECT COUNT(*) FROM actions WHERE source='librarian' AND kind='memory'").fetchone()[0]
-    assert decisions == (2 if acts else 0)   # one per contradicting reading (another object; the negation)
+    decisions = lib._state().execute("SELECT payload FROM actions WHERE source='librarian' AND kind='memory'").fetchall()
+    assert len(decisions) == (2 if acts else 0)   # one per contradicting reading (another object; the negation)
+    for (payload,) in decisions:
+        payload = json.loads(payload)
+        assert bool(payload.get("local_only")) is (how == "people")
+        mid = lucy_memory.carry(lib._state(), payload).split()[-1]
+        assert lucy_stacks.cloud_ok({"kind": "memory", **lucy_memory.get(lib._state(), mid)}) is (how != "people")
     if acts:
         ((_, pinned, status),) = mind.db.execute(fixed).fetchall()
         assert pinned == 1 and status == "fact" and "statement" not in lucy_mind.SOFT
@@ -160,7 +199,8 @@ def test_fixed_statements_hard_owner_facts_and_one_decision(lib, settings, body,
     mind.close()
 
 
-@pytest.mark.parametrize("where,ok", [("people/ana.md", True), ("people/id_rsa.md", False), ("outside.md", False)])
+@pytest.mark.parametrize("where,ok", [("people/ana.md", True), ("people/id_rsa.md", False), ("outside.md", False),
+                                      ("symlink", False), ("dotdot", False), ("people/.hidden.md", False)])
 def test_page_nodes_and_the_narrow_stacks_guard(lib, tmp_path, where, ok):
     """Only read_stack reads the Stacks folder (guard.read still refuses it); a page's own never-read name and anything
     outside the folder are refused. A recalled page becomes a `page` node whose links are the mind's soft, decaying
@@ -168,7 +208,11 @@ def test_page_nodes_and_the_narrow_stacks_guard(lib, tmp_path, where, ok):
     lib, kdb = lib
     root = lucy_stacks.folder()
     page("people", "ana", "Ana tends the garden shed")
-    target = (root/where) if where != "outside.md" else tmp_path/where
+    target = {"outside.md": tmp_path/"outside.md", "symlink": root/"people"/"link.md",
+              "dotdot": root/"people"/".."/".."/"outside.md"}.get(where, root/where)
+    if where == "symlink":
+        (tmp_path/"outside.md").write_text("garden shed")
+        target.symlink_to(tmp_path/"outside.md")
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("garden shed")
@@ -177,6 +221,8 @@ def test_page_nodes_and_the_narrow_stacks_guard(lib, tmp_path, where, ok):
     if not ok:
         with pytest.raises(lucy_guard.Refused):
             lucy_guard.read_stack(target)
+        index(lib, kdb, "stacks")   # the indexer never takes it either
+        assert [r[0] for r in kdb.execute("SELECT id FROM docs WHERE source='stacks'")] == ["stack:people/ana.md"]
         return
     assert b"garden shed" in lucy_guard.read_stack(target)
     mid = lucy_memory.remember("Ana tends the garden shed every spring", db=lib._state())

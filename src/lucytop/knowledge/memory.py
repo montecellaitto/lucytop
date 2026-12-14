@@ -254,7 +254,9 @@ def forget(id, db=None, source="owner") -> bool:
                 raise ValueError(f"no memory {id}")
             if r["pinned"] and not owner:
                 raise ValueError(f"{id} is pinned: only the owner forgets it (forget {id} in Lazy)")
-            if d.execute("UPDATE memories SET status='archived' WHERE id=? AND status='active'", (id,)).rowcount != 1:
+            if d.execute("UPDATE memories SET status='archived', hints=json_set(CASE WHEN json_valid(hints) THEN hints "
+                         "ELSE '{}' END, '$.forgotten', ?) WHERE id=? AND status='active'",
+                         (_journal_source(source), id)).rowcount != 1:   # forgotten: recall never shows it
                 return False
             lucy_journal.record_now(d, _journal_source(source), "action" if r["pinned"] else "finding",
                                     f"{'owner forgot pinned' if r['pinned'] else 'forgot'} {id}", refs={"memory": id})
@@ -846,16 +848,22 @@ def _hypothesis(line):
     return _clean(lucy_grammar.render(st))
 
 
-def auto_write(db, text, why, *, form="episode", sources=(), links=(), now=None, similarity=None) -> str:
+def auto_write(db, text, why, *, form="episode", sources=(), links=(), now=None, similarity=None, local_only=False) -> str:
     """Write one automatic memory in one transaction: soft, never pinned, not explicit (normal decay), sources `auto`
     plus its provenance, history [{op: auto, why}], hints {auto: why, statements: its compact form as a hypothesis from
     auto}; journaled and narrated as a shared thought (source librarian, narrator memory) and published as memory.auto.
-    ValueError (nothing written) for no text or past memory.max_rows. Returns the id."""
+    ValueError (nothing written) for no text or past memory.max_rows. Returns the id. local_only (a gist of text no cloud
+    model may see), or a source naming such a Stacks page: hints.local_only, and the journal and event never carry the
+    text (stacks.cloud_ok, the one boundary)."""
     import lucytop.knowledge.grammar as lucy_grammar
+    import lucytop.knowledge.stacks as lucy_stacks
     now = time.time() if now is None else now
     text, form = _text(text), _form(form)
     lines = [l for l in [_hypothesis(text)] if l]
     hints = {"auto": why, **({"statements": lines} if lines else {})}
+    if local_only or not lucy_stacks.cloud_ok({"sources": list(sources)}):
+        hints["local_only"] = True
+    shown = text if not hints.get("local_only") else "(local only)"
     step = {"at": now, "op": AUTO, "why": why, **({"similarity": round(float(similarity), 4)} if similarity is not None else {})}
     with db:
         id = _insert(db, text, form, pinned=False, explicit=False, sources=[AUTO, *[s for s in sources if s]], now=now,
@@ -865,19 +873,19 @@ def auto_write(db, text, why, *, form="episode", sources=(), links=(), now=None,
                 _link(db, id, to, kind, 1.0, "", now)
             except ValueError:
                 pass   # its target went away: kept without that link
-        said = lucy_grammar.say("memory.auto", {"id": id, "text": text, "why": why})
+        said = lucy_grammar.say("memory.auto", {"id": id, "text": shown, "why": why})
         lucy_journal.record_now(db, "librarian", "finding", said,
                                 refs={"memory": id, "auto": why, "narrator": "memory", "monologue": "shared"}, at=now)
-        lucy_store.publish(db, "memory.auto", "librarian", {"id": id, "why": why, "text": text[:int(_cfg("auto.max_chars")) or 200]},
+        lucy_store.publish(db, "memory.auto", "librarian", {"id": id, "why": why, "text": shown[:int(_cfg("auto.max_chars")) or 200]},
                            commit=False)
     return id
 
 
 def auto_recent(db, since, limit=50) -> list:
-    """Active automatic memories created since, newest first ({id, text, why, created, pinned})."""
+    """Active automatic memories created since, newest first ({id, text, why, created, pinned, hints, sources})."""
     return [{"id": r["id"], "text": r["text"], "why": _loads(r["hints"], {}).get("auto"), "created": r["created"],
-             "pinned": bool(r["pinned"])}
-            for r in db.execute("SELECT id, text, hints, created, pinned FROM memories WHERE status='active' AND "
+             "pinned": bool(r["pinned"]), "hints": _loads(r["hints"], {}), "sources": _loads(r["sources"], [])}
+            for r in db.execute("SELECT id, text, hints, sources, created, pinned FROM memories WHERE status='active' AND "
                                 "json_extract(hints, '$.auto') IS NOT NULL AND created>=? ORDER BY created DESC, rowid DESC "
                                 "LIMIT ?", (since, int(limit)))]
 
@@ -909,15 +917,19 @@ def carry(db, payload, now=None) -> str:
     if payload.get("op") == "fragment":
         return "split into " + fragment(db, payload.get("member"), payload.get("parts") or [], payload.get("index") or "",
                                         now=now)
+    import lucytop.knowledge.stacks as lucy_stacks
     text, form = _text(payload.get("text") or ""), _form(payload.get("form"))
+    local = bool(payload.get("local_only")) or not lucy_stacks.cloud_ok({"sources": list(payload.get("sources") or [])})
     with db:
-        id = _insert(db, text, form, sources=payload.get("sources") or [], now=now)
+        id = _insert(db, text, form, sources=payload.get("sources") or [], now=now,
+                     hints={"local_only": True} if local else None)   # never cloud-recallable
         for to, kind in payload.get("links") or []:
             try:
                 _link(db, id, to, kind, 1.0, "", now)
             except ValueError:
                 pass   # its target went away since: the memory is kept without that link
-        lucy_journal.record_now(db, "task", "finding", f"remembered {id}: {text}", refs={"memory": id})
+        lucy_journal.record_now(db, "task", "finding", f"remembered {id}" if local else
+                                f"remembered {id}: {text}", refs={"memory": id})   # a local-only text never in the brief
     return f"remembered {id}"
 
 

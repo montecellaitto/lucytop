@@ -20,6 +20,7 @@ import datetime as _dt
 import errno
 import fcntl
 import hashlib
+import json
 import os
 import re
 import stat
@@ -138,20 +139,52 @@ def fenced(text):
     return any(mark in t for t in (text, plain) for mark in (LOCAL_FENCE, LOCAL_FENCE_ASCII))
 
 
-def _roots():
-    """The Stacks folder as configured, given and resolved, never created (folder() makes it)."""
+def _given():
+    """The Stacks folder as configured (abspath, never resolved, never created: folder() makes it)."""
     raw = str(lucy_config.get("stacks.folder", "") or "").strip()
-    path = os.path.abspath(os.path.expanduser(raw)) if raw else os.path.join(os.path.abspath(lucy_config.data_dir()), "stacks")
-    return {Path(path), Path(os.path.realpath(path))}
+    return Path(os.path.abspath(os.path.expanduser(raw)) if raw else os.path.join(os.path.abspath(lucy_config.data_dir()), "stacks"))
+
+
+REALPATH_WAIT = 0.5   # seconds one realpath may take in cloud_ok (an iCloud or network folder can stall); past it: refused
+_REALPATHS = {}
+
+
+def _realpath(text):
+    """os.path.realpath(text) within REALPATH_WAIT on a daemon thread; Refused when it does not answer in time."""
+    box = {}
+
+    def work():
+        box["path"] = os.path.realpath(text)
+    t = threading.Thread(target=work, name="lucytop-stacks-realpath", daemon=True)
+    t.start()
+    t.join(REALPATH_WAIT)
+    if "path" not in box:
+        raise Refused(f"{text}: resolving the path took too long")
+    return box["path"]
+
+
+def _roots():
+    """The Stacks folder as configured, given and resolved (the resolution cached per given folder)."""
+    given = _given()
+    if given not in _REALPATHS:
+        _REALPATHS.clear()
+        _REALPATHS[given] = Path(_realpath(str(given)))
+    return {given, _REALPATHS[given]}
 
 
 def _relative(text):
-    """A path under the Stacks folder, relative to it ("people/x.md"), or None when it is not under it."""
+    """A path under the Stacks folder, relative to it ("people/x.md"), or None when it is not under it. The lexical
+    prefix is checked first (no syscall); only a path not lexically inside is resolved, bounded (Refused past it)."""
     text = str(text or "").removeprefix("file:")
     if not os.path.isabs(text):
         return None
+    plain = Path(os.path.abspath(text))
+    given = _given()
+    if _inside(plain, given) and plain != given:
+        return plain.relative_to(given).as_posix()
+    real = Path(_realpath(text))
     for root in _roots():
-        for p in (Path(os.path.abspath(text)), Path(os.path.realpath(text))):
+        for p in (plain, real):
             if _inside(p, root) and p != root:
                 return p.relative_to(root).as_posix()
     return None
@@ -189,6 +222,20 @@ def _local(route):
         return False
 
 
+STACK_REF = "stack:"
+
+
+def _loads(value, default):
+    """value as JSON of default's type (a dict or list given as is); default otherwise."""
+    if isinstance(value, type(default)):
+        return value
+    try:
+        got = json.loads(value) if isinstance(value, str) and value else default
+    except ValueError:
+        return default
+    return got if isinstance(got, type(default)) else default
+
+
 def cloud_ok(item, meta=None, *, route=None):
     """The cloud boundary (plan 42 T3): True when item may reach the destination. Every producer that puts Stacks text
     into a model's payload asks this, per item: recall hits, one-hop reference partners, set members, link or reference
@@ -202,19 +249,35 @@ def cloud_ok(item, meta=None, *, route=None):
     A kind in stacks.cloud_kinds, or a page whose front matter says cloud: allowed (the owner's opt-in), may go; a hit's
     opt-in is read again from the page (an index may be stale). An unknown kind, a Stacks item whose kind can't be
     told, a hit whose stack_kind and path disagree, or local_only never may. Any ref under the Stacks folder is a page,
-    whatever its library kind. A dict that is not a Stacks item (a memory, a manual page) is not governed here: True."""
+    whatever its library kind. A dict that is not a Stacks item (a memory, a manual page) is not governed here: True,
+    unless it names a refused page or is local-only itself.
+
+    It is the ONE local-only filter of every voice-facing read (plan 42 T4a): recall, facts, the state of mind (working
+    set, graph, page nodes) and the turn's context assembly ask it, per item, for these shapes too: a source string
+    naming a page anywhere ("owner@stack:people/x.md"), a statement, edge or node dict (its source, from, src, dst or
+    id naming a page), and a memory row (hints.local_only; sources naming a refused page)."""
     if route is not None and _local(route):
         return True
+    try:
+        return _cloud_ok(item, meta)
+    except Refused:   # a path that could not be told in time: fail closed
+        return False
+
+
+def _cloud_ok(item, meta=None):
     if isinstance(item, Page):
         return _kind_ok(item.meta.get("kind"), item.meta)
     if isinstance(item, dict):
         inner = item.get("meta") if isinstance(item.get("meta"), dict) else {}
-        if item.get("local_only") or inner.get("local_only"):
+        if item.get("local_only") or inner.get("local_only") or _loads(item.get("hints"), {}).get("local_only"):
             return False
+        named = [item.get(k) for k in ("source", "from", "from_", "src", "dst", "page")]+list(_loads(item.get("sources"), []))
+        if any(isinstance(x, str) and STACK_REF in x and not _cloud_ok(x) for x in named):
+            return False   # a statement, edge, memory or Decision that names a refused page
         ref = item.get("ref") or item.get("path")
         under = next((r for r in (ref, item.get("id")) if isinstance(r, str) and _relative(r)), None)
         if under is not None and item.get("kind") != HIT_KIND:
-            return cloud_ok(_relative(under))   # any doc under the Stacks folder is a page, whatever its library kind
+            return _cloud_ok(_relative(under))   # any doc under the Stacks folder is a page, whatever its library kind
         kind = item.get("stack_kind") or inner.get("stack_kind")
         if item.get("kind") == HIT_KIND:
             told = _path_kind(ref)
@@ -235,6 +298,8 @@ def cloud_ok(item, meta=None, *, route=None):
         return item.get("kind") == kind   # a page's own front matter, handed over by its reader
     if not isinstance(item, str):
         return False
+    if STACK_REF in item and not item.startswith(STACK_REF) and not os.path.isabs(item):
+        item = item[item.index(STACK_REF):]   # a statement's from (owner@stack:<path>), a memory's source
     item = _relative(item) or item
     if "/" in item or item.endswith(".md") or item.startswith("stack:"):
         kind = _path_kind(item)

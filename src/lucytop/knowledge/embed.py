@@ -377,9 +377,11 @@ def propose_switch(kdb, sdb, moves, enable=(), source="librarian", title=None) -
 
 
 def _missing(kdb, kind, model, limit):
+    import lucytop.knowledge.library as lucy_library
     return [r[0] for r in kdb.execute(
         "SELECT DISTINCT c.hash FROM chunks c WHERE c.kind=? AND c.archived=0 AND NOT EXISTS "
-        "(SELECT 1 FROM vecs v WHERE v.hash=c.hash AND v.model=?) LIMIT ?", (kind, model, int(limit)))]
+        f"(SELECT 1 FROM vecs v WHERE v.hash=c.hash AND v.model=?) AND {lucy_library.VECTORLESS} LIMIT ?",
+        (kind, model, int(limit)))]
 
 
 def step_switch(kdb, sdb, models, stop=lambda: False, batch=None, on_enable=None) -> str | None:

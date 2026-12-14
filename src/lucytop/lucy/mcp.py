@@ -1565,7 +1565,8 @@ def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False) -> str
     most, lines = int(lucy_config.get("knowledge.hit_chars")), []
     for h in hits or ():
         if isinstance(h, dict):
-            lines += ["> "+_clean(f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
+            old = ", archived" if h.get("status") == "archived" else ""   # an archived page or faded memory: ranked down
+            lines += ["> "+_clean(f"[{h.get('why')}{old}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
                       _quoted(h.get("text"), most)]
     lines += [] if lines else ["No hits."]
     return _fenced(f"Recall: {len(hits or ())} hits for {q!r}", lines+([note] if note else []))

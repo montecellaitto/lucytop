@@ -283,10 +283,14 @@ def texts(db, hashes):
     return out
 
 
+VECTORLESS = "NOT EXISTS (SELECT 1 FROM docs d WHERE d.id=c.doc AND json_extract(d.meta, '$.vectorless'))"
+
+
 def missing(db, model, limit=None):
-    """Hashes that some chunk references but that lack a vector for `model` (after a model change or a stopped pass)."""
+    """Hashes that some chunk references but that lack a vector for `model` (after a model change or a stopped pass). A
+    doc whose meta says vectorless (an active memory: its vector is the engine's memory:<id> row) never gets one."""
     sql = ("SELECT DISTINCT c.hash FROM chunks c WHERE NOT EXISTS (SELECT 1 FROM vecs v WHERE v.hash=c.hash AND v.model=?)"
-           + (" LIMIT ?" if limit else ""))
+           f" AND {VECTORLESS}" + (" LIMIT ?" if limit else ""))
     return [r[0] for r in db.execute(sql, (model, int(limit)) if limit else (model,))]
 
 
