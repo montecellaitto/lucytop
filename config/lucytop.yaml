@@ -292,6 +292,30 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   hit_chars: 600              # characters of a hit's text returned by recall
   models:                     # repo-only (denied in code): the embedding model files and the sha256 each must match; downloaded only by the installer after a yes, into <data folder>/models/<name>/; an empty pin = never downloaded (keyword-only)
     minilm: {url_model: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model.onnx", url_tokenizer: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/tokenizer.json", sha256_model: "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452", sha256_tokenizer: "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"}
+mind:                         # the state of mind (design 26 §4.7): mind.sqlite3, kept by the librarian's mind loop; working sets of the voices lucy and luke
+  tick_seconds: 15            # seconds between ticks when no event arrives (spreading, decay clean-up, polling the workloads reading)
+  max_mb: 256                 # mind.sqlite3 size cap (used pages): over it closed edges, weak links and old ended episodes are pruned
+  prune_batch: 500            # rows deleted per short transaction while pruning
+  prune_weight: 0.1           # co_occurs and similar edges weaker than this go first when over the cap (after closed edges)
+  episode_days: 14            # ended episodes older than this many days may be pruned (with their edges) when over the cap
+  window_seconds: 120         # things mentioned within this many seconds of each other co-occur (as do things in one episode)
+  eta: 0.2                    # Hebbian learning rate of co_occurs: weight += eta * (1 - weight) each time they occur together
+  cooccur_max: 20             # most nodes one mention or co-occurrence step links
+  similar: 0.75               # cosine at least this links a new memory or episode to a similar one (similar edge)
+  similar_k: 5                # the engine's top this many neighbours considered for similar edges
+  gain: 1.0                   # activation an input adds (capped at 1)
+  share_gain: 0.3             # activation a node shared by the other voice adds (tagged with the sender)
+  recall_gain: 0.5            # activation a recalled node adds to the voice that recalled it
+  max_inputs: 50              # most nodes injected, and spread per hop, in one step
+  hops: 2                     # spreading depth from each input
+  neighbours: 20              # strongest open edges followed from a node when spreading
+  spread_factor: 0.5          # share of a node's input passed along an edge of weight 1 (then damped by 1/log2(2 + fan-out))
+  spread_min: 0.05            # spreading stops below this much activation
+  tau_minutes: 30             # activation decays as exp(-minutes / tau_minutes)
+  floor: 0.01                 # activations decayed below this are dropped at the next tick
+  stoplist: []                # node ids or labels spreading never passes through (hubs that would light everything up)
+  working_set: 40             # nodes in a voice's working set
+  line_chars: 160             # characters of one working-set line
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at

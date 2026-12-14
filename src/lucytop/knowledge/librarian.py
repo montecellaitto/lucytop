@@ -166,6 +166,33 @@ class Librarian:
                 self.report("snapshot save", exc)
         return len(new), len(gone)
 
+    # -- the mind's similar edges --------------------------------------------------------------------------------------
+    def similar(self, text, k):
+        """[(doc id, cosine)] the engine finds nearest to text (for the mind's similar edges); [] while keyword-only or
+        paused (F12 stops background embedding)."""
+        if self.engine is None:
+            return []
+        try:
+            with lucy_store.connect() as db:
+                if lucy_pause.blocks(db, "task"):
+                    return []
+        except Exception:
+            return []
+        vec = self.embedder.embed([lucy_recall.mask(text)])[0]
+        with self.lock:
+            found = self.engine.search(vec, 3*k, {"archived": False})
+        if not found:
+            return []
+        score = {eid.rsplit(":", 1)[0]: s for eid, s in found}
+        db = lucy_recall.open_library(wait=.5)
+        try:
+            docs = {}
+            for cid, doc in db.execute(f"SELECT id, doc FROM chunks WHERE id IN ({','.join('?'*len(score))})", list(score)):
+                docs[doc] = max(docs.get(doc, -1.0), score[cid])
+        finally:
+            db.close()
+        return sorted(docs.items(), key=lambda d: -d[1])[:k]
+
     # -- recall ------------------------------------------------------------------------------------------------------
     def answer(self, message):
         if message.get("status") is True:
@@ -235,7 +262,8 @@ class Librarian:
         keeper = threading.Thread(target=self._keeper, args=(stop, gone), name="lucytop-librarian-beat", daemon=True)
         keeper.start()
         kdb = lucy_library.connect()
-        server = follower = None
+        server = follower = mind = None
+        mind_stop = threading.Event()
         try:
             if self.embedder is LOAD:
                 self.embedder = lucy_embed.load()
@@ -248,6 +276,10 @@ class Librarian:
                 self.report("recall socket", server.error)
                 server = None
             follower = lucy_bus.Follower(TOPICS)
+            import lucytop.knowledge.mind as lucy_mind
+            mind = lucy_mind.Loop(mind_stop, self.similar)
+            self.on_recall = mind.recalled
+            mind.start()
             first = lucy_library.meta(kdb, "first_pass")
             if first:
                 self.first_done.set()
@@ -295,6 +327,9 @@ class Librarian:
                 lucy_embed.idle_check()
                 stop.wait(.5)
         finally:
+            mind_stop.set()
+            if mind is not None:
+                mind.join(5)
             if server is not None:
                 server.stop()
             if follower is not None:

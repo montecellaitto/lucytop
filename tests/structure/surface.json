@@ -1310,5 +1310,21 @@
   "socket_path",
   "terms",
   "wanted"
+ ],
+ "lucy_mind.py": [
+  "FILE",
+  "KINDS",
+  "Loop",
+  "Mind",
+  "PERCEIVED",
+  "SCHEMA",
+  "STRUCTURAL",
+  "VOICES",
+  "connect",
+  "decayed",
+  "mask",
+  "path",
+  "setting",
+  "statement"
  ]
 }

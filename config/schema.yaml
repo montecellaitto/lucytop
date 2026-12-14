@@ -230,3 +230,26 @@
 "lucytop.yaml:knowledge.hit_chars": {"type": "int", "min": 80, "max": 10000, "desc": "Characters of a hit's text recall returns", "apply": "live"}
 "lucytop.yaml:librarian.restart_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds before the collector restarts an exited librarian (doubling)", "apply": "live"}
 "lucytop.yaml:librarian.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the librarian", "apply": "live"}
+"lucytop.yaml:mind.tick_seconds": {"type": "float", "min": 1, "max": 3600, "desc": "Seconds between mind ticks without events", "apply": "live"}
+"lucytop.yaml:mind.max_mb": {"type": "int", "min": 8, "max": 65536, "desc": "mind.sqlite3 size cap in MB", "apply": "live"}
+"lucytop.yaml:mind.prune_batch": {"type": "int", "min": 10, "max": 100000, "desc": "Rows deleted per transaction while pruning the mind", "apply": "live"}
+"lucytop.yaml:mind.prune_weight": {"type": "float", "min": 0, "max": 1, "desc": "Weak co_occurs/similar edges under this go first when over the cap", "apply": "live"}
+"lucytop.yaml:mind.episode_days": {"type": "float", "min": 0.1, "max": 3650, "desc": "Ended episodes older than this may be pruned when over the cap", "apply": "live"}
+"lucytop.yaml:mind.window_seconds": {"type": "float", "min": 1, "max": 86400, "desc": "Things mentioned this close together co-occur", "apply": "live"}
+"lucytop.yaml:mind.eta": {"type": "float", "min": 0.001, "max": 1, "desc": "Hebbian learning rate of co_occurs edges", "apply": "live"}
+"lucytop.yaml:mind.cooccur_max": {"type": "int", "min": 1, "max": 200, "desc": "Most nodes one mention or co-occurrence step links", "apply": "live"}
+"lucytop.yaml:mind.similar": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at least this makes a similar edge", "apply": "live"}
+"lucytop.yaml:mind.similar_k": {"type": "int", "min": 1, "max": 50, "desc": "Engine neighbours considered for similar edges", "apply": "live"}
+"lucytop.yaml:mind.gain": {"type": "float", "min": 0.01, "max": 1, "desc": "Activation one input adds", "apply": "live"}
+"lucytop.yaml:mind.share_gain": {"type": "float", "min": 0, "max": 1, "desc": "Activation a node shared by the other voice adds", "apply": "live"}
+"lucytop.yaml:mind.recall_gain": {"type": "float", "min": 0, "max": 1, "desc": "Activation a recalled node adds", "apply": "live"}
+"lucytop.yaml:mind.max_inputs": {"type": "int", "min": 1, "max": 1000, "desc": "Most nodes injected and spread per hop in one step", "apply": "live"}
+"lucytop.yaml:mind.hops": {"type": "int", "min": 0, "max": 4, "desc": "Spreading depth from each input", "apply": "live"}
+"lucytop.yaml:mind.neighbours": {"type": "int", "min": 1, "max": 200, "desc": "Strongest edges followed from a node when spreading", "apply": "live"}
+"lucytop.yaml:mind.spread_factor": {"type": "float", "min": 0, "max": 1, "desc": "Share of activation passed along an edge of weight 1", "apply": "live"}
+"lucytop.yaml:mind.spread_min": {"type": "float", "min": 0, "max": 1, "desc": "Spreading stops below this activation", "apply": "live"}
+"lucytop.yaml:mind.tau_minutes": {"type": "float", "min": 0.1, "max": 10080, "desc": "Activation decay time constant in minutes", "apply": "live"}
+"lucytop.yaml:mind.floor": {"type": "float", "min": 0, "max": 1, "desc": "Activations decayed below this are dropped", "apply": "live"}
+"lucytop.yaml:mind.working_set": {"type": "int", "min": 1, "max": 500, "desc": "Nodes in a voice's working set", "apply": "live"}
+"lucytop.yaml:mind.line_chars": {"type": "int", "min": 40, "max": 2000, "desc": "Characters of one working-set line", "apply": "live"}
+"lucytop.yaml:mind.stoplist": {"type": "strlist", "max_length": 200, "desc": "Node ids or labels spreading never passes through", "apply": "live"}
