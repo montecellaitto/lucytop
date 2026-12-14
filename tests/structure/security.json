@@ -1299,6 +1299,7 @@
   },
   "PROTECTED_PROMPTS": [
    "lucytop_claude",
+   "luke",
    "lucy_control_claude",
    "lazy_agent",
    "lazy_intent",

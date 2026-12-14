@@ -29,7 +29,7 @@ TUNABLES = MappingProxyType({
 SCOPE = MappingProxyType({"prompts": PROMPTS, "tunables": TUNABLES})
 
 # Never in scope, whatever SCOPE says: the voices' own prompts, the Meta Prompter's and the self-modification proposer's.
-PROTECTED_PROMPTS = ("lucytop_claude", "lucy_control_claude", "lazy_agent", "lazy_intent", "meta_prompter",
+PROTECTED_PROMPTS = ("lucytop_claude", "luke", "lucy_control_claude", "lazy_agent", "lazy_intent", "meta_prompter",
                      "selfmod_propose", "optimize_recipe", "optimize_sage")
 # Tunables must sit under these; everything else (budgets, providers, the guard, selfmod.* itself) is outside.
 TUNABLE_ROOTS = ("memory", "mind")

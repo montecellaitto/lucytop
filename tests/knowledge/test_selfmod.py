@@ -150,7 +150,7 @@ def test_selfmod_refuses_out_of_scope_and_out_of_range():
             lucy_selfmod.apply(name, value, {"why": "test"})
     with pytest.raises(ValueError):                                    # only the owner or selfmod may write
         lucy_settings.set_value("lucytop.yaml:" + NAME, step(NAME, 0.5), by="lucy")
-    for name in ("lucytop_claude", "lucy_control_claude", "meta_prompter", "lazy_agent"):
+    for name in ("lucytop_claude", "luke", "meta_prompter", "lazy_agent"):
         with pytest.raises(ValueError):
             lucy_settings.set_prompt(name, lucy_config.prompt_layers(name)["effective"], by="selfmod")
     assert (overrides(), lucy_selfmod.read(NAME), rows("%")) == before   # refused: nothing changed
