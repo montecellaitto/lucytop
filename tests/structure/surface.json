@@ -1215,5 +1215,43 @@
  "lucy_help.py": [
   "TITLES",
   "lines"
+ ],
+ "lucy_sources.py": [
+  "Base",
+  "NOT_AVAILABLE",
+  "STUBS",
+  "YES",
+  "ask_lucy",
+  "done",
+  "knowledge_data",
+  "knowledge_lines",
+  "knowledge_view",
+  "librarian_role",
+  "mind_window",
+  "models_gpu",
+  "pick",
+  "plan_steps",
+  "view_path",
+  "write_view"
+ ],
+ "lucy_section_decisions.py": [
+  "Decisions",
+  "SECTION"
+ ],
+ "lucy_section_running.py": [
+  "Running",
+  "SECTION",
+  "own_usage"
+ ],
+ "lucy_section_activity.py": [
+  "Activity",
+  "SECTION",
+  "episodes"
+ ],
+ "lucy_section_ai.py": [
+  "AI",
+  "ROLES",
+  "SECTION",
+  "VOICES"
  ]
 }
