@@ -184,6 +184,14 @@ journal:                      # the activity journal (journal and episodes table
   flush_wait: 1.0             # seconds a process waits at exit for its queued entries to be written
   sweep_seconds: 30           # seconds between the collector's checks that end quiet episodes
   view_rows: 500              # most entries a timeline (--journal) shows, the newest ones
+bus:                          # the event bus (<data folder>/bus.sock, run by the collector for scopes all/service): live events; lucytop.py --bus status|tail, Lucy's events()
+  poll_seconds: 0.25          # seconds between the server's reads of the events table, and a subscriber's while no server answers
+  hello_seconds: 1.0          # seconds a client has to send its hello line; also bounds --bus status
+  reconnect_seconds: 5        # seconds between a polling subscriber's tries of the socket
+  client_buffer_bytes: 262144 # a client whose unsent output passes this is closed (it resumes from its last id)
+  max_clients: 32             # connections at most; more are closed at once
+  follower_max: 1000          # events a Follower (Control's panes) holds before its oldest are dropped
+  mcp_chars: 12000            # most characters one events() answer returns
 meta:                         # Meta Prompter drafts (<data folder>/drafts/): what Lucy proposes with propose(); nothing applies itself
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected

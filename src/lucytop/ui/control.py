@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 import lucytop.plane.access as lucy_access
+import lucytop.plane.bus as lucy_bus
 import lucytop.core.config as lucy_config
 import lucytop.core.install as lucy_install
 import lucytop.lucy.drafts as lucy_drafts
@@ -587,9 +588,32 @@ class Control:
         self.request=None       # Meta Prompter: a request not yet typed into Lucy Claude · Control, kept for retry
         self.extra={}           # Services & Tasks: the Summary, Store and Claude Code access rows (load_rows)
         self.row=0              # Services & Tasks: the selected MANAGED row
+        self.mark_due=0.0       # when the first change-event read may (re)start
+        self.follower=None      # Settings, Context & Prompts, Meta Prompter: change events from the bus, after one first read
 
     def close(self):
+        if self.follower is not None:
+            self.follower.close()
         self.pool.shutdown(wait=False,cancel_futures=True)
+
+    def follow(self,now,handler,ready=True):
+        """One store read gives the newest change event (and the newest event id); from then on a bus Follower
+        delivers change events, drained here without waiting, and no pane polls the events table."""
+        if self.follower is not None:
+            got=self.follower.drain()
+            if got:
+                handler(max(e["id"] for e in got),None)
+        elif ready and now>=self.mark_due and self.submit("events",change_mark,self._mark(handler)):
+            self.mark_due=float("inf")
+
+    def _mark(self,handler):
+        def done(result,error):
+            if error:
+                self.mark_due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
+                return handler(None,error)
+            handler(result[0],None)
+            self.follower=lucy_bus.Follower(CHANGE_TOPICS,after=result[1])
+        return done
 
     # ---- background work
     def submit(self,slot,fn,done):
@@ -620,8 +644,7 @@ class Control:
         if self.kind=="settings":
             if self.need and self.submit("load",lucy_settings.entries,self._entries):
                 self.need=False
-            if now>=self.due and self.submit("events",change_event,self._settings_events):
-                self.due=float("inf")
+            self.follow(now,self._settings_events)
         elif self.kind=="services" and now>=self.due:
             timed=now>=self.check_due   # the service_seconds cadence (reset to 0 by f and by every action)
             check=timed or self.loaded is None
@@ -637,13 +660,12 @@ class Control:
             name=self.name()
             if name and name not in self.layers and now>=self.retry.get(name,0.0):
                 self.submit("layers",lambda n=name:(n,lucy_settings.doc_layers(n)),self._layers)
-            if now>=self.due and self.submit("events",change_event,self._prompt_events):
-                self.due=float("inf")
+            self.follow(now,self._prompt_events)
         elif self.kind=="meta":
             if self.need and self.submit("load",load_meta,self._meta):
                 self.need=False
-            elif now>=self.due and "load" not in self.pending and self.submit("events",change_event,self._events):
-                self.due=float("inf")
+            else:
+                self.follow(now,self._events,"load" not in self.pending)
         dirty,self.dirty=self.dirty,False
         return dirty
 
@@ -1360,6 +1382,15 @@ def doc_names():
 
 
 CHANGE_EVENTS="SELECT max(id) FROM events WHERE topic LIKE 'draft.%' OR topic IN ('settings.changed','summary.spec')"
+
+
+CHANGE_TOPICS=("draft.*","settings.changed","summary.spec")
+
+
+def change_mark():
+    """(newest change event, newest event id): where a pane's Follower starts."""
+    with lucy_store.connect() as db:
+        return db.execute(CHANGE_EVENTS).fetchone()[0],db.execute("SELECT max(id) FROM events").fetchone()[0] or 0
 
 
 def change_event():

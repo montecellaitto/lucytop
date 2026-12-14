@@ -46,6 +46,17 @@ def pane(kind):
     return c
 
 
+def ticks_until(c, check, timeout=3.0):
+    """Tick the pane until check() holds (change events arrive from the bus Follower's thread), bounded."""
+    deadline = time.monotonic()+timeout
+    while time.monotonic() < deadline:
+        c.tick()
+        if check():
+            return True
+        time.sleep(.02)
+    return check()
+
+
 def type_in(c, text):
     for ch in text:
         c.key(ch)
@@ -910,12 +921,7 @@ def test_meta_refreshes_on_draft_events():
     c = meta_pane(clock=lambda: now[0])
     assert [i for i in c.items() if i[0] == "draft"] == []
     d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nNEW.", "new one")
-    c.tick(); c.tick()
-    assert [i for i in c.items() if i[0] == "draft"] == []   # not polled yet
-    now[0] += float(lucy_config.get("ui.control.refresh_seconds"))+1
-    for _ in range(3):
-        c.tick()
-    assert [i[1].id for i in c.items() if i[0] == "draft"] == [d.id]
+    assert ticks_until(c, lambda: [i[1].id for i in c.items() if i[0] == "draft"] == [d.id])   # from the bus, no clock
 
 
 def test_enter_draft_opens_diff_in_leaf(leaf):
@@ -1007,10 +1013,8 @@ def test_prompts_pane_shows_a_draft_applied_elsewhere():
     assert c.layers["lazy_agent"]["yours"] is None
     d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
     lucy_drafts.apply(d.id)   # from the Meta Prompter, another process
-    now[0] += float(lucy_config.get("ui.control.refresh_seconds"))+1
-    for _ in range(3):
-        c.tick()
-    assert c.layers["lazy_agent"]["yours"] == base_text()+"\nMORE." and "✎ yours" in shown(c)
+    assert ticks_until(c, lambda: (c.layers.get("lazy_agent") or {}).get("yours") == base_text()+"\nMORE.")
+    assert "✎ yours" in shown(c)
 
 
 def test_heal_request_is_detached_and_bounded(monkeypatch):
@@ -1105,11 +1109,7 @@ def test_settings_pane_shows_a_draft_applied_elsewhere():
     assert entry()["yours"] is None
     d = lucy_drafts.create("setting", key, "47", "slower floor")
     lucy_drafts.apply(d.id)   # from the Meta Prompter, another pane
-    c.tick(); c.tick()
-    assert entry()["yours"] is None   # not polled yet
-    now[0] += float(lucy_config.get("ui.control.refresh_seconds"))+1
-    for _ in range(4):
-        c.tick()
+    assert ticks_until(c, lambda: entry()["yours"] == 47)
     select(c, "collector.floor_seconds")
     assert entry()["yours"] == 47 and "yours→ 47" in shown(c)
 

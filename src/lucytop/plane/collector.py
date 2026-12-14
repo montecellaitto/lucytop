@@ -323,17 +323,36 @@ class Collector:
         self.reported[what, text] = now
         print(f"collector {what} failed: {text}", file=sys.stderr, flush=True)
 
+    def _bus(self):
+        """The event bus server, for the scopes that hold the collector-all lock (one per data folder)."""
+        if self.scope not in ("all", "service"):
+            return None
+        import lucytop.plane.bus as lucy_bus
+        try:
+            server = lucy_bus.Server()
+            if not server.start():
+                print(f"collector bus not started: {getattr(server, 'error', None) or 'unknown'}", file=sys.stderr, flush=True)
+            return server
+        except Exception as exc:
+            self.report(exc, "bus")
+            return None
+
     def run(self, stop=None):
         stop = stop or threading.Event()
-        while not stop.is_set():
-            try:
-                self.step()
-            except Exception as exc:
-                self.report(exc)
-            if self.idle():
-                print(f"collector ({self.scope}) leaving: no viewer demand", file=sys.stderr)
-                break
-            stop.wait(.5)
+        server = self._bus()
+        try:
+            while not stop.is_set():
+                try:
+                    self.step()
+                except Exception as exc:
+                    self.report(exc)
+                if self.idle():
+                    print(f"collector ({self.scope}) leaving: no viewer demand", file=sys.stderr)
+                    break
+                stop.wait(.5)
+        finally:
+            if server is not None:   # subscribers fall back to polling the events table
+                server.stop()
         self.close()
         if self.pruning is not None:   # a retention pass in flight finishes its batch (bounded by store.pass_seconds)
             wait([self.pruning], timeout=float(lucy_config.get("store.pass_seconds"))+1)

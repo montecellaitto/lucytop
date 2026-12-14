@@ -72,6 +72,13 @@
 "lucytop.yaml:journal.flush_wait": {"type": "float", "min": 0, "max": 30, "desc": "Seconds a process waits at exit for its queued journal entries", "apply": "restart"}
 "lucytop.yaml:journal.sweep_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds between the collector's checks that end quiet episodes", "apply": "live"}
 "lucytop.yaml:journal.view_rows": {"type": "int", "min": 10, "max": 100000, "desc": "Most journal entries a timeline shows (the newest)", "apply": "live"}
+"lucytop.yaml:bus.poll_seconds": {"type": "float", "min": 0.05, "max": 10, "desc": "Seconds between the bus server's reads of the events table (and a polling subscriber's)", "apply": "live"}
+"lucytop.yaml:bus.hello_seconds": {"type": "float", "min": 0.1, "max": 30, "desc": "Seconds a bus client has to send its hello; bounds --bus status", "apply": "live"}
+"lucytop.yaml:bus.reconnect_seconds": {"type": "float", "min": 0.1, "max": 300, "desc": "Seconds between a polling subscriber's tries of the bus socket", "apply": "live"}
+"lucytop.yaml:bus.client_buffer_bytes": {"type": "int", "min": 4096, "max": 67108864, "desc": "A bus client whose unsent output passes this is closed", "apply": "live"}
+"lucytop.yaml:bus.max_clients": {"type": "int", "min": 1, "max": 1024, "desc": "Bus connections at most", "apply": "live"}
+"lucytop.yaml:bus.follower_max": {"type": "int", "min": 10, "max": 1000000, "desc": "Events a Follower holds before its oldest are dropped", "apply": "restart"}
+"lucytop.yaml:bus.mcp_chars": {"type": "int", "min": 500, "max": 200000, "desc": "Most characters one events() answer returns", "apply": "live"}
 "lucytop.yaml:intervals.default_refresh": {"type": "int", "min": 1, "max": 3600, "desc": "Default refresh interval in seconds (single-pane mode)", "apply": "restart"}
 "lucytop.yaml:intervals.jobs.*": {"type": "int", "min": 1, "max": 86400, "desc": "Refresh interval in seconds for this job", "apply": "restart"}
 "lucytop.yaml:ui.layout.rail_min": {"type": "int", "min": 10, "max": 80, "desc": "Minimum rail width in columns (applies at the next resize)", "apply": "live"}

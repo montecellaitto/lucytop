@@ -201,3 +201,16 @@ def journal_drained():
     if journal is not None:
         journal.flush(2)
         journal.reset()
+
+
+@pytest.fixture(autouse=True)
+def bus_socket(monkeypatch):
+    """A short bus.sock path per test (a scratch HOME's data folder passes the AF_UNIX path limit); every bus server
+    and follower a test started is stopped after it."""
+    import lucytop.plane.bus as lucy_bus
+    folder = Path(tempfile.mkdtemp(prefix="lt-bus-"))
+    monkeypatch.setattr(lucy_bus, "socket_path", lambda: folder/"bus.sock")
+    yield folder/"bus.sock"
+    for thing in list(lucy_bus._live):
+        thing.close()
+    shutil.rmtree(folder, ignore_errors=True)

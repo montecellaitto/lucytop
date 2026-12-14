@@ -1334,10 +1334,11 @@ def cli_main():
     """The command line (the root lucytop.py launcher calls this after lucy_python.ensure)."""
     parser = argparse.ArgumentParser(description=__doc__)
     import lucytop.plane.readers as lucy_plane, lucytop.plane.summary as lucy_summary, lucytop.core.install as lucy_install
-    import lucytop.plane.journal as lucy_journal
+    import lucytop.plane.journal as lucy_journal, lucytop.plane.bus as lucy_bus
     lucy_config.use_tmux()
     lucy_plane.add_flags(parser)
     lucy_journal.add_flags(parser)
+    lucy_bus.add_flags(parser)
     lucy_summary.add_flags(parser)
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
@@ -1378,6 +1379,8 @@ def cli_main():
         raise SystemExit(lucy_access.run_cli(args.claude_access))
     if lucy_journal.wanted(args):
         raise SystemExit(lucy_journal.run_cli(args))
+    if lucy_bus.wanted(args):
+        raise SystemExit(lucy_bus.run_cli(args))
     if lucy_plane.wanted(args):
         raise SystemExit(lucy_plane.run_cli(args))
     if args.summary:

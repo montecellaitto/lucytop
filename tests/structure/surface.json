@@ -284,6 +284,23 @@
   "timeline",
   "wanted"
  ],
+ "lucy_bus.py": [
+  "BATCH",
+  "Follower",
+  "GAP",
+  "HELLO_MAX",
+  "Server",
+  "add_flags",
+  "events_since",
+  "events_text",
+  "format_event",
+  "matches",
+  "run_cli",
+  "socket_path",
+  "status",
+  "subscribe",
+  "wanted"
+ ],
  "lucy_metrics.py": [
   "JOBS",
   "Samples",
@@ -554,6 +571,7 @@
  "lucy_control.py": [
   "BACKSPACE",
   "CHANGE_EVENTS",
+  "CHANGE_TOPICS",
   "Control",
   "DOWN",
   "EDITORS",
@@ -587,6 +605,7 @@
   "budget_groups",
   "cadence",
   "change_event",
+  "change_mark",
   "data_total",
   "doc_names",
   "draw",
@@ -680,6 +699,7 @@
   "dashboard_confirm",
   "dashboard_key",
   "drafts",
+  "events",
   "fix_layout",
   "focus",
   "inspect",
