@@ -500,27 +500,40 @@ def test_click_on_a_title_zooms_a_click_in_a_body_selects():
     assert h.zoomed == "users"
 
 
-def test_click_map_covers_every_drawn_region_and_each_action_has_a_handler():
-    """B14: click_map() is the truth: every tile title zooms, every tile body row selects, every footer button presses
-    its key; each action names a handler Home has (select/zoom a tile it lists, a key its table binds); nothing
-    else on screen is in the map."""
+@pytest.mark.parametrize("size,guide", [((40, 160), True), ((40, 160), False), ((30, 110), True), ((14, 60), True)])
+def test_click_map_is_exactly_what_looks_clickable(size, guide):
+    """B3/B14: click_map() is the truth, and it is exactly what is drawn as clickable: every ▸ title (its drawn span,
+    title style) zooms its tile; the rest of a tile selects it; every button (the footer's, the first-steps strip's ✕)
+    presses a key Home binds; plain and dim text (the header, the strip's words, the hint line) is on no region."""
     import lucytop.core.keys as keys
     h = make()
-    lines = home.text(h, 40, 160)
+    h.guide = guide
+    rows = h.render(*size)
     regions = h.click_map()
     names = set(h.names)
     bound = {**keys.table()["common"], **keys.table()["home"], keys.fkey("help"): "help"}
+    styled = {}   # (row, col0, col1) -> style of every drawn piece
+    for y, (text, style) in enumerate(rows):
+        x = 0
+        for piece, st in (style if isinstance(style, list) else [(text, style)]):
+            styled[y, x, x+len(piece)] = st
+            x += len(piece)
+    clickable = {k for k, st in styled.items() if st in ("title", "title_on", "button")}
+    zooms = {(r, c0, c1) for r, c0, c1, a in regions if not a.startswith("select:")}
     for row, c0, c1, action in regions:
         kind, _, arg = action.partition(":")
-        assert kind in ("select", "zoom", "key") and c0 < c1 and 0 <= row < 40, action
+        assert kind in ("select", "zoom", "key") and c0 < c1 and 0 <= row < size[0], action
         assert (arg in names) if kind != "key" else (arg in bound), action
-    for name in names:   # every tile has its title and its body on the map
+    assert {(r, c0, c1) for r, c0, c1 in clickable} == zooms   # every title and button is a region, and nothing else
+    for name in names - {n for n in names if size == (14, 60) and n not in [t for t, *_ in h.hits]}:
         assert any(a == "zoom:"+name for *_, a in regions) and any(a == "select:"+name for *_, a in regions)
-    foot = [(c0, c1, a) for row, c0, c1, a in regions if row == 39]
-    assert [a for *_, a in foot] == ["key:Enter", "key:D", "key:M", "key:I", "key:H", "key:/", "key:?", "key:F1"]
-    for c0, c1, a in foot:   # each button is drawn where its region is
-        assert lines[39][c0:c1].strip().startswith(a[4:])
-    assert all(row != 0 for row, *_ in regions)   # the header is not clickable and is not drawn as a button
+    assert any(a == "key:G" for *_, a in regions) == guide           # the strip's ✕ hides it (G)
+    assert all(row != 0 for row, *_ in regions)                      # the header is plain
+    if size[0] >= 10:   # the hint line over the footer names the selected tile, and is on no region
+        assert rows[-2][0].strip().startswith(h.specs[0]["title"]) and not [r for r in regions if r[0] == size[0]-2]
+    foot = [a for row, c0, c1, a in regions if row == size[0]-1]
+    if size == (40, 160):
+        assert foot == ["key:Enter", "key:D", "key:M", "key:I", "key:H", "key:/", "key:?", "key:F1"]
 
 
 def test_footer_buttons_press_their_keys():
@@ -540,6 +553,22 @@ def test_footer_buttons_press_their_keys():
     h.modal = None
     h.key(("mouse", 0, *spot["F1"]))
     assert h.help
+    # B5: the first-steps strip's ✕ hides it, remembered in the data folder (on the pool); G brings it back
+    h = make()
+    h.pending.pop("guide")[0].result(5)
+    h.guide = True
+    home.text(h, 40, 160)
+    row, c0, c1, _ = next(r for r in h.click_map() if r[3] == "key:G")
+    h.key(("mouse", 0, c0, row))
+    h.pending["guide_save"][0].result(5)
+    assert h.guide is False and home.guide_shown() is False
+    again = make()
+    again.pending["guide"][0].result(5)
+    again.tick()
+    assert again.guide is False and not [r for r in (home.text(again, 40, 160) and again.click_map()) if r[3] == "key:G"]
+    again.key("G")
+    again.pending["guide_save"][0].result(5)
+    assert again.guide and home.guide_shown()
 
 
 @pytest.mark.parametrize("tile,query", [("compute", "pid:"), ("machine", "app:"), ("network", "port:"), ("users", "service:"),

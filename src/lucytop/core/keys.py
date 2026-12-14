@@ -20,7 +20,8 @@ VERBS = {"open": "open / zoom", "back": "back", "edit": "edit", "set": "set a va
          "revert": "revert a self-modified version", "restore": "restore a self-modification checkpoint",
          "dashboard": "the classic dashboard (all seven panels)", "monitor": "Monitor: ports, processes, services, report",
          "inspect": "Inspector on the selected tile", "tree": "process tree",
-         "terminate": "stop a process (SIGTERM, Inspector)", "kill": "kill a process (SIGKILL, Inspector)"}
+         "terminate": "stop a process (SIGTERM, Inspector)", "kill": "kill a process (SIGKILL, Inspector)",
+         "guide": "first steps: show / hide the strip"}
 FKEY_VERBS = {"help": "help: this table", "home": "Home", "connections": "Connections tile (zoomed)",
               "lucy": "Lucy in the AI column", "lazy": "Lazy", "grid": "the grid", "logs": "Logs tile (zoomed)",
               "control": "Lucy Control", "luke": "Luke in the AI column", "pause": "pause / resume everything",
@@ -47,7 +48,8 @@ NAMED = ("Enter", "Esc", "Space", "Tab")
 DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit", "=": "set", "o": "toggle", "g": "run",
                        "s": "stop", "a": "approve", "A": "always_allow", "x": "reject", "d": "diff", "v": "versions",
                        "u": "undo", "/": "find", "?": "ask", "Space": "hold", "w": "window"},
-            "home": {"p": "pin", "D": "dashboard", "M": "monitor", "I": "inspect", "H": "tree", "t": "terminate", "K": "kill"},
+            "home": {"p": "pin", "D": "dashboard", "M": "monitor", "I": "inspect", "H": "tree", "t": "terminate", "K": "kill",
+                     "G": "guide"},
             "control": {**{str(n): "section" for n in range(9)}, "p": "pin", "F": "forget", "r": "revert", "c": "restore"},
             "mind": {"z": "zoom", "c": "close", "f": "focus"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
