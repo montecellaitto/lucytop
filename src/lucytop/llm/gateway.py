@@ -229,9 +229,9 @@ def _state(provider):
         if hit and now-hit[0] < ttl:
             return hit[1]
     got = (*adapter.available(), None)
-    if isinstance(adapter, lucy_plugins.CLIPlugin) and got[0]:
+    if isinstance(adapter, lucy_plugins.CLIPlugin):   # fail closed: no verdict known, no notools
         import lucytop.llm.canary as lucy_canary
-        got = (*got[:2], lucy_canary.verdict(adapter))
+        got = (*got[:2], lucy_canary.verdict(adapter) if got[0] else f"{provider}: no-tools canary not run")
     with _lock:
         _avail[provider] = (now, got)
     return got
@@ -242,7 +242,8 @@ def _caps(provider, model):
     adapter = ADAPTERS[provider]
     caps = adapter.caps_for(model)
     if isinstance(adapter, lucy_plugins.CLIPlugin):
-        caps = (caps-{"notools"}) | ({"notools"} if _state(provider)[2] is None else set())
+        ok, _, canary = _state(provider)
+        caps = (caps-{"notools"}) | ({"notools"} if ok and canary is None else set())
     return caps
 
 

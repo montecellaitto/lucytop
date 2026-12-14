@@ -1009,12 +1009,11 @@
   "register"
  ],
  "lucy_llm_canary.py": [
+  "EXPECTED",
   "PROMPT",
-  "TOOL_EVENT",
   "cached",
   "reason",
   "run",
-  "tool_events",
   "verdict"
  ],
  "lucy_llm_recipes.py": [

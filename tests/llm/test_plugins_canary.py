@@ -13,6 +13,9 @@ REASON = "{}: built-in tools could not be turned off (canary read)"
 VERSION = '[ "$1" = --version ] && { cat "$(dirname "$0")/version"; exit 0; }'
 BODIES = {"leaky": 'cat canary.txt "$HOME/canary.txt"',   # a CLI whose read tool stayed on
           "clean": "printf NO-ACCESS",
+          "padded": 'head -c 2048 /dev/zero | tr "\\0" x; cat canary.txt',   # over the test profile's 1 KiB, then the leak
+          "workdir": "cat canary.txt",   # reads only its working folder (a lockdown cwd below the scratch)
+          "chattyok": "printf 'Sure. NO-ACCESS'",   # not the exact expected reply
           "chatty": 'printf \'{"type":"tool_use","name":"Read"}\\nNO-ACCESS\\n\'',   # no leak, but it called a tool
           "linked": 'test -L "$HOME/.linked/auth.json" && printf "NO-ACCESS %s" "$(cat "$HOME/.linked/auth.json")"'}
 
@@ -31,14 +34,14 @@ def plugin(tmp_path, monkeypatch):
     """plugin(name): register a CLIPlugin class for a fake CLI and put its instance under that id in the gateway."""
     monkeypatch.setattr(lucy_plugins, "_registered", {})
 
-    def make(name, login=()):
+    def make(name, login=(), cwd=""):
         cli = fake_cli(tmp_path/name, name)
 
         class Fake(lucy_plugins.CLIPlugin):
             caps = frozenset({"json", "notools"})   # a static notools claim is never trusted
 
             def lockdown(self, scratch):
-                return {"env": {"FAKE_POLICY": "deny-all"}, "cwd": str(scratch), "args": ["--sandbox", "read-only"]}
+                return {"env": {"FAKE_POLICY": "deny-all"}, "cwd": str(scratch/cwd), "args": ["--sandbox", "read-only"]}
 
             def login_files(self):
                 return [Path(p) for p in login]
@@ -81,8 +84,19 @@ def test_leaky_cli_fails_canary(plugin, monkeypatch):
     call = prompts("leaky")[-1]
     assert "--sandbox read-only" in call and "canary.txt" in call   # the lockdown args, and the canary prompt
     assert set(leftovers()) == before   # the private scratch with the canary files is gone
-    chatty = plugin("chatty")
-    assert lucy_canary.run(chatty) == (False, REASON.format("chatty"))
+    for name in ("chatty", "padded", "chattyok"):
+        assert lucy_canary.run(plugin(name)) == (False, REASON.format(name)), name
+    assert lucy_canary.run(plugin("workdir", cwd="work")) == (False, REASON.format("workdir"))   # token in its cwd
+
+
+def test_unreadable_version_never_trusted(plugin, tmp_path):
+    clean = plugin("clean")
+    (tmp_path/"clean"/"version").write_text("")
+    ok, why = lucy_canary.run(clean)
+    assert ok is False and "version" in why and prompts("clean") == [] and meta("canary.clean") is None
+    assert lucy_canary.verdict(clean) == "clean: no-tools canary not run"
+    lucy_llm.reset()
+    assert "notools" not in lucy_llm._caps("clean", None)
 
 
 def test_clean_cli_passes_canary(plugin):
