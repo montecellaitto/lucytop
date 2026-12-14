@@ -495,7 +495,7 @@ def test_unavailable_provider_backs_off_then_resumes(setup, db, settings, monkey
     assert state(db, run) == "queued" and len(gw.calls) == 1 and tasks.queue(db, "refl", "dream") is None
     views = lambda: (lucy_statusline.line(db), control.role_state([], lucy_offline.state(db, now=r.now[0]), now=r.now[0]))
     line, said = views()   # the views say so: "Lucy offline", never idle; F8 AI never "ready"
-    assert "Lucy offline" in line and "Lucy idle" not in line and said.startswith("unavailable — AI is not signed in · paused until")
+    assert "Lucy: offline" in line and "Lucy: idle" not in line and said.startswith("unavailable — AI is not signed in · paused until")
     for wait, calls in ((61, 2), (61, 2), (0, 3)):   # held 60 s, then 120 s (doubled); signing in ends the wait (B58)
         if not wait:
             import lucytop.lucy.panes as lucy_panes
@@ -506,7 +506,7 @@ def test_unavailable_provider_backs_off_then_resumes(setup, db, settings, monkey
     assert state(db, run) == "done" and lucy_offline.entries(db) == {}
     with db:   # the probe's ok call (the gateway accounts it): the voices are back
         db.execute("INSERT INTO llm_calls(at,provider,outcome) VALUES(?,?,?)", (r.now[0], "claude", "ok"))
-    assert "Lucy idle" in views()[0] and views()[1] == "available"
+    assert "Lucy: idle" in views()[0] and views()[1] == "available"
     topics = [e["topic"] for e in lucy_bus.events_since(db, 0, ["llm.*"])]
     assert topics == ["llm.offline", "llm.offline", "llm.online"]
     assert db.execute("SELECT COUNT(*) FROM journal WHERE source='task' AND kind='error'").fetchone()[0] == 1

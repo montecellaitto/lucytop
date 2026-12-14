@@ -50,7 +50,7 @@ Refused = lucy_monologue.Refused
 @dataclass
 class Attention:
     """A voice's attention, each list bounded by `mind.attention.*`:
-    focus [{kind: owner|task|plan|empty|unavailable, text, at, ref, pending}] (at most focus_max; pending: no turn of
+    focus [{kind: now|owner|task|plan|empty|unavailable, text, at, ref, pending}] (at most focus_max; pending: no turn of
     the voice has started since the owner's focus); in_mind [{id, kind, glyph, trend, text, label, kept, routine}] (at most in_mind, of total);
     total: the working set's items that could be listed; brought_back [{id, kind, glyph, text, at}]; ideas [{id, glyph,
     trend, text, supports, contradicts}]; concepts [{id, glyph, text}]; set_aside [{text, at, by: mind|owner}];
@@ -322,8 +322,11 @@ def _plan(state, voice):
     return None
 
 
-def _focus(state, mind_db, voice, mark, now):
+def _focus(state, mind_db, voice, mark, now, current=None):
     out = []
+    if current:   # plan 44 T5: mind.now leads the card, as it leads the header, so the two always agree
+        out.append({"kind": "now", "text": words("attention.focus.now", voice, what=current["what"]), "at": current.get("at"),
+                    "ref": current.get("ref"), "pending": False})
     act = mark["focus"]
     if act:
         row, _ = _node(mind_db, act["ref"]) if act.get("ref") and mind_db is not None else (None, {})
@@ -435,10 +438,10 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
             if a["text"].casefold() not in seen:
                 seen.add(a["text"].casefold())
                 set_aside.append(a)
-        focus = _focus(state, mind_db, voice, mark, now)
+        current = mind.now_of(voice) if mind else None   # plan 44 T4d: mind.now first in the voice's line (and T5: the card's)
+        focus = _focus(state, mind_db, voice, mark, now, current)
         said = [at for _, at, topic, _, _ in recent if topic == lucy_monologue.stream_topic(voice)]
         working = mark["focus"]["item"] if mark["focus"] else next((f["text"] for f in focus if f["kind"] == "task"), None)
-        current = mind.now_of(voice) if mind else None   # plan 44 T4d: mind.now first in the voice's line
         header = words("attention.header", voice, now=current["what"] if current else None, working=working, count=str(len(listed)),
                        ago=_ago(now-said[-1]) if said else None)
         return Attention(focus=focus, in_mind=in_mind[:_n("in_mind")], total=len(listed),

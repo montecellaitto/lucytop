@@ -417,6 +417,7 @@ ui:
     outcome: {approved: "Approved — {done}", rejected: "Rejected — nothing changed", failed: "Not done ({verb}) — {why}", unknown: "no reason given", waiting: "(paused by F12: it runs after you resume)"}
   status:                     # the status line (plane/statusline.py)
     work: {collecting: "collecting", stopped: "collector stopped", indexing: "indexing {name}", dreaming: "dreaming", task: "task {name} running", more: " +{n}", model: "model call: {who}", the_task: "the task", recent_seconds: 120, max_cells: 80}   # B10 (owner: "i dont know if its busy"): the background work in plain words left of the status line (plane/statusline.work, bus-driven): the collector, the librarian (indexing / dreaming), the task runner (which task), a model call in flight (Lazy asking, a running task: the_task); shown only when the bar's tier leaves room (never drops a button); recent_seconds: how old an indexing progress or an open Lazy request may be to count; max_cells: the words are cut (last pieces first) to this width
+    voices: {each: "{name}: {what}", busy: "{name}: {what} ▸", title: " ─ now: {what}", focus_chars: 24}   # plan 44 T5: the voices on the status line, each with its focus (mind.now) or else its state (idle, busy, offline); busy adds ▸; a focus is cut to focus_chars; title: how an AI column's title ends with the shown voice's focus (last, so B4's cut to the pane takes it first); a click on them opens the Mind window (F10)
     decisions_words: "⚖ {n} to approve ({key})"   # B26: ⚖ n in words beside the long bar when both fit ({n} the count, {key} Lucy Control's F-key); narrower bars keep "⚖ n"
   marks_timeout: 0.5          # seconds one tmux call setting the status marks (⏸ PAUSED, ⚖ n decisions) may take; best-effort
   icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆", memory: "✦", service: "⏻"}   # action kind icons
@@ -572,7 +573,7 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
     - {kind: memory, name: Memory, style: green, topics: [memory.*]}
     - {kind: summary, name: Collector, style: grey, topics: [librarian.summary*]}
     - {kind: stream, name: Stream, style: dim, topics: [stream.*, focus.*, mind.monologue]}   # the voices' own streams and task focus: the Thoughts pane's, never the Bus chat's (chat_hidden)
-    - {kind: thought, name: Thought, style: dim, topics: [mind.working_set, mind.share, mind.now, dream.*]}   # plan 44 T3: focus moves, shares and dreaming are thoughts: the Thinking pane says them in the speaker's diary voice, never the Happening chat (chat_hidden)
+    - {kind: thought, name: Thought, style: dim, topics: [mind.working_set, mind.share, mind.now, mind.surprise, dream.*]}   # plan 44 T3: focus moves, shares and dreaming are thoughts: the Thinking pane says them in the speaker's diary voice, never the Happening chat (chat_hidden)
     - {kind: mind, name: Mind, style: norm, topics: [mind.*, dream.*, selfmod.*]}
     - {kind: collector, name: Collector, style: grey, topics: [state.changed.*, summary.*, logs.batch, store.*, journal.*, episode.ended, knowledge.*, settings.changed, chat.queued]}
     - {kind: other, name: Event, style: dim, topics: ["*"]}
@@ -877,6 +878,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
     expand_on: "\\b(disagree|don't agree|not convinced|on the contrary|instead|surpris\\w*|unexpected\\w*|didn't expect)\\b"   # regex (case-insensitive): a reply matching it is expanded (its first paragraph); low confidence expands too
     act_tools: [Bash, Edit, Write, MultiEdit, NotebookEdit]   # native tools whose done outcome is written back to the stream (a failure always is)
     why_chars: 160            # longest failure reason kept
+    surprise_seconds: 300     # plan 44 T5: a reply ending a turn within this of the librarian's surprise for that voice (bus mind.surprise: a missed anticipation, or a norm breach for both) is expanded too
   focus_tail: 15              # newest entries of the open task's focus monologue in each turn
   monologue_tail: 12          # newest entries of all three streams in each turn, interleaved by time (each as written: a voice's line is one condensed sentence unless it was expanded, mind.inner; everyone listens)
   monologue_min_each: 3       # ...plus each speaker's own newest this many, so a quiet voice's recent lines are never crowded out (0 = none)

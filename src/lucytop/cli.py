@@ -486,7 +486,8 @@ def bottom_bar(compact):
     if not main_call("show-options","-gqv",lucy_statusline.WORK_WIDTH_OPTION).strip().isdigit():
         main_call("set-option","-g",lucy_statusline.WORK_WIDTH_OPTION,"9999")   # B10: no work words until the status line sets them   # words only once the status line set them (B26)
     main_call("set-option","-t","main","status-format[0]",status_format(tiers))
-    commands=[shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.DECISIONS+"}",lucy_statusline.click_action()])]
+    commands=[shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.DECISIONS+"}",lucy_statusline.click_action()]),
+              shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.NOW+"}",mind_action()])]   # plan 44 T5: the voices' focus opens F10
     for key,_,_,action in buttons:
         commands.append(shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+key+"}",action]))
     main_call("bind-key","-n","MouseDown1Status"," ; ".join(commands))

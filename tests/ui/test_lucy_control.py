@@ -1238,9 +1238,16 @@ def test_cli_mind_show_and_status(monkeypatch):
     assert lucy_recall.run_cli(args, out) == 0
     text = out.getvalue()
     assert "3 nodes" in text and "2 edges" in text and "hypotheses 1 of 2000" in text and "monologue 1 today" in text
-    assert "lucy · working set 2 of 40" in text and "thing 0" in text and "luke · working set" not in text
+    import shutil
+    import lucytop.knowledge.attention as lucy_attention
+    import lucytop.ui.mindwindow as lucy_mindwindow
+    monkeypatch.setattr(lucy_mind.time, "time", lambda: now)   # plan 44 T5: the very Attention card the Mind window draws
+    card = {v: lucy_mindwindow.attention_card(v, lucy_attention.attention(v, now=now).as_dict(), shutil.get_terminal_size().columns)
+            for v in lucy_mind.VOICES}
     out = io.StringIO()
-    assert lucy_mind.run_cli(["show"], out) == 0 and "luke" in out.getvalue() and "thing 2" in out.getvalue()
+    assert lucy_recall.run_cli(args, out) == 0 and "\n".join(card["lucy"]) in out.getvalue() and card["luke"][0] not in out.getvalue()
+    out = io.StringIO()
+    assert lucy_mind.run_cli(["show"], out) == 0 and all("\n".join(card[v]) in out.getvalue() for v in lucy_mind.VOICES)
     out = io.StringIO()
     assert lucy_mind.run_cli(["show", "bob"], out) == 2
     # --knowledge status: the same dream state and queue the Librarian row shows.

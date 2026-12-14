@@ -439,8 +439,9 @@ def _hook_write(key, payload, deadline):
         if entry[0] == "reply" and entry[1] not in (lazy_omit(), "(no reply text)"):
             import lucytop.knowledge.monologue as lucy_monologue
             try:   # the turn's reply joins that voice's stream, condensed (plan 44 T4d), inside the turn's episode
-                line, extra = lucy_monologue.inner(entry[1])
-                lucy_monologue.note(lucy_monologue.PANES[key], line, db=db, extra=extra)
+                voice = lucy_monologue.PANES[key]
+                line, extra = lucy_monologue.inner(entry[1], lucy_monologue.surprised(db, voice))
+                lucy_monologue.note(voice, line, db=db, extra=extra)
             except Exception:
                 db.rollback()
         if entry[1] != lazy_omit() and (entry[0] == "request" or entry[1] != "(no reply text)"):

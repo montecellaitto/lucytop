@@ -256,16 +256,24 @@ def confidence(reply):
     return level, said, "\n".join(lines[:-1]).rstrip()
 
 
-def inner(reply):
+def surprised(db, voice, now=None):
+    """True when the librarian signalled a surprise for the voice, or for both (a norm breach), within
+    mind.inner.surprise_seconds (bus mind.surprise, plan 44 T5); reads the state store only."""
+    now = time.time() if now is None else now
+    return db.execute("SELECT 1 FROM events WHERE topic='mind.surprise' AND at>=? AND source IN (?, 'librarian') LIMIT 1",
+                      (now-float(lucy_config.get("mind.inner.surprise_seconds")), voice)).fetchone() is not None
+
+
+def inner(reply, surprised=False):
     """(line, extra) of a reply for the voice's stream (plan 44 T4d, ToM 6, condensed inner speech): by default one
     short sentence (the first sentence of its head, cut to mind.inner.condensed_chars); its whole head when it
     disagrees or is surprised (mind.inner.expand_on) or its confidence is low, then with the narratives' low-confidence
-    note (inner.low). extra: refs in a stable shape for later readers (plan 46 T4e: agreement and calibration):
+    note (inner.low); surprised (the librarian's surprise, plan 44 T5) expands it too. extra: refs in a stable shape for later readers (plan 46 T4e: agreement and calibration):
     {confidence: low|medium|high, confidence_said, condensed: bool, expanded: why}."""
     level, said, rest = confidence(reply)
     first = head(rest)
     why = "low confidence" if level == "low" else "disagreement or surprise" if re.search(
-        str(lucy_config.get("mind.inner.expand_on") or r"(?!)"), first, re.I) else None
+        str(lucy_config.get("mind.inner.expand_on") or r"(?!)"), first, re.I) else "the librarian's surprise" if surprised else None
     if why:
         line = first
     else:

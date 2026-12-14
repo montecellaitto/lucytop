@@ -1798,6 +1798,17 @@ def _masked(text):
     return " ".join(lucy_store.mask_text(str(text or ""))[0].split())
 
 
+def attention_card(voice, got, width=100):
+    """The Attention card as plain text lines (plan 44 T5, `--mind show [voice]`): the voice's header line, then the
+    same entries the Attention pane draws, from got (attention(voice).as_dict())."""
+    feed = AttentionFeed(tmux=lambda *a: "", pane="", voice=voice)
+    try:
+        feed.got = {voice: got}
+        return [feed.header(voice) or ""]+[text for _, parts in feed.entries(max(20, int(width))) for text, _ in parts]
+    finally:
+        feed.pool.shutdown(wait=False)
+
+
 class AttentionFeed(Picks, Feed):
     """The attention region: the voice's focus card, In mind n of m and Brought back (knowledge/attention.py), read for
     both voices (the header needs each one's line) on the feed's pool, coalesced: one read per burst of events."""

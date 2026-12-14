@@ -313,14 +313,18 @@ def test_stop_hook_adds_head_to_monologue(state, tmp_path):
     assert state.execute("SELECT ended FROM episodes").fetchone()[0]   # the reply still ends the turn's episode
 
 
-@pytest.mark.parametrize("case", ["condensed", "disagree", "low", "failed", "done", "read"])
-def test_inner_speech_and_acts(case, state, tmp_path):
+@pytest.mark.parametrize("case", ["condensed", "disagree", "low", "surprised", "failed", "done", "read"])
+def test_inner_speech_and_acts(case, state, mind, tmp_path):
     """plan 44 T4d (ToM 3, 6): a reply joins the stream as one condensed sentence, its first paragraph when it disagrees
     or is unsure; a final confidence line is parsed into the entry's refs (stable shape), a low one adds the narratives'
     note; an act's outcome comes back into the stream (a failure always, done only for acting tools)."""
     reply = {"condensed": "Restarted nginx. It listens on 443 again.\n\nDetails.\nconfidence: high",
              "disagree": "I disagree with Luke here. The cache is fine; the disk is the problem.\n\nMore.",
-             "low": "It may be the backup. Or the snapshots.\nconfidence: 0.3"}.get(case)
+             "low": "It may be the backup. Or the snapshots.\nconfidence: 0.3",
+             "surprised": "Restarted nginx. It listens on 443 again.\n\nDetails."}.get(case)
+    if case == "surprised":   # plan 44 T5: the librarian's surprise (a norm breach: for both voices) expands the next line
+        import lucytop.knowledge.ideas as lucy_ideas
+        lucy_ideas.Ideas(mind).surprise("disk rows jumped")
     if reply:
         talk = tmp_path/"t.jsonl"
         talk.write_text(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": reply}]}})+"\n")
@@ -338,7 +342,7 @@ def test_inner_speech_and_acts(case, state, tmp_path):
     first = lucy_monologue.head(lucy_monologue.confidence(reply)[2]) if reply else None
     if case == "condensed":
         assert text == "Restarted nginx." and refs["condensed"] and refs["confidence"] == "high"
-    elif case == "disagree":
+    elif case in ("disagree", "surprised"):
         assert text == first and refs["expanded"] and "confidence" not in refs
     elif case == "low":
         assert text.startswith(first) and text.endswith(lucy_grammar.say("inner.low", {})) and refs["confidence"] == "low" \

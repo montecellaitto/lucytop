@@ -95,6 +95,10 @@ class Ideas:
         why = mask(why).strip()
         if why:
             self.surprises = (self.surprises+[(voice, why)])[-HEARD_MAX:]
+            try:   # plan 44 T5: the voice's next stream line is expanded (monologue.surprised); a breach is for both
+                lucy_store.publish(self.mind.state(), "mind.surprise", voice or "librarian", {"voice": voice, "why": why})
+            except Exception:
+                pass
 
     def due(self, now):
         return bool(self.heard or self.surprises) and (self.last is None or now-self.last >= float(setting("window_seconds")))

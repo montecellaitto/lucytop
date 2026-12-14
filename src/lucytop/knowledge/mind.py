@@ -1037,7 +1037,8 @@ class Mind:
         """The voice's focus follows its working set's top thing only when that beats the current focus by
         mind.now.margin (hysteresis: no flicker between near-equal things). True when it changed."""
         now = self.clock() if now is None else now
-        top = next((i for i in self.working_set(voice, now=now) if i["kind"] != "idea"), None)
+        top = next((i for i in self.working_set(voice, now=now) if i["kind"] != "idea"
+                    and not i["id"].startswith("episode:user|")), None)   # the owner's lines set it themselves (_hear: to whom)
         if top is None:
             return False
         cur = self.now_of(voice)
@@ -1560,6 +1561,33 @@ class Loop(threading.Thread):
 # -- the owner's views (plan 29 Task 13): Control's Mind row and `--mind show [lucy|luke]`; read-only ------------------
 
 
+class Reader:
+    """Just enough of a Mind for its read-only lookups (now_of) on a read_only() connection: no schema, no writes."""
+    def __init__(self, db):
+        self.db = db
+
+
+def nows(wait=.2):
+    """{voice: what} of each voice's current focus (mind.now, plan 44 T4d), read-only and bounded; {} when the mind
+    can't be read (the status line, the column headers)."""
+    db = read_only(wait=wait)
+    if db is None:
+        return {}
+    try:
+        return {v: got["what"] for v in VOICES if (got := Mind.now_of(Reader(db), v))}
+    except sqlite3.Error:
+        return {}
+    finally:
+        db.close()
+
+
+def cut(text, most):
+    """text cut to most cells with … and made safe for tmux's drawing (# doubled: never a style, range or format)."""
+    text = " ".join(str(text).split())
+    text = text if len(text) <= most else text[:max(0, most-1)].rstrip()+"…"
+    return text.replace("#", "##")
+
+
 def open_read(wait=.5):
     """A read-only connection to an existing mind.sqlite3, or None when there is none yet (never created to be shown)."""
     return read_only(wait=wait)
@@ -1598,7 +1626,7 @@ def overview(now=None, db=None):
 
 def _show(args, out):
     """--mind show [lucy|luke]: the mind's size, the hypotheses against their cap, today's monologue count and each
-    voice's working set (masked), read-only."""
+    voice's Attention card, the Mind window's (plan 44 T5; masked), read-only."""
     db = open_read()
     if db is None:
         print("mind: not started yet (the librarian starts it)", file=out)
@@ -1611,10 +1639,12 @@ def _show(args, out):
         print(f"hypotheses {h['count']} of {h['max']} ("
               + ", ".join(f"{v} {h['per_voice'].get(v, 0)}" for v in VOICES)
               + f" of {h['max_per_voice']} each; {h['retired']} retired)", file=out)
-        mind = Mind(db=db, clock=lambda: now)
+        import shutil
+        import lucytop.knowledge.attention as lucy_attention
+        import lucytop.ui.mindwindow as lucy_mindwindow
         for voice in (args[1:] or VOICES):
-            print(f"\n{voice} · working set {got['working'][voice]} of {int(setting('working_set'))}", file=out)
-            print(mind.render(voice, 1 << 20, now) or "(empty)", file=out)
+            card = lucy_attention.attention(voice, mind_db=db, now=now).as_dict()
+            print("\n"+"\n".join(lucy_mindwindow.attention_card(voice, card, shutil.get_terminal_size().columns)), file=out)
     finally:
         db.close()
     return 0

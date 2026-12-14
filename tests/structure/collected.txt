@@ -1975,6 +1975,7 @@ test_monologue::test_inner_speech_and_acts[done]
 test_monologue::test_inner_speech_and_acts[failed]
 test_monologue::test_inner_speech_and_acts[low]
 test_monologue::test_inner_speech_and_acts[read]
+test_monologue::test_inner_speech_and_acts[surprised]
 test_monologue::test_journaled_note_seeds_its_own_voice
 test_monologue::test_mind_loop_rewrites_views_on_thought_events
 test_monologue::test_note_masked_and_capped
@@ -2297,6 +2298,8 @@ test_statusline::test_pause_and_action_changes_refresh
 test_statusline::test_refresh_on_events_only
 test_statusline::test_status_line_values_and_colours
 test_statusline::test_status_width_leaves_room_for_the_marks
+test_statusline::test_voices_focus_only_beside_the_long_bar[cut]
+test_statusline::test_voices_focus_only_beside_the_long_bar[short]
 test_structure::test_app_inventory_makes_a_private_bin_folder
 test_structure::test_collected_tests_not_fewer
 test_structure::test_config_prompt_and_data_files_load

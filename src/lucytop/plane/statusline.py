@@ -21,20 +21,21 @@ from contextlib import closing
 import lucytop.core.config as lucy_config
 
 _run = subprocess.run
-TOPICS = ("action.*", "pause.*", "task.*", "episode.ended", "plan.handoff", "plan.result", "journal.lucy-claude",   # a voice's turn starts (busy)
+TOPICS = ("action.*", "pause.*", "task.*", "mind.now", "episode.ended", "plan.handoff", "plan.result", "journal.lucy-claude",   # a voice's turn starts (busy)
           "journal.lazy", "dream.*", "knowledge.progress", "llm.call", "llm.offline", "llm.online")   # B10: background work in words (work())
 WORK_OPTION, WORK_WIDTH_OPTION = "@lucy_work", "@lucy_work_w"   # B10: the background work in plain words, shown left of
 # the status line only when the bar's chosen tier leaves room for it (cli.status_format): it never drops a button
 DECISIONS = "decisions"   # the status range a click on ⚖ reports (#{mouse_status_range})
 # A click on a mark runs what its key does (owner beta B14): the ranges reuse the bottom bar's button names
-# (cli.bottom_bar binds each in MouseDown1Status), so ⏸ PAUSED toggles the pause as F12 does and a voice's mark shows
-# that voice in the window's AI column as F4/F9 do. Status-line clicks are the owner's mouse only: no MCP path.
+# (cli.bottom_bar binds each in MouseDown1Status), so ⏸ PAUSED toggles the pause as F12 does; the voices (range NOW,
+# plan 44 T5) open the Mind window as F10 does. Status-line clicks are the owner's mouse only: no MCP path.
 PAUSE = "P"
 PAUSE_CELLS = 13   # width(" · ⏸ PAUSED") at most: the bar reserves it, so the tier it picks never changes with the pause (B33)
 WIDTH_OPTION = "@lucy_status_w"   # its drawn width (+1): the bar picks a tier that leaves room for it (cli.status_format)
 WIDE_OPTION, WIDE_WIDTH_OPTION = "@lucy_status_wide", "@lucy_status_wide_w"   # B26: the same line with ⚖ n in words
 # (ui.status.decisions_words), shown beside the long bar when both fit; its width is "unset" (never chosen) until set
-VOICES = {"C": "Lucy", "CC": "Luke"}   # handoff key (= the bar's range) -> the voice's name
+VOICES = {"C": "Lucy", "CC": "Luke"}   # handoff key -> the voice's name
+NOW = "now"   # plan 44 T5: the status range over the voices ("Lucy: disk cleanup · Luke: idle"): a click opens the Mind window (F10)
 
 
 def path():
@@ -60,7 +61,8 @@ def words(decisions):
 
 
 def line(db, marks=None, wide=False):
-    """The status line's text (tmux markup) from the store; wide: ⚖ n in words (words())."""
+    """The status line's text (tmux markup) from the store; wide: ⚖ n in words (words()) and each voice's focus (plan 44
+    T5: the line beside the long bar, shown only when both fit, so a focus never makes the bar drop a button)."""
     import lucytop.plane.handoff as lucy_handoff
     import lucytop.plane.store as lucy_store
     paused, decisions = marks or _values(db)
@@ -83,12 +85,22 @@ def line(db, marks=None, wide=False):
         offline = str(lucy_config.get("llm.offline.voice")) if lucy_offline.down(db) else None
     except Exception:
         offline = None
-    for key, name in ((lucy_handoff.LUCY_KEY, "Lucy"), (lucy_handoff.LUKE_KEY, "Luke")):
+    import lucytop.knowledge.mind as lucy_mind
+    voices = []
+    try:   # plan 44 T5: beside the long bar (wide) each voice's focus (mind.now), else its state; the tiers pick it
+        focus = lucy_mind.nows() if wide else {}
+    except Exception:
+        focus = {}
+    form = lucy_config.get("ui.status.voices")
+    for key, voice, name in ((lucy_handoff.LUCY_KEY, "lucy", "Lucy"), (lucy_handoff.LUKE_KEY, "luke", "Luke")):
         try:
-            state = offline or ('busy' if lucy_handoff.busy(db, key) else 'idle')
-            parts.append(f"#[range=user|{key}]{name} {state}#[norange]")
+            busy = not offline and lucy_handoff.busy(db, key)
+            what = offline or (lucy_mind.cut(focus[voice], int(form["focus_chars"])) if focus.get(voice) else "busy" if busy else "idle")
+            voices.append(str(form["busy" if busy and focus.get(voice) else "each"]).format(name=name, what=what))
         except Exception:
             continue
+    if voices:
+        parts.append(f"#[range=user|{NOW}]"+" · ".join(voices)+"#[norange]")
     if paused:
         parts.append(f"#[range=user|{PAUSE}]{paused}#[norange]")
     return " · ".join(parts)

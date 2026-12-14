@@ -123,6 +123,10 @@
 "lucytop.yaml:ui.home.zoom_leaders_first": {"type": "bool", "desc": "The Compute zoom shows Top CPU / Top RAM first, then the rest (the tile keeps its card)", "apply": "live"}
 "lucytop.yaml:ui.monitor.listening_only": {"type": "bool", "desc": "The Monitor's ports view starts with listening sockets only (TCP LISTEN, bound UDP); L toggles", "apply": "live"}
 "lucytop.yaml:ui.monitor.udp_state": {"type": "str", "pattern": "^.{1,20}$", "desc": "What the ports view's STATE column shows for a UDP socket", "apply": "live"}
+"lucytop.yaml:ui.status.voices.each": {"type": "str", "pattern": "^[^{}]{0,20}(\\{name\\}|\\{what\\}|[^{}]){0,40}$", "desc": "One voice on the status line ({name}, {what}: its focus or state)", "apply": "live"}
+"lucytop.yaml:ui.status.voices.busy": {"type": "str", "pattern": "^[^{}]{0,20}(\\{name\\}|\\{what\\}|[^{}]){0,40}$", "desc": "A busy voice with a focus on the status line", "apply": "live"}
+"lucytop.yaml:ui.status.voices.title": {"type": "str", "pattern": "^[^{}]{0,20}\\{what\\}[^{}]{0,20}$", "desc": "How an AI column's title ends with the shown voice's focus ({what})", "apply": "live"}
+"lucytop.yaml:ui.status.voices.focus_chars": {"type": "int", "min": 0, "max": 80, "desc": "Longest voice focus on the status line and a column header (cut with …)", "apply": "live"}
 "lucytop.yaml:ui.status.decisions_words": {"type": "str", "pattern": "^[^{}]{0,40}(\\{n\\}|\\{key\\}|[^{}]){0,60}$", "desc": "The status line's ⚖ n in words beside the long bar ({n} the count, {key} Lucy Control's F-key)", "apply": "live"}
 "lucytop.yaml:ui.home.hint_min_rows": {"type": "int", "min": 3, "max": 200, "desc": "Home shows the dim hint line naming what the selected tile does (over the footer) only when it is at least this many rows tall", "apply": "live"}
 "lucytop.yaml:ui.console.hint_min_rows": {"type": "int", "min": 3, "max": 200, "desc": "Lucy Control's console shows the selected row's dim hint line (over the footer) only when at least this many rows tall", "apply": "live"}
@@ -497,6 +501,7 @@
 "lucytop.yaml:mind.inner.condensed_chars": {"type": "int", "min": 40, "max": 600, "desc": "Longest condensed stream line (a reply's first sentence)", "apply": "live"}
 "lucytop.yaml:mind.inner.expand_on": {"type": "regex", "desc": "Replies matching this (case-insensitive) are kept expanded in the stream: disagreement or surprise", "apply": "live"}
 "lucytop.yaml:mind.inner.act_tools": {"type": "strlist", "max_length": 50, "desc": "Native tools whose done outcome is written back to the voice's stream (failures always are)", "apply": "live"}
+"lucytop.yaml:mind.inner.surprise_seconds": {"type": "int", "min": 0, "max": 86400, "desc": "A reply this soon after the librarian's surprise for its voice is kept expanded in the stream", "apply": "live"}
 "lucytop.yaml:mind.inner.why_chars": {"type": "int", "min": 20, "max": 1000, "desc": "Longest failure reason written back to the stream", "apply": "live"}
 "lucytop.yaml:mind.degree_cap": {"type": "int", "min": 10, "max": 1000000, "desc": "Open soft links a node may have; more open edges than this makes it a hub", "apply": "live"}
 "lucytop.yaml:mind.hub_damping": {"type": "float", "min": 0, "max": 4, "desc": "Exponent of the hub damping (degree_cap / fan-out) when spreading; 0 = none", "apply": "live"}

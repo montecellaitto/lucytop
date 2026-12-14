@@ -170,7 +170,14 @@ def title(window, tmux=None, db=None):
             mark = state(them, db)
     except Exception:
         mark = ""
-    return f"{label} ({key}) ─ {LABELS[them][1]}" + (f" {mark}" if mark else "")
+    try:   # plan 44 T5: the shown voice's focus (mind.now) last, so B4's cut to the pane width takes it first
+        import lucytop.knowledge.mind as lucy_mind
+        focus = lucy_mind.nows().get(voice)
+        focus = lucy_mind.cut(focus, int(lucy_config.get("ui.status.voices.focus_chars"))) if focus else ""
+    except Exception:
+        focus = ""
+    return f"{label} ({key}) ─ {LABELS[them][1]}" + (f" {mark}" if mark else "") + \
+        (str(lucy_config.get("ui.status.voices.title")).format(what=focus) if focus else "")
 
 
 def retitle(tmux=None, db=None):

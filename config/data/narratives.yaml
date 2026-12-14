@@ -412,6 +412,9 @@ sources:
   attention.title.brought_back:
     prose: true
     say: "Brought back"
+  attention.focus.now:       # plan 44 T5 {what}: mind.now, the card's first line (the header's "now:")
+    prose: true
+    say: "Now: ${what}"
   attention.focus.empty:     # no focus at all
     prose: true
     say: "${name} isn't working on anything; ${she}'s watching."
