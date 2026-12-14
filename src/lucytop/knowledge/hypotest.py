@@ -27,11 +27,11 @@ import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.mind as lucy_mind
 
 READ_ONLY = ("facts", "changes")   # the only checks run here; any other proposed check is a Decision (security in code)
-PROPOSED = ("test", "check")       # roles in which a writer proposes how to test its hypothesis
+PROPOSED = ("test", "check")       # roles in which a writer proposes how to test its hypothesis (mind.edge(test=...))
 SOURCES = ("tools", "recipes", "docs", "memories")   # where else facts() looks (the mind is read on its own connection)
 CURSOR = "hypotest.cursor"         # mind meta: the rowid of the last hypothesis tested
 ACTION_SOURCE = "mind:hypotest"
-COMMAND_CHARS = 300                # longest proposed check filed as a Decision
+COMMAND_CHARS = lucy_mind.TEST_CHARS   # longest proposed check filed as a Decision
 _WORD = re.compile(r"[\w.-]{3,}")
 
 
@@ -143,7 +143,7 @@ def _rewrite(mind, h, status, by, now, close=False):
     old = _formal(h)
     st = lucy_mind.statement(mind.label(h["src"]), _rel(h), mind.label(h["dst"]), from_=by, status=status,
                              conf=None if h.get("confidence") in (None, 1.0) else round(float(h["confidence"]), 3),
-                             **{k: getattr(old, k) for k in lucy_mind.ROLES})
+                             **{k: getattr(old, k) for k in lucy_mind.ROLES}, test=old.extra.get(lucy_mind.TEST))
     sql = "UPDATE edges SET status=?, created_by=?, text=?, roles=?"+(", valid_to=MAX(?, valid_from)" if close else "")
     args = [status, by, lucy_mind.mask(st.text), lucy_mind.mask(lucy_grammar.render(st))]+([now] if close else [])
     return mind.db.execute(sql+" WHERE rowid=? AND status='hypothesis' AND valid_to IS NULL",

@@ -71,6 +71,9 @@ def security():
             "catalog": {t.name: [t.grade, sorted(t.roles)] for t in cat.CATALOG.values()},   # the tool catalog's grades
             "catalog_deletes": sorted(cat.DELETES),
             "task_tools": [fn.__name__ for fn in mcp.task_tools((), "r")],
+            # the only checks hypothesis testing runs itself; any other proposed test becomes a Decision (plan 35 T8)
+            "knowledge.hypotest": {"READ_ONLY": list(load("lucy_hypotest.py").READ_ONLY),
+                                   "PROPOSED": list(load("lucy_hypotest.py").PROPOSED)},
             # the knowledge indexers' never-read list and fixed tools (argv built with placeholder arguments)
             "knowledge.guard": {"NEVER": list(guard.NEVER), "NAME_RULES": guard.NAME_RULES.pattern,
                                 "ROFF_REQUESTS": sorted(guard.ROFF_REQUESTS), "BENIGN_ESCAPES": guard.BENIGN_ESCAPES,

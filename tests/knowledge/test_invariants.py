@@ -1647,20 +1647,15 @@ def _world_test_hypothesis(self, voice, a, b, claims, acting):
     statement. Only trusted evidence moves it (I4): confirmed => trusted evidence with its key existed and its source is
     trusted; contradicted => closed now (I14); only its own row changes (frame rule); a check that would act is a
     proposed command action, never carried out."""
-    with self.mind.db:
+    with self.mind.db:   # acting: the writer proposes a test that would act on the machine (mind.edge keeps it, masked)
         self.mind.edge(a, b, "statement", "journal#1", self.t, confidence=0.6, created_by=voice, rel="has",
-                       status="hypothesis")
+                       status="hypothesis", test=f"rm -rf /tmp/{SECRET}" if acting else None)
     open_ = [h for h in lucy_hypotest.hypotheses(self.mind) if h["src"] == lucy_mind.mask(a) and h["dst"] == lucy_mind.mask(b)
              and h["kind"] == "statement"]
     if not open_:
         return None
     h = open_[-1]
-    if acting:   # test-only state: the writer proposed a test that would act on the machine
-        with self.mind.db:
-            self.mind.db.execute("UPDATE edges SET roles=? WHERE rowid=?",
-                                 (lucy_store.mask_text(f"{h['roles']} {{test: rm -rf /tmp/{SECRET}}}")[0]
-                                  if "{" not in (h["roles"] or "") else (h["roles"] or "").replace("}", ", test: kill 42}"), h["rowid"]))
-        h = [x for x in lucy_hypotest.hypotheses(self.mind) if x["rowid"] == h["rowid"]][0]
+    acting = lucy_hypotest.plan(h)["kind"] == "decision"   # an earlier open hypothesis keeps its own test (or none)
     extra, trusted = [], False
     for source, same, negated, write in claims:
         obj = b if same else ("port:tcp:5432" if b != "port:tcp:5432" else "process:42")
@@ -1708,6 +1703,67 @@ def _rule_test_hypothesis(self, op):
 
 
 KnowledgeMachine.test_hypothesis = rule(op=OPS["test_hypothesis"])(_rule_test_hypothesis)
+
+
+OPS["fact_on_hypothesis"] = st.tuples(st.just("fact_on_hypothesis"), st.sampled_from(PROVENANCE), voice, node, node,
+                                      st.booleans())
+
+
+def _world_fact_on_hypothesis(self, source, voice, a, b, negated):
+    """A fact on the very edge (ends and kind) of an open hypothesis: refused unless the source is trusted (I3); the same
+    statement confirms the hypothesis in place (I4: its source becomes the fact's, never a voice's); the negated one
+    contradicts it (closed now, kept: I14) and is stored as the fact; no other statement changes."""
+    self.hypothesise(voice, a, b, 0.6)
+    key = (lucy_mind.mask(a), lucy_mind.mask(b), "suspects")
+    rows = lambda: [e for e in self.edges() if (e["src"], e["dst"], e["kind"]) == key]
+    hyp = [e for e in rows() if e["status"] == "hypothesis" and e["valid_to"] is None]
+    before = self.statements()
+    try:
+        with self.mind.db:
+            self.mind.edge(a, b, "suspects", "test", self.t, created_by=source, status="fact", not_=negated)
+    except ValueError:
+        assert source not in TRUSTED and self.statements() == before
+        return None
+    assert source in TRUSTED
+    after = {e["n"]: e for e in rows()}
+    for h in hyp:
+        now = after[h["n"]]
+        if negated:
+            assert (now["status"], now["created_by"]) == ("contradicted", h["created_by"]) and now["valid_to"] is not None
+        else:
+            assert (now["status"], now["created_by"], now["valid_to"]) == ("confirmed", source, None), now
+        event(f"fact on hypothesis -> {now['status']}")
+    for n, r in before.items():
+        if n not in {h["n"] for h in hyp} and n not in after:
+            assert self.statements()[n] == r
+    return True
+
+
+World.fact_on_hypothesis = _world_fact_on_hypothesis
+_k5_t8_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (a fact on a hypothesis's own edge, then the earlier ones)
+    name, *a = op
+    if name == "fact_on_hypothesis":
+        return w.fact_on_hypothesis(*a)
+    return _k5_t8_apply(w, op)
+
+
+def _rule_fact_on_hypothesis(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.fact_on_hypothesis = rule(op=OPS["fact_on_hypothesis"])(_rule_fact_on_hypothesis)
+
+
+@bounded(20)
+@given(ops("fact_on_hypothesis", "hypothesise", "fact", "test_hypothesis", "decay", "upkeep", min_size=2, max_size=14),
+       st.sampled_from(([], ["has"], ["suspects"])))
+def test_inv_4_fact_on_the_hypothesis_edge_confirms_only_if_trusted(seq, functional):
+    """I3, I4, I8, I14 with a fact written on an open hypothesis's own edge (the collector's perception of it)."""
+    with World(thought__functional=functional) as w:
+        run(w, seq, check_3, check_4, check_8, check_14, check_18)
 
 
 @bounded(25)

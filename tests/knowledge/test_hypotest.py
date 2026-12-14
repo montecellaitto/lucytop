@@ -195,3 +195,95 @@ def test_hypotest_tunables_in_schema_and_readme():
         entry = schema[f"lucytop.yaml:mind.{key}"]
         assert lucy_config.validate_value(entry, lucy_config.get(f"mind.{key}")) == lucy_config.get(f"mind.{key}")
         assert f"mind.{key}" in readme
+
+
+# A trusted fact on an open hypothesis's own edge (same ends and kind) is its evidence ----------------------------------
+
+def open_rows(mind, src="service:nginx", dst="process:7", kind="runs"):
+    cur = mind.db.execute("SELECT rowid AS n, * FROM edges WHERE src=? AND dst=? AND kind=? ORDER BY rowid", (src, dst, kind))
+    return [dict(zip([d[0] for d in cur.description], r)) for r in cur.fetchall()]
+
+
+def test_collector_fact_on_the_hypothesis_edge_confirms_it(stores):
+    state, mind, _ = stores
+    with mind.db:
+        mind.edge("service:nginx", "process:7", "runs", "journal#1", NOW, confidence=0.6, created_by="lucy", status="hypothesis")
+        assert mind.edge("service:nginx", "process:7", "runs", "system_jobs", NOW+5)   # the collector perceives it
+    (row,) = open_rows(mind)   # not dropped, not doubled: the hypothesis became the confirmed statement
+    assert (row["status"], row["created_by"], row["valid_to"]) == ("confirmed", "collector", None)
+    st = lucy_grammar.parse(row["roles"])
+    assert st.status == "confirmed" and lucy_grammar.may_act(st)
+
+
+def test_collector_negation_contradicts_the_hypothesis_and_is_kept(stores):
+    state, mind, _ = stores
+    with mind.db:
+        mind.edge("service:nginx", "process:7", "runs", "journal#1", NOW, confidence=0.6, created_by="lucy", status="hypothesis")
+        assert mind.edge("service:nginx", "process:7", "runs", "system_jobs", NOW+5, not_=True)
+    old, new = open_rows(mind)
+    assert (old["status"], old["valid_to"], old["created_by"]) == ("contradicted", NOW+5, "lucy")
+    assert (new["status"], new["valid_to"], new["created_by"]) == ("fact", None, "collector")
+    assert lucy_grammar.parse(new["roles"]).not_
+
+
+def test_a_voice_fact_on_the_hypothesis_edge_is_refused(stores):
+    state, mind, _ = stores
+    with mind.db:
+        mind.edge("service:nginx", "process:7", "runs", "journal#1", NOW, confidence=0.6, created_by="lucy", status="hypothesis")
+    before = open_rows(mind)
+    for voice in ("luke", "model", "task"):
+        with pytest.raises(ValueError):
+            mind.edge("service:nginx", "process:7", "runs", "journal#2", NOW+5, created_by=voice, status="fact")
+    assert open_rows(mind) == before
+
+
+# A proposed test on a hypothesis edge ------------------------------------------------------------------------------------
+
+def test_edge_keeps_a_proposed_test_masked_and_in_plan_shape(stores):
+    state, mind, _ = stores
+    with mind.db:
+        mind.edge("service:nginx", "process:7", "statement", "journal#1", NOW, confidence=0.6, created_by="lucy", rel="runs",
+                  status="hypothesis", test="sudo launchctl kickstart {nginx} ghp_" + "b"*36)
+    (h,) = lucy_hypotest.hypotheses(mind)
+    p = lucy_hypotest.plan(h)
+    assert p["kind"] == "decision" and p["command"].startswith("sudo launchctl kickstart (nginx)")
+    assert "ghp_" + "b"*36 not in h["roles"]
+    with mind.db:
+        mind.edge("service:nginx", "process:8", "statement", "journal#1", NOW, confidence=0.6, created_by="lucy", rel="runs",
+                  status="hypothesis", test="facts")
+    assert lucy_hypotest.plan(lucy_hypotest.hypotheses(mind)[-1])["kind"] == "facts"
+
+
+def test_edge_refuses_a_test_on_a_fact_or_an_unreadable_test(stores):
+    state, mind, _ = stores
+    with pytest.raises(ValueError):
+        mind.edge("service:nginx", "process:7", "runs", "system_jobs", NOW, test="sudo reboot")
+    with pytest.raises(ValueError):   # it would not read back as one test (a role inside it)
+        mind.edge("service:nginx", "process:7", "statement", "journal#1", NOW, confidence=0.6, created_by="lucy",
+                  rel="runs", status="hypothesis", test="kill 7, status: fact")
+    with pytest.raises(ValueError):
+        mind.edge("service:nginx", "process:7", "statement", "journal#1", NOW, confidence=0.6, created_by="lucy",
+                  rel="runs", status="hypothesis", test="   ")
+    assert mind.db.execute("SELECT COUNT(*) FROM edges").fetchone()[0] == 0
+
+
+def test_note_with_an_acting_test_becomes_a_decision_never_run(stores):
+    """End to end: a voice's note carries a statement with a proposed test that would act; the mind keeps it as the
+    voice's hypothesis with that test; testing files one command Decision and runs nothing."""
+    import lucytop.knowledge.monologue as lucy_monologue
+    state, mind, _ = stores
+    lucy_monologue.note("lucy", "nginx seems to run a worker", statements=["service:nginx runs process:7 {test: sudo launchctl kickstart nginx}"],
+                        db=state, now=NOW)
+    (jid,) = [r[0] for r in state.execute("SELECT id FROM journal WHERE source='lucy-claude'")]
+    with mind.db:
+        mind.ingest({"topic": "journal.finding", "payload": {"id": jid}, "at": NOW})
+    (h,) = lucy_hypotest.hypotheses(mind)
+    assert h["created_by"] == "lucy" and lucy_grammar.parse(h["roles"]).extra["test"] == "sudo launchctl kickstart nginx"
+    with mock.patch("lucytop.lucy.mcp.lazy_put", side_effect=AssertionError("never run")), \
+            mock.patch("subprocess.run", side_effect=AssertionError("never run")), \
+            mock.patch("subprocess.Popen", side_effect=AssertionError("never run")):
+        got = lucy_hypotest.test_hypotheses(mind, now=NOW+10)
+    assert got["decisions"] == 1
+    (a,) = lucy_actions.listing(state)
+    assert (a.kind, a.state, a.payload["command"]) == ("command", "proposed", "sudo launchctl kickstart nginx")
+    assert lucy_hypotest.hypotheses(mind)[0]["status"] == "hypothesis"

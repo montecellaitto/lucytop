@@ -1471,6 +1471,8 @@
   "SCHEMA",
   "SOFT",
   "STRUCTURAL",
+  "TEST",
+  "TEST_CHARS",
   "VIEWS",
   "VOICES",
   "add_flags",

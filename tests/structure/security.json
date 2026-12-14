@@ -869,5 +869,15 @@
  "catalog_deletes": [],
  "task_tools": [
   "request_tool"
- ]
+ ],
+ "knowledge.hypotest": {
+  "READ_ONLY": [
+   "facts",
+   "changes"
+  ],
+  "PROPOSED": [
+   "test",
+   "check"
+  ]
+ }
 }

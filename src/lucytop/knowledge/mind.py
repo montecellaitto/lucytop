@@ -102,13 +102,18 @@ GRAPHML_NS = "".join(("http", "://graphml.graphdrawing.org/xmlns"))
 MONOLOGUE = "mind.monologue"   # the shared monologue's bus topic (knowledge/monologue.py); a voice's focus: focus.<voice>
 VIEWS = "views"            # <data_dir>/views: mind.md (the graph) and thoughts.md (the stream), rewritten on events
 ROLES = ("of", "for_", "in_", "not_")   # an edge's own statement roles (design 32 §4), beside status and source
+TEST = "test"              # a hypothesis's proposed test (plan 35 T8): kept in its statement, never run here (knowledge/hypotest.py)
+TEST_CHARS = 300           # longest proposed test kept
 
 
 def statement(subj, rel, obj, **roles):
     """An edge as a grammar Statement (knowledge/grammar.py, design 32): subject, relation, object and roles (of, for_,
     in_, not_, from_, status, conf). Its narrative face (grammar.narrate) is the edge's text; its compact form
     (grammar.render) the edge's roles column."""
-    st = lucy_grammar.Statement(text="", subj=subj, rel=rel, obj=obj, **{k: v for k, v in roles.items() if v not in (None, "")})
+    extra = {TEST: roles.pop(TEST)} if roles.get(TEST) not in (None, "") else {}
+    roles.pop(TEST, None)
+    st = lucy_grammar.Statement(text="", subj=subj, rel=rel, obj=obj, extra=extra,
+                                **{k: v for k, v in roles.items() if v not in (None, "")})
     st.text = lucy_grammar.narrate(lucy_grammar.Statement(text="", subj=subj, rel=rel, obj=obj,
                                                           **{k: v for k, v in roles.items() if k in ROLES and v}))
     return st
@@ -218,7 +223,8 @@ class Mind:
                     old = lucy_grammar.parse(roles or "")
                     st = statement(self.label(src), rel or kind, self.label(dst), from_=by, status=status,
                                    conf=None if conf in (None, 1.0) else round(float(conf), 3),
-                                   **({k: getattr(old, k) for k in ROLES} if old.formal() else {}))
+                                   **({k: getattr(old, k) for k in ROLES} if old.formal() else {}),
+                                   **({TEST: old.extra.get(TEST)} if old.formal() else {}))
                     self.db.execute("UPDATE edges SET text=?, roles=? WHERE rowid=?",
                                     (mask(st.text), mask(lucy_grammar.render(st)), rowid))
         return id
@@ -228,13 +234,19 @@ class Mind:
         return row[0] if row else id
 
     def edge(self, src, dst, kind, source, now=None, weight=1.0, confidence=1.0, created_by="collector", rel=None, hebbian=False,
-             status=None, **roles):
+             status=None, test=None, **roles):
         """Open (or strengthen) the edge src -kind-> dst. hebbian: weight += mind.eta·(1-weight) on an open one.
         The edge is a statement (design 32): roles of, for_, in_, not_ go with it; what the collector perceives is a
         `fact` `from: collector`. status "hypothesis" (a voice's or the model's uncertain belief, created_by the voice):
         not kept under thought.hypotheses.min_conf, and the cap is checked on write (cap_hypotheses). A `fact` or
         `confirmed` statement from anyone but the collector, an index or the owner (grammar.ACTORS) is refused
-        (ValueError, nothing written). The ends are masked like every node id."""
+        (ValueError, nothing written). The ends are masked like every node id.
+        test: a hypothesis's proposed test (plan 35 T8), masked, kept as the statement's `test` role and checked against
+        knowledge/hypotest.plan's shape; only a hypothesis carries one (ValueError otherwise). It is never run here: a
+        test that would act becomes a Decision when the hypothesis is tested.
+        A trusted fact with the ends and kind of an open hypothesis is that hypothesis's evidence: the same statement
+        confirms it (grammar.confirm: status confirmed, its source the fact's), the negated one contradicts it (closed,
+        kept) and is stored as the fact it is."""
         now = self.clock() if now is None else now
         if set(roles)-set(ROLES):
             raise TypeError(f"unknown statement roles {sorted(set(roles)-set(ROLES))}")
@@ -242,6 +254,8 @@ class Mind:
         if status in ("fact", "confirmed") and lucy_grammar._source(created_by) not in lucy_grammar.ACTORS:
             raise ValueError(f"a {status} comes only from {', '.join(lucy_grammar.ACTORS)}, not {created_by!r}")
         src, dst = mask(src), mask(dst)
+        if test not in (None, ""):
+            test = self._test(src, dst, kind, rel, status, test, now)
         clip = lambda x: min(1.0, max(0.0, float(x)))   # a cosine can be 1 + float noise: weights and confidences stay in [0, 1]
         weight, confidence = clip(weight), clip(confidence)
         guess = status == "hypothesis"
@@ -258,6 +272,10 @@ class Mind:
             row = None
         if fact and not self._functional(src, dst, kind, rel, roles, now):
             return False
+        if row is not None and fact and row[3] == "hypothesis":   # the trusted evidence of an open hypothesis
+            if self._evidence(row[0], created_by, status, roles, now):
+                return True
+            row = None   # contradicted and closed: the fact is stored as itself
         if row is not None:
             if hebbian:   # decayed first, then strengthened: an old link starts again from what is left of it
                 eta, w = float(setting("eta")), edge_decay(row[1], row[2], now)
@@ -268,13 +286,52 @@ class Mind:
             return False
         rel = rel or (kind if kind in STRUCTURAL+("mentions", "similar") else None)
         st = statement(self.label(src), rel or kind, self.label(dst), from_=created_by, status=status,
-                       conf=None if confidence == 1.0 else round(float(confidence), 3), **roles)
+                       conf=None if confidence == 1.0 else round(float(confidence), 3), test=test, **roles)
         self.db.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, "
                         "text, seen, status, roles) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (src, dst, kind, float(setting("eta")) if hebbian else weight, source, confidence, now, None,
                          created_by, rel, mask(st.text), now, status, mask(lucy_grammar.render(st))))
         if guess:
             self.cap_hypotheses(now)
+        return True
+
+    def _test(self, src, dst, kind, rel, status, test, now):
+        """A hypothesis's proposed test, masked, one line, braces made parentheses, capped; it must come back unchanged
+        from knowledge/hypotest.plan (its shape: a read-only check by name, or a Decision's command). ValueError else."""
+        import lucytop.knowledge.hypotest as lucy_hypotest
+        if status != "hypothesis":
+            raise ValueError("only a hypothesis carries a proposed test")
+        text = " ".join(mask(str(test)).replace("{", "(").replace("}", ")").split())[:TEST_CHARS]
+        text = text.rstrip(",").strip()
+        if not text:
+            raise ValueError("an empty proposed test")
+        st = statement(src, rel or kind, dst, status=status, test=text)
+        got = lucy_hypotest.plan({"src": src, "dst": dst, "kind": kind, "rel": rel, "roles": lucy_grammar.render(st),
+                                  "valid_from": now})
+        if (got["kind"] == "decision" and got["command"] == text) or \
+                (text.casefold() in lucy_hypotest.READ_ONLY and got["kind"] == text.casefold()):
+            return text
+        raise ValueError(f"a proposed test that does not read back as one: {text!r}")
+
+    def _evidence(self, rowid, by, status, roles, now):
+        """A trusted fact on the open hypothesis rowid (same ends and kind): True when it confirmed it (grammar.confirm;
+        the row becomes the confirmed statement, its source the fact's); False when it negated it (the hypothesis is
+        contradicted and closed, kept)."""
+        src, dst, kind, rel, old, conf = self.db.execute("SELECT src, dst, kind, rel, roles, confidence FROM edges WHERE rowid=?",
+                                                         (rowid,)).fetchone()
+        guess = lucy_grammar.parse(old or "")
+        h = lucy_grammar.Statement(text="h", subj=src, rel=rel or kind, obj=dst, not_=bool(guess.not_), status="hypothesis")
+        e = lucy_grammar.Statement(text="e", subj=src, rel=rel or kind, obj=dst, not_=bool(roles.get("not_")), status=status,
+                                   from_=by)
+        done = lucy_grammar.confirm(h, e)
+        if done.status != "confirmed":
+            self._contradict([rowid], now)
+            return False
+        st = statement(self.label(src), rel or kind, self.label(dst), from_=by, status="confirmed",
+                       conf=None if conf in (None, 1.0) else round(float(conf), 3),
+                       **{k: getattr(guess, k) for k in ROLES}, test=guess.extra.get(TEST))
+        self.db.execute("UPDATE edges SET status='confirmed', created_by=?, seen=?, text=?, roles=? WHERE rowid=?",
+                        (by, now, mask(st.text), mask(lucy_grammar.render(st)), rowid))
         return True
 
     def _contradict(self, rowids, now):
@@ -622,8 +679,12 @@ class Mind:
                 continue
             src, dst = self._term(st.subj, now), self._term(st.obj, now)
             conf = min(1.0, max(0.0, float(st.conf))) if isinstance(st.conf, (int, float)) else lucy_config.number("mind.default_conf", DEFAULT_CONF)
-            self.edge(src, dst, "statement", f"journal#{entry}", now, confidence=conf, created_by=voice, rel=st.rel,
-                      status="hypothesis", of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_))
+            try:
+                self.edge(src, dst, "statement", f"journal#{entry}", now, confidence=conf, created_by=voice, rel=st.rel,
+                          status="hypothesis", of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_), test=st.extra.get(TEST))
+            except ValueError:   # a proposed test that is not one: the statement is kept without it
+                self.edge(src, dst, "statement", f"journal#{entry}", now, confidence=conf, created_by=voice, rel=st.rel,
+                          status="hypothesis", of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_))
             nodes += [src, dst]
         return nodes
 
