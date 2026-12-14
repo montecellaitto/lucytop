@@ -412,20 +412,27 @@ assistants' state of mind, their stream of thought and the live event bus side b
 
 The tiles, in reading order (set in `ui.home.tiles`):
 
-| Tile | Shows | Zoom (Enter) opens |
+| Tile | Shows (the original overview card) | Zoom (Enter) opens |
 |---|---|---|
-| **Compute** | CPU, RAM estimate, GPU, top CPU processes, load | the process tables |
-| **Network** | interfaces, listeners, firewall | the network detail tables |
-| **Logs** | the newest log summary and system log lines | the Logs view (F7) |
-| **Docker** | containers and their state | the Docker detail view |
+| **Compute & processes** | CPU, cores, load, RAM, top CPU/RAM processes | the Compute panel and its process views |
+| **Machine & versions** | model, chip, RAM, macOS, battery, addresses (serial hidden) | the Machine panel |
+| **Network & listeners** | route, gateway, DNS, firewall, adapters, listeners | the Network panel and its tables |
+| **Storage & mounts** | capacity, disk I/O, SMART, images, mounts | the Storage panel |
+| **Running apps** | the running apps and their state | the Apps panel |
+| **Users & services** | account, logins, processes, daemons and user jobs | the Users & services panel |
+| **Docker** | engine, containers and their state | the Docker panel and its detail view |
 | **Connections** | Wi-Fi, VPN, devices, mic/camera/speaker | the Connections view (F3) |
-| **Storage · Apps** | disks, volumes, running apps | the storage and apps tables |
+| **Logs** | the newest log summary and system log lines | the Logs view (F7) |
 
 Every tile reads the store. It shows the last reading and its age (for example `· 40s old` when stale). Nothing in a
-tile ever runs a command.
+tile ever runs a command. A card longer than its tile ends with `+N more`: the mouse wheel over it scrolls it.
 
-**Move** between tiles with the arrow keys or Tab. **Zoom** with Enter (or a double click). **Back** with Esc or `q`.
-**Pin** a zoom with `p`, so a refresh (F6) or a click elsewhere keeps it. **Hold** (freeze refresh) with Space.
+**Move** between tiles with the arrow keys or Tab, or click a tile. **Zoom** with Enter, a double click, or a click on
+the tile's `▸` title: it opens the original overview on that panel, with all its keys and detail views. **Back** with
+Esc or `q`. **Pin** a zoom with `p`, so a refresh (F6) or a click elsewhere keeps it. **Hold** (freeze refresh) with Space.
+`D` opens the classic dashboard (every panel), `M` the Monitor (ports, processes, services, report), `I` the Inspector on
+the selected tile, `H` the process tree. In the Inspector, `t` stops (SIGTERM) and `K` kills (SIGKILL) the selected
+process; each asks `⚠ … y/n` first. The footer's buttons do the same as their keys when clicked.
 **Ask Lucy** about a tile with `?`: it types "about the compute tile: " into Lucy's input, without Enter, for you to
 finish.
 
