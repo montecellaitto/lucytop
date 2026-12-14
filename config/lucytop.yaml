@@ -113,9 +113,15 @@ chains:                      # tool chains (src/lucytop/llm/chains.py; format co
   max_terms: 20              # terms in one condition
   max_pattern: 200           # longest like / matches pattern
   similar_chars: 2000        # characters of each side the similar operator compares (difflib is quadratic)
-log_summary:                 # the Logs pane (F7) Live summary: the pane publishes logs.batch events, the task log_summary summarises them
-  min_interval: 30           # least seconds between two batches the pane publishes (one at a time: never while a run waits queued)
+log_summary:                 # log summaries: the collector (scope all/service) reads the system log and publishes logs.batch events, the task log_summary summarises them; the Home Logs tile and its zoom (F7) show them
+  min_interval: 30           # least seconds between two batches published (one at a time: never while a run waits queued)
   batch_bytes: 16384         # largest logs.batch payload (masked lines with their ids, JSON-encoded); a longer single line is cut to fit
+  publisher: true            # the collector publishes logs.batch with no Logs pane (an old Logs pane then only follows: one publisher); false: only an open Logs pane publishes
+  poll_seconds: 1            # how often the collector's publisher reads the system log and checks whether a batch is due
+  level: default             # the unified log level the publisher streams (log stream --level: default, info or debug)
+  nice: 10                   # nice value the publisher's log stream runs at (0: normal priority)
+  history_runs: 20           # newest summaries the Logs zoom loads as its history when it opens
+  note: true                 # each new summary is noted to the thought stream (a shared monologue entry, journal source task)
 intervals:
   default_refresh: 2
   jobs:

@@ -95,7 +95,11 @@ def test_enter_zooms_esc_returns():
     h.modal = None
     h.zoom("logs")
     from lucytop.ui import system_log
-    assert h.modal is system_log.view
+    assert h.modal is home.logs_zoom   # the Logs view with its Live summary, following (never publishing)
+    called = []
+    with patch.object(system_log, "view", lambda *a, **k: called.append((a, k))):
+        home.logs_zoom("screen", "read")
+    assert called == [(("screen", "read", None, True), {"publish": False})]
 
 
 def test_enter_zooms_esc_returns_in_view_loop():
@@ -181,6 +185,58 @@ def test_logs_tile_reads_journal_without_logs_pane():
     spec = next(t for t in h.specs if t["name"] == "logs")
     assert home.age_text(home.tile_age(spec, h.samples, got)).endswith("s")
 
+
+
+def _collector_batch(db, *lines):
+    """What the collector's Publisher writes: one logs.batch (source collector), its masked lines with ids."""
+    return store.publish(db, "logs.batch", "collector", {"lines": [{"id": n, "text": t} for n, t in enumerate(lines, 1)],
+                                                          "pending": 0})
+
+
+def _run(db, state, error=None, output=None, body=None, outcome=None):
+    import json
+    import time
+    now = time.time()
+    with db:
+        db.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?)", (f"run-{state}", "log_summary", state, now, now, now,
+                                                                     json.dumps({"events": []}), json.dumps(output), error))
+        if body is not None:
+            db.execute("INSERT INTO task_results VALUES(?,?,?,?)", ("log_summary", f"run-{state}", now, json.dumps(body)))
+        if outcome is not None:
+            db.execute("INSERT INTO llm_calls(at, role, outcome, task) VALUES(?,?,?,?)", (now, "task", outcome, f"run-{state}"))
+    store.beat(db, store.local_host(), os.getpid(), "tasks")
+
+
+def test_logs_tile_shows_latest_summary():
+    """The Logs tile: the summary's state line and the newest summary (task_results), above the newest stream lines
+    the collector published; no Logs pane involved."""
+    with store.connect() as db:
+        _collector_batch(db, "kernel: wake reason EC.LidOpen", "sshd: accepted key")
+        _run(db, "done", body={"overview": "Woke from sleep; one SSH login.", "entries": [
+            {"kind": "anomaly", "component": "sshd", "state": "FAIL", "text": "bad key", "evidence": [2]}]})
+    got = home.read_logs()
+    h = make()
+    h.logs = got
+    lines = home.tile_lines("logs", h.samples, 60, 8, logs=got)
+    assert lines[0].startswith("Summary updated") and lines[1] == "Woke from sleep; one SSH login."
+    assert "FAIL sshd: bad key" in lines[2] and lines[-1] == "sshd: accepted key"
+    spec = next(t for t in h.specs if t["name"] == "logs")
+    assert home.age_text(home.tile_age(spec, h.samples, got)).endswith("s")
+
+
+def test_logs_tile_shows_unavailable_reason():
+    """A failed run shows its reason; a run the novelty gate skipped (llm_calls outcome "skipped: not novel") shows
+    unchanged."""
+    with store.connect() as db:
+        _collector_batch(db, "kernel: wake")
+        _run(db, "failed", error="invalid output", output={"reason": "entries: expected an array"})
+    lines = home.tile_lines("logs", make().samples, 80, 4, logs=home.read_logs())
+    assert lines[0] == "Summary unavailable — entries: expected an array"
+    with store.connect() as db:
+        db.execute("DELETE FROM tasks")
+        _run(db, "skipped", error="skipped: not novel", outcome="skipped: not novel")
+    lines = home.tile_lines("logs", make().samples, 80, 4, logs=home.read_logs())
+    assert lines[0].startswith("unchanged")
 
 @pytest.mark.parametrize("size", sorted(SIZES))
 def test_grid_golden_full_laptop_narrow(size):

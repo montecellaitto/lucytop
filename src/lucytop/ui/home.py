@@ -87,9 +87,10 @@ def tile_lines(name, samples, w, h, logs=None, specs=None):
         if not full:
             return [fit(str(v), w) for _, v in rows][:h]
         return [_pair(group, text, w) for group, text, _ in lucy_connections.summary(full)][:h]
-    if spec["source"] == "logs":
+    if spec["source"] == "logs":   # the summary's state line and the summary, above the newest stream lines
         logs = logs or {}
-        out = [fit(logs["overview"], w)] if logs.get("overview") else []
+        out = [fit(logs["status"], w)] if logs.get("status") and (logs.get("overview") or logs.get("lines")) else []
+        out += [fit(line, w) for line in str(logs.get("overview") or "").splitlines() if line.strip()]
         lines = logs.get("lines") or []
         out += [fit(t, w) for t in lines[-max(0, h-len(out)):]] if h > len(out) else []
         return (out or [fit(logs.get("status") or "No journal entries yet", w)])[:h]
@@ -141,13 +142,28 @@ def zoom_lines(name, samples, w, specs=None):
 
 
 def read_logs():
-    """The Logs tile's store read (on the pool): the newest entries of the plan 19 journal, which the collector, Lazy,
-    Lucy, tasks and the dashboard write whether or not a Logs view is open. Errors and findings are not filtered out."""
+    """The Logs tile's store read (on the pool), whether or not a Logs view is open: the log summary's state line and
+    newest summary (lucy/log_summary.py latest(), from task_results), above the newest system log lines the collector
+    published; with no published lines yet, the newest entries of the plan 19 journal (errors and findings included)."""
+    import lucytop.lucy.log_summary as lucy_log_summary
     import lucytop.plane.journal as lucy_journal
+    import lucytop.plane.store as lucy_store
+    with lucy_store.connect() as db:
+        got = lucy_log_summary.latest(db, lines=LOG_LINES)
+    if got["lines"]:
+        return got
     items = lucy_journal.timeline(0, limit=LOG_LINES)
     lines = [f"{time.strftime('%H:%M', time.localtime(i['at']))} {i['source']} {' '.join(str(i['text'] or '').split())}"
              for i in items]
-    return {"lines": lines, "at": items[-1]["at"] if items else None, "overview": ""}
+    at = max([a for a in (got["at"], items[-1]["at"] if items else None) if a is not None], default=None)
+    return dict(got, lines=lines, at=at)
+
+
+def logs_zoom(screen, read_key):
+    """The Logs tile's zoom (Enter, F7): the Logs view with its Live summary, following the collector's batches (the
+    full summary and its history); it never publishes, the collector is the one source."""
+    from lucytop.ui.system_log import view
+    return view(screen, read_key, None, True, publish=False)
 
 
 class Home:
@@ -204,8 +220,7 @@ class Home:
         self.focus, self.zoomed, self.offset = name, name, 0
         source = _spec(name, self.specs)["source"]
         if source == "logs":
-            from lucytop.ui.system_log import view
-            self.modal = view
+            self.modal = logs_zoom
         elif source == "connections":
             import lucytop.jobs.connections as lucy_connections
             self.modal = lucy_connections.view

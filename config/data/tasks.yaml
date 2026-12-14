@@ -10,7 +10,7 @@
 #     budget: {calls_per_day: N, in_bytes_per_day: N}
 #     priority: high | normal | low            who goes first when several runs wait (default normal); a demand run always goes first
 #     enabled: true
-log_summary:                   # the Logs pane's (F7) Live summary: one run per logs.batch the pane publishes
+log_summary:                   # log summaries (Home Logs tile, F7): one run per logs.batch the collector publishes
   prompt: log_summary
   profile: log_summary
   recipe: log_summary

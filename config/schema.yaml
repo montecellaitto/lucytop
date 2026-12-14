@@ -221,6 +221,12 @@
 "lucytop.yaml:tasks.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the task runner", "apply": "live"}
 "lucytop.yaml:log_summary.min_interval": {"type": "int", "min": 5, "max": 86400, "desc": "Least seconds between two Logs batches sent to the log summary task", "apply": "live"}
 "lucytop.yaml:log_summary.batch_bytes": {"type": "int", "min": 1024, "max": 49152, "desc": "Largest Logs batch (masked lines, JSON bytes) sent to the log summary task", "apply": "live"}
+"lucytop.yaml:log_summary.publisher": {"type": "bool", "desc": "The collector reads the system log and publishes Logs batches for the log summary task, with no Logs pane open", "apply": "restart"}
+"lucytop.yaml:log_summary.poll_seconds": {"type": "float", "min": 0.2, "max": 60, "desc": "Seconds between the collector's system log reads and batch checks", "apply": "live"}
+"lucytop.yaml:log_summary.level": {"type": "choice", "choices": ["default", "info", "debug"], "desc": "Unified log level the collector's publisher streams", "apply": "restart"}
+"lucytop.yaml:log_summary.nice": {"type": "int", "min": 0, "max": 20, "desc": "Nice value of the publisher's log stream (0 = normal priority)", "apply": "restart"}
+"lucytop.yaml:log_summary.history_runs": {"type": "int", "min": 1, "max": 200, "desc": "Newest log summaries the Logs zoom shows as its history when it opens", "apply": "live"}
+"lucytop.yaml:log_summary.note": {"type": "bool", "desc": "Note each new log summary to the thought stream (journal source task)", "apply": "live"}
 "data/tasks.yaml:*.enabled": {"type": "bool", "desc": "Run this task", "apply": "live"}
 "data/tasks.yaml:*.budget.calls_per_day": {"type": "int", "min": 0, "max": 100000, "desc": "Model calls this task may make per day", "apply": "live"}
 "data/tasks.yaml:*.budget.in_bytes_per_day": {"type": "int", "min": 0, "max": 10000000000, "desc": "Input bytes this task may send per day", "apply": "live"}

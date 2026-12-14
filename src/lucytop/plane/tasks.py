@@ -225,7 +225,8 @@ def _parse(text):
 AFTER = {"optimize": "lucytop.lazy.optimize:accept", "optimize_sage": "lucytop.lazy.optimize:accept",
          "memory_propose": "lucytop.knowledge.memory:accept", "memory_coalesce": "lucytop.knowledge.dream:accept",
          "memory_fragment": "lucytop.knowledge.dream:accept_fragment",
-         "mind_reflect": "lucytop.knowledge.reflect:accept", "mind_label": "lucytop.knowledge.reflect:accept_label"}
+         "mind_reflect": "lucytop.knowledge.reflect:accept", "mind_label": "lucytop.knowledge.reflect:accept_label",
+         "log_summary": "lucytop.lucy.log_summary:accept"}
 
 
 def _after(name):
