@@ -145,36 +145,35 @@ def _given():
     return Path(os.path.abspath(os.path.expanduser(raw)) if raw else os.path.join(os.path.abspath(lucy_config.data_dir()), "stacks"))
 
 
-REALPATH_WAIT = 0.5   # seconds one realpath may take in cloud_ok (an iCloud or network folder can stall); past it: refused
-_REALPATHS = {}
-
-
-def _realpath(text):
-    """os.path.realpath(text) within REALPATH_WAIT on a daemon thread; Refused when it does not answer in time."""
-    box = {}
-
-    def work():
-        box["path"] = os.path.realpath(text)
-    t = threading.Thread(target=work, name="lucytop-stacks-realpath", daemon=True)
-    t.start()
-    t.join(REALPATH_WAIT)
-    if "path" not in box:
-        raise Refused(f"{text}: resolving the path took too long")
-    return box["path"]
+REALPATH_WAIT = 0.5   # seconds resolving the Stacks folder itself may take (an iCloud or network folder can stall)
+_REALPATHS = {}   # {given folder: resolved folder}: resolved once per configured folder, never per hit
 
 
 def _roots():
-    """The Stacks folder as configured, given and resolved (the resolution cached per given folder)."""
+    """The Stacks folder as configured, given and resolved. The resolution runs once per configured folder on one daemon
+    thread, waited for at most REALPATH_WAIT in all (a later call waits only for what is left); until it answers:
+    Refused (cloud_ok then fails closed). Never a thread per hit."""
     given = _given()
-    if given not in _REALPATHS:
+    box = _REALPATHS.get(given)
+    if box is None:
         _REALPATHS.clear()
-        _REALPATHS[given] = Path(_realpath(str(given)))
-    return {given, _REALPATHS[given]}
+        box = _REALPATHS[given] = {"done": threading.Event(), "until": time.monotonic()+REALPATH_WAIT}
+
+        def work():
+            try:
+                box["path"] = Path(os.path.realpath(given))
+            finally:
+                box["done"].set()
+        threading.Thread(target=work, name="lucytop-stacks-realpath", daemon=True).start()
+    if not box["done"].wait(max(0.0, box["until"]-time.monotonic())) or "path" not in box:
+        raise Refused(f"{given}: resolving the Stacks folder took too long")
+    return {given, box["path"]}
 
 
 def _relative(text):
-    """A path under the Stacks folder, relative to it ("people/x.md"), or None when it is not under it. The lexical
-    prefix is checked first (no syscall); only a path not lexically inside is resolved, bounded (Refused past it)."""
+    """A path under the Stacks folder, relative to it ("people/x.md"), or None when it is not under it. Lexical only:
+    the ref against the folder as configured and as resolved (that one realpath, bounded, cached per folder); a ref is
+    never resolved itself (one outside the folder is not a page; the indexers' guard keeps Stacks paths out)."""
     text = str(text or "").removeprefix("file:")
     if not os.path.isabs(text):
         return None
@@ -182,12 +181,62 @@ def _relative(text):
     given = _given()
     if _inside(plain, given) and plain != given:
         return plain.relative_to(given).as_posix()
-    real = Path(_realpath(text))
     for root in _roots():
-        for p in (plain, real):
-            if _inside(p, root) and p != root:
-                return p.relative_to(root).as_posix()
+        if _inside(plain, root) and plain != root:
+            return plain.relative_to(root).as_posix()
     return None
+
+
+# The owner's fixed text (plan 42 T4a, I1 ruling): a fixed span is an owner fact only when its hash was recorded by an
+# owner door (write() or a revert with author owner from the CLI or the console: door in selfmod.OWNER_DOORS); the MCP
+# and the voices never record one. Git authorship proves nothing. Store meta FIXED_META+<path>: [sha256, ...].
+FIXED_META = "stacks.fixed."
+
+
+def fixed_hash(what, text):
+    """The recorded form of a fixed text: sha256 of what ("span" or "page"), a NUL and the text stripped."""
+    return hashlib.sha256((what+"\0"+(text or "").strip()).encode()).hexdigest()
+
+
+def fixed_hashes(meta, body):
+    """The hash of each ```fixed span of body, and of the whole body when meta says fixed: true."""
+    out = {fixed_hash("span", span) for span in fixed_spans(body or "")}
+    if (meta or {}).get("fixed") is True:
+        out.add(fixed_hash("page", body))
+    return sorted(out)
+
+
+def record_fixed(rel, data, door):
+    """Record the fixed hashes of page rel (its bytes as on disk) when door is an owner door; nothing otherwise."""
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    if door not in lucy_selfmod.OWNER_DOORS:
+        return False
+    meta, body = parse(data.decode("utf-8", errors="replace") if isinstance(data, bytes) else str(data))
+    db = lucy_store.open_db()
+    try:
+        with db:
+            db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (FIXED_META+rel, json.dumps(fixed_hashes(meta, body))))
+    finally:
+        db.close()
+    return True
+
+
+def fixed_recorded(rel):
+    """The fixed hashes an owner door recorded for page rel (an empty set: none, or the store can't be read)."""
+    path = lucy_store.path()
+    if not path.is_file():
+        return set()
+    try:
+        import sqlite3
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=float(lucy_config.number("knowledge.read_wait", 1.0)))
+        try:
+            row = db.execute("SELECT value FROM meta WHERE key=?", (FIXED_META+rel,)).fetchone()
+        finally:
+            db.close()
+        got = json.loads(row[0]) if row else []
+    except (Exception,):
+        return set()
+    return {h for h in got if isinstance(h, str)} if isinstance(got, list) else set()
 
 
 def _path_kind(text):
@@ -769,13 +818,15 @@ def _no_cycle(root, ident, members):
         raise Refused(f"this set nests deeper than {depth} levels (stacks.sets.max_depth)")
 
 
-def write(path, body, meta, *, author, base=None, why):
+def write(path, body, meta, *, author, base=None, why, door=None):
     """Write a page and return its new sha. meta holds the front-matter fields to set (FIELDS; the page's other
     fields are kept, a field given as None is removed); kind, created and updated {by, at} are set here, and id (a uuid
     at creation, then never changed: a write that changes or removes it is refused, whoever writes). Masked
     (body, front matter, the commit message) before the disk, capped (page_cap), refused when base is given and
     is not the page's current sha (stale; "" or None-for-missing: base "" means the page must not exist yet), and
-    refused for the owner-only kinds and fields unless author is the owner. Commits through commit()."""
+    refused for the owner-only kinds and fields unless author is the owner. Commits through commit(). door: the owner
+    door this write came through (selfmod.OWNER_DOORS: cli, control, owner); with author owner it records the page's
+    fixed text as the owner's (record_fixed). The MCP and voice paths never pass one."""
     _author(author)
     if not isinstance(body, str):
         raise Refused("body must be text")
@@ -824,6 +875,8 @@ def write(path, body, meta, *, author, base=None, why):
         _put(root, parts, data)
         _committed(root, ["/".join(parts)], author=author, message=_mask(why.strip()),
                    undo=lambda: _put(root, parts, old_bytes) if old_bytes is not None else _set_aside(root, parts))
+        if author == OWNER and door is not None:
+            record_fixed("/".join(parts), data, door)
         return hashlib.sha256(data).hexdigest()
 
 

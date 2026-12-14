@@ -80,7 +80,8 @@ def _hit(kind, ref, **extra):
             "at": 0, "hard": False, **extra}
 
 
-SURFACES = ["facts", "mind", "recall_tool", "brief", "context", "memories"]   # every voice-facing read (plan 42 T4a)
+SURFACES = ["facts", "mind", "recall_tool", "brief", "context", "memories", "pane_mind", "pane_thoughts", "pane_bus",
+            "window"]   # every voice-facing read (plan 42 T4a)
 
 
 @pytest.mark.parametrize("source", ["recall", "stacks", *SURFACES])
@@ -102,19 +103,29 @@ def test_recipe_drops_excluded_kinds_for_cloud_profile(source, fake_server, sett
         finally:
             db.close()
         state = lucy_store.open_db()
+        mids = []
+        for rel, line in pages.items():
+            lucy_memory.auto_write(state, f"gist {line}", "small", sources=[f"stack:{rel}"])
+            mids.append(lucy_memory.carry(state, {"text": f"noted {line}", "form": "episode",
+                                                  "sources": [f"stack:{rel}"]}).split()[-1])
+        settings(thought__functional=["lives_in"])
         mind = lucy_mind.Mind(state=state)
         mind.fixed({f"stack:{rel}": [lucy_grammar.render(st) for st in lucy_index_stacks._owner_facts([line], f"stack:{rel}")]
                     for rel, line in pages.items()})
         with mind.db:
             for rel in pages:
                 mind.page({"id": f"stack:{rel}", "kind": "stack", "title": f"zq{rel[:-3].split('/')[1]} page", "ref": rel, "text": ""})
+            for mid in mids:
+                mind._memory(mid, time.time())   # a memory node: its label is the memory's text
         terms = [x for row in mind.db.execute("SELECT src, dst FROM edges WHERE kind='statement'") for x in row]
         assert len(terms) == 4   # each page's fact: its subject and object terms
-        mind.inject("lucy", [*terms, *(f"stack:{rel}" for rel in pages)], 1.0)
+        with mind.db:   # a collector reading against the people/ fixed truth: one Decision, kept local
+            mind.node("zqelsewhere", "entity", "zqelsewhere")
+            mind.edge(terms[0] if "zqana" in terms[0] else terms[2], "zqelsewhere", "lives_in", "collector:ports")
+        nodes = [*terms, *(f"stack:{rel}" for rel in pages), *(f"memory:{m}" for m in mids)]
+        mind.inject("lucy", nodes, 1.0)
+        mind.share("lucy", "luke", nodes, "zqshed and friends")
         mind.close()
-        for rel, line in pages.items():
-            lucy_memory.auto_write(state, f"gist {line}", "small", sources=[f"stack:{rel}"])
-            lucy_memory.carry(state, {"text": f"noted {line}", "form": "episode", "sources": [f"stack:{rel}"]})
         if source == "facts":
             out = lucy_mcp.facts("{rel: lives_in}")+lucy_mcp.facts("{rel: runs_on}")
         elif source == "mind":
@@ -126,6 +137,14 @@ def test_recipe_drops_excluded_kinds_for_cloud_profile(source, fake_server, sett
                 state, lucy_store.local_host(), {"from": f, "max_rows": 50, "since": ""}, time.time())[0])
         elif source == "context":
             out = lucy_monologue.build("lucy")
+        elif source.startswith("pane_"):   # read_pane on the Mind window's panes, rendered off-screen
+            out = lucy_mcp.read_pane(source[len("pane_"):], 200)+lucy_mcp.decisions("all")
+        elif source == "window":   # the window's documents: views/mind.md and views/thoughts.md
+            db = lucy_mind.read_only()
+            try:
+                out = lucy_mind.graph_view(lucy_mind.Mind(db=db))+lucy_monologue.view_text(state, db)
+            finally:
+                db.close()
         else:
             monkeypatch.setattr(recipes, "recipe", lambda name: {"budget_bytes": 100000, "sources": [
                 {"source": "memories", "field": "f", "max_bytes": 8192, "k": 50}]})

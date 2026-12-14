@@ -162,7 +162,9 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
 - `stacks.index.max_depth` 8, `stacks.index.max_pages` 20000: the `stacks` indexer walks each kind's folder (and its
   archive) at most this deep, never through a symlink (the kind folder itself included) or a dot name, and reads at
   most this many pages a pass (past it the pass is incomplete and nothing indexed is removed). Fixed text is an owner
-  fact only where it is exactly as at the page's newest owner commit (git); otherwise a hypothesis. A page
+  fact only where an owner door (the CLI, the console: `stacks.write(..., door=)` or a revert, author owner)
+  recorded its hash in the store (meta `stacks.fixed.<path>`); git authorship proves nothing, and anything else
+  (plain file access, the MCP, a voice) is a hypothesis. A page
   `stacks.cloud_ok` refuses (people/) is indexed `local_only`; its statements, facts and Decisions stay local.
 - `stacks.log_like.min_lines` 8, `max_share` 0.5 (owner: "stacks are like books and journals and projects not logs"):
   a body of at least `min_lines` non-blank lines is refused when more than `max_share` of them look like machine

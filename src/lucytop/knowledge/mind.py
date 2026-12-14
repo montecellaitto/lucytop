@@ -1081,12 +1081,29 @@ class Mind:
                         "pointers": self._pointers(node), "a": round(a, 4), "tag": tag})
         return lucy_store.mask(out)
 
+    def _memory_cloud(self, mid):
+        """stacks.cloud_ok on memory mid's row (hints.local_only, sources naming a refused page), read-only from the
+        state store; a store that can't be read: refused (fail closed)."""
+        import lucytop.knowledge.recall as lucy_recall
+        db = lucy_recall._state_db()
+        if db is None:
+            return not lucy_store.path().is_file()   # no store at all: no memory there to be local-only
+        try:
+            row = db.execute("SELECT hints, sources FROM memories WHERE id=?", (mid,)).fetchone()
+        except sqlite3.Error:
+            return False
+        finally:
+            db.close()
+        return row is None or lucy_stacks.cloud_ok({"kind": "memory", "hints": row[0], "sources": row[1]})
+
     def cloud_node(self, node):
         """True when a cloud model may see node (stacks.cloud_ok, the one boundary): not a refused page's node, and not a
         term that only refused pages name (every open edge on it, among its newest mind.branch_limit, has such a
         source)."""
         if str(node).startswith(FIXED) and not lucy_stacks.cloud_ok({"src": node}):
             return False
+        if str(node).startswith("memory:") and not self._memory_cloud(str(node)[len("memory:"):]):
+            return False   # a local-only memory's node: its label is the memory's text
         most = int(setting("branch_limit"))
         sources = [str(r[0] or "") for r in self.db.execute(
             "SELECT source FROM (SELECT source FROM edges WHERE src=? AND valid_to IS NULL LIMIT ?) UNION ALL "
@@ -1148,6 +1165,7 @@ class Mind:
         """Publish mind.share {from, to, nodes, reason} (pointers only); the receiver's ingest injects them."""
         if from_voice not in VOICES or to_voice not in VOICES or from_voice == to_voice:
             raise ValueError("share goes from one voice to the other")
+        nodes = [n for n in nodes if self.cloud_node(mask(n))]   # the one boundary: shared pointers stay cloud-safe
         payload = {"from": from_voice, "to": to_voice, "nodes": [mask(n) for n in nodes][:int(setting("working_set"))],
                    "reason": mask(reason)[:200]}
         if self.publish is not None:

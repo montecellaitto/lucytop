@@ -14,9 +14,9 @@ archive/), page_id, path, by (the last author), fixed, statements. People pages 
 boundary is applied at recall (T3), never here. Statements: a page's ```statements and compact lines are hypotheses
 `from: stack:<path>` (grammar.md_statements); the statements inside the owner's fixed text (```fixed blocks, or the whole
 body of a `fixed: true` page) are owner facts (`from: owner@stack:<path>`, may_act), hard in the mind
-(knowledge/mind.py fixed()), but only where that text is exactly as it was at the page's newest commit authored owner
-(knowledge/stackgit.py owner_text): fixed text written any other way (plain file access) is a hypothesis, never acted
-on; so is an archived page's. Walks are bounded by stacks.index.max_depth and stacks.index.max_pages.
+(knowledge/mind.py fixed()), but only where an owner door recorded that text's hash (stacks.record_fixed: write() or a
+revert by the owner from the CLI or the console; git authorship proves nothing): fixed text written any other way (plain
+file access, the MCP, a voice) is a hypothesis, never acted on; so is an archived page's. Walks are bounded by stacks.index.max_depth and stacks.index.max_pages.
 
 `memories` (kind "memory", hard): every memory of state.sqlite3, active or not, pinned or not (seed, gist, auto,
 owner, voice), one doc `memory:<id>` whose ref is the same id; versioned by its text, status, pin, hints and sources. An
@@ -52,36 +52,24 @@ def _owner_facts(lines, source):
     return out
 
 
-def statements(meta, body, rel, archived=False, owner=None):
-    """(hypotheses, owner facts) of a page: rendered compact lines. owner: the page's text at its newest owner commit
-    (None: none). The fixed text's statements are owner facts only where that text is exactly the owner's (a whole
-    fixed page: the same body, fixed there too; a block: the same block there), and never for an archived page; any
-    other fixed text's statements are hypotheses."""
+def statements(meta, body, rel, archived=False, recorded=frozenset()):
+    """(hypotheses, owner facts) of a page: rendered compact lines. recorded: the fixed hashes an owner door recorded
+    for the page (stacks.fixed_recorded). The fixed text's statements are owner facts only where its hash is recorded
+    (a whole fixed page: its body's; a block: that block's), and never for an archived page; any other fixed text's
+    statements are hypotheses."""
     source = f"stack:{rel}"
     whole = meta.get("fixed") is True
-    omet, obody = lucy_stacks.parse(owner) if owner is not None else ({}, None)
     if whole:
-        spans, trusted = [body], [body] if obody is not None and omet.get("fixed") is True and obody.strip() == body.strip() else []
+        spans, trusted = [body], [body] if lucy_stacks.fixed_hash("page", body) in recorded else []
     else:
         spans = lucy_stacks.fixed_spans(body)
-        theirs = lucy_stacks.fixed_spans(obody) if obody is not None else []
-        trusted = [span for span in spans if span in theirs]
+        trusted = [span for span in spans if lucy_stacks.fixed_hash("span", span) in recorded]
     lines = lambda chosen: [line for span in chosen for line in span.splitlines() if not line.strip().startswith("```")]
     facts = [] if archived else _owner_facts(lines(trusted), source)
     untrusted = [span for span in spans if archived or span not in trusted]
     guesses = ([] if whole else lucy_grammar.md_statements(body, source)) + \
         lucy_grammar.md_statements("```statements\n"+"\n".join(lines(untrusted))+"\n```", source)
     return [lucy_grammar.render(st) for st in guesses], [lucy_grammar.render(st) for st in facts]
-
-
-def _owner_text(rel):
-    """The page's text at its newest owner commit, masked like the page (None: no git, no such commit, or git failed)."""
-    try:
-        import lucytop.knowledge.stackgit as lucy_stackgit
-        text = lucy_stackgit.owner_text(rel)
-    except Exception:
-        return None
-    return None if text is None else lucy_guard.clean(text.encode("utf-8"))
 
 
 class Stacks:
@@ -140,7 +128,8 @@ class Stacks:
         ident = meta.get("id") if isinstance(meta.get("id"), str) and lucy_stacks.MEMBER.fullmatch("stack:"+meta["id"]) else None
         updated = meta.get("updated") if isinstance(meta.get("updated"), dict) else {}
         spans = meta.get("fixed") is True or bool(lucy_stacks.fixed_spans(body))
-        guesses, facts = statements(meta, body, rel, archived, _owner_text(rel) if spans and not archived else None)
+        guesses, facts = statements(meta, body, rel, archived,
+                                    lucy_stacks.fixed_recorded(rel) if spans and not archived else frozenset())
         info = {"stack_kind": kind, "path": rel, "page_id": ident, "status": "archived" if archived else "active",
                 "by": updated.get("by") if updated.get("by") in lucy_stacks.AUTHORS else None, "fixed": spans}
         if meta.get("cloud") == lucy_stacks.CLOUD_ALLOWED:

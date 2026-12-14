@@ -31,8 +31,9 @@ def lib(fake_embedder, settings, tmp_path):
         lib._db.close()
 
 
-def page(kind, slug, body, **meta):
-    return lucy_stacks.write(lucy_stacks.page_path(kind, slug), body, {"title": slug, **meta}, author="owner", why="test")
+def page(kind, slug, body, door="cli", **meta):
+    return lucy_stacks.write(lucy_stacks.page_path(kind, slug), body, {"title": slug, **meta}, author="owner", why="test",
+                             door=door)
 
 
 def index(lib, kdb, *names):
@@ -152,19 +153,19 @@ PLAIN = "```statements\nshedpg listens_on p5432\n```\n"
     (PLAIN, {"fixed": True}, None, True),           # a fixed page: every statement is
     (PLAIN, {}, None, False),                       # a plain statement: a hypothesis
     (FIXED, {}, "archive", False),                  # archived: hypotheses only
-    (FIXED, {}, "hand", False),                     # a fixed block not in the owner's last commit: a hypothesis
+    (FIXED, {}, "hand", False),                     # a fixed block added by plain file access: a hypothesis
+    (FIXED, {}, "mcp", False),                      # written as the owner but through no owner door: a hypothesis
     (FIXED, {}, "people", True),                    # a people/ page: its fact holds, its Decision stays local
-], ids=["fixed block", "fixed page", "plain", "archived", "fixed by hand", "people"])
-@pytest.mark.real_tools("git")   # fixed text is the owner's only as at the page's newest owner commit
+], ids=["fixed block", "fixed page", "plain", "archived", "fixed by hand", "no owner door", "people"])
 def test_fixed_statements_hard_owner_facts_and_one_decision(lib, settings, body, meta, how, acts):
-    """Statements in the owner's fixed text are owner facts (may_act), pinned and hard in the mind, only where the text
-    is as at the page's newest owner commit; other page statements are hypotheses. A collector reading that contradicts
+    """Statements in the owner's fixed text are owner facts (may_act), pinned and hard in the mind, only where an owner
+    door (the CLI, the console) recorded that text's hash; other page statements are hypotheses. A collector reading that contradicts
     a fixed truth opens one deduplicated Decision and changes nothing; a people/ page's Decision, once carried, is a
     local-only memory."""
     lib, kdb = lib
     settings(thought__functional=["listens_on"])
     kind = "people" if how == "people" else "references"
-    page(kind, "db", "intro\n" if how == "hand" else body, **meta)
+    page(kind, "db", "intro\n" if how == "hand" else body, door=None if how == "mcp" else "cli", **meta)
     if how == "archive":
         lucy_stacks.archive(lucy_stacks.page_path(kind, "db"), author="owner")
     elif how == "hand":   # plain file access, no owner commit of this text

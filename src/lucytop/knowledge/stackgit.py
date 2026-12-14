@@ -355,21 +355,6 @@ def log(path=None, n=20, *, root=None):
         return _parse_log(_run(root, "log", n=str(n), paths=[_rel(root, path)] if path else []).stdout)
 
 
-def owner_text(path, *, root=None):
-    """The page's text at its newest commit authored owner (among the newest LOG_CAP of its commits), or None: no git,
-    no repo, or no owner commit of that path (plan 42 T4a: fixed text counts as the owner's only when it is there)."""
-    root = Path(root or lucy_stacks.folder())
-    if not available() or not os.path.isdir(root/".git"):
-        return None
-    rel = _rel(root, path)
-    with locked(root):
-        entries = _parse_log(_run(root, "log", n=str(LOG_CAP), paths=[rel]).stdout)
-        sha = next((e.sha for e in entries if e.author == lucy_stacks.OWNER), None)
-        if sha is None:
-            return None
-        return _run(root, "cat-file", rev=_rev(sha), path=rel).stdout
-
-
 def show(rev, path, *, root=None):
     """The commit rev and its change to path (header line, then the patch)."""
     root = Path(root or lucy_stacks.folder())
@@ -405,4 +390,9 @@ def revert(path, rev, *, by):
             _commit(root, [rel], owner, f"keep the edit to {rel[:-3]} before a revert")
         _run(root, "cat-file", rev=rev, path=rel)   # refused here when the page did not exist at rev
         _run(root, "checkout", rev=rev, path=rel)
-        return _commit(root, [rel], owner, f"revert {rel[:-3]} to {rev[:12]}")
+        made = _commit(root, [rel], owner, f"revert {rel[:-3]} to {rev[:12]}")
+    try:   # the owner put this text back through an owner door: its fixed text is the owner's (stacks.record_fixed)
+        lucy_stacks.record_fixed(rel, root.joinpath(*parts).read_bytes(), by)
+    except OSError:
+        pass
+    return made
