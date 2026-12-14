@@ -197,6 +197,11 @@ def start(db, id, check: Callable[[Action], str | None] | None = None) -> bool:
     arguments changed since approval) turns it stale instead, and it never runs."""
     if _blocked(db):
         return False
+    return _begin(db, id, check)
+
+
+def _begin(db, id, check):
+    """approved -> running with start()'s re-check but no pause gate: an owner door carrying out its own approval."""
     a = get(db, id)
     if a is None or a.state != "approved":
         return False
@@ -245,6 +250,8 @@ def counts(db, now) -> dict:
 
 VERBS = ("approve", "reject")
 AT_ONCE = ("draft", "optimizer", "command")   # carried out by the deciding door itself; tool/model by the task runner
+OWNER = ("draft", "command")   # the owner's own act at an owner door: never paused (a draft applies, a command goes to Lazy)
+WAITING = "paused (F12): waiting for resume"
 
 
 def _command_text(a):
@@ -257,8 +264,9 @@ def _command_text(a):
 
 def _carry(db, a):
     """Run an approved draft/optimizer/command action now (start -> finish); ValueError (failed) when it cannot."""
-    if not start(db, a.id, _draft_check if a.kind == "draft" else None):
-        raise _moved(db, a.id) if get(db, a.id).state != "approved" else ValueError("paused (F12): resume first")
+    check = _draft_check if a.kind == "draft" else None
+    if not (_begin(db, a.id, check) if a.kind in OWNER else start(db, a.id, check)):
+        raise _moved(db, a.id) if get(db, a.id).state != "approved" else ValueError(WAITING)
     try:
         if a.kind == "draft":
             import lucytop.lucy.drafts as lucy_drafts
@@ -291,8 +299,8 @@ def _draft_check(a):
 def decide(db, id, verb, by) -> str:
     """The one function every owner door calls. approve: a draft is applied (its target unchanged), an optimizer
     proposal applied, a command typed into Lazy without Enter (never approved through Lucy: by lucy-prompt is refused);
-    tool/model rows are only approved, the task runner carries them out. Kinds carried out here are refused while F12
-    pauses actions, changing nothing. reject: the row is rejected and its draft or optimizer proposal withdrawn.
+    tool/model rows are only approved, the task runner carries them out (it waits while F12 pauses). Drafts and commands are
+    the owner's own act and are never paused; an optimizer approval is refused while paused, changing nothing. reject: the row is rejected and its draft or optimizer proposal withdrawn.
     Returns a one-line outcome; ValueError with the reason when refused."""
     if verb not in VERBS:
         raise ValueError(f"verb must be one of {', '.join(VERBS)}")
@@ -319,10 +327,10 @@ def decide(db, id, verb, by) -> str:
     if a.kind == "command" and by == "lucy-prompt":
         raise ValueError("approve commands in Lucy Control")
     if a.kind in AT_ONCE:
-        if _blocked(db):
-            raise ValueError("paused (F12): resume first")
+        if a.kind not in OWNER and _blocked(db):
+            raise ValueError(WAITING)
         return _carry(db, approve(db, id, by, _draft_check if a.kind == "draft" else None))
     if a.kind in ("tool", "model"):
         approve(db, id, by)
-        return f"approved #{id} {a.kind}: the task runner carries it out"
+        return f"approved #{id} {a.kind}: " + (WAITING if _blocked(db) else "the task runner carries it out")
     raise ValueError(f"{a.kind} actions are not decided yet")

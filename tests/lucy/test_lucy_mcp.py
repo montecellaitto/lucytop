@@ -665,10 +665,18 @@ def test_lucy_decisions_approve_reject():
                                                                          "why": "w", "run": "r1"})
     out = lucy_mcp.decisions()
     assert f"#{t}" in out and f"#{c}" in out and "read hosts" in out and "spends" in out
-    assert "approve commands in Lucy Control" in lucy_mcp.approve(c)
-    assert lucy_mcp.approve(t).startswith("OK")
-    assert lucy_mcp.reject(c).startswith("OK")
-    assert lucy_mcp.approve(99999).startswith("Error")
+    with store.connect() as db:
+        tag = actions.get(db, t).args_hash[:8]
+    assert tag in out
+    assert "approve commands in Lucy Control" in lucy_mcp.approve(c, "list tmp")
+    for wrong in ("list tmp", "", "read", tag[:7], "deadbeef"):
+        assert lucy_mcp.approve(t, wrong).startswith("Error"), wrong
+    assert lucy_mcp.reject(c, "read hosts").startswith("Error")
+    with store.connect() as db:
+        assert actions.get(db, t).state == "proposed" and actions.get(db, c).state == "proposed"
+    assert lucy_mcp.approve(t, tag.upper()).startswith("OK")
+    assert lucy_mcp.reject(c, "list tmp").startswith("OK")
+    assert lucy_mcp.approve(99999, "x").startswith("Error")
     with store.connect() as db:
         assert (actions.get(db, t).decided_by, actions.get(db, t).state) == ("lucy-prompt", "approved")
         assert actions.get(db, c).state == "rejected"
@@ -695,3 +703,10 @@ def test_dashboard_confirm_records_action():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_approve_shows_what_it_binds_to():
+    import asyncio
+    tools = {t.name: t for t in asyncio.run(lucy_mcp.build().list_tools())}
+    for name in ("approve", "reject"):
+        assert tools[name].inputSchema["required"] == ["id", "expect"]

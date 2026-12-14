@@ -120,13 +120,29 @@ def test_decide_tool_approves_only(db):
         actions.decide(db, i, "approve", "somebody")
 
 
-def test_decide_refused_while_paused(db, monkeypatch):
+def test_owner_approval_not_paused(db, monkeypatch):
     d = new_draft()
     a = draft_action(db, d)
     monkeypatch.setattr(actions, "_blocked", lambda db: True)
-    with pytest.raises(ValueError, match="paused"):
-        actions.decide(db, a.id, "approve", "control")
-    assert actions.get(db, a.id).state == "proposed" and lucy_drafts.list_drafts()
+    actions.decide(db, a.id, "approve", "control")
+    assert actions.get(db, a.id).state == "done" and lucy_drafts.list_drafts() == []
+    i = command_action(db)
+    monkeypatch.setattr(lucy_mcp, "lazy_put", lambda text: "OK: typed")
+    actions.decide(db, i, "approve", "control")
+    assert (actions.get(db, i).state, actions.get(db, i).note) == ("done", "handed to Lazy")
+
+
+def test_background_kinds_wait_while_paused(db, monkeypatch):
+    import lucytop.lazy.optimize as lazy_optimize
+    monkeypatch.setattr(actions, "_blocked", lambda db: True)
+    monkeypatch.setattr(lazy_optimize, "operate", lambda args, folder: pytest.fail("ran while paused"))
+    o = actions.propose(db, "optimizer", "recipes v3", "safe", "optimizer", {"version": 3})
+    with pytest.raises(ValueError, match="waiting for resume"):
+        actions.decide(db, o, "approve", "control")
+    assert actions.get(db, o).state == "proposed"
+    t = actions.propose(db, "tool", "read", "spends", "task:r1", {"tool": "read_file", "args": {}, "why": "w", "run": "r1"})
+    assert "waiting for resume" in actions.decide(db, t, "approve", "control")
+    assert actions.get(db, t).state == "approved" and not actions.start(db, t)
 
 
 def test_decide_optimizer(db, monkeypatch):
