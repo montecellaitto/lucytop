@@ -568,5 +568,44 @@ class McpSummaryTests(unittest.TestCase):
         self.assertEqual(lucy_mcp.journal_chars(), lucy_config.get("summary.journal_chars"))
 
 
+def test_mcp_tool_calls_journaled_with_pane(monkeypatch):
+    import asyncio
+    import json
+    import lucytop.plane.journal as lucy_journal
+    monkeypatch.setenv("LUCY_PANE", "CC")
+    secret = "ghp_" + "c"*36
+    app = lucy_mcp.build()
+    asyncio.run(app.call_tool("runbook", {"match": f"token={secret}"}))
+    asyncio.run(app.call_tool("setting", {"key": "lucytop.yaml:paths.data_dir", "value": "/tmp/x"}))
+    assert lucy_journal.flush(5) == 0
+    with store.connect() as db:
+        rows = [dict(r) for r in db.execute("SELECT source, kind, text, episode, refs FROM journal ORDER BY id")]
+    assert [(r["source"], r["kind"]) for r in rows] == [("lucy-claude", "command"), ("lucy-claude", "approval"),
+                                                        ("lucy-claude", "error")]
+    assert rows[0]["text"].startswith("runbook {") and secret not in rows[0]["text"]
+    assert rows[1]["text"].startswith("setting {") and "paths.data_dir" in rows[1]["text"]
+    assert rows[2]["text"].startswith("setting Error:")
+    assert all(r["episode"].startswith("lucy-claude|CC|") and json.loads(r["refs"]) == {"pane": "CC"} for r in rows)
+
+
+def test_mcp_tool_exception_journaled_and_raised(monkeypatch):
+    import lucytop.plane.journal as lucy_journal
+    monkeypatch.delenv("LUCY_PANE", raising=False)
+    def boom(match: str = ""):
+        raise RuntimeError("broken")
+    boom.__name__ = "runbook"
+    wrapped = lucy_mcp._lucy_journaled(boom)
+    try:
+        wrapped(match="x")
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("the tool's exception is raised")
+    lucy_journal.flush(5)
+    with store.connect() as db:
+        rows = db.execute("SELECT kind, text, refs FROM journal ORDER BY id").fetchall()
+    assert [r[0] for r in rows] == ["command", "error"] and "RuntimeError" in rows[1][1] and rows[0][2] is None
+
+
 if __name__ == "__main__":
     unittest.main()

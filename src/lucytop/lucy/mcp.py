@@ -10,6 +10,7 @@ if __name__ == "__main__" and not __package__:
     _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
 import functools
 import json
+import os
 import re
 import subprocess
 import sys
@@ -731,6 +732,37 @@ def _journaled(fn):
     return tool
 
 
+def _lucy_record(kind, text):
+    """One lucy-claude entry on the journal's queue, keyed by this server's pane (LUCY_PANE); never waits, never raises."""
+    import lucytop.plane.journal as lucy_journal
+    try:
+        pane = os.environ.get("LUCY_PANE") or None
+        lucy_journal.record("lucy-claude", kind, text[:4*int(lucy_config.get("journal.entry_chars"))], key=pane,
+                            refs={"pane": pane} if pane else None)
+    except Exception:
+        pass
+
+
+def _lucy_journaled(fn):
+    """Lucy Claude's tool fn, journaled: "<tool> <json args>" as command, or approval for a tool outside ALLOWED (it ran
+    only because the user approved it); an Error: result or an exception adds an error entry."""
+    import lucytop.lucy.panes as lucy_panes
+    kind = "command" if "mcp__lucytop__"+fn.__name__ in lucy_panes.ALLOWED else "approval"
+
+    @functools.wraps(fn)
+    def tool(**kwargs):
+        _lucy_record(kind, f"{fn.__name__} {json.dumps(kwargs, default=str, sort_keys=True)}")
+        try:
+            out = fn(**kwargs)
+        except Exception as exc:
+            _lucy_record("error", f"{fn.__name__} {type(exc).__name__}: {exc}")
+            raise
+        if isinstance(out, str) and out.startswith("Error:"):
+            _lucy_record("error", f"{fn.__name__} {out}")
+        return out
+    return tool
+
+
 def _native_brief() -> str:
     return brief("claude-code")  # fixed: plain Claude Code never moves another client's cursor
 
@@ -743,7 +775,7 @@ def native_tools():
     return tuple(_journaled(fn) for fn in (_native_brief, summary, changes))
 
 
-PROFILES = {"lucy": lambda: TOOLS, "native": native_tools}
+PROFILES = {"lucy": lambda: tuple(_lucy_journaled(fn) for fn in TOOLS), "native": native_tools}
 
 
 def build(profile="lucy"):

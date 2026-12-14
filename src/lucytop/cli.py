@@ -1368,8 +1368,13 @@ def cli_main():
     parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
     parser.add_argument("--claude-access",choices=("on","off","status"),help="Give plain Claude Code read-only access to LucyTop's state (MCP server plus a SessionStart hook)")
     parser.add_argument("--scope",choices=("all","service","interactive"),default="all",help="Job scope for --collector run|once")
+    parser.add_argument("--journal-hook",metavar="KEY",help=argparse.SUPPRESS)
     lucy_install.add_flags(parser)
     args = parser.parse_args()
+    if args.journal_hook is not None:   # Lucy Claude's per-launch hook: prints nothing, exit 0, bounded (lucy_panes.journal_hook)
+        code = lucy_panes.journal_hook(args.journal_hook)
+        sys.stdout.flush()
+        os._exit(code)
     if lucy_install.wanted(args):
         raise SystemExit(lucy_install.run_cli(args))
     if args.purge or args.check or args.yes:

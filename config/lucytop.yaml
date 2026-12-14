@@ -199,6 +199,9 @@ journal:                      # the activity journal (journal and episodes table
   flush_wait: 1.0             # seconds a process waits at exit for its queued entries to be written
   sweep_seconds: 30           # seconds between the collector's checks that end quiet episodes
   view_rows: 500              # most entries a timeline (--journal) shows, the newest ones
+  hook_timeout: 5             # seconds Claude Code gives Lucy Claude's journal hooks (prompt and reply, per launch); the hook itself finishes a second sooner and drops its entry when the store is busy that long
+  hook_stdin_kb: 256          # most KiB of hook input read (a larger prompt is not recorded)
+  transcript_tail_kb: 512     # most KiB read from the end of the Claude Code transcript to find the last reply
 bus:                          # the event bus (<data folder>/bus.sock, run by the collector for scopes all/service): live events; lucytop.py --bus status|tail, Lucy's events()
   poll_seconds: 0.25          # seconds between the server's reads of the events table, and a subscriber's while no server answers
   hello_seconds: 1.0          # seconds a client has to send its hello line; also bounds --bus status

@@ -212,3 +212,109 @@ def test_evict_llm_calls_tier(settings):
         settings(store__max_mb=0.01, store__target_pct=50, store__evict_batch=20, store__evict_order=["llm_calls"])
         got = lucy_store.prune(db, now)
     assert list(got["evicted"]) == ["llm_calls"] and got["llm_calls"] == 200
+
+
+REPO = __import__("pathlib").Path(lucy_store.__file__).resolve().parents[3]
+
+
+def hook(key, payload):
+    import subprocess
+    import sys
+    data = payload if isinstance(payload, (bytes, str)) else json.dumps(payload)
+    return subprocess.run([sys.executable, str(REPO/"lucytop.py"), "--journal-hook", key], input=data if isinstance(data, bytes)
+                          else data.encode(), capture_output=True, cwd=REPO, timeout=30)
+
+
+def transcript(path, *texts):
+    lines = [{"type": "user", "message": {"role": "user", "content": "hi"}}]
+    for text in texts:
+        lines.append({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "name": "x", "input": {}}, {"type": "text", "text": text}]}})
+    path.write_text("\n".join(json.dumps(line) for line in lines)+"\n")
+    return str(path)
+
+
+def test_hook_prompt_then_stop_one_episode(tmp_path):
+    lucy_store.open_db().close()
+    talk = transcript(tmp_path/"t.jsonl", "first answer", "the final answer")
+    got = hook("CC", {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "transcript_path": talk, "prompt": "is docker up"})
+    assert (got.returncode, got.stdout) == (0, b"")
+    got = hook("CC", {"hook_event_name": "Stop", "session_id": "s1", "transcript_path": talk, "stop_hook_active": False})
+    assert (got.returncode, got.stdout) == (0, b"")
+    with lucy_store.connect() as db:
+        rows = [dict(r) for r in db.execute("SELECT source, kind, text, episode, refs FROM journal ORDER BY id")]
+        ended = db.execute("SELECT ended FROM episodes WHERE id=?", (rows[0]["episode"],)).fetchone()[0]
+    assert [(r["source"], r["kind"], r["text"]) for r in rows] == [("lucy-claude", "request", "is docker up"),
+                                                                   ("lucy-claude", "reply", "the final answer")]
+    assert rows[0]["episode"] == rows[1]["episode"] and rows[0]["episode"].startswith("lucy-claude|CC|") and ended
+    assert json.loads(rows[0]["refs"]) == {"pane": "CC", "session": "s1"}
+    hook("CC", {"hook_event_name": "Stop", "session_id": "s1", "transcript_path": talk, "stop_hook_active": True})
+    assert len(col("SELECT id FROM journal")) == 2
+
+
+def test_hook_masks_prompt():
+    lucy_store.open_db().close()
+    secret = "ghp_" + "a"*36
+    got = hook("C", {"hook_event_name": "UserPromptSubmit", "session_id": "s2", "prompt": f"use token={secret} please"})
+    assert (got.returncode, got.stdout) == (0, b"")
+    texts = col("SELECT text FROM journal")
+    assert len(texts) == 1 and "please" in texts[0] and secret not in texts[0]
+    assert all(secret not in (p or "") for p in col("SELECT payload FROM events"))
+    assert all(secret not in (r or "") for r in col("SELECT refs FROM journal"))
+
+
+def test_hook_bad_input_silent_exit0(tmp_path):
+    lucy_store.open_db().close()
+    for payload in (b"\xff\x00 not json", "[1,2]", {"hook_event_name": "UserPromptSubmit", "prompt": 7},
+                    {"hook_event_name": "Elsewhere", "prompt": "x"}):
+        got = hook("C", payload)
+        assert (got.returncode, got.stdout) == (0, b""), payload
+    assert col("SELECT kind FROM journal") == []
+    got = hook("C", {"hook_event_name": "Stop", "session_id": "s", "transcript_path": str(tmp_path/"gone.jsonl")})
+    assert (got.returncode, got.stdout, got.stderr) == (0, b"", b"")
+    assert col("SELECT text FROM journal") == ["(no reply text)"]
+    got = hook("bogus key", {"hook_event_name": "UserPromptSubmit", "prompt": "x"})
+    assert (got.returncode, got.stdout) == (0, b"")
+
+
+def test_hook_transcript_not_owned_ignored(tmp_path, monkeypatch):
+    import os
+    import lucytop.lucy.panes as lucy_panes
+    talk = transcript(tmp_path/"t.jsonl", "secret answer")
+    assert lucy_panes.last_reply(talk) == "secret answer"
+    (tmp_path/"link.jsonl").symlink_to(talk)
+    assert lucy_panes.last_reply(str(tmp_path/"link.jsonl")) is None
+    assert lucy_panes.last_reply(str(tmp_path)) is None
+    real = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: real+1)
+    assert lucy_panes.last_reply(talk) is None
+
+
+def test_hook_reads_only_the_transcript_tail(tmp_path, settings):
+    import lucytop.lucy.panes as lucy_panes
+    settings(journal__transcript_tail_kb=16)
+    talk = tmp_path/"t.jsonl"
+    transcript(talk, "early answer")
+    with open(talk, "a") as f:
+        f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "x"*40000}})+"\n")
+    assert lucy_panes.last_reply(str(talk)) is None
+    with open(talk, "a") as f:
+        f.write(json.dumps({"type": "assistant", "message": {"content": "plain text reply"}})+"\n")
+    assert lucy_panes.last_reply(str(talk)) == "plain text reply"
+
+
+def test_hook_in_process_is_bounded(monkeypatch, settings):
+    import io
+    import lucytop.lucy.panes as lucy_panes
+    settings(journal__hook_timeout=2)
+    lucy_store.open_db().close()
+    hold = lucy_store.open_db()
+    hold.execute("BEGIN EXCLUSIVE")
+    out = io.StringIO()
+    t = time.monotonic()
+    payload = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "held"})
+    assert lucy_panes.journal_hook("C", io.BytesIO(payload.encode()), out) == 0
+    assert time.monotonic()-t < 1.6 and out.getvalue() == ""
+    hold.rollback()
+    hold.close()
+    assert col("SELECT text FROM journal") == []

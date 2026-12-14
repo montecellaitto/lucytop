@@ -72,6 +72,9 @@
 "lucytop.yaml:journal.flush_wait": {"type": "float", "min": 0, "max": 30, "desc": "Seconds a process waits at exit for its queued journal entries", "apply": "restart"}
 "lucytop.yaml:journal.sweep_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds between the collector's checks that end quiet episodes", "apply": "live"}
 "lucytop.yaml:journal.view_rows": {"type": "int", "min": 10, "max": 100000, "desc": "Most journal entries a timeline shows (the newest)", "apply": "live"}
+"lucytop.yaml:journal.hook_timeout": {"type": "int", "min": 2, "max": 60, "desc": "Seconds Claude Code gives Lucy Claude's journal hooks; the hook finishes a second sooner and drops its entry when the store is busy", "apply": "restart"}
+"lucytop.yaml:journal.hook_stdin_kb": {"type": "int", "min": 16, "max": 4096, "desc": "Most KiB of hook input read; a larger prompt is not recorded", "apply": "live"}
+"lucytop.yaml:journal.transcript_tail_kb": {"type": "int", "min": 16, "max": 16384, "desc": "Most KiB read from the end of the Claude Code transcript to find Lucy Claude's last reply", "apply": "live"}
 "lucytop.yaml:bus.poll_seconds": {"type": "float", "min": 0.05, "max": 10, "desc": "Seconds between the bus server's reads of the events table (and a polling subscriber's)", "apply": "live"}
 "lucytop.yaml:bus.hello_seconds": {"type": "float", "min": 0.1, "max": 30, "desc": "Seconds a bus client has to send its hello; bounds --bus status", "apply": "live"}
 "lucytop.yaml:bus.reconnect_seconds": {"type": "float", "min": 0.1, "max": 300, "desc": "Seconds between a polling subscriber's tries of the bus socket", "apply": "live"}
