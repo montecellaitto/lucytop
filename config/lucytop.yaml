@@ -165,7 +165,7 @@ ui:
     common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, g: run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window}   # every view (Home and Lucy Control)
     home: {p: pin}            # Home only
     control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, p: pin, F: forget, r: revert, c: restore}   # Lucy Control only: digits switch sections; p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows); r/c revert a self-modified version / restore a checkpoint (Self-modification rows, ⚠)
-    mind: {z: zoom, c: close, f: focus, m: graph, a: all, A: facts}  # the Mind window's three panes (mind, thoughts, bus): z zooms one, c closes it alone, f focuses the Mind graph on a thing, m shows the graph (again: the working sets), A all machine facts; a in the Bus pane shows every event (again: bus.default_filter). a and A replace approve/always allow here: nothing is decided in the Mind window
+    mind: {z: zoom, c: close, f: focus, m: graph, "*": all, M: facts}  # the Mind window's three panes (mind, thoughts, bus): z zooms one, c closes it alone, f focuses the Mind graph on a thing, m shows the graph (again: the working sets), M every machine fact; * in the Bus pane shows every event (again: bus.default_filter)
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F10: mind, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key; F10 the Mind window (keys.free_fkeys() lists what is left: F11)
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
     min_tile_w: 24            # narrowest tile in columns; fewer columns below that, then one line per tile
@@ -316,7 +316,7 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
     - {kind: other, name: Event, style: dim, topics: ["*"]}
   error_values: [error, failed, timeout, unavailable, refused]   # an event whose payload state or outcome starts with one of these is an Error, whatever its topic
   collapse_window: 4          # the Bus pane collapses an event saying what one of its last this-many lines says into that line (× n), moved down to the newest
-  default_filter: [error, decision, pause, task, ai, plan, memory, mind]   # kinds the Bus pane shows until `a` shows all (routine collector readings hidden; they stay on the bus and in the mind)
+  default_filter: [error, decision, pause, task, ai, plan, memory, mind]   # kinds the Bus pane shows until `*` shows all (routine collector readings hidden; they stay on the bus and in the mind)
 meta:                         # Meta Prompter drafts (<data folder>/drafts/): what Lucy proposes with propose(); nothing applies itself
   draft_bytes: 65536          # largest draft text in bytes
   max_open: 50                # open drafts at most; propose() refuses more until some are applied or rejected
@@ -550,7 +550,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   graph_max_draw: {nodes: 8, edges: 10}   # past either the Mind pane lists the slice as text ("postgres —listens_on→ port 5432") instead of drawing it; it also lists it when leaf's drawing measures wider or taller than the pane
   graph_reserve_rows: 4       # rows of the Mind pane kept free under the drawing (the working sets); a taller drawing is listed as text
   graph_working_rows: 6       # things of each voice's working set the Mind pane's graph view lists, one line each (--mind show has them all)
-  pane_view: sets             # the Mind pane's first view: sets (what Lucy and Luke think about: their working sets as short sentences, grouped Lucy / Luke / Shared), graph (m) or facts (A: every machine fact)
+  pane_view: sets             # the Mind pane's first view: sets (what Lucy and Luke think about: their working sets as short sentences, grouped Lucy / Luke / Shared), graph (m) or facts (M: every machine fact)
   pane_sets_rows: 12          # things of each group the working-sets view lists (a "… N more" line after)
   pane_facts_rows: 400        # machine facts the facts view (A) lists at most, newest first
   thoughts_lines: 200         # newest lines of the stream of consciousness (views/thoughts.md, --thoughts)

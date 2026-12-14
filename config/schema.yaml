@@ -84,12 +84,12 @@
 "lucytop.yaml:bus.max_clients": {"type": "int", "min": 1, "max": 1024, "desc": "Bus connections at most", "apply": "live"}
 "lucytop.yaml:bus.follower_max": {"type": "int", "min": 10, "max": 1000000, "desc": "Events a Follower holds before its oldest are dropped", "apply": "restart"}
 "lucytop.yaml:bus.mcp_chars": {"type": "int", "min": 500, "max": 200000, "desc": "Most characters one events() answer returns", "apply": "live"}
-"lucytop.yaml:bus.default_filter": {"type": "strlist", "max_length": 40, "desc": "Kinds of event the Bus pane shows until a shows all (bus.kinds names them)", "apply": "live"}
+"lucytop.yaml:bus.default_filter": {"type": "strlist", "max_length": 40, "desc": "Kinds of event the Bus pane shows until * shows all (bus.kinds names them)", "apply": "live"}
 "lucytop.yaml:bus.collapse_window": {"type": "int", "min": 1, "max": 50, "desc": "The Bus pane folds an event saying what one of its last this-many lines says into that line (x n)", "apply": "live"}
 "lucytop.yaml:bus.error_values": {"type": "strlist", "max_length": 40, "desc": "An event whose payload state or outcome starts with one of these shows as an Error in the Bus pane", "apply": "live"}
-"lucytop.yaml:mind.pane_view": {"type": "choice", "choices": ["sets", "graph", "facts"], "desc": "The Mind pane's first view: the working sets, the graph (m) or every machine fact (A)", "apply": "live"}
+"lucytop.yaml:mind.pane_view": {"type": "choice", "choices": ["sets", "graph", "facts"], "desc": "The Mind pane's first view: the working sets, the graph (m) or every machine fact (M)", "apply": "live"}
 "lucytop.yaml:mind.pane_sets_rows": {"type": "int", "min": 1, "max": 200, "desc": "Things of each group (Lucy, Luke, Shared) the Mind pane's working-sets view lists", "apply": "live"}
-"lucytop.yaml:mind.pane_facts_rows": {"type": "int", "min": 10, "max": 10000, "desc": "Machine facts the Mind pane's facts view (A) lists at most", "apply": "live"}
+"lucytop.yaml:mind.pane_facts_rows": {"type": "int", "min": 10, "max": 10000, "desc": "Machine facts the Mind pane's facts view (M) lists at most", "apply": "live"}
 "lucytop.yaml:intervals.default_refresh": {"type": "int", "min": 1, "max": 3600, "desc": "Default refresh interval in seconds (single-pane mode)", "apply": "restart"}
 "lucytop.yaml:intervals.jobs.*": {"type": "int", "min": 1, "max": 86400, "desc": "Refresh interval in seconds for this job", "apply": "restart"}
 "lucytop.yaml:ui.layout.ai_share": {"type": "float", "min": 0.15, "max": 0.7, "desc": "Share of the window width given to the AI column (Lucy or Luke, F4/F9), at most 100 columns (applies at the next swap)", "apply": "live"}

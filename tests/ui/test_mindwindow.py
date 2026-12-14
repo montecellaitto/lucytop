@@ -43,7 +43,7 @@ def test_bus_feed_live_filter_and_mask():
     mw.run(feed, threading.Event(), sub)
     assert sub.seen[0][0] == ["*"] and isinstance(sub.seen[0][1], int)   # from the newest id: the backlog came from the store
     assert "setting ui.leaf.debounce_ms changed" not in body(feed)       # a routine reading: hidden by bus.default_filter
-    feed.key("a")                                                         # a: every event
+    feed.key("*")                                                         # *: every event
     text = body(feed)
     assert "Collector · setting ui.leaf.debounce_ms changed" in text      # one plain sentence per event (narratives.yaml)
     assert "mind.share" in text and "task.done" in text                   # no narrator says more: the topic and payload
@@ -79,7 +79,7 @@ def test_bus_feed_live_filter_and_mask():
 def test_bus_feed_enter_shows_json():
     feed = mw.BusFeed(tmux=lambda *a: "", pane="")
     mw.run(feed, threading.Event(), events_from(ev(1, "a.one", {"n": 1}), ev(2, "b.two", {"secret": f"pw {SECRET}", "deep": {"x": [1, 2]}})))
-    feed.key("a")                        # unknown topics are kind other: shown with every event
+    feed.key("*")                        # unknown topics are kind other: shown with every event
     feed.key("\n")                       # Enter with nothing selected: the newest event
     text = body(feed, 30)
     assert "#2 · Event · " in text and SECRET not in text and "b.two · " in text   # the raw topic only here
@@ -391,11 +391,11 @@ def test_bus_reads_as_sentences_filtered_and_collapsed():
     assert "task.finished" not in text and "{" not in text                    # no raw topic or JSON in the list
     styles = dict((t.split(" · ", 2)[1], st) for t, st in feed.render(20, 120)[1:-1] if t.count(" · ") >= 2)
     assert styles["Error"] == "red" and styles["Decision"] == "yellow" and styles["Task"] == "green"
-    feed.key("a")                                                             # a: every event
+    feed.key("*")                                                             # *: every event
     text = mw.text(feed, 20, 120)
     assert any("· Collector · cpu reading changed (2 rows) × 3" in t for t in text) and "· all ·" in text[0]
-    feed.key("a")
-    assert "filtered (a: all)" in mw.text(feed, 20, 120)[0]
+    feed.key("*")
+    assert "filtered (*: all)" in mw.text(feed, 20, 120)[0]
     feed.key(curses.KEY_UP)                                                   # Enter: the raw topic and JSON
     feed.key("\n")
     detail = "\n".join(mw.text(feed, 30, 120))
@@ -407,7 +407,7 @@ def test_bus_collapses_interleaved_repeats():
     sub = events_from(*[ev(i, f"state.changed.{('cpu', 'disk')[i % 2]}", {"count": 1}) for i in range(1, 9)],
                       ev(20, "pause.on", {"by": "owner"}))
     mw.run(feed, threading.Event(), sub)
-    feed.key("a")
+    feed.key("*")
     got = [t.split(" · ", 1)[1] for t in mw.text(feed, 20, 120)[1:-1] if t.strip()]
     assert got == ["Collector · disk reading changed (1 rows) × 4", "Collector · cpu reading changed (1 rows) × 4",
                    "Pause · everything paused by owner"]
@@ -436,15 +436,16 @@ def test_mind_pane_first_shows_what_they_think_about():
     feed = mw.MindFeed(tmux=lambda *a: "", pane="")
     feed.load()
     assert feed.view == "sets" and "working sets" in mw.text(feed, 30, 91)[0]
-    for key, view, head in (("m", "graph", "graph · voice active"), ("A", "facts", "machine facts")):
+    for key, view, head in (("m", "graph", "graph · voice active"), ("M", "facts", "machine facts")):
         feed.key(key)
         feed.pool.submit(lambda: None).result()
         assert feed.view == view and head in mw.text(feed, 30, 91)[0]
-    feed.key("A")
+    feed.key("M")
     assert feed.view == "sets"
     feed.key("m")
     feed.key("\x1b")
     assert feed.view == "sets"
     feed.pool.shutdown(wait=True)
-    assert keys.lookup("mind", "a") == "all" and keys.lookup("mind", "A") == "facts" and keys.lookup("mind", "m") == "graph"
-    assert keys.lookup("control", "a") == "approve" and keys.lookup("home", "A") == "always_allow"   # only the Mind window
+    assert keys.lookup("mind", "*") == "all" and keys.lookup("mind", "M") == "facts" and keys.lookup("mind", "m") == "graph"
+    assert keys.lookup("mind", "a") == "approve" and keys.lookup("mind", "A") == "always_allow"   # a/A mean what they mean everywhere
+    assert keys.check() == []                                                  # no collision, no override

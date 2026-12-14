@@ -144,9 +144,9 @@ class Feed:
         elif verb == "back":
             self.back()
         elif verb == "all":
-            self.message = ("a shows every event in the Bus pane", False)
+            self.message = ("* shows every event in the Bus pane", False)
         elif verb in ("graph", "facts"):
-            self.message = (f"{'m' if verb == 'graph' else 'A'}: in the Mind pane (left)", False)
+            self.message = (f"{'m' if verb == 'graph' else 'M'}: in the Mind pane (left)", False)
         elif verb is not None:
             self.message = (f"{keys.VERBS.get(verb, verb)}: not in the Mind window", False)
         return None
@@ -302,7 +302,7 @@ def event_json(e):
 
 # Readable first (beta round 1, B13; owner: "why is collector activity on the bus or in the mind" -> "its not
 # readable"): each event is one plain sentence from the narrators (config/data/narratives.yaml, sources bus.<topic>),
-# its kind and colour from bus.kinds, routine collector readings hidden by bus.default_filter until a shows all, repeats
+# its kind and colour from bus.kinds, routine collector readings hidden by bus.default_filter until * shows all, repeats
 # collapsed (× n); the raw topic and JSON only on Enter.
 
 def bus_setting(key):
@@ -367,7 +367,7 @@ def said_line(group, w=200):
 
 class BusFeed(Feed):
     kind = "bus"
-    hint = "↑↓ select · Enter details · a all · / topic · Space hold · z zoom · c close · F1"
+    hint = "↑↓ select · Enter details · * all · / topic · Space hold · z zoom · c close · F1"
 
     def __init__(self, tmux=None, pane=None, pattern="*"):
         super().__init__(tmux, pane)
@@ -422,7 +422,7 @@ class BusFeed(Feed):
         return f"topic filter: {self.pattern}"
 
     def visible(self):
-        """The events shown: the topic filter, and bus.default_filter's kinds unless a shows all."""
+        """The events shown: the topic filter, and bus.default_filter's kinds unless * shows all."""
         pats, kinds = patterns_of(self.pattern), None if self.all else set(self.kinds())
         return [e for e in self.shown() if any(fnmatch.fnmatchcase(str(e.get("topic")), p) for p in pats)
                 and (kinds is None or e.get("kind", kind_of(e)[0]) in kinds)]
@@ -474,7 +474,7 @@ class BusFeed(Feed):
         if self.held is not None:
             with self.lock:
                 new = f" · +{max(0, len(self.items)-len(self.held))} new"
-        what = "all" if self.all else "filtered (a: all)"
+        what = "all" if self.all else "filtered (*: all)"
         topic = "" if self.pattern == "*" else f" · topic {self.pattern}"
         return f"{TITLES['bus']} · {what}{topic} · {len(rows)} shown{new}"
 
@@ -488,7 +488,7 @@ class BusFeed(Feed):
         if not rows:
             if self.pattern != "*":
                 return [(f"no events match {self.pattern} yet", "dim")]
-            return [("no events yet" if self.all else "nothing yet beyond routine readings · a shows every event", "dim")]
+            return [("no events yet" if self.all else "nothing yet beyond routine readings · * shows every event", "dim")]
         return [(said_line(g, w), "select" if g["id"] == self.sel else g["e"].get("style") or "norm") for g in rows]
 
     def render(self, h, w):
@@ -1003,7 +1003,7 @@ def leaf_plain(path, width, which=None, run=None):
 class MindFeed(Feed):
     kind = "mind"
     patterns = ("mind.*",)
-    hint = "m graph · A facts · f focus · / voice · ↑↓ scroll · z zoom · c close · F1"
+    hint = "m graph · M facts · f focus · / voice · ↑↓ scroll · z zoom · c close · F1"
 
     def __init__(self, tmux=None, pane=None, voice=None, draw=True):
         super().__init__(tmux, pane)
@@ -1049,8 +1049,8 @@ class MindFeed(Feed):
         """m / A: that view, or again: back to the working sets; redrawn on the pool."""
         self.view = "sets" if self.view == view else view
         self.offset = 0
-        self.message = ({"sets": "the working sets · m graph · A facts", "graph": "the graph · m again: the working sets",
-                         "facts": "every machine fact · A again: the working sets"}[self.view], False)
+        self.message = ({"sets": "the working sets · m graph · M facts", "graph": "the graph · m again: the working sets",
+                         "facts": "every machine fact · M again: the working sets"}[self.view], False)
         self.pool.submit(self._reload)
 
     def back(self):

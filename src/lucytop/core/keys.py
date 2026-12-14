@@ -26,9 +26,6 @@ FKEY_VERBS = {"help": "help: this table", "home": "Home", "connections": "Connec
               "mind": "the Mind window (mind, thoughts, bus)"}
 SCOPES = ("common", "home", "control", "mind", "fkeys")
 VIEWS = ("home", "control", "mind")   # scopes that fall back to common
-# A view may bind these verbs over a common key (no collision): the Mind window decides nothing, so its a and A mean
-# "every event" and "every machine fact" there, never approve / always allow (beta round 1, B13).
-OVERRIDES = {"mind": frozenset({"all", "facts"})}
 
 # Security boundary (the key guard), in code on purpose.
 DESTRUCTIVE = frozenset({"approve", "always_allow", "reject", "run", "stop", "undo", "forget", "revert", "restore"})   # always behind the ⚠ y/n
@@ -49,7 +46,7 @@ DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "back", "e": "edit",
                        "u": "undo", "/": "find", "?": "ask", "Space": "hold", "w": "window"},
             "home": {"p": "pin"},
             "control": {**{str(n): "section" for n in range(9)}, "p": "pin", "F": "forget", "r": "revert", "c": "restore"},
-            "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "a": "all", "A": "facts"},
+            "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "*": "all", "M": "facts"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
                       "F7": "logs", "F8": "control", "F9": "luke", "F10": "mind", "F12": "pause"}}
 FKEYS = tuple(f"F{n}" for n in range(1, 13))
@@ -109,7 +106,7 @@ def _scan(raw):
                 out[scope][key] = verb
     for scope in VIEWS:
         for key in sorted(set(out[scope]) & set(out["common"])):
-            if out[scope][key] != out["common"][key] and out[scope][key] not in OVERRIDES.get(scope, ()):
+            if out[scope][key] != out["common"][key]:
                 problems.append(f"ui.keys.{scope}: {key!r} is {out[scope][key]} here and {out['common'][key]} in common (collision)")
     return out, problems, notice
 
