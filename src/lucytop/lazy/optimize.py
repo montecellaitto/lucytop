@@ -321,7 +321,7 @@ def lookup(facts,trace):
     import lucytop.llm.recipes as lucy_recipes
     try:
         fields=lucy_recipes.assemble("lazy_answer",question)   # the context fields (machine_reference: core + matched sections)
-    except ValueError:
+    except (ValueError,ImportError):   # a bad recipe or a missing optional runtime never stops a Lazy answer
         fields={}
     facts.update(fields)
     if "machine_reference" in fields:

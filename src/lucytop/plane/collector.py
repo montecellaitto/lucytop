@@ -28,7 +28,10 @@ import lucytop.plane.statusline as lucy_statusline
 import lucytop.core.secrets as lucy_secrets
 import lucytop.plane.store as store
 
-SCOPES = ("all", "service", "interactive", "tasks")
+SCOPES = ("all", "service", "interactive", "tasks", "librarian")
+# The children a collector of scope all/service supervises: (scope, the switch that turns it on); argv is
+# lucy_service.argv(scope), restart timing <scope>.restart_seconds|restart_max_seconds.
+CHILDREN = (("tasks", "tasks.enabled"), ("librarian", "knowledge.enabled"))
 
 
 def default_jobs(scope="all"):
@@ -58,15 +61,17 @@ def lock(scope):
 
 
 def _supervise(stop):
-    """The task runner child of a collector of scope all/service (plane/tasks.py Supervisor), stopped with stop; None
-    when tasks.enabled is false."""
-    if not lucy_config.get("tasks.enabled"):
-        return None
+    """The children of a collector of scope all/service (CHILDREN: the task runner, the librarian), each kept running by
+    a plane/tasks.py Supervisor and stopped with stop; None when every switch is off."""
     import lucytop.plane.service as lucy_service
     import lucytop.plane.tasks as lucy_tasks
-    child = lucy_tasks.Supervisor(lucy_service.argv("tasks"), stop)
-    child.start()
-    return child
+    children = []
+    for name, enabled in CHILDREN:
+        if lucy_config.get(enabled):
+            child = lucy_tasks.Supervisor(lucy_service.argv(name), stop, name=name)
+            child.start()
+            children.append(child)
+    return children or None
 
 
 SUPERVISE = supervise = _supervise   # tests swap supervise; SUPERVISE keeps the real one
@@ -375,8 +380,8 @@ class Collector:
     def run(self, stop=None):
         stop = stop or threading.Event()
         server = self._bus()
-        done = threading.Event()   # set when this collector stops or leaves: its tasks child goes with it
-        child = supervise(done) if self.scope in ("all", "service") else None
+        done = threading.Event()   # set when this collector stops or leaves: its children go with it
+        children = supervise(done) if self.scope in ("all", "service") else None
         try:
             while not stop.is_set():
                 try:
@@ -389,7 +394,7 @@ class Collector:
                 stop.wait(.5)
         finally:
             done.set()
-            if child is not None:
+            for child in children or ():
                 child.join(10)
             if server is not None:   # subscribers fall back to polling the events table
                 server.stop()
@@ -454,6 +459,13 @@ def main(argv, sleep=None, tries=None):
         import lucytop.plane.tasks as lucy_tasks
         try:
             lucy_tasks.Runner(host).run(stop)
+        finally:
+            held.close()
+        return 0
+    if args.scope == "librarian":
+        import lucytop.knowledge.librarian as lucy_librarian
+        try:
+            lucy_librarian.main(host, stop)
         finally:
             held.close()
         return 0

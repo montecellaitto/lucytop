@@ -12,7 +12,7 @@ import lucytop.core.config as lucy_config
 import lucytop.lucy.log_summary as lucy_log_summary
 
 HASHES = {
-    "agent": "ff680063df018c7666d8570b944d3e22b315fba90d2bcd39f93de7469678a77d",
+    "agent": "8e6a94e19f5a7e391bf1e95f86f2ed26ed3e5603c2c5b50f7300dcfa4db0931f",
     "intent": "9ab59c152bcfc34a82510ee20daea60b5924b6f45b4fdfbbc843764b6d4aba66",
     "recipe": "fc28be510075d533536f836a4065e7e427ba6d0ddd3d6d0ba2a3a9679c53ca19",
     "sage": "3eb9c3e644ffe582d7f0d6a75d171aa035596c4c8ef5e1d85894ebded89f2807",

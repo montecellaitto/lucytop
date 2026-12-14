@@ -7,6 +7,8 @@ Routes:
   ask    Lazy answers or investigates (natural language)
   write  Lazy drafts a command into the buffer for review and editing
   unsure ask the Claude classifier (the previous behavior)
+  memory `remember <text>` / `forget <id>`: the owner's own memory acts, kept locally (memory() below; no model);
+         only a fresh request: within a conversation such a line is a reply to it
 
 Explicit prefixes always win:
   ? text     ask
@@ -28,6 +30,9 @@ WRITE = re.compile("(?i)"+WORDS["write"])
 CAREFUL = frozenset(WORDS["careful"].split())
 
 KNOWN_KINDS = frozenset(("alias", "function", "builtin", "command", "reserved", "hashed"))
+MEMORY = re.compile(r"\s*(remember|forget)\s+(\S.*)", re.I | re.S)
+MEMORY_ID = re.compile(r"m:[0-9a-f]{12}")
+MATCHES = 5   # memories `forget <words>` lists
 
 
 def syntax_ok(line):
@@ -72,6 +77,9 @@ def decide(line, kind="", cwd=".", conversation=False, check_syntax=True):
         return "write", "?? prefix"
     if text.startswith("?"):
         return "ask", "? prefix"
+    found = MEMORY.fullmatch(text)
+    if found and kind not in KNOWN_KINDS and not conversation:   # a real command of that name still runs; in a
+        return "memory", f"{found.group(1).lower()}: kept locally"   # conversation the line is a reply first
     if conversation and CONTINUATION.match(text):
         return "ask", "reply to the conversation"
     words = tokens(text)
@@ -108,6 +116,38 @@ def decide(line, kind="", cwd=".", conversation=False, check_syntax=True):
     if prose:
         return "unsure", "mixes a command with English"
     return "run", f"{kind} with plain arguments"
+
+
+def memory(line):
+    """The owner's `remember <text>` (a memory written at once, source owner) or `forget <id>` (archived, never
+    deleted; words instead of an id list the active memories that mention them). The message to show."""
+    try:
+        import lucytop.knowledge.memory as lucy_memory
+    except ImportError as exc:   # never a crash in Lazy: memories are off, and why
+        return f"Memories are off: {str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__}"
+    import lucytop.plane.store as lucy_store
+    found = MEMORY.fullmatch(line.strip())
+    if not found:
+        return "Usage: remember <text> | forget <id>"
+    verb, rest = found.group(1).lower(), found.group(2).strip()
+    if verb == "remember":
+        try:
+            mid = lucy_memory.remember(rest, source="owner")
+        except ValueError as exc:
+            return f"Not remembered: {exc}"
+        return f"Remembered {mid}: {lucy_store.mask_text(rest)[0]}"
+    if MEMORY_ID.fullmatch(rest):
+        try:
+            changed = lucy_memory.forget(rest)
+        except ValueError:
+            return f"No memory {rest}."
+        return f"Forgot {rest} (archived; it stays in the history)." if changed else f"{rest} is not active: nothing changed."
+    want = rest.casefold()
+    with lucy_store.connect() as db:
+        hits = [r for r in lucy_memory.listing(db, "active", lucy_config.number("memory.page", lucy_memory.PAGE)) if want in str(r["text"]).casefold()][:MATCHES]
+    if not hits:
+        return f"No memory mentions {lucy_store.mask_text(rest)[0]!r}."
+    return "\n".join(["Which one? forget <id>:"]+[f"  {r['id']}  {' '.join(str(r['text']).split())[:120]}" for r in hits])
 
 
 def explain(line, kind="", cwd=".", conversation=False):

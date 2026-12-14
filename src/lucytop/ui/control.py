@@ -29,6 +29,7 @@ import lucytop.core.install as lucy_install
 import lucytop.lucy.drafts as lucy_drafts
 import lucytop.core.text as lucy_layout
 import lucytop.lucy.panes as lucy_panes
+import lucytop.models.jobs as lucy_model_jobs
 import lucytop.plane.actions as lucy_actions
 import lucytop.plane.pause as lucy_pause
 import lucytop.core.secrets as lucy_secrets
@@ -40,8 +41,9 @@ import lucytop.plane.summary as lucy_summary
 TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","meta":"Command & Decisions"}
 HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit · r reset · u undo · / filter · Esc clear · F files · q back",
        "files":"↑↓ file · Enter view · e edit the whole file · F keys · q back",
-       "services":"↑↓ row · o on/off (Collector, Claude Code access, Journal, Task runner, a task, Pause) · g run task now · Enter view Journal / Event bus / AI · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
+       "services":"↑↓ row · o on/off (Collector, Claude Code access, Journal, Task runner, a task, Pause, Librarian) · g run task now / re-index · Enter view Journal / Event bus / AI / Models·GPU / Librarian / Mind / Thoughts · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
        "ai":"↑↓ profile · Enter context preview · = model · q back",
+       "models":"↑↓ server or model · g load · s unload · o start/stop server (a Decision or a command for Lazy) · q back",
        "prompts":"↑↓ prompt or spec · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
        "versions":"↑↓ version · Enter view · r restore · q back",
        "meta":"↑↓ item · Enter detail in leaf · a approve · x reject · e edit draft · ? ask Lucy · q back"}
@@ -71,10 +73,16 @@ RISK_STYLE={"safe":"green","spends":"yellow","deletes":"red"}
 AI_CALLS=12   # recent llm_calls rows the AI view lists
 TAIL=11       # the width a decision row keeps for its age, ◷ time left or "<state> <age>"
 UNSEEN=object()   # no event id read yet
+VIEWS={"journal":("journal_view","reading the journal…"),"bus":("bus_view","reading the events…"),
+       "librarian":("knowledge_view","reading the librarian's status…"),"mind":("mind_view","reading the state of mind…"),
+       "thoughts":("thoughts_view","reading the thoughts…")}   # Services & Tasks rows whose Enter opens a text view in leaf: (function, label)
 MANAGED=("collector","summary","store","access","journal","bus","install")   # the Services & Tasks rows ↑↓ selects (o acts on collector, access and journal, u on install, Enter views journal and bus); Control.managed() adds the Running rows (runner, one per task, pause) and AI
 BUS_VIEW=200   # events the Event bus row's Enter shows in leaf
 EDITORS=("nano","vim","code","subl","emacs")   # what leaf --editor accepts
 KEPT="unsaved copy kept in"                   # in run_leaf's message whenever the working copy must stay
+ACCESS_PATH="System Settings › Privacy & Security › Files and Folders"   # where the owner lets the librarian read a refused folder
+THOUGHTS_SINCE="24h"   # the stream of consciousness the Thoughts row's Enter shows (lucytop.py --thoughts --since)
+THOUGHTS_WAIT=10.0     # seconds that --thoughts run may take before it is stopped
 
 
 def leaf_hint(editor):
@@ -352,6 +360,70 @@ def running_lines(extra,width,now=None):
     return [(key,lucy_layout.fit(line,width)) for key,line in out]
 
 
+def librarian_running(got,now=None):
+    """The librarian is running when its recall socket answers or its heartbeat (scope librarian) is fresh."""
+    if not got or "error" in got:
+        return False
+    now=time.time() if now is None else now
+    beat=got.get("beat")
+    return bool((got.get("status") or {}).get("up")) or (beat is not None and now-beat<=got["alive"])
+
+
+def knowledge_lines(extra,width,now=None):
+    """[(row key, [lines])]: Librarian (alive, embedder or "keyword only: <reason>", vectors, awake | dreaming: <step> |
+    waiting for idle, queue, indexing progress, knowledge.enabled; then one "needs access to <folder>" line per folder
+    macOS refused), one row per indexer (docs, last run, errors), Mind (nodes, open edges, each voice's working-set
+    size, monologue entries today, hypotheses against their cap) and Thoughts (Enter opens the stream)."""
+    now=time.time() if now is None else now
+    got,mind=extra.get("knowledge"),extra.get("mind",UNSEEN)
+    out=[]
+    if got is None or "error" in got:
+        why="checking…" if got is None else f"unavailable: {got['error']}"
+        out.append(("librarian",[f"Librarian  {why}"]))
+        st={}
+    else:
+        st=got.get("status") or {}
+        beat=got.get("beat")
+        parts=["running" if librarian_running(got,now) else "not running",
+               "no heartbeat" if beat is None else f"heartbeat {age_text(max(0,now-beat))} ago"]
+        if st.get("up"):
+            parts.append(f"keyword only: {st.get('reason') or 'no model'}" if st.get("keyword_only") else f"model {st.get('model')}")
+            parts.append(f"{st.get('vectors',0)} vectors")
+            if st.get("halted"):
+                parts.append("paused (F12)")
+            parts.append(got.get("dream") or "awake")
+            queue=st.get("queue") or []
+            parts.append(f"queue {len(queue)}")
+            if queue:
+                p=got.get("progress") or {}
+                parts.append(f"indexing {queue[0]}"+(f" {p.get('done')}/{p.get('total')}" if p.get("indexer")==queue[0] else ""))
+        parts.append("on" if got.get("enabled") else "off")
+        out.append(("librarian",["Librarian  "+" · ".join(parts)]+[f"  needs access to {f} ({ACCESS_PATH})" for f in got.get("access") or ()]))
+        for ix in got.get("indexers") or ():
+            last,docs=ix.get("last"),ix.get("docs",0)
+            count=f"{docs} doc{'' if docs==1 else 's'}"
+            if last:
+                errors=int(last.get("errors") or 0)
+                body=f"{count} · last {age_text(max(0,now-float(last['at'])))} ago · {errors} error{'' if errors==1 else 's'}"
+            else:
+                body=f"{count} · not run yet"
+            out.append((f"index:{ix['name']}",[f"  {ix['name']:<10} {body} · g re-checks"]))
+    if mind is UNSEEN:
+        text="checking…"
+    elif isinstance(mind,dict) and "error" in mind:
+        text=f"unavailable: {mind['error']}"
+    elif mind is None:
+        text="not started yet (the librarian starts it)"
+    else:
+        h=st.get("hypotheses") or mind.get("hypotheses") or {}
+        working=", ".join(f"{v} {n}" for v,n in (mind.get("working") or {}).items())
+        text=(f"{mind['nodes']} nodes · {mind['edges']} edges · working set {working} · monologue {mind['monologue']} today"
+              +(f" · hypotheses {h['count']}/{h['max']}" if h else "")+" · Enter shows")
+    out.append(("mind",[f"Mind       {text}"]))
+    out.append(("thoughts",[f"Thoughts   the stream of consciousness · Enter opens the last {THOUGHTS_SINCE}"]))
+    return [(key,[lucy_layout.fit(line,width) for line in lines]) for key,lines in out]
+
+
 def ai_line(extra,width):
     """The AI row: how many profiles are ready and how many providers answer; Enter opens the AI view."""
     got=extra.get("ai")
@@ -364,6 +436,64 @@ def ai_line(extra,width):
         up=sum(bool(p.get("ok")) for p in got["providers"])
         text=f"{len(got['profiles'])} profiles · {ready} ready · providers {up}/{len(got['providers'])} available · Enter opens"
     return lucy_layout.fit(f"AI         {text}",width)
+
+
+def models_line(extra,width):
+    """The interim Models·GPU row (Track R renders the section): servers up, loaded models and their memory, GPU %, free
+    memory (free + inactive) against the load threshold; Enter opens the Models·GPU view."""
+    got=extra.get("models")
+    if got is None:
+        text="checking…"
+    elif "error" in got:
+        text=f"unavailable: {got['error']}"
+    else:
+        up=[s for s in got["servers"] if s.get("up")]
+        loaded=[m for m in got["models"] if m.get("loaded")]
+        parts=[f"{len(up)}/{len(got['servers'])} servers up" if got["servers"] else "no model servers yet"]
+        if got["servers"]:
+            parts.append(f"{len(loaded)} loaded ({lucy_model_jobs.gb(sum(m.get('mem_bytes') or 0 for m in loaded))})")
+        g=got["gpu"].get("GPU")
+        parts.append(f"GPU {g:.0f}%" if isinstance(g,(int,float)) else "GPU ?")
+        mem=got["memory"]
+        if mem["free"] is None:
+            parts.append("free ?")
+        else:
+            under=mem["free"]<mem["threshold"]
+            parts.append(f"free {lucy_model_jobs.gb(mem['free'])} {'<' if under else '·'} threshold {lucy_model_jobs.gb(mem['threshold'])}")
+        text=" · ".join(parts)+" · Enter opens"
+    return lucy_layout.fit(f"Models·GPU {text}",width)
+
+
+def models_items(got):
+    """The Models·GPU view's selectable entries: each server, then its models: [("server"|"model", record)]."""
+    if not got or "error" in got:
+        return []
+    out=[]
+    for s in got["servers"]:
+        out.append(("server",s))
+        out+=[("model",m) for m in got["models"] if m.get("server")==s.get("id")]
+    return out
+
+
+def models_lines(got,width,selected=0):
+    """The Models·GPU view: servers with their models, then the GPU and memory. [(text, style, item index or None)]."""
+    if got is None:
+        return [("loading…","dim",None)]
+    if "error" in got:
+        return [(lucy_layout.fit(f"unavailable: {got['error']}",width),"bad",None)]
+    out=[("Servers and models","head",None)]
+    for i,(kind,r) in enumerate(models_items(got)):
+        mark="▶ " if i==selected else "  "
+        text=(f"{mark}{r['id']:<12} {lucy_model_jobs.server_value(r)}" if kind=="server"
+              else f"{mark}  {r.get('name')}  {lucy_model_jobs.model_value(r)}")
+        out.append((lucy_layout.fit(text,width),"select" if i==selected else "bad" if kind=="server" and not r.get("up") else "norm",i))
+    if not got["servers"]:
+        out.append(("  no model servers yet (probed: config/data/llm_providers.yaml bases, models.extra_ports, listening processes)","dim",None))
+    out.append(("GPU and memory","head",None))
+    out+=[(lucy_layout.fit(f"  {k:<22} {v}",width),"norm",None) for k,v in got["gpu"].items()]
+    mem=got["memory"]
+    out.append((lucy_layout.fit(f"  free + inactive        {lucy_model_jobs.gb(mem['free'])} of {lucy_model_jobs.gb(mem['total'])} · load threshold {lucy_model_jobs.gb(mem['threshold'])}",width),"norm",None))
+    return out
 
 
 def ai_lines(got,width,selected=0,now=None):
@@ -746,6 +876,7 @@ class Control:
         self.redraw_due=0.0     # Command & Decisions: ages and ◷ expiries are redrawn every refresh_seconds
         self.aiview=False       # Services & Tasks: the AI view (Enter on the AI row) is open
         self.ai_due=0.0         # when the AI view reads its data again
+        self.modelsview=False   # Services & Tasks: the Models·GPU view (Enter on the Models·GPU row) is open
         self.extra={}           # Services & Tasks: the Summary, Store and Claude Code access rows (load_rows)
         self.rowkey=MANAGED[0]  # Services & Tasks: the selected row, by key (the list's length changes with tasks.yaml)
         self.mark_due=0.0       # when the first change-event read may (re)start
@@ -952,7 +1083,7 @@ class Control:
             return self.typing(key)
         self.message=("",False)
         self.leaf=self.which("leaf")
-        if key in ("q","Q","\x1b") and not (key=="\x1b" and self.filter) and not (self.versions is not None) and not self.aiview:
+        if key in ("q","Q","\x1b") and not (key=="\x1b" and self.filter) and not (self.versions is not None) and not self.aiview and not self.modelsview:
             return "back"
         return getattr(self,"on_"+self.kind)(key) or True
 
@@ -1054,9 +1185,12 @@ class Control:
         self.submit("work",lambda:lucy_settings.set_value(entry["key"],text),done)
 
     def managed(self):
-        """The rows ↑↓ selects: MANAGED, then the Running rows (Task runner, one per task, Pause) and AI."""
+        """The rows ↑↓ selects: MANAGED, then the Running rows (Task runner, one per task, Pause), AI, Models·GPU, and the knowledge
+        rows (Librarian, one per indexer, Mind, Thoughts)."""
         got=self.extra.get("running") or {}
-        return MANAGED+("runner",*(f"task:{t['name']}" for t in got.get("tasks") or ()),"pause","ai")
+        know=self.extra.get("knowledge") or {}
+        return MANAGED+("runner",*(f"task:{t['name']}" for t in got.get("tasks") or ()),"pause","ai","models",
+                        "librarian",*(f"index:{i['name']}" for i in know.get("indexers") or ()),"mind","thoughts")
 
     def here(self):
         """The selected Services & Tasks row's key; a row that is gone (its task left tasks.yaml) clamps to AI, whose o
@@ -1077,6 +1211,8 @@ class Control:
     def on_services(self,key):
         if self.aiview:
             return self.on_ai(key)
+        if self.modelsview:
+            return self.on_models(key)
         rows=self.managed()
         here=self.here()
         if key in DOWN and self.row<len(rows)-1:
@@ -1106,10 +1242,12 @@ class Control:
                 verb="Stop" if on else "Start"
                 self.confirm=(f"⚠ {verb} recording the journal?  Y yes · any other key cancels",
                               lambda:self.work(lambda:_set_journal(not on),self._finished(),f"working… ({verb.lower()}ping the journal)" if on else "working… (starting the journal)"))
-        elif key in ENTER and here in ("journal","bus"):
+        elif key in ENTER and here in VIEWS:
             self.view_rows(here)
         elif key in ENTER and here=="ai":
             self.aiview,self.sel,self.ai_due=True,0,0.0
+        elif key in ENTER and here=="models":
+            self.modelsview,self.sel=True,0
         elif key=="o" and here=="runner":
             got=self.extra.get("running")
             if got is None or "error" in got:
@@ -1128,12 +1266,29 @@ class Control:
         elif key=="g" and here.startswith("task:"):
             name=here[5:]
             self.work(lambda:_run_task(name),self._finished(),f"queueing {name}…")
+        elif key=="g" and (here=="librarian" or here.startswith("index:")):
+            name=None if here=="librarian" else here[6:]
+            got=self.extra.get("knowledge")
+            if got is None:
+                self.message=("still loading…",False)
+            elif not librarian_running(got):
+                self.message=("the librarian is not running: nothing would re-check"+("" if got.get("enabled") else " · o turns it on"),True)
+            else:
+                self.work(lambda:_reindex(name),self._finished(),f"asking the librarian to re-check {name or 'every indexer'}…")
         elif key=="g":
-            self.message=("g runs a task now: select one of the task rows",False)
+            self.message=("g runs a task now or re-indexes: select a task, the Librarian or an indexer row",False)
+        elif key=="o" and here=="librarian":
+            got=self.extra.get("knowledge")
+            if got is None or "error" in got:
+                self.message=("still loading…" if got is None else "the librarian state is unavailable",False)
+            else:
+                on=bool(got["enabled"])
+                self.confirm=(f"⚠ Turn the librarian {'off' if on else 'on'}? (knowledge.enabled: indexing, embedding, recall by meaning)  Y yes · any other key cancels",
+                              lambda:self.work(lambda:_set_knowledge(not on),self._finished(),"working… (librarian)"))
         elif key=="o" and here=="pause":
             self.work(_toggle_pause,self._finished(),"working… (pause)")
         elif key=="o" and here!="collector":
-            self.message=("o acts on Collector, Claude Code access, the Journal, the Task runner, a task and Pause; b rebuilds the summary, p prunes the store, v compacts it, u upgrades",False)
+            self.message=("o acts on Collector, Claude Code access, the Journal, the Task runner, a task, Pause and the Librarian; b rebuilds the summary, p prunes the store, v compacts it, u upgrades",False)
         elif key=="u":
             got=self.extra.get("install")
             if got is None:
@@ -1188,11 +1343,46 @@ class Control:
                     self.show_text(f"preview-{name}",lambda:result)
             self.work(lambda:_preview(name),done,f"reading the {name} preview…")
 
+    def models_items(self):
+        return models_items(self.extra.get("models"))
+
+    def on_models(self,key):
+        """The Models·GPU view: ↑↓ server or model; g loads and s unloads the selected model now (as the owner: a load
+        that would leave too little memory becomes a Decision); o starts a stopped server (a command typed into Lazy for
+        your Enter) or stops a running one (a Decision, or a command), after a ⚠ confirmation; q back. On the pool."""
+        items=self.models_items()
+        target=self.move(key,len(items))
+        if key in ("q","Q","\x1b"):
+            self.modelsview,self.sel=False,0
+            return
+        if target is not None:
+            self.sel=target
+            return
+        if key not in ("g","s","o"):
+            return
+        if not items or self.sel>=len(items):
+            self.message=("still loading…" if self.extra.get("models") is None else "no model servers yet",False)
+            return
+        kind,r=items[self.sel]
+        if key in ("g","s"):
+            if kind!="model":
+                self.message=("g and s act on a model: select a model under its server",False)
+                return
+            verb="load" if key=="g" else "unload"
+            self.work(lambda:_model_light(verb,r["server"],r["name"]),self._finished(),f"{verb}ing {r['name']}…")
+            return
+        if kind!="server":
+            self.message=("o starts or stops a server: select a server",False)
+            return
+        verb="stop" if r.get("up") else "start"
+        self.confirm=(f"⚠ {verb.capitalize()} model server {r['id']}? (files a decision or a command for Lazy; nothing runs yet)  Y yes · any other key cancels",
+                      lambda:self.work(lambda:_model_heavy(verb,r["id"]),self._finished(),f"working… ({verb} {r['id']})"))
+
     def view_rows(self,which):
-        """Enter on Journal or Event bus: the timeline or the last events in leaf, view-only. The store is read on the pool;
-        leaf opens on the next tick."""
+        """Enter on Journal, Event bus, Librarian, Mind or Thoughts: its text view in leaf, view-only (VIEWS). Read on the
+        pool; leaf opens on the next tick."""
         if not self.leaf:
-            self.message=("leaf is not on PATH; Enter views the journal and bus in leaf",True)
+            self.message=("leaf is not on PATH; Enter views the journal, bus, librarian, mind and thoughts in leaf",True)
             return
         def done(result,error):
             self.working=""
@@ -1200,7 +1390,8 @@ class Control:
                 self.message=(str(error) or type(error).__name__,True)
             else:
                 self.leaf_view(f"{which}.view",result)
-        self.work(journal_view if which=="journal" else bus_view,done,"reading the journal…" if which=="journal" else "reading the events…")
+        fn,label=VIEWS[which]
+        self.work(globals()[fn],done,label)
 
     def on_prompts(self,key):
         if self.versions is not None:
@@ -1542,7 +1733,7 @@ class Control:
     # ---- rendering
     def render(self,height,width):
         """[(text, style)] for the screen: title, body, message line, input/confirm/hint line."""
-        out=[(lucy_layout.fit("Lucy Control · "+TITLES[self.kind]+(" · AI" if self.aiview else "")+(f"   {self.working}" if self.working else ""),width),"head")]
+        out=[(lucy_layout.fit("Lucy Control · "+TITLES[self.kind]+(" · AI" if self.aiview else " · Models·GPU" if self.modelsview else "")+(f"   {self.working}" if self.working else ""),width),"head")]
         shown,style="",None
         if self.mode=="edit" and self.err:
             shown,style=self.err,"bad"
@@ -1566,7 +1757,7 @@ class Control:
         elif self.mode=="filter":
             last=(f"/ {self.buf}▏  Enter keep · Esc clear","norm")
         else:
-            hint="files" if self.fileview else "versions" if self.versions is not None else "ai" if self.aiview else self.kind
+            hint="files" if self.fileview else "versions" if self.versions is not None else "ai" if self.aiview else "models" if self.modelsview else self.kind
             last=((HINTS if self.leaf else {**HINTS,**NO_LEAF})[hint]+(f"   filter: {self.filter}" if self.filter and not self.fileview else ""),"dim")
         out.append((lucy_layout.fit(last[0],width),last[1]))
         return out[:height]
@@ -1595,8 +1786,8 @@ class Control:
     def body_services(self,room,width):
         if self.snap is None:
             return [("loading…","dim")]
-        if self.aiview:
-            rows=ai_lines(self.extra.get("ai"),width,self.sel)
+        if self.aiview or self.modelsview:
+            rows=ai_lines(self.extra.get("ai"),width,self.sel) if self.aiview else models_lines(self.extra.get("models"),width,self.sel)
             at=next((r for r,line in enumerate(rows) if line[2]==self.sel),0)
             start=max(0,min(at-1,len(rows)-room)) if at>=room-1 else 0
             return [(text,style) for text,style,_ in rows[start:start+room]]
@@ -1605,7 +1796,8 @@ class Control:
         m=manage_lines(self.extra,width-2)   # Summary, Store (it may take several lines; ▶ marks its first), Claude Code access
         blocks=[("collector",lines[:1]),(None,lines[1:2]),("summary",m[:1]),("store",m[1:-1]),("access",m[-1:]),
                 ("journal",[journal_line(self.extra,width-2)]),("bus",[bus_line(self.extra,width-2)]),("install",[install_line(self.extra,width-2)])]
-        blocks+=[(key,[line]) for key,line in running_lines(self.extra,width-2)]+[("ai",[ai_line(self.extra,width-2)])]
+        blocks+=[(key,[line]) for key,line in running_lines(self.extra,width-2)]+[("ai",[ai_line(self.extra,width-2)]),("models",[models_line(self.extra,width-2)])]
+        blocks+=knowledge_lines(self.extra,width-2)
         rows=self.managed()
         here=self.here()
         head,at=[],0
@@ -1955,6 +2147,109 @@ def running_row():
             "paused":paused,"tasks":tasks}
 
 
+def models_row():
+    """The Models·GPU row's data: models/jobs.py state() from the stored readings (never a probe)."""
+    with lucy_store.connect() as db:
+        return lucy_model_jobs.state(db)
+
+
+def _model_light(verb,server,model):
+    import lucytop.models.actions as lucy_model_actions
+    out=lucy_model_actions.light(verb,server,model,None,"control")
+    if out.startswith("Error: "):
+        raise ValueError(out.removeprefix("Error: "))
+    return out.removeprefix("OK: ")
+
+
+def _model_heavy(verb,server):
+    import lucytop.models.actions as lucy_model_actions
+    i=lucy_model_actions.heavy(verb,server,None,"control")
+    return f"Filed #{i} ({verb} {server}) in Command & Decisions: approve it there"
+
+
+def knowledge_row():
+    """The Librarian and indexer rows' data: its heartbeat (scope librarian), knowledge.enabled, its socket status
+    (bounded by knowledge.recall_wait), what it last said on the bus (dream state, indexing progress), and from
+    knowledge.sqlite3 (read-only, never created) each indexer's docs and last pass and the folders macOS refused."""
+    import lucytop.knowledge.librarian as lucy_librarian
+    import lucytop.knowledge.library as lucy_library
+    import lucytop.knowledge.recall as lucy_recall
+    with lucy_store.connect() as db:
+        beat=db.execute("SELECT MAX(at) FROM heartbeat WHERE host=? AND scope='librarian'",(lucy_store.local_host(),)).fetchone()[0]
+        act=lucy_librarian.activity(db)
+    docs,passes,access={},{},[]
+    try:
+        kdb=lucy_recall.open_library(wait=.5)
+    except FileNotFoundError:
+        kdb=None
+    if kdb is not None:
+        try:
+            docs=dict(kdb.execute("SELECT source, COUNT(*) FROM docs GROUP BY source").fetchall())
+            for name in lucy_librarian.ORDER:
+                raw=lucy_library.meta(kdb,f"pass.{name}")
+                passes[name]=json.loads(raw) if raw else None
+            access=sorted(k[len("access."):] for (k,) in kdb.execute("SELECT key FROM meta WHERE key LIKE 'access.%'"))
+        finally:
+            kdb.close()
+    return {"enabled":bool(lucy_config.get("knowledge.enabled")),"beat":beat,"alive":float(lucy_config.get("collector.alive_age")),
+            "status":lucy_librarian.status(),"dream":act["dream"],"progress":act["progress"],"access":access,
+            "indexers":[{"name":n,"docs":docs.get(n,0),"last":passes.get(n)} for n in lucy_librarian.ORDER]}
+
+
+def mind_row():
+    """The Mind row's data (knowledge/mind.py overview, read-only; None before the mind has started)."""
+    import lucytop.knowledge.mind as lucy_mind
+    return lucy_mind.overview()
+
+
+def _cli_text(fn,args):
+    import io
+    out=io.StringIO()
+    fn(args,out)
+    return out.getvalue()
+
+
+def knowledge_view():
+    """Enter on the Librarian row: `--knowledge status` as text for leaf."""
+    import lucytop.knowledge.librarian as lucy_librarian
+    return "# Librarian · view only · q returns\n\n"+fenced("",lucy_store.mask_text(_cli_text(lucy_librarian.run_cli,["status"]))[0])
+
+
+def mind_view():
+    """Enter on the Mind row: `--mind show` (both voices) as text for leaf."""
+    import lucytop.knowledge.mind as lucy_mind
+    return "# State of mind · view only · q returns\n\n"+fenced("",lucy_store.mask_text(_cli_text(lucy_mind.run_cli,["show"]))[0])
+
+
+def thoughts_view():
+    """Enter on the Thoughts row: `lucytop.py --thoughts --since THOUGHTS_SINCE` (the stream of consciousness, design 32
+    §10; it never calls a model) run as a child bounded by THOUGHTS_WAIT, as text for leaf; a failed run says its last
+    error line."""
+    argv=[sys.executable,str(lucy_service.REPO/"lucytop.py"),"--thoughts","--since",THOUGHTS_SINCE]
+    try:
+        got=subprocess.run(argv,capture_output=True,text=True,stdin=subprocess.DEVNULL,timeout=THOUGHTS_WAIT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"the thoughts stream took over {THOUGHTS_WAIT:.0f}s; try lucytop.py --thoughts") from None
+    if got.returncode!=0:
+        last=(got.stderr.strip().splitlines() or [f"exit {got.returncode}"])[-1]
+        raise RuntimeError("thoughts: "+lucy_store.mask_text(last)[0][:200])
+    text=lucy_store.mask_text(got.stdout)[0]
+    return f"# Thoughts · last {THOUGHTS_SINCE} · view only · q returns\n\n"+(fenced("",text) if text.strip() else "No thoughts yet.\n")
+
+
+def _set_knowledge(on):
+    lucy_settings.set_value("lucytop.yaml:knowledge.enabled",on)
+    return f"Librarian turned {'on' if on else 'off'} · restart the collector to apply"
+
+
+def _reindex(name):
+    """g on the Librarian (every indexer) or an indexer row: knowledge.reindex for the running librarian."""
+    import lucytop.knowledge.librarian as lucy_librarian
+    with lucy_store.connect() as db:
+        lucy_librarian.reindex(db,name)
+    return f"Asked the librarian to re-check {name or 'every indexer'}"
+
+
 def ai_data():
     """The AI view's data: each LLM profile (provider/model, fallbacks, its check() problems), each registry provider
     (available or why, billing, 24 h usage) and the newest llm_calls. Providers are probed on their own threads (the
@@ -2035,10 +2330,10 @@ def _set_journal(on):
 
 
 def load_rows(check=True):
-    """The Summary, Store, Claude Code access, Install and Running rows of Services & Tasks, on the pool. Each read fails alone (its row
+    """The Summary, Store, Claude Code access, Install, Running and knowledge (Librarian, indexers, Mind) rows of Services & Tasks, on the pool. Each read fails alone (its row
     shows "unavailable: …"). With check (the service_seconds cadence, or right after an action) the store budget
     and ~/.claude.json (lucy_access.status, possibly several MB) are read too; otherwise the last ones stay."""
-    reads=[("summary",summary_row),("size",store_size),("running",running_row)]+([("budget",store_budget),("access",lucy_access.status),("journal",journal_row),("bus",bus_row),("install",lucy_install.status)] if check else [])
+    reads=[("summary",summary_row),("size",store_size),("running",running_row),("knowledge",knowledge_row),("mind",mind_row),("models",models_row)]+([("budget",store_budget),("access",lucy_access.status),("journal",journal_row),("bus",bus_row),("install",lucy_install.status)] if check else [])
     out={}
     for key,fn in reads:
         try:

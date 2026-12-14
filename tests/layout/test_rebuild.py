@@ -114,7 +114,7 @@ def test_fresh_layout_home_and_control(server):
     assert kx > cx + cw and kh >= ch + fh and fx == cx and fy > cy
     for kind in ("settings", "services", "prompts", "meta"):
         assert t.opt("ctl_"+kind) == console
-    assert "--voice swap" in t("list-keys", "-T", "root", "MouseDown1Border")   # a click on the AI title swaps
+    assert "--column-voice swap" in t("list-keys", "-T", "root", "MouseDown1Border")   # a click on the AI title swaps
     for key in ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", str(app.lucy_config.get("ui.pause_key"))):
         assert t("list-keys", "-T", "root", key)
 

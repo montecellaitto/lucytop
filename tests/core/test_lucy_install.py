@@ -747,6 +747,107 @@ def test_install_sh_linux_data_folder_is_xdg(shbox):
     assert "micromamba-linux-64" in (shbox.tmp/"CURL-URLS").read_text()
 
 
+MODEL, TOKENIZER = b"fake onnx bytes", b'{"fake": "tokenizer"}'
+
+
+def pin_model(monkeypatch, model=None, tokenizer=None):
+    """Pin (or clear) knowledge.models.minilm's sha256s in the loaded config (the repo pins the real MiniLM files)."""
+    base = lucy_config.base(lucy_config.MAIN)
+    knowledge = dict(base["knowledge"])
+    models = dict(knowledge["models"])
+    models["minilm"] = dict(models["minilm"], sha256_model=hashlib.sha256(model).hexdigest() if model else "",
+                            sha256_tokenizer=hashlib.sha256(tokenizer).hexdigest() if tokenizer else "")
+    knowledge["models"] = models
+    monkeypatch.setitem(base, "knowledge", knowledge)
+
+
+def downloader(box, served):
+    """Wrap the fake runner: curl -o <file> <url> writes served[url-ending] (no network; anything else unchanged)."""
+    inner, curls = box.run, []
+
+    def run(argv, timeout=None, env=None, **kw):
+        argv = [str(a) for a in argv]
+        if os.path.basename(argv[0]) == "curl":
+            assert timeout and timeout > 0 and "--max-time" in argv and argv[-1].startswith("https://")
+            curls.append(argv)
+            Path(argv[argv.index("-o")+1]).write_bytes(served["model" if argv[-1].endswith(".onnx") else "tokenizer"])
+            return done()
+        return inner(argv, timeout=timeout, env=env, **kw)
+    run.calls, run.ran, run.loaded = inner.calls, inner.ran, inner.loaded
+    box.run = run
+    return curls
+
+
+def test_install_model_step_asks_and_pins(box, monkeypatch):
+    folder = data()/"models"/"minilm"
+    curls = downloader(box, {"model": MODEL, "tokenizer": TOKENIZER})
+    pin_model(monkeypatch, None, None)
+    assert inst.install(box.ctx(yes=True)) == 0, box.lines   # empty pins: skipped, nothing asked
+    assert any("knowledge model: not pinned — keyword-only" in l for l in box.lines) and not curls
+    pin_model(monkeypatch, MODEL, None)   # one empty pin is still not pinned
+    asked = []
+    assert inst.install(box.ctx(answer=lambda q: asked.append(q) or "y")) == 0
+    assert not curls and not [q for q in asked if "MiniLM" in q] and not folder.exists()
+    pin_model(monkeypatch, MODEL, TOKENIZER)
+    assert inst.install(box.ctx(yes=True)) == 0, box.lines   # --yes keeps the default: no
+    assert not curls and not folder.exists() and any("knowledge model: not downloaded" in l for l in box.lines)
+    assert inst.install(box.ctx(answer=lambda q: "")) == 0 and not curls   # Enter: the default, no
+    assert inst.install(box.ctx(check=True, answer=lambda q: "y")) == 0 and not curls and not folder.exists()
+    assert any("would" in l and "knowledge model" in l for l in box.lines)
+    assert inst.install(box.ctx(answer=lambda q: "y" if "MiniLM" in q else "")) == 0, box.lines
+    assert len(curls) == 2 and all(c[-1].startswith("https://") for c in curls)
+    assert (folder/"model.onnx").read_bytes() == MODEL and (folder/"tokenizer.json").read_bytes() == TOKENIZER
+    assert all((folder/n).stat().st_mode & 0o077 == 0 for n in ("model.onnx", "tokenizer.json"))
+    assert not [p for p in folder.iterdir() if p.name not in ("model.onnx", "tokenizer.json")]   # no temp left behind
+    assert any(l.startswith("→ knowledge model") for l in box.lines)
+    assert inst.install(box.ctx(answer=lambda q: "y")) == 0 and len(curls) == 2   # hashes match: kept, not asked again
+    assert any(l.startswith("✓ knowledge model") for l in box.lines)
+    assert inst.upgrade(box.ctx(answer=lambda q: "y")) == 0 and len(curls) == 2   # --upgrade keeps matching files
+
+
+def test_install_model_hash_mismatch_keeps_nothing(box, monkeypatch):
+    folder = data()/"models"/"minilm"
+    curls = downloader(box, {"model": b"tampered", "tokenizer": TOKENIZER})
+    pin_model(monkeypatch, MODEL, TOKENIZER)
+    assert inst.install(box.ctx(answer=lambda q: "y" if "MiniLM" in q else "")) == 1
+    assert curls and any(l.startswith("✗ knowledge model") and "sha256" in l for l in box.lines)
+    assert not (folder/"model.onnx").exists() and not [p for p in folder.iterdir() if p.name.startswith(".")]
+
+
+def test_install_model_temp_is_unpredictable_private_and_cleaned(box, monkeypatch):
+    """The download goes to a mkstemp file (random name, created 0600 with O_EXCL before curl runs), never a
+    predictable .<file>.<pid>.part; a runner that raises still leaves no temp behind."""
+    folder, temps = data()/"models"/"minilm", []
+    curls = downloader(box, {"model": MODEL, "tokenizer": TOKENIZER})
+    inner = box.run
+
+    def run(argv, timeout=None, env=None, **kw):
+        if os.path.basename(str(argv[0])) == "curl":
+            tmp = Path(str(argv[list(map(str, argv)).index("-o")+1]))
+            temps.append((tmp, tmp.exists() and tmp.stat().st_mode & 0o777))
+        return inner(argv, timeout=timeout, env=env, **kw)
+    run.calls, run.ran, run.loaded = inner.calls, inner.ran, inner.loaded
+    box.run = run
+    pin_model(monkeypatch, MODEL, TOKENIZER)
+    assert inst.install(box.ctx(answer=lambda q: "y" if "MiniLM" in q else "")) == 0, box.lines
+    assert len(temps) == 2 and len(curls) == 2
+    for tmp, mode in temps:
+        assert tmp.parent == folder and mode == 0o600, (tmp, mode)
+        assert tmp.name not in (f".model.onnx.{os.getpid()}.part", f".tokenizer.json.{os.getpid()}.part")
+        assert not tmp.exists()
+    (folder/"model.onnx").unlink()
+
+    def boom(argv, timeout=None, env=None, **kw):
+        if os.path.basename(str(argv[0])) == "curl":
+            raise OSError("runner failed")
+        return inner(argv, timeout=timeout, env=env, **kw)
+    boom.calls, boom.ran, boom.loaded = inner.calls, inner.ran, inner.loaded
+    box.run = boom
+    with pytest.raises(OSError):
+        inst.install(box.ctx(answer=lambda q: "y" if "MiniLM" in q else ""))
+    assert sorted(p.name for p in folder.iterdir()) == ["tokenizer.json"]
+
+
 def test_install_tunables_are_in_schema_and_readme():
     schema = lucy_config.schema()
     readme = (REPO/"config/README.md").read_text()

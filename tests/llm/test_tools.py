@@ -15,12 +15,35 @@ TODAY = ("snapshot", "inspect", "report", "layout", "brief", "summary", "changes
 WIDENED = ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview")
 CHAINS = ("chains", "chain_run", "chain_propose")   # plan 20 Task 12 (owner sees the security.json diff)
 PLANS = ("plan_save", "plan_handoff", "plan_status", "plan_result")   # plan 36 Task 6 (owner sees the security.json diff)
+MEMORY = ("recall", "mind", "facts", "remember", "pin", "forget", "note")   # plan 29 Task 12 (owner-approved; security.json diff)
+MODELS = ("models", "model_load", "model_unload")   # plan 34 Task 4 (23 §9.3: the owner approved the light model tools)
 
 
 def test_allowed_lucy_exact():
-    want = tuple("mcp__lucytop__"+n for n in TODAY+WIDENED+CHAINS+PLANS)
+    want = tuple("mcp__lucytop__"+n for n in TODAY+WIDENED+CHAINS+PLANS+MEMORY+MODELS)
     assert tools.allowed("lucy") == want
     assert lucy_panes.ALLOWED == want
+
+
+def test_allowed_exact_tuple_updated():
+    """ALLOWED grows by exactly the owner-approved memory tools plus the read tool facts (design 32 §5, pre-allowed for
+    lucy and luke); dismiss_ask is served but asks; recall is the one a task may be granted; the native profile and
+    the task role never get note or remember."""
+    before = tuple("mcp__lucytop__"+n for n in TODAY+WIDENED+CHAINS+PLANS)   # plan 36's plan tools came first in the merge
+    assert lucy_panes.ALLOWED[:len(before)] == before
+    assert lucy_panes.ALLOWED[len(before):] == tuple("mcp__lucytop__"+n for n in MEMORY+MODELS)   # plan 34 adds MODELS
+    assert "mcp__lucytop__dismiss_ask" not in lucy_panes.ALLOWED and tools.CATALOG["dismiss_ask"].grade == "heavy"
+    grades = {n: tools.CATALOG[n].grade for n in MEMORY}
+    assert grades == {"recall": "read", "mind": "read", "facts": "read", "remember": "light", "pin": "light",
+                      "forget": "light", "note": "light"}
+    for name in MEMORY+("dismiss_ask",):
+        assert {"lucy", "luke"} <= tools.CATALOG[name].roles and "native" not in tools.CATALOG[name].roles
+        assert ("task" in tools.CATALOG[name].roles) == (name == "recall"), name
+        assert "mcp__lucytop__"+name in tools.allowed("luke") or name == "dismiss_ask"
+    assert tools.check_grant(["recall"]) == []
+    for name in ("note", "remember", "mind", "facts", "pin", "forget", "dismiss_ask"):
+        assert tools.check_grant([name]), name
+    assert tools.allowed("native") == tuple("mcp__lucytop__"+n for n in ("brief", "summary", "changes"))
 
 
 def test_every_lucy_mcp_tool_in_catalog():

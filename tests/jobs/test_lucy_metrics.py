@@ -88,3 +88,49 @@ def test_projects_scan_stops_at_budget(tmp_path):
     assert time.monotonic() - start < 3
     assert rows[-1][0] == "…" and "scan stopped after 1s" in rows[-1][1] and "dirs not checked" in rows[-1][1]
     assert all(env == {"GIT_OPTIONAL_LOCKS": "0"} for cmd, env in seen if cmd == "git")
+
+
+# Metal GPU (plan 34 Task 3): fake ioreg and sysctl on PATH, never the real IOKit
+IOREG = ('+-o AGXAcceleratorG16X  <class AGXAcceleratorG16X, id 0x1000>\n'
+         '    {\n'
+         '      "PerformanceStatistics" = {"In use system memory"=6442450944,"Alloc system memory"=8589934592,'
+         '"Device Utilization %"=37,"Renderer Utilization %"=30,"Tiler Utilization %"=12}\n'
+         '    }\n')
+
+
+def fake_gpu_tools(tmp_path, monkeypatch, ioreg=IOREG, wired="0"):
+    import os
+    import conftest
+    bin_dir = tmp_path/"gpu-bin"
+    conftest.fake_tool(bin_dir, "ioreg", 0, ioreg, err="")
+    conftest.fake_tool(bin_dir, "sysctl", 0 if wired is not None else 1, wired or "", err="" if wired is not None else None)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_gpu_reads_memory_from_fake_ioreg(tmp_path, monkeypatch):
+    fake_gpu_tools(tmp_path, monkeypatch)
+    rows = dict(m.gpu())
+    assert rows["GPU memory in use"] == "6.00 GiB" and rows["GPU memory allocated"] == "8.00 GiB"
+
+
+def test_gpu_missing_keys_unavailable(tmp_path, monkeypatch):
+    fake_gpu_tools(tmp_path, monkeypatch, ioreg='"PerformanceStatistics" = {"Device Utilization %"=5}\n', wired=None)
+    rows = dict(m.gpu())
+    assert rows["GPU"] == 5.0 and rows["Renderer"] == "Unavailable"
+    assert rows["GPU memory in use"] == rows["GPU memory allocated"] == rows["Wired limit"] == "Unavailable"
+
+
+def test_wired_limit_from_fake_sysctl(tmp_path, monkeypatch):
+    import conftest
+    fake_gpu_tools(tmp_path, monkeypatch, wired="0")
+    assert dict(m.gpu())["Wired limit"] == "default"
+    fake_gpu_tools(tmp_path, monkeypatch, wired="24576")
+    assert dict(m.gpu())["Wired limit"] == "24576 MB"
+    assert any("iogpu.wired_limit_mb" in c for c in conftest.fake_calls("sysctl"))
+
+
+def test_gpu_rows_unchanged_for_overview(tmp_path, monkeypatch):
+    fake_gpu_tools(tmp_path, monkeypatch)
+    rows = m.gpu()
+    assert rows[:3] == [("GPU", 37.0), ("Renderer", 30.0), ("Tiler", 12.0)]
+    assert [r[0] for r in rows[3:]] == ["GPU memory in use", "GPU memory allocated", "Wired limit"]

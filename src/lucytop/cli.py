@@ -335,7 +335,7 @@ def main_focus(key):
 
 def voice_action(voice):
     """F4 (lucy) / F9 (luke): ui/column.show on the window the key was pressed in, in the background."""
-    return shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--voice",voice,"--window"])+" '#{window_name}' >/dev/null 2>&1 || true"])
+    return shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--column-voice",voice,"--window"])+" '#{window_name}' >/dev/null 2>&1 || true"])
 
 
 def fkey_actions(home,lazy=""):
@@ -999,7 +999,7 @@ def console_pane(screen):
 
 
 def voice_key(voice,window):
-    """--voice lucy|luke|swap --window NAME: F4/F9 pressed on that window (ui/column.show), or a click on its AI
+    """--column-voice lucy|luke|swap --window NAME: F4/F9 pressed on that window (ui/column.show), or a click on its AI
     column's title (swap). Returns an exit status."""
     import lucytop.ui.column as lucy_column
     try:
@@ -1509,12 +1509,18 @@ def cli_main():
     parser = argparse.ArgumentParser(description=__doc__)
     import lucytop.plane.readers as lucy_plane, lucytop.plane.summary as lucy_summary, lucytop.core.install as lucy_install
     import lucytop.plane.journal as lucy_journal, lucytop.plane.bus as lucy_bus, lucytop.plane.pause as lucy_pause
+    import lucytop.models.jobs as lucy_model_jobs
+    import lucytop.knowledge.recall as lucy_recall, lucytop.knowledge.mind as lucy_mind, lucytop.knowledge.monologue as lucy_monologue
     lucy_config.use_tmux()
     lucy_plane.add_flags(parser)
     lucy_journal.add_flags(parser)
     lucy_bus.add_flags(parser)
     lucy_pause.add_flags(parser)
+    lucy_model_jobs.add_flags(parser)
     lucy_summary.add_flags(parser)
+    lucy_recall.add_flags(parser)
+    lucy_mind.add_flags(parser)
+    lucy_monologue.add_flags(parser)
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
     parser.add_argument("--interval",type=int,default=lucy_config.get("intervals.default_refresh"),metavar="SECONDS")
@@ -1528,7 +1534,7 @@ def cli_main():
     parser.add_argument("--select",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--home",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--console",action="store_true",help=argparse.SUPPRESS)
-    parser.add_argument("--voice",choices=("lucy","luke","swap"),help=argparse.SUPPRESS)
+    parser.add_argument("--column-voice",choices=("lucy","luke","swap"),help=argparse.SUPPRESS)   # F4/F9, an AI title click (--voice is --mind/--thoughts')
     parser.add_argument("--window",default="",help=argparse.SUPPRESS)
     parser.add_argument("--keys-help",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)
@@ -1546,7 +1552,7 @@ def cli_main():
     parser.add_argument("--lazy",action="store_true",help="Open Lazy Terminal and its live feed")
     parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
     parser.add_argument("--claude-access",choices=("on","off","status"),help="Give plain Claude Code read-only access to LucyTop's state (MCP server plus a SessionStart hook)")
-    parser.add_argument("--scope",choices=("all","service","interactive","tasks"),default="all",help="Job scope for --collector run|once (tasks: the task runner)")
+    parser.add_argument("--scope",choices=("all","service","interactive","tasks","librarian"),default="all",help="Job scope for --collector run|once (tasks: the task runner; librarian: the knowledge library)")
     parser.add_argument("--journal-hook",metavar="KEY",help=argparse.SUPPRESS)
     lucy_install.add_flags(parser)
     args = parser.parse_args()
@@ -1567,10 +1573,16 @@ def cli_main():
         raise SystemExit(lucy_bus.run_cli(args))
     if lucy_pause.wanted(args):
         raise SystemExit(lucy_pause.run_cli(args))
+    if lucy_model_jobs.wanted(args):
+        raise SystemExit(lucy_model_jobs.run_cli(args))
     if lucy_plane.wanted(args):
         raise SystemExit(lucy_plane.run_cli(args))
     if args.summary:
         raise SystemExit(lucy_summary.run_cli(args))
+    if lucy_recall.wanted(args):
+        raise SystemExit(lucy_recall.run_cli(args))
+    if lucy_monologue.wanted(args):
+        raise SystemExit(lucy_monologue.run_cli(args))
     if args.collector:
         if args.collector in ("run","once"):
             from lucytop.plane.collector import main as collector_main
@@ -1602,9 +1614,9 @@ def cli_main():
         ensure_tmux_path()
         c.wrapper(console_pane)
         raise SystemExit
-    if args.voice:
+    if args.column_voice:
         ensure_tmux_path()
-        raise SystemExit(voice_key(args.voice,args.window))
+        raise SystemExit(voice_key(args.column_voice,args.window))
     if args.keys_help:
         raise SystemExit(keys_help())
     if args.snapshot=="connections":
@@ -1623,7 +1635,7 @@ def cli_main():
         from lucytop.ui.explorer import print_search
         print_search(args.inspect)
         raise SystemExit
-    if not (args.lazy or args.report or args.snapshot or args.dashboard_pane or args.panel or args.main_pane or args.rail or args.control or args.home or args.console or args.voice or args.keys_help):
+    if not (args.lazy or args.report or args.snapshot or args.dashboard_pane or args.panel or args.main_pane or args.rail or args.control or args.home or args.console or args.column_voice or args.keys_help):
         from lucytop.lazy.machine import schedule
         schedule()
     if args.lazy:

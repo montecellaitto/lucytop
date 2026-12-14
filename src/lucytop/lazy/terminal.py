@@ -821,6 +821,11 @@ def process(args,trace):
             recent_turn=bool(turns) and time.time()-turns[-1].get("time",0)<900
             route,why=decide(request,os.getenv("LUCY_FIRST_KIND",""),os.getcwd(),recent_turn)
             trace.begin("route")
+            if route=="memory":   # the owner's remember/forget: kept locally, no model
+                from lucytop.lazy.route import memory
+                trace.outcome="memory"
+                print(memory(request))
+                return 1
             if route=="run":
                 verdict="YES"
             elif route in ("ask","write"):

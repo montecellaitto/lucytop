@@ -115,7 +115,17 @@
   "mcp__lucytop__plan_save",
   "mcp__lucytop__plan_handoff",
   "mcp__lucytop__plan_status",
-  "mcp__lucytop__plan_result"
+  "mcp__lucytop__plan_result",
+  "mcp__lucytop__recall",
+  "mcp__lucytop__mind",
+  "mcp__lucytop__facts",
+  "mcp__lucytop__remember",
+  "mcp__lucytop__pin",
+  "mcp__lucytop__forget",
+  "mcp__lucytop__note",
+  "mcp__lucytop__models",
+  "mcp__lucytop__model_load",
+  "mcp__lucytop__model_unload"
  ],
  "LUKE_ALLOWED": [
   "mcp__lucytop__snapshot",
@@ -151,7 +161,17 @@
   "mcp__lucytop__plan_save",
   "mcp__lucytop__plan_handoff",
   "mcp__lucytop__plan_status",
-  "mcp__lucytop__plan_result"
+  "mcp__lucytop__plan_result",
+  "mcp__lucytop__recall",
+  "mcp__lucytop__mind",
+  "mcp__lucytop__facts",
+  "mcp__lucytop__remember",
+  "mcp__lucytop__pin",
+  "mcp__lucytop__forget",
+  "mcp__lucytop__note",
+  "mcp__lucytop__models",
+  "mcp__lucytop__model_load",
+  "mcp__lucytop__model_unload"
  ],
  "luke_flags": [
   "--strict-mcp-config",
@@ -174,15 +194,26 @@
   "dashboard_confirm",
   "dashboard_key",
   "decisions",
+  "dismiss_ask",
   "drafts",
   "events",
+  "facts",
   "fix_layout",
   "focus",
+  "forget",
   "inspect",
   "layout",
   "lazy_feed",
   "lazy_request",
+  "mind",
+  "model_load",
+  "model_pull",
+  "model_remove",
+  "model_unload",
+  "models",
+  "note",
   "pause",
+  "pin",
   "plan_handoff",
   "plan_result",
   "plan_save",
@@ -191,12 +222,16 @@
   "propose",
   "providers",
   "read_pane",
+  "recall",
   "reject",
+  "remember",
   "report",
   "restart_pane",
   "run_tests",
   "runbook",
   "runbook_save",
+  "server_start",
+  "server_stop",
   "setting",
   "snapshot",
   "summary",
@@ -219,6 +254,8 @@
   "lucytop.yaml:llm.profiles.*.role",
   "lucytop.yaml:llm.profiles.*.needs",
   "lucytop.yaml:llm.profiles.*.timeout",
+  "lucytop.yaml:models.light_free_mb_min",
+  "lucytop.yaml:knowledge.models.*",
   "data/lazy_route.yaml:careful",
   "data/lazy_route.yaml:careful.*",
   "data/connections.yaml:telemetry",
@@ -232,10 +269,15 @@
  "always_ask": [
   "approve",
   "dashboard_confirm",
+  "dismiss_ask",
   "lazy_request",
+  "model_pull",
+  "model_remove",
   "pause",
   "reject",
   "run_tests",
+  "server_start",
+  "server_stop",
   "setting"
  ],
  "tools": [
@@ -250,15 +292,26 @@
   "dashboard_confirm",
   "dashboard_key",
   "decisions",
+  "dismiss_ask",
   "drafts",
   "events",
+  "facts",
   "fix_layout",
   "focus",
+  "forget",
   "inspect",
   "layout",
   "lazy_feed",
   "lazy_request",
+  "mind",
+  "model_load",
+  "model_pull",
+  "model_remove",
+  "model_unload",
+  "models",
+  "note",
   "pause",
+  "pin",
   "plan_handoff",
   "plan_result",
   "plan_save",
@@ -267,12 +320,16 @@
   "propose",
   "providers",
   "read_pane",
+  "recall",
   "reject",
+  "remember",
   "report",
   "restart_pane",
   "run_tests",
   "runbook",
   "runbook_save",
+  "server_start",
+  "server_stop",
   "setting",
   "snapshot",
   "summary",
@@ -593,6 +650,113 @@
     "luke"
    ]
   ],
+  "recall": [
+   "read",
+   [
+    "lucy",
+    "luke",
+    "task"
+   ]
+  ],
+  "mind": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "facts": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "remember": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "pin": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "forget": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "note": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "dismiss_ask": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "models": [
+   "read",
+   [
+    "lucy",
+    "luke",
+    "task"
+   ]
+  ],
+  "model_load": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "model_unload": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "model_pull": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "model_remove": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "server_start": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "server_stop": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
   "approve": [
    "heavy",
    [
@@ -639,10 +803,335 @@
    ]
   ]
  },
- "catalog_deletes": [],
+ "catalog_deletes": [
+  "model_remove",
+  "server_stop"
+ ],
+ "model_start_argv": {
+  "lmstudio": [
+   "lms",
+   "server",
+   "start"
+  ],
+  "ollama": [
+   "ollama",
+   "serve"
+  ]
+ },
  "task_tools": [
   "request_tool"
  ],
+ "knowledge.guard": {
+  "NEVER": [
+   "~/.ssh",
+   "~/.gnupg",
+   "~/.aws",
+   "~/.config/gcloud",
+   "~/.kube",
+   "~/.docker/config.json",
+   "~/.netrc",
+   "~/.claude",
+   "~/.config/gh",
+   "~/.password-store",
+   "~/.local/share/keyrings",
+   "~/.pypirc",
+   "~/.azure",
+   "~/.config/op",
+   "~/.vault-token",
+   "~/.oci",
+   "~/.config/doctl",
+   ".env*",
+   "*.pem",
+   "*.key",
+   "*.p12",
+   "*.kdbx",
+   "*.keystore",
+   "id_*",
+   ".npmrc",
+   ".git-credentials",
+   ".pgpass",
+   ".netrc",
+   "*.keychain",
+   "*.keychain-db",
+   "~/Library/Keychains",
+   "/Library/Keychains",
+   "/System/Library/Keychains",
+   "/private/var/db/SystemKeychain",
+   "~/Library/Mail",
+   "~/Library/Messages",
+   "~/Library/Containers",
+   "~/Library/Group Containers",
+   "~/Library/Cookies",
+   "~/Library/Application Support/1Password",
+   "~/Library/Application Support/Bitwarden",
+   "~/Library/Application Support/KeePassXC",
+   "~/.config/Bitwarden",
+   "~/.config/keepassxc",
+   "~/Library/Preferences/com.agilebits.onepassword*",
+   "~/Library/Preferences/com.1password.1password*",
+   "~/Library/Preferences/com.bitwarden.desktop*",
+   "~/Library/Preferences/org.keepassxc.keepassxc*",
+   "~/Library/Safari",
+   "~/Library/Application Support/Google/Chrome",
+   "~/Library/Application Support/Firefox",
+   "~/Library/Application Support/BraveSoftware",
+   "~/Library/Application Support/Microsoft Edge",
+   "~/Library/Application Support/Arc",
+   "~/Library/Application Support/Chromium",
+   "~/Library/Preferences/com.apple.Safari*",
+   "~/Library/Preferences/com.google.Chrome*",
+   "~/Library/Preferences/org.mozilla.firefox*",
+   "~/Library/Preferences/com.brave.Browser*",
+   "~/Library/Preferences/com.microsoft.edgemac*",
+   "~/Library/Preferences/company.thebrowser.Browser*",
+   "~/Library/Preferences/org.chromium.Chromium*",
+   "~/Library/Application Support/LucyTop"
+  ],
+  "NAME_RULES": "(?i)\\.env\\b|\\.ssh/|keychain|credentials",
+  "ROFF_REQUESTS": [
+   "%A",
+   "%B",
+   "%C",
+   "%D",
+   "%I",
+   "%J",
+   "%N",
+   "%O",
+   "%P",
+   "%Q",
+   "%R",
+   "%T",
+   "%U",
+   "%V",
+   "AT",
+   "Ac",
+   "Ad",
+   "An",
+   "Ao",
+   "Ap",
+   "Aq",
+   "Ar",
+   "At",
+   "B",
+   "BI",
+   "BR",
+   "Bc",
+   "Bd",
+   "Bf",
+   "Bk",
+   "Bl",
+   "Bo",
+   "Bq",
+   "Brc",
+   "Bro",
+   "Brq",
+   "Bsx",
+   "Bt",
+   "Bx",
+   "Cd",
+   "Cm",
+   "D1",
+   "DT",
+   "Db",
+   "Dc",
+   "Dd",
+   "Dl",
+   "Do",
+   "Dq",
+   "Dt",
+   "Dv",
+   "Dx",
+   "EE",
+   "EX",
+   "Ec",
+   "Ed",
+   "Ef",
+   "Ek",
+   "El",
+   "Em",
+   "En",
+   "Eo",
+   "Er",
+   "Es",
+   "Ev",
+   "Ex",
+   "Fa",
+   "Fc",
+   "Fl",
+   "Fn",
+   "Fo",
+   "Fr",
+   "Ft",
+   "Fx",
+   "HP",
+   "Hf",
+   "I",
+   "IB",
+   "IP",
+   "IR",
+   "IX",
+   "Ic",
+   "In",
+   "It",
+   "LP",
+   "Lb",
+   "Li",
+   "Lk",
+   "Lp",
+   "ME",
+   "MT",
+   "Ms",
+   "Mt",
+   "Nd",
+   "Nm",
+   "No",
+   "Ns",
+   "Nx",
+   "OP",
+   "Oc",
+   "Oo",
+   "Op",
+   "Os",
+   "Ot",
+   "Ox",
+   "P",
+   "PD",
+   "PP",
+   "Pa",
+   "Pc",
+   "Pf",
+   "Po",
+   "Pp",
+   "Pq",
+   "Qc",
+   "Ql",
+   "Qo",
+   "Qq",
+   "RB",
+   "RE",
+   "RI",
+   "RS",
+   "Re",
+   "Rs",
+   "Rv",
+   "SB",
+   "SH",
+   "SM",
+   "SS",
+   "SY",
+   "Sc",
+   "Sh",
+   "Sm",
+   "So",
+   "Sq",
+   "Ss",
+   "St",
+   "Sx",
+   "Sy",
+   "T&",
+   "TE",
+   "TH",
+   "TP",
+   "TQ",
+   "TS",
+   "Ta",
+   "Tg",
+   "Tn",
+   "UC",
+   "UE",
+   "UR",
+   "Ud",
+   "Ux",
+   "Va",
+   "Vt",
+   "Xc",
+   "Xo",
+   "Xr",
+   "YS",
+   "ad",
+   "br",
+   "ce",
+   "fi",
+   "ft",
+   "hy",
+   "in",
+   "ll",
+   "na",
+   "ne",
+   "nf",
+   "nh",
+   "ns",
+   "ps",
+   "rs",
+   "sp",
+   "ta",
+   "ti",
+   "ul",
+   "vs"
+  ],
+  "BENIGN_ESCAPES": "&}{([fse-|^0c%hvozlLD'`_~:/,tapudrkx ",
+  "TOOLS": {
+   "man_w": [
+    "man",
+    "-w",
+    "PAGE"
+   ],
+   "man": [
+    "man",
+    "PAGE"
+   ],
+   "mandoc": [
+    "mandoc",
+    "-T",
+    "utf8",
+    "/FILE"
+   ],
+   "mdfind": {
+    "recent": [
+     "mdfind",
+     "kMDItemLastUsedDate >= $time.today(-30)",
+     "-onlyin",
+     "/ROOT"
+    ],
+    "used": [
+     "mdfind",
+     "kMDItemUseCount >= 1",
+     "-onlyin",
+     "/ROOT"
+    ]
+   },
+   "mdls": [
+    "mdls",
+    "-name",
+    "kMDItemUseCount",
+    "-name",
+    "kMDItemLastUsedDate",
+    "/FILE"
+   ],
+   "brew": [
+    "brew",
+    "info",
+    "--json=v2",
+    "--installed"
+   ],
+   "git": [
+    "git",
+    "-c",
+    "core.fsmonitor=",
+    "-c",
+    "log.showSignature=false",
+    "-C",
+    "/REPO",
+    "log",
+    "--no-show-signature",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--name-only",
+    "--since=2000-01-01",
+    "--format="
+   ]
+  }
+ },
  "KEY_GUARD": {
   "DESTRUCTIVE": [
    "always_allow",

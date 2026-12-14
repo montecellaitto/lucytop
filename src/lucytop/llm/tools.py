@@ -11,7 +11,7 @@ import lucytop.plane.store as lucy_store
 GRADES = ("read", "light", "heavy", "command")
 ROLES = ("lucy", "luke", "task", "native")
 PREALLOWED = ("read", "light")
-DELETES: frozenset[str] = frozenset()      # tools whose elevation is risk deletes; none yet
+DELETES: frozenset[str] = frozenset({"model_remove", "server_stop"})      # tools whose elevation is risk deletes
 PREFIX = "mcp__lucytop__"
 
 
@@ -75,6 +75,7 @@ def run_command(cmd: str) -> str:
 # Luke holds exactly Lucy's tools (owner, design 28 §4.6: the same pre-allowed list; heavy ones still ask, decided at the
 # same lucy-prompt door). _LK is kept as a name for the chain tools that already held both.
 _L, _LK, _LT, _T, _N = frozenset({"lucy", "luke"}), frozenset({"lucy", "luke"}), frozenset({"lucy", "luke", "task"}), frozenset({"task"}), frozenset({"lucy", "luke", "task", "native"})
+_LKT = frozenset({"lucy", "luke", "task"})
 CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("snapshot", "stored dashboard reading for a section", "read", _L, lucy_mcp.snapshot),
     Tool("inspect", "linked records for a port or pid", "read", _L, lucy_mcp.inspect),
@@ -114,6 +115,22 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("plan_handoff", "hand Lucy a brief and a plan (information, not approval)", "light", _LK, lucy_mcp.plan_handoff),
     Tool("plan_status", "plans and their step states", "read", _LK, lucy_mcp.plan_status),
     Tool("plan_result", "answer a handoff with a step's state", "light", _LK, lucy_mcp.plan_result),
+    # plan 29 Task 12: memories are records (owner-approved Dec 13); recall is the one a task may be granted; dismiss_ask asks
+    Tool("recall", "find what LucyTop knows, by meaning and keywords", "read", _LKT, lucy_mcp.recall),
+    Tool("mind", "a voice's working set from the state of mind", "read", _LK, lucy_mcp.mind),
+    Tool("facts", "statements matching a role pattern (tools, recipes, docs, mind, memories)", "read", _LK, lucy_mcp.facts),
+    Tool("remember", "write a memory now (a record)", "light", _LK, lucy_mcp.remember),
+    Tool("pin", "pin a memory so it never fades", "light", _LK, lucy_mcp.pin),
+    Tool("forget", "archive a memory (never deleted)", "light", _LK, lucy_mcp.forget),
+    Tool("note", "a line in the voice's monologue or a task's focus", "light", _LK, lucy_mcp.note),
+    Tool("dismiss_ask", "dismiss an open remember-this ask", "heavy", _LK, lucy_mcp.dismiss_ask),
+    Tool("models", "model servers, their models, the GPU and free memory (stored readings)", "read", _LKT, lucy_mcp.models),
+    Tool("model_load", "load a model (a Decision when memory would run short)", "light", _L, lucy_mcp.model_load),
+    Tool("model_unload", "unload a model", "light", _L, lucy_mcp.model_unload),
+    Tool("model_pull", "pull (download) a model: files a Decision", "heavy", _L, lucy_mcp.model_pull),
+    Tool("model_remove", "remove a model: files a Decision", "heavy", _L, lucy_mcp.model_remove),
+    Tool("server_start", "start a model server: a command handed to the owner in Lazy", "heavy", _L, lucy_mcp.server_start),
+    Tool("server_stop", "stop a model server: a Decision (or a command handed to the owner)", "heavy", _L, lucy_mcp.server_stop),
     Tool("approve", "approve an action", "heavy", _L, lucy_mcp.approve),
     Tool("reject", "reject an action", "heavy", _L, lucy_mcp.reject),
     Tool("pause", "F12 pause on or off", "heavy", _L, lucy_mcp.pause),

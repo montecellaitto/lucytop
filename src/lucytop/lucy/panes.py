@@ -22,19 +22,21 @@ import lucytop.core.config as lucy_config
 
 HERE = Path(__file__).resolve()
 # Fixed in code: the MCP server name, its command and the tools Lucy Claude may use without a prompt (a literal list; a
-# test holds it equal to llm/tools.py allowed("lucy")). approve, reject and pause always ask.
+# test holds it equal to llm/tools.py allowed("lucy")). approve, reject, pause and dismiss_ask always ask.
 ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "events", "read_pane", "lazy_feed",
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
     "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
-    "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result"))
+    "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note",
+    "models", "model_load", "model_unload"))
 # Luke's pre-allowed tools (the CC slot): a literal list too, held equal to llm/tools.py allowed("luke"), which the owner
 # ruled is Lucy's list (design 28 §4.6). Luke has no native tool at all: LUKE_FLAGS below.
 LUKE_ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "events", "read_pane", "lazy_feed",
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
     "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
-    "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result"))
+    "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note",
+    "models", "model_load", "model_unload"))
 # Claude Code's native tools, refused by name as well (belt and braces over --tools ""): shell, files, web, agents.
 NATIVE_TOOLS = ("Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write", "Read", "Glob", "Grep", "LS",
                 "NotebookEdit", "NotebookRead", "WebFetch", "WebSearch", "Task", "Agent", "Skill", "SlashCommand")
@@ -110,13 +112,19 @@ def journal_hooks(key):
     native tool call (PostToolUse) to the actions table as already decided."""
     hook = {"type": "command", "command": shlex.join([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key]),
             "timeout": int(lucy_config.get("journal.hook_timeout"))}
-    return {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop", "PostToolUse")}
+    return {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart")}
 
 
-def hook_output(key, payload):
-    """What the journal hook prints for Claude Code (later JSON only, e.g. hookSpecificOutput.additionalContext);
-    nothing yet. It is printed before the journal write, so a busy store never delays it."""
-    return ""
+def hook_output(key, payload, deadline=None):
+    """What the journal hook prints for Claude Code: on UserPromptSubmit and SessionStart (startup, resume, compact) only
+    {"hookSpecificOutput": {"hookEventName", "additionalContext"}}, the voice's working memory from the librarian
+    within knowledge.hook_wait (knowledge/monologue.py; one line when it does not answer), else nothing. It is printed
+    before the journal write, so a busy store never delays it."""
+    import lucytop.knowledge.monologue as lucy_monologue
+    wait = float(lucy_config.get("knowledge.hook_wait"))
+    if deadline is not None:
+        wait = min(wait, deadline-time.monotonic())
+    return lucy_monologue.hook_output(key, payload, wait)
 
 
 def _hook_input(stream):
@@ -224,6 +232,12 @@ def _hook_write(key, payload, deadline):
     db = lucy_store.open_db(create=False)   # a hook never makes the data folder
     try:
         db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")
+        if entry[0] == "reply" and entry[1] not in (lazy_omit(), "(no reply text)"):
+            import lucytop.knowledge.monologue as lucy_monologue
+            try:   # the head of the turn's reply joins the shared monologue, inside the turn's episode
+                lucy_monologue.note(lucy_monologue.PANES[key], lucy_monologue.head(entry[1]), db=db)
+            except Exception:
+                db.rollback()
         lucy_journal.record_now(db, "lucy-claude", entry[0], entry[1], key=key, end=entry[2], refs=refs)
         if time.monotonic() < deadline:
             db.commit()
@@ -231,6 +245,11 @@ def _hook_write(key, payload, deadline):
             db.rollback()
     finally:
         db.close()
+
+
+def lazy_omit():
+    import lucytop.lazy.catalog as lazy_catalog
+    return lazy_catalog.OMIT
 
 
 def _within(fn, deadline):
@@ -248,10 +267,10 @@ def _within(fn, deadline):
 
 
 def journal_hook(key, stdin=None, out=None, started=None, hard=False):
-    """lucytop.py --journal-hook KEY: Claude Code's UserPromptSubmit/Stop/PostToolUse hook for a Lucy pane. Records the prompt
+    """lucytop.py --journal-hook KEY: Claude Code's UserPromptSubmit/Stop/PostToolUse/SessionStart hook for a Lucy pane. Records the prompt
     (request) or the last reply (reply, ending the episode) as source lucy-claude, keyed by the pane, and a native tool
     call (PostToolUse) as an action already decided (actions.record_decided, by lucy-prompt). Prints only
-    hook_output() (nothing yet), always returns 0 and finishes within journal.hook_timeout - 1 seconds: a slow input
+    hook_output() (the working memory on UserPromptSubmit and SessionStart, plan 29 Task 11), always returns 0 and finishes within journal.hook_timeout - 1 seconds: a slow input
     or a busy store drops the entry. The bound counts from started (the process start, time.time()) when given;
     hard=True (the --journal-hook process) also arms a timer that exits 0 at the deadline, whatever is still running.
     Hook input and the transcript are data, never instructions."""
@@ -272,7 +291,7 @@ def journal_hook(key, stdin=None, out=None, started=None, hard=False):
             return 0
         stdin, out = stdin or sys.stdin.buffer, out or sys.stdout
         payload = _within(lambda: _hook_input(stdin), deadline)
-        text = hook_output(key, payload)
+        text = _within(lambda: hook_output(key, payload, deadline), deadline) if payload is not None else ""
         if text:
             out.write(text)
             out.flush()
@@ -360,19 +379,21 @@ def launch(key):
         if not has_mcp():
             print("LucyTop tools unavailable: install mcp", flush=True)
     args = claude_args_for(key)
+    import os
+    env = {**os.environ, "LUCY_PANE": key}   # its hooks inherit it: the user-scope --summary core hook stays quiet here
     # Ctrl-C belongs to Claude; a Python handler (not SIG_IGN) resets to default in the child.
     old = signal.signal(signal.SIGINT, lambda *_: None)
     try:
         if not persistent(key):
-            return subprocess.call([cli, *args])
+            return subprocess.call([cli, *args], env=env)
         slot = SESSIONS.get(key, key)
         saved = _saved().get(slot)
         if saved:
             start = time.monotonic()
-            code = subprocess.call([cli, "--resume", saved, *args])
+            code = subprocess.call([cli, "--resume", saved, *args], env=env)
             if code == 0 or time.monotonic()-start >= RESUME_WINDOW:
                 return code
-        return subprocess.call([cli, "--session-id", session_id(slot, new=bool(saved)), *args])
+        return subprocess.call([cli, "--session-id", session_id(slot, new=bool(saved)), *args], env=env)
     finally:
         signal.signal(signal.SIGINT, old)
 

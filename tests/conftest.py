@@ -56,7 +56,8 @@ SHIMS = Path(tempfile.mkdtemp(prefix="lucytop-tests-bin-"))
 SANDBOX = Path(tempfile.mkdtemp(prefix="lucytop-tests-sandbox-"))
 FAKES, BASE, CALLS = SANDBOX/"fakes", SANDBOX/"base", SANDBOX/"calls.log"
 PROVIDERS = ("claude", "codex", "gemini", "opencode", "ollama")
-FAKED = PROVIDERS+("curl", "sudo", "launchctl", "systemctl", "security", "defaults", "osascript", "open", "tmux")
+FAKED = PROVIDERS+("curl", "sudo", "launchctl", "systemctl", "security", "defaults", "osascript", "open", "tmux",
+                   "man", "mandoc", "mdfind", "mdls", "brew")   # plan 29: the knowledge indexers' tools
 BASE_TOOLS = ("sh", "bash", "env", "cat", "echo", "printf", "sleep", "ls", "mkdir", "rm", "rmdir", "mv", "cp", "ln", "chmod",
               "touch", "head", "tail", "wc", "grep", "sed", "awk", "tr", "cut", "sort", "uniq", "date", "dirname",
               "basename", "true", "false", "test", "[", "kill", "mktemp", "tee", "xargs", "find", "readlink", "id", "uname",
@@ -487,6 +488,11 @@ def llm_fresh(monkeypatch):
             monkeypatch.setattr(adapter, "base", CLOSED_BASE)
     for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
         monkeypatch.delenv(key, raising=False)
+    # model-server discovery (models/jobs.py) probes the same registry bases: the closed port too, never the owner's
+    import lucytop.models.jobs as lucy_model_jobs
+    real = lucy_model_jobs._entries
+    monkeypatch.setattr(lucy_model_jobs, "_entries", lambda: [{**e, "base": CLOSED_BASE+("/v1" if e["api"] == "openai" else "")}
+                                                             for e in real()])
     lucy_llm.reset()
     yield
     lucy_llm.reset()

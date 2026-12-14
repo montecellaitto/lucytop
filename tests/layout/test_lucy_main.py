@@ -801,10 +801,10 @@ class ControlWindowTests(unittest.TestCase):
         bind=next(a for a in calls if a[:3]==("bind-key","-n","MouseDown1Border"))[-1]
         words=shlex.split(bind)
         self.assertEqual(words[:3],["if-shell","-F","#{||:#{==:#{mouse_pane},#{@lucy_C}},#{==:#{mouse_pane},#{@lucy_ctl_claude}}}"])
-        self.assertIn("--voice swap --window",words[3])
+        self.assertIn("--column-voice swap --window",words[3])
         self.assertTrue(words[3].startswith("run-shell -b"))
         self.assertEqual(words[4],"select-pane -t {mouse}")
-        self.assertEqual(app.voice_action("swap"),app.fkey_actions("%1")["F4"].replace("--voice lucy","--voice swap"))
+        self.assertEqual(app.voice_action("swap"),app.fkey_actions("%1")["F4"].replace("--column-voice lucy","--column-voice swap"))
 
     def test_restore_main_keeps_control_window(self):
         calls=[]

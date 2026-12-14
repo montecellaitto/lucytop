@@ -104,7 +104,7 @@ The owner's live session finds its panes through these identifiers. The keys of 
 |---|---|---|
 | **Decisions** (title **Command & Decisions**) | Lucy Control's first section: everything waiting on the owner (drafts, tool requests, model actions, commands for Lazy, rollbacks, shortcut promotions, optimizer proposals), each with a kind icon, a risk word and colour, and a state marker. Home's status line shows its count `⚖ n`. **Built (plan 20)** as the Command & Decisions pane; **plan 36** made it the console's section 0 (F8 opens on it while decisions wait; a click on `⚖` too). | "Inbox", "approvals queue" |
 | **Action** | One record of something consequential: proposed → approved / rejected / expired → running → done / failed / unknown, tied to its exact arguments and re-checked before it runs. Decisions is its view. **Built (plan 20):** `plane/actions.py`. | "job" (a job is a collector function) |
-| **Global pause** | F12, from any pane: stops the task queue, in-flight model calls, model loads and approved-but-unstarted actions. Shows `⏸ PAUSED`. **Built (plan 20):** F12, `--pause`, Lucy's `pause()`; model loads join with Models·GPU. | "kill switch" |
+| **Global pause** | F12, from any pane: stops the task queue, in-flight model calls, model loads and approved-but-unstarted actions. Shows `⏸ PAUSED`. **Built (plan 20):** F12, `--pause`, Lucy's `pause()`; model loads joined with Models·GPU (plan 34). | "kill switch" |
 | **Task runner** | The process (`--collector run --scope tasks`) that runs background LLM **tasks** one at a time, with triggers, budgets and validated output. **Built (plan 20):** `plane/tasks.py`, supervised by the collector. | "agent", "daemon" |
 | **Task** | One defined background LLM job (prompt, profile, trigger, tools, output, destination, budget), e.g. the log summary. | "job" |
 | **Profile** | A named set in config picking provider, model, fallbacks, needed capabilities, timeout and caps for one use (e.g. `lazy_answer`). Shown in the AI section as a role row. | |
@@ -112,9 +112,29 @@ The owner's live session finds its panes through these identifiers. The keys of 
 | **Tool catalog** | The list in code of every tool LucyTop can hand a model, graded read / light / heavy / command, with the roles that may hold each. | |
 | **Elevation** | A background call asking the owner for a tool beyond its grant; it appears as a ⚙ Decision. | "escalation" |
 | **Handoff** | Luke passing a plan step to Lucy over the bus (`plan.handoff`); Lucy reports back with `plan.result`. | |
-| **Model server** | A local server that hosts models (Ollama, LM Studio, llama.cpp, vLLM…), managed in the Models·GPU section. | |
+| **Model server** | A local server that hosts models (Ollama, LM Studio, llama.cpp, vLLM…), managed in the Models·GPU section. **Built (plan 34):** `models/` (one Ollama adapter, one OpenAI-compatible adapter whose abilities come from the server's replies), jobs `model_servers` and `model_list`, the interim Models·GPU row in Services & Tasks, `--models status|list`. | |
 | **Live view** | A generated Markdown document (often with Mermaid) that LucyTop rewrites when its state changes, shown in the leaf pane. | |
 | **Tile**, **Section** | See Screen above (built in plan 36). | |
+
+## Added Dec 14 (Stage 4a delivered, plan 29)
+
+| Term | Meaning | Today in code / UI | Avoid |
+|---|---|---|---|
+| **Librarian** | The background process that keeps the knowledge library: indexes, embeds, answers recall, dreams and runs the mind loop. The only process that loads the embedding model. | `knowledge/librarian.py`, collector scope `librarian`, Control row Librarian | "indexer daemon", "RAG server" |
+| **Library** | What the librarian knows about this machine: docs, chunks, vectors and the file map. Rebuildable. | `<data folder>/knowledge.sqlite3` | "vector DB", "knowledge base" |
+| **Recall** | Finding what the library and the memories hold, by meaning and keywords. | `recall()`, `--recall`, Lucy's `recall` tool | "search", "RAG" |
+| **Hard memory** | Knowledge true by its source (manuals, apps, settings, LucyTop's docs, the machine baseline); never decays. | `hard = 1` | |
+| **Soft memory** | Experience (file summaries, focuses, memories); decays with time unless used or pinned. | `hard = 0` | |
+| **Memory** | A short masked note in plain words, with strength and history; the owner's or a voice's record, or an approved proposal. | `memories` (state.sqlite3), `remember`/`pin`/`forget` | "fact" (a memory is not the machine's current truth) |
+| **Dreaming** | Memory upkeep in small steps while the owner and the machine are idle: coalesce, fragment, archive, cap. | `knowledge/dream.py`, `dream.state` | "background job" |
+| **State of mind** | The graph of perceived things, episodes and memories, with each voice's activation over it. | `mind.sqlite3`, `--mind` | "knowledge graph" |
+| **Working memory** | A voice's top active part of the state of mind, given in every turn. | `mind.working_set`, `mind()` | "context window" |
+| **Voice** | One of the control plane's two inner speakers: **Lucy** (pane C) and **Luke** (pane CC). | `lucy`, `luke` | "agent" for this meaning |
+| **Monologue** | The line-by-line notes the voices write: the shared monologue, and one **focus** per task per voice. | `note()`, `mind.monologue`, `focus.<voice>` | "log" |
+| **Focus** | A voice's own monologue for one task, open until "done" or idle. | `note(text, task=…)` | |
+| **Statement** | One thing said, with a narrative face and optionally the compact form `subject relation object {role: value}`. | `knowledge/grammar.py` | |
+| **Fact / hypothesis** | A statement that may act (fact or confirmed, from the collector, an index of the machine or the owner) / one that may not (anything a voice, the model, a task or a document says). | `may_act`, `thought.hypotheses.*` | |
+| **Stream of consciousness** | The readable timeline of notes, shares, dreaming and statements. Never a model summary. | `--thoughts`, `views/thoughts.md`, Control row Thoughts | |
 
 ## Open questions for the owner
 1. Is **thing** the right word, or do you prefer entity, item, resource or object?
