@@ -33,7 +33,8 @@ def _git(root, *args):
 @pytest.mark.parametrize("verb", sorted(stackgit.ARGV))
 def test_git_argv_fixed_and_pinned(folder, monkeypatch, verb):
     assert PINNED == {"PREFIX": list(stackgit.PREFIX), "ARGV": {k: list(v) for k, v in stackgit.ARGV.items()},
-                      "ENV": list(stackgit.ENV), "REV": stackgit.REV.pattern}
+                      "ENV": list(stackgit.ENV), "REV": stackgit.REV.pattern, "ODD": list(stackgit.ODD),
+                      "UNSAFE_CONFIG": stackgit.UNSAFE_CONFIG.pattern}
     words = stackgit.argv(verb, **VALUES)
     assert isinstance(words, list) and words[:len(stackgit.PREFIX)] == list(stackgit.PREFIX)
     assert "core.hooksPath=/dev/null" in words and "core.fsmonitor=" in words and "commit.gpgsign=false" in words
@@ -52,6 +53,7 @@ def test_git_argv_fixed_and_pinned(folder, monkeypatch, verb):
     assert seen["shell"] is False and seen["argv"][1:] == words[1:] and seen["timeout"] <= stacks.CAPS["git_timeout"]
     assert set(seen["env"]) == set(stackgit.ENV) and seen["env"]["GIT_CONFIG_GLOBAL"] == "/dev/null"
     assert seen["env"]["GIT_DIR"] == str(stacks.folder()/".git") and seen["env"]["HOME"] != os.environ["HOME"]
+    assert seen["env"]["GIT_LITERAL_PATHSPECS"] == "1" and "core.attributesFile=/dev/null" in words
     for bad in (lambda: stackgit._rev("--output=/tmp/x"), lambda: stackgit._rel(stacks.folder(), "../x.md")):
         with pytest.raises(stacks.Refused):   # values are checked before any argv: a rev is hex, a path stays inside
             bad()
@@ -77,13 +79,81 @@ def _without_git(root):
             assert not (root/"projects"/"a.md").exists()
 
 
+def _pages(root):
+    return {p: p.read_bytes() for p in root.rglob("*.md")}
+
+
+def _glob_pathspec(root):
+    """A wildcard is never a page name nor a path git sees; another page's pending edit is never committed."""
+    for name in ("a", "b"):
+        stacks.write(stacks.page_path("projects", name), name, {}, author="owner", why=name)
+    b = root/"projects"/"b.md"
+    b.write_bytes(b.read_bytes()+b"the owner's pending edit\n")
+    head, before = _git(root, "rev-parse", "HEAD"), _pages(root)
+    for act in (lambda: stacks.write(root/"projects"/"*.md", "x", {}, author="lucy", why="x"),
+                lambda: stackgit.commit(root, ["projects/*.md"], author="lucy", message="x"),
+                lambda: stackgit.commit(root, ["projects/[ab].md"], author="owner", message="x")):
+        with pytest.raises(stacks.Refused):
+            act()
+    assert _git(root, "rev-parse", "HEAD") == head and _pages(root) == before
+    stacks.write(stacks.page_path("projects", "a"), "a2", {}, author="lucy", why="a2")
+    assert _git(root, "show", "--name-only", "--format=", "HEAD").split() == ["projects/a.md"]
+    assert _git(root, "status", "--porcelain").splitlines() == [" M projects/b.md"]
+
+
+def _commit_fails(root):
+    """A failed commit puts the disk back (old bytes, old name; a new page set aside) and refuses; the next writer's
+    commit names only its own page."""
+    a = stacks.page_path("projects", "a")
+    stacks.write(a, "one", {}, author="owner", why="one")
+    head, before, real = _git(root, "rev-parse", "HEAD"), _pages(root), stackgit._run
+
+    def failing(r, verb, **kw):
+        if verb == "commit":
+            raise stacks.Refused("git commit failed: test")
+        return real(r, verb, **kw)
+    with mock.patch.object(stackgit, "_run", failing):
+        for act in (lambda: stacks.write(a, "two", {}, author="lucy", why="two"),
+                    lambda: stacks.write(stacks.page_path("projects", "c"), "new", {}, author="luke", why="c"),
+                    lambda: stacks.archive(a, author="lucy")):
+            with pytest.raises(stacks.Refused):
+                act()
+    assert _pages(root) == before and _git(root, "rev-parse", "HEAD") == head
+    assert list((Path(os.environ["HOME"]).rglob("unsaved/*projects-c.md")))   # the new page is kept, outside Stacks
+    stacks.write(stacks.page_path("projects", "d"), "d", {}, author="owner", why="d")
+    assert _git(root, "show", "--name-only", "--format=", "HEAD").split() == ["projects/d.md"]
+
+
+def _timeout_lock(root):
+    """A timed-out commit leaves no index.lock behind (the call made it), and the next write goes through."""
+    a = stacks.page_path("projects", "a")
+    stacks.write(a, "one", {}, author="owner", why="one")
+    before, real = a.read_bytes(), subprocess.run
+
+    def slow(argv, **kw):
+        if "commit" in argv:
+            (root/".git"/"index.lock").write_text("")
+            raise subprocess.TimeoutExpired(argv, 1)
+        return real(argv, **kw)
+    with mock.patch.object(stackgit.subprocess, "run", slow), pytest.raises(stacks.Refused):
+        stacks.write(a, "two", {}, author="lucy", why="two")
+    assert not (root/".git"/"index.lock").exists() and a.read_bytes() == before
+    stacks.write(a, "three", {}, author="lucy", why="three")
+    assert _git(root, "log", "-1", "--format=%s") == "lucy: three\n"
+
+
+SCENARIOS = {"glob_pathspec": _glob_pathspec, "commit_fails_restored": _commit_fails, "timeout_clears_lock": _timeout_lock}
+
+
 @pytest.mark.real_tools("git")
-@pytest.mark.parametrize("author", [*stacks.AUTHORS, *sorted(REFUSED)])
+@pytest.mark.parametrize("author", [*stacks.AUTHORS, *sorted(REFUSED), *sorted(SCENARIOS)])
 def test_commit_author_per_writer(folder, author):
     if author in REFUSED:
         with pytest.raises(stacks.Refused):
             REFUSED[author](stacks.folder())
         return
+    if author in SCENARIOS:
+        return SCENARIOS[author](stacks.folder())
     page = stacks.page_path("projects", "a")
     stacks.write(page, "first", {}, author=author, why=f"write projects/a {SECRET}\nsecond line")
     first = page.read_bytes()
@@ -124,7 +194,24 @@ def _target_exists(root):
     return root
 
 
-ADOPTION = {"empty": (lambda root: root, True), "marked": (_marked, True), "target_exists_unmarked": (_target_exists, False),
+def _gitfile(root):
+    _marked(root)
+    (root/".git").write_text("gitdir: /nowhere/else\n")
+    return root
+
+
+def _unsafe_config(key, value):
+    def make(root):
+        _marked(root)
+        _git(root, "init", "-q")
+        _git(root, "config", key, value)
+        return root
+    return make
+
+
+ADOPTION = {"gitfile": (_gitfile, False), "marked_with_filter": (_unsafe_config("filter.x.clean", "cat"), False),
+            "marked_with_hookspath": (_unsafe_config("core.hooksPath", "/nowhere"), False),
+            "empty": (lambda root: root, True), "marked": (_marked, True), "target_exists_unmarked": (_target_exists, False),
             "foreign_repo": (_foreign_repo, False), "non_empty_unmarked": (_unmarked, False)}
 
 
@@ -136,14 +223,13 @@ def test_foreign_repo_never_adopted(folder, case):
     root = stacks.folder()
     if not adopted:
         before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
-        with pytest.raises(stacks.Refused, match="not adopted|never adopted"):
+        with pytest.raises(stacks.Refused):
             stackgit.ensure()
         for act in (lambda: stacks.write(stacks.page_path("projects", "a"), "x", {}, author="owner", why="x"),
                     lambda: stacks.archive(stacks.page_path("projects", "a"), author="owner")):
-            with pytest.raises(stacks.Refused, match="not adopted|never adopted"):   # refused before the disk
+            with pytest.raises(stacks.Refused):   # refused before the disk
                 act()
         assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
-        assert not (root/stacks.MARKER).exists()
         assert case != "foreign_repo" or _git(root, "status", "--porcelain", "--untracked-files=no") == ""
         return
     stackgit.ensure()

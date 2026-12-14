@@ -123,7 +123,7 @@ def security():
 
 def _stacks_git(git):
     return {"PREFIX": list(git.PREFIX), "ARGV": {k: list(v) for k, v in git.ARGV.items()}, "ENV": list(git.ENV),
-            "REV": git.REV.pattern}
+            "REV": git.REV.pattern, "ODD": list(git.ODD), "UNSAFE_CONFIG": git.UNSAFE_CONFIG.pattern}
 
 
 def _service_control(svc):

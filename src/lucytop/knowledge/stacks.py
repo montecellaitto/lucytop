@@ -127,8 +127,8 @@ def cloud_ok(kind, meta=None):
 def _slug_parts(slug):
     if not isinstance(slug, str) or not slug.strip():
         raise Refused("empty page name")
-    if "\x00" in slug or os.path.isabs(slug) or slug.startswith("~") or "\\" in slug:
-        raise Refused(f"{slug!r}: not a page name (absolute or odd characters)")
+    if "\x00" in slug or os.path.isabs(slug) or slug.startswith("~") or any(ch in slug for ch in "\\*?[]"):
+        raise Refused(f"{slug!r}: not a page name (absolute, wildcards or odd characters)")
     parts = slug.split("/")
     for part in parts:
         if part in ("", ".", ".."):
@@ -489,6 +489,31 @@ def versioned(root, author):
         logging.getLogger(__name__).warning("Stacks: %s", reason)
 
 
+def _committed(root, paths, *, author, message, undo):
+    """commit(), and when it fails, undo() first (the disk back as it was) and refuse: never an uncommitted change
+    left for the next writer to commit under its name."""
+    try:
+        return commit(root, paths, author=author, message=message)
+    except Exception as exc:
+        undo()
+        raise Refused(f"not saved: the commit failed ({exc})") from exc
+
+
+def _set_aside(root, parts):
+    """A new page whose commit failed: moved out to <data folder>/stacks-tmp/unsaved/ (kept, never deleted)."""
+    src = root.joinpath(*parts)
+    if not os.path.lexists(src):
+        return
+    dest = lucy_config.private_folder(lucy_config.data_dir()/"stacks-tmp"/"unsaved")/f"{time.time_ns()}-{'-'.join(parts)}"
+    try:
+        os.replace(src, dest)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        dest.write_bytes(_read_bytes(src) or b"")
+        os.unlink(src)   # its bytes are kept in the data folder first
+
+
 def commit(root, paths, *, author, message):
     """The commit hook: plan 42 T2's knowledge/stackgit.py commit() when that module exists; until then nothing
     (the change is unversioned). paths are relative to root; message is masked already."""
@@ -606,7 +631,8 @@ def write(path, body, meta, *, author, base=None, why):
         if len(data) > page_cap():
             raise Refused(f"page too big: {len(data)} bytes, at most {page_cap()} (stacks.max_page_kb)")
         _put(root, parts, data)
-        commit(root, ["/".join(parts)], author=author, message=_mask(why.strip()))
+        _committed(root, ["/".join(parts)], author=author, message=_mask(why.strip()),
+                   undo=lambda: _put(root, parts, old_bytes) if old_bytes is not None else _set_aside(root, parts))
         return hashlib.sha256(data).hexdigest()
 
 
@@ -639,7 +665,10 @@ def archive(path, *, author, why=None):
         meta = {**meta, "status": "archived", "updated": {"by": author, "at": _now()}}
         _put(root, dest, render(_mask(meta), _mask(body)).encode("utf-8"))
         message = _mask((why or f"archive {'/'.join(parts)[:-3]}").strip())
-        commit(root, ["/".join(parts), "/".join(dest)], author=author, message=message)
+        def undo():
+            os.rename(root.joinpath(*dest), src)   # back under its old name, its old bytes
+            _put(root, parts, data)
+        _committed(root, ["/".join(parts), "/".join(dest)], author=author, message=message, undo=undo)
         return root.joinpath(*dest)
 
 

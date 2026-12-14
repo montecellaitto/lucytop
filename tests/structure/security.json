@@ -1604,7 +1604,9 @@
    "-c",
    "maintenance.auto=false",
    "-c",
-   "core.symlinks=false"
+   "core.symlinks=false",
+   "-c",
+   "core.attributesFile=/dev/null"
   ],
   "ARGV": {
    "version": [
@@ -1626,7 +1628,8 @@
     "--cached",
     "--quiet",
     "--no-ext-diff",
-    "--"
+    "--",
+    "{paths}"
    ],
    "commit": [
     "-c",
@@ -1638,7 +1641,9 @@
     "--no-verify",
     "--author={who} <{who}@lucytop.local>",
     "-m",
-    "{message}"
+    "{message}",
+    "--",
+    "{paths}"
    ],
    "mv": [
     "mv",
@@ -1692,8 +1697,20 @@
    "GIT_DIR",
    "GIT_WORK_TREE",
    "GIT_TERMINAL_PROMPT",
-   "LC_ALL"
+   "LC_ALL",
+   "GIT_LITERAL_PATHSPECS"
   ],
-  "REV": "[0-9a-f]{7,40}"
+  "REV": "[0-9a-f]{7,40}",
+  "ODD": [
+   "*",
+   "?",
+   "[",
+   "]",
+   "\\",
+   "\u0000",
+   "\n",
+   "\r"
+  ],
+  "UNSAFE_CONFIG": "^(filter\\.|include|core\\.(hookspath|fsmonitor|askpass|sshcommand)$)"
  }
 }

@@ -21,6 +21,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import time
 from contextlib import contextmanager
@@ -34,15 +35,16 @@ import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.store as lucy_store
 
 PREFIX = ("git", "--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=", "-c", "commit.gpgsign=false",
-          "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.symlinks=false")
+          "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.symlinks=false",
+          "-c", "core.attributesFile=/dev/null")
 EMAIL = "{who}@lucytop.local"
 ARGV = MappingProxyType({
     "version": ("version",),
     "init": ("init", "-q", "--initial-branch=main"),
     "add": ("add", "-A", "--", "{paths}"),
-    "staged": ("diff", "--cached", "--quiet", "--no-ext-diff", "--"),
+    "staged": ("diff", "--cached", "--quiet", "--no-ext-diff", "--", "{paths}"),
     "commit": ("-c", "user.name={who}", "-c", "user.email="+EMAIL, "commit", "-q", "--no-verify",
-               "--author={who} <"+EMAIL+">", "-m", "{message}"),
+               "--author={who} <"+EMAIL+">", "-m", "{message}", "--", "{paths}"),
     "mv": ("mv", "--", "{src}", "{dst}"),
     "log": ("log", "-n", "{n}", "--format=%H%x1f%an%x1f%aI%x1f%s", "--", "{paths}"),
     "show": ("show", "--no-ext-diff", "--no-textconv", "--format=%H%x1f%an%x1f%aI%x1f%s", "{rev}", "--", "{path}"),
@@ -51,8 +53,11 @@ ARGV = MappingProxyType({
     "cat-file": ("cat-file", "blob", "{rev}:{path}"),
 })
 ENV = ("PATH", "HOME", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_DIR", "GIT_WORK_TREE", "GIT_TERMINAL_PROMPT",
-       "LC_ALL")
+       "LC_ALL", "GIT_LITERAL_PATHSPECS")
 REV = re.compile(r"[0-9a-f]{7,40}")
+ODD = ("*", "?", "[", "]", "\\", "\0", "\n", "\r")   # never in a path git sees (with GIT_LITERAL_PATHSPECS as well)
+# A repo config that sets one of these could run a program or read another file: the folder is never used then.
+UNSAFE_CONFIG = re.compile(r"^(filter\.|include|core\.(hookspath|fsmonitor|askpass|sshcommand)$)")
 LOG_CAP = 500           # entries one log() returns at most
 MESSAGE_CHARS = 200     # a commit subject's length at most (after "<who>: ")
 IGNORED = (".DS_Store",)   # Finder's own file: never makes a folder "non-empty"
@@ -91,8 +96,8 @@ def _rel(root, path):
     parts = p.parts
     if not parts or any(part in ("", ".", "..") for part in parts) or parts[0] == ".git" or parts[0].startswith("-"):
         raise Refused(f"{path}: not a Stacks path")
-    if any(ch in str(p) for ch in ("\0", "\n", "\r")):
-        raise Refused(f"{path!r}: not a Stacks path")
+    if any(ch in str(p) for ch in ODD):
+        raise Refused(f"{path!r}: not a Stacks path (wildcards, backslashes and control characters are refused)")
     return p.as_posix()
 
 
@@ -132,7 +137,7 @@ def _env(root):
     home = lucy_config.private_folder(lucy_config.data_dir()/"stacks-git-home")
     return {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_DIR": str(Path(root)/".git"), "GIT_WORK_TREE": str(root),
-            "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+            "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_LITERAL_PATHSPECS": "1"}
 
 
 def _run(root, verb, ok=(0,), **values):
@@ -141,10 +146,12 @@ def _run(root, verb, ok=(0,), **values):
         raise Refused("git is missing (install the Xcode command line tools)")
     words = argv(verb, **values)
     words[0] = exe
+    started = time.time()
     try:
         got = subprocess.run(words, shell=False, cwd=str(root), env=_env(root), capture_output=True, text=True,
                              timeout=timeout(), stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
+        _stale_lock(root, started)
         raise Refused(f"git {verb} took longer than {timeout():g}s (stacks.git_timeout)") from None
     except OSError as exc:
         raise Refused(f"git {verb} did not start: {exc}") from None
@@ -152,6 +159,33 @@ def _run(root, verb, ok=(0,), **values):
         tail = (got.stderr or got.stdout or "").strip().splitlines()
         raise Refused(f"git {verb} failed: {tail[-1] if tail else got.returncode}")
     return got
+
+
+_CLEARED = []   # a stale index.lock cleared: journaled once per process
+
+
+def _stale_lock(root, started):
+    """After a timed-out call (subprocess.run killed it; callers hold the repo lock, so no other LucyTop git runs
+    here): remove .git/index.lock when that call made it (a regular file no older than the call). An older lock is
+    another git's and is left alone. One unlink, journaled once."""
+    lock = Path(root)/".git"/"index.lock"
+    try:
+        st = os.lstat(lock)
+    except OSError:
+        return
+    if not stat.S_ISREG(st.st_mode) or st.st_mtime < started-1:
+        return
+    try:
+        os.unlink(lock)
+    except OSError:
+        return
+    if not _CLEARED:
+        _CLEARED.append(str(lock))
+        try:
+            import lucytop.plane.journal as lucy_journal
+            lucy_journal.record("librarian", "finding", f"Stacks: cleared a stale git index.lock after a timeout ({lock})")
+        except Exception:   # the journal is best effort here: never fail the refusal over it
+            pass
 
 
 def status():
@@ -209,6 +243,34 @@ def _files(root):
     return out
 
 
+def _keys(text):
+    """The keys a git config file sets, lowercased as section.key (subsection names left out)."""
+    section, out = "", []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line.startswith("["):
+            section = re.split(r'[\s"\]]', line[1:], maxsplit=1)[0].lower()
+            continue
+        key = re.split(r"[\s=]", line, maxsplit=1)[0].lower()
+        out.append(f"{section}.{key}")
+    return out
+
+
+def _safe_config(dot):
+    cfg = dot/"config"
+    if os.path.islink(cfg):
+        raise Refused(f"{cfg}: a symlink; this folder is not adopted")
+    try:
+        text = cfg.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return
+    bad = sorted({k for k in _keys(text) if UNSAFE_CONFIG.match(k)})
+    if bad:
+        raise Refused(f"{cfg} sets {', '.join(bad)}: this folder is not adopted")
+
+
 def _ensure(root):
     root = Path(root)
     marker, dot = root/lucy_stacks.MARKER, root/".git"
@@ -218,7 +280,10 @@ def _ensure(root):
     has_marker, has_git = os.path.lexists(marker), os.path.lexists(dot)
     if has_marker and not marker.is_file():
         raise Refused(f"{marker}: not a file; this folder is not adopted")
+    if has_git and not stat.S_ISDIR(os.lstat(dot).st_mode):
+        raise Refused(f"{dot}: not a folder (a gitfile points elsewhere); this folder is not adopted")
     if has_git and has_marker:
+        _safe_config(dot)
         return root
     if has_git:
         raise Refused(f"{root}: a git repo LucyTop did not make (no {lucy_stacks.MARKER}): never adopted; "
@@ -232,8 +297,10 @@ def _ensure(root):
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write("LucyTop Stacks: this folder is versioned by LucyTop (knowledge/stackgit.py).\n")
     _run(root, "init")
-    _run(root, "add", paths=[lucy_stacks.MARKER, *others])
-    _run(root, "commit", who=lucy_stacks.OWNER, message=subject(lucy_stacks.OWNER, "start the Stacks repo"))
+    _safe_config(dot)
+    first = [lucy_stacks.MARKER, *others]
+    _run(root, "add", paths=first)
+    _run(root, "commit", who=lucy_stacks.OWNER, message=subject(lucy_stacks.OWNER, "start the Stacks repo"), paths=first)
     return root
 
 
@@ -250,9 +317,9 @@ def ensure(root=None):
 
 def _commit(root, rels, who, message):
     _run(root, "add", paths=rels)
-    if _run(root, "staged", ok=(0, 1)).returncode == 0:
+    if _run(root, "staged", ok=(0, 1), paths=rels).returncode == 0:
         return None   # nothing changed
-    _run(root, "commit", who=who, message=subject(who, message))
+    _run(root, "commit", who=who, message=subject(who, message), paths=rels)   # these paths only, never the whole index
     return _run(root, "log", n="1", paths=[]).stdout.split("\x1f", 1)[0].strip()
 
 
