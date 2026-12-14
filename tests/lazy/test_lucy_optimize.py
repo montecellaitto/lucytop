@@ -18,6 +18,7 @@ class OptimizationTests(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        self.addCleanup(lambda: __import__("lucytop.plane.journal",fromlist=["flush"]).flush(3))   # runs before the folder goes: queued journal entries land first
         self.root=Path(temp.name)
         env=patch.dict(os.environ,HOME=temp.name,PATH=temp.name+":"+os.environ["PATH"])
         env.start()

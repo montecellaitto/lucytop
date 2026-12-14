@@ -188,6 +188,10 @@ def proposal(text):
     return "Review",text
 
 
+LOG_KINDS={"Plan":"finding","Check":"command","Result":"output","Finding":"finding","Local draft":"reply",
+           "Claude":"error","Timeout":"error","Retry":"error","Cancelled":"action"}   # Session.log kinds the journal records
+
+
 class Session:
     def __init__(self,folder):
         self.folder=Path(folder)
@@ -213,6 +217,8 @@ class Session:
     def log(self,kind,text):
         if kind in ("Plan","Finding","Check","Result","Retry","Cancelled","Timeout","Context"):
             self.trace.workflow.append((kind,catalog.sample(str(text),400)))
+        if kind in LOG_KINDS:
+            catalog.note(self.trace.rid,LOG_KINDS[kind],clean(text)[:lucy_config.get("limits.log_line")])
         self.entry+=1
         line=f"{self.entry:03d} {time.strftime('%H:%M:%S')}  {kind}  {clean(text)[:lucy_config.get('limits.log_line')]}"
         self.events.append(line)
@@ -680,6 +686,11 @@ def helper(args):
             try:
                 trace.publish(folder)
             except OSError:
+                pass
+            try:
+                import lucytop.plane.journal as lucy_journal
+                lucy_journal.flush(lucy_config.get("journal.flush_wait"))
+            except Exception:
                 pass
 
 

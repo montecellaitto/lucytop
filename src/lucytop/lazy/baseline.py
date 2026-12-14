@@ -133,6 +133,9 @@ class Recorder:
             self.run=now
             pending=self.root/"running.json"
             self.command=json.loads(pending.read_text())["command"] if pending.exists() else ""
+            if self.command and self.active[1]=="draft":
+                import lucytop.lazy.catalog as lazy_catalog
+                lazy_catalog.note(self.active[0],"approval","approved: "+self.command)
         elif marker=="E" and self.active and hasattr(self,"run"):
             rid,outcome,display=self.active
             self.active=None
@@ -145,6 +148,9 @@ class Recorder:
             if self.command:
                 import lucytop.lazy.catalog as lazy_catalog
                 lazy_catalog.executed(rid,self.command,excerpt if excerpt is not None else "[interactive output unavailable]",code)
+                lazy_catalog.note(rid,"command",f"{self.command} → exit {code}",end=excerpt is None)
+                if excerpt is not None:
+                    lazy_catalog.note(rid,"output",excerpt,end=True)
 
 
 def report(session,action,comment=""):

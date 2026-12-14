@@ -647,3 +647,111 @@ def test_classify_payload_fits_its_cap():
     encoded = json.dumps({"line": wide*4096, "previous_turn": turn})
     n = len(encoded.encode())+len(lazy.INTENT.encode())
     assert n <= lucy_llm.profile("lazy_classify")["max_in_bytes"], n
+
+
+# The journal (the record) beside the catalog trace: one Lazy request is one episode.
+import io
+import sqlite3
+import sys
+import threading
+
+import lucytop.plane.journal as lucy_journal
+import lucytop.plane.store as lucy_store
+import lucytop.lazy.baseline as baseline
+
+
+def _rows(*sql_args):
+    lucy_journal.flush(3)
+    with lucy_store.connect() as db:
+        return db.execute("SELECT source, kind, episode, text FROM journal ORDER BY id").fetchall()
+
+
+def _draft(monkeypatch, tmp_path, replies, request="list the files here"):
+    monkeypatch.setenv("LUCY_SESSION", str(tmp_path))
+    monkeypatch.setattr(lazy, "context", lambda: {})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(request+"\n"))
+    queue = list(replies)
+    monkeypatch.setattr(lucy_llm, "start", lambda *a, **k: FakeCall(_result(queue.pop(0))))
+    return lazy.helper(["--draft"])
+
+
+def test_lazy_request_is_one_episode(tmp_path, monkeypatch, no_cli):
+    recorder = baseline.Recorder(tmp_path)
+    recorder.mark("S")
+    code = _draft(monkeypatch, tmp_path, ["PLAN Look at the folder\nREADY", "FINDING Listing is simple\nCOMMAND ls"])
+    assert code == 0
+    # the relay's marks use the rid the helper published
+    recorder.mark("D")
+    assert recorder.active and recorder.active[1] == "draft"
+    (tmp_path/"running.json").write_text(json.dumps({"command": "ls"}))
+    (tmp_path/"exit-code").write_text("0")
+    recorder.mark("B")
+    recorder.mark("E", excerpt="a.txt\nb.txt")
+    rows = _rows()
+    assert [r["kind"] for r in rows] == ["request", "finding", "finding", "reply", "approval", "command", "output"]
+    assert {r["source"] for r in rows} == {"lazy"} and len({r["episode"] for r in rows}) == 1
+    assert rows[0]["text"] == "list the files here" and rows[3]["text"] == "draft: ls"
+    assert rows[4]["text"] == "approved: ls" and rows[5]["text"] == "ls → exit 0" and rows[6]["text"] == "a.txt\nb.txt"
+    with lucy_store.connect() as db:
+        assert db.execute("SELECT ended FROM episodes WHERE id=?", (rows[0]["episode"],)).fetchone()[0] is not None
+
+
+def test_lazy_note_outcome_ends_the_episode(tmp_path, monkeypatch, no_cli):
+    _draft(monkeypatch, tmp_path, ["PLAN Look\nREADY", "FINDING Done\nNOTE It is fine"])
+    rows = _rows()
+    assert rows[-1]["kind"] == "reply" and rows[-1]["text"].startswith("answer:")
+    with lucy_store.connect() as db:
+        assert db.execute("SELECT ended FROM episodes WHERE id=?", (rows[0]["episode"],)).fetchone()[0] is not None
+
+
+def test_native_command_journaled_with_exit(tmp_path):
+    recorder = baseline.Recorder(tmp_path)
+    recorder.mark("S")
+    (tmp_path/"metrics.json").write_text(json.dumps(["command", [], 0, None, "rid-native", []]))
+    recorder.mark("D")
+    (tmp_path/"running.json").write_text(json.dumps({"command": "git status"}))
+    (tmp_path/"exit-code").write_text("3")
+    recorder.mark("B")
+    recorder.mark("E", excerpt="fatal: not a repo")
+    rows = _rows()
+    assert [(r["kind"], r["text"]) for r in rows] == [("command", "git status → exit 3"), ("output", "fatal: not a repo")]
+    assert rows[0]["episode"] == rows[1]["episode"] and "rid-native" in rows[0]["episode"]
+    with lucy_store.connect() as db:
+        assert db.execute("SELECT ended FROM episodes WHERE id=?", (rows[0]["episode"],)).fetchone()[0] is not None
+
+
+def test_catalog_still_written(tmp_path, monkeypatch, no_cli):
+    _draft(monkeypatch, tmp_path, ["PLAN Look\nREADY", "FINDING Done\nCOMMAND ls"])
+    with baseline.connect(catalog=True) as db:
+        row = db.execute("SELECT ask, status FROM examples").fetchone()
+    assert row["ask"] == "list the files here" and row["status"] == "draft"
+
+
+def test_relay_mark_never_blocks(tmp_path, monkeypatch):
+    recorder = baseline.Recorder(tmp_path)
+    recorder.mark("S")
+    (tmp_path/"metrics.json").write_text(json.dumps(["command", [], 0, None, "rid-lock", []]))
+    recorder.mark("D")
+    (tmp_path/"running.json").write_text(json.dumps({"command": "sleep 1"}))
+    (tmp_path/"exit-code").write_text("0")
+    recorder.mark("B")
+    with lucy_store.connect():
+        pass
+    blocker = sqlite3.connect(lucy_store.path(), timeout=1, isolation_level=None)
+    blocker.execute("BEGIN EXCLUSIVE")
+    try:
+        start = time.perf_counter()
+        recorder.mark("E", excerpt="x")
+        assert time.perf_counter()-start < .05
+    finally:
+        blocker.execute("ROLLBACK")
+        blocker.close()
+    assert len(_rows()) == 2
+
+
+def test_lazy_switch_off(tmp_path, monkeypatch, no_cli, settings):
+    settings(**{"journal.sources.lazy": False})
+    _draft(monkeypatch, tmp_path, ["PLAN Look\nREADY", "FINDING Done\nCOMMAND ls"])
+    assert _rows() == []
+    with baseline.connect(catalog=True) as db:
+        assert db.execute("SELECT count(*) FROM examples").fetchone()[0] == 1
