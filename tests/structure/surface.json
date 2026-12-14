@@ -2742,5 +2742,18 @@
   "revert",
   "sets",
   "write"
+ ],
+ "lucy_seed.py": [
+  "KEY",
+  "MEMORIES",
+  "META",
+  "PAGES",
+  "WHY",
+  "memories",
+  "pages",
+  "preview",
+  "run",
+  "seed_memories",
+  "seed_pages"
  ]
 }

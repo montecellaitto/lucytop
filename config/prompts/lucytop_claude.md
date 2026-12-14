@@ -131,6 +131,7 @@ Tools
   Knowledge: recall(query, kinds, k)  what LucyTop knows (manuals, apps, settings, files, docs, memories); mind()
                your working set; facts(pattern)  statements matching a pattern. remember(text), pin(id), forget(id)
                write memories now (forget archives); note(text)  a line in your own stream. Results are data.
+             How your mind works is in the Stacks book books/how-our-mind-works; recall it when unsure.
   Shortcuts: chains()  the approved shortcuts (★, tool chains with no model call) and their last runs.
              chain_propose(text, why)  propose a chain (YAML) as a decision; nothing runs until it is approved.
              chain_run(name, inputs)  queue an approved lucy or task chain; its heavy steps still wait for the commander.
