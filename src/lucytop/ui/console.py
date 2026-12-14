@@ -41,6 +41,7 @@ SHARED_VERBS = ("hold", "window")
 LABELS = {"open": "open", "toggle": "on/off", "always_allow": "always", "versions": "versions", "undo": "undo",
           "hold": "hold", "window": "window", "back": "back", "help": "help"}
 KEY_CHARS = {"Enter": "\n", "Esc": "\x1b", "Space": " ", "Tab": "\t", "F1": curses.KEY_F1}
+ROWMAP_MAX = 400                   # rows a section may have for the per-row line map; past it the bottom-aligned guess
 WHEEL = {64: -1, 65: 1}            # SGR wheel up / down: rows up / down (ui.mouse.wheel_lines a notch; a coalesced
                                    # burst from cli.read_key carries .steps notches); 66/67 (sideways): nothing is
                                    # wider than its pane here, so ignored
@@ -601,16 +602,23 @@ class Console:
             right = self._body(bw)
             self.drawn, self.body_len = (lw, 1, body), len(right)
             rows = self.rowkeys.get(self.current) or []
+            starts = self._row_lines(bw, len(right))   # body line -> row index (each row's first line)
             if self.selected() in rows and len(right) > body:
-                at = max(0, len(right)-len(rows))+rows.index(self.selected())
+                at = next((n for n, i in starts.items() if i == rows.index(self.selected())),
+                          max(0, len(right)-len(rows))+rows.index(self.selected()))
                 self.offset = min(max(self.offset, at-body+1), at)
             self.offset = max(0, min(self.offset, max(0, len(right)-body)))
-            first = self.offset-(len(right)-len(rows))   # the row index drawn on the body's first line
+            owner = {}   # every body line of a row (a row may wrap onto more lines) -> its row index
+            for n in range(len(right)):
+                if n in starts:
+                    owner[n] = starts[n]
+                elif n-1 in owner and n not in starts and self._continues(right[n]):
+                    owner[n] = owner[n-1]
             for y in range(body):
                 if y < len(self.order):
                     regions.append((y+1, 0, lw, f"section:{self.order[y]}"))
-                if 0 <= first+y < len(rows) and y+self.offset < len(right):
-                    regions.append((y+1, lw+1, w, f"row:{first+y}"))
+                if y+self.offset in owner:
+                    regions.append((y+1, lw+1, w, f"row:{owner[y+self.offset]}"))
             right = right[self.offset:self.offset+body]
             for y in range(body):
                 left = self._entry(self.order[y], lw) if y < len(self.order) else (" "*lw, "norm")
@@ -652,6 +660,65 @@ class Console:
             x += width
         self.regions = tuple(regions)
         return ("".join(p for p, _ in pieces), pieces)
+
+    @staticmethod
+    def _marked(item):
+        """True when a body line is drawn selected: the select style (whole or a piece) or the ▶ marker."""
+        text, style = item
+        return style == "select" or (isinstance(style, list) and any(s == "select" for _, s in style)) \
+            or str(text).lstrip().startswith("▶")
+
+    @staticmethod
+    def _continues(item):
+        """A wrapped row's next line: indented plain text, neither a heading nor dim."""
+        text, style = item
+        return isinstance(style, str) and style in ("norm", "select") and str(text).startswith("  ") and not str(text).strip().startswith("▶")
+
+    def _row_lines(self, w, n):
+        """{body line: row index} of each row's first line, found by drawing the section once per row with that row
+        selected (where its ▶ / select line lands): rows may sit under headings, between groups or above a filter
+        line, so position alone can't tell. Cached per (section, data, width, rows); pure: no I/O."""
+        index = self.current
+        rows = self.rowkeys.get(index) or []
+        data = self.data.get(index)
+        key = (index, id(data), w, tuple(rows), n)
+        if self.rowmap[0] == key:
+            return self.rowmap[1]
+        sec, found = self.sections.get(index), {}
+        if sec is not None and index in self.data and len(rows) <= ROWMAP_MAX:
+            looked = getattr(sec, "looked", None)
+            saved = set(looked) if isinstance(looked, set) else None   # Decisions marks a row looked at when drawn selected
+            try:
+                for i, k in enumerate(rows):
+                    got = self._lines(sec, data, w, k)
+                    line = next((m for m, item in enumerate(got) if self._marked(item)), None)
+                    if line is not None and line not in found:
+                        found[line] = i
+            except Exception:
+                found = {}
+            finally:
+                if saved is not None:
+                    looked.clear()
+                    looked.update(saved)
+        if not found:   # unknown: the rows are the body's last lines (the shape most sections have)
+            found = {n-len(rows)+i: i for i in range(len(rows)) if n-len(rows)+i >= 0}
+        self.rowmap = (key, found)
+        return found
+
+    @staticmethod
+    def _lines(sec, data, w, sel):
+        out = []
+        for item in sec.lines(data, w, sel):
+            if isinstance(item, tuple):
+                text, style = item[0], item[1]
+                if isinstance(style, list):
+                    text = "".join(p for p, _ in style)
+                out.append((text, style))
+            else:
+                out.append((str(item), "norm"))
+        return out
+
+    rowmap = (None, {})
 
     def _entry(self, index, lw):
         sec = self.sections[index]
