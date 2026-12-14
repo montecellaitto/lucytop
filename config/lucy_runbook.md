@@ -75,7 +75,12 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   / voice filter. Bus: / topic filter (fnmatch, e.g. `mind.*`; default `*`), ↑↓ select an event, Enter its full
   masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
 - Clicks: a tile or a row selects it; a second click zooms the tile or opens the row; a section name opens it;
-  the status line's `⚖ n` opens Decisions; an AI column title swaps the voice. Wheel scrolls under the target.
+  the status line's `⚖ n` opens Decisions, `⏸ PAUSED` resumes (as F12), `Lucy …`/`Luke …` show that voice in the
+  column; an AI column title swaps the voice; a click in any pane focuses it. The console's and the Mind window's
+  footer hints are chips: a click runs that key (a destructive one still asks `⚠ y/n`); a bus line selects, a second
+  click opens its JSON. Your dashboard_click never reaches the console's footer row: press keys with dashboard_key.
+  The wheel (and a trackpad, its bursts summed per frame, `ui.mouse.frame_ms`) scrolls the view under the pointer
+  `ui.mouse.wheel_lines` rows; over Lucy, Luke or Lazy it scrolls tmux copy-mode, never arrow keys.
 
 ## Recipes
 
