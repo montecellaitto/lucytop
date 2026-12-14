@@ -187,6 +187,8 @@ def validate_value(entry, value):
         for k, v in value.items():
             if not _text(k, 200) or not _text(v, 300):
                 raise ValueError(f"entry {k!r}: keys and values must be text (quote words like On or Off)")
+            if "key_pattern" in entry and not re.fullmatch(entry["key_pattern"], k):
+                raise ValueError(f"entry {k!r}: not an allowed key")
             if "choices" in entry and v not in entry["choices"]:
                 raise ValueError(f"entry {k!r}: must be one of " + ", ".join(entry["choices"]))
         return dict(value)

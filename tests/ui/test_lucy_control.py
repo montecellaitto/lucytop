@@ -2,7 +2,7 @@ import os
 import stat
 import threading
 import time
-from concurrent.futures import Future, wait
+from concurrent.futures import Future
 
 import pytest
 import yaml
@@ -13,6 +13,7 @@ import lucytop.lucy.mcp as lucy_mcp
 import lucytop.plane.service as lucy_service
 import lucytop.lucy.settings as lucy_settings
 import lucytop.plane.store as lucy_store
+from tests.ui.helpers import FakeTmux, Screen, drive_view, settled  # noqa: F401
 
 FLOOR = "lucytop.yaml:collector.floor_seconds"
 RESTART = "lucytop.yaml:ui.layout.rail_min"
@@ -55,43 +56,6 @@ def ticks_until(c, check, timeout=3.0):
             return True
         time.sleep(.02)
     return check()
-
-
-def settled(c, timeout=3.0):
-    """Wait (bounded, on the futures themselves) until every background job the pane started has finished."""
-    wait([future for future, _ in c.pending.values()], timeout)
-
-
-class StopView(Exception):
-    pass
-
-
-def drive_view(c, keys, kind=None, rounds=50):
-    """Run ctl.view on a fake screen with read_key fed from keys. None stands for no key: the pane's background jobs
-    settle first, then read_key times out (curses.error) so the loop ticks. After the last key the loop keeps ticking
-    while jobs are pending (bounded by rounds), then stops. Returns the screen."""
-    import curses
-    from unittest.mock import patch
-    keys, left = iter(keys), [rounds]
-
-    def read(scr):
-        try:
-            key = next(keys)
-        except StopIteration:
-            if not c.pending or left[0] <= 0:
-                raise StopView
-            left[0] -= 1
-            key = None
-        if key is None:
-            settled(c)
-            raise curses.error()
-        return key
-
-    screen = Screen()
-    with patch.object(ctl.curses, "curs_set", create=True):
-        with pytest.raises(StopView):
-            ctl.view(screen, kind or c.kind, read, None, c)
-    return screen
 
 
 def leaf_key(c, key):
@@ -456,16 +420,6 @@ sys.exit(plan.get("code", 0))
 """
 
 
-class Screen:
-    def __init__(s): s.text, s.cleared = [], 0
-    def erase(s): s.text = []
-    def clear(s): s.cleared += 1
-    def getmaxyx(s): return (12, 80)
-    def addnstr(s, y, x, t, n, *a): s.text.append(t)
-    def refresh(s): pass
-    def timeout(s, ms): pass
-
-
 @pytest.fixture(autouse=True)
 def outside_tmux(monkeypatch):
     monkeypatch.delenv("TMUX_PANE", raising=False)
@@ -522,14 +476,6 @@ def prompts_pane(name="lazy_agent", **kw):
     c.sel = c.names.index(name)
     c.tick(); c.tick()
     return c
-
-
-class FakeTmux:
-    def __init__(self):
-        self.calls = []
-    def __call__(self, *args):
-        self.calls.append(args)
-        return ""
 
 
 def test_enter_opens_leaf_view_only(leaf):

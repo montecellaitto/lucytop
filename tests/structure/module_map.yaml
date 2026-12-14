@@ -9,6 +9,7 @@ lucy_secrets.py: src/lucytop/core/secrets.py
 lucy_layout.py: src/lucytop/core/text.py
 lucy_measure.py: src/lucytop/core/measure.py
 lucy_marks.py: src/lucytop/core/marks.py   # new in plan 20 Task 2 (no flat-layout file): the tmux status marks (paused, decisions)
+lucy_keys.py: src/lucytop/core/keys.py         # new in plan 36 Task 1 (no flat-layout file): the one key grammar (ui.keys) and the key guard
 lucy_install.py: src/lucytop/core/install.py   # new in Task 15 (no flat-layout file): --install, --upgrade, --uninstall
 # collection plane
 lucy_store.py: src/lucytop/plane/store.py
@@ -45,6 +46,7 @@ lucy_network.py: src/lucytop/ui/network.py
 lucy_docker.py: src/lucytop/ui/docker.py
 lucy_system_log.py: src/lucytop/ui/system_log.py
 lucy_control.py: src/lucytop/ui/control.py
+lucy_help.py: src/lucytop/ui/help.py          # new in plan 36 Task 1: F1 help (the key grammar per scope)
 # Lucy Claude
 lucy_panes.py: src/lucytop/lucy/panes.py
 lucy_mcp.py: src/lucytop/lucy/mcp.py

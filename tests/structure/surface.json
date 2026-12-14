@@ -1192,5 +1192,28 @@
   "save",
   "shortcuts",
   "validate"
+ ],
+ "lucy_keys.py": [
+  "CONFIRM_YES",
+  "Confirm",
+  "DESTRUCTIVE",
+  "FKEYS",
+  "FKEY_VERBS",
+  "NAMED",
+  "RESERVED",
+  "SCOPES",
+  "Unguarded",
+  "VERBS",
+  "VIEWS",
+  "answer",
+  "check",
+  "guard",
+  "lookup",
+  "name",
+  "table"
+ ],
+ "lucy_help.py": [
+  "TITLES",
+  "lines"
  ]
 }

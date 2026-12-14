@@ -1,0 +1,196 @@
+"""The one key grammar (design 28 §3, plan 36 Task 1): the table in config (ui.keys), its collision check, the key guard
+(in code: a config edit never rebinds the ⚠ y/n answer nor lets a destructive key skip its confirmation) and F1 help."""
+from concurrent.futures import Future
+
+import pytest
+import yaml
+
+import lucytop.core.config as lucy_config
+import lucytop.core.keys as keys
+import lucytop.lucy.settings as lucy_settings
+import lucytop.ui.help as lucy_help
+
+SCOPES = ("common", "home", "control", "fkeys")
+
+
+@pytest.fixture(autouse=True)
+def fresh():
+    lucy_config.reset()
+    yield
+    lucy_config.reset()
+
+
+def override(**scopes):
+    """Write ui.keys.<scope> overrides straight into settings.yaml (as a hand edit would), bypassing Settings' checks."""
+    path = lucy_config.overrides_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({"lucytop.yaml": {"ui": {"keys": scopes}}}))
+    lucy_config.reset()
+
+
+def raw_table(monkeypatch, **scopes):
+    """ui.keys as config would hand it over, with no schema in the way (a hand-edited repo file)."""
+    real = lucy_config.get
+    shipped = real("ui.keys")
+    raw = {s: scopes.get(s, shipped[s]) for s in SCOPES}
+    monkeypatch.setattr(lucy_config, "get", lambda path: raw if path == "ui.keys" else real(path))
+
+
+class _NoDuplicates(yaml.SafeLoader):
+    pass
+
+
+def _mapping(loader, node, deep=False):
+    seen = set()
+    for key_node, _ in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        assert key not in seen, f"duplicate key {key!r} in config/lucytop.yaml line {key_node.start_mark.line+1}"
+        seen.add(key)
+    return yaml.SafeLoader.construct_mapping(loader, node, deep)
+
+
+_NoDuplicates.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
+
+
+def test_keys_no_collision_per_scope():
+    # the shipped file: no key written twice in one scope (YAML would keep the last silently)
+    shipped = yaml.load((lucy_config.ROOT/"config/lucytop.yaml").read_text(encoding="utf-8"), Loader=_NoDuplicates)["ui"]["keys"]
+    assert set(shipped) == set(SCOPES)
+    assert keys.check() == []
+    table = keys.table()
+    assert set(table) == set(SCOPES)
+    for scope in SCOPES:   # every scope, and each view scope together with the common keys it falls through to
+        assert all(isinstance(k, str) and isinstance(v, str) for k, v in table[scope].items()), scope
+        if scope in ("home", "control"):
+            both = set(table[scope]) & set(table["common"])
+            assert not [k for k in both if table[scope][k] != table["common"][k]], scope
+    # a collision is reported, scope by scope
+    override(home={"p": "pin", "e": "pin"}, control={"1": "section", "d": "versions"})
+    problems = keys.check()
+    assert any("home" in p and "'e'" in p for p in problems), problems
+    assert any("control" in p and "'d'" in p for p in problems), problems
+    assert keys.lookup("home", "e") == "pin" and keys.lookup("control", "e") == "edit"
+
+
+def test_check_reports_a_pause_key_colliding_with_an_fkey(monkeypatch):
+    real = lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda path: "F9" if path == "ui.pause_key" else real(path))
+    assert any("pause_key" in p and "F9" in p for p in keys.check())
+
+
+def test_always_allow_is_A_not_a():
+    for scope in ("common", "control"):
+        assert keys.lookup(scope, "A") == "always_allow"
+        assert keys.lookup(scope, "a") == "approve"
+    assert {"approve", "always_allow"} <= keys.DESTRUCTIVE
+
+
+def test_grammar_meanings():
+    want = {"Enter": "open", "Esc": "back", "q": "back", "e": "edit", "=": "set", "o": "toggle", "g": "run", "s": "stop",
+            "a": "approve", "x": "reject", "d": "diff", "v": "versions", "u": "undo", "/": "find", "?": "ask",
+            "Space": "hold", "w": "window"}
+    assert {k: keys.lookup("control", k) for k in want} == want
+    assert keys.lookup("home", "p") == "pin" and keys.lookup("control", "p") is None
+    assert [keys.lookup("control", str(n)) for n in range(9)] == ["section"]*9 and keys.lookup("home", "3") is None
+    assert keys.lookup("control", "f") is None and keys.lookup("home", "f") is None   # no refresh key: views refresh on events
+    assert keys.lookup("control", "r") is None and keys.lookup("control", "b") is None
+    # curses codes name the same keys
+    import curses
+    assert keys.lookup("home", "\n") == "open" and keys.lookup("home", curses.KEY_ENTER) == "open"
+    assert keys.lookup("home", "\x1b") == "back" and keys.lookup("home", " ") == "hold"
+    assert keys.lookup("fkeys", curses.KEY_F1) == "help"
+    assert keys.name(curses.KEY_F12) == "F12" and keys.name("x") == "x" and keys.name(curses.KEY_UP) is None
+
+
+def test_destructive_keys_confirm():
+    assert keys.DESTRUCTIVE == frozenset({"approve", "always_allow", "reject", "run", "stop", "undo"})
+    assert isinstance(keys.DESTRUCTIVE, frozenset)
+    for scope in SCOPES:
+        for key, verb in keys.table()[scope].items():
+            assert (keys.lookup(scope, key) in keys.DESTRUCTIVE) == (verb in keys.DESTRUCTIVE)
+    ran = []
+    ask = keys.Confirm("⚠ Approve #3?", lambda: ran.append(1))
+    # a destructive verb must come back as a Confirm; anything else is refused before it can be shown as done
+    for verb in sorted(keys.DESTRUCTIVE):
+        assert keys.guard(verb, ask) is ask
+        with pytest.raises(keys.Unguarded):
+            keys.guard(verb, Future())
+        with pytest.raises(keys.Unguarded):
+            keys.guard(verb, "done")
+    assert keys.guard("open", None) is None and isinstance(keys.guard("edit", Future()), Future)
+    assert keys.guard("toggle", ask) is ask   # a row may ask for more than the grammar requires, never less
+    # only y / Y answers yes; every other key (n, Esc, a rebound key) cancels
+    for ch in ("n", "N", "\x1b", "a", "A", "g", "\n", " "):
+        assert keys.answer(ask, ch) is False
+    assert ran == []
+    assert keys.answer(ask, "y") is True and keys.answer(ask, "Y") is True and ran == [1, 1]
+
+
+def test_config_edit_never_rebinds_the_confirmation(monkeypatch):
+    """Security: whatever the config says (even the repo file, past the schema), y/n stay the ⚠ answer, Q stays
+    unbound, destructiveness is the verb's (in code) whatever key carries it, and a made-up verb is dropped."""
+    raw_table(monkeypatch, common={"y": "open", "Y": "run", "n": "back", "N": "approve", "Q": "back", "k": "approve", "a": "open",
+                     "z": "approve_now", "Enter": "open"},
+             home={"y": "pin", "p": "pin"}, control={"n": "section", "1": "section"})
+    for scope in ("common", "home", "control", "fkeys"):
+        for ch in ("y", "Y", "n", "N", "Q"):
+            assert keys.lookup(scope, ch) is None, (scope, ch)
+    assert keys.lookup("home", "k") == "approve" and "approve" in keys.DESTRUCTIVE   # a new key for approve still confirms
+    assert keys.lookup("home", "a") == "open"                                          # approve moved off a: a no longer approves
+    assert keys.lookup("home", "z") is None                                            # unknown verb dropped
+    problems = keys.check()
+    assert any("'y'" in p and "reserved" in p for p in problems), problems
+    assert any("approve_now" in p for p in problems), problems
+    ran = []
+    ask = keys.Confirm("⚠ Run?", lambda: ran.append(1))
+    assert keys.answer(ask, "n") is False and keys.answer(ask, "y") is True and ran == [1]
+    # Settings refuses such an edit outright, and nothing in config can name what is destructive
+    for value in ({"y": "open"}, {"n": "back"}, {"Q": "back"}, {"k": "approve_now"}):
+        with pytest.raises(ValueError):
+            lucy_settings.validate("lucytop.yaml:ui.keys.common", value)
+    assert lucy_settings.validate("lucytop.yaml:ui.keys.home", {"p": "pin", "P": "pin"}) == {"p": "pin", "P": "pin"}
+    # and a hand-written settings.yaml carrying them is ignored whole for that scope: the shipped keys stay
+    monkeypatch.undo()
+    override(common={"y": "approve", "e": "edit"})
+    assert keys.lookup("common", "y") is None and keys.lookup("common", "a") == "approve"
+    for locked in ("lucytop.yaml:ui.keys.fkeys", "lucytop.yaml:ui.keys.destructive", "lucytop.yaml:ui.keys"):
+        assert lucy_settings.spec(locked) is None, locked
+
+
+def test_fkeys_as_today_plus_f1_f4_f9_f12():
+    assert keys.table()["fkeys"] == {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy",
+                                     "F6": "grid", "F7": "logs", "F8": "control", "F9": "luke", "F12": "pause"}
+    assert lucy_config.get("ui.pause_key") == "F12"
+    # today's tmux root bindings keep their keys (cli.py binds F2-F8 to these panes)
+    import inspect
+    import lucytop.cli as cli
+    source = inspect.getsource(cli)
+    for pane, fkey in (("Home", "F2"), ("T", "F3"), ("C", "F4"), ("B", "F5"), ("Rail", "F6"), ("Logs", "F7")):
+        assert f'("{pane}","{fkey}")' in source, (pane, fkey)
+    assert '"F8",control_action()' in source
+    # no F-key outside fkeys, no letter inside it
+    for scope in ("common", "home", "control"):
+        assert not [k for k in keys.table()[scope] if k.startswith("F") and k[1:].isdigit()]
+    with pytest.raises(ValueError):
+        lucy_settings.validate("lucytop.yaml:ui.pause_key", "F9")   # F9 is Luke now
+
+
+def test_help_renders_scope_table():
+    lines = lucy_help.lines("control", 80)
+    text = "\n".join(lines)
+    assert lines and all(len(line) <= 80 for line in lines)
+    assert "Lucy Control" in lines[0]
+    for want in ("Enter", "open / zoom", "Esc, q", "back", "0–8", "always allow", "A ", "F1", "help", "F12", "pause",
+                 "F9", "Luke", "ask Lucy"):
+        assert want in text, want
+    assert "pin" not in text   # Home's key, not Control's
+    assert any("⚠" in line and "approve" in line for line in lines)        # destructive verbs are marked
+    assert "open / zoom ⚠" not in text and "approve ⚠" in text
+    home = "\n".join(lucy_help.lines("home", 80))
+    assert "pin" in home and "0–8" not in home and "Home" in lucy_help.lines("home", 80)[0]
+    narrow = lucy_help.lines("home", 30)
+    assert narrow and all(len(line) <= 30 for line in narrow) and "pin" in "\n".join(narrow)
+    assert len(lucy_help.lines("control", 120)) < len(lucy_help.lines("control", 40))   # two columns when wide
+    # a rebound key shows as rebound
+    override(home={"P": "pin"})
+    assert any(line.lstrip().startswith("P ") or " P " in line for line in lucy_help.lines("home", 80))

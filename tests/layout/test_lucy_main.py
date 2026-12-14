@@ -5,6 +5,7 @@ import pytest
 from unittest.mock import patch
 from subprocess import CompletedProcess
 import lucytop.cli as app
+from tests.ui.helpers import fake_tmux
 
 
 class MainPageTests(unittest.TestCase):
@@ -683,35 +684,10 @@ class ControlWindowTests(unittest.TestCase):
         calls=self.run_page(listing)
         self.assertFalse(any(a[0] in ("new-window","split-window","kill-pane","respawn-pane") for a in calls))
 
-    def fake_tmux(self,windows,delay=0.0):
-        """A tiny tmux: windows is [(id, name)]; new-window appends one. delay widens the list-then-create race."""
-        import itertools, time
-        ids=itertools.count(40)
-        calls=[]
-        def call(*args):
-            calls.append(args)
-            if args[0]=="list-windows":
-                time.sleep(delay)
-                return "\n".join(f"{w} {n}" for w,n in windows)
-            if args[0]=="list-panes":
-                target=args[args.index("-t")+1]
-                if target=="main:Control" and sum(n=="Control" for _,n in windows)!=1:
-                    raise RuntimeError("tmux list-panes — ambiguous or missing window")
-                return ""
-            if args[0]=="new-window":
-                windows.append((f"@{next(ids)}",args[args.index("-n")+1]))
-                time.sleep(delay)
-                return f"%{next(ids)}"
-            if args[0]=="kill-window":
-                target=args[args.index("-t")+1]
-                windows[:]=[w for w in windows if w[0]!=target and not (target=="main:Control" and w[1]=="Control")]
-            return f"%{next(ids)}" if args[0]=="split-window" else ""
-        return call,calls
-
     def test_concurrent_control_page_makes_one_window(self):
         import threading
         windows=[("@1","LucyTop")]
-        call,calls=self.fake_tmux(windows,.05)
+        call,calls=fake_tmux(windows,.05)
         with patch.object(app,"main_call",call):
             runs=[threading.Thread(target=app.control_page) for _ in range(3)]
             for t in runs:
@@ -749,7 +725,7 @@ class ControlWindowTests(unittest.TestCase):
 
     def test_extra_control_windows_are_killed_by_id(self):
         windows=[("@1","LucyTop"),("@5","Control"),("@6","Control")]
-        call,calls=self.fake_tmux(windows)
+        call,calls=fake_tmux(windows)
         with patch.object(app,"main_call",call):
             app.control_page()
         self.assertEqual([n for _,n in windows].count("Control"),1)
