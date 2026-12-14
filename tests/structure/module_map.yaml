@@ -56,6 +56,7 @@ lucy_monologue.py: src/lucytop/knowledge/monologue.py  # new in plan 29 Task 11:
 lucy_digest.py: src/lucytop/knowledge/digest.py  # new in mind2: the librarian's readable collector lines for the Bus chat
 lucy_selfmod.py: src/lucytop/knowledge/selfmod.py  # new in plan 35 Task 9: guarded self-modification (SCOPE in code, versions, checkpoints, freeze; I21)
 lucy_trial.py: src/lucytop/knowledge/trial.py  # new in plan 35 Task 10: self-modification trials (measures, probes, decide, watch and rollback)
+lucy_explain.py: src/lucytop/knowledge/explain.py  # new in plan 46 Task 4: the explainer (every self-tuning outcome in one sentence: the librarian's stream, the bus, the Stacks journal)
 lucy_signals.py: src/lucytop/knowledge/signals.py  # new in plan 46 Task 1: the mind's signals with baselines and targets, the need-curve log and its fit
 lucy_norms.py: src/lucytop/knowledge/norms.py  # new in plan 35 Task 6: norms, per-job baselines from the collector's history (no model)
 lucy_snapshot.py: src/lucytop/knowledge/snapshot.py  # new in plan 35 Task 5: state-of-mind snapshots on notable events

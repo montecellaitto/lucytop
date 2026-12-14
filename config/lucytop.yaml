@@ -814,6 +814,8 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
       fast: 3                 # gains, spread, attention fade (mind.tau_minutes, working_set, window_seconds ...)
       thresholds: 7           # cosine thresholds and memory.link_discount
       slow: 28                # forgetting, stability, archive floor, maturity counts, recall half-lives (an effect shows only after a retention interval)
+  explain:                    # the explainer (plan 46 T4, knowledge/explain.py): every self-tuning outcome in one sentence (narratives selfmod.explain.*)
+    journal_batch: 20         # explanations one Stacks write appends to journals/librarian.md at most (the rest wait for the next dream step)
 trial:                        # trials (knowledge/trial.py); owner-only, never self-tuned (outside selfmod's TUNABLE_ROOTS)
   replay:                     # the offline paired replay for a number (plan 46 T2): a logged window replayed with the base and the candidate value, scored per item; no model, nothing live changes
     min_margin: 0.01          # the candidate's mean paired gain on the tunable's signal must be at least this to win

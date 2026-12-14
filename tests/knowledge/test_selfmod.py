@@ -87,6 +87,8 @@ def test_scope_excludes_security_lists():
         for part in name.split("."):
             node = node[part]
         assert lo <= node <= hi, name
+        assert lo <= lucy_selfmod.PRIOR[name] <= hi, name   # plan 46 T4: each carries its research prior (45a §2)
+    assert set(lucy_selfmod.PRIOR) == set(tunables)
     # prompts: only meta prompts (meta: true), never a voice's own prompt or the Meta Prompter's
     folder = lucy_config.ROOT/"config"/"prompts"
     for path in folder.glob("*.md"):
@@ -112,7 +114,8 @@ def test_scope_excludes_security_lists():
                {"prompts": prompts, "tunables": {**tunables, "memory.thresholds.long.novel": (0.5, 0.9)}},   # a space
                {"prompts": prompts, "tunables": {**tunables, "knowledge.spaces.fast.batch_awake": (1, 8)}},
                {"prompts": prompts, "tunables": {**tunables, "knowledge.embedder": (0, 1)}},
-               {"prompts": prompts, "tunables": {**tunables, "llm.profiles.memory_text.model": (0, 1)}}]
+               {"prompts": prompts, "tunables": {**tunables, "llm.profiles.memory_text.model": (0, 1)}},
+               {"prompts": prompts, "tunables": {**tunables, NAME: (0.75, 0.82)}}]   # its prior (0.72) outside its range
     for scope in widened:
         assert lucy_selfmod.violations(scope), scope
         with pytest.raises(AssertionError):
@@ -150,7 +153,7 @@ def test_selfmod_refuses_out_of_scope_and_out_of_range():
         with pytest.raises(ValueError):
             lucy_settings.set_value(key, value, by="selfmod")
     for name, value in ((NAME, hi + 0.01), (NAME, step(NAME, 1.5)), ("collector.floor_seconds", 120),
-                        ("selfmod.max_step", 0.5), ("lucytop_claude", "hello")):
+                        ("selfmod.max_step", 0.5), ("lucytop_claude", "hello"), ("meta_prompter", "hello")):
         with pytest.raises(ValueError):
             lucy_selfmod.apply(name, value, {"why": "test"})
     with pytest.raises(ValueError):                                    # only the owner or selfmod may write
@@ -538,6 +541,21 @@ def test_tune_refuses_out_of_range_or_over_step(settings, name, value):
     for v in lucy_selfmod.candidates(name):   # what tune itself would try: inside the range, within one step
         assert lo <= v <= hi and abs(v-lucy_selfmod.read(name)) <= most*(1+1e-9)
     assert lucy_selfmod.candidates("memory.repeat_uses") == (2, 4) and lucy_selfmod.max_move("memory.repeat_uses") == 1
+    prior = lucy_selfmod.PRIOR[name]   # the method's step 3: at the prior either way, else one step toward it, never past
+    assert lucy_selfmod.proposal(name, prior) == lucy_selfmod.candidates(name, prior)
+    for away in (lo, hi):
+        got = lucy_selfmod.proposal(name, away)
+        assert len(got) == 1 and min(away, prior) <= got[0] <= max(away, prior) and got[0] != away, (away, got)
+    # owner ruling: toward the prior until a trial toward it loses, then along the gradient (either way), in range
+    away, was = (hi-most if lucy_selfmod._whole(name) else round(hi-most, 6)), lucy_selfmod.read(name)   # off the prior
+    lucy_settings.set_value(f"lucytop.yaml:{name}", away)
+    assert len(lucy_selfmod.proposal(name, away)) == 1                      # before a loss: only the step toward
+    assert lucy_selfmod.tune(name, window=[], signals=reading())[0] == "kept"   # an empty replay: the step toward lost
+    with lucy_store.connect() as db:
+        lost = lucy_selfmod._lost(db, name)
+    got = lucy_selfmod.proposal(name, away, lost=lost["toward"])
+    assert lost["toward"] and len(got) == 2 and got == lucy_selfmod.candidates(name, away) and all(lo <= v <= hi for v in got)
+    lucy_settings.set_value(f"lucytop.yaml:{name}", was)
     settings(**{"selfmod.max_step": 0})   # a hand edit to 0: nothing moves, a count neither
     assert lucy_selfmod.candidates(name) == () and lucy_selfmod.candidates("memory.repeat_uses") == ()
     with pytest.raises(ValueError):
