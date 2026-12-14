@@ -377,6 +377,12 @@
 "lucytop.yaml:mind.hook_busy_ms": {"type": "int", "min": 10, "max": 10000, "desc": "Milliseconds the prompt hook's state.sqlite3 read waits on a lock", "apply": "live"}
 "lucytop.yaml:mind.thresholds.fast.similar": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at least this makes a similar edge (fast space; wins over the flat mind.similar, read only as a fallback)", "apply": "live"}
 "lucytop.yaml:mind.thresholds.fast.jump_similar": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at least this lets activation jump to an unlinked nearest neighbour while spreading (fast space)", "apply": "live"}
+"lucytop.yaml:mind.anticipate": {"type": "int", "min": 0, "max": 100, "desc": "Items in a voice's anticipated tier at most (the engine's hits for what the next turn is predicted to need)", "apply": "live"}
+"lucytop.yaml:mind.anticipate_hits": {"type": "int", "min": 1, "max": 20, "desc": "Engine hits kept per predicted node in the anticipated tier", "apply": "live"}
+"lucytop.yaml:mind.trajectory": {"type": "int", "min": 1, "max": 50, "desc": "A voice's last this many working sets seed anticipation (newest weigh most)", "apply": "live"}
+"lucytop.yaml:mind.jump_nodes": {"type": "int", "min": 0, "max": 50, "desc": "Top active nodes of a voice with new inputs that jump each tick to unlinked alike nodes (0 = no jumps)", "apply": "live"}
+"lucytop.yaml:mind.jump_k": {"type": "int", "min": 1, "max": 5, "desc": "Engine nearest neighbours (at most 5) looked at per jumping node", "apply": "live"}
+"lucytop.yaml:mind.jumps_kept": {"type": "int", "min": 0, "max": 10000, "desc": "Jumps remembered per voice until a turn uses one (then a similar edge); oldest dropped", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_records": {"type": "int", "min": 1, "max": 1000000, "desc": "Records one narrate call reads", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_statements": {"type": "int", "min": 1, "max": 1000000, "desc": "Statements one narrate call returns (it visits at most 4x this many templates)", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_depth": {"type": "int", "min": 1, "max": 64, "desc": "Nesting levels of a JSON path or record walked", "apply": "live"}

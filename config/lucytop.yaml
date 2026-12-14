@@ -453,6 +453,12 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   focus_close_scan: 5000      # focus entries read when closing idle focuses
   task_scan: 200              # entries of one task's focus read when it closes
   hook_busy_ms: 500           # milliseconds the prompt hook's state.sqlite3 read waits on a lock
+  anticipate: 10              # items in a voice's anticipated tier at most: what the mind predicts the next turn needs (design 26 §4.7)
+  anticipate_hits: 3          # the engine's nearest hits kept per predicted node in the anticipated tier
+  trajectory: 3               # a voice's last this many working sets seed anticipation (with its current inputs; newest weigh most)
+  jump_nodes: 3               # a voice that had inputs jumps from its top this many active nodes each tick (semantic jumps; 0 = none)
+  jump_k: 5                   # the engine's nearest this many (at most 5) looked at per jumping node; a jump needs cosine at least thresholds.fast.jump_similar
+  jumps_kept: 200             # jumps remembered per voice until a turn uses one (it then becomes a similar edge); oldest dropped
   thresholds:                 # cosine thresholds per embedding space (design 38 §3.3). These win; the flat similar above is read only as a fallback, when you changed it and not its per-space value
     fast:
       similar: 0.75           # a similar edge at this cosine or more
