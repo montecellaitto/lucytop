@@ -7,8 +7,8 @@ re-index, nothing is lost. Only the librarian writes it. WAL, the file 0600, its
   share text (a man page's SEE ALSO, a licence) never collide, and equal texts share one vector.
 - `vecs(hash, model)` the vectors (float32 bytes): a model change needs no chunk rewrite, only vectors for the new model.
   A vector whose hash no chunk references any more is deleted with its last chunk.
-- `fts(title, path, body, ref UNINDEXED, kind UNINDEXED)` one row per chunk, `rowid` = the chunk's rowid and `ref` = the
-  chunk id, so a hit maps back to its chunk. Rows that are not chunks (the file map's `file:<path>` rows, Task 5) use
+- `fts(title, path, body, ref UNINDEXED, kind UNINDEXED)` one row per chunk, `rowid` = the chunk's `n` (its INTEGER
+  PRIMARY KEY, so VACUUM never renumbers it) and `ref` = the chunk id, so a hit maps back to its chunk. Rows that are not chunks (the file map's `file:<path>` rows, Task 5) use
   negative rowids so they can never meet a chunk's.
 - `files` the file map; `meta(key, value)`.
 
@@ -28,6 +28,7 @@ import numpy as np
 
 import lucytop.core.config as lucy_config
 from lucytop.lazy.baseline import private
+from lucytop.knowledge.engine import unit_rows
 from lucytop.plane.store import mask_text
 
 FILE = "knowledge.sqlite3"
@@ -36,7 +37,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, kind TEXT, source TEXT, ref TEXT, title TEXT, hard INTEGER DEFAULT 0,
   version TEXT, at REAL, meta TEXT);
 CREATE INDEX IF NOT EXISTS docs_source ON docs(source);
-CREATE TABLE IF NOT EXISTS chunks(id TEXT PRIMARY KEY, doc TEXT NOT NULL, seq INTEGER NOT NULL, hash TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS chunks(n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, doc TEXT NOT NULL, seq INTEGER NOT NULL, hash TEXT NOT NULL,
   text TEXT, kind TEXT, hard INTEGER DEFAULT 0, at REAL, last_access REAL, importance REAL DEFAULT 0,
   archived INTEGER DEFAULT 0, UNIQUE(doc, seq));
 CREATE INDEX IF NOT EXISTS chunks_hash ON chunks(hash);
@@ -114,7 +115,21 @@ class _write:
         return self.db
 
     def __exit__(self, kind, *_):
-        self.db.execute("ROLLBACK" if kind else "COMMIT")
+        if kind is None:
+            try:
+                self.db.execute("COMMIT")
+                return
+            except BaseException:
+                self._rollback()
+                raise
+        self._rollback()   # the body's own error propagates, never one from the rollback
+
+    def _rollback(self):
+        try:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
 
 
 def meta(db, key):
@@ -172,7 +187,9 @@ def upsert_doc(db, doc, chunks, model=None):
     id, ref = str(doc["id"]), str(doc.get("ref") or "")
     if mask_text(id)[0] != id or mask_text(ref)[0] != ref:
         raise ValueError("doc id or ref holds a secret: not stored")
-    kind, hard, at = str(doc.get("kind") or ""), int(bool(doc.get("hard"))), float(doc.get("at") or time.time())
+    kind, hard, at = mask_text(str(doc.get("kind") or ""))[0], int(bool(doc.get("hard"))), float(doc.get("at") or time.time())
+    source = mask_text(str(doc.get("source") or ""))[0]
+    version = None if doc.get("version") is None else mask_text(str(doc["version"]))[0]
     title = mask_text(str(doc.get("title") or ""))[0]
     texts = [mask_text(str(c))[0] for c in chunks]
     hashes = [hashlib.sha256(normalise(t).encode("utf-8")).hexdigest() for t in texts]
@@ -183,8 +200,7 @@ def upsert_doc(db, doc, chunks, model=None):
         db.execute("INSERT INTO docs(id, kind, source, ref, title, hard, version, at, meta) VALUES(?,?,?,?,?,?,?,?,?) "
                    "ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, source=excluded.source, ref=excluded.ref, "
                    "title=excluded.title, hard=excluded.hard, version=excluded.version, at=excluded.at, meta=excluded.meta",
-                   (id, kind, str(doc.get("source") or ""), ref, title, hard, None if doc.get("version") is None
-                    else str(doc["version"]), at, json.dumps(_mask(doc.get("meta") or {}), sort_keys=True)))
+                   (id, kind, source, ref, title, hard, version, at, json.dumps(_mask(doc.get("meta") or {}), sort_keys=True)))
         old = {seq: (rowid, cid, h) for rowid, cid, seq, h in
                db.execute("SELECT rowid, id, seq, hash FROM chunks WHERE doc=?", (id,))}
         _drop_chunks(db, [old.pop(seq) for seq in sorted(old) if seq >= len(texts)])
@@ -254,17 +270,24 @@ def missing(db, model, limit=None):
 
 
 def put_vecs(db, model, hashes, vecs):
-    """Store vectors (float32 rows, one per hash) in one short transaction. Call it after embedding, never inside a
-    transaction (F9). Hashes no chunk references any more (removed while embedding) are skipped."""
-    vecs = np.asarray(vecs, dtype=np.float32)
+    """Store vectors (one row per hash, stored unit-length float32) in one short transaction. Call it after embedding,
+    never inside a transaction (F9). Hashes no chunk references any more (removed while embedding) are skipped. A row
+    that is not finite or has (near) zero norm is never stored: its hash stays missing(), it is counted in meta
+    `knowledge.rejected_vecs`, and the number rejected is returned."""
+    vecs = np.asarray(vecs, dtype=np.float64)
     hashes = list(hashes)
     if vecs.ndim != 2 or len(vecs) != len(hashes):
         raise ValueError(f"expected {len(hashes)} vector rows")
+    vecs, ok = unit_rows(vecs)
+    rejected = int((~ok).sum())
     with _write(db):
-        for h, vec in zip(hashes, vecs):
-            if db.execute("SELECT 1 FROM chunks WHERE hash=? LIMIT 1", (h,)).fetchone():
+        if rejected:
+            _set_meta(db, "knowledge.rejected_vecs", int(meta(db, "knowledge.rejected_vecs") or 0)+rejected)
+        for h, vec, good in zip(hashes, vecs, ok):
+            if good and db.execute("SELECT 1 FROM chunks WHERE hash=? LIMIT 1", (h,)).fetchone():
                 db.execute("INSERT OR REPLACE INTO vecs(hash, model, dim, vec) VALUES(?,?,?,?)",
                            (h, model, int(vecs.shape[1]), vec.tobytes()))
+    return rejected
 
 
 def used_mb(db):

@@ -1024,6 +1024,8 @@
  ],
  "lucy_engine.py": [
   "FILTERS",
-  "NumpyEngine"
+  "MIN_NORM",
+  "NumpyEngine",
+  "unit_rows"
  ]
 }

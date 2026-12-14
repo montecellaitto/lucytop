@@ -894,3 +894,12 @@ test_engine::test_engine_add_replaces_and_remove
 test_engine::test_engine_mask_filters
 test_engine::test_engine_save_load_atomic
 test_engine::test_engine_search_budget
+test_library::test_fts_rows_follow_chunks_across_vacuum
+test_library::test_doc_fields_masked
+test_library::test_write_error_not_masked
+test_library::test_put_vecs_skips_non_finite_and_zero
+test_engine::test_engine_rejects_non_finite_and_zero[nan]
+test_engine::test_engine_rejects_non_finite_and_zero[inf]
+test_engine::test_engine_rejects_non_finite_and_zero[zero]
+test_engine::test_engine_rejects_non_finite_and_zero[huge]
+test_engine::test_engine_drops_non_finite_scores

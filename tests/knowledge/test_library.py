@@ -196,3 +196,56 @@ def test_knowledge_library_tunables_in_schema_and_readme():
         entry = schema[f"lucytop.yaml:knowledge.{key}"]
         assert lucy_config.validate_value(entry, lucy_config.get("knowledge."+key)) == lucy_config.get("knowledge."+key)
         assert f"`{key}`" in readme, key
+
+
+def test_fts_rows_follow_chunks_across_vacuum(library_dir):
+    """FTS rows are keyed by the chunks' INTEGER PRIMARY KEY, which VACUUM never renumbers."""
+    db = lucy_library.connect(library_dir/"knowledge.sqlite3")
+    for n in range(30):
+        lucy_library.upsert_doc(db, doc(id=f"d{n}", title=f"t{n}"), [f"alpha{n} words", f"beta{n} words"])
+    for n in range(0, 30, 2):
+        lucy_library.remove_doc(db, f"d{n}")                # gaps in the rowids
+    db.execute("VACUUM")
+    for n in range(1, 30, 2):
+        ref, rowid = db.execute("SELECT ref, rowid FROM fts WHERE fts MATCH ?", (f"beta{n}",)).fetchone()
+        assert db.execute("SELECT id, doc, seq FROM chunks WHERE rowid=?", (rowid,)).fetchone() == (ref, f"d{n}", 1)
+    lucy_library.remove_doc(db, "d1")
+    assert db.execute("SELECT count(*) FROM fts WHERE fts MATCH 'alpha1'").fetchone()[0] == 0
+    assert count(db, "fts") == count(db, "chunks") == 28
+    db.close()
+
+
+def test_doc_fields_masked(library_dir):
+    db = lucy_library.connect(library_dir/"knowledge.sqlite3")
+    secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+    lucy_library.upsert_doc(db, {**doc(kind=f"k {secret}", version=f"v {secret}"), "source": f"s {secret}"}, ["text"])
+    assert secret not in "\n".join(db.iterdump())
+    db.close()
+
+
+def test_write_error_not_masked(library_dir):
+    """A failed write rolls back and raises its own error, even when SQLite already ended the transaction."""
+    db = lucy_library.connect(library_dir/"knowledge.sqlite3")
+    with pytest.raises(ZeroDivisionError):
+        with lucy_library._write(db):
+            db.execute("ROLLBACK")
+            1/0
+    with pytest.raises(sqlite3.IntegrityError):
+        with lucy_library._write(db):
+            db.execute("INSERT INTO meta VALUES('a', '1')")
+            db.execute("INSERT INTO meta VALUES('a', '2')")
+    assert not db.in_transaction and lucy_library.meta(db, "a") is None
+    db.close()
+
+
+def test_put_vecs_skips_non_finite_and_zero(library_dir, fake_embedder):
+    db = lucy_library.connect(library_dir/"knowledge.sqlite3")
+    need = lucy_library.upsert_doc(db, doc(), ["a", "b", "c", "d", "e"], model=fake_embedder.model)
+    vecs = fake_embedder.embed(["a", "b", "c", "d", "e"])
+    vecs[0, 3], vecs[1, 5], vecs[2], vecs[3] = np.nan, np.inf, 0.0, 1e30
+    assert lucy_library.put_vecs(db, fake_embedder.model, need, vecs) == 3     # rejected rows, never stored
+    assert count(db, "vecs") == 2 and lucy_library.meta(db, "knowledge.rejected_vecs") == "3"
+    stored = [np.frombuffer(r[0], dtype=np.float32) for r in db.execute("SELECT vec FROM vecs")]
+    assert all(np.isfinite(v).all() and abs(np.linalg.norm(v)-1) < 1e-5 for v in stored)
+    assert set(lucy_library.missing(db, fake_embedder.model)) == set(need[:3])
+    db.close()

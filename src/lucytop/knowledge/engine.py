@@ -16,11 +16,27 @@ from pathlib import Path
 import numpy as np
 
 FILTERS = ("kinds", "since", "archived", "hard")
+MIN_NORM = 1e-12   # a row or query with a smaller norm (float64) carries no direction: never stored, never searched
+
+
+def unit_rows(vecs):
+    """(unit float32 rows, ok mask): each row normalised in float64 (so 1e30 entries do not overflow); a row that is not
+    finite or has a norm under MIN_NORM (or one past float64) is marked not ok and left zero. Every vector entry point (engine add/load,
+    library put_vecs) goes through this, so nothing non-finite or directionless is ever stored."""
+    vecs = np.asarray(vecs, dtype=np.float64)
+    vecs = vecs.reshape(len(vecs), -1) if vecs.size else vecs.reshape(len(vecs), vecs.shape[-1] if vecs.ndim == 2 else 0)
+    with np.errstate(over="ignore", invalid="ignore"):
+        norms = np.linalg.norm(vecs, axis=1)
+    ok = np.isfinite(vecs).all(axis=1) & np.isfinite(norms) & (norms >= MIN_NORM)
+    out = np.zeros_like(vecs)
+    out[ok] = vecs[ok]/norms[ok, None]
+    return out.astype(np.float32), ok
 
 
 class NumpyEngine:
     def __init__(self, model, dim):
         self.model, self.dim = str(model), int(dim)
+        self.rejected = 0   # rows refused by add() and load() (not finite or zero norm) since this engine was made
         self._clear()
 
     def _clear(self, capacity=0):
@@ -53,16 +69,22 @@ class NumpyEngine:
 
     def add(self, ids, vecs, meta):
         """Add rows, or replace those whose id is already present. vecs: (n, dim); meta: one dict per id
-        (`kind`, `at`, `archived`, `hard`; missing keys are '', 0, False, False). Rows are stored unit length."""
-        ids = [str(i) for i in ids]
-        vecs = np.asarray(vecs, dtype=np.float32).reshape(-1, self.dim) if np.size(vecs) else np.zeros((0, self.dim), np.float32)
-        meta = list(meta)
+        (`kind`, `at`, `archived`, `hard`; missing keys are '', 0, False, False). Rows are stored unit length. A row
+        that is not finite or has zero norm is skipped (a present id keeps its old row); returns how many were skipped."""
+        ids, meta = [str(i) for i in ids], list(meta)
+        if not ids and not np.size(vecs) and not meta:
+            return 0
+        vecs = np.asarray(vecs, dtype=np.float64)
+        vecs = vecs.reshape(-1, self.dim) if vecs.size and vecs.size % self.dim == 0 else vecs.reshape(len(vecs), -1)
         if vecs.shape != (len(ids), self.dim) or len(meta) != len(ids):
             raise ValueError(f"expected {len(ids)} rows of {self.dim} and one meta per id")
-        norms = np.linalg.norm(vecs, axis=1, keepdims=True)
-        vecs = np.divide(vecs, norms, out=np.zeros_like(vecs), where=norms > 0)
-        self._grow(self.size+len(ids))
-        for id, vec, item in zip(ids, vecs, meta):
+        vecs, ok = unit_rows(vecs)
+        skipped = int((~ok).sum())
+        self.rejected += skipped
+        self._grow(self.size+len(ids)-skipped)
+        for id, vec, item, good in zip(ids, vecs, meta, ok):
+            if not good:
+                continue
             row = self._row.get(id)
             if row is None:
                 row = self._row[id] = len(self._ids)
@@ -72,6 +94,7 @@ class NumpyEngine:
             self._at[row] = float(item.get("at") or 0)
             self._archived[row] = bool(item.get("archived"))
             self._hard[row] = bool(item.get("hard"))
+        return skipped
 
     def remove(self, ids):
         """Drop rows by id (unknown ids are ignored); the last row moves into each hole, so the matrix stays dense."""
@@ -118,21 +141,26 @@ class NumpyEngine:
         n, k = self.size, int(k)
         if not n or k <= 0:
             return []
-        query = np.asarray(vec, dtype=np.float32).reshape(-1)
+        query = np.asarray(vec, dtype=np.float64).reshape(-1)
         if query.shape != (self.dim,):
             raise ValueError(f"query has {query.size} dimensions, expected {self.dim}")
-        norm = float(np.linalg.norm(query))
-        with np.errstate(all="ignore"):   # Accelerate's matmul can raise spurious FP flags on unit rows
-            scores = self._vecs[:n] @ (query/norm if norm else query)
-        if mask is not None:
-            if isinstance(mask, dict):
+        query, ok = unit_rows(query[None, :])
+        if not ok[0]:
+            return []          # a non-finite or zero query has no direction: no neighbours
+        with np.errstate(over="ignore", divide="ignore", invalid="ignore"):   # Accelerate's matmul raises spurious
+            scores = self._vecs[:n] @ query[0]                               # FP flags on unit rows; checked below
+        finite = np.isfinite(scores)
+        if mask is not None or not finite.all():
+            if mask is None:
+                mask = finite
+            elif isinstance(mask, dict):
                 mask = self.mask(mask)
             elif callable(mask):
                 mask = np.fromiter((bool(mask(self.meta(i))) for i in self._ids), dtype=bool, count=n)
             mask = np.asarray(mask)
             if mask.dtype != bool or mask.shape != (n,):
                 raise ValueError(f"mask must be a boolean array of {n} rows")
-            rows = np.flatnonzero(mask)
+            rows = np.flatnonzero(mask & finite)
             if not len(rows):
                 return []
             scores, index = scores[rows], rows
@@ -164,7 +192,8 @@ class NumpyEngine:
         return path
 
     def load(self, path):
-        """Replace the contents with a snapshot; refuses another model or dimension, and anything needing pickle."""
+        """Replace the contents with a snapshot; refuses another model or dimension, and anything needing pickle. Rows
+        that are not finite or have zero norm are dropped (counted in `rejected`); the rest are renormalised."""
         try:
             with np.load(Path(path), allow_pickle=False) as snap:
                 model, dim = str(snap["model"]), int(snap["dim"])
@@ -177,6 +206,12 @@ class NumpyEngine:
         n = len(ids)
         if vecs.shape != (n, self.dim) or not all(len(a) == n for a in (kind, at, archived, hard)) or len(set(ids)) != n:
             raise ValueError("snapshot arrays do not line up")
+        vecs, ok = unit_rows(vecs)
+        if not ok.all():
+            self.rejected += int((~ok).sum())
+            vecs, kind, at, archived, hard = vecs[ok], kind[ok], at[ok], archived[ok], hard[ok]
+            ids = [i for i, good in zip(ids, ok) if good]
+            n = len(ids)
         self._clear(n)
         self._vecs[:], self._kind[:], self._at[:] = vecs, kind, at
         self._archived[:], self._hard[:] = archived.astype(bool), hard.astype(bool)

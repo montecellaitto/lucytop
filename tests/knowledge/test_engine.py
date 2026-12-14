@@ -124,3 +124,41 @@ def _timed(engine, query):
     start = time.perf_counter()
     engine.search(query, 50, {"kinds": ["manual", "file"], "archived": False})
     return time.perf_counter()-start
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "zero", "huge"])
+def test_engine_rejects_non_finite_and_zero(bad, tmp_path):
+    engine, vecs, meta = filled(n=20)
+    row = vecs[0].copy()
+    if bad == "nan":
+        row[4] = np.nan
+    elif bad == "inf":
+        row[4] = np.inf
+    elif bad == "zero":
+        row[:] = 0
+    else:
+        row[:] = 1e30
+    # A bad query returns nothing (huge but finite is fine: it is normalised in float64).
+    hits = engine.search(row, 5)
+    assert hits == [] if bad != "huge" else all(np.isfinite(s) for _, s in hits)
+    # A bad row is never stored; the good ones in the same call are.
+    assert engine.add(["bad", "good"], np.stack([row, vecs[1]]), [{}, {}]) == (1 if bad != "huge" else 0)
+    assert ("bad" in engine.ids()) == (bad == "huge") and "good" in engine.ids()
+    assert all(np.isfinite(s) for _, s in engine.search(vecs[2], 100))
+    # A snapshot holding a bad row loads without it.
+    engine.remove(["bad"])
+    engine.save(tmp_path/"v.npz")
+    with np.load(tmp_path/"v.npz") as snap:
+        arrays = {k: snap[k].copy() for k in snap.files}
+    arrays["vecs"][0] = row
+    np.savez(tmp_path/"v.npz", **arrays)
+    loaded = lucy_engine.NumpyEngine("fake-384", 384).load(tmp_path/"v.npz")
+    first = str(arrays["ids"][0])
+    assert (first in loaded.ids()) == (bad == "huge") and loaded.size == engine.size - (bad != "huge")
+    assert all(np.isfinite(s) for _, s in loaded.search(vecs[2], 100))
+
+
+def test_engine_drops_non_finite_scores(monkeypatch):
+    engine, vecs, _ = filled(n=10)
+    engine._vecs[3] = np.nan                 # however a bad row got in, it is never returned
+    assert "c3" not in {i for i, _ in engine.search(vecs[0], 10)}
