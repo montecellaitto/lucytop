@@ -108,3 +108,16 @@ def test_ask_lucy_brings_lucy_and_types_without_enter(scratch_tmux, monkeypatch)
     assert typed == [("C", "about decision #4: ", False)]
     assert t.window_of(t.lucy) == "Control" and t.active("Control") == t.lucy
     assert column.ask_lucy("again", "control", t) == "typed" and t.active("Control") == t.lucy   # never toggles away
+
+
+def test_title_click_swaps_the_voice(scratch_tmux):
+    """Plan 36 T11: a click on the AI column's title swaps the voice there (column.swap): the other voice comes in,
+    nothing restarts; a second click brings the first one back."""
+    t = scratch_tmux
+    pids = {t.lucy: t.pid(t.lucy), t.luke: t.pid(t.luke)}
+    assert column.swap("home", t) == "swapped"
+    assert column.shown("home", t) == "luke" and column.shown("control", t) == "lucy"
+    assert column.swap("home", t) == "swapped"
+    assert column.shown("home", t) == "lucy"
+    assert column.swap("control", t) == "swapped" and column.shown("control", t) == "lucy"
+    assert {p: t.pid(p) for p in pids} == pids

@@ -219,3 +219,54 @@ def test_f3_f7_zoom_their_tiles_f6_grid_and_ask_types_into_lucy(monkeypatch):
     h.key("?")
     assert asked == [("about the network tile: ", "home")]
     assert "ask" in h.pending
+
+
+def click(x, y):
+    return ("mouse", 0, x, y)
+
+
+def test_click_selects_tile_double_click_zooms():
+    """Plan 36 T11: a click on a tile selects it; a second click on it within ui.mouse.double_click_ms zooms it; a
+    click on an unpinned zoom goes back to the grid, a pinned one stays."""
+    now = [0.0]
+    h = make()
+    h.clock = lambda: now[0]
+    home.text(h, 30, 110)                  # lays the tiles out (the click map comes from the last draw)
+    second = h.names[1]
+    x0, y0 = next((x, y) for name, y, x, _, _ in h.hits if name == second)
+    h.key(click(x0+2, y0+1))
+    assert h.focus == second and h.zoomed is None
+    now[0] += 5                            # long after: another single click, still no zoom
+    h.key(click(x0+2, y0+1))
+    assert h.zoomed is None
+    now[0] += 0.1
+    h.key(click(x0+3, y0+1))
+    assert h.zoomed == second
+    h.key(click(1, 1))
+    assert h.zoomed is None
+    h.zoom(second); h.pinned = True
+    h.key(click(1, 1))
+    assert h.zoomed == second
+    h.unzoom()
+    h.key(click(0, 0))                     # the header: nothing selected
+    assert h.focus == second
+
+
+def test_narrow_tiles_one_line_then_a_list_that_keeps_focus():
+    """Narrow terminals: tiles stack in one column, then fall to one line each; with fewer rows than tiles the list
+    scrolls so the selected tile stays on screen, and a click on a line selects its tile."""
+    h = make()
+    home.text(h, 40, 30)
+    assert h.layout_cols == 1
+    lines = home.text(h, 5, 60)            # 4 body rows, 6 tiles: one line each
+    assert len(lines) == 5 and h.layout_cols == 1
+    h.focus = h.names[-1]
+    lines = home.text(h, 5, 60)
+    assert any(line.startswith("▸") for line in lines[1:])
+    y = next(i for i, line in enumerate(lines) if line.startswith("▸"))
+    h.focus = h.names[0]
+    home.text(h, 5, 60)                    # scrolled back to the top
+    lines = home.text(h, 5, 60)
+    h.key(click(4, 2))
+    assert h.focus == h.names[1]
+    assert y >= 1

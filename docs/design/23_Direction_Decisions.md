@@ -217,6 +217,7 @@ Closes 25 E3. Lucy Control becomes **one curses view** with a section list on th
 - The Meta Prompter's draft list becomes part of Decisions; asking Lucy for a change is `?` on any row.
 - Internal pane keys the live session relies on stay valid (the old `@lucy_ctl_*` keys map to sections; MCP `read_pane` keys map to sections).
 - Plan 19 Tasks 8–9 keep their data and row functions as section renderers; their split-pane layout steps are dropped.
+- **Built (plan 36, Dec 14):** Home is the grid of tiles with Lazy under it, Lucy Control is the console with sections and the leaf pane, each window has an AI column (F4 Lucy, F9 Luke); reattach upgrades the old layout in place (Lucy and Lazy kept, the old CC pane restarts as Luke) and the old pane keys stay as aliases.
 
 ## One Lucy, plus a Planner on the bus (owner, Dec 13)
 

@@ -350,11 +350,16 @@ def fkey_actions(home,lazy=""):
     return out
 
 
+TITLE_CLICK = "#{||:#{==:#{mouse_pane},#{@lucy_C}},#{==:#{mouse_pane},#{@lucy_ctl_claude}}}"   # the AI column's title
+
+
 def bind_keys(home,lazy=""):
     """Root F-keys: F1 help (the focused view's own, else a popup with the grammar), F2 Home, F3/F7 zoom the
-    Connections/Logs tile, F5 Lazy, F6 the grid, F8 Lucy Control, F4/F9 Lucy/Luke in this window's AI column."""
+    Connections/Logs tile, F5 Lazy, F6 the grid, F8 Lucy Control, F4/F9 Lucy/Luke in this window's AI column.
+    A click on the AI column's title (its border line) swaps the voice; on any other pane's title it selects it."""
     for key,action in fkey_actions(home,lazy).items():
         main_call("bind-key","-n",key,action)
+    main_call("bind-key","-n","MouseDown1Border",shlex.join(["if-shell","-F",TITLE_CLICK,voice_action("swap"),"select-pane -t {mouse}"]))
 
 
 def add_lazy(width,height):
@@ -994,10 +999,12 @@ def console_pane(screen):
 
 
 def voice_key(voice,window):
-    """--voice lucy|luke --window NAME: F4/F9 pressed on that window (ui/column.show). Returns an exit status."""
+    """--voice lucy|luke|swap --window NAME: F4/F9 pressed on that window (ui/column.show), or a click on its AI
+    column's title (swap). Returns an exit status."""
     import lucytop.ui.column as lucy_column
     try:
-        lucy_column.show(lucy_column.from_window(window) or "home",voice)
+        where=lucy_column.from_window(window) or "home"
+        lucy_column.swap(where) if voice=="swap" else lucy_column.show(where,voice)
     except (ValueError,LookupError,RuntimeError,OSError,subprocess.SubprocessError) as exc:
         print(f"{voice}: {exc}",file=sys.stderr)
         return 1
@@ -1521,7 +1528,7 @@ def cli_main():
     parser.add_argument("--select",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--home",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--console",action="store_true",help=argparse.SUPPRESS)
-    parser.add_argument("--voice",choices=("lucy","luke"),help=argparse.SUPPRESS)
+    parser.add_argument("--voice",choices=("lucy","luke","swap"),help=argparse.SUPPRESS)
     parser.add_argument("--window",default="",help=argparse.SUPPRESS)
     parser.add_argument("--keys-help",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)

@@ -107,3 +107,18 @@ def test_failed_migration_leaves_no_md(monkeypatch):
     assert (folder/"lazy_intent.yaml").exists()
     assert not [p for p in folder.iterdir() if p.name.endswith(".tmp")]
     assert lucy_config.prompt_layers("lazy_intent")["effective"] == "mine"
+
+
+def test_voice_prompts_describe_the_rebuilt_layout():
+    """Plan 36 T11: Lucy's and Luke's prompts name the rebuilt layout (the Home grid and its tiles, Lucy Control's
+    console sections, the AI column) and the old pane keys as aliases; no prompt describes the replaced panes."""
+    lucy = lucy_config.prompt_layers("lucytop_claude")["base"]
+    luke = lucy_config.prompt_layers("luke")["base"]
+    for text in (lucy, luke):
+        for word in ("grid", "console", "tile", "section", "F9"):
+            assert word in text, word
+        for old in ("Rail (F6)  Rail pane", "T    (F3)  Connections:", "Logs (F7)  Logs pane", "Dashboard pane",
+                    "(Home, T, C, B, Rail, Logs)", "Settings, Services & Tasks, Context & Prompts, Command & Decisions"):
+            assert old not in text, old
+    assert 'read_pane("services")' in lucy and "dashboard_key(\"console\"" in lucy
+    assert "restart_pane(key)  restart a dead grid" in lucy

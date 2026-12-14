@@ -246,3 +246,30 @@ def test_leaf_follows_selection_and_takes_enter_and_edit_results():
         settle(c)
     assert leaf.followed[-1] == Path("/tmp/view.md")
     assert [p for p, _ in leaf.edits] == [Path("/tmp/edit.md")] and leaf.edits[0][1]("x") == "saved"
+
+
+def test_click_section_and_row():
+    """Plan 36 T11: a click in the section list opens that section; a click on a row selects it (the leaf follows);
+    a second click on the selected row within ui.mouse.double_click_ms opens it (Enter)."""
+    now = [0.0]
+    c, secs = make(["d1", "d2"])
+    c.clock = lambda: now[0]
+    settle(c)
+    console.text(c, 24, 90)
+    c.key(("mouse", 0, 2, 1+c.order.index(3)))
+    settle(c)
+    assert c.current == 3
+    lines = console.text(c, 24, 90)
+    y = next(i for i, line in enumerate(lines) if "row b" in line)
+    c.key(("mouse", 0, 40, y))
+    assert c.selected() == "b"
+    now[0] += 0.1
+    done = Future()
+    secs[3].answer = done
+    c.key(("mouse", 0, 41, y))
+    assert secs[3].acted == [("open", "b")]
+    done.set_result("ok")
+    settle(c)
+    now[0] += 5
+    c.key(("mouse", 0, 40, 0))             # the header line: nothing happens
+    assert c.current == 3 and c.selected() == "b"

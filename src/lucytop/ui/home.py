@@ -226,8 +226,11 @@ class Home:
         """Handle one key; returns True when the screen changed. Never does I/O."""
         self.message = ""
         if isinstance(ch, tuple):   # a mouse click: an unpinned zoom returns to the grid, a pinned one stays
-            if self.zoomed and not self.pinned:
-                self.unzoom()
+            if self.zoomed:
+                if not self.pinned:
+                    self.unzoom()
+            else:
+                self._click(ch)
             return True
         if keys.name(ch) == "F1":
             self.help = not self.help
@@ -285,6 +288,25 @@ class Home:
         if "ask" not in self.pending:
             self.pending["ask"] = (self.pool.submit(lucy_column.ask_lucy, text, "home"), done)
 
+    def _click(self, ch):
+        """A click on the grid: select the tile under it; a second click on the same tile within
+        ui.mouse.double_click_ms zooms it. The map is the last draw's (self.hits)."""
+        _, button, x, y = (tuple(ch)+(0, 0, 0, 0))[:4]
+        if button != 0:
+            return
+        name = next((n for n, top, left, h, w in self.hits if top <= y < top+h and left <= x < left+w), None)
+        if name is None:
+            return
+        now, (last, at) = self.clock(), self.last_click
+        self.focus, self.last_click = name, (name, now)
+        if last == name and now-at <= float(lucy_config.get("ui.mouse.double_click_ms"))/1000:
+            self.last_click = (None, 0.0)
+            self.zoom(name)
+
+    hits = ()                 # (tile name, top, left, height, width) on screen, from the last draw
+    last_click = (None, 0.0)  # (tile, clock) of the last click, for the double click
+    list_top = 0              # first tile shown when the tiles are one line each and do not all fit
+
     def _find(self):
         def explore(screen, read_key):
             import lucytop.ui.explorer as lucy_explorer
@@ -332,10 +354,16 @@ class Home:
         rows = math.ceil(n/cols)
         th = h//rows
         self.layout_cols = cols
-        if th < 3:   # too short for boxes: one line per tile
+        if th < 3:   # too short for boxes: one line per tile, a list that scrolls to keep the selected tile shown
             self.layout_cols = 1
-            return [self._line(t, w) for t in self.specs][:h]
+            at = self.names.index(self.focus) if self.focus in self.names else 0
+            self.list_top = max(0, min(self.list_top, at, n-h), at-h+1)
+            shown = self.specs[self.list_top:self.list_top+h]
+            self.hits = tuple((t["name"], 1+i, 0, 1, w) for i, t in enumerate(shown))
+            return [self._line(t, w) for t in shown]
         widths = [w//cols+(1 if c < w % cols else 0) for c in range(cols)]
+        self.hits = tuple((t["name"], 1+r*th, sum(widths[:c]), th, widths[c])
+                          for r in range(rows) for c, t in enumerate(self.specs[r*cols:(r+1)*cols]))
         out = []
         for r in range(rows):
             boxes = [self._box(t, widths[c], th) for c, t in enumerate(self.specs[r*cols:(r+1)*cols])]

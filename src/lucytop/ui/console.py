@@ -198,7 +198,8 @@ class Console:
             self.message = ("", False) if yes else ("cancelled", False)
             return None
         self.message = ("", False)
-        if isinstance(ch, tuple):   # mouse: T11
+        if isinstance(ch, tuple):   # mouse: a section in the list, or a row (a second click on it opens it)
+            self._click(ch)
             return None
         if keys.name(ch) == "F1":
             self.help = not self.help
@@ -224,6 +225,35 @@ class Console:
         elif verb is not None and self.current is not None:
             self._act(verb, ch)
         return None
+
+    def _click(self, ch):
+        """A click: in the section list it opens that section; on a row it selects it (the leaf follows), and a second
+        click on the selected row within ui.mouse.double_click_ms opens it, as Enter does. The map is the last draw's."""
+        _, button, x, y = (tuple(ch)+(0, 0, 0, 0))[:4]
+        lw, top, shown = self.drawn
+        if button != 0 or not 1 <= y <= shown:
+            return
+        if x < lw:
+            if y-1 < len(self.order):
+                self.show(self.order[y-1])
+            return
+        rows = self.rowkeys.get(self.current) or []
+        at = y-1+self.offset-(self.body_len-len(rows))
+        if not 0 <= at < len(rows):
+            return
+        now, key = self.clock(), rows[at]
+        last, when = self.last_click
+        self.last_click = (key, now)
+        if key == self.selected() and last == key and now-when <= float(lucy_config.get("ui.mouse.double_click_ms"))/1000:
+            self.last_click = (None, 0.0)
+            self._act("open", "\n")
+            return
+        self.sel[self.current] = key
+        self.follow()
+
+    drawn = (0, 0, 0)          # (section list width, first body row, body rows) of the last draw, for clicks
+    body_len = 0               # lines in the current section's body at the last draw
+    last_click = (None, 0.0)   # (row key, clock) of the last row click, for the double click
 
     def _act(self, verb, ch):
         sec, key = self.sections[self.current], self.selected()
@@ -336,6 +366,7 @@ class Console:
             out += [(" "+t, s) for t, s in lines[:body]]
         else:
             right = self._body(bw)
+            self.drawn, self.body_len = (lw, 1, body), len(right)
             rows = self.rowkeys.get(self.current) or []
             if self.selected() in rows and len(right) > body:
                 at = max(0, len(right)-len(rows))+rows.index(self.selected())

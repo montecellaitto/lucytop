@@ -131,6 +131,12 @@ def show(window, voice, tmux=None):
     return _bring(window, voice, tmux)
 
 
+def swap(window, tmux=None):
+    """A click on the window's AI column title: the other voice comes into the column (show(), so nothing restarts)."""
+    _check(window)
+    return _bring(window, other(shown(window, tmux)), tmux)
+
+
 def state(voice, db):
     """A voice's state for the other's title: "busy" while its turn is open (an open lucy-claude episode keyed by its
     pane), "●" when something waits for it (Lucy: an undelivered handoff; Luke: a plan.result newer than his last

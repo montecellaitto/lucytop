@@ -792,6 +792,20 @@ class ControlWindowTests(unittest.TestCase):
         self.assertEqual(mouse.count("--control --select"),2)   # F8 Lucy Control and the ⚖ of the status line (plane/statusline.py)
         self.assertNotIn("run-shell '",mouse.replace("run-shell -b",""))
 
+    def test_ai_title_click_swaps_and_border_clicks_stay_tmux(self):
+        """Plan 36 T11: a click on a pane title (the border line) swaps the voice when that pane is the AI column,
+        in the background; on any other pane it only selects it, as tmux does."""
+        calls=[]
+        with patch.object(app,"main_call",lambda *a:calls.append(a) or ""):
+            app.bind_keys("%1","%4")
+        bind=next(a for a in calls if a[:3]==("bind-key","-n","MouseDown1Border"))[-1]
+        words=shlex.split(bind)
+        self.assertEqual(words[:3],["if-shell","-F","#{||:#{==:#{mouse_pane},#{@lucy_C}},#{==:#{mouse_pane},#{@lucy_ctl_claude}}}"])
+        self.assertIn("--voice swap --window",words[3])
+        self.assertTrue(words[3].startswith("run-shell -b"))
+        self.assertEqual(words[4],"select-pane -t {mouse}")
+        self.assertEqual(app.voice_action("swap"),app.fkey_actions("%1")["F4"].replace("--voice lucy","--voice swap"))
+
     def test_restore_main_keeps_control_window(self):
         calls=[]
         def call(*args):

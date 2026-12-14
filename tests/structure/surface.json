@@ -22,6 +22,7 @@
   "SECTIONS",
   "STATUS",
   "TINY_DROP",
+  "TITLE_CLICK",
   "VIEWS",
   "VOICE_OPTION",
   "add_lazy",
@@ -1424,6 +1425,7 @@
   "show",
   "shown",
   "state",
+  "swap",
   "title",
   "width"
  ],
