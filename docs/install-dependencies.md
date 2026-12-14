@@ -65,7 +65,7 @@ Notes:
 | 11 | lsof | required for Connections on macOS | `jobs/connections.py`, `cli.py`, `ui/explorer.py`, `models/actions.py` | macOS builtin; Linux falls back to `ss` |
 | 12 | docker | optional | the Docker pane (`jobs/metrics.py`, `ui/docker.py`) | `shutil.which("docker")` |
 | 13 | tailscale | optional | Tailscale rows in Connections | `shutil.which("tailscale")`, else `tailscale_app` in config/data/connections.yaml (`/Applications/Tailscale.app/Contents/MacOS/Tailscale`) |
-| 14 | leaf | optional | F8 Control's rendered detail and edit views (`ui/control.py`); without it curses is suspended for `$EDITOR` | `shutil.which("leaf")`; no version floor in code; package origin: unknown |
+| 14 | leaf | optional | Lucy Control's leaf pane (`ui/leafpane.py`: `leaf --watch` on the selected row's document, `leaf <copy>` to edit it; without leaf, `less -R` to view and `$EDITOR` to edit) and the Mind window's Mind pane (`ui/mindwindow.py`: `leaf --inline plain:<width>` draws the Mermaid graph as boxes and arrows, which needs leaf 1.29+; without leaf, or when the call fails, the pane shows the Markdown) | `shutil.which("leaf")`; the 1.29 floor is not checked in code (an older leaf fails the call and falls back); package origin: unknown |
 | 15 | ps, top, netstat, ifconfig, scutil, host, file, last, du, pbcopy, open | builtin macOS | read-only snapshots, copy and open | assumed present |
 | 16 | venv and pip modules | required for install | `python -m venv`, `python -m pip` | part of the chosen Python (apt systems need python3-venv: printed hint) |
 | 17 | Linux extras | optional | xdg-open, wl-copy/xclip, loginctl, systemctl, ss, ip, lsblk | Linux only; printed notes |

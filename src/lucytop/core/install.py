@@ -754,7 +754,7 @@ TOOLS_PRESENT = (
     ("git", "recent changes in the usage score; the checkout's version", False, False),
     ("curl", "the knowledge model download (install.sh: the micromamba download)", True, False),
     ("lsof", "Connections (F3), listening ports, the models pane (Linux falls back to ss)", "darwin", False),
-    ("leaf", "F8 Control's rendered views and editing (else $EDITOR)", False, False),
+    ("leaf", "Lucy Control's leaf pane (else less -R and $EDITOR); the Mind pane's Mermaid graph (leaf 1.29+, else Markdown)", False, False),
     ("docker", "the Docker pane", False, False),
     ("tailscale", "Tailscale rows in Connections", False, False),
 )

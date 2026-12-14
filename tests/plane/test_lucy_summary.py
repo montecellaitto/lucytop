@@ -398,3 +398,17 @@ def test_cli_core_quiet_silent_in_a_lucy_pane(seeded_db, capsys, monkeypatch):
     monkeypatch.setenv("LUCY_PANE", "C")
     assert lucy_summary.run_cli(parser.parse_args(["--summary", "core", "--quiet"])) == 0
     assert capsys.readouterr().out == ""
+
+
+def test_personal_spec_section_is_picked_up_and_removing_the_copy_falls_back(seeded_db):
+    """Recipes, not code: the sections come from the spec in use. A personal copy that adds a section and drops one
+    wins at the next build; removing the copy falls back to the repo spec."""
+    base = lucy_summary.SPEC.read_text()
+    logs = next(line for line in base.splitlines() if "name: logs," in line)
+    mine = base.replace(logs, "  - {name: recent, tier: section, priority: 15, from: changes, since: 6h, max_rows: 10, max_chars: 800}")
+    path = lucy_summary.spec_path()
+    lucy_config.write_private(path, mine)
+    docs = lambda: {r[0] for r in seeded_db.execute("SELECT ref FROM documents WHERE kind='summary' AND host='h'")}
+    assert set(lucy_summary.build("h", seeded_db)) >= {"recent"} and "recent" in docs() and "logs" not in docs()
+    path.unlink()
+    assert "recent" not in lucy_summary.build("h", seeded_db) and "logs" in docs() and "recent" not in docs()
