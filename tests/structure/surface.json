@@ -304,6 +304,27 @@
   "subscribe",
   "wanted"
  ],
+ "lucy_actions.py": [
+  "Action",
+  "DOORS",
+  "JOURNAL_SOURCE",
+  "KINDS",
+  "OPEN",
+  "RISKS",
+  "STATES",
+  "approve",
+  "counts",
+  "digest",
+  "expire",
+  "finish",
+  "get",
+  "listing",
+  "propose",
+  "reconcile",
+  "record_decided",
+  "reject",
+  "start"
+ ],
  "lucy_metrics.py": [
   "JOBS",
   "Samples",
