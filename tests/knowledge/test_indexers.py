@@ -7,6 +7,7 @@ import os
 import plistlib
 import shutil
 import sqlite3
+import subprocess
 import time
 from pathlib import Path
 
@@ -580,3 +581,51 @@ def test_no_stat_on_never_read_paths(box, monkeypatch):
     assert base.stat(key) is None and base.stat(box.prefs/"evil.plist") is None and base.stat(box.prefs/"hop.plist") is None
     assert list(base.walk(box.prefs)) == [str(ok)]
     assert not base.is_dir(box.home/".ssh") and not touched
+
+
+PROBES = {   # each makes real mandoc inline sec.txt from its working folder when nothing filters it
+    "string": [".ds D .", ".ds S \\*Dso sec.txt", "\\*S"],
+    "macro": [".ds D .", ".de M", "\\\\*Dso sec.txt", "..", ".M"],
+    "conditional": [".ds D .", ".ds S \\*Dso sec.txt", ".if n \\*S"],
+    "block": [".ds D .", ".ds S \\*Dso sec.txt", ".if n \\{\\*S", ".\\}"],
+    "negated": [".ds D .", ".ds S \\*Dso sec.txt", ".if !t \\*S"],
+    "nop": [".ds D .", ".ds S \\*Dso sec.txt", ".nop \\*S"],
+    "split name": [".ds O o", ".s\\*O sec.txt"],
+    "escaped dot": ["\\.so sec.txt"],
+    "empty string": [".ds E", "\\*E.so sec.txt"],
+    "empty in a conditional": [".ds E", ".if n \\*E.so sec.txt"],
+    "macro argument": [".de M", "\\\\$1 sec.txt", "..", ".M .so"],
+}
+
+
+@pytest.mark.real_tools("mandoc")
+@pytest.mark.parametrize("probe", sorted(PROBES))
+def test_roff_safe_stands_alone_against_expansion(tmp_path, probe):
+    """roff_safe alone (mandoc run here in a folder holding the secret, not the guard's empty one): the probe leaks
+    without the filter and never with it."""
+    mandoc = shutil.which("mandoc")
+    if not mandoc or not os.path.islink(mandoc):
+        pytest.skip("no real mandoc on this machine")
+    folder = tmp_path/"cwd"
+    write(folder/"sec.txt", SECRET+"\n")
+    page = (".TH P 1\n.SH NAME\np \\- probe\n.SH DESCRIPTION\nbefore\n"+"\n".join(PROBES[probe])+"\nafter\n").encode()
+
+    def render(data):
+        write(folder/"p.1", data)
+        return subprocess.run([mandoc, "-T", "utf8", "p.1"], cwd=folder, capture_output=True, timeout=10).stdout.decode()
+    assert SECRET in render(page)                                               # the probe is real
+    out = render(lucy_guard.roff_safe(page))
+    assert SECRET not in out and "before" in out and "after" in out
+
+
+@pytest.mark.real_tools("mandoc")
+def test_roff_safe_keeps_a_common_page_with_strings(tmp_path):
+    mandoc = shutil.which("mandoc")
+    if not mandoc or not os.path.islink(mandoc):
+        pytest.skip("no real mandoc on this machine")
+    page = (".TH P 1\n.ds PN myprog\n.ds VE 1.2\n.ie \\n(.g .ds Aq \\(aq\n.el .ds Aq '\n.SH NAME\n\\*(PN \\- a tool\n"
+            ".SH DESCRIPTION\nRun \\*(PN version \\*(VE now.\n.B \\*(PN\nis \\fBbold\\fR here.\n.if n .B narrow\n").encode()
+    write(tmp_path/"p.1", lucy_guard.roff_safe(page))
+    out = lucy_guard.clean(subprocess.run([mandoc, "-T", "utf8", "p.1"], cwd=tmp_path, capture_output=True, timeout=10).stdout)
+    for part in ("myprog - a tool", "Run myprog version 1.2 now.", "is bold here.", "narrow"):
+        assert part in " ".join(out.split()), part

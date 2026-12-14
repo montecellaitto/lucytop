@@ -499,11 +499,111 @@ def _checked_bytes(path):
 # request name is computed (an escape where the name goes; a comment \" or \# and a block end \} are kept). .so is
 # resolved here, never by mandoc.
 UNSAFE_REQUESTS = ("so", "mso", "nx", "rd", "pso", "sy", "open", "opena", "cf", "trf", "pi", "als", "rn", "do", "cc", "c2",
-                   "ec", "eo", "lf")
+                   "ec", "eo", "lf", "rm", "substring", "chop", "af")
 _UNSAFE = re.compile(rb"(?:^|[\s{])[.'][ \t]*(?:\\(?![\"#}])|(?:" + b"|".join(r.encode() for r in UNSAFE_REQUESTS)
                      + rb")(?![^\s\\]))")
 _SO = re.compile(rb"^[.'][ \t]*so[ \t]+([^\s\\]+)[ \t]*$")
 SO_DEPTH = 4   # nested .so includes followed at most
+
+
+# mandoc expands strings, macro arguments and registers BEFORE it decides whether a line is a request, so a line that
+# begins with such an escape (or a conditional whose body does) could become any request, and a string could carry a
+# control character. Fail closed: at the head of a line (or of a conditional's body) only escapes that print or format
+# and can never yield a control character pass (BENIGN_ESCAPES), and a string \*X, whose every kept definition starts
+# with no control character, only when the line without it is safe too (the string may be empty or undefined); a definition (.ds/.as/.de/.am and their variants)
+# whose value holds any other escape, an unsafe request name, or (for strings) a control character starting a word is
+# dropped; so is a control line whose request name holds an escape (.s\*O). \. at a line head is a control character
+# to mandoc.
+BENIGN_ESCAPES = "&\"#}{([fse-|^0c%hvozlLD'`_~:/,tapudrkx "
+_BENIGN = frozenset(BENIGN_ESCAPES.encode())
+_NAME_ESC = re.compile(rb"(?:^|[\s{])[.'][ \t]*(?!\\[\"#}])[^\s\\]*\\")
+_COND = re.compile(rb"[.'][ \t]*(if|ie|while|el|nop)(?=[\s\\]|$)")
+_DEFS = re.compile(rb"[.'][ \t]*(ds1?|as1?|de1?|dei1?|am1?|ami1?)(?=[\s\\]|$)(.*)", re.S)
+_WORDS = re.compile(rb"(?<![A-Za-z0-9])(?:" + b"|".join(r.encode() for r in UNSAFE_REQUESTS) + rb")(?![A-Za-z0-9])")
+
+
+def _escapes_ok(text):
+    """True when every escape in text is a benign one (a backslash pair counts as an escape too, and is not benign)."""
+    i = text.find(b"\\")
+    while i >= 0:
+        if i+1 >= len(text) or text[i+1] not in _BENIGN:
+            return False
+        i = text.find(b"\\", i+2)
+    return True
+
+
+def _skip_condition(rest):
+    """What follows a conditional's condition, or None when the condition cannot be read (then the line is dropped)."""
+    r = rest.lstrip(b" \t")
+    if r.startswith(b"!"):
+        r = r[1:]
+    if not r:
+        return None
+    c = r[:1]
+    if c in b"ntoev" and r[1:2] in (b"", b" ", b"\t", b"\\"):
+        return r[1:]
+    if c in b"cdrmFS" and r[1:2] in (b" ", b"\t"):
+        r = r[1:].lstrip(b" \t")
+        end = re.search(rb"[ \t]", r)
+        return r[end.start():] if end else b""
+    if c.isdigit() or c in b"(-+\\":   # a numeric expression, one word (a \w'...' width may hide a space: refused)
+        end = re.search(rb"[ \t]", r)
+        word = r[:end.start()] if end else r
+        if b"'" in word or not _escapes_ok(word.replace(b"\\n", b"\\f")):
+            return None
+        return r[len(word):]
+    parts = r[1:].split(c, 2)   # 'a'b' string comparison with any delimiter
+    if len(parts) < 3 or not _escapes_ok(parts[0]+parts[1]):
+        return None
+    return parts[2]
+
+
+_STRING = re.compile(rb"\\\*(?:\(..|\[([^\]\\\s]*)\]|[^(\[\\\s])")
+
+
+def _after_string(s):
+    """The line after a leading string escape (\\*X, \\*(XX, \\*[name]), or None when it cannot be read."""
+    found = _STRING.match(s)
+    if not found or b"\\" in found.group(0)[2:]:
+        return None
+    return s[found.end():]
+
+
+def _line_unsafe(line, depth=0):
+    return bool(_UNSAFE.search(line) or _NAME_ESC.search(line) or _expands_to_request(line, depth))
+
+
+def _expands_to_request(line, depth=0):
+    """True when a line could turn into a request only after expansion, or defines a string or macro that could
+    carry one (see BENIGN_ESCAPES). Errs towards True."""
+    if depth > 8:
+        return True
+    s = line.lstrip(b" \t")
+    if s.startswith(b"\\*"):   # a string: every kept definition starts with no control character (see _DEFS), so
+        rest = _after_string(s)   # the line is a request only if it is one without the string (an empty string)
+        return rest is None or _line_unsafe(rest, depth+1)
+    if s.startswith(b"\\"):
+        return not _escapes_ok(s[:2])
+    if s[:1] not in (b".", b"'"):
+        return False
+    cond = _COND.match(s)
+    if cond:
+        rest = s[cond.end():]
+        if cond.group(1) in (b"if", b"ie", b"while"):
+            rest = _skip_condition(rest)
+            if rest is None:
+                return True
+        rest = rest.lstrip(b" \t")
+        while rest.startswith(b"\\{"):
+            rest = rest[2:].lstrip(b" \t")
+        return bool(rest) and _line_unsafe(rest, depth+1)
+    found = _DEFS.match(s)
+    if found:
+        value = found.group(2)
+        if not _escapes_ok(value) or _WORDS.search(value):
+            return True
+        return found.group(1).startswith((b"ds", b"as")) and bool(re.search(rb"(?:^|[\s\"])[.']", value.strip()))
+    return False
 
 
 def roff_safe(data, root=None, depth=0, budget=None):
@@ -518,7 +618,7 @@ def roff_safe(data, root=None, depth=0, budget=None):
         so = _SO.match(line)
         if so and root is not None and depth < SO_DEPTH:
             out.append(_include(so.group(1), root, depth, budget))
-        elif not _UNSAFE.search(line):
+        elif not _line_unsafe(line):
             out.append(line)
     text = b"\n".join(out)
     if depth == 0 and len(text) > _cap():

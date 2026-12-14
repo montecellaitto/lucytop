@@ -347,7 +347,12 @@
    "c2",
    "ec",
    "eo",
-   "lf"
-  ]
+   "lf",
+   "rm",
+   "substring",
+   "chop",
+   "af"
+  ],
+  "BENIGN_ESCAPES": "&\"#}{([fse-|^0c%hvozlLD'`_~:/,tapudrkx "
  }
 }

@@ -973,6 +973,7 @@
   "ClaudeCLI"
  ],
  "lucy_guard.py": [
+  "BENIGN_ESCAPES",
   "MDLS_NAMES",
   "NAME_RULES",
   "NEVER",
