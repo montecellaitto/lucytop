@@ -1,6 +1,7 @@
 """The grammar of thought (plan 29 Task 7b, design 32): statements with a narrative face (always) and a formal face
 (optional), the compact notation, match, may_act, and the narrators over records and rows. Pure code: no model, no
-network, no store; the only file read is the repo's config/data/narratives.yaml."""
+network, no store; the files read are the repo's config/data/narratives.yaml and, for the override tests, a scratch
+copy in the scratch data folder."""
 import sqlite3
 import time
 
@@ -413,3 +414,86 @@ def test_recipe_steps_as_statements():
     assert [(s.subj, s.rel, s.obj) for s in book if s.rel == "uses"] == \
         [("find_what_holds_a_file_open", "uses", "inspect"), ("find_what_holds_a_file_open", "uses", "read_pane")]
     assert g.match(ctx[2], {"rel": "has", "obj": "source recall"}) and g.recipe_statements("x", [], "context")[1:] == []
+
+
+# Narrators read the config (seam 2 I2: no hard-coded phrasing) ------------------------------------------------------
+
+def _shipped():
+    return (lucy_config.ROOT/g.NARRATIVES).read_text(encoding="utf-8")
+
+
+def test_narrators_read_config():
+    """Your narratives (a scratch copy in the data folder, saved through the file target data/narratives.yaml) change
+    the narrative: a new mapping is used by narrate_rows, a verb reads as you wrote it, and the mind perceives a job
+    through a new perceive rule. Versioned and draftable like any other config data."""
+    import lucytop.knowledge.mind as lucy_mind
+    import lucytop.lucy.drafts as lucy_drafts
+    import lucytop.lucy.settings as lucy_settings
+    assert g.narratives_status() == {"which": "shipped", "refused": []}
+    assert g.narrate(g.parse("nginx runs worker {when: was}")) == "nginx ran worker."
+    assert lucy_settings.file_text(g.TARGET) == _shipped()
+    text = _shipped().replace("  runs: [runs, ran, run]", "  runs: [drives, drove, drive]") + """  scratch.gates:
+    columns: [gate, guard]
+    say: "${guard} watches ${gate} {from: scratch, status: fact}"
+  collector.scratch_job:
+    columns: [label, value]
+    perceive:
+      - match: {label: 'Gate (?P<gate>\\w+)', value: '(?P<guard>.+)'}
+        say:
+          - "gate:${gate} is_a gate {label: gate ${gate}}"
+          - "guard:${guard} watches_over gate:${gate}"
+"""
+    assert g.narrate_rows([("north", "ann")], g.narratives("scratch.gates") or {"columns": ["gate", "guard"]})[0].text \
+        == "gate is north, guard is ann."   # not there yet: one plain sentence
+    draft = lucy_drafts.create("file", g.TARGET, text, "a gate narrator")   # draftable: checked as the apply would
+    assert draft.id
+    out = lucy_settings.set_file(g.TARGET, text)
+    assert out["changed"] == ["narratives"] and g.personal_narratives().read_text(encoding="utf-8") == text
+    with store.connect() as db:
+        assert "scratch.gates" in db.execute("SELECT body FROM versions WHERE kind='narratives' AND active=1").fetchone()[0]
+    assert g.narratives_status() == {"which": "yours", "refused": []} and lucy_settings.file_text(g.TARGET) == text
+    st, = g.narrate_rows([("north", "ann")], g.narratives("scratch.gates"))
+    assert g.render(st) == "ann watches north {from: scratch, status: fact}" and st.text == "ann watches north (fact, from scratch)."
+    assert g.narrate(g.parse("nginx runs worker {when: was}")) == "nginx drove worker."
+    assert "scratch_job" in lucy_mind.perceived() and "watches_over" in lucy_mind.structural()
+    state = store.open_db()
+    mind = lucy_mind.Mind(state=state)
+    try:
+        mind.perceive("scratch_job", [("Gate north", "ann"), ("Other", "x")], 10.0)
+        assert dict(mind.db.execute("SELECT id, label FROM nodes"))["gate:north"] == "gate north"
+        assert mind.db.execute("SELECT text FROM edges WHERE src='guard:ann' AND dst='gate:north' AND kind='watches_over'").fetchone()[0] \
+            == "guard:ann watches over gate north."
+    finally:
+        mind.close()
+        state.close()
+    lucy_settings.reset_narratives()
+    assert g.narratives("scratch.gates") is None and g.narratives_status()["which"] == "shipped"
+
+
+def test_broken_narratives_refused_shipped_kept():
+    """A broken copy is refused with its reason, on save (nothing written) and when edited by hand (the shipped file
+    keeps working, I1: narratives always exist)."""
+    import lucytop.lucy.drafts as lucy_drafts
+    import lucytop.lucy.settings as lucy_settings
+    broken = {"not yaml": "sources: [", "bad regex": _shipped().replace("'System · (?P<service>.+)'}", "'System · (?P<service>.+'}", 1),
+              "not formal": _shipped().replace('say: "service:${service} is_a service {label: ${service}}"', 'say: "just words"', 1),
+              "unknown key": _shipped().replace("version: 1", "version: 1\nphrasebook: {}"),
+              "no sources": "version: 1\n"}
+    for why, text in broken.items():
+        assert text != _shipped(), why
+        with pytest.raises(ValueError, match="narratives refused"):
+            lucy_settings.set_file(g.TARGET, text)
+        with pytest.raises(ValueError, match="narratives refused"):
+            lucy_drafts.create("file", g.TARGET, text, why)
+        assert not g.personal_narratives().exists(), why
+    with pytest.raises(ValueError, match="bad regular expression"):
+        g.check_narratives_text(broken["bad regex"])
+    g.personal_narratives().parent.mkdir(parents=True, exist_ok=True)
+    g.personal_narratives().write_text(broken["not formal"], encoding="utf-8")   # edited by hand
+    status = g.narratives_status()
+    assert status["which"] == "shipped" and any("yours:" in r and "compact form" in r for r in status["refused"])
+    assert g.narratives("journal") == g.check_narratives(_shipped())[0]["sources"]["journal"]
+    assert lucy_settings.file_text(g.TARGET) == _shipped()
+    assert g.narrate(g.parse("nginx runs worker")) == "nginx runs worker."
+    for st in g.narrate_rows([("Battery", "85%")], g.narratives("collector.power"), context={"host": "local", "job": "power", "at": 1}):
+        assert st.text
