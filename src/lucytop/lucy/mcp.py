@@ -986,7 +986,7 @@ def propose(kind: str, target: str, text: str, why: str):
     Checked now as an apply would be (schema, locked keys, placeholders, YAML). Returns the draft id or the reason."""
     import lucytop.lucy.drafts as lucy_drafts
     try:
-        draft = lucy_drafts.create(kind, target, text, why)
+        draft = lucy_drafts.create(kind, target, text, why, source=_voice() or "lucy")   # B54: the voice that drafted it
     except ValueError as exc:
         return f"Error: {exc}"
     except Exception as exc:
