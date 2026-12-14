@@ -47,15 +47,16 @@ lazy:
 # editable. A payload over max_in_bytes is refused, never cut. lazy_answer's cap covers limits.terminal_capture_kb
 # (512 KiB) plus the request frame (64 KiB). Each cap sits above the largest payload its caller's own limits can build
 # (tests derive them): lazy_classify ~160 KB (the kept previous turn, ASCII-escaped), log_summary ~20 KB (one
-# log_summary.batch_bytes batch plus the prompt), memory_text ~40 KB (knowledge.summary_batch file events plus the prompt; it never has tools, and its fallback is local, never metered), optimize ~2.1 MB for SAGE (24 examples, two active versions, the summary) plus the SAGE skill file.
+# log_summary.batch_bytes batch plus the prompt), memory_text ~40 KB (knowledge.summary_batch file events plus the prompt; it never has tools, and its fallback is local, never metered), memory_judge the same rules for judgment (coalesce, reflection, self-modification; design 38 §4: model tiers), optimize ~2.1 MB for SAGE (24 examples, two active versions, the summary) plus the SAGE skill file.
 # A caller may pass its own owner-editable limit (Lazy: lazy.timeouts.total).
 # Environment variables LAZY_MODEL and LAZY_CLASSIFY_MODEL override the Lazy models for one run.
 llm:
   profiles:
     lazy_answer:   {role: stateless, provider: claude, model: null,  fallbacks: [], needs: [], timeout: 120, max_in_bytes: 589824,  max_out_bytes: 65536}
     lazy_classify: {role: stateless, provider: claude, model: haiku, fallbacks: [], needs: [], timeout: 20,  max_in_bytes: 262144,  max_out_bytes: 1024}
-    log_summary:   {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 120, max_in_bytes: 65536,   max_out_bytes: 65536}
-    memory_text:   {role: task,      provider: claude, model: null,  fallbacks: [ollama], needs: [notools], timeout: 120, max_in_bytes: 131072, max_out_bytes: 65536}
+    log_summary:   {role: task,      provider: claude, model: haiku, fallbacks: [], needs: [], timeout: 120, max_in_bytes: 65536,   max_out_bytes: 65536}
+    memory_text:   {role: task,      provider: claude, model: sonnet, fallbacks: [{provider: ollama, allow_metered: false}], needs: [notools], timeout: 120, max_in_bytes: 131072, max_out_bytes: 65536}
+    memory_judge:  {role: task,      provider: claude, model: null,  fallbacks: [{provider: ollama, allow_metered: false}], needs: [notools], timeout: 120, max_in_bytes: 262144, max_out_bytes: 65536}
     optimize:      {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 180, max_in_bytes: 4194304, max_out_bytes: 262144}
     test:          {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 30,  max_in_bytes: 1024,    max_out_bytes: 1024}
   availability_seconds: 60   # how long a provider's availability check is reused

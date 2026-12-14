@@ -66,7 +66,7 @@ memory_propose:                # plan 29: the librarian queues each novel experi
   enabled: true
 memory_coalesce:               # plan 29: dreaming queues one cluster of close memories at a time; the merged text is a proposal the
   prompt: memory_coalesce      # owner approves in Decisions (a memory action); approved, the originals are superseded in one transaction
-  profile: memory_text
+  profile: memory_judge        # judgment, hard to undo once approved: the default (strongest) model (design 38 §4)
   recipe: memory_coalesce
   trigger: {demand: memory_coalesce}
   tools: []
