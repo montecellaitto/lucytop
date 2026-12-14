@@ -132,3 +132,7 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
 - `ui.focus.*` (repo-only): pane borders in every window, as tmux styles: `border` (other panes), `active_border` (the
   focused pane) and `active_title` (the focused pane's title, shown reversed and bold by default), so the pane your
   keys go to is plain to see. Applied when LucyTop starts or reattaches.
+- `ui.help_note`: F1's last line about ⚠ keys. Keep it unlike a pending question (no "y/n", no "?"): the tester's
+  "⚠ from a plain Escape/Enter" was the open help page (Escape still inside the escape delay) whose old line
+  "⚠ asks y/n first" read as a live confirmation. Home has no ⚠ of its own; a ⚠ only comes from a destructive verb and
+  names what it does.

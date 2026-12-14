@@ -52,5 +52,5 @@ def lines(scope, width):
     except Exception:
         extra = None
     out += ([""]+[fit(str(t), width) for t in extra] if extra else [])
-    out += ["", fit("⚠ asks y/n first: y yes, any other key cancels", width)]
+    out += ["", fit(str(lucy_config.get("ui.help_note")), width)]   # never worded like a pending ⚠ question (beta B21)
     return out
