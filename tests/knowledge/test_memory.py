@@ -347,3 +347,58 @@ def test_memory_actions_only_at_owner_doors_never_through_lucy(db):
     assert actions.get(db, a).state == "proposed" and db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 0
     actions.decide(db, a, "approve", "lazy")                 # an owner door
     assert db.execute("SELECT text FROM memories").fetchone()[0] == "model-written text"
+
+
+# Plan 35 T1: maturity promotion (design 26 §7 item 7, design 33 §F.2 and I16) ------------------------------------------
+
+def test_promote_repeated_then_established(db, engine, fake_embedder, settings):
+    settings(**{"memory.repeat_uses": 2, "memory.established_successes": 2})
+    mid = memory.remember(BASE)
+    assert memory.get(db, mid)["maturity"] == "unverified"
+    memory.reinforce(db, mid, "journal:1")
+    assert memory.get(db, mid)["maturity"] == "unverified"
+    assert memory.succeed(mid, True, db=db) == "unverified"   # a success alone never skips repeated
+    memory.reinforce(db, mid, "journal:2")
+    assert memory.get(db, mid)["maturity"] == "repeated"      # repeat_uses reinforcements
+    assert memory.succeed(mid, False, db=db) == "repeated"    # a failure counts, never promotes
+    assert memory.succeed(mid, True, db=db) == "established"  # established_successes verified successes
+    row = memory.get(db, mid)
+    assert (row["uses"], row["successes"], row["failures"], row["maturity"]) == (2, 2, 1, "established")
+    assert memory.promote({"maturity": "unverified", "uses": 5, "successes": 5}) == "established"
+    assert memory.promote({"maturity": None, "uses": 0, "successes": 0}) == "unverified"
+    assert memory.succeed("nope", True, db=db) is None
+    memory.forget(mid)
+    assert memory.succeed(mid, True, db=db) is None and memory.get(db, mid)["successes"] == 2   # archived: untouched
+
+
+def test_verified_effect_counts_a_success(db, engine, fake_embedder, settings):
+    """An action item that reinforces a memory and whose effect the collector saw (a change on something it mentions,
+    within memory.effect_window) is a verified success of that memory."""
+    settings(**{"memory.repeat_uses": 1, "memory.established_successes": 1})
+    mid = memory.remember(BASE)
+    memory.index(db, engine, fake_embedder)
+    now = time.time()
+    with db:
+        db.execute("INSERT INTO changes(job, at, label, after) VALUES('system_jobs', ?, 'nginx', 'restarted')", (now+5,))
+    it = item(engine, fake_embedder, "a1", variant(1), at=now, action=True)
+    assert memory.candidate(it, db=db, engine=engine, now=now) == "reinforced"
+    row = memory.get(db, mid)
+    assert (row["uses"], row["successes"], row["maturity"]) == (1, 1, "established")
+    it = item(engine, fake_embedder, "a2", variant(2), at=now+10_000, action=True)   # no change after it: no success
+    assert memory.candidate(it, db=db, engine=engine, now=now+10_000) == "reinforced"
+    assert memory.get(db, mid)["successes"] == 1
+
+
+def test_promote_never_demotes(db, settings):
+    settings(**{"memory.repeat_uses": 1, "memory.established_successes": 1})
+    mid = memory.remember(BASE)
+    with db:
+        db.execute("UPDATE memories SET maturity='established' WHERE id=?", (mid,))
+    assert memory.promote(memory.get(db, mid)) == "established"
+    settings(**{"memory.repeat_uses": 100, "memory.established_successes": 100})   # thresholds raised later
+    memory.reinforce(db, mid, "journal:1")
+    assert memory.succeed(mid, False, db=db) == "established"
+    assert memory.get(db, mid)["maturity"] == "established"
+    with db:
+        db.execute("UPDATE memories SET maturity='repeated', uses=0 WHERE id=?", (mid,))
+    assert memory.promote(memory.get(db, mid)) == "repeated"

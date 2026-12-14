@@ -15,6 +15,9 @@ pointer to a file or the current truth about the machine (the collector and the 
   `remember(..., ask=id)` or `dismiss_ask(id)`.
 - **Clusters:** online leader clustering (`memory.join`) of active memories' vectors, one state meta row per cluster
   (`memory.cluster.<id>`: centroid and members); dreaming recomputes them (`recluster`) and coalesces close members.
+- **Maturity** (plan 35 T1) only rises (I16): `promote` makes a memory `repeated` at `memory.repeat_uses` uses and then
+  `established` at `memory.established_successes` verified successes; it runs inside `reinforce` and `succeed` (a
+  verified outcome; a reinforcing action item whose effect the collector saw is one).
 - **Decay** is computed when read (`strength`): `strength·exp(-Δt·ln2/half_life)` from the last use; pinned and hard none.
 
 A link is a statement (design 32, knowledge/grammar.py): `memory_links.roles` holds its compact form
@@ -565,6 +568,8 @@ def candidate(item, *, db, engine, now=None) -> str | None:
     if best is None:
         return "known"
     _reinforce(db, best[0], item, now)
+    if item.get("action") and _effect(db, item, text):   # the collector saw its effect: a verified success (plan 35 T1)
+        succeed(best[0], True, db=db)
     return "reinforced"
 
 
@@ -623,6 +628,41 @@ def reinforce(db, id, source, now=None) -> None:
     _reinforce(db, id, {"ref": source}, time.time() if now is None else now)
 
 
+def promote(row) -> str:
+    """Design 26 §7 item 7, design 33 §F.2: a memory's maturity from its counters, never lower than it is (I16):
+    unverified → repeated at memory.repeat_uses uses, repeated → established at memory.established_successes verified
+    successes (in that order: successes alone never skip repeated)."""
+    level = MATURITY.index(row["maturity"]) if row["maturity"] in MATURITY else 0
+    if level == 0 and int(row["uses"] or 0) >= int(_cfg("repeat_uses")):
+        level = 1
+    if level == 1 and int(row["successes"] or 0) >= int(_cfg("established_successes")):
+        level = 2
+    return MATURITY[level]
+
+
+def _promote(db, mid):
+    """Inside the caller's transaction: store promote(row) when it rose; the maturity now (None for no such memory)."""
+    r = get(db, mid)
+    if r is None:
+        return None
+    level = promote(r)
+    if level != r["maturity"]:
+        db.execute("UPDATE memories SET maturity=? WHERE id=?", (level, mid))
+    return level
+
+
+def succeed(id, ok: bool, db=None) -> str | None:
+    """A verified outcome of an active memory (plan 35 T1): one more success (ok) or failure, then promote. Its maturity
+    after, or None when there is no such active memory (nothing written)."""
+    with _db(db) as db, db:
+        r = get(db, id)
+        if r is None or r["status"] != "active":
+            return None
+        column = "successes" if ok else "failures"
+        db.execute(f"UPDATE memories SET {column}=COALESCE({column},0)+1 WHERE id=?", (id,))
+        return _promote(db, id)
+
+
 def _raised(s):
     step = float(_cfg("reinforce"))
     return s+step*(1-s) if _cfg("reinforce_form") == "saturating" else min(1.0, s+step)
@@ -636,6 +676,7 @@ def _reinforce(db, mid, item, now):
         db.execute("UPDATE memories SET uses=COALESCE(uses,0)+1, strength=?, last_used=?, sources=? WHERE id=?",
                    (_raised(strength(r, now)), now,
                     json.dumps(_sources(r["sources"], [item.get("ref") or item.get("id")])), mid))
+        _promote(db, mid)
         for cid, c in clusters(db).items():
             if mid in c["members"] and len(c["members"]) >= int(_cfg("merge_min")):
                 noted = _meta(db, MERGE, [])

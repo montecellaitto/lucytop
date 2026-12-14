@@ -1227,3 +1227,53 @@ def test_inv_20_parameters_within_schema(i, how):
         assert (lucy_config.overrides(fresh=True), lucy_config.get(dotted)) == before   # refused: Θ unchanged
     for k, e in RANGED:   # Θ stays in its domain
         assert lucy_config.validate_value(e, lucy_config.get(k.partition(":")[2])) == lucy_config.get(k.partition(":")[2])
+
+
+# --- K1 (T1, T4) ---
+# Plan 35 Set 1, implementer K1: the 4b operations succeed (T1, maturity promotion) and anticipate / tick with jumps (T4)
+# as conservative extensions (design 33 §F.5): an OPS entry, a World method, an apply branch and an @rule each. The
+# core above is unchanged; `apply` is extended by delegation, so every earlier focused test runs exactly as before.
+
+OPS["succeed"] = st.tuples(st.just("succeed"), pick, st.booleans())
+
+
+def _world_succeed(self, mid, ok):
+    """T1 succeed(m, ok): one more success or failure and promote; a memory that is not active is refused with nothing
+    written; maturity never falls (I16) and rises only by the promotion rule."""
+    before, rows = self.memories()[mid], self.memory_rows()
+    got = lucy_memory.succeed(mid, ok, db=self.db)
+    if before["status"] != "active":
+        assert got is None and self.memory_rows() == rows
+        return None
+    after = self.memories()[mid]
+    key = "successes" if ok else "failures"
+    assert after[key] == int(before[key] or 0)+1 and got == after["maturity"] == lucy_memory.promote(after)
+    assert MATURITY.index(after["maturity"]) >= MATURITY.index(before["maturity"] or "unverified")
+    event(f"succeed -> {got}")
+    return got
+
+
+World.succeed = _world_succeed
+_core_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the K1 operations, then the core's)
+    name, *a = op
+    every = w.ids()
+    if name == "succeed":
+        return w.succeed(at(every, a[0]), a[1]) if every else None
+    return _core_apply(w, op)
+
+
+def _rule_succeed(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.succeed = rule(op=OPS["succeed"])(_rule_succeed)
+
+
+@bounded(20)
+@given(ops("remember", "reinforce", "experience", "coalesce", "candidate", "fragment", "succeed", min_size=3, max_size=16))
+def test_inv_16_maturity_monotone_with_succeed(seq):
+    with World(memory__merge_min=2, memory__repeat_uses=1, memory__established_successes=1) as w:   # promotions happen
+        run(w, seq, check_16)

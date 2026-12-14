@@ -381,6 +381,8 @@ memory:                       # fluid memories (state.sqlite3 memories, memory_l
   link_discount: 0.5          # a memory reached through a link scores this share of the hit that led to it
   field_chars: 200            # longest id, kind or ref of an experience item handed to memory_propose
   page: 500                   # memories read per page (archiving, listings, Lazy's memories field)
+  repeat_uses: 3              # an unverified memory becomes repeated after this many uses (reinforcements; maturity never falls)
+  established_successes: 3    # a repeated memory becomes established after this many verified successes (an action whose effect the collector saw)
   thresholds:                 # cosine thresholds per embedding space (design 38 §3.3; cosines are never compared across spaces). These win; the flat keys above (novel_similarity, novel, join, merge_similarity, fragment_split) are read only as a fallback, when you changed one of them and not its per-space value
     fast:                     # MiniLM's space (memories stay in fast for good); same meanings as the flat keys
       novel_similarity: 0.75

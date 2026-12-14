@@ -355,6 +355,8 @@
 "lucytop.yaml:memory.link_discount": {"type": "float", "min": 0, "max": 1, "desc": "A memory reached through a link scores this share of the hit that led to it", "apply": "live"}
 "lucytop.yaml:memory.field_chars": {"type": "int", "min": 10, "max": 10000, "desc": "Longest id, kind or ref of an experience item handed to memory_propose", "apply": "live"}
 "lucytop.yaml:memory.page": {"type": "int", "min": 10, "max": 100000, "desc": "Memories read per page (archiving, listings, Lazy's memories field)", "apply": "live"}
+"lucytop.yaml:memory.repeat_uses": {"type": "int", "min": 1, "max": 1000, "desc": "Uses (reinforcements) after which an unverified memory becomes repeated; maturity never falls", "apply": "live"}
+"lucytop.yaml:memory.established_successes": {"type": "int", "min": 1, "max": 1000, "desc": "Verified successes after which a repeated memory becomes established", "apply": "live"}
 "lucytop.yaml:memory.thresholds.fast.novel_similarity": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which a soft item counts as alike when judging novelty (MiniLM's fast space; wins over the flat memory.novel_similarity, read only as a fallback)", "apply": "live"}
 "lucytop.yaml:memory.thresholds.fast.novel": {"type": "float", "min": 0, "max": 1, "desc": "A novel item is below this cosine to every memory cluster centroid; otherwise it reinforces the nearest memory (MiniLM's fast space; wins over the flat memory.novel, read only as a fallback)", "apply": "live"}
 "lucytop.yaml:memory.thresholds.fast.join": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which a memory joins the nearest cluster (online leader clustering); below it starts one (MiniLM's fast space; wins over the flat memory.join, read only as a fallback)", "apply": "live"}
