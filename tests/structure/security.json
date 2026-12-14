@@ -1737,6 +1737,7 @@
    "heavy",
    "command"
   ],
+  "MARK": "[initiative]",
   "PAUSED_SOURCES": [
    "task",
    "handoff",

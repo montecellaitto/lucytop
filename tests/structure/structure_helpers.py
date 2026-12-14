@@ -127,6 +127,7 @@ def security():
                                  "QUIET_FLOOR": load("lucy_initiative.py").QUIET_FLOOR,
                                  "GATE": {str(k): [list(g), list(v)] for k, (g, v) in load("lucy_initiative.py").GATE.items()},
                                  "NEVER_GRADES": list(load("lucy_initiative.py").NEVER_GRADES),
+                                 "MARK": load("lucy_initiative.py").MARK,   # plan 42 T8: a prompt so marked is an initiative turn
                                  "PAUSED_SOURCES": list(load("lucy_pause.py").PAUSED_SOURCES),
                                  "SETTINGS_OWNER_ONLY": list(load("lucy_settings.py").OWNER_ONLY)},
             # plan 42 T2: the only git command lines Stacks runs (shell-free, hooks off, "--" before paths), their env

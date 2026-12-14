@@ -209,6 +209,10 @@ level (the owner's doors); no voice tool, task or selfmod can (`initiative.*` an
   them, never exceed `initiative.CAPS` (30 nudges and 60 acts per hour, 4 MiB of hook bytes per day).
 - Level changes and nudges are journaled under the source `initiative` (`journal.sources.initiative`); each level
   change also leaves a versions row `initiative-level:<voice>` (the audit record). F12 pauses the source `initiative`.
+- A nudged turn (a prompt starting `[initiative]`) is held to the level's tools (`initiative.GATE`, in code); heavy
+  tools are refused at every level, before any permission prompt, and the voice is told to propose instead. Each act
+  spends `acts_per_hour`, is journaled under `initiative` and narrated "on my own initiative". A prompt the owner types
+  ends any initiative mark, so the owner's own turns are never gated.
 
 ## New-user fixes (beta B20-B37)
 

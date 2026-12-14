@@ -2185,6 +2185,115 @@ def start_nudger(voice):
 _NUDGERS = {}
 
 
+# Initiative turns (plan 42 T8): the one gate around every voice tool. In a turn the owner started it only reads the
+# mark and steps aside. In an initiative turn (the mark from initiative.begin_turn) a tool outside initiative.GATE at the
+# voice's level is refused ("propose it instead"), heavy and command tools at every level (the journal hook's PreToolUse
+# denies them before a permission prompt; this refuses them again); a non-read act is refused while F12 pauses the
+# source initiative, a Stacks write while stacks.autonomous is false, and past initiative.budget.acts_per_hour; each act
+# that runs is journaled (source initiative), published (initiative.act) and narrated "on my own initiative". The reads
+# are bounded (READ_WAIT); a store that cannot be read refuses (fail closed).
+
+def _initiative_state(voice):
+    """(in_turn, level, paused) for the voice, or None when the store could not be read within READ_WAIT."""
+    import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.store as lucy_store
+
+    def read():
+        with lucy_store.connect() as db:
+            if not lucy_initiative.in_turn(voice, db):
+                return False, 0, False
+            try:
+                paused = lucy_pause.blocks(db, lucy_initiative.SOURCE)
+            except Exception:
+                paused = True
+            return True, lucy_initiative.level(voice, db), paused
+    try:
+        done, got = _bounded(read, READ_WAIT)
+    except Exception:
+        return None
+    return got if done else None
+
+
+def _initiative_refusal(voice, name, n, paused):
+    """Why an initiative turn at level n may not use tool name now ("" when it may)."""
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.plane.initiative as lucy_initiative
+    tool = lucy_tools.CATALOG.get(name)
+    if tool is not None and tool.grade in lucy_initiative.NEVER_GRADES:
+        return f"{name} needs the owner, who did not start this turn: propose it instead"
+    if not lucy_initiative.permits(n, name, voice):
+        return (f"{name} is above your initiative level {n} {lucy_initiative.NAMES[n]} in a turn you started on your own: "
+                "propose it instead")
+    if tool is not None and tool.grade == "read":
+        return ""
+    if paused:
+        return "paused (F12): nothing on your own initiative until the owner resumes; note it instead"
+    if name in lucy_initiative.STACK_WRITES and lucy_config.get("stacks.autonomous", True) is not True:
+        return "Stacks writes on your own initiative are off (stacks.autonomous); note it instead"
+    return ""
+
+
+def _initiative_record(voice, name, n, out):
+    """One initiative act: journaled (source initiative, kind action), published (initiative.act) and narrated."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    import lucytop.knowledge.monologue as lucy_monologue
+    import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.journal as lucy_journal
+    import lucytop.plane.store as lucy_store
+    head = " ".join(str(out).split())[:120] if out is not None else ""
+    record = {"voice": voice.capitalize(), "act": name, "why": lucy_store.mask_text(head)[0]}
+    said = lucy_grammar.say("initiative.act", record)
+    pane = os.environ.get("LUCY_PANE") or None
+    with lucy_store.connect() as db:
+        with db:
+            lucy_journal.record_now(db, lucy_initiative.SOURCE, "action", said,
+                                    refs={"initiative": "act", "voice": voice, "level": n, "tool": name,
+                                          "ok": not head.startswith("Error"), **({"pane": pane} if pane else {})})
+            lucy_store.publish(db, "initiative.act", voice, record, commit=False)
+            lucy_monologue.narrate(said, by=lucy_initiative.SOURCE, db=db)
+
+
+def _initiative_gated(fn):
+    """fn for a voice's server, held to the initiative gate (see above). Outside a voice pane (no LUCY_PANE) it is fn."""
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.plane.initiative as lucy_initiative
+    name = fn.__name__
+
+    @functools.wraps(fn)
+    def tool(**kwargs):
+        voice = _voice()
+        if voice is None:
+            return fn(**kwargs)
+        state = _initiative_state(voice)
+        if state is None:
+            return "Error: the initiative state could not be read; refused (try again)"
+        on, n, paused = state
+        if not on:
+            return fn(**kwargs)   # a turn the owner started: untouched
+        refusal = _initiative_refusal(voice, name, n, paused)
+        if refusal:
+            return f"Error: {refusal}"
+        t = lucy_tools.CATALOG.get(name)
+        if t is not None and t.grade == "read":
+            return fn(**kwargs)
+        try:
+            done, fits = _bounded(lambda: lucy_initiative.use(voice, "acts_per_hour"), READ_WAIT)
+        except Exception:
+            done, fits = False, False
+        if not (done and fits):
+            return (f"Error: no more acts on your own initiative this hour (initiative.budget.acts_per_hour "
+                    f"{lucy_initiative.limit('acts_per_hour')}); propose it instead" if done else
+                    "Error: the initiative budget could not be read; refused (try again)")
+        out = fn(**kwargs)
+        try:
+            _bounded(lambda: _initiative_record(voice, name, n, out), READ_WAIT)
+        except Exception:
+            pass   # the act ran: a journal or bus failure never turns it into an error
+        return out
+    return tool
+
+
 TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, events, read_pane, lazy_feed, focus, zoom, dashboard_key,
          dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
          current, setting, run_tests, decisions, tasks, task_run, task_cancel, providers, preview, approve, reject, pause,
@@ -2335,11 +2444,11 @@ def luke_tools():
     (keyed by LUCY_PANE). Decisions go through the same lucy-prompt door, so every refusal Lucy has, Luke has."""
     import lucytop.llm.tools as lucy_tools
     import lucytop.lucy.panes as lucy_panes
-    return tuple(_lucy_journaled(fn, lucy_panes.LUKE_ALLOWED) for fn in TOOLS
+    return tuple(_lucy_journaled(_initiative_gated(fn), lucy_panes.LUKE_ALLOWED) for fn in TOOLS
                  if fn.__name__ in lucy_tools.CATALOG and "luke" in lucy_tools.CATALOG[fn.__name__].roles)
 
 
-PROFILES = {"lucy": lambda: tuple(_lucy_journaled(fn) for fn in TOOLS), "luke": luke_tools, "native": native_tools,
+PROFILES = {"lucy": lambda: tuple(_lucy_journaled(_initiative_gated(fn)) for fn in TOOLS), "luke": luke_tools, "native": native_tools,
             "task": task_tools}
 
 

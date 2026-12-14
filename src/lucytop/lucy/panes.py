@@ -114,7 +114,47 @@ def journal_hooks(key):
     native tool call (PostToolUse) to the actions table as already decided."""
     hook = {"type": "command", "command": shlex.join([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key]),
             "timeout": int(lucy_config.get("journal.hook_timeout"))}
-    return {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart")}
+    hooks = {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart")}
+    # plan 42 T8: before a heavy (or command) tool, the same hook denies it in an initiative turn, so no permission
+    # prompt waits on an absent owner; the MCP server's gate refuses it again if the hook could not answer in time
+    hooks["PreToolUse"] = [{"matcher": never_matcher(key), "hooks": [dict(hook)]}]
+    return hooks
+
+
+def never_matcher(key):
+    """The PreToolUse matcher: this voice's catalog tools an initiative turn never uses (initiative.NEVER_GRADES)."""
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.plane.initiative as lucy_initiative
+    import re
+    role = {"C": "lucy", "CC": "luke"}.get(key, key)
+    names = [t.name for t in lucy_tools.CATALOG.values() if t.grade in lucy_initiative.NEVER_GRADES and role in t.roles]
+    return "^mcp__lucytop__(?:"+"|".join(re.escape(n) for n in names)+")$"
+
+
+def pre_tool(key, payload):
+    """PreToolUse: the deny JSON for a matched (heavy) tool while the voice is in an initiative turn, "" in a turn the
+    owner started. An unreadable store denies (fail closed)."""
+    import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.store as lucy_store
+    name = payload.get("tool_name") if isinstance(payload, dict) else None
+    if not isinstance(name, str) or not name.startswith("mcp__lucytop__"):
+        return ""
+    try:
+        db = lucy_store.open_db(create=False)
+        try:
+            on = lucy_initiative.in_turn({"C": "lucy", "CC": "luke"}[key], db)
+        finally:
+            db.close()
+    except Exception:
+        on = True
+    if not on:
+        return ""
+    return _deny(f"{name[len('mcp__lucytop__'):]} needs the owner, who did not start this turn: propose it instead")
+
+
+def _deny(reason):
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                              "permissionDecisionReason": reason}})
 
 
 def hook_output(key, payload, deadline=None, received=None):
@@ -295,6 +335,7 @@ def _hook_write(key, payload, deadline):
     db = lucy_store.open_db(create=False)   # a hook never makes the data folder
     try:
         db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")
+        _turn_mark(key, payload, entry, db)
         if entry[0] == "reply" and entry[1] not in (lazy_omit(), "(no reply text)"):
             import lucytop.knowledge.monologue as lucy_monologue
             try:   # the head of the turn's reply joins that voice's stream, inside the turn's episode
@@ -308,6 +349,25 @@ def _hook_write(key, payload, deadline):
             db.rollback()
     finally:
         db.close()
+
+
+def _turn_mark(key, payload, entry, db):
+    """Plan 42 T8, the initiative turn mark, in the hook's transaction: a prompt starting with initiative.MARK (a nudge)
+    opens an initiative turn; any other prompt (the owner's) and Stop drop the mark, so a turn the owner started never
+    inherits one. A hook that cannot write leaves the Nudger's mark in place (the stricter gate)."""
+    import lucytop.plane.initiative as lucy_initiative
+    voice = {"C": "lucy", "CC": "luke"}.get(key)
+    if voice is None:
+        return
+    if entry[0] == "request" and payload["prompt"].lstrip().startswith(lucy_initiative.MARK):
+        row = db.execute("SELECT value FROM meta WHERE key=?", (lucy_initiative._META_TURN+voice,)).fetchone()
+        try:
+            event = json.loads(row[0]).get("event") if row else None
+        except (TypeError, ValueError, AttributeError):
+            event = None
+        lucy_initiative.begin_turn(voice, event if isinstance(event, str) else None, db)
+    else:
+        lucy_initiative.end_turn(voice, db)
 
 
 def lazy_omit():
@@ -354,6 +414,14 @@ def journal_hook(key, stdin=None, out=None, started=None, hard=False):
             return 0
         stdin, out = stdin or sys.stdin.buffer, out or sys.stdout
         payload = _within(lambda: _hook_input(stdin), deadline)
+        if payload is not None and payload.get("hook_event_name") == "PreToolUse":
+            deny = _within(lambda: pre_tool(key, payload), deadline)
+            if deny is None:   # no answer in time: deny (fail closed); the owner can ask again
+                deny = _deny("the initiative state could not be read in time: propose it instead")
+            if deny:
+                out.write(deny)
+                out.flush()
+            return 0
         received = []
         text = _within(lambda: hook_output(key, payload, deadline, received), deadline) if payload is not None else ""
         if text:

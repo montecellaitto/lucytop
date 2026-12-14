@@ -190,7 +190,7 @@ class ArgsTests(unittest.TestCase):
             settings = json.loads(lucy_panes.branding(key)[3])
             self.assertIn("statusLine", settings)
             self.assertIn("companyAnnouncements", settings)
-            self.assertEqual(sorted(settings["hooks"]), ["PostToolUse", "SessionStart", "Stop", "UserPromptSubmit"])
+            self.assertEqual(sorted(settings["hooks"]), ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"])
             for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart"):
                 (entry,) = settings["hooks"][event]
                 (one,) = entry["hooks"]
