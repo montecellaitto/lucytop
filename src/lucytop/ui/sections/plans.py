@@ -17,6 +17,7 @@ def steps_text(steps):
 
 class Plans(sources.Base):
     name, index = "Plans", 8
+    verbs = ('open',)   # the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def read(self):
         return sources.plans()

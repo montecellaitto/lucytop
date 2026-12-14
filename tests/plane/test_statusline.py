@@ -35,7 +35,7 @@ def runner(monkeypatch):
 def options(argv, every=False):
     """{option: value} of the set-option -g commands in one tmux call (the marks; every=True adds @lucy_status)."""
     got = {argv[i+2]: argv[i+3] for i, w in enumerate(argv) if w == "set-option" and argv[i+1] == "-g"}
-    return got if every else {k: v for k, v in got.items() if k != "@lucy_status"}
+    return got if every else {k: v for k, v in got.items() if k not in ("@lucy_status", "@lucy_status_w")}
 
 
 def test_marks_refresh_sets_options(db, runner, monkeypatch):
@@ -149,7 +149,9 @@ def test_status_line_values_and_colours(db, runner):
     text = marks.write(db)
     assert text == marks.path().read_text()
     assert "#[range=user|decisions]#[fg=red]⚖ 2#[default]#[norange]" in text
-    assert "tasks 1▸ 2…" in text and "Lucy idle" in text and "Luke busy" in text and text.endswith("⏸ PAUSED")
+    assert "tasks 1▸ 2…" in text and "Lucy idle" in text and "Luke busy" in text and text.endswith("⏸ PAUSED#[norange]")
+    assert "#[range=user|C]Lucy idle#[norange]" in text and "#[range=user|CC]Luke busy#[norange]" in text
+    assert "#[range=user|P]⏸ PAUSED" in text
     marks.refresh(db)
     assert options(runner[-1][0], every=True)["@lucy_status"] == text   # the same tmux call as the marks
 
@@ -235,3 +237,42 @@ def test_marks_follow_the_copy_socket_or_the_login_default(db, runner, monkeypat
     monkeypatch.delenv("LUCYTOP_COLLECTOR_LABEL")
     monkeypatch.setattr(marks.pwd, "getpwuid", lambda uid: type("P", (), {"pw_dir": os.path.expanduser("~")})())
     assert marks.target_socket() == lucy_config.tmux_socket()
+
+
+def test_every_status_range_has_a_click_handler(monkeypatch):
+    """Owner beta B14: each mark drawn as a status range (⚖, the voices, ⏸) and each bar button is bound in
+    MouseDown1Status: ⏸ toggles the pause as F12 does, a voice's mark shows that voice (F4/F9)."""
+    import re
+    import lucytop.cli as cli
+    calls = []
+    monkeypatch.setattr(cli, "main_call", lambda *a: calls.append(a) or ("%1" if a[:2] == ("show-options", "-qv") else ""))
+    cli.bottom_bar(False)
+    bind = next(a for a in calls if a[:3] == ("bind-key", "-n", "MouseDown1Status"))[-1]
+    handled = set(re.findall(r"#\{==:#\{mouse_status_range\},([^}]+)\}", bind))
+    bars = " ".join(a[-1] for a in calls if a[:4] == ("set-option", "-t", "main") and str(a[3]).startswith("@bar_"))
+    drawn = set(re.findall(r"range=user\|([^,\]]+)", bars)) | {marks.DECISIONS, marks.PAUSE, *marks.VOICES}
+    assert drawn <= handled, drawn - handled
+    for rng, words in ((marks.PAUSE, "--pause toggle"), ("C", "--column-voice lucy"), ("CC", "--column-voice luke")):
+        part = bind.split("#{==:#{mouse_status_range},"+rng+"}", 1)[1].split(" ; if-shell", 1)[0]
+        assert words in part, (rng, part)
+
+
+def test_status_width_leaves_room_for_the_marks(db, runner, monkeypatch):
+    """B14: the bar's tier leaves room for the status line, so ⏸ and the voice marks are never cut off."""
+    monkeypatch.setenv("LUCYTOP_SOCKET", "lt-test-marks")
+    marks.refresh(db)
+    got = options(runner[-1][0], every=True)
+    assert int(got["@lucy_status_w"]) == marks.width(got["@lucy_status"])+1
+    assert marks.width("#[range=user|P]⏸ PAUSED#[norange]") == 9   # ⏸ is wide
+    # bottom_bar sets the width option only when missing (a `set-option -o` on a set one failed and ended bottom_bar)
+    import lucytop.cli as cli
+    calls = []
+    def call(*a):
+        calls.append(a)
+        if a[:2] == ("show-options", "-gqv"):
+            return "42"
+        return "%1" if a[:2] == ("show-options", "-qv") else ""
+    monkeypatch.setattr(cli, "main_call", call)
+    cli.bottom_bar(False)
+    assert not [a for a in calls if a[0] == "set-option" and marks.WIDTH_OPTION in a]
+    assert any(a[:4] == ("set-option", "-t", "main", "status-format[0]") for a in calls)

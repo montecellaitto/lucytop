@@ -17,6 +17,7 @@ VOICES = (("lucy", lucy_panes.LUCY, "Home, F4"), ("luke", lucy_panes.CONTROL, "L
 
 class AI(sources.Base):
     name, index = "AI", 3
+    verbs = ('open', 'set')   # the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def read(self):
         return {"ai": control.ai_data(), "knowledge": sources.knowledge_data(), "tiers": sources._alone(sources.model_tiers)}

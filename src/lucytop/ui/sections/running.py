@@ -1,6 +1,8 @@
 """Section 1, Running (design 28 §2.2): every background process LucyTop runs, under a header with LucyTop's own CPU,
 memory and store size and the ⏸ PAUSED banner: collector, librarian, task runner and each task, event bus, journal,
-model servers, then the Summary, Store, Claude Code access, Install and Pause rows. The rows are today's Services &
+model servers, then the Summary, Store, Claude Code access, Install and Pause rows, then the Services rows (B16: the
+third-party launchd agents and daemons, found by their plists; O starts, X stops, E restarts the selected one, each behind
+⚠ after a live re-check; a system daemon's sudo line goes to Lazy; the never-touch list is refused before the ⚠). The rows are today's Services &
 Tasks rows (ui/control.py renderers); row keys follow the grammar: g runs (rebuild, prune, compact, upgrade, a task
 now), o turns on/off, Enter opens a view (Event bus: the live bus feed in the leaf pane, / filters topics, Space
 holds, Enter shows an event's JSON); each destructive one behind ⚠."""
@@ -12,6 +14,7 @@ import lucytop.core.install as lucy_install
 import lucytop.core.text as lucy_layout
 import lucytop.plane.access as lucy_access
 import lucytop.ui.control as control
+import lucytop.ui.services as lucy_services
 import lucytop.ui.sources as sources
 
 def own_usage():
@@ -37,6 +40,7 @@ def own_usage():
 
 class Running(sources.Base):
     name, index = "Running", 1
+    verbs = ('open', 'run', 'toggle')   # the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def __init__(self):
         super().__init__()
@@ -50,6 +54,11 @@ class Running(sources.Base):
         if timed:
             self.check_due = now+float(lucy_config.get("ui.control.service_seconds"))
         self.extra.update(control.load_rows(timed))
+        if timed or "services" not in self.extra:   # launchctl list (bounded) with the other launchctl checks
+            try:
+                self.extra["services"] = lucy_services.control_entries()
+            except Exception as exc:
+                self.extra["services"] = {"error": lucy_layout.fit(f"{type(exc).__name__}: {exc}", 200)}
         return {"services": services, "extra": dict(self.extra), "knowledge": sources.knowledge_data(),
                 "models": sources.models_gpu(), "own": own_usage()}
 
@@ -71,8 +80,47 @@ class Running(sources.Base):
                 ("compact", [lucy_layout.fit("           compact the store file (VACUUM) · g", w-2)]),
                 ("access", m[-1:]), ("install", [control.install_line(extra, w-2)])]
         out += [(key, [line]) for key, line in run if key == "pause"]
+        out += self.service_blocks(extra.get("services"), w)
         out.append((None, svc[2:]))   # the collector's jobs: cadence, last collected
         return out
+
+    @staticmethod
+    def service_blocks(got, w):
+        """B16: one row per third-party launchd agent or daemon (key svc|<domain>|<label>), under a heading."""
+        hint = lucy_services.Panel.hint()
+        if got is None:
+            return [(None, [lucy_layout.fit("Services   reading launchctl…", w-2)])]
+        if isinstance(got, dict):
+            return [(None, [lucy_layout.fit(f"Services   unavailable: {got.get('error')}", w-2)])]
+        out = [(None, [lucy_layout.fit(f"Services   third-party launchd agents and daemons · {hint}", w-2)])]
+        for e in got:
+            what = "daemon (sudo, in Lazy)" if e.domain == "system" else "agent"
+            never = " · ⊘ never touched" if lucy_services.untouchable(e.label) else ""
+            pid = f" pid {e.pid}" if e.pid else ""
+            out.append((f"svc|{e.domain}|{e.label}", [lucy_layout.fit(f"  {e.label}  {e.state}{pid} · {what} · {e.domain}{never}", w-2)]))
+        return out
+
+    def service(self, key):
+        """The Entry a svc|<domain>|<label> row key names, from what was last read (None: not a service row)."""
+        got = ((self.data or {}).get("extra") or {}).get("services")
+        if not isinstance(key, str) or not key.startswith("svc|") or not isinstance(got, list):
+            return None
+        _, domain, label = key.split("|", 2)
+        return next((e for e in got if e.domain == domain and e.label == label), None)
+
+    def refusal(self, verb, key):
+        """Service control refused before its ⚠: not a service row, the never-touch list, a state it cannot act on."""
+        if verb not in lucy_services.SERVICE_VERBS:
+            return None
+        e = self.service(key)
+        if e is None:
+            return "O, X and K act on a Services row (third-party launchd agents and daemons, below)"
+        return lucy_services.refusal(e.label, e.domain, lucy_services.SERVICE_VERBS[verb], e.state)
+
+    def _service_job(self, e, action):
+        """After the ⚠ y: ui/services.py act() (live re-check, then the launchctl line or the sudo line to Lazy)."""
+        got = lucy_services.act(e.label, e.domain, action, e.state, "control")
+        return got.text
 
     def doc(self, key):
         if key == "system":   # the live system diagrams (plane/views.py)
@@ -120,6 +168,12 @@ class Running(sources.Base):
         extra = (self.data or {}).get("extra") or {}
         running = extra.get("running") or {}
         task = next((t for t in running.get("tasks") or () if f"task:{t['name']}" == key), None)
+        if verb in lucy_services.SERVICE_VERBS:
+            why = self.refusal(verb, key)
+            if why:
+                return self.refuse(why.removeprefix("⊘ "))
+            e, action = self.service(key), lucy_services.SERVICE_VERBS[verb]
+            return self.confirm(lucy_services.question(e, action), self.work(self._service_job, e, action))
         if verb == "run":
             if key == "summary":
                 return self.ask("Rebuild the state summary now?", control._rebuild)

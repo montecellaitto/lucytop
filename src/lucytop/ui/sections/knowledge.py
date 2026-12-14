@@ -32,6 +32,7 @@ SELFMOD, SM_NAME, SM_CP = "selfmod", "selfmod:", "selfmod-cp:"   # the Self-modi
 
 class Knowledge(sources.Base):
     name, index = "Knowledge", 6
+    verbs = ('open', 'toggle', 'run', 'set', 'pin', 'forget', 'reject', 'revert', 'restore')   # the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def read(self):
         return {**sources.knowledge_data(), "memories": sources._alone(sources.memories_data), "window": sources.mind_window(),

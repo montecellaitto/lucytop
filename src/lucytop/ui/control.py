@@ -2479,7 +2479,12 @@ def _restore(name,version):
 def palette():
     styles={"norm":0,"head":curses.A_BOLD,"dim":curses.A_DIM,"select":curses.A_BOLD|curses.A_UNDERLINE,
             "bad":curses.A_BOLD,"good":curses.A_BOLD,"add":curses.A_BOLD,"del":curses.A_BOLD,
-            "new":curses.A_BOLD,"green":curses.A_BOLD,"yellow":curses.A_BOLD,"red":curses.A_BOLD,"grey":curses.A_DIM}
+            "new":curses.A_BOLD,"green":curses.A_BOLD,"yellow":curses.A_BOLD,"red":curses.A_BOLD,"grey":curses.A_DIM,
+            "bold":curses.A_BOLD,"uline":curses.A_UNDERLINE,"button":curses.A_REVERSE,"title":curses.A_BOLD|curses.A_UNDERLINE,   # title: clickable
+            "title_on":curses.A_BOLD|curses.A_UNDERLINE|curses.A_REVERSE,"front":curses.A_BOLD|curses.A_REVERSE,
+            "warn":curses.A_BOLD|curses.A_REVERSE,"warn_text":curses.A_BOLD,
+            **{f"p_{c}{x}":curses.A_BOLD*bool(x) | curses.A_UNDERLINE*(x=="_bu")
+               for c in ("green","cyan","yellow","magenta","white") for x in ("","_b","_bu")}}
     try:
         if curses.has_colors() and "NO_COLOR" not in os.environ:
             try:
@@ -2491,6 +2496,16 @@ def palette():
                                                  ("add",curses.COLOR_GREEN),("del",curses.COLOR_RED)),61):
                 curses.init_pair(pair,color,background)
                 styles[style]=curses.color_pair(pair)|curses.A_BOLD
+            for pair,(name,color) in enumerate((("green",curses.COLOR_GREEN),("cyan",curses.COLOR_CYAN),("yellow",curses.COLOR_YELLOW),
+                                                ("magenta",curses.COLOR_MAGENTA),("white",curses.COLOR_WHITE)),69):
+                curses.init_pair(pair,color,background)   # the original cards' panel colours (overview.CARD_COLOURS)
+                card=curses.color_pair(pair)
+                styles.update({"p_"+name:card,"p_"+name+"_b":card|curses.A_BOLD,"p_"+name+"_bu":card|curses.A_BOLD|curses.A_UNDERLINE})
+                if name=="green":
+                    styles["front"]=card|curses.A_BOLD|curses.A_REVERSE
+                if name=="yellow":
+                    styles["warn"]=card|curses.A_BOLD|curses.A_REVERSE
+                    styles["warn_text"]=card|curses.A_BOLD
             grey=8 if getattr(curses,"COLORS",8)>8 else curses.COLOR_WHITE
             for pair,(style,color) in enumerate((("green",curses.COLOR_GREEN),("yellow",curses.COLOR_YELLOW),
                                                  ("red",curses.COLOR_RED),("grey",grey)),65):

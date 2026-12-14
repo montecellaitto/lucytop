@@ -1,13 +1,14 @@
- Home  LIVE        Enter zoom  arrows move  / find  F1 help
-┏━ Compute ━━━━━━━━━━━━━━ 4s ┓┌─ Network ───────────── 4s ┐
-┃ CPU      ██░░░░░░░░  23.0% ┃│ App firewall    Sampling… │
-┃ RAM est. ██████░░░░  61.0% ┃│ PF              Sampling… │
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└───────────────────────────┘
-┌─ Logs ────────────────── … ┐┌─ Docker ────────────── 4s ┐
-│ 12:01 docker started       ││ Total     4 up   1 exited │
-│ 12:01 sshd accepted        ││ Alerts                  0 │
-└────────────────────────────┘└───────────────────────────┘
-┌─ Connections ────────── 4s ┐┌─ Storage · Apps ────── 4s ┐
-│ Wi-Fi            Connected ││ Capacity      Unavailable │
-│ Bluetooth      1 connected ││ Ghostty             Front │
-└────────────────────────────┘└───────────────────────────┘
+ Home  LIVE                                                
+▸ Compute & proce… CPU       █████░░░░░░░░░░░░░░░░░   23.0%
+▸ Machine & versi… hardware                       Sampling…
+▸ Network & liste… Route     —                             
+▸ Storage & mount… Capacity                     Unavailable
+▸ Running apps 4s  Front                                   
+▸ Users & service… Account                        Sampling…
+▸ Docker 4s        Docker …   Compose …                    
+▸ Connections 4s   Wi-Fi                          Connected
+▸ Logs …           12:01 sshd accepted                     
+
+
+
+ Enter Zoom   D Dashboard   M Monitor   I Inspect   H Tree…

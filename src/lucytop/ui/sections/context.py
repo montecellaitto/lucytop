@@ -15,6 +15,7 @@ RUNBOOK = "runbook"
 
 class Context(sources.Base):
     name, index = "Context", 5
+    verbs = ('open', 'edit', 'diff', 'versions', 'undo')   # the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def __init__(self):
         super().__init__()

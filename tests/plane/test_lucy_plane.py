@@ -60,7 +60,7 @@ class PlaneBase(unittest.TestCase):
     def sync(self, s):
         """Tick, let the pooled store cycle finish, tick again to swap its result in."""
         s.tick()
-        wait([f for f in (s.pending, s.spawning) if f is not None])
+        wait([f for f in (s.pending, s.spawning, s.wanting) if f is not None])
         s.tick()
 
 

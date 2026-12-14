@@ -21,6 +21,18 @@ from lucytop.core.text import fit
 
 SOURCES = ("logs", "connections")   # tiles that are not ui.panels; their zoom is a whole existing view
 LOG_LINES = 12                      # newest log lines the Logs tile keeps from the store
+# I: the Inspector's query for the selected tile, as the stage-1 overview chose it per panel (ui/overview.py's I)
+QUERIES = {"resources": "pid:", "info": "app:", "docker": "port:", "access": "service:", "network": "port:",
+           "storage": "dep:", "apps": "app:", "connections": "connection:", "logs": ""}
+KEYS_BY_NAME = {"Enter": "\n", "Esc": "\x1b", "Space": " ", "Tab": "\t", "F1": curses.KEY_F1}   # a footer button's key
+
+
+def _setting(path, default):
+    """lucy_config.get(path), or default when an older config lacks it (never raised into the view)."""
+    try:
+        return lucy_config.get(path)
+    except KeyError:
+        return default
 
 
 def tiles():
@@ -30,7 +42,8 @@ def tiles():
         panels = [p for p in t.get("panels") or [] if p in overview.PANELS]
         source = t.get("source") if t.get("source") in SOURCES else None
         if panels or source:
-            out.append({"name": str(t["name"]), "title": str(t.get("title") or t["name"]), "panels": panels,
+            title = t.get("title") or (overview.PANELS[panels[0]][0] if len(panels) == 1 else t["name"])
+            out.append({"name": str(t["name"]), "title": str(title), "panels": panels,
                         "source": source, "first": list(t.get("first") or [])})
     return out
 
@@ -94,13 +107,42 @@ def tile_lines(name, samples, w, h, logs=None, specs=None):
         lines = logs.get("lines") or []
         out += [fit(t, w) for t in lines[-max(0, h-len(out)):]] if h > len(out) else []
         return (out or [fit(logs.get("status") or "No journal entries yet", w)])[:h]
+    return ["".join(p for p, _ in row).rstrip() for row in tile_rows(name, samples, w, h, logs, specs)]   # the cards
+
+
+def more_line(n, w):
+    return [(fit(f"+{n} more", w).ljust(w), "dim")]
+
+
+def tile_rows(name, samples, w, h, logs=None, specs=None, scroll=None):
+    """At most h rows of [(piece, style)], each w wide, for tile name: a panel tile draws its panels' original grid
+    cards (overview.card_lines/card_row: the same rows, columns, values and colours), cut at the bottom with
+    "+N more"; Logs and Connections their stored lines. scroll ({tile: first row}, the wheel's) starts a one-panel
+    tile further down, clamped in place so the last rows stay in view. Never a command."""
+    spec = _spec(name, specs)
+    if w <= 0 or h <= 0:
+        return []
+    if spec["source"]:
+        out = []
+        for text in tile_lines(name, samples, w, h, logs, specs):
+            style = "yellow" if overview.issue_status(text) else "dim" if "Sampling" in text else "norm"
+            out.append([(fit(text, w).ljust(w), style)])
+        return out
     panels = spec["panels"]
     share = [h//len(panels)+(1 if i < h % len(panels) else 0) for i in range(len(panels))]
     out = []
     for panel, room in zip(panels, share):
-        rows = overview.glance(panel, overview.panel_rows(samples, panel))
-        rows = [(k, v) for k, v in _ordered(rows, spec["first"]) if k and str(v) != ""]
-        out += [_pair(k, v, w) for k, v in rows[:room]]
+        if room <= 0:
+            continue
+        rows = [overview.card_row(panel, k, t, j, w) for j, (k, t) in enumerate(overview.card_lines(samples, panel, w, room))]
+        if scroll is not None and len(panels) == 1:
+            first = scroll[name] = max(0, min(int(scroll.get(name, 0)), len(rows)-room+1 if len(rows) > room else 0))
+            rows = rows[first:]
+        if len(panels) > 1 and room > 1:   # a tile of several panels: each under its own title
+            rows = [[(fit(f"── {overview.PANELS[panel][0]} ".ljust(w, "─"), w), "grey")]]+rows
+        if len(rows) > room > 1:
+            rows = rows[:max(0, room-1)]+[more_line(len(rows)-max(0, room-1), w)]
+        out += rows
     return out[:h]
 
 
@@ -132,6 +174,7 @@ def zoom_lines(name, samples, w, specs=None):
         elif panel == "access":
             got = services.display(tuple(rows), tuple(samples.values.get(m.exit_log, ())), tuple(getattr(samples, "exit_seen", {}).items()), w)
         else:
+            rows = [(k, overview.SERIAL_HIDDEN if k == "Serial" else v) for k, v in rows]   # masked, as the overview's zoom
             got = [(k, f"{k}  {v}" if k else v) for k, v in overview.wrapped_rows(overview.grouped_details(panel, rows), w)]
         for key, text in got:
             heading = isinstance(key, str) and key.startswith("── ")
@@ -159,6 +202,53 @@ def read_logs():
     return dict(got, lines=lines, at=at)
 
 
+def panel_zoom(panel):
+    """A panel tile's zoom (Enter, a click on its title, a double click): the original overview zoomed on the panel
+    (ui/overview.overview, args.modal), in this terminal, with its keys and detail views unchanged (1-7 panels, N
+    Connections, M/D the monitor and report, L logs, I / H the Inspector, Enter on a row, clicks on its links); C (a
+    second Claude in this pane) is refused: F4 shows Lucy. Leaving the zoom (Esc, q, a click on its title) returns."""
+    def run(screen, read_key):
+        return overview.overview(screen, _stage1_args(panel=panel, modal=True), read_key, _open_view)
+    run.panel = panel
+    run.label = f"the {overview.PANELS[panel][0]} zoom"
+    return run
+
+
+def _stage1_args(**more):
+    """The argparse namespace the stage-1 views (overview, cli.open_view, cli.monitor) read, standalone (never the
+    old main-pane mode, which drove the Rail and other panes)."""
+    import argparse
+    return argparse.Namespace(**{"panel": None, "main_pane": False, "rail": False, "verbose": False, "dashboard_pane": False,
+                                 "view": "ports", "filter": "", "interval": lucy_config.get("intervals.default_refresh"), **more})
+
+
+def _open_view(screen, args, key):
+    """cli.open_view for a view run inside Home: C (a second Claude in this pane) and B (Lazy) are refused."""
+    import lucytop.cli as lucy_cli
+    if key in ("C", "B"):
+        return "F4 shows Lucy in the AI column" if key == "C" else "F5 goes to Lazy"
+    return lucy_cli.open_view(screen, args, key)
+
+
+def classic_dashboard(pinned=None):
+    """D: the classic dashboard, the unchanged stage-1 overview with all seven panels and every stage-1 key (1-7, Z,
+    V, S, R, [ ], M monitor 1-4, D report, L logs, N connections, I / H the Inspector, clicks on its links), in this
+    terminal; q returns to the grid. pinned: a program pinned from Home's Inspector (F)."""
+    def run(screen, read_key):
+        return overview.overview(screen, _stage1_args(pinned=pinned), read_key, _open_view)
+    run.label = "the classic dashboard"
+    return run
+
+
+def monitor_view(screen, read_key):
+    """M: the stage-1 Monitor (1 ports, 2 processes, 3 services, 4 report; sort, filter, Enter or a click inspects a
+    PID), embedded: Esc returns."""
+    return _open_view(screen, _stage1_args(), "M")
+
+
+monitor_view.label = "the Monitor"
+
+
 def logs_zoom(screen, read_key):
     """The Logs tile's zoom (Enter, F7): the Logs view with its Live summary, following the collector's batches (the
     full summary and its history); it never publishes, the collector is the one source."""
@@ -183,6 +273,7 @@ class Home:
         self.offset = 0
         self.logs, self.logs_due = None, 0.0
         self.modal = None           # fn(screen, read_key) the view loop runs next (Logs, Connections, the explorer)
+        self.scroll = {}            # tile -> first card row shown (the wheel over a tile with "+N more")
         self.message = "; ".join(keys.check())   # once, at this view's start (keys.notice() shows in the header too)
 
     def close(self):
@@ -218,12 +309,16 @@ class Home:
         if name not in self.names:
             return
         self.focus, self.zoomed, self.offset = name, name, 0
-        source = _spec(name, self.specs)["source"]
-        if source == "logs":
+        spec = _spec(name, self.specs)
+        source = spec["source"]
+        if not source and spec["panels"]:
+            self.modal = panel_zoom(spec["panels"][0])
+        elif source == "logs":
             self.modal = logs_zoom
         elif source == "connections":
-            import lucytop.jobs.connections as lucy_connections
-            self.modal = lucy_connections.view
+            import functools,lucytop.jobs.connections as lucy_connections
+            job = lucy_connections.connections   # the view paints the grid's stored reading at once, then refreshes
+            self.modal = functools.partial(lucy_connections.view, initial=(getattr(self.samples, "values", {}).get(job), getattr(self.samples, "collected", {}).get(job)))
 
     def unzoom(self):
         self.zoomed, self.pinned, self.offset = None, False, 0
@@ -245,7 +340,7 @@ class Home:
                 if not self.pinned:
                     self.unzoom()
             else:
-                self._click(ch)
+                return self._click(ch)
             return True
         if keys.name(ch) == "F1":
             self.help = not self.help
@@ -289,6 +384,16 @@ class Home:
             self._find()
         elif verb == "pin":
             self.message = "p pins a zoomed tile: Enter zooms first"
+        elif verb == "dashboard":
+            self.modal = classic_dashboard()
+        elif verb == "monitor":
+            self.modal = monitor_view
+        elif verb == "inspect":
+            self._inspect(QUERIES.get(self._panel(), ""))
+        elif verb == "tree":
+            self._inspect("tree:")
+        elif verb in ("terminate", "kill"):
+            self.message = "t stops and K kills the selected process in the Inspector (I); F3 → t / k in Connections"
         elif ch in ("\t", curses.KEY_RIGHT, curses.KEY_LEFT, curses.KEY_DOWN, curses.KEY_UP) and self.names:
             self._move(ch)
         return True
@@ -304,29 +409,71 @@ class Home:
             self.pending["ask"] = (self.pool.submit(lucy_column.ask_lucy, text, "home"), done)
 
     def _click(self, ch):
-        """A click on the grid: select the tile under it; a second click on the same tile within
-        ui.mouse.double_click_ms zooms it. The map is the last draw's (self.hits)."""
+        """A left click, dispatched through click_map() (the map is the truth: what is drawn as clickable is what a
+        click does): select:<tile> selects it (a second click within ui.mouse.double_click_ms zooms it),
+        zoom:<tile> zooms it (its ▸ title), key:<name> presses that key (a footer button). Off the map nothing
+        happens."""
         _, button, x, y = (tuple(ch)+(0, 0, 0, 0))[:4]
+        if button in (64, 65):   # the wheel: scroll the tile under the pointer by ui.mouse.wheel_lines a notch; a
+            # trackpad burst coalesced by cli.read_key (a cli.Wheel) carries .steps notches
+            under = next((a for row, c0, c1, a in self.click_map() if row == y and c0 <= x < c1), "")
+            kind, _, name = under.partition(":")
+            if kind in ("zoom", "select"):
+                step = int(_setting("ui.mouse.wheel_lines", 3) or 3)*max(1, int(getattr(ch, "steps", 1)))
+                self.scroll[name] = max(0, self.scroll.get(name, 0)+(step if button == 65 else -step))
+            return True
         if button != 0:
-            return
-        name = next((n for n, top, left, h, w in self.hits if top <= y < top+h and left <= x < left+w), None)
-        if name is None:
-            return
+            return True
+        action = next((a for row, c0, c1, a in self.click_map() if row == y and c0 <= x < c1), None)
+        if action is None:
+            return True
+        kind, _, arg = action.partition(":")
+        if kind == "key":
+            return self.key(KEYS_BY_NAME.get(arg, arg))
         now, (last, at) = self.clock(), self.last_click
-        self.focus, self.last_click = name, (name, now)
-        if last == name and now-at <= float(lucy_config.get("ui.mouse.double_click_ms"))/1000:
+        self.focus, self.last_click = arg, (arg, now)
+        if kind == "zoom" or last == arg and now-at <= float(lucy_config.get("ui.mouse.double_click_ms"))/1000:
             self.last_click = (None, 0.0)
-            self.zoom(name)
+            self.zoom(arg)
+        return True
 
-    hits = ()                 # (tile name, top, left, height, width) on screen, from the last draw
+    def click_map(self):
+        """[(row, col0, col1, action)] for the last drawn screen: zoom:<tile> on a tile's ▸ title, select:<tile> on
+        its body, key:<name> on each footer button (the shared contract with the console and the Mind window)."""
+        return list(self._map)
+
+    def hit(self, ch):
+        """(tile name, on its title) under a left click, from click_map(); (None, False) off every tile."""
+        _, button, x, y = (tuple(ch)+(0, 0, 0, 0))[:4]
+        action = next((a for row, c0, c1, a in self.click_map() if row == y and c0 <= x < c1), "") if button == 0 else ""
+        kind, _, name = action.partition(":")
+        return (name, kind == "zoom") if kind in ("zoom", "select") else (None, False)
+
+    hits = ()                 # (tile name, top, left, height, width, title width) on screen, from the last draw
+    _map = ()                 # click_map() of the last draw
     last_click = (None, 0.0)  # (tile, clock) of the last click, for the double click
     list_top = 0              # first tile shown when the tiles are one line each and do not all fit
 
-    def _find(self):
+    def _panel(self):
+        spec = _spec(self.focus, self.specs) if self.focus in self.names else None
+        return (spec["panels"][0] if spec["panels"] else spec["source"]) if spec else None
+
+    def _inspect(self, query, typing=False):
+        """I, H, /: the Inspector (ui/explorer, unchanged) with allow_pin; a program pinned there (F) opens the classic
+        dashboard pinned to it, as stage 1 did."""
+        home = self
+
         def explore(screen, read_key):
             import lucytop.ui.explorer as lucy_explorer
-            return lucy_explorer.explore(screen, read_key, "", True)
+            got = lucy_explorer.explore(screen, read_key, query, typing, allow_pin=True)
+            if isinstance(got, tuple) and got[0] == "pin":
+                home.modal = classic_dashboard(got[1])
+            return got
+        explore.label = "the process tree" if query == "tree:" else "the Inspector"
         self.modal = explore
+
+    def _find(self):
+        self._inspect("", True)
 
     def _move(self, ch):
         cols = self.layout_cols or 1
@@ -345,27 +492,59 @@ class Home:
             head = f" ▾ {spec['title']} · {age_text(tile_age(spec, self.samples, self.logs))}{'  📌 pinned' if self.pinned else ''}"
             hint = self.message or "Esc back  p pin  ↑↓ scroll  / find  F1 help"
         else:
-            head, hint = f" Home  {state}", self.message or keys.notice() or "Enter zoom  arrows move  / find  F1 help"
+            head, hint = f" Home  {state}", self.message or keys.notice() or ""
         head, hint = overview.fit_header(head, hint, w+1, back=False)
         out = [(head.ljust(max(0, w-len(hint)))+hint, "head")]
-        body = h-1
+        self._map, self.hits = (), ()
+        foot = self._footer(w) if h >= 3 and not self.zoomed else None
+        body = h-1-(foot is not None)
         if self.help:
             notice = keys.notice()
-            out += [(fit("  "+t, w), "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("home", w-2)]
+            out += [(fit("  "+t, w), "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("home", w-2)][:body]
         elif self.zoomed:
             lines = zoom_lines(self.zoomed, self.samples, w-2, self.specs) if not _spec(self.zoomed, self.specs)["source"] else []
             self.offset = max(0, min(self.offset, len(lines)-body))
             out += [(" "+t, s) for t, s in lines[self.offset:self.offset+body]]
         else:
             out += self._grid(body, w)
+            self._map = tuple((top+r, left, left+tw, ("zoom:" if r == 0 and th > 1 else "select:")+name)
+                              for name, top, left, th, tw, _ in self.hits for r in range(th)) + \
+                tuple((top, left, left+title_w, "zoom:"+name) for name, top, left, th, tw, title_w in self.hits if th == 1)
+            # one-line tiles: the title column zooms (listed first: the first match wins), the rest selects
+            self._map = tuple(sorted(self._map, key=lambda r: r[3].startswith("select:")))
+        if foot is not None:
+            while len(out) < h-1:
+                out.append(("", "norm"))
+            text, pieces, buttons = foot
+            out = out[:h-1]+[(text, pieces)]
+            self._map += tuple((h-1, c0, c1, "key:"+name) for c0, c1, name in buttons)
         return out[:h]
+
+    def _footer(self, w):
+        """The footer's buttons, one per Home verb in ui.home.buttons with the key the table binds to it (F1 for
+        help): (text, pieces, [(col0, col1, key name)]). Each button is clickable and presses its key."""
+        binds = keys.table()
+        home = {**binds.get("common", {}), **binds.get("home", {})}
+        out, pieces, buttons, x = "", [], [], 0
+        for verb, label in (_setting("ui.home.buttons", {}) or {}).items():
+            name = keys.fkey("help") if verb == "help" else next((k for k, v in home.items() if v == verb), None)
+            if not name:
+                continue
+            text = f" {name} {label} "
+            if x+len(text) > w:
+                break
+            pieces += [(text, "button"), (" ", "norm")]
+            buttons.append((x, x+len(text), name))
+            x += len(text)+1
+        text = "".join(p for p, _ in pieces)
+        return fit(text, w), pieces, buttons
 
     def _grid(self, h, w):
         n = len(self.specs)
         if not n:
             return [("No tiles: ui.home.tiles is empty", "dim")]
         min_w = int(lucy_config.get("ui.home.min_tile_w"))
-        cols = max(1, min(math.ceil(n/2), w//max(1, min_w)))
+        cols = max(1, min(math.ceil(math.sqrt(n)), w//max(1, min_w)))   # 6 tiles: 3x2, 9 tiles: 3x3
         rows = math.ceil(n/cols)
         th = h//rows
         self.layout_cols = cols
@@ -374,10 +553,11 @@ class Home:
             at = self.names.index(self.focus) if self.focus in self.names else 0
             self.list_top = max(0, min(self.list_top, at, n-h), at-h+1)
             shown = self.specs[self.list_top:self.list_top+h]
-            self.hits = tuple((t["name"], 1+i, 0, 1, w) for i, t in enumerate(shown))
-            return [self._line(t, w) for t in shown]
+            tw = self._title_w(w)
+            self.hits = tuple((t["name"], 1+i, 0, 1, w, tw) for i, t in enumerate(shown))
+            return [self._line(t, w, tw) for t in shown]
         widths = [w//cols+(1 if c < w % cols else 0) for c in range(cols)]
-        self.hits = tuple((t["name"], 1+r*th, sum(widths[:c]), th, widths[c])
+        self.hits = tuple((t["name"], 1+r*th, sum(widths[:c]), th, widths[c], widths[c])
                           for r in range(rows) for c, t in enumerate(self.specs[r*cols:(r+1)*cols]))
         out = []
         for r in range(rows):
@@ -387,29 +567,38 @@ class Home:
                 out.append(("".join(p for p, _ in segments), segments))
         return out
 
-    def _line(self, spec, w):
+    def _title_w(self, w):
+        return min(max(len(t["title"]) for t in self.specs)+8, max(12, w//3))
+
+    def _line(self, spec, w, tw):
+        """One tile on one line: its title (▸: it opens; highlighted when selected) then its first card row,
+        truncated per column (never a summary)."""
         focus = spec["name"] == self.focus
-        title = f"{'▸' if focus else ' '} {spec['title']} {age_text(tile_age(spec, self.samples, self.logs))}"
-        tw = min(max(len(t["title"]) for t in self.specs)+6, max(12, w//3))
-        piece = max(8, (w-tw-4)//2)
-        values = " · ".join(" ".join(t.split()) for t in tile_lines(spec["name"], self.samples, piece, 2, self.logs, self.specs))
-        text = fit(fit(title, tw).ljust(tw)+" "+values, w)
-        return (text, [(text, "select" if focus else "norm")])
+        title = fit(f"▸ {spec['title']} {age_text(tile_age(spec, self.samples, self.logs))}", tw-1).ljust(tw-1)+" "
+        rest = max(0, w-tw)
+        first = tile_rows(spec["name"], self.samples, rest, 1, self.logs, self.specs) if rest else []
+        pieces = [(title, "title_on" if focus else "title")]+(first[0] if first else [(" "*rest, "norm")])
+        return ("".join(p for p, _ in pieces), pieces)
 
     def _box(self, spec, w, h):
+        """A tile: its top border carries the title (▸ and underlined: a click on it zooms; reversed when selected),
+        the body the original card's rows."""
         focus = spec["name"] == self.focus
         tl, tr, bl, br, side, bar = "┏┓┗┛┃━" if focus else "┌┐└┘│─"
         edge = "head" if focus else "grey"
         age = f" {age_text(tile_age(spec, self.samples, self.logs))} "
-        title = fit(f" {spec['title']} ", max(0, w-4-len(age)))
-        top = tl+bar+title+bar*max(0, w-3-len(title)-len(age))+age+tr if w >= 4+len(age) else tl+bar*max(0, w-2)+tr
-        top = top[:w]
-        lines = tile_lines(spec["name"], self.samples, max(1, w-4), h-2, self.logs, self.specs)
-        rows = [[(top, edge)]]
+        title = fit(f"▸ {spec['title']}", max(0, w-6-len(age)))
+        if w >= 6+len(age) and title:
+            top = [(tl+bar+" ", edge), (title, "title_on" if focus else "title"),
+                   (" "+bar*max(0, w-5-len(title)-len(age))+age+tr, edge)]
+        else:
+            top = [((tl+bar*max(0, w-2)+tr)[:w], edge)]
+        inner = max(1, w-4)
+        body = tile_rows(spec["name"], self.samples, inner, h-2, self.logs, self.specs, self.scroll)
+        rows = [top]
         for j in range(h-2):
-            text = lines[j] if j < len(lines) else ""
-            style = "yellow" if overview.issue_status(text) else "dim" if "Sampling" in text else "norm"
-            rows.append([(side+" ", edge), (fit(text, w-4).ljust(w-4), style), (" "+side, edge)])
+            line = body[j] if j < len(body) else [(" "*inner, "norm")]
+            rows.append([(side+" ", edge), *line, (" "+side, edge)])
         rows.append([((bl+bar*max(0, w-2)+br)[:w], edge)])
         return rows
 
@@ -451,6 +640,7 @@ def view(screen, read_key, home=None):
     screen.timeout(200)
     home = home or Home()
     styles = lucy_control.palette()
+    mouse = mouse_on()   # B7: without it tmux keeps every click (it forwards only to a pane that asked for the mouse)
     try:
         while True:
             home.tick()
@@ -462,6 +652,7 @@ def view(screen, read_key, home=None):
             home.key(key)
             while home.modal:
                 job, home.modal, leave = home.modal, None, None
+                mark_modal(getattr(job, "label", None) or "a view")   # MCP refuses a voice's keys and clicks on Home meanwhile
                 try:
                     job(screen, modal_keys(read_key))
                 except _Leave as got:
@@ -469,7 +660,7 @@ def view(screen, read_key, home=None):
                 except Exception as exc:
                     home.message = f"{type(exc).__name__}: {exc}"
                 finally:
-                    if home.zoomed and _spec(home.zoomed, home.specs)["source"]:
+                    if home.zoomed:
                         home.modal_done()
                     try:
                         screen.keypad(True)
@@ -477,7 +668,47 @@ def view(screen, read_key, home=None):
                         pass
                     screen.timeout(200)
                     screen.clear()
+                    if not home.modal:
+                        mark_modal(None)
+                    styles = lucy_control.palette()   # the stage-1 views re-initialise the colour pairs
+                    if mouse:
+                        lucy_control.mouse_mode(True)   # a modal view (Connections, the overview) turns it off on its way out
                 if leave is not None:
                     home.key(leave)   # F6: the grid; F3/F7: that tile's zoom (the next modal)
     finally:
+        if mouse:
+            lucy_control.mouse_mode(False)
         home.close()
+
+
+MODAL_OPTION = "@lucy_modal"   # lucy/mcp.py MODAL_OPTION: set on this pane while a modal view runs in it
+
+
+def mark_modal(label):
+    """Set (label) or clear (None) @lucy_modal on this pane: a voice cannot see a modal view (read_pane renders the
+    grid), so MCP's dashboard_key/click on Home refuse everything while it is set or unreadable. One tmux call bounded
+    by ui.marks_timeout; nothing outside tmux (no TMUX_PANE)."""
+    import os
+    pane = os.environ.get("TMUX_PANE")
+    if not pane:
+        return
+    import lucytop.ui.control as lucy_control
+    try:
+        lucy_control.tmux_call("set-option", "-p", "-t", pane, *((MODAL_OPTION, label) if label else ("-u", MODAL_OPTION)),
+                               timeout=float(lucy_config.get("ui.marks_timeout")))
+    except Exception:
+        pass   # best effort: a mark that could not be set leaves the grid's own guards
+
+
+def mouse_on():
+    """Ask the terminal (tmux) for mouse reports, SGR coordinates (ui/control.MOUSE_ON), when stdout is a terminal.
+    Returns whether it did."""
+    import sys
+    import lucytop.ui.control as lucy_control
+    try:
+        if not sys.stdout.isatty():
+            return False
+    except (AttributeError, ValueError):
+        return False
+    lucy_control.mouse_mode(True)
+    return True

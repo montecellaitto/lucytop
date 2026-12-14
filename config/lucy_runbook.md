@@ -53,7 +53,9 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   own views) · Esc returns · p pins a zoom so a refresh or click keeps it · / opens the inspector.
   Connections zoomed (F3): Enter details of the row · Up/Down or j/k · a all rows · e expand · r refresh · in a
   row's details letter keys run actions (t stop, k kill, w Wi-Fi, v VPN, u Tailscale, c copy), each y/n. An action
-  re-reads live state first ("Changed since last reading — refreshed").
+  re-reads live state first ("Changed since last reading — refreshed"). It opens at once on the stored reading
+  marked "refreshing…" until the collector's next one lands; past ui.busy.notice_ms the mark becomes
+  "◐ reading connections… 0.4 s", past ui.busy.slow_ms it adds "slow — Esc leaves" (no collector beating?).
   Logs zoomed (F7): Tab Summary state / Live summary / Live stream · arrows · Enter details · Space hold · q back.
 - The console (key console): 0-8 open a section · Up/Down select a row (the leaf pane shows its document) · Enter
   opens it in the leaf · e edits it there (saved through lucy_settings when the file settles; a refused save keeps
@@ -79,7 +81,12 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   routine collector readings hidden (`bus.default_filter`), * shows every event; / topic filter (fnmatch, e.g.
   `mind.*`; default `*`), ↑↓ select a line, Enter its raw topic and masked JSON, Esc back. Running (1) → Event bus, Enter: the same live bus feed in the leaf pane.
 - Clicks: a tile or a row selects it; a second click zooms the tile or opens the row; a section name opens it;
-  the status line's `⚖ n` opens Decisions; an AI column title swaps the voice. Wheel scrolls under the target.
+  the status line's `⚖ n` opens Decisions, `⏸ PAUSED` resumes (as F12), `Lucy …`/`Luke …` show that voice in the
+  column; an AI column title swaps the voice; a click in any pane focuses it. The console's and the Mind window's
+  footer hints are chips: a click runs that key (a destructive one still asks `⚠ y/n`); a bus line selects, a second
+  click opens its JSON. Your dashboard_click never reaches the console's footer row: press keys with dashboard_key.
+  The wheel (and a trackpad, its bursts summed per frame, `ui.mouse.frame_ms`) scrolls the view under the pointer
+  `ui.mouse.wheel_lines` rows; over Lucy, Luke or Lazy it scrolls tmux copy-mode, never arrow keys.
 
 ## Recipes
 
@@ -102,6 +109,11 @@ inspect("port:N") or inspect("pid:N"). One call. It asks for a fresh stored inde
 ### Open, zoom or show a tile
 dashboard_click("Home", "<tile title>") twice (select, then zoom), or move with arrows and dashboard_key("Home",
 "Enter"); then focus("Home"). Escape restores. F3/F7 zoom Connections/Logs directly.
+A tile's zoom, D (the classic dashboard), M (the Monitor), I (the Inspector on the selected tile) and H (the process
+tree) run in the Home pane as modal views: while one is open `@lucy_modal` is set on the pane and dashboard_key /
+dashboard_click refuse every key and click on Home (read_pane cannot show those views); the owner leaves them with Esc
+or q. Stopping a process is the owner's: F3 → a row with a PID → t / k, or I → a process → t (SIGTERM) / K (SIGKILL),
+each behind ⚠ y/n.
 
 ### Docker: failed or exited containers
 read_pane("docker", 40), or snapshot("docker", match="Exited").
@@ -336,7 +348,9 @@ with no client attached: tmux 3.6a then segfaults on the next `new-window` (Cont
 (exported, they leak into every pane and curses draws garbled), then `--resize-main`. Drive panes only with `tmux -L <name> send-keys`.
 The test label's collector service carries the copy's `LUCYTOP_SOCKET` (the status marks never fall back to
 `lucytop-main` from a test label or a scratch HOME). After `Esc`, wait about 0.6 s before the next key: a key within the
-escape delay is read as part of an escape sequence. Known gap
+escape delay is read as part of an escape sequence. Clicks: `send-keys -H` with the SGR bytes (`ESC [ < 0 ; x ; y M`
+then `m`, 1-based pane cells; button 64/65 = wheel) reaches a view only once it has asked for mouse reports
+(`#{mouse_any_flag}#{mouse_sgr_flag}` = `11`); with a real client, write the same bytes into the client's pty. Known gap
 (Dec 13): with no `~/.zshrc` aliases, a one-word command such as `ls` reaches Lazy as "'ls' is not a command" (`terminal.zsh`
 takes the first letter of a one-word line); use `ls -la` or Alt-Enter. The code is in `src/lucytop/`; panes still start through the root
 `lucytop.py` (the old root `lucy_panes.py`/`lucy_mcp.py`/`lazy_*.py` shims were removed in plan 20).
@@ -479,6 +493,19 @@ tunables, each step at most `selfmod.max_step` of a range fixed in code. Every c
 ## Learned recipes
 
 <!-- runbook_save adds and updates entries below this line. -->
+
+### Start, stop or restart a service (B16; the owner acts, voices only propose)
+- Never press `O`/`X`/`K` yourself: `dashboard_key` refuses them. Call `service_control(label, domain, action)`
+  instead. `domain` is `gui/<uid>` for the owner's agents or `system` for daemons, and `action` is start, stop or
+  restart. It files a Decision and runs nothing.
+- Refused at once: the never-touch list (launchd, WindowServer, loginwindow, securityd, opendirectoryd,
+  coreservicesd, mds and the like, LucyTop's own collector), another user's domain, or a state the action can't act
+  on (start on a running job: use restart).
+- After the owner approves in Decisions: the label is re-checked live. If it changed, the decision goes stale with
+  "Changed since last reading — refreshed". Otherwise a user agent's launchctl line runs, or a daemon's
+  `sudo launchctl …` line is typed into Lazy for the owner.
+- The owner's keys: Running → Services rows (F8 1), or the Users & services zoom (`n`/`b` selects). Then `O` start,
+  `X` stop or `E` restart, each ⚠. Watch `events("service.action")`.
 
 ### Open a terminal the commander can drive from F4
 Order: "open a new terminal / shell I can control from here". No LucyTop tool does this; use Bash + osascript (Terminal.app):

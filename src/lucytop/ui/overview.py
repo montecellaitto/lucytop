@@ -343,6 +343,75 @@ def format_value(value):
     return f"{value:.1f}%" if isinstance(value,float) else str(value)
 
 
+# The original (stage 1) card, outside overview(): the Home grid's tiles draw it (B11). Colours by panel, in PANELS
+# order, as overview() pairs them (green, cyan, yellow, magenta, cyan, white, cyan); style names are ui/control.palette's.
+SERIAL_HIDDEN = "Hidden (S to show)"   # the serial number until S reveals it (overview()'s zoom; the Home tiles always)
+CARD_COLOURS = ("green","cyan","yellow","magenta","cyan","white","cyan")
+
+
+def card_lines(samples, name, inner, capacity, verbose=False):
+    """[(key, text)] of panel name's grid card, inner columns wide: the rows overview() draws in its grid (not zoomed),
+    unchanged (resource_grid, the docker, network and apps displays, glance + compact_line, wrapped rows)."""
+    rows = panel_rows(samples,name)
+    lines = []
+    if name=="apps":
+        lines = list(lucy_apps.display(samples.values.get(m.applications),inner)[0])
+    elif name=="docker":
+        lines = list(lucy_docker.display(samples.rows(*PANELS[name][1]),inner,False,None,None,verbose,False))
+    elif name=="resources":
+        leaders = [(k,v) for k,v in samples.rows(m.workloads) if k in ("Top CPU","Top RAM")]
+        lines = resource_grid(samples.rows(m.cpu,m.memory,m.gpu)+leaders,inner,capacity,verbose)
+    else:
+        readings = [(k,SERIAL_HIDDEN if k=="Serial" else v) for k,v in (rows if verbose else glance(name,rows))]   # as the zoom's S
+        if name=="info" and not verbose:
+            readings.sort(key=lambda pair:0 if pair[0] in ("Model","Chip","RAM","macOS","Battery") or pair[0].endswith((" IPv4"," MAC")) else 1)
+        if name=="network" and not verbose:
+            lines = list(lucy_network.dashboard(tuple(samples.rows(*PANELS[name][1])),inner))
+        elif verbose or name in ("info","storage"):
+            lines = wrapped_rows(readings,inner)
+        else:
+            for k,v in readings:
+                if name=="resources" and v=="":
+                    lines.append((k,v))
+                    continue
+                item = compact_line(k,v,inner)
+                if "…" in item[0] or ("…" in item[1] and "…" not in str(v)):
+                    lines.extend(wrapped_rows([(k,v)],inner))
+                else:
+                    lines.append(item)
+    return lines
+
+
+def card_row(name, key, text, j, inner):
+    """One card line as [(piece, style)] exactly inner wide, styled as overview()'s grid draws it (no link marks: a
+    tile's rows are not clickable on their own, the tile is)."""
+    colour = "p_"+CARD_COLOURS[list(PANELS).index(name)] if name in PANELS else "norm"
+    text = str(text)
+    if name=="resources" and str(key).startswith("@"):
+        style = {"@CPU":"p_green_b","@RAM":"p_cyan_b","@GPU":"p_magenta_b"}.get(key,"bold" if key!="@data" else "norm")
+        return [(fit(text,inner).ljust(inner),style)]
+    if name=="apps":
+        key = fit(str(key),inner) if key else ""
+        left = fit(text,max(0,inner-len(key)-(1 if key else 0)))
+        return [(left.ljust(inner-len(key)),"norm")]+([(key,"front" if key=="Front" else "norm")] if key else [])
+    if name=="network":
+        heading = str(key).startswith("── ")
+        style = colour+"_b" if heading or key=="primary" else "uline" if key=="header" else "norm"
+        return [(fit(key if heading else text,inner).ljust(inner),style)]
+    if name=="docker":
+        if str(key).startswith("── "):
+            return [(fit(key,inner).ljust(inner),colour+"_b")]
+        style = colour+"_bu" if key=="header" else "warn_text" if key=="alert" else "norm"
+        return [(fit(text,inner).ljust(inner),style)]
+    warning = issue_status(text) or (key in ("Alerts","Last nonzero") and text.isdigit() and text!="0")
+    bar = "█" in text or "░" in text
+    style = "front" if text=="Front" else "warn" if warning else "dim" if "Sampling" in text else \
+        (colour+"_b" if bar else "bold" if j==0 else "norm")
+    text = fit(text,inner)
+    label = fit(str(key),max(0,inner-len(text)))
+    return [(label.ljust(inner-len(text)),"norm"),(text,style)]
+
+
 # Visual order: left column first, then the center grid in reading order.
 ORDER = tuple(UI["order"])
 RAIL = tuple(UI["rail"])
@@ -537,6 +606,7 @@ def overview(screen,args,read_key,open_view=None):
     samples = cls(jobs, reader="rail" if rail else "home") if cls is not m.Samples else m.Samples(jobs)
     focus = list(PANELS).index(args.panel) if args.panel else visible[0]
     zoom = bool(args.panel)
+    modal = bool(getattr(args,"modal",False))
     offsets = [0]*7
     # Scroll positions kept separately for the grid and the zoomed panel.
     kept = {False:[0]*7, True:[0]*7}
@@ -546,10 +616,12 @@ def overview(screen,args,read_key,open_view=None):
     verbose = getattr(args,"verbose",False)
     reveal = paused = help_open = confirming = False
     notice = ""
-    pinned=None
+    pinned=getattr(args,"pinned",None)   # a program pinned from Home's Inspector (I, F)
     app_cursor=None
     show_exited=False
     container_id=top_task=top_sample=None
+    svc=None        # the services view's Panel (B16): selection, ⚠ and acts in the Users & services zoom
+    svc_rows=()
     def put(y,x,s,n,style=0):
         n = min(n,w-x-1)
         if n>0 and 0<=y<h:
@@ -560,8 +632,12 @@ def overview(screen,args,read_key,open_view=None):
     try:
         os.write(1,b"\x1b[?1000h\x1b[?1006h")
         while True:
+            if modal and not zoom:   # a Home tile's zoom (args.modal): leaving the zoom returns to the Home grid
+                break
             if not paused:
                 samples.tick()
+            if svc:
+                svc.tick()
             screen.erase()
             h,w = screen.getmaxyx()
             single = zoom
@@ -584,7 +660,7 @@ def overview(screen,args,read_key,open_view=None):
                 hint="Esc back  e Exited  n/b select  [ ] groups"
             if zoom and list(PANELS)[focus]=="access" and not notice:
                 head=" 5 Users & services"
-                hint="Esc back  a Activity  s Daemons  u Jobs  l Loaded  x Exits  [ ]"
+                hint="Esc back  a Activity  s Daemons  u Jobs  l Loaded  x Exits  [ ]  n/b service  "+services.Panel.hint()
             head,hint=fit_header(head,hint,w,clock if zoom else "",zoom)
             if zoom and list(PANELS)[focus]=="access":
                 put(0,0," "*max(0,w-1),w-1)
@@ -664,8 +740,10 @@ def overview(screen,args,read_key,open_view=None):
                 if single and name=="storage":
                     lines=disks.display(rows,cw-4)
                 if single and name=="access":
-                    lines=services.display(tuple(rows),tuple(samples.values.get(m.exit_log,())),
-                                           tuple(samples.exit_seen.items()),cw-4)
+                    svc=svc or services.Panel(by="dashboard")
+                    svc_rows=tuple(rows)
+                    lines=services.display(svc.view_rows(svc_rows),tuple(samples.values.get(m.exit_log,())),
+                                           tuple(samples.exit_seen.items()),cw-4,svc.marked(svc_rows))
                 if single and name=="network":
                     lines=lucy_network.display(tuple(rows),cw-4)
                     links=lucy_docker.port_links(samples.rows(m.docker),cw-4)
@@ -801,6 +879,12 @@ def overview(screen,args,read_key,open_view=None):
                 actions=[]
             if confirming:
                 actions = [("Y Close all incl. shell + Claude","y"),("N Cancel","n")]
+            svc_line=svc.footer() if svc and zoom and list(PANELS)[focus]=="access" else ""
+            if svc and svc.confirm is not None:
+                svc_line=svc.footer()   # a ⚠ shows wherever the view went meanwhile
+            if svc_line:
+                actions=[]
+                put(h-1,0,fit(svc_line,w-1).ljust(w-1),w-1,c.A_REVERSE|(colors[2] if svc.confirm is not None else c.A_BOLD))
             x=0
             for label,action in actions:
                 if compact and not confirming:
@@ -822,6 +906,10 @@ def overview(screen,args,read_key,open_view=None):
             except c.error:
                 continue
             notice = ""
+            if svc and svc.confirm is not None:   # the ⚠ takes the next key, whatever it is: y acts, any other cancels
+                if not isinstance(key,tuple) or key[1]==0:
+                    svc.key(key if not isinstance(key,tuple) else "",svc_rows)
+                continue
             if buttons and isinstance(key,tuple) and key[1]==0 and key[3]==h-1:
                 key=next((action for a,b,action in buttons if a<=key[2]<b),None)
             if confirming:
@@ -932,6 +1020,15 @@ def overview(screen,args,read_key,open_view=None):
                     if pane.startswith("%"):
                         m.optional("tmux","-L",lucy_config.tmux_socket(),"send-keys","-t",pane,"C-v")
                 continue
+            if zoom and list(PANELS)[focus]=="access" and svc and key in ("n","b"):
+                chosen_svc=svc.move(svc_rows,1 if key=="n" else -1)
+                if chosen_svc:   # scroll to its row (the job tables come after Activity; drawn with ▶ next tick)
+                    at=next((n for n,(k,t) in enumerate(lines) if k=="row" and re.search(r"(^|\s)"+re.escape(chosen_svc.label)+r"(\s|$)",str(t))),None)
+                    if at is not None:
+                        offsets[focus]=max(0,at-2)
+                continue
+            if zoom and list(PANELS)[focus]=="access" and svc and not isinstance(key,tuple) and svc.key(key,svc_rows):
+                continue
             if zoom and list(PANELS)[focus]=="access" and key in ("a","s","u","x","l"):
                 target={"a":"ACTIVITY","s":"SYSTEM DAEMONS","l":"SYSTEM DAEMONS | LOADED","u":"USER JOBS","x":"LAST NONZERO"}[key]
                 offsets[focus]=next((n for n in sections.get(focus,[]) if lines[n][0].startswith("── "+target) or (key=="l" and "LOADED, NO PID" in lines[n][0])),0)
@@ -1039,3 +1136,5 @@ def overview(screen,args,read_key,open_view=None):
     finally:
         os.write(1,b"\x1b[?1006l\x1b[?1000l")
         samples.pool.shutdown(wait=False,cancel_futures=True)
+        if svc:
+            svc.close()

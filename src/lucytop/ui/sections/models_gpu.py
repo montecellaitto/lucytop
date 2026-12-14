@@ -15,6 +15,7 @@ def item_key(kind, r):
 
 class ModelsGPU(sources.Base):
     name, index = "Models·GPU", 4
+    verbs = ('open', 'run', 'stop', 'toggle')   # the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def read(self):
         return sources.models_gpu()
