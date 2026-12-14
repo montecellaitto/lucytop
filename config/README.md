@@ -138,7 +138,7 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
 - `stacks.folder` "" (empty: `<data folder>/stacks`): an absolute folder of yours instead, e.g. `~/Documents/Stacks`.
   Never a never-read place, HOME or above. A non-empty folder or git repo is adopted only with `.lucytop-stacks` in it.
   Changing it later points at the new folder and leaves the old one untouched.
-- `stacks.kinds` [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets]: one folder each; journals are the voices' dated reflections (the no-logs rule applies to them too)
+- `stacks.kinds` [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets, concepts]: one folder each; journals are the voices' dated reflections (the no-logs rule applies to them too); concepts are abstractions with examples and analogies (the voices write them through `stack_write`)
   (`archive` is reserved).
 - `stacks.cloud_kinds`: every kind except `people`. A page of another kind never reaches a cloud model (a CLI provider,
   or an http base off loopback); its text carries `LOCAL_FENCE` and its ASCII twin `LOCAL_FENCE_ASCII`, which the
@@ -154,6 +154,13 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
 - `stacks.autonomous` true: false stops the voices' own, dreaming's and the librarian's writes; F12 pauses them.
   The owner's writes, and the voices' writes in a turn the owner started, go on.
 - `stacks.max_page_kb` 64, `writes_per_hour` 30, `git_timeout` 10, `lock_wait` 5 (each under its cap in code).
+  `writes_per_hour` counts every write by the voices' `stack_*` tools (both voices together, a rolling hour), explicit
+  or on their own initiative; past it a write is refused ("note it instead").
+- `stacks.cohere.max_shrink` 0.5: a voice's `stack_edit`/`stack_write` that would shrink a page's body by more than
+  this share is refused with the draft route (`propose("stack", …)`), as is any voice change to a page the owner
+  created. The voices' tools (plan 42 T5): the author is the calling voice (`LUCY_PANE`), never an argument;
+  `instructions/` and fixed text only by a `stack` draft the owner approves (written as owner); a page kept local
+  (`people/`) is append-only for a voice, a dated line under `## Notes from <Voice>`, and its body never comes back.
 - `stacks.log_like.min_lines` 8, `max_share` 0.5 (owner: "stacks are like books and journals and projects not logs"):
   a body of at least `min_lines` non-blank lines is refused when more than `max_share` of them look like machine
   history (a timestamp first, a JSON object, key=value pairs, a `label · value` reading row). This holds for every

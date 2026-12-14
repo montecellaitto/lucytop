@@ -982,7 +982,8 @@ def propose(kind: str, target: str, text: str, why: str):
     (target "<file>:<dotted.path>" as setting() takes, text the value) or "file" (target a config file such as
     "lucytop.yaml", "data/services.yaml" or "data/narratives.yaml" (the narrators, saved whole), text the whole
     effective YAML) or "spec" (target "summary", text the whole summary spec YAML, validated as lucytop.py --summary
-    validate does). why: one line on what it is for.
+    validate does) or "stack" (target a Stacks page kind/slug, text its whole new body: instructions/, fixed text and
+    the owner's pages change only this way; the owner's approval writes it as the owner). why: one line on what it is for.
     Checked now as an apply would be (schema, locked keys, placeholders, YAML). Returns the draft id or the reason."""
     import lucytop.lucy.drafts as lucy_drafts
     try:
@@ -1016,6 +1017,8 @@ def current(kind: str, target: str):
         return f"Error: kind must be one of {', '.join(lucy_drafts.KINDS)}"
     if not isinstance(target, str) or not target:
         return "Error: target is required"
+    if kind == "stack":
+        return stack_read(target)   # a page, through the cloud boundary (a page kept local shows no body)
     try:
         done, text = _bounded(lambda: lucy_settings.target_text(kind, target), READ_WAIT)
     except ValueError as exc:
@@ -1697,12 +1700,436 @@ def dismiss_ask(id: str) -> str:
     return _store_bounded(work, "dismissing")
 
 
+# Stacks (plan 42 T5): the voices' stack_* tools. The author is always the calling voice (LUCY_PANE: C lucy, CC luke),
+# never an argument. instructions/, fixed text, owner pages and big shrinks go to the owner as a stack draft
+# (propose); a page whose body may not reach a cloud model (people/, stacks.cloud_kinds) is append-only for a voice
+# (a dated line under "## Notes from <Voice>") and its body never comes back. Every write counts against
+# stacks.writes_per_hour, is journaled (lucy-claude) and published as the voice's bus act (stack.write/archive); a
+# write in an initiative turn is autonomous: stopped by stacks.autonomous false, F12 and a missing git.
+STACK_NOTES = "## Notes from {voice}"
+STACK_ROUTE = ('propose it instead: propose("stack", "{ref}", <the whole page body>, why) files a draft the owner '
+               'approves in Decisions')
+STACK_WRITES = "stacks.writes"   # store meta: the voices' write stamps over the last hour (stacks.writes_per_hour)
+STACK_HOUR = 3600
+
+
+def _stacks():
+    import lucytop.knowledge.stacks as lucy_stacks
+    return lucy_stacks
+
+
+def _stack_voice():
+    voice = _voice()
+    if voice is None:
+        raise _stacks().Refused("Stacks writes come only from Lucy's or Luke's own pane (LUCY_PANE)")
+    return voice
+
+
+def _stack_ref(path):
+    """kind/slug of a page path (kind/slug, kind/slug.md, stack:kind/slug), confined; Refused otherwise."""
+    st = _stacks()
+    if not isinstance(path, str) or not path.strip():
+        raise st.Refused("path is a page: kind/slug")
+    return st.ref(path.strip().removeprefix("stack:"))
+
+
+def _stack_page(ref):
+    try:
+        return _stacks().read(ref+".md")
+    except FileNotFoundError:
+        return None
+
+
+def _hidden(ref, page):
+    """True when the page's body may not reach a cloud voice (the cloud boundary, T3's cloud_ok; the voices are cloud)."""
+    st = _stacks()
+    meta = page.meta if page is not None else {}
+    return not st.cloud_ok(ref+".md", meta) or (page is not None and st.fenced(page.body))
+
+
+def _by(meta):
+    for field in ("updated", "created"):
+        got = meta.get(field) if isinstance(meta, dict) else None
+        if isinstance(got, dict) and got.get("by"):
+            return str(got["by"])
+    return "unknown"
+
+
+def _route(exc, ref):
+    """A refusal's text, with the proposal route when the refusal names it (owner-only kinds, fixed text)."""
+    text = str(exc)
+    return f"Error: {text}" + (f" — {STACK_ROUTE.format(ref=ref)}" if "propose" in text else "")
+
+
+def _cohere(ref, page, body):
+    """The cohere rules for a voice's change to a visible page: an owner's page, or a shrink past
+    stacks.cohere.max_shrink, goes to the owner as a draft (Refused naming the route)."""
+    st = _stacks()
+    if page is None:
+        return
+    created = page.meta.get("created") if isinstance(page.meta.get("created"), dict) else {}
+    if created.get("by") == st.OWNER:
+        raise st.Refused(f"{ref} is the owner's page: a voice changes it only by a draft; propose")
+    share = max(0.0, min(1.0, float(lucy_config.number("stacks.cohere.max_shrink", 0.5))))
+    old, new = len(page.body.strip()), len(body.strip())
+    if old and new < old*(1-share):
+        raise st.Refused(f"{ref} would shrink by more than {share:.0%} (stacks.cohere.max_shrink): propose")
+
+
+def _note(old_body, voice, text):
+    """old_body with one dated line from voice under its "## Notes from <Voice>" section (added at the end when the
+    last section is not already it). Continuation lines are indented: a note never opens a section of its own."""
+    head = STACK_NOTES.format(voice=voice.capitalize())
+    lines = [line.rstrip() for line in str(text or "").strip().splitlines()] or [""]
+    note = f"- {time.strftime('%Y-%m-%d')}: {lines[0]}" + "".join(f"\n    {line}" for line in lines[1:])
+    body = (old_body or "").rstrip("\n")
+    sections = [line.strip() for line in body.split("\n") if line.startswith("## ")]
+    if sections and sections[-1] == head:
+        return f"{body}\n{note}\n"
+    return f"{body}{chr(10)*2 if body.strip() else ''}{head}\n\n{note}\n"
+
+
+def _stack_limit():
+    st = _stacks()
+    return max(0, min(int(lucy_config.number("stacks.writes_per_hour", 30)), st.CAPS["writes_per_hour"]))
+
+
+def _stack_spend(now):
+    """Count one voice write against stacks.writes_per_hour (rolling hour, both voices together) in one write
+    transaction (BEGIN IMMEDIATE): False, nothing counted, when the hour is full."""
+    import lucytop.plane.store as lucy_store
+    with lucy_store.connect() as db:
+        with db:
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM meta WHERE key=?", (STACK_WRITES,)).fetchone()
+            try:
+                stamps = json.loads(row[0]) if row else []
+            except (TypeError, ValueError):
+                stamps = []
+            stamps = [t for t in stamps if isinstance(t, (int, float)) and now-STACK_HOUR < t <= now+1] if isinstance(stamps, list) else []
+            if len(stamps) >= _stack_limit():
+                return False
+            db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (STACK_WRITES, json.dumps(stamps+[now])))
+            return True
+
+
+def _stack_refund(at):
+    import lucytop.plane.store as lucy_store
+    with lucy_store.connect() as db:
+        with db:
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM meta WHERE key=?", (STACK_WRITES,)).fetchone()
+            try:
+                stamps = json.loads(row[0]) if row else []
+            except (TypeError, ValueError):
+                return
+            if isinstance(stamps, list) and at in stamps:
+                stamps.remove(at)
+                db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (STACK_WRITES, json.dumps(stamps)))
+
+
+def _stack_gate(voice):
+    """Before a voice write: "" for an explicit write (a turn the owner started); " on my own initiative" in an
+    initiative turn, which is autonomous: refused while stacks.autonomous is false, F12 pauses initiative (unreadable
+    counts as paused) or git is not available (no revert path)."""
+    import lucytop.knowledge.stackgit as lucy_stackgit
+    import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.store as lucy_store
+    st = _stacks()
+    with lucy_store.connect() as db:
+        if not lucy_initiative.in_turn(voice, db):
+            return ""
+        if lucy_config.get("stacks.autonomous", True) is not True:
+            raise st.Refused("Stacks writes on your own initiative are off (stacks.autonomous); note it instead")
+        try:
+            paused = lucy_pause.blocks(db, lucy_initiative.SOURCE)
+        except Exception:
+            paused = True
+        if paused:
+            raise st.Refused("paused (F12): no Stacks writes on your own initiative")
+    if not lucy_stackgit.available():
+        raise st.Refused(f"{st.NO_GIT}: no Stacks writes on your own initiative")
+    return " on my own initiative"
+
+
+def _stack_act(voice, topic, ref, why="", own="", **extra):
+    """The act: one lucy-claude journal entry (the narration, keyed by this pane) and the voice's bus event."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    import lucytop.plane.journal as lucy_journal
+    import lucytop.plane.store as lucy_store
+    record = {"by": voice.capitalize(), "voice": voice, "ref": ref, "kind": ref.split("/")[0], "why": why, "own": own, **extra}
+    pane = os.environ.get("LUCY_PANE") or None
+    with lucy_store.connect() as db:
+        with db:
+            if topic != "stack.read":
+                lucy_journal.record_now(db, "lucy-claude", "action", lucy_grammar.say(topic, record), key=pane,
+                                        refs={"stack": ref, "act": topic, "voice": voice, **({"pane": pane} if pane else {})})
+            lucy_store.publish(db, topic, voice, record, commit=False)
+
+
+def _stack_wait():
+    st = _stacks()
+    lock = min(float(lucy_config.number("stacks.lock_wait", 5)), st.CAPS["lock_wait"])
+    git = min(float(lucy_config.number("stacks.git_timeout", 10)), st.CAPS["git_timeout"])
+    return lock*2+git*4+READ_WAIT
+
+
+def _stack_run(work, what):
+    """work() off the caller's thread, bounded (the Stacks lock and git waits); its text, or an Error line."""
+    st = _stacks()
+    try:
+        done, text = _bounded(work, _stack_wait())
+    except st.Refused as exc:
+        return f"Error: {exc}"
+    except FileNotFoundError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return text if done else f"Error: {what} is taking long; read the page again before retrying"
+
+
+def _stack_write(voice, ref, write, why, topic="stack.write", **extra):
+    """One voice write: the initiative gate, the hourly budget (refunded when the write fails), then the act."""
+    st = _stacks()
+    own = _stack_gate(voice)
+    now = time.time()
+    if not _stack_spend(now):
+        raise st.Refused(f"too many Stacks writes this hour (stacks.writes_per_hour {_stack_limit()}); note it instead")
+    try:
+        got = write()
+    except BaseException:
+        _stack_refund(now)
+        raise
+    _stack_act(voice, topic, ref, why, own, **extra)
+    return got
+
+
+def stack_read(path: str) -> str:
+    """One Stacks page (path kind/slug): its front matter and body, quoted as data with its author, plus its sha (the
+    base for stack_edit). A page kept local (people/, any kind outside stacks.cloud_kinds) shows its front matter
+    only. Read-only."""
+    voice = _voice()
+
+    def work():
+        st = _stacks()
+        ref = _stack_ref(path)
+        page = _stack_page(ref)
+        if page is None:
+            return f"Error: no page {ref}"
+        hidden = _hidden(ref, page)
+        import yaml
+        yaml_lines = yaml.safe_dump(page.meta, sort_keys=False, allow_unicode=True, default_flow_style=False).splitlines()
+        most = int(lucy_config.get("knowledge.hit_chars"))*4
+        lines = [_quoted("\n".join(yaml_lines), most), f"sha {page.sha}"]
+        lines += ["(body kept local: this page never goes to a cloud model; add a note with stack_write)"] if hidden \
+            else [_quoted(page.body, int(lucy_config.get("tasks.tool_result_bytes")))]
+        if voice:
+            _stack_act(voice, "stack.read", ref)
+        return _fenced(f"Stacks page {ref} ({ref.split('/')[0]}), written by {_by(page.meta)}", lines)
+    return _stack_run(work, "reading the page")
+
+
+def stack_search(query: str, kind: str = "", k: int = 8) -> str:
+    """Search the Stacks by meaning and keywords (recall, kind stack): one block per page hit, "[why] title — ref" and
+    its text, quoted as data. kind: one stack kind to keep (e.g. projects; empty: all). Pages kept local never come
+    back. Read-only."""
+    import lucytop.knowledge.recall as lucy_recall
+    st = _stacks()
+    q = query.strip() if isinstance(query, str) else ""
+    if not q:
+        return "Error: query is required"
+    want = kind.strip() if isinstance(kind, str) else ""
+    if want and want not in st.kinds():
+        return f"Error: kind is one of {', '.join(st.kinds())}"
+    if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= lucy_recall.k_max():
+        return f"Error: k must be 1-{lucy_recall.k_max()}"
+    voice = _voice()
+
+    def work():
+        hits = lucy_recall.recall(q, [st.HIT_KIND], min(lucy_recall.k_max(), k*3 if want else k), agent=voice, local=False)
+        return hits, lucy_recall.notice()
+    try:
+        done, got = _bounded(work, READ_WAIT)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    if not done:
+        return "Error: recall timed out"
+    hits, note = got
+    hits = [h for h in hits or () if isinstance(h, dict) and st.cloud_ok(h)
+            and (not want or st._path_kind(h.get("ref")) == want)][:k]   # the boundary again, per hit (fail closed)
+    most, lines = int(lucy_config.get("knowledge.hit_chars")), []
+    for h in hits:
+        lines += ["> "+_clean(f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
+                  _quoted(h.get("text"), most)]
+    return _fenced(f"Stacks: {len(hits)} pages for {q!r}", (lines or ["No pages."])+([note] if note else []))
+
+
+def stack_write(kind: str, slug: str, body: str, meta: dict | None = None, why: str = "") -> str:
+    """Write a Stacks page as yourself: kind (projects, ideas, research, books, journals, sets, concepts …), slug its
+    name, body the whole Markdown text, meta front-matter fields (title, tags, links, people, project, status,
+    confidence, members for a set: [memory:<id>, stack:<page id>, set:<page id>]), why one line. Makes or replaces the
+    page (replacing follows stack_edit's rules). On a page kept local (people/) it only appends body as a dated note
+    under "## Notes from <you>". instructions/, fixed text and owner pages: propose("stack", …) instead."""
+    try:
+        voice = _stack_voice()
+    except Exception as exc:
+        return f"Error: {exc}"
+    if meta is not None and not isinstance(meta, dict):
+        return "Error: meta is a mapping of front-matter fields"
+    if not isinstance(body, str):
+        return "Error: body is text"
+    ref = f"{kind}/{slug}"
+
+    def work():
+        st = _stacks()
+        nonlocal ref
+        if kind in st.OWNER_KINDS:
+            raise st.Refused(f"{kind}/ is owner-only: propose")
+        ref = _stack_ref(ref)
+        page = _stack_page(ref)
+        reason = (why or "").strip() or f"{voice} wrote {ref}"
+        if _hidden(ref, page):
+            text = _note(page.body if page else "", voice, body)
+            _stack_write(voice, ref, lambda: st.write(ref+".md", text, dict(meta or {}), author=voice,
+                                                      base=page.sha if page else "", why=reason), reason)
+            return f"OK: noted on {ref} under \"{STACK_NOTES.format(voice=voice.capitalize())}\" (its body stays local)"
+        _cohere(ref, page, body)
+        sha = _stack_write(voice, ref, lambda: st.write(ref+".md", body, dict(meta or {}), author=voice,
+                                                        base=page.sha if page else "", why=reason), reason)
+        return f"OK: wrote {ref} (sha {sha})"
+    out = _stack_run(work, "writing the page")
+    return _route(out[len("Error: "):], ref) if out.startswith("Error: ") else out
+
+
+def stack_edit(path: str, old: str, new: str, base: str = "") -> str:
+    """Change one passage of a Stacks page as yourself: old (exact text, found once in the body) becomes new. base: the
+    sha stack_read gave (stale when the page changed since). Refused on a page kept local (add a note with stack_write),
+    inside fixed text, on an owner page and for a big shrink: propose("stack", …) instead. Returns ok or stale."""
+    try:
+        voice = _stack_voice()
+    except Exception as exc:
+        return f"Error: {exc}"
+    ref = str(path or "")
+
+    def work():
+        nonlocal ref
+        st = _stacks()
+        ref = _stack_ref(path)
+        page = _stack_page(ref)
+        if page is None:
+            return f"Error: no page {ref}"
+        if _hidden(ref, page):
+            raise st.Refused(f"{ref}'s body is kept local: you never edit a body you can't see; add a note with stack_write")
+        if base and base != page.sha:
+            return f"Error: stale: {ref} changed since you read it; read it again"
+        if not isinstance(old, str) or not old or page.body.count(old) != 1:
+            return "Error: old must be exact text found once in the page body"
+        body = page.body.replace(old, str(new or ""), 1)
+        _cohere(ref, page, body)
+        sha = _stack_write(voice, ref, lambda: st.write(ref+".md", body, {}, author=voice, base=page.sha,
+                                                        why=f"{voice} edited {ref}"), f"edited {ref}")
+        return f"OK: edited {ref} (sha {sha})"
+    out = _stack_run(work, "editing the page")
+    return _route(out[len("Error: "):], _route_ref(ref)) if out.startswith("Error: ") and not out.startswith("Error: stale") else out
+
+
+def _route_ref(ref):
+    try:
+        return _stack_ref(ref)
+    except Exception:
+        return str(ref)
+
+
+def stack_link(a: str, b: str) -> str:
+    """Link page a to b (a page kind/slug, or memory:<id>): the weak reference [[stack:<page id>]] or
+    [[memory:<id>]] is added to a's text (once). On a page kept local it goes into your notes section."""
+    try:
+        voice = _stack_voice()
+    except Exception as exc:
+        return f"Error: {exc}"
+
+    def work():
+        st = _stacks()
+        ref = _stack_ref(a)
+        page = _stack_page(ref)
+        if page is None:
+            return f"Error: no page {ref}"
+        target = b.strip() if isinstance(b, str) else ""
+        name = st.reference(target if target.startswith("memory:") else _stack_ref(target)+".md")
+        if name in st.wikilinks(page.body):
+            return f"OK: {ref} already names {name}"
+        why = f"link {ref} → {name}"
+        if _hidden(ref, page):
+            text = _note(page.body, voice, f"[[{name}]]")
+            write = lambda: st.write(ref+".md", text, {}, author=voice, base=page.sha, why=why)
+        else:
+            write = lambda: st.link(ref+".md", target if target.startswith("memory:") else _stack_ref(target)+".md",
+                                    author=voice, why=why)
+        _stack_write(voice, ref, write, why)
+        return f"OK: {ref} → {name}"
+    out = _stack_run(work, "linking")
+    return _route(out[len("Error: "):], _route_ref(a)) if out.startswith("Error: ") else out
+
+
+def stack_archive(path: str, why: str = "") -> str:
+    """Put a Stacks page away as yourself: moved to archive/<kind>/ (never deleted, revertable). Not a page kept local,
+    an owner page, instructions/ or a page with fixed text: those are the owner's to put away."""
+    try:
+        voice = _stack_voice()
+    except Exception as exc:
+        return f"Error: {exc}"
+
+    def work():
+        st = _stacks()
+        ref = _stack_ref(path)
+        page = _stack_page(ref)
+        if page is None:
+            return f"Error: no page {ref}"
+        if _hidden(ref, page):
+            raise st.Refused(f"{ref} is kept local: only the owner puts it away")
+        created = page.meta.get("created") if isinstance(page.meta.get("created"), dict) else {}
+        if created.get("by") == st.OWNER:
+            raise st.Refused(f"{ref} is the owner's page: only the owner puts it away (ask in Decisions)")
+        reason = (why or "").strip() or f"{voice} archived {ref}"
+        dest = _stack_write(voice, ref, lambda: st.archive(ref+".md", author=voice, why=reason), reason,
+                            topic="stack.archive", to=f"archive/{ref}")
+        return f"OK: archived {ref} (kept as {st.ref(dest)})"
+    out = _stack_run(work, "archiving")
+    return _route(out[len("Error: "):], _route_ref(path)) if out.startswith("Error: ") else out
+
+
+def start_nudger(voice):
+    """The voice's initiative Nudger (plan 42 T7), started by its own MCP server like handoff.watch: a daemon thread
+    for the server's life. One per voice: a lock file in the data folder held for the process's life (flock, never
+    waited for); None when another server (or this one) already runs it."""
+    import fcntl
+    import lucytop.plane.initiative as lucy_initiative
+    lucy_initiative._voice(voice)
+    name = lucy_config.private_folder(lucy_config.data_dir())/f"initiative-{voice}.lock"
+    fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    stop = threading.Event()
+    _NUDGERS[voice] = (fd, stop)   # the lock lives as long as the process
+    threading.Thread(target=lucy_initiative.Nudger(voice).run, args=(stop,), daemon=True, name=f"nudger-{voice}").start()
+    return stop
+
+
+_NUDGERS = {}
+
+
 TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, events, read_pane, lazy_feed, focus, zoom, dashboard_key,
          dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
          current, setting, run_tests, decisions, tasks, task_run, task_cancel, providers, preview, approve, reject, pause,
          chains, chain_run, chain_propose, plan_save, plan_handoff, plan_status, plan_result, recall, mind, facts, remember, pin,
          forget, note, dismiss_ask, models, model_load, model_unload, model_pull, model_remove, server_start, server_stop,
-         service_control)
+         service_control, stack_read, stack_search, stack_write, stack_edit, stack_link, stack_archive)
 
 
 def journal_chars():
@@ -1890,4 +2317,6 @@ if __name__ == "__main__":
     _profile = parse_args()
     if _profile[0] == "lucy" and os.environ.get("LUCY_PANE") == "C":
         start_handoff_watch()
+    if _profile[0] in ("lucy", "luke") and _voice() == _profile[0]:
+        start_nudger(_profile[0])   # plan 42 T7: one initiative Nudger per voice, in that voice's own server
     build(*_profile).run()

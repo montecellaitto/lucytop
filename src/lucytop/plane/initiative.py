@@ -332,6 +332,7 @@ class Nudger:
             return "ignored"
         now = self.clock()
         with lucy_store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")   # check and claim the turn mark in one write transaction: two nudgers never both claim
             n = level(self.voice, db)
             if n == 0:
                 return "quiet level"
@@ -344,10 +345,10 @@ class Nudger:
                 return "busy"   # an open turn, or an earlier nudge's mark not yet ended
             if now-lucy_handoff._last_end(db, self.key) < quiet_seconds():   # quiet since the last turn ended
                 return "owner typing"
+            begin_turn(self.voice, event.get("topic"), db, now)   # the claim: committed with the checks above
             if not use(self.voice, "nudges_per_hour", db=db, now=now):
+                self._unmark(now)
                 return "over budget"
-            begin_turn(self.voice, event.get("topic"), db, now)
-            db.commit()
         line = nudge_line(self.voice, n, event)
         try:
             lucy_handoff.type_into(self.tmux or lucy_handoff._tmux, self.key, line, enter=True)
@@ -365,6 +366,9 @@ class Nudger:
 
     def _undo(self, at):
         _refund(self.voice, "nudges_per_hour", at)
+        self._unmark(at)
+
+    def _unmark(self, at):
         with lucy_store.connect() as db:   # compare and delete: only our own mark, never a later one
             with db:
                 if not db.in_transaction:
