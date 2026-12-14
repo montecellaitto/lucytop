@@ -8,10 +8,12 @@ Decision. Every act re-checks the server live first and is journaled; every text
 - heavy(verb, server, model, by): pull/remove become a `model ⬇` Decision (remove: deletes); the task runner carries
   an approved one out (carry) after a live re-check. A start is always a `command ▶` handed to the owner in Lazy, built
   from the adapter's fixed argv (servers.START); LucyTop never launches a server. A stop is a `model ⬇ deletes` Decision
-  only for a server proven started through that command (its pid file, written by the owner's own shell after the
-  start was handed over, and a live argv[0] re-check right before the SIGTERM); any other stop is a `command ▶`.
+  only for a server proven started through that command (its start record, written by the owner's own shell, names
+  the approved start's ref, and the live process matches its start time, argv[0] and port right before the
+  SIGTERM); any other stop is a `command ▶`.
 - defaults(server, model, opts): a saved default is a propose() draft of models.defaults, never applied here."""
 import os
+import secrets
 import shlex
 import signal
 import subprocess
@@ -157,14 +159,22 @@ def _kind(server, s):
     return "ollama" if entry.get("api") == "ollama" else None
 
 
-def start_command(server, kind):
-    """The one line handed to Lazy: the fixed argv, detached, its output in <data>/models/<id>.log and its pid (the
-    owner's own shell writes it) in <data>/models/<id>.pid."""
+def _record_path(server):
+    return lucy_config.data_dir()/"models"/f"{server}.start"
+
+
+def start_command(server, kind, port, token):
+    """The one line handed to Lazy: the fixed argv under nohup, detached and disowned (it outlives Lazy's pane), its
+    output in <data>/models/<id>.log; then the owner's own shell writes the start record <data>/models/<id>.start
+    (0700 folder): pid, the process's start time (ps -o lstart=), argv0, port and the start action's ref."""
     argv = servers.START.get(kind)
     if argv is None:
         raise ValueError(_text(f"start not supported by {server} (kind {kind or 'unknown'})"))
     base = folder()
-    return f"{shlex.join(argv)} >>{shlex.quote(str(base/(server+'.log')))} 2>&1 & echo $! >{shlex.quote(str(base/(server+'.pid')))}"
+    log, rec = shlex.quote(str(base/(server+".log"))), shlex.quote(str(_record_path(server)))
+    return (f"nohup {shlex.join(argv)} >>{log} 2>&1 </dev/null & disown; "
+            f"printf 'pid=%s\\nlstart=%s\\nargv0=%s\\nport=%s\\nref=%s\\n' \"$!\" \"$(ps -o lstart= -p $!)\" "
+            f"{shlex.quote(argv[0])} {int(port)} {token} >{rec}")
 
 
 def _argv0(pid):
@@ -190,26 +200,75 @@ def _signal(pid, sig):
     os.kill(int(pid), sig)
 
 
-def started_pid(db, server):
-    """The pid of a server the owner started through LucyTop's Lazy command, or None: its pid file (a regular file of
-    ours, not a link) written after a start command for that server was handed to Lazy (action done), naming a live
-    process."""
-    path = lucy_config.data_dir()/"models"/f"{server}.pid"
+def _lstart(pid):
+    """The live process's start time (ps -o lstart=), bounded; "" when it cannot be read."""
     try:
-        if path.is_symlink() or not path.is_file():
+        p = subprocess.run(["ps", "-o", "lstart=", "-p", str(int(pid))], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ""
+    return " ".join(p.stdout.split()) if p.returncode == 0 else ""
+
+
+def _listens(pid, port):
+    """True when pid listens on TCP port (lsof, bounded)."""
+    try:
+        p = subprocess.run(["lsof", "-nP", "-a", "-p", str(int(pid)), f"-iTCP:{int(port)}", "-sTCP:LISTEN", "-t"],
+                           capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return p.returncode == 0 and str(int(pid)) in p.stdout.split()
+
+
+def _read_record(server):
+    path = _record_path(server)
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_uid != os.getuid():
             return None
-        st = path.stat()
-        if st.st_uid != os.getuid():
-            return None
-        text = path.read_text(encoding="utf-8").strip()
+        text = path.read_text(encoding="utf-8")
     except OSError:
         return None
-    if not text.isdigit():
+    rec = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            rec[key.strip()] = " ".join(value.split())
+    if not all(rec.get(k) for k in ("pid", "lstart", "argv0", "port", "ref")) or not rec["pid"].isdigit() \
+            or not rec["port"].isdigit():
         return None
-    row = db.execute("SELECT 1 FROM actions WHERE kind='command' AND state='done' AND json_extract(payload,'$.verb')='start' "
-                     "AND json_extract(payload,'$.model_server')=? AND decided_at<=?", (server, st.st_mtime)).fetchone()
-    pid = int(text)
-    return pid if row is not None and _alive(pid) else None
+    rec["pid"], rec["port"] = int(rec["pid"]), int(rec["port"])
+    return rec
+
+
+def proof(db, server, kind):
+    """(pid, reason): the pid of a server proven started through LucyTop's start command, or (None, why not). Every
+    check must hold: the start record names the ref of a start command for this server that was approved and handed
+    to Lazy (done); the process is alive with the recorded start time (no pid reuse); its executable is the adapter's
+    argv[0]; it listens on the recorded port. A record whose process is gone or was replaced is deleted."""
+    rec = _read_record(server)
+    if rec is None:
+        return None, "no start record"
+    row = db.execute("SELECT id FROM actions WHERE kind='command' AND state='done' AND json_extract(payload,'$.verb')='start' "
+                     "AND json_extract(payload,'$.model_server')=? AND json_extract(payload,'$.ref')=?",
+                     (server, rec["ref"])).fetchone()
+    if row is None:
+        return None, "the start record matches no approved start"
+    argv0 = (servers.START.get(kind) or ("",))[0]
+    pid = rec["pid"]
+    if not _alive(pid) or _lstart(pid) != rec["lstart"]:
+        _record_path(server).unlink(missing_ok=True)   # the server is gone (or its pid was reused): a stale record
+        return None, f"pid {pid} is no longer the server started by #{row[0]}"
+    if not argv0 or rec["argv0"] != argv0 or os.path.basename(_argv0(pid)) != argv0:
+        return None, _text(f"pid {pid} is not {argv0 or kind}")
+    if not _listens(pid, rec["port"]):
+        return None, f"pid {pid} does not listen on port {rec['port']}"
+    return pid, ""
+
+
+def _stop_command(server, s, by):
+    if not s.get("pid"):
+        raise ValueError(_text(f"no pid known for {server}: it was not started through LucyTop; stop it where it runs"))
+    return _propose("command", f"stop model server {server} (pid {s['pid']})", "deletes", by,
+                    {"command": f"kill -TERM {int(s['pid'])}", "model_server": server, "verb": "stop"})
 
 
 def heavy(verb, server, model=None, by="lucy") -> int:
@@ -227,17 +286,16 @@ def heavy(verb, server, model=None, by="lucy") -> int:
     if verb == "start":
         if s["up"]:
             raise ValueError(_text(f"{server} is already running"))
+        token = secrets.token_hex(8)
         return _propose("command", f"start model server {server}", "spends", by,
-                        {"command": start_command(server, _kind(server, s)), "model_server": server, "verb": "start"})
+                        {"command": start_command(server, _kind(server, s), lucy_model_jobs._port(entry["base"]), token),
+                         "model_server": server, "verb": "start", "ref": token})
     with lucy_store.connect() as db:
-        pid = started_pid(db, server)
+        pid, _ = proof(db, server, s.get("kind"))
     if pid is not None:
         return _propose("model", f"stop model server {server} (pid {pid})", "deletes", by,
                         {"verb": "stop", "server": server, "pid": pid})
-    if not s.get("pid"):
-        raise ValueError(_text(f"no pid known for {server}: it was not started through LucyTop; stop it where it runs"))
-    return _propose("command", f"stop model server {server} (pid {s['pid']})", "deletes", by,
-                    {"command": f"kill -TERM {int(s['pid'])}", "model_server": server, "verb": "stop"})
+    return _stop_command(server, s, by)
 
 
 def carry(db, a, stop=None) -> tuple:
@@ -258,14 +316,16 @@ def carry(db, a, stop=None) -> tuple:
     stop = stop or threading.Event()
     try:
         if verb == "stop":
-            argv0 = (servers.START.get(s["kind"]) or ("",))[0]
-            pid = started_pid(db, server)
+            pid, why = proof(db, server, s["kind"])
             if pid is None or pid != p.get("pid"):
-                return False, "not started through LucyTop's start command (or it exited); stop it where it runs"
-            if not argv0 or os.path.basename(_argv0(pid)) != argv0:
-                return False, _text(f"pid {pid} is not {argv0 or s['kind']}; nothing was signalled")
+                why = why or f"the proven pid is {pid}, not {p.get('pid')}"
+                try:
+                    handed = f"; filed #{_stop_command(server, s, 'task')} (a command for you)"
+                except ValueError:
+                    handed = "; stop it where it runs"
+                return False, _text(f"not signalled: {why}{handed}")
             _signal(pid, signal.SIGTERM)
-            (lucy_config.data_dir()/"models"/f"{server}.pid").unlink(missing_ok=True)
+            _record_path(server).unlink(missing_ok=True)
             out = f"stopped {server} (SIGTERM to pid {pid})"
         elif verb == "pull":
             last = [-1.0]

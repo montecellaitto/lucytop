@@ -97,7 +97,7 @@ Already planned for Control: Settings, Services & Tasks, Context & Prompts with 
   - **Lucy asks first (y/n, like `dashboard_confirm`) for heavy ones:** pull (download), remove, start or stop a server. *Start is classed heavy by Claude; owner may correct.*
   - **Saved defaults** (a model's standing configuration) are settings, so they stay `propose()` drafts.
   - This **widens Lucy's MCP `ALLOWED` list** by the light model tools; the owner approved it here (11 §3 needs that approval). The heavy tools join the always-ask list. The split lives in code.
-- **Built (plan 34, Dec 14):** `src/lucytop/models/` with the rulings: a server start is a `command ▶` from the adapter's fixed argv handed to Lazy (LucyTop never launches one); LucyTop stops only a server started that way (its pid plus a live argv[0] check), any other stop is a `command ▶`; the threshold is free + inactive minus the model's size against `models.free_mb_min`, and an unknown size asks.
+- **Built (plan 34, Dec 14):** `src/lucytop/models/` with the rulings: a server start is a `command ▶` from the adapter's fixed argv handed to Lazy (LucyTop never launches one); LucyTop stops only a server started that way (a start record bound to the approved start, matched live on start time, argv[0] and port), any other stop is a `command ▶`; the threshold is free + inactive minus the model's size against `models.free_mb_min`, and an unknown size asks.
 
 ## Both doors: Control panels and Lucy Claude (owner, Dec 13)
 

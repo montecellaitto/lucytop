@@ -1946,7 +1946,7 @@ def test_row_heavy_key_creates_decision(monkeypatch):
     c.key("y"); c.tick()
     with lucy_store.connect() as db:
         (a,) = lucy_actions.listing(db)
-    assert a.kind == "command" and a.payload["command"].startswith("ollama serve ") and "#"+str(a.id) in c.message[0]
+    assert a.kind == "command" and a.payload["command"].startswith("nohup ollama serve ") and "#"+str(a.id) in c.message[0]
     # g and s act on a model row only
     c.key("g")
     assert "select a model" in c.message[0]

@@ -1238,8 +1238,8 @@
   "light",
   "live",
   "parse_defaults",
+  "proof",
   "saved_defaults",
-  "start_command",
-  "started_pid"
+  "start_command"
  ]
 }

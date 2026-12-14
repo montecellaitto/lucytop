@@ -254,8 +254,8 @@ start and on every resize, so this should be rare.
    OpenAI-compatible server only lists).
 3. Heavy acts always ask and only file a decision: `model_pull`, `model_remove` (⬇, the task runner carries them out once
    approved, re-checking the server live), `server_start` (a ▶ command, the server's fixed start line, typed into Lazy
-   for the commander's Enter; LucyTop never launches a server) and `server_stop` (⬇ only for a server started that way,
-   else a ▶ `kill` command for the commander).
+   for the commander's Enter; LucyTop never launches a server) and `server_stop` (⬇ only for a server proven started that way: its
+   start record matches the live process's start time, executable and port; else a ▶ `kill` command for the commander).
 4. A standing default for a model is a draft: `propose("setting", "lucytop.yaml:models.defaults", <whole mapping>, why)`
    with entries like `ollama · llama3: num_ctx=8192 keep_alive=30m`.
 5. The commander's way: Control Services & Tasks, row Models·GPU, Enter; `g` load, `s` unload, `o` start/stop.

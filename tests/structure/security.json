@@ -544,6 +544,17 @@
   "model_remove",
   "server_stop"
  ],
+ "model_start_argv": {
+  "lmstudio": [
+   "lms",
+   "server",
+   "start"
+  ],
+  "ollama": [
+   "ollama",
+   "serve"
+  ]
+ },
  "task_tools": [
   "request_tool"
  ]
