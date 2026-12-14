@@ -1138,11 +1138,12 @@ def chains() -> str:
 def chain_run(name: str, inputs: dict | None = None) -> str:
     """Queue one run of an approved shortcut (see chains()) on the task runner: no model call. inputs: values for the
     chain's declared inputs (defaults for the rest). Its steps keep their grades: a heavy step becomes a decision the
-    owner approves and the run waits on it. Waits while F12 pauses. Read the outcome with chains()."""
+    owner approves and the run waits on it. Waits while F12 pauses. Read the outcome with chains(). A chain runs as the
+    calling voice (this server's pane: Lucy runs lucy and task chains, Luke luke and task chains), never as an argument."""
     import lucytop.llm.chains as lucy_chains
     import lucytop.plane.store as lucy_store
     import lucytop.plane.tasks as lucy_tasks
-    shortcut = str(name or "").strip()
+    shortcut, by = str(name or "").strip(), _voice() or "lucy"   # the launch identity (LUCY_PANE), never an argument
     given = {} if inputs is None else inputs
     if not isinstance(given, dict):
         return "Error: inputs must be an object"
@@ -1152,18 +1153,18 @@ def chain_run(name: str, inputs: dict | None = None) -> str:
             c = lucy_chains.approved(db, shortcut)
             if c is None:
                 return f"Error: no approved shortcut {shortcut!r} (propose it with chain_propose; the owner approves it)"
-            if c.role not in ("lucy", "task"):
-                return f"Error: {shortcut} is a {c.role} chain"
+            if c.role not in ("task", by):
+                return f"Error: {shortcut} is a {c.role} chain; {by} runs {by} and task chains"
             unknown = sorted(set(given)-set(c.inputs))
             if unknown:
                 return f"Error: unknown inputs {', '.join(unknown)} (the chain takes {', '.join(c.inputs) or 'none'})"
-            got = lucy_tasks.queue_chain(db, shortcut, given, "lucy")
+            got = lucy_tasks.queue_chain(db, shortcut, given, by)
         return f"OK: queued shortcut {shortcut} run {got}" if got else f"OK: {shortcut} already has a queued run"
     return _store_bounded(work, "queueing")
 
 
 def chain_propose(text: str, why: str) -> str:
-    """Propose a tool chain as a shortcut ★ (YAML: name, purpose, role lucy|task, inputs, steps of tool/if/for_each/
+    """Propose a tool chain as a shortcut ★ (YAML: name, purpose, role lucy|luke|task, inputs, steps of tool/if/for_each/
     while/set/stop; format in config/data/schemas/chains.yaml). It is validated now and becomes a decision the owner
     approves; nothing runs. Editing an approved shortcut is a new proposal with the same name. why: one line."""
     import lucytop.llm.chains as lucy_chains
@@ -1172,7 +1173,7 @@ def chain_propose(text: str, why: str) -> str:
     def work():
         try:
             with lucy_store.connect() as db:
-                i = lucy_chains.propose(db, text, why, "lucy")
+                i = lucy_chains.propose(db, text, why, _voice() or "lucy")
         except ValueError as exc:
             return f"Error: {exc}"
         return f"OK: shortcut proposed as decision #{i}; the owner approves it in Decisions (nothing ran)"

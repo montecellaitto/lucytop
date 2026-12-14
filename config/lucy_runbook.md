@@ -220,6 +220,8 @@ start and on every resize, so this should be rare.
    it in Decisions (F8, section 0). Changing an approved one is a new proposal with the same name.
 4. `chain_run(name, inputs)` queues an approved one on the task runner (no model call; waits while paused). Its steps
    keep their grades: a heavy step becomes a decision and the run waits on it. Read the outcome with `chains()`.
+   A chain runs as the voice that queues it (this pane's launch identity): Lucy runs `lucy` and `task` chains, Luke
+   `luke` and `task` chains, each under its own role's grades; the other voice's chain is refused.
 
 ### Load or unload a local model (Models·GPU)
 1. `models()`: the model servers (up or down, kind, what each can do), their models (size, quantisation, context,
