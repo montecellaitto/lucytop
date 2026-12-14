@@ -482,3 +482,79 @@ Its plan (number assigned when written) follows design 27's in the build order.
 - (owner, Dec 14: "yes", design 38 rulings)
   1. **Embedding spaces:** a second `long` space (nomic-embed-text through ollama) is allowed beside MiniLM. It's off by default and enabled by a Decision; it runs idle-only and is GPU-gated. Memories stay in `fast` for good. This widens "Ollama as a switch".
   2. **LLM tiers:** `log_summary` → haiku, `memory_text` → sonnet (local fallback, never metered), and a new `memory_judge` profile on the default model for coalesce, reflect and selfmod. These are Settings edits.
+- (owner, Dec 14: "make initializing recipes to start the initialization baseline of the computer and documentation and apps and help docs") **First-run initialization recipes, in the beta.**
+  - LucyTop ships initializing recipes (tool chains plus tasks, `config/data/init/`, editable like any recipe) that build the machine baseline on first start:
+    - the machine profile (hardware, OS, services, network) from the collector;
+    - installed apps and their help;
+    - man pages and manuals;
+    - system settings;
+    - the file map and project folders;
+    - LucyTop's own docs.
+  - They run once on first start and again on demand (`lucytop.py --init [recipe]`, a Control row, or Lucy's `chain_run`), resumably, in steps. Progress is shown in Control and in the thought stream. They respect F12, run at nice 10 and use idle-time pacing for the heavy parts.
+  - Anything needing the owner's yes asks once at the start, in one Decision list: the MiniLM download and the macOS folder prompts. Nothing an init recipe does needs root or Full Disk Access.
+  - Re-running is idempotent. Only changed items are re-indexed.
+- (owner, Dec 14: "make sure the recipes are not hard coded") **Init recipes, and every recipe-like definition, live in config.**
+  - Init recipes, context recipes, chains, narratives and tasks are files under `config/data/`, discovered by the loader. There is no list of them in code.
+  - They are schema-checked, owner-overridable and versioned through Settings.
+  - Security boundaries stay in code: the guard, tool grades and grants, and catalog-only steps. A recipe can never widen them.
+
+## Local embedding gate before LLM calls (owner, Dec 14)
+
+> "to cut on tokens lets see if we can do local embedding to determine when to use the LLM instead of continual tasking and summarizing"
+
+- **A novelty gate.** Every background LLM task (log_summary, file summaries, memory_propose, episode digests, reflection, labels) first embeds its input locally (MiniLM, `fast` space, ~4 ms) and compares it with what that task last handled.
+  - If nothing is new enough (similarity ≥ the task's `gate.similar`, or the change is below its `gate.min_new` share), the call is skipped. The previous result stands, with "unchanged" narrated.
+  - Otherwise the LLM is called.
+  - Recorded in `llm_calls` as outcome `skipped: not novel`, so the saving is measurable.
+- **Local first for classification.** Lazy's classify and similar routing try a nearest-neighbour vote over labelled examples (the catalog) first, and call the model only when the vote is uncertain (margin below `gate.margin`).
+- **Settings, per task** in config (`tasks.<name>.gate` / `llm.profiles.<name>.gate`): on/off, threshold, window. Each can also be tuned by self-modification within ranges set in code.
+- **Fail-safe:**
+  - With the librarian down or keyword-only, the gate is open and the task falls back to its existing triggers and budgets.
+  - The gate only ever skips background work, never Lucy's, Luke's or Lazy's answers to the owner.
+- **In the beta,** as a thin layer on the task runner and gateway.
+- (owner, Dec 14: "make the bus viewer live and all three should be viewable at the same time") **The Mind window shows three live views side by side:**
+  - the state of mind (graph plus working sets);
+  - the stream of thought;
+  - a live event-bus feed with a topic filter.
+  
+  It's a tmux window of its own, opened from Control's Knowledge section, with the key in the config key table. All three update on bus events; none uses a timer or a model call. Each view can be zoomed or closed alone. The bus feed is read-only and masked.
+- (owner, Dec 14: "cosmo might be a good network vis tool" → "need it in terminal so leaf might work with mermaid, this is mainly for the mind graph") **The mind graph stays in the terminal: Mermaid rendered by leaf.**
+  - leaf 1.29 draws Mermaid flowcharts as box-and-arrow text (checked Dec 14).
+  - The Mind pane shows a focused, readable slice rather than the whole graph:
+    - a voice's working set (`mind.graph_nodes`, default 30);
+    - an ego graph around a chosen node (depth in config);
+    - subgraphs per voice;
+    - edge styles by kind (solid = structural or fact, dotted = hypothesis or similarity);
+    - short labels.
+  - A text adjacency list is the fallback when a slice is too big to draw.
+  - cosmos.gl (a browser/WebGL view) is dropped: terminal only.
+
+## Automatic memories for small or highly unique items (owner, Dec 14)
+
+> **Status (owner, Dec 14):** briefly deferred, then restored: "no don't drop it" → **in the beta, and documented in the user guide.** A post-beta research discussion on memory formation follows (thresholds, trust, undo, the formal model).
+
+> "make small memories or highly unique memories automatic"
+
+This is an owner-approved exception to "experience becomes a memory only through an approved proposal". It covers memories only, which are knowledge and never actions. Everything else stays drafts-only.
+
+- **Which items are kept automatically:**
+  - **Small:** the experience text is ≤ `memory.auto.max_chars`. It is stored as its masked text, with no model call.
+  - **Highly unique:** its best similarity to every existing memory is ≤ `memory.auto.max_similar`. For long items the model writes the text (memory_propose), and the result is kept without a Decision.
+  - Everything else still goes through a `memory` Decision.
+- **How an automatic memory is kept:**
+  - always soft;
+  - source `auto`, provenance kept;
+  - never pinned;
+  - it decays like any memory;
+  - its statements are hypotheses, so it can never act (`may_act` false);
+  - masked, and under the never-read guard;
+  - journaled, and narrated in the thought stream ("remembered: …").
+- **Limits:**
+  - **no cap** (owner, Dec 14: "no cap on memories"). `memory.auto.per_day` exists but defaults to unlimited (`0`);
+  - F12 pause stops it;
+  - a switch, `memory.auto.enabled`, turns it off.
+- **Undo:**
+  - Control's Knowledge section lists "new automatic memories" with `forget`/`pin` keys;
+  - Lucy's brief mentions new ones.
+- **Self-modification may not change these settings.** They are the owner's.
+- (owner, Dec 14: "start making a plan for external app control via cli, keyboard input and clicking and feedback from screen and process and complete control over all the collector source settings" → "post beta") **Design 39 is drafted:** external app control (app CLI → Accessibility → keys → clicks, with process/AX/screen feedback) and every collector source as a config file managed live from Control. It's after the beta, with open questions for the owner in 39 §C.

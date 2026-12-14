@@ -2,7 +2,7 @@
 
 *Dec 14 2026. A paper for engineers: the formulas, parameters and theory behind LucyTop's knowledge library, memories, state of mind and grammar of thought. Its centre is a formal model (§F): the state, the operations as transitions, numbered invariants with their property tests, and the rules for extending it. Section P shows the whole process as flowcharts. It adds no decisions. Where it needs a number the sources don't give, it says **not yet set** and offers a range marked **Proposal**, for the owner to accept or change through the usual draft path.*
 
-**Sources, and which wins.** `23_Direction_Decisions.md` (newest sections, through "Beta scope widened" and the design 38 rulings of Dec 14), `26_Design_Knowledge_Library_and_State_of_Mind.md`, `26a_Research_Vector_Store_and_State_of_Mind.md`, `32_Design_Grammar_of_Thought.md` (§1–§16), `29_Plan_Stage4a_Knowledge_Baseline.md`, `35_Plan_Stage4b_Mind.md` (its Execution corrections and rulings), `37_Performance_Estimates.md` (measurements), `38_Design_Model_Routing.md` (embedding spaces and LLM tiers), `31_LucyTop_Control_Plane_Paper.md`, `config/lucytop.yaml` on `main`, and the built code under `src/lucytop/knowledge/` on `main`. Where they conflict, the newer source wins: 23 over 26 and 38, `config/lucytop.yaml` on `main` over a plan's stated default, and a plan's *Execution corrections* over its task bodies. Paper 31 has no §2.2. Its theory of mind is in §2.1 ("Theoretical core") and §4.13–§4.15, and those sections are used here.
+**Sources, and which wins.** `23_Direction_Decisions.md` (newest sections, through "Beta scope widened", the design 38 rulings, the init recipes, "Local embedding gate before LLM calls" and the Mind window, all Dec 14), `26_Design_Knowledge_Library_and_State_of_Mind.md`, `26a_Research_Vector_Store_and_State_of_Mind.md`, `32_Design_Grammar_of_Thought.md` (§1–§16), `29_Plan_Stage4a_Knowledge_Baseline.md`, `35_Plan_Stage4b_Mind.md` (its Execution corrections and rulings), `37_Performance_Estimates.md` (measurements), `38_Design_Model_Routing.md` (embedding spaces and LLM tiers; accepted, with its three rulings answered on Dec 14), `31_LucyTop_Control_Plane_Paper.md`, `config/lucytop.yaml` on `main`, and the built code under `src/lucytop/knowledge/` on `main`. Where they conflict, the newer source wins: 23 over 26 and 38, `config/lucytop.yaml` on `main` over a plan's stated default, and a plan's *Execution corrections* over its task bodies. Paper 31 has no §2.2. Its theory of mind is in §2.1 ("Theoretical core") and §4.13–§4.15, and those sections are used here.
 
 **Revision (Dec 14, after the merge).** Stage 4a (plan 29 Tasks 1–14) is merged to `main`, and the config sweep (23 "Everything a config option") turned most of this paper's proposals into config defaults. Changes in this revision:
 - every plan 29 item is now **[built]**;
@@ -10,7 +10,9 @@
 - where the built form differs from the proposal, the built one is given, as with hub damping $1/\log_2(2+\deg)$ (§6.3);
 - 23 "Beta scope widened" moved Stage 4b (plan 35) into the beta, so those items are **[beta]**, and the self-modification numbers are ruled (§13.3);
 - design 38 adds embedding spaces and per-task LLM tiers (§1.3, §9.3);
-- 37's measurements replace the estimates in §11.
+- 37's measurements replace the estimates in §11;
+- 23 "Local embedding gate before LLM calls" adds a novelty gate in front of background LLM calls (§4.3, [beta], not built: no `gate` key is in `config/lucytop.yaml` yet);
+- 23 also rules first-run init recipes (`config/data/init/`, not yet present) and a Mind window whose graph view is a Mermaid slice (§6.4). Neither adds a formula beyond the ones here.
 
 **Status labels**, one on each item:
 
@@ -571,6 +573,7 @@ sequenceDiagram
 | §2 Retrieval | Lucy, Luke, Lazy (top 5), tasks (`recall` grant), Control, `--recall` | each question, and each hook that injects hits | ranked hits, with a keyword-only fallback |
 | §3 Memory dynamics | the proposer, dreaming, recall (decay at read time) | on reinforcement, on read, and in each archive step | strength, maturity, archive |
 | §4 Novelty | the proposer | for each soft experience item | a new memory, or a reinforcement |
+| §4.3 Gate [beta] | the task runner and gateway | before each background LLM call | the call, or `skipped: not novel` with the previous result kept |
 | §5 Coalesce and fragment | dreaming | when idle | fewer, cleaner memories; links re-pointed |
 | §6 Mind graph | the mind loop, hooks, the views | on bus events and every 15 s | each voice's working set |
 | §7 Grammar | collector narration, indexers, memories, chains, voices, `facts` | every statement written or tested | exact tests for chains; plain sentences for people |
@@ -636,6 +639,9 @@ The ordering $0.85 > 0.80 > 0.75 > 0.72 > 0.60$ matters, and §4–§5 use it. `
 | `knowledge.sort_by_length` | true | sort a batch by token count before padding | design 38 §3.4, plan 35 K-a | [beta] |
 | `knowledge.truncate.{statement,change}` | 64 tokens | per-kind cut for short texts | design 38 §3.1, K-a | [beta] |
 | `knowledge.spaces.fast.batch_awake` / `batch_idle` | 8 / 32 | batch while the owner works / under the dreaming gate | design 38 §3.4, K-a | [beta] |
+| `knowledge.spaces.<s>.query_wait` | 0.05 s (≥ 0.08 s if `long` ever moves to Qwen) | per-space query-embedding deadline | design 38 §3.2, §5 | [beta] |
+| `knowledge.spaces.<s>.query_prefix` | none for MiniLM and nomic | per-model query template | design 38 §3.7 | [beta] |
+| `knowledge.spaces.long.model` | nomic-embed-text (ruled) | the `long` space's model | design 38 ruling 2 | [beta], off until a Decision |
 
 ### 1.3 Embedding spaces [beta: design 38, plan 35 K-a…K-e; ruled by the owner Dec 14]
 
@@ -670,6 +676,20 @@ where $\Sigma(q)$ holds the spaces the request's kinds need, or all enabled spac
 **Memories stay in `fast` for good** (23, ruling 1). Novelty, joining, merging and splitting compare memories with each other, so all memories need one $f$. Moving them is a re-embed of every memory: a Decision, with I19 recomputed.
 
 **Cost of `long`** (38 §3.6): ~0.3 GB of GPU memory with the model pinned; 3 KB of vectors per chunk against 1.5 KB; a second snapshot file.
+
+**The model for `long` is nomic-embed-text** (38 ruling 2). Qwen3-Embedding-0.6B was measured as the candidate upgrade (37 §3.6, 38 §3.7):
+
+| | nomic-embed-text | Qwen3-Embedding-0.6B |
+|---|---|---|
+| parameters, $d$, context | 137M, 768, 8k | 596M (Q8_0), 1024, 32k |
+| chunks/s at 256 / 1024 / 2048 tokens | 64 / 16 / — | 18.6 / 4.5 / 2.0 |
+| query p50 | 11 ms | 47 ms (with its instruction prefix) |
+| 100k chunks of 1024 tokens | ~1.7 h | ~6 h, idle-only |
+| GPU memory pinned / vectors per chunk | ~0.3 GB / 3 KB | ~0.7 GB / 4 KB |
+
+Qwen costs ~3.6× nomic's GPU time. Its 47 ms query fits only with `query_wait` ≥ 0.08 s, and it needs a per-model query template (`knowledge.spaces.<s>.query_prefix`; documents go in plain). It comes in only through a `model` Decision, which re-embeds the `long` kinds only, after the 4b recall probes have compared the two on the owner's own questions. Retrieval quality on LucyTop's content isn't measured for either model.
+
+**Truncated dimensions are a different index.** Qwen is a Matryoshka (MRL) model, so its vectors can be cut to a prefix and renormalised. Against the full 1024-d vectors, the top-10 overlap $\lvert T_{1024} \cap T_{d'} \rvert / 10$ is 0.83 at $d' = 512$, 0.76 at 384 and 0.71 at 256 (37 §3.6, 8 queries over 256 passages). That measures rank change, not quality. A cut vector is a different $f$ under the never-mix rule, with its own thresholds, so `long` would store 1024-d unless a quality probe shows otherwise.
 
 ### 1.4 Theory note
 
@@ -944,7 +964,47 @@ Centroids are stored in `meta` and recomputed exactly from their members during 
 
 All thresholds are draft-only for the owner and the voices. Self-modification may move them within code-fixed ranges (plan 35 T9 `selfmod.SCOPE`, [beta], §13.3), in the `fast` space's keys `memory.thresholds.fast.*` (K-c).
 
-### 4.3 Theory note
+### 4.3 The novelty gate before background LLM calls [beta: 23 "Local embedding gate before LLM calls", Dec 14; not built]
+
+The same test as §4.1, aimed at spending instead of remembering: a background task calls its model only when its input says something new. 23 gives the rule and the setting names (`tasks.<name>.gate` / `llm.profiles.<name>.gate`: on/off, threshold, window); the formulas below are the plain reading of it, and every number is **not yet set**.
+
+**Gate on a task $t$.** Let $e(\cdot)$ be the `fast` embedding (MiniLM, ~4 ms a query, §11.1), $x$ the task's input and $H_t$ the inputs it last handled, within its window. With $x$ chunked as $x_1,\dots,x_n$ the usual way (§1):
+
+$$
+s_t(x) = \max_{h \in H_t} \cos\bigl(e(x), e(h)\bigr),\qquad
+\nu_t(x) = \frac{1}{n}\Bigl|\{\, i : \max_{h \in H_t} \cos\bigl(e(x_i), e(h)\bigr) < \theta^{t}_{\text{similar}} \,\}\Bigr|
+$$
+
+$$
+\operatorname{skip}_t(x) \iff s_t(x) \ge \theta^{t}_{\text{similar}} \;\vee\; \nu_t(x) < \nu^{t}_{\min}.
+$$
+
+$\nu_t$, the share of chunks with no near match, is this paper's reading of 23's "the change is below its `gate.min_new` share". A skip keeps the previous result, narrates "unchanged" and writes `llm_calls` outcome `skipped: not novel`; otherwise the call goes ahead as today.
+
+**Local-first classification.** For Lazy's classify and similar routing, take the $k$ nearest labelled examples $\mathcal{N}_k(x)$ from the catalog and the vote share $p(c) = |\{y \in \mathcal{N}_k(x) : \text{label}(y) = c\}| / k$. With $p_{(1)} \ge p_{(2)}$ the two largest shares:
+
+$$
+\text{use } \arg\max_c p(c) \text{ locally} \iff p_{(1)} - p_{(2)} \ge m_{\text{gate}};\quad \text{else call the model.}
+$$
+
+**Fail-safe.** If the librarian is down or keyword-only, $\operatorname{skip}_t \equiv \text{false}$: the gate is open and the task keeps its triggers and budgets. The gate never applies to Lucy's, Luke's or Lazy's answers to the owner. In the formal model it is a guard on the task runner's `start`, so it can only remove calls, never add one or change a result. That makes it a conservative extension (§F.5), and I1–I20 are untouched.
+
+**What it saves, measured.** For a task with $c_t$ calls a day and skip rate $p_t$ (from `llm_calls`), the saving is $p_t c_t \bar{b}_t$ for mean call bytes $\bar{b}_t$, against a cost of one embed plus $|H_t|$ cosines, under 5 ms a call. The risk is a **false skip**: a new event that embeds close to an old one, such as the same log line with a different port. Two guards are proposed so that a skipped input is still seen eventually:
+- a cap on consecutive skips per task;
+- at least one real call per window.
+
+| Name | Default | Meaning | Where set | Status |
+|---|---|---|---|---|
+| `…gate.enabled` | **not yet set** | gate on for this task | 23 | [beta] **Proposal:** on for `log_summary`, file summaries, episode digests, reflection, labels; on for `memory_propose` only after §4.1's own test, which already gates it |
+| `…gate.similar` $\theta^{t}_{\text{similar}}$ | **not yet set** | whole-input match that skips | 23 | [beta] **Proposal:** 0.92–0.97 in `fast`; above `mind.similar` 0.75 and `memory.join` 0.80, since "same input" must be stricter than "related" |
+| `…gate.min_new` $\nu^{t}_{\min}$ | **not yet set** | share of new chunks below which it skips | 23 | [beta] **Proposal:** 0.05–0.15 |
+| `…gate.window` $H_t$ | **not yet set** | what "last handled" covers | 23 | [beta] **Proposal:** the last 5–20 inputs, or 24 h for `log_summary` |
+| `…gate.margin` $m_{\text{gate}}$ / $k$ | **not yet set** | vote margin for local classification | 23 | [beta] **Proposal:** $k$ = 7, margin 0.3–0.5 |
+| consecutive-skip cap | **not yet set** (not in 23) | false-skip guard | — | **Proposal:** 10 skips or one window, whichever is first |
+
+Self-modification may tune these within ranges set in code (23), as for the §4.2 thresholds (§13.3).
+
+### 4.4 Theory note
 
 Novelty as distance from what is already stored matches 23: "away from existing clusters of other memories in the semantic vector store". The two-part test, a density condition ($N$) and a prototype condition ($D$), mirrors density-based novelty detection with a prototype check (Markou & Singh 2003). It also behaves like ART's vigilance parameter (Carpenter & Grossberg 1987): $\theta_{\text{join}}$ plays the vigilance role, deciding whether an input resonates with a category or founds a new one.
 
@@ -1167,6 +1227,7 @@ Each voice has its own activation over the **same** graph, so $W_{\text{lucy}} \
 | `mind.max_mb` / `prune_weight` | 256 MB / 0.1 | cap on `mind.sqlite3`; weight under which soft edges are pruned | `config/lucytop.yaml` | [built] |
 | `mind.min_tick_seconds` | **not yet set** | minimum time between ticks (today up to 2 a second on bus storms, 37 R6) | — | **Proposal** (37): 2 s |
 | `mind.graph_nodes` | 30 | nodes in the Mermaid view | design 32 §14 | [built] |
+| ego-graph depth | **not yet set** | hops shown around a chosen node in the Mind window's Mermaid slice (23, Dec 14); a slice over the draw limit falls back to a text adjacency list | 23 | [beta] **Proposal:** 1 by default, 2 at most; the limit is `mind.graph_nodes` |
 | `mind.anticipate` / `mind.trajectory` | 10 / **not yet set** | prefetch tier; working sets looked back over | design 26 §4.7, plan 35 T4 | [beta] |
 | `mind.jump_nodes`, `jump_k`, `jump_similar` | **not yet set**, ≤ 5, **not yet set** | semantic jumps | plan 35 T4 | [beta] **Proposal:** `jump_nodes` 5–10 (37: +5–20 ms a tick); `jump_similar` = `mind.similar` 0.75 until calibrated |
 
@@ -1657,6 +1718,8 @@ Query embed p50: 4.2 ms (L6, 2 threads), 36 ms (ollama all-minilm), 11 ms (nomic
 7. **Working-set recall.** Were the next request's entities already in $W_v$? Use it to tune $\tau$, $\delta$, $\theta_{\text{spread}}$ and $n_{\text{ws}}$.
 8. **Hub damping.** The built $1/\log_2(2+\deg)$ is gentler than $1/\sqrt{\deg}$ (§6.3). Does it let hubs flood the working set? Measure the share of $W_v$ held by the top-1% degree nodes, and compare with a seeded `mind.stoplist`.
 9. **The deadline gap** (37 R2). After a deadline is added to the librarian's `answer()`, measure the empty-result rate at 200k with common-word queries. Target (37 §7): fallback < 1% of recalls.
+10. **nomic vs Qwen for `long`** (38 ruling 2). Once `long` is on, compare the two on the 4b recall probes, using the owner's own questions, before any `model` Decision.
+11. **The gate's false skips** (§4.3). For each gated task, measure the skip rate from `llm_calls` (`skipped: not novel`). In a sample of skipped inputs, also measure the share the owner or a later call shows were new. Target (**Proposal**): under 2% false skips, with the threshold raised until it holds.
 
 ### 13.2 Post-beta research directions (23: "graph and network theory for thought optimisation and pattern recognition and prediction and abstraction after beta") [later]
 
