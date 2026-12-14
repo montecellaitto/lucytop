@@ -146,7 +146,9 @@ class Console:
         if self.opening and 0 in self.sections and ("load", 0) not in self.pending and "last" not in self.pending \
                 and (0 in self.data or 0 in self.errors):
             self.opening = False
-            self.show(0 if self.rowkeys.get(0) else self.last if self.last is not None else self.order[0], remember=False)
+            held = self.data.get(0)
+            held = held.get("open") if isinstance(held, dict) else held   # Decisions: its open rows, never the recent closed ones
+            self.show(0 if held else self.last if self.last is not None else self.order[0], remember=False)
             changed = True
         if self.current is not None and not self.held and self.clock() >= self.due.get(self.current, 0.0):
             changed |= self.load(self.current)

@@ -19,7 +19,7 @@ from contextlib import closing
 import lucytop.core.config as lucy_config
 
 _run = subprocess.run
-TOPICS = ("action.*", "pause.*", "task.*", "episode.ended", "plan.handoff", "plan.result")
+TOPICS = ("action.*", "pause.*", "task.*", "episode.ended", "plan.handoff", "plan.result", "journal.lucy-claude")   # a voice's turn starts (busy)
 DECISIONS = "decisions"   # the status range a click on ⚖ reports (#{mouse_status_range})
 
 

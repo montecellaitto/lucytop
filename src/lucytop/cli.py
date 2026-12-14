@@ -687,6 +687,9 @@ def _window_size(window):
         return size.columns,size.lines
 
 
+BORDER_FORMAT=" #{?#{@lucy_column_title},#{@lucy_column_title},#{@lucy_title}} "   # ui/column.TITLE on a shown voice
+
+
 def restore_main():
     """Repair the Home window on reattach, and upgrade an older one in place: the Dashboard pane becomes the grid
     (respawned in place), the Rail, Connections and Logs panes close once the grid is up, and Lucy (C) and Lazy (B,
@@ -698,6 +701,7 @@ def restore_main():
     if not panes:
         return option("Home")
     first=next(iter(panes))
+    main_call("set-option","-g","pane-border-format",BORDER_FORMAT)   # an older layout's static title shows the column's too
     if main_call("display-message","-p","-t",first,"#{window_zoomed_flag}")=="1":
         main_call("resize-pane","-Z","-t",first)
     found={}
@@ -916,7 +920,7 @@ def build_main(width,height):
             "mouse":"on","status":"off","automatic-rename":"off",
             "pane-border-status":"top","pane-border-style":"fg=colour245",
             "pane-active-border-style":"fg=colour81,bold",
-            "pane-border-format":" #{?#{@lucy_column_title},#{@lucy_column_title},#{@lucy_title}} ",   # ui/column.TITLE on a shown voice
+            "pane-border-format":BORDER_FORMAT,
             "remain-on-exit":"on",
         }.items():
             main_call("set-option","-g",name,value)
