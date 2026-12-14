@@ -320,6 +320,13 @@ class Session:
         self.mode="Ask"
         if not result.ok:
             self.log("Claude",(result.error or result.outcome)[:400])
+            try:   # what to do when Claude Code is missing or not signed in (beta B22, B31)
+                import lucytop.lucy.panes as lucy_panes
+                hint=lucy_panes.setup_hint("lazy")
+            except Exception:
+                hint=""
+            if hint:
+                self.log("Next",hint)
             return ""
         response=result.text.strip()
         pad=self.facts["scratchpad"]

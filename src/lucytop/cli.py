@@ -449,7 +449,7 @@ def bottom_bar(compact):
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the checkout (src/lucytop/cli.py)
 LAUNCHER = os.path.join(REPO,"lucytop.py")   # every pane and child runs LucyTop through the root launcher
-NO_CLAUDE = ["/bin/zsh","-c","echo 'Claude Code unavailable. Opening Zsh.'; exec /bin/zsh -l"]
+NO_CLAUDE = ["/bin/zsh","-c","echo 'Claude Code unavailable. Opening Zsh.'; exec /bin/zsh -l"]   # unused: a voice pane shows its card (beta B22)
 
 
 # Buttons dropped first from the narrowest status bar.
@@ -506,7 +506,7 @@ def lucy_title():
 
 def claude_command():
     """F4: Lucy Claude, Claude Code with the LucyTop tools, working in the LucyTop folder."""
-    return lucy_panes.claude_argv(lucy_panes.LUCY) or NO_CLAUDE,lucy_title()
+    return lucy_panes.launch_argv(lucy_panes.LUCY),lucy_title()   # missing Claude Code: the pane's card says so (B22)
 
 
 def home_command():
@@ -545,7 +545,7 @@ def control_command(kind):
     """Lucy Control's panes: the console (the old kinds settings, services, prompts and meta are its sections), the
     leaf pane and Luke (claude, the CC slot)."""
     if kind=="claude":
-        return lucy_panes.claude_argv(lucy_panes.CONTROL) or NO_CLAUDE
+        return lucy_panes.launch_argv(lucy_panes.CONTROL)
     if kind=="leaf":
         return leaf_start()
     if kind in ("console",*CONTROL_ALIASES):

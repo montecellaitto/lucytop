@@ -136,3 +136,8 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
   "⚠ from a plain Escape/Enter" was the open help page (Escape still inside the escape delay) whose old line
   "⚠ asks y/n first" read as a live confirmation. Home has no ⚠ of its own; a ⚠ only comes from a destructive verb and
   names what it does.
+- `claude.card.*` (repo-only, like all of `claude`): the card a voice pane (Lucy F4, Luke F9) shows instead of tmux's
+  "Pane is dead": `names`, each voice's one-line `intro` (also `lazy`), and what failed with what to do: `missing`
+  (claude not found), `signin` (no API key, `~/.claude.json` account or credentials file: checked without network),
+  `error` (`$last`: the failed run's last line on screen, masked, cut to `last_chars`) with `error_hint`, `exited`.
+  Enter retries. Lazy's failed answers add the `missing`/`signin` line under the name `names.lazy`.

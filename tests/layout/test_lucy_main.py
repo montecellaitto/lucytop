@@ -668,7 +668,7 @@ class ControlWindowTests(unittest.TestCase):
         with patch.object(app.lucy_config, "claude_cli", return_value="/x/claude"):
             self.assertEqual(app.control_command("claude")[-2:], ["--launch", "CC"])
         with patch.object(app.lucy_config, "claude_cli", return_value=None):
-            self.assertEqual(app.control_command("claude"), app.NO_CLAUDE)
+            self.assertEqual(app.control_command("claude")[-2:], ["--launch", "CC"])   # the card says Claude is missing (B22)
         for kind in ("settings", "services", "prompts", "meta", "console"):
             self.assertEqual(app.control_command(kind), app.console_command())
         with self.assertRaises(ValueError):

@@ -118,6 +118,27 @@ class SessionTests(unittest.TestCase):
         self.assertFalse((self.data/"claude_sessions.json").exists())
 
 
+@pytest.mark.parametrize("cause", ["missing", "signin", "error", "exited"])
+def test_voice_card_instead_of_dead_pane(cause, tmp_path, monkeypatch, capsys):
+    """Beta B22: a voice that is missing, not signed in, failed or closed shows its card (what failed, what to do) and
+    retries on Enter: the pane never dies into tmux's "Pane is dead"; the failed run's last line comes back masked."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    if cause == "error":
+        (tmp_path/".claude.json").write_text('{"oauthAccount": {"x": 1}}')
+    monkeypatch.setattr(lucy_config, "claude_cli", lambda: None if cause == "missing" else "/bin/true")
+    monkeypatch.setattr(lucy_panes, "_launch", lambda key, cli: 0 if cause == "exited" else 1)
+    monkeypatch.setattr(lucy_panes, "last_line", lambda skip=(): "boom token=" + "s"*30)
+    answers = iter([True, False])   # Enter once (retry), then no terminal
+    monkeypatch.setattr(lucy_panes, "_wait_enter", lambda: next(answers))
+    assert lucy_panes.launch("C") == {"missing": 127, "exited": 0}.get(cause, 1)
+    out = capsys.readouterr().out
+    want = lucy_panes.card("C", cause, "boom")
+    assert out.count(want[3].strip()[:20]) == 2 and "Pane is dead" not in out
+    assert ("boom" in out) == (cause == "error")
+
+
 class ArgsTests(unittest.TestCase):
     def test_lucy_claude_args_have_mcp_and_prompt(self):
         args = lucy_panes.claude_args_for("C")
