@@ -9,6 +9,7 @@ import time
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
 import lucytop.core.config as lucy_config
+import lucytop.ui.scroll as lucy_scroll
 import lucytop.core.keys as lucy_keys
 from lucytop.core.text import fit, pair_lines, wrap
 
@@ -786,7 +787,7 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
         if isinstance(key,tuple):
             _,button,x,y=key
             if button in (64,65):
-                selected+=3 if button==65 else -3
+                selected+=lucy_scroll.rows(key,3)
                 continue
             if button!=0 or not 2<=y<min(h-2,2+len(lines)-offset):
                 continue

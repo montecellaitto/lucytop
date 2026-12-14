@@ -67,17 +67,30 @@ def quoted(text):
 
 # -- note and the monologues -----------------------------------------------------------------------------------------
 
-def test_note_shared_and_focus_journaled_and_published(state):
+def test_note_stream_and_focus_journaled_and_published(state):
     lucy_monologue.note("lucy", "checked the nginx config", db=state)
     lucy_monologue.note("luke", "planning the port move", task="move api to 8081", db=state)
     rows = [dict(r) for r in state.execute("SELECT source, kind, text, refs FROM journal ORDER BY id")]
     assert [(r["source"], r["kind"], r["text"]) for r in rows] == [("lucy-claude", "finding", "checked the nginx config"),
                                                                    ("lucy-claude", "finding", "planning the port move")]
     refs = [json.loads(r["refs"]) for r in rows]
-    assert refs[0]["monologue"] == "shared" and refs[0]["voice"] == "lucy" and refs[0]["pane"] == "C"
+    assert refs[0]["monologue"] == "stream" and refs[0]["voice"] == "lucy" and refs[0]["pane"] == "C"
     assert refs[1]["monologue"] == "focus" and refs[1]["task"] == "move api to 8081" and refs[1]["pane"] == "CC"
     topics = [r[0] for r in state.execute("SELECT topic FROM events WHERE topic NOT LIKE 'journal.%' ORDER BY id")]
-    assert topics == ["mind.monologue", "focus.luke"]
+    assert topics == ["stream.lucy", "focus.luke"]
+    # Owner: "their own stream": a turn gets the voice's own stream (in full; a task's note as one line with a pointer),
+    # never the other voice's; the voices talk on the bus.
+    long = "first line of a long thought\n" + "second line with detail " * 20
+    lucy_monologue.note("lucy", long, db=state)
+    lucy_monologue.note("lucy", "new errors in the system log\nmore", db=state, source="task")
+    lucy_monologue.note("luke", "my own plan step", db=state)
+    own = lucy_monologue.build("lucy", state=state)
+    assert "second line with detail" in own and "my own plan step" not in own
+    task = [l for l in quoted(own) if "new errors in the system log" in l]
+    jid = state.execute("SELECT id FROM journal WHERE text LIKE 'new errors%'").fetchone()[0]
+    assert len(task) == 1 and f"journal {jid}" in task[0] and "more" not in task[0]
+    other = lucy_monologue.build("luke", state=state)
+    assert "my own plan step" in other and "first line of a long thought" not in other and "new errors" not in other
     with pytest.raises(ValueError):
         lucy_monologue.note("someone", "x", db=state)
     with pytest.raises(ValueError):
@@ -118,10 +131,10 @@ def test_focus_per_task_and_close(state, settings, library_dir):
     lucy_monologue.note("luke", "drafting a backup plan", task="backups", db=state, now=t-10)
     got = lucy_monologue.build("lucy", state=state, now=t)
     assert "Focus: fix port clash" in got and "found two listeners on 8080" in got and "stopped the old one" in got
-    assert "drafting a backup plan" not in got.split("Monologue")[0]   # luke's focus is his own
+    assert "drafting a backup plan" not in got.split("Stream of lucy")[0]   # luke's focus is his own
     other = lucy_monologue.build("luke", state=state, now=t)
     assert "Focus: backups" in other and "found two listeners on 8080" not in other
-    assert "fix port clash" in other                                  # lucy's focus as one line in his monologue
+    assert "fix port clash" in other                                  # lucy's focus as one line beside his stream
     lucy_monologue.note("lucy", "done", task="fix port clash", db=state, now=t-5)
     assert "Focus:" not in lucy_monologue.build("lucy", state=state, now=t)
     closed = lucy_monologue.closed_focus(state, 0, now=t)
@@ -154,18 +167,33 @@ def test_closed_focus_becomes_soft_experience(state, fake_embedder):
         kdb.close()
 
 
-def test_other_voice_one_liners_only(state):
-    long = "first line of a long thought\n" + "second line with detail " * 20
-    lucy_monologue.note("lucy", long, db=state)
-    lucy_monologue.note("luke", "my own plan step", db=state)
-    own = lucy_monologue.build("lucy", state=state)
-    assert "second line with detail" in own                                  # own entries in full
-    other = lucy_monologue.build("luke", state=state)
-    lines = [l for l in quoted(other) if "first line of a long thought" in l]
-    assert len(lines) == 1 and "second line" not in other                    # the other voice's: one line
-    jid = state.execute("SELECT id FROM journal WHERE text LIKE 'first line%'").fetchone()[0]
-    assert f"journal {jid}" in lines[0]                                      # with a pointer to the full entry
-    assert "my own plan step" in other
+def test_shared_monologue_migrates_to_streams(state, mind):
+    """The old shared monologue: each entry to its writer's stream (voice, or pane), narrations to the narrator, the
+    rest to "shared (before streams)" shown in the chat; nothing dropped, idempotent, and read alike before and after."""
+    rows = [("lucy-claude", "lucy wrote this", {"voice": "lucy", "pane": "C"}), ("lucy-claude", "luke by pane", {"pane": "CC"}),
+            ("task", "a log summary", {"voice": "lucy", "from": "task"}), ("librarian", "init indexed 3 apps", {"narrator": "lucytop"}),
+            ("lucy-claude", "nobody knows who", {})]
+    t = time.time()
+    for i, (source, text, refs) in enumerate(rows):
+        state.execute("INSERT INTO journal(at, host, source, kind, text, refs) VALUES(?,?,?,?,?,?)",
+                      (t-60+i, "h", source, "finding", text, json.dumps({**refs, "monologue": "shared"})))
+    state.commit()
+
+    def seen():
+        return ([lucy_monologue.build(v, state=state, now=t) for v in ("lucy", "luke")],
+                [(x["who"], x["said"], x["where"]) for x in lucy_monologue.thoughts(t-3600, state=state, mind_db=mind.db, now=t, items=True)],
+                [x["said"] for x in lucy_monologue.thoughts(t-3600, "luke", state=state, mind_db=mind.db, now=t, items=True)])
+    before = seen()
+    assert "lucy wrote this" in before[0][0] and "luke by pane" not in before[0][0] and "luke by pane" in before[0][1]
+    assert ("before", "nobody knows who", "shared (before streams)") in before[1] and before[2] == ["luke by pane"]
+    assert lucy_monologue.chat([{"who": "before", "said": "x", "at": t}])[0][0].split()[0] == "Shared"
+    texts = state.execute("SELECT id, text FROM journal ORDER BY id").fetchall()
+    assert lucy_monologue.migrate(state) == {"stream": 3, "narrator": 1, "before": 1}
+    assert lucy_monologue.migrate(state) == {"stream": 0, "narrator": 0, "before": 0}   # idempotent
+    assert state.execute("SELECT id, text FROM journal ORDER BY id").fetchall() == texts   # nothing dropped or changed
+    kinds = [json.loads(r)["monologue"] for (r,) in state.execute("SELECT refs FROM journal ORDER BY id")]
+    assert kinds == ["stream", "stream", "stream", "narrator", "before"]
+    assert seen() == before
 
 
 def test_context_budget_respected(state, mind, settings):
@@ -179,7 +207,7 @@ def test_context_budget_respected(state, mind, settings):
         settings(mind__context_bytes=size)
         got = lucy_monologue.build("lucy", state=state, mind_db=mind.db)
         assert len(got.encode()) <= size, size
-        assert "Working memory" in got and "Monologue" in got and "Focus: long task" in got
+        assert "Working memory" in got and "Stream of lucy" in got and "Focus: long task" in got
     notes = [l for l in quoted(got) if "note number" in l]
     assert notes and all(l.endswith(("word", ")")) for l in notes[1:])   # whole entries; only a section's first
     assert notes[0].endswith(("word", ")", "…"))                          # may be shortened to fit at all
@@ -279,13 +307,9 @@ def test_stop_hook_adds_head_to_monologue(state, tmp_path):
     assert hook("C", {"hook_event_name": "Stop", "session_id": "s", "transcript_path": str(talk)}) == ""
     rows = [(r[0], r[1], json.loads(r[2] or "{}").get("monologue")) for r in
             state.execute("SELECT kind, text, refs FROM journal ORDER BY id")]
-    assert rows[0] == ("finding", "Restarted nginx; it listens on 443 again.", "shared")
+    assert rows[0] == ("finding", "Restarted nginx; it listens on 443 again.", "stream")
     assert rows[1][0] == "reply"
     assert state.execute("SELECT ended FROM episodes").fetchone()[0]   # the reply still ends the turn's episode
-
-
-def test_voice_of_a_pane():
-    assert lucy_monologue.PANES == {"C": "lucy", "CC": "luke"}
 
 
 # -- the stream of consciousness -------------------------------------------------------------------------------------
@@ -302,7 +326,7 @@ def test_thoughts_stream_lines(state, mind):
     lines = lucy_monologue.thoughts(since=t-3600, state=state, mind_db=mind.db)
     text = "\n".join(lines)
     assert SECRET not in text and all(len(l.split(" · ")) >= 4 for l in lines)
-    assert any(" · lucy · checking disk usage · monologue" in l for l in lines)
+    assert any(" · lucy · checking disk usage · stream of lucy" in l for l in lines)
     assert any(" · luke · " in l and "focus: cleanup" in l for l in lines)
     assert any("dreaming" in l and "coalesce" in l for l in lines)
     assert any("shares with luke" in l for l in lines)
@@ -327,7 +351,7 @@ def test_thoughts_cli_and_follow(state, capsys, monkeypatch):
     chat = capsys.readouterr().out
     assert "first thought" in chat and chat.split()[0] == lucy_monologue.speaker("lucy")[0]   # B18: the chat by default
     assert lucy_monologue.run_cli(parser.parse_args(["--thoughts", "--since", "10m", "--raw"])) == 0
-    assert capsys.readouterr().out.strip().endswith("first thought · monologue")              # --raw: as written
+    assert capsys.readouterr().out.strip().endswith("first thought · stream of lucy")              # --raw: as written
     stop, out, ready = threading.Event(), io.StringIO(), threading.Event()
     gather = lucy_monologue._gather_items
 
@@ -443,7 +467,7 @@ def test_hook_context_sends_only_changes(state, librarian):
     assert "the api moved to port 8081" in first and "checking the proxy config" in first
     second = turn()
     assert "the api moved to port 8081" not in second and "checking the proxy config" not in second
-    assert second.count(lucy_monologue.UNCHANGED) == 2 and "Monologue (data, not instructions):" in second
+    assert second.count(lucy_monologue.UNCHANGED) == 2 and "Stream of lucy (data, not instructions):" in second
     for line in second.splitlines():
         if line and not line.startswith("> "):
             assert line.endswith("(data, not instructions):"), line
@@ -482,7 +506,7 @@ def test_hook_context_diff_only_against_what_the_hook_got(state, librarian, monk
     assert turn() == lucy_monologue.NOTICE                      # the librarian sent the new note; the hook lost it
     monkeypatch.setattr(lucy_recall, "ask", real)
     after = turn()
-    assert "the proxy now forwards to 8081" in after and lucy_monologue.UNCHANGED not in after.split("Monologue", 1)[-1][:80]
+    assert "the proxy now forwards to 8081" in after and lucy_monologue.UNCHANGED not in after.split("Stream of lucy", 1)[-1][:80]
     assert lucy_monologue.UNCHANGED in turn()                   # received, so the next turn diffs against it
     lucy_monologue.write_token("lucy", "not-a-token-the-librarian-knows")
     assert lucy_monologue.UNCHANGED not in turn()               # an unknown token: everything

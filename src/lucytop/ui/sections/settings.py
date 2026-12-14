@@ -63,7 +63,7 @@ class Settings(sources.Base):
             def saved():
                 got = lucy_settings.set_value(e["key"], value)
                 note = f"saved {e['path']} = {control.show(got['value'])}"
-                return note+(f" · g restarts {control.restart_target(e)} to apply it" if e.get("apply") == "restart" else "")
+                return note+(f" · {control.run_key()} restarts {control.restart_target(e)} to apply it" if e.get("apply") == "restart" else "")
             return self.submit(saved)
         if verb == "run":   # g on a [restart] row: restart what reads it now, behind the ⚠ (beta B37)
             if e.get("apply") != "restart":

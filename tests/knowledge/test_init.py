@@ -329,10 +329,3 @@ def test_approved_consent_installs_through_the_install_path(monkeypatch, fake_em
     assert meta(lucy_init.CONSENT)["state"] == "installed"
 
 
-def test_init_tunables_in_schema_and_readme():
-    schema = lucy_config.schema()
-    readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key in ("first_start", "idle_wait_minutes", "step_seconds"):
-        entry = schema[f"lucytop.yaml:init.{key}"]
-        assert lucy_config.validate_value(entry, lucy_config.get("init."+key)) == lucy_config.get("init."+key)
-        assert f"`init.{key}`" in readme

@@ -195,14 +195,11 @@ def test_embedder_never_downloads():
         assert not banned.search(text), f"{path.name}: {banned.search(text).group()}"
 
 
-def test_knowledge_tunables_are_in_schema_and_readme():
+def test_model_pins_repo_only():
+    """The embedding model's pins (knowledge.models.*) are repo-only: DENIED, not in the schema, sha256 and commit pinned.
+    (The embedder's tunables are a row of test_config_sweep.py::test_tunables_in_schema_and_readme.)"""
     schema = lucy_config.schema()
     readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key in ("threads", "idle_unload_s", "max_tokens", "embed_batch", "max_file_kb", "tool_timeout", "tool_output_kb"):
-        entry = schema[f"lucytop.yaml:knowledge.{key}"]
-        value = lucy_config.get("knowledge."+key)
-        assert lucy_config.validate_value(entry, value) == value
-        assert f"`{key}`" in readme, key
     assert not [k for k in schema if k.startswith("lucytop.yaml:knowledge.models")]   # repo-only (preflight F15)
     assert "knowledge.models" in (lucy_config.ROOT/"config/schema.yaml").read_text(encoding="utf-8").split("\n\"", 1)[0]
     assert "`models`" in readme

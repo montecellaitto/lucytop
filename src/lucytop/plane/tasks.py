@@ -376,10 +376,10 @@ def _day(now):
 def _spent(db, name, d, now):
     """True when the task's (or all tasks') calls or input bytes today reached their budget."""
     day, budget = _day(now), d.get("budget") or {}
-    calls, inb = db.execute("SELECT COUNT(*), COALESCE(SUM(in_bytes),0) FROM llm_calls WHERE at>=? AND COALESCE(outcome,'')<>? "
-                            "AND task IN (SELECT id FROM tasks WHERE name=?)", (day, GATE_OUTCOME, name)).fetchone()
-    total = db.execute("SELECT COUNT(*) FROM llm_calls WHERE at>=? AND COALESCE(outcome,'')<>? AND task IN (SELECT id FROM tasks)",
-                       (day, GATE_OUTCOME)).fetchone()[0]
+    calls, inb = db.execute("SELECT COUNT(*), COALESCE(SUM(in_bytes),0) FROM llm_calls WHERE at>=? AND COALESCE(outcome,'') "
+                            "NOT IN (?, 'unavailable') AND task IN (SELECT id FROM tasks WHERE name=?)", (day, GATE_OUTCOME, name)).fetchone()
+    total = db.execute("SELECT COUNT(*) FROM llm_calls WHERE at>=? AND COALESCE(outcome,'') NOT IN (?, 'unavailable') AND task IN "
+                       "(SELECT id FROM tasks)", (day, GATE_OUTCOME)).fetchone()[0]   # an unavailable call (B48) spends nothing
     return calls >= budget.get("calls_per_day", 0) or inb >= budget.get("in_bytes_per_day", 0) or \
         total >= int(lucy_config.get("tasks.daily_calls"))
 
@@ -513,6 +513,18 @@ def gate_counts(db, since) -> dict:
     return out
 
 
+def _signed_in(provider):
+    """B58: whether the voices' provider looks signed in (lucy/panes.py signed_in: its local account record, no
+    network); None for any other provider (unknown)."""
+    if provider != str(lucy_config.get("llm.offline.provider")):
+        return None
+    import lucytop.lucy.panes as lucy_panes
+    try:
+        return bool(lucy_panes.signed_in())
+    except Exception:
+        return None
+
+
 class Runner:
     """Runs task calls one at a time (tasks.concurrency): demand runs first, nothing while paused, budgets kept."""
 
@@ -632,7 +644,17 @@ class Runner:
             self._decided(db, r, paused)
         self._models(db, lucy_pause.blocks(db, "action"))
         if not paused:
+            self._settle(db)
             self._start_next(db, defs, now)
+
+    def _settle(self, db):
+        """B48: an outage another caller's ok call ended (Lazy, a probe): cleared and said once."""
+        import lucytop.llm.offline as lucy_offline
+        if not lucy_offline.entries(db):
+            return
+        with db:
+            for provider, _ in lucy_offline.settle(db):
+                self._back(db, provider)
 
     def _models(self, db, paused):
         """Approved standalone model actions (models/actions.py: pull, remove, stop, a load over the threshold): each is
@@ -672,6 +694,8 @@ class Runner:
             if "chain" in d:
                 self._chain(db, r, d, now)
                 continue
+            if json.loads(row["input"] or "{}").get("trigger") != "demand" and self._waits(db, d, now):
+                continue   # held: stays queued (one open run per task), tried again once the wait is over
             if _spent(db, r["name"], d, now):
                 if db.execute("SELECT 1 FROM tasks WHERE name=? AND state='skipped' AND error='budget' AND created>=?",
                               (r["name"], _day(now))).fetchone():
@@ -793,6 +817,10 @@ class Runner:
     def _finished(self, db, r, d, got, began):
         if d is None:
             return self._end(db, r, "failed", "task no longer defined")
+        if got.outcome == "unavailable":
+            return self._held(db, r, got)
+        if got.outcome == "ok":
+            self._online(db, got.provider)
         if got.outcome != "ok":
             return self._end(db, r, "cancelled" if got.outcome == "cancelled" else "failed",
                              f"{got.outcome}: {got.error}"[:400])
@@ -836,6 +864,46 @@ class Runner:
         with db:
             self._set(db, r["id"], input=body)
         self._end(db, r, "done", None, parsed)
+
+    def _held(self, db, r, got):
+        """B48: the provider cannot answer (no CLI, not signed in). The run goes back to queued and waits out the
+        provider's backoff (llm/offline.py; its next try is the probe), so nothing fails per attempt and no trigger
+        queues another; one explained line per wait on the bus, and in the journal once per outage."""
+        import lucytop.llm.offline as lucy_offline
+        now = self.clock()
+        with db:
+            entry = lucy_offline.mark(db, got.provider, got.error, now, signed=_signed_in(got.provider))
+            if not self._set(db, r["id"], state="queued"):   # calls kept: a retry is no new start (journal, gate)
+                return
+            at = time.strftime("%H:%M", time.localtime(entry["until"]))
+            line = lucy_offline.words("held", doing=lucy_offline.doing(r["name"]), at=at)
+            _event(db, "llm.offline", r["id"], r["name"], provider=got.provider, reason=entry["reason"], until=entry["until"],
+                   streak=entry["streak"], line=line)
+            if entry["streak"] == 1:
+                lucy_journal.record_now(db, "task", "error", f"{line} ({entry['reason']})", key=r["id"])
+
+    def _online(self, db, provider):
+        """B48: provider answered (any caller's ok call): its outage ends, said once."""
+        import lucytop.llm.offline as lucy_offline
+        with db:
+            if lucy_offline.clear(db, provider) is not None:
+                self._back(db, provider)
+
+    def _back(self, db, provider):
+        import lucytop.llm.offline as lucy_offline
+        line = lucy_offline.words("back", provider=provider)
+        lucy_store.publish(db, "llm.online", "task", {"provider": provider, "line": line}, commit=False)
+        lucy_journal.record_now(db, "task", "finding", line)
+
+    def _waits(self, db, d, now):
+        """B48: True while the run's provider (its profile's primary) is held after an unavailable answer."""
+        import lucytop.llm.offline as lucy_offline
+        import lucytop.llm.gateway as lucy_llm
+        try:
+            provider = lucy_llm.route(d["profile"])[0][0]
+        except (KeyError, ValueError, TypeError):
+            return False
+        return lucy_offline.held(db, provider, now, signed_in=lambda: _signed_in(provider))
 
     def _draft(self, db, r, d, body):
         import lucytop.lucy.drafts as lucy_drafts

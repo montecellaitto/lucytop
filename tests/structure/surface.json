@@ -2477,9 +2477,13 @@
  "lucy_busy.py": [
   "ASCII",
   "Busy",
+  "DRILL_ENV",
   "FRAMES",
+  "drill",
+  "drilling",
   "frame",
-  "mark"
+  "mark",
+  "running"
  ],
  "lucy_plain.py": [
   "log",
@@ -2590,5 +2594,94 @@
   "status",
   "subject",
   "timeout"
+ ],
+ "lucy_freeze.py": [
+  "PHASES",
+  "TOPIC",
+  "check",
+  "keys",
+  "limit_ms",
+  "record",
+  "watch"
+ ],
+ "lucy_tokens.py": [
+  "COUNTED",
+  "VOICES",
+  "add_flags",
+  "format_rows",
+  "measure",
+  "run_cli",
+  "wanted"
+ ],
+ "lucy_audit.py": [
+  "CHANGE_KINDS",
+  "CHECKPOINT",
+  "CHECKS",
+  "Check",
+  "DECIDED",
+  "DOORS",
+  "EXCEPTIONS",
+  "FAIL",
+  "NOT_BUILT",
+  "PASS",
+  "RAN",
+  "Result",
+  "SELF",
+  "SKIP",
+  "STACKS",
+  "add_flags",
+  "check_changes",
+  "check_freezes",
+  "format_results",
+  "read_only",
+  "run",
+  "run_cli",
+  "wanted"
+ ],
+ "lucy_digest.py": [
+  "Digest",
+  "MODEL_TASK",
+  "changes_between",
+  "compose",
+  "setting"
+ ],
+ "lucy_scroll.py": [
+  "TRACKER",
+  "Tracker",
+  "accelerate",
+  "curve",
+  "lines",
+  "page",
+  "rows",
+  "times"
+ ],
+ "lucy_popout.py": [
+  "VIEW_PANES",
+  "environment",
+  "open_argv",
+  "open_pane",
+  "open_view",
+  "pane_key",
+  "popout",
+  "returned",
+  "script",
+  "terminal",
+  "view_argv"
+ ],
+ "lucy_llm_offline.py": [
+  "DECISIVE",
+  "FLOOR_MAX",
+  "FLOOR_SECONDS",
+  "META",
+  "clear",
+  "delay",
+  "doing",
+  "down",
+  "entries",
+  "held",
+  "mark",
+  "settle",
+  "state",
+  "words"
  ]
 }

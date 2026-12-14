@@ -260,3 +260,16 @@ def test_approval_is_not_the_last_gate(db):
     assert (a.state, a.note) == ("stale", lucy_drafts.CHANGED) and "action.started" not in topics(db)
     with pytest.raises(ValueError, match="Changed since this draft"):
         lucy_drafts.apply(d.id)
+
+
+@pytest.mark.parametrize("source,by,speaker", [("librarian", None, "Librarian"), ("task:memory_coalesce", None, "Tasks"),
+                                               ("mind:hypotest", None, "Librarian"), ("lucy", None, "Lucy"),
+                                               ("luke", None, "Luke"), ("librarian", "control", "You")])
+def test_bus_attributes_an_action_to_who_acted(db, source, by, speaker):
+    """B54: the Bus chat said "You · Decision #1 proposed" for the librarian's proposal; You is only an owner door."""
+    import lucytop.knowledge.monologue as lucy_monologue
+    i = actions.propose(db, "memory", "remember x", "safe", source, {"text": "x"})
+    if by:
+        actions.reject(db, i, by)
+    e = db.execute("SELECT source FROM events WHERE topic LIKE 'action.%' ORDER BY id DESC LIMIT 1").fetchone()
+    assert lucy_monologue.speaker(e[0])[0] == speaker

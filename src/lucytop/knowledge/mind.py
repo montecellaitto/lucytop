@@ -136,7 +136,8 @@ FORMATS = ("mermaid", "cypher", "graphml", "json")   # --mind export
 # GraphML's XML namespace name: an identifier the format requires, never fetched (spelled in two parts so the knowledge
 # package's no-download guard, tests/knowledge/test_embed.py, keeps meaning "no URL is ever used here")
 GRAPHML_NS = "".join(("http", "://graphml.graphdrawing.org/xmlns"))
-MONOLOGUE = "mind.monologue"   # the shared monologue's bus topic (knowledge/monologue.py); a voice's focus: focus.<voice>
+MONOLOGUE = "mind.monologue"   # the old shared monologue's bus topic (before streams; still counted); a voice's focus: focus.<voice>
+STREAM = "stream"              # a voice's own stream (knowledge/monologue.py note): bus topic stream.<voice>
 VIEWS = "views"            # <data_dir>/views: mind.md (the graph) and thoughts.md (the stream), rewritten on events
 ROLES = ("of", "for_", "in_", "not_")   # an edge's own statement roles (design 32 §4), beside status and source
 TEST = "test"              # a hypothesis's proposed test (plan 35 T8): kept in its statement, never run here (knowledge/hypotest.py)
@@ -1565,10 +1566,12 @@ def open_read(wait=.5):
 
 
 def monologue_today(state, now=None):
-    """Shared monologue entries since local midnight (events of topic MONOLOGUE in the state store)."""
+    """Stream entries since local midnight (events stream.<voice>, and the old shared MONOLOGUE, in the state store)."""
     t = time.localtime(time.time() if now is None else now)
     day = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
-    return state.execute("SELECT COUNT(*) FROM events WHERE topic=? AND at>=?", (MONOLOGUE, day)).fetchone()[0]
+    marks = ",".join("?"*len(VOICES))
+    return state.execute(f"SELECT COUNT(*) FROM events WHERE topic IN (?,{marks}) AND at>=?",
+                         (MONOLOGUE, *(f"{STREAM}.{v}" for v in VOICES), day)).fetchone()[0]
 
 
 def overview(now=None, db=None):

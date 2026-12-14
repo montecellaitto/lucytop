@@ -738,6 +738,9 @@ def dashboard_click(key: str, target: str, button: str = "left", occurrence: int
             if not found:
                 return f"Error: {target!r} is not on the {key} pane now; read_pane({key!r}) to see it"
             x, y = found
+        if _pops_out(lines, x, y):
+            return ("Error: ⧉ opens a new terminal window on the owner's desktop (pop-out, B9): the owner's mouse only, "
+                    "never a voice's click")
         if key == "console" and _footer(pane, y):
             return ("Error: the console's footer hints run keys (some edit, set or open a window): a voice presses keys "
                     "with dashboard_key, never by clicking them")
@@ -748,6 +751,15 @@ def dashboard_click(key: str, target: str, button: str = "left", occurrence: int
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return f"Error: {exc}"
     return f"OK: {button} click at {x},{y} on {key}"
+
+
+POP_GLYPH, POP_REACH = "⧉", 14   # B9: a click on or just after a ⧉ chip (its label) opens a window: refused
+
+
+def _pops_out(lines, x, y):
+    """True when the click at x,y lands on a pop-out chip: a ⧉ at most 2 cells right of x or POP_REACH cells left."""
+    line = lines[y] if 0 <= y < len(lines) else ""
+    return POP_GLYPH in line[max(0, x-POP_REACH):x+3]
 
 
 def _footer(pane, y):
@@ -763,9 +775,17 @@ def _footer(pane, y):
 OWNER_ONLY = "self-modification"   # a ⚠ question naming it is never answered by a voice (plan 35 T12)
 
 
-def dashboard_confirm(key: str):
+def _same(a, b):
+    """The ⚠ text a voice expects vs the one marked: whitespace and case folded, a leading ⚠/y/n marker ignored."""
+    norm = lambda t: " ".join(re.sub(r"\[[^\]]*\]", "", re.sub(r"^\s*(⚠\s*)?(y/n\?\s*)?", "", str(t or ""))).split()).casefold()
+    return bool(norm(a)) and norm(a) == norm(b)
+
+
+def dashboard_confirm(key: str, expect: str):
     """Answer yes to the y/n confirmation on a dashboard viewer (stop or kill a process, Wi-Fi, VPN or
-    Tailscale on/off, quit). Always asks the commander first. Returns what was confirmed."""
+    Tailscale on/off, quit). expect is the exact ⚠ question shown (read_pane), so the commander's prompt shows
+    what is confirmed; it must match the marked question (@lucy_confirm), else nothing is confirmed (fail closed).
+    Always asks the commander first. Returns what was confirmed."""
     try:
         pane = _viewer(key)
         try:   # the marked question first, and whether an owner-only row is selected: unreadable fails closed
@@ -782,6 +802,8 @@ def dashboard_confirm(key: str):
             # earlier ⚠ row on screen never hides the marked question)
             return _confirmed(key, question, "Error: this question (self-modification, or a decision only the commander "
                                              "approves) is the commander's to answer at the console")
+        if not _same(expect, question):   # hotfix: the owner's prompt names what is confirmed (the marked one, else on screen)
+            return _confirmed(key, question, f"Error: expect must be the exact question shown ({question}); nothing confirmed")
         tmux("send-keys", "-t", pane, "-l", "y")
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return _confirmed(key, None, f"Error: {exc}")
@@ -988,7 +1010,7 @@ def propose(kind: str, target: str, text: str, why: str):
     Checked now as an apply would be (schema, locked keys, placeholders, YAML). Returns the draft id or the reason."""
     import lucytop.lucy.drafts as lucy_drafts
     try:
-        draft = lucy_drafts.create(kind, target, text, why)
+        draft = lucy_drafts.create(kind, target, text, why, source=_voice() or "lucy")   # B54: the voice that drafted it
     except ValueError as exc:
         return f"Error: {exc}"
     except Exception as exc:
@@ -1669,11 +1691,12 @@ def _monologue():
 
 
 def note(text: str, task: str = "", statements: str = "") -> str:
-    """Write one line to your monologue: with task, to that task's focus (note "done" with the task closes it); without,
-    to the monologue you and the other voice share. statements: optional compact lines, kept as your hypotheses."""
+    """Write one line to your own stream: with task, to that task's focus (note "done" with the task closes it); without,
+    to your stream (only you read it; talk to the other voice on the bus). statements: optional compact lines, kept as
+    your hypotheses."""
     m = _monologue()
     if m is None or not hasattr(m, "note"):
-        return "Error: the monologue is not available"
+        return "Error: the stream is not available"
     body = text.strip() if isinstance(text, str) else ""
     if not body:
         return "Error: text is required"
@@ -1683,7 +1706,7 @@ def note(text: str, task: str = "", statements: str = "") -> str:
 
     def work():
         m.note(voice, body, task=name or None, statements=lines)
-        return f"OK: noted in {'focus '+name if name else 'the monologue'}"
+        return f"OK: noted in {'focus '+name if name else 'your stream'}"
     return _store_bounded(work, "noting")
 
 

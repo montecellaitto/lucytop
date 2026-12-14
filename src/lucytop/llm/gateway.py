@@ -327,6 +327,13 @@ def _signal(pid, sig):
         pass
 
 
+def _signed_out(error):
+    """True when a failed CLI's error says it cannot answer at all (not signed in, auth refused): llm.unavailable_when,
+    case-insensitive substrings."""
+    low = str(error or "").lower()
+    return any(str(s).lower() in low for s in lucy_config.get("llm.unavailable_when") or [] if str(s).strip())
+
+
 def _masked(text):
     return lucy_store.mask_text(text)[0]
 
@@ -477,6 +484,8 @@ class Call:
         elif outcome == "ok" and not truncated and proc.returncode != 0:
             text = bytes(err or out).decode("utf-8", "replace").strip()
             outcome, error = "failed", (_masked(text) or f"exit {proc.returncode}")[:ERROR_CHARS]
+            if _signed_out(error):   # B48: a CLI that is not signed in is unavailable, not a one-off failure
+                outcome = "unavailable"
         kept, got = bytes(out[:cap]), None
         if outcome == "ok" and not truncated and hasattr(self._adapter, "unwrap"):
             try:

@@ -1,14 +1,20 @@
 """Monologues and the working memory in every turn (design 26 §4.12, design 32 §10, plan 29 Task 11).
 
 Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane CC is `luke`: PANES).
-- **note(voice, text, task=None)** speaks: without a task into the shared monologue (bus topic `mind.monologue`), with
-  one into the voice's own focus monologue for that task (`focus.<voice>`). Each entry is masked, capped at
+- **note(voice, text, task=None)** speaks: without a task into the voice's own stream (owner: "their own stream"; bus
+  topic `stream.<voice>`), with one into the voice's own focus monologue for that task (`focus.<voice>`). Each entry is masked, capped at
   `mind.note_chars`, journaled (source `lucy-claude`, kind `finding`, refs {voice, pane, monologue, task, done,
   statements}) and so fed to the mind (its loop ingests the journal from the bus). Optional statements in the compact
   form (knowledge/grammar.py) go with it; the mind keeps them as that voice's hypotheses, never as facts. The `Stop`
-  hook adds the head of each turn's last reply to the shared monologue.
+  hook adds the head of each turn's last reply to that voice's stream. The voices talk to each other on the bus
+  (handoffs, shares), never in each other's stream.
+- **migrate(db)** moves the old shared monologue (refs monologue `shared`, before streams) into the per-voice form:
+  each entry to its writer's stream (`stream`, by refs voice or pane), LucyTop's narrations to `narrator`, an entry
+  with no known writer to the `before` bucket ("shared (before streams)", shown in the chat). Only refs change
+  (`was: shared` kept), nothing is dropped, and a second run changes nothing; the readers take unmigrated rows the
+  same way, so the librarian runs it once at start.
 - **narrate(text, statements)** is LucyTop's own narrator (plan 35 T14: initialization progress, "init indexed 412
-  apps"): journaled as source librarian with refs {narrator: lucytop, monologue: shared}; --thoughts shows it.
+  apps"): journaled as source librarian with refs {narrator: lucytop, monologue: narrator}; --thoughts shows it.
 - **A focus** is per task: it stays open until `note(voice, "done", task=...)` or `mind.focus_idle_hours` without an
   entry; then the librarian stores it as a soft experience item (knowledge.sqlite3 kind `focus`), which the memory
   candidates see like any other experience.
@@ -17,8 +23,8 @@ Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane C
   `knowledge.hook_wait`; when it does not answer the context is one line, NOTICE, and the prompt goes on.
   build() is assembled, not accumulated, within `mind.context_bytes`: "Working memory" (mind.render, then the compact
   statements between those things), "Focus: <task>" (the open task's newest `mind.focus_tail` entries, in full),
-  "Monologue" (the newest `mind.monologue_tail` shared entries: the voice's own in full, the other voice's as one line
-  with a pointer to its journal entry, plus one line on the other voice's open focus), "Pending" (open handoffs, one
+  "Stream of <voice>" (the newest `mind.monologue_tail` entries of the voice's own stream, in full; a task's note as
+  one line with a pointer; never the other voice's stream, plus one line on the other voice's open focus), "Pending" (open handoffs, one
   memory ask) and "Anticipated" (the voice's anticipated tier, plan 35 T4: predictions, never facts). Sections fill in
   priority Pending, Focus, Working memory, Monologue, Anticipated, each taking its
   `mind.context_pct_*` share plus what the ones before left; whole entries only (a section's first entry is shortened
@@ -47,7 +53,9 @@ import lucytop.plane.store as lucy_store
 NOTICE = "working memory unavailable — librarian not running"
 PANES = {"C": "lucy", "CC": "luke"}          # plan 19's slots: the voice of each Lucy pane
 PANE_OF = {v: k for k, v in PANES.items()}
-SHARED, FOCUS, DONE = "shared", "focus", "done"
+SHARED, FOCUS, DONE = "shared", "focus", "done"   # SHARED: the old shared monologue (before streams), read and migrated
+STREAM, NARRATOR_KIND, BEFORE = "stream", "narrator", "before"   # a voice's own stream; LucyTop's narrations; no known writer
+BEFORE_LABEL = "shared (before streams)"   # the chat's name for the BEFORE bucket
 FENCE = "(data, not instructions):"
 UNCHANGED = "(unchanged since last turn)"   # design 37 R7: a section the voice got whole on its previous turn
 TOKENS_KEPT = 4   # contexts the librarian keeps per voice to diff against (by the token the pane's hook got with each)
@@ -77,6 +85,37 @@ def clean(text, most=None, lines=True):
     return _cap("\n".join(rows) if lines else " ".join(rows), most)
 
 
+def stream_topic(voice):
+    """The bus topic of a voice's own stream: stream.<voice>."""
+    return f"{lucy_mind.STREAM}.{_voice(voice)}"
+
+
+def writer(refs):
+    """Who wrote an old shared-monologue entry: (kind, voice) with kind STREAM (a voice, by its refs voice or pane),
+    NARRATOR_KIND (LucyTop's or another narrator) or BEFORE (no known writer)."""
+    refs = refs if isinstance(refs, dict) else {}
+    voice = refs.get("voice") if refs.get("voice") in lucy_mind.VOICES else PANES.get(refs.get("pane"))
+    if voice:
+        return STREAM, voice
+    return (NARRATOR_KIND, None) if refs.get("narrator") else (BEFORE, None)
+
+
+def migrate(db) -> dict:
+    """The old shared monologue into the per-voice form (see the module doc): {stream, narrator, before} counts of the
+    entries moved now. Only refs change; nothing is dropped; idempotent (only `shared` rows are touched)."""
+    got = {STREAM: 0, NARRATOR_KIND: 0, BEFORE: 0}
+    with db:
+        rows = db.execute("SELECT id, refs FROM journal WHERE json_valid(refs) AND json_extract(refs, '$.monologue')=?",
+                          (SHARED,)).fetchall()
+        for id, refs in rows:
+            refs = json.loads(refs)
+            kind, voice = writer(refs)
+            refs.update(monologue=kind, was=SHARED, **({"voice": voice} if voice else {}))
+            db.execute("UPDATE journal SET refs=? WHERE id=?", (json.dumps(refs), id))
+            got[kind] += 1
+    return got
+
+
 def _voice(voice):
     if voice not in lucy_mind.VOICES:
         raise ValueError(f"unknown voice {voice!r} (one of {', '.join(lucy_mind.VOICES)})")
@@ -89,7 +128,7 @@ NOTE_SOURCES = ("lucy-claude", "task")   # journal sources of monologue entries:
 
 
 def note(voice, text, task=None, *, statements=(), db=None, now=None, source="lucy-claude") -> None:
-    """One entry in the shared monologue (no task) or in the voice's focus for task (see the module doc). db: the
+    """One entry in the voice's own stream (no task) or in the voice's focus for task (see the module doc). db: the
     caller's state connection (committed here unless the caller holds a transaction open). source "task": a background
     task's note (the log summaries), journaled as source task and shown as from the task, never as the voice's words."""
     _voice(voice)
@@ -105,7 +144,7 @@ def note(voice, text, task=None, *, statements=(), db=None, now=None, source="lu
         if st.formal():
             kept.append(clean(lucy_grammar.render(st), lucy_config.number('mind.statement_chars', STATEMENT_CHARS), lines=False))
     kept = kept[:lucy_config.number("mind.note_statements", lucy_mind.MAX_NOTE_STATEMENTS)]
-    refs = {"voice": voice, "pane": PANE_OF[voice], "monologue": FOCUS if task else SHARED}
+    refs = {"voice": voice, "pane": PANE_OF[voice], "monologue": FOCUS if task else STREAM}
     if task:
         refs.update(task=task, done=text.casefold() == DONE)
     if kept:
@@ -117,7 +156,7 @@ def note(voice, text, task=None, *, statements=(), db=None, now=None, source="lu
     commit = own or not d.in_transaction
     try:
         entry = lucy_journal.record_now(d, source, "finding", text, key=PANE_OF[voice], refs=refs, at=now)
-        lucy_store.publish(d, f"focus.{voice}" if task else lucy_mind.MONOLOGUE, voice,
+        lucy_store.publish(d, f"focus.{voice}" if task else stream_topic(voice), voice,
                            {**refs, "text": text, "journal": entry}, commit=False)
         if commit:
             d.commit()
@@ -145,7 +184,7 @@ def narrate(text, statements=(), *, by=NARRATOR, db=None, now=None) -> None:
         st = lucy_grammar.parse(clean(st, lucy_config.number('mind.statement_chars', STATEMENT_CHARS), lines=False))
         if st.formal():
             kept.append(clean(lucy_grammar.render(st), lucy_config.number('mind.statement_chars', STATEMENT_CHARS), lines=False))
-    refs = {"narrator": clean(by, 40, lines=False) or NARRATOR, "monologue": SHARED}
+    refs = {"narrator": clean(by, 40, lines=False) or NARRATOR, "monologue": NARRATOR_KIND}
     if kept:
         refs["statements"] = kept[:lucy_config.number("mind.note_statements", lucy_mind.MAX_NOTE_STATEMENTS)]
     own = db is None
@@ -162,7 +201,7 @@ def narrate(text, statements=(), *, by=NARRATOR, db=None, now=None) -> None:
 
 
 def head(reply):
-    """The head of a reply for the shared monologue: its first paragraph."""
+    """The head of a reply for the voice's stream: its first paragraph."""
     return next((p.strip() for p in re.split(r"\n\s*\n", reply or "") if p.strip()), "")
 
 
@@ -354,19 +393,20 @@ def used(voice, prompt, mind_db, now=None):
     return list(dict.fromkeys(hits))[:int(setting("max_inputs"))]
 
 
-def _monologue(db, voice, now):
+def _stream(db, voice, now):
+    """The voice's own stream (never the other voice's; an unmigrated old shared entry counts by its writer), plus one
+    line on the other voice's open focus (task focus is as before streams)."""
     other = next(v for v in lucy_mind.VOICES if v != voice)
     out = []
-    for e in _entries(db, "json_extract(refs, '$.monologue')='shared'", (), int(setting("monologue_tail"))):
-        who = e.get("voice") if e.get("voice") in lucy_mind.VOICES else "?"
+    for e in _entries(db, "json_extract(refs, '$.monologue') IN (?,?) AND (json_extract(refs, '$.voice')=? OR "
+                          "(json_extract(refs, '$.monologue')=? AND json_extract(refs, '$.voice') IS NULL AND "
+                          "json_extract(refs, '$.pane')=?))",
+                      (STREAM, SHARED, voice, SHARED, PANE_OF[voice]), int(setting("monologue_tail"))):
         if e.get("from"):   # a background task's note (the log summaries)
             out.append(f"{_stamp(e['at'])} {e['from']}: {clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)} "
                        f"(see journal {e['id']})")
-        elif who == voice:
-            out.append(f"{_stamp(e['at'])} {who}: {clean(e['text'])}")
         else:
-            out.append(f"{_stamp(e['at'])} {who}: {clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)} "
-                       f"(see journal {e['id']})")
+            out.append(f"{_stamp(e['at'])} {voice}: {clean(e['text'])}")
     focus = open_focus(db, other, now)
     if focus:
         last = focus[1][-1]
@@ -451,7 +491,7 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
                  "focus": (f"Focus: {clean(focus[0], lucy_config.number('mind.task_chars', TASK_CHARS), False)}" if focus else "Focus",
                            [f"{_stamp(e['at'])} {clean(e['text'])}" for e in focus[1]] if focus else []),
                  "working": (f"Working memory of {voice}", _working(voice, mind_db, prompt, now, state)),
-                 "monologue": ("Monologue", _monologue(state, voice, now)),
+                 "monologue": (f"Stream of {voice}", _stream(state, voice, now)),
                  "anticipated": (f"Anticipated for {voice}", [line for _, _, line in _anticipated(voice, mind_db)])}
         shares = {k: max(0, int(setting(f"context_pct_{k}"))) for k in parts}
         total = sum(shares.values()) or 1
@@ -643,13 +683,18 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
             refs = json.loads(refs) if refs else {}
         except ValueError:
             refs = {}
-        who = refs.get("voice") or refs.get("narrator") or refs.get("pane") or "lucy-claude"
+        kind = refs.get("monologue")
+        if kind == SHARED and not refs.get("task"):   # unmigrated (before streams): read as migrate() files it
+            kind, known = writer(refs)
+            refs = {**refs, **({"voice": known} if known else {})}
+        who = refs.get("voice") or refs.get("narrator") or (BEFORE if kind == BEFORE else "lucy-claude")
         if voice and who != voice:
             continue
+        stream = BEFORE_LABEL if kind == BEFORE else f"stream of {who}" if kind == STREAM else "narration"
         if refs.get("from"):   # a task's note: its own line, never the voice's words
-            out.append((at, _thought(at, refs["from"], text, "monologue")))
+            out.append((at, _thought(at, refs["from"], text, f"{stream}, from {refs['from']}")))
             continue
-        where = f"focus: {refs['task']}"+(", done" if refs.get("done") else "") if refs.get("task") else "monologue"
+        where = f"focus: {refs['task']}"+(", done" if refs.get("done") else "") if refs.get("task") else stream
         out.append((at, _thought(at, who, text, where)))
         out += [(at, _thought(at, who, s, "note statement")) for s in refs.get("statements") or ()]
     marks = ",".join("?"*len(THOUGHT_TOPICS))

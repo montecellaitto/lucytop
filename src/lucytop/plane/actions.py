@@ -20,6 +20,26 @@ OPEN = ("proposed", "approved", "running")
 STATES = OPEN+("rejected", "expired", "stale", "done", "failed", "unknown")
 DOORS = ("control", "lucy-prompt", "lazy", "cli")
 JOURNAL_SOURCE = {"control": "control", "lucy-prompt": "lucy-claude", "lazy": "lazy", "cli": "user"}
+OWNER_SOURCE = "owner"   # B54: the bus source of an owner door's act (the Bus chat's "You"); nothing else speaks as it
+# B54: who proposed (an action's source, its prefix before ":") -> who speaks on the bus and in the journal; an unknown
+# proposer speaks as itself (the chat's default speaker, never "You")
+SPEAKS_AS = {"lucy": ("lucy", "lucy-claude"), "lucy-claude": ("lucy", "lucy-claude"), "lucy-control": ("lucy", "lucy-claude"),
+             "luke": ("luke", "lucy-claude"), "librarian": ("librarian", "librarian"), "mind": ("librarian", "librarian"),
+             "dream": ("librarian", "librarian"), "dreaming": ("librarian", "librarian"), "task": ("task", "task"),
+             "chain": ("chain", "chain"), "collector": ("collector", "collector")}
+
+
+def speaker(a, by=None) -> tuple:
+    """(bus source, journal source) of an act on action a: an owner door's (by) is the owner's; anything else is the
+    proposer's own (B54: the librarian's proposal is the Librarian's, a task's the task's, never "You")."""
+    if by in DOORS:
+        return OWNER_SOURCE, JOURNAL_SOURCE[by]
+    head = str(getattr(a, "source", "") or "").strip().lower().partition(":")[0]
+    if head in SPEAKS_AS:
+        return SPEAKS_AS[head]
+    if head in JOURNAL_SOURCE or head in ("dashboard", "user", "owner"):   # filed by an owner door itself
+        return OWNER_SOURCE, JOURNAL_SOURCE.get(head, "control" if head in ("owner",) else head)
+    return head or "task", "task"
 
 
 class Action(NamedTuple):
@@ -83,11 +103,17 @@ def listing(db, states=OPEN, kinds=None, limit=200):
     return [_row(r) for r in db.execute(sql+" ORDER BY created DESC, id DESC LIMIT ?", (*args, int(limit)))]
 
 
-def _log(db, a, verb, source, payload=None):
-    """Inside the caller's transaction: the action.<verb> event and one journal approval entry."""
-    lucy_store.publish(db, f"action.{verb}", source, {"id": a.id, "kind": a.kind, "risk": a.risk, "state": a.state,
-                                                       "title": a.title, **(payload or {})}, commit=False)
+def _log(db, a, verb, source, payload=None, bus=None):
+    """Inside the caller's transaction: the action.<verb> event (from bus, else source) and one journal approval entry."""
+    lucy_store.publish(db, f"action.{verb}", bus or source, {"id": a.id, "kind": a.kind, "risk": a.risk, "state": a.state,
+                                                              "title": a.title, **(payload or {})}, commit=False)
     lucy_journal.record_now(db, source, "approval", f"{verb} {a.kind} #{a.id}: {a.title}", refs={"action": a.id})
+
+
+def _said(db, a, verb, by=None, payload=None):
+    """_log as whoever did it (speaker(): the owner door, else the proposer)."""
+    bus, source = speaker(a, by)
+    _log(db, a, verb, source, payload, bus=bus)
 
 
 def _check(kind, risk, by=None):
@@ -114,7 +140,7 @@ def propose(db, kind, title, risk, source, payload: dict, *, target_base: str | 
     with _write(db):
         i = _insert(db, kind, title, risk, source, payload, target_base, now,
                     now+float(ttl or lucy_config.get("actions.ttl_seconds")), "proposed")
-        _log(db, get(db, i), "proposed", "control")
+        _said(db, get(db, i), "proposed")
     return i
 
 
@@ -128,7 +154,7 @@ def _move(db, id, frm, to, verb, by=None, note=None, where="", args=(), strict=T
             return None
         raise _moved(db, id)
     a = get(db, id)
-    _log(db, a, verb, JOURNAL_SOURCE.get(by, "control"))
+    _said(db, a, verb, by)
     return a
 
 
@@ -396,6 +422,10 @@ def decide(db, id, verb, by) -> str:
     a = get(db, id)
     if a is None:
         raise ValueError("no such action")
+    if a.kind == "draft" and a.payload.get("kind") in LUCY_REFUSED_DRAFTS and by == "lucy-prompt":   # plan 42 T5, both verbs
+        raise ValueError(f"{verb} {a.payload.get('kind')} drafts in Lucy Control (F8)")
+    if a.kind in LUCY_REFUSED and by == "lucy-prompt":   # hotfix: a voice never decides these, approve or reject
+        raise ValueError(f"{verb} " + {"command": "commands", "memory": "memories", "model": "model actions", "service": "service actions"}[a.kind] + " in Lucy Control")
     if verb == "reject":
         reject(db, id, by)
         if a.kind == "draft":
@@ -411,10 +441,6 @@ def decide(db, id, verb, by) -> str:
             except (ValueError, TypeError):
                 pass
         return f"rejected #{id} {a.kind}: {a.title}"
-    if a.kind == "draft" and a.payload.get("kind") in LUCY_REFUSED_DRAFTS and by == "lucy-prompt":
-        raise ValueError(f"approve {a.payload.get('kind')} drafts in Lucy Control (F8)")
-    if a.kind in LUCY_REFUSED and by == "lucy-prompt":
-        raise ValueError("approve " + {"command": "commands", "memory": "memories", "model": "model actions", "service": "service actions"}[a.kind] + " in Lucy Control")
     if a.kind in AT_ONCE:
         if a.kind not in OWNER and _blocked(db):
             raise ValueError(WAITING)

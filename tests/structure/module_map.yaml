@@ -26,6 +26,9 @@ lucy_pause.py: src/lucytop/plane/pause.py       # new in plan 20 Task 2 (no flat
 lucy_tasks.py: src/lucytop/plane/tasks.py       # new in plan 20 Task 6 (no flat-layout file): the task runner (collector scope tasks) and its Supervisor
 lucy_views.py: src/lucytop/plane/views.py   # new in plan 36 Task 8: live views for the leaf pane, rewritten on bus events
 lucy_handoff.py: src/lucytop/plane/handoff.py   # new in plan 36 Task 6 (no flat-layout file): Luke's plans, plan.handoff and plan.result
+lucy_freeze.py: src/lucytop/plane/freeze.py     # new for the beta-exit soak (design 43a B-16; no flat-layout file): the freeze log (ui.freeze_ms)
+lucy_tokens.py: src/lucytop/plane/tokens.py     # new for the beta-exit soak (design 43 Phase 2; no flat-layout file): --tokens, tokens per day by source
+lucy_audit.py: src/lucytop/plane/audit.py       # new for the beta-exit soak (design 43 Phase 2; no flat-layout file): --audit, the daily read-only audit
 # LLM gateway
 lucy_llm.py: src/lucytop/llm/gateway.py                 # new in plan 19 Task 3 (no flat-layout file): profiles, routes, calls, usage
 lucy_llm_claude.py: src/lucytop/llm/adapters/claude.py  # new in plan 19 Task 3: the claude adapter (its argv is the sandbox flags)
@@ -51,6 +54,7 @@ lucy_librarian.py: src/lucytop/knowledge/librarian.py  # new in plan 29 Task 7: 
 lucy_recall.py: src/lucytop/knowledge/recall.py  # new in plan 29 Task 7: recall() (hybrid RRF search) and its keyword-only fallback
 lucy_mind.py: src/lucytop/knowledge/mind.py  # new in plan 29 Task 10: the state of mind (mind.sqlite3: perceptions, links, activation, working sets)
 lucy_monologue.py: src/lucytop/knowledge/monologue.py  # new in plan 29 Task 11: monologues, the working memory in every turn, the stream of consciousness
+lucy_digest.py: src/lucytop/knowledge/digest.py  # new in mind2: the librarian's readable collector lines for the Bus chat
 lucy_selfmod.py: src/lucytop/knowledge/selfmod.py  # new in plan 35 Task 9: guarded self-modification (SCOPE in code, versions, checkpoints, freeze; I21)
 lucy_trial.py: src/lucytop/knowledge/trial.py  # new in plan 35 Task 10: self-modification trials (measures, probes, decide, watch and rollback)
 lucy_stacks.py: src/lucytop/knowledge/stacks.py  # new in plan 42 Task 1: Stacks pages (front matter, confined paths, masking, owner-only kinds and fields, archive)
@@ -64,6 +68,7 @@ lucy_reflect.py: src/lucytop/knowledge/reflect.py  # new in plan 35 Task 7: brid
 lucy_llm_http.py: src/lucytop/llm/adapters/http.py      # new in plan 20 Task 3: the ollama and openai-compatible adapters
 lucy_llm_plugins.py: src/lucytop/llm/plugins.py         # new in plan 20 Task 4: the agent-CLI plugin contract and loader
 lucy_llm_canary.py: src/lucytop/llm/canary.py           # new in plan 20 Task 4: the no-tools canary for CLI plugins
+lucy_llm_offline.py: src/lucytop/llm/offline.py       # new in beta B48 (no flat-layout file): AI offline, the unavailable backoff and the banners
 lucy_llm_recipes.py: src/lucytop/llm/recipes.py         # new in plan 20 Task 7: context recipes, sources, preview
 lucy_tools.py: src/lucytop/llm/tools.py                 # new in plan 20 Task 5 (no flat-layout file): the tool catalog (a security list)
 lucy_grammar.py: src/lucytop/knowledge/grammar.py  # new in plan 29 Task 7b: statements (narrative and formal face), compact form, narrators
@@ -100,6 +105,8 @@ lucy_leafpane.py: src/lucytop/ui/leafpane.py  # new in plan 36 Task 8: Lucy Cont
 lucy_mindwindow.py: src/lucytop/ui/mindwindow.py  # new in Track K: the Mind window (live mind, thoughts and bus feeds)
 lucy_column.py: src/lucytop/ui/column.py      # new in plan 36 Task 7: the AI column (Lucy/Luke swapped by F4/F9)
 lucy_busy.py: src/lucytop/ui/busy.py          # new in beta B6: the shared busy mark (spinner, what a view waits on, elapsed)
+lucy_scroll.py: src/lucytop/ui/scroll.py      # new in beta B8: fast navigation (wheel acceleration, a page)
+lucy_popout.py: src/lucytop/ui/popout.py      # new in beta B9: pop the thing under focus out in a new terminal window
 # Lucy Claude
 lucy_panes.py: src/lucytop/lucy/panes.py
 lucy_mcp.py: src/lucytop/lucy/mcp.py

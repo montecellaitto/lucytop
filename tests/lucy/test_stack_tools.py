@@ -287,7 +287,7 @@ def _owner_row(kind, payload, owner=True):
             assert out.startswith("Error") and "commander" in out, out
         tmux = guard_tmux(f"⚠ Approve #{i} {kind}?", f"⚠ y/n? Approve #{i} {kind}?\n", owner="1", calls=calls)
         with mock.patch("lucytop.lucy.mcp.tmux", side_effect=tmux), mock.patch("time.sleep"):
-            out = mcp.dashboard_confirm("console")
+            out = mcp.dashboard_confirm("console", f"Approve #{i} {kind}?")
             assert out.startswith("Error") and "commander" in out, out
         assert [k for k in sent_keys(calls) if k in ("a", "y")] == []
     return case

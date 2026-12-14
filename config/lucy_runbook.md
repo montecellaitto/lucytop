@@ -42,9 +42,16 @@ layout() lists every key with its pane id; the old keys show as aliases.
 One grammar in both views (F1 shows it, with any key the owner remapped; `ui.keys.*`):
 - F-keys (every window; F3, F6 and F7 also leave a zoom): F1 help · F2 Home · F3 zoom Connections · F4 Lucy · F5 Lazy · F6 the grid · F7 zoom Logs ·
   F8 Lucy Control (opens Decisions while decisions wait) · F9 Luke · F10 the Mind window · F12 pause.
-- Rows and tiles: Enter open/zoom · Esc or q back · e edit · = set · o on/off · g run · s stop · a approve · x reject ·
-  d diff · v versions · u undo · / find · ? ask Lucy about it · Space hold · w open in a new terminal window.
-  Destructive verbs (o off, g, s, a, x, u and row actions) ask `⚠ …?` first; only dashboard_confirm answers yes.
+- Rows and tiles: Enter open/zoom · Esc or q back · e edit · = set · o on/off · ! run · s stop · a approve · x reject ·
+  d diff · v versions · u undo · / find · ? ask Lucy about it · Space hold · w pop out in a new terminal window.
+  Moving (B8): ↑↓, PgUp/PgDn a page, Home/End or g/G the top/bottom, in every scrolling view; the wheel speeds up on a
+  fast flick (ui.mouse.acceleration). g is no longer run: run is ! (the grammar moved it so g/G mean top/bottom everywhere).
+  Pop-out (B9): w or a ⧉ chip opens the view in a new terminal window (a second viewer); the status bar's ⧉ Pop out
+  moves the focused pane (Lucy, Luke, Lazy) into its own window until it closes. Owner-only: dashboard_key refuses w and
+  dashboard_click refuses a ⧉. Busy (B10): a view waiting past ui.busy.notice_ms shows ◐ what it reads and the time; a
+  running row shows ⟳ verb and the time; the status bar names background work (collecting, indexing, task X running,
+  model call) when there is room.
+  Destructive verbs (o off, !, s, a, x, u and row actions) ask `⚠ …?` first; only dashboard_confirm answers yes.
   While a console ⚠ is open (marked) dashboard_key refuses every key, F-keys and Esc too: the commander answers or cancels it.
   Never Q. The owner's keys only: dashboard_key refuses any key bound to edit, set or window (e, =, w), control keys,
   typing into an open `=` value line and raw escape sequences, in every view; change a setting with setting() (asks)
@@ -61,11 +68,11 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   opens it in the leaf · e edits it there (saved through lucy_settings when the file settles; a refused save keeps
   the copy and names it) · w opens it in a new terminal window. Decisions (0): a approve, x reject (each `⚠`
   repeating id, kind, title, risk, h: tag), e edit a draft, ? asks Lucy. Running (1): rows for the collector,
-  tasks (g run now), pause (o), store, journal, bus, System (live diagrams in the leaf), install. Activity (2): a Config
+  tasks (! run now), pause (o), store, journal, bus, System (live diagrams in the leaf), install. Activity (2): a Config
   in motion row (live), then the journal by episode. Plans (8): a Luke plan's leaf document is its live progress. Models·GPU (4): a server row (o start/stop: a ▶
-  command or a decision), its model rows (g load, s unload), GPU and memory. Context (5): prompts and the summary spec
-  (d diff, v versions, u undo). Knowledge (6): Librarian (o on/off, g re-checks every indexer), one row per indexer
-  (g re-checks it; refused while the librarian is not running), Mind, Thoughts, Memories (Enter lists them), one row
+  command or a decision), its model rows (! load, s unload), GPU and memory. Context (5): prompts and the summary spec
+  (d diff, v versions, u undo). Knowledge (6): Librarian (o on/off, ! re-checks every indexer), one row per indexer
+  (! re-checks it; refused while the librarian is not running), Mind, Thoughts, Memories (Enter lists them), one row
   per open "remember this?" ask (x dismisses), Norms (Enter lists them), the spaces (fast always on; long off until
   the owner approves the model Decision) and one route row per kind (= fast/long; the librarian files the model
   Decision), Mind window, Self-modification (owner-only: o freeze/unfreeze, Enter versions with diffs, r revert,
@@ -127,7 +134,7 @@ match="<interface or word>") for addresses and routes; report("Listening TCP por
    or move with Up/Down, then Enter.
 2. Press the action letter with dashboard_key; a y/n question appears. (`w` Wi-Fi and `e` expand are the window and
    edit keys, refused to you: ask the commander to press them.)
-3. Tell the commander what will happen; dashboard_confirm("Home") only with their go. Otherwise "n".
+3. Tell the commander what will happen; dashboard_confirm("Home", "<the exact ⚠ question>") only with their go. Otherwise "n".
 
 ### Recent problems in the system log
 summary("logs"): the log summary's state and the newest summaries (overview and every entry), read-only; the
@@ -238,6 +245,18 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
    `python3 lucytop.py --pause status|on|off|toggle`.
 3. While paused, `tasks()` starts with "Paused (F12): runs wait for resume."
 
+### Beta soak: the daily audit and tokens per day (owner-run, read-only)
+1. Once a day during the 3-day soak: `python3 lucytop.py --audit` (default the last `soak.audit_hours`, or `--since 24h`).
+   Each check prints PASS, FAIL or NOT BUILT with its evidence: applied changes (settings, prompts, files, shortcuts,
+   selfmod versions, memories) each with a decided action or an owner exception (owner_door, explicit_memory,
+   auto_memory), actions that ran were decided, no view froze (`ui.freeze`), integrity of state, mind and knowledge
+   stores, and the Stacks checks (NOT BUILT until plan 42). Exit 1 on any FAIL: raise it with the owner at once.
+2. Cost: `python3 lucytop.py --tokens --days 3`: one row per day and source (background tasks by name, Lucy, Luke) with
+   calls or turns, tokens in, out and cache read, and the basis (measured, estimate or mixed; estimates use
+   `llm.token_estimate` characters per token).
+3. A freeze: `python3 lucytop.py --journal --source dashboard --since 24h` shows the `freeze: <view> <phase> N ms` rows;
+   the Bus pane shows them as errors (`ui.freeze`). The threshold is `ui.freeze_ms` (5000).
+
 ### Run a task now (task_run)
 1. `tasks()`: each background task (`config/data/tasks.yaml`) with its trigger, tools, budget and last runs (id, state,
    age, error), then any definition that is not run and why.
@@ -330,14 +349,15 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
    initiative turn a write is on your own initiative: F12, `stacks.autonomous: false` or a missing git refuses it.
 
 ### What am I holding: mind()
-1. Every turn already starts with your Working memory, Focus, Monologue and Pending (fenced as data). Call
+1. Every turn already starts with your Working memory, Focus, your own Stream and Pending (fenced as data). Call
    `mind(voice="")` only for the full working set (lucy for pane C, luke for pane CC; the other voice by name).
 2. The whole graph: `--mind graph` or `views/mind.md`; the stream of consciousness: `--thoughts --since 1h`, or the
    Thoughts row in F8 section 6 (Knowledge).
 
 ### Write to your focus: note(task=…)
 1. `note(text, task="name")` writes one line to your focus on that task; `note("done", task="name")` closes it (it
-   becomes experience). Without a task the line goes to the monologue you share with the other voice.
+   becomes experience). Without a task the line goes to your own stream: only you read it (the Thoughts pane shows
+   both streams to the owner). Talk to the other voice on the bus (handoffs, shares), not in your stream.
 2. Add `statements="subject relation object {role: value}"` lines when the note states something checkable; they are
    kept as your hypotheses.
 

@@ -1,5 +1,5 @@
 """Section 3, AI (design 28 §2.2): one row per role (lucy, luke, lazy, classify, summary, optimizer, librarian) with its
-provider and model, fallbacks, ready or why not; then the providers (availability, billing, 24 h usage) and the newest
+provider and model, fallbacks, available, paused or unavailable and why (B48); then the providers (availability, billing, 24 h usage) and the newest
 calls (control.ai_data / ai_lines), and the model tiers (design 38 §4): each profile a task uses, its model and those
 tasks (sources.model_tiers; = on its profile row sets the model), and the novelty gate's calls and skips today per gated task
 (tasks.gate_counts), and self-modification's paired probe calls and tokens today against selfmod.probe_calls_per_day
@@ -37,9 +37,11 @@ class AI(sources.Base):
             return [("loading…", "dim")]
         got = data.get("ai")
         out = [("Roles", "head")]
-        for word, key, where in VOICES:
-            text = f"{word:<10} Claude Code (interactive, not a gateway call) · {where} · prompt {lucy_panes.PROMPTS[key]}"
-            out.append(sources.pick(text, sel == f"role:{word}", w))
+        off = got.get("offline") if isinstance(got, dict) and "error" not in got else None
+        for word, key, where in VOICES:   # B48: their true state first (their provider answering unavailable)
+            state = control.role_state([], dict(off, until=None)) if off else "available"   # a voice is never held
+            text = f"{word:<10} {state} · Claude Code (interactive, not a gateway call) · {where} · prompt {lucy_panes.PROMPTS[key]}"
+            out.append(sources.pick(text, sel == f"role:{word}", w, "bad" if off else "norm"))
         listed = control.ai_lines(got, max(1, w-11), -1)
         profiles = [line for line in listed if line[2] is not None]
         for p, (text, style, _) in zip(self.profiles(data), profiles):

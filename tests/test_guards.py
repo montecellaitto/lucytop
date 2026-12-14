@@ -3,6 +3,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 import pytest
 from pathlib import Path
@@ -75,6 +76,9 @@ def test_store_writes_by_a_live_collector_are_only_noted():
     mind, view = str(conftest.REAL/"Lazy"/"mind.sqlite3"), str(conftest.REAL/"Lazy"/"views"/"mind.md")
     assert conftest.explained({mind: (1, 1), view: (1, 1)}, {mind: (2, 1), view: (2, 1)}, True) == ([mind, view], [])
     assert conftest.explained({mind: (1, 1)}, {mind: (2, 1), view: (2, 1)}, True) == ([mind], [view])   # a new view file still fails
+    tmp, near = str(conftest.REAL/"Lazy"/".status.line.20885.x.tmp"), str(conftest.REAL/"Lazy"/".status.line.x")
+    assert conftest.explained({}, {tmp: (1, 1), near: (1, 1)}, True) == ([tmp], [near])   # only the live temp, only live
+    assert conftest.explained({}, {tmp: (1, 1)}, False) == ([], [tmp])
 
 
 def test_collector_running_reads_a_bounded_launchctl_list():
@@ -274,3 +278,48 @@ def test_fake_tool_helper(tmp_path, real_tools):
     assert shutil.which("git") and os.path.realpath(shutil.which("git")) == os.path.realpath(conftest._real("git"))
     with pytest.raises(AssertionError, match="provider"):
         real_tools("claude")
+
+
+def test_collector_never_writes_memories_stacks_or_a_stream():
+    """Design 23 "Who reads and writes what": the collector writes the stores and publishes; it never writes memories,
+    Stacks or a voice's stream (the librarian makes its activity readable). plane/collector.py imports none of those
+    modules and calls none of their writers (its librarian scope only hands over to the librarian's own main)."""
+    import ast
+    tree = ast.parse((Path(__file__).resolve().parent.parent/"src"/"lucytop"/"plane"/"collector.py").read_text(encoding="utf-8"))
+    mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    mods |= {f"{n.module}.{a.name}" if n.module else a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
+    mods |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+    assert not [m for m in mods if re.search(r"knowledge\.(memory|monologue|stacks\w*|digest)\b|\bstacks\b", m)], mods
+    calls = [n.func for n in ast.walk(tree) if isinstance(n, ast.Call)]
+    receivers = {f.value.id for f in calls if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)}
+    assert not [r for r in receivers if re.search(r"memory|monologue|stack|digest", r, re.I)], receivers
+    assert not {getattr(f, "id", None) for f in calls} & {"remember", "pin", "forget", "auto_write", "note", "narrate"}
+    sql = " ".join(n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)).casefold()
+    assert not re.search(r"(insert|update|delete)[^;]*\b(memories|memory_\w+|stacks?\w*)\b", sql)
+
+
+@pytest.mark.parametrize("case,tmux,collector", [("live tmux", 1, None), ("stale socket", 0, None),
+                                                  ("this run's collector", None, 1), ("owner's collector", None, 0),
+                                                  ("real HOME", None, 0)])
+def test_session_end_finds_leftover_processes(case, tmux, collector):
+    """Owner: "make sure old processes are killed when done". A tmux server answering under the run's TMUX_TMPDIR or a
+    collector carrying this run's mark and a scratch HOME fails the session; the owner's processes never match."""
+    import socket
+    if tmux is not None:
+        folder = Path(tempfile.mkdtemp(prefix="lt-", dir="/tmp"))
+        try:
+            (folder/"tmux-1").mkdir()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+                server.bind(str(folder/"tmux-1"/"lucytest"))
+                server.listen(1)
+                if not tmux:
+                    server.close()
+                assert len(conftest.tmux_leftovers(folder)) == tmux
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        return
+    home = "/Users/o" if case == "real HOME" else "/tmp/lucytop-tests-home-x"
+    mark = "LUCYTOP_TESTS_RUN=" + ("R2" if case == "owner's collector" else "R1")
+    ps = f" 7 /usr/bin/python3 lucytop.py --collector run --scope all {mark} HOME={home} PATH=/bin\n 8 zsh {mark} HOME={home}\n"
+    got = conftest.collector_leftovers("R1", "/Users/o", run=lambda *a, **k: subprocess.CompletedProcess(a, 0, ps, ""))
+    assert len(got) == collector

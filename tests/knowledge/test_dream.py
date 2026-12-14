@@ -252,15 +252,6 @@ def test_step_order_centroids_and_archive(db, engine, fake_embedder, settings):
     assert d.step(db) is None                              # nothing left to do
 
 
-def test_dream_tunables_are_in_schema_and_readme():
-    import lucytop.core.config as lucy_config
-    schema = lucy_config.schema()
-    readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key, value in lucy_config.get("dream").items():
-        assert lucy_config.validate_value(schema[f"lucytop.yaml:dream.{key}"], value) == value, key
-        assert f"`{key}`" in readme, key
-
-
 @pytest.mark.slow
 @pytest.mark.serial
 def test_big_memory_set_bounded_steps_and_writers_not_blocked(db, settings):

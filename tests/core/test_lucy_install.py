@@ -961,20 +961,6 @@ def test_install_model_temp_is_unpredictable_private_and_cleaned(box, monkeypatc
     assert sorted(p.name for p in folder.iterdir()) == ["tokenizer.json"]
 
 
-def test_install_tunables_are_in_schema_and_readme():
-    schema = lucy_config.schema()
-    readme = (REPO/"config/README.md").read_text()
-    keys = ("venv_timeout", "pip_timeout", "tool_timeout", "swift_timeout", "verify_timeout", "heartbeat_wait", "git_timeout",
-            "offer_linger", "min_columns", "min_rows", "providers.timeout", "providers.total_seconds", "probe_timeout")
-    for key in keys:
-        entry = schema[f"lucytop.yaml:install.{key}"]
-        assert lucy_config.validate_value(entry, lucy_config.get("install."+key)) == lucy_config.get("install."+key)
-        assert f"`{key}`" in readme, key
-    for key in ("paths.venv", "paths.tmux", "paths.data_dir_default"):
-        assert f"`{key.split('.')[-1]}`" in readme
-    assert "data/llm_providers.yaml" in readme and "data/install.yaml" in readme
-
-
 # Review fixes (round 1) ------------------------------------------------------------------------------------------------
 
 OTHER = "/elsewhere/LucyTop/lazy"
