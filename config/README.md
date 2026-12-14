@@ -140,7 +140,8 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
   "Pane is dead": `names`, each voice's one-line `intro` (also `lazy`), and what failed with what to do: `missing`
   (claude not found), `signin` (no API key, `~/.claude.json` account or credentials file: checked without network),
   `error` (`$last`: the failed run's last line on screen, masked, cut to `last_chars`) with `error_hint`, `exited`.
-  Enter retries. Lazy's failed answers add the `missing`/`signin` line under the name `names.lazy`.
+  Enter retries. Lazy's failed answers add the `missing`/`signin` line under the name `names.lazy`; `intro.lazy` is
+  printed once when LucyTop's Lazy pane starts (beta B31: what each of Lucy, Luke and Lazy is for).
 - `ui.errors.*` (repo-only; `ui/plain.py`): plain words for an error a view shows, never a raw exception. `known` rules
   (exception `type` names, `|` for several, matched anywhere in its class's MRO; `match` a regex on the first line whose
   named groups and `$message` fill `say`) map known errors (a voice not open, permission, timeout, a missing file, a

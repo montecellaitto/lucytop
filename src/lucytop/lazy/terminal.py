@@ -1114,6 +1114,11 @@ def main():
                 shutil.rmtree(old)
         except OSError:
             pass
+    if os.getenv("LUCY_DASHBOARD") and os.isatty(1):   # LucyTop's Lazy pane: one line on what Lazy is for (beta B31)
+        try:
+            print("\033[2m"+str(lucy_config.get("claude.card.intro.lazy"))+"\033[0m",flush=True)
+        except Exception:
+            pass
     with tempfile.TemporaryDirectory(prefix="session-",dir=base) as folder:
         lock=(Path(folder)/"owner").open("x")
         fcntl.flock(lock,fcntl.LOCK_EX)
