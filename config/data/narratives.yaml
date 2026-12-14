@@ -1,0 +1,62 @@
+# Narrators (design 32 §11, §13; plan 29 Task 7b): how rows from LucyTop's own stores read as statements.
+# Read by knowledge/grammar.py (narratives(), narrate_rows()). Each source names its columns (for rows that come as
+# plain sequences) and one or more templates in the compact form: `subject relation object {role: value}`, with
+# ${path} for a column or a path into a record (owner.name, items[].port; an array yields one statement per item).
+# A role whose path finds nothing is left out; a statement whose subject, relation or object finds nothing is
+# skipped, and a row no template says anything about reads as one plain sentence (`column is value, ...`).
+# Collector rows are narrated with context host, job and at (the reading's time); every value is masked.
+# Status `fact` from the collector: perceptions are evidence (design 32 §6). Nothing here grants any access.
+version: 1
+sources:
+  # Every collector job stores (label, value) display rows in latest/history (plane/store.py row_key/row_value).
+  collector.cpu: &reading
+    columns: [label, value]
+    say: "${label} is ${value} {of: ${job}, in: ${host}, when: ${at}, tense: is, from: collector, status: fact}"
+  collector.memory: *reading
+  collector.gpu: *reading
+  collector.storage: *reading
+  collector.hardware: *reading
+  collector.network: *reading
+  collector.interface_details: *reading
+  collector.firewall: *reading
+  collector.docker: *reading
+  collector.inventory: *reading
+  collector.accounts: *reading
+  collector.workloads: *reading
+  collector.system_jobs: *reading
+  collector.applications: *reading
+  collector.power: *reading
+  collector.volumes: *reading
+  collector.activity: *reading
+  collector.health: *reading
+  collector.bundle_sizes: *reading
+  collector.docker_usage: *reading
+  collector.toolchains: *reading
+  collector.projects: *reading
+  collector.explorer_index: *reading
+  collector.connections: *reading
+  collector.exit_log: *reading
+  # Jobs that also keep structured records (latest.extra): docker's containers (ui/docker.py collect) and the
+  # connections job's rows [group, name, state, detail] (jobs/connections.py collect).
+  collector.docker.records:
+    say: "${name} is_a container {in: ${host}, when: ${at}, from: collector, status: fact, image: ${image}, state: ${state}, health: ${health}}"
+  collector.connections.records:
+    columns: [group, name, state, detail]
+    say: "${name} is ${state} {of: ${group}, in: ${host}, when: ${at}, from: collector, status: fact, detail: ${detail}}"
+  # Row-level changes (readers.changes: at, job, kind, label, before, after); kind is added, changed or removed.
+  changes:
+    columns: [at, job, kind, label, before, after]
+    say: "${label} ${kind} {of: ${job}, in: ${host}, when: ${at}, from: collector, status: fact, before: ${before}, after: ${after}}"
+  # The journal (plane/journal.py; table journal in plane/store.py).
+  journal:
+    columns: [id, at, host, source, kind, episode, text, refs]
+    say: "${source} logged ${kind} ${text} {in: ${host}, when: ${at}, from: journal#${id}, episode: ${episode}}"
+  # Lazy's catalog (lazy/catalog.py; tables in lazy/baseline.py): a request and the command it ran, two statements.
+  lazy.examples:
+    columns: [id, session, created, ask, cwd, status, steps, reply, executed, output, exit_code]
+    say:
+      - "owner asked ${ask} {in: ${cwd}, when: ${created}, from: catalog#${id}, outcome: ${status}}"
+      - "lazy ran ${executed} {in: ${cwd}, when: ${created}, from: catalog#${id}, exit_code: ${exit_code}}"
+  lazy.advice:
+    columns: [id, created, stage, note]
+    say: "lazy advised ${note} {stage: ${stage}, when: ${created}, from: catalog#${id}}"
