@@ -702,7 +702,7 @@ class KnowledgeMachine(RuleBasedStateMachine):
 
     def __init__(self):
         super().__init__()
-        self.w = World(thought__hypotheses__max=6, thought__hypotheses__max_per_voice=4)
+        self.w = World(thought__hypotheses__max=6, thought__hypotheses__max_per_voice=4, thought__functional=["has"])
         self.w.library()
         self.h = History()
 
@@ -1044,15 +1044,12 @@ def test_inv_13_caps_hold(seq, most, per):
 
 
 @bounded(20)
-@given(ops("perceive", "fact", "decay", min_size=2, max_size=14))
-def test_inv_14_validity_intervals_consistent(seq):
-    with World() as w:   # Θ's default thought.functional (design 33 §7.4 Proposal: none)
+@given(ops("perceive", "fact", "decay", min_size=2, max_size=14), st.sampled_from(([], ["has"], ["runs", "has"])))
+def test_inv_14_validity_intervals_consistent(seq, functional):
+    with World(thought__functional=functional) as w:
         run(w, seq, check_14)
 
 
-@pytest.mark.xfail(strict=True, reason="code≠§F: contradict(σ_old, σ_new) (§7.4) is not built: a newer fact with another "
-                                       "object on a declared-functional relation (thought.functional) leaves the older "
-                                       "one open, so I14's functional clause fails as soon as a relation is declared")
 @bounded(10)
 @given(st.lists(st.sampled_from(("value:1", "value:2", "value:3")), min_size=2, max_size=5, unique=True))
 def test_inv_14_functional_newest_fact_wins(values):
@@ -1061,6 +1058,14 @@ def test_inv_14_functional_newest_fact_wins(values):
             w.assert_fact("collector", "setting:a", value)
             w.decay(60)
             check_14(w)
+        rows = {e["dst"]: e for e in w.edges()}
+        assert [d for d, e in rows.items() if e["valid_to"] is None] == [values[-1]]   # the newest fact wins
+        assert all(e["status"] == "contradicted" for d, e in rows.items() if d != values[-1])
+        w.assert_fact("owner", "setting:a", values[-1], not_=True)   # a flipped `not` supersedes, never dropped
+        st = [lucy_grammar.parse(e["roles"]) for e in w.edges() if e["valid_to"] is None]
+        assert len(st) == 1 and st[0].not_
+        w.assert_fact("collector", "setting:a", values[-1], not_=False, )
+        check_14(w)
 
 
 @bounded(20)

@@ -199,8 +199,17 @@ class Mind:
         guess = status == "hypothesis"
         if guess and float(confidence) < float(lucy_config.get("thought.hypotheses.min_conf")):
             return False
-        row = self.db.execute("SELECT rowid, weight, seen FROM edges WHERE src=? AND dst=? AND kind=? AND valid_to IS NULL",
-                              (src, dst, kind)).fetchone()
+        fact = status in ("fact", "confirmed")
+        row = self.db.execute("SELECT rowid, weight, seen, status, roles, valid_from FROM edges WHERE src=? AND dst=? AND "
+                              "kind=? AND valid_to IS NULL", (src, dst, kind)).fetchone()
+        if row is not None and fact and row[3] in ("fact", "confirmed") and \
+                bool(lucy_grammar.parse(row[4] or "").not_) != bool(roles.get("not_")):
+            if now < float(row[5] or 0):
+                return False   # an older reading never overturns a newer one
+            self._contradict([row[0]], now)   # the newer negation supersedes it (design 32 §15, design 33 §7.4)
+            row = None
+        if fact and not self._functional(src, dst, kind, rel, roles, now):
+            return False
         if row is not None:
             if hebbian:   # decayed first, then strengthened: an old link starts again from what is left of it
                 eta, w = float(setting("eta")), edge_decay(row[1], row[2], now)
@@ -218,6 +227,26 @@ class Mind:
                          created_by, rel, mask(st.text), now, status, mask(lucy_grammar.render(st))))
         if guess:
             self.cap_hypotheses(now)
+        return True
+
+    def _contradict(self, rowids, now):
+        """Older facts a newer one contradicts: status contradicted and closed (valid_to), kept, never deleted."""
+        self.db.executemany("UPDATE edges SET status='contradicted', valid_to=MAX(?, valid_from) WHERE rowid=?",
+                            [(now, r) for r in rowids])
+
+    def _functional(self, src, dst, kind, rel, roles, now):
+        """A relation in thought.functional holds one value at a time per subject (and place, `in`): a newer fact with
+        another object contradicts the open ones (design 33 §7.4). False when one of them is newer than this fact
+        (an older reading never overturns a newer one)."""
+        if (rel or kind) not in set(lucy_config.get("thought.functional") or []):
+            return True
+        place = mask(roles.get("in_")) if roles.get("in_") else None
+        old = [(r[0], float(r[2] or 0)) for r in self.db.execute(
+            "SELECT rowid, roles, valid_from FROM edges WHERE src=? AND kind=? AND dst!=? AND valid_to IS NULL AND "
+            "status IN ('fact', 'confirmed')", (src, kind, dst)).fetchall() if lucy_grammar.parse(r[1] or "").in_ == place]
+        if any(at > now for _, at in old):
+            return False
+        self._contradict([r for r, _ in old], now)
         return True
 
     def pin(self, src, dst, kind, on=True):
