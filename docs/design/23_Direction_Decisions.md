@@ -662,3 +662,14 @@ This is an owner-approved exception to "experience becomes a memory only through
   - **Its stream:** it has **its own stream**, a third voice in Thoughts ("Librarian"), shown distinct from Lucy and Luke. It holds its assessments and reflections in plain words: e.g. "Lucy has returned to the disk question 4 times today; the cleanup page may be missing the volume answer."
   - **Who reads it:** the voices may read the librarian's stream (read-only), so metacognition can inform their consciousness. Only the librarian writes it.
   - **What it does not do:** it never acts on the machine. Its acts are knowledge upkeep and self-tuning within their rules.
+- (owner, Dec 14: "luke lucy and the librarian are always listening to the stream") **All three always listen to every stream.**
+  - Each of Lucy, Luke and the librarian **writes only its own stream**, and **all three hear all three streams**, continuously. This supersedes "read their own stream".
+  - **Every stream line is heard:** it is ingested into the mind as input for each listener's attention, with the speaker's own lines at full gain and the others' at `mind.share_gain`.
+  - **Each turn's context** carries the recent tail of all three streams, labelled by speaker and fenced as data, within `context_bytes`.
+  - **The librarian** listens to all of them for its assessments.
+  - **Listening is not acting:** a line never wakes a voice by itself. Waking stays with Initiative's nudges and the owner.
+- (owner, Dec 14: "yes to both and add them before the next release") **Design 45 §7 decisions 1 and 2: yes, both in Beta 2.**
+  1. **Recall recency self-tunes:** the recency half-lives under `knowledge.*` (per kind) become a narrow, explicit exception to the protected `knowledge.*`, within code ranges. The tuner won't move them until the need-curve fit has enough data.
+  2. **The novelty gate also passes surprise:** input outside its `norm:<job>` p10–p90 or with a changed identity field; at most 10 consecutive skips; at least one real call a day. The gate's thresholds stay the owner's.
+  - Because decision 1 needs the self-tuning machinery, plan 46 Phase A (signals and need-curve logging, the trial replay, `TUNABLES` widening with self-apply, the method and explainer) and T10 (surprise) move into Beta 2.
+- (owner, Dec 14: "update the executive summary to be the anchor point for the next release and execute when plan has been complete and goals are set") **Doc 43 is the anchor for Beta 2.** It states what Beta 2 is for, what it contains, its done-right goals (§4.3) and its right-thing effects (§4.4). Execution proceeds once the plans are complete and those goals are set; both held on Dec 14. A Beta 2 ETA slip over 3 h is raised with the owner.
