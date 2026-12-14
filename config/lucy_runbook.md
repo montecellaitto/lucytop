@@ -476,6 +476,19 @@ tunables, each step at most `selfmod.max_step` of a range fixed in code. Every c
 
 <!-- runbook_save adds and updates entries below this line. -->
 
+### Start, stop or restart a service (B16; the owner acts, voices only propose)
+- Never press `O`/`X`/`K` yourself: `dashboard_key` refuses them. Call `service_control(label, domain, action)`
+  instead. `domain` is `gui/<uid>` for the owner's agents or `system` for daemons, and `action` is start, stop or
+  restart. It files a Decision and runs nothing.
+- Refused at once: the never-touch list (launchd, WindowServer, loginwindow, securityd, opendirectoryd,
+  coreservicesd, mds and the like, LucyTop's own collector), another user's domain, or a state the action can't act
+  on (start on a running job: use restart).
+- After the owner approves in Decisions: the label is re-checked live. If it changed, the decision goes stale with
+  "Changed since last reading — refreshed". Otherwise a user agent's launchctl line runs, or a daemon's
+  `sudo launchctl …` line is typed into Lazy for the owner.
+- The owner's keys: Running → Services rows (F8 1), or the Users & services zoom (`n`/`b` selects). Then `O` start,
+  `X` stop or `K` restart, each ⚠. Watch `events("service.action")`.
+
 ### Open a terminal the commander can drive from F4
 Order: "open a new terminal / shell I can control from here". No LucyTop tool does this; use Bash + osascript (Terminal.app):
 1. Open: osascript -e 'tell application "Terminal"' -e 'activate' -e 'set t to do script ""' -e 'set custom title of t to "Lucy shell"' -e 'return id of window 1' -e 'end tell'  -> window id.
