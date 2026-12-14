@@ -318,6 +318,9 @@ A small mismatch edits the page in place. A large one (most of the page) adds a 
 ---
 
 ## 5. Draft: the self-tuning method (for `config/prompts/meta_prompter.md`; the librarian follows it)
+
+> **Superseded in part (owner, Dec 14; see 23):** self-tuning is continuous. The count limits (`per_day`, `max_per_week`, `cooldown_days`) are removed (0 = no limit), and the calendar waits (`min_days` 3/7/28) are replaced by evidence pacing (`selfmod.tune.min_samples` per signal). The method text that applies is the one in `config/prompts/meta_prompter.md`.
+
 *Status (Dec 14): adopted (23). Plan 46 T4 landed this text in `meta_prompter.md` on feature/p46, with step 3 worded as ruled ("toward its research prior until a trial toward the prior loses; then along the signal's gradient") and the whole-number ±1 rule added. 23 wins where the draft below differs. See the ⚠ open on the tunable margin in the status block at the top.*
 
 ```
