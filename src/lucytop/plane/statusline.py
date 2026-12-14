@@ -23,6 +23,11 @@ import lucytop.core.config as lucy_config
 _run = subprocess.run
 TOPICS = ("action.*", "pause.*", "task.*", "episode.ended", "plan.handoff", "plan.result", "journal.lucy-claude")   # a voice's turn starts (busy)
 DECISIONS = "decisions"   # the status range a click on ⚖ reports (#{mouse_status_range})
+# A click on a mark runs what its key does (owner beta B14): the ranges reuse the bottom bar's button names
+# (cli.bottom_bar binds each in MouseDown1Status), so ⏸ PAUSED toggles the pause as F12 does and a voice's mark shows
+# that voice in the window's AI column as F4/F9 do. Status-line clicks are the owner's mouse only: no MCP path.
+PAUSE = "P"
+VOICES = {"C": "Lucy", "CC": "Luke"}   # handoff key (= the bar's range) -> the voice's name
 
 
 def path():
@@ -54,11 +59,11 @@ def line(db, marks=None):
         parts.append(f"tasks {running or 0}▸ {queued or 0}…")
     for key, name in ((lucy_handoff.LUCY_KEY, "Lucy"), (lucy_handoff.LUKE_KEY, "Luke")):
         try:
-            parts.append(f"{name} {'busy' if lucy_handoff.busy(db, key) else 'idle'}")
+            parts.append(f"#[range=user|{key}]{name} {'busy' if lucy_handoff.busy(db, key) else 'idle'}#[norange]")
         except Exception:
             continue
     if paused:
-        parts.append(paused)
+        parts.append(f"#[range=user|{PAUSE}]{paused}#[norange]")
     return " · ".join(parts)
 
 

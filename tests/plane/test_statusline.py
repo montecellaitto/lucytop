@@ -149,7 +149,9 @@ def test_status_line_values_and_colours(db, runner):
     text = marks.write(db)
     assert text == marks.path().read_text()
     assert "#[range=user|decisions]#[fg=red]⚖ 2#[default]#[norange]" in text
-    assert "tasks 1▸ 2…" in text and "Lucy idle" in text and "Luke busy" in text and text.endswith("⏸ PAUSED")
+    assert "tasks 1▸ 2…" in text and "Lucy idle" in text and "Luke busy" in text and text.endswith("⏸ PAUSED#[norange]")
+    assert "#[range=user|C]Lucy idle#[norange]" in text and "#[range=user|CC]Luke busy#[norange]" in text
+    assert "#[range=user|P]⏸ PAUSED" in text
     marks.refresh(db)
     assert options(runner[-1][0], every=True)["@lucy_status"] == text   # the same tmux call as the marks
 
@@ -235,3 +237,21 @@ def test_marks_follow_the_copy_socket_or_the_login_default(db, runner, monkeypat
     monkeypatch.delenv("LUCYTOP_COLLECTOR_LABEL")
     monkeypatch.setattr(marks.pwd, "getpwuid", lambda uid: type("P", (), {"pw_dir": os.path.expanduser("~")})())
     assert marks.target_socket() == lucy_config.tmux_socket()
+
+
+def test_every_status_range_has_a_click_handler(monkeypatch):
+    """Owner beta B14: each mark drawn as a status range (⚖, the voices, ⏸) and each bar button is bound in
+    MouseDown1Status: ⏸ toggles the pause as F12 does, a voice's mark shows that voice (F4/F9)."""
+    import re
+    import lucytop.cli as cli
+    calls = []
+    monkeypatch.setattr(cli, "main_call", lambda *a: calls.append(a) or ("%1" if a[:2] == ("show-options", "-qv") else ""))
+    cli.bottom_bar(False)
+    bind = next(a for a in calls if a[:3] == ("bind-key", "-n", "MouseDown1Status"))[-1]
+    handled = set(re.findall(r"#\{==:#\{mouse_status_range\},([^}]+)\}", bind))
+    bars = " ".join(a[-1] for a in calls if a[:4] == ("set-option", "-t", "main") and str(a[3]).startswith("@bar_"))
+    drawn = set(re.findall(r"range=user\|([^,\]]+)", bars)) | {marks.DECISIONS, marks.PAUSE, *marks.VOICES}
+    assert drawn <= handled, drawn - handled
+    for rng, words in ((marks.PAUSE, "--pause toggle"), ("C", "--column-voice lucy"), ("CC", "--column-voice luke")):
+        part = bind.split("#{==:#{mouse_status_range},"+rng+"}", 1)[1].split(" ; if-shell", 1)[0]
+        assert words in part, (rng, part)
