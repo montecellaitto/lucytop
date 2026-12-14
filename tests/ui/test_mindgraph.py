@@ -9,13 +9,13 @@ import lucytop.ui.mindgraph as mg
 import lucytop.ui.mindwindow as mw
 
 
-def small_mind(n=5):
+def small_mind(n=5, name="thing"):
     """lucy holds n things, her focus (mind.now) the first: a chain of facts and one similarity back to the first."""
     state = store.open_db()
     m = lucy_mind.Mind(state=state)
     ids = [f"entity:t{i}" for i in range(n)]
     for i, x in enumerate(ids):
-        m.node(x, "entity", f"thing {i}")
+        m.node(x, "entity", f"{name} {i}")
     for a, b in zip(ids, ids[1:]):
         m.edge(a, b, "part_of", "collector")
     m.edge(ids[-1], ids[0], "similar", "librarian", weight=0.9)
@@ -27,11 +27,13 @@ def small_mind(n=5):
     return ids
 
 
-@pytest.mark.parametrize("h, w", [(55, 200), (40, 120), (40, 80)])
-def test_every_node_and_edge_is_a_click_region(h, w):
+@pytest.mark.parametrize("h, w, name", [pytest.param(h, w, "thing", id=f"{h}-{w}") for h, w in ((55, 200), (40, 120), (40, 80))]+[
+                                        pytest.param(40, 120, "bad\x1b[31m\x00e\u0301", id="40-120-control")])
+def test_every_node_and_edge_is_a_click_region(h, w, name):
     """m shows the graph (built on its pool): the focus and each thing in mind is a node region, each statement an edge
-    region; a click on a node selects it (the window's selection, what f + - ? act on), on an edge says its statement."""
-    small_mind()
+    region; a click on a node selects it (the window's selection, what f + - ? act on), on an edge says its statement.
+    Control characters in a label never reach curses (a NUL would kill the window, an ESC shift the regions)."""
+    small_mind(name=name)
     win = mw.make(mw.LAYOUT, tmux=lambda *a: "", pane="")
     try:
         win.presence_reads = False
@@ -40,8 +42,9 @@ def test_every_node_and_edge_is_a_click_region(h, w):
         win.key("m")
         for f in (win, *win.closeables()):
             f.pool.submit(lambda: None).result()
-        win.render(h, w)
+        rows = win.render(h, w)
         data = win.atlas.data
+        assert not any(ch in text for text, _ in rows+[(mg._box({"label": name, "glyph": "●"}), "")] for ch in "\x00\x1b")
         got = {a for _, _, _, a in win.click_map() if a.startswith("graph:")}
         assert got == {f"graph:node:{i}" for i in range(-1, len(data["nodes"]))} | {f"graph:edge:{j}" for j in range(len(data["edges"]))}
         assert len(data["edges"]) >= 4 and win.atlas.drawing.drawn

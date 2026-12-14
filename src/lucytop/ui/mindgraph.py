@@ -38,15 +38,15 @@ def build(voice, include_internals=False, now=None):
         current = lucy_mind.Mind.now_of(lucy_mind.Reader(db), voice) if db is not None else None
     except sqlite3.Error:
         current = None
-    center = {"id": (current or {}).get("ref") or None, "label": mw._masked((current or {}).get("what") or "")}
+    center = {"id": (current or {}).get("ref") or None, "label": _plain(mw._masked((current or {}).get("what") or ""))}
     nodes, seen = [], {center["id"]} - {None}
     for section in ("in_mind", "ideas", "concepts"):
         for i in got.get(section) or ():
             if i.get("id") and i["id"] not in seen and len(nodes) < _cap()-1:
                 seen.add(i["id"])
-                nodes.append({"id": i["id"], "label": mw._masked(i.get("label") or i.get("text")), "section": section,
+                nodes.append({"id": i["id"], "label": _plain(mw._masked(i.get("label") or i.get("text"))), "section": section,
                               "kind": i.get("kind") or {"ideas": "hypothesis", "concepts": "concept"}.get(section, "thing"),
-                              "glyph": i.get("glyph") or "·", "trend": i.get("trend") or "", "text": mw._masked(i.get("text"))})
+                              "glyph": i.get("glyph") or "·", "trend": i.get("trend") or "", "text": _plain(mw._masked(i.get("text")))})
     edges = []
     if db is not None:
         try:
@@ -96,11 +96,17 @@ class Drawing:
         self.rows, self.regions, self.drawn = rows, regions, drawn
 
 
+def _plain(text):
+    """One line with no control characters (NUL, ESC, C0): curses refuses a NUL and an ESC shifts the click regions."""
+    from lucytop.core.text import _clean
+    return " ".join(_clean(text or "").split())
+
+
 def _box(node, center=False):
     most = max(4, int(lucy_config.get("mind.graph_label_chars")))
-    text = node["label"] or node.get("id") or ""
+    text = _plain(node["label"] or node.get("id") or "")
     text = text if len(text) <= most else text[:most-1].rstrip()+"…"
-    return f"{setting('center') if center else node['glyph']} {text}"
+    return _plain(f"{setting('center') if center else node['glyph']} {text}")
 
 
 def _style(node, voice, selected):
@@ -216,6 +222,9 @@ def _place(data, nodes, voice, w, h, sel):
             st = "select"
         x = a
         for ch in t:
+            if cells(ch) == 0 and x > a:   # a combining mark joins the cell before it (the text stays in its region)
+                grid[row][x-1] += ch
+                continue
             if x < w:
                 grid[row][x], style[row][x] = ch, st
                 x += 1
@@ -276,7 +285,7 @@ def edge_words(data, j):
     names[data["center"]["id"]] = data["center"]["label"]
     said = mw._say(setting("edge_words"), src=names.get(e["src"], e["src"]), rel=str(e["rel"]).replace("_", " "),
                    dst=names.get(e["dst"], e["dst"]))
-    return said+(str(setting("unconfirmed") or "") if e["dashed"] else "")
+    return _plain(said+(str(setting("unconfirmed") or "") if e["dashed"] else ""))
 
 
 # ---- the feed ------------------------------------------------------------------------------------------------------
