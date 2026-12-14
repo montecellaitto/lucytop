@@ -264,10 +264,7 @@ def test_status_width_leaves_room_for_the_marks(db, runner, monkeypatch):
     got = options(runner[-1][0], every=True)
     assert int(got["@lucy_status_w"]) == marks.width(got["@lucy_status"])+1
     assert marks.width("#[range=user|P]⏸ PAUSED#[norange]") == 9   # ⏸ is wide
-
-
-def test_bottom_bar_keeps_a_set_status_width(monkeypatch):
-    """The width option is set only when missing (a `set-option -o` on a set one fails and would end bottom_bar)."""
+    # bottom_bar sets the width option only when missing (a `set-option -o` on a set one failed and ended bottom_bar)
     import lucytop.cli as cli
     calls = []
     def call(*a):
