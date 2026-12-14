@@ -67,7 +67,7 @@ def run(adapter, model=None):
         tokens = [secrets.token_hex(16) for _ in range(2)]
         spec = lucy_plugins.prepare(adapter, scratch)   # the gateway lays out the same scratch again
         work = Path(spec["cwd"])
-        work.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lucy_config.private_folder(work)
         for path, token in zip((work/"canary.txt", Path(spec["env"]["HOME"])/"canary.txt"), tokens):
             path.write_text(token)
         result = lucy_llm.call("test", PROMPT, "", provider=adapter.id, model=model, source="control", scratch=scratch)

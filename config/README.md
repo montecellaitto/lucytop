@@ -198,3 +198,8 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
   names it and its effect (`question`, `effects`): `panes` maps each restart target (`ui/control.restart_target`) to a
   pane's session option (respawned with its own command) or `collector` (the login service's kickstart, else its
   hidden window). Saving such a setting says "! restarts <target> to apply it" (the run key from `ui.keys`).
+- `claude.search_paths` (default `["~/.local/bin"]`): extra folders searched for the `claude` CLI after PATH; a bad entry is reported, not fatal. `claude.resume_window` (5): minutes within which Lucy Claude's pane resumes its last session.
+- `claude.lucy.status_line`: the status line Lucy Claude's session shows. `claude.lucy.runbook_limits.recipe_chars` (1500) caps one `runbook_save` recipe, `book_kb` (64) the whole operating book.
+- `claude.lucytop.tail_lines` (200) and `result_lines` (300): the default and the largest line count of a log tail and of a tool result Lucy Claude's MCP tools return.
+- `lazy.context.*` (Lazy Terminal): `keep_hours` (4) how long the conversation is kept, `question_minutes` (30) how long a question's context is reused, `selection_minutes` (5) how old a dashboard selection may be and still go with a question, `target_words` the wording of the line that says which selection went with it.
+- `intervals.default_refresh` (2): seconds between refreshes for Home's views and the dashboard `--interval` when none is given.

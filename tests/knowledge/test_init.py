@@ -151,7 +151,8 @@ def test_init_first_start_once(quick):
     stop, t = run_lib(again)
     try:
         assert until(lambda: again.beats >= 2, 10) and until(lambda: again.init is not None, 5)
-        time.sleep(1)   # several loop turns: nothing starts
+        beats = again.beats
+        assert until(lambda: again.beats >= beats+3, 10)   # several loop turns: nothing starts
         assert log == [] and not again.init.active and again.queue == []
     finally:
         stop.set()
@@ -194,7 +195,8 @@ def test_init_paused_by_f12(quick):
     stop, t = run_lib(lib)
     try:
         assert until(lambda: lib.beats >= 2, 10)
-        time.sleep(1)
+        beats = lib.beats
+        assert until(lambda: lib.beats >= beats+3, 10)   # several loop turns: nothing starts
         assert log == [] and quick == [] and meta(lucy_init.CURSOR)["done"] == []   # paused: no step starts
         with store.connect() as db:
             lucy_pause.off(db, "control")
