@@ -40,11 +40,12 @@ layout() lists every key with its pane id; the old keys show as aliases.
 ## Keys
 
 One grammar in both views (F1 shows it, with any key the owner remapped; `ui.keys.*`):
-- F-keys (every window): F1 help · F2 Home · F3 zoom Connections · F4 Lucy · F5 Lazy · F6 the grid · F7 zoom Logs ·
+- F-keys (every window; F3, F6 and F7 also leave a zoom): F1 help · F2 Home · F3 zoom Connections · F4 Lucy · F5 Lazy · F6 the grid · F7 zoom Logs ·
   F8 Lucy Control (opens Decisions while decisions wait) · F9 Luke · F10 the Mind window · F12 pause.
 - Rows and tiles: Enter open/zoom · Esc or q back · e edit · = set · o on/off · g run · s stop · a approve · x reject ·
   d diff · v versions · u undo · / find · ? ask Lucy about it · Space hold · w open in a new terminal window.
   Destructive verbs (o off, g, s, a, x, u and row actions) ask `⚠ …?` first; only dashboard_confirm answers yes.
+  While a console ⚠ is open (marked) dashboard_key refuses every key, F-keys and Esc too: the commander answers or cancels it.
   Never Q. The owner's keys only: dashboard_key refuses any key bound to edit, set or window (e, =, w), control keys,
   typing into an open `=` value line and raw escape sequences, in every view; change a setting with setting() (asks)
   or propose() (a draft).
@@ -324,8 +325,14 @@ tmux and claude can share a folder (Homebrew's bin): drop that folder from `PATH
 scratch bin. To exercise F4/CC without the real Claude, put a fake `claude` (prints, then sleeps) in the scratch
 `HOME`'s `~/.local/bin` (`claude.search_paths`) or first on a minimal `PATH` (a scratch bin with the fake `claude`, `tmux` and a
 `python3` wrapper, then `/usr/bin:/bin:/usr/sbin:/sbin`; check `which -a claude`). Keep the scratch HOME short (the bus socket path
-must stay under about 104 bytes). Without a client the layout comes up detached at 80x24: `tmux -L <name> set -g window-size manual`,
-`resize-window -t main:LucyTop -x 220 -y 60`, then `--resize-main`. Drive panes only with `tmux -L <name> send-keys`. Known gap
+must stay under about 104 bytes). Without a client the layout comes up detached at 80x24. Never `set -g window-size manual`
+with no client attached: tmux 3.6a then segfaults on the next `new-window` (Control, Mind, the collector window;
+`clients_calculate_size`). Instead start the scratch server first, sized: `tmux -L <name> -f /dev/null new-session -d -s hold
+-x 220 -y 60 \; set -g default-size 220x60`, then start LucyTop with `COLUMNS=220 LINES=60` on that one command only
+(exported, they leak into every pane and curses draws garbled), then `--resize-main`. Drive panes only with `tmux -L <name> send-keys`.
+The test label's collector service carries the copy's `LUCYTOP_SOCKET` (the status marks never fall back to
+`lucytop-main` from a test label or a scratch HOME). After `Esc`, wait about 0.6 s before the next key: a key within the
+escape delay is read as part of an escape sequence. Known gap
 (Dec 13): with no `~/.zshrc` aliases, a one-word command such as `ls` reaches Lazy as "'ls' is not a command" (`terminal.zsh`
 takes the first letter of a one-word line); use `ls -la` or Alt-Enter. The code is in `src/lucytop/`; panes still start through the root
 `lucytop.py` (the old root `lucy_panes.py`/`lucy_mcp.py`/`lazy_*.py` shims were removed in plan 20).
