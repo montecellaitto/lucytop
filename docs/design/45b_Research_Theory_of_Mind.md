@@ -2,9 +2,27 @@
 
 Research note, 2026-12-14. "verify" marks a source cited from memory and not re-checked online in this pass.
 
+**How this relates to the other papers:** 45b is the theory mapping. 31 is the overview paper, 32 the grammar of thought, 33 the mathematics (its §14 gives the formulas for the items below), 45a the parameter evidence, and 47 the complete account of how the mind works. Doc 23 wins over all of them.
+
+> **Adopted (owner, Dec 14; recorded in 23).**
+> - **All seven improvements in §3 are in Beta 2** (23: "put it all in 2", then "keep it all in 2", with the ETA of about 14¾ h accepted):
+>   1. explicit, owner-visible and correctable models of the owner and of the other voice, hypotheses only, with the librarian flagging mismatches;
+>   2. the guard against sycophantic consensus: "agreed" carries a reason and a counter-point, each voice states its view before reading the other's, and the librarian tracks the agreement rate;
+>   3. a confidence line on answers, calibrated by the librarian; low confidence routes to recall, the other voice or the owner;
+>   4. one shared "now" focus (the global-workspace slot); owner speech always wins it;
+>   5. librarian ideas triggered by surprise, each recording the surprise behind it;
+>   6. inner speech condensed by default, expanded on disagreement, low confidence or surprise, with act outcomes written back to the stream;
+>   7. a time header and fact ages in "since your last turn".
+> - **The wording rule:** "bicameral" is a metaphor only. No claims of consciousness, feelings or real theory of mind (§4 stands as written).
+> - **Already ruled the same day, and consistent with this note:** two clocks (a continuous mind, turn-based voices that sample it and wake by threshold through Initiative); the conversation with the owner works by consensus while Luke leads Lucy in the work; the librarian is metacognition with its own stream; every voice writes only its own stream and all three hear all three; the librarian's ideas on the fly are hypotheses.
+> - **Where they are planned:** Beta 2, anchored by 43. The group chat is plan 44 T4b. Surprise in the novelty gate (the gate side of item 5) is plan 46 T10a. ⚠ open: no task in plans 42, 44 or 46 names items 1–7 yet, so their placement in a plan is still to be written.
+> - **Not adopted as rulings:** the unranked notes at the end of §3 (recasting "System 1", event-segmenting the delta). They stay advice.
+
 ## 1. Does it make sense?
 
 Yes, as a **functional design**, and it is better grounded than the name suggests. The split into an actor (Lucy), a planner/leader (Luke) and a monitor that watches, assesses and tunes slowly (the librarian) is almost exactly Nelson & Narens' **object level and meta level** joined by monitoring and control. It is also CLARION's meta-cognitive subsystem, which "monitors, directs and modifies" the other subsystems and sets their parameters. The memory layout (working set and focus, decaying memories, the external Stacks) matches CoALA's working memory plus episodic and semantic stores, the memory stream and reflection of Generative Agents, MemGPT's paging, and Clark & Chalmers' extended mind.
+
+*(Updated Dec 14, see 23: "Luke leads" holds for the work only. In the conversation with the owner, Lucy and Luke reach the answer by consensus, as peers; once a plan is agreed, or Luke plans on his own, his plan and handoffs direct what Lucy does, within her grades, and she may push back.)*
 
 The weak spot is the word **"bicameral"**. In Jaynes' theory the bicameral mind is the state *before* metacognition: one chamber issues commands as an unquestioned voice and the other obeys without introspection. A bicameral mind *with* a metacognitive third voice is, in Jaynes' terms, the breakdown into consciousness, not bicamerality. Jaynes' history is also widely rejected. Use "bicameral" as a picture of the Luke-leads-Lucy relation only, never as a claim.
 
@@ -19,7 +37,7 @@ These are the gaps that matter most in practice.
 
 | LucyTop element | Theory | Fit | Note |
 |---|---|---|---|
-| Luke leads, Lucy acts | Jaynes' bicameral mind (commanding "god" voice, obeying "man") | metaphor only | Jaynes' bicameral man had no introspection, and Lucy does (her own stream). The structure is closer to planner/executor in CoALA, or to SOAR/ACT-R goal stacks (verify). Jaynes' evidence is disputed (Block 1977 review; Cavanna et al. 2007, verify) |
+| Luke leads the work, Lucy acts (conversation by consensus) | Jaynes' bicameral mind (commanding "god" voice, obeying "man") | metaphor only | Jaynes' bicameral man had no introspection, and Lucy does (her own stream). The structure is closer to planner/executor in CoALA, or to SOAR/ACT-R goal stacks (verify). Jaynes' evidence is disputed (Block 1977 review; Cavanna et al. 2007, verify) |
 | Lucy fast and operational, Luke slow and deliberate | Dual process, System 1/2 (Kahneman 2011, verify; Evans & Stanovich 2013, verify) | partial | Both voices are the same kind of LLM, so the difference comes from role and prompt, not from mechanism. The real "System 1" is the collector, the rule-based digests and the novelty gate (no model, fast). Say that, rather than calling Lucy System 1 |
 | The librarian watches all streams, assesses, tunes parameters slowly with reasons | Metacognition: Nelson & Narens' monitoring/control; Flavell 1979 (verify); CLARION MCS | **strong** | Monitoring = norms, hypotest, anticipation hit rate, freeze log. Control = selfmod within `SCOPE`, `max_step`, versions and revert. N&N say the meta level holds a *model* of the object level, and the librarian should too (gap 3) |
 | Ideas for Lucy and Luke, always hypotheses, never act | Metacognitive control *proposing*, not executing; the reflection step in Generative Agents | strong | `may_act` only for trusted facts is a good, unusual discipline. Most agent papers let reflections steer behaviour directly |
@@ -41,7 +59,7 @@ These are the gaps that matter most in practice.
 | Voices' sense of elapsed time | No human analogue: humans feel time pass, while an LLM turn has no duration | **missing** | A voice can act on a stale picture ("disk at 91%" from 3 h ago) or misjudge how long the owner waited (gap 7) |
 | Streams as narration of acting | Inner Monologue (Huang et al. 2022) | partial | Their monologue is closed-loop *feedback* (success detectors, scene descriptions) fed back into planning. LucyTop's streams are mostly narration, and they should carry outcome feedback (did the act succeed?) |
 
-## 3. Top 6 gaps and improvements, ranked
+## 3. Seven gaps and improvements, ranked (all seven adopted for Beta 2, see the status block at the top)
 
 ### 1. Explicit models of the owner and of the other voice (theory of mind proper)
 - **Why:** In human ToM, others' beliefs are represented separately from one's own, and that separation is what the false-belief test probes. LLMs pass standard ToM vignettes but fail trivial alterations (Ullman 2023; Shapira et al. 2023 report 18.8% on the transparent-access variant). An LLM's implicit ToM cannot be trusted. Writing the model down makes it inspectable and correctable, the same move CLARION and N&N make for self-models.
@@ -51,6 +69,7 @@ These are the gaps that matter most in practice.
   - Keep these as hypotheses (never `may_act`), corrected by the owner, and shown in the Mind window.
   - Mismatches ("Luke assumes step 3 is done; Lucy's stream says it failed") are exactly what the librarian should flag.
 - **Cost:** small to code. It is a Stacks page type ("people") plus two working-set sections and a librarian check, and most of the plumbing exists.
+- ⚠ open: where these models live. 23 puts the theory of others in `people/` (the owner's profile), and `people/` is never sent to a cloud model, but the voices are cloud models and see only a people/ page's title and front matter (plan 42's people/ amendment). The design lead's Beta 2 brief names a separate `models/` kind (owner, lucy, luke; working preferences only; allowed to reach a cloud model). Neither 23 nor a plan settles this yet.
 
 ### 2. A guard against sycophantic consensus
 - **Why:** Du et al. show debate *can* help. Later studies find agents switch from right to wrong answers to agree with peers (Wynn et al. 2025, "Talk Isn't Always Cheap"), find that inter-agent sycophancy collapses disagreement too early (Yao et al. 2025), and find unguided homogeneous debate inflating consensus to ~90% while accuracy falls below a single agent (arXiv 2605.00914). Lucy and Luke run on the same model family, which is the worst case. User-directed sycophancy is also documented (Sharma et al. 2023, verify), and here the owner is the user.
@@ -58,8 +77,10 @@ These are the gaps that matter most in practice.
   - "Agreed" between voices, or with the owner, must carry **a stated reason and at least one counter-point or risk considered**.
   - An agreement that changes a prior position must say what evidence changed it.
   - The librarian monitors the **agreement rate**: if Lucy agrees with Luke (or both with the owner) above a threshold, it raises a hypothesis that consensus is being rubber-stamped.
-  - Optionally, make the first answer independent: each voice states its view *before* reading the other's.
+  - Optionally, make the first answer independent: each voice states its view *before* reading the other's. *(Updated Dec 14: adopted as a rule, not an option, see 23 item 2.)*
 - **Cost:** config (prompt and norms rules) plus a small librarian metric.
+- **Maths:** the agreement rate, 33 §14.10 and §14.11 (item 2).
+- ⚠ open: the exact form. The design lead's brief writes an agreement as `agree:` with `because:` and `but:`, counted only when it comes from the other voice, with blind first lines. 23 fixes the content (a reason and a counter-point; views stated before reading the other's) but not the syntax, and no plan task has it yet. The agreement-rate threshold is not set either (33 §14.11 offers a proposal only).
 
 ### 3. A metacognitive confidence / feeling-of-knowing signal
 - **Why:** In N&N, the retrieval-stage monitoring judgments are feeling-of-knowing and confidence (Hart 1965, verify), and control decisions (search longer, ask, give up) depend on them. Reflexion notes its weak point is the model's own self-evaluation. Confidence that is *checked against outcomes* (calibration) is the useful part.
@@ -69,6 +90,7 @@ These are the gaps that matter most in practice.
   - It reports it in plain words ("Lucy's 'high' was right 70% of the time this week").
   - Low confidence should *route*: ask the owner, recall more, or hand to Luke.
 - **Cost:** small. Mostly prompt and config, plus one calibration table the librarian fills.
+- **Maths:** the calibration error, 33 §14.2 and §14.11 (item 3).
 
 ### 4. A global-workspace "broadcast" moment
 - **Why:** GWT and GNW say that content becomes globally available by *winning a competition* and being broadcast to all processes at once, which Dehaene calls ignition (Mashour et al. 2020). LIDA implements this as coalitions competing for the workspace each cognitive cycle. LucyTop's bus sends everything to everyone, which is a feed, not a workspace.
@@ -78,6 +100,7 @@ These are the gaps that matter most in practice.
   - The owner speaking into the stream always wins it.
   - Show it at the top of the Mind window.
 - **Cost:** small to code. The working set and activation already rank items, so this is picking the top one with hysteresis and publishing it.
+- **Maths:** the slot's hysteresis, 33 §14.6 and §14.11 (item 4). Its thresholds are not set yet; 45a §3 #3's per-voice focus core (Beta 3) is the nearest evidence.
 
 ### 5. Tie the librarian's ideas to prediction error (surprise)
 - **Why:** Predictive processing treats prediction error as the signal that drives updating and attention (Friston; Clark 2013, verify). LucyTop already has predictions (norms per job, anticipation) and a novelty gate, but ideas come from idle dreaming and reflection budgets, not from surprise.
@@ -86,6 +109,7 @@ These are the gaps that matter most in practice.
   - When nothing is surprising, it generates fewer ideas. That also saves tokens.
   - Each idea records the surprise that prompted it.
 - **Cost:** small. The norms and anticipation exist, so this is wiring and a priority rule.
+- **Maths:** surprise against `norm:<job>` p10–p90, 33 §14.4 (the same test the novelty gate gains in plan 46 T10a).
 
 ### 6. Inner-speech style for streams: condensed vs expanded, with outcome feedback
 - **Why:** Vygotsky and Fernyhough describe inner speech as mostly **condensed** (abbreviated, for oneself) and **expanded** into full dialogue when a problem is hard or when perspectives conflict (Alderson-Day & Fernyhough 2015). Inner Monologue's gains came from feeding **outcomes** back into the monologue.
@@ -108,6 +132,7 @@ These are the gaps that matter most in practice.
   - Waking stays threshold-based (gap 4's ignition), with hysteresis and a refractory period, so voices are neither always on nor thrashing.
   - Owner speech always wakes the addressed voice.
 - **Cost:** small. The delta and cursors exist (brief's per-client cursor), and the work is formatting, ages and a re-check rule.
+- **Maths:** fact ages and waking, 33 §14.10 and §14.11 (item 7).
 
 Also worth noting, not ranked:
 - Keep the librarian's self-tuning **slow and explained**, as now. CLARION's MCS sets parameters too, but runaway self-modification is a known risk, and the I21 revert guarantee is the right answer.

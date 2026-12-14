@@ -723,3 +723,31 @@ This is an owner-approved exception to "experience becomes a memory only through
   6. Inner speech condensed by default, expanded on disagreement, low confidence or surprise, with act outcomes written back to the stream.
   7. A time header and fact ages in "since your last turn".
   - **Wording:** "bicameral" is a metaphor only (Luke leads, Lucy acts). No claims of consciousness, feelings or real theory of mind.
+- (owner, Dec 14: "keep it all in 2") Beta 2 keeps the chat, the ideas and all seven 45b items; the ETA of about 14¾ h (against the anchor's 11) is accepted. A further slip of more than 3 h beyond 14¾ h is raised with the owner.
+- (Dec 14, reported by the coding session as the owner's words to it: "yes, let counts move by 1") Consistent with the whole-number ±1 ruling above; no change. Recorded as reported, not heard by the design lead directly.
+- (owner, Dec 14: "LUCY IS A CONTROL PLANE IT MUST BE ABLE TO INTERACT WITH THE COMPUTER") **Lucy works on the computer.** Her shell keeps full reach: network, files, apps, the owner's tools. It goes through Claude Code's normal permission prompts in the owner's mode.
+  - **The default `claude.lucy.sandbox` becomes `guard`** (new).
+    - It blocks only what would let a voice get around the owner: the tmux socket (typing into panes, the console or the Mind input), and writes to LucyTop's own code, venv, data folder and the voices' settings and hooks. That stops it approving its own work or rewriting its guards.
+    - Everything else on the machine is open.
+  - `strict` stays available as an option, and `off` remains.
+  - The ask-first rules for tmux, lucytop and lazy stay. Driving LucyTop itself goes through its MCP tools, which have their own guards.
+  - The ask rule on `osascript` is dropped: app control is the owner's mode's call.
+- (owner, Dec 14: "yes accept all 7, plan 39 after beta 2") **Design 39's seven questions are answered as recommended:**
+  1. B first, then A1 (observe plus app CLI/AX), then A2 (keyboard and clicks).
+  2. App CLI and `osascript` run alone only inside an approved shortcut, with exact argv, per app; anything else goes to Lazy.
+  3. Screen capture is allowed, off by default, asks each time outside shortcuts, and images are never stored.
+  4. The never-touch list is as drafted, plus Messages and Mail.
+  5. The voices propose app shortcuts and run approved ones.
+  6. The owner can add sources without code, using allowlisted read-only tools.
+  7. macOS first; Linux follows 27.
+  - Plans for 39 are written after `beta-2`.
+- (owner, Dec 14: "stop trying to lock this down it is an intelligent control plane remember why we are doing this and it is to control the computer from one place without crazy scripting and token usage and having context and intent and creativity to manage the computer like interacting like a person") **Purpose over lockdown.**
+  - LucyTop is an intelligent control plane: one place to control the computer, with context, intent and creativity, the way you would work with a person, without heavy scripting or token spend.
+  - **Security keeps only the owner's doors:** voices can't approve their own work, impersonate the owner, or rewrite LucyTop's guards. Plus the existing lists in code.
+  - No new restriction layers are added unless a real way around those doors is found, and then the smallest fix.
+  - Every feature is judged first by whether it helps the owner run the computer this way, cheaply.
+- (design lead, Dec 14, settling the open items left by the papers pass, within the owner's rulings)
+  1. **The voices' models of the owner and of each other** live in a cloud-allowed Stacks kind `models/` (`models/owner.md`, `models/lucy.md`, `models/luke.md`). These pages hold working preferences and beliefs about using LucyTop only, as dated hypotheses. Personal details, or anything about other people, are refused there and belong in `people/`, which stays local.
+  2. **The consensus form:** `agree:` counts only from the voice that did not write the plan, and must carry `because:` and `but:` (one counter-point). In an owner thread, each voice's first line is written before it sees the other's. A changed position names its evidence. The agreement rate is a signal; its flag threshold is set when 46 T4e lands (proposal: above 0.9 over 20 threads).
+  3. **The margin a tunable must win by:** a replay trial must beat the base by `selfmod.margin` (0.04) on the signal, over at least `trial.replay.min_pairs` (30) pairs. `trial.replay.min_margin` aligns to `selfmod.margin`.
+  4. **The seven 45b items are placed** in plans 44 (T4b, T4c, T4d), 46 (T4e) and the 42 × 44 merge task.

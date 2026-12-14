@@ -2,29 +2,33 @@
 
 *An engineering paper on a universal, terminal-first master control plane for one computer, operated by a human and by several AI voices.*
 
+**How this relates to the other papers:** 31 is the overview paper. 32 is the grammar of thought, 33 the mathematics of the mind, 45a the parameter evidence, 45b the theory mapping, and 47 the complete account of how the mind works (see 47 for the complete account). Doc 23 wins over all of them, and 43 anchors Beta 2.
+
 ---
 
 ## Abstract
 
-LucyTop is a universal, keyboard-first control plane for a single computer. One per-user **collector** process observes the machine and writes everything it sees — latest readings, history, change rows, per-minute metrics, an activity journal and a durable event outbox — into one SQLite file. Every surface reads from that file: dashboard panes, a CLI, a real zsh shell wrapped as an "AI shell" (Lazy Terminal) and MCP-speaking agents (Lucy, the operator; Luke, the advisor). Most interaction uses no LLM at all; the plane is fully usable with the model layer absent. When a model is used, it is reached through one provider-neutral gateway with named profiles and a hard **drafts-only** rule: nothing an LLM writes applies itself. Everything consequential — a draft, a tool elevation, a model-server action, a command handed to the operator's shell, a rollback — becomes an **action** in one lifecycle, shown in one **Decisions** list. **F12** pauses all background AI work from any pane, without a model in the loop. On top of state and activity sits a **knowledge library** that indexes the machine's manuals, apps, settings, file map and frequently used files, and holds the plane's **memories** as fluid text found by a hybrid vector + FTS5 **`recall()`**. A **state of mind** is a small relational network with per-voice activation; its working set is in front of Lucy and Luke every turn, never queried, and both voices speak to themselves and each other through monologues on the bus. One exception to drafts-only — **guarded self-modification** — lets the librarian improve its own memory-management prompts within hard guard rails, with checkpoints and automatic rollback on drift.
+LucyTop is a universal, keyboard-first control plane for a single computer. One per-user **collector** process observes the machine and writes everything it sees — latest readings, history, change rows, per-minute metrics, an activity journal and a durable event outbox — into one SQLite file. Every surface reads from that file: dashboard panes, a CLI, a real zsh shell wrapped as an "AI shell" (Lazy Terminal) and MCP-speaking agents (Lucy, the operator; Luke, the advisor). Most interaction uses no LLM at all; the plane is fully usable with the model layer absent. When a model is used, it is reached through one provider-neutral gateway with named profiles and a hard **drafts-only** rule: nothing an LLM writes applies itself. Everything consequential — a draft, a tool elevation, a model-server action, a command handed to the operator's shell, a rollback — becomes an **action** in one lifecycle, shown in one **Decisions** list. **F12** pauses all background AI work from any pane, without a model in the loop. On top of state and activity sits a **knowledge library** that indexes the machine's manuals, apps, settings, file map and frequently used files, and holds the plane's **memories** as fluid text found by a hybrid vector + FTS5 **`recall()`**. A **state of mind** is a small relational network with per-voice activation; its working set is in front of Lucy and Luke every turn, never queried, and each voice writes its own stream and acts on the bus (from Beta 2 the librarian joins as a third voice, metacognition, and all three hear all three; §4.20). Drafts-only has a short list of owner-chosen exceptions, each versioned, explained and reversible: **guarded self-modification** lets the librarian improve its own memory-management prompts within hard guard rails, with checkpoints and automatic rollback on drift; **automatic memories** keep small or highly unique items; and from Beta 2 the librarian **self-tunes** one parameter at a time within code ranges.
 
 This paper describes **how it works**: the theory, the architecture, the data model, the principal workflows and the security boundaries that keep the plane honest.
 
-**Scope of this paper.** It describes the system as one shape, not as a progress report. Plans 19, 20 and stage 4a (the knowledge baseline) have all landed, so the collection plane, the bus, the journal, the gateway, the tool catalog, the task runner, the action lifecycle, the F12 pause, the knowledge library, the state of mind and the monologues are **in code today**. Where a surface still lives in the design set rather than `src/lucytop/`, a subsection or table row carries a short trailing marker — `(designed · direction 23)` for the Home / Control rebuild, `(stage 4b)` for the memory refinements, `(later)` for Linux and School. The marker is for honesty, not tracking.
+**Scope of this paper.** It describes the system as one shape, not as a progress report. Plans 19, 20 and stage 4a (the knowledge baseline) have all landed, so the collection plane, the bus, the journal, the gateway, the tool catalog, the task runner, the action lifecycle, the F12 pause, the knowledge library, the state of mind and the monologues are **in code today**. Where a surface still lives in the design set rather than `src/lucytop/`, a subsection or table row carries a short trailing marker — `(designed · direction 23)` for the Home / Control rebuild, `(stage 4b)` for the memory refinements (merged since: see Update 2), `(Beta 2)` / `(Beta 3)` for what 43 anchors next, `(later)` for Linux and School. The marker is for honesty, not tracking.
 
-**Update (Dec 14).** Stage 4a is merged to `main` (plan 29 Tasks 1–14, with design 33 §F's invariants I1–I20 as property tests), and fragmenting shipped with it. 23 "Beta scope widened" put three more things **in the beta**: design 28 (Home grid, Control sections, Luke, one key grammar), model servers and GPU control (plan 34), and Stage 4b (plan 35). Design 38 (model routing) was accepted the same day with its three rulings: a second embedding space, nomic-embed-text as its model, and per-task LLM tiers. Measured costs are in 37, and the mathematics in 33.
+**Update (Dec 14).** Stage 4a is merged to `main` (plan 29 Tasks 1–14, with design 33 §F's invariants I1–I20 as property tests; I21 came with stage 4b), and fragmenting shipped with it. 23 "Beta scope widened" put three more things **in the beta**: design 28 (Home grid, Control sections, Luke, one key grammar), model servers and GPU control (plan 34), and Stage 4b (plan 35). Design 38 (model routing) was accepted the same day with its three rulings: a second embedding space, nomic-embed-text as its model, and per-task LLM tiers. Measured costs are in 37, and the mathematics in 33.
 
-The main surfaces still designed-not-yet-built:
+**Update 2 (Dec 14, later).** Stage 4b (plan 35, with design 38 K-a…K-f), plan 34 (model servers and GPU), the novelty gate, the init recipes, the Mind window, automatic memories, per-voice streams with the librarian's readable Bus summaries, and the soak tools are **on `main`**. The invariants are now **I1–I21**: I21 says every self-applied change is versioned and revertible. Doc 43 anchors the next release, **Beta 2**, and its scope is closed. The math for everything below is in 33 (§4.3–§4.4 for the gate and automatic memories, §13.3 for self-modification, §14 for Beta 2 and Beta 3).
 
-- **In the beta, being built:**
-  - the **Home tile grid**, the **Lucy Control rebuild** as one view with sections and an always-visible real leaf pane, and the **Luke** pane as a rename of the current `CC` slot on F9 (design 28, plan 36);
-  - **Models·GPU** control: server adapters (ollama first, then LM Studio, llama.cpp, vLLM, openai-compatible), load / unload, light vs heavy, GPU memory; macOS Metal only (plan 34);
-  - **stage 4b** (plan 35): maturity promotion, rerank on stored vectors, the Ollama embedding switch, anticipation and semantic jumps, snapshots, `norms`, bridge ideas, reflection and concept labels, hypothesis testing, **guarded self-modification with checkpoints (on by default)**, and the Mind window;
-  - **design 38**: embedding spaces (`fast` MiniLM; an optional `long` space on nomic-embed-text, off until a Decision) and LLM tiers per task.
-  - **later rulings the same day (23):**
-    - a **local embedding gate** in front of every background LLM call: the task's input is embedded in `fast`, and the call is skipped as `skipped: not novel` when nothing is new enough; Lazy's classify tries a nearest-neighbour vote first. The gate is open whenever the librarian is down, and it never applies to answers to the owner. 33 §4.3 has the maths.
-    - **first-run init recipes** in `config/data/init/` (machine profile, apps and help, manuals, settings, file map, LucyTop docs), run once, resumable, idempotent and F12-aware, with every recipe-like definition living in config rather than code;
-    - the **Mind window** showing the state of mind, the thought stream and a live bus feed side by side, with the graph drawn as a Mermaid slice in leaf (terminal only).
+- **On `main` (built):**
+  - **stage 4b**: maturity promotion (3 uses, then 3 verified successes), rerank on stored vectors (top 30, weight 0.5), the embedder switch, anticipation (10) and semantic jumps (3 nodes, cosine ≥ 0.70), snapshots, `norms`, bridge ideas, reflection and concept labels, hypothesis testing, and **guarded self-modification with checkpoints (on)**;
+  - **design 38**: the `fast` space, an optional `long` space on nomic-embed-text (off until a Decision), and the LLM tiers applied in config (`log_summary` haiku, `memory_text` sonnet, `memory_judge` default);
+  - the **novelty gate** on background tasks (§4.10b), **automatic memories** for small or highly unique items (§4.14), the **init recipes** (§4.18) and the **Mind window** (§4.19);
+  - **Models·GPU** control (plan 34), and the Home grid and Control sections (`ui/home.py`, `ui/sections/`), which Beta 2's usability tracks finish.
+- **Beta 2** (43; plans fw2, fw3a/b, 42, 44, 46 Phase A + T10a; designed, not built):
+  - **Stacks**: a git-versioned library of pages, sets and fixed truths. The flow is Stacks → mind → memory, through a spaced gist rule.
+  - **Initiative** at level 2, "suggest".
+  - **The readable mind**: a focus card, attention, three streams (Lucy, Luke, the librarian) that all three hear, and a group chat that works by consensus.
+  - **The librarian as metacognition**: self-assessment signals, the owner's need curve, replay trials, slow self-applied tuning with plain explanations, and **surprise in the gate**.
+- **Beta 3** (plan 46 Phase B): stability that grows with spaced use, a focus core with ignition and hysteresis, homeostatic downscaling of soft edges, structure-mapped analogies, and the Metacognition row.
 - **After the beta:** the **local Linux platform layer** (per-OS adapters, systemd user unit, container-tested; design 27), plugins, graph theory for the mind, and **"School"**: learning by reading, doing, experiencing and observing, with exams and a report card (TODO 30).
 
 ---
@@ -59,11 +63,11 @@ The design is held together by a small set of rules. Each rule has a reason, and
 | **Never freeze** | Panes and the Lazy relay never wait on SQLite, a socket, a provider or the gateway. All I/O is bounded, queued or run on a pool. |
 | **State summary, assembled from the store** | A compact machine summary with a budgeted core and demand-driven sections is rebuilt on change, never on a timer. The LLM starts oriented; the owner's warm-up disappears. |
 | **Settings in config, security in code** | Every tunable lives under `config/`. Allowlists, sandbox flags, canary checks, masking rules and the elevation contract live in code. The owner tunes everything a model may touch; nothing a model touches changes a boundary. |
-| **Drafts only, forever** | Every change made by an LLM is a validated draft; the owner applies it. The one exception is **guarded self-modification** of memory-management prompts, within a code-scoped list, with checkpoints and automatic rollback. |
+| **Drafts only, forever** | Every change made by an LLM is a validated draft; the owner applies it. The listed exceptions, each versioned, explained and reversible: **guarded self-modification** of memory-management prompts within a code-set scope (§4.16), and **automatic memories** for small or highly unique items, which are knowledge and never actions (§4.14). Beta 2 adds self-applied tunables (§4.16). |
 | **LLM-agnostic roles** | Lucy (operator), Luke (advisor), Stateless (Lazy), Task, Native assistant — each is a role, filled by any provider that passes its capability checks and the no-tools canary. "Lucy Claude" is Claude Code playing the Lucy role, nothing more. |
 | **Memories are fluid text** | A memory is a short document with a vector and provenance, not a pointer to a file or a copy of state. Hard memories are true by source and versioned; soft memories decay, reinforce and coalesce. |
 | **Learning is a channel, not a project** | The plane learns by reading the machine, experiencing events, doing tasks and observing the owner. Nothing it learns changes behaviour without a Decision. |
-| **Two voices, one mind** | Lucy and Luke are inner monologues of the same control plane: they share one shared monologue and each keeps a per-task focused monologue so the context window stops being the limit. |
+| **Three voices, one mind** | Lucy acts, Luke plans and leads her in the work, and the librarian is metacognition. Each writes its own stream and all three hear all three; acts go on the bus; each voice keeps a per-task focus so the context window stops being the limit. *(Updated Dec 14: was "two voices, one shared monologue", see 23 and §4.20.)* |
 
 ### 2.1 Theoretical core
 
@@ -71,7 +75,7 @@ The design is held together by a small set of rules. Each rule has a reason, and
 - **Bounded data flows.** Every reading carries a `collected_at`; stale reads show their age. Every change row is keyed by identity, not position; volatile fields are kept out of the diff. Every change run and every event has a retention tier.
 - **Capability parity across providers.** Each adapter declares a capability set (`sessions`, `tools`, `mcp`, `json`, `stream`, `local`, `notools`, `catalog`). A profile requires a set; a provider that lacks a capability is refused for that role, and the reason is shown. A background CLI must pass a **no-tools canary** (a planted file is not readable) before it can run a background profile.
 - **Approval as the only privilege elevation.** A background tool call that is not in the task's grant becomes a **⚙ tool** Decision. A shell command needed by a task becomes a **▶ command** Decision handed to Lazy for Enter approval. "Always allow" is itself a **✎ draft** that changes the task's grant.
-- **Guarded self-modification.** Memory-management prompts only; held-out probe set; multi-day trials on a share of the work; small steps; cooldowns; weekly cap; drift watch with automatic rollback to a prior version; checkpoints bundling several prompts and tunables, revertable by the owner.
+- **Guarded self-modification.** Memory-management prompts only; held-out probe set; multi-day trials on a share of the work; small steps; cooldowns; weekly cap; drift watch with automatic rollback to a prior version; checkpoints bundling several prompts and tunables, revertable by the owner. *(Updated Dec 14, see 23: from Beta 2 the librarian also self-applies tunables, one at a time, paced by class and explained; §4.16, §4.20.)*
 
 ---
 
@@ -358,7 +362,7 @@ Lazy **never runs a command without the user's Enter**, and CHECKs are drawn fro
 | Role | Conversation | Plane access | Default provider |
 |---|---|---|---|
 | **Lucy** (operator; execution and control) | Persistent | Full `ALLOWED` MCP profile; native shell / file tools **ask per call** | claude |
-| **Luke** (advisor; management, advice, planning; executes when the owner asks) *(designed · plan 36 track R; today the advisor is the Lucy Claude · Control pane `CC` with Lucy's prompt)* | Persistent | Voice `luke` in `llm/tools.py` is a **strict subset** of Lucy's grant (shared read tools and `note` / `remember` / `pin` / `forget`; many of Lucy's pane-control and action tools are `lucy`-only) | claude |
+| **Luke** (advisor; management, advice, planning; executes when the owner asks) *(built · plan 36; pane `CC`, title `Luke · advises`)* | Persistent | Voice `luke` in `llm/tools.py` is a **strict subset** of Lucy's grant (shared read tools and `note` / `remember` / `pin` / `forget`; many of Lucy's pane-control and action tools are `lucy`-only) | claude |
 | **Stateless** (Lazy) | None; full context per call | Context package from the gateway | claude `-p` (haiku for classify) |
 | **Task** | For the task only | Read-only catalog tools its definition names | per task |
 | **Native assistant** (not managed by LucyTop; opt-in opt-out with `--claude-access`) | the user's own Claude Code session | Read-only: `brief`, `summary`, `changes`, `recall` | n/a — runs in whatever CLI the user already has |
@@ -367,7 +371,7 @@ Lazy **never runs a command without the user's Enter**, and CHECKs are drawn fro
 
 **The confirmation guard** (in `lucy/mcp.py`): while a y/n confirmation is on screen (detected in the viewer's state), `dashboard_key` and `dashboard_click` refuse `y` and clicks; `Q` (quit) is never sent. `dashboard_confirm` is the only path for an MCP tool to resolve a confirmation, and it always surfaces the exact action to the owner.
 
-**Luke generally tells Lucy what to do.** Luke writes plans as Markdown under `<data folder>/plans/` and hands steps to Lucy on the bus (`plan.handoff`); Lucy reports back (`plan.result`), which updates the plan's live view in leaf. A handoff is **information for Lucy, not approval by the owner** — anything Lucy does still goes through drafts and Decisions.
+**Luke generally tells Lucy what to do.** Luke writes plans as Markdown under `<data folder>/plans/` and hands steps to Lucy on the bus (`plan.handoff`); Lucy reports back (`plan.result`), which updates the plan's live view in leaf. A handoff is **information for Lucy, not approval by the owner** — anything Lucy does still goes through drafts and Decisions. *(Updated Dec 14, see 23: in the conversation with the owner Lucy and Luke work by consensus; Luke leads the work once a plan is agreed or he plans alone, and Lucy may push back. §4.20.)*
 
 ### 4.5 Lucy Control and the leaf pane
 
@@ -387,7 +391,7 @@ Lazy **never runs a command without the user's Enter**, and CHECKs are drawn fro
 - **Running** lists every background process (collector, task runner, each task, bus, journal, model servers, transcript readers, the librarian) with its heartbeat, cadence and controls. `o` on/off, `g` run now, `s` stop. The `⏸ PAUSED` banner replaces the header when F12 is on.
 - **Activity** shows the journal timeline (audit trail), filterable by source and episode.
 - **AI** holds one row per role: provider, model, fallbacks, ready or why not, usage. Expanding a row shows the prompt, the context recipe and a preview (the exact masked payload that would go now).
-- **Models·GPU** *(beta · plan 34)* shows discovered model servers, installed and loaded models, GPU and memory. **Light** actions (load, unload, per-request options) go direct; **heavy** ones (pull, remove, server start/stop) create a Decision. Lucy acts on light actions freely except when a load would leave too little free memory; heavy actions ask.
+- **Models·GPU** *(built · plan 34)* shows discovered model servers, installed and loaded models, GPU and memory. **Light** actions (load, unload, per-request options) go direct; **heavy** ones (pull, remove, server start/stop) create a Decision. Lucy acts on light actions freely except when a load would leave too little free memory; heavy actions ask.
 - **Context** shows the summary spec, runbook and shared prompts in layers (base, yours, overlays, effective). `d` diff, `v` versions, `r` restore.
 - **Knowledge** *(stage 4a)* shows memories, recipes and shortcuts.
 - **Settings** is the full list with the schema's type, choices, description and whether a change applies live.
@@ -395,7 +399,7 @@ Lazy **never runs a command without the user's Enter**, and CHECKs are drawn fro
 
 ### 4.6 Actions and the Decisions list
 
-Everything consequential — a draft, a tool elevation, a model-server action *(beta · plan 34)*, a command Lazy will run, a rollback *(later)*, a shortcut (chain) promotion, an optimizer proposal — is one **action**, with one lifecycle. The pane under Context & Prompts is **Command & Decisions** (the interim renamed Meta Prompter). The section-based rebuild moves it to the top of Lucy Control's sections, direction 23.
+Everything consequential — a draft, a tool elevation, a model-server action *(built · plan 34)*, a command Lazy will run, a rollback *(later)*, a shortcut (chain) promotion, an optimizer proposal — is one **action**, with one lifecycle. The pane under Context & Prompts is **Command & Decisions** (the interim renamed Meta Prompter). The section-based rebuild moves it to the top of Lucy Control's sections, direction 23.
 
 ```mermaid
 stateDiagram-v2
@@ -546,27 +550,28 @@ A recipe lists a profile's payload **sources** in order, each with a byte cap, p
 - **Byte-for-byte compatibility.** Lazy's default recipe reproduces today's payload byte for byte, so nothing changes until an owner edits a recipe.
 - **Preview.** The exact masked payload a profile would send now, bytes per source and total against the budget, viewed in leaf; `preview(profile)` is a read MCP tool for Lucy.
 
-### 4.10a Model routing *(design 38 · beta)*
+### 4.10a Model routing *(design 38 · built)*
 
 Measurements in design 37 § 3.6 show that no single model fits every task, so the plane routes calls by what the task needs.
 
 - **Embedding spaces.** Each kind of chunk lives in **one index with one fixed model**, and cosines are never compared across spaces. The `fast` space (MiniLM ONNX on the CPU, 384-d, ~119 chunks/s at 256 tokens, ~4 ms a query) holds everything today and holds memories for good. An optional `long` space (nomic-embed-text through ollama on the GPU, 768-d, up to 1024 tokens) takes manuals and long docs once a `model ⬇` Decision enables it, and runs idle-only and GPU-gated. Thresholds move under `memory.thresholds.<space>` and `mind.thresholds.<space>`. Recall fuses the spaces by rank (RRF), so no score calibration is needed.
-- **LLM tiers per task.** Profiles pick the model that matches the task's difficulty and cost. An interactive turn (Lucy / Luke) picks a strong model; a routine summary (log summary, episode digest) can pick a smaller one; a probe can pick a local one. The gateway's metered rule (§4.10) is unchanged — routing picks tiers, not billing classes.
+- **LLM tiers per task.** Profiles pick the model that matches the task's difficulty and cost, and the ruled tiers are applied in config: `log_summary` on haiku, `memory_text` (file summaries, memory text, fragments, labels) on sonnet with a local ollama fallback that is never metered, and `memory_judge` (coalesce, reflection, self-modification proposals) on the default model with the same fallback. Interactive turns (Lucy / Luke) keep the default model. The gateway's metered rule (§4.10) is unchanged — routing picks tiers, not billing classes.
 - **How the choice shows.** The AI section of Lucy Control shows the profile → provider / model → fallbacks → ready / why not; `preview(profile)` shows what would go now. Tuning a tier is a `=` edit in Settings (Lucy's door is `propose(kind="setting", ...)`); the role and the needs stay locked.
 
-### 4.10b The local embedding gate *(direction · 23 Dec 14 "Beta scope widened")*
+### 4.10b The local embedding gate *(built · plan 35 correction 10; 23 Dec 14)*
 
-The cheapest LLM call is the one that never happens. Before any background LLM task's model call, the task's input is embedded **locally** in the `fast` space and compared against the store. If the item is **not novel** (close to an existing memory cluster or already covered), the call is skipped and the run ends `skipped: not novel`. This is the headline cost-cutting mechanism of the beta — the measurements in design 37 build on it.
+The cheapest LLM call is the one that never happens. A background task whose entry in `config/data/tasks.yaml` has a `gate` mapping embeds its input **locally** in the `fast` space before its model call, and compares it with the inputs it last handled. If nothing is new enough, the call is skipped, the previous result stands, the journal says "unchanged", and `llm_calls` gets outcome `skipped: not novel`, which costs no budget.
 
-- **Where it runs.** On the task runner, before `gateway.start(...)`; the embedding goes through the librarian's warm MiniLM session (same model as `recall`), falling back to keyword novelty when the librarian is down.
-- **Lazy's classify** tries a **NN vote** on prior classifications first and falls back to the model only when the vote is thin, so a familiar line routes without a model call.
-- **Visible.** A `task.<name>.skipped` event with reason `not novel`; counted in Control's Running row for that task and in `llm_calls.usage(since)` as **not**-a-call.
+- **The test** (33 §4.3). An item is old when its cosine to one of the task's recent inputs reaches `tasks.gate.similar` (0.95). One item is skipped when it is old; a batch is skipped when under `tasks.gate.min_new` (0.1) of its items are new. Each task keeps a ring of its last `tasks.gate.window` (64) input vectors, added only when a run ends done. A task whose gate names a subject (a file path, an item or cluster id) keeps a small ring per subject instead, so a file is compared only with its own earlier versions.
+- **Fail-open.** With the librarian absent, slower than `tasks.gate.wait` (1 s), or keyword-only, the call runs as before. The gate never applies to Lucy's, Luke's or Lazy's answers to the owner, and its thresholds are the owner's (`tasks.*` is outside self-modification).
+- **Not built.** The local-first nearest-neighbour vote for Lazy's classify, named in 23, has no code yet.
+- **Beta 2** (46 T10a). Surprise also passes the gate: a value outside its `norm:<job>` p10–p90, or a changed identity field, so "the same line, a different port" is not skipped. There will be a cap of 10 consecutive skips and at least one real call a day.
 
 ### 4.10c Performance and budgets *(design 37)*
 
 Design 37 pins what the plane costs on this M4 Pro with the shipped pinned models, and the beta is measured against it.
 
-- **Recall** (§4.13): p50 ~10–20 ms warm at 150k vectors; p95 ~30–40 ms; with cross-encoder rerank (beta) ~50–70 ms p50.
+- **Recall** (§4.13): p50 ~10–20 ms warm at 150k vectors; p95 ~30–40 ms; with cross-encoder rerank (later; the built rerank uses stored vectors and costs microseconds) ~50–70 ms p50.
 - **Embedder throughput:** MiniLM ONNX CPU at 2 threads reaches ~597 chunks/s at 64 tokens, ~119 at 256, ~47 at 512 (its position cap). ollama nomic-embed-text (GPU, 768-d) reaches ~138 at 64, ~64 at 256, ~34 at 512, ~16 at 1024. A query embeds in ~3–4 ms warm (MiniLM) or ~11 ms (nomic).
 - **Caches win 5×.** Context recipes are cached per source until a bus event invalidates them; a warm Lucy turn pays for one recipe assembly and reuses it across sibling calls. The log summary and the optimizer batch per `logs.batch`.
 - **Known risks** that design 37 records explicitly: `log_summary` can exhaust its daily budget inside ~100 min when `logs.batch` fires hot; the vector snapshot is rewritten whole on save (cheap at 150k, worth watching at 1M); the knowledge file cap (`knowledge.max_mb`) and the display cap aren't the same value.
@@ -615,7 +620,7 @@ Local model servers (Ollama, LM Studio, llama.cpp, vLLM, any `/v1`-speaking serv
 
 `--upgrade` reinstalls what the installer owns (deps changed → pip; Swift changed → rebuild and prune old `lucy-sensors-*` binaries; collector restarted; missing links re-created). `--uninstall [--purge]` removes only what the installer created; `--purge` requires the typed word "delete" and refuses a symlinked folder, `$HOME` or above, or a folder with no `install.json`.
 
-### 4.13 The knowledge library and the librarian *(built · stage 4a; `norms`, rerank, the embedder switch and embedding spaces are stage 4b and design 38, in the beta)*
+### 4.13 The knowledge library and the librarian *(built · stage 4a and stage 4b, with design 38)*
 
 LucyTop starts out knowing the computer, and learns from everything it sees. The library has three files.
 
@@ -636,8 +641,8 @@ LucyTop starts out knowing the computer, and learns from everything it sees. The
 | `settings` | `~/Library/Preferences/*.plist`, shell and tool configs (`~/.zshrc`, `~/.gitconfig`, `~/.config/**` text) | yes, masked |
 | `filemap` | `os.scandir` of `knowledge.roots` (HOME, `/Applications`, `/opt/homebrew`, `/usr/local`) with exclusions; metadata only | **no** — SQL + FTS5 only; directory and project summaries embedded |
 | `usage` | Spotlight `kMDItemUseCount` and `kMDItemLastUsedDate`, LucyTop journal, shell history (path tokens, after masking), git log in repos the map found | feeds the usage score |
-| `files` *(beta · track K)* | files whose usage score passes `knowledge.summary_threshold` | summary + text chunks (summary by a task) |
-| `norms` *(stage 4b)* | state.sqlite3 history rollups, no model: per job what is normal | yes, one doc per job |
+| `files` | files whose usage score passes `knowledge.summary_threshold` | summary + text chunks (summary by a task) |
+| `norms` *(stage 4b · built)* | state.sqlite3 history rollups, no model: per job what is normal | yes, one doc per job |
 | `lucytop` | runbook, prompts, `config/` docs, design docs; plus the synthetic `lucytop:tools` and `lucytop:recipes` docs that mirror the catalog and the recipe set | yes |
 
 Chunks are keyed by `sha256(normalised text) + model`; only new hashes are embedded; orphans are removed. Baseline docs are versioned, not decayed.
@@ -657,7 +662,7 @@ recall(query, kinds=None, k=10, rerank=False, since=None, agent=None, expand=0)
 2. Vector top-50 (numpy over the matrix, masked by kinds / since / archived) and FTS5 bm25 top-50 (bounded query: ≤ 8 terms, stop words dropped, `LIMIT 50`) in parallel.
 3. **Reciprocal rank fusion** `Σ 1 / (60 + rank)` — tuning-free because cosine and bm25 scores sit on different scales.
 4. Boost: `+ w_r·exp(−Δt·ln2/half_life[kind]) + w_i·importance`. Hard memories: no recency term.
-5. Optional rerank *(stage 4b · plan 35 T2, K-b)* of the top `knowledge.rerank.top` (30) by the cosine of the query against the hits' **stored** vectors, with no re-embed and no cross-encoder; skipped past the deadline (`+rerank skipped`).
+5. Optional rerank *(built · plan 35 T2, K-b)*, weight `knowledge.rerank.weight` 0.5, of the top `knowledge.rerank.top` (30) by the cosine of the query against the hits' **stored** vectors, with no re-embed and no cross-encoder; skipped past the deadline (`+rerank skipped`).
 6. When `agent` is given, the hits are injected into that voice's activation at `mind.recall_gain` (0.5). There is no score boost.
 
 Built weights: `w_r` = `w_i` = 0.01, against RRF scores of at most 2/61 ≈ 0.033 (33 §2).
@@ -675,18 +680,19 @@ Built weights: `w_r` = `w_i` = 0.01, against RRF scores of at most 2/61 ≈ 0.03
 
 The keyword leg, not the vector leg, sets the latency: FTS5 `OR` scores every document that matches any term. The librarian's `answer()` has no deadline yet, so common-word queries at ≥ 200k can leave the caller with an empty result (37 R2).
 
-**Embedding spaces** *(design 38 · ruled Dec 14 · beta)*. Each kind lives in one index with one fixed model: `fast` (MiniLM ONNX on the CPU, 384-d, 119 chunks/s at 256 tokens, 4 ms a query) holds everything today, memories for good. An optional `long` space (nomic-embed-text through ollama on the GPU, 768-d, up to 1024 tokens; ruled over Qwen3-Embedding-0.6B, which is 3.6× slower and comes later only by a `model` Decision after the 4b probes compare them) takes manuals and long docs once a Decision enables it, and runs idle-only and GPU-gated. Recall fuses the spaces by rank (RRF), so no score calibration is needed across models, and a space that misses its `query_wait` is skipped. Cosines are never compared across spaces, so thresholds move under `memory.thresholds.<space>` / `mind.thresholds.<space>`.
+**Embedding spaces** *(design 38 · built; `long` off until a Decision)*. Each kind lives in one index with one fixed model: `fast` (MiniLM ONNX on the CPU, 384-d, 119 chunks/s at 256 tokens, 4 ms a query) holds everything today, memories for good. An optional `long` space (nomic-embed-text through ollama on the GPU, 768-d, up to 1024 tokens; ruled over Qwen3-Embedding-0.6B, which is 3.6× slower and comes later only by a `model` Decision after the 4b probes compare them) takes manuals and long docs once a Decision enables it, and runs idle-only and GPU-gated. Recall fuses the spaces by rank (RRF), so no score calibration is needed across models, and a space that misses its `query_wait` is skipped. Cosines are never compared across spaces, so thresholds move under `memory.thresholds.<space>` / `mind.thresholds.<space>`.
 
 **Fallback.** When `recall.sock` is unreachable, readers fall back in-process to FTS5-only and say so ("keyword search only — the librarian isn't running"). Readers never load an embedding model.
 
-### 4.14 Memories, dreaming and novelty *(built · stage 4a, fragmenting included; maturity promotion, snapshots and hypothesis testing are stage 4b, in the beta)*
+### 4.14 Memories, dreaming and novelty *(built · stage 4a and stage 4b; stability that grows with use is Beta 3)*
 
-- **Memories are fluid text, not objects.** A memory is a short text document with a vector, strength, provenance, history and a `form` field. Today's forms: `episode`, `relation`, `hypothesis` (status `open|supported|refuted`), `index` (points to a collection). A **`snapshot`** form (of a state of mind, written on notable events) is beta · plan 35 T7. Memories point to memories through `memory_links(src, dst, kind: part_of|about|supports|contradicts|derived_from|follows, weight, at, roles)`. Deleting a file never changes a memory.
+- **Memories are fluid text, not objects.** A memory is a short text document with a vector, strength, provenance, history and a `form` field. Today's forms: `episode`, `relation`, `hypothesis` (status `open|supported|refuted`), `index` (points to a collection). A **`snapshot`** form (a voice's working set and focus, written on a notable event, at most `mind.snapshots_per_day` 20) is built (plan 35 T5). Memories point to memories through `memory_links(src, dst, kind: part_of|about|supports|contradicts|derived_from|follows, weight, at, roles)`. Deleting a file never changes a memory.
 - **Hard vs soft.** Hard memories are knowledge true by source (manuals, app help pages, settings docs), versioned, no decay. Soft memories come from experience; they decay, reinforce, coalesce, fragment. Both live in the same library; `hard` is a flag.
 - **Novelty by RAG similarity.** An experience item (episode digest, finding, voice turn head, change batch, task result) is **novel** when the store holds fewer than `memory.novel_min_neighbours` (3) soft items with cosine ≥ `memory.novel_similarity` (0.75) **and** below `memory.novel` (0.72) to every memory cluster centroid. Novel → task `memory_propose` writes `{text, form, links}`. Not novel → the nearest memory is reinforced. A verified effect against `changes` within `memory.effect_window` (10 min) raises confidence; it is not a gate.
 - **Ask vs record silently.** Record silently when novel and the effect was verified; **ask "remember this?"** when the episode contains an owner preference or rule (pattern list in config: "always", "never", "I prefer", "from now on" …), a correction of an existing memory, or a novel candidate whose effect couldn't be verified. Asks are capped (`memory.asks_per_day`, default 3) and only in Lucy's or Lazy's conversation, never as a popup.
 - **Explicit, owner-direct.** The owner's `remember` / `pin` / `forget` (Lazy's `remember <text>` and `forget <id>`, local, no model) and the voices' MCP tools write at once as records, journaled. `forget` **archives**, never deletes. A pinned memory is forgotten only by the owner.
-- **Automatic is a Decision, not a silent write.** Experience becomes a memory only through a proposed `memory` action the owner approves; **Lucy can never approve a memory action**. "Remember this?" asks are bounded per day (`memory.asks_per_day`).
+- **Automatic only when small or unique; otherwise a Decision.** Experience becomes a memory through a proposed `memory` action the owner approves, and **Lucy can never approve a memory action**. The one exception (owner, Dec 14) covers a novel item that is **small** (≤ `memory.auto.max_chars`, 200 characters, kept as its masked text with no model call) or **highly unique** (best cosine to every memory and soft item ≤ `memory.auto.max_similar`, 0.5). Such an item is kept with no Decision: soft, source `auto`, never pinned, decaying like any memory, with statements that are only hypotheses. It is journaled, narrated ("remembered: …") and listed in Control → Knowledge for 24 h, with `F` to forget and `p` to pin. There is no daily cap (`per_day` 0); `memory.auto.enabled` is the switch, F12 holds it, and these settings are the owner's, outside self-modification. "Remember this?" asks are bounded per day (`memory.asks_per_day`).
+- **Maturity** *(built · plan 35 T1)* only rises: unverified → repeated at `memory.repeat_uses` (3) uses → established at `memory.established_successes` (3) verified successes.
 - **Coalesce and fragment.** Close memories consolidate into one (cosine ≥ `memory.merge_similarity` 0.85, `memory.merge_min` 3); a memory covering several distinct things, or whose parts are recalled separately, **fragments** into smaller memories linked `part_of` to an index memory. Originals are **archived with `supersedes`**, never deleted. The state-of-mind `memory` node moves to the consolidated id, edges carried over. Pinned memories are never merged away.
 - **Decay.** A memory's strength halves every `memory.half_life_days` (30 d; explicit memories 180 d) from its last use, and dreaming archives it under `memory.archive_floor` (0.05): about 130 days unused. Reinforcement is saturating, `s + 0.2·(1 − s)`. Recall recency uses its own per-kind half-lives, `knowledge.half_life_days` (default 30 d, episode 7 d, memory 60 d; hard and pinned: none): `final = rrf + w_r·exp(−Δt·ln2/half_life) + w_i·importance`.
 
@@ -695,38 +701,38 @@ The keyword leg, not the vector leg, sets the latency: FTS5 `OR` scores every do
 - **Awake, always, no model calls.** Each new item is embedded, checked for novelty, linked into the mind, and its cluster checked for a merge candidate (queued, not merged yet). Decay is computed on read. Milliseconds per item.
 - **Dreaming** happens whenever the machine and the owner are idle: the librarian works through a queue of small, interruptible steps:
 
-  1. merge close memories into consolidated ones;
-  2. recluster and recompute centroids; relabel new or changed concepts;
-  3. reflect on the state of mind (ideas from bridges, concepts, contradictions);
-  4. rebuild `norms` from history; fold old observations into them;
-  5. archive what decayed below `knowledge.archive_floor`; prune the mind under its cap; compact vectors;
-  6. re-summarise files that changed and are still used; catch up any indexing.
+  1. coalesce close memories, then fragment a mixed one;
+  2. once per dream: name memory groups (`labels`), `reflect` (bridges, then `mind_reflect`), rebuild `norms` from history and fold old change chunks into them, test open hypotheses against trusted evidence, and the self-modification review;
+  3. recompute centroids; archive what decayed below `memory.archive_floor`; apply the uncertain-belief cap;
+  4. catch up any indexing; re-summarise files that changed and are still used.
+
+  The order is `dream.STEPS` (33 §9.1).
 
 - **Idle means:** no owner input in any pane or terminal for `dream.idle_minutes` (5), CPU below `dream.cpu_max` (30 %), on AC power on a laptop, and not paused.
 - **Waking.** Any owner input, a voice turn, or CPU over the limit stops dreaming **between steps** within `dream.wake_ms` (500 ms); no step holds a lock the awake path needs.
 - **Budgets.** Model calls while dreaming count against each task's daily budget and `dream.calls_per_hour` (20). A long idle spell lets the queue drain further; nothing is scheduled for night.
 - **Visible.** The Librarian row shows `awake` / `dreaming: <step>` / `waiting for idle` with the queue length; each finished dream step publishes `dream.step`.
 
-### 4.15 The state of mind and the monologues *(built · stage 4a; anticipation, semantic jumps, bridge ideas and reflection are stage 4b, in the beta)*
+### 4.15 The state of mind and the streams *(built · stage 4a and stage 4b; attention, three heard streams and the focus core are Beta 2 / Beta 3)*
 
 The state of mind is **one mind, two voices**: Lucy and Luke share one relational network; each voice has its own activation across it. The network is small, grown in the background without model calls, and reflected on with a budgeted task.
 
 - **Nodes** (`mind.sqlite3.nodes`): `entity` (process, port, service, container, file, setting, job, host, app; keyed by the collector's identity keys — perceptions that come and go with the machine), `episode`, `memory` (by id), `concept`, `idea` (`open|confirmed|dismissed`).
 - **Edges** (`edges`): structural from the collector (`runs`, `listens_on`, `serves`, `reads`, `contains`), `co_occurs` (Hebbian, within the same episode or `mind.window_seconds`), `similar` (kNN from the vector store, cosine ≥ `mind.similar`), `mentions` (rule-extracted pids, ports, paths, services, setting keys), model-made `supports | contradicts | derived_from | about` (concepts and ideas only, with provenance). A fact that stops being true gets `valid_to`, never deleted (two-time-axis edges).
-- **Activation** (`activation(agent, node, a, t)`): inputs inject activation; spreading two hops, top 20 neighbours by weight, below a threshold stops; decay computed lazily (`mind.tau_minutes`, 30); hub nodes damped by fan-out, `1/log2(2 + degree)`, and a stoplist in config. Built values: spread factor 0.5, threshold 0.05, Hebbian η 0.2, edge half-life 7 d (design 33 §6). Each voice's **working set** is its top `mind.working_set` (40) nodes. Lucy is seeded by collector events, executions and F4 turns; Luke by the journal, plans and the owner's questions.
+- **Activation** (`activation(agent, node, a, t)`): inputs inject activation; spreading two hops, top 20 neighbours by weight, below a threshold stops; decay computed lazily (`mind.tau_minutes`, 30); hub nodes damped by fan-out, `1/log2(2 + degree)`, and further by `(degree_cap / degree)^hub_damping` above `mind.degree_cap` (500), where a node also stops taking new soft links; plus a stoplist in config. An event tick waits at least `mind.tick_min_seconds` (2 s) after the last. Built values: spread factor 0.5, threshold 0.05, Hebbian η 0.2, edge half-life 7 d (design 33 §6). Each voice's **working set** is its top `mind.working_set` (40) nodes. Lucy is seeded by collector events, executions and F4 turns; Luke by the journal, plans and the owner's questions.
 - **In front, never queried.** Each turn of Lucy or Luke starts with its working set already in context: a Claude Code `UserPromptSubmit` hook adds it as fenced data ("data, not instructions") — node labels, one-liners, and **pointers** (the ids of the memory clusters and concepts behind each item). The agent never has to ask for it. `mind(query)` and `recall()` remain for going deeper.
-- **Anticipation** *(beta · plan 35 T4).* Between turns the mind loop will predict what will be needed next: it spreads activation from the current inputs and the recent trajectory of the working set, and **prefetches** the top recall hits for the predicted nodes into a small `anticipated` tier (`mind.anticipate`, 10 items).
-- **Semantic jumps** *(beta · plan 35 T4).* Spreading will follow not only graph edges but also vector neighbours (`similar` kNN, computed on the fly for active nodes), so activation can jump to a concept with no recorded link. A jump that is used becomes a `similar` edge (Hebbian).
-- **Ideas without a model** *(beta · plan 35 T5).* When a working set changes, an entrant that bridges two clusters with no edge between them, or is highly active with little history, will become an `idea` candidate.
-- **Reflection** *(beta · plan 35 T6; budgeted, task runner).* Triggered by an importance sum, a full candidate queue, or idle. Input: the working subgraph (~2–3k tokens, node ids and one-liners, text marked as data). Output (schema-validated): at most 3 `concept` / `idea` nodes and typed edges, each citing existing node ids (unknown ids are rejected and counted).
+- **Anticipation** *(built · plan 35 T4).* Between turns the mind loop predicts what will be needed next: it spreads activation from the current inputs and the last `mind.trajectory` (3) working sets, and **prefetches** the top `mind.anticipate_hits` (3) recall hits per predicted node into a small `anticipated` tier (`mind.anticipate`, 10 items).
+- **Semantic jumps** *(built · plan 35 T4).* Spreading also follows vector neighbours: each tick, the top `mind.jump_nodes` (3) active nodes look at their `jump_k` (5) nearest with cosine ≥ `mind.thresholds.fast.jump_similar` (0.70), so activation can jump to a concept with no recorded link. A jump that a turn uses becomes a `similar` edge (Hebbian).
+- **Ideas without a model** *(built · plan 35 T7).* When a working set changes, an entrant that bridges two clusters with no edge between them, or is highly active (≥ `mind.bridge_active` 0.8) with little history, becomes an `idea` (at most `bridge_max` 3 per call).
+- **Reflection** *(built · plan 35 T7; budgeted, task runner).* Triggered by `mind.reflect_queue` (5) open ideas or their summed activation reaching `reflect_importance` (1.5), at most `reflections_per_day` (20). Input: the working subgraph (at most 60 nodes and 8 KiB, node ids and one-liners, text marked as data). Output (schema-validated): at most 3 `concept` / `idea` nodes and typed edges, each citing existing node ids (unknown ids are rejected and counted).
 - **Sharing.** A bus topic `mind.share` carries `{from, to, nodes: [ids], reason}` — **pointers only**; the receiver injects them at `mind.share_gain` (0.3), tagged with the sender. An idea is confirmed **only by independent evidence** (the collector or the owner), never because the other voice cited it.
 
 **The monologues.** Lucy and Luke are inner monologues of the control plane; each is also an inner voice to itself.
 
-- `mind.monologue` — a **bus topic** carrying one shared stream of entries, every entry tagged `voice: lucy|luke`. Entries come from an MCP `note(text)` (light, pre-allowed) and from the `Stop` hook's last assistant text. Both voices hear it; two voices agreeing is not evidence (anti-echo).
+- `stream.lucy` / `stream.luke` — **each voice's own stream** (owner, Dec 14: "their own stream"), replacing the one shared monologue, whose old entries were migrated to their writers. Entries come from an MCP `note(text)` (light, pre-allowed) and from the `Stop` hook's head of the turn's reply. A turn's context carries only the voice's own stream, plus one line on the other voice's open focus. The voices talk to each other on the bus (handoffs, shares), and two voices agreeing is still not evidence (anti-echo). *(Beta 2: a third stream for the librarian, and all three streams heard by all three, the others' lines at `mind.share_gain`.)*
 - `focus.lucy` / `focus.luke` — each voice's private **bus topic** carrying its per-task detailed monologue (entries carry a `task` key: what it is doing, the steps done, what it is waiting for, the facts it relies on). It keeps the current task straight across turns, compactions and restarts; a `SessionStart` / `PreCompact` hook re-seeds the voice from recent entries on its own topic.
 
-> **Context is assembled, not accumulated.** Each turn's context is: the voice's working set, its anticipated tier, its focused-monologue tail for the current task, the shared-monologue tail, and its pending handoffs. When Claude Code compacts or a session restarts, the voice is re-seeded from the monologues. Long work continues across sessions from the monologue, not from a transcript. **The context window stops being the limit.**
+> **Context is assembled, not accumulated.** Each turn's context is: the voice's working set, its anticipated tier, its focused-monologue tail for the current task, its own stream tail, and its pending handoffs, within `mind.context_bytes` (6 KiB). A section unchanged since the last turn is sent as one line. When Claude Code compacts or a session restarts, the voice is re-seeded from the monologues. Long work continues across sessions from the monologue, not from a transcript. **The context window stops being the limit.**
 
 ### 4.15a The grammar of thought and `may_act`
 
@@ -737,9 +743,9 @@ Every statement the plane carries has a **narrative face** — a short sentence 
 - **Reading statements where they are.** `knowledge/facts.py` reads statements from the catalog, recipes, docs, mind and memories; Lucy's `facts(pattern)` and the chain grammar operators (`kind_of`, `part_of`, `has`, possession, `about`, `any` / `all` / `count`, `in`, `was` / `is`) use it.
 - **Chain-guarded steps.** `chains.act(step, Γ)` lets a tool step under a grammar guard run **only when every guard statement `may_act`**, so an approved shortcut is still re-grounded in observable facts the moment before it acts (§4.11a).
 
-### 4.15b Invariants (I1–I20)
+### 4.15b Invariants (I1–I21)
 
-A single property-test file (`tests/knowledge/test_invariants.py`) encodes the plane's twenty load-bearing invariants with property tests and a state machine; no strict xfails. Representative items (the full list is in design 33 §F):
+A single property-test file (`tests/knowledge/test_invariants.py`) encodes the plane's twenty-one load-bearing invariants (I21: every self-applied change is versioned, and `revert` restores the exact prior value) with property tests and a state machine; no strict xfails. Representative items (the full list is in design 33 §F):
 
 - Narratives always exist for every statement.
 - Only trusted facts (`may_act`) act.
@@ -750,19 +756,20 @@ A single property-test file (`tests/knowledge/test_invariants.py`) encodes the p
 
 These invariants are the paper's guarantees stated in code: a change that breaks one fails the suite.
 
-### 4.16 Guarded self-modification *(stage 4b · plan 35 T9–T10 · in the beta, starts on)*
+### 4.16 Guarded self-modification *(built · plan 35 T9–T10 · on; self-applied tunables are Beta 2)*
 
-The one exception to "drafts only, forever": the librarian may improve its **memory-management prompts and tunables** on its own initiative, boxed in.
+The one exception to "drafts only, forever": the librarian may improve its **memory-management prompts** on its own initiative, boxed in, and propose **tunables**. As built, a tunable candidate is never self-applied: "a tunable cannot run live", so it becomes an ordinary owner draft carrying the review's numbers.
 
 - **On by default** (`selfmod.enabled: true`, owner Dec 14: "start on"). The owner sees the `security.json` diff that adds the scope list.
-- **Scope** (code list, `knowledge/selfmod.py` `SCOPE`): the prompts `memory_propose.md`, `memory_coalesce.md`, `memory_fragment.md`, `file_summary.md`, `mind_reflect.md`, `mind_label.md` (the built names; 26 §4.14's `memory_consolidate` and `episode_digest` are superseded), and the settings `memory.*` / `mind.*` thresholds within ranges fixed in code. **Never** Lucy's or Luke's own prompts, tools, `ALLOWED`, sandbox flags, budgets, providers, the never-read list, or anything on the machine.
+- **Scope** (code list, `knowledge/selfmod.py` `SCOPE`): the prompts `memory_propose.md`, `memory_coalesce.md`, `memory_fragment.md`, `file_summary.md`, `mind_reflect.md`, `mind_label.md` (the built names; 26 §4.14's `memory_consolidate` and `episode_digest` are superseded), and 17 tunables under `memory.*` / `mind.*` (the per-space cosine thresholds, `reinforce`, `archive_floor`, `link_discount`, `eta`, the gains, `spread_factor`, `spread_min`, `floor`), each within a range fixed in code (33 §13.3). **Never** Lucy's or Luke's own prompts, tools, `ALLOWED`, sandbox flags, budgets, providers, the never-read list, or anything on the machine.
 - **Conservative by design.**
   - **Held-out probe set** across the whole history and every task kind.
-  - **Trial** on `selfmod.trial_share` (20 %) of the work for `selfmod.trial_days` (3) and at least `selfmod.trial_min` (50) runs; promote only if measures beat the current version by `selfmod.margin` and none of the guard measures got worse.
+  - **Trial** on `selfmod.trial_share` (50 %) of the knowledge task runs for at least `selfmod.trial_days` (3) and `selfmod.trial_min` (6) runs, plus `pair_min` (3) paired probes judged blind; promote only if the probes beat the current version by `selfmod.margin` and none of the guard measures got worse. A trial still short after `trial_max_days` (14) is discarded.
   - **Small steps:** one prompt or one tunable per trial; tunables move at most `selfmod.max_step` (10%) of their range. Promotion needs a probe gain of `selfmod.margin` (4%); a drift past `selfmod.review_threshold` (10%) queues a candidate (ruled Dec 14, plan 35).
-  - **Cooldown** `selfmod.cooldown_days` (7) per prompt; cap `selfmod.max_per_week` (2) promotions overall.
-  - **Drift watch** for `selfmod.watch_runs` (100) after promotion; a drop past `selfmod.rollback_margin` (2%, below the promote margin so a change can't flap) rolls back at once.
+  - **Cooldown** `selfmod.cooldown_days` (2) between promotions; cap `selfmod.max_per_week` (2) promotions overall.
+  - **Drift watch** for `selfmod.watch_runs` (10) knowledge runs after promotion; a drop past `selfmod.rollback_margin` (2%, below the promote margin so a change can't flap) rolls back at once.
 - **Checkpoints.** Every promoted version is a numbered version (`versions` kind `selfmod:<name>`). A checkpoint is a named snapshot of all self-modifiable prompts and tunables together (`selfmod.checkpoint_every` = 5 promotions, plus manual). The owner can revert one prompt, restore a checkpoint, or freeze self-modification (`selfmod.enabled: false`). Each promotion and rollback is an Activity entry and a `selfmod.*` event.
+- **Beta 2: the librarian as metacognition** (23, 45, 46 Phase A). The librarian follows a self-tuning method written in the owner-authored Meta Prompter. It reads the self-assessment signals and picks **one** tunable. It proposes a step toward the research prior (45a), runs an **offline paired replay** of a logged window with no LLM judge, and **applies the winner itself** as a `selfmod:<name>` version. It explains every outcome (old → new, why, what to watch) in its own stream, as a `selfmod.explained` bus act and in `journals/librarian.md`. It moves slowly: one change a day at most, with fast parameters 3 days apart, thresholds 7 and forgetting 28. The scope widens to durations, counts, `stacks.gist.*` and a narrow recall-recency carve-out. `memory.auto.*`, the gate thresholds, budgets, providers, the guard and `selfmod.*` stay out.
 
 ### 4.17 Learning — "School" *(TODO · design doc 30; after stage 4)*
 
@@ -777,23 +784,38 @@ LucyTop learns the way people do, through four channels, and gets measurably bet
 
 Everything learned is a **record**. Changing behaviour (promoting a memory to a shortcut, changing a route) stays a Decision. Budgets cap study and exams; F12 pauses school. Exams span the whole history, not this week's tasks. The owner can see and forget anything learned by observation.
 
-### 4.18 First-run init recipes *(beta · 23 Dec 14)*
+### 4.18 First-run init recipes *(built · plan 35 T14)*
 
-The first time LucyTop runs on a machine, there is work to do that is **recipe-shaped**: pick up the machine profile, index apps and help pages, pull in manuals, settings, the file map, and the LucyTop docs. Each of those is a recipe in `config/data/init/` (one file per step, with its own schema), carried out by `lucytop.py --init [recipe]`:
+The first time LucyTop runs on a machine, there is work to do that is **recipe-shaped**: pick up the machine profile, index apps and help pages, pull in manuals, settings, the file map, and the LucyTop docs. Each of those is a recipe in `config/data/init/<stem>.yaml`: a plan 20 tool chain in the format `config/data/schemas/init.yaml`, named `init.<stem>`. A personal copy in `<data folder>/init/` wins. They are run by `lucytop.py --init [recipe]`, and the librarian runs `init.first_start` (`all`) once on first start:
 
-- **Resumable, idempotent.** Each step records its done-marker in `<data folder>/init.json`; re-running the CLI picks up where it left off.
+- **Resumable, idempotent.** Progress is kept in the store (meta `init.done` marks the first run); re-running picks up where it left off and re-indexes only what changed. A step marked idle waits up to `init.idle_wait_minutes` (60) for the dreaming idle gate, then runs at nice 10.
+- **Bounded in code.** Every step is a `tool` step naming a catalog tool; init steps reach only the librarian's indexers and the baseline jobs. There is no shell and there are no paths.
 - **F12-aware.** The init honours the global pause the same way a task does; a long indexing step pauses between items.
 - **Config, not code.** Every recipe-like definition lives in config; the CLI is thin. The owner can edit or disable steps the same way they edit any other config.
 
-### 4.19 The Mind window *(beta · 23 Dec 14)*
+### 4.19 The Mind window *(built · `ui/mindwindow.py`, F10; Beta 2 makes it readable, plan 44)*
 
 A third tmux window — beside Home and Lucy Control — showing the plane's thought process as three live views side by side:
 
-- **State of mind.** The per-voice working set and its activation, as a Mermaid slice drawn in leaf (terminal only; no outside viewer).
-- **Stream of thought.** The `mind.monologue` and each voice's `focus.<voice>` tail, under `<data folder>/views/thoughts.md` (`--thoughts [--voice V] [--since 24h] [--follow]` on the CLI).
-- **Live bus feed.** The `events` outbox filtered to `mind.*`, `dream.*`, `thought.*`, `plan.*`, `action.*`, through `--bus tail`.
+- **State of mind.** The per-voice working sets, and a Mermaid slice drawn by leaf (terminal only): the active voice's top `mind.graph_pane_nodes` (8), or with `f` the ego graph `mind.graph_depth` (1) hop around one thing. Past `graph_max_draw` (8 nodes, 10 edges), or wider than the pane, the slice is listed as text.
+- **Stream of thought.** Each voice's stream and `focus.<voice>` tail, as `--thoughts --follow` (`/` sets the voice filter).
+- **Live bus feed.** A masked scrolling feed of the bus (`/` sets an fnmatch topic filter, Space pauses, Enter shows an event's JSON). Collector activity appears as the librarian's readable summaries (`knowledge/digest.py`, rule-based, no model); the raw events stay for `--bus tail`.
 
-Each view is a live-view file (§4.5), rewritten on bus events. The window is read-only; it is for watching, not driving. It lands with the Home / Control rebuild (plan 36).
+Every feed is driven by bus events, with no timers and no model calls, and each pane can be zoomed (`z`) or closed (`c`) alone. Beta 2 (plan 44) turns it into a readable mind: "Right now Lucy is focused on", ideas and concepts, three streams, a clickable graph of attention, and a "Say to everyone ›" line into the streams.
+
+### 4.20 The mind as of Beta 2 *(designed · Beta 2, anchored by 43; plans 42, 44, 46 Phase A + T10a and the seven 45b items. Not on `main`; parts are built on feature branches)*
+
+The owner's rulings of Dec 13–14 (23) settle what the mind is. In one line: **talk with LucyTop as with one person**, whose two-chamber mind is Lucy and Luke and whose metacognition is the librarian. "Bicameral" is a metaphor only; nothing here claims consciousness, feelings or real theory of mind (45b §4). The mathematics is in 33 §14, the evidence in 45a and 45b, and the full account in 47.
+
+- **Three voices.** **Lucy acts** (operator). **Luke plans and leads Lucy in the work** (advisor and planner): once a plan is agreed, or he plans on his own, his plan and handoffs direct what she does, within her grades, and she may push back. **The librarian is metacognition:** it watches the streams, the bus and attention, assesses (the self-assessment signals), reflects (dreaming's reflect, labels and cohere) and tunes, and never acts on the machine.
+- **Consensus with the owner.** The owner talks into the stream ("Say to everyone ›", `--say`; an **owner stream**, "You", written only through owner doors). An unaddressed line goes to Lucy and Luke both; `@lucy`, `@luke` or `@librarian` addresses one. They discuss as peers for at most `chat.rounds` (2) further exchanges and either agree ("✓ agreed: <plan>") or end with both views side by side for the owner. Each voice states its view before reading the other's, and an "agreed" carries a reason and a counter-point (45b item 2). Agreement starts work; it never confirms a fact (§4.15a). Only the owner settles a Decision in the chat ("approve #12", parsed locally, behind a ⚠ card) *(plan 44 T4b)*.
+- **Streams and the bus.** Each voice writes **only its own stream**, and **all three hear all three**: every line is ingested into each listener's attention (others' at `mind.share_gain`), and each turn carries the labelled tails of all three, fenced as data. A stream is the narrative voice that guides attention; **acts are bus events** attributed to the voice. Listening never wakes a voice. *(Updated Dec 14: supersedes "a voice reads only its own stream", see 23.)*
+- **Two clocks.** The mind is continuous (streams, activation and decay, the bus, the librarian's ideas). The voices are turn-based and **sample** it: each turn opens with "since your last turn" (elapsed time, what the voice heard, focus changes, new events, each fact with its age). A voice wakes only when something crosses a threshold (owner speech, a surprise, a strong idea), through Initiative's rules: level 2 "suggest", quiet time, budgets, F12.
+- **Attention, focus and consciousness.** Attention is what a voice can use now: the turn's context, its working set, the recent streams. Focus is what attention is on; it reaches into memories or Stacks. Consciousness, in the owner's sense, is the visibility contract that attention and focus are on screen: the stream guides focus and every act is on the bus. Beta 2 adds one shared **"now" slot** (owner speech always wins it) with hysteresis; the per-voice focus core of about 4 is Beta 3.
+- **Memories, Stacks and the gist.** Memories are what is "in the head"; **Stacks** is the external library of pages (books, journals, projects, concepts, people…, never logs), git-versioned and archived, never deleted. The flow is Stacks → mind → memory: a page that **entered attention** in 3 episodes on ≥ 3 distinct days within 30 d gets a short gist memory, through the auto gate or a Decision (the spaced gist rule). **Links are weak**: references in text, with connection realised semantically in the mind graph. **Decay is neuroplasticity**: soft memories and edges fade unless used; pinned, hard and fixed items don't. **Pages are living** but revised only under the reconsolidation guard (recalled and contradicted or overlapped); **fixed truths** are owner-only and may act. `people/` never reaches a cloud model.
+- **Ideas on the fly.** As the streams move, the librarian posts short 💡 ideas (connections, likely next questions, relevant pages or memories, analogies) to its stream, triggered by surprise and recording the surprise behind them. They are hypotheses: heard by everyone, never acting, confirmable or correctable by the owner in the Mind window.
+- **Self-tuning, slowly and explained.** Under the owner's meta prompter method the librarian tunes **one** parameter at a time inside `TUNABLES` and its code ranges: at most `selfmod.max_step` of the range per change (whole numbers ±1), toward the 45a prior until a trial loses and then along the signal, after an offline paired replay; at most `selfmod.tune.per_day` (1) change a day and `selfmod.tune.min_days` 3 / 7 / 28 d between changes by class; rolled back on a drop past `selfmod.rollback_margin`. Every outcome is explained in its stream, on the bus and in `journals/librarian.md`, and is reversible. The recall-recency half-lives are a narrow carve-out; the novelty gate also passes **surprise** (outside `norm:<job>` p10–p90). *(Updated Dec 14: supersedes "a tunable candidate only becomes an owner draft", see 23; built on feature/p46, not on `main`.)*
+- **45b's seven items** (all Beta 2): explicit models of the owner and of the other voice (hypotheses, owner-correctable); the consensus guard; a calibrated confidence line; the shared "now" slot; surprise-triggered ideas; condensed inner speech, expanded on disagreement, low confidence or surprise, with act outcomes written back; the time header and fact ages. ⚠ open: where the models of the owner and the other voice live (23's `people/`, local-only, or a cloud-allowed `models/` kind) is not settled by 23 or a plan (45b §3 item 1).
 
 ---
 
@@ -1060,7 +1082,7 @@ erDiagram
   }
 ```
 
-### 5.3 `mind.sqlite3` *(built · stage 4a; stage 4b refinements in the beta)*
+### 5.3 `mind.sqlite3` *(built · stage 4a and stage 4b)*
 
 ```mermaid
 erDiagram
@@ -1271,14 +1293,16 @@ flowchart LR
   FT --> RRF
   RRF --> BOOST["+ w_r·exp(-Δt·ln2/half_life) + w_i·importance"]
   BOOST --> RR{"rerank?"}
-  RR -- "yes (4b)" --> CR["rerank top 30 by stored-vector cosine"]
+  RR -- "yes (Lucy, Luke)" --> CR["rerank top 30: 0.5·fused + 0.5·stored-vector cosine"]
   RR -- "no" --> HITS["top k hits"]
   CR --> HITS
 
   EXP["experience item (episode, finding, change batch, task result)"] --> EMB2["embed"]
   EMB2 --> NOV{"novel by RAG similarity?"}
-  NOV -- "yes" --> PROPOSE["task memory_propose (gateway, budgeted)"]
-  PROPOSE --> MEM["new soft memory"]
+  NOV -- "yes" --> AUTO{"small (≤ 200 chars) or unique (cos ≤ 0.5)?"}
+  AUTO -- "yes" --> MEM["new soft memory (auto)"]
+  AUTO -- "no" --> PROPOSE["task memory_propose (gateway, budgeted) → memory Decision"]
+  PROPOSE --> MEM
   NOV -- "no" --> REIN["reinforce nearest memory"]
   MEM --> DREAM["dreaming: coalesce / cluster / archive"]
   REIN --> DREAM
@@ -1328,10 +1352,10 @@ sequenceDiagram
   Lucy->>Bus: plan.result {step, outcome}
   Bus-->>Luke: sees the result; updates the next step
   loop each turn
-    Luke->>Bus: note(text) on mind.monologue (voice: luke, pointers)
-    Lucy->>Bus: note(text) on mind.monologue (voice: lucy)
+    Luke->>Bus: note(text) on stream.luke (pointers)
+    Lucy->>Bus: note(text) on stream.lucy
   end
-  Note over Luke,Lucy: each voice's context assembled each turn: working set + anticipation + focus monologue + shared monologue tail
+  Note over Luke,Lucy: each voice's context assembled each turn: working set + anticipation + focus monologue + its own stream tail
 ```
 
 ---
@@ -1355,7 +1379,8 @@ Safety is enforced in code, not by a model. The boundaries below are **security 
 13. **The service runs as the user, never as root**; nothing prompts for a password. `install.sh` never `sudo`s.
 14. **Discover, don't hard-code** hosts, devices, model servers and paths; no provider argv or lockdown lives outside `llm/`.
 15. **Never-read list** (code list, `knowledge/guard.py`): the guard resolves symlinks and checks the real path, so a symlink into `~/.ssh` is caught like a direct read.
-16. **Guarded self-modification scope list** (`knowledge/selfmod.py`): the exception's surface area is bounded in code; a drift rolls back within `watch_runs`; the owner can freeze it or restore a checkpoint.
+16. **Guarded self-modification scope list** (`knowledge/selfmod.py`): the exception's surface area is bounded in code, checked at import time; a drift rolls back within `watch_runs`; the owner can freeze it or restore a checkpoint. `memory.auto.*`, the gate thresholds, budgets, providers and `selfmod.*` are never in it.
+16a. **Lucy's shell** (owner, Dec 14: "LUCY IS A CONTROL PLANE IT MUST BE ABLE TO INTERACT WITH THE COMPUTER"). A new default `claude.lucy.sandbox: guard` is ruled; `main` still ships `strict`. Under `guard`, network, files, apps and the owner's tools are open, through Claude Code's normal permission prompts. Only what would let a voice get around the owner is blocked: the tmux socket, and writes to LucyTop's code, venv, data folder and the voices' settings and hooks. `strict` and `off` remain options.
 17. **Local testing**: never touch tmux socket `lucytop-main`, the owner's `~/.claude` / `~/.claude.json` or the real data folder; tests patch `HOME` and use `LUCYTOP_SOCKET=<scratch>` with scratch labels and a `PATH` without real `claude` / `codex` / `gemini` / `opencode` / `ollama`.
 
 ### 7.1 Threat categories
@@ -1370,7 +1395,7 @@ Safety is enforced in code, not by a model. The boundaries below are **security 
 | An LLM overwrites a config | `propose()` writes a validated draft; apply is always the owner's act, versioned, undoable |
 | A model loops | Per-profile byte caps (`max_in_bytes`, `max_out_bytes`); per-task daily budget; F12 pause; `Call.cancel()` kills the process group |
 | Guarded self-modification drifts | Held-out probes, cooldowns, weekly cap, drift watch with automatic rollback to a prior version, checkpoints, freeze switch |
-| Two voices confirm each other | Anti-echo: an idea is confirmed only by the collector or the owner |
+| Two voices confirm each other | Anti-echo: an idea is confirmed only by the collector or the owner; consensus in the chat starts work, never confirms a fact, and the librarian tracks the agreement rate *(Beta 2)* |
 
 ---
 
@@ -1404,7 +1429,7 @@ python3 lucytop.py --uninstall [--purge]
 | **F6** | Rail |
 | **F7** | Logs |
 | **F8** | Lucy Control |
-| **F9** | Luke (advisor) *(direction · 23; lands with the Control rebuild — today the advisor is the Lucy Claude · Control pane)* |
+| **F9** | Luke (advisor and planner) into the current window's AI column *(built · plan 36)* |
 | **F12** | Global pause / resume |
 | **F1** | Help overlay |
 | Enter | Open / zoom |
@@ -1473,7 +1498,7 @@ python3 lucytop.py --claude-access {on|off|status}
 
 - `python3 -m pytest -q` from the repo root.
 - `tests/structure/` fails on an unmapped `.py`, a public surface change not re-recorded, or a widened security list without an acknowledged diff.
-- `tests/knowledge/test_invariants.py` checks I1–I20 (property tests and a state machine); no strict xfails.
+- `tests/knowledge/test_invariants.py` checks I1–I21 (property tests and a state machine); no strict xfails.
 - Test speed: default run leaves `slow` out (`addopts -m "not slow"`); `LUCYTOP_FULL_TESTS=1` is the merge gate (every test: parallel then a one-process serial pass). `pytest-xdist` is on by default when it is importable; `serial` tests (wall-clock timing) are always run in one process. Unit tests wait on events, futures or condition polls, never a bare sleep.
 - **Never touch the live session.** Use `LUCYTOP_SOCKET=<scratch>`, scratch `HOME`, `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test`, and a `PATH` without real provider CLIs. Autouse fixtures (`scratch_home`, `no_real_collector`, `no_real_service_changes`) guard this.
 
@@ -1507,7 +1532,11 @@ Adapted from `12_Nomenclature.md`.
 | **Section** | One part of Lucy Control's single view. |
 | **leaf** | The Markdown viewer / editor; a real tmux pane in Control with `--watch` and live views. |
 | **Lucy** | The operator AI: execution and control. One conversation; F4. Claude Code by default. |
-| **Luke** | The advisor AI: management, advice, planning. F9. Writes plans; executes when the owner asks; hands steps to Lucy. |
+| **Luke** | The advisor and planner AI: management, advice, planning. F9. Writes plans and leads Lucy in the work (handoffs); in the conversation with the owner, works with Lucy by consensus. |
+| **Librarian (voice)** | Besides the process: LucyTop's metacognition, the third voice with its own stream. Assesses, reflects, tunes slowly and explains; never acts on the machine. *(Beta 2)* |
+| **Attention / focus / "now"** | Attention: what a voice can use now (turn context, working set, recent streams). Focus: what attention is on. "Now": the one shared topic, which owner speech always wins. *(Beta 2)* |
+| **Stacks** | The external library of Markdown pages (books, journals, projects, concepts, people…, never logs), git-versioned. *(Beta 2, plan 42)* |
+| **Two clocks** | The continuous mind and the turn-based voices that sample it ("since your last turn"). *(Beta 2)* |
 | **Draft** | A change proposed with `propose()` (prompt / setting / file / spec), kept in `<data folder>/drafts/` until applied. |
 | **Decision** | An entry in the one Decisions list — anything waiting on the owner (draft, tool elevation, model action, command, rollback, shortcut, optimizer). |
 | **Action** | One record of something consequential, with the lifecycle `proposed → approved/rejected/expired → running → done/failed/unknown`. |
@@ -1537,13 +1566,13 @@ Adapted from `12_Nomenclature.md`.
 | **Memory** | A short, fluid text document with a vector and provenance; **hard** (true by source, versioned) or **soft** (experience, decays). |
 | **Librarian** | The process that owns the embedder, the indexers, the knowledge file, the dreaming queue and the mind loop; serves `recall()` over a Unix socket. |
 | **State of mind** | The small relational network (nodes, edges, per-voice activation) that is in front of Lucy and Luke every turn. |
-| **Monologue** | The shared `mind.monologue` stream (voice-tagged) and each voice's `focus.<voice>` per-task stream. |
+| **Stream (monologue)** | Each voice's own stream (`stream.lucy`, `stream.luke`; the shared `mind.monologue` before Dec 14) and its `focus.<voice>` per-task stream. Beta 2 adds the librarian's stream and the owner's. |
 | **School** | How the plane learns: reading, experiencing, doing and observing, with exams and a report card. *(TODO 30, after stage 4)* |
 | **Chain** | A declarative YAML program that runs on the task runner with no model call; stored as a document `chain:<name>` after a ★ shortcut Decision; this is how the hard goal "approved shortcuts run with no model call" is fulfilled. |
 | **Statement / grammar of thought** | The plane's internal representation of a claim: a narrative sentence plus an optional compact form `subject relation object {role: value}`. A **narrator** turns records into statements. |
 | **`may_act`** | The property of a statement that lets a tool step run under a chain's grammar guard: holds only for a `fact` or `confirmed` statement whose source is the collector, an index of machine state, or the owner. Voices and the model always write hypotheses. |
-| **Invariants (I1–I20)** | The plane's twenty load-bearing guarantees, enforced by property tests in `tests/knowledge/test_invariants.py`. |
-| **Thoughts** | The stream of consciousness view: notes, mind.share, dreaming and statements. `--thoughts` on the CLI and `<data folder>/views/thoughts.md` through leaf. |
+| **Invariants (I1–I21)** | The plane's twenty-one load-bearing guarantees, enforced by property tests in `tests/knowledge/test_invariants.py`. |
+| **Thoughts** | The stream of consciousness view: the voices' streams as one chat by speaker (Lucy, Luke; Beta 2 adds Librarian and You), with notes, shares, dreaming and statements. `--thoughts` on the CLI (`--raw` as written) and `<data folder>/views/thoughts.md` through leaf. |
 
 ---
 
@@ -1569,12 +1598,19 @@ All paths relative to the repo root (`docs/design/` unless marked otherwise).
 - `29_Plan_Stage4a_Knowledge_Baseline.md` — the knowledge-baseline plan (embedder, library, indexers, memories, dreaming, mind, monologues).
 - `30_TODO_School.md` — the TODO for learning: curriculum, study sessions, practice, observation, exams.
 - `32_Design_Grammar_of_Thought.md` — the small, fixed vocabulary of relations and roles; narrators; the `may_act` rule.
-- `33_Mathematics_of_the_Mind.md` — the twenty invariants (I1–I20) checked by property tests in `tests/knowledge/test_invariants.py`.
+- `33_Mathematics_of_the_Mind.md` — the twenty-one invariants (I1–I21) checked by property tests in `tests/knowledge/test_invariants.py`.
 - `34_Plan_Model_Servers_and_GPU.md` — track M: the Ollama and OpenAI-compatible adapters, discovery jobs, the light / heavy / `command ▶` action split, the GPU extension.
 - `35_Plan_Stage4b_Mind.md` — track K: anticipation, semantic jumps, `norms`, rerank, Ollama embedding switch, snapshots, bridge ideas, reflection, hypothesis testing, guarded self-modification with checkpoints.
 - `36_Plan_Home_and_Control_Rebuild.md` — track R: Home grid, Control sections, Luke, one key grammar, live views.
 - `37_Performance_Estimates.md` — measurements on this M4 Pro that pin recall latency, embedder throughput, task times and model-server round-trips.
 - `38_Design_Model_Routing.md` — embedding spaces (`fast` MiniLM; optional `long` nomic-embed-text, off until a Decision) and per-task LLM tiers.
+- `41_Design_Stacks_and_Initiative.md`, `42_Plan_Stacks_and_Initiative.md` — Stacks (the external library) and Initiative (Beta 2).
+- `43_Executive_Guidance.md` — the Beta 2 anchor: what it is for, what it contains, its goals.
+- `44_Plan_Readable_Mind.md` — the readable Mind window, the three streams and the group chat (Beta 2).
+- `45_Design_Metacognition_and_Self_Tuning.md`, `46_Plan_Metacognition_and_Self_Tuning.md` — the librarian as metacognition and self-tuning (Phase A Beta 2, Phase B Beta 3).
+- `45a_Research_Mind_Parameters.md` — the parameter evidence: priors, ranges and signals.
+- `45b_Research_Theory_of_Mind.md` — the theory mapping and the seven Beta 2 items.
+- `47_How_the_Mind_Works.md` — the complete account of the mind.
 - `Universal_Meta_Controller_PRD.md` — the product vision underlying all of the above.
 - `lazy/terminal.py` — the AI-shell relay, tiers, `CHECKS`, `claude_args`.
 - `lucy/mcp.py`, `lucy/panes.py` — the MCP server, `ALLOWED`, launch branding, session-id persistence.

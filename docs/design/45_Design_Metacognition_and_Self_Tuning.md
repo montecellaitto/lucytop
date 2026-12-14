@@ -1,4 +1,4 @@
-# 45 · Metacognition and self-tuning (Beta 3)
+# 45 · Metacognition and self-tuning (Beta 2 Phase A, Beta 3 Phase B)
 
 **Status:** design, Dec 14. It follows the owner's rulings in 23 (Dec 14): the librarian is metacognition with its own stream; parameters self-tune through self-assessment; the method lives in the meta prompter and the librarian executes it; changes are slow and explained. Research: **45a** (neuroscience and psychology, with sources and evidence grades).
 **Builds on:** 33 (the mathematics of the mind), 35 (selfmod, trials), 41/42 (Stacks), 44 (the readable mind).
