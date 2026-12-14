@@ -531,7 +531,9 @@ class Console:
             self.work += 1
             index = self.current
             def done(result, error):
-                self.message = (f"{type(error).__name__}: {error}", True) if error else (str(result) if isinstance(result, str) else "done", False)
+                self.message = (f"{type(error).__name__}: {error}", True) if error else (
+                    str(result) if isinstance(result, str) else
+                    str(lucy_config.get("ui.leaf.shown")) if isinstance(result, Path) else "done", False)   # B27: never a bare "done" after Enter
                 self.due[index] = 0.0
                 import lucytop.ui.leafpane as lucy_leafpane
                 if error is None and isinstance(result, lucy_leafpane.Live):   # a live view (the bus feed) in the leaf pane
