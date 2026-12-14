@@ -1362,7 +1362,9 @@
    "*guard*",
    "*mask*",
    "*secret*",
-   "memory.auto.*"
+   "memory.auto.*",
+   "initiative.*",
+   "stacks.*"
   ],
   "MAX_STEP_CAP": 0.5,
   "WRITERS": [
@@ -1587,6 +1589,79 @@
   "SETS_DEPTH": [
    2,
    32
+  ]
+ },
+ "plane.initiative": {
+  "MAX_LEVEL": 3,
+  "CAPS": {
+   "nudges_per_hour": 30,
+   "acts_per_hour": 60,
+   "hook_bytes_per_day": 4194304
+  },
+  "QUIET_FLOOR": 30,
+  "GATE": {
+   "0": [
+    [],
+    []
+   ],
+   "1": [
+    [
+     "read"
+    ],
+    [
+     "note",
+     "remember",
+     "stack_write",
+     "stack_edit",
+     "stack_link",
+     "stack_archive"
+    ]
+   ],
+   "2": [
+    [
+     "read"
+    ],
+    [
+     "note",
+     "remember",
+     "stack_write",
+     "stack_edit",
+     "stack_link",
+     "stack_archive",
+     "propose",
+     "chain_propose",
+     "plan_save",
+     "plan_handoff"
+    ]
+   ],
+   "3": [
+    [
+     "read",
+     "light"
+    ],
+    [
+     "note",
+     "remember",
+     "stack_write",
+     "stack_edit",
+     "stack_link",
+     "stack_archive",
+     "propose",
+     "chain_propose",
+     "plan_save",
+     "plan_handoff"
+    ]
+   ]
+  },
+  "NEVER_GRADES": [
+   "heavy",
+   "command"
+  ],
+  "PAUSED_SOURCES": [
+   "task",
+   "handoff",
+   "action",
+   "initiative"
   ]
  }
 }

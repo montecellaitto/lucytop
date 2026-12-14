@@ -427,7 +427,7 @@ summary:                      # the state summary built from the store (spec: co
   journal_chars: 500          # most characters of one Claude Code request kept in the journal
 journal:                      # the activity journal (journal and episodes tables): what the dashboard, Lazy, Lucy Claude and the collector did; lucytop.py --journal
   enabled: true               # off: nothing is recorded except Control's edit history (source control is always on)
-  sources: {dashboard: true, lazy: true, lucy-claude: true, collector: true, claude-code: true, user: true, task: true, chain: true, librarian: true}   # per-source switches
+  sources: {dashboard: true, lazy: true, lucy-claude: true, collector: true, claude-code: true, user: true, task: true, chain: true, librarian: true, initiative: true}   # per-source switches
   entry_chars: 2000           # longest entry text kept (masked first); longer ones are cut with …
   episode_gap_seconds: 120    # an entry with no request key joins its source's open episode when that episode's newest entry is this recent; the collector ends quieter episodes
   dedupe_seconds: 5           # a queued entry repeating its source's previous one (same kind and text) within this many seconds is dropped

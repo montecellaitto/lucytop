@@ -116,7 +116,14 @@ def security():
                                  "CAPS": dict(load("lucy_stacks.py").CAPS),
                                  "LOCAL_FENCE": load("lucy_stacks.py").LOCAL_FENCE,
                                  "MEMBER": load("lucy_stacks.py").MEMBER.pattern,
-                                 "SETS_DEPTH": [load("lucy_stacks.py").SETS_DEPTH_FLOOR, load("lucy_stacks.py").SETS_DEPTH_CAP]}}
+                                 "SETS_DEPTH": [load("lucy_stacks.py").SETS_DEPTH_FLOOR, load("lucy_stacks.py").SETS_DEPTH_CAP]},
+            # plan 42 T7: Initiative's level gate, hard budget caps, top level, quiet floor and the pause sources
+            "plane.initiative": {"MAX_LEVEL": load("lucy_initiative.py").MAX_LEVEL,
+                                 "CAPS": dict(load("lucy_initiative.py").CAPS),
+                                 "QUIET_FLOOR": load("lucy_initiative.py").QUIET_FLOOR,
+                                 "GATE": {str(k): [list(g), list(v)] for k, (g, v) in load("lucy_initiative.py").GATE.items()},
+                                 "NEVER_GRADES": list(load("lucy_initiative.py").NEVER_GRADES),
+                                 "PAUSED_SOURCES": list(load("lucy_pause.py").PAUSED_SOURCES)}}
 
 
 def _service_control(svc):

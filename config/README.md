@@ -178,7 +178,9 @@ level (the owner's doors); no voice tool, task or selfmod can (`initiative.*` an
 - `initiative.quiet_seconds` 120: a nudge goes only when the owner hasn't typed in that pane for this long; never
   below the floor in code (30 s). F12 stops nudges, and they show in the Thoughts chat.
 - `initiative.budget.nudges_per_hour` 4, `acts_per_hour` 6, `hook_bytes_per_day` 262144: per voice; config can lower
-  them, never exceed `initiative.CAPS`.
+  them, never exceed `initiative.CAPS` (30 nudges and 60 acts per hour, 4 MiB of hook bytes per day).
+- Level changes and nudges are journaled under the source `initiative` (`journal.sources.initiative`); each level
+  change also leaves a versions row `initiative-level:<voice>` (the audit record). F12 pauses the source `initiative`.
 
 ## New-user fixes (beta B20-B37)
 

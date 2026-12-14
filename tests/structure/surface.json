@@ -2494,5 +2494,31 @@
   "sets_depth",
   "wikilinks",
   "write"
+ ],
+ "lucy_initiative.py": [
+  "CAPS",
+  "DEFAULT_LEVEL",
+  "GATE",
+  "LEVEL_KIND",
+  "MAX_LEVEL",
+  "NAMES",
+  "NEVER_GRADES",
+  "Nudger",
+  "QUIET_FLOOR",
+  "SOURCE",
+  "STACK_WRITES",
+  "VOICES",
+  "WINDOWS",
+  "begin_turn",
+  "budget",
+  "in_turn",
+  "level",
+  "level_changes",
+  "limit",
+  "nudge_line",
+  "permits",
+  "quiet_seconds",
+  "set_level",
+  "use"
  ]
 }
