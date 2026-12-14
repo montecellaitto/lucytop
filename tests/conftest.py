@@ -305,6 +305,15 @@ def pytest_configure(config):
 
 # The owner's live collector writes its store all the time; only these files may change, and only in place.
 STORE_FILES = tuple(str(REAL/"Lazy"/name) for name in ("state.sqlite3", "state.sqlite3-wal", "state.sqlite3-shm"))
+# The owner's live LucyTop (librarian, mind loop, status marks, views) also rewrites these in place while it runs; a
+# new or removed file there is still a failure.
+LIVE_FILES = STORE_FILES+tuple(str(REAL/"Lazy"/name) for name in (
+    "mind.sqlite3", "mind.sqlite3-wal", "mind.sqlite3-shm", "knowledge.sqlite3", "knowledge.sqlite3-wal",
+    "knowledge.sqlite3-shm", "knowledge-vectors.npz", "status.line", "collector.log", "views"))
+LIVE_DIRS = tuple(str(REAL/"Lazy"/name)+os.sep for name in ("views",))
+# A folder's own mtime moves when a live atomic write (temp file + rename) passes through it; an entry that stays new
+# or removed is listed on its own and still fails.
+LIVE_FILES += (str(REAL/"Lazy"),)
 
 
 def collector_running(label, run=subprocess.run):
@@ -334,7 +343,7 @@ def owner_collector_live(label, run=subprocess.run):
 def explained(before, after, live):
     """(ignored, changed): store files that only changed in place while the owner's collector runs, and the rest."""
     changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
-    ignored = [p for p in changed if live and p in STORE_FILES and p in before and p in after]
+    ignored = [p for p in changed if live and (p in LIVE_FILES or p.startswith(LIVE_DIRS)) and p in before and p in after]
     return ignored, [p for p in changed if p not in ignored]
 
 

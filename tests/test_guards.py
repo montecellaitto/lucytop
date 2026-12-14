@@ -72,6 +72,9 @@ def test_store_writes_by_a_live_collector_are_only_noted():
     assert conftest.explained(before, {db: (2, 10), wal: (1, 0), other: (2, 5)}, True) == ([db], [other])
     assert conftest.explained({db: (1, 10)}, {db: (1, 10), wal: (1, 0)}, True) == ([], [wal])   # created: never ignored
     assert conftest.explained({db: (1, 10), wal: (1, 0)}, {db: (1, 10)}, True) == ([], [wal])   # deleted: never ignored
+    mind, view = str(conftest.REAL/"Lazy"/"mind.sqlite3"), str(conftest.REAL/"Lazy"/"views"/"mind.md")
+    assert conftest.explained({mind: (1, 1), view: (1, 1)}, {mind: (2, 1), view: (2, 1)}, True) == ([mind, view], [])
+    assert conftest.explained({mind: (1, 1)}, {mind: (2, 1), view: (2, 1)}, True) == ([mind], [view])   # a new view file still fails
 
 
 def test_collector_running_reads_a_bounded_launchctl_list():
