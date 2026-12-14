@@ -1422,6 +1422,23 @@ def server_stop(server: str) -> str:
     return _heavy("stop", server)
 
 
+def service_control(label: str, domain: str, action: str) -> str:
+    """Ask the owner to start, stop or restart a launchd service: files a Decision, never acts. label: the launchd label;
+    domain: gui/<uid> (the owner's agents) or system (daemons); action: start, stop or restart. Refused for the
+    never-touch list (launchd, WindowServer, loginwindow, securityd and other core services, LucyTop's own collector).
+    The owner approves it in Decisions (F8, section 0): then the label is re-checked live (still there, in the state it
+    had now) and a user agent's fixed launchctl line runs; a system daemon's sudo line is typed into Lazy for the owner
+    to run. A voice never runs it."""
+    import lucytop.ui.services as lucy_services
+    try:
+        i = lucy_services.propose(str(label or "").strip(), str(domain or "").strip(), str(action or "").strip(), "lucy")
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return f"OK: decision #{i} filed; the owner decides in Decisions (F8, section 0; nothing ran)"
+
+
 # Memory and the state of mind (plan 29 Task 12) ------------------------------------------------------------------------
 # A memory is a record, not an action: remember, pin and forget write at once, as the calling voice (journaled
 # lucy-claude); forget archives, never deletes. A voice's statements are always its hypotheses (design 32 §6). What
@@ -1639,7 +1656,8 @@ TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, events, rea
          dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
          current, setting, run_tests, decisions, tasks, task_run, task_cancel, providers, preview, approve, reject, pause,
          chains, chain_run, chain_propose, plan_save, plan_handoff, plan_status, plan_result, recall, mind, facts, remember, pin,
-         forget, note, dismiss_ask, models, model_load, model_unload, model_pull, model_remove, server_start, server_stop)
+         forget, note, dismiss_ask, models, model_load, model_unload, model_pull, model_remove, server_start, server_stop,
+         service_control)
 
 
 def journal_chars():

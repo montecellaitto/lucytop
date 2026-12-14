@@ -138,7 +138,8 @@ class ArgsTests(unittest.TestCase):
                                                  lucy_mcp.dismiss_ask,
                                                  # plan 34: heavy model tools always ask (and only file a Decision)
                                                  lucy_mcp.model_pull, lucy_mcp.model_remove, lucy_mcp.server_start,
-                                                 lucy_mcp.server_stop)])
+                                                 lucy_mcp.server_stop,
+                                                 lucy_mcp.service_control)])   # B16: proposes a service act, always asks
         self.assertEqual(args[-2], "--allowedTools")
         server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lucytop"]
         self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())], "env": {"LUCY_PANE": "C"}})
