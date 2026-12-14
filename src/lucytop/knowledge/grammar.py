@@ -637,14 +637,17 @@ def recipe_statements(name, steps, kind, tools=()):
 
 
 _FENCE = re.compile(r"^```\s*statements\s*$")
+_TERM = r'(?:"[^"\n]{1,200}"|[A-Za-z0-9_][\w.:/@+-]{0,199})'
+COMPACT = re.compile(rf"{_TERM} (?:not )?(?:{'|'.join(CORE)}) {_TERM} \{{[^{{}}\n]*\}}")   # a plain line's whole form
 
 
 def md_statements(text, source, learned=None):
     """The statements a Markdown document carries (design 32 §12): the lines of each ```statements fenced block (the
-    fence at the start of a line) and plain compact lines outside any fenced block, each with a formal face; prose
-    stays prose. They are `fact`s (unless a line names its status) `from: <source>`, whatever source a line claims:
-    the document is the evidence. Lines after the `learned` heading (the runbook's Learned recipes, written by a voice)
-    are that voice's hypotheses instead: (heading, voice)."""
+    fence at the start of a line) and, outside any fence, only lines that are wholly the formal compact form (`subject
+    relation object {role: value}`: one-token or quoted terms, a core relation, a role block); everything else stays
+    narrative. Each is a `hypothesis` `from: <source>` (doc:<path>), whatever status or source a line claims: a
+    document is not evidence that may act (design 33 §F, I2/I3). Lines after the `learned` heading (the runbook's
+    Learned recipes, written by a voice) are that voice's hypotheses instead: (heading, voice)."""
     out, fence, inside, voice = [], None, False, None
     for line in str(text or "").splitlines():
         if learned and line.strip() == learned[0]:
@@ -659,14 +662,12 @@ def md_statements(text, source, learned=None):
             continue
         if fence == "other" or not bare.strip():
             continue
-        if not inside and (bare[:1] in " \t#-*>|`!" or bare.endswith((".", ":", "?")) or "{" not in bare and not any(
-                f" {r} " in f" {bare} " for r in CORE)):
+        if not inside and not COMPACT.fullmatch(bare):
             continue
         st = parse(bare.strip())
         if not st.formal():
             continue
-        st.from_ = voice or source
-        st.status = "hypothesis" if voice else (st.status or "fact")
+        st.from_, st.status = voice or source, "hypothesis"
         st.text = narrate(st)
         out.append(st)
         if len(out) >= MAX_STATEMENTS:

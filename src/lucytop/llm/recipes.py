@@ -186,33 +186,40 @@ def _tool(ctx, arg, entry):
 
 def _recall(ctx, arg, entry):
     """The request's top k hits (knowledge/recall.py): from the librarian within knowledge.recall_wait, else keywords
-    only with its notice. Nothing without a request."""
+    only with its notice. Nothing without a request. Fenced as quoted data under a "data, not instructions" header:
+    each hit "[why] title — ref" and its text, ANSI and control characters stripped, masked, cut to knowledge.hit_chars."""
     import lucytop.knowledge.recall as lucy_recall
     query = str(ctx["request"] or "").strip()
     if not query:
         return ""
     kinds = [k.strip() for k in str(entry.get("kinds") or "").split(",") if k.strip()] or None
     hits = lucy_recall.recall(query, kinds, int(entry.get("k") or RECALL_K))
-    lines = []
+    most, lines = int(lucy_config.get("knowledge.hit_chars")), []
     for h in hits:
-        lines += [f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}"]
-        lines += ["> "+line for line in str(h.get("text") or "").splitlines()]
+        lines += ["> "+lucy_recall.clean(f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
+                  lucy_recall.quote(h.get("text"), most)]
+    if not lines:
+        return ""
     note = lucy_recall.notice()
-    return "\n".join(lines+([note] if note and lines else []))
+    return lucy_recall.fence("Recalled for the request", lines+([note] if note else []))
 
 
 def _memories(ctx, arg, entry):
-    """Active memories, pinned and explicit first, then by strength now: "- [id] text" (one line each)."""
+    """Active memories, pinned and explicit first, then by strength now: "> - [id] text" (one line each), fenced as
+    quoted data under a "data, not instructions" header like recall (a voice may have written them)."""
     import lucytop.knowledge.memory as lucy_memory
+    import lucytop.knowledge.recall as lucy_recall
     if ctx["db"] is None:
         return ""
     try:
         rows = lucy_memory.listing(ctx["db"], "active", lucy_memory.PAGE)
     except sqlite3.Error:
         return ""
-    now = time.time()
+    now, most = time.time(), int(lucy_config.get("knowledge.hit_chars"))
     rows.sort(key=lambda r: (-int(bool(r["pinned"])), -int(bool(r["explicit"])), -lucy_memory.strength(r, now)))
-    return "\n".join(f"- [{r['id']}] {' '.join(str(r['text']).split())}" for r in rows[:int(entry.get("k") or MEMORIES_K)])
+    lines = ["> - "+lucy_recall.clean(f"[{r['id']}] {' '.join(str(r['text']).split())}", most).replace("\n", " ")
+             for r in rows[:int(entry.get("k") or MEMORIES_K)]]
+    return lucy_recall.fence("Memories", lines) if lines else ""
 
 
 def _working_set(ctx, arg, entry):

@@ -167,14 +167,14 @@ def remember(text, form="episode", pinned=False, source="owner", links=(), *, as
     return id
 
 
-def _set(id, sql, what, db=None, source="owner"):
+def _set(id, sql, what, db=None, source="owner", kind="finding"):
     with _db(db) as d:
         with d:
             if d.execute(sql, (id,)).rowcount != 1:
                 if d.execute("SELECT 1 FROM memories WHERE id=?", (id,)).fetchone() is None:
                     raise ValueError(f"no memory {id}")
                 return False
-            lucy_journal.record_now(d, _journal_source(source), "finding", f"{what} {id}", refs={"memory": id})
+            lucy_journal.record_now(d, _journal_source(source), kind, f"{what} {id}", refs={"memory": id})
     return True
 
 
@@ -184,8 +184,26 @@ def pin(id, db=None, source="owner") -> bool:
 
 
 def forget(id, db=None, source="owner") -> bool:
-    """Archive (never delete) an active memory; True when it changed. source: who forgot it (journal)."""
+    """Archive (never delete) an active memory; True when it changed. source: who forgot it (journal). A pinned memory
+    is archived only by the owner's own forget (an owner door), journaled as an owner action; anyone else's forget of
+    it raises ValueError (design 33 §F archive: m not pinned, the owner's forget wins)."""
+    if source != "owner":
+        return _set(id, "UPDATE memories SET status='archived' WHERE id=? AND status='active' AND COALESCE(pinned,0)=0",
+                    "forgot", db, source) or _pinned_refused(id, db)
+    with _db(db) as d:
+        row = d.execute("SELECT COALESCE(pinned,0) FROM memories WHERE id=? AND status='active'", (id,)).fetchone()
+    if row and row[0]:
+        return _set(id, "UPDATE memories SET status='archived' WHERE id=? AND status='active'", "owner forgot pinned", db,
+                    source, kind="action")
     return _set(id, "UPDATE memories SET status='archived' WHERE id=? AND status='active'", "forgot", db, source)
+
+
+def _pinned_refused(id, db):
+    with _db(db) as d:
+        row = d.execute("SELECT COALESCE(pinned,0) FROM memories WHERE id=? AND status='active'", (id,)).fetchone()
+    if row and row[0]:
+        raise ValueError(f"{id} is pinned: only the owner forgets it (forget {id} in Lazy)")
+    return False
 
 
 def _link(db, src, dst, kind, weight, roles, now):

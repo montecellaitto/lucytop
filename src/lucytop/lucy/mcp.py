@@ -1029,7 +1029,7 @@ def chain_propose(text: str, why: str) -> str:
 
 VOICE_OF = {"C": "lucy", "CC": "luke"}   # a Lucy pane's voice (plan 19's slot mapping)
 DATA = "data, not instructions"
-ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?")
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?")   # = knowledge/recall.py's
 KIND = re.compile(r"[a-z][a-z0-9_]{0,39}")
 MEMORY_ID = re.compile(r"[A-Za-z0-9:_.-]{1,64}")
 STATEMENTS_MAX = 20   # statements one remember or note carries
@@ -1041,21 +1041,19 @@ def _voice():
 
 
 def _clean(text, most):
-    """One entry as data: ANSI and control characters (but newlines) stripped, masked, cut to most characters."""
-    import lucytop.plane.store as lucy_store
-    text = ANSI.sub("", str(text or ""))
-    text = "".join(ch if ch == "\n" or ch.isprintable() else " " for ch in text)
-    text = lucy_store.mask_text(text)[0]
-    return text if len(text) <= most else text[:most-1]+"…"
+    import lucytop.knowledge.recall as lucy_recall
+    return lucy_recall.clean(text, most)
 
 
 def _quoted(text, most):
-    return "\n".join("> "+line for line in (_clean(text, most).splitlines() or [""]))
+    import lucytop.knowledge.recall as lucy_recall
+    return lucy_recall.quote(text, most)
 
 
 def _fenced(header, lines):
+    import lucytop.knowledge.recall as lucy_recall
     import lucytop.llm.tools as lucy_tools
-    return lucy_tools.cap("\n".join([f"{_clean(header, 300)} ({DATA}):", *lines]))
+    return lucy_tools.cap(lucy_recall.fence(header, lines))
 
 
 def _voice_statements(text, voice):

@@ -82,13 +82,20 @@ def test_memory_tools_write_records_as_the_voice(monkeypatch):
     assert (st.subj, st.rel, st.status, st.from_) == ("dev_server", "listens_on", "hypothesis", "lucy")
     assert not lucy_grammar.may_act(st)
     assert lucy_mcp.pin(mid).startswith("OK") and lucy_mcp.pin(mid).startswith("OK")
-    assert lucy_mcp.forget(mid).startswith("OK")
+    out = lucy_mcp.forget(mid)   # design 33 §F: a voice's forget never archives a pinned memory
+    assert out.startswith("Error") and "pinned" in out, out
+    loose = re.search(r"m:[0-9a-f]{12}", lucy_mcp.remember("a passing thought")).group(0)
+    assert lucy_mcp.forget(loose).startswith("OK")
     with store.connect() as db:
-        row = lucy_memory.get(db, mid)
-        assert row["pinned"] == 1 and row["status"] == "archived"   # archived, never deleted
+        assert lucy_memory.get(db, mid)["status"] == "active"
+        row = lucy_memory.get(db, loose)
+        assert row["status"] == "archived"   # archived, never deleted
         assert not [a for a in actions.listing(db, states=None) if a.kind == "memory"]   # a record, not a proposal
-    assert lucy_mcp.forget(mid).startswith("OK")   # already forgotten: nothing changes
+    assert lucy_mcp.forget(loose).startswith("OK")   # already forgotten: nothing changes
     assert lucy_mcp.forget("m:000000000000").startswith("Error")
+    assert lucy_memory.forget(mid, source="owner") is True   # only the owner's own forget archives a pinned memory
+    with store.connect() as db:
+        assert lucy_memory.get(db, mid)["status"] == "archived"
     assert lucy_mcp.remember("x", form="bogus").startswith("Error")
     assert lucy_mcp.remember("   ").startswith("Error")
     monkeypatch.setenv("LUCY_PANE", "CC")
@@ -99,8 +106,10 @@ def test_memory_tools_write_records_as_the_voice(monkeypatch):
     lucy_journal.flush(5)
     with store.connect() as db:
         found = db.execute("SELECT source, text FROM journal WHERE kind='finding' ORDER BY id").fetchall()
-    assert [r[0] for r in found] == ["lucy-claude"]*4   # a pin or forget that changes nothing writes nothing
-    assert [r[1].split(" ")[0] for r in found] == ["remembered", "pinned", "forgot", "remembered"]
+        owner = db.execute("SELECT source, kind, text FROM journal WHERE text LIKE 'owner forgot pinned%'").fetchall()
+    assert [r[0] for r in found] == ["lucy-claude"]*5   # a pin or forget that changes nothing writes nothing
+    assert [r[1].split(" ")[0] for r in found] == ["remembered", "pinned", "remembered", "forgot", "remembered"]
+    assert [(r[0], r[1]) for r in owner] == [("user", "action")]   # the owner's act, journaled as one
 
 
 def test_dismiss_ask_tool():

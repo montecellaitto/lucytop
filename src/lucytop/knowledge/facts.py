@@ -250,6 +250,7 @@ class Facts:
 
     def __init__(self):
         self._dbs, self._docs = {}, None
+        self.used = []   # the statements that made an operator hold (a chain step's guard statements, chains.act)
 
     def _db(self, name):
         if name not in self._dbs:
@@ -286,26 +287,36 @@ class Facts:
 
     def relation(self, x, rel, y, in_=None, tense="is") -> bool:
         """An acting statement `x rel y` holds (in_, tense as given)."""
-        return any(_holds(st, closed, in_, tense) and _cf(y) in self._objects(st, ids)
-                   for st, ids, closed in self._about(rel, x))
+        for st, ids, closed in self._about(rel, x):
+            if _holds(st, closed, in_, tense) and _cf(y) in self._objects(st, ids):
+                self.used.append(st)
+                return True
+        return False
 
     def _closure(self, rel, x, y, in_, tense):
-        goal, frontier, seen = _cf(y), {str(x)}, {_cf(x)}
+        goal, frontier, via = _cf(y), {str(x)}, {_cf(x): None}   # via: term -> (statement, previous term)
+
+        def path(st, term):
+            out = [st]
+            while via.get(term) is not None:
+                st, term = via[term]
+                out.append(st)
+            return out[::-1]
         for _ in range(HOPS):
             step = set()
             for term in frontier:
-                found = list(self._about(rel, term))+list(self._about("same_as", term))
-                found += [(lucy_grammar.Statement(text="", subj=st.obj, rel="same_as", obj=st.subj, in_=st.in_,
-                                                  tense=st.tense, when=st.when), None, closed)
-                          for st, ids, closed in self._same_as_to(term)]
-                for st, ids, closed in found:
+                found = [(st, ids, closed, st.obj) for st, ids, closed in self._about(rel, term)]
+                found += [(st, ids, closed, st.obj) for st, ids, closed in self._about("same_as", term)]
+                found += [(st, None, closed, st.subj) for st, ids, closed in self._same_as_to(term)]   # symmetric
+                for st, ids, closed, obj in found:
                     if not _holds(st, closed, in_, tense):
                         continue
-                    if goal in self._objects(st, ids):
+                    if goal in {_cf(obj)} | ({_cf(ids[1])} if ids else set()):
+                        self.used += path(st, _cf(term))
                         return True
-                    for nxt in ({st.obj} | ({ids[1]} if ids else set())):
-                        if nxt and _cf(nxt) not in seen and len(seen) < VISITED:
-                            seen.add(_cf(nxt))
+                    for nxt in ({obj} | ({ids[1]} if ids else set())):
+                        if nxt and _cf(nxt) not in via and len(via) < VISITED:
+                            via[_cf(nxt)] = (st, _cf(term))
                             step.add(nxt)
             if not step:
                 return False
@@ -335,9 +346,11 @@ class Facts:
         for st, ids, closed in self._about("has", x):
             words = str(st.obj or "").split(" ", 1)
             if _holds(st, closed, in_, tense) and len(words) == 2 and _cf(words[0]) == a:
+                self.used.append(st)
                 return words[1]
         for st, ids, closed in self._of(x):
             if _holds(st, closed, in_, tense) and _cf(st.subj) == a:
+                self.used.append(st)
                 return st.obj
         return None
 

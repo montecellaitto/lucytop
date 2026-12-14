@@ -4,9 +4,9 @@ name (relative to the checkout). Read through the guard (so personal copies in t
 chunked at Markdown headings into about knowledge.chunk_tokens tokens. Ids are the path within the checkout, so moving
 the checkout re-reads nothing; versioned by mtime and size.
 
-Design 32 §12: a document's statements (```statements blocks and plain compact lines, grammar.md_statements) are kept
-in its meta as `fact`s `from: index:<path>` (the runbook's Learned recipes, written by Lucy through runbook_save, as
-her hypotheses), the text staying narrative. Two more docs describe what LucyTop can do, so recall finds them:
+Design 32 §12: a document's statements (```statements blocks and lines wholly in the compact form,
+grammar.md_statements) are kept in its meta as hypotheses `from: doc:<path>` (source `doc`, which never acts; the
+runbook's Learned recipes, written by Lucy through runbook_save, as hers), the text staying narrative. Two more docs describe what LucyTop can do, so recall finds them:
 `lucytop:tools` (the catalog's statements) and `lucytop:recipes` (context recipes, approved chains, runbook recipes),
 narrated one statement per line, versioned by their text's hash."""
 import glob
@@ -70,7 +70,7 @@ class LucytopDocs:
         chunks = chunk_markdown(body if body.strip() else text)
         meta = {"path": src["rel"]}
         book = src["rel"] == str(lucy_config.get("claude.lucy.runbook"))
-        found = lucy_grammar.md_statements(body, f"index:{src['rel']}", learned=(LEARNED, "lucy") if book else None)
+        found = lucy_grammar.md_statements(body, f"doc:{src['rel']}", learned=(LEARNED, "lucy") if book else None)
         if found:
             meta["statements"] = [lucy_grammar.render(st) for st in found]
         return {"kind": self.kind, "title": title[:200], "meta": meta}, chunks

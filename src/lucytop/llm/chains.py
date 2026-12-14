@@ -555,6 +555,47 @@ def _eval(node, env):
     return _matches(_text(b), _text(a))
 
 
+def _grammar(node):
+    """The grammar operators a condition uses ({"kind_of", "about", "possession", ...}); empty for a plain one."""
+    if node is None or not isinstance(node, tuple):
+        return set()
+    kind = node[0]
+    if kind == "gram":
+        return {node[1]} | _grammar(node[2]) | _grammar(node[3]) | _grammar(node[4])
+    if kind == "poss":
+        return {"possession"}
+    if kind in ("or", "and"):
+        return set().union(*(_grammar(n) for n in node[1]))
+    if kind == "not":
+        return _grammar(node[1])
+    if kind == "is":
+        return _grammar(node[2])
+    if kind == "cmp":
+        return _grammar(node[2]) | _grammar(node[3])
+    if kind == "quant":
+        return {node[1]} | _grammar(node[3])
+    if kind == "count":
+        return {"count"} | _grammar(node[2])
+    return set()
+
+
+def act(step, guards, about=False) -> bool:
+    """Design 33 §F act(step, Γ), the gate for a chain step under a grammar guard: it may run only when Γ, the
+    statements that made its guards hold, is non-empty and every one may act (grammar.may_act: a fact or confirmed
+    statement from the collector, an index of machine state or the owner; never a voice, a model, a task or a
+    document), so I2 holds by construction. `about` (recall: no statements) may guard alone only a step below heavy:
+    with about and an empty Γ, a heavy or command step is refused. step: a chain step ({"tool": name}) or a tool name."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    guards = list(guards or ())
+    if not all(isinstance(g, lucy_grammar.Statement) and lucy_grammar.may_act(g) for g in guards):
+        return False
+    if guards:
+        return True
+    name = step.get("tool") if isinstance(step, dict) else step
+    grade = getattr(_tools.CATALOG.get(name), "grade", None)
+    return bool(about) and grade is not None and grade not in ("heavy", "command")
+
+
 def evaluate(expr, vars, check=None, facts=None) -> bool:
     """True or False for a condition over vars; ValueError for a bad condition or an unknown variable. check() runs
     before each term (a running chain's deadline and stop flag). facts: what answers the grammar operators (a
@@ -774,6 +815,7 @@ class _Run:
         self.began = _clock()
         self.most_seconds, self.most_iterations = float(_get("max_seconds")), int(_get("max_iterations"))
         self._facts = None
+        self.guards = []   # (statements, about) per enclosing grammar guard: act() checks each before a tool step
 
     def elapsed(self):
         return self.spent+_clock()-self.began
@@ -830,6 +872,26 @@ class _Run:
     def cond(self, expr, where):
         return evaluate(expr, self.vars, lambda: self.limits(where), facts=self.facts)
 
+    def guarded(self, expr, where):
+        """(holds, frame): the condition's value and, when it uses grammar operators, its guard frame (the statements
+        that made them hold, whether about was used) for the steps under it; frame None for a plain condition."""
+        ops = _grammar(parse_cond(expr))
+        if not ops:
+            return self.cond(expr, where), None
+        f = self.facts()
+        f.used = []
+        ok = self.cond(expr, where)
+        return ok, (list(f.used), "about" in ops)
+
+    def under(self, frame, steps, where, rest):
+        if frame is None:
+            return self.block(steps, where, rest)
+        self.guards.append(frame)
+        try:
+            self.block(steps, where, rest)
+        finally:
+            self.guards.pop()
+
     def facts(self):
         """The run's read-only facts (knowledge/facts.py), opened on its first grammar operator; closed by run()."""
         if self._facts is None:
@@ -842,6 +904,10 @@ class _Run:
         t = _tools.CATALOG.get(name)
         if t is None or name in NEVER or role not in t.roles:
             raise ValueError(f"{name}: not a {role} tool")
+        for used, about in self.guards:
+            if not act(s, used, about):
+                raise _Halt("failed", f"{name}: refused: its grammar guard rests on no statement that may act "
+                                      f"(design 33 §F act)", where)
         if decided:
             out = self.carry(name, where)
         else:
@@ -899,13 +965,19 @@ class _Run:
         return out
 
     def _if(self, s, where, resume):
+        frame = None
         if resume:
             branch, rest = resume[0], resume[1:]
+            if _grammar(parse_cond(s["if"])):   # a grammar guard is checked again on resume: its facts may have moved
+                ok, frame = self.guarded(s["if"], where)
+                if ("then" if ok else "else") != branch:
+                    raise _Halt("failed", f"if {s['if']}: no longer leads to {branch}", where)
         else:
-            branch, rest = ("then" if self.cond(s["if"], where) else "else"), None
+            ok, frame = self.guarded(s["if"], where)
+            branch, rest = ("then" if ok else "else"), None
             self.note(where, "action", f"if {s['if']} → {branch}")
         if s.get(branch):
-            self.block(s[branch], where+[branch], rest)
+            self.under(frame, s[branch], where+[branch], rest)
 
     def items(self, source):
         src = str(source).strip()
@@ -936,12 +1008,18 @@ class _Run:
         n, rest = (int(resume[0]["n"]), resume[1:]) if resume else (0, None)
         while True:
             if rest is None:
-                ok = self.cond(s["while"], where)
+                ok, frame = self.guarded(s["while"], where)
                 self.note(where, "action", f"while {s['while']} → {ok} (#{n})")
                 if not ok:
                     return
                 self.tick(where)
-            self.block(s["do"], where+[{"n": n}], rest)
+            else:
+                frame = None
+                if _grammar(parse_cond(s["while"])):   # resumed inside the loop: its grammar guard must still hold
+                    ok, frame = self.guarded(s["while"], where)
+                    if not ok:
+                        raise _Halt("failed", f"while {s['while']}: no longer holds", where)
+            self.under(frame, s["do"], where+[{"n": n}], rest)
             rest, n = None, n+1
 
     def _set(self, s, where, resume):

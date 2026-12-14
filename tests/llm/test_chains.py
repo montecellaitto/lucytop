@@ -347,6 +347,49 @@ def test_chain_kind_of_from_indexed_facts(calls):
     assert run(c, {"x": "mysql"}, run_id="r3").log[-1] == "not one"
 
 
+def test_act_gate_only_trusted_facts_act(calls):
+    """Design 33 §F act(step, Γ) (I2): a step under a grammar guard acts only when Γ is non-empty and every statement
+    in it may act; about may guard alone only a step below heavy."""
+    import random
+    import lucytop.knowledge.grammar as g
+    good = [g.parse(t) for t in ("pg is_a database {from: collector, status: fact}",
+                                 "pg is_a database {from: index:apps, status: confirmed}",
+                                 "pg is_a database {from: owner, status: fact}")]
+    bad = [g.parse(t) for t in ("pg is_a database {from: lucy, status: hypothesis}",
+                                "pg is_a database {from: luke, status: fact}", "pg is_a database {from: model, status: fact}",
+                                "pg is_a database {from: doc:docs/x.md, status: fact}",
+                                "pg is_a database {from: collector, status: hypothesis}", "pg is a database")]
+    rng = random.Random(7)
+    for _ in range(300):
+        gamma = rng.sample(good, rng.randint(0, 3)) + rng.sample(bad, rng.randint(0, 2))
+        assert chains.act({"tool": "t_echo"}, gamma) == (bool(gamma) and all(g.may_act(x) for x in gamma)), gamma
+    assert chains.act({"tool": "t_echo"}, [], about=True) and chains.act("t_light", [], about=True)
+    assert not chains.act({"tool": "t_heavy"}, [], about=True) and not chains.act({"tool": "t_echo"}, [])
+
+
+def test_chain_step_under_grammar_guard_gated_by_act(calls, monkeypatch):
+    """A tool step under a grammar guard runs only on statements that may act: a trusted fact runs it; a guard that
+    holds on no statement (a negation) is refused; and if the facts ever answered from an untrusted statement, act()
+    still refuses the step."""
+    import lucytop.knowledge.facts as lucy_facts
+    import lucytop.knowledge.grammar as g
+    import lucytop.knowledge.library as lucy_library
+    with lucy_library.connect() as kdb:
+        lucy_library.upsert_doc(kdb, {"id": "apps:pg", "kind": "apps", "source": "apps", "ref": "x", "title": "x", "hard": 1,
+                                      "version": "1", "meta": {"statements": [
+                                          "postgres is_a database {from: index:apps, status: fact}"]}}, ["x"])
+    step = [{"tool": "t_echo", "args": {"text": "go"}, "as": "out"}]
+    assert run(make([{"if": "${x} kind_of 'database'", "then": step}], inputs={"x": ""}), {"x": "postgres"}).status == "done"
+    assert [kw["text"] for n, kw in calls if n == "t_echo"] == ["go"]
+    res = run(make([{"if": "not ${x} kind_of 'database'", "then": step}], inputs={"x": ""}), {"x": "mysql"}, run_id="r2")
+    assert res.status == "failed" and "refused" in res.log[-1]
+    loose = g.parse("mysql is_a database {from: lucy, status: hypothesis}")
+    monkeypatch.setattr(lucy_facts.Facts, "kind_of", lambda self, x, y, in_=None, tense="is": self.used.append(loose) or True)
+    res = run(make([{"if": "${x} kind_of 'database'", "then": step}], inputs={"x": ""}), {"x": "mysql"}, run_id="r3")
+    assert res.status == "failed" and "refused" in res.log[-1]
+    assert [kw["text"] for n, kw in calls if n == "t_echo"] == ["go"]
+
+
 def test_results_masked_and_capped(calls, settings):
     settings(**{"tasks.tool_result_bytes": 1000})
     res = run(make([{"tool": "t_secret", "as": "s"}]))

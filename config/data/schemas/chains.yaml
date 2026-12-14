@@ -14,6 +14,8 @@
 # 'text' (recall: fuzzy, never the sole guard on a heavy or command step); after kind_of/part_of/has, `in <value>` (the
 # context) and `was` or `is` (the tense; default is); any(${list} where it <cond>), all(...), count(...) (a number),
 # with `it` the item (at most chains.max_iterations items).
+# A tool step under a grammar guard runs only when the statements that made the guard hold all may act and there is
+# at least one (an about-only guard: steps below heavy); otherwise the run fails, the step refused (design 33 §F act).
 chain:
   keys: [name, purpose, role, inputs, steps]
 steps:
