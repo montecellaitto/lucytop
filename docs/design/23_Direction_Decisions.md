@@ -451,3 +451,28 @@ Its plan (number assigned when written) follows design 27's in the build order.
 - Every tunable, threshold, cap, weight, folder list and default lives in `config/`, is listed in its README and is editable in Settings. No magic numbers in code. The indexer folder lists stay editable, and the formal model's proposed values are config defaults.
 - **Unchanged:** security boundaries stay in code (never-read built-ins, CHECKS, ALLOWED, SECRET_RULES, the confirmation guard). Config may add protections (`knowledge.guard.extra_never_read`) and never remove one.
 - (Dec 14) **Stage 4a delivered** on `feature/p29-beta` (plan 29 Tasks 1-14, the invariants of design 33 §F with no strict xfails, the config sweep): knowledge library and librarian, recall, memories, dreaming, the state of mind and monologues, the grammar of thought with the chain operators and `act()` gate. The live beta check runs once with plans 19 and 20.
+
+## Beta scope widened (owner, Dec 14)
+
+> "home grids and control rebuild and one key grammar need to be in beta, model servers and GPU control need to be in beta and (4b) should be in"
+
+**The beta now holds:**
+- plans 19, 20 and 29;
+- design 32, and design 33's invariants;
+- **design 28** (Home grid, Lucy Control sections, Luke built, the AI column, one key grammar, live views);
+- **model servers and GPU control**, per 23 §9.3: adapters for ollama first, then LM Studio, llama.cpp, vLLM and openai-compatible servers; macOS Metal GPU only, since Linux GPUs need design 27; light actions are Lucy-free and heavy ones ask;
+- **Stage 4b** per design 26:
+  - anticipation and semantic jumps;
+  - bridge ideas, reflection and concept labels;
+  - hypothesis testing;
+  - state-of-mind snapshots;
+  - norms;
+  - guarded self-modification with checkpoints (§4.14);
+  - rerank;
+  - the Ollama embedding switch;
+  - the Mind window.
+
+**Still after the beta:** Linux (27), plugins, graph theory for the mind, School, remote hosts.
+
+**Plans:** the coding session writes them from the approved designs (28, 23 §9.3, 26 §4b with 33 §F.5), checked by the design partner. Merge order: 29 → model servers and 4b (parallel) → 28 (it shows all of them).
+- (owner, Dec 14: "start on") **Guarded self-modification starts ON in the beta** (`selfmod.enabled: true`). It writes only the keys and prompts in the in-code scope list, only after a passed trial, versioned and auto-revertible: the exemption to drafts-only approved in design 26 §4.14. The owner sees the security.json diff.
