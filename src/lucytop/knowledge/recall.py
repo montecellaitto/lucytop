@@ -5,6 +5,11 @@ In the librarian (search()): the masked query is embedded, the vector engine's t
 stop words dropped, each quoted) are fused by reciprocal rank (`knowledge.rrf_k`, 60), then a soft item gains
 `w_recency·exp(-Δt·ln2/half_life[kind])` (hard items no recency term) and every item `w_importance·importance`; the
 best chunk of each doc is its hit. expand=1 follows `memory_links` (state.sqlite3, when present) one hop.
+rerank=True (plan 35 T2, design 38 §3.4 K-b; Lucy's and Luke's own recall, never tasks or routing): the top
+`knowledge.rerank.top` hits are re-scored `final = (1-w)·score/max score + w·cos` (`w` = `knowledge.rerank.weight`),
+where cos is the query vector already computed against each hit's STORED vector in the engine (no hit is re-embedded;
+a hit without a stored vector keeps its normalised score). Past the deadline (`knowledge.recall_wait` from the start of
+the search) or without vectors, the order is kept and each hit's why gains "+rerank skipped".
 
 Readers call recall(): one JSON request line to the librarian's `<data_dir>/recall.sock` (0600, a private fallback
 folder when the path is too long, like the bus), one JSON line back, within `knowledge.recall_wait`. When nothing
@@ -56,6 +61,8 @@ there these they this those through to too under until up very was we were what 
 will with would you your near""".split())
 _TERM = re.compile(r"\w+", re.UNICODE)
 _state = threading.local()
+_clock = time.monotonic   # the rerank deadline's clock (a test replaces it)
+SKIPPED = "+rerank skipped"
 
 
 def setting(key):
@@ -103,7 +110,7 @@ def fts_query(words):
     return " OR ".join('"'+w.replace('"', '""')+'"' for w in words)
 
 
-def request(query, kinds=None, k=10, since=None, agent=None, expand=0):
+def request(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False):
     """A checked, masked request dict (ValueError for a malformed one)."""
     if not isinstance(query, str):
         raise ValueError("query must be text")
@@ -121,8 +128,10 @@ def request(query, kinds=None, k=10, since=None, agent=None, expand=0):
         raise ValueError("agent must be a short name")
     if expand not in (0, 1) or isinstance(expand, bool):
         raise ValueError("expand must be 0 or 1")
+    if not isinstance(rerank, bool):
+        raise ValueError("rerank must be true or false")
     return {"query": mask(query[:lucy_config.number("knowledge.query_chars", QUERY_MAX)]), "kinds": kinds, "k": k, "since": None if since is None else float(since),
-            "agent": agent, "expand": expand}
+            "agent": agent, "expand": expand, "rerank": rerank}
 
 
 # ---- search (the librarian, and the keyword-only fallback) ----------------------------------------------------------
@@ -173,12 +182,12 @@ def _chunks(db, ids):
     ids = list(dict.fromkeys(ids))
     for start in range(0, len(ids), 500):
         part = ids[start:start+500]
-        for cid, doc, kind, text, at, hard, importance, archived, ref, title in db.execute(
-                "SELECT c.id, c.doc, c.kind, c.text, c.at, c.hard, c.importance, c.archived, d.ref, d.title FROM chunks c "
+        for cid, doc, kind, text, at, hard, importance, archived, ref, title, hash in db.execute(
+                "SELECT c.id, c.doc, c.kind, c.text, c.at, c.hard, c.importance, c.archived, d.ref, d.title, c.hash FROM chunks c "
                 f"LEFT JOIN docs d ON d.id=c.doc WHERE c.id IN ({','.join('?'*len(part))})", part):
             found[cid] = {"id": doc, "kind": kind, "ref": ref or doc, "title": title or "", "text": text or "",
                           "at": at or 0, "hard": bool(hard), "importance": float(importance or 0), "archived": bool(archived),
-                          "chunk": cid}
+                          "chunk": cid, "eid": engine_id(cid, hash)}
     return found
 
 
@@ -202,16 +211,49 @@ def _out(hit, score, why):
             "score": round(float(score), 6), "why": why, "at": float(hit["at"] or 0), "hard": bool(hit["hard"])}
 
 
+def _rerank(ranked, vec, engine, lock, by):
+    """ranked [(total, hit, why)] best first, re-scored on the hits' stored vectors (see the module doc); None when
+    the deadline `by` (on _clock) passes first, or there is no query vector or engine."""
+    if vec is None or engine is None or not ranked or _clock() > by:
+        return None
+    import numpy as np
+    query = np.asarray(vec, dtype=np.float64).reshape(-1)
+    norm = float(np.linalg.norm(query))
+    if not math.isfinite(norm) or norm < 1e-12:
+        return None
+    query /= norm
+    top = max(1, int(setting("rerank.top")))
+    w = max(0.0, min(1.0, float(setting("rerank.weight"))))
+    head, tail, high = ranked[:top], ranked[top:], max(t for t, _, _ in ranked) or 1.0
+    out = []
+    for total, hit, why in head:
+        if _clock() > by:
+            return None
+        eid = hit.get("eid") or (hit["id"] if str(hit["id"]).startswith(MEMORY) else None)
+        with lock or nullcontext():
+            row = engine.vector(eid) if eid else None
+        base = max(0.0, total/high)
+        cos = None if row is None else float(np.dot(np.asarray(row, dtype=np.float64), query))
+        out.append(((1-w)*base+w*max(0.0, min(1.0, cos)) if cos is not None and math.isfinite(cos) else base, hit, why))
+    out.sort(key=lambda b: -b[0])
+    floor = out[-1][0]
+    return out+[(min(floor, (1-w)*max(0.0, t/high)), hit, why) for t, hit, why in tail]
+
+
 def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, now=None, lock=None, touched=None,
-           deadline=None):
+           deadline=None, rerank=False):
     """Hybrid search over the library connection db (see the module doc). embedder/engine None: keywords only.
-    touched (a set) receives the chunk ids returned, for the librarian's batched last_access bump."""
+    touched (a set) receives the chunk ids returned, for the librarian's batched last_access bump. rerank: re-score the
+    top hits on their stored vectors within knowledge.recall_wait (or deadline, when sooner)."""
     now = time.time() if now is None else now
+    by = _clock()+float(setting("recall_wait"))
+    if deadline is not None:
+        by = min(by, deadline)
     query = mask(query)
     n, rrf = int(setting("recall_candidates")), float(setting("rrf_k"))
     _bounded(db, deadline)
     try:
-        meaning = []
+        meaning, vec = [], None
         if embedder is not None and engine is not None and engine.size:
             vec = embedder.embed([query])[0]
             with lock or nullcontext():
@@ -239,7 +281,11 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
             why = "both" if len(legs[key]) == 2 else next(iter(legs[key]))
             if hit["id"] not in best or total > best[hit["id"]][0]:
                 best[hit["id"]] = (total, hit, why)
-        ranked = sorted(best.values(), key=lambda b: -b[0])[:k]
+        ranked = sorted(best.values(), key=lambda b: -b[0])
+        if rerank:
+            again = _rerank(ranked, vec, engine, lock, by)
+            ranked = again if again is not None else [(t, hit, why+SKIPPED) for t, hit, why in ranked]
+        ranked = ranked[:k]
         hits = [_out(hit, total, why) for total, hit, why in ranked]
         if expand:
             hits = _expand(hits)
@@ -307,7 +353,7 @@ def fallback(req, wait=None):
         return []
     try:
         return search(db, req["query"], None, None, req["kinds"], req["k"], req["since"], req["expand"],
-                      deadline=time.monotonic()+wait)
+                      deadline=time.monotonic()+wait, rerank=req.get("rerank", False))
     except sqlite3.Error:
         return []
     finally:
@@ -351,9 +397,10 @@ def ask(message, wait, path=None):
         s.close()
 
 
-def recall(query, kinds=None, k=10, since=None, agent=None, expand=0):
-    """Hits for query (see the module doc), from the librarian within knowledge.recall_wait, else keywords only."""
-    req = request(query, kinds, k, since, agent, expand)
+def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False):
+    """Hits for query (see the module doc), from the librarian within knowledge.recall_wait, else keywords only.
+    rerank: Lucy's and Luke's own recall only (tasks and routing never set it)."""
+    req = request(query, kinds, k, since, agent, expand, rerank)
     reply = ask(req, float(setting("recall_wait")))
     hits = reply.get("hits") if reply else None
     if isinstance(hits, list) and all(isinstance(h, dict) for h in hits):
@@ -367,13 +414,13 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None):
     """The librarian's reply to one request dict (see Server)."""
     try:
         req = request(message.get("query"), message.get("kinds"), message.get("k", 10), message.get("since"),
-                      message.get("agent"), message.get("expand", 0))
+                      message.get("agent"), message.get("expand", 0), message.get("rerank", False))
     except (ValueError, AttributeError) as exc:
         return {"error": str(exc)}
     db = open_library(path, float(setting("fallback_wait")))
     try:
         hits = search(db, req["query"], embedder, engine, req["kinds"], req["k"], req["since"], req["expand"], lock=lock,
-                      touched=touched)
+                      touched=touched, rerank=req["rerank"])
     finally:
         db.close()
     if on_recall is not None and req["agent"]:

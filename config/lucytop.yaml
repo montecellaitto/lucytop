@@ -312,6 +312,9 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   w_importance: 0.01          # weight of an item's importance (0..1) in recall's score
   half_life_days: {default: 30, episode: 7, memory: 60}   # recency half-life in days per item kind (default for the rest)
   hit_chars: 600              # characters of a hit's text returned by recall
+  rerank:                     # recall(rerank=True), plan 35 T2: Lucy's and Luke's own recall re-scored on the hits' stored vectors (no re-embedding; tasks and routing never ask for it)
+    top: 30                   # hits re-scored at most (the best ones after fusion)
+    weight: 0.5               # share of the cosine in the new score: (1-weight)·fused score (normalised) + weight·cosine
   # plan 29 config sweep: bounds that were constants in code (defaults unchanged)
   request_bytes: 65536        # bytes one recall socket request line may take
   query_chars: 2000           # characters of a recall query kept
@@ -477,6 +480,14 @@ thought:                      # statements the voices think (design 32)
     max_text: 1000            # characters of a statement's sentence
     max_roles: 16             # roles one statement carries
     max_fields: 40            # fields of one record narrated
+norms:                        # what is normal per job (knowledge/norms.py, plan 35 T6): rolling baselines from the collector's metrics, history and changes, no model; one hard doc norm:<job> (source collector) per job, versioned by its window
+  window_days: 7              # whole days (UTC) a norm covers; a rebuild the same day is the same version
+  min_samples: 3              # hourly averages a metric label needs before it gets a mean, p10 and p90
+  max_labels: 50              # labels per part (metrics, changes) one norm doc names at most, the busiest first
+  max_rows: 200000            # rows one norm query reads at most (metrics hours, change labels, history jobs)
+  chunk_lines: 40             # lines per chunk of a norm doc
+  fold_kinds: [change]        # library doc kinds that are change batches (their meta names the job); folding archives them, never deletes
+  fold_batch: 500             # change-batch chunks one fold call archives at most
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at

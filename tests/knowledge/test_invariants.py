@@ -427,6 +427,53 @@ class World:
             self.touch(hits, agent)
         return hits
 
+    # --- K2 (T2, T6) ---
+    def recall_rerank(self, query, agent=None):
+        """Plan 35 T2: recall with rerank on the stored vectors is still a query (I17): the stores are unchanged, the
+        query alone is embedded (no hit is), and the scores stay ordered."""
+        before, touched, calls = self.snapshot(), set(), len(self.emb.calls)
+        hits = lucy_recall.search(self.kdb, query, self.emb, self.engine, expand=1, now=self.t, touched=touched,
+                                  rerank=True)
+        assert self.snapshot() == before
+        assert len(self.emb.calls)-calls <= 1 and all(len(c) == 1 for c in self.emb.calls[calls:])
+        ranked = [h["score"] for h in hits if h["why"] != "link"]
+        assert ranked == sorted(ranked, reverse=True)
+        self.touched |= touched
+        if agent:
+            self.touch(hits, agent)
+        return hits
+
+    def norms(self, jobs, old):
+        """Plan 35 T6: the collector's history (jobs: changes and hourly metrics, rows masked or not) becomes one hard
+        norm doc per job from source collector and the collector's fact `job has norm` (I3); a change batch of each job
+        `old` days before the clock is then folded: archived, never deleted (I8)."""
+        import lucytop.knowledge.norms as lucy_norms
+        host = lucy_store.local_host()
+        jobs = [lucy_store.mask_text(j)[0] for j in jobs]   # the collector masks what it stores
+        with self.db:
+            for i, job in enumerate(jobs):
+                self.db.execute("INSERT INTO changes VALUES(?,?,?,?,?,?,?)", (host, job, self.t-HOUR*(i+1), "changed",
+                                                                              f"{job} row {i}", "a", "b"))
+                for h in range(3):
+                    self.db.execute("INSERT INTO metrics VALUES(?,?,?,?,?,?,?)",
+                                    (host, job, "load", int((self.t-DAY+h*HOUR)//60), 0, float(h), 9))
+                self.items += 1
+                lucy_library.upsert_doc(self.kdb, {"id": f"chg:{self.items}", "kind": "change", "source": "collector",
+                                                   "ref": f"chg:{self.items}", "title": job, "at": self.t-old*DAY,
+                                                   "meta": {"job": job}}, [f"{job} changed {self.items}"])
+        chunks = self.kdb.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        before = self.statements()
+        with self.mind.db:
+            lucy_norms.build(self.db, self.kdb, self.t, mind=self.mind)
+        for kind, source, hard in self.kdb.execute("SELECT kind, source, hard FROM docs WHERE kind='norm'"):
+            assert (source, hard) == ("collector", 1)
+        for n, row in self.statements().items():
+            if n not in before:   # every new statement is the collector's fact
+                assert row[0] == "fact" and source_of(row[2]) in TRUSTED, row
+        lucy_norms.fold(self.kdb, self.t)
+        assert self.kdb.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] >= chunks   # archived, never deleted
+    # --- end K2 ---
+
     def touch(self, hits, agent):
         chunks = lambda: sorted(tuple(r[:9])+tuple(r[10:]) for r in self.kdb.execute("SELECT * FROM chunks").fetchall())
         before, rows = self.snapshot(), chunks()
@@ -673,6 +720,11 @@ OPS = {
     "context": st.tuples(st.just("context"), voice, st.sampled_from((None, "why does nginx restart", f"token {SECRET}"))),
     "recall": st.tuples(st.just("recall"), st.sampled_from(QUERIES), st.sampled_from((None,)+VOICES)),
 }
+# --- K2 (T2, T6) ---
+OPS["recall_rerank"] = st.tuples(st.just("recall_rerank"), st.sampled_from(QUERIES), st.sampled_from((None,)+VOICES))
+OPS["norms"] = st.tuples(st.just("norms"), st.lists(st.sampled_from(("system_jobs", "docker", f"svc.{SECRET}", "workloads")),
+                                                    max_size=3), st.sampled_from((0.0, 3.0, 30.0)))
+# --- end K2 ---
 
 
 def ops(*names, min_size=1, max_size=14):
@@ -735,6 +787,12 @@ def apply(w, op):
         return w.context(*a)
     if name == "recall":
         return w.recall(a[0], a[1])
+    # --- K2 (T2, T6) ---
+    if name == "recall_rerank":
+        return w.recall_rerank(a[0], a[1])
+    if name == "norms":
+        return w.norms(a[0], a[1])
+    # --- end K2 ---
     return None
 
 
@@ -868,6 +926,16 @@ class KnowledgeMachine(RuleBasedStateMachine):
     @rule(op=OPS["recall"])
     def recall(self, op):
         self._do(*op)
+
+    # --- K2 (T2, T6) ---
+    @rule(op=OPS["recall_rerank"])
+    def recall_rerank(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["norms"])
+    def norms(self, op):
+        self._do(*op)
+    # --- end K2 ---
 
     @invariant()
     def inv_1(self):
@@ -1468,3 +1536,34 @@ def test_inv_13_caps_hold_with_anticipation(seq, most, per, tier):
         flood = [("hypothesise", v, a, b, c) for v, a, b, c in
                  zip(VOICES*4, NODES, NODES[1:]+NODES[:1], (0.5, 0.9, 0.3, 0.2, 0.7, 0.4, 1.0))]
         run(w, flood+[("concepts", [(0, 1)])]+seq, check_13, check_k1)
+
+# --- K2 (T2, T6) ---------------------------------------------------------------------------------------------------------
+
+@bounded(20)
+@given(st.lists(st.one_of(st.sampled_from(QUERIES), st.text(max_size=30)), min_size=1, max_size=5),
+       st.sampled_from((None,)+VOICES), ops("remember", "index", "link", min_size=1, max_size=6))
+def test_inv_17_recall_is_a_query_with_rerank(queries, agent, seq):
+    """I17 with plan 35 T2's rerank: re-scoring on the stored vectors writes nothing, embeds only the query."""
+    with World() as w:
+        w.library()
+        run(w, seq)
+        w.index()
+        for q in queries:
+            w.recall_rerank(q, agent)
+
+
+@bounded(25)
+@given(ops("fact", "hypothesise", "perceive", "action", "journal", "remember", "norms", max_size=12))
+def test_inv_3_facts_only_from_trusted_sources_with_norms(seq):
+    """I3 with plan 35 T6: norms write facts only as the collector."""
+    with World() as w:
+        run(w, seq+[("norms", ["system_jobs", "docker"], 30.0)], check_3)
+
+
+@bounded(20)
+@given(ops("norms", "remember", "forget", "coalesce", "index", "decay", min_size=2, max_size=12))
+def test_inv_8_archive_never_deletes_with_norms(seq):
+    """I8 with plan 35 T6: folding archives change batches and deletes nothing."""
+    with World(memory__merge_min=2) as w:
+        run(w, seq, check_8, check_18)
+# --- end K2 ---

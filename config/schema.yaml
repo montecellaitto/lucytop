@@ -269,6 +269,8 @@
 "lucytop.yaml:knowledge.w_importance": {"type": "float", "min": 0, "max": 10, "desc": "Weight of an item's importance in recall's score", "apply": "live"}
 "lucytop.yaml:knowledge.half_life_days.*": {"type": "float", "min": 0.01, "max": 3650, "desc": "Recency half-life in days for this item kind (default: the rest)", "apply": "live"}
 "lucytop.yaml:knowledge.hit_chars": {"type": "int", "min": 80, "max": 10000, "desc": "Characters of a hit's text recall returns", "apply": "live"}
+"lucytop.yaml:knowledge.rerank.top": {"type": "int", "min": 1, "max": 100, "desc": "Hits recall with rerank re-scores at most (the best after fusion)", "apply": "live"}
+"lucytop.yaml:knowledge.rerank.weight": {"type": "float", "min": 0, "max": 1, "desc": "Share of the stored-vector cosine in a reranked hit's score", "apply": "live"}
 "lucytop.yaml:librarian.restart_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds before the collector restarts an exited librarian (doubling)", "apply": "live"}
 "lucytop.yaml:librarian.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the librarian", "apply": "live"}
 "lucytop.yaml:mind.tick_seconds": {"type": "float", "min": 1, "max": 3600, "desc": "Seconds between mind ticks without events", "apply": "live"}
@@ -390,6 +392,13 @@
 "lucytop.yaml:thought.grammar.max_text": {"type": "int", "min": 50, "max": 1000000, "desc": "Characters of a statement's sentence", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_roles": {"type": "int", "min": 1, "max": 256, "desc": "Roles one statement carries", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_fields": {"type": "int", "min": 1, "max": 1000, "desc": "Fields of one record narrated", "apply": "live"}
+"lucytop.yaml:norms.window_days": {"type": "int", "min": 1, "max": 90, "desc": "Whole days a norm covers", "apply": "live"}
+"lucytop.yaml:norms.min_samples": {"type": "int", "min": 1, "max": 1000, "desc": "Hourly averages a metric label needs for a norm", "apply": "live"}
+"lucytop.yaml:norms.max_labels": {"type": "int", "min": 1, "max": 1000, "desc": "Labels per part one norm doc names at most", "apply": "live"}
+"lucytop.yaml:norms.max_rows": {"type": "int", "min": 100, "max": 10000000, "desc": "Rows one norm query reads at most", "apply": "live"}
+"lucytop.yaml:norms.chunk_lines": {"type": "int", "min": 1, "max": 1000, "desc": "Lines per chunk of a norm doc", "apply": "live"}
+"lucytop.yaml:norms.fold_batch": {"type": "int", "min": 1, "max": 100000, "desc": "Change-batch chunks one fold archives at most", "apply": "live"}
+"lucytop.yaml:norms.fold_kinds": {"type": "strlist", "max_length": 20, "desc": "Library doc kinds that are change batches, folded into norms", "apply": "live"}
 "lucytop.yaml:chains.max_terms": {"type": "int", "min": 1, "max": 1000, "desc": "Terms in one chain condition", "apply": "live"}
 "lucytop.yaml:chains.max_pattern": {"type": "int", "min": 1, "max": 10000, "desc": "Longest like / matches pattern in a chain condition", "apply": "live"}
 "lucytop.yaml:chains.similar_chars": {"type": "int", "min": 10, "max": 1000000, "desc": "Characters of each side the chain similar operator compares", "apply": "live"}

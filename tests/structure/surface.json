@@ -1552,5 +1552,18 @@
   "save",
   "shortcuts",
   "validate"
+ ],
+ "lucy_norms.py": [
+  "DAY",
+  "KIND",
+  "SOURCE",
+  "baselines",
+  "build",
+  "covered",
+  "fold",
+  "percentile",
+  "render",
+  "setting",
+  "window"
  ]
 }
