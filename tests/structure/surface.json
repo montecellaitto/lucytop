@@ -1247,5 +1247,24 @@
   "steps",
   "type_into",
   "voice_title"
+ ],
+ "lucy_column.py": [
+  "DEFAULT",
+  "LABELS",
+  "MAX_WIDTH",
+  "OPTION",
+  "PREVIOUS",
+  "VOICES",
+  "WINDOWS",
+  "ask_lucy",
+  "fit",
+  "from_window",
+  "other",
+  "pane",
+  "show",
+  "shown",
+  "state",
+  "title",
+  "width"
  ]
 }
