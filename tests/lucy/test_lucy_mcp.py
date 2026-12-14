@@ -893,3 +893,23 @@ def test_raw_sequences_and_escape_tails_refused():
             assert lucy_mcp.dashboard_key("Home", keys).startswith("Error"), keys
         assert lucy_mcp.dashboard_key("Home", ["F3", "Escape", "Down"]).startswith("OK")   # named keys still work
     assert "[<0;10;5M" not in sent_keys(calls) and sent_keys(calls) == ["F3", "Escape", "Down"]
+
+
+def test_value_line_on_screen_without_the_mark_is_refused():
+    """@lucy_input fail-closed: the mark is unset (its write failed) but the console shows the = line: refused; a
+    screen that cannot be read refuses too."""
+    calls = []
+    screen = "rows\n= collector.floor_seconds: 5▏  Enter saves · Esc cancels\n"
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(screen=screen, calls=calls)), mock.patch("time.sleep"):
+        for keys in ("Enter", "BSpace", "7"):
+            assert "value line" in lucy_mcp.dashboard_key("console", keys), keys
+    assert not sent_keys(calls)
+    base = guard_tmux(calls=calls)
+
+    def blind(*a):
+        if a[0] == "capture-pane":
+            raise lucy_mcp.TmuxError("timed out")
+        return base(*a)
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=blind), mock.patch("time.sleep"):
+        assert lucy_mcp.dashboard_key("console", "Enter").startswith("Error")
+    assert not sent_keys(calls)

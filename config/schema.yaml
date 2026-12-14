@@ -109,6 +109,7 @@
 "lucytop.yaml:mind.graph_max_draw.edges": {"type": "int", "min": 5, "max": 1000, "desc": "Past this many statements the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
 "lucytop.yaml:ui.mouse.double_click_ms": {"type": "int", "min": 100, "max": 1500, "desc": "A second click on the same Home tile or Lucy Control row within this many milliseconds zooms or opens it", "apply": "live"}
 "lucytop.yaml:ui.leaf.debounce_ms": {"type": "int", "min": 0, "max": 2000, "desc": "Milliseconds of quiet after a selection before Lucy Control's leaf pane shows that row's document", "apply": "live"}
+"lucytop.yaml:ui.leaf.heal_seconds": {"type": "float", "min": 1, "max": 600, "desc": "How often Lucy Control's console checks its leaf pane exists (and re-creates a missing one in the background)", "apply": "live"}
 "lucytop.yaml:ui.control.terminal": {"type": "str", "pattern": "^([A-Za-z0-9][A-Za-z0-9 ._-]{0,63})?$", "desc": "The terminal app `w` opens a new window in (empty: the one this session runs in)", "apply": "live"}
 "lucytop.yaml:ui.layout.ai_min": {"type": "int", "min": 12, "max": 100, "desc": "Narrowest the AI column gets on a narrow window (it gives way before the grid)", "apply": "live"}
 "lucytop.yaml:ui.layout.grid_min": {"type": "int", "min": 20, "max": 200, "desc": "Columns the Home grid keeps before the AI column narrows", "apply": "live"}
@@ -223,6 +224,8 @@
 "lucytop.yaml:tasks.gate.wait": {"type": "float", "min": 0.05, "max": 5, "desc": "Novelty gate: most seconds the runner waits for the librarian's vectors (then the call runs)", "apply": "live"}
 "lucytop.yaml:tasks.gate.max_texts": {"type": "int", "min": 1, "max": 64, "desc": "Novelty gate: most items of one input embedded", "apply": "live"}
 "lucytop.yaml:tasks.gate.text_chars": {"type": "int", "min": 50, "max": 2000, "desc": "Novelty gate: characters of each item embedded", "apply": "live"}
+"lucytop.yaml:tasks.gate.subject_window": {"type": "int", "min": 1, "max": 64, "desc": "Novelty gate: recent input vectors kept per subject (a task whose gate names a subject)", "apply": "live"}
+"lucytop.yaml:tasks.gate.subjects": {"type": "int", "min": 1, "max": 4096, "desc": "Novelty gate: subject rings kept per task (least recently used dropped)", "apply": "live"}
 "lucytop.yaml:tasks.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the task runner", "apply": "live"}
 "lucytop.yaml:log_summary.min_interval": {"type": "int", "min": 5, "max": 86400, "desc": "Least seconds between two Logs batches sent to the log summary task", "apply": "live"}
 "lucytop.yaml:log_summary.batch_bytes": {"type": "int", "min": 1024, "max": 49152, "desc": "Largest Logs batch (masked lines, JSON bytes) sent to the log summary task", "apply": "live"}

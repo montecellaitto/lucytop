@@ -96,7 +96,9 @@ tasks:                       # the task runner (collector scope tasks, a child t
     min_new: 0.1             # a batch input runs only when at least this share of its items is new (one item: when it is new)
     window: 64               # recent input vectors kept per task (store meta gate:<task>; added only when a run ends done)
     wait: 1.0                # most seconds the runner waits for the librarian's vectors; slower, absent or keyword-only: the call runs as before
-    max_texts: 32            # most items of one input embedded (evenly spaced when there are more)
+    max_texts: 32            # most items of one input embedded (evenly spaced when there are more; every item outside that sample counts as new: fail open)
+    subject_window: 4        # recent input vectors kept per subject, for a task whose gate names a subject (data/tasks.yaml gate.subject)
+    subjects: 256            # subject rings kept per task (the least recently used is dropped)
     text_chars: 1000         # characters of each item embedded (masked first)
 librarian:                   # the librarian (collector scope librarian, a child the collector of scope all/service supervises when knowledge.enabled)
   restart_seconds: 5         # the collector restarts an exited librarian after this many seconds, doubling
@@ -155,9 +157,9 @@ ui:
   control: {refresh_seconds: 2, service_seconds: 30, lock_wait: 15, editor: nano, edit_watch: 0.5, terminal: "", leaf_share: 0.45}   # Lucy Control (main:Control, F8): the console (ui/console.py, sections 0-8) over the leaf pane, with the AI column on the right (ui.layout.ai_share); refresh_seconds: how often a section re-reads the store and checks for draft, action and settings changes; service_seconds: how often the Running section asks launchctl; lock_wait: seconds a Control (re)build waits for another; editor: the editor the leaf pane edits with when leaf is absent ($EDITOR wins) (nano|vim|code|subl|emacs); edit_watch: seconds between checks of the copy being edited in the leaf pane; terminal: the app `w` opens a new window in (empty: the terminal this session runs in, from $__CFBundleIdentifier / $TERM_PROGRAM; Linux: x-terminal-emulator); leaf_share: the leaf pane's share of Lucy Control's height, under the console
   mouse: {double_click_ms: 400}   # the Home grid and Lucy Control's console (plan 36 T11): a second click on the same tile or row within this many ms zooms or opens it
   mind_window: {mind_share: 0.34, thoughts_share: 0.33, bus_backlog: 50, bus_keep: 2000, thoughts_keep: 2000, lock_wait: 15, render_seconds: 5}   # the Mind window (main:Mind, ui/mindwindow.py; F10, Knowledge's Mind window row, --mind-window): mind, thoughts and bus side by side; mind_share/thoughts_share: each pane's share of the width (bus takes the rest); bus_backlog: events the bus feed shows from before it opened; bus_keep/thoughts_keep: lines each feed keeps (oldest dropped); lock_wait: seconds a (re)build waits for another; render_seconds: most seconds `leaf --inline` may take to draw the Mind pane's Mermaid
-  leaf: {debounce_ms: 150}    # the leaf pane under Lucy Control's console (ui/leafpane.py): ms of quiet after a selection before it shows that row's document
+  leaf: {debounce_ms: 150, heal_seconds: 5}   # the leaf pane under Lucy Control's console (ui/leafpane.py): ms of quiet after a selection before it shows that row's document; how often the console checks the pane exists and, when it is gone, re-creates it in the background (lucytop.py --control)
   logs: {source_width: 9, component_width: 18, state_width: 7}
-  status_drop_narrow: [detach, zoom, Rail, Logs, T, help]   # status-bar button keys (cli.bottom_bar) dropped first on the narrowest bar
+  status_drop_narrow: [detach, zoom, Rail, Logs, T, help, Mind]   # status-bar button keys (cli.bottom_bar) dropped first on the narrowest bar
   pause_key: F12              # root key (every window) toggling the global pause of background work (lucytop.py --pause toggle); applies on the next start or F8; F11 or F12 (F1-F10 are taken: fkeys below; a collision is reported at start)
   keys:                       # the one key grammar (design 28 §3), key -> verb; core/keys.py checks it at start (collisions per scope), F1 shows it. The ⚠ y/n answer, Q and which verbs confirm stay in code
     common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, g: run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window}   # every view (Home and Lucy Control)

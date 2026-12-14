@@ -396,6 +396,10 @@ def bottom_bar(compact):
                                  ("B","F5 Lazy","F5 Lazy","F5"),("Rail","F6 Grid","F6 Grid","F6"),("Logs","F7 Logs","F7 Logs","F7"),
                                  ("Ctl","F8 Lucy Control","F8 Ctl","F8"),("CC","F9 Luke","F9 Luke","F9"),("help","F1 Help","F1 Help","F1")]:
         buttons.append((key,label,short,actions[fkey]))
+    import lucytop.core.keys as lucy_keys
+    mind=lucy_keys.fkey("mind")   # the Mind window's button (F10 shipped), when it is bound
+    if mind and mind in actions:
+        buttons.insert(-1,("Mind",f"{mind} Mind",f"{mind} Mind",actions[mind]))
     buttons.append(("P",f"{lucy_config.get('ui.pause_key')} Pause","Pause",
                     shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--pause","toggle"])+" >/dev/null 2>&1 || true"])))
     buttons.append(("zoom","Zoom","Zoom","resize-pane -Z"))
@@ -1111,7 +1115,7 @@ def console_pane(screen):
     import lucytop.ui.leafpane as lucy_leafpane
     stop=threading.Event()
     lucy_views.start(stop)
-    con=lucy_console.Console(leaf=lucy_leafpane.Leaf())
+    con=lucy_console.Console(leaf=lucy_leafpane.Leaf(heal=start_control))   # a missing leaf pane: --control repairs it
     con.open_section()
     try:
         lucy_console.view(screen,read_key,con,control_back)

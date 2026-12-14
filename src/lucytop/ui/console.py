@@ -29,6 +29,8 @@ MARK = "⚠ y/n? "                   # the footer's first characters while a ⚠
 YES_HINT = "  Y yes · any other key cancels"
 TYPED = ("set", "find")            # verbs that open the input line, prefilled from the section's initial(verb, key)
 BACKSPACE = (curses.KEY_BACKSPACE, "\x7f", "\b", 127, 8)
+SET_TAIL = "Enter saves · Esc cancels"   # the = line's footer tail: MCP reads it on screen when @lucy_input is unset
+MARK_TRIES = 2                     # tries of one @lucy_input/@lucy_confirm write (each bounded by ui.marks_timeout)
 
 
 def _tmux(*args):
@@ -54,6 +56,7 @@ class Console:
         self._mark(None)                                   # a stale mark from a console that died mid-question goes
         self._mark(None, INPUT_OPTION)
         self.leaf = leaf            # the leaf pane (ui/leafpane.Leaf): follows the selected row's document; None in tests
+        self.leaf_due = 0.0         # when tick next checks that the leaf pane exists (ui.leaf.heal_seconds)
         problems = []
         if sections is None:
             import lucytop.ui.sections as lucy_sections
@@ -107,14 +110,16 @@ class Console:
             return
         pane, tmux = self.pane, self.tmux
         def job():
-            try:
-                if text is None:
-                    tmux("set-option", "-pu", "-t", pane, option)
-                else:
-                    import lucytop.plane.store as lucy_store
-                    tmux("set-option", "-p", "-t", pane, option, lucy_store.mask_text(" ".join(str(text).split()))[0][:CONFIRM_CAP] or "⚠")
-            except Exception:
-                pass   # unset: MCP still reads the never-clipped ⚠ marker on screen
+            for _ in range(MARK_TRIES):
+                try:
+                    if text is None:
+                        tmux("set-option", "-pu", "-t", pane, option)
+                    else:
+                        import lucytop.plane.store as lucy_store
+                        tmux("set-option", "-p", "-t", pane, option, lucy_store.mask_text(" ".join(str(text).split()))[0][:CONFIRM_CAP] or "⚠")
+                    return
+                except Exception:
+                    pass   # still unset: MCP reads the never-clipped ⚠ marker or the = line's SET_TAIL on screen
         try:
             self.marks.submit(job)
         except RuntimeError:
@@ -152,6 +157,10 @@ class Console:
             changed = True
         if self.current is not None and not self.held and self.clock() >= self.due.get(self.current, 0.0):
             changed |= self.load(self.current)
+        check = getattr(self.leaf, "check", None)   # seam 5 R-1: a missing leaf pane is re-created, as restore_main would
+        if check is not None and self.clock() >= self.leaf_due:
+            self.leaf_due = self.clock()+float(lucy_config.get("ui.leaf.heal_seconds"))
+            self.submit("leaf", check, lambda got, error: None)
         return changed
 
     def load(self, index):
@@ -522,9 +531,9 @@ class Console:
         if self.input is not None and self.confirm is None:
             verb, key, typed = self.input
             label = f"= {key}: " if verb == "set" else "/ "
-            tail = "▏  Enter "+("saves" if verb == "set" else "keeps")+" · Esc "+("cancels" if verb == "set" else "clears")
+            tail = "▏  "+(SET_TAIL if verb == "set" else "Enter keeps · Esc clears")
             room = max(1, w-len(label)-len(tail))
-            foot = label+typed[-room:]+tail
+            foot = (label+typed[-room:])[:max(0, w-len(tail))]+tail   # the tail is clipped last: MCP's screen layer reads it
             out.append((fit(foot, w), "yellow"))
             return out[:h]
         if self.confirm is not None:   # MARK first and never clipped: the MCP guard's text layer always sees it

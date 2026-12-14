@@ -98,3 +98,41 @@ def test_open_window_uses_terminal_setting(tmp_path, settings):
     assert "no terminal" in leafpane.open_window(doc, env={}, spawn=lambda argv, **kw: spawned.append(argv),
                                                   which=lambda tool: None, system="Darwin")
     assert len(spawned) == 2
+
+
+def test_missing_leaf_pane_is_healed_rate_limited(settings):
+    """Seam 5 R-1: a leaf pane that is gone (a stale @lucy_ctl_leaf, or none) runs heal (the background --control
+    repair), at most once per ui.leaf.heal_seconds; the console's tick checks it on its pool."""
+    import lucytop.ui.console as console
+    from tests.ui.test_console import FakeSection, settle
+    settings(ui__leaf__heal_seconds=5)
+    now, healed, panes = [0.0], [], {"%5"}
+
+    def tmux(*a, timeout=None):
+        if a[0] == "show-options":
+            return "%5"
+        if a[0] in ("display-message", "respawn-pane") and "%5" not in panes:
+            raise RuntimeError("tmux: can't find pane: %5")
+        return "%5" if a[0] == "display-message" else ""
+    leaf = leafpane.Leaf(tmux, heal=lambda: healed.append(now[0]), clock=lambda: now[0])
+    assert leaf.check() and not healed                      # there: nothing to do
+    panes.clear()                                            # `c` killed it
+    assert not leaf.check() and healed == [0.0]
+    try:
+        leaf.respawn(["true"])
+    except RuntimeError:
+        pass
+    assert healed == [0.0]                                   # within heal_seconds: once
+    now[0] = 6.0
+    assert not leaf.check() and healed == [0.0, 6.0]
+    # the console's tick runs the check on its pool, every heal_seconds of its clock
+    calls = []
+    fake = type("L", (), {"check": lambda self: calls.append(1) or True, "follow": lambda self, p: None})()
+    clock = [0.0]
+    c = console.Console(clock=lambda: clock[0], tmux=lambda *a: "", sections=[FakeSection(1, "Running", ["a"])], leaf=fake)
+    settle(c)
+    settle(c)
+    assert calls == [1]
+    clock[0] = 6.0
+    settle(c)
+    assert calls == [1, 1]

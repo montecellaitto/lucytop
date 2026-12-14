@@ -408,3 +408,38 @@ def test_input_line_marks_the_pane_option(fresh_config):
     marks_done(c)
     marks = [a for a in tmux.calls if a[:1] == ("set-option",) and console.INPUT_OPTION in a]
     assert marks[-1] == ("set-option", "-pu", "-t", "%9", console.INPUT_OPTION)
+
+
+@pytest.mark.parametrize("width", [40, 80, 160])
+def test_failed_input_mark_fails_closed_in_mcp(fresh_config, width):
+    """@lucy_input fail-closed: the console's mark write fails (tried MARK_TRIES times), so the option stays unset;
+    MCP's dashboard_key still sees the open = line on screen and refuses to type or save into it."""
+    from unittest import mock
+    import lucytop.lucy.mcp as lucy_mcp
+    from lucytop.ui.sections import settings
+    tries = []
+
+    def tmux(*a):
+        if a[0] == "set-option" and console.INPUT_OPTION in a:
+            tries.append(a)
+            raise RuntimeError("tmux timed out")
+        return ""
+    c = console.Console(clock=lambda: 0.0, tmux=tmux, sections=[settings.Settings()], pane="%9")
+    c.show(7)
+    settle(c)
+    c.sel[7] = "lucytop.yaml:collector.floor_seconds"
+    c.key("=")
+    marks_done(c)
+    assert c.input is not None and len([a for a in tries if "set" in a]) == console.MARK_TRIES
+    screen = "\n".join(console.text(c, 24, width))+"\n"
+    calls = []
+
+    def fake(*a):
+        calls.append(a)
+        if a[0] == "show-options":
+            return "%2\n" if "ctl" in a[-1] else "\n"   # @lucy_input and @lucy_confirm: unset
+        return screen if a[0] == "capture-pane" else ""
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=fake), mock.patch("time.sleep"):
+        for keys in ("Enter", "1", "BSpace"):
+            assert "value line" in lucy_mcp.dashboard_key("console", keys), keys
+    assert not [a for a in calls if a[0] == "send-keys"]

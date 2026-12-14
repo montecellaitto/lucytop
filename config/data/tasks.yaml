@@ -19,7 +19,7 @@ log_summary:                   # log summaries (Home Logs tile, F7): one run per
   output: {schema: log_summary}
   destination: result
   budget: {calls_per_day: 200, in_bytes_per_day: 20000000}
-  gate: {items: lines, field: text, min_new: 0}   # the novelty gate (tasks.gate defaults): each batch's log lines; min_new 0: any new line (e.g. a new error) runs the summary, only a batch with no new line keeps the previous summary
+  gate: {items: lines, field: text, min_new: 0}   # the novelty gate (tasks.gate defaults): each batch's log lines, one ring (a stream: no subject); min_new 0: any new line (e.g. a new error, or a line outside the embedded sample) runs the summary, only a batch with no new line keeps the previous summary
   priority: high
   enabled: true
 optimize:                      # lazy optimize: proposes recipes from Lazy's filtered examples (each one an optimizer action)
@@ -53,7 +53,7 @@ file_summary:                  # a summary of each frequently used file (the lib
   output: {schema: file_summary}
   destination: result          # the librarian stores the answer (knowledge/summaries.py apply); the runner stores nothing in the library
   budget: {calls_per_day: 50, in_bytes_per_day: 20000000}
-  gate: {field: text}          # the novelty gate (tasks.gate defaults): the file's text; an unchanged one keeps its summary
+  gate: {field: text, subject: item.path}   # the novelty gate (tasks.gate defaults): the file's text against that same file's earlier texts; an unchanged one keeps its summary
   priority: low
   enabled: true
 memory_propose:                # plan 29: the librarian queues each novel experience item (memory.novel events join the queued run); each
@@ -65,7 +65,7 @@ memory_propose:                # plan 29: the librarian queues each novel experi
   output: {schema: memory_propose}
   destination: result
   budget: {calls_per_day: 30, in_bytes_per_day: 20000000}
-  gate: {field: text}          # the novelty gate (tasks.gate defaults): each experience item's text
+  gate: {field: text, subject: item.id}     # the novelty gate (tasks.gate defaults): each experience item's text against that item's earlier texts
   enabled: true
 memory_coalesce:               # plan 29: dreaming queues one cluster of close memories at a time; the merged text is a proposal the
   prompt: memory_coalesce      # owner approves in Decisions (a memory action); approved, the originals are superseded in one transaction
@@ -96,7 +96,7 @@ mind_reflect:                  # plan 35 T7: reflection on the state of mind (de
   output: {schema: mind_reflect}
   destination: result
   budget: {calls_per_day: 20, in_bytes_per_day: 10000000}
-  gate: {enabled: true}        # the novelty gate (tasks.gate defaults): the subgraph as one text
+  gate: {subject: input.nodes.0.id}   # the novelty gate (tasks.gate defaults): the subgraph as one text, against earlier subgraphs with the same root
   priority: low
   enabled: true
 mind_label:                    # plan 35 T7: names one new or changed group of memories (label propagation over the clusters, no model);
@@ -108,6 +108,6 @@ mind_label:                    # plan 35 T7: names one new or changed group of m
   output: {schema: mind_label}
   destination: result
   budget: {calls_per_day: 10, in_bytes_per_day: 5000000}
-  gate: {enabled: true}        # the novelty gate (tasks.gate defaults): the group's members as one text
+  gate: {subject: meta.cluster}       # the novelty gate (tasks.gate defaults): the group's members as one text, against that group's earlier members
   priority: low
   enabled: true

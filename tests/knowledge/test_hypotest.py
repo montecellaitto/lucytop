@@ -120,7 +120,10 @@ def test_plan_is_read_only(stores):
     assert verb["until"]-verb["since"] == float(lucy_config.get("memory.effect_window"))
 
 
-def test_changes_from_the_collector_confirm(stores):
+def test_word_overlap_never_confirms_nor_guards_a_chain(stores):
+    """Seam 3 I1: change rows sharing words with the hypothesis are cited, never made a collector statement: the
+    hypothesis stays open from its writer, may not act and satisfies no chain grammar guard (I3/I4)."""
+    import lucytop.llm.chains as lucy_chains
     state, mind, _ = stores
     with mind.db:
         mind.node("idea:reload", "idea", "reload", now=NOW)
@@ -128,8 +131,40 @@ def test_changes_from_the_collector_confirm(stores):
     with state:
         state.execute("INSERT INTO changes VALUES(?,?,?,?,?,?,?)", (lucy_store.local_host(), "system_jobs", NOW+30, "changed",
                                                                      "System · nginx", "running", "restarted after reload"))
+    before = edge(mind, h["rowid"])
     got = lucy_hypotest.test(h, mind, now=NOW+60)
-    assert got["verdict"] == "confirmed" and edge(mind, h["rowid"])["created_by"] == "collector"
+    assert got["verdict"] == "unchanged" and got["cited"] and "nginx" in got["cited"][0]
+    assert edge(mind, h["rowid"]) == before and before["created_by"] == "lucy"
+    served = [st for st, _, _ in lucy_facts._mind(mind.db, rel="restarts_after")]
+    assert served and not any(lucy_grammar.may_act(st) for st in served)
+    assert not lucy_chains.act({"tool": "brief"}, served)
+    # a writer's `test: changes` never weakens a core relation's check
+    with mind.db:
+        mind.db.execute("UPDATE edges SET roles=? WHERE rowid=?",
+                        ("service:nginx runs process:7 {from: lucy, status: hypothesis, test: changes}", guess(mind)["rowid"]))
+    assert lucy_hypotest.plan(lucy_hypotest.hypotheses(mind)[-1])["kind"] == "facts"
+
+
+def test_stored_collector_fact_confirms_an_open_verb_with_its_id(stores):
+    state, mind, _ = stores
+    with mind.db:
+        mind.node("idea:reload", "idea", "reload", now=NOW)
+    h = guess(mind, rel="restarts_after", dst="idea:reload")
+    with mind.db:
+        mind.db.execute("UPDATE edges SET kind='suspects' WHERE rowid=?", (h["rowid"],))   # not merged into by edge()
+        mind.edge("service:nginx", "idea:reload", "restarts_after", "system_jobs", NOW+5, rel="restarts_after")
+    fact = mind.db.execute("SELECT rowid FROM edges WHERE kind='restarts_after'").fetchone()[0]
+    got = lucy_hypotest.test(lucy_hypotest.hypotheses(mind)[-1], mind, now=NOW+60)
+    row = edge(mind, h["rowid"])
+    assert got["verdict"] == "confirmed" and row["created_by"] == "collector"
+    assert lucy_grammar.parse(row["roles"]).extra[lucy_hypotest.REF] == f"edge:{fact}"
+
+
+def test_passed_in_statements_never_confirm(stores):
+    state, mind, _ = stores
+    h = guess(mind)
+    got = lucy_hypotest.test(h, mind, extra=[claim("collector"), claim("owner", status="confirmed")], now=NOW+10)
+    assert got["verdict"] == "unchanged" and edge(mind, h["rowid"])["status"] == "hypothesis"
 
 
 def test_changes_outside_the_window_do_not_count(stores):

@@ -477,6 +477,7 @@ BLOCKED_KEYS = frozenset({"Q"})
 GUARDED = frozenset({"Enter", "y", "Y"})
 # A y/n question is on screen: Connections actions (stop/kill a process, Wi-Fi, VPN, Tailscale) and quit.
 CONFIRMING = re.compile(r"⚠ .*\?|\bY\s+(yes|Close all)")
+VALUE_LINE = re.compile(r"Enter saves · Esc cancels")   # the console's open = line footer (ui/console.py SET_TAIL)
 BUTTONS = {"left": 0, "middle": 1, "right": 2, "wheel_up": 64, "wheel_down": 65}
 
 
@@ -560,9 +561,14 @@ def _tokens(keys):
 
 
 def _input_state(pane):
-    """The console's open input line (@lucy_input: set, find, or "" for none); Unreadable when tmux fails."""
+    """The console's open input line (@lucy_input: set, find, or "" for none); Unreadable when tmux fails. With no
+    mark, the screen is read too: the console's mark write can fail (bounded, best effort), so a `=` value line's
+    footer on screen counts as set (a second layer, as for ⚠; an unreadable screen fails closed)."""
     try:
-        return tmux("show-options", "-pqv", "-t", pane, "@lucy_input").strip()
+        state = tmux("show-options", "-pqv", "-t", pane, "@lucy_input").strip()
+        if not state and any(VALUE_LINE.search(line) for line in _screen(pane)):
+            return "set"
+        return state
     except (OSError, subprocess.SubprocessError) as exc:
         raise Unreadable(str(exc)) from None
 

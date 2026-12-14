@@ -1811,6 +1811,10 @@ def _world_test_hypothesis(self, voice, a, b, claims, acting):
     trusted = any(source_of(e.from_) in TRUSTED for e in extra) or bool(self.mind.db.execute(
         "SELECT 1 FROM edges WHERE src=? AND COALESCE(rel, kind)='has' AND status IN ('fact', 'confirmed') AND valid_to IS NULL",
         (lucy_mind.mask(a),)).fetchone())
+    # seam 3 I1: only a STORED trusted statement with the same subject, relation and object confirms
+    stored = bool(self.mind.db.execute(
+        "SELECT 1 FROM edges WHERE src=? AND dst=? AND COALESCE(rel, kind)='has' AND status IN ('fact', 'confirmed') "
+        "AND valid_to IS NULL AND rowid!=?", (h["src"], h["dst"], h["rowid"])).fetchone())
     before, actions = self.statements(), self.db.execute("SELECT COALESCE(MAX(id), 0) FROM actions").fetchone()[0]
     with mock.patch("lucytop.lucy.mcp.lazy_put", side_effect=AssertionError("a test never acts")):
         got = lucy_hypotest.test(h, self.mind, extra=extra, now=self.t)
@@ -1818,7 +1822,8 @@ def _world_test_hypothesis(self, voice, a, b, claims, acting):
     assert {n: r for n, r in after.items() if n != h["rowid"]} == {n: r for n, r in before.items() if n != h["rowid"]}
     row = [e for e in self.edges() if e["n"] == h["rowid"]][0]
     if got["verdict"] == "confirmed":
-        assert trusted and row["status"] == "confirmed" and source_of(row["created_by"]) in TRUSTED, row
+        assert stored and row["status"] == "confirmed" and source_of(row["created_by"]) in TRUSTED, row
+        assert lucy_grammar.parse(row["roles"]).extra[lucy_hypotest.REF].startswith("edge:")
         assert lucy_grammar.may_act(lucy_grammar.parse(row["roles"]))
     elif got["verdict"] == "contradicted":
         assert trusted and row["status"] == "contradicted" and row["valid_to"] == max(self.t, row["valid_from"]), row
@@ -1943,6 +1948,95 @@ def test_inv_14_validity_intervals_consistent_with_testing(seq, functional):
     with World(thought__functional=functional) as w:
         run(w, seq, check_3, check_4, check_8, check_14, check_18)
 # --- end K5 ---
+
+
+# Seam 3 I1 (fix wave 4): word overlap never launders a hypothesis into a trusted statement (I3/I4) -----------------------
+import lucytop.knowledge.facts as lucy_facts  # noqa: E402
+import lucytop.llm.chains as lucy_chains  # noqa: E402
+
+OPS["overlap_hypothesis"] = st.tuples(st.just("overlap_hypothesis"), st.sampled_from(VOICES+("model", "task")), node, node,
+                                      st.sampled_from(("has", "runs", "restarts_after", "slows_down")),
+                                      st.sampled_from(("listens_on", "serves", "part_of", "kills")),
+                                      st.sampled_from(("", "changes", "facts")), st.booleans())
+
+
+def _world_overlap_hypothesis(self, voice, a, b, rel, other, test, swap):
+    """A hypothesis `a rel b` by voice (optionally proposing `test`), then evidence that shares its words but not its
+    structure: a collector change row naming both ends in the effect window, and collector facts over the same ends with
+    another relation (or reversed). Testing it never confirms; it never becomes a statement that may act, and the mind's
+    statements serve no chain guard for it. Confirmation stays possible only through a stored `a rel b` fact."""
+    with self.mind.db:
+        self.mind.edge(a, b, "statement", "journal#1", self.t, confidence=0.6, created_by=voice, rel=rel,
+                       status="hypothesis", test=test or None)
+    open_ = [h for h in lucy_hypotest.hypotheses(self.mind) if h["src"] == lucy_mind.mask(a) and h["dst"] == lucy_mind.mask(b)
+             and h["kind"] == "statement" and (h["rel"] or h["kind"]) == rel]
+    if not open_:
+        return None
+    h = open_[-1]
+    if lucy_hypotest.plan(h)["kind"] == "decision":
+        return None
+    with self.db:
+        self.db.execute("INSERT INTO changes VALUES(?,?,?,?,?,?,?)",
+                        (lucy_store.local_host(), "system_jobs", float(h["valid_from"] or self.t)+1, "changed",
+                         f"{self.mind.label(h['src'])} {self.mind.label(h['dst'])}", "before",
+                         f"{self.mind.label(h['dst'])} after {self.mind.label(h['src'])}"))
+    with self.mind.db:
+        self.mind.edge(b if swap else a, a if swap else b, other, "system_jobs", self.t, rel=other)
+    stored = bool(self.mind.db.execute(
+        "SELECT 1 FROM edges WHERE src=? AND dst=? AND COALESCE(rel, kind)=? AND status IN ('fact', 'confirmed') "
+        "AND valid_to IS NULL AND rowid!=?", (h["src"], h["dst"], rel, h["rowid"])).fetchone())
+    got = lucy_hypotest.test(h, self.mind, now=self.t+1)
+    row = [e for e in self.edges() if e["n"] == h["rowid"]][0]
+    assert got["verdict"] != "confirmed" or stored, (got, row)
+    if not stored:   # its writer kept (an earlier voice's open hypothesis on the same edge stays that voice's)
+        assert row["status"] in ("hypothesis", "contradicted") and row["created_by"] == h["created_by"], row
+        assert source_of(row["created_by"]) not in TRUSTED
+        assert not lucy_grammar.may_act(lucy_grammar.parse(row["roles"]))
+        served = [st for st, ends, _ in lucy_facts._mind(self.mind.db, rel=rel, subj=h["src"]) if ends == (h["src"], h["dst"])]
+        assert not any(lucy_grammar.may_act(st) for st in served)
+        assert not lucy_chains.act({"tool": "brief"}, served+[lucy_grammar.parse(row["roles"])])
+    event(f"overlap_hypothesis {got['verdict']}")
+    return got
+
+
+World.overlap_hypothesis = _world_overlap_hypothesis
+_fw4_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the word-overlap test, then the earlier ones)
+    name, *a = op
+    if name == "overlap_hypothesis":
+        return w.overlap_hypothesis(*a)
+    return _fw4_apply(w, op)
+
+
+def _rule_overlap_hypothesis(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.overlap_hypothesis = rule(op=OPS["overlap_hypothesis"])(_rule_overlap_hypothesis)
+
+
+@bounded(30)
+@given(st.lists(OPS["overlap_hypothesis"], min_size=1, max_size=6))
+def test_inv_3_4_word_overlap_never_confirms_nor_acts(seq):
+    """I3/I4 (seam 3 I1): random hypotheses with collector change rows and facts that share their words but not their
+    subject, relation and object: never confirmed, never a statement that may act, never a chain guard."""
+    with World() as w:
+        for op in seq:
+            got = apply(w, op)
+            assert got is None or got["verdict"] != "confirmed"
+            w.t += 60
+        check_3(w)
+        check_4(w)
+
+
+@bounded(20)
+@given(ops("overlap_hypothesis", "test_hypothesis", "fact", "hypothesise", "perceive", min_size=2, max_size=12))
+def test_inv_4_overlap_with_other_operations(seq):
+    """The word-overlap test among the other operations: a confirmation always rests on a stored structural match."""
+    with World() as w:
+        run(w, seq, check_3, check_4, check_8, check_14)
 
 # --- K6 (T7) ---
 # Plan 35 Set 2, implementer K6: bridge ideas, reflection and concept labels (knowledge/reflect.py) as conservative
