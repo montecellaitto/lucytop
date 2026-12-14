@@ -180,3 +180,83 @@ def test_existing_store_gains_the_actions_table():
     old.close()
     with lucy_store.connect() as db:
         assert db.execute("SELECT name FROM sqlite_master WHERE name='actions'").fetchone()
+
+
+def test_approve_refused_when_check_outlasts_expiry(db, clock):
+    i = actions.propose(db, "tool", "x", "safe", "lucy", {}, ttl=1)
+    with pytest.raises(ValueError, match="expired"):
+        actions.approve(db, i, "control", check=lambda a: clock.advance(2))
+    a = actions.get(db, i)
+    assert (a.state, a.decided_at) == ("expired", None) and "action.approved" not in topics(db)
+
+
+@pytest.fixture
+def racing(monkeypatch):
+    """The sweep's row list is read, then another connection moves the first row before the sweep writes."""
+    real = actions._ids
+
+    def arm(move):
+        def ids(db, sql, args=()):
+            got = real(db, sql, args)
+            with lucy_store.connect() as other:
+                move(other, got[0])
+            return got
+        monkeypatch.setattr(actions, "_ids", ids)
+    return arm
+
+
+def test_expire_skips_rows_decided_during_the_sweep(db, clock, racing):
+    a, b = (actions.propose(db, "tool", t, "safe", "lucy", {}, ttl=1) for t in "ab")
+    racing(lambda other, i: actions.reject(other, i, "control"))
+    assert actions.expire(db, clock()+2) == 1
+    assert (actions.get(db, a).state, actions.get(db, b).state) == ("rejected", "expired")
+
+
+def test_reconcile_skips_rows_finished_during_the_sweep(db, racing):
+    ids = [actions.propose(db, "tool", t, "safe", "lucy", {}) for t in "ab"]
+    for i in ids:
+        actions.approve(db, i, "control")
+        actions.start(db, i)
+    racing(lambda other, i: actions.finish(other, i, True))
+    assert actions.reconcile(db) == 1
+    assert [actions.get(db, i).state for i in ids] == ["done", "unknown"]
+
+
+def test_reject_from_approved_but_never_running(db):
+    i = actions.propose(db, "tool", "x", "safe", "lucy", {})
+    actions.approve(db, i, "control")
+    assert actions.reject(db, i, "control").state == "rejected"
+    j = actions.propose(db, "tool", "y", "safe", "lucy", {})
+    actions.approve(db, j, "control")
+    actions.start(db, j)
+    with pytest.raises(ValueError, match="running"):
+        actions.reject(db, j, "control")
+    assert actions.get(db, j).state == "running"
+
+
+def test_target_base_and_reason_are_masked(db):
+    i = actions.propose(db, "draft", "x", "safe", "lucy", {}, target_base="k=" + SECRET)
+    with pytest.raises(ValueError) as err:
+        actions.approve(db, i, "control", check=lambda a: "token " + SECRET + " moved")
+    a = actions.get(db, i)
+    assert "ghp_" not in str(err.value) and "ghp_" not in a.note and "ghp_" not in a.target_base
+
+
+def test_approval_is_not_the_last_gate(db):
+    """A draft target that changes after approval: start(check) turns the row stale, and the draft's apply refuses."""
+    import lucytop.core.config as lucy_config
+    import lucytop.lucy.settings as lucy_settings
+    import lucytop.lucy.drafts as lucy_drafts
+    base = lucy_config.prompt_layers("lazy_agent")["base"]
+    d = lucy_drafts.create("prompt", "lazy_agent", "DRAFT " + base, "draft")
+    i = actions.propose(db, "draft", "prompt lazy_agent", "safe", "lucy", {"draft": d.id}, target_base=d.base_hash)
+
+    def check(a):
+        return lucy_drafts.CHANGED if lucy_drafts.changed(lucy_drafts.load(a.payload["draft"])) else None
+    actions.approve(db, i, "control", check=check)
+    lucy_settings.set_prompt("lazy_agent", "OWNER " + base)
+    assert actions.start(db, i, check=check) is False
+    a = actions.get(db, i)
+    assert (a.state, a.note) == ("stale", lucy_drafts.CHANGED) and "action.started" not in topics(db)
+    with pytest.raises(ValueError, match="Changed since this draft"):
+        lucy_drafts.apply(d.id)

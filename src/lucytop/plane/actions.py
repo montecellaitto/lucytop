@@ -100,7 +100,8 @@ def _insert(db, kind, title, risk, source, payload, target_base, created, expire
     return db.execute("INSERT INTO actions(kind,title,risk,source,payload,args_hash,target_base,created,expires,state,"
                       "decided_at,decided_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                       (kind, _text(title), risk, _text(source), json.dumps(payload, sort_keys=True), digest(payload),
-                       target_base, created, expires, state, decided_at, decided_by)).lastrowid
+                       None if target_base is None else _text(target_base), created, expires, state, decided_at,
+                       decided_by)).lastrowid
 
 
 def propose(db, kind, title, risk, source, payload: dict, *, target_base: str | None = None, ttl: float | None = None) -> int:
@@ -113,38 +114,63 @@ def propose(db, kind, title, risk, source, payload: dict, *, target_base: str | 
     return i
 
 
-def _move(db, id, frm, to, verb, by=None, note=None, **cols):
-    """One transition inside the caller's transaction: only from a state in frm. Returns the updated Action."""
+def _move(db, id, frm, to, verb, by=None, note=None, where="", args=(), strict=True, **cols):
+    """One guarded transition inside the caller's transaction: only from a state in frm (and the extra `where`).
+    Returns the updated Action; a row that is gone or already moved raises ValueError, or returns None (strict=False)."""
     sets = {"state": to, **cols, **({"note": _text(note)} if note is not None else {})}
-    if db.execute(f"UPDATE actions SET {', '.join(k+'=?' for k in sets)} WHERE id=? AND state IN ({','.join('?'*len(frm))})",
-                  (*sets.values(), id, *frm)).rowcount != 1:
-        a = get(db, id)
-        raise ValueError("no such action" if a is None else f"action #{id} is {a.state}")
+    if db.execute(f"UPDATE actions SET {', '.join(k+'=?' for k in sets)} WHERE id=? AND state IN ({','.join('?'*len(frm))})"
+                  + where, (*sets.values(), id, *frm, *args)).rowcount != 1:
+        if not strict:
+            return None
+        raise _moved(db, id)
     a = get(db, id)
     _log(db, a, verb, JOURNAL_SOURCE.get(by, "control"))
     return a
 
 
+def _moved(db, id):
+    a = get(db, id)
+    return ValueError("no such action" if a is None else f"action #{id} is {a.state}")
+
+
+def _expired(db, id, by):
+    with db:
+        _move(db, id, ("proposed",), "expired", "expired", by, strict=False)
+    return ValueError("expired")
+
+
+def _stale(db, id, frm, by, reason):
+    reason = _text(reason)
+    with db:
+        if _move(db, id, frm, "stale", "stale", by, note=reason, strict=False) is None:
+            raise _moved(db, id)
+    return ValueError(reason)
+
+
 def approve(db, id, by, check: Callable[[Action], str | None] | None = None) -> Action:
-    """Only from proposed and only through an owner door. Past its expiry it turns expired; a check reason turns it
-    stale (note = the reason). Both raise ValueError."""
+    """Only from proposed and only through an owner door. Past its expiry (also when check() outlasts it) it turns
+    expired; a check reason turns it stale (note = the reason, masked). Both raise ValueError. Approval is not the
+    last gate: start() takes the same check before an action runs, and a draft's apply re-checks its base hash."""
     if by not in DOORS:
         raise ValueError(f"not an owner door: {by!r}")
     a = get(db, id)
     if a is None or a.state != "proposed":
-        raise ValueError("no such action" if a is None else f"action #{id} is {a.state}")
-    now = _now()
-    if now > a.expires:
-        with db:
-            _move(db, id, ("proposed",), "expired", "expired", by)
-        raise ValueError("expired")
+        raise _moved(db, id)
+    if _now() > a.expires:
+        raise _expired(db, id, by)
     reason = check(a) if check else None
     if reason:
-        with db:
-            _move(db, id, ("proposed",), "stale", "stale", by, note=reason)
-        raise ValueError(reason)
+        raise _stale(db, id, ("proposed",), by, reason)
+    now = _now()
     with db:
-        return _move(db, id, ("proposed",), "approved", "approved", by, decided_at=now, decided_by=by)
+        a = _move(db, id, ("proposed",), "approved", "approved", by, where=" AND expires>=?", args=(now,), strict=False,
+                  decided_at=now, decided_by=by)
+    if a is not None:
+        return a
+    a = get(db, id)
+    if a is not None and a.state == "proposed":
+        raise _expired(db, id, by)
+    raise _moved(db, id)
 
 
 def reject(db, id, by) -> Action:
@@ -154,24 +180,35 @@ def reject(db, id, by) -> Action:
         return _move(db, id, ("proposed", "approved"), "rejected", "rejected", by, decided_at=_now(), decided_by=by)
 
 
+def _ids(db, sql, args=()):
+    return [r[0] for r in db.execute(sql, args)]
+
+
 def expire(db, now) -> int:
-    ids = [r[0] for r in db.execute("SELECT id FROM actions WHERE state='proposed' AND expires<?", (now,))]
+    """Every proposed action past its expiry -> expired. Rows decided meanwhile are skipped. Returns rows moved."""
+    ids = _ids(db, "SELECT id FROM actions WHERE state='proposed' AND expires<?", (now,))
     with db:
-        for i in ids:
-            _move(db, i, ("proposed",), "expired", "expired")
-    return len(ids)
+        return sum(_move(db, i, ("proposed",), "expired", "expired", where=" AND expires<?", args=(now,), strict=False)
+                   is not None for i in ids)
 
 
-def start(db, id) -> bool:
-    """approved -> running; False while actions are paused or the row is not approved."""
+def start(db, id, check: Callable[[Action], str | None] | None = None) -> bool:
+    """approved -> running; False while actions are paused or the row is not approved. A check reason (the target or
+    arguments changed since approval) turns it stale instead, and it never runs."""
     if _blocked(db):
         return False
-    try:
-        with db:
-            _move(db, id, ("approved",), "running", "started")
-    except ValueError:
+    a = get(db, id)
+    if a is None or a.state != "approved":
         return False
-    return True
+    reason = check(a) if check else None
+    if reason:
+        try:
+            _stale(db, id, ("approved",), None, reason)
+        except ValueError:
+            pass
+        return False
+    with db:
+        return _move(db, id, ("approved",), "running", "started", strict=False) is not None
 
 
 def finish(db, id, ok: bool, result_ref=None, note="") -> None:
@@ -192,11 +229,10 @@ def record_decided(db, kind, title, risk, source, payload, by, ok: bool) -> int:
 
 def reconcile(db) -> int:
     """Every running action (its runner died) -> unknown, note "interrupted"; never retried."""
-    ids = [r[0] for r in db.execute("SELECT id FROM actions WHERE state='running'")]
+    ids = _ids(db, "SELECT id FROM actions WHERE state='running'")
     with db:
-        for i in ids:
-            _move(db, i, ("running",), "unknown", "finished", note="interrupted")
-    return len(ids)
+        return sum(_move(db, i, ("running",), "unknown", "finished", note="interrupted", strict=False) is not None
+                   for i in ids)
 
 
 def counts(db, now) -> dict:
