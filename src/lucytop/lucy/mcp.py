@@ -778,22 +778,94 @@ def native_tools():
     return tuple(_journaled(fn) for fn in (_native_brief, summary, changes))
 
 
-PROFILES = {"lucy": lambda: tuple(_lucy_journaled(fn) for fn in TOOLS), "native": native_tools}
+RUN_ID = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+REQUESTED = "requested #{id}; this call will end and the run resumes when the owner decides"
 
 
-def build(profile="lucy"):
+def _task_paused():
+    """True while F12 pauses background work (actions._blocked: plane/pause.py once plan 20 Task 2 lands)."""
+    import lucytop.plane.actions as lucy_actions
+    import lucytop.plane.store as lucy_store
+    try:
+        with lucy_store.connect() as db:
+            return lucy_actions._blocked(db)
+    except Exception:
+        return False
+
+
+def _granted(name):
+    """A granted catalog tool served to a task: the catalog fn's signature, run through tools.dispatch (masked, capped)."""
+    import lucytop.llm.tools as lucy_tools
+
+    @functools.wraps(lucy_tools.CATALOG[name].fn)
+    def tool(**kwargs):
+        if _task_paused():
+            return "Error: paused (F12); the run resumes when the owner resumes"
+        return lucy_tools.dispatch(name, kwargs)
+    return tool
+
+
+def task_tools(grant, run):
+    """The task tool server's tools: exactly the grant (catalog read tools only) plus request_tool for anything else."""
+    import lucytop.llm.tools as lucy_tools
+    grant = tuple(grant or ())
+    problems = lucy_tools.check_grant(grant, role="task")
+    if problems:
+        raise ValueError("; ".join(problems))
+    if not isinstance(run, str) or not RUN_ID.fullmatch(run):
+        raise ValueError("the task profile needs --run <id> (1-64 of letters, digits, _ . : -)")
+
+    def request_tool(name: str, args: dict, why: str) -> str:
+        """Ask the owner for one call of a catalog tool outside your grant (or a shell command: run_command). name: the
+        tool; args: its arguments; why: one line on what it is for. The owner decides in Decisions; this call ends and the
+        run resumes with the result, or with "not approved"."""
+        import lucytop.plane.actions as lucy_actions
+        import lucytop.plane.store as lucy_store
+        t = lucy_tools.CATALOG.get(name) if isinstance(name, str) else None
+        if t is None or "task" not in t.roles:
+            return f"Error: {name!r} is not a catalog tool a task may ask for"
+        if name in grant:
+            return f"Error: {name} is already granted; call it directly"
+        if not isinstance(args, dict):
+            return "Error: args must be an object"
+        if not isinstance(why, str) or not why.strip():
+            return "Error: why is required (one line)"
+        risk = "deletes" if name in lucy_tools.DELETES else "safe" if t.grade == "read" else "spends"
+        title = f"{name} {json.dumps(args, default=str, sort_keys=True)}"[:120]
+        try:
+            with lucy_store.connect() as db:
+                i = lucy_actions.propose(db, "command" if t.grade == "command" else "tool", title, risk, f"task:{run}",
+                                         {"tool": name, "args": args, "why": why.strip()[:500], "run": run})
+        except Exception as exc:
+            return f"Error: {type(exc).__name__}: {exc}"
+        return REQUESTED.format(id=i)
+    return (*(_granted(n) for n in grant), request_tool)
+
+
+PROFILES = {"lucy": lambda: tuple(_lucy_journaled(fn) for fn in TOOLS), "native": native_tools, "task": task_tools}
+
+
+def build(profile="lucy", grant=(), run=None):
     if profile not in PROFILES:
         raise ValueError(f"unknown profile {profile!r}; one of {', '.join(PROFILES)}")
     from mcp.server.fastmcp import FastMCP
-    app = FastMCP("lucytop" if profile == "lucy" else "lucytop-plane")
-    for fn in PROFILES[profile]():
+    app = FastMCP({"lucy": "lucytop", "native": "lucytop-plane"}.get(profile, "lucytop-task"))
+    for fn in (task_tools(grant, run) if profile == "task" else PROFILES[profile]()):
         app.tool()(fn)
     return app
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
+    """(profile, grant, run) from the command line."""
     import argparse
     parser = argparse.ArgumentParser(description="LucyTop MCP server (stdio)")
     parser.add_argument("--profile", choices=tuple(PROFILES), default="lucy",
-                        help="lucy: Lucy Claude's tools; native: read-only brief, summary, changes")
-    build(parser.parse_args().profile).run()
+                        help="lucy: Lucy Claude's tools; native: read-only brief, summary, changes; task: a task's grant")
+    parser.add_argument("--grant", default="", help="task: comma-separated catalog read tools")
+    parser.add_argument("--run", default=None, help="task: the run id")
+    a = parser.parse_args(argv)
+    return a.profile, tuple(n for n in (x.strip() for x in a.grant.split(",")) if n), a.run
+
+
+if __name__ == "__main__":
+    build(*parse_args()).run()

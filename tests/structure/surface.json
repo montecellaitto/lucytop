@@ -714,7 +714,9 @@
   "PROFILES",
   "READ_WAIT",
   "REQUEST",
+  "REQUESTED",
   "RESTART",
+  "RUN_ID",
   "SECTIONS",
   "TITLE",
   "TOOLS",
@@ -736,6 +738,7 @@
   "lazy_feed",
   "lazy_request",
   "native_tools",
+  "parse_args",
   "propose",
   "read_pane",
   "report",
@@ -746,6 +749,7 @@
   "setting",
   "snapshot",
   "summary",
+  "task_tools",
   "tmux",
   "zoom"
  ],
@@ -997,5 +1001,21 @@
  ],
  "lucy_llm_claude.py": [
   "ClaudeCLI"
+ ],
+ "lucy_tools.py": [
+  "CATALOG",
+  "DELETES",
+  "GRADES",
+  "PREALLOWED",
+  "PREFIX",
+  "ROLES",
+  "Tool",
+  "allowed",
+  "cap",
+  "check_grant",
+  "dispatch",
+  "journal_slice",
+  "read_file",
+  "run_command"
  ]
 }

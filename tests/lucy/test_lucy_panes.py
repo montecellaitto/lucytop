@@ -119,8 +119,11 @@ class ArgsTests(unittest.TestCase):
         self.assertNotIn("mcp__lucytop__lazy_request", allowed)
         self.assertNotIn("mcp__lucytop__dashboard_confirm", allowed)
         self.assertNotIn("mcp__lucytop__setting", allowed)  # changing a setting always asks
-        self.assertEqual(allowed, ["mcp__lucytop__"+fn.__name__ for fn in lucy_mcp.TOOLS
-                                   if fn not in (lucy_mcp.run_tests, lucy_mcp.lazy_request, lucy_mcp.dashboard_confirm, lucy_mcp.setting)])
+        import lucytop.llm.tools as lucy_tools
+        self.assertEqual(allowed, list(lucy_tools.allowed("lucy")))
+        served = ["mcp__lucytop__"+fn.__name__ for fn in lucy_mcp.TOOLS
+                  if fn not in (lucy_mcp.run_tests, lucy_mcp.lazy_request, lucy_mcp.dashboard_confirm, lucy_mcp.setting)]
+        self.assertEqual(allowed[:len(served)], served)   # the rest (decisions, tasks, ...) are served from plan 20 Task 9
         self.assertEqual(args[-2], "--allowedTools")
         server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lucytop"]
         self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())], "env": {"LUCY_PANE": "C"}})
