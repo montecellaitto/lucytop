@@ -274,3 +274,21 @@ def test_fake_tool_helper(tmp_path, real_tools):
     assert shutil.which("git") and os.path.realpath(shutil.which("git")) == os.path.realpath(conftest._real("git"))
     with pytest.raises(AssertionError, match="provider"):
         real_tools("claude")
+
+
+def test_collector_never_writes_memories_stacks_or_a_stream():
+    """Design 23 "Who reads and writes what": the collector writes the stores and publishes; it never writes memories,
+    Stacks or a voice's stream (the librarian makes its activity readable). plane/collector.py imports none of those
+    modules and calls none of their writers (its librarian scope only hands over to the librarian's own main)."""
+    import ast
+    tree = ast.parse((Path(__file__).resolve().parent.parent/"src"/"lucytop"/"plane"/"collector.py").read_text(encoding="utf-8"))
+    mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    mods |= {f"{n.module}.{a.name}" if n.module else a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
+    mods |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+    assert not [m for m in mods if re.search(r"knowledge\.(memory|monologue|stacks\w*|digest)\b|\bstacks\b", m)], mods
+    calls = [n.func for n in ast.walk(tree) if isinstance(n, ast.Call)]
+    receivers = {f.value.id for f in calls if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)}
+    assert not [r for r in receivers if re.search(r"memory|monologue|stack|digest", r, re.I)], receivers
+    assert not {getattr(f, "id", None) for f in calls} & {"remember", "pin", "forget", "auto_write", "note", "narrate"}
+    sql = " ".join(n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)).casefold()
+    assert not re.search(r"(insert|update|delete)[^;]*\b(memories|memory_\w+|stacks?\w*)\b", sql)
