@@ -115,16 +115,16 @@ def journal_hooks(key):
     return {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart")}
 
 
-def hook_output(key, payload, deadline=None):
+def hook_output(key, payload, deadline=None, received=None):
     """What the journal hook prints for Claude Code: on UserPromptSubmit and SessionStart (startup, resume, compact) only
     {"hookSpecificOutput": {"hookEventName", "additionalContext"}}, the voice's working memory from the librarian
     within knowledge.hook_wait (knowledge/monologue.py; one line when it does not answer), else nothing. It is printed
-    before the journal write, so a busy store never delays it."""
+    before the journal write, so a busy store never delays it. received: see monologue.hook_output."""
     import lucytop.knowledge.monologue as lucy_monologue
     wait = float(lucy_config.get("knowledge.hook_wait"))
     if deadline is not None:
         wait = min(wait, deadline-time.monotonic())
-    return lucy_monologue.hook_output(key, payload, wait)
+    return lucy_monologue.hook_output(key, payload, wait, received)
 
 
 def _hook_input(stream):
@@ -291,10 +291,14 @@ def journal_hook(key, stdin=None, out=None, started=None, hard=False):
             return 0
         stdin, out = stdin or sys.stdin.buffer, out or sys.stdout
         payload = _within(lambda: _hook_input(stdin), deadline)
-        text = _within(lambda: hook_output(key, payload, deadline), deadline) if payload is not None else ""
+        received = []
+        text = _within(lambda: hook_output(key, payload, deadline, received), deadline) if payload is not None else ""
         if text:
             out.write(text)
             out.flush()
+            import lucytop.knowledge.monologue as lucy_monologue
+            for voice, token in received:   # design 37 R7: only a context really printed becomes the next turn's base
+                lucy_monologue.write_token(voice, token)
         if payload is not None:
             _within(lambda: _hook_write(key, payload, deadline), deadline)
     except Exception:

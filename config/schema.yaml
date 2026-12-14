@@ -316,6 +316,8 @@
 "lucytop.yaml:dream.group_max": {"type": "int", "min": 3, "max": 500, "desc": "Members of one cluster examined for coalescing at most (the nearest to its centroid)", "apply": "live"}
 "lucytop.yaml:knowledge.enabled": {"type": "bool", "desc": "Run the librarian (indexing, embedding, the recall socket) beside the task runner", "apply": "restart"}
 "lucytop.yaml:knowledge.recall_wait": {"type": "float", "min": 0.05, "max": 5, "desc": "Seconds recall() waits for the librarian before searching keywords alone", "apply": "live"}
+"lucytop.yaml:knowledge.recall_deadline": {"type": "float", "min": 0.02, "max": 5, "desc": "Seconds the librarian's recall answer may take before it answers with keywords alone", "apply": "live"}
+"lucytop.yaml:knowledge.snapshot_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Seconds between saves of the vector snapshot at most (also saved at shutdown)", "apply": "live"}
 "lucytop.yaml:knowledge.hook_wait": {"type": "float", "min": 0.05, "max": 1.5, "desc": "Seconds Lucy's prompt hook waits for the working memory before going on without it", "apply": "live"}
 "lucytop.yaml:knowledge.fallback_wait": {"type": "float", "min": 0.05, "max": 5, "desc": "Seconds the keyword-only fallback search may take", "apply": "live"}
 "lucytop.yaml:knowledge.max_clients": {"type": "int", "min": 1, "max": 64, "desc": "Recall socket connections served at once", "apply": "live"}
@@ -362,6 +364,11 @@
 "lucytop.yaml:mind.context_pct_focus": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the open task's focus", "apply": "live"}
 "lucytop.yaml:mind.context_pct_working": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the working set", "apply": "live"}
 "lucytop.yaml:mind.context_pct_monologue": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the shared monologue", "apply": "live"}
+"lucytop.yaml:mind.context_pct_anticipated": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the anticipated tier (predictions, never facts)", "apply": "live"}
+"lucytop.yaml:mind.degree_cap": {"type": "int", "min": 10, "max": 1000000, "desc": "Open soft links a node may have; more open edges than this makes it a hub", "apply": "live"}
+"lucytop.yaml:mind.hub_damping": {"type": "float", "min": 0, "max": 4, "desc": "Exponent of the hub damping (degree_cap / fan-out) when spreading; 0 = none", "apply": "live"}
+"lucytop.yaml:mind.branch_limit": {"type": "int", "min": 3, "max": 100000, "desc": "Strongest open edges each way read for a working-set line's pointers", "apply": "live"}
+"lucytop.yaml:mind.tick_min_seconds": {"type": "float", "min": 0, "max": 600, "desc": "Seconds at least between two ticks on events (they coalesce)", "apply": "live"}
 "lucytop.yaml:mind.focus_tail": {"type": "int", "min": 1, "max": 200, "desc": "Newest focus entries of the open task in each turn", "apply": "live"}
 "lucytop.yaml:mind.monologue_tail": {"type": "int", "min": 1, "max": 200, "desc": "Newest shared monologue entries in each turn", "apply": "live"}
 "lucytop.yaml:mind.note_chars": {"type": "int", "min": 40, "max": 4000, "desc": "Longest monologue or focus note kept", "apply": "live"}

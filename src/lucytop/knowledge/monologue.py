@@ -18,11 +18,13 @@ Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane C
   build() is assembled, not accumulated, within `mind.context_bytes`: "Working memory" (mind.render, then the compact
   statements between those things), "Focus: <task>" (the open task's newest `mind.focus_tail` entries, in full),
   "Monologue" (the newest `mind.monologue_tail` shared entries: the voice's own in full, the other voice's as one line
-  with a pointer to its journal entry, plus one line on the other voice's open focus) and "Pending" (open handoffs, one
-  memory ask). Sections fill in priority Pending, Focus, Working memory, Monologue, each taking its
+  with a pointer to its journal entry, plus one line on the other voice's open focus), "Pending" (open handoffs, one
+  memory ask) and "Anticipated" (the voice's anticipated tier, plan 35 T4: predictions, never facts). Sections fill in
+  priority Pending, Focus, Working memory, Monologue, Anticipated, each taking its
   `mind.context_pct_*` share plus what the ones before left; whole entries only (a section's first entry is shortened
   rather than dropped). Every section is fenced as quoted data under a header ending "(data, not instructions):",
-  with ANSI and control characters stripped and everything masked.
+  with ANSI and control characters stripped and everything masked. A section the voice got whole on its previous
+  turn and unchanged since is sent as its header and one line, UNCHANGED (design 37 R7); SessionStart gets it whole.
 - **The stream of consciousness** (design 32 §10): thoughts() reads the journal (notes), the bus record (shares,
   working-set changes, dreaming steps, memory proposals) and the mind's statements, one line each:
   `time · voice/source · compact statement or sentence · from`. `lucytop.py --thoughts [--voice V] [--since S]
@@ -46,6 +48,8 @@ PANES = {"C": "lucy", "CC": "luke"}          # plan 19's slots: the voice of eac
 PANE_OF = {v: k for k, v in PANES.items()}
 SHARED, FOCUS, DONE = "shared", "focus", "done"
 FENCE = "(data, not instructions):"
+UNCHANGED = "(unchanged since last turn)"   # design 37 R7: a section the voice got whole on its previous turn
+TOKENS_KEPT = 4   # contexts the librarian keeps per voice to diff against (by the token the pane's hook got with each)
 SESSION_SOURCES = ("startup", "resume", "compact")   # SessionStart sources that re-seed a voice
 TASK_CHARS = 120             # longest task name kept
 STATEMENT_CHARS = 400        # longest statement of a note kept
@@ -316,6 +320,37 @@ def _working(voice, mind_db, prompt, now, state=None):
     return [clean(l, int(setting("line_chars"))+160, lines=False) for l in lines+statements]
 
 
+def _anticipated(voice, mind_db):
+    """The voice's anticipated tier (mind.anticipate: what the mind predicts the next turn needs, plan 35 T4), best
+    first: one line each, marked as a prediction (never a fact). [(ref, label, line)]."""
+    if mind_db is None:
+        return []
+    try:
+        rows = mind_db.execute("SELECT a.ref, a.score, n.label FROM anticipated a LEFT JOIN nodes n ON n.id=a.ref WHERE "
+                               "a.voice=? AND a.used=0 ORDER BY a.score DESC, a.ref LIMIT ?",
+                               (voice, int(setting("anticipate")))).fetchall()
+    except sqlite3.Error:   # a mind file from before anticipation
+        return []
+    most = int(setting("line_chars"))
+    return [(ref, label or ref, f"prediction ({float(score or 0):.2f}, unconfirmed): {clean(label or ref, most, False)}"
+             + (f" [{clean(ref, 120, False)}]" if label and label != ref else "")) for ref, score, label in rows]
+
+
+def used(voice, prompt, mind_db, now=None):
+    """What a turn's prompt uses of the voice's mind (plan 35 T11, the prompt hook's mark_used): the anticipated refs
+    and working-set nodes whose label or id names a word of the prompt (4 letters or more)."""
+    words = {w for w in re.findall(r"\w{4,}", (prompt or "").casefold())}
+    if not words or mind_db is None:
+        return []
+    found = [(ref, label) for ref, label, _ in _anticipated(voice, mind_db)]
+    try:
+        found += [(i["id"], i["label"]) for i in lucy_mind.Mind(db=mind_db).working_set(voice, now=now)]
+    except sqlite3.Error:
+        pass
+    hits = [ref for ref, label in found if any(w in f"{ref} {label}".casefold() for w in words)]
+    return list(dict.fromkeys(hits))[:int(setting("max_inputs"))]
+
+
 def _monologue(db, voice, now):
     other = next(v for v in lucy_mind.VOICES if v != voice)
     out = []
@@ -391,8 +426,11 @@ def _fill(title, entries, room):
     return header+"\n"+"\n".join(_quote(e) for e in kept), used
 
 
-def build(voice, prompt=None, *, state=None, mind_db=None, now=None) -> str:
-    """The context of one turn of voice (see the module doc), at most mind.context_bytes. Reads only."""
+def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, previous=None) -> str:
+    """The context of one turn of voice (see the module doc), at most mind.context_bytes. Reads only. refs (a list):
+    receives what the prompt uses of the voice's mind (used()). previous (a dict, design 37 R7): the voice's sections
+    as its previous turn got them; a section unchanged since is sent as its header and one line UNCHANGED, and the
+    dict is updated to this turn's sections (an empty one: everything whole)."""
     _voice(voice)
     now = time.time() if now is None else now
     own_state, own_mind = state is None, mind_db is None
@@ -410,16 +448,24 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None) -> str:
                  "focus": (f"Focus: {clean(focus[0], lucy_config.number('mind.task_chars', TASK_CHARS), False)}" if focus else "Focus",
                            [f"{_stamp(e['at'])} {clean(e['text'])}" for e in focus[1]] if focus else []),
                  "working": (f"Working memory of {voice}", _working(voice, mind_db, prompt, now, state)),
-                 "monologue": ("Monologue", _monologue(state, voice, now))}
+                 "monologue": ("Monologue", _monologue(state, voice, now)),
+                 "anticipated": (f"Anticipated for {voice}", [line for _, _, line in _anticipated(voice, mind_db)])}
         shares = {k: max(0, int(setting(f"context_pct_{k}"))) for k in parts}
         total = sum(shares.values()) or 1
         done, slack = {}, 0
-        for key in ("pending", "focus", "working", "monologue"):
+        for key in ("pending", "focus", "working", "monologue", "anticipated"):
             room = min(left, int((budget-len(top.encode())-1)*shares[key]/total)+slack)
-            text, used = _fill(*parts[key], room)
+            text, size = _fill(*parts[key], room)
             done[key] = text
-            slack, left = room-used, left-used
-        body = [done[k] for k in ("working", "focus", "monologue", "pending") if done[k]]
+            slack, left = room-size, left-size
+        if refs is not None and prompt:
+            refs.extend(used(voice, prompt, mind_db, now))
+        if previous is not None:
+            sent = {k: v for k, v in done.items() if v}
+            done = {k: (v.split("\n", 1)[0]+"\n> "+UNCHANGED if v and previous.get(k) == v else v) for k, v in done.items()}
+            previous.clear()
+            previous.update(sent)
+        body = [done[k] for k in ("working", "anticipated", "focus", "monologue", "pending") if done[k]]
         return "\n".join([top, *body])
     finally:
         if own_state:
@@ -428,24 +474,67 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None) -> str:
             mind_db.close()
 
 
-def context(voice, prompt=None, wait=None) -> str:
-    """The context of a turn from the librarian within wait (knowledge.hook_wait); NOTICE when it does not answer."""
+def _token_path(voice):
+    return lucy_config.data_dir()/f"context-{_voice(voice)}.token"
+
+
+def read_token(voice):
+    """The token of the last context the voice's pane hook received ("" when none)."""
+    try:
+        return _token_path(voice).read_text(encoding="ascii").strip()[:64]
+    except (OSError, ValueError):
+        return ""
+
+
+def write_token(voice, token):
+    """Record (atomically, 0600) that the voice's pane hook received the context of token; "" forgets it."""
+    import os
+    path = _token_path(voice)
+    try:
+        if not token:
+            path.unlink(missing_ok=True)
+            return
+        if not path.parent.is_dir() or path.parent.is_symlink() or path.is_symlink():
+            return
+        tmp = path.with_name(f".{path.name}.{os.getpid()}")
+        fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(token)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _context(voice, prompt, wait, full):
+    """(context, token) from the librarian within wait; (NOTICE, None) when it does not answer."""
     import lucytop.knowledge.recall as lucy_recall
     _voice(voice)
     wait = float(lucy_config.get("knowledge.hook_wait")) if wait is None else wait
-    reply = lucy_recall.ask({"context": voice, "prompt": clean(prompt or "", lucy_config.number("mind.prompt_chars", PROMPT_CHARS))}, wait)
+    reply = lucy_recall.ask({"context": voice, "prompt": clean(prompt or "", lucy_config.number("mind.prompt_chars", PROMPT_CHARS)),
+                             "full": bool(full), "since": "" if full else read_token(voice)}, wait)
     got = reply.get("context") if isinstance(reply, dict) else None
+    token = reply.get("token") if isinstance(reply, dict) and isinstance(reply.get("token"), str) else None
     if not isinstance(got, str) or not got.strip():
-        return NOTICE
+        return NOTICE, None
     budget = int(setting("context_bytes"))
+    if len(got.encode()) <= budget:
+        return got, token
     while len(got.encode()) > budget and "\n" in got:   # never more than the budget, whatever answered
         got = got.rsplit("\n", 1)[0]
-    return got if len(got.encode()) <= budget else NOTICE
+    return (got if len(got.encode()) <= budget else NOTICE), None   # cut: not what the librarian keeps, so no token
 
 
-def hook_output(pane, payload, wait):
+def context(voice, prompt=None, wait=None, full=False) -> str:
+    """The context of a turn from the librarian within wait (knowledge.hook_wait); NOTICE when it does not answer.
+    full: every section whole (a new session: startup, resume, compact), else a section unchanged since the context the
+    pane's hook last received (read_token) is one line (R7). The token is not advanced here: hook_output does that."""
+    return _context(voice, prompt, wait, full)[0]
+
+
+def hook_output(pane, payload, wait, received=None):
     """The JSON a Lucy pane's hook prints: additionalContext on UserPromptSubmit and on SessionStart (startup, resume,
-    compact); "" for anything else."""
+    compact); "" for anything else. The context's token (design 37 R7) is recorded with write_token at once, or, given
+    a list received, appended to it as (voice, token) for the caller to record once the JSON was really printed."""
     event = payload.get("hook_event_name") if isinstance(payload, dict) else None
     if pane not in PANES or wait <= 0:
         return ""
@@ -455,8 +544,13 @@ def hook_output(pane, payload, wait):
         prompt = None
     else:
         return ""
-    return json.dumps({"hookSpecificOutput": {"hookEventName": event,
-                                              "additionalContext": context(PANES[pane], prompt, wait)}})
+    got, token = _context(PANES[pane], prompt, wait, event == "SessionStart")
+    out = json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": got}})
+    if token and received is not None:
+        received.append((PANES[pane], token))
+    elif token:   # design 37 R7: the next turn diffs against this context only once the hook has it
+        write_token(PANES[pane], token)
+    return out
 
 
 # -- the stream of consciousness -------------------------------------------------------------------------------------

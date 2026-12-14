@@ -5,7 +5,8 @@ heartbeat scope `librarian`, which no collector alive() caller counts.
 
 It is the only writer of knowledge.sqlite3 and the only process that embeds: it loads the embedder (or stays
 keyword-only with the reason in library meta `librarian.model`), loads and saves the vector engine snapshot
-(`<data_dir>/knowledge-vectors.npz`, atomic), runs the first-start pass in ORDER, then re-checks on events
+(`<data_dir>/knowledge-vectors.npz`, atomic; at most every `knowledge.snapshot_seconds` and at shutdown, design 37 R3;
+it counts towards `knowledge.max_mb`), runs the first-start pass in ORDER, then re-checks on events
 (`knowledge.reindex {name}`) and sweeps every `knowledge.sweep_hours`; it publishes `knowledge.progress {indexer, done,
 total}` (at most one per `knowledge.progress_seconds`; each indexer's final count always) and answers recall() on
 `<data_dir>/recall.sock` (knowledge/recall.py).
@@ -122,6 +123,9 @@ class Librarian:
         self.queue = []                   # the indexers waiting for a pass, the one in hand first (status: Control, --knowledge)
         self.init = None                  # the initialization recipes' runner (knowledge/init.py) while run() runs
         self.batches = {}                 # {indexer: embed batch} an initialization step asked for its next pass
+        self.contexts = {}                # voice -> {token: {section: text}}, its last turns' contexts (design 37 R7)
+        self.dirty, self.monotonic = set(), time.monotonic   # spaces whose engine changed since its snapshot was saved
+        self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
 
     # -- state store (main thread) -----------------------------------------------------------------------------------
     def _state(self):
@@ -245,12 +249,32 @@ class Librarian:
                     engine.add([lucy_recall.engine_id(r[0], r[1]) for r in rows], vecs,
                                [{"kind": r[2], "at": r[3], "archived": r[4], "hard": r[5]} for r in rows])
         if save and (gone or new):
+            self._save(space)
+        return len(new), len(gone)
+
+    def _save(self, space):
+        """A space's engine changed: its snapshot is saved by save_snapshots() (design 37 R3), never after each batch."""
+        self.dirty.add(space)
+
+    def save_snapshots(self, force=False):
+        """Save the changed spaces' snapshots (a private 0600 temp file, fsynced, then renamed) at most every
+        knowledge.snapshot_seconds, or now (force: at shutdown). Returns the spaces saved."""
+        if not self.dirty or (not force and self.monotonic()-self._saved < float(setting("snapshot_seconds"))):
+            return []
+        saved = []
+        for space in sorted(self.dirty):
+            engine = self.engines.get(space) or (self.engine if space == "fast" else None)
+            if engine is None:
+                continue
             try:
                 with self.lock:
-                    engine.save(lucy_spaces.snapshot(space))   # a private (0600) temp file, fsynced, then renamed
+                    engine.save(lucy_spaces.snapshot(space))
+                saved.append(space)
             except OSError as exc:
                 self.report("snapshot save", exc)
-        return len(new), len(gone)
+        self.dirty -= set(saved)
+        self._saved = self.monotonic()
+        return saved
 
     # -- the embedding spaces (design 38; plan 35 K-d/K-e) -----------------------------------------------------------
     def kinds(self, kdb):
@@ -384,8 +408,23 @@ class Librarian:
                     "hypotheses": dict(self.mind.hypotheses) if self.mind is not None else {}, "queue": list(self.queue)}
         if "context" in message:   # a voice's working memory for its turn (knowledge/monologue.py, plan 29 Task 11)
             import lucytop.knowledge.monologue as lucy_monologue
-            prompt = message.get("prompt")
-            return {"context": lucy_monologue.build(message["context"], prompt if isinstance(prompt, str) else None)}
+            prompt, refs, voice = message.get("prompt"), [], message["context"]
+            since = message.get("since")
+            with self.touch_lock:   # design 37 R7: the context the pane's hook last received, by its token (else everything)
+                kept = self.contexts.get(voice, {})
+                previous = dict(kept.get(since, {})) if isinstance(since, str) and message.get("full") is not True else {}
+            got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs, previous=previous)
+            token = None
+            if voice in lucy_monologue.PANE_OF:   # the hook sends this token back only once it got this context
+                token = os.urandom(8).hex()
+                with self.touch_lock:
+                    kept = self.contexts.setdefault(voice, {})
+                    kept[token] = previous
+                    while len(kept) > lucy_monologue.TOKENS_KEPT:   # the oldest first (dicts keep insertion order)
+                        kept.pop(next(iter(kept)))
+            if refs and self.mind is not None:   # what this turn uses of the voice's mind (mark_used on the mind loop)
+                self.mind.used(voice, refs)
+            return {"context": got, "token": token}
         if "similar" in message:   # the task runner's novelty gate (plan 35 correction 10): fast-space vectors, bounded
             return lucy_recall.vectors(message["similar"], self.embedder if self.engine is not None else None)
         touched = set()
@@ -509,6 +548,8 @@ class Librarian:
             except ValueError:
                 continue   # a task name masking would change is never stored as an id
             stored += 1
+            if self.mind is not None:   # a notable event: the voice's state of mind is kept (a snapshot, on the mind loop)
+                self.mind.notable(item["voice"], "focus_closed", item["task"])
             if hashes:
                 texts = lucy_library.texts(kdb, hashes)
                 try:
@@ -549,11 +590,7 @@ class Librarian:
         with self.lock:
             added = lucy_memory.index(self._state(), self.engine, self.embedder, self.clock(), limit=size)
         if added:
-            try:
-                with self.lock:
-                    self.engine.save(snapshot_path())
-            except OSError as exc:
-                self.report("snapshot save", exc)
+            self._save("fast")
         return added+self.candidates(kdb)
 
     def _once(self, name, fn):
@@ -575,6 +612,70 @@ class Librarian:
             m.close()
         return f"{n} hypotheses retired" if n else None
 
+    def _with_mind(self, fn):
+        """fn(a Mind on its own connection to mind.sqlite3, beside the mind loop's; WAL), closed after."""
+        import lucytop.knowledge.mind as lucy_mind
+        m = lucy_mind.Mind(state=self._state(), clock=self.clock)
+        try:
+            return fn(m)
+        finally:
+            m.close()
+
+    def _reflect(self, stop):
+        """Dreaming's reflect step: one mind_reflect run over the working subgraph (idle: something new is enough)."""
+        import lucytop.knowledge.reflect as lucy_reflect
+        if stop() or self.paused():
+            return None
+        run = self._with_mind(lambda m: lucy_reflect.queue_reflection(m, self._state(), idle=True, now=self.clock()))
+        return f"queued {run}" if run else None
+
+    def _test_hypotheses(self, stop):
+        """Dreaming's test_hypotheses step: the next mind.hypotest_batch open hypotheses against trusted evidence."""
+        import lucytop.knowledge.hypotest as lucy_hypotest
+        got = self._with_mind(lambda m: lucy_hypotest.test_hypotheses(m, self.clock(), halt=stop))
+        if not got["tested"]:
+            return None
+        return (f"tested {got['tested']} hypotheses: {got['confirmed']} confirmed, {got['contradicted']} contradicted, "
+                f"{got['decisions']} decisions")
+
+    def _norms(self, kdb, stop):
+        """Dreaming's norms step: the norm docs for a new window (once per window, library meta norms.version; the
+        collector's facts into the mind), then one fold of the change batches they cover (their engine rows marked
+        archived)."""
+        import lucytop.knowledge.norms as lucy_norms
+        now, said = self.clock(), []
+        version = lucy_norms.window(now)[2]
+        if lucy_library.meta(kdb, "norms.version") != version:
+            emb = self.embedder if self.engine is not None else None
+            got = self._with_mind(lambda m: lucy_norms.build(self._state(), kdb, now, mind=m, embedder=emb, halt=stop))
+            if not stop():   # a pass cut short is built again (idempotent) the next time
+                with lucy_library.write(kdb):
+                    lucy_library.set_meta(kdb, "norms.version", version)
+            if got["docs"]:
+                self.sync(kdb)
+                said.append(f"{got['docs']} norms ({version})")
+        if not stop():
+            folded = lucy_norms.fold(kdb, now)
+            if folded:
+                self._archived(kdb, folded)
+                said.append(f"{len(folded)} change chunks folded")
+        return "; ".join(said) or None
+
+    def _archived(self, kdb, chunks):
+        """Mark the engine rows of chunks the library archived (recall's vector leg skips them)."""
+        marks = ",".join("?"*len(chunks))
+        eids = [lucy_recall.engine_id(c, h) for c, h in kdb.execute(f"SELECT id, hash FROM chunks WHERE id IN ({marks})", list(chunks))]
+        changed = set()
+        with self.lock:
+            for space, engine in self.engines.items():
+                for eid in eids:
+                    vec = engine.vector(eid)
+                    if vec is not None:
+                        engine.add([eid], vec.reshape(1, -1), [{**engine.meta(eid), "archived": True}])
+                        changed.add(space)
+        for space in changed:
+            self._save(space)
+
     def dreamer_for(self, kdb):
         """The Dreamer with the librarian's seams plugged in."""
         import lucytop.knowledge.dream as lucy_dream
@@ -589,7 +690,9 @@ class Librarian:
             return f"asked {len(asked)} summaries" if asked else None
         return lucy_dream.Dreamer(self.engine, embedder=self.embedder if self.engine is not None else None,
                                   archive_chunks=self._once("archive", archive), resummarise=self._once("resummarise", resummarise),
-                                  hypotheses=self._once("hypotheses", self._cap), clock=self.clock)
+                                  hypotheses=self._once("hypotheses", self._cap), reflect=self._reflect,
+                                  norms=lambda stop: self._norms(kdb, stop), test_hypotheses=self._test_hypotheses,
+                                  clock=self.clock)
 
     def dream(self, kdb, stop):
         """One dream() while idle: steps until the owner or the machine is busy, F12, stop(), or nothing is left."""
@@ -751,6 +854,7 @@ class Librarian:
                         self._flush(kdb)
                     except Exception as exc:
                         self.report("last_access", exc)
+                self.save_snapshots()
                 lucy_embed.idle_check()
                 state = self.mind_status()
                 if state != told and not state.startswith("running"):   # said once per change: the owner sees it
@@ -782,6 +886,10 @@ class Librarian:
                 self._flush(kdb)
             except Exception:
                 pass
+            try:
+                self.save_snapshots(force=True)   # at shutdown: what changed since the last save
+            except Exception as exc:
+                self.report("snapshot save", exc)
             kdb.close()
             gone.set()
             keeper.join(lucy_config.number("knowledge.stop_wait", 5))
