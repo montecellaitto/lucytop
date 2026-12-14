@@ -8,7 +8,7 @@ A security list, so it lives in code (never in config; knowledge.* settings only
 - allowed(path, purpose): (1) lexical check of the path as given (no syscall on it), which the walk also uses on a
   name before any stat; (2) realpath, re-checked with HOME and the data folder resolved too (/var -> /private/var);
   (3) lstat of the real path: a regular file (or for "list" a folder), not an iCloud dataless placeholder, and for
-  "read" at most knowledge.max_file_kb. FIFOs, sockets and devices are refused before anything opens them.
+  "read" at most knowledge.max_file_kb ("tail": any size; read(tail=True) takes only its last max_file_kb). FIFOs, sockets and devices are refused before anything opens them.
 - TOOLS: the only programs an indexer runs, each an argv builder with fixed argument shapes; run() is the only way
   to start one (own process group, stdin closed, bounded time, capped output, the whole group killed at the end).
   mandoc is handed the checked file's text as /dev/fd/N (gzip unpacked, roff instructions that read files dropped and
@@ -313,16 +313,19 @@ def checked_path(path, purpose="read", meta=None):
     return canon
 
 
-def read(path, meta=None):
+def read(path, meta=None, tail=False):
     """The only way an indexer reads a file: checked and opened in one step (see _vet), then at most
-    knowledge.max_file_kb bytes read from that descriptor. Refused when the guard says no."""
-    why, fd, _ = _vet(path, "read", meta)
+    knowledge.max_file_kb bytes read from that descriptor. Refused when the guard says no. tail=True (a log-like file
+    such as the shell history) reads the LAST knowledge.max_file_kb bytes of a longer file instead of refusing it;
+    every other check is the same."""
+    why, fd, _ = _vet(path, "tail" if tail else "read", meta)
     if why:
         raise Refused(f"{os.fspath(path)}: {why}")
     try:
         cap, out = _cap(), bytearray()
+        start = max(0, os.fstat(fd).st_size-cap) if tail else 0
         while len(out) < cap:
-            chunk = os.read(fd, min(1 << 20, cap-len(out)))
+            chunk = os.pread(fd, min(1 << 20, cap-len(out)), start+len(out))
             if not chunk:
                 break
             out += chunk

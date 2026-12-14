@@ -1024,10 +1024,12 @@
   "prune",
   "put_vecs",
   "remove_doc",
+  "set_meta",
   "text_hash",
   "texts",
   "upsert_doc",
-  "used_mb"
+  "used_mb",
+  "write"
  ],
  "lucy_engine.py": [
   "FILTERS",
@@ -1086,5 +1088,18 @@
   "LucytopDocs",
   "TITLE",
   "checkout"
+ ],
+ "lucy_index_filemap.py": [
+  "COUNTED",
+  "Filemap",
+  "excluder",
+  "fts_rowid"
+ ],
+ "lucy_index_usage.py": [
+  "HISTORY",
+  "Usage",
+  "aged",
+  "path_of",
+  "spotlight_fields"
  ]
 }

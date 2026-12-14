@@ -132,6 +132,17 @@ class _write:
             pass
 
 
+def write(db):
+    """One short write transaction on db (BEGIN IMMEDIATE ... COMMIT, ROLLBACK on error), for the file map's batches.
+    Never held while embedding (F9)."""
+    return _write(db)
+
+
+def set_meta(db, key, value):
+    """Set (None: delete) one meta value; inside the caller's write transaction."""
+    _set_meta(db, key, value)
+
+
 def meta(db, key):
     row = db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
     return row[0] if row else None

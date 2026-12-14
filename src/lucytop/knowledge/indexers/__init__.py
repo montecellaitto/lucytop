@@ -5,7 +5,8 @@ a source whose version is unchanged is skipped (never read, never embedded again
 in one short transaction (library.upsert_doc), and the texts lacking a vector are embedded in knowledge.embed_batch
 slices OUTSIDE any write transaction, each slice's vectors then written in its own short transaction (F9). After a
 complete pass the docs this indexer no longer saw are removed; a stopped pass, or one whose discovery failed, removes
-nothing. A Pass (REGISTRY may hold one) only runs: run(db, stop) -> the same counts (usage scores, Task 5).
+nothing. A Pass (REGISTRY may hold one) only runs: run(db, stop) -> the same counts (usage scores, Task 5). An indexer
+with uses_db (filemap) gets the library connection in discover(db=...): its walk writes the file map as it goes.
 
 Indexing belongs to the librarian (Task 7) only, never a UI or collector thread. Progress is a callback; bus events wait
 for Task 7. embedder=None indexes keyword-only (docs and FTS, no vectors)."""
@@ -13,7 +14,7 @@ from typing import Callable, Iterable, Protocol
 
 import lucytop.knowledge.guard as lucy_guard
 import lucytop.knowledge.library as lucy_library
-from lucytop.knowledge.indexers import apps, lucytop_docs, manuals, settings
+from lucytop.knowledge.indexers import apps, filemap, lucytop_docs, manuals, settings, usage
 from lucytop.knowledge.indexers.base import setting, stopper
 from lucytop.plane.store import mask_text
 
@@ -35,7 +36,8 @@ class Pass(Protocol):
     def run(self, db, stop) -> dict: ...
 
 
-REGISTRY = {ix.name: ix for ix in (manuals.Manuals(), apps.Apps(), settings.Settings(), lucytop_docs.LucytopDocs())}
+REGISTRY = {ix.name: ix for ix in (manuals.Manuals(), apps.Apps(), settings.Settings(), lucytop_docs.LucytopDocs(),
+                                    filemap.Filemap(), usage.Usage())}
 
 # What a read may raise and still leave the pass going: anything but the guard's refusal (and BaseExceptions such as
 # KeyboardInterrupt). The source is counted as an error and its stored doc kept: one bad file never ends a pass.
@@ -67,7 +69,7 @@ def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None"
             except Exception:
                 pass
 
-    for src in _sources(ix, stop, failed):
+    for src in _sources(ix, stop, failed, db):
         if stopped():
             complete = False
             break
@@ -114,10 +116,10 @@ def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None"
     return counts
 
 
-def _sources(ix, stop, failed):
+def _sources(ix, stop, failed, db=None):
     """ix.discover(), with a discovery that raises counted as an error (the pass is then incomplete: nothing removed)."""
     try:
-        yield from ix.discover(stop=stop, report=failed)
+        yield from ix.discover(stop=stop, report=failed, **({"db": db} if getattr(ix, "uses_db", False) else {}))
     except Exception:
         failed("discover")
 

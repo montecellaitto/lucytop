@@ -112,6 +112,20 @@
 "lucytop.yaml:knowledge.settings_dirs": {"type": "strlist", "max_length": 50, "desc": "Folders whose preference plists and config files the settings indexer reads (masked; the never-read list in code applies)", "apply": "live"}
 "lucytop.yaml:knowledge.settings_files": {"type": "strlist", "max_length": 100, "desc": "Single config files the settings indexer reads (masked; the never-read list in code applies)", "apply": "live"}
 "lucytop.yaml:knowledge.lucytop_docs": {"type": "strlist", "max_length": 50, "desc": "LucyTop's own docs the lucytop indexer reads: globs relative to the checkout", "apply": "live"}
+"lucytop.yaml:knowledge.roots": {"type": "strlist", "max_length": 50, "desc": "Folders the file map walks (metadata only; the never-read list in code applies)", "apply": "live"}
+"lucytop.yaml:knowledge.exclude": {"type": "strlist", "max_length": 200, "desc": "Globs the file map skips (a name, a trailing path, ~/ or / anchored; \"!\" takes back an earlier exclusion, never the never-read list)", "apply": "live"}
+"lucytop.yaml:knowledge.project_markers": {"type": "strlist", "max_length": 100, "desc": "Names (globs) that make a folder a project with its own small embedded doc", "apply": "live"}
+"lucytop.yaml:knowledge.readme_chars": {"type": "int", "min": 0, "max": 20000, "desc": "Characters of a project's README head kept in its doc", "apply": "live"}
+"lucytop.yaml:knowledge.project_scan": {"type": "int", "min": 100, "max": 1000000, "desc": "File-map rows at most counted for a project's file types", "apply": "live"}
+"lucytop.yaml:knowledge.usage.w_spot": {"type": "float", "min": 0, "max": 100, "desc": "Usage score weight of Spotlight's use count (log1p)", "apply": "live"}
+"lucytop.yaml:knowledge.usage.w_journal": {"type": "float", "min": 0, "max": 100, "desc": "Usage score weight of journal entries naming the path", "apply": "live"}
+"lucytop.yaml:knowledge.usage.w_shell": {"type": "float", "min": 0, "max": 100, "desc": "Usage score weight of the path's mentions in the shell history", "apply": "live"}
+"lucytop.yaml:knowledge.usage.w_git": {"type": "float", "min": 0, "max": 100, "desc": "Usage score weight of recent git changes to the file", "apply": "live"}
+"lucytop.yaml:knowledge.usage.half_life_days": {"type": "float", "min": 0.1, "max": 3650, "desc": "Days after which a usage signal counts half", "apply": "live"}
+"lucytop.yaml:knowledge.usage.days": {"type": "int", "min": 1, "max": 3650, "desc": "Days of journal and git history the usage pass reads", "apply": "live"}
+"lucytop.yaml:knowledge.usage.spot_files": {"type": "int", "min": 0, "max": 100000, "desc": "Files at most asked of mdls per usage pass", "apply": "live"}
+"lucytop.yaml:knowledge.usage.max_repos": {"type": "int", "min": 0, "max": 10000, "desc": "Git repos at most read per usage pass", "apply": "live"}
+"lucytop.yaml:knowledge.usage.journal_rows": {"type": "int", "min": 0, "max": 1000000, "desc": "Journal entries at most read per usage pass", "apply": "live"}
 "lucytop.yaml:ui.order": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "length": 7, "desc": "Order of the seven dashboard panels (each index 0-6 once)", "apply": "restart"}
 "lucytop.yaml:ui.rail": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "max_length": 7, "desc": "Panel indexes shown in the rail", "apply": "restart"}
 "lucytop.yaml:ui.center": {"type": "list", "item_min": 0, "item_max": 6, "unique": true, "max_length": 7, "desc": "Panel indexes shown in the center", "apply": "restart"}

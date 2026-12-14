@@ -231,6 +231,21 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   settings_dirs: ["~/Library/Preferences", "/Library/Preferences", "~/.config"]   # folders whose preference plists and config files the settings indexer reads (masked; the never-read list applies)
   settings_files: ["~/.zshrc", "~/.zprofile", "~/.bashrc", "~/.bash_profile", "~/.gitconfig", "~/.tmux.conf"]   # single config files the settings indexer reads (masked)
   lucytop_docs: ["config/lucy_runbook.md", "config/README.md", "config/prompts/*.md", "docs/*.md", "docs/design/*.md"]   # LucyTop's own docs indexed, globs relative to the checkout
+  roots: ["~", "/Applications", "/opt/homebrew", "/usr/local"]   # folders the file map walks (metadata only: names, sizes, times; never contents); the never-read list in code applies
+  exclude: ["node_modules", ".git/objects", "__pycache__", ".cache", "Caches", ".Trash", "~/Library/*", "!~/Library/Preferences"]   # globs the file map skips: a name, a trailing path (a/b), ~/ or / anchored; "!" takes back an earlier exclusion (never the never-read list)
+  project_markers: [".git", "pyproject.toml", "setup.py", "package.json", "Cargo.toml", "go.mod", "Gemfile", "pom.xml", "build.gradle", "Package.swift", "CMakeLists.txt", "composer.json", "*.xcodeproj"]   # a folder holding one of these names is a project: it gets a small embedded doc
+  readme_chars: 1500          # characters of a project's README head kept in its doc (read through the guard, masked)
+  project_scan: 20000         # file-map rows at most counted for a project's file types (by extension)
+  usage:                      # the usage score of each file-map row: sum of the weighted signals, each halved every half_life_days of age
+    w_spot: 1.0               # weight of Spotlight's use count (log1p(kMDItemUseCount), aged by kMDItemLastUsedDate)
+    w_journal: 1.0            # weight of journal entries whose refs name the path (aged by the entry's time)
+    w_shell: 1.0              # weight of the path's mentions in the shell history (path tokens only; aged by the line's time when zsh recorded one)
+    w_git: 1.0                # weight of recent git changes to the file in repos the file map found (aged by the file's modification time)
+    half_life_days: 14        # days after which a signal counts half
+    days: 30                  # how far back the journal and git are read
+    spot_files: 200           # files at most asked of mdls per pass (Spotlight's own hits, re-checked by the guard)
+    max_repos: 50             # git repos at most read per pass (most recently changed first)
+    journal_rows: 5000        # journal entries at most read per pass
   models:                     # repo-only (denied in code): the embedding model files and the sha256 each must match; downloaded only by the installer after a yes, into <data folder>/models/<name>/; an empty pin = never downloaded (keyword-only)
     minilm: {url_model: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/onnx/model.onnx", url_tokenizer: "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/tokenizer.json", sha256_model: "", sha256_tokenizer: ""}
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)

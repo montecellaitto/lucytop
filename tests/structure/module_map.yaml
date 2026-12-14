@@ -32,6 +32,8 @@ lucy_index_manuals.py: src/lucytop/knowledge/indexers/manuals.py  # new in plan 
 lucy_index_apps.py: src/lucytop/knowledge/indexers/apps.py  # new in plan 29 Task 4: one doc per app bundle from Info.plist
 lucy_index_settings.py: src/lucytop/knowledge/indexers/settings.py  # new in plan 29 Task 4: preference plists and config files, masked
 lucy_index_lucytop_docs.py: src/lucytop/knowledge/indexers/lucytop_docs.py  # new in plan 29 Task 4: LucyTop's runbook, prompts and design docs
+lucy_index_filemap.py: src/lucytop/knowledge/indexers/filemap.py  # new in plan 29 Task 5: metadata-only file map, project docs, folder access
+lucy_index_usage.py: src/lucytop/knowledge/indexers/usage.py  # new in plan 29 Task 5: usage scores (Spotlight, journal, shell history tokens, git)
 # collector jobs
 lucy_metrics.py: src/lucytop/jobs/metrics.py
 lucy_storage.py: src/lucytop/jobs/storage.py
