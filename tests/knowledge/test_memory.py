@@ -127,8 +127,9 @@ def test_decay_at_read_time_pinned_and_hard_never(db):
         db.execute("UPDATE memories SET explicit=0, half_life=10, last_used=? WHERE id IN (?,?)", (now-10*86400, a, b))
     assert memory.strength(memory.get(db, a), now) == pytest.approx(0.5, rel=1e-3)
     assert memory.strength(memory.get(db, b), now) == pytest.approx(1.0)
-    memory.pin(a)
-    assert memory.strength(memory.get(db, a), now) == pytest.approx(1.0)
+    memory.pin(a, now=now)   # frozen at its decayed value: pinning never un-decays (design 33 §F.2, I9)
+    assert memory.strength(memory.get(db, a), now) == pytest.approx(0.5, rel=1e-3)
+    assert memory.strength(memory.get(db, a), now+365*86400) == pytest.approx(0.5, rel=1e-3)
 
 
 def test_novel_item_queues_propose(db, engine, fake_embedder):

@@ -171,9 +171,20 @@ def _set(id, sql, what, db=None):
     return True
 
 
-def pin(id, db=None) -> bool:
-    """Pinned memories never decay and are never archived or merged away."""
-    return _set(id, "UPDATE memories SET pinned=1 WHERE id=? AND COALESCE(pinned,0)=0", "pinned", db)
+def pin(id, db=None, now=None) -> bool:
+    """Pinned memories never decay and are never archived by upkeep or merged away. The strength is frozen at its
+    decayed value now (design 33 §F.2 pin): pinning never raises it."""
+    now = time.time() if now is None else now
+    with _db(db) as d:
+        with d:
+            r = get(d, id)
+            if r is None:
+                raise ValueError(f"no memory {id}")
+            if r["pinned"]:
+                return False
+            d.execute("UPDATE memories SET pinned=1, strength=? WHERE id=?", (strength(r, now), id))
+            lucy_journal.record_now(d, "user", "finding", f"pinned {id}", refs={"memory": id})
+    return True
 
 
 def forget(id, db=None) -> bool:

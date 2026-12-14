@@ -205,7 +205,12 @@ class World:
         return lucy_memory.forget(mid, db=self.db)
 
     def pin(self, mid):
-        return lucy_memory.pin(mid, db=self.db)
+        """I9: pinning freezes the strength at its decayed value now; it never un-decays."""
+        r = self.memories()[mid]
+        was = lucy_memory.strength(r, self.t)
+        got = lucy_memory.pin(mid, db=self.db, now=self.t)
+        assert lucy_memory.strength(self.memories()[mid], self.t+1000*DAY) == (was if got else lucy_memory.strength(r, self.t))
+        return got
 
     def link(self, a, b, kind, roles=""):
         before = self.memory_rows()
