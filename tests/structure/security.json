@@ -79,7 +79,9 @@
   "--setting-sources",
   "",
   "--system-prompt",
-  "PROMPT"
+  "PROMPT",
+  "--output-format",
+  "json"
  ],
  "ALLOWED": [
   "mcp__lucytop__snapshot",

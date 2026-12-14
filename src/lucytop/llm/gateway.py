@@ -310,10 +310,11 @@ class Call:
         self._done, self._lock = threading.Event(), threading.Lock()
         self._result, self._proc, self._cancelled = None, None, False
         self._http, self._sock, self._scratch = False, None, None
+        self._adapter = None   # the chosen route's adapter (its unwrap() reads a CLI's JSON answer and token counts)
         self._began = time.monotonic()   # the timeout counts from start(), route choice included
 
-    def _finish(self, outcome, error="", text="", out_bytes=0, truncated=False, ms=0):
-        result = Result(text, {"in_bytes": self.in_bytes, "out_bytes": out_bytes, "truncated": truncated},
+    def _finish(self, outcome, error="", text="", out_bytes=0, truncated=False, ms=0, tokens=None):
+        result = Result(text, {"in_bytes": self.in_bytes, "out_bytes": out_bytes, "truncated": truncated, **(tokens or {})},
                         self.provider, self.model, ms, outcome, error)
         if self._scratch is not None:
             shutil.rmtree(self._scratch, ignore_errors=True)   # links are unlinked, never followed
@@ -348,7 +349,7 @@ class Call:
             return self._finish("cancelled", "cancelled")
         if chosen is None:
             return self._finish("refused" if refused else "unavailable", "; ".join(reasons))
-        adapter = ADAPTERS[chosen]
+        adapter = self._adapter = ADAPTERS[chosen]
         if adapter.http:
             try:
                 request = adapter.request(prompt, data.decode(), chosen_model)
@@ -445,8 +446,13 @@ class Call:
         elif outcome == "ok" and not truncated and proc.returncode != 0:
             text = bytes(err or out).decode("utf-8", "replace").strip()
             outcome, error = "failed", (_masked(text) or f"exit {proc.returncode}")[:ERROR_CHARS]
-        kept = bytes(out[:cap])
-        self._finish(outcome, error, kept.decode("utf-8", "replace") if outcome == "ok" else "", len(kept), truncated, ms)
+        kept, got = bytes(out[:cap]), None
+        if outcome == "ok" and not truncated and hasattr(self._adapter, "unwrap"):
+            try:
+                kept, got = self._adapter.unwrap(kept)
+            except Exception:
+                got = None   # accounting never costs the answer
+        self._finish(outcome, error, kept.decode("utf-8", "replace") if outcome == "ok" else "", len(kept), truncated, ms, got)
 
     def _exchange(self, adapter, request, timeout):
         """One HTTP POST on this thread: everything bounded by the timeout, the answer by 4 x max_out_bytes (+ slack)
@@ -491,17 +497,18 @@ class Call:
                 conn.close()
         with self._lock:
             cancelled = self._cancelled
-        text, kept, truncated = "", b"", False
+        text, kept, truncated, got = "", b"", False, None
         if cancelled:
             outcome, error = "cancelled", "cancelled"
         elif outcome == "ok":
             try:
                 answer = adapter.parse(bytes(raw)).encode()
+                got = adapter.usage(bytes(raw))
                 kept, truncated = answer[:cap], len(answer) > cap
                 text = kept.decode("utf-8", "ignore")
             except ValueError as exc:
                 outcome, error = "failed", f"{self.provider}: {exc}"
-        self._finish(outcome, error, text, len(kept), truncated, int((time.monotonic()-began)*1000))
+        self._finish(outcome, error, text, len(kept), truncated, int((time.monotonic()-began)*1000), got)
 
     def poll(self):
         return self._result if self._done.is_set() else None
@@ -564,10 +571,12 @@ def _account(call, result):
             f"{result.ms}ms {result.outcome}")
     fields = {"profile": call.name, "role": p["role"], "provider": provider, "model": model, "ms": result.ms,
               "in_bytes": usage["in_bytes"], "out_bytes": usage["out_bytes"], "outcome": result.outcome, "task": task}
-    row = (time.time(), p["role"], provider, model, result.ms, usage["in_bytes"], usage["out_bytes"], result.outcome, task)
+    row = (time.time(), p["role"], provider, model, result.ms, usage["in_bytes"], usage["out_bytes"], result.outcome, task,
+           usage.get("tokens_in"), usage.get("tokens_out"), usage.get("tokens_cache_read"))
 
     def write(db):
-        db.execute("INSERT INTO llm_calls(at,role,provider,model,ms,in_bytes,out_bytes,outcome,task) VALUES(?,?,?,?,?,?,?,?,?)", row)
+        db.execute("INSERT INTO llm_calls(at,role,provider,model,ms,in_bytes,out_bytes,outcome,task,tokens_in,tokens_out,tokens_cache_read) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", row)
         lucy_journal.record_now(db, call.source, "action", text, key=call.task)   # Lazy's calls join the request's episode
         lucy_store.publish(db, "llm.call", call.source, {**fields, "source": call.source}, commit=False)
     lucy_journal.later(write)

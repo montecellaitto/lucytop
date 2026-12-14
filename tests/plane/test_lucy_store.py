@@ -798,7 +798,7 @@ def test_migration_races_two_openers_both_succeed_no_rows_lost():
     stale = sqlite3.connect(store.path(), isolation_level=None)
     assert stale.execute("SELECT value FROM meta").fetchone()[0] == "1"    # its view: the old store
     with store.connect() as db:
-        assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "2"
+        assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == str(store.SCHEMA_VERSION)
     stale.row_factory = sqlite3.Row
     store._migrate(stale)                                                 # the second opener: nothing to do, no error
     stale.close()
