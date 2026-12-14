@@ -58,6 +58,7 @@ Beta 2 is the build the owner tests and then soaks. It has to prove three things
 6. **One self-tuning dry run** on a scratch copy, which produces one explained journal entry and can be reverted.
 7. **The security summary** lists every boundary changed since `beta-1`. That includes the Stacks lists, the SCOPE widening and the narrow `knowledge` carve-out; nothing is loosened outside them.
 8. **The in-place upgrade is verified,** and a one-page "what's new / what to try" note is written.
+9. **The group chat draws on Initiative's budgets:** at the 42 × 44 merge, `chat.spend(voice)` (44 T4b) is wired to Initiative's nudge and act budgets, and a merge test proves a chat round spends them and stops when they are spent (design partner, Dec 14).
 
 Then the repo is tagged **`beta-2`** and handed to the owner.
 
