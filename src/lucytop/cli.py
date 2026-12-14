@@ -14,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 VIEWS = {
-    "ports": ("PID", "PROCESS", "UID", "FD", "PROTO", "FAMILY", "LOCAL → PEER"),
+    "ports": ("PID", "PROCESS", "UID", "FD", "PROTO", "FAMILY", "STATE", "LOCAL → PEER"),
     "processes": ("PID", "STATE", "USER", "CPU%", "MEM%", "COMMAND"),
     "services": ("PID", "STATE", "LAST EXIT", "LAUNCHD LABEL"),
     "report": ("LINE", "DIAGNOSTIC REPORT"),
@@ -98,16 +98,33 @@ def run(*args):
 
 
 def sockets(lines):
-    fields = {}
+    """lsof -F pcufPtnT records -> (pid, command, uid, fd, proto, family, state, name). state: the TCP state (TST=),
+    UDP's ui.monitor.udp_state (UDP has none)."""
+    proc, fields = {}, {}
+    def row():
+        state = fields.get("T") or (str(lucy_config.get("ui.monitor.udp_state")) if fields.get("P") == "UDP" else "-")
+        return tuple(proc.get(k, fields.get(k, "-")) for k in "pcufPt")+(state, fields.get("n", "-"))
     for line in lines:
         key, value = line[:1], line[1:]
-        if key == "p":
+        if key in ("p", "f") and "n" in fields:
+            yield row()
             fields = {}
-        if key == "f":
-            fields = {k: fields[k] for k in "pcu" if k in fields}
-        fields[key] = value
-        if key == "n":
-            yield tuple(fields.get(k, "-") for k in "pcufPtn")
+        if key == "p":
+            proc, fields = {"p": value}, {}
+        elif key in ("c", "u"):
+            proc[key] = value
+        elif key == "T":
+            if value.startswith("ST="):
+                fields["T"] = value[3:]
+        else:
+            fields[key] = value
+    if "n" in fields:
+        yield row()
+
+
+def listening(row):
+    """A ports row that waits for others: a TCP socket in LISTEN, or a UDP socket bound with no peer."""
+    return row[6] == "LISTEN" or (row[4] == "UDP" and "->" not in row[7])
 
 
 def collect(view):
@@ -115,8 +132,7 @@ def collect(view):
         if view == "report":
             return [(str(i),line) for i,line in enumerate(report(),1)], ""
         if view == "ports":
-            rows = list(sockets(run("lsof", "-nP", "-iTCP", "-sTCP:LISTEN",
-                                    "-iUDP", "-FpcuPnt")))
+            rows = list(sockets(run("lsof", "-nP", "-iTCP", "-iUDP", "-FpcuPntT")))
         elif view == "processes":
             from lucytop.ui.explorer import process_state
             rows = [(p[0],process_state(p[1]),*p[2:]) for line in
@@ -1450,6 +1466,8 @@ def monitor(screen, args):
     message = ""
     pool = ThreadPoolExecutor(max_workers=1)
     svc = None   # view 3's service control (B16, ui/services.py Panel): O start, X stop, E restart the selected row, ⚠
+    listen_key = str(lucy_config.get("ui.monitor.listening_key"))   # B25: ports view, listening only <-> every socket
+    listen_only = bool(lucy_config.get("ui.monitor.listening_only"))
 
     def put(y, x, value, style=0):
         if 0 <= y < height and 0 <= x < width - 1:
@@ -1469,7 +1487,8 @@ def monitor(screen, args):
                 source = view
                 pending = pool.submit(collect, view)
             data, error, stamp = cache.get(view, ([], "", "loading"))
-            rows = [r for r in data if query.casefold() in " ".join(r).casefold()]
+            rows = [r for r in data if query.casefold() in " ".join(r).casefold()
+                    and not (view == "ports" and listen_only and not listening(r))]
             def sort_key(row):
                 try:
                     return (0, float(row[column]))
@@ -1499,6 +1518,8 @@ def monitor(screen, args):
                 controls = [("4 Report","4"),("Prev","["),("Next","]"),("Refresh","r"),("Filter","/"),("Back","b")]
             if view!="report":
                 controls.insert(1,("H Tree","H"))
+            if view=="ports":
+                controls.insert(2,(listen_key+" "+str(lucy_config.get("ui.monitor.labels."+("all" if listen_only else "listening"))),listen_key))
             for label, action in controls:
                 put(0, x, " "+label+" ", accent | c.A_REVERSE if action == str(list(VIEWS).index(view)+1) else white | c.A_BOLD | c.A_UNDERLINE)
                 buttons.append((0, x, x+len(label)+2, action))
@@ -1539,7 +1560,7 @@ def monitor(screen, args):
                     buttons.append((height-2,x,x+len(label),action))
                     x += len(label)+1
             elif not embedded:
-                put(height-2,0,message or {"report":"[ ] section   r refresh snapshot   b back","ports":"TCP listeners and UDP sockets visible to your account",
+                put(height-2,0,message or {"report":"[ ] section   r refresh snapshot   b back","ports":str(lucy_config.get("ui.monitor.labels."+("listening_hint" if listen_only else "all_hint"))),
                 "services":"Running jobs in your launchctl domain","processes":"Processes visible to ps"}[view])
             if embedded and editor is None:
                 x=0
@@ -1633,6 +1654,10 @@ def monitor(screen, args):
                         continue
                     key = action
             message = ""
+            if view == "ports" and key == listen_key:
+                listen_only = not listen_only
+                offset, index, start, selected = 0, 0, 0, None
+                continue
             if key=="H" or (key in ("inspect","\n","\r",c.KEY_ENTER) and selected and view!="report"):
                 import lucytop.ui.explorer as lucy_explorer
                 result=lucy_explorer.explore(screen,read_key,"tree:" if key=="H" else "pid:"+selected[0])

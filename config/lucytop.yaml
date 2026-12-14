@@ -204,6 +204,11 @@ ui:
   rail: [1, 5, 6]
   center: [0, 2, 3, 4]
   action_colors: {START: GREEN, RECOVER: GREEN, STOP: MAGENTA, CHANGE: CYAN, RETRY: YELLOW, FAIL: RED, INFO: BLUE, WARN: YELLOW}
+  monitor:                    # B25: the Monitor's ports view (M, view 1; cli.monitor)
+    listening_only: true      # start showing only sockets that wait for others (TCP LISTEN, UDP bound with no peer); the key toggles it
+    listening_key: L          # repo file only: the toggle (free in the Monitor and in ui.keys common/home)
+    udp_state: UDP            # the STATE column of a UDP socket (UDP has no connection state)
+    labels: {listening: "Listening only", all: "All sockets", listening_hint: "Listening only: TCP LISTEN and bound UDP · L shows every socket", all_hint: "Every TCP and UDP socket visible to your account · L shows listening only"}
   commands:
     ports: "1"
     processes: "2"
