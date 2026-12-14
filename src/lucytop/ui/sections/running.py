@@ -63,13 +63,21 @@ class Running(sources.Base):
         model_line = control.models_line({"models": data.get("models")}, w-2)
         out = [("collector", svc[:2]), ("librarian", know.get("librarian") or [])]
         out += [(key, [line]) for key, line in run if key != "pause"]
-        out += [("bus", [control.bus_line(extra, w-2)]), ("journal", [control.journal_line(extra, w-2)]),
+        out += [("bus", [control.bus_line(extra, w-2)]),
+                ("system", [lucy_layout.fit("System     diagrams: task queue, bus publishers → topics, AI wiring (live) · Enter opens", w-2)]),
+                ("journal", [control.journal_line(extra, w-2)]),
                 ("models", [lucy_layout.fit(model_line, w-2)]), ("summary", m[:1]), ("store", m[1:-1]),
                 ("compact", [lucy_layout.fit("           compact the store file (VACUUM) · g", w-2)]),
                 ("access", m[-1:]), ("install", [control.install_line(extra, w-2)])]
         out += [(key, [line]) for key, line in run if key == "pause"]
         out.append((None, svc[2:]))   # the collector's jobs: cadence, last collected
         return out
+
+    def doc(self, key):
+        if key == "system":   # the live system diagrams (plane/views.py)
+            import lucytop.plane.views as lucy_views
+            return lucy_views.doc("system")
+        return super().doc(key)
 
     def rows(self, data):
         return [] if data is None else [key for key, _ in self.blocks(data, 80) if key is not None]
@@ -136,6 +144,8 @@ class Running(sources.Base):
                 return self.show(key, lambda: sources.knowledge_view(key))
             if key == "models":
                 return sources.done("4 opens Models·GPU")
+            if key == "system":
+                return sources.done(self.doc(key))
             return sources.done("Enter opens Journal, Event bus and Librarian")
         return None
 

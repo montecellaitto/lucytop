@@ -30,6 +30,11 @@ class Settings(sources.Base):
     def entry(self, key):
         return next((e for e in self.data or () if e["key"] == key), None)
 
+    def doc(self, key):
+        """While a setting is selected the leaf follows config in motion (plane/views.py, live); Enter shows its file."""
+        import lucytop.plane.views as lucy_views
+        return lucy_views.doc("config")
+
     def initial(self, verb, key):
         if verb == "find":
             return self.filter

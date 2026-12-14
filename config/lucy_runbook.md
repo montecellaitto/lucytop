@@ -57,7 +57,8 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   opens it in the leaf · e edits it there (saved through lucy_settings when the file settles; a refused save keeps
   the copy and names it) · w opens it in a new terminal window. Decisions (0): a approve, x reject (each `⚠`
   repeating id, kind, title, risk, h: tag), e edit a draft, ? asks Lucy. Running (1): rows for the collector,
-  tasks (g run now), pause (o), store, journal, bus, install. Models·GPU (4): a server row (o start/stop: a ▶
+  tasks (g run now), pause (o), store, journal, bus, System (live diagrams in the leaf), install. Activity (2): a Config
+  in motion row (live), then the journal by episode. Plans (8): a Luke plan's leaf document is its live progress. Models·GPU (4): a server row (o start/stop: a ▶
   command or a decision), its model rows (g load, s unload), GPU and memory. Context (5): prompts and the summary spec
   (d diff, v versions, u undo). Knowledge (6): Librarian (o on/off, g re-checks every indexer), one row per indexer
   (g re-checks it; refused while the librarian is not running), Mind, Thoughts, Memories (Enter lists them), one row

@@ -73,6 +73,14 @@ class Knowledge(sources.Base):
         r = self.route(key) if verb == "set" else None
         return None if r is None or r["pinned"] else r["wish"]
 
+    def doc(self, key):
+        """The Mind row's leaf document is the live state-of-mind view (plane/views.py: plan 29's mind.md and
+        thoughts.md, linked); Enter shows --mind show."""
+        if key == "mind":
+            import lucytop.plane.views as lucy_views
+            return lucy_views.doc("mind")
+        return super().doc(key)
+
     def rows(self, data):
         return [] if data is None else [key for key, _ in self.blocks(data, 80)]
 

@@ -1893,6 +1893,7 @@
  ],
  "lucy_section_activity.py": [
   "Activity",
+  "CONFIG",
   "SECTION",
   "episodes"
  ],
@@ -1989,6 +1990,7 @@
   "RECENT",
   "TOPICS",
   "config_text",
+  "doc",
   "folder",
   "mind_text",
   "plan_text",

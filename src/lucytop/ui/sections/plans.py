@@ -1,5 +1,6 @@
 """Section 8, Plans (design 28 §2.2): Luke's plans (<data folder>/plans/) with their step state, then the project's
-design docs and plans (docs/design/*Plan*). A row's document is the plan file itself."""
+design docs and plans (docs/design/*Plan*). A Luke plan's document is its live progress view (plane/views.py), a
+design doc's is the file itself."""
 from pathlib import Path
 
 import lucytop.ui.sources as sources
@@ -38,7 +39,12 @@ class Plans(sources.Base):
         return out
 
     def doc(self, key):
-        return Path(key)
+        """A Luke plan's live progress view (plane/views.py: checklist and Mermaid states, held handoffs); a design doc
+        is its file."""
+        import lucytop.core.config as lucy_config
+        import lucytop.plane.views as lucy_views
+        path = Path(key)
+        return lucy_views.doc("plans", path.stem) if path.parent == lucy_config.data_dir()/"plans" else path
 
     def step(self, verb, key, value=None):
         if verb == "open" and key in self.rows(self.data):
