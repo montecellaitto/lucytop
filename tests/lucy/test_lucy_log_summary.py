@@ -1,27 +1,42 @@
 import json
-import subprocess
 import unittest
 from unittest.mock import patch
 
+import pytest
+
+import lucytop.llm.gateway as lucy_llm
+import lucytop.lucy.log_summary as lucy_log_summary
 from lucytop.lucy.log_summary import Entry, Summaries, attention, fold
+
+
+def result(text="", outcome="ok", error=""):
+    return lucy_llm.Result(text, {"in_bytes": 1, "out_bytes": len(text), "truncated": False}, "claude", None, 5, outcome, error)
+
+
+class Call:
+    """A gateway Call stand-in: poll() returns its result (None while running)."""
+    def __init__(self, result=None):
+        self.result, self.cancelled = result, 0
+
+    def poll(self):
+        return self.result
+
+    def cancel(self):
+        self.cancelled += 1
 
 
 class BatchTests(unittest.TestCase):
     def test_queue_inflight_and_retry(self):
         batches=[]
-        replies=[b'bad response',
-                 json.dumps({"entries":[{"kind":"anomaly","component":"resolver","state":"FAIL","text":"Query timed out","description":"Resolver switched servers.","details":"errno=ETIMEDOUT","evidence":[1]},{"kind":"anomaly","component":"resolver","state":"FAIL","text":"Query timed out","description":"Resolver switched servers.","details":"errno=ETIMEDOUT","evidence":[1,2]},{"kind":"event"}]}).encode(),
-                 json.dumps({"overview":"Name resolution resumed.\n\nQueries completed.","entries":[{"kind":"event","component":"resolver","state":"RECOVER","text":"Query completed","evidence":[3]}]}).encode()]
-        class Child:
-            def poll(self):
-                return 0
-        def launch(args,**opts):
-            batches.append(json.load(opts["stdin"]))
-            opts["stdout"].write(replies.pop(0))
-            return Child()
+        replies=['bad response',
+                 json.dumps({"entries":[{"kind":"anomaly","component":"resolver","state":"FAIL","text":"Query timed out","description":"Resolver switched servers.","details":"errno=ETIMEDOUT","evidence":[1]},{"kind":"anomaly","component":"resolver","state":"FAIL","text":"Query timed out","description":"Resolver switched servers.","details":"errno=ETIMEDOUT","evidence":[1,2]},{"kind":"event"}]}),
+                 json.dumps({"overview":"Name resolution resumed.\n\nQueries completed.","entries":[{"kind":"event","component":"resolver","state":"RECOVER","text":"Query completed","evidence":[3]}]})]
+        def launch(name,prompt,payload,**opts):
+            batches.append(json.loads(payload))
+            return Call(result(replies.pop(0)))
         queue=Summaries()
         self.addCleanup(queue.close)
-        with patch.object(subprocess,"Popen",side_effect=launch):
+        with patch.object(lucy_log_summary.lucy_llm,"start",side_effect=launch):
             queue.add(["failure","failure"])
             queue.ready=0
             queue.tick()
@@ -51,13 +66,13 @@ class BatchTests(unittest.TestCase):
     def test_disable_cancels_and_resumes_at_live_id(self):
         queue = Summaries()
         self.addCleanup(queue.close)
-        with patch("subprocess.Popen") as launch:
-            launch.return_value.poll.return_value = None
+        running = Call()
+        with patch.object(lucy_log_summary.lucy_llm, "start", return_value=running) as launch:
             queue.add(["first"])
             queue.ready = 0
             queue.tick()
             queue.toggle()
-            launch.return_value.kill.assert_called_once()
+            self.assertEqual(running.cancelled, 1)
             queue.add(["skipped"])
             queue.tick()
             self.assertEqual(queue.pending, 0)
@@ -91,17 +106,11 @@ class StructureTests(unittest.TestCase):
         self.assertEqual(list(queue.raw.items()),[(2,"b"),(3,"c"),(4,"d")])
 
     def test_contiguous_batches_merge_into_one_entry(self):
-        replies=[json.dumps({"overview":"x","entries":[{"kind":"event","component":"wifi","state":"CHANGE","text":"roam","evidence":[1]}]}).encode(),
-                 json.dumps({"overview":"y","entries":[{"kind":"event","component":"wifi","state":"CHANGE","text":"roam","evidence":[2]}]}).encode()]
-        class Child:
-            def poll(self):
-                return 0
-        def launch(args,**opts):
-            opts["stdout"].write(replies.pop(0))
-            return Child()
+        replies=[json.dumps({"overview":"x","entries":[{"kind":"event","component":"wifi","state":"CHANGE","text":"roam","evidence":[1]}]}),
+                 json.dumps({"overview":"y","entries":[{"kind":"event","component":"wifi","state":"CHANGE","text":"roam","evidence":[2]}]})]
         queue=Summaries()
         self.addCleanup(queue.close)
-        with patch.object(subprocess,"Popen",side_effect=launch):
+        with patch.object(lucy_log_summary.lucy_llm,"start",side_effect=lambda *a,**k: Call(result(replies.pop(0)))):
             for line in ("one","two"):
                 queue.add([line])
                 queue.ready=0
@@ -109,6 +118,58 @@ class StructureTests(unittest.TestCase):
                 queue.tick()
         self.assertEqual(len(queue.history),1)
         self.assertEqual((queue.history[0].refs,queue.history[0].count),({1,2},2))
+
+
+def test_log_summary_via_gateway_and_retry(monkeypatch, no_cli):
+    calls = []
+    answers = [result(outcome="failed", error="Not logged in"), None,
+               result(json.dumps({"overview": "ok", "entries": [{"kind": "event", "component": "wifi", "state": "INFO",
+                                                                 "text": "joined", "evidence": [1]}]}))]
+
+    def start(*a, **k):
+        calls.append((a, k, Call(answers.pop(0))))
+        return calls[-1][2]
+    monkeypatch.setattr(lucy_log_summary.lucy_llm, "start", start)
+    queue = Summaries()
+    try:
+        queue.add(["wifi joined"])
+        queue.ready = 0
+        queue.tick()
+        (name, prompt, payload), k, _ = calls[0]
+        assert (name, prompt, json.loads(payload)) == ("log_summary", lucy_log_summary.PROMPT, [[1, "wifi joined"]])
+        assert k == {"cwd": queue.folder.name, "source": "dashboard"}
+        assert queue.status.startswith("Summarizing #1–1")
+        queue.tick()
+        assert queue.status == "Summary unavailable — Not logged in · retry in 10s" and queue.child is None
+        queue.ready = 0
+        queue.tick()
+        monkeypatch.setattr(lucy_log_summary.time, "monotonic", lambda real=lucy_log_summary.time.monotonic: real()+91)
+        queue.tick()
+        assert calls[1][2].cancelled == 1 and queue.status == "Claude timed out · retry in 20s"
+        queue.ready = 0
+        queue.tick()
+        queue.tick()
+        assert queue.pending == 0 and queue.overview == "#1–1  ok" and queue.history[-1].text == "joined"
+    finally:
+        queue.close()
+
+
+def test_log_summary_payload_fits_its_cap(monkeypatch, no_cli):
+    """The largest batch tick() builds (records up to 24000 bytes, plus a first record of up to `sample`'s 4096
+    characters), escape-heavy or in 4-byte characters, stays under log_summary's max_in_bytes."""
+    seen = []
+    monkeypatch.setattr(lucy_log_summary.lucy_llm, "start", lambda name, prompt, payload, **k: seen.append(payload) or Call())
+    cap = lucy_llm.profile("log_summary")["max_in_bytes"]
+    for line in ('"\\'*3000, "\U0001F600"*6000, '"'*120, "x"*5000):   # 120 quotes: 200 records of 24000 raw bytes, escaped
+        queue = Summaries()
+        try:
+            queue.add([line]*400)
+            queue.ready = 0
+            queue.tick()
+            n = len(seen[-1].encode())+len(lucy_log_summary.PROMPT.encode())
+            assert n <= cap, (line[:4], n)
+        finally:
+            queue.close()
 
 
 if __name__ == "__main__":

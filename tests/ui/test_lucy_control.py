@@ -46,6 +46,17 @@ def pane(kind):
     return c
 
 
+def ticks_until(c, check, timeout=3.0):
+    """Tick the pane until check() holds (change events arrive from the bus Follower's thread), bounded."""
+    deadline = time.monotonic()+timeout
+    while time.monotonic() < deadline:
+        c.tick()
+        if check():
+            return True
+        time.sleep(.02)
+    return check()
+
+
 def type_in(c, text):
     for ch in text:
         c.key(ch)
@@ -910,12 +921,7 @@ def test_meta_refreshes_on_draft_events():
     c = meta_pane(clock=lambda: now[0])
     assert [i for i in c.items() if i[0] == "draft"] == []
     d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nNEW.", "new one")
-    c.tick(); c.tick()
-    assert [i for i in c.items() if i[0] == "draft"] == []   # not polled yet
-    now[0] += float(lucy_config.get("ui.control.refresh_seconds"))+1
-    for _ in range(3):
-        c.tick()
-    assert [i[1].id for i in c.items() if i[0] == "draft"] == [d.id]
+    assert ticks_until(c, lambda: [i[1].id for i in c.items() if i[0] == "draft"] == [d.id])   # from the bus, no clock
 
 
 def test_enter_draft_opens_diff_in_leaf(leaf):
@@ -1007,10 +1013,8 @@ def test_prompts_pane_shows_a_draft_applied_elsewhere():
     assert c.layers["lazy_agent"]["yours"] is None
     d = lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
     lucy_drafts.apply(d.id)   # from the Meta Prompter, another process
-    now[0] += float(lucy_config.get("ui.control.refresh_seconds"))+1
-    for _ in range(3):
-        c.tick()
-    assert c.layers["lazy_agent"]["yours"] == base_text()+"\nMORE." and "✎ yours" in shown(c)
+    assert ticks_until(c, lambda: (c.layers.get("lazy_agent") or {}).get("yours") == base_text()+"\nMORE.")
+    assert "✎ yours" in shown(c)
 
 
 def test_heal_request_is_detached_and_bounded(monkeypatch):
@@ -1105,11 +1109,7 @@ def test_settings_pane_shows_a_draft_applied_elsewhere():
     assert entry()["yours"] is None
     d = lucy_drafts.create("setting", key, "47", "slower floor")
     lucy_drafts.apply(d.id)   # from the Meta Prompter, another pane
-    c.tick(); c.tick()
-    assert entry()["yours"] is None   # not polled yet
-    now[0] += float(lucy_config.get("ui.control.refresh_seconds"))+1
-    for _ in range(4):
-        c.tick()
+    assert ticks_until(c, lambda: entry()["yours"] == 47)
     select(c, "collector.floor_seconds")
     assert entry()["yours"] == 47 and "yours→ 47" in shown(c)
 
@@ -1330,7 +1330,7 @@ def test_services_selection_marks_each_row(monkeypatch):
         marked = [t for t, s in c.render(40, 69) if t.startswith("▶ ")]
         assert len(marked) == 1
         assert marked[0][2:].startswith({"collector": "Collector", "summary": "Summary", "store": "Store", "access": "Claude Code access",
-                                         "install": "Install"}[label])
+                                         "journal": "Journal", "bus": "Event bus", "install": "Install"}[label])
 
 
 def test_install_row_shows_versions(monkeypatch):
@@ -1472,3 +1472,125 @@ def test_turn_off_sets_the_marker_when_removed(monkeypatch):
     import lucytop.plane.service as lucy_service
     monkeypatch.setattr(lucy_service, "remove", lambda *a, **k: "Removed x")
     assert ctl._turn_off() == "Removed x" and lucy_service.disabled()
+
+
+import lucytop.plane.bus as lucy_bus
+import lucytop.plane.journal as lucy_journal
+
+
+def quiet_bus(monkeypatch, status=None):
+    monkeypatch.setattr(lucy_bus, "status", lambda wait=None: status or {"up": False, "reason": "no bus server answers on x"})
+
+
+def test_services_rows_journal_and_bus(monkeypatch):
+    quiet_bus(monkeypatch, {"up": True, "pid": 77, "clients": 3, "last_id": 412, "started": time.time()-9})
+    with lucy_store.connect() as db, db:
+        lucy_journal.record_now(db, "lazy", "request", "is docker running")
+        lucy_journal.record_now(db, "lazy", "reply", "yes")
+        lucy_journal.record_now(db, "dashboard", "action", "opened F4")
+    c = services_pane(monkeypatch)
+    lines = [t for t, s in c.render(40, 140)]
+    text = "\n".join(lines)
+    journal = next(l for l in lines if "Journal" in l)
+    assert "on" in journal and "lazy 2" in journal and "dashboard 1" in journal and "open" in journal and "last" in journal
+    assert "Event bus  up · pid 77 · 3 subscribers · last #412" in text
+    assert text.index("Claude Code access") < text.index("Journal") < text.index("Event bus") < text.index("Install")
+    assert ctl.MANAGED[-3:] == ("journal", "bus", "install")
+
+
+def test_journal_row_off_and_empty():
+    assert ctl.journal_line({"journal": {"enabled": False, "counts": {}, "open": 0, "last": None}}, 100, now=100.0) == "Journal    off · no entries in 24 h"
+    assert ctl.journal_line({}, 80) == "Journal    checking…"
+
+
+def test_journal_toggle_confirms(monkeypatch):
+    calls = []
+    monkeypatch.setattr(lucy_settings, "set_value", lambda key, value: calls.append((key, value)) or {"key": key, "value": value})
+    quiet_bus(monkeypatch)
+    c = services_pane(monkeypatch)
+    c.row = ctl.MANAGED.index("journal")
+    c.key("o")
+    assert c.confirm[0].startswith("⚠ Stop recording the journal?") and lucy_mcp.CONFIRMING.search(c.confirm[0]) and calls == []
+    c.key("n")
+    assert calls == []
+    c.key("o")
+    c.key("y")
+    c.tick()
+    assert calls == [("lucytop.yaml:journal.enabled", False)]
+    c.extra["journal"]["enabled"] = False
+    c.key("o")
+    assert c.confirm[0].startswith("⚠ Start recording the journal?")
+
+
+def test_journal_enter_opens_timeline_view_only(leaf, monkeypatch):
+    quiet_bus(monkeypatch)
+    with lucy_store.connect() as db, db:
+        lucy_journal.record_now(db, "lazy", "request", "is docker running", key="r1", end=True)
+        lucy_journal.record_now(db, "dashboard", "action", "opened F4")
+    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": False, "server": False, "hook": False})
+    monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
+    c = ctl.Control("services", pool=Inline())
+    for _ in range(4):
+        c.tick()
+    c.row = ctl.MANAGED.index("journal")
+    c.key("\n")
+    c.tick()
+    assert c.leaf_job is not None
+    c.run_leaf_job(Screen())
+    run, = leaf.runs()
+    assert run["mode"] == 0o400 and "── episode" in run["text"] and "is docker running" in run["text"]
+
+
+def test_bus_enter_opens_events_view_only(leaf, monkeypatch):
+    quiet_bus(monkeypatch)
+    with lucy_store.connect() as db:
+        lucy_store.publish(db, "demo.topic", "tester", {"n": 1})
+    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": False, "server": False, "hook": False})
+    monkeypatch.setattr(lucy_service, "status", lambda **k: {"installed": False, "alive": False})
+    c = ctl.Control("services", pool=Inline())
+    for _ in range(4):
+        c.tick()
+    c.row = ctl.MANAGED.index("bus")
+    c.key("\n")
+    c.tick()
+    c.run_leaf_job(Screen())
+    run, = leaf.runs()
+    assert run["mode"] == 0o400 and "demo.topic tester" in run["text"] and run["text"].count("#") >= 1
+
+
+def test_enter_without_leaf_says_so(monkeypatch):
+    quiet_bus(monkeypatch)
+    c = services_pane(monkeypatch)
+    c.row = ctl.MANAGED.index("bus")
+    c.key("\n")
+    c.tick()
+    assert c.leaf_job is None and "leaf" in c.message[0]
+
+
+def test_bus_down_row_says_polling():
+    line = ctl.bus_line({"bus": {"up": False, "reason": "no bus server answers on /x/bus.sock"}}, 200)
+    assert line == "Event bus  down — no bus server answers on /x/bus.sock (subscribers poll the store)"
+    assert ctl.bus_line({}, 80) == "Event bus  checking…"
+
+
+def test_rows_fail_alone(monkeypatch):
+    def boom():
+        raise RuntimeError("store locked")
+    monkeypatch.setattr(ctl, "journal_row", boom)
+    quiet_bus(monkeypatch)
+    monkeypatch.setattr(lucy_access, "status", lambda: {"cli": False, "server": False, "hook": False})
+    rows = ctl.load_rows(True)
+    assert rows["journal"] == {"error": "store locked"} and rows["bus"]["up"] is False
+    assert "Journal    unavailable: store locked" == ctl.journal_line(rows, 100)
+    assert ctl.bus_line(rows, 200).startswith("Event bus  down")
+
+
+def test_leaf_views_are_masked_and_hint_lists_the_rows():
+    secret = "sk-ant-api03-" + "A"*40
+    with lucy_store.connect() as db, db:
+        db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,?,?,?)",
+                   (time.time(), "h", "lazy", "request", "ep "+secret, "ok", None))
+        db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (time.time(), "t. "+secret, "src "+secret, '{"k":"%s"}' % secret))
+    assert secret not in ctl.journal_view() and secret not in ctl.bus_view()
+    assert "t." in ctl.bus_view()
+    assert "Journal" in ctl.HINTS["services"] and "Enter" in ctl.HINTS["services"]

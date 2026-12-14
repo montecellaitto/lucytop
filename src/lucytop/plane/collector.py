@@ -123,10 +123,11 @@ class Collector:
         self.reported = {}  # masked error text -> clock time last written to the log
         self.rollup = Rollup()
         self.rolled = set(lucy_config.get("history.rollup") or [])  # metric jobs whose rows become per-minute series
-        self.last_prune = self.last_check = float("-inf")
+        self.last_prune = self.last_check = self.last_sweep = float("-inf")
         self.pruning = None   # the retention + budget pass running on the pool (its own connection), at most one
         self.full = False     # the last pass found the store over store.max_mb with nothing left to evict: latest only
         self.dirty, self.building, self.last_build = False, None, float("-inf")  # summary rebuilds, after state changes only
+        self.last_written = clock()  # when the previous step's writes ended: the start of the next change reference
 
     def _connect(self):
         """The collector keeps one connection: opening one (and the WAL checkpoint when the last one closes) every 0.5 s
@@ -225,21 +226,43 @@ class Collector:
             wait(started, timeout=self.settle)
         results += self._harvest(now, watched)
         self._pass_done()
-        written = []
+        written, changed = [], {}
         for name, rows, error in results:
             if name == "exit_log":
                 rows = store.ExitRows(rows)
                 rows.exit_seen = dict(self.exit_seen)
             kind = "metric" if name in self.metric else None if self.full else "state"
-            if store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error, kind=kind):
+            count = store.write(db, self.host, name, rows, self._interval(name, watched) or self.jobs[name][1], error, kind=kind)
+            if count:
                 self.dirty = True  # row changes, not a reorder (count 0): a job whose order flips must not rebuild like a timer
+                changed[name] = count
             if kind == "metric" and error is None and name in self.rolled and not self.full:
                 self.rollup.add(name, rows, now)
             written.append(name)
+        self._changed(db, changed)
         self._summary(now)
         self.rollup.flush(db, self.host, now)
         self._retention(now, db)
+        self._sweep(now, db)
         return written
+
+    def _changed(self, db, changed):
+        """One collector finding naming the jobs whose writes recorded change rows this step, with their counts and the
+        window they fall in: a reference to the changes table, never a copy of its rows. A quiet step writes nothing."""
+        since, self.last_written = self.last_written, self.clock()
+        if changed:
+            import lucytop.plane.journal as lucy_journal
+            with db:
+                lucy_journal.record_now(db, "collector", "finding", "changes: "+" · ".join(f"{k} {n}" for k, n in changed.items()),
+                                        refs={"since": since, "until": self.last_written, "jobs": changed})
+
+    def _sweep(self, now, db):
+        """End quiet journal episodes every journal.sweep_seconds (one query on the collector's connection)."""
+        if now < self.last_sweep+float(lucy_config.get("journal.sweep_seconds")):
+            return
+        self.last_sweep = now
+        import lucytop.plane.journal as lucy_journal
+        lucy_journal.sweep(db, now)
 
     def _retention(self, now, db):
         """Start the retention + budget pass (lucy_store.prune) on the pool every history.prune_seconds, or early when a
@@ -314,21 +337,51 @@ class Collector:
         self.reported[what, text] = now
         print(f"collector {what} failed: {text}", file=sys.stderr, flush=True)
 
+    def _bus(self):
+        """The event bus server, for the scopes that hold the collector-all lock (one per data folder)."""
+        if self.scope not in ("all", "service"):
+            return None
+        import lucytop.plane.bus as lucy_bus
+        try:
+            server = lucy_bus.Server()
+            if not server.start():
+                print(f"collector bus not started: {getattr(server, 'error', None) or 'unknown'}", file=sys.stderr, flush=True)
+            return server
+        except Exception as exc:
+            self.report(exc, "bus")
+            return None
+
     def run(self, stop=None):
         stop = stop or threading.Event()
-        while not stop.is_set():
-            try:
-                self.step()
-            except Exception as exc:
-                self.report(exc)
-            if self.idle():
-                print(f"collector ({self.scope}) leaving: no viewer demand", file=sys.stderr)
-                break
-            stop.wait(.5)
+        server = self._bus()
+        try:
+            while not stop.is_set():
+                try:
+                    self.step()
+                except Exception as exc:
+                    self.report(exc)
+                if self.idle():
+                    print(f"collector ({self.scope}) leaving: no viewer demand", file=sys.stderr)
+                    break
+                stop.wait(.5)
+        finally:
+            if server is not None:   # subscribers fall back to polling the events table
+                server.stop()
         self.close()
         if self.pruning is not None:   # a retention pass in flight finishes its batch (bounded by store.pass_seconds)
             wait([self.pruning], timeout=float(lucy_config.get("store.pass_seconds"))+1)
         self.pool.shutdown(wait=False, cancel_futures=True)
+
+
+def migrate_settings():
+    """Move personal overrides of keys that moved (lazy.models.* -> llm.profiles.*.model) once, as the collector starts;
+    a failure is logged and never stops the collector."""
+    try:
+        import lucytop.llm.gateway as lucy_llm
+        for old in lucy_llm.migrate():
+            print(f"settings: moved your override {old} (lucy_config.MOVED_KEYS)", file=sys.stderr)
+    except Exception as exc:
+        print(f"settings: moving old overrides failed: {exc}", file=sys.stderr)
 
 
 def collect_once(names, host=None, source="reader"):
@@ -371,6 +424,7 @@ def main(argv, sleep=None, tries=None):
         held = lock(args.scope)
     if held is None:
         return 0
+    migrate_settings()
     try:
         Collector(host, default_jobs(args.scope), args.scope).run(stop)
     finally:

@@ -80,7 +80,7 @@ else:
         with patch.object(terminal,"context",return_value={}):
             s=terminal.Session(self.root)
             s.use_reference=True
-            s.ask("show macos version",str(self.cli),force=True)
+            s.ask("show macos version",force=True)
             for _ in range(100):
                 if s.mode!="Thinking":
                     break
@@ -102,3 +102,79 @@ else:
             proc.assert_not_called()
             machine.schedule("echo updated > file")
             proc.assert_called_once()
+
+
+# The optimizer calls its model only through the gateway (lucy_llm.call, profile optimize).
+import pytest
+
+import lucytop.llm.gateway as lucy_llm
+
+WIDE = "\U0001F600"   # a 4-byte character: json.dumps(ensure_ascii=False) keeps it as 4 bytes
+
+
+def _failed(*a, **k):
+    return lucy_llm.Result("", {"in_bytes": 1, "out_bytes": 0, "truncated": False}, "claude", None, 5, "failed", "boom")
+
+
+def test_optimize_via_gateway_error(tmp_path, monkeypatch, no_cli, capsys):
+    seen = []
+    monkeypatch.setattr(opt.lucy_llm, "call", lambda *a, **k: seen.append((a, k)) or _failed())
+    rid = "abcdef0123456789"
+    catalog.start(rid, "sample", "show macos version")
+    catalog.complete(rid, "answer", [], "macOS 15")
+    with pytest.raises(ValueError, match="^Optimization unavailable: boom$"):
+        opt.generate("recipes", tmp_path)
+    (name, prompt, payload), k = seen[0]
+    assert (name, prompt, json.loads(payload)["examples"][0]["ask"]) == ("optimize", opt.RECIPE, "show macos version")
+    assert k == {"cwd": tmp_path, "source": "lazy"}
+    monkeypatch.setenv("LUCY_SESSION", str(tmp_path))
+    assert terminal.helper(["--optimize"]) == 1
+    assert capsys.readouterr().out.strip().splitlines()[-1] == "Optimization unavailable: boom"
+
+
+def _worst_catalog(folder):
+    """The largest evidence() can send: 24 distinct examples with every field at its sample() cap in 4-byte characters,
+    10 steps, 4 advice notes and 3 comments each, the 2000 newest stages on those requests, and 1000 requests."""
+    with catalog.store() as db:
+        opt.setup(db)
+        for i in range(24):
+            rid = f"{i:016d}"
+            db.execute("INSERT INTO examples(id,session,ask,cwd,status,steps,reply,executed,output,exit_code) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                       (rid, folder.name, catalog.sample(str(i)+WIDE*5000), "/", "answer",
+                        json.dumps([["Finding", catalog.sample(WIDE*5000, 400)]]*10), catalog.sample(WIDE*5000),
+                        catalog.sample(WIDE*5000), catalog.sample(WIDE*5000), 0))
+            db.executemany("INSERT INTO advice(id,stage,note) VALUES(?,?,?)",
+                           [(rid, catalog.sample(WIDE*5000), catalog.sample(WIDE*5000, 1000))]*4)
+    with baseline.connect() as m:
+        for i in range(1000):
+            rid = f"{i:016d}"
+            m.execute("INSERT INTO requests(id,session,started,revision,outcome,total_ms,calls,input_bytes,output_bytes,retries,review_ms,execution_ms,exit_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      (rid, folder.name, "2026-01-01T00:00:00", f"{i:012x}", "cancelled", 1e12, 10**9, 10**12, 10**12, 10**6, 1e12, 1e12, 255))
+        for i in range(24):
+            rid = f"{i:016d}"
+            m.executemany("INSERT INTO stages(request_id,seq,stage,offset_ms,duration_ms,status,input_bytes,output_bytes) VALUES(?,?,?,?,?,?,?,?)",
+                          [(rid, seq, "advice wait", 1e9, 1e12, "timeout", 1, 1) for seq in range(84)])
+            m.executemany("INSERT INTO comments(request_id,comment) VALUES(?,?)", [(rid, WIDE*1000)]*3)
+
+
+@pytest.mark.parametrize("kind", ["recipes", "sage"])
+def test_optimize_payload_fits_its_cap(tmp_path, monkeypatch, no_cli, kind):
+    """The largest payload generate() can build (examples above; for sage also the two newest active versions at
+    validate()'s limits, the 1000-request summary and a 64 KiB SAGE skill) stays under optimize's max_in_bytes."""
+    _worst_catalog(tmp_path)
+    if kind == "sage":
+        skill = tmp_path/"home/.claude/skills/sage-analysis/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("S"*65536)
+        recipe = dict(title=WIDE*100, patterns=[WIDE*150]*24, guidance=WIDE*900, sources=[f"{i:012d}" for i in range(24)])
+        with catalog.store() as db:
+            for _ in range(2):
+                db.execute("INSERT INTO optimization(kind,base,state,payload,fingerprints) VALUES('recipes',0,'active',?,'[]')",
+                           (json.dumps({"recipes": [recipe]*12}),))
+    seen = []
+    monkeypatch.setattr(opt.lucy_llm, "call", lambda name, prompt, payload, **k: seen.append((prompt, payload)) or _failed())
+    with pytest.raises(ValueError):
+        opt.generate(kind, tmp_path)
+    prompt, payload = seen[0]
+    n = len(prompt.encode())+len(payload.encode())
+    assert n <= lucy_llm.profile("optimize")["max_in_bytes"], n

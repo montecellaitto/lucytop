@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import sys
 import tempfile
 import unittest
@@ -122,7 +123,7 @@ class ArgsTests(unittest.TestCase):
                                    if fn not in (lucy_mcp.run_tests, lucy_mcp.lazy_request, lucy_mcp.dashboard_confirm, lucy_mcp.setting)])
         self.assertEqual(args[-2], "--allowedTools")
         server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lucytop"]
-        self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())]})
+        self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())], "env": {"LUCY_PANE": "C"}})
         prompt = args[args.index("--append-system-prompt")+1]
         self.assertEqual(prompt, lucy_panes.system_prompt())
         self.assertIn("## Recipes", prompt)          # the operating book is included
@@ -136,7 +137,8 @@ class ArgsTests(unittest.TestCase):
         self.assertEqual(args[args.index("--allowedTools")+1], c_args[c_args.index("--allowedTools")+1])
         self.assertNotIn("mcp__lucytop__setting", args[args.index("--allowedTools")+1].split(","))
         if "--mcp-config" in c_args:
-            self.assertEqual(args[args.index("--mcp-config")+1], c_args[c_args.index("--mcp-config")+1])
+            server = lambda a: json.loads(a[a.index("--mcp-config")+1])["mcpServers"]["lucytop"]
+            self.assertEqual({**server(args), "env": None}, {**server(c_args), "env": None})
         self.assertEqual(args[args.index("--name")+1], "Lucy Claude · Control")
         self.assertIn("Lucy Claude · Control", json.loads(args[args.index("--settings")+1])["statusLine"]["command"])
         announcement = json.loads(args[args.index("--settings")+1])["companyAnnouncements"]
@@ -170,6 +172,30 @@ class ArgsTests(unittest.TestCase):
         self.assertEqual(shown, lucy["status_line"])
         self.assertIn("LUCY CLAUDE", lucy_panes.banner())
         self.assertIn("\x1b[", lucy_panes.banner())
+
+    def test_branding_has_journal_hooks(self):
+        for key in ("C", "CC"):
+            settings = json.loads(lucy_panes.branding(key)[3])
+            self.assertIn("statusLine", settings)
+            self.assertIn("companyAnnouncements", settings)
+            self.assertEqual(sorted(settings["hooks"]), ["Stop", "UserPromptSubmit"])
+            for event in ("UserPromptSubmit", "Stop"):
+                (entry,) = settings["hooks"][event]
+                (one,) = entry["hooks"]
+                self.assertEqual(one["type"], "command")
+                self.assertEqual(one["timeout"], lucy_config.get("journal.hook_timeout"))
+                argv = shlex.split(one["command"])
+                self.assertEqual(argv, [sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key])
+                self.assertTrue(Path(argv[1]).is_file())
+
+    def test_mcp_json_env_per_pane(self):
+        for key in ("C", "CC"):
+            server = json.loads(lucy_panes.mcp_json(key))["mcpServers"]["lucytop"]
+            self.assertEqual(server, {"command": sys.executable, "args": [str(Path(lucy_mcp.__file__).resolve())],
+                                      "env": {"LUCY_PANE": key}})
+        if lucy_panes.has_mcp():
+            args = lucy_panes.claude_args_for("CC")
+            self.assertEqual(args[args.index("--mcp-config")+1], lucy_panes.mcp_json("CC"))
 
     def test_claude_args_without_mcp(self):
         with mock.patch.dict(sys.modules, {"mcp": None}):

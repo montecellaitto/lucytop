@@ -2,6 +2,8 @@
 
 > **Updated by `23_Direction_Decisions.md` (Dec 13); where they conflict, 23 wins.** Not yet redrawn here: Lucy Control rebuilt as one view with sections (Decisions, Running, Activity, AI, Models·GPU, Context, Knowledge, Settings, Plans) and an always-visible leaf pane with live views; Home's center as a grid of live tiles; Lucy (acts, F4) and Luke (advises, F9) sharing the AI column; one Decisions list over one action lifecycle; F12 global pause; drafts only, forever (no auto-apply or auto-rollback); the task runner as its own process; providers claude, ollama, openai-compatible now, codex, gemini and opencode later as plugins; local Linux support after plan 20; memories are records kept when novel, shortcuts are approved Decisions.
 
+> **Stage 3, part 1 built (plan 19, Dec 13):** the activity journal and episodes (dashboard, Lazy, Lucy Claude hooks and MCP, collector change references, Control settings), the event bus (`bus.sock` served by the collector; subscribers fall back to polling the outbox), and the LLM gateway with profiles, the `claude` adapter and `llm_calls` usage; Control's Services & Tasks has Journal and Event bus rows. Verified end to end on a scratch layout (`08` §6, "Stage 3, part 1"). The rest of stage 3 is plan 20: the task runner, Decisions, F12 pause, the tool catalog, the ollama and openai-compatible adapters, the **AI view** (AI Wiring, moved from plan 19) and **removing the root shims** (moved from plan 19, after a read-only check of live pane commands).
+
 Purpose: check that the work in progress is heading to the right end state. Source of truth: design `08_Working_State_Design.md` (stages 0–6), architecture `10_Architecture.md`, plans 13 and 14.
 
 **Legend (colours in the HTML view; shapes in both):**
@@ -44,13 +46,13 @@ flowchart TB
 
   subgraph STORE["state.sqlite3 + knowledge/"]
     ST[("State: latest, history, changes, metrics")]:::now
-    ACT[("Activity: journal, episodes")]:::plan
+    ACT[("Activity: journal, episodes")]:::now
     EXP[("Experience: memories, recipes, vectors, FTS")]:::plan
     STD[("Standing: prompts, context docs, summary")]:::now
   end
 
   subgraph AI["LLM layer"]
-    GW{{"lucy_llm gateway: profiles"}}:::plan
+    GW{{"lucy_llm gateway: profiles"}}:::now
     PROV{{"claude, codex, gemini, ollama, openai-compatible"}}:::plan
   end
 
@@ -157,9 +159,9 @@ flowchart LR
 |---|---|---|---|
 | Machine state | Latest readings, one collector | + history, changes, per-minute metrics | + any OS, remote hosts |
 | Orientation for AI | Machine.md excerpts (910 KB) | Summary core ~1.5K tokens + sections; `brief()` | Self-tuned summary; context packages per role |
-| What happened | Control edits only | Control + Claude Code reads | One journal: dashboard, Lazy, Lucy, tasks |
+| What happened | Control edits only | Control + Claude Code reads; plan 19: one journal (dashboard, Lazy, Lucy, collector) | One journal: dashboard, Lazy, Lucy, tasks |
 | Experience | Runbook, Lazy guidance | Unchanged | Memories, recipes, retrieval, shortcuts |
-| Models | Claude only, called ad hoc | Unchanged | Gateway with profiles; any provider |
+| Models | Claude only, called ad hoc | Plan 19: every stateless call through the gateway (profiles, `claude` adapter, `llm_calls`) | Gateway with profiles; any provider |
 | Control | Settings, Services, Context & Prompts | + leaf in-pane, Lucy · Control, Meta Prompter | + AI wiring, Data & knowledge, tasks, meta-prompt schedules |
 
 ---
@@ -211,15 +213,15 @@ flowchart TB
   T0 -- "a request" --> T1{"Tier 1: learned shortcut?"}:::plan
   T1 -- "established memory or recipe" --> DRAFTC["Draft the known command"]:::plan
   T1 -- "no match" --> PKG["Context package: summary core, memories, recipes, journal slice"]:::now
-  PKG --> T2{{"Tier 2: model via gateway"}}:::plan
+  PKG --> T2{{"Tier 2: model via gateway"}}:::now
   T2 --> PLAN["PLAN, CHECK, FINDING"]:::built
   PLAN --> CHK["CHECK allowlist only"]:::guard
   PLAN --> ANS["NOTE, COMMAND or ASK"]:::built
   DRAFTC --> APPROVE{"You approve with Enter"}:::user
   ANS --> APPROVE
   APPROVE --> EXEC(["Command runs"]):::built
-  EXEC --> J[("Journal entry")]:::plan
-  J --> EP["Episode ends"]:::plan
+  EXEC --> J[("Journal entry")]:::now
+  J --> EP["Episode ends"]:::now
   EP --> MEM["Memory proposed, effect checked against changes"]:::plan
   MEM --> STR{"Repeated and confirmed?"}:::plan
   STR -- "yes" --> SC["Becomes a tier 1 shortcut"]:::plan
@@ -268,13 +270,13 @@ flowchart TB
     RT(["Task"]):::plan
     RN(["Native assistant"]):::now
   end
-  R --> GW{{"Gateway: profile picks provider, model, tools, budget"}}:::plan
+  R --> GW{{"Gateway: profile picks provider, model, tools, budget"}}:::now
   GW --> C{{"claude"}}:::built
   GW --> X{{"codex"}}:::plan
   GW --> G{{"gemini"}}:::plan
   GW --> O{{"ollama, local"}}:::plan
   GW --> A{{"openai-compatible"}}:::plan
-  GW --> LOG[("llm_calls: usage per provider")]:::plan
+  GW --> LOG[("llm_calls: usage per provider")]:::now
 ```
 
 ---
@@ -312,8 +314,9 @@ flowchart TB
   S1 --> P14(["Plan 14: Control, leaf, Meta Prompter"]):::now
   S1 --> S2(["2 Summary and history"]):::now
   P14 --> S2
-  S2 --> S3(["3 Journal, gateway, bus"]):::plan
-  S3 --> S4(["4 Knowledge library"]):::plan
+  S2 --> S3(["3.1 Journal, gateway, bus (plan 19)"]):::now
+  S3 --> S3B(["3.2 Tasks, Decisions, F12, providers, AI view (plan 20)"]):::plan
+  S3B --> S4(["4 Knowledge library"]):::plan
   S4 --> S5(["5 Learning loops"]):::plan
   S5 --> S6(["6 Any computer, remotes"]):::plan
 ```

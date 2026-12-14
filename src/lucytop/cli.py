@@ -1321,19 +1321,24 @@ def monitor(screen, args):
 
 
 def main(argv=None):
-    """Read-only history flags (--changes, --history, --metrics). Returns the exit code."""
-    import lucytop.plane.readers as lucy_plane
+    """Read-only history flags (--changes, --history, --metrics, --journal). Returns the exit code."""
+    import lucytop.plane.readers as lucy_plane, lucytop.plane.journal as lucy_journal
     parser = argparse.ArgumentParser(description=__doc__)
     lucy_plane.add_flags(parser)
-    return lucy_plane.run_cli(parser.parse_args(argv))
+    lucy_journal.add_flags(parser)
+    args = parser.parse_args(argv)
+    return lucy_journal.run_cli(args) if lucy_journal.wanted(args) else lucy_plane.run_cli(args)
 
 
 def cli_main():
     """The command line (the root lucytop.py launcher calls this after lucy_python.ensure)."""
     parser = argparse.ArgumentParser(description=__doc__)
     import lucytop.plane.readers as lucy_plane, lucytop.plane.summary as lucy_summary, lucytop.core.install as lucy_install
+    import lucytop.plane.journal as lucy_journal, lucytop.plane.bus as lucy_bus
     lucy_config.use_tmux()
     lucy_plane.add_flags(parser)
+    lucy_journal.add_flags(parser)
+    lucy_bus.add_flags(parser)
     lucy_summary.add_flags(parser)
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
@@ -1363,8 +1368,13 @@ def cli_main():
     parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
     parser.add_argument("--claude-access",choices=("on","off","status"),help="Give plain Claude Code read-only access to LucyTop's state (MCP server plus a SessionStart hook)")
     parser.add_argument("--scope",choices=("all","service","interactive"),default="all",help="Job scope for --collector run|once")
+    parser.add_argument("--journal-hook",metavar="KEY",help=argparse.SUPPRESS)
     lucy_install.add_flags(parser)
     args = parser.parse_args()
+    if args.journal_hook is not None:   # Lucy Claude's per-launch hook: prints nothing, exit 0, bounded (lucy_panes.journal_hook)
+        code = lucy_panes.journal_hook(args.journal_hook, started=os.environ.get("LUCYTOP_HOOK_STARTED"), hard=True)
+        sys.stdout.flush()
+        os._exit(code)
     if lucy_install.wanted(args):
         raise SystemExit(lucy_install.run_cli(args))
     if args.purge or args.check or args.yes:
@@ -1372,6 +1382,10 @@ def cli_main():
     if args.claude_access:
         import lucytop.plane.access as lucy_access
         raise SystemExit(lucy_access.run_cli(args.claude_access))
+    if lucy_journal.wanted(args):
+        raise SystemExit(lucy_journal.run_cli(args))
+    if lucy_bus.wanted(args):
+        raise SystemExit(lucy_bus.run_cli(args))
     if lucy_plane.wanted(args):
         raise SystemExit(lucy_plane.run_cli(args))
     if args.summary:

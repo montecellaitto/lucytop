@@ -60,10 +60,10 @@ Plan 19 adds `llm.profiles` to `config/lucytop.yaml`. A profile names a role, a 
 ```yaml
 llm:
   profiles:
-    lazy_answer:   {role: stateless, provider: claude, model: null,  fallbacks: [], needs: [], timeout: 120, max_in_bytes: 262144,  max_out_bytes: 65536}
-    lazy_classify: {role: stateless, provider: claude, model: haiku, fallbacks: [], needs: [], timeout: 20,  max_in_bytes: 16384,   max_out_bytes: 1024}
+    lazy_answer:   {role: stateless, provider: claude, model: null,  fallbacks: [], needs: [], timeout: 120, max_in_bytes: 589824,  max_out_bytes: 65536}
+    lazy_classify: {role: stateless, provider: claude, model: haiku, fallbacks: [], needs: [], timeout: 20,  max_in_bytes: 262144,  max_out_bytes: 1024}
     log_summary:   {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 120, max_in_bytes: 65536,   max_out_bytes: 65536}
-    optimize:      {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 180, max_in_bytes: 1048576, max_out_bytes: 262144}
+    optimize:      {role: task,      provider: claude, model: null,  fallbacks: [], needs: [], timeout: 180, max_in_bytes: 4194304, max_out_bytes: 262144}
 ```
 
 Examples of what you will be able to set (plan 20 adapters; the exact names follow that plan):

@@ -132,13 +132,13 @@ class ContextTests(unittest.TestCase):
 
 class ModelFlagTests(unittest.TestCase):
     def test_tools_stay_disabled_with_a_model(self):
-        import lucytop.lazy.terminal as lazy_terminal
-        args = lazy_terminal.claude_args("claude", "P", "haiku")
+        from lucytop.llm.adapters.claude import ClaudeCLI
+        args = ClaudeCLI().argv("P", "haiku", cli="claude")
         for flag in ("--tools", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"):
             self.assertIn(flag, args)
         self.assertEqual(args[args.index("--tools") + 1], "")
         self.assertEqual(args[-2:], ["--model", "haiku"])
-        self.assertNotIn("--model", lazy_terminal.claude_args("claude", "P"))
+        self.assertNotIn("--model", ClaudeCLI().argv("P", None, cli="claude"))
 
 
 if __name__ == "__main__":

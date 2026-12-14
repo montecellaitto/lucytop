@@ -127,9 +127,9 @@ def _record(db, kind, body, text, topic, payload, keys=None):
 
 
 def journal(db, text, kind="setting", at=None):
-    """One masked control journal row (source "control"); the caller holds the transaction."""
-    db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
-               (time.time() if at is None else at, lucy_store.local_host(), "control", kind, lucy_store.mask(text)))
+    """One masked control journal row (source "control", never switched off); the caller holds the transaction."""
+    import lucytop.plane.journal as lucy_journal
+    lucy_journal.record_now(db, "control", kind, text, at=at)
 
 
 def _effective(key):
@@ -146,6 +146,68 @@ def set_value(key, value):
     with lucy_store.connect() as db:
         _record(db, "settings", json.dumps(lucy_store.mask(current)), f"{key} = {value}", "settings.changed", {"key": key, "value": value}, [key])
     return {"key": key, "value": value, "effective": _effective(key)}
+
+
+def move_key(old, new):
+    """Move a personal override from a key that moved (lucy_config.MOVED_KEYS) to its new key, as one settings version
+    (journaled; undo puts it back). A value already at new wins; a value new's schema refuses is dropped. False when
+    there is nothing to move."""
+    current = _current()
+    value = _leaf(current, old)
+    if value is _MISSING:
+        return False
+    snapshot = copy.deepcopy(current)
+    relpath, dotted = _split(old)
+    _drop_leaf(current[relpath], dotted)
+    if not current[relpath]:
+        del current[relpath]
+    note = f"{old} moved to {new}"
+    if _leaf(current, new) is not _MISSING:
+        note = f"{old} dropped ({new} is already set)"
+    else:
+        try:
+            value = validate(new, value)
+            _set_leaf(current.setdefault(_split(new)[0], {}), _split(new)[1], value)
+        except ValueError as exc:
+            note = f"{old} dropped ({exc})"
+    _store(current)
+    with lucy_store.connect() as db:
+        _snapshot(db, snapshot, [old])
+        _record(db, "settings", json.dumps(lucy_store.mask(current)), note, "settings.changed", {"key": new, "moved_from": old}, [old, new])
+    return True
+
+
+def _snapshot(db, before, keys):
+    """Before a move: when the active settings version does not hold the override being moved (it was written by hand),
+    record the settings as they were, so undo of the move brings the override back."""
+    row = db.execute("SELECT body FROM versions WHERE kind='settings' AND active=1 ORDER BY rowid DESC LIMIT 1").fetchone()
+    try:
+        active = json.loads(row["body"]) if row else {}
+    except (TypeError, ValueError):
+        active = {}
+    stored = json.loads(json.dumps(lucy_store.mask(before)))
+    if any(_leaf(active, k) != _leaf(stored, k) for k in keys):
+        _record(db, "settings", json.dumps(lucy_store.mask(before)), "settings before moving " + ", ".join(keys),
+                "settings.changed", {"key": "snapshot", "keys": keys}, keys)
+
+
+def _carry_moved(name, current, mine):
+    """A whole-file save of name keeps every not yet migrated override of a moved key (lucy_config.MOVED_KEYS): the
+    file shows the new key at its default, so the old value is carried there unless the save set the new key itself.
+    Returns the old keys carried (or dropped as invalid)."""
+    out = []
+    for old, new in lucy_config.MOVED_KEYS.items():
+        value = _leaf(current, old)
+        if _split(old)[0] != name or value is _MISSING:
+            continue
+        out.append(old)
+        tree = {name: mine}
+        if _leaf(tree, new) is _MISSING and _split(new)[0] == name:
+            try:
+                _set_leaf(mine, _split(new)[1], validate(new, value))
+            except ValueError:
+                pass
+    return out
 
 
 def reset(key):
@@ -290,6 +352,7 @@ def set_file(name, text):
     mine = check_file(name, text)
     stop = lucy_config.whole(name)
     current = _current()
+    snapshot, moved = copy.deepcopy(current), _carry_moved(name, current, mine)
     before = current.get(name) or {}
     old = dict(lucy_config.leaves(before, stop=stop)) if before else {}
     now = dict(lucy_config.leaves(mine, stop=stop)) if mine else {}
@@ -302,6 +365,8 @@ def set_file(name, text):
         current.pop(name, None)
     _store(current)
     with lucy_store.connect() as db:
+        if moved:
+            _snapshot(db, snapshot, moved)
         _record(db, "settings", json.dumps(lucy_store.mask(current)), f"{name} edited: {', '.join(changed)[:300]}",
                 "settings.changed", {"key": f"file:{name}", "changed": changed[:50]}, [f"{name}:{k}" for k in changed])
         count = db.execute("SELECT COUNT(*) FROM versions WHERE kind='settings'").fetchone()[0]

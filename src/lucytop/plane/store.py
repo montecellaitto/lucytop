@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import sqlite3
+import stat
 import time
 from contextlib import closing, contextmanager
 from functools import lru_cache
@@ -116,12 +117,25 @@ def _open(file):
         raise
 
 
-def open_db(file=None):
-    """A store connection the caller closes. Each helper commits its own work, so it holds no transaction between calls."""
+def private_dir(root):
+    """True when the folder is ours alone: a real directory (not a symlink), owned by this uid, no group/other bits."""
+    try:
+        st = os.lstat(root)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
+
+
+def open_db(file=None, create=True):
+    """A store connection the caller closes. Each helper commits its own work, so it holds no transaction between calls.
+    create=False never makes the data folder (the journal writer, for a folder that has since gone): FileNotFoundError."""
     file = file or path()
     root = file.parent
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077 or file.is_symlink():
+    if create:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    elif not root.is_dir():
+        raise FileNotFoundError(str(root))
+    if not private_dir(root) or file.is_symlink():
         raise PermissionError("Expected private LucyTop data directory")
     private(file)
     try:
@@ -389,7 +403,7 @@ def joined(parts):
 MB = 1024*1024
 NEWEST = "SELECT MAX(rowid) FROM history GROUP BY host, job"   # each job's diff baseline: never thinned or evicted
 TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest first. Never latest, heartbeat, demand,
-            # cursors, an active version or a job's newest history row.
+            # cursors, an active version, an open episode or a job's newest history row.
     "history": ("history", f"rowid NOT IN ({NEWEST})", "at, rowid"),
     "metrics.minute": ("metrics", "minute>=?", "minute, rowid"),   # by the fold cuts (_cuts): minute, then hourly rows
     "metrics.hourly": ("metrics", "minute<? AND minute>=?", "minute, rowid"),
@@ -397,6 +411,9 @@ TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest f
     "events": ("events", "1", "id"),
     "changes": ("changes", "1", "at, rowid"),
     "versions": ("versions", "COALESCE(active,0)=0", "rowid"),
+    "journal": ("journal", "1", "id"),
+    "episodes": ("episodes", "ended IS NOT NULL", "ended, rowid"),
+    "llm_calls": ("llm_calls", "1", "id"),
 }
 
 
@@ -526,9 +543,10 @@ def _cuts(now):
 
 def _retain(p, now):
     """Time-based retention: thin and drop history, fold and drop metrics, drop old changes, events, expired demand and
-    heartbeat rows, and versions past versions_keep per kind (never the active one)."""
+    heartbeat rows, versions past versions_keep per kind (never the active one), journal entries and ended episodes
+    older than journal.days, and llm_calls older than llm.usage_days (skipped while that key is missing)."""
     full, hour, day, m_minute, m_hourly, m_day = _cuts(now)
-    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired"), 0)
+    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired", "journal", "episodes", "llm_calls"), 0)
     gone["history"] += _thin(p, hour, full, 3600)
     gone["history"] += _thin(p, day, hour, 86400)
     gone["history"] += p.delete("history", f"at<? AND rowid NOT IN ({NEWEST})", (day,), "at, rowid")[0]
@@ -542,6 +560,15 @@ def _retain(p, now):
     gone["expired"] += p.delete("demand", "until<?", (expired,))[0]+p.delete("heartbeat", "at<?", (expired,))[0]
     keep = "SELECT rowid FROM versions v WHERE v.kind=versions.kind ORDER BY rowid DESC LIMIT ?"
     gone["versions"] += p.delete("versions", f"COALESCE(active,0)=0 AND rowid NOT IN ({keep})", (int(_num("history.versions_keep")),))[0]
+    cut = now-_num("journal.days")*86400
+    gone["journal"] += p.delete("journal", "at<?", (cut,), "id")[0]
+    gone["episodes"] += p.delete("episodes", "ended IS NOT NULL AND ended<?", (cut,), "ended, rowid")[0]
+    try:
+        usage = _num("llm.usage_days")
+    except KeyError:
+        usage = None
+    if usage is not None:
+        gone["llm_calls"] += p.delete("llm_calls", "at<?", (now-usage*86400,), "id")[0]
     return gone
 
 

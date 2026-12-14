@@ -107,8 +107,8 @@ When the commander orders a change to LucyTop itself (working directory is the r
                        config/lucy_runbook.md  your operating book
   tests/               run with pytest tests/ (or run_tests); keep the suite green
   Behaviour that should be adjustable belongs in config/, not in code.
-Security items stay in Python code and must never move to YAML: CHECKS in lazy/terminal.py, the claude_args
-sandbox flags, the SENSITIVE redaction pattern, absolute system binary paths, this pane's allowedTools list
+Security items stay in Python code and must never move to YAML: CHECKS in lazy/terminal.py, the provider argv
+sandbox flags (ClaudeCLI.argv in llm/adapters/claude.py), the SENSITIVE redaction pattern, absolute system binary paths, this pane's allowedTools list
 and the MCP server command. The MCP server must never become a remote shell: no tool may run arbitrary
 commands, and the only tool that types text hands Lazy a request the commander still has to approve.
 Keep the existing dense code style.

@@ -349,10 +349,17 @@ def still_same(pid,comm):
 
 def signal_process(pid,comm,sig):
     """Every kill, quit or restart of a process goes through here: re-check live first, act only on the same program."""
-    import signal
+    import signal,lucytop.plane.journal as lucy_journal
+    label=f"{sig} {comm} ({pid})"
     if not still_same(pid,comm):
+        lucy_journal.action("Inspector",f"{label} → {CHANGED}",{"pid":pid,"comm":comm},ok=False)
         return CHANGED
-    os.kill(int(pid),getattr(signal,sig))
+    try:
+        os.kill(int(pid),getattr(signal,sig))
+    except Exception as exc:
+        lucy_journal.action("Inspector",f"{label} → {str(exc).splitlines()[0] if str(exc) else type(exc).__name__}",{"pid":pid,"comm":comm},ok=False)
+        raise
+    lucy_journal.action("Inspector",f"{label} → Sent {sig} to {pid}",{"pid":pid,"comm":comm})
     return f"Sent {sig} to {pid}"
 
 

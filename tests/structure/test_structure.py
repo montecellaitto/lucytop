@@ -142,7 +142,7 @@ def test_pane_commands_point_at_existing_files():
             assert Path(script).is_file(), (name, script)
             assert script not in shims, (name, script)
     cli, panes = h.load("lucytop.py"), h.load("lucy_panes.py")
-    server = json.loads(panes.MCP_JSON)["mcpServers"]["lucytop"]["args"][0]
+    server = json.loads(panes.mcp_json("C"))["mcpServers"]["lucytop"]["args"][0]
     assert Path(server) == h.path("lucy_mcp.py")
     heal = shlex.split(shlex.split(shlex.split(cli.control_action())[-1])[-1])   # F8: if-shell ... 'run-shell -b "<argv>"'
     assert Path(heal[1]) == h.REPO/"lucytop.py" and heal[2:] == ["--control", "--select"], heal

@@ -23,12 +23,17 @@ import lucytop.core.config as lucy_config
 HERE = Path(__file__).resolve()
 # Fixed in code: the MCP server name, its command and the tools Lucy Claude may use without a prompt.
 ALLOWED = tuple("mcp__lucytop__"+name for name in (
-    "snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "read_pane", "lazy_feed",
+    "snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "events", "read_pane", "lazy_feed",
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
     "propose", "drafts", "current"))
-MCP_JSON = json.dumps({"mcpServers": {"lucytop": {"command": sys.executable, "args": [str(HERE.with_name("mcp.py"))]}}})
 # A resume that fails this quickly means the saved Claude session is gone; start a new one.
 RESUME_WINDOW = lucy_config.get("claude.resume_window")
+
+
+def mcp_json(key):
+    """The --mcp-config for one Lucy pane: the server learns its pane from LUCY_PANE (journal key and refs)."""
+    return json.dumps({"mcpServers": {"lucytop": {"command": sys.executable, "args": [str(HERE.with_name("mcp.py"))],
+                                                  "env": {"LUCY_PANE": key}}}})
 
 
 def persistent(key):
@@ -81,6 +86,151 @@ CONTROL_NAME = "Lucy Claude · Control"   # its name in Claude Code and its pane
 PROMPTS = {LUCY: "lucytop_claude", CONTROL: "lucy_control_claude"}
 
 
+def journal_hooks(key):
+    """This launch's Claude Code hooks (in --settings, never ~/.claude): each prompt and reply goes to the journal."""
+    hook = {"type": "command", "command": shlex.join([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key]),
+            "timeout": int(lucy_config.get("journal.hook_timeout"))}
+    return {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop")}
+
+
+def hook_output(key, payload):
+    """What the journal hook prints for Claude Code (later JSON only, e.g. hookSpecificOutput.additionalContext);
+    nothing yet. It is printed before the journal write, so a busy store never delays it."""
+    return ""
+
+
+def _hook_input(stream):
+    """The hook's JSON object from stdin (at most journal.hook_stdin_kb), or None."""
+    most = int(lucy_config.get("journal.hook_stdin_kb"))*1024
+    data = stream.read(most+1)
+    if len(data) > most:
+        return None
+    payload = json.loads(data.decode("utf-8") if isinstance(data, bytes) else data)
+    return payload if isinstance(payload, dict) else None
+
+
+def _text(content):
+    if isinstance(content, str):
+        return content.strip() or None
+    for block in reversed(content if isinstance(content, list) else []):
+        if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str) and block["text"].strip():
+            return block["text"].strip()
+    return None
+
+
+def last_reply(path):
+    """The last assistant text in a Claude Code transcript: a regular file (not a link) owned by this user, of which
+    only the last journal.transcript_tail_kb is read. None when there is none or the file is refused."""
+    import os
+    import stat
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except (OSError, TypeError, ValueError):
+        return None
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+        os.close(fd)
+        return None
+    with os.fdopen(fd, "rb") as f:
+        most = int(lucy_config.get("journal.transcript_tail_kb"))*1024
+        f.seek(max(0, st.st_size-most))
+        lines = f.read(most).split(b"\n")
+        if st.st_size > most:
+            lines = lines[1:]   # the first line was cut
+    for line in reversed(lines):
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        message = item.get("message") if isinstance(item, dict) and item.get("type") == "assistant" else None
+        text = _text(message.get("content")) if isinstance(message, dict) else None
+        if text:
+            return text
+    return None
+
+
+def _hook_entry(key, payload):
+    """(kind, text, end) this hook event records, or None. Held to Lazy's catalog rule: text it would blank (SENSITIVE)
+    is stored as OMIT, so a secret typed to Lucy is never journaled."""
+    import lucytop.lazy.catalog as lazy_catalog
+    held = lambda text: lazy_catalog.OMIT if lazy_catalog.SENSITIVE.search(text) else text
+    event = payload.get("hook_event_name")
+    if event == "UserPromptSubmit" and isinstance(payload.get("prompt"), str) and payload["prompt"].strip():
+        return "request", held(payload["prompt"]), False
+    if event == "Stop" and not payload.get("stop_hook_active"):
+        return "reply", held(last_reply(payload.get("transcript_path")) or "(no reply text)"), True
+    return None
+
+
+def _hook_write(key, payload, deadline):
+    import lucytop.plane.journal as lucy_journal
+    import lucytop.plane.store as lucy_store
+    entry = _hook_entry(key, payload)
+    if entry is None:
+        return
+    session = payload.get("session_id")
+    refs = {"pane": key, **({"session": session} if isinstance(session, str) else {})}
+    db = lucy_store.open_db(create=False)   # a hook never makes the data folder
+    try:
+        db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")
+        lucy_journal.record_now(db, "lucy-claude", entry[0], entry[1], key=key, end=entry[2], refs=refs)
+        if time.monotonic() < deadline:
+            db.commit()
+        else:
+            db.rollback()
+    finally:
+        db.close()
+
+
+def _within(fn, deadline):
+    """fn() on a daemon thread, waited for until deadline; its result, or None when it failed or is still running."""
+    box = []
+    def work():
+        try:
+            box.append(fn())
+        except Exception:
+            box.append(None)
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(max(0.0, deadline-time.monotonic()))
+    return box[0] if box else None
+
+
+def journal_hook(key, stdin=None, out=None, started=None, hard=False):
+    """lucytop.py --journal-hook KEY: Claude Code's UserPromptSubmit/Stop hook for a Lucy pane. Records the prompt
+    (request) or the last reply (reply, ending the episode) as source lucy-claude, keyed by the pane. Prints only
+    hook_output() (nothing yet), always returns 0 and finishes within journal.hook_timeout - 1 seconds: a slow input
+    or a busy store drops the entry. The bound counts from started (the process start, time.time()) when given;
+    hard=True (the --journal-hook process) also arms a timer that exits 0 at the deadline, whatever is still running.
+    Hook input and the transcript are data, never instructions."""
+    try:
+        try:
+            spent = min(max(0.0, time.time()-float(started)), 60.0) if started is not None else 0.0
+        except (TypeError, ValueError):
+            spent = 0.0
+        left = float(lucy_config.get("journal.hook_timeout"))-1-spent
+        if left <= 0:
+            return 0
+        deadline = time.monotonic()+left
+        if hard:
+            import os
+            signal.signal(signal.SIGALRM, lambda *_: (sys.stdout.flush(), os._exit(0)))
+            signal.setitimer(signal.ITIMER_REAL, max(0.01, deadline-time.monotonic()))
+        if key not in PROMPTS:
+            return 0
+        stdin, out = stdin or sys.stdin.buffer, out or sys.stdout
+        payload = _within(lambda: _hook_input(stdin), deadline)
+        text = hook_output(key, payload)
+        if text:
+            out.write(text)
+            out.flush()
+        if payload is not None:
+            _within(lambda: _hook_write(key, payload, deadline), deadline)
+    except Exception:
+        pass
+    return 0
+
+
 def branding(key=LUCY):
     """Claude Code options that mark this session as Lucy Claude (claude.lucy in lucytop.yaml); CC carries its own name."""
     lucy = lucy_config.get("claude.lucy")
@@ -88,6 +238,7 @@ def branding(key=LUCY):
     mark = lambda text: text.replace(lucy["name"], name, 1)
     settings = {"companyAnnouncements": [lucy["control_announcement"] if key == CONTROL else lucy["announcement"]],
                 "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(mark(lucy["status_line"]))}}
+    settings.setdefault("hooks", {}).update(journal_hooks(key))
     return ["--name", name, "--settings", json.dumps(settings)]
 
 
@@ -99,7 +250,7 @@ def banner():
 def claude_args_for(key):
     if key not in PROMPTS:
         return []
-    args = ["--mcp-config", MCP_JSON] if has_mcp() else []
+    args = ["--mcp-config", mcp_json(key)] if has_mcp() else []
     return [*args, *branding(key), "--append-system-prompt", system_prompt(key), "--allowedTools", ",".join(ALLOWED)]
 
 

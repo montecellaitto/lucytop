@@ -119,7 +119,7 @@ class UsabilitySettingsTest(unittest.TestCase):
 
     def test_lazy_and_layout_settings_live_in_yaml(self):
         self.assertEqual(lucy_config.get("lazy.timeouts.total"), 120)
-        self.assertEqual(lucy_config.get("lazy.models.classify"), "haiku")
+        self.assertEqual(lucy_config.get("llm.profiles.lazy_classify.model"), "haiku")
         self.assertEqual(lucy_config.get("lazy.context.keep_hours"), 4)
         self.assertEqual(lucy_config.get("ui.layout.rail_min"), 22)
         self.assertIn("detach", lucy_config.get("ui.status_drop_narrow"))
@@ -145,3 +145,48 @@ class OverrideConfigTests(unittest.TestCase):
         folder.mkdir(parents=True)
         (folder/"settings.yaml").write_text('{"lucytop.yaml": {paths: {data_dir: "/tmp/x"}}}')
         self.assertEqual(lucy_config.data_dir(), folder)
+
+
+class MidPathWildcardTests(unittest.TestCase):
+    TABLE = {"lucytop.yaml:llm.profiles.*.model": {"type": "str", "desc": "m", "apply": "live"},
+             "lucytop.yaml:intervals.jobs.*": {"type": "int", "desc": "j", "apply": "live"},
+             "lucytop.yaml:a.*.b.*": {"type": "int", "desc": "two", "apply": "live"}}
+    BASE = {"llm": {"profiles": {"p1": {"model": None, "role": "task"}}}, "intervals": {"jobs": {"cpu": 2}},
+            "a": {"x": {"b": {"y": 1}}}}
+
+    def spec(self, key):
+        with mock.patch.object(lucy_config, "schema", return_value=self.TABLE), \
+                mock.patch.object(lucy_config, "base", return_value=self.BASE):
+            return lucy_config.spec(key)
+
+    def test_star_matches_one_segment_anywhere(self):
+        self.assertEqual(self.spec("lucytop.yaml:llm.profiles.p1.model")["desc"], "m")
+        self.assertEqual(self.spec("lucytop.yaml:intervals.jobs.cpu")["desc"], "j")
+        self.assertEqual(self.spec("lucytop.yaml:a.x.b.y")["desc"], "two")
+        for key in ("lucytop.yaml:llm.profiles.p1.x.model", "lucytop.yaml:llm.profiles..model", "lucytop.yaml:llm.profiles.model",
+                    "lucytop.yaml:llm.profiles.p1.provider"):
+            self.assertIsNone(self.spec(key), key)
+
+    def test_profile_must_exist_in_shipped_file(self):
+        self.assertIsNone(self.spec("lucytop.yaml:llm.profiles.typo.model"))
+        self.assertIsNone(self.spec("lucytop.yaml:a.z.b.y"))
+
+    def test_denied_mid_path_beats_schema(self):
+        table = dict(self.TABLE, **{"lucytop.yaml:llm.profiles.*.role": {"type": "str", "desc": "r", "apply": "live"}})
+        with mock.patch.object(lucy_config, "schema", return_value=table), \
+                mock.patch.object(lucy_config, "base", return_value=self.BASE):
+            self.assertIsNone(lucy_config.spec("lucytop.yaml:llm.profiles.p1.role"))
+        for field in ("role", "needs", "timeout"):
+            self.assertIsNone(lucy_config.spec(f"lucytop.yaml:llm.profiles.lazy_answer.{field}"))
+        for field in ("provider", "model", "fallbacks", "max_in_bytes", "max_out_bytes"):
+            self.assertIsNotNone(lucy_config.spec(f"lucytop.yaml:llm.profiles.lazy_answer.{field}"), field)
+
+    def test_moved_override_ignored_quietly(self):
+        folder = lucy_config.data_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder/"settings.yaml").write_text('{"lucytop.yaml": {lazy: {models: {answer: sonnet}}, collector: {nope: 1}}}')
+        lucy_config.reset()
+        with mock.patch.object(lucy_config, "warn") as warn:
+            self.assertIsNone(lucy_config.get("llm.profiles.lazy_answer.model"))
+        self.assertEqual([c.args[0] for c in warn.call_args_list], ["ignoring override lucytop.yaml:collector.nope: not an editable setting"])
+        lucy_config.reset()

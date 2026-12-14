@@ -44,7 +44,8 @@ class PromptTests(unittest.TestCase):
         cfg = copy.deepcopy(lucy_config.config())
         cfg["limits"]["rounds"] = 1
         with tempfile.TemporaryDirectory() as temp, patch("lucytop.lazy.terminal.context", return_value={}), \
-                patch.object(lucy_config, "config", return_value=cfg):
+                patch.object(lucy_config, "config", return_value=cfg), \
+                patch.object(lucy_config, "claude_cli", return_value=str(Path(temp)/"fake")):
             folder = Path(temp)
             cli = folder/"fake"
             cli.write_text("""#!/usr/bin/env python3
@@ -60,7 +61,7 @@ else:
             cli.chmod(0o700)
             s = lazy.Session(folder)
             self.addCleanup(s.close)
-            s.ask("what version is this Mac running?", str(cli), force=True)
+            s.ask("what version is this Mac running?", force=True)
             with self.assertRaisesRegex(ValueError, "Diagnostic limit reached"):
                 for _ in range(250):
                     s.review()

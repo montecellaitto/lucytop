@@ -667,6 +667,22 @@ def step_verify(ctx, rec):
     return True
 
 
+def step_settings(ctx, rec):
+    """Personal overrides of keys that moved (lazy.models.* -> llm.profiles.*.model) are moved once, as versions."""
+    if ctx.check or not lucy_config.overrides_path().exists():
+        return True
+    import sqlite3
+    try:
+        import lucytop.llm.gateway as lucy_llm
+        moved = lucy_llm.migrate()
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        ctx.line(FAILED, f"settings: moving old overrides failed: {exc}")
+        return False
+    if moved:
+        ctx.line(CHANGED, "settings: moved " + ", ".join(moved) + " to llm.profiles (undo in F8 Settings)")
+    return True
+
+
 def step_record(ctx, rec, before):
     rec.update(version=checkout_version(ctx.run), checkout=str(REPO), data_dir=str(lucy_config.data_dir()),
                platform=ctx.platform, python=venv_or_current())
@@ -690,7 +706,7 @@ def install(ctx):
     if not step_preflight(ctx, rec) or not step_tools(ctx, rec):
         return 2
     lucy_config.use_tmux()
-    for step in (step_data, step_venv, step_commands, step_swift, step_service, step_linger, step_access, step_providers):
+    for step in (step_data, step_settings, step_venv, step_commands, step_swift, step_service, step_linger, step_access, step_providers):
         step(ctx, rec)
     if not ctx.failed:
         step_verify(ctx, rec)
@@ -710,6 +726,7 @@ def upgrade(ctx):
     rec = json.loads(json.dumps(before))
     ctx.out(f"Upgrading LucyTop {before.get('version', '?')} -> {checkout_version(ctx.run)}")
     lucy_config.use_tmux()
+    step_settings(ctx, rec)
     step_venv(ctx, rec)
     step_commands(ctx, rec, upgrade=True)
     step_swift(ctx, rec)

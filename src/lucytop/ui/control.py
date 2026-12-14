@@ -20,6 +20,8 @@ from datetime import datetime
 from pathlib import Path
 
 import lucytop.plane.access as lucy_access
+import lucytop.plane.bus as lucy_bus
+import lucytop.plane.journal as lucy_journal
 import lucytop.core.config as lucy_config
 import lucytop.core.install as lucy_install
 import lucytop.lucy.drafts as lucy_drafts
@@ -34,7 +36,7 @@ import lucytop.plane.summary as lucy_summary
 TITLES={"settings":"Settings     F8","services":"Services & Tasks","prompts":"Context & Prompts","meta":"Meta Prompter"}
 HINTS={"settings":"↑↓ move · Enter view file · e edit file · = quick edit · r reset · u undo · / filter · Esc clear · F files · q back",
        "files":"↑↓ file · Enter view · e edit the whole file · F keys · q back",
-       "services":"↑↓ row · o on/off (Collector, Claude Code access) · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
+       "services":"↑↓ row · o on/off (Collector, Claude Code access, Journal) · Enter view Journal / Event bus · b rebuild summary · p prune store · v compact store · u upgrade · f refresh now · q back",
        "prompts":"↑↓ prompt or spec · Enter/1 effective 2 base 3 yours 4 diff · e edit · r reset · v versions · q back",
        "versions":"↑↓ version · Enter view · r restore · q back",
        "meta":"↑↓ item · n ask Lucy · Enter view in leaf · a apply · x reject · e edit draft · q back"}
@@ -53,7 +55,8 @@ QUESTION=re.compile(r"Do you want to|❯\s*\d+\.")
 QUESTION_LINES=15   # last non-blank lines of the Lucy Claude · Control pane checked for one
 RECENT=10   # applied or rejected drafts listed under Recent
 UNSEEN=object()   # no event id read yet
-MANAGED=("collector","summary","store","access","install")   # the Services & Tasks rows ↑↓ selects (o acts on collector and access, u on install)
+MANAGED=("collector","summary","store","access","journal","bus","install")   # the Services & Tasks rows ↑↓ selects (o acts on collector, access and journal, u on install, Enter views journal and bus)
+BUS_VIEW=200   # events the Event bus row's Enter shows in leaf
 EDITORS=("nano","vim","code","subl","emacs")   # what leaf --editor accepts
 KEPT="unsaved copy kept in"                   # in run_leaf's message whenever the working copy must stay
 
@@ -267,6 +270,43 @@ def install_line(extra,width):
     else:
         text=f"installed {got['version']} · checkout {got['checkout']}"+(" · u upgrades" if got.get("behind") else " · current")
     return lucy_layout.fit(f"Install    {text}",width)
+
+
+def journal_line(extra,width,now=None):
+    """The Journal row: recording on/off, entries of the last 24 h by source, open episodes, age of the newest entry."""
+    got=extra.get("journal")
+    if got is None:
+        text="checking…"
+    elif "error" in got:
+        text=f"unavailable: {got['error']}"
+    else:
+        now=time.time() if now is None else now
+        counts=sorted(got["counts"].items(),key=lambda kv:(-kv[1],kv[0]))
+        parts=[f"{k} {n}" for k,n in counts] or ["no entries in 24 h"]
+        if got["open"] or counts:
+            parts.append(f"{got['open']} open episode{'' if got['open']==1 else 's'}")
+        if got["last"] is not None:
+            parts.append(f"last {age_text(max(0,now-got['last']))} ago")
+        if got.get("dropped"):
+            parts.append(f"dropped: {got['dropped']}")
+        text=" · ".join([("on" if got["enabled"] else "off")]+parts)
+    return lucy_layout.fit(f"Journal    {text}",width)
+
+
+def bus_line(extra,width,now=None):
+    """The Event bus row: the server's pid, subscribers and newest event, or why there is none (subscribers poll the store)."""
+    got=extra.get("bus")
+    if got is None:
+        text="checking…"
+    elif "error" in got:
+        text=f"unavailable: {got['error']}"
+    elif got.get("up"):
+        now=time.time() if now is None else now
+        last=f"last #{got.get('last_id')}"+(f" {age_text(max(0,now-got['last_at']))} ago" if got.get("last_at") else "")
+        text=f"up · pid {got.get('pid')} · {got.get('clients')} subscribers · {last}"
+    else:
+        text=f"down — {got.get('reason') or 'no server'} (subscribers poll the store)"
+    return lucy_layout.fit(f"Event bus  {text}",width)
 
 
 def prompt_lines(name,layers,mode,width):
@@ -587,9 +627,32 @@ class Control:
         self.request=None       # Meta Prompter: a request not yet typed into Lucy Claude · Control, kept for retry
         self.extra={}           # Services & Tasks: the Summary, Store and Claude Code access rows (load_rows)
         self.row=0              # Services & Tasks: the selected MANAGED row
+        self.mark_due=0.0       # when the first change-event read may (re)start
+        self.follower=None      # Settings, Context & Prompts, Meta Prompter: change events from the bus, after one first read
 
     def close(self):
+        if self.follower is not None:
+            self.follower.close()
         self.pool.shutdown(wait=False,cancel_futures=True)
+
+    def follow(self,now,handler,ready=True):
+        """One store read gives the newest change event (and the newest event id); from then on a bus Follower
+        delivers change events, drained here without waiting, and no pane polls the events table."""
+        if self.follower is not None:
+            got=self.follower.drain()
+            if got:
+                handler(max(e["id"] for e in got),None)
+        elif ready and now>=self.mark_due and self.submit("events",change_mark,self._mark(handler)):
+            self.mark_due=float("inf")
+
+    def _mark(self,handler):
+        def done(result,error):
+            if error:
+                self.mark_due=self.clock()+float(lucy_config.get("ui.control.refresh_seconds"))
+                return handler(None,error)
+            handler(result[0],None)
+            self.follower=lucy_bus.Follower(CHANGE_TOPICS,after=result[1])
+        return done
 
     # ---- background work
     def submit(self,slot,fn,done):
@@ -620,8 +683,7 @@ class Control:
         if self.kind=="settings":
             if self.need and self.submit("load",lucy_settings.entries,self._entries):
                 self.need=False
-            if now>=self.due and self.submit("events",change_event,self._settings_events):
-                self.due=float("inf")
+            self.follow(now,self._settings_events)
         elif self.kind=="services" and now>=self.due:
             timed=now>=self.check_due   # the service_seconds cadence (reset to 0 by f and by every action)
             check=timed or self.loaded is None
@@ -637,13 +699,12 @@ class Control:
             name=self.name()
             if name and name not in self.layers and now>=self.retry.get(name,0.0):
                 self.submit("layers",lambda n=name:(n,lucy_settings.doc_layers(n)),self._layers)
-            if now>=self.due and self.submit("events",change_event,self._prompt_events):
-                self.due=float("inf")
+            self.follow(now,self._prompt_events)
         elif self.kind=="meta":
             if self.need and self.submit("load",load_meta,self._meta):
                 self.need=False
-            elif now>=self.due and "load" not in self.pending and self.submit("events",change_event,self._events):
-                self.due=float("inf")
+            else:
+                self.follow(now,self._events,"load" not in self.pending)
         dirty,self.dirty=self.dirty,False
         return dirty
 
@@ -884,8 +945,19 @@ class Control:
                 fn,verb=(lucy_access.off,"off") if on else (lucy_access.on,"on")
                 self.confirm=(f"⚠ Turn {verb} read-only LucyTop access for Claude Code?  Y yes · any other key cancels",
                               lambda:self.work(fn,self._finished(),f"working… (turning Claude Code access {verb})"))
+        elif key=="o" and MANAGED[self.row]=="journal":
+            got=self.extra.get("journal")
+            if got is None or "error" in got:
+                self.message=("still loading…" if got is None else "the journal state is unavailable",False)
+            else:
+                on=bool(got["enabled"])
+                verb="Stop" if on else "Start"
+                self.confirm=(f"⚠ {verb} recording the journal?  Y yes · any other key cancels",
+                              lambda:self.work(lambda:_set_journal(not on),self._finished(),f"working… ({verb.lower()}ping the journal)" if on else "working… (starting the journal)"))
+        elif key in ENTER and MANAGED[self.row] in ("journal","bus"):
+            self.view_rows(MANAGED[self.row])
         elif key=="o" and MANAGED[self.row]!="collector":
-            self.message=("o acts on Collector and Claude Code access; b rebuilds the summary, p prunes the store, v compacts it, u upgrades",False)
+            self.message=("o acts on Collector, Claude Code access and the Journal; b rebuilds the summary, p prunes the store, v compacts it, u upgrades",False)
         elif key=="u":
             got=self.extra.get("install")
             if got is None:
@@ -914,6 +986,20 @@ class Control:
                 self.work(_turn_on,self._finished(),"working… (installing the collector service)")
         elif key=="f":
             self.work(_refresh_now,self._finished(),"requesting refresh…")
+
+    def view_rows(self,which):
+        """Enter on Journal or Event bus: the timeline or the last events in leaf, view-only. The store is read on the pool;
+        leaf opens on the next tick."""
+        if not self.leaf:
+            self.message=("leaf is not on PATH; Enter views the journal and bus in leaf",True)
+            return
+        def done(result,error):
+            self.working=""
+            if error:
+                self.message=(str(error) or type(error).__name__,True)
+            else:
+                self.leaf_view(f"{which}.view",result)
+        self.work(journal_view if which=="journal" else bus_view,done,"reading the journal…" if which=="journal" else "reading the events…")
 
     def on_prompts(self,key):
         if self.versions is not None:
@@ -1305,8 +1391,8 @@ class Control:
         s=self.snap
         lines=services_lines(s["status"],s["readings"],s["watched"],width,s["jobs"],s["metric"],s["floor"])
         # Collector, Service, then the Summary, Store and Claude Code access rows, then Jobs; ▶ marks the selected row
-        head=lines[:2]+manage_lines(self.extra,width-2)+[install_line(self.extra,width-2)]   # the Store row may take several lines; ▶ marks its first
-        label={"collector":"Collector","summary":"Summary","store":"Store","access":"Claude Code access","install":"Install"}[MANAGED[self.row]]
+        head=lines[:2]+manage_lines(self.extra,width-2)+[journal_line(self.extra,width-2),bus_line(self.extra,width-2),install_line(self.extra,width-2)]   # the Store row may take several lines; ▶ marks its first
+        label={"collector":"Collector","summary":"Summary","store":"Store","access":"Claude Code access","journal":"Journal","bus":"Event bus","install":"Install"}[MANAGED[self.row]]
         at=next((i for i,line in enumerate(head) if line.startswith(label)),0)
         head=[lucy_layout.fit(("▶ " if i==at else "  ")+line,width) for i,line in enumerate(head)]+lines[2:3]
         jobs=lines[3:]
@@ -1360,6 +1446,15 @@ def doc_names():
 
 
 CHANGE_EVENTS="SELECT max(id) FROM events WHERE topic LIKE 'draft.%' OR topic IN ('settings.changed','summary.spec')"
+
+
+CHANGE_TOPICS=("draft.*","settings.changed","summary.spec")
+
+
+def change_mark():
+    """(newest change event, newest event id): where a pane's Follower starts."""
+    with lucy_store.connect() as db:
+        return db.execute(CHANGE_EVENTS).fetchone()[0],db.execute("SELECT max(id) FROM events").fetchone()[0] or 0
 
 
 def change_event():
@@ -1524,11 +1619,60 @@ def data_total():
     return {"total":total,"max":int(float(lucy_config.get("store.data_max_mb"))*1048576),**lazy}
 
 
+def journal_row():
+    """{"enabled", "counts": {source: n} for the last 24 h, "open": open episodes, "last": newest entry's time | None}."""
+    since=time.time()-86400
+    with lucy_store.connect() as db:
+        counts={r[0]:r[1] for r in db.execute("SELECT source,COUNT(*) FROM journal WHERE at>=? GROUP BY source",(since,))}
+        opened=db.execute("SELECT COUNT(*) FROM episodes WHERE ended IS NULL").fetchone()[0]
+        last=db.execute("SELECT MAX(at) FROM journal").fetchone()[0]
+    return {"enabled":bool(lucy_config.get("journal.enabled")),"counts":counts,"open":opened,"last":last,"dropped":lucy_journal.last_error}
+
+
+def bus_row():
+    """lucy_bus.status() (bounded by bus.hello_seconds), plus the time of the newest event when the store can say."""
+    got=lucy_bus.status()
+    if got.get("up") and got.get("last_id"):
+        try:
+            with lucy_store.connect() as db:
+                row=db.execute("SELECT at FROM events WHERE id=?",(got["last_id"],)).fetchone()
+            got=dict(got,last_at=row[0] if row else None)
+        except Exception:
+            pass
+    return got
+
+
+def journal_view():
+    """The journal timeline (the newest journal.view_rows entries, an episode per block) as text for leaf."""
+    now=time.time()
+    lines=lucy_journal.format_timeline(lucy_journal.timeline(0),now)
+    return "# Journal · view only · q returns\n\n"+(fenced("",lucy_store.mask_text(chr(10).join(lines))[0]) if lines else "No entries.\n")
+
+
+def bus_view():
+    """The last BUS_VIEW events (#id time topic source payload) as text for leaf."""
+    with lucy_store.connect() as db:
+        found=db.execute("SELECT id,at,topic,source,payload FROM events ORDER BY id DESC LIMIT ?",(BUS_VIEW,)).fetchall()
+    lines=[]
+    for r in reversed(found):
+        try:
+            payload=json.loads(r["payload"])
+        except (TypeError,ValueError):
+            payload=r["payload"]
+        lines.append(lucy_bus.format_event({"id":r["id"],"at":r["at"],"topic":r["topic"],"source":r["source"],"payload":payload}))
+    return f"# Event bus · last {len(lines)} events · view only · q returns\n\n"+(fenced("",lucy_store.mask_text(chr(10).join(lines))[0]) if lines else "No events.\n")
+
+
+def _set_journal(on):
+    lucy_settings.set_value("lucytop.yaml:journal.enabled",on)
+    return "Journal recording is on" if on else "Journal recording is off"
+
+
 def load_rows(check=True):
     """The Summary, Store, Claude Code access and Install rows of Services & Tasks, on the pool. Each read fails alone (its row
     shows "unavailable: …"). With check (the service_seconds cadence, or right after an action) the store budget
     and ~/.claude.json (lucy_access.status, possibly several MB) are read too; otherwise the last ones stay."""
-    reads=[("summary",summary_row),("size",store_size)]+([("budget",store_budget),("access",lucy_access.status),("install",lucy_install.status)] if check else [])
+    reads=[("summary",summary_row),("size",store_size)]+([("budget",store_budget),("access",lucy_access.status),("journal",journal_row),("bus",bus_row),("install",lucy_install.status)] if check else [])
     out={}
     for key,fn in reads:
         try:

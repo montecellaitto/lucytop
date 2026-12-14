@@ -568,5 +568,71 @@ class McpSummaryTests(unittest.TestCase):
         self.assertEqual(lucy_mcp.journal_chars(), lucy_config.get("summary.journal_chars"))
 
 
+def test_mcp_tool_calls_journaled_with_pane(monkeypatch):
+    import asyncio
+    import json
+    import lucytop.plane.journal as lucy_journal
+    monkeypatch.setenv("LUCY_PANE", "CC")
+    secret = "ghp_" + "c"*36
+    app = lucy_mcp.build()
+    asyncio.run(app.call_tool("runbook", {"match": f"token={secret}"}))
+    asyncio.run(app.call_tool("setting", {"key": "lucytop.yaml:paths.data_dir", "value": "/tmp/x"}))
+    assert lucy_journal.flush(5) == 0
+    with store.connect() as db:
+        rows = [dict(r) for r in db.execute("SELECT source, kind, text, episode, refs FROM journal ORDER BY id")]
+    assert [(r["source"], r["kind"]) for r in rows] == [("lucy-claude", "command"), ("lucy-claude", "approval"),
+                                                        ("lucy-claude", "error")]
+    assert rows[0]["text"] == "runbook [sensitive content omitted]"
+    assert rows[1]["text"].startswith("setting {") and "paths.data_dir" in rows[1]["text"]
+    assert rows[2]["text"].startswith("setting Error:")
+    assert all(r["episode"].startswith("lucy-claude|CC|") and json.loads(r["refs"]) == {"pane": "CC"} for r in rows)
+
+
+def test_broken_catalog_import_never_breaks_a_tool(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "lucytop.lazy.catalog", None)   # makes the import raise
+    wrapped = lucy_mcp._lucy_journaled(lambda match="": "the normal result")
+    assert wrapped(match="x") == "the normal result"
+
+
+def test_mcp_tool_exception_journaled_and_raised(monkeypatch):
+    import lucytop.plane.journal as lucy_journal
+    monkeypatch.delenv("LUCY_PANE", raising=False)
+    def boom(match: str = ""):
+        raise RuntimeError("broken")
+    boom.__name__ = "runbook"
+    wrapped = lucy_mcp._lucy_journaled(boom)
+    try:
+        wrapped(match="x")
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("the tool's exception is raised")
+    lucy_journal.flush(5)
+    with store.connect() as db:
+        rows = db.execute("SELECT kind, text, refs FROM journal ORDER BY id").fetchall()
+    assert [r[0] for r in rows] == ["command", "error"] and "RuntimeError" in rows[1][1] and rows[0][2] is None
+
+
+SENSITIVE_TEXTS = ("my token is abc123def456", "the secret is swordfish", "cat ~/.ssh/id_rsa")
+
+
+def test_mcp_sensitive_args_and_results_omitted(monkeypatch):
+    import asyncio
+    import lucytop.lazy.catalog as lazy_catalog
+    import lucytop.plane.journal as lucy_journal
+    monkeypatch.setenv("LUCY_PANE", "C")
+    app = lucy_mcp.build()
+    for i, text in enumerate(SENSITIVE_TEXTS):
+        asyncio.run(app.call_tool("lazy_request", {"request": f"{text} {i}"}))
+        lucy_mcp._lucy_journaled(lambda match="", text=text: f"Error: {text}")(match=f"plain {i}")
+    lucy_journal.flush(5)
+    with store.connect() as db:
+        texts = [r[0] for r in db.execute("SELECT text FROM journal ORDER BY id")]
+    assert texts and all(word not in t for t in texts for word in ("abc123def456", "swordfish", "id_rsa"))
+    assert texts.count(f"lazy_request {lazy_catalog.OMIT}") == 3
+    assert sum(t.endswith(lazy_catalog.OMIT) for t in texts if t.startswith("<lambda>")) == 3
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -526,6 +526,62 @@ Note: all figures are per-process `ps` CPU-time deltas. They leave out short-liv
 
 **Stage 2 (Dec 2026), store budget and tiered retention (Task 13, owner-requested)**: what goes away over time and a hard ceiling on size. History is kept whole for `history.full_hours` (24), then one reading per job per hour until `hourly_days` (7), one per day until `days` (30); each job's newest row (the diff baseline) always stays. `history.latest_only` (system_jobs, interface_details) keeps one history row for those jobs, so the re-review's residual 7 (~1.2-2.3 GB per 30 days from whole system_jobs readings) becomes O(1); `changes` (kept `changes_days`, 90) still holds their timeline. Metrics fold minute → hourly (after 2 days) → daily (after 30; kept 365): min of mins, max of maxes, plain mean of avgs (no count column, so each minute, then each hour, weighs the same). `store.max_mb` (2048, min 64) caps the used size `(page_count - freelist_count) * page_size`; over it the collector evicts `store.evict_order` (history, metrics.minute, events, changes, metrics.hourly, metrics.daily, inactive versions) oldest first down to `target_pct` (80), in `evict_batch` transactions for at most `pass_seconds`, on its pool with its own connection, with one `store.evicted` event and one log line per pass; latest, heartbeat, demand, cursors, active versions and each job's newest history row are never evicted. With nothing left to evict it writes latest only and Control shows FULL. Compaction (VACUUM) is the owner's Store `v`. Live check (scratch layout `lt13budget`, test login service, `store.max_mb: 64` in the scratch settings, 700 synthetic 128 KB history rows, 85.9 MB used): the collector's first pass logged `store over its size budget, evicted history 699` (used 0.6 MB, the job's newest row kept, file still 86 MB); the Store row read `89.9 MB file · used 0.9/64 MB · latest 276.0 KB · history 180.0 KB · changes 36.0 KB · pass 35s ago · evicted 35s ago: history 699`; `v` then `y` gave `Compacted the store: 86.2 MB → 928.0 KB`.
 
+**Stage 3, part 1 (Dec 13, plan 19): journal, bus and gateway, verified on a scratch layout.** Branch `feature/plan19-bus-journal-gateway` at 792d00b; full suite 992 passed (twice, exit 0). Scratch layout: `LUCYTOP_SOCKET=lucy3`, a scratch `HOME` under the session scratch folder, `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` (the test login service was the collector and served the bus), and a `PATH` of a scratch bin (a fake `claude` answering any stdin with `NOTE scratch answer`, `tmux`, a `python3` wrapper) plus `/usr/bin:/bin:/usr/sbin:/sbin`; `which -a claude` showed only the fake, and no codex, gemini, opencode or ollama. Panes were driven only with `tmux -L lucy3 send-keys`; the owner's session and service were not touched (service PID the same before and after).
+
+Mixed session (within one minute; `python3 lucytop.py --journal --since 10m`, cut to the window; the `ls -la` output is shortened, nothing secret appeared, so nothing is masked beyond the store's own masking):
+
+```
+── episode dashboard||1797215215.963 ──
+21:30:07  dashboard    action    Compute & processes: selected
+21:30:08  dashboard    action    Inspector: opened
+── episode collector||1797215272.694 ──
+21:30:10  collector    finding   changes: system_jobs 1
+── episode lazy|da6d5e205e58b0d7d14851a5|1797215415.201 ──
+21:30:15  lazy         command   ls -la → exit 0
+21:30:15  lazy         output    total 200 drwxr-xr-x@  8 … tests
+── episode collector||1797215272.694 ──
+21:30:18  collector    finding   changes: hardware 3
+── episode lazy|df61c2c4120f7989d7b1dc08|1797215419.072 ──
+21:30:19  lazy         request   ? what is listening on 5432
+21:30:19  lazy         error     Return PLAN and one allowed action on separate lines. No scripts.
+── episode lazy||1797215288.338 ──
+21:30:19  lazy         action    llm lazy_answer claude/default in=10871B out=20B 9ms ok
+21:30:19  lazy         action    llm lazy_answer claude/default in=10952B out=20B 8ms ok
+21:30:19  lazy         action    llm lazy_answer claude/default in=10952B out=20B 10ms ok
+── episode lazy|df61c2c4120f7989d7b1dc08|1797215419.072 ──
+21:30:19  lazy         reply     failed:
+── episode dashboard||1797215215.963 ──
+21:30:27  dashboard    action    llm log_summary claude/default in=27373B out=20B 27ms ok
+── episode collector||1797215272.694 ──
+21:30:35  collector    finding   changes: bundle_sizes 51
+21:30:40  collector    finding   changes: system_jobs 3
+── episode lucy-claude|C|1797215449.178 ──
+21:30:49  lucy-claude  request   which ports are open on this machine?
+21:30:49  lucy-claude  command   runbook {"match": "ports"}
+21:30:49  lucy-claude  reply     Nothing listens on 5432 in this scratch copy.
+── episode control||1797215451.292 ──
+21:30:51  control      setting   lucytop.yaml:llm.profiles.lazy_answer.model = sonnet
+```
+
+| Expected | Result |
+|---|---|
+| Every action once, in order, right source and kind | Yes: Dashboard panel selection and Inspector open (dashboard action), `ls -la` (lazy command + output), the `?` request, the Lucy turn (pane hooks `UserPromptSubmit`/`Stop` through `lucytop.py --journal-hook C`, one MCP tool through `lucy_mcp` with `LUCY_PANE=C`), the F8 `=` edit (control setting). |
+| The Lazy request is one episode (request, …, reply) | Yes for request, error, reply (`lazy|<rid>|…`, `episode.ended` with 3 entries). **But** Lazy's three model-call rows land in a separate keyless `lazy||…` episode (opened at the first model call and still open), not in the request's episode; `llm_calls.task` does carry the request id, so the join works there. The fake model's answer fails the PLAN format, so the reply is `failed:` with an empty reason. |
+| The Lucy turn is one episode (request, command, reply) | Yes (`lucy-claude|C|…`, ended by `Stop`, `episode.ended` with 3 entries). |
+| Collector change references between them | Yes (`changes: system_jobs 1`, `hardware 3`, `bundle_sizes 51`, `system_jobs 3`). |
+| `llm_calls` one row per Lazy model call | Yes: 3 rows (`role stateless`, `provider claude`, `task` = the request id) for the 3 calls; after the setting change the next request's rows say `model sonnet` (applies on the next call, no restart). The Logs summary's calls are `role task`, `task` null, and are journaled under source dashboard. |
+| `--bus tail '*'` showed the events live | Yes: 120 events over the whole run, ids contiguous (#20–#139, no gap, no duplicate): `journal.*`, `llm.call`, `episode.ended`, `state.changed.*`, `summary.built`, `settings.changed`. `--bus status`: `bus up: pid <collector>, 4 subscriber(s)`. |
+
+Never freeze: the scratch store held with `BEGIN EXCLUSIVE` from a Python shell for 10 s while the Dashboard got `4` and `i` and Lazy ran two `echo` lines. The Inspector drew in 0.55 s, the Lazy lines' output appeared in 0.40 s and 0.82 s; no pane stalled. After the release, the five entries (Docker & containers: selected, Inspector: opened, two Lazy command/output episodes, Users & services: selected) were written with their original times (21:31:26–27) and published at 21:31:35. The collector logged one `collector step failed: database is locked` and carried on.
+
+Found during the check (not fixed here; scope frozen):
+1. **Bus socket path length.** The first scratch HOME made `<data_dir>/bus.sock` 109 bytes; macOS allows about 104, so the collector logged `collector bus not started: OSError: AF_UNIX path too long` and subscribers polled (they still received everything). The owner's real path is far shorter; a long `paths.data_dir` or HOME would hit it. The check was re-run with a shorter scratch HOME (103 bytes).
+2. **Lazy's model-call rows are not in the request's episode** (above). A fix keys the gateway's journal row by the call's `task` (the request id) when the source is lazy.
+3. **One-word commands route to Lazy** (pre-existing since Dec 10): `terminal.zsh` computes the first word as `${${(z)BUFFER}[1]}`, which for a one-word line is its first character, so `ls` became `whence -w l` → "'ls' is not a command". Owners with an alias for that letter (`l`) never see it. `${${(Az)BUFFER}[1]}` fixes it. The check used `ls -la`.
+4. The Lazy reply for a failed request is `failed:` with an empty reason.
+
+The AI view (AI Wiring) and the removal of the root shims moved from plan 19 to plan 20 (ruling, Dec 13); switching a profile's model is today the Settings `=` edit of `llm.profiles.<name>.model`.
+
 ## 7. Constraints
 - **Settings in `config/`** (each listed in `config/README.md`):
   - intervals, the floor cadence, staleness, retention;

@@ -101,7 +101,7 @@ def test_validate_rejects_out_of_range():
     with pytest.raises(ValueError):
         lucy_settings.validate("lucytop.yaml:ui.order", [1, 1, 0, 2, 3, 4, 5])
     with pytest.raises(ValueError):
-        lucy_settings.validate("lucytop.yaml:lazy.models.answer", "--dangerously-skip-permissions")
+        lucy_settings.validate("lucytop.yaml:llm.profiles.lazy_answer.model", "--dangerously-skip-permissions")
 
 
 def test_unschema_key_not_editable():
@@ -140,7 +140,10 @@ def test_no_security_key_is_editable():
     for key in ("lucytop.yaml:collector.label", "lucytop.yaml:claude.lucy.runbook", "lucytop.yaml:claude.search_paths"):
         assert lucy_settings.spec(key) is None
     # Even a wildcard cannot cover a denied leaf.
-    assert lucy_settings.spec("lucytop.yaml:lazy.models.answer") is not None
+    assert lucy_settings.spec("lucytop.yaml:llm.profiles.lazy_answer.model") is not None
+    for key in ("lucytop.yaml:llm.profiles.lazy_answer.role", "lucytop.yaml:llm.profiles.lazy_answer.needs",
+                "lucytop.yaml:llm.profiles.lazy_answer.timeout"):
+        assert lucy_settings.spec(key) is None
     assert lucy_settings.spec("lucytop.yaml:intervals.jobs.cpu") is not None
 
 
@@ -205,6 +208,14 @@ def test_set_records_journal_and_event():
     assert len(ev) == 1 and 'floor_seconds' in ev[0]["payload"] and "100" in ev[0]["payload"]
 
 
+def test_control_journal_goes_through_the_journal():
+    lucy_settings.set_value("lucytop.yaml:collector.floor_seconds", 100)
+    with lucy_store.connect() as db:
+        row = db.execute("SELECT episode FROM journal WHERE source='control'").fetchone()
+        ev = db.execute("SELECT * FROM events WHERE topic='journal.control'").fetchall()
+    assert row["episode"].startswith("control||") and len(ev) == 1
+
+
 def test_prompt_override_requires_same_placeholders():
     base = lucy_config.prompt_layers("lazy_agent")["base"]
     assert "$checks" in base
@@ -251,6 +262,7 @@ def test_mcp_setting_not_preallowed():
     assert lucy_mcp.setting("lucytop.yaml:collector.floor_seconds", "1").startswith("Error")
 
 
+@pytest.mark.real_tools("git")
 def test_runtime_never_writes_repo_config():
     root = Path(lucy_config.ROOT)
     def status():
@@ -264,7 +276,7 @@ def test_runtime_never_writes_repo_config():
 
 
 def test_wildcard_covers_only_known_children():
-    for key in ("lucytop.yaml:intervals.jobs.typo", "lucytop.yaml:intervals.jobs.", "lucytop.yaml:lazy.models.other",
+    for key in ("lucytop.yaml:intervals.jobs.typo", "lucytop.yaml:intervals.jobs.", "lucytop.yaml:llm.profiles.other.model",
                 "lucytop.yaml:intervals.jobs.cpu.x"):
         assert lucy_settings.spec(key) is None, key
         with pytest.raises(ValueError, match="not editable"):

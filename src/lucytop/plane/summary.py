@@ -194,6 +194,10 @@ def _change(c, now):
     return (line if len(line) <= width else line[:width-1]+"…")+f" ({_ago(c['at'], now)})"
 
 
+# The journal kinds Lucy's brief shows (allow-list): dashboard selections, actions and Lazy output never crowd it.
+_BRIEF_KINDS = ("setting", "approval", "finding", "error", "request", "reply")
+
+
 def _source_lines(db, host, s, now):
     import lucytop.plane.readers as lucy_plane
     """(lines, total): the newest max_rows items of a source and how many there are since the spec's since."""
@@ -201,10 +205,11 @@ def _source_lines(db, host, s, now):
     if s["from"] == "changes":
         total = db.execute("SELECT COUNT(*) FROM changes WHERE host=? AND at>=?", (host, since)).fetchone()[0]
         return [_change(c, now) for c in lucy_plane.changes(None, since, host, limit)], total
-    where = "FROM journal WHERE (host=? OR host IS NULL) AND at>=?"
-    total = db.execute(f"SELECT COUNT(*) {where}", (host, since)).fetchone()[0]
-    found = db.execute(f"SELECT at, source, kind, text {where} ORDER BY at DESC, id DESC LIMIT ?", (host, since, limit)).fetchall()
-    return [f"{r['source']} {r['kind']}: {r['text']} ({_ago(r['at'], now)})" for r in found], total
+    where = f"FROM journal WHERE (host=? OR host IS NULL) AND at>=? AND kind IN ({','.join('?'*len(_BRIEF_KINDS))})"
+    total = db.execute(f"SELECT COUNT(*) {where}", (host, since, *_BRIEF_KINDS)).fetchone()[0]
+    found = db.execute(f"SELECT at, source, kind, text {where} ORDER BY at DESC, id DESC LIMIT ?", (host, since, *_BRIEF_KINDS, limit)).fetchall()
+    head = lambda r: (r["text"] or "").split("\n")[0] if r["kind"] in ("request", "reply") else r["text"]
+    return [f"{r['source']} {r['kind']}: {head(r)} ({_ago(r['at'], now)})" for r in found], total
 
 
 def _compose(header, lines, rows, chars, total=None):
@@ -342,6 +347,7 @@ def _activate(body, text, payload, apply):
     """Record body as the active spec:summary version (body "" is the repo default) and apply it to the personal copy
     inside the same transaction, so a failed write records nothing. One control journal row and one event, as
     lucy_settings records a change. Every activation (a save or a rollback) is a row, so the rows are the history."""
+    import lucytop.plane.journal as lucy_journal
     stored, redacted = store.mask_text(body)
     version, now = str(time.time_ns()), time.time()
     with store.connect() as db:
@@ -349,8 +355,7 @@ def _activate(body, text, payload, apply):
             db.execute("UPDATE versions SET active=0 WHERE kind=?", (KIND,))
             db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,?)",
                        (KIND, version, now, stored, json.dumps({"redacted": redacted})))
-            db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,NULL,?,NULL)",
-                       (now, store.local_host(), "control", "setting", store.mask(text)))
+            lucy_journal.record_now(db, "control", "setting", text, at=now)
             apply()
         store.publish(db, "summary.spec", "control", payload)
     return version
