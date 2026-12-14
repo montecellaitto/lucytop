@@ -715,3 +715,13 @@ This goes into T9 and reuses what exists.
   - a tool cannot claim the owner as author (T5);
   - cohere keeps fixed bytes identical (T9);
   - a fixed statement is `may_act` and hard, and a collector contradiction opens one Decision (T4).
+
+## Amendment: research defaults folded into Beta 2 (design 45 §5 #5 and #7; owner decision 3)
+
+- **T9 cohere guard (reconsolidation).** A page is revised only when it entered attention recently AND either is contradicted by a trusted fact, or a newer item overlaps it (cos ≥ `stacks.cohere.overlap`, 0.8) with new content.
+  - A small mismatch is edited in place.
+  - A large one adds a new section or page that the old one references.
+  - Established content and gists need two independent mismatches.
+  - This replaces the broader "related items changed" trigger.
+- **The gist rule's default** is 3 uses on at least 3 distinct days within 30 d: `stacks.gist.min_episodes` 3, `stacks.gist.window_days` 30, and a new `stacks.gist.min_days` 3.
+- **The librarian's stream.** T9's reflect, labels, concepts and cohere narrate into the `librarian` stream; plan 44 T1 adds the stream. Self-assessment signals are Beta 3 (plan 46).
