@@ -169,3 +169,52 @@ def test_ai_section_shows_gate_counts():
     text = [t for t, _ in lines]
     assert "Novelty gate (today)" in text and any("log_summary" in t and "called 3 · skipped 7" in t for t in text)
     assert any(style == "dim" and "skipped: not novel" in t for t, style in lines)
+
+
+def test_gate_keyed_by_subject_new_file_like_another_is_summarised(setup, db, monkeypatch):
+    """Seam 3 I2: with gate.subject a new file whose text resembles another file's is still summarised (its own ring is
+    empty); the same file unchanged is skipped; a batch with one new file among known ones runs."""
+    r, gw = setup({"summ": gated(field="text", subject="item.path")}, [SUMMARY]*4)
+    emb = Embed()   # every text embeds to the same vector: every file "resembles" every other
+    monkeypatch.setattr(tasks, "_embed", emb)
+    publish(db, {"path": "/a/package.json", "text": "{name: a}"})
+    step(r, db, 2)
+    publish(db, {"path": "/b/package.json", "text": "{name: b}"})
+    step(r, db, 2)
+    assert [x["state"] for x in tasks.runs(db, "summ")] == ["done", "done"] and len(gw.calls) == 2
+    publish(db, {"path": "/a/package.json", "text": "{name: a}"})
+    step(r, db, 2)
+    assert tasks.runs(db, "summ")[0]["state"] == "skipped" and len(gw.calls) == 2
+    for p in ["/a/package.json", "/b/package.json"]*6+["/c/README.md"]:   # one new file among 12 known: called
+        publish(db, {"path": p, "text": "same"})
+    step(r, db, 2)
+    assert tasks.runs(db, "summ")[0]["state"] == "done" and len(gw.calls) == 3
+
+
+def test_gate_subject_from_meta_and_subject_rings_capped(setup, db, monkeypatch):
+    r, gw = setup({"lab": base(trigger={"event": "never.used"}, gate={"enabled": True, "subject": "meta.cluster", "subjects": 2})},
+                  [SUMMARY]*6)
+    monkeypatch.setattr(tasks, "_embed", Embed())
+    for g in ("g1", "g2", "g1", "g3", "g1", "g3"):
+        tasks.queue(db, "lab", "dream", input={"members": ["same text"]}, meta={"cluster": g})
+        step(r, db, 2)
+    states = [x["state"] for x in reversed(tasks.runs(db, "lab"))]
+    assert states == ["done", "done", "skipped", "done", "done", "skipped"], states   # g3's ring dropped g1's (the oldest saved)
+    index = db.execute("SELECT value FROM meta WHERE key='gate:lab:subjects'").fetchone()[0]
+    assert len(__import__("json").loads(index)) == 2
+    assert db.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'gate:lab:%' AND key != 'gate:lab:subjects'").fetchone()[0] == 2
+
+
+def test_gate_new_line_outside_the_sample_runs(setup, db, monkeypatch):
+    """Seam 3 I3: a log batch larger than gate.max_texts: a new error line at its end (outside the embedded sample)
+    still makes the run call the model."""
+    r, gw = setup({"summ": gated(items="lines", field="text", min_new=0, max_texts=4)}, [SUMMARY, SUMMARY])
+    emb = Embed()
+    monkeypatch.setattr(tasks, "_embed", emb)
+    old = [{"id": i, "text": f"routine line {i}"} for i in range(40)]
+    publish(db, {"lines": old[:4]})
+    step(r, db, 2)
+    publish(db, {"lines": old+[{"id": 99, "text": "kernel panic: new error"}]})
+    step(r, db, 2)
+    assert all(len(a) <= 4 for a in emb.asked)
+    assert [x["state"] for x in tasks.runs(db, "summ")] == ["done", "done"] and len(gw.calls) == 2

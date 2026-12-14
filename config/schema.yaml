@@ -224,6 +224,8 @@
 "lucytop.yaml:tasks.gate.max_texts": {"type": "int", "min": 1, "max": 64, "desc": "Novelty gate: most items of one input embedded", "apply": "live"}
 "lucytop.yaml:tasks.gate.text_chars": {"type": "int", "min": 50, "max": 2000, "desc": "Novelty gate: characters of each item embedded", "apply": "live"}
 "lucytop.yaml:tasks.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the task runner", "apply": "live"}
+"lucytop.yaml:tasks.gate.subject_window": {"type": "int", "min": 1, "max": 64, "desc": "Novelty gate: recent input vectors kept per subject (a task whose gate names a subject)", "apply": "live"}
+"lucytop.yaml:tasks.gate.subjects": {"type": "int", "min": 1, "max": 4096, "desc": "Novelty gate: subject rings kept per task (least recently used dropped)", "apply": "live"}
 "lucytop.yaml:log_summary.min_interval": {"type": "int", "min": 5, "max": 86400, "desc": "Least seconds between two Logs batches sent to the log summary task", "apply": "live"}
 "lucytop.yaml:log_summary.batch_bytes": {"type": "int", "min": 1024, "max": 49152, "desc": "Largest Logs batch (masked lines, JSON bytes) sent to the log summary task", "apply": "live"}
 "lucytop.yaml:log_summary.publisher": {"type": "bool", "desc": "The collector reads the system log and publishes Logs batches for the log summary task, with no Logs pane open", "apply": "restart"}

@@ -13,7 +13,11 @@ chain_run queues an approved shortcut as run name `chain:<name>`.
 The novelty gate (plan 35 correction 10, design 37 R1): before the first model call of a task with `gate` in its
 definition (defaults tasks.gate), its input (or, with none, its context) is masked and embedded in the librarian's fast
 space (recall.sock `similar`, bounded by gate.wait) and compared with the task's ring of recent input vectors (store meta
-gate:<task>, at most gate.window, added only when a run ends done). The run is skipped as not novel when the best cosine
+gate:<task>, at most gate.window, added only when a run ends done). A task whose gate names a `subject` (file_summary's
+path, an item or cluster id) keeps one ring per subject instead (gate.subject_window vectors, gate.subjects rings, the
+least recently used dropped), so an input is compared only with earlier inputs of the same subject; a batch is skipped
+only when every subject in it is. At most gate.max_texts items are embedded; any item outside that sample counts as new
+(fail open). The run is skipped as not novel when the best cosine
 reaches gate.similar, or for a batch when the share of new items is under gate.min_new: the previous result stays, the
 journal says unchanged, llm_calls gets outcome `skipped: not novel` (no budget). Fail open: no librarian, a slow or
 keyword-only one, or any error, and the run is called as before. Demand runs (the owner's) are never gated.
@@ -23,6 +27,7 @@ _start is the gateway call, which hands a task with a grant its task tool server
 --profile task --grant a,b --run <id>: the grant plus request_tool, whose request becomes an action through ask())."""
 import base64
 import fnmatch
+import hashlib
 import json
 import math
 import os
@@ -61,6 +66,7 @@ CHAIN = "chain:"   # the run name of a shortcut queued by chain_run
 GATE_OUTCOME = "skipped: not novel"     # the llm_calls outcome of a call the gate skipped (counts toward no budget)
 GATE_ERROR = "unchanged input (not novel)"   # the skipped run's error, journaled as "<task> skipped: unchanged ..."
 GATE_PROVIDER = "gate"
+SUBJECT_CHARS = 200                     # longest gate subject kept (a file path, an item or cluster id)
 
 import lucytop.llm.tools as _tools   # the tool catalog; tests swap in a fake (CATALOG, check_grant, dispatch)
 
@@ -369,8 +375,8 @@ def _gate_conf(d):
 
 def _gate_texts(conf, value):
     """The texts the gate compares, masked and cut to gate.text_chars: each element of a list input (a batch), or within
-    each element the list named by gate.items; an item's gate.field when it has one; else the value as one text. At
-    most gate.max_texts, evenly spaced."""
+    each element the list named by gate.items; an item's gate.field when it has one; else the value as one text. Every
+    one, exact repeats once (the gate samples at most gate.max_texts of them: _gate)."""
     path, field, out = conf.get("items") or "", conf.get("field") or "", []
     for e in value if isinstance(value, list) else [value]:
         got = e.get(path) if path and isinstance(e, dict) else None
@@ -378,9 +384,45 @@ def _gate_texts(conf, value):
             if field and isinstance(item, dict) and field in item:
                 item = item[field]
             out.append(item if isinstance(item, str) else json.dumps(item, sort_keys=True, ensure_ascii=False, default=str))
-    chars, most = int(conf["text_chars"]), max(1, int(conf["max_texts"]))
-    texts = [lucy_store.mask_text(t)[0][:chars] for t in out if t]
-    return [texts[i*len(texts)//most] for i in range(most)] if len(texts) > most else texts
+    chars = int(conf["text_chars"])
+    return list(dict.fromkeys(lucy_store.mask_text(t)[0][:chars] for t in out if t))
+
+
+def _dig(value, path):
+    """The value at a dotted path (list indexes as numbers) as a masked, capped text, or None."""
+    for part in path.split("."):
+        if isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        elif isinstance(value, dict) and part in value:
+            value = value[part]
+        else:
+            return None
+    if value in (None, "") or isinstance(value, (dict, list)):
+        return None
+    return lucy_store.mask_text(str(value))[0][:SUBJECT_CHARS]
+
+
+def _gate_groups(conf, value, meta):
+    """{subject: texts} (seam 3 I2): the gate compares an input only with earlier inputs of the same subject, named by
+    the task's gate.subject (config): `item.<path>` per element of a list input (file_summary's path, memory_propose's
+    item id), else a path into {input, meta} for the whole run (mind_label's meta.cluster, mind_reflect's first node).
+    No gate.subject (a stream task such as log_summary): one subject, None, the task's one ring. A subject that cannot
+    be read is "" (no ring: always new, never remembered)."""
+    spec = str(conf.get("subject") or "")
+    if not spec:
+        return {None: _gate_texts(conf, value)}
+    if spec.startswith("item.") and isinstance(value, list):
+        groups = {}
+        for e in value:
+            groups.setdefault(_dig(e, spec[5:]) or "", []).append(e)
+        return {k: _gate_texts(conf, v) for k, v in groups.items()}
+    return {_dig({"input": value, "meta": meta or {}}, spec) or "": _gate_texts(conf, value)}
+
+
+def _ring_key(name, subject):
+    if subject is None:
+        return f"gate:{name}"
+    return f"gate:{name}:"+hashlib.sha256(subject.encode()).hexdigest()[:16]
 
 
 def _unit(v):
@@ -403,7 +445,8 @@ def _best(vecs, ring):
 def _ring(db, name, model) -> list:
     """The task's recent input vectors (store meta gate:<task>) for this embedding model; [] for another model."""
     import array
-    row = db.execute("SELECT value FROM meta WHERE key=?", (f"gate:{name}",)).fetchone()
+    key = name if name.startswith("gate:") else f"gate:{name}"
+    row = db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
     got = _decode(row[0]) if row else None
     if not isinstance(got, dict) or got.get("model") != model:
         return []
@@ -415,11 +458,22 @@ def _ring(db, name, model) -> list:
     return out
 
 
-def _ring_save(db, name, model, vecs, window):
+def _ring_save(db, name, model, vecs, window, task=None, subjects=None):
+    """Add vecs to the ring at meta key name. With task and subjects (a subject's ring): the task's subject rings are
+    kept in recent-use order (meta gate:<task>:subjects), the oldest past `subjects` deleted."""
     import array
     ring = (_ring(db, name, model)+vecs)[-max(1, int(window)):]
     value = {"model": model, "vecs": [base64.b64encode(array.array("f", v).tobytes()).decode() for v in ring]}
-    db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (f"gate:{name}", json.dumps(value)))
+    db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (name, json.dumps(value)))
+    if task is None or subjects is None:
+        return
+    index = f"gate:{task}:subjects"
+    row = db.execute("SELECT value FROM meta WHERE key=?", (index,)).fetchone()
+    keys = [k for k in (_decode(row[0]) if row else None) or [] if isinstance(k, str) and k != name]+[name]
+    cut = max(0, len(keys)-max(1, int(subjects)))
+    for old in keys[:cut]:
+        db.execute("DELETE FROM meta WHERE key=?", (old,))
+    db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (index, json.dumps(keys[cut:])))
 
 
 def gate_counts(db, since) -> dict:
@@ -445,7 +499,7 @@ class Runner:
         self.parent = os.getppid()
         self.held = {}         # task name -> ids of the events held back by its min interval (oldest first)
         self.seen = {}         # task name -> digest of the newest event payload it was given (an unchanged one is dropped)
-        self.gated = {}        # run id -> (task, model, vectors, window): the gate's ring entries, kept once the run is done
+        self.gated = {}        # run id -> [_ring_save args]: the gate's ring entries (per subject), kept once the run is done
 
     def patterns(self, defs=None):
         defs = definitions() if defs is None else defs
@@ -477,7 +531,8 @@ class Runner:
                              **({"output": output} if output is not None else {})):
                 return   # it ended already (cancelled by the owner): nothing more to say or trigger
             if pending is not None and state == "done":
-                _ring_save(db, *pending)
+                for entry in pending:
+                    _ring_save(db, *entry)
             _event(db, "task.finished", r["id"], r["name"], state=state)
             lucy_journal.record_now(db, "task", "error" if state == "failed" else "reply",
                                     f"{r['name']} {state}" + (f": {error}" if error else ""), key=r["id"], end=True)
@@ -675,16 +730,27 @@ class Runner:
             return False
         began = time.monotonic()
         try:
-            texts = _gate_texts(conf, value)
-            got = _embed(texts, float(conf["wait"])) if texts else None
-            if not got or len(got["vectors"]) != len(texts):
+            groups = _gate_groups(conf, value, r["input"].get("meta"))
+            flat = [(k, t) for k, texts in groups.items() for t in texts]
+            most = max(1, int(conf["max_texts"]))   # seam 3 I3: past the sample, every item counts as new (fail open)
+            sample = [flat[i*len(flat)//most] for i in range(most)] if len(flat) > most else flat
+            got = _embed([t for _, t in sample], float(conf["wait"])) if sample else None
+            if not got or len(got["vectors"]) != len(sample):
                 return False
             model, vecs = str(got["model"])[:80], [[float(x) for x in v] for v in got["vectors"]]
-            ring = _ring(db, r["name"], model)
-            new = sum(b < float(conf["similar"]) for b in _best(vecs, ring))/len(vecs)
-            skip = bool(ring) and (new == 0 or (len(vecs) > 1 and new < float(conf["min_new"])))
+            keyed = bool(conf.get("subject"))
+            window = int(conf["subject_window"] if keyed else conf["window"])
+            skip, pending = True, []
+            for k, texts in groups.items():
+                mine = [v for (g, _), v in zip(sample, vecs) if g == k]
+                ring = _ring(db, _ring_key(r["name"], k), model) if k != "" else []
+                new = (sum(b < float(conf["similar"]) for b in _best(mine, ring)) if mine else 0)+len(texts)-len(mine)
+                skip = skip and bool(ring) and (new == 0 or (len(texts) > 1 and new/len(texts) < float(conf["min_new"])))
+                if mine and k != "":
+                    pending.append((_ring_key(r["name"], k), model, mine, window, r["name"] if keyed else None,
+                                    conf.get("subjects") if keyed else None))
             if not skip:
-                self.gated[r["id"]] = (r["name"], model, vecs, int(conf["window"]))
+                self.gated[r["id"]] = pending
                 return False
             role = ((lucy_config.get("llm.profiles") or {}).get(d.get("profile")) or {}).get("role")
             with db:

@@ -96,7 +96,9 @@ tasks:                       # the task runner (collector scope tasks, a child t
     min_new: 0.1             # a batch input runs only when at least this share of its items is new (one item: when it is new)
     window: 64               # recent input vectors kept per task (store meta gate:<task>; added only when a run ends done)
     wait: 1.0                # most seconds the runner waits for the librarian's vectors; slower, absent or keyword-only: the call runs as before
-    max_texts: 32            # most items of one input embedded (evenly spaced when there are more)
+    max_texts: 32            # most items of one input embedded (evenly spaced when there are more; every item outside that sample counts as new: fail open)
+    subject_window: 4        # recent input vectors kept per subject, for a task whose gate names a subject (data/tasks.yaml gate.subject)
+    subjects: 256            # subject rings kept per task (the least recently used is dropped)
     text_chars: 1000         # characters of each item embedded (masked first)
 librarian:                   # the librarian (collector scope librarian, a child the collector of scope all/service supervises when knowledge.enabled)
   restart_seconds: 5         # the collector restarts an exited librarian after this many seconds, doubling
