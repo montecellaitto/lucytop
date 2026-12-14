@@ -9,18 +9,31 @@ pointer to a file or the current truth about the machine (the collector and the 
   below `memory.novel` to every cluster centroid. A novel item is published as `memory.novel` and joins the queued
   `memory_propose` run; whatever the model writes is only **proposed** (a `memory` action), and becomes a memory when the
   owner approves it at an owner door (`actions.decide` → `carry`). Not novel: it reinforces the nearest memory.
+- **Automatic memories** (owner: "make small memories or highly unique memories automatic"; `memory.auto.*`, never in
+  selfmod's scope): before the Decision path, `auto_verdict` admits a novel item that is **small** (at most
+  `memory.auto.max_chars` masked characters: kept as it is, no model call, no embedding needed) or **highly unique** (its
+  best cosine in the fast space to any memory and any other soft item at most `memory.auto.max_similar`: a short one is
+  kept as it is, a long one goes to memory_propose flagged `auto` and `accept` keeps what the model writes with no
+  Decision). Fail closed: no librarian or embedder (no engine) is never unique. Off (`enabled`), F12, a non-zero
+  `per_day` reached (0, the default, is unlimited) or a text the guard's rules refuse: the Decision path. `auto_write`:
+  soft, source `auto` plus provenance, never pinned, normal decay (archived when faded, never deleted), its statements
+  only hypotheses (never may_act), masked, journaled and narrated (config/data/narratives.yaml `memory.auto`).
 - **Asks** ("remember this?", `memory_asks`): an owner preference (`memory.ask_patterns`), a correction of the nearest
   memory (`memory.correct_patterns`) or a novel action without a verified effect (a change on something it mentions
   within `memory.effect_window`) is asked instead of recorded, at most `memory.asks_per_day`; answered through
   `remember(..., ask=id)` or `dismiss_ask(id)`.
 - **Clusters:** online leader clustering (`memory.join`) of active memories' vectors, one state meta row per cluster
   (`memory.cluster.<id>`: centroid and members); dreaming recomputes them (`recluster`) and coalesces close members.
+- **Maturity** (plan 35 T1) only rises (I16): `promote` makes a memory `repeated` at `memory.repeat_uses` uses and then
+  `established` at `memory.established_successes` verified successes; it runs inside `reinforce` and `succeed` (a
+  verified outcome; a reinforcing action item whose effect the collector saw is one).
 - **Decay** is computed when read (`strength`): `strength·exp(-Δt·ln2/half_life)` from the last use; pinned and hard none.
 
 A link is a statement (design 32, knowledge/grammar.py): `memory_links.roles` holds its compact form
 `src kind dst {role: value, ...}` (masked); roles that are not in the compact form are kept after it as text."""
 import json
 import math
+import os
 import re
 import secrets
 import time
@@ -64,6 +77,33 @@ PAGE = 500                      # memories read per page by archive_decayed     
 
 def _cfg(key):
     return lucy_config.get("memory."+key)
+
+
+SPACE = "fast"   # the embedding space memories live in, for good (design 38 §3.3); cosines are never compared across spaces
+_MISSING = object()
+
+
+def _default(dotted):
+    node = lucy_config.base(lucy_config.MAIN)
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return _MISSING
+        node = node[part]
+    return node
+
+
+def threshold(name, section="memory", space=SPACE) -> float:
+    """A cosine threshold of one embedding space (design 38 §3.3, plan 35 K-c): `<section>.thresholds.<space>.<name>`.
+    The old flat key `<section>.<name>` is the fallback, so a personal override made before the move keeps working: it is
+    used when it differs from its repo default while the per-space value does not (the owner's per-space value wins).
+    KeyError when neither exists."""
+    spaced, flat = f"{section}.thresholds.{space}.{name}", f"{section}.{name}"
+    value, old = lucy_config.get(spaced, None), lucy_config.get(flat, None)
+    if value is None and old is None:
+        raise KeyError(f"{lucy_config.MAIN}: {spaced}")
+    if value is None or (old is not None and value == _default(spaced) and old != _default(flat)):
+        return float(old)
+    return float(value)
 
 
 def _clean(text):
@@ -373,7 +413,7 @@ def _join(db, groups, mid, vec):
         s = float(c["centroid"] @ vec)
         if s > score:
             best, score = cid, s
-    if best is not None and score >= float(_cfg("join")):
+    if best is not None and score >= threshold("join"):
         c = groups[best]
         n = len(c["members"])
         c["centroid"] = _unit(c["centroid"]*n+vec).astype(np.float32)
@@ -397,15 +437,16 @@ def _meta(db, key, default=None):
     return default if row is None else _loads(row[0], default)
 
 
-def index(db, engine, embedder, now=None) -> int:
+def index(db, engine, embedder, now=None, limit=None) -> int:
     """The librarian's pass over memories: embeds active memories missing from the engine (outside any transaction),
     adds them (kind memory) and joins them to clusters; drops memories no longer active from the engine and their
-    clusters. Returns how many were embedded."""
+    clusters. limit: at most this many embedded per call (the librarian's batch_awake / batch_idle, design 38 §3.4).
+    Returns how many were embedded."""
     np = _numpy()
     have = {i[len(PREFIX):] for i in engine.ids() if i.startswith(PREFIX)}
     active = {r["id"]: r for r in db.execute("SELECT id, text, created, hard FROM memories WHERE status='active'")}
     gone = sorted(have-set(active))
-    new = [active[i] for i in active if i not in have]
+    new = [active[i] for i in active if i not in have][:limit]
     if gone:
         engine.remove([PREFIX+i for i in gone])
         with db:
@@ -442,7 +483,7 @@ class Recluster:
 
     def run(self, db, stop=lambda: False) -> bool:
         np = _numpy()
-        join = float(_cfg("join"))
+        join = threshold("join")
         while self.pos < len(self.ids):
             if stop():
                 return False
@@ -512,33 +553,56 @@ def _memories(engine):
 def candidate(item, *, db, engine, now=None) -> str | None:
     """One soft experience item the librarian embedded (`{id, kind, text, vec, hard, at, ref}`, optional `voice` and
     `action`): None for a hard item; "asked"/"skipped" (asks cap) for a preference, a correction or an unverified novel
-    action; "novel" when queued for memory_propose; "reinforced" when the nearest memory took it; "known" otherwise."""
+    action; "remembered" when the auto gate kept it as an automatic memory; "novel" when queued for memory_propose;
+    "reinforced" when the nearest memory took it; "known" otherwise. engine None (no librarian or embedder): novelty
+    can't be judged and nothing is unique, so a small item is kept and any other goes to the Decision path."""
     if item.get("hard"):
         return None
     now = time.time() if now is None else now
     text = _clean(item.get("text") or "").strip()
+    if engine is None:   # fail closed: no vectors, never "unique"
+        if _matches(text, "ask_patterns") or (item.get("action") and not _effect(db, item, text)):
+            return _ask(db, item, text, now)
+        return _novel(db, None, item, text, None, None, now)
     vec = _unit(item["vec"])
     near = engine.search(vec, 1, _memories(engine)) if engine.size else []
     best = (near[0][0][len(PREFIX):], near[0][1]) if near else None
-    novel = float(_cfg("novel"))
+    novel = threshold("novel")
     if best and best[1] >= novel and _matches(text, "correct_patterns"):
         return _ask(db, item, text, now)
     if _matches(text, "ask_patterns"):
         return _ask(db, item, text, now)
     need = int(_cfg("novel_min_neighbours"))
-    alike = float(_cfg("novel_similarity"))
+    alike = threshold("novel_similarity")
     hits = engine.search(vec, need+1, _soft(engine)) if engine.size else []
     neighbours = [h for h in hits if h[0] != str(item.get("id")) and h[1] >= alike]
     far = all(float(c["centroid"] @ vec) < novel for c in clusters(db).values())
     if len(neighbours) < need and far:
         if item.get("action") and not _effect(db, item, text):
             return _ask(db, item, text, now)
-        _propose(db, engine, item, text, vec)
-        return "novel"
+        scores = ([float(best[1])] if best else []) + [float(h[1]) for h in hits if h[0] != str(item.get("id"))]
+        alike = max(scores, default=0.0)   # its best cosine to any memory or other soft item (fast space)
+        return _novel(db, engine, item, text, vec, alike, now)
     if best is None:
         return "known"
     _reinforce(db, best[0], item, now)
+    if item.get("action") and _effect(db, item, text):   # the collector saw its effect: a verified success (plan 35 T1)
+        succeed(best[0], True, db=db)
     return "reinforced"
+
+
+def _novel(db, engine, item, text, vec, similarity, now):
+    """A novel item through the auto gate: kept as an automatic memory ("remembered": small, or unique and short), or
+    published for memory_propose ("novel"; a long unique one flagged so accept keeps what the model writes)."""
+    why = auto_verdict(db, text, similarity, now)
+    if why == "small" or (why == "unique" and len(text) <= int(_cfg("auto.max_chars"))):
+        try:
+            auto_write(db, text, why, sources=[item.get("ref") or item.get("id")], now=now, similarity=similarity)
+            return "remembered"
+        except ValueError:
+            why = None   # memory.max_rows reached (or no text): the Decision path, which says so when approved
+    _propose(db, engine, item, text, vec, auto=why)
+    return "novel"
 
 
 def _size(payload):
@@ -569,11 +633,12 @@ def fit(payload, limit) -> dict:
     return payload
 
 
-def _propose(db, engine, item, text, vec):
-    """Publish the item as memory.novel and add it to the queued memory_propose run (one queued run at most)."""
+def _propose(db, engine, item, text, vec, auto=None):
+    """Publish the item as memory.novel and add it to the queued memory_propose run (one queued run at most). auto: the
+    gate's verdict ("unique": accept keeps what the model writes for this item with no Decision)."""
     import lucytop.plane.tasks as lucy_tasks
     k = int(_cfg("context_memories"))
-    near = engine.search(vec, k, _memories(engine)) if k and engine.size else []
+    near = engine.search(vec, k, _memories(engine)) if k and engine is not None and engine.size and vec is not None else []
     shown = []
     for eid, _ in near:
         r = get(db, eid[len(PREFIX):])
@@ -582,7 +647,7 @@ def _propose(db, engine, item, text, vec):
     FIELD = lucy_config.number("memory.field_chars", FIELD_CHARS)
     payload = {"id": _clean(item.get("id"))[:FIELD], "kind": _clean(item.get("kind") or "")[:FIELD],
                "ref": _clean(item.get("ref") or item.get("id"))[:FIELD], "at": item.get("at"),
-               "text": text[:int(_cfg("item_chars"))], "near": shown}
+               "text": text[:int(_cfg("item_chars"))], "near": shown, **({"auto": auto} if auto else {})}
     event = lucy_store.publish(db, "memory.novel", "librarian", fit(payload, int(lucy_config.get("collector.event_bytes"))))
     try:
         lucy_tasks.queue(db, "memory_propose", "memory.novel", event=event)
@@ -594,6 +659,41 @@ def reinforce(db, id, source, now=None) -> None:
     """Design 33 §F.2 reinforce(m, src): what a non-novel experience item does to its nearest memory (one more use, the
     source kept, strength raised by memory.reinforce in memory.reinforce_form, the decay clock restarted)."""
     _reinforce(db, id, {"ref": source}, time.time() if now is None else now)
+
+
+def promote(row) -> str:
+    """Design 26 §7 item 7, design 33 §F.2: a memory's maturity from its counters, never lower than it is (I16):
+    unverified → repeated at memory.repeat_uses uses, repeated → established at memory.established_successes verified
+    successes (in that order: successes alone never skip repeated)."""
+    level = MATURITY.index(row["maturity"]) if row["maturity"] in MATURITY else 0
+    if level == 0 and int(row["uses"] or 0) >= int(_cfg("repeat_uses")):
+        level = 1
+    if level == 1 and int(row["successes"] or 0) >= int(_cfg("established_successes")):
+        level = 2
+    return MATURITY[level]
+
+
+def _promote(db, mid):
+    """Inside the caller's transaction: store promote(row) when it rose; the maturity now (None for no such memory)."""
+    r = get(db, mid)
+    if r is None:
+        return None
+    level = promote(r)
+    if level != r["maturity"]:
+        db.execute("UPDATE memories SET maturity=? WHERE id=?", (level, mid))
+    return level
+
+
+def succeed(id, ok: bool, db=None) -> str | None:
+    """A verified outcome of an active memory (plan 35 T1): one more success (ok) or failure, then promote. Its maturity
+    after, or None when there is no such active memory (nothing written)."""
+    with _db(db) as db, db:
+        r = get(db, id)
+        if r is None or r["status"] != "active":
+            return None
+        column = "successes" if ok else "failures"
+        db.execute(f"UPDATE memories SET {column}=COALESCE({column},0)+1 WHERE id=?", (id,))
+        return _promote(db, id)
 
 
 def _raised(s):
@@ -609,6 +709,7 @@ def _reinforce(db, mid, item, now):
         db.execute("UPDATE memories SET uses=COALESCE(uses,0)+1, strength=?, last_used=?, sources=? WHERE id=?",
                    (_raised(strength(r, now)), now,
                     json.dumps(_sources(r["sources"], [item.get("ref") or item.get("id")])), mid))
+        _promote(db, mid)
         for cid, c in clusters(db).items():
             if mid in c["members"] and len(c["members"]) >= int(_cfg("merge_min")):
                 noted = _meta(db, MERGE, [])
@@ -619,20 +720,33 @@ def _reinforce(db, mid, item, now):
 # Model proposals: actions the owner decides --------------------------------------------------------------------------
 
 def _items(db, run):
+    """The run's memory.novel payloads; an `auto` flag counts only on a memory.novel event the librarian published."""
     ids = [int(i) for i in (run.get("input") or {}).get("events") or []]
     if not ids:
         return []
-    rows = db.execute(f"SELECT payload FROM events WHERE id IN ({','.join('?'*len(ids))}) ORDER BY id", ids).fetchall()
-    return [p for p in (_loads(r[0], None) for r in rows) if isinstance(p, dict)]
+    rows = db.execute(f"SELECT payload, source, topic FROM events WHERE id IN ({','.join('?'*len(ids))}) ORDER BY id",
+                      ids).fetchall()
+    out = []
+    for payload, source, topic in rows:
+        p = _loads(payload, None)
+        if isinstance(p, dict):
+            if source != "librarian" or topic != "memory.novel":
+                p.pop("auto", None)
+            out.append(p)
+    return out
 
 
 def accept(db, run, body, got):
     """The task runner's handler for a valid memory_propose output: each memory becomes a proposed `memory` action (it is
-    written only when the owner approves it); links to anything but an active memory are dropped. Returns None."""
+    written only when the owner approves it); links to anything but an active memory are dropped. The one exception is
+    the auto gate's: the first memory written for an item the librarian found highly unique is kept as an automatic
+    memory with no Decision (body["remembered"]), unless the gate is closed now (off, F12, the cap, the guard). Returns
+    None."""
     import lucytop.plane.actions as lucy_actions
     items = _items(db, run)
     refs = {str(i.get("id")): i.get("ref") or i.get("id") for i in items}
-    proposed = []
+    unique = {str(i.get("id")) for i in items if i.get("auto") == "unique"}
+    proposed, kept_auto, now = [], [], time.time()
     for m in body.get("memories") or []:
         try:
             text, form = _text(m.get("text") or ""), _form(m.get("form"))
@@ -645,12 +759,127 @@ def accept(db, run, body, got):
             r = get(db, to)
             if l.get("kind") in LINKS and r is not None and r["status"] == "active":
                 kept.append([to, l["kind"]])
+        item = str(m.get("item")) if m.get("item") is not None else (next(iter(refs)) if len(refs) == 1 else None)
+        if item in unique and auto_blocked(db, text, now) is None:   # highly unique: kept, no Decision (once per item)
+            unique.discard(item)
+            try:
+                kept_auto.append(auto_write(db, text, "unique", form=form, links=kept, now=now,
+                                            sources=[f"task:{run['name']}"]+([ref] if ref else [])))
+                continue
+            except ValueError:
+                pass   # memory.max_rows reached: proposed instead
         payload = {"op": "add", "text": text, "form": form, "links": kept,
                    "sources": [f"task:{run['name']}"]+([ref] if ref else [])}
         proposed.append(lucy_actions.propose(db, "memory", f"remember: {text}"[:120], "safe", f"task:{run['name']}",
                                              payload, ttl=float(_cfg("ask_ttl_hours"))*3600))
     body["proposed"] = proposed
+    if kept_auto:
+        body["remembered"] = kept_auto
     return None
+
+
+# Automatic memories (owner: "make small memories or highly unique memories automatic") --------------------------------
+
+AUTO = "auto"   # an automatic memory's first source and its history op; hints["auto"] holds why ("small" or "unique")
+
+
+def _guard_refuses(text):
+    """Why the knowledge guard's rules refuse text for an automatic memory (a never-read name, or a path in it that is
+    never read), else None. Fail closed: a check that fails refuses."""
+    try:
+        import lucytop.knowledge.guard as lucy_guard
+        if (hit := lucy_guard.NAME_RULES.search(text)):
+            return f"never: {hit.group(0)}"
+        for path in re.findall(r"(?<![\w])(?:~|/)[^\s'\"`,;)]+", text):
+            if (why := lucy_guard.never(os.path.expanduser(path))):
+                return why
+    except Exception:
+        return "guard check failed"
+    return None
+
+
+def auto_today(db, now=None) -> int:
+    """Automatic memories written since local midnight (forgotten ones count too)."""
+    now = time.time() if now is None else now
+    return db.execute("SELECT COUNT(*) FROM memories WHERE json_extract(hints, '$.auto') IS NOT NULL AND created>=?",
+                      (_day(now),)).fetchone()[0]
+
+
+def auto_blocked(db, text, now=None) -> str | None:
+    """Why no automatic memory may be written now, else None: off (memory.auto.enabled), paused (F12), the daily cap
+    (memory.auto.per_day; 0 = unlimited) or the guard. Fail closed: an unreadable setting or pause flag blocks."""
+    import lucytop.plane.pause as lucy_pause
+    try:
+        if not _cfg("auto.enabled"):
+            return "off"
+        if lucy_pause.blocks(db, "task"):
+            return "paused"
+        cap = int(_cfg("auto.per_day") or 0)
+        if cap > 0 and auto_today(db, now) >= cap:
+            return "cap"
+    except Exception:
+        return "unreadable"
+    return _guard_refuses(text)
+
+
+def auto_verdict(db, text, similarity, now=None) -> str | None:
+    """The auto gate for one novel item: "small" (at most memory.auto.max_chars), "unique" (similarity, its best cosine
+    in the fast space, at most memory.auto.max_similar), else None (the Decision path). similarity None (no librarian
+    or embedder) is never unique; small needs no vectors. Blocked (auto_blocked): None."""
+    if not text or auto_blocked(db, text, now) is not None:
+        return None
+    if len(text) <= int(_cfg("auto.max_chars")):
+        return "small"
+    if similarity is not None and float(similarity) <= float(_cfg("auto.max_similar")):
+        return "unique"
+    return None
+
+
+def _hypothesis(line):
+    """A statement an automatic memory carries, compact form only: a hypothesis from `auto`, whatever it claimed (never
+    may_act); None for a line with no compact form."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    st = lucy_grammar.parse(_clean(line))
+    if not st.formal():
+        return None
+    st.status, st.from_ = "hypothesis", AUTO
+    return _clean(lucy_grammar.render(st))
+
+
+def auto_write(db, text, why, *, form="episode", sources=(), links=(), now=None, similarity=None) -> str:
+    """Write one automatic memory in one transaction: soft, never pinned, not explicit (normal decay), sources `auto`
+    plus its provenance, history [{op: auto, why}], hints {auto: why, statements: its compact form as a hypothesis from
+    auto}; journaled and narrated as a shared thought (source librarian, narrator memory) and published as memory.auto.
+    ValueError (nothing written) for no text or past memory.max_rows. Returns the id."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    now = time.time() if now is None else now
+    text, form = _text(text), _form(form)
+    lines = [l for l in [_hypothesis(text)] if l]
+    hints = {"auto": why, **({"statements": lines} if lines else {})}
+    step = {"at": now, "op": AUTO, "why": why, **({"similarity": round(float(similarity), 4)} if similarity is not None else {})}
+    with db:
+        id = _insert(db, text, form, pinned=False, explicit=False, sources=[AUTO, *[s for s in sources if s]], now=now,
+                     history=[step], hints=hints)
+        for to, kind in links or ():
+            try:
+                _link(db, id, to, kind, 1.0, "", now)
+            except ValueError:
+                pass   # its target went away: kept without that link
+        said = lucy_grammar.say("memory.auto", {"id": id, "text": text, "why": why})
+        lucy_journal.record_now(db, "librarian", "finding", said,
+                                refs={"memory": id, "auto": why, "narrator": "memory", "monologue": "shared"}, at=now)
+        lucy_store.publish(db, "memory.auto", "librarian", {"id": id, "why": why, "text": text[:int(_cfg("auto.max_chars")) or 200]},
+                           commit=False)
+    return id
+
+
+def auto_recent(db, since, limit=50) -> list:
+    """Active automatic memories created since, newest first ({id, text, why, created, pinned})."""
+    return [{"id": r["id"], "text": r["text"], "why": _loads(r["hints"], {}).get("auto"), "created": r["created"],
+             "pinned": bool(r["pinned"])}
+            for r in db.execute("SELECT id, text, hints, created, pinned FROM memories WHERE status='active' AND "
+                                "json_extract(hints, '$.auto') IS NOT NULL AND created>=? ORDER BY created DESC, rowid DESC "
+                                "LIMIT ?", (since, int(limit)))]
 
 
 def stale(db, payload) -> str | None:
@@ -751,7 +980,7 @@ def splits(text, embedder) -> list | None:
     if len(sentences) < 2:
         return None
     vecs = np.asarray(embedder.embed(sentences), dtype=np.float32)
-    split, cents, groups = float(_cfg("fragment_split")), [], []
+    split, cents, groups = threshold("fragment_split"), [], []
     for sentence, vec in zip(sentences, vecs):
         vec = _unit(vec)
         scores = [float(_dot(c, vec)) for c in cents]
@@ -785,7 +1014,7 @@ def unmergeable(db, ids, engine=None) -> str | None:
         if any(v is None for v in vecs):
             return "a member has no vector yet"
         vecs = np.array([_unit(v) for v in vecs], dtype=np.float32)
-        if float(_dot(vecs, vecs.T).min()) < float(_cfg("merge_similarity")):
+        if float(_dot(vecs, vecs.T).min()) < threshold("merge_similarity"):
             return "the memories are not all memory.merge_similarity alike"
     return None
 

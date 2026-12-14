@@ -2,7 +2,7 @@ import os
 import stat
 import threading
 import time
-from concurrent.futures import Future, wait
+from concurrent.futures import Future
 
 import pytest
 import yaml
@@ -13,6 +13,7 @@ import lucytop.lucy.mcp as lucy_mcp
 import lucytop.plane.service as lucy_service
 import lucytop.lucy.settings as lucy_settings
 import lucytop.plane.store as lucy_store
+from tests.ui.helpers import FakeTmux, Screen, drive_view, settled  # noqa: F401
 
 FLOOR = "lucytop.yaml:collector.floor_seconds"
 RESTART = "lucytop.yaml:ui.layout.rail_min"
@@ -55,43 +56,6 @@ def ticks_until(c, check, timeout=3.0):
             return True
         time.sleep(.02)
     return check()
-
-
-def settled(c, timeout=3.0):
-    """Wait (bounded, on the futures themselves) until every background job the pane started has finished."""
-    wait([future for future, _ in c.pending.values()], timeout)
-
-
-class StopView(Exception):
-    pass
-
-
-def drive_view(c, keys, kind=None, rounds=50):
-    """Run ctl.view on a fake screen with read_key fed from keys. None stands for no key: the pane's background jobs
-    settle first, then read_key times out (curses.error) so the loop ticks. After the last key the loop keeps ticking
-    while jobs are pending (bounded by rounds), then stops. Returns the screen."""
-    import curses
-    from unittest.mock import patch
-    keys, left = iter(keys), [rounds]
-
-    def read(scr):
-        try:
-            key = next(keys)
-        except StopIteration:
-            if not c.pending or left[0] <= 0:
-                raise StopView
-            left[0] -= 1
-            key = None
-        if key is None:
-            settled(c)
-            raise curses.error()
-        return key
-
-    screen = Screen()
-    with patch.object(ctl.curses, "curs_set", create=True):
-        with pytest.raises(StopView):
-            ctl.view(screen, kind or c.kind, read, None, c)
-    return screen
 
 
 def leaf_key(c, key):
@@ -456,16 +420,6 @@ sys.exit(plan.get("code", 0))
 """
 
 
-class Screen:
-    def __init__(s): s.text, s.cleared = [], 0
-    def erase(s): s.text = []
-    def clear(s): s.cleared += 1
-    def getmaxyx(s): return (12, 80)
-    def addnstr(s, y, x, t, n, *a): s.text.append(t)
-    def refresh(s): pass
-    def timeout(s, ms): pass
-
-
 @pytest.fixture(autouse=True)
 def outside_tmux(monkeypatch):
     monkeypatch.delenv("TMUX_PANE", raising=False)
@@ -522,14 +476,6 @@ def prompts_pane(name="lazy_agent", **kw):
     c.sel = c.names.index(name)
     c.tick(); c.tick()
     return c
-
-
-class FakeTmux:
-    def __init__(self):
-        self.calls = []
-    def __call__(self, *args):
-        self.calls.append(args)
-        return ""
 
 
 def test_enter_opens_leaf_view_only(leaf):
@@ -771,7 +717,7 @@ def test_headings_name_lucy_control():
     import lucytop.ui.control as lucy_control
     c = lucy_control.Control("services")
     assert c.render(10, 80)[0][0].startswith("Lucy Control · Services & Tasks")
-    assert lucy_control.restart_target({"path": "ui.control.prompts_share"}) == "Lucy Control"
+    assert lucy_control.restart_target({"path": "ui.control.leaf_share"}) == "Lucy Control"
     # tmux titles stay as they are, so a running Lucy Control window is found and kept on reattach
     assert lucy_control.TITLES["settings"] == "Settings     F8"
 
@@ -814,12 +760,14 @@ def base_text(name="lazy_agent"):
 
 
 class LucyTmux:
-    """A tmux with Lucy Claude · Control's pane: options and titles are dicts; display-message on a pane it does not
-    know raises, as tmux does; every call's timeout is recorded."""
-    def __init__(self, pane="%9", title="Lucy Claude · Control", dead="0", command="Python",
-                 start="/usr/bin/python3 /repo/lucy_panes.py --launch CC", screen="╭─\n│ > \n╰─\n  ? for shortcuts", enter_fails=False):
-        self.options = {"@lucy_ctl_claude": pane} if pane else {}
-        self.titles = {pane: title} if pane else {}
+    """A tmux with Lucy's pane (@lucy_C, already in Lucy Control's AI column) unless told otherwise: options and titles
+    are dicts; display-message on a pane it does not know raises, as tmux does; every call's timeout is recorded.
+    option="@lucy_ctl_claude" with Luke's title and --launch CC models Luke's pane (control.send_request)."""
+    def __init__(self, pane="%9", title=None, dead="0", command="Python",
+                 start="/usr/bin/python3 /repo/src/lucytop/lucy/panes.py --launch C", screen="╭─\n│ > \n╰─\n  ? for shortcuts",
+                 enter_fails=False, option="@lucy_C"):
+        self.options = {option: pane} if pane else {}
+        self.titles = {pane: lucy_config.get("claude.lucy.title") if title is None else title} if pane else {}
         self.state = {"dead": dead, "command": command, "start": start}
         self.screen, self.enter_fails = screen, enter_fails
         self.calls, self.timeouts = [], []
@@ -830,11 +778,14 @@ class LucyTmux:
             return self.options.get(args[-1], "")
         if args[0] == "display-message":
             target = args[args.index("-t")+1]
+            if target == "main:Control":
+                return args[-1].replace("#{pane_id}", "%1")
             if target not in self.titles:
                 raise RuntimeError("tmux display-message: can't find pane")
             fmt = args[-1]   # answers whichever of these fields the format asks for, in its order
             fields = {"#{pane_dead}": self.state["dead"], "#{pane_current_command}": self.state["command"],
-                      "#{pane_start_command}": self.state["start"], "#{@lucy_title}": self.titles[target]}
+                      "#{pane_start_command}": self.state["start"], "#{@lucy_title}": self.titles[target],
+                      "#{window_name}": "Control"}
             for name, value in fields.items():
                 fmt = fmt.replace(name, value)
             return fmt
@@ -1046,12 +997,11 @@ def test_question_key_types_into_lucy_without_enter():
     pick(c, lambda x: x.id == a.id)
     c.key("?"); c.tick()
     assert tmux.sends() == [("send-keys", "-t", "%9", "-l", f"about decision #{a.id}: ")]   # no Enter
-    assert ("select-pane", "-t", "%9") in tmux.calls
-    assert c.message == ("typed into Lucy Claude · Control (no Enter): finish the question there", False)
+    assert ("select-pane", "-t", "%9") in tmux.calls                 # Lucy, in Lucy Control's AI column, has the focus
+    assert c.message == ("typed into Lucy (no Enter): finish the question there", False)
     title = tmux.calls.index(next(x for x in tmux.calls if x[0] == "display-message"))
     assert title < tmux.calls.index(tmux.sends()[0])
-    timeout = float(lucy_config.get("collector.call_timeout"))
-    assert all(t == timeout for x, t in zip(tmux.calls, tmux.timeouts) if x[0] in ("send-keys", "display-message", "show-options"))
+    assert all(t is not None for t in tmux.timeouts)   # every tmux call bounded (ui.marks_timeout / collector.call_timeout)
     c.key("n"); c.tick()   # the old key, an alias for one release
     assert len(tmux.sends()) == 2 and tmux.sends()[1][-1] == f"about decision #{a.id}: "
     assert ctl.HINTS["meta"] == "↑↓ item · Enter detail in leaf · a approve · x reject · e edit draft · ? ask Lucy · q back"
@@ -1065,22 +1015,23 @@ def test_question_key_types_into_lucy_without_enter():
 
 
 def test_request_only_to_titled_lucy_pane():
+    """? asks Lucy (plan 36 T10): never another pane under her option, never Luke's (CC) pane."""
     lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
-    for tmux in (LucyTmux(title="Lucy Claude     F4"), LucyTmux(pane=None), LucyTmux()):
-        if tmux.options and tmux.titles.get("%9") == "Lucy Claude · Control":
+    for tmux in (LucyTmux(title="Luke · advises"), LucyTmux(pane=None), LucyTmux(), LucyTmux(option="@lucy_ctl_claude")):
+        if tmux.options.get("@lucy_C") and tmux.titles.get("%9") == lucy_config.get("claude.lucy.title"):
             tmux.titles.clear()   # an option naming a pane that is gone
         c = meta_pane(tmux)
         c.key("?"); c.tick()
-        assert tmux.sends() == [] and c.heals == [1]
-        assert c.message == ("Lucy Claude · Control is not open — reopening; press ? again", True)
+        assert tmux.sends() == [] and c.heals == []
+        assert c.message[1] and ("not open" in c.message[0] or "not sent" in c.message[0])
 
 
 def test_request_refuses_dead_or_shell_pane():
     lucy_drafts.create("prompt", "lazy_agent", base_text()+"\nMORE.", "say more")
-    tmux = LucyTmux(dead="1")   # remain-on-exit keeps a dead pane's title: reopened
+    tmux = LucyTmux(dead="1")   # remain-on-exit keeps a dead pane's title
     c = meta_pane(tmux)
     c.key("?"); c.tick()
-    assert tmux.sends() == [] and c.heals == [1] and "not open" in c.message[0]
+    assert tmux.sends() == [] and c.message == ("Lucy is not open — reattach LucyTop to reopen her", True)
     for command in ("claude", "Python", "python3.13"):   # Claude Code itself, or its launcher
         tmux = LucyTmux(command=command)
         c = meta_pane(tmux)
@@ -1093,7 +1044,7 @@ def test_request_to_a_live_pane_without_claude_does_not_promise_a_reopen():
     for tmux in (LucyTmux(command="zsh", start="/bin/zsh -c 'exec /bin/zsh -l'"), LucyTmux(command="zsh"), LucyTmux(start="/bin/zsh -l")):
         c = meta_pane(tmux)
         c.key("?"); c.tick()
-        assert tmux.sends() == [] and c.heals == [] and c.message == ("Claude Code is not running in Lucy Claude · Control", True)
+        assert tmux.sends() == [] and c.heals == [] and c.message == ("Claude Code is not running in Lucy's pane", True)
 
 
 def test_request_refused_while_lucy_asks_a_question():
@@ -1103,7 +1054,7 @@ def test_request_refused_while_lucy_asks_a_question():
         c = meta_pane(tmux)
         c.key("?"); c.tick()
         assert tmux.sends() == [] and c.heals == []
-        assert c.message == ("Lucy Claude · Control is waiting for an answer — answer it there first", True)
+        assert c.message == ("Lucy is waiting for an answer — answer it there first", True)
         capture = next(a for a in tmux.calls if a[0] == "capture-pane")
         assert capture[capture.index("-t")+1] == "%9"
     tmux = LucyTmux(screen="Do you want to make this edit?\n"+"done\n"*30+"> ")   # scrolled far above: no question
@@ -1125,11 +1076,14 @@ def test_enter_not_sent_is_not_retyped():
 @pytest.mark.parametrize("start", ["/usr/bin/python3 /repo/lucy_panes.py --launch CC",                 # before the src move (shim)
                                    "/usr/bin/python3 /repo/src/lucytop/lucy/panes.py --launch CC"])  # after it
 def test_meta_types_into_cc_started_from_old_or_new_path(start):
+    """control.send_request still types into the CC pane (Luke), the old path's checks; Control's ? no longer uses it."""
+    def LucyTmux(start, **kw):
+        return globals()["LucyTmux"](start=start, title="Luke · advises", option="@lucy_ctl_claude", **kw)
     tmux = LucyTmux(start=start)
     assert ctl.send_request(tmux, "about decision #3: ") == "typed"
     assert tmux.sends() == [("send-keys", "-t", "%9", "-l", "about decision #3: ")]
     with pytest.raises(ctl.NotClaude):
-        ctl.send_request(LucyTmux(start=start.replace("CC", "C")), "x")
+        ctl.send_request(LucyTmux(start.replace("CC", "C")), "x")
 
 
 def test_request_typing_timeout_is_not_retyped():
@@ -1143,7 +1097,7 @@ def test_request_typing_timeout_is_not_retyped():
     tmux = Slow()
     c = meta_pane(tmux)
     c.key("?"); c.tick()
-    assert c.message == ("may have been typed into Lucy Claude · Control — check there before pressing ? again", True)
+    assert c.message == ("may have been typed into Lucy — check there before pressing ? again", True)
     assert c.heals == [] and len(tmux.sends()) == 1
 
 

@@ -30,6 +30,8 @@ DENIED = ("lucytop.yaml:paths.*", "lucytop.yaml:claude.*", "lucytop.yaml:collect
           "lucytop.yaml:models.light_free_mb_min",   # the free-memory threshold's floor: Lucy's free loads never go below it
           # what the installer downloads for the knowledge library (URLs) and the sha256 each file must match.
           "lucytop.yaml:knowledge.models.*",
+          # plan 35 K-e: an embedding space is turned on only by an approved model Decision (knowledge/spaces.py)
+          "lucytop.yaml:knowledge.spaces.*.enabled",
           # data tables: what feeds a safety or privacy judgement stays in the repo file.
           "data/lazy_route.yaml:careful", "data/lazy_route.yaml:careful.*",          # destructive commands (second opinion)
           "data/connections.yaml:telemetry", "data/connections.yaml:telemetry.*",    # what is flagged as telemetry
@@ -190,6 +192,8 @@ def validate_value(entry, value):
         for k, v in value.items():
             if not _text(k, 200) or not _text(v, 300):
                 raise ValueError(f"entry {k!r}: keys and values must be text (quote words like On or Off)")
+            if "key_pattern" in entry and not re.fullmatch(entry["key_pattern"], k):
+                raise ValueError(f"entry {k!r}: not an allowed key")
             if "choices" in entry and v not in entry["choices"]:
                 raise ValueError(f"entry {k!r}: must be one of " + ", ".join(entry["choices"]))
         return dict(value)

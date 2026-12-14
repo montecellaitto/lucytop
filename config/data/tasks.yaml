@@ -10,7 +10,7 @@
 #     budget: {calls_per_day: N, in_bytes_per_day: N}
 #     priority: high | normal | low            who goes first when several runs wait (default normal); a demand run always goes first
 #     enabled: true
-log_summary:                   # the Logs pane's (F7) Live summary: one run per logs.batch the pane publishes
+log_summary:                   # log summaries (Home Logs tile, F7): one run per logs.batch the collector publishes
   prompt: log_summary
   profile: log_summary
   recipe: log_summary
@@ -19,6 +19,7 @@ log_summary:                   # the Logs pane's (F7) Live summary: one run per 
   output: {schema: log_summary}
   destination: result
   budget: {calls_per_day: 200, in_bytes_per_day: 20000000}
+  gate: {items: lines, field: text, min_new: 0}   # the novelty gate (tasks.gate defaults): each batch's log lines, one ring (a stream: no subject); min_new 0: any new line (e.g. a new error, or a line outside the embedded sample) runs the summary, only a batch with no new line keeps the previous summary
   priority: high
   enabled: true
 optimize:                      # lazy optimize: proposes recipes from Lazy's filtered examples (each one an optimizer action)
@@ -52,6 +53,7 @@ file_summary:                  # a summary of each frequently used file (the lib
   output: {schema: file_summary}
   destination: result          # the librarian stores the answer (knowledge/summaries.py apply); the runner stores nothing in the library
   budget: {calls_per_day: 50, in_bytes_per_day: 20000000}
+  gate: {field: text, subject: item.path}   # the novelty gate (tasks.gate defaults): the file's text against that same file's earlier texts; an unchanged one keeps its summary
   priority: low
   enabled: true
 memory_propose:                # plan 29: the librarian queues each novel experience item (memory.novel events join the queued run); each
@@ -63,10 +65,11 @@ memory_propose:                # plan 29: the librarian queues each novel experi
   output: {schema: memory_propose}
   destination: result
   budget: {calls_per_day: 30, in_bytes_per_day: 20000000}
+  gate: {field: text, subject: item.id}     # the novelty gate (tasks.gate defaults): each experience item's text against that item's earlier texts
   enabled: true
 memory_coalesce:               # plan 29: dreaming queues one cluster of close memories at a time; the merged text is a proposal the
   prompt: memory_coalesce      # owner approves in Decisions (a memory action); approved, the originals are superseded in one transaction
-  profile: memory_text
+  profile: memory_judge        # judgment, hard to undo once approved: the default (strongest) model (design 38 §4)
   recipe: memory_coalesce
   trigger: {demand: memory_coalesce}
   tools: []
@@ -83,4 +86,39 @@ memory_fragment:               # plan 29: dreaming queues one memory whose parts
   output: {schema: memory_fragment}
   destination: result
   budget: {calls_per_day: 10, in_bytes_per_day: 10000000}
+  enabled: true
+mind_reflect:                  # plan 35 T7: reflection on the state of mind (design 26 §4.7); the mind queues it on a full idea queue, their
+  prompt: mind_reflect         # importance, or idle. At most 3 concepts or ideas citing EXISTING node ids, written only as hypotheses
+  profile: memory_judge        # created_by model (knowledge/reflect.py); one unknown id rejects the whole answer (counted). Its daily cap
+  recipe: mind_reflect         # is also mind.reflections_per_day
+  trigger: {demand: mind_reflect}
+  tools: []
+  output: {schema: mind_reflect}
+  destination: result
+  budget: {calls_per_day: 20, in_bytes_per_day: 10000000}
+  gate: {subject: input.nodes.0.id}   # the novelty gate (tasks.gate defaults): the subgraph as one text, against earlier subgraphs with the same root
+  priority: low
+  enabled: true
+mind_label:                    # plan 35 T7: names one new or changed group of memories (label propagation over the clusters, no model);
+  prompt: mind_label           # the answer is the group's concept node with about hypotheses to its members, created_by model. Its daily
+  profile: memory_judge        # cap is also mind.labels_per_day
+  recipe: mind_label
+  trigger: {demand: mind_label}
+  tools: []
+  output: {schema: mind_label}
+  destination: result
+  budget: {calls_per_day: 10, in_bytes_per_day: 5000000}
+  gate: {subject: meta.cluster}       # the novelty gate (tasks.gate defaults): the group's members as one text, against that group's earlier members
+  priority: low
+  enabled: true
+selfmod_propose:               # plan 35 T10: the self-modification review (knowledge/trial.py, a dream step) queues it when a measure drifts
+  prompt: selfmod_propose      # past selfmod.review_threshold, for ONE prompt or tunable at a time. The answer is only a proposal: it runs as
+  profile: memory_judge        # a trial and is applied (selfmod.apply) only after decide() passes it (I21). meta prompt, never self-modifiable
+  recipe: selfmod_propose
+  trigger: {demand: selfmod_propose}
+  tools: []
+  output: {schema: selfmod_propose}
+  destination: result
+  budget: {calls_per_day: 2, in_bytes_per_day: 2000000}
+  priority: low
   enabled: true

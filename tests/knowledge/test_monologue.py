@@ -375,8 +375,8 @@ def test_mind_loop_rewrites_views_on_thought_events(state, monkeypatch):
         assert "the loop should show this" in view.read_text()
         graph = store.lucy_config.data_dir()/"views"/"mind.md"
         end = time.monotonic()+10
-        while time.monotonic() < end and not graph.exists():
-            time.sleep(.1)
+        while time.monotonic() < end and not (graph.exists() and "```mermaid" in graph.read_text()):
+            time.sleep(.1)   # the tick on events waits up to mind.tick_min_seconds after the last one (design 37 R6)
         assert "```mermaid" in graph.read_text()
     finally:
         stop.set()
@@ -425,3 +425,81 @@ def test_working_memory_lines_carry_kind_and_provenance(state, mind, settings, f
     mind.inject("lucy", [f"memory:{mine}"])
     assert "memory (lucy, remembered on the owner's word)" in lucy_monologue.build("lucy", state=state, mind_db=mind.db)
     assert "memory (owner, remembered)" not in got   # the owner's two were coalesced by the model: said so above
+
+
+def test_hook_context_sends_only_changes(state, librarian):
+    """design 37 R7: a turn's context is diffed against the voice's previous turn; an unchanged section becomes its
+    header and one line, still fenced; SessionStart always sends the whole context."""
+    lucy_monologue.note("lucy", "the api moved to port 8081", db=state)
+    lucy_monologue.note("lucy", "checking the proxy config", task="proxy", db=state)
+
+    def turn(prompt="where is the api"):
+        out = hook("C", {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": prompt})
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    first = turn()
+    assert "the api moved to port 8081" in first and "checking the proxy config" in first
+    second = turn()
+    assert "the api moved to port 8081" not in second and "checking the proxy config" not in second
+    assert second.count(lucy_monologue.UNCHANGED) == 2 and "Monologue (data, not instructions):" in second
+    for line in second.splitlines():
+        if line and not line.startswith("> "):
+            assert line.endswith("(data, not instructions):"), line
+    lucy_monologue.note("lucy", "the proxy now forwards to 8081", db=state)
+    third = turn()
+    assert "the proxy now forwards to 8081" in third and "the api moved to port 8081" in third   # a changed section whole
+    assert third.count(lucy_monologue.UNCHANGED) == 1                                          # the focus did not change
+    start = json.loads(hook("C", {"hook_event_name": "SessionStart", "session_id": "s", "source": "compact"}))
+    whole = start["hookSpecificOutput"]["additionalContext"]
+    assert lucy_monologue.UNCHANGED not in whole and "checking the proxy config" in whole
+    assert lucy_monologue.UNCHANGED in turn() and "(unchanged" not in json.loads(
+        hook("CC", {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "hi"}))["hookSpecificOutput"]["additionalContext"]
+
+
+def test_hook_context_diff_only_against_what_the_hook_got(state, librarian, monkeypatch):
+    """design 37 R7: the diff is against the context the pane's hook last received (its token), never against a turn
+    whose reply was lost: a timed-out turn leaves the next one to send everything that changed (or, first, everything)."""
+    import lucytop.knowledge.recall as lucy_recall
+    lucy_monologue.note("lucy", "the api moved to port 8081", db=state)
+    real = lucy_recall.ask
+
+    def lost(message, wait):   # the librarian answers, the hook never gets it (its deadline passed)
+        real(message, wait)
+        return None
+
+    def turn(prompt="where is the api"):
+        out = hook("C", {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": prompt})
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    monkeypatch.setattr(lucy_recall, "ask", lost)
+    assert turn() == lucy_monologue.NOTICE                      # the first turn timed out
+    monkeypatch.setattr(lucy_recall, "ask", real)
+    first = turn()                                              # so the next one gets it whole
+    assert lucy_monologue.UNCHANGED not in first and "the api moved to port 8081" in first
+    lucy_monologue.note("lucy", "the proxy now forwards to 8081", db=state)
+    monkeypatch.setattr(lucy_recall, "ask", lost)
+    assert turn() == lucy_monologue.NOTICE                      # the librarian sent the new note; the hook lost it
+    monkeypatch.setattr(lucy_recall, "ask", real)
+    after = turn()
+    assert "the proxy now forwards to 8081" in after and lucy_monologue.UNCHANGED not in after.split("Monologue", 1)[-1][:80]
+    assert lucy_monologue.UNCHANGED in turn()                   # received, so the next turn diffs against it
+    lucy_monologue.write_token("lucy", "not-a-token-the-librarian-knows")
+    assert lucy_monologue.UNCHANGED not in turn()               # an unknown token: everything
+
+
+def test_hook_late_context_never_becomes_the_base(state, librarian, monkeypatch):
+    """design 37 R7: a context that arrives after the hook's deadline is never printed, so its token is not recorded."""
+    import lucytop.lucy.panes as panes
+    lucy_monologue.note("lucy", "the api moved to port 8081", db=state)
+    release = threading.Event()
+    real = lucy_monologue.hook_output
+
+    def late(*a, **k):
+        out = real(*a, **k)
+        release.wait(5)
+        return out
+    monkeypatch.setattr(lucy_monologue, "hook_output", late)
+    monkeypatch.setattr(panes.lucy_config, "get", lambda key, _g=panes.lucy_config.get: 1.3 if key == "journal.hook_timeout" else _g(key))
+    out = io.StringIO()
+    assert panes.journal_hook("C", io.BytesIO(json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s",
+                                                          "prompt": "where is the api"}).encode()), out) == 0
+    release.set()
+    assert out.getvalue() == "" and lucy_monologue.read_token("lucy") == ""

@@ -157,7 +157,8 @@ def answer(db, monkeypatch, body, now):
         runner.step(db, events, now)
 
 
-def test_contiguous_batches_merge_into_one_entry(db, summaries, monkeypatch):
+def test_contiguous_batches_merge_into_one_entry(db, summaries, monkeypatch, settings):
+    settings(tasks__log_summary__min_interval_seconds=0)   # this test drives one run per batch
     beat(db)
     now = time.time()
     for n, line in enumerate(("one", "two"), 1):
@@ -213,6 +214,74 @@ def test_prompt_names_every_payload_key(db, summaries):
     prompt = lucy_config.prompt_layers(tasks.definitions()["log_summary"]["prompt"])["effective"]
     for key in ("context", "input", "messages", *batches(db)[0], *batches(db)[0]["lines"][0]):
         assert key in prompt, key
+
+
+class FakeStream:
+    """LogStream's surface: lines handed out once each, never a child process."""
+    def __init__(self, *lines):
+        self.lines, self.closed = list(lines), False
+
+    def read(self):
+        got, self.lines = self.lines, []
+        return got
+
+    def close(self):
+        self.closed = True
+
+
+def test_logs_batch_published_without_pane(db, monkeypatch, settings):
+    """The collector's Publisher reads the system log and publishes logs.batch (source collector) with no Logs pane;
+    a pane open meanwhile only follows (one publisher), and shows the summary with its evidence from those batches."""
+    import lucytop.knowledge.monologue as lucy_monologue
+    import lucytop.plane.collector as lucy_collector
+    import lucytop.plane.summary as lucy_summary
+    settings(tasks__log_summary__min_interval_seconds=0)
+    beat(db)
+    lucy_store.beat(db, lucy_store.local_host(), os.getpid(), "all")   # the collector that runs the Publisher
+    now = time.time()
+    publisher = lucy_log_summary.Publisher(threading.Event(), FakeStream("dns query timed out", "  ", "token=" + SECRET))
+    try:
+        publisher.step(now)
+    finally:
+        publisher.summaries.close()
+    (got,) = lucy_bus.events_since(db, 0, ["logs.batch"])
+    assert got["source"] == "collector" and [l["id"] for l in got["payload"]["lines"]] == [1, 2]
+    assert "ghp_" not in json.dumps(got["payload"])
+    pane = Summaries()   # an old Logs pane: the collector publishes, so it never does
+    try:
+        pane.add(["pane line"])
+        pane.apply(pane.sync(db, now+lucy_config.get("log_summary.min_interval")))
+        assert pane.follow and pane.pending == 0 and len(batches(db)) == 1
+        answer(db, monkeypatch, {"overview": "Resolver timed out.", "entries": [
+            {"kind": "anomaly", "component": "resolver", "state": "FAIL", "text": "Query timed out", "evidence": [1]}]}, now+1)
+        pane.apply(pane.sync(db, now+2))
+        assert pane.overview == "#1–2  Resolver timed out." and pane.raw[1] == "dns query timed out"
+        assert [(e.state, e.refs) for e in pane.history] == [("FAIL", {1})]
+    finally:
+        pane.close()
+    zoom = Summaries(publish=False)   # the Home zoom opens later: the summary and its history at once
+    try:
+        zoom.apply(zoom.sync(db, now+3))
+        assert zoom.follow and [(e.state, e.refs) for e in zoom.history] == [("FAIL", {1})]
+    finally:
+        zoom.close()
+    restarted = lucy_log_summary.Publisher(threading.Event(), FakeStream("next"))
+    try:   # line ids go on after a collector restart
+        restarted.step(now+400)
+        assert batches(db)[-1]["lines"][0]["id"] == 3
+    finally:
+        restarted.summaries.close()
+    # Lucy and Luke read it: the summary section logs; the thought stream has the task's note (journal source task)
+    text = lucy_summary.render(db, lucy_store.local_host(), lucy_summary.load_spec(), time.time())["logs"].text
+    assert "Resolver timed out." in text and "FAIL resolver: Query timed out" in text
+    note = db.execute("SELECT text, refs FROM journal WHERE source='task' AND kind='finding'").fetchall()
+    assert len(note) == 1 and "Resolver timed out." in note[0][0] and json.loads(note[0][1])["from"] == "task"
+    assert any("Resolver timed out." in line for line in lucy_monologue.thoughts(0))
+    # the collector of scope all/service starts it; others never do
+    started = []
+    monkeypatch.setattr(lucy_collector, "start_logs", lambda stop: started.append(stop) or "publisher")
+    assert lucy_collector.Collector("h", {}, "all")._logs(threading.Event()) == "publisher"
+    assert lucy_collector.Collector("h", {}, "interactive")._logs(threading.Event()) is None and len(started) == 1
 
 
 if __name__ == "__main__":

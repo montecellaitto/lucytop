@@ -12,6 +12,7 @@ Indexing belongs to the librarian (Task 7) only, never a UI or collector thread.
 for Task 7. embedder=None indexes keyword-only (docs and FTS, no vectors)."""
 from typing import Callable, Iterable, Protocol
 
+import lucytop.knowledge.embed as lucy_embed
 import lucytop.knowledge.guard as lucy_guard
 import lucytop.knowledge.library as lucy_library
 from lucytop.knowledge.indexers import apps, filemap, lucytop_docs, manuals, settings, usage
@@ -44,17 +45,17 @@ REGISTRY = {ix.name: ix for ix in (manuals.Manuals(), apps.Apps(), settings.Sett
 SKIPPED = (Exception,)
 
 
-def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None" = None):
+def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None" = None, batch=None):
     """One pass of indexer `name` over db: {seen, changed, removed, errors}. stop (None, an Event or a callable) is
     checked between sources and between embedding slices; progress(name, counts) is called after each changed source
-    and at the end."""
+    and at the end. batch: texts embedded at once (default knowledge.embed_batch; an initialization recipe's step may set it)."""
     ix = REGISTRY[name]
     if not hasattr(ix, "discover"):
         return ix.run(db, stop)
     stopped = stopper(stop)
     counts, seen, complete, pending = {"seen": 0, "changed": 0, "removed": 0, "errors": 0}, set(), True, []
     model = getattr(embedder, "model", None) if embedder is not None else None
-    batch = max(1, int(setting("embed_batch")))
+    batch = max(1, int(batch or setting("embed_batch")))
     known = dict(db.execute("SELECT id, version FROM docs WHERE source=?", (name,)).fetchall())
 
     def failed(_why=None):
@@ -131,8 +132,9 @@ def _embed(db, embedder, hashes, counts):
     hashes = [h for h in hashes if h in texts]
     if not hashes:
         return True
-    try:
-        vecs = embedder.embed([texts[h] for h in hashes])
+    kinds = dict(db.execute(f"SELECT hash, kind FROM chunks WHERE hash IN ({','.join('?'*len(hashes))})", hashes).fetchall())
+    try:   # the per-kind cut (knowledge.truncate) and the length-sorted slices (knowledge/embed.py)
+        vecs = lucy_embed.embed_texts(embedder, [texts[h] for h in hashes], [kinds.get(h) for h in hashes])
     except Exception:
         counts["errors"] += 1
         return False

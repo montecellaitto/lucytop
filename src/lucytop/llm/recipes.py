@@ -2,7 +2,7 @@
 header is the recipe schema). Each field comes from one source in SOURCES, is masked and cut at a line boundary to its
 max_bytes before any JSON encoding, so a payload is never cut. Store reads share one connection per assemble(), never
 create the store, and give nothing when it is missing, locked or unreadable. Reads of the summary, the journal and the
-changes are cached per source until an event that changes them (summary.built, journal.*, changes.*)."""
+changes are cached per source until an event that changes them (summary.built, journal.*, state.changed.*)."""
 import json
 import re
 import sqlite3
@@ -21,7 +21,7 @@ RECALL_K, RECALL_K_MAX, MEMORIES_K, MEMORIES_K_MAX = 5, 20, 20, 50
 KINDS = re.compile(r"[a-z][a-z0-9_]{0,39}(?:\s*,\s*[a-z][a-z0-9_]{0,39}){0,19}")
 VOICES = ("lucy", "luke")
 # The cached reads and the event topics that invalidate them.
-TOPICS = {"summary": ("summary.built",), "journal": ("journal.*",), "changes": ("changes.*", "journal.collector")}
+TOPICS = {"summary": ("summary.built",), "journal": ("journal.*",), "changes": ("state.changed.*",)}
 
 _lock = threading.Lock()
 _cache = {}   # (store path, read key) -> (stamp, data)

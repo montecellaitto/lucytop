@@ -1,0 +1,10 @@
+# init.machine (plan 35 T14): the machine baseline: the collector's full first pass, the state summary and Machine.md
+# Format: config/data/schemas/init.yaml. Run with lucytop.py --init machine or Lucy's chain_run init.machine.
+name: init_machine
+purpose: "the machine baseline: the collector's full first pass, the state summary and Machine.md"
+role: task
+inputs: {}
+steps:
+  - {tool: init_step, args: {job: collector_pass, wait: 120, narrate: "init: the collector's first pass holds $count jobs", statement: "machine has $count collector_jobs {from: collector, for: $recipe}"}}
+  - {tool: init_step, args: {job: summary_build, narrate: "init built the state summary ($count sections)"}}
+  - {tool: init_step, args: {job: machine_md, narrate: "init wrote Machine.md"}}

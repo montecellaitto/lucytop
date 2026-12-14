@@ -23,6 +23,16 @@ import lucytop.plane.store as store
 LAUNCHER = os.path.join(app.REPO, "lucytop.py")
 
 
+@pytest.fixture(autouse=True)
+def quick_init(settings, monkeypatch):
+    """Plan 35 T14: a librarian's first start runs the initialization recipe init.all (its indexer order is the old
+    first pass). Here idle-gated steps never wait for idle, and the baseline jobs are stubs (no Machine.md build)."""
+    import lucytop.knowledge.init as lucy_init
+    settings(init__idle_wait_minutes=0)
+    for name in list(lucy_init.JOBS):
+        monkeypatch.setitem(lucy_init.JOBS, name, lambda runner, args: (0, "stub"))
+
+
 def until(test, limit=20.0):
     end = time.monotonic()+limit
     while time.monotonic() < end:
@@ -94,7 +104,7 @@ def test_first_start_order_and_progress_events():
         stop.set()
         t.join(10)
     assert log == ["manuals", "apps", "settings", "lucytop", "filemap", "usage"]   # summaries: the librarian's own step
-    done = [e for e in events("knowledge.progress") if e["done"] == e["total"]]
+    done = [e for e in events("knowledge.progress") if e["done"] == e["total"] and not e.get("step")]   # not init's own
     assert [e["indexer"] for e in done] == log+["summaries"]
     with store.connect() as db:
         assert store.alive(db, "h", 60, "librarian")
@@ -335,3 +345,44 @@ def test_main_lowers_cpu_and_io_priority(monkeypatch):
     finally:
         os.chdir(here)
     assert seen[:2] == [("nice", 10), ("io",)] and "lucy-librarian-" in seen[2][1]
+
+
+def test_snapshot_debounced_and_counted(fake_embedder, settings, monkeypatch):
+    """design 37 R3: the vector snapshot is saved at most every knowledge.snapshot_seconds (and at shutdown), never
+    after each batch, and the .npz counts towards knowledge.max_mb."""
+    import lucytop.knowledge.engine as lucy_engine
+    settings(knowledge__snapshot_seconds=600)
+    saves, real = [], lucy_engine.NumpyEngine.save
+    monkeypatch.setattr(lucy_engine.NumpyEngine, "save", lambda self, path: saves.append(path) or real(self, path))
+    clock = [1000.0]
+    lib = lucy_librarian.Librarian("h", embedder=fake_embedder)
+    lib.monotonic = lambda: clock[0]
+    lib._saved = clock[0]
+    kdb = lucy_library.connect()
+    try:
+        lib._load_engine(kdb)
+        writer = Writer("manuals", fake_embedder, [])
+        for i in range(3):   # three batches, each changing the engine
+            writer.docs = [(f"m:{i}", f"tool number {i} does things")]
+            writer.run(kdb, lambda: False)
+            assert lib.sync(kdb) == (1, 0)
+        assert saves == [] and lib.dirty == {"fast"}
+        clock[0] += 599
+        lib.save_snapshots()
+        assert saves == []
+        before = lucy_library.used_mb(kdb)
+        clock[0] += 2
+        lib.save_snapshots()
+        assert len(saves) == 1 and lib.dirty == set()
+        size = lucy_librarian.snapshot_path().stat().st_size
+        assert lucy_library.used_mb(kdb) == pytest.approx(before+size/(1 << 20))   # the .npz counts towards the cap
+        clock[0] += 10_000
+        lib.save_snapshots()
+        assert len(saves) == 1                       # nothing changed: nothing written
+        writer.docs = [("m:last", "one more tool")]
+        writer.run(kdb, lambda: False)
+        lib.sync(kdb)
+        lib.save_snapshots(force=True)               # shutdown
+        assert len(saves) == 2
+    finally:
+        kdb.close()

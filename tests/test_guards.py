@@ -121,7 +121,11 @@ GATEWAY_EXEMPT = {"lucy/panes.py": "Lucy Claude's interactive panes are not stat
                   # a model call (test_models_never_chat) and never runs a server (START is handed to the owner in Lazy)
                   "models/servers.py": "model-server adapters: management requests only, never a chat call",
                   "models/jobs.py": "model-server discovery and collector jobs: read-only probes",
-                  "models/actions.py": "model actions: a start is a command handed to the owner, never run here"}
+                  "models/actions.py": "model actions: a start is a command handed to the owner, never run here",
+                  # plan 35 T3: the knowledge embedder names the ollama runtime and asks its loopback /api/embed for
+                  # vectors (Ollama.embed refuses another base); never a chat call (test_knowledge_embed_never_chats)
+                  "knowledge/embed.py": "embeddings over loopback ollama (/api/embed), never a model chat call",
+                  "knowledge/spaces.py": "names the long space's runtime (fixed in code); embeds only through knowledge/embed.py"}
 # (module, exact snippet on the line): why it is not a provider call. Each entry is one known line.
 GATEWAY_ALLOWED = {
     ("core/config.py", "def claude_cli("): "the CLI lookup's own definition",
@@ -130,6 +134,11 @@ GATEWAY_ALLOWED = {
     ("core/install.py", 'found = {name: shutil.which(name) for name in ("swiftc", "claude")}'):
         "installer preflight: reports whether the CLI is on PATH, never runs it",
     ("core/install.py", 'notes.append("claude: " + (found["claude"]'): "the preflight note's text and key",
+    ("core/install.py", 'if entry.get("id") == "ollama":'): "--check's dependency report: finds the registry's ollama probe URL",
+    ("core/install.py", 'swiftc, claude = shutil.which("swiftc"), shutil.which("claude")'):
+        "--check's dependency report: looks the CLIs up on PATH",
+    ("core/install.py", 'rows = [("tmux", tmux, ["-V"], True), ("claude", claude, ["--version"], False)]'):
+        "--check's dependency report: a bounded version probe with no prompt and no model call (as jobs/metrics.py)",
     ("core/measure.py", "WHERE stage='claude'"): "a Lazy trace stage name in SQL",
     ("lazy/baseline.py", 'if s[0] in ("classify","claude")'): "Lazy trace stage names",
     ("lazy/terminal.py", 'self.trace.begin("claude",'): "a Lazy trace stage name",
@@ -167,6 +176,15 @@ def test_models_never_chat():
            for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
            if re.search(r"/api/chat|chat/completions|/completions\b|[\"']prompt[\"']\s*:", line)]
     assert not bad, bad
+
+
+def test_knowledge_embed_never_chats():
+    """knowledge/embed.py may ask ollama for embeddings only: no chat, completion or prompt, and only the adapter's
+    loopback-only embed()."""
+    path = Path(__file__).resolve().parent.parent/"src"/"lucytop"/"knowledge"/"embed.py"
+    text = path.read_text(encoding="utf-8")
+    assert not re.search(r"/api/chat|chat/completions|/completions\b|[\"']prompt[\"']\s*:|lucy_llm\.(start|call)\(", text)
+    assert re.findall(r"adapter\.(\w+)\(", text) == ["embed"]
 
 
 @pytest.mark.parametrize("line", [

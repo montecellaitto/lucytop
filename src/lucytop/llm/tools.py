@@ -67,12 +67,29 @@ def read_file(path: str) -> str:
         return f"Error: {exc}"
 
 
+def init_step(recipe: str = "", index: str = "", job: str = "", idle: bool = False, idle_wait_minutes: int = -1,
+              batch: int = 0, wait: int = 0, narrate: str = "", statement: str = "") -> str:
+    """Ask the librarian to run an initialization recipe (init.<name>), one indexer or one baseline job (plan 35 T14);
+    unchanged sources are skipped. Inside the librarian a recipe's steps run with their pacing and narration; here the
+    request is queued as init.run and the step's own pacing comes from the recipe it names."""
+    import lucytop.knowledge.init as lucy_init
+    name = recipe or index or job
+    try:
+        with lucy_store.connect() as db:
+            got = lucy_init.request(db, name, "chain")
+    except ValueError as exc:
+        return f"Error: {exc}"
+    return f"OK: asked the librarian to run {got}"
+
+
 def run_command(cmd: str) -> str:
     """A shell command a model wrote: never run by LucyTop's background code; the owner gets it in Lazy."""
     return "Error: run_command never runs here; it is handed to the owner"
 
 
-_L, _LK, _LT, _T, _N = frozenset({"lucy"}), frozenset({"lucy", "luke"}), frozenset({"lucy", "task"}), frozenset({"task"}), frozenset({"lucy", "task", "native"})
+# Luke holds exactly Lucy's tools (owner, design 28 §4.6: the same pre-allowed list; heavy ones still ask, decided at the
+# same lucy-prompt door). _LK is kept as a name for the chain tools that already held both.
+_L, _LK, _LT, _T, _N = frozenset({"lucy", "luke"}), frozenset({"lucy", "luke"}), frozenset({"lucy", "luke", "task"}), frozenset({"task"}), frozenset({"lucy", "luke", "task", "native"})
 _LKT = frozenset({"lucy", "luke", "task"})
 CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("snapshot", "stored dashboard reading for a section", "read", _L, lucy_mcp.snapshot),
@@ -109,6 +126,10 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("chains", "the approved shortcuts (tool chains) and their last runs", "read", _LK, lucy_mcp.chains),
     Tool("chain_run", "queue a run of an approved shortcut (step grades still apply)", "light", _LK, lucy_mcp.chain_run),
     Tool("chain_propose", "propose a tool chain as a shortcut decision (never runs it)", "light", _LK, lucy_mcp.chain_propose),
+    Tool("plan_save", "save a plan document (never runs anything)", "light", _LK, lucy_mcp.plan_save),
+    Tool("plan_handoff", "hand Lucy a brief and a plan (information, not approval)", "light", _LK, lucy_mcp.plan_handoff),
+    Tool("plan_status", "plans and their step states", "read", _LK, lucy_mcp.plan_status),
+    Tool("plan_result", "answer a handoff with a step's state", "light", _LK, lucy_mcp.plan_result),
     # plan 29 Task 12: memories are records (owner-approved Dec 13); recall is the one a task may be granted; dismiss_ask asks
     Tool("recall", "find what LucyTop knows, by meaning and keywords", "read", _LKT, lucy_mcp.recall),
     Tool("mind", "a voice's working set from the state of mind", "read", _LK, lucy_mcp.mind),
@@ -131,6 +152,8 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("journal_slice", "journal entries in a window", "read", _T, journal_slice),
     Tool("task_result", "a task's last stored result", "read", _T, task_result),
     Tool("read_file", "one file's text", "heavy", _T, read_file),
+    # plan 35 T14: the initialization recipes' one step (config/data/init/*.yaml); light: a task chain asks first
+    Tool("init_step", "ask the librarian to run an initialization recipe, indexer or baseline job", "light", _T, init_step),
     Tool("run_command", "a shell command a model wrote (handed to the owner)", "command", _T, run_command),
 )}
 

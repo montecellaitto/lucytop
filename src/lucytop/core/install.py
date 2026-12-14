@@ -12,12 +12,15 @@ import hashlib
 import json
 import os
 import platform as _platform
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import tomllib
+import urllib.parse
 import urllib.request
 from contextlib import closing
 from pathlib import Path
@@ -61,6 +64,31 @@ def _bounded(argv, timeout=None, env=None, **_):
         return subprocess.CompletedProcess(argv, 127, "", str(exc))
 
 
+def _probe(argv, timeout=None, env=None, **_):
+    """_bounded for --check's probes of programs that are not ours (claude, swiftc, tmux, a venv's Python): in its own
+    process group, killed whole past timeout, so a child left holding the output pipe never stalls the check."""
+    argv = [str(a) for a in argv]
+    limit = timeout or float(setting("probe_timeout"))
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                errors="replace", env=env, start_new_session=True)
+    except OSError as exc:
+        return subprocess.CompletedProcess(argv, 127, "", str(exc))
+    try:
+        out, err = proc.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            proc.communicate(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass   # something escaped the group and still holds a pipe: left behind, never waited for
+        return subprocess.CompletedProcess(argv, 124, "", f"{Path(argv[0]).name} timed out")
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
 TERMINAL = object()   # Ctx(answer=TERMINAL): ask on the terminal when there is one
 
 
@@ -72,6 +100,7 @@ class Ctx:
         self.yes, self.check = yes, check
         self.platform = lucy_config_platform(platform)
         self.run = run or _bounded
+        self.probe = run or _probe   # --check's version and import probes (tests pass one fake for both)
         self.out = out or (lambda line: print(line, flush=True))
         self.answer = (_input if sys.stdin and sys.stdin.isatty() else None) if answer is TERMINAL else answer
         self.wait = float(setting("heartbeat_wait")) if wait is None else wait
@@ -649,6 +678,7 @@ def step_model(ctx, rec, kind="minilm"):
     against its pinned sha256 before it is kept; files whose hash matches are kept (--upgrade too). An empty pin skips
     the step: nothing is offered or downloaded, and LucyTop's recall is keyword-only."""
     import lucytop.knowledge.embed as lucy_embed
+    ctx.line(OK, lucy_embed.describe())   # plan 35 T3: the embedder switch, read-only
     entry, want = lucy_config.get("knowledge.models").get(kind) or {}, lucy_embed.pins(kind)
     if not all(want.values()):
         ctx.line(OK, f"knowledge model: not pinned — keyword-only (knowledge.models.{kind} in config/lucytop.yaml)")
@@ -689,6 +719,223 @@ def step_model(ctx, rec, kind="minilm"):
             tmp.unlink(missing_ok=True)   # gone already after os.replace; never left behind otherwise
     rec.setdefault("models", {})[kind] = str(folder)
     ctx.line(CHANGED, f"knowledge model {kind} in {folder} (sha256 checked)")
+    return True
+
+
+# Dependency inventory (--check only) ---------------------------------------------------------------------------------
+
+DOC = "docs/install-dependencies.md"
+IMPORT_NAMES = {"pyyaml": "yaml"}   # pyproject distribution name (lower case) -> import name, where they differ
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+WITHOUT = {"numpy": "the knowledge library, its librarian and memories are off without it",
+           "mcp": "Lucy Claude's tools need it"}   # what an absent package costs; the rest: keyword-only recall
+_PACKAGES = """
+import importlib, importlib.metadata as md, json, sys
+out = {}
+for pair in sys.argv[1:]:
+    dist, mod = pair.split("=", 1)
+    try:
+        importlib.import_module(mod)
+    except Exception:
+        out[mod] = None
+        continue
+    try:
+        out[mod] = md.version(dist)
+    except Exception:
+        out[mod] = "?"
+print(json.dumps(out))
+"""
+# (tool, who needs it, required: True everywhere, "darwin" on macOS only, False optional; macOS-only tools say so)
+TOOLS_PRESENT = (
+    ("man", "manual pages in the knowledge library", False, False),
+    ("mandoc", "manual pages in the knowledge library", False, False),
+    ("mdfind", "Spotlight's usage signal for the knowledge library", False, True),
+    ("mdls", "Spotlight's usage signal for the knowledge library", False, True),
+    ("git", "recent changes in the usage score; the checkout's version", False, False),
+    ("curl", "the knowledge model download (install.sh: the micromamba download)", True, False),
+    ("lsof", "Connections (F3), listening ports, the models pane (Linux falls back to ss)", "darwin", False),
+    ("leaf", "Lucy Control's leaf pane (else less -R and $EDITOR); the Mind pane's Mermaid graph (leaf 1.29+, else Markdown)", False, False),
+    ("docker", "the Docker pane", False, False),
+    ("tailscale", "Tailscale rows in Connections", False, False),
+)
+
+
+def tailscale_app():
+    return str(lucy_config.load("config/data/connections.yaml").get("tailscale_app") or "")
+
+
+def ollama_probe_url():
+    """The registry's ollama probe (config/data/llm_providers.yaml), or None."""
+    for entry in lucy_config.load(PROVIDERS)["providers"]:
+        if entry.get("id") == "ollama":
+            return entry.get("probe")
+    return None
+
+
+def embed_model_name():
+    return str(lucy_config.get("knowledge.ollama_model") or "")
+
+
+def ollama_models(url, timeout):
+    """Model names a loopback ollama lists (one GET of /api/tags, no proxy, no redirect), or None: unreachable, or the
+    URL is not plain http on loopback (then nothing is asked at all)."""
+    parts = urllib.parse.urlsplit(str(url or ""))
+    if parts.scheme != "http" or parts.hostname not in LOOPBACK:
+        return None
+    request = urllib.request.Request(url, method="GET", headers={"Accept": "application/json"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+    try:
+        with opener.open(request, timeout=timeout) as reply:   # noqa: S310 (loopback only, checked above)
+            data = json.loads(reply.read(1 << 20) or b"{}")
+    except (OSError, ValueError):
+        return None
+    items = data.get("models") if isinstance(data, dict) else None
+    return [str(m.get("name") or m.get("model") or "") for m in items if isinstance(m, dict)] if isinstance(items, list) else []
+
+
+def has_model(names, want):
+    """want (nomic-embed-text, or with a tag) among ollama's names (nomic-embed-text:latest)."""
+    return any(n == want or (":" not in want and n.split(":", 1)[0] == want) for n in names)
+
+
+def data_caps():
+    """{store: MB} the data folder's capped files may reach (docs/design/37 §4.3)."""
+    get = lucy_config.get
+    return {"state.sqlite3": int(get("store.max_mb")), "knowledge.sqlite3": int(get("knowledge.max_mb")),
+            "mind.sqlite3": int(get("mind.max_mb")), "Lazy databases": 2*int(get("store.lazy_max_mb"))}
+
+
+def _first_line(got):
+    lines = ((got.stdout or "")+"\n"+(got.stderr or "")).strip().splitlines()
+    return lines[0].strip() if lines else ""
+
+
+def _version(ctx, argv):
+    """(version text, None) or (None, why): one bounded probe."""
+    got = ctx.probe(argv, timeout=float(setting("probe_timeout")))
+    if got.returncode == 124:
+        return None, f"timed out after {float(setting('probe_timeout')):g}s"
+    if got.returncode != 0:
+        return None, f"exited {got.returncode}: {_first_line(got)[:120]}"
+    return _first_line(got) or "?", None
+
+
+def _packages(ctx):
+    """[(note, required missing?)] for pyproject's dependencies, imported in the private environment (else this Python)."""
+    import lucytop.core.python as lucy_python
+    venv_python = lucy_python.venv_python(str(lucy_config.venv_dir()))
+    python = venv_python if os.path.exists(venv_python) else sys.executable
+    where = "private environment" if python == venv_python else f"{python}; no private environment yet"
+    pairs = []
+    for dep in dependencies():
+        dist = re.match(r"[A-Za-z0-9._-]+", dep).group()
+        pairs.append((dist, IMPORT_NAMES.get(dist.lower(), dist.lower().replace("-", "_"))))
+    got = ctx.probe([python, "-B", "-c", _PACKAGES, *(f"{d}={m}" for d, m in pairs)], timeout=float(setting("probe_timeout")))
+    try:
+        found = json.loads((got.stdout or "").strip().splitlines()[-1]) if got.returncode == 0 else None
+    except (ValueError, IndexError):
+        found = None
+    required, out = set(setting("modules")), []
+    for dist, mod in pairs:
+        need = mod in required
+        if found is None:
+            out.append((f"{dist}: unknown (the import probe in {where} {'timed out' if got.returncode == 124 else 'failed'})", False))
+        elif found.get(mod):
+            out.append((f"{dist}: present {found[mod]} ({where})", False))
+        elif need:
+            out.append((f"{dist}: missing (required; {WITHOUT.get(mod, 'LucyTop needs it')}; the private environment step installs it)", True))
+        else:
+            out.append((f"{dist}: optional-absent ({WITHOUT.get(mod, 'recall is keyword-only without it')})", False))
+    return out
+
+
+def _tools(ctx):
+    out = []
+    tmux = shutil.which(lucy_config.tmux()) if have_tmux() else None
+    swiftc, claude = shutil.which("swiftc"), shutil.which("claude")
+    rows = [("tmux", tmux, ["-V"], True), ("claude", claude, ["--version"], False)]
+    if ctx.mac:
+        rows.insert(1, ("swiftc", swiftc, ["--version"], False))
+    else:
+        out.append(("swiftc: not used on Linux", False))
+    for name, path, flag, need in rows:
+        if not path:
+            out.append((f"{name}: " + ("missing (required)" if need else "optional-absent" + (
+                " (sensors and the app list are reduced; xcode-select --install adds it)" if name == "swiftc" else
+                " (Lazy's AI and Lucy Claude need it; see docs/llm-providers.md)")), need))
+            continue
+        if name == "swiftc" and os.path.realpath(path) == "/usr/bin/swiftc" and ctx.probe(
+                ["/usr/bin/xcode-select", "-p"], timeout=float(setting("probe_timeout"))).returncode != 0:
+            out.append(("swiftc: optional-absent (no Command Line Tools; xcode-select --install adds them)", False))
+            continue   # the /usr/bin shim alone would open the Command Line Tools dialog: never run it
+        version, why = _version(ctx, [path, *flag])
+        out.append((f"{name}: present {version} ({path})" if version else f"{name}: present ({path}); version unknown ({why})", False))
+    for name, who, need, mac_only in TOOLS_PRESENT:
+        if mac_only and not ctx.mac:
+            out.append((f"{name}: not used on Linux", False))
+            continue
+        need = need is True or (need == "darwin" and ctx.mac)
+        path = shutil.which(name) or (tailscale_app() if name == "tailscale" and os.access(tailscale_app() or "/nonexistent", os.X_OK) else None)
+        if path:
+            out.append((f"{name}: present ({path})", False))
+        else:
+            out.append((f"{name}: {'missing (required' if need else 'optional-absent ('}{': ' if need else ''}{who})", need))
+    return out
+
+
+def _ollama():
+    url, model = ollama_probe_url(), embed_model_name()
+    host = urllib.parse.urlsplit(str(url or "")).netloc or "?"
+    if not url or urllib.parse.urlsplit(str(url)).hostname not in LOOPBACK:
+        return f"ollama server: skipped (the configured probe {url!r} is not loopback)"
+    names = ollama_models(url, float(setting("providers.timeout")))
+    if names is None:
+        return f"ollama server: optional-absent (nothing answers on {host}; the long space and knowledge.embedder ollama need it with {model})"
+    return (f"ollama server: present {host} ({len(names)} models); {model} " +
+            ("present" if has_model(names, model) else "absent (a model Decision pulls it; the installer never does)"))
+
+
+def _minilm(kind="minilm"):
+    import lucytop.knowledge.embed as lucy_embed
+    entry, want = lucy_config.get("knowledge.models").get(kind) or {}, lucy_embed.pins(kind)
+    rev = re.search(r"/resolve/([0-9a-f]{7,40})/", str(entry.get("url_model") or ""))
+    pinned = f"pinned to revision {rev.group(1)} and sha256" if rev else "pinned by sha256"
+    if not all(want.values()):
+        return f"knowledge model {kind}: optional-absent (not pinned in knowledge.models.{kind}: keyword-only)"
+    folder = lucy_embed.folder(kind)
+    bad = [file for name, file in lucy_embed.FILES.items() if _sha256(folder/file) != want[name]]
+    if not bad:
+        return f"knowledge model {kind}: present, sha256 matches the pin; {pinned} ({folder})"
+    if all(not os.path.lexists(folder/f) for f in bad):
+        return (f"knowledge model {kind}: optional-absent ({', '.join(bad)} not in {folder}; {pinned}; keyword-only "
+                "recall without it; ./install.sh offers it, default no)")
+    return f"knowledge model {kind}: missing ({', '.join(bad)} sha256 differs from the pin, not used; {pinned})"
+
+
+def _disk():
+    caps, folder = data_caps(), lucy_config.data_dir()
+    where = next((p for p in (folder, *folder.parents) if p.exists()), Path("/"))
+    try:
+        free = shutil.disk_usage(where)[2] >> 20
+    except OSError as exc:
+        return f"free disk: unknown ({exc})"
+    total = sum(caps.values())
+    parts = ", ".join(f"{k} {v}" for k, v in caps.items())
+    return (f"free disk: {free} MB at {where}; " + ("enough for" if free >= total else "below") +
+            f" the data folder's caps, {total} MB together ({parts}; store.data_max_mb {lucy_config.get('store.data_max_mb')} "
+            "is a display ceiling; the vector snapshot has no cap)")
+
+
+def step_dependencies(ctx, rec):
+    """--check only: every item of docs/install-dependencies.md with its status (present and its version, missing,
+    optional-absent). Read-only: bounded probes (install.probe_timeout each, the ollama GET providers.timeout, loopback
+    only), nothing written, nothing downloaded."""
+    if not ctx.check:
+        return True
+    items = _packages(ctx)+_tools(ctx)+[(_ollama(), False), (_minilm(), False), (_disk(), False)]
+    short = [note.split(":", 1)[0] for note, need in items if need]
+    ctx.line(CHANGED if short else OK, "dependencies: " + (f"missing {', '.join(short)}" if short else "everything required is present"),
+             *[note for note, _ in items], f"{DOC}: everything LucyTop needs or may fetch, with sizes and sources")
     return True
 
 
@@ -771,7 +1018,7 @@ def install(ctx):
     if not step_preflight(ctx, rec) or not step_tools(ctx, rec):
         return 2
     lucy_config.use_tmux()
-    for step in (step_data, step_settings, step_venv, step_commands, step_swift, step_service, step_linger, step_access, step_providers, step_model):
+    for step in (step_data, step_settings, step_venv, step_commands, step_swift, step_service, step_linger, step_access, step_providers, step_model, step_dependencies):
         step(ctx, rec)
     if not ctx.failed:
         step_verify(ctx, rec)

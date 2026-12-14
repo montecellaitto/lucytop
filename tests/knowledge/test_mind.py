@@ -323,10 +323,13 @@ def test_mind_tunables_in_schema_and_readme():
     import lucytop.core.config as lucy_config
     schema = lucy_config.schema()
     readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key, value in lucy_config.get("mind").items():
+    for key, value in lucy_config.leaves(lucy_config.get("mind")):
         entry = schema[f"lucytop.yaml:mind.{key}"]
         assert lucy_config.validate_value(entry, value) == value
-        assert f"`mind.{key}`" in readme, key
+        if "." in key:   # per-space thresholds (plan 35 K-c): `mind.thresholds.<space>.*` and the leaf's own name
+            assert f"`mind.{key.split('.')[0]}." in readme and f"`{key.rsplit('.', 1)[-1]}`" in readme, key
+        else:
+            assert f"`mind.{key}`" in readme, key
 
 
 def test_loop_survives_a_failing_tick(monkeypatch, settings):
@@ -528,3 +531,204 @@ def test_mind_view_written(mind, state):
     text = path.read_text()
     assert path.name == "mind.md" and "## lucy" in text and "## luke" in text and "```mermaid" in text
     assert (path.stat().st_mode & 0o777) == 0o600
+
+
+# Plan 35 T4: anticipation and semantic jumps (design 26 §4.7, design 33 §F.5) ------------------------------------------
+
+def _concepts(m, names, links=()):
+    with m.db:
+        for name in names:
+            m.node(f"concept:{name}", "concept", name)
+        for a, b in links:
+            m.edge(f"concept:{a}", f"concept:{b}", "co_occurs", "mind", created_by="mind")
+
+
+def _activation(m, voice):
+    return {n: a for n, a in m.db.execute("SELECT node, a FROM activation WHERE voice=?", (voice,))}
+
+
+def test_anticipated_tier_capped_and_used_rate(state, settings):
+    settings(mind__anticipate=3, mind__anticipate_hits=2)
+    hits = {f"c{i}": [(f"doc:{i}:{j}", 0.9-0.1*j) for j in range(3)] for i in range(6)}
+    m = lucy_mind.Mind(state=state, similar=lambda text, k: hits.get(text, [])[:k])
+    try:
+        _concepts(m, [f"c{i}" for i in range(6)], [("c0", f"c{i}") for i in range(1, 6)])
+        m.inject("lucy", ["concept:c0"])
+        before = m.db.execute("SELECT * FROM activation ORDER BY voice, node").fetchall()
+        got = m.anticipate("lucy")
+        assert m.db.execute("SELECT * FROM activation ORDER BY voice, node").fetchall() == before   # a prediction only
+        assert got[0] == "doc:0:0" and 0 < len(got) <= 3 and all(r.startswith("doc:") for r in got)
+        rows = m.db.execute("SELECT voice, ref, score, used FROM anticipated").fetchall()
+        assert sorted(r[1] for r in rows) == sorted(got) and all(r[0] == "lucy" and 0 <= r[2] <= 1 and r[3] == 0 for r in rows)
+        assert m.anticipation_rate("lucy") == 0.0 and m.anticipation_rate("luke") is None
+        assert m.mark_used("lucy", [got[0], "doc:never"]) == 1
+        assert m.mark_used("lucy", [got[0]]) == 0          # a used item counts once
+        assert m.anticipation_rate("lucy") == pytest.approx(1/len(got)) and m.anticipation_rate() == pytest.approx(1/len(got))
+        for _ in range(4):                                  # predictions replace the open tier, never grow it past the cap
+            m.anticipate("lucy")
+        assert m.db.execute("SELECT COUNT(*) FROM anticipated WHERE voice='lucy'").fetchone()[0] <= 3
+        with pytest.raises(ValueError):
+            m.anticipate("nobody")
+    finally:
+        m.close()
+    plain = lucy_mind.Mind(state=state)                     # keyword only (no engine): the predicted nodes themselves
+    try:
+        plain.inject("luke", ["concept:c0"])
+        assert plain.anticipate("luke")[0] == "concept:c0"
+    finally:
+        plain.close()
+
+
+def test_jump_reaches_unlinked_similar_node(state, settings):
+    near = {"seed": [("concept:far", 0.9), ("concept:linked", 0.95), ("concept:low", 0.3), ("concept:nowhere", 0.99),
+                     ("concept:seed", 1.0)]}
+    calls = []
+    m = lucy_mind.Mind(state=state, similar=lambda text, k: calls.append((text, k)) or near.get(text, [])[:k])
+    try:
+        _concepts(m, ["seed", "far", "linked", "low"], [("seed", "linked")])
+        m.inject("lucy", ["concept:seed"])
+        m.tick()
+        act = _activation(m, "lucy")
+        assert act.get("concept:far", 0) > 0                         # reached with no recorded link
+        assert "concept:low" not in act and "concept:nowhere" not in act   # under mind.thresholds.fast.jump_similar; no node
+        assert set(m.jumps["lucy"]) == {"concept:far"} and not m.jumps["luke"]   # a linked node is spread to, never jumped
+        assert all(k <= 5 for _, k in calls) and len(calls) <= lucy_mind.setting("jump_nodes")
+        assert not _activation(m, "luke")                            # no input, no jump
+        calls.clear()
+        m.tick()                                                     # no new input: no jump (and no embedding)
+        assert not calls
+        settings(mind__jump_nodes=0)
+        m.inject("luke", ["concept:seed"])
+        m.tick()
+        assert not calls and "concept:far" not in _activation(m, "luke")
+    finally:
+        m.close()
+
+
+def test_used_jump_becomes_similar_edge(state):
+    m = lucy_mind.Mind(state=state, similar=lambda text, k: [("concept:far", 0.9)] if text == "seed" else [])
+    try:
+        _concepts(m, ["seed", "far"])
+        m.inject("lucy", ["concept:seed"])
+        m.tick()
+        assert not open_edges(m, "similar")
+        m.mark_used("lucy", ["concept:far"])
+        row = m.db.execute("SELECT src, dst, weight, confidence, created_by, status FROM edges WHERE kind='similar'").fetchone()
+        assert row == ("concept:seed", "concept:far", pytest.approx(lucy_mind.setting("eta")), pytest.approx(0.9), "engine",
+                       None)   # Hebbian (starts at eta, its cosine the confidence); soft, never a fact
+        m.inject("lucy", ["concept:seed"])
+        m.tick()                                                     # now linked: spread along the edge, not jumped
+        assert "concept:far" not in m.jumps["lucy"]
+        assert m.ingest({"topic": "mind.jump", "payload": {"src": "concept:seed", "dst": "concept:ghost", "score": 0.99}}) == []
+        assert m.ingest({"topic": "mind.jump", "payload": {"src": "concept:seed", "dst": "concept:far", "score": 0.1}}) == []
+    finally:
+        m.close()
+
+
+# -- design 37 R5 and R6: hubs, the hook's working memory at 100k nodes, the tick rate ---------------------------------
+
+def test_hub_damping_and_degree_cap(mind, settings):
+    settings(mind__degree_cap=5, mind__hub_damping=1.0, mind__spread_min=0.0, mind__hops=1, mind__neighbours=20)
+    now = 7000.0
+    with mind.db:
+        for n in ["hub", "small", "t"]+[f"f{i}" for i in range(20)]:
+            mind.node(n, "entity", n, now=now)
+        for i in range(19):   # structural facts are never capped: a hub of 20 open edges
+            mind.edge("hub", f"f{i}", "runs", "collector", now)
+        mind.edge("hub", "t", "runs", "collector", now)
+        mind.edge("small", "t", "runs", "collector", now)
+
+    def spread(src):
+        mind.db.execute("DELETE FROM activation")
+        mind.inject("lucy", [src], gain=1.0, now=now)
+        mind.tick(now, jumps=False)
+        return dict((n, a) for n, a in mind._top("lucy", 100, now))["t"]
+    damped = spread("hub")
+    settings(mind__hub_damping=0.0)
+    plain = spread("hub")
+    assert damped == pytest.approx(plain*5/20)                     # (degree_cap / fan) ** hub_damping
+    assert spread("small") > plain                                 # an ordinary node is untouched by hub damping
+    with mind.db:   # soft edges stop at degree_cap per node; Hebbian strengthening of the old ones goes on
+        mind.cooccur(["t"]+[f"f{i}" for i in range(10)], now=now)
+    for n in ["t"]+[f"f{i}" for i in range(10)]:
+        soft = mind.db.execute(f"SELECT COUNT(*) FROM edges WHERE (src=? OR dst=?) AND kind='co_occurs' AND valid_to IS NULL",
+                               (n, n)).fetchone()[0]
+        assert 0 < soft <= 5, (n, soft)
+    assert mind._degree("f0") == 5
+
+
+def _big_mind(mind, nodes=100_000, hub_edges=150_000):
+    """A synthetic mind: nodes (60% entity, 30% episode, 10% concept), three soft edges each, and one legacy hub
+    (written before the degree cap) with hub_edges mentions and a few structural facts."""
+    rnd, now = random.Random(7), time.time()
+    kinds = ["entity"]*6+["episode"]*3+["concept"]
+    rows = {(f"n{i}", f"n{rnd.randrange(nodes)}", "co_occurs") for i in range(nodes) for _ in range(3)}
+    rows |= {("n0", f"n{i % nodes}", "mentions" if i < nodes else "co_occurs") for i in range(1, hub_edges)}
+    rows |= {("n0", f"n{i}", "runs") for i in range(1, 20)}
+    mind.db.execute("BEGIN")   # one transaction (the connection is in autocommit: `with db` alone would not batch)
+    try:
+        mind.db.executemany("INSERT INTO nodes VALUES(?,?,?,?,?,?,?)",
+                            [(f"n{i}", kinds[i % 10], f"label {i}", "", now, now, "{}") for i in range(nodes)])
+        mind.db.executemany("INSERT OR IGNORE INTO edges(src, dst, kind, weight, source, confidence, valid_from, created_by, "
+                            "rel, text, seen, status, roles) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            [(s, d, k, 0.5, "mind", 1.0, now-rnd.random()*1000, "mind", k, f"{s} {k} {d}", now,
+                              "fact" if k == "runs" else None, None) for s, d, k in rows if s != d])
+        mind.db.executemany("INSERT OR REPLACE INTO activation VALUES(?,?,?,?,?)",
+                            [("lucy", f"n{i}", 1.0-i/100, now, None) for i in range(40)])
+        mind.db.execute("COMMIT")
+    except BaseException:
+        mind.db.execute("ROLLBACK")
+        raise
+    return now
+
+
+@pytest.mark.slow
+@pytest.mark.serial
+def test_hub_damped_and_working_bounded_at_100k(mind, state, settings):
+    import lucytop.core.config as lucy_config
+    import lucytop.knowledge.monologue as lucy_monologue
+    now = _big_mind(mind)
+    steps = [0]
+
+    def counted(fn):
+        steps[0] = 0
+        mind.db.set_progress_handler(lambda: steps.__setitem__(0, steps[0]+1), 100)
+        try:
+            began = time.monotonic()
+            got = fn()
+            return got, time.monotonic()-began, steps[0]
+        finally:
+            mind.db.set_progress_handler(None, 0)
+    lines, took, with_hub = counted(lambda: lucy_monologue._working("lucy", mind.db, "label 5", now, state))
+    assert lines and took < float(lucy_config.get("knowledge.hook_wait"))
+    mind.db.execute("DELETE FROM activation WHERE node='n0'")
+    _, _, without = counted(lambda: lucy_monologue._working("lucy", mind.db, "label 5", now, state))
+    assert with_hub < 3*without+2000, (with_hub, without)          # the hub's 150k edges are never all read
+    near, fan = mind.neighbours("n0", now)
+    assert len(near) <= int(lucy_config.get("mind.neighbours")) and fan >= 150_000
+
+
+def test_tick_rate_capped(mind, settings):
+    """design 37 R6: a bus storm (events every 0.5 s) ticks at most once per mind.tick_min_seconds; the events between
+    are ingested and spread together on the next tick, and a quiet loop still ticks every mind.tick_seconds."""
+    import threading
+    settings(mind__tick_min_seconds=2, mind__tick_seconds=15)
+    loop = lucy_mind.Loop(threading.Event())
+    loop.mind, ticks = mind, []
+    real = mind.tick
+    mind.tick = lambda *a, **k: ticks.append(1) or real(*a, **k)
+    with mind.db:
+        mind.node("process:1", "entity", "one", now=time.time())
+    now = 1000.0
+    for i in range(20):   # 10 s of events
+        loop.cycle([{"topic": "mind.share", "payload": {"from": "luke", "to": "lucy", "nodes": ["process:1"], "reason": "x"},
+                     "at": time.time()}], now+i*0.5)
+    assert 5 <= len(ticks) <= 6                                    # 10 s / 2 s, not 20
+    assert not mind.inputs["lucy"] or len(ticks) < 20             # the pending inputs wait for the next tick
+    loop.cycle([], now+10+1)
+    assert len(ticks) <= 7                                         # the waiting inputs tick once the 2 s are up
+    count = len(ticks)
+    loop.cycle([], now+12)
+    assert len(ticks) == count                                     # quiet: nothing until tick_seconds
+    loop.cycle([], now+10+16)
+    assert len(ticks) == count+1

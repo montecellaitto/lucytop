@@ -440,6 +440,7 @@ def no_task_child(request, monkeypatch):
     """A collector of scope all/service starts the task runner as a child; never in a test unless it swaps in its own."""
     import lucytop.plane.collector as lucy_collector
     monkeypatch.setattr(lucy_collector, "supervise", lambda stop: None)
+    monkeypatch.setattr(lucy_collector, "start_logs", lambda stop: None)   # nor the logs.batch publisher (log stream)
 
 
 @pytest.fixture(autouse=True)

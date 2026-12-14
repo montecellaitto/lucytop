@@ -77,16 +77,16 @@ def test_layout_shares_are_read_at_each_resize():
     import unittest.mock as mock
     import lucytop.cli as lucytop
     calls = []
-    change("lucytop.yaml:ui.layout.rail_min", 40)
+    change("lucytop.yaml:ui.layout.ai_min", 40)
     seen = {}
     real = lucy_config.get
     def spy(path):
         seen[path] = real(path)
         return seen[path]
     with mock.patch.object(lucytop, "main_call", lambda *a: calls.append(a) or ""), mock.patch.object(lucy_config, "get", spy):
-        lucytop.size_main(268, 52, "%1", "%2", "%3", "", "", "%4")
-    assert seen["ui.layout"]["rail_min"] == 40
-    assert apply("lucytop.yaml:ui.layout.rail_min") == "live"
+        lucytop.size_main(268, 52, "%1", "%2", "%3", "", "")
+    assert seen["ui.layout"]["ai_min"] == 40
+    assert apply("lucytop.yaml:ui.layout.ai_min") == "live"
 
 
 def test_lazy_models_are_read_per_request_and_limits_at_start():

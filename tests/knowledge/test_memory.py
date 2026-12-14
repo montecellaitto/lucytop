@@ -65,6 +65,13 @@ class Call:
 
 
 @pytest.fixture
+def no_auto(settings):
+    """The Decision path alone: the automatic-memory gate off (memory.auto.enabled false), as the tests written before
+    it expect; the gate's own tests are at the end."""
+    settings(memory__auto__enabled=False)
+
+
+@pytest.fixture
 def gateway(monkeypatch):
     """The task runner with the shipped tasks.yaml and a scripted gateway that records each call in llm_calls (so the
     daily budget counts it). gateway.answer(body) sets what every call returns."""
@@ -132,7 +139,7 @@ def test_decay_at_read_time_pinned_and_hard_never(db):
     assert memory.strength(memory.get(db, a), now+365*86400) == pytest.approx(0.5, rel=1e-3)
 
 
-def test_novel_item_queues_propose(db, engine, fake_embedder):
+def test_novel_item_queues_propose(db, engine, fake_embedder, no_auto):
     it = item(engine, fake_embedder, "j1", f"the owner moved the photo library to the external disk token={SECRET}")
     assert memory.candidate(it, db=db, engine=engine) == "novel"
     (run,) = runs(db, "memory_propose")
@@ -145,7 +152,7 @@ def test_novel_item_queues_propose(db, engine, fake_embedder):
     assert len(runs(db, "memory_propose")) == 1            # coalesced into the queued run (both items are its input)
 
 
-def test_model_proposal_becomes_memory_only_on_owner_approval(db, engine, fake_embedder, gateway):
+def test_model_proposal_becomes_memory_only_on_owner_approval(db, engine, fake_embedder, gateway, no_auto):
     keep = memory.remember("the photo library lives on the Ark disk")
     it = item(engine, fake_embedder, "j1", "the owner moved the photo library to the external disk")
     memory.candidate(it, db=db, engine=engine)
@@ -167,7 +174,7 @@ def test_model_proposal_becomes_memory_only_on_owner_approval(db, engine, fake_e
     assert [(l["dst"], l["kind"]) for l in memory.links(db, new[0]["id"])] == [(keep, "supports")]   # unknown target dropped
 
 
-def test_rejected_proposal_writes_nothing(db, engine, fake_embedder, gateway):
+def test_rejected_proposal_writes_nothing(db, engine, fake_embedder, gateway, no_auto):
     memory.candidate(item(engine, fake_embedder, "j1", distinct(1)), db=db, engine=engine)
     gateway.answer({"memories": [{"text": "something new", "form": "episode", "links": []}]})
     gateway.step(db)
@@ -208,7 +215,7 @@ def test_hard_items_never_candidates(db, engine, fake_embedder):
     assert db.execute("SELECT COUNT(*) FROM memory_asks").fetchone()[0] == 0
 
 
-def test_novelty_budget_on_empty_store(db, engine, fake_embedder, gateway):
+def test_novelty_budget_on_empty_store(db, engine, fake_embedder, gateway, no_auto):
     """The first days: everything is novel. memory_propose stays within its daily budget and records skipped: budget
     once; the rest of the day's novel items wait in one queued run at most (nothing floods)."""
     budget = tasks.definitions()["memory_propose"]["budget"]["calls_per_day"]
@@ -240,7 +247,7 @@ def test_ask_on_preference_pattern(db, engine, fake_embedder):
     assert states.count("dismissed") == 1 and states.count("answered") == 1 and memory.get(db, mid)
 
 
-def test_ask_on_unverified_action_and_on_correction(db, engine, fake_embedder):
+def test_ask_on_unverified_action_and_on_correction(db, engine, fake_embedder, no_auto):
     now = time.time()
     act = item(engine, fake_embedder, "a1", "restarted the colima daemon to free memory", action=True)
     assert memory.candidate(act, db=db, engine=engine, now=now) == "asked"   # novel action, no effect seen
@@ -288,14 +295,38 @@ def test_leader_clustering_joins_close_memories(db, engine, fake_embedder):
 def test_memory_tunables_are_in_schema_and_readme():
     schema = lucy_config.schema()
     readme = (lucy_config.ROOT/"config/README.md").read_text(encoding="utf-8")
-    for key, value in lucy_config.get("memory").items():
+    for key, value in lucy_config.leaves(lucy_config.get("memory")):
         entry = schema[f"lucytop.yaml:memory.{key}"]
         assert lucy_config.validate_value(entry, value) == value, key
-        assert f"`{key}`" in readme, key
-    assert math.isclose(lucy_config.get("memory.novel"), 0.72) and lucy_config.get("memory.novel_min_neighbours") == 3
+        assert f"`{key.rsplit('.', 1)[-1]}`" in readme, key
+    assert math.isclose(memory.threshold("novel"), 0.72) and lucy_config.get("memory.novel_min_neighbours") == 3
 
 
-def test_novel_event_fits_the_event_cap_with_every_key(db, engine, fake_embedder):
+def test_thresholds_read_per_space(db, engine, fake_embedder, settings):
+    """Plan 35 K-c (design 38 §3.3): the cosine thresholds are read per embedding space (`fast`), values unchanged; the
+    old flat keys stay a fallback, so a personal override made before the move keeps working, and the owner's per-space
+    value wins over it."""
+    import lucytop.knowledge.mind as lucy_mind
+    old = {"novel_similarity": 0.75, "novel": 0.72, "join": 0.80, "merge_similarity": 0.85, "fragment_split": 0.6}
+    for name, value in old.items():
+        assert math.isclose(lucy_config.get(f"memory.thresholds.fast.{name}"), value), name
+        assert math.isclose(memory.threshold(name), value), name
+    assert math.isclose(lucy_config.get("mind.thresholds.fast.similar"), 0.75)
+    assert math.isclose(lucy_mind.threshold("similar"), 0.75)
+    assert 0 < lucy_mind.threshold("jump_similar") <= 1
+    settings(**{"memory.join": 0.9, "mind.similar": 0.5})            # an old flat override: still read
+    assert memory.threshold("join") == 0.9 and lucy_mind.threshold("similar") == 0.5
+    settings(**{"memory.thresholds.fast.join": 0.4})                   # the per-space value wins over it
+    assert memory.threshold("join") == 0.4
+    settings(**{"memory.thresholds.fast.join": -1.0, "memory.join": 0.80})
+    a, b = memory.remember(BASE), memory.remember(distinct(1))         # read where used: everything joins one cluster
+    memory.index(db, engine, fake_embedder)
+    assert [sorted(g["members"]) for g in memory.clusters(db).values()] == [sorted([a, b])]
+    with pytest.raises(KeyError):
+        memory.threshold("no_such_threshold")
+
+
+def test_novel_event_fits_the_event_cap_with_every_key(db, engine, fake_embedder, no_auto):
     """Review I2: a maximal item (item_chars of non-ASCII text) with context_memories long near memories still publishes
     a whole {id, kind, ref, text, at, near} object under collector.event_bytes, and the model gets those keys."""
     for i in range(lucy_config.get("memory.context_memories")):
@@ -323,3 +354,200 @@ def test_memory_actions_only_at_owner_doors_never_through_lucy(db):
     assert actions.get(db, a).state == "proposed" and db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 0
     actions.decide(db, a, "approve", "lazy")                 # an owner door
     assert db.execute("SELECT text FROM memories").fetchone()[0] == "model-written text"
+
+
+# Plan 35 T1: maturity promotion (design 26 §7 item 7, design 33 §F.2 and I16) ------------------------------------------
+
+def test_promote_repeated_then_established(db, engine, fake_embedder, settings):
+    settings(**{"memory.repeat_uses": 2, "memory.established_successes": 2})
+    mid = memory.remember(BASE)
+    assert memory.get(db, mid)["maturity"] == "unverified"
+    memory.reinforce(db, mid, "journal:1")
+    assert memory.get(db, mid)["maturity"] == "unverified"
+    assert memory.succeed(mid, True, db=db) == "unverified"   # a success alone never skips repeated
+    memory.reinforce(db, mid, "journal:2")
+    assert memory.get(db, mid)["maturity"] == "repeated"      # repeat_uses reinforcements
+    assert memory.succeed(mid, False, db=db) == "repeated"    # a failure counts, never promotes
+    assert memory.succeed(mid, True, db=db) == "established"  # established_successes verified successes
+    row = memory.get(db, mid)
+    assert (row["uses"], row["successes"], row["failures"], row["maturity"]) == (2, 2, 1, "established")
+    assert memory.promote({"maturity": "unverified", "uses": 5, "successes": 5}) == "established"
+    assert memory.promote({"maturity": None, "uses": 0, "successes": 0}) == "unverified"
+    assert memory.succeed("nope", True, db=db) is None
+    memory.forget(mid)
+    assert memory.succeed(mid, True, db=db) is None and memory.get(db, mid)["successes"] == 2   # archived: untouched
+
+
+def test_verified_effect_counts_a_success(db, engine, fake_embedder, settings):
+    """An action item that reinforces a memory and whose effect the collector saw (a change on something it mentions,
+    within memory.effect_window) is a verified success of that memory."""
+    settings(**{"memory.repeat_uses": 1, "memory.established_successes": 1})
+    mid = memory.remember(BASE)
+    memory.index(db, engine, fake_embedder)
+    now = time.time()
+    with db:
+        db.execute("INSERT INTO changes(job, at, label, after) VALUES('system_jobs', ?, 'nginx', 'restarted')", (now+5,))
+    it = item(engine, fake_embedder, "a1", variant(1), at=now, action=True)
+    assert memory.candidate(it, db=db, engine=engine, now=now) == "reinforced"
+    row = memory.get(db, mid)
+    assert (row["uses"], row["successes"], row["maturity"]) == (1, 1, "established")
+    it = item(engine, fake_embedder, "a2", variant(2), at=now+10_000, action=True)   # no change after it: no success
+    assert memory.candidate(it, db=db, engine=engine, now=now+10_000) == "reinforced"
+    assert memory.get(db, mid)["successes"] == 1
+
+
+def test_promote_never_demotes(db, settings):
+    settings(**{"memory.repeat_uses": 1, "memory.established_successes": 1})
+    mid = memory.remember(BASE)
+    with db:
+        db.execute("UPDATE memories SET maturity='established' WHERE id=?", (mid,))
+    assert memory.promote(memory.get(db, mid)) == "established"
+    settings(**{"memory.repeat_uses": 100, "memory.established_successes": 100})   # thresholds raised later
+    memory.reinforce(db, mid, "journal:1")
+    assert memory.succeed(mid, False, db=db) == "established"
+    assert memory.get(db, mid)["maturity"] == "established"
+    with db:
+        db.execute("UPDATE memories SET maturity='repeated', uses=0 WHERE id=?", (mid,))
+    assert memory.promote(memory.get(db, mid)) == "repeated"
+
+
+# Automatic memories (owner: "make small memories or highly unique memories automatic"; "no cap on memories") ----------
+
+def long_distinct(i, n=36):
+    """A long (> memory.auto.max_chars), novel text sharing no token with any other i."""
+    return " ".join(f"word{i}x{j}" for j in range(n))
+
+
+def proposals(db):
+    return actions.listing(db, kinds=("memory",))
+
+
+def test_auto_small_kept_without_decision(db, engine, fake_embedder):
+    """A small novel item is kept as it is: no model call, no Decision; soft, source auto with provenance, never pinned,
+    normal decay, masked, journaled and narrated from config/data/narratives.yaml (a thought in --thoughts)."""
+    import lucytop.knowledge.monologue as lucy_monologue
+    text = f"the owner moved the photo library to the Ark disk token={SECRET}"
+    assert memory.candidate(item(engine, fake_embedder, "j1", text), db=db, engine=engine) == "remembered"
+    (row,) = memory.listing(db)
+    assert row["sources"] == ["auto", "journal:j1"] and row["hints"]["auto"] == "small" and row["history"][0]["op"] == "auto"
+    assert row["pinned"] == 0 and row["explicit"] == 0 and row["hard"] == 0
+    assert row["half_life"] == lucy_config.get("memory.half_life_days")             # decays like any memory
+    assert row["text"].startswith("the owner moved the photo library") and SECRET not in json.dumps(row)
+    assert not runs(db, "memory_propose") and not proposals(db)
+    assert db.execute("SELECT COUNT(*) FROM events WHERE topic='memory.novel'").fetchone()[0] == 0
+    said, refs = db.execute("SELECT text, refs FROM journal WHERE source='librarian' AND kind='finding'").fetchone()
+    assert said.startswith("remembered: the owner moved") and f"(small, {row['id']})" in said and SECRET not in said
+    assert json.loads(refs)["memory"] == row["id"] and json.loads(refs)["monologue"] == "shared"
+    assert any("remembered: the owner moved" in t for t in lucy_monologue.thoughts(state=db, mind_db=None))
+    assert memory.auto_recent(db, 0)[0]["id"] == row["id"]
+    assert db.execute("SELECT COUNT(*) FROM events WHERE topic='memory.auto'").fetchone()[0] == 1
+
+
+def test_auto_unique_kept(db, engine, fake_embedder, gateway):
+    """A long, highly unique item (best cosine to every memory and soft item at most memory.auto.max_similar) goes to
+    memory_propose flagged unique, and the text the model writes is kept directly: no Decision."""
+    keep = memory.remember("the backup disk is called Ark")
+    memory.index(db, engine, fake_embedder)
+    text = long_distinct(1)
+    assert len(text) > lucy_config.get("memory.auto.max_chars")
+    assert memory.candidate(item(engine, fake_embedder, "j1", text), db=db, engine=engine) == "novel"
+    payload = json.loads(db.execute("SELECT payload FROM events WHERE topic='memory.novel'").fetchone()[0])
+    assert payload["auto"] == "unique"
+    gateway.answer({"memories": [{"text": "The owner keeps word1 notes", "form": "episode", "item": "j1",
+                                  "links": [{"kind": "about", "to": keep}]},
+                                 {"text": "A second memory from the same item", "form": "episode", "item": "j1", "links": []}]})
+    gateway.step(db)
+    gateway.step(db)
+    new = [r for r in memory.listing(db) if r["id"] != keep]
+    assert len(new) == 1 and new[0]["text"] == "The owner keeps word1 notes" and new[0]["hints"]["auto"] == "unique"
+    assert new[0]["sources"][:2] == ["auto", "task:memory_propose"] and new[0]["pinned"] == 0
+    assert [(l["dst"], l["kind"]) for l in memory.links(db, new[0]["id"])] == [(keep, "about")]
+    (a,) = proposals(db)   # one automatic memory per unique item: the second one is a Decision as before
+    assert a.state == "proposed" and "second memory" in a.title
+
+
+def test_common_still_needs_decision(db, engine, fake_embedder, gateway):
+    """A long novel item that is not highly unique (best cosine above memory.auto.max_similar) is a Decision as before."""
+    words = [f"shared{j}" for j in range(14)]
+    keep = memory.remember(" ".join(words))
+    memory.index(db, engine, fake_embedder)
+    text = " ".join(words + [f"fresh{j}" for j in range(20)])
+    vec = memory._unit(fake_embedder.embed([text])[0])
+    best = float(engine.search(vec, 1)[0][1])
+    assert lucy_config.get("memory.auto.max_similar") < best < memory.threshold("novel")   # novel, yet not unique
+    assert len(text) > lucy_config.get("memory.auto.max_chars")
+    assert memory.candidate(item(engine, fake_embedder, "j1", text), db=db, engine=engine) == "novel"
+    assert "auto" not in json.loads(db.execute("SELECT payload FROM events WHERE topic='memory.novel'").fetchone()[0])
+    gateway.answer({"memories": [{"text": "shared words and fresh ones", "form": "episode", "links": []}]})
+    gateway.step(db)
+    gateway.step(db)
+    assert [r["id"] for r in memory.listing(db)] == [keep]                  # nothing written without the owner
+    (a,) = proposals(db)
+    assert a.state == "proposed"
+
+
+def test_auto_unlimited_by_default_and_pause(db, engine, fake_embedder, settings):
+    """memory.auto.per_day 0 (the default) is unlimited; a non-zero cap sends the rest of the day to the Decision path;
+    F12 and memory.auto.enabled false hold the gate (the Decision path), and nothing is ever deleted."""
+    import lucytop.plane.pause as lucy_pause
+    assert lucy_config.get("memory.auto.per_day") == 0
+    n = 60
+    for i in range(n):
+        assert memory.candidate(item(engine, fake_embedder, f"j{i}", distinct(i)), db=db, engine=engine) == "remembered"
+    assert memory.auto_today(db) == n and not proposals(db)
+    settings(memory__auto__per_day=n+1)
+    assert memory.candidate(item(engine, fake_embedder, "c1", distinct(100)), db=db, engine=engine) == "remembered"
+    assert memory.candidate(item(engine, fake_embedder, "c2", distinct(101)), db=db, engine=engine) == "novel"   # over the cap
+    assert memory.auto_blocked(db, "x") == "cap"
+    settings(memory__auto__per_day=0)
+    lucy_pause.on(db, "test")
+    assert memory.auto_blocked(db, "x") == "paused"
+    assert memory.candidate(item(engine, fake_embedder, "p1", distinct(102)), db=db, engine=engine) == "novel"
+    lucy_pause.off(db, "test")
+    settings(memory__auto__enabled=False)
+    assert memory.candidate(item(engine, fake_embedder, "o1", distinct(103)), db=db, engine=engine) == "novel"
+    settings(memory__auto__enabled=True)
+    assert memory.candidate(item(engine, fake_embedder, "o2", distinct(104)), db=db, engine=engine) == "remembered"
+    assert db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == n+2
+
+
+def test_auto_never_may_act(db, engine, fake_embedder, monkeypatch):
+    """An automatic memory's statements are hypotheses from `auto`, whatever the text claims: never may_act; and facts
+    reads an automatic memory's statements as hypotheses even when its hints were changed to claim a fact."""
+    import lucytop.knowledge.facts as lucy_facts
+    import lucytop.knowledge.grammar as lucy_grammar
+    text = "nginx listens_on port:443 {status: fact, from: collector}"
+    assert memory.candidate(item(engine, fake_embedder, "j1", text), db=db, engine=engine) == "remembered"
+    (row,) = memory.listing(db)
+    (line,) = row["hints"]["statements"]
+    st = lucy_grammar.parse(line)
+    assert st.status == "hypothesis" and st.from_ == "auto" and not lucy_grammar.may_act(st)
+    with db:   # a hand edit claiming a fact: still a hypothesis to every reader
+        db.execute("UPDATE memories SET hints=? WHERE id=?",
+                   (json.dumps({"auto": "small", "statements": ["nginx listens_on port:443 {status: fact, from: collector}"]}), row["id"]))
+    got = lucy_facts.find({"subj": "nginx"}, sources=("memories",))
+    assert got and all(s.status == "hypothesis" and not lucy_grammar.may_act(s) for s in got)
+    # the owner's own remember is unchanged: its statement keeps what it says
+    memory.remember("owner note", statements=["redis listens_on port:6379 {status: fact, from: owner}"])
+    assert any(lucy_grammar.may_act(s) for s in lucy_facts.find({"subj": "redis"}, sources=("memories",)))
+
+
+def test_auto_fails_closed_without_embedder_or_librarian(db, engine, fake_embedder, gateway):
+    """No librarian or embedder (engine None): never unique, so a long item is a Decision; small needs no vectors and is
+    kept. A unique flag on an event the librarian did not publish counts for nothing; the guard's refusal holds the gate."""
+    long = long_distinct(3)
+    assert memory.auto_verdict(db, long, None) is None and memory.auto_verdict(db, "short one", None) == "small"
+    assert memory.candidate({"id": "n1", "kind": "journal", "text": "a short thing", "vec": None, "hard": False,
+                             "at": time.time(), "ref": "journal:n1"}, db=db, engine=None) == "remembered"
+    assert memory.candidate({"id": "n2", "kind": "journal", "text": long, "vec": None, "hard": False,
+                             "at": time.time(), "ref": "journal:n2"}, db=db, engine=None) == "novel"
+    assert "auto" not in json.loads(db.execute("SELECT payload FROM events WHERE topic='memory.novel'").fetchone()[0])
+    with db:   # a forged flag: a memory.novel payload with auto unique, not published by the librarian
+        forged = lucy_store.publish(db, "memory.novel", "lucy", {"id": "f1", "text": long, "auto": "unique"}, commit=False)
+    assert memory._items(db, {"input": {"events": [forged]}})[0].get("auto") is None
+    assert memory.auto_blocked(db, "see ~/.ssh/id_rsa for the key") is not None    # the guard's never-read places
+    gateway.answer({"memories": [{"text": "a long one", "form": "episode", "item": "n2", "links": []}]})
+    gateway.step(db)
+    gateway.step(db)
+    assert [r["hints"].get("auto") for r in memory.listing(db)] == ["small"]
+    assert len(proposals(db)) == 1

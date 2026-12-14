@@ -2,7 +2,7 @@
 """Lucy top — read-only macOS process and socket monitor."""
 import argparse
 import lucytop.core.config as lucy_config
-import lucytop.core.marks as lucy_marks
+import lucytop.plane.statusline as lucy_statusline
 import lucytop.lucy.panes as lucy_panes
 import curses as c
 import os
@@ -253,86 +253,155 @@ def start_collector():
         print(f"Collector check skipped: {exc}",file=sys.stderr)
 
 
-def rail_width(width):
-    preferred = min(48,max(34,width//5),max(24,width//3))
-    # Keep the consoles and full-height Lazy Terminal when just above a breakpoint.
-    for reserve in (223,141):
-        if width-reserve >= 34:
-            return min(preferred,width-reserve)
-    return preferred
+# ---- The main layout (plan 36 T10; design 28 §2, §4.1-4.3) ---------------------------------------------------------
+# Home (main:LucyTop): the grid view (key Home, --home), Lazy under it (key B, with its feed and header companions) and
+# the AI column on the right (Lucy, key C, by default). Lucy Control (main:Control): the console view (@lucy_ctl_console,
+# --console), the leaf pane under it (@lucy_ctl_leaf) and the AI column (Luke, @lucy_ctl_claude, by default). The two
+# voices swap between the windows' columns (ui/column.py, F4/F9), so each window's column holds whichever voice it shows.
+# The old pane keys survive as aliases: @lucy_Rail, @lucy_T and @lucy_Logs name the grid pane, @lucy_ctl_settings,
+# services, prompts and meta the console pane (MCP read_pane/layout map them to tiles and sections).
+
+HOME_TITLE = "Home     F2"
+CONSOLE_TITLE = "Lucy Control     F8"
+LEAF_TITLE = "leaf"
+LAZY_TITLE = "Lazy Terminal     F5"
+HOME_ALIASES = ("Rail","T","Logs")                       # old Home pane keys -> the grid pane
+CONTROL_ALIASES = ("settings","services","prompts","meta")   # old Lucy Control pane kinds -> the console pane
+# Titles of the panes the grid and the console replaced: restore_main/control_page upgrade a live layout holding them
+# in place (the grid takes the Dashboard pane's place, the console the Settings pane's; the rest close afterwards).
+CONNECTIONS_TITLE = "Connections     F3"
+DASHBOARD_TITLE = "Dashboard     F2"
+LOGS_TITLE = "Logs     F7"
+RAIL_TITLE = "Rail     F6"
+OLD_HOME = {"Home":(DASHBOARD_TITLE,"LucyTop     F2"),"T":(CONNECTIONS_TITLE,),"Logs":(LOGS_TITLE,"System Logs     F7"),
+            "Rail":(RAIL_TITLE,"System   F6")}
+OLD_CONTROL = ("Settings     F8","Services & Tasks","Context & Prompts","Command & Decisions","Meta Prompter")
+OLD_CC = ("Lucy Claude · Control",)   # the CC pane before Luke (plan 36 T5): respawned as Luke, a new conversation
+FKEY_SENT = {"F3":"connections","F6":"grid","F7":"logs"}   # F-keys the grid handles itself (zoom a tile, back to the grid)
+# The Mind window (main:Mind, Track K; ui/mindwindow.py): three panes side by side, found by title (KINDS, TITLES):
+# mind (the live state of mind), thoughts (the live stream of thought) and bus (the live event feed); session options
+# @lucy_mind_<kind>. Opened by F10 (ui.keys.fkeys mind), Knowledge's Mind window row and --mind-window.
 
 
-def main_geometry(width,height):
-    available=width-rail_width(width)-2
-    # The right column spans both the dashboard and the consoles.
-    right=min(90,max(52,round(available*.36)),max(12,available//2))
-    compact=available-right<138 or height<40
-    bottom=max(5,round((height-2)*.45))
-    return True,compact,right,bottom
+def option(key):
+    return main_call("show-options","-qv","-t","main","@lucy_"+key)
 
 
-def focus_commands(pane,compact):
+def set_option(key,value):
+    main_call("set-option","-t","main","@lucy_"+key,value)
+
+
+def title(pane,text):
+    main_call("set-option","-p","-t",pane,"@lucy_title",text)
+
+
+def home_geometry(width,height):
+    """(AI column width, Lazy rows) for a window this size: the column is ui.layout.ai_share of the width (at most 100
+    columns); below ui.layout.grid_min columns for the grid it narrows first, down to ui.layout.ai_min. Lazy takes
+    ui.layout.lazy_rows_share of the height under the grid; when the grid would get fewer than grid_min_rows, Lazy's
+    height gives way next, down to lazy_min_rows."""
+    import lucytop.ui.column as lucy_column
+    lay=lucy_config.get("ui.layout")
+    full=lucy_column.width(width)
+    ai=max(min(full,int(lay["ai_min"])),min(full,width-int(lay["grid_min"])-1))
+    lazy=round(height*float(lay["lazy_rows_share"]))
+    lazy=max(int(lay["lazy_min_rows"]),min(lazy,height-int(lay["grid_min_rows"])-1))
+    return ai,max(1,min(lazy,height-3))
+
+
+def control_geometry(width,height):
+    """(AI column width, leaf rows) for Lucy Control: the same column as Home's, the leaf pane ui.control.leaf_share of
+    the height under the console."""
+    ai,_=home_geometry(width,height)
+    return ai,max(3,min(height-6,round(height*float(lucy_config.get("ui.control.leaf_share")))))
+
+
+def focus_commands(pane,compact=False):
     return ["select-pane","-t",pane]
 
 
-def bind_focus(shortcut,pane,compact):
+def bind_focus(shortcut,pane,compact=False):
     # Keep separators inside the binding, rather than executing them at setup.
     commands = " ".join(";" if token==";" else shlex.quote(token) for token in focus_commands(pane,compact))
     main_call("bind-key","-n",shortcut,"select-window -t main:LucyTop ; "+commands)
 
 
 def main_focus(key):
-    target = main_call("show-options","-qv","-t","main","@lucy_"+key)
+    target = option(key)
     if not target.startswith("%"):
         return "Pane unavailable"
     if main_call("display-message","-p","-t",target,"#{pane_dead}")=="1":
         main_call("respawn-pane","-t",target)
-    small = main_call("show-options","-qv","-t","main","@lucy_compact")=="1"
-    main_call(*focus_commands(target,small))
+    main_call(*focus_commands(target))
     return ""
 
 
+def voice_action(voice):
+    """F4 (lucy) / F9 (luke): ui/column.show on the window the key was pressed in, in the background."""
+    return shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--column-voice",voice,"--window"])+" '#{window_name}' >/dev/null 2>&1 || true"])
+
+
+def fkey_actions(home,lazy=""):
+    """The tmux command each F-key runs (bound as root keys and used by the status bar's buttons)."""
+    grid="select-window -t main:LucyTop ; "+shlex.join(["select-pane","-t",home])
+    out={"F2":grid,"F5":"select-window -t main:LucyTop ; "+shlex.join(["select-pane","-t",lazy or home]),"F8":control_action(),
+         "F4":voice_action("lucy"),"F9":voice_action("luke"),
+         "F1":shlex.join(["if-shell","-F","#{@lucy_view}","send-keys F1",
+                          shlex.join(["display-popup","-E","-w","90%","-h","80%",shlex.join([sys.executable,LAUNCHER,"--keys-help"])])])}
+    for key in FKEY_SENT:
+        out[key]=grid+" ; "+shlex.join(["send-keys","-t",home,key])
+    import lucytop.core.keys as lucy_keys
+    mind=lucy_keys.fkey("mind")   # the Mind window's key from the table (F10 shipped); unbound: no root key
+    if mind and mind not in out:
+        out[mind]=mind_action()
+    return out
+
+
+TITLE_CLICK = "#{||:#{==:#{mouse_pane},#{@lucy_C}},#{==:#{mouse_pane},#{@lucy_ctl_claude}}}"   # the AI column's title
+
+
+def bind_keys(home,lazy=""):
+    """Root F-keys: F1 help (the focused view's own, else a popup with the grammar), F2 Home, F3/F7 zoom the
+    Connections/Logs tile, F5 Lazy, F6 the grid, F8 Lucy Control, F4/F9 Lucy/Luke in this window's AI column.
+    A click on the AI column's title (its border line) swaps the voice; on any other pane's title it selects it."""
+    for key,action in fkey_actions(home,lazy).items():
+        main_call("bind-key","-n",key,action)
+    main_call("bind-key","-n","MouseDown1Border",shlex.join(["if-shell","-F",TITLE_CLICK,voice_action("swap"),"select-pane -t {mouse}"]))
+
+
 def add_lazy(width,height):
-    wide,compact,right,_ = main_geometry(width,height)
+    """Lazy under the grid, across the grid's width (its feed and header companions are its own)."""
+    _,lazy=home_geometry(width,height)
     main_call("set-option","-t","main","history-limit","100000")
-    pane = main_call("show-options","-qv","-t","main","@lucy_B")
+    pane = option("B")
     if not pane:
-        root = main_call("show-options","-qv","-t","main","@lucy_Home")
-        flags = ["-f"]
-        size = str(right)
-        pane = main_call("split-window","-d",*flags,"-h","-l",size,"-P","-F","#{pane_id}",
-                         "-t",root,*pane_command("B"))
-        main_call("set-option","-t","main","@lucy_B",pane)
+        pane = main_call("split-window","-d","-v","-l",str(lazy),"-P","-F","#{pane_id}","-t",option("Home"),*pane_command("B"))
+        set_option("B",pane)
     elif main_call("show-options","-pqv","-t",pane,"@lucy_title").startswith("btop "):
         main_call("respawn-pane","-k","-t",pane,*pane_command("B"))
     elif main_call("display-message","-p","-t",pane,"#{pane_dead}")=="1":
         main_call("respawn-pane","-t",pane)
-    main_call("set-option","-p","-t",pane,"@lucy_title","Lazy Terminal     F5")
-    bind_focus("F5",pane,compact)
+    title(pane,LAZY_TITLE)
+    return pane
 
 
 def bottom_bar(compact):
-    panes = {key:main_call("show-options","-qv","-t","main","@lucy_"+key)
-             for key in ("Home","T","Logs","C","B","Rail")}
-    home = panes["Home"]
+    home = option("Home")
     if not home.startswith("%"):
         return
+    actions = fkey_actions(home,option("B"))
     buttons = [("quit","Q Quit","Quit","confirm-before -p 'Close LucyTop, Lucy Claude and Lazy Terminal? (y/n)' 'kill-session -t main'")]
     lucy_long,lucy_short=lucy_config.get("claude.lucy.button")
-    for key,label,short in [("Home","F2 Dashboard","F2 Dash"),("T","F3 Connections","F3 Conn"),("Logs","F7 Logs","F7 Logs"),
-                            ("C",lucy_long,lucy_short),("B","F5 Lazy","F5 Lazy"),("Rail","F6 Rail","F6 Rail")]:
-        target=panes[key]
-        if not target.startswith("%"):
-            continue
-        action=f"select-window -t main:LucyTop ; select-pane -t {target}"
-        buttons.append((key,label,short,action))
-    for key,label,short in [("L","Logs","Logs"),("H","Tree","Tree"),("I","Inspect","Insp"),("V","View","View"),("R","Refresh","Run"),
-                            ("P","Pause/Play","Pause"),("M","Monitor","Mon"),("D","Report","Rpt"),("?","Help","Help")]:
-        typed=shlex.join(["send-keys","-t",home,"-l",key])
-        action=(f"select-window -t main:LucyTop ; select-pane -t {home} ; "
-                +shlex.join(["if-shell","-F","-t",home,"#{!=:#{@lucy_busy},1}",typed]))
-        buttons.append(("help" if key=="?" else key,key+" "+label,key+" "+short,action))
-    buttons.append(("Ctl","F8 Lucy Control","F8 Ctl",control_action()))
+    for key,label,short,fkey in [("Home","F2 Home","F2 Home","F2"),("T","F3 Connections","F3 Conn","F3"),("C",lucy_long,lucy_short,"F4"),
+                                 ("B","F5 Lazy","F5 Lazy","F5"),("Rail","F6 Grid","F6 Grid","F6"),("Logs","F7 Logs","F7 Logs","F7"),
+                                 ("Ctl","F8 Lucy Control","F8 Ctl","F8"),("CC","F9 Luke","F9 Luke","F9"),("help","F1 Help","F1 Help","F1")]:
+        buttons.append((key,label,short,actions[fkey]))
+    import lucytop.core.keys as lucy_keys
+    mind=lucy_keys.fkey("mind")   # the Mind window's button (F10 shipped), when it is bound
+    if mind and mind in actions:
+        buttons.insert(-1,("Mind",f"{mind} Mind",f"{mind} Mind",actions[mind]))
+    buttons.append(("P",f"{lucy_config.get('ui.pause_key')} Pause","Pause",
+                    shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--pause","toggle"])+" >/dev/null 2>&1 || true"])))
     buttons.append(("zoom","Zoom","Zoom","resize-pane -Z"))
     buttons.append(("detach","Detach","Detach","detach-client"))
     tiers=status_tiers(buttons)
@@ -343,7 +412,7 @@ def bottom_bar(compact):
     for name,(_,bar) in tiers.items():
         main_call("set-option","-t","main","@bar_"+name,bar)
     main_call("set-option","-t","main","status-format[0]",status_format(tiers))
-    commands=[]
+    commands=[shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.DECISIONS+"}",lucy_statusline.click_action()])]
     for key,_,_,action in buttons:
         commands.append(shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+key+"}",action]))
     main_call("bind-key","-n","MouseDown1Status"," ; ".join(commands))
@@ -363,7 +432,7 @@ def status_tiers(buttons):
     def render(items,short):
         texts=[(key,brief if short else label) for key,label,brief,_ in items]
         markup=" ".join("#[range=user|"+key+",bold,fg=colour232,bg="+
-                        ("colour210" if key=="quit" else "colour81" if key in ("Home","T","Logs","C","B","Rail","Ctl") else "colour252")+
+                        ("colour210" if key=="quit" else "colour81" if key in ("Home","T","Logs","C","B","Rail","Ctl","CC") else "colour252")+
                         "] "+text+" #[norange,default]" for key,text in texts)
         return sum(len(text)+2 for _,text in texts)+max(0,len(texts)-1),markup
     return {"long":render(buttons,False),"short":render(buttons,True),
@@ -371,18 +440,12 @@ def status_tiers(buttons):
 
 
 def status_format(tiers):
-    # Numeric comparison (e|>=); a plain >= compares the widths as strings.
-    return (MARKS+"#{?#{e|>=:#{client_width},"+str(tiers["long"][0])+"},#{E:@bar_long},"
-            "#{?#{e|>=:#{client_width},"+str(tiers["short"][0])+"},#{E:@bar_short},#{E:@bar_tiny}}}")
+    # Numeric comparison (e|>=); a plain >= compares the widths as strings. The status line (plane/statusline.py:
+    # host, ⚖ n, tasks, voices, ⏸) sits at the right end.
+    return ("#{?#{e|>=:#{client_width},"+str(tiers["long"][0])+"},#{E:@bar_long},"
+            "#{?#{e|>=:#{client_width},"+str(tiers["short"][0])+"},#{E:@bar_short},#{E:@bar_tiny}}}"+STATUS)
 
 
-CONNECTIONS_TITLE = "Connections     F3"
-DASHBOARD_TITLE = "Dashboard     F2"
-LOGS_TITLE = "Logs     F7"
-RAIL_TITLE = "Rail     F6"
-# Titles of older layouts that are only renamed: restore_main retitles them in place, nothing restarts for it.
-RENAMED = {"Home":("LucyTop     F2",),"Logs":("System Logs     F7",),"Rail":("System   F6",)}
-CONTROL_RENAMED = {"meta":("Meta Prompter",)}   # the same for Lucy Control's panes (control_page)
 # Scripts that moved into src/lucytop (Task 14; the root shims went in Stage 3). A pane whose start command still names
 # an old path gets the new one when it is respawned, never restarted for it.
 MOVED = {"lucy_panes.py":"src/lucytop/lucy/panes.py","lucy_mcp.py":"src/lucytop/lucy/mcp.py",
@@ -402,6 +465,9 @@ def upgrade_command(start):
     return new if new!=words else None
 
 
+STATUS = "#[align=right,default]#{@lucy_status} "   # the status line kept by plane/statusline.py (host, ⚖ n, tasks, voices, ⏸ PAUSED)
+
+
 def lucy_title():
     return lucy_config.get("claude.lucy.title")
 
@@ -411,63 +477,187 @@ def claude_command():
     return lucy_panes.claude_argv(lucy_panes.LUCY) or NO_CLAUDE,lucy_title()
 
 
-def connections_command():
-    return [sys.executable,LAUNCHER,"--connections-pane"]
+def home_command():
+    return [sys.executable,LAUNCHER,"--home"]
+
+
+def console_command():
+    return [sys.executable,LAUNCHER,"--console"]
 
 
 def pane_command(key):
-    """The usual command of each main-layout pane. Lazy owns its feed and header panes."""
+    """The usual command of each main-layout pane. Lazy owns its feed and header panes; the old keys Rail, T and Logs
+    are the grid now."""
     if key=="C":
         return claude_command()[0]
-    here = LAUNCHER
-    return {"T":connections_command(),"Home":[sys.executable,here,"--overview","--main-pane"],
-            "Rail":[sys.executable,here,"--overview","--main-pane","--rail"],
-            "Logs":[sys.executable,here,"--system-log-pane"],
-            "B":["/usr/bin/env","LUCY_DASHBOARD=1",sys.executable,here,"--lazy"]}[key]
+    if key in ("Home",*HOME_ALIASES):
+        return home_command()
+    return {"B":["/usr/bin/env","LUCY_DASHBOARD=1",sys.executable,LAUNCHER,"--lazy"]}[key]
 
 
-def control_titles():
-    """Lucy Control's panes by kind (@lucy_ctl_<kind>) and title: the Control viewers and Lucy Claude (Control)."""
-    import lucytop.ui.control as lucy_control
-    return {**lucy_control.TITLES,"claude":lucy_panes.CONTROL_NAME}
+def leaf_start():
+    """The leaf pane's first document (<data folder>/views/control/leaf.md) and its command (ui/leafpane.py)."""
+    import lucytop.ui.leafpane as lucy_leafpane
+    import lucytop.ui.sources as lucy_sources
+    path=lucy_config.data_dir()/"views"/"control"/"leaf.md"
+    try:
+        lucy_config.data_dir().mkdir(mode=0o700,parents=True,exist_ok=True)
+        lucy_sources.write_view(path,"# Lucy Control\n\nSelect a row: its document shows here, live.\n"
+                                "Enter opens it · e edits it here · w opens it in a new terminal window.\n")
+    except OSError:
+        pass
+    return lucy_leafpane.command(path)
 
 
 def control_command(kind):
+    """Lucy Control's panes: the console (the old kinds settings, services, prompts and meta are its sections), the
+    leaf pane and Luke (claude, the CC slot)."""
     if kind=="claude":
         return lucy_panes.claude_argv(lucy_panes.CONTROL) or NO_CLAUDE
-    return [sys.executable,LAUNCHER,"--control-pane",kind]
+    if kind=="leaf":
+        return leaf_start()
+    if kind in ("console",*CONTROL_ALIASES):
+        return console_command()
+    raise ValueError(f"no Lucy Control pane {kind!r}")
 
 
 def control_action():
     """Plain tmux, never a synchronous Python start: select Control if it exists, else heal it in the background. With
-    decisions open (the status mark @lucy_decisions is set) Command & Decisions gets the focus (run-shell -C runs a tmux
-    command, its target expanded from @lucy_ctl_meta)."""
+    decisions open (the status mark @lucy_decisions is set) the console opens Decisions (0 typed into it; run-shell -C
+    runs a tmux command, its target expanded from @lucy_ctl_console)."""
     heal=shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--control","--select"])])
-    decisions=shlex.join(["if-shell","-F","#{@lucy_decisions}",'run-shell -C "select-pane -t #{@lucy_ctl_meta}"'])
-    return shlex.join(["if-shell","-F","#{N/w:Control}",f"select-window -t main:Control ; {decisions}",heal])
+    decisions=shlex.join(["if-shell","-F","#{@lucy_decisions}",'run-shell -C "send-keys -t #{@lucy_ctl_console} 0"'])
+    console='run-shell -C "select-pane -t #{@lucy_ctl_console}"'
+    return shlex.join(["if-shell","-F","#{N/w:Control}",f"select-window -t main:Control ; {console} ; {decisions}",heal])
 
 
 def select_control():
-    """--control --select: the window, then Command & Decisions when decisions are open (as F8 does)."""
+    """--control --select: the window and its console, Decisions when decisions are open (as F8 does)."""
     main_call("select-window","-t","main:Control")
-    pane=main_call("show-options","-qv","-t","main","@lucy_ctl_meta").strip()
-    if main_call("show-options","-gqv","@lucy_decisions").strip() and pane.startswith("%"):
+    pane=option("ctl_console").strip()
+    if pane.startswith("%"):
         main_call("select-pane","-t",pane)
+        if main_call("show-options","-gqv","@lucy_decisions").strip():
+            main_call("send-keys","-t",pane,"0")
+
+
+def mind_command(kind):
+    """A Mind window pane (ui/mindwindow.py): --mind-pane mind|thoughts|bus."""
+    return [sys.executable,LAUNCHER,"--mind-pane",kind]
+
+
+def mind_action():
+    """The Mind window's F-key: plain tmux selects it when it exists, and --mind-window builds or heals it (a closed or
+    dead pane comes back alone) in the background, never a synchronous Python start."""
+    heal=shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--mind-window"])+" >/dev/null 2>&1 || true"])
+    return shlex.join(["if-shell","-F","#{N/w:Mind}","select-window -t main:Mind"])+" ; "+heal
+
+
+def mind_widths(width):
+    """(mind, thoughts, bus) column widths for a Mind window this wide: ui.mind_window.mind_share and thoughts_share of
+    the width, the bus the rest (two columns go to the borders)."""
+    room=max(3,width-2)
+    mind=max(1,min(room-2,round(width*float(lucy_config.get("ui.mind_window.mind_share")))))
+    thoughts=max(1,min(room-mind-1,round(width*float(lucy_config.get("ui.mind_window.thoughts_share")))))
+    return mind,thoughts,max(1,room-mind-thoughts)
+
+
+def _windows(name):
+    """Window ids of main's windows with this name, in tmux's order."""
+    return [line.split(" ",1)[0] for line in main_call("list-windows","-t","main","-F","#{window_id} #{window_name}").splitlines()
+            if line.split(" ",1)[1:]==[name]]
+
+
+def _locked(name,wait,fn):
+    """fn() under <data folder>/<name> (flock), so two starts never make two windows."""
+    import fcntl
+    root=lucy_config.data_dir()
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with open(root/name,"a+") as handle:
+        deadline=time.monotonic()+float(wait)
+        while True:
+            try:
+                fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic()>=deadline:
+                    raise RuntimeError(f"another start holds {name}")
+                time.sleep(.05)
+        return fn()
+
+
+def mind_window(select=True,heal_only=False):
+    """Window main:Mind: the Mind, Thoughts and Bus panes side by side (ui/mindwindow.py), serialized by mind.lock.
+    Panes are found by title; a dead one is respawned, a missing one recreated alone beside its neighbours, the others
+    never restarted. heal_only: only an existing window is repaired (restore_main); none is made. Returns {kind: pane}."""
+    import lucytop.ui.mindwindow as lucy_mindwindow
+    found=_locked("mind.lock",lucy_config.get("ui.mind_window.lock_wait"),lambda: _mind_window(heal_only))
+    if found and select:
+        main_call("select-window","-t","main:"+lucy_mindwindow.WINDOW)
+    if found and not heal_only:
+        bind_pause()
+        lucy_statusline.refresh_soon()
+    return found
+
+
+def _mind_window(heal_only=False):
+    import lucytop.ui.mindwindow as lucy_mindwindow
+    kinds,titles=lucy_mindwindow.KINDS,lucy_mindwindow.TITLES
+    found_windows=_windows(lucy_mindwindow.WINDOW)
+    for extra in found_windows[1:]:
+        main_call("kill-window","-t",extra)
+    window=found_windows[0] if found_windows else None
+    panes=_panes(window) if window else {}
+    if window and not panes:   # a window tmux lists but cannot show: made again
+        main_call("kill-window","-t",window)
+        window=None
+    if not window and heal_only:
+        return {}
+    widths=mind_widths(_window_size(window or "main")[0])
+    found={k:next((p for p,(_,t) in panes.items() if t==titles[k]),"") for k in kinds}
+    if not window:
+        found["mind"]=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n",lucy_mindwindow.WINDOW,*mind_command("mind"))
+    for i,kind in enumerate(kinds):
+        pane=found[kind]
+        if pane:
+            if panes.get(pane,("0",))[0]=="1":
+                main_call("respawn-pane","-t",pane,*mind_command(kind))
+            continue
+        left=next((found[k] for k in reversed(kinds[:i]) if found[k]),"")
+        right=next((found[k] for k in kinds[i+1:] if found[k]),"")
+        side=["-t",left] if left else ["-b","-t",right]
+        found[kind]=main_call("split-window","-d","-h","-l",str(widths[i]),"-P","-F","#{pane_id}",*side,*mind_command(kind))
+    for kind,pane in found.items():
+        title(pane,titles[kind])
+        set_option("mind_"+kind,pane)
+        main_call("set-option","-p","-t",pane,"@lucy_view","1")   # F1 is the pane's own help
+    commands=[]
+    for kind,width in zip(kinds[:2],widths[:2]):
+        commands+=([";"] if commands else [])+["resize-pane","-t",found[kind],"-x",str(width)]
+    try:
+        main_call(*commands)
+    except RuntimeError:
+        pass
+    return found
+
+
+def mind_pane(screen,kind):
+    """--mind-pane KIND: one Mind window pane (ui/mindwindow.py), its feed on a bus subscriber thread."""
+    import lucytop.ui.mindwindow as lucy_mindwindow
+    lucy_mindwindow.view(screen,read_key,lucy_mindwindow.make(kind))
 
 
 def bind_control():
     main_call("bind-key","-n","F8",control_action())
 
 
-MARKS = "#{@lucy_paused} #{@lucy_decisions} "   # tmux global options kept by core/marks.py (⏸ PAUSED, ⚖ n)
-
-
 def bind_pause():
     """ui.pause_key (F12) toggles the global pause in the background on every window (a root binding; its output and
-    exit status are discarded, since tmux would show either in view mode in the focused pane); the marks lead status-right."""
+    exit status are discarded, since tmux would show either in view mode in the focused pane); the status line leads
+    status-right."""
     main_call("bind-key","-n",str(lucy_config.get("ui.pause_key")),"run-shell","-b",
               shlex.join([sys.executable,LAUNCHER,"--pause","toggle"])+" >/dev/null 2>&1 || true")
-    main_call("set-option","-t","main","status-right",MARKS)
+    main_call("set-option","-t","main","status-right",STATUS)
 
 
 def start_control():
@@ -480,7 +670,7 @@ def start_control():
 
 
 def control_back():
-    """Leave a Control pane for the dashboard without ending the pane's process."""
+    """Leave Lucy Control for Home without ending any pane's process."""
     try:
         main_call("select-window","-t","main:LucyTop")
         main_focus("Home")
@@ -489,12 +679,9 @@ def control_back():
 
 
 def control_page():
-    """Window main:Control: Settings (top left), Services (bottom left), Context & Prompts (middle top), Command &
-    Decisions (middle bottom, ui.control.meta_share of that column), Lucy Claude (Control) (right column, ui.control.claude_share
-    wide). Existing panes are kept (found by title; a title in CONTROL_RENAMED is retitled in place, never restarted); a
-    missing Lucy Claude column and/or Command & Decisions is added alone,
-    a missing Settings, Services or Context & Prompts rebuilds the window.
-    Serialized by a lock in the data folder, so F8 presses, start_control and a second client never make two windows."""
+    """Window main:Control: the console (left, top), the leaf pane under it and the AI column on the right (Luke by
+    default). Serialized by a lock in the data folder, so F8 presses, start_control and a second client never make two
+    windows. See _control_page for the repair and the in-place upgrade of an older window."""
     import fcntl
     root=lucy_config.data_dir()
     root.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -510,7 +697,42 @@ def control_page():
                 time.sleep(.05)
         _control_page()
     bind_pause()
-    lucy_marks.refresh_soon()
+    lucy_statusline.refresh_soon()
+
+
+def _panes(window):
+    """{pane id: (dead, title)} of a window, in tmux's order; {} when it is gone."""
+    try:
+        records=main_call("list-panes","-t",window,"-F","#{pane_id} #{pane_dead} #{@lucy_title}")
+    except RuntimeError:
+        return {}
+    out={}
+    for line in records.splitlines():
+        fields=line.split(" ",2)
+        if len(fields)>=2 and fields[0].startswith("%"):
+            out[fields[0]]=(fields[1],fields[2] if len(fields)>2 else "")
+    return out
+
+
+def _alive_anywhere(pane):
+    """The window name a pane is in, or "" when it is gone (a voice may live in either window's column)."""
+    if not pane.startswith("%"):
+        return ""
+    try:
+        return main_call("display-message","-p","-t",pane,"#{window_name}")
+    except RuntimeError:
+        return ""
+
+
+def _voice_command(key):
+    return ("-c",REPO,*(claude_command()[0] if key=="C" else control_command("claude")))
+
+
+VOICE_OPTION = {"C":"C","CC":"ctl_claude"}   # each voice's pane key: @lucy_C (Lucy), @lucy_ctl_claude (Luke)
+
+
+def _voice_title(key):
+    return lucy_title() if key=="C" else lucy_panes.CONTROL_NAME
 
 
 def _control_page():
@@ -519,85 +741,101 @@ def _control_page():
     for extra in found_windows[1:]:
         main_call("kill-window","-t",extra)
     window=found_windows[0] if found_windows else None
-    try:
-        records=main_call("list-panes","-t",window,"-F","#{pane_id} #{pane_dead} #{@lucy_title}") if window else ""
-    except RuntimeError:
-        records=""
-    found={}
-    for line in records.splitlines():
-        fields=line.split(" ",2)
-        if len(fields)==3 and fields[0].startswith("%"):
-            for kind,title in control_titles().items():
-                if fields[2]==title or fields[2] in CONTROL_RENAMED.get(kind,()):
-                    found[kind]=(fields[0],fields[1])
-                    if fields[2]!=title:
-                        main_call("set-option","-p","-t",fields[0],"@lucy_title",title)
-    def share(key,low,high,default):
-        try:
-            return max(low,min(high,round(float(lucy_config.get(key))*100)))
-        except (TypeError,ValueError,KeyError):
-            return default
-    def claude_column(target,*full):
-        # Lucy Claude (Control) works in the repo, like F4: Claude Code scopes project, trust and --resume by cwd.
-        return main_call("split-window","-d",*full,"-h","-l",f"{share('ui.control.claude_share',20,60,38)}%","-P","-F","#{pane_id}",
-                         "-c",REPO,"-t",target,*control_command("claude"))
-    def meta_pane(prompts):
-        return main_call("split-window","-d","-v","-l",f"{share('ui.control.meta_share',20,80,40)}%","-P","-F","#{pane_id}",
-                         "-t",prompts,*control_command("meta"))
-    def mark(kind,pane):
-        main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
-        main_call("set-option","-p","-t",pane,"@lucy_title",control_titles()[kind])
-    if all(kind in found for kind in CONTROL_CORE):
-        for kind,(pane,dead) in found.items():
-            main_call("set-option","-t","main","@lucy_ctl_"+kind,pane)
-            if dead=="1":
-                main_call("respawn-pane","-t",pane,*(("-c",REPO) if kind=="claude" else ()),*control_command(kind))
-        if "claude" not in found:
-            # Only the column is missing (e.g. an older three-pane window): add it across the full height, keep the rest.
-            mark("claude",claude_column(found["settings"][0],"-f"))
-        if "meta" not in found:
-            # Command & Decisions is missing (e.g. a window from before it): split it under Context & Prompts, keep the rest.
-            mark("meta",meta_pane(found["prompts"][0]))
-        return
-    if window:
+    panes=_panes(window) if window else {}
+    if window and not panes:   # a window tmux lists but cannot show (being made or gone): made again
         main_call("kill-window","-t",window)
-    settings=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n","Control",*control_command("settings"))
-    # Lucy Claude (Control) first, from the whole window: a full-height right column. The rest keep their arrangement.
-    panes={"settings":settings,"claude":claude_column(settings)}
-    panes["prompts"]=main_call("split-window","-d","-h","-l",f"{share('ui.control.prompts_share',20,80,58)}%","-P","-F","#{pane_id}","-t",settings,*control_command("prompts"))
-    panes["services"]=main_call("split-window","-d","-v","-l","40%","-P","-F","#{pane_id}","-t",settings,*control_command("services"))
-    panes["meta"]=meta_pane(panes["prompts"])
-    for kind,pane in panes.items():
-        mark(kind,pane)
+        window=None
+    lucy,luke=option("C"),option("ctl_claude")
+    console=next((p for p,(_,t) in panes.items() if t==CONSOLE_TITLE),"")
+    leaf=next((p for p,(_,t) in panes.items() if t==LEAF_TITLE),"")
+    old=[p for p,(_,t) in panes.items() if t in OLD_CONTROL]
+    stale_cc=next((p for p,(_,t) in panes.items() if t in OLD_CC),"")
+    voice=next((p for p in panes if p in (lucy,luke) and p!=stale_cc),"")
+    ai,rows=control_geometry(*_window_size(window or "main"))
+    if not window:
+        console=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n","Control",*control_command("console"))
+    elif not console:
+        if old:   # an older Control: the console takes the Settings pane's place (respawned in place, never a new split)
+            console=old.pop(0)
+            main_call("respawn-pane","-k","-t",console,*control_command("console"))
+        else:
+            console=main_call("split-window","-d","-b","-h","-P","-F","#{pane_id}","-t",voice or stale_cc or next(iter(panes)),
+                              *control_command("console"))
+    elif panes.get(console,("0",))[0]=="1":
+        main_call("respawn-pane","-t",console,*control_command("console"))
+    title(console,CONSOLE_TITLE)
+    if stale_cc:   # the CC pane before Luke: Luke now, a new conversation in the same pane (plan 36 T5)
+        main_call("respawn-pane","-k","-t",stale_cc,*_voice_command("CC"))
+        title(stale_cc,lucy_panes.CONTROL_NAME)
+        set_option("ctl_claude",stale_cc)
+        voice,luke=stale_cc,stale_cc
+    if not voice:   # Control's column holds the voice no window shows: Luke, unless he is alive and Lucy is not
+        key="CC" if not _alive_anywhere(luke) else "C" if not _alive_anywhere(lucy) else None
+        if key:
+            voice=main_call("split-window","-d","-f","-h","-l",str(ai),"-P","-F","#{pane_id}","-t",console,*_voice_command(key))
+            title(voice,_voice_title(key))
+            set_option(VOICE_OPTION[key],voice)
+    elif panes.get(voice,("0",))[0]=="1":
+        main_call("respawn-pane","-t",voice,*_voice_command("C" if voice==lucy else "CC"))
+    for extra in old:   # the rest of an older Control, closed once the console is up
+        main_call("kill-pane","-t",extra)
+    if not leaf:
+        leaf=main_call("split-window","-d","-v","-l",str(rows),"-P","-F","#{pane_id}","-t",console,*control_command("leaf"))
+    elif panes.get(leaf,("0",))[0]=="1":
+        main_call("respawn-pane","-t",leaf,*control_command("leaf"))
+    title(leaf,LEAF_TITLE)
+    if old or stale_cc:   # an upgraded window: the column full height on the right, the leaf under the console
+        if voice:
+            main_call("move-pane","-d","-f","-h","-l",str(ai),"-s",voice,"-t",console)
+        main_call("move-pane","-d","-v","-l",str(rows),"-s",leaf,"-t",console)
+    set_option("ctl_console",console)
+    set_option("ctl_leaf",leaf)
+    main_call("set-option","-p","-t",console,"@lucy_view","1")
+    for kind in CONTROL_ALIASES:
+        set_option("ctl_"+kind,console)
 
 
-CONTROL_CORE=("settings","services","prompts")   # Control panes whose loss rebuilds the window; others are added alone
+def _window_size(window):
+    try:
+        w,h=main_call("display-message","-p","-t",window,"#{window_width} #{window_height}").split()
+        return int(w),int(h)
+    except (RuntimeError,ValueError):
+        size=shutil.get_terminal_size()
+        return size.columns,size.lines
+
+
+BORDER_FORMAT=" #{?#{@lucy_column_title},#{@lucy_column_title},#{@lucy_title}} "   # ui/column.TITLE on a shown voice
 
 
 def restore_main():
-    """Recover the saved layout. Live persistent panes are kept; the others restart fresh."""
-    records=main_call("list-panes","-t","main:LucyTop","-F","#{pane_id} #{pane_dead} #{@lucy_title}")
-    panes={}
-    for line in records.splitlines():
-        fields=line.split(" ",2)
-        if len(fields)>=2 and fields[0].startswith("%"):
-            panes[fields[0]]=(fields[1],fields[2] if len(fields)>2 else "")
-    def option(key):
-        return main_call("show-options","-qv","-t","main","@lucy_"+key)
+    """Repair the Home window on reattach, and upgrade an older one in place: the Dashboard pane becomes the grid
+    (respawned in place), the Rail, Connections and Logs panes close once the grid is up, and Lucy (C) and Lazy (B,
+    with its companions) are never restarted while alive; then reflow_main moves the AI column and Lazy into place.
+    Returns the grid's pane id."""
+    panes=_panes("main:LucyTop")
     start_collector()
     start_control()
+    try:
+        mind_window(select=False,heal_only=True)   # an open Mind window: a dead or closed pane comes back alone
+    except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
+        print(f"Mind window repair skipped: {exc}",file=sys.stderr)
     if not panes:
         return option("Home")
     first=next(iter(panes))
+    main_call("set-option","-g","pane-border-format",BORDER_FORMAT)   # an older layout's static title shows the column's too
     if main_call("display-message","-p","-t",first,"#{window_zoomed_flag}")=="1":
         main_call("resize-pane","-Z","-t",first)
     found={}
     for key,shortcut in (("Home","F2"),("T","F3"),("Logs","F7"),("C","F4"),("B","F5"),("Rail","F6"),("feed","Activity Feed"),("header","·   F5")):
         saved=option(key)
-        current=saved if saved in panes and not (key=="T" and "F7" in panes[saved][1]) else next((p for p,(_,title) in panes.items()
-            if shortcut in title and (key=="header" or "·" not in title)),"")
-        if current!=saved:
-            main_call("set-option","-t","main","@lucy_"+key,current)
+        if key=="C" and saved.startswith("%") and saved not in panes and _alive_anywhere(saved):
+            found[key]=saved   # Lucy is in Lucy Control's column (F4/F9): kept there
+            continue
+        olds=OLD_HOME.get(key,())
+        current=saved if saved in panes and (key not in HOME_ALIASES or panes[saved][1] in olds) else next(
+            (p for p,(_,t) in panes.items() if (t in olds if key in HOME_ALIASES else shortcut in t and (key=="header" or "·" not in t))),"")
+        if current!=saved and key not in HOME_ALIASES:
+            set_option(key,current)
         found[key]=current
     for part in ("header","feed"):
         panel=found[part]
@@ -608,84 +846,70 @@ def restore_main():
             else:
                 main_call("kill-pane","-t",panel)
                 main_call("set-option","-u","-t","main","@lucy_"+part)
-    labels={"Home":DASHBOARD_TITLE,"T":CONNECTIONS_TITLE,"C":claude_command()[1],"Logs":LOGS_TITLE,"Rail":RAIL_TITLE}
-    for key in ("Home","T","C","Rail","Logs","B"):
-        pane=found[key]
-        if not pane:
-            continue
-        dead,title=panes[pane]
-        where=["-c",REPO] if key=="C" else []
-        if title in RENAMED.get(key,()):
-            main_call("set-option","-p","-t",pane,"@lucy_title",labels[key])
-            title=labels[key]
-        if key in labels and title!=labels[key]:
-            # An older layout (F3 Zsh or Claude, F4 plain Claude): replace it once.
-            # A saved F4 conversation resumes, so nothing typed there is lost.
-            main_call("respawn-pane","-k",*where,"-t",pane,*pane_command(key))
-            main_call("set-option","-p","-t",pane,"@lucy_title",labels[key])
-        elif not lucy_panes.persistent(key):
-            main_call("respawn-pane","-k",*where,"-t",pane,*pane_command(key))
+    home=found["Home"]
+    if home:
+        dead,now=panes[home]
+        if now!=HOME_TITLE or not lucy_panes.persistent("Home"):
+            main_call("respawn-pane","-k","-t",home,*pane_command("Home"))   # a viewer: the grid, fresh
         elif dead=="1":
-            main_call("respawn-pane",*where,"-t",pane,*pane_command(key))
-    for key in ("Home","T","C"):
-        if found[key]:
-            continue
-        if key=="Home":
-            target=found["T"] or found["C"] or first
-            flags=["-b","-v","-l","50%"]
-        elif key=="T" and found["C"]:
-            target=found["C"]
-            flags=["-b","-h","-l","50%"]
-        elif key=="T":
-            target=found["Home"]
-            flags=["-v","-l","45%"]
-        else:
-            target=found["T"]
-            flags=["-h","-l","50%"]
-        where=["-c",REPO] if key=="C" else []
-        pane=main_call("split-window","-d",*flags,*where,"-P","-F","#{pane_id}","-t",target,*pane_command(key))
-        main_call("set-option","-t","main","@lucy_"+key,pane)
-        main_call("set-option","-p","-t",pane,"@lucy_title",labels[key])
-        found[key]=pane
-    return found["Home"]
+            main_call("respawn-pane","-t",home,*pane_command("Home"))
+    else:
+        below=found["B"] if found["B"] in panes else ""
+        target=below or next((p for p in (found["C"],_home_voice(panes)) if p in panes),first)
+        home=main_call("split-window","-d","-b","-v" if below else "-h","-P","-F","#{pane_id}","-t",target,*pane_command("Home"))
+    title(home,HOME_TITLE)
+    set_option("Home",home)
+    main_call("set-option","-p","-t",home,"@lucy_view","1")
+    upgraded=False
+    for key in HOME_ALIASES:   # the old Rail, Connections and Logs panes close once the grid is up
+        pane=found[key]
+        if pane and pane!=home and pane in panes:
+            main_call("kill-pane","-t",pane)
+            upgraded=True
+        set_option(key,home)
+    lucy=found["C"]
+    if lucy in panes:
+        dead,now=panes[lucy]
+        if now!=lucy_title():   # an older layout (plain Claude in F4): replaced once; the saved conversation resumes
+            main_call("respawn-pane","-k","-c",REPO,"-t",lucy,*claude_command()[0])
+            title(lucy,lucy_title())
+        elif dead=="1":
+            main_call("respawn-pane","-c",REPO,"-t",lucy,*claude_command()[0])
+    elif not lucy and not _home_voice(panes):   # no voice in Home's column: Lucy, as at the first start
+        ai,_=home_geometry(*_window_size("main:LucyTop"))
+        lucy=main_call("split-window","-d","-f","-h","-l",str(ai),"-c",REPO,"-P","-F","#{pane_id}","-t",home,*claude_command()[0])
+        set_option("C",lucy)
+        title(lucy,lucy_title())
+    lazy=found["B"]
+    if lazy and panes[lazy][0]=="1":
+        main_call("respawn-pane","-t",lazy)   # Lazy is never restarted while alive (its shell, its conversation)
+    main_call("set-option","-t","main","@lucy_upgraded","1" if upgraded else "0")
+    return home
+
+
+def _home_voice(panes=None):
+    """The voice pane in Home's AI column (Lucy or Luke), or ""."""
+    panes=panes if panes is not None else _panes("main:LucyTop")
+    return next((p for p in (option("C"),option("ctl_claude")) if p in panes),"")
 
 
 def reflow_main(width,height,reattach=False,companions=True):
-    """Move existing tmux panes without restarting the processes inside them.
+    """Move existing panes into the Home layout without restarting the processes inside them: the AI column full
+    height on the right, Lazy under the grid (its companions rejoined), then size_main.
     companions=False: a freshly respawned Lazy is recreating its own feed and header."""
-    def get(key):
-        return main_call("show-options","-qv","-t","main","@lucy_"+key)
-    root,rail,lazy,terminal,feed,header=map(get,("Home","Rail","B","T","feed","header"))
+    home,lazy,feed,header=option("Home"),option("B"),option("feed"),option("header")
     if not companions:
         feed=header=""
-    if not all(p.startswith("%") for p in (root,rail,lazy,terminal)):
+    if not (home.startswith("%") and lazy.startswith("%")):
         return
-    _,_,right,bottom=main_geometry(width,height)
+    ai,rows=home_geometry(width,height)
+    voice=_home_voice()
     if reattach:
-        # Older sessions placed F5 alongside Home only. Lift it out first,
-        # then move its two companion panes back into the new column.
-        main_call("move-pane","-d","-f","-h","-l",str(right),"-s",lazy,"-t",root)
-        folder=main_call("show-options","-pqv","-t",lazy,"@lucy_session_dir")
-        if feed:
-            main_call("move-pane","-d","-v","-l",str(feed_height(height)),"-s",feed,"-t",lazy)
-        elif companions and folder and os.path.isfile(os.path.join(folder,"activity.log")):
-            feed=main_call("split-window","-d","-v","-l","14%","-t",lazy,"-P","-F","#{pane_id}",
-                           "tail","-n",str(lucy_config.get("limits.feed_tail")),"-F",os.path.join(folder,"activity.log"))
-            main_call("set-option","-t","main","@lucy_feed",feed)
-            main_call("set-option","-p","-t",feed,"@lucy_title","Activity Feed")
-        import lucytop.lazy.header as lazy_header
-        n=header_height(right,height-4-feed_height(height))
-        if header:
-            main_call("move-pane","-d","-b","-v","-l",str(n),"-s",header,"-t",lazy)
-        elif companions and height>=15:
-            header=main_call("split-window","-d","-b","-v","-l",str(n),"-t",lazy,"-P","-F","#{pane_id}",
-                             sys.executable,os.path.abspath(lazy_header.__file__),folder or "-",lazy)
-            main_call("set-option","-t","main","@lucy_header",header)
-            main_call("set-option","-p","-t",header,"@lucy_title","Lazy   ·   F5")
-    # A fresh Lazy creates its feed and banner on its own, possibly after the ids were read above.
-    feed,header=get("feed"),get("header")
-    rejoin_companions(lazy,feed,header,height,right)
-    size_main(width,height,rail,lazy,terminal,feed,header,get("Logs"))
+        if voice:
+            main_call("move-pane","-d","-f","-h","-l",str(ai),"-s",voice,"-t",home)
+        main_call("move-pane","-d","-v","-l",str(rows),"-s",lazy,"-t",home)
+    rejoin_companions(lazy,option("feed"),option("header"),rows,width-ai-1)
+    size_main(width,height,home,lazy,voice,option("feed"),option("header"))
 
 
 def rejoin_companions(lazy,feed,header,height,right):
@@ -709,7 +933,7 @@ def rejoin_companions(lazy,feed,header,height,right):
 
 
 def feed_height(height):
-    """Activity Feed rows under Lazy Terminal: about a quarter of the screen."""
+    """Activity Feed rows under Lazy Terminal: about a quarter of Lazy's area."""
     return max(2,height//4)
 
 
@@ -717,33 +941,19 @@ def header_height(width,room):
     """Lazy banner: the compact 11-row form unless the screen is very tall, so the
     space goes to typing and the feed instead."""
     import lucytop.lazy.header as lazy_header
-    return min(lazy_header.banner_height(width,room if room>=60 else min(room,27)),max(1,room-5))
+    return max(1,min(lazy_header.banner_height(width,room if room>=60 else min(room,27)),max(1,room-5)))
 
 
-def size_main(width,height,rail,lazy,terminal,feed,header,logs=""):
-    """Only adjust existing splits. Width is shared by all three F5 panes."""
-    import lucytop.lazy.header as lazy_header
-    _,_,right,bottom=main_geometry(width,height)
-    left=rail_width(width)
-    log_width = 0
-    if logs:
-        # Below ~22 columns the rail wraps one word per line; keep it usable.
-        layout = lucy_config.get("ui.layout")
-        left = min(left,max(layout["rail_min"],width//6))
-        # Lazy Terminal gets room for prompts; the log pane gives up the difference.
-        right = min(right,max(12,int(width*layout["lazy_share"])))
-        log_width = max(10,int(width*layout["logs_share"]))
-    center=max(5,(width-left-right-log_width-3-bool(logs))//2)
-    changes=[(rail,"-x",left),(lazy,"-x",right),(terminal,"-y",bottom),
-             (terminal,"-x",center)]
-    if logs:
-        changes.insert(1,(logs,"-x",log_width))
-    feed_rows=feed_height(height) if feed else 0
+def size_main(width,height,home,lazy,voice,feed="",header=""):
+    """Only adjust existing splits: the AI column's width, the grid's height (Lazy's area is the rest), then Lazy's
+    companions inside that area."""
+    ai,rows=home_geometry(width,height)
+    changes=[(voice,"-x",ai),(home,"-y",max(1,height-rows-1))]
+    feed_rows=feed_height(rows) if feed else 0
     if feed:
         changes.append((feed,"-y",feed_rows))
     if header:
-        room=height-4-feed_rows
-        changes.append((header,"-y",header_height(right,room)))
+        changes.append((header,"-y",header_height(width-ai-1,rows-feed_rows)))
     commands=[]
     for pane,axis,amount in changes:
         if not pane.startswith("%"):
@@ -755,13 +965,25 @@ def size_main(width,height,rail,lazy,terminal,feed,header,logs=""):
         main_call(*commands)
 
 
+def size_control(width,height):
+    """Lucy Control: the AI column's width and the leaf's height (best-effort)."""
+    ai,rows=control_geometry(width,height)
+    panes=_panes("main:Control")
+    voice=next((p for p in (option("C"),option("ctl_claude")) if p in panes),"")
+    commands=[]
+    for pane,axis,amount in ((voice,"-x",ai),(option("ctl_leaf"),"-y",rows)):
+        if pane.startswith("%") and pane in panes:
+            commands+=([";"] if commands else [])+["resize-pane","-t",pane,axis,str(amount)]
+    if commands:
+        main_call(*commands)
+
+
 def resize_current():
     # The window is already resized at this point. Read its usable dimensions,
     # not the dimensions of the pane or the non-interactive hook process.
     fields=main_call("display-message","-p","-t","main:LucyTop",
-                     "#{window_width}|#{window_height}|#{window_zoomed_flag}|"
-                     "#{@lucy_Rail}|#{@lucy_B}|#{@lucy_T}|#{@lucy_feed}|#{@lucy_header}|#{@lucy_Logs}").split("|")
-    if len(fields) not in (8,9) or not all(fields[3:6]):
+                     "#{window_width}|#{window_height}|#{window_zoomed_flag}|#{@lucy_Home}|#{@lucy_B}|#{@lucy_feed}|#{@lucy_header}").split("|")
+    if len(fields)!=7 or not all(fields[3:5]):
         return
     if fields[2]!="0":
         # Zoomed: the layout hook re-runs this once the pane is unzoomed.
@@ -769,8 +991,13 @@ def resize_current():
         return
     main_call("set-option","-u","-t","main","@lucy_resize_pending")
     width,height=int(fields[0]),int(fields[1])+1
-    rejoin_companions(fields[4],fields[6],fields[7],height,main_geometry(width,height)[2])
-    size_main(width,height,*fields[3:])
+    ai,rows=home_geometry(width,height)
+    rejoin_companions(fields[4],fields[5],fields[6],rows,width-ai-1)
+    size_main(width,height,fields[3],fields[4],_home_voice(),fields[5],fields[6])
+    try:
+        size_control(*_window_size("main:Control"))
+    except RuntimeError:
+        pass
 
 
 def install_resize_hook():
@@ -792,87 +1019,72 @@ def unzoom_hook(command):
     return "if-shell -F "+shlex.quote(ready)+" "+shlex.quote(then)
 
 
+def key_problems():
+    """keys.check() once at start: printed, and kept in @lucy_keys for anyone who looks (the views show keys.notice())."""
+    import lucytop.core.keys as lucy_keys
+    problems=lucy_keys.check()
+    for line in problems:
+        print(f"LucyTop keys: {line}",file=sys.stderr)
+    return problems
+
+
+def build_main(width,height):
+    """Create the Home window on a new session: the grid, the AI column (Lucy) and Lazy under the grid. Returns the
+    grid's pane id. On a failure the half-made session is removed."""
+    ai,rows=home_geometry(width,height)
+    root = main_call("new-session","-d","-P","-F","#{pane_id}","-s","main","-n","LucyTop",
+                     "-x",str(max(60,width)),"-y",str(max(24,height)),*pane_command("Home"))
+    if not root.startswith("%"):
+        raise RuntimeError("tmux did not return the grid pane ID")
+    try:
+        for name,value in {
+            "mouse":"on","status":"off","automatic-rename":"off",
+            "pane-border-status":"top","pane-border-style":"fg=colour245",
+            "pane-active-border-style":"fg=colour81,bold",
+            "pane-border-format":BORDER_FORMAT,
+            "remain-on-exit":"on",
+        }.items():
+            main_call("set-option","-g",name,value)
+        command,claude_title=claude_command()
+        lucy=main_call("split-window","-d","-f","-h","-l",str(ai),"-P","-F","#{pane_id}","-c",REPO,"-t",root,*command)
+        set_option("Home",root)
+        title(root,HOME_TITLE)
+        main_call("set-option","-p","-t",root,"@lucy_view","1")
+        set_option("C",lucy)
+        title(lucy,claude_title)
+        for key in HOME_ALIASES:
+            set_option(key,root)
+        main_call("select-pane","-t",root)
+    except Exception:
+        subprocess.run([*MAIN,"kill-session","-t","main"],capture_output=True)
+        raise
+    return root
+
 
 def main_page():
-    """A single tmux window. Keep the legacy workspace and its jobs independent."""
+    """Start or reattach the main layout: Home (the grid, Lazy, the AI column) and Lucy Control (made in a detached
+    child). A reattach repairs and, once, upgrades an older layout in place (restore_main, control_page)."""
     ensure_tmux_path()
+    key_problems()
     size = shutil.get_terminal_size()
-    wide,compact,right,bottom = main_geometry(size.columns,size.lines)
     probe = subprocess.run([*MAIN,"has-session","-t","main"],capture_output=True,text=True)
     if probe.returncode:
         if any(x in probe.stderr.lower() for x in ("permission denied","operation not permitted")):
             raise RuntimeError(probe.stderr.strip())
-        root = main_call("new-session","-d","-P","-F","#{pane_id}","-s","main","-n","LucyTop",
-                         "-x",str(max(60,size.columns)),"-y",str(max(24,size.lines)),*pane_command("Home"))
-        if not root.startswith("%"):
-            raise RuntimeError("tmux did not return the dashboard pane ID")
-        try:
-            for option,value in {
-                "mouse":"on","status":"off","automatic-rename":"off",
-                "pane-border-status":"top","pane-border-style":"fg=colour245",
-                "pane-active-border-style":"fg=colour81,bold",
-                "pane-border-format":" #{@lucy_title} ",
-                "remain-on-exit":"on",
-            }.items():
-                main_call("set-option","-g",option,value)
-            def split(target,direction,percent,*cmd,cwd=os.getcwd()):
-                return main_call("split-window","-d",direction,"-l",percent,"-P","-F","#{pane_id}",
-                                 "-c",cwd,"-t",target,*cmd)
-            connections = split(root,"-v",str(bottom),*connections_command())
-            command,claude_title=claude_command()
-            claude = split(connections,"-h","50%",*command,cwd=REPO)
-            for key,pane,title in [("Home",root,DASHBOARD_TITLE),("T",connections,CONNECTIONS_TITLE),
-                                   ("C",claude,claude_title)]:
-                main_call("set-option","-t","main","@lucy_"+key,pane)
-                main_call("set-option","-p","-t",pane,"@lucy_title",title)
-            main_call("select-pane","-t",root)
-        except Exception:
-            subprocess.run([*MAIN,"kill-session","-t","main"],capture_output=True)
-            raise
+        root = build_main(size.columns,size.lines)
         start_collector()
         start_control()
-    if not probe.returncode:
-        root = restore_main()
-    rail = main_call("show-options","-qv","-t","main","@lucy_Rail")
-    rail_size = str(rail_width(size.columns))
-    if not rail:
-        rail = main_call("split-window","-d","-f","-b","-h","-l",rail_size,
-                         "-P","-F","#{pane_id}","-t",root,*pane_command("Rail"))
-        main_call("set-option","-t","main","@lucy_Rail",rail)
-        main_call("set-option","-p","-t",rail,"@lucy_title",RAIL_TITLE)
-    elif main_call("display-message","-p","-t",rail,"#{pane_dead}")=="1":
-        main_call("respawn-pane","-t",rail)
-    logs = main_call("show-options","-qv","-t","main","@lucy_Logs")
-    log_cmd = pane_command("Logs")
-    if not logs:
-        logs = main_call("split-window","-d","-h","-l","50%","-P","-F","#{pane_id}","-t",rail,*log_cmd)
-        main_call("set-option","-t","main","@lucy_Logs",logs)
     else:
-        if main_call("display-message","-p","-t",logs,"#{pane_height}") != main_call(
-                "display-message","-p","-t",rail,"#{pane_height}"):
-            main_call("move-pane","-d","-h","-l","50%","-s",logs,"-t",rail)
-        if main_call("display-message","-p","-t",logs,"#{pane_dead}")=="1":
-            main_call("respawn-pane","-t",logs,*log_cmd)
-    main_call("set-option","-p","-t",logs,"@lucy_title",LOGS_TITLE)
-    main_call("set-option","-t","main","@lucy_compact","1" if compact else "0")
-    already=main_call("show-options","-qv","-t","main","@lucy_B")
-    live=bool(already) and main_call("display-message","-p","-t",already,"#{pane_dead}")!="1"
-    # On reattach restore_main restarted a non-persistent Lazy, which recreates its own feed and header.
-    fresh=not probe.returncode and bool(already) and not lucy_panes.persistent("B")
-    add_lazy(size.columns,size.lines)
+        root = restore_main()
+    lazy=add_lazy(size.columns,size.lines)
     try:
-        reflow_main(size.columns,size.lines,live,companions=not fresh)
+        reflow_main(size.columns,size.lines,not probe.returncode)
     except RuntimeError as exc:
         print(f"Layout adjustment skipped: {exc}",file=sys.stderr)
-    bind_focus("F6",rail,compact)
-    for key,shortcut in [("Home","F2"),("T","F3"),("Logs","F7"),("C","F4")]:
-        pane=main_call("show-options","-qv","-t","main","@lucy_"+key)
-        if pane.startswith("%"):
-            bind_focus(shortcut,pane,compact)
-    bind_control()
+    bind_keys(root,lazy)
     bind_pause()
-    bottom_bar(compact)
-    lucy_marks.refresh_soon()   # a pause or decisions stored before this start show at once (bounded: ui.marks_timeout)
+    bottom_bar(False)
+    lucy_statusline.refresh_soon()   # a pause or decisions stored before this start show at once (bounded: ui.marks_timeout)
     try:
         install_resize_hook()
     except RuntimeError as exc:
@@ -881,6 +1093,62 @@ def main_page():
     # Zoom is always explicit.
     main_call("select-pane","-t",root)
     os.execvp("tmux",[*MAIN,"attach-session","-t","main"])
+
+
+def home_pane(screen):
+    """--home: the grid view (ui/home.py), with the status line's bus subscriber on a daemon thread."""
+    import threading
+    import lucytop.ui.home as lucy_home
+    stop=threading.Event()
+    lucy_statusline.start(stop)
+    try:
+        lucy_home.view(screen,read_key)
+    finally:
+        stop.set()
+
+
+def console_pane(screen):
+    """--console: Lucy Control's console (ui/console.py), its leaf pane follower and the live views' bus subscriber."""
+    import threading
+    import lucytop.plane.views as lucy_views
+    import lucytop.ui.console as lucy_console
+    import lucytop.ui.leafpane as lucy_leafpane
+    stop=threading.Event()
+    lucy_views.start(stop)
+    con=lucy_console.Console(leaf=lucy_leafpane.Leaf(heal=start_control))   # a missing leaf pane: --control repairs it
+    con.open_section()
+    try:
+        lucy_console.view(screen,read_key,con,control_back)
+    finally:
+        stop.set()
+
+
+def voice_key(voice,window):
+    """--column-voice lucy|luke|swap --window NAME: F4/F9 pressed on that window (ui/column.show), or a click on its AI
+    column's title (swap). Returns an exit status."""
+    import lucytop.ui.column as lucy_column
+    try:
+        where=lucy_column.from_window(window) or "home"
+        lucy_column.swap(where) if voice=="swap" else lucy_column.show(where,voice)
+    except (ValueError,LookupError,RuntimeError,OSError,subprocess.SubprocessError) as exc:
+        print(f"{voice}: {exc}",file=sys.stderr)
+        return 1
+    return 0
+
+
+def keys_help():
+    """--keys-help (F1 outside the views): the key grammar, then waits for Enter."""
+    import lucytop.core.keys as lucy_keys
+    import lucytop.ui.help as lucy_help
+    width=max(40,shutil.get_terminal_size().columns-2)
+    notice=lucy_keys.notice()
+    lines=([notice,""] if notice else [])+[*lucy_help.lines("home",width),"",*lucy_help.lines("control",width)]
+    print("\n".join(lines))
+    try:
+        input("\nEnter closes this help.")
+    except (EOFError,KeyboardInterrupt):
+        pass
+    return 0
 
 
 def dashboard(args):
@@ -1378,6 +1646,7 @@ def cli_main():
     lucy_recall.add_flags(parser)
     lucy_mind.add_flags(parser)
     lucy_monologue.add_flags(parser)
+    parser.add_argument("--selfmod",nargs="+",metavar="CMD",help="Guarded self-modification: status | versions [NAME] | revert NAME V | checkpoint [LABEL] | restore LABEL | freeze | unfreeze")
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
     parser.add_argument("--interval",type=int,default=lucy_config.get("intervals.default_refresh"),metavar="SECONDS")
@@ -1389,7 +1658,13 @@ def cli_main():
     parser.add_argument("--connections",action="store_true",help="Watch Wi-Fi, VPN, Tailscale, telemetry and attached devices")
     parser.add_argument("--control",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--select",action="store_true",help=argparse.SUPPRESS)
-    parser.add_argument("--control-pane",choices=("settings","services","prompts","meta"),help=argparse.SUPPRESS)
+    parser.add_argument("--home",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--console",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--mind-window",action="store_true",help="Open the Mind window: the live state of mind, thoughts and event bus side by side")
+    parser.add_argument("--mind-pane",choices=("mind","thoughts","bus"),help=argparse.SUPPRESS)
+    parser.add_argument("--column-voice",choices=("lucy","luke","swap"),help=argparse.SUPPRESS)   # F4/F9, an AI title click (--voice is --mind/--thoughts')
+    parser.add_argument("--window",default="",help=argparse.SUPPRESS)
+    parser.add_argument("--keys-help",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--main-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--workspace", action="store_true", help="Open the optional multi-window tmux workspace")
@@ -1436,6 +1711,9 @@ def cli_main():
         raise SystemExit(lucy_recall.run_cli(args))
     if lucy_monologue.wanted(args):
         raise SystemExit(lucy_monologue.run_cli(args))
+    if args.selfmod:   # imported only here: selfmod checks its scope at import
+        import lucytop.knowledge.selfmod as lucy_selfmod
+        raise SystemExit(lucy_selfmod.run_cli(args))
     if args.collector:
         if args.collector in ("run","once"):
             from lucytop.plane.collector import main as collector_main
@@ -1459,10 +1737,30 @@ def cli_main():
         if args.select:
             select_control()
         raise SystemExit
-    if args.control_pane:
-        import lucytop.ui.control as lucy_control
-        c.wrapper(lucy_control.view,args.control_pane,read_key,control_back)
+    if args.home:
+        ensure_tmux_path()
+        c.wrapper(home_pane)
         raise SystemExit
+    if args.console:
+        ensure_tmux_path()
+        c.wrapper(console_pane)
+        raise SystemExit
+    if args.mind_window:
+        ensure_tmux_path()
+        try:
+            mind_window()
+        except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
+            raise SystemExit(f"Mind window: {exc}")
+        raise SystemExit
+    if args.mind_pane:
+        ensure_tmux_path()
+        c.wrapper(mind_pane,args.mind_pane)
+        raise SystemExit
+    if args.column_voice:
+        ensure_tmux_path()
+        raise SystemExit(voice_key(args.column_voice,args.window))
+    if args.keys_help:
+        raise SystemExit(keys_help())
     if args.snapshot=="connections":
         import lucytop.jobs.connections as lucy_connections
         lucy_connections.snapshot(fresh=args.fresh)
@@ -1479,7 +1777,7 @@ def cli_main():
         from lucytop.ui.explorer import print_search
         print_search(args.inspect)
         raise SystemExit
-    if not (args.lazy or args.report or args.snapshot or args.dashboard_pane or args.panel or args.main_pane or args.rail or args.control or args.control_pane):
+    if not (args.lazy or args.report or args.snapshot or args.dashboard_pane or args.panel or args.main_pane or args.rail or args.control or args.home or args.console or args.column_voice or args.keys_help):
         from lucytop.lazy.machine import schedule
         schedule()
     if args.lazy:

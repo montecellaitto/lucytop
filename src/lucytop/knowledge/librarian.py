@@ -5,7 +5,8 @@ heartbeat scope `librarian`, which no collector alive() caller counts.
 
 It is the only writer of knowledge.sqlite3 and the only process that embeds: it loads the embedder (or stays
 keyword-only with the reason in library meta `librarian.model`), loads and saves the vector engine snapshot
-(`<data_dir>/knowledge-vectors.npz`, atomic), runs the first-start pass in ORDER, then re-checks on events
+(`<data_dir>/knowledge-vectors.npz`, atomic; at most every `knowledge.snapshot_seconds` and at shutdown, design 37 R3;
+it counts towards `knowledge.max_mb`), runs the first-start pass in ORDER, then re-checks on events
 (`knowledge.reindex {name}`) and sweeps every `knowledge.sweep_hours`; it publishes `knowledge.progress {indexer, done,
 total}` (at most one per `knowledge.progress_seconds`; each indexer's final count always) and answers recall() on
 `<data_dir>/recall.sock` (knowledge/recall.py).
@@ -36,13 +37,14 @@ import lucytop.knowledge.embed as lucy_embed
 import lucytop.knowledge.engine as lucy_engine
 import lucytop.knowledge.library as lucy_library
 import lucytop.knowledge.recall as lucy_recall
+import lucytop.knowledge.spaces as lucy_spaces
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
 ORDER = ("manuals", "apps", "settings", "lucytop", "filemap", "usage", "summaries")
 SNAPSHOT = "knowledge-vectors.npz"
-TOPICS = ("knowledge.reindex", "task.finished")
+TOPICS = ("knowledge.reindex", "task.finished", "init.run")   # init.run: an initialization recipe (knowledge/init.py)
 SUMMARY_TASK = "file_summary"   # its answers are stored here (knowledge/summaries.py apply), never by the task runner
 CANDIDATES = 50                 # soft items handed to memory.candidate() per call at most
 MEMORY_SECONDS = 5.0            # between memory upkeeps (embed new memories, candidates) while idle
@@ -57,7 +59,7 @@ def setting(key):
 
 
 def snapshot_path():
-    return lucy_config.data_dir()/SNAPSHOT
+    return lucy_spaces.snapshot("fast")
 
 
 def reindex(db, name=None):
@@ -107,7 +109,9 @@ def status(wait=None):
 class Librarian:
     def __init__(self, host, registry=None, embedder=LOAD, clock=time.time):
         self.host, self.registry, self.embedder, self.clock = host, registry, embedder, clock
-        self.engine, self.lock = None, threading.Lock()
+        self.engine, self.lock = None, threading.Lock()   # engine: the fast space's (memories live there for good)
+        self.engines, self.long, self.long_why = {}, None, ""   # one engine per space; the long space's embedder
+        self.served, self._kinds = {}, None   # {kind: space} the library serves outside fast (for recall); kinds cache
         self.touched, self.touch_lock = set(), threading.Lock()
         self.first_done, self.halted, self.beats = threading.Event(), False, 0
         self.on_recall = None             # (agent, hits) -> None: the mind (Task 10) injects what an agent recalled
@@ -117,6 +121,11 @@ class Librarian:
         self._db, self._sent, self._totals = None, float("-inf"), {}
         self.dreamer, self.finished, self._seamed = None, [], set()   # finished: file_summary runs waiting (paused)
         self.queue = []                   # the indexers waiting for a pass, the one in hand first (status: Control, --knowledge)
+        self.init = None                  # the initialization recipes' runner (knowledge/init.py) while run() runs
+        self.batches = {}                 # {indexer: embed batch} an initialization step asked for its next pass
+        self.contexts = {}                # voice -> {token: {section: text}}, its last turns' contexts (design 37 R7)
+        self.dirty, self.monotonic = set(), time.monotonic   # spaces whose engine changed since its snapshot was saved
+        self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
 
     # -- state store (main thread) -----------------------------------------------------------------------------------
     def _state(self):
@@ -172,29 +181,64 @@ class Librarian:
     def _load_engine(self, kdb):
         if self.embedder is None:
             return
-        self.engine = lucy_engine.NumpyEngine(self.embedder.model, self.embedder.dim)
-        if snapshot_path().is_file():
-            try:
-                self.engine.load(snapshot_path())
-            except (ValueError, OSError) as exc:   # another model, a damaged file: rebuilt from the library's vectors
-                self.report("snapshot load", exc)
-                self.engine = lucy_engine.NumpyEngine(self.embedder.model, self.embedder.dim)
+        self.engine = self.engines["fast"] = self._snapshot("fast", self.embedder.model, self.embedder.dim)
+        if lucy_spaces.served(kdb, "long") and self.long is None:   # recall searches it (bounded by its query_wait)
+            self.long = lucy_spaces.load("long")                     # from the start; it embeds only on long_ready
         self.sync(kdb)
 
+    def _snapshot(self, space, model, dim):
+        """A space's engine from its snapshot (another model or a damaged file: an empty one, rebuilt by sync)."""
+        engine, path = lucy_engine.NumpyEngine(model, dim), lucy_spaces.snapshot(space)
+        if path.is_file():
+            try:
+                engine.load(path)
+            except (ValueError, OSError) as exc:
+                self.report(f"snapshot load ({space})", exc)
+                engine = lucy_engine.NumpyEngine(model, dim)
+        return engine
+
+    def _long_engine(self, kdb):
+        """The long space's engine once its model's dimension is known (its first answer or a stored vector)."""
+        if self.long is None or "long" in self.engines:
+            return self.engines.get("long")
+        dim = self.long.dim or (kdb.execute("SELECT dim FROM vecs WHERE model=? LIMIT 1", (self.long.model,)).fetchone() or [0])[0]
+        if not dim:
+            return None
+        self.long.dim = int(dim)
+        self.engines["long"] = self._snapshot("long", self.long.model, int(dim))
+        return self.engines["long"]
+
     def sync(self, kdb, save=True):
-        """Make the engine hold exactly the library's vectors for this model (rows keyed by chunk id and text hash);
-        save the snapshot when anything changed. Returns (added, removed)."""
+        """Make each space's engine hold exactly the library's vectors of the kinds it serves, from its own model (rows
+        keyed by chunk id and text hash; memories stay in fast, kept by memory.index); save a snapshot when anything
+        changed. Returns (added, removed) over every space."""
         if self.engine is None:
             return 0, 0
-        model = self.embedder.model
+        self._kinds = None
+        self.served = {k: "long" for k in lucy_spaces.served(kdb, "long")}
+        added = removed = 0
+        for space, engine, model in (("fast", self.engine, self.embedder.model),
+                                     ("long", self._long_engine(kdb), getattr(self.long, "model", None))):
+            if engine is None:
+                continue
+            got = self._sync(kdb, space, engine, model, save)
+            added, removed = added+got[0], removed+got[1]
+        return added, removed
+
+    def _sync(self, kdb, space, engine, model, save):
+        longs = sorted(self.served)
+        if space == "fast":
+            sql, args = ("" if not longs else f" WHERE c.kind NOT IN ({','.join('?'*len(longs))})"), longs
+        else:
+            sql, args = f" WHERE c.kind IN ({','.join('?'*len(longs)) or 'NULL'})", longs
         want = {lucy_recall.engine_id(c, h): c for c, h in
-                kdb.execute("SELECT c.id, c.hash FROM chunks c JOIN vecs v ON v.hash=c.hash AND v.model=?", (model,))}
+                kdb.execute("SELECT c.id, c.hash FROM chunks c JOIN vecs v ON v.hash=c.hash AND v.model=?"+sql, (model, *args))}
         with self.lock:   # memories' vectors (memory:<id>) are kept by knowledge/memory.py index(), not here
-            have = {i for i in self.engine.ids() if not i.startswith(lucy_recall.MEMORY)}
+            have = {i for i in engine.ids() if not i.startswith(lucy_recall.MEMORY)}
         gone, new = have-set(want), sorted(set(want)-have)
         if gone:
             with self.lock:
-                self.engine.remove(gone)
+                engine.remove(gone)
         for start in range(0, len(new), 500):
             part = [want[e] for e in new[start:start+500]]
             rows = kdb.execute("SELECT c.id, c.hash, c.kind, c.at, c.archived, c.hard, v.vec FROM chunks c JOIN vecs v ON "
@@ -202,15 +246,122 @@ class Librarian:
             if rows:
                 vecs = np.array([np.frombuffer(r[6], dtype=np.float32) for r in rows])
                 with self.lock:
-                    self.engine.add([lucy_recall.engine_id(r[0], r[1]) for r in rows], vecs,
-                                    [{"kind": r[2], "at": r[3], "archived": r[4], "hard": r[5]} for r in rows])
+                    engine.add([lucy_recall.engine_id(r[0], r[1]) for r in rows], vecs,
+                               [{"kind": r[2], "at": r[3], "archived": r[4], "hard": r[5]} for r in rows])
         if save and (gone or new):
+            self._save(space)
+        return len(new), len(gone)
+
+    def _save(self, space):
+        """A space's engine changed: its snapshot is saved by save_snapshots() (design 37 R3), never after each batch."""
+        self.dirty.add(space)
+
+    def save_snapshots(self, force=False):
+        """Save the changed spaces' snapshots (a private 0600 temp file, fsynced, then renamed) at most every
+        knowledge.snapshot_seconds, or now (force: at shutdown). Returns the spaces saved."""
+        if not self.dirty or (not force and self.monotonic()-self._saved < float(setting("snapshot_seconds"))):
+            return []
+        saved = []
+        for space in sorted(self.dirty):
+            engine = self.engines.get(space) or (self.engine if space == "fast" else None)
+            if engine is None:
+                continue
             try:
                 with self.lock:
-                    self.engine.save(snapshot_path())   # a private (0600) temp file, fsynced, then renamed
+                    engine.save(lucy_spaces.snapshot(space))
+                saved.append(space)
             except OSError as exc:
                 self.report("snapshot save", exc)
-        return len(new), len(gone)
+        self.dirty -= set(saved)
+        self._saved = self.monotonic()
+        return saved
+
+    # -- the embedding spaces (design 38; plan 35 K-d/K-e) -----------------------------------------------------------
+    def kinds(self, kdb):
+        """The kinds the library holds (cached until the next sync)."""
+        if self._kinds is None:
+            self._kinds = {r[0] for r in kdb.execute("SELECT DISTINCT kind FROM chunks") if r[0]}
+        return self._kinds
+
+    def recall_spaces(self, kinds=None):
+        """[(space, embedder, engine, query_wait)] a recall searches: the spaces serving the request's kinds (every
+        space with an engine when it names none). The long space is waited on for its query_wait only."""
+        out, served = [], self.served
+        kinds = [k for k in kinds or () if isinstance(k, str)]
+        want = None if not kinds else {served.get(k, "fast") if k not in lucy_spaces.PINNED else "fast" for k in kinds}
+        if self.engine is not None and (want is None or "fast" in want):
+            out.append(("fast", self.embedder, self.engine, None))
+        engine = self.engines.get("long")
+        if engine is not None and self.long is not None and (want is None or "long" in want):
+            out.append(("long", self.long, engine, lucy_spaces.query_wait("long")))
+        return out
+
+    def long_ready(self, kdb, idle=None):
+        """The long space's embedder when it may embed now (loaded on first need; idle only, GPU free), else None
+        with long_why set."""
+        idle = self.idle() if idle is None else idle
+        ok, why = lucy_spaces.may_build("long", idle, self._state())
+        if not ok:
+            self.long_why = why
+            return None
+        if self.long is None:
+            self.long = lucy_spaces.load("long")
+            if self.long is None:
+                self.long_why = lucy_embed.reason()
+                return None
+        self.long_why = ""
+        return self.long
+
+    def spaces_step(self, kdb, stop):
+        """One bounded piece of space upkeep: a kind whose wished space (knowledge.route, knowledge.embedder) differs
+        from the serving one opens the re-embed Decision (one switch at a time; turning on a space it needs); an
+        approved switch is built in slices and swapped when complete; the long space's missing vectors are embedded,
+        idle only and GPU free. Returns step_switch's word, the count embedded, or None."""
+        if self.engine is None or self.paused():
+            return None
+        db = self._state()
+        wish = lucy_spaces.moves(kdb, self.kinds(kdb))
+        if wish:
+            lucy_embed.propose_switch(kdb, db, wish, [sp for sp in set(wish.values()) if not lucy_spaces.enabled(kdb, sp)])
+        sw = lucy_embed.switching(kdb)["switch"]
+        if sw:
+            targets = set((sw.get("moves") or {}).values())
+            models = {"fast": self.embedder}
+            if "long" in targets and self.long_ready(kdb) is not None:   # idle only, GPU free (loads; no request)
+                models["long"] = self.long
+            got = lucy_embed.step_switch(kdb, db, models, stop, batch=self.batch(sorted(targets)[0] if targets else "fast"),
+                                         on_enable=lambda sp: lucy_spaces.enable(kdb, sp))
+            if got == "swapped":
+                self.sync(kdb)
+                try:
+                    with db:
+                        lucy_journal.record_now(db, "librarian", "finding", "re-embed done: " + ", ".join(
+                            f"{k} → {v}" for k, v in sorted((sw.get("moves") or {}).items())))
+                except Exception as exc:
+                    self.report("journal", exc)
+            if got is not None:
+                return got
+        return self.long_upkeep(kdb, stop)
+
+    def long_upkeep(self, kdb, stop):
+        """Embed one batch of the long space's missing vectors (chunks of the kinds it serves), idle only and GPU free."""
+        kinds = sorted(lucy_spaces.served(kdb, "long"))
+        if not kinds or not lucy_spaces.enabled(kdb, "long") or stop() or self.long_ready(kdb) is None:
+            return 0
+        size, done = self.batch("long"), 0
+        for kind in kinds:
+            todo = lucy_embed._missing(kdb, kind, self.long.model, size-done)
+            texts = lucy_library.texts(kdb, todo)
+            todo = [h for h in todo if h in texts]
+            if todo:
+                vecs = lucy_embed.embed_texts(self.long, [lucy_spaces.cut("long", texts[h]) for h in todo], [kind]*len(todo))
+                lucy_library.put_vecs(kdb, self.long.model, todo, vecs)
+                done += len(todo)
+            if done >= size or stop():
+                break
+        if done:
+            self.sync(kdb)
+        return done
 
     def mind_status(self):
         """"running", "retrying (<reason>)" or "stopped (<reason>)" for the mind loop."""
@@ -249,15 +400,37 @@ class Librarian:
     def answer(self, message):
         if message.get("status") is True:
             return {"pid": os.getpid(), "model": getattr(self.embedder, "model", None), "keyword_only": self.engine is None,
+                    "spaces": {sp: {"model": getattr(self.embedder if sp == "fast" else self.long, "model", None),
+                                    "vectors": e.size} for sp, e in self.engines.items()},
+                    "served": dict(self.served), "long_why": self.long_why,
                     "reason": self.reason, "vectors": self.engine.size if self.engine is not None else 0,
                     "first_pass": self.first_done.is_set(), "halted": self.halted, "mind": self.mind_status(),
                     "hypotheses": dict(self.mind.hypotheses) if self.mind is not None else {}, "queue": list(self.queue)}
         if "context" in message:   # a voice's working memory for its turn (knowledge/monologue.py, plan 29 Task 11)
             import lucytop.knowledge.monologue as lucy_monologue
-            prompt = message.get("prompt")
-            return {"context": lucy_monologue.build(message["context"], prompt if isinstance(prompt, str) else None)}
+            prompt, refs, voice = message.get("prompt"), [], message["context"]
+            since = message.get("since")
+            with self.touch_lock:   # design 37 R7: the context the pane's hook last received, by its token (else everything)
+                kept = self.contexts.get(voice, {})
+                previous = dict(kept.get(since, {})) if isinstance(since, str) and message.get("full") is not True else {}
+            got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs, previous=previous)
+            token = None
+            if voice in lucy_monologue.PANE_OF:   # the hook sends this token back only once it got this context
+                token = os.urandom(8).hex()
+                with self.touch_lock:
+                    kept = self.contexts.setdefault(voice, {})
+                    kept[token] = previous
+                    while len(kept) > lucy_monologue.TOKENS_KEPT:   # the oldest first (dicts keep insertion order)
+                        kept.pop(next(iter(kept)))
+            if refs and self.mind is not None:   # what this turn uses of the voice's mind (mark_used on the mind loop)
+                self.mind.used(voice, refs)
+            return {"context": got, "token": token}
+        if "similar" in message:   # the task runner's novelty gate (plan 35 correction 10): fast-space vectors, bounded
+            return lucy_recall.vectors(message["similar"], self.embedder if self.engine is not None else None)
         touched = set()
-        got = lucy_recall.answer(message, lucy_library.path(), self.embedder, self.engine, self.lock, touched, self.on_recall)
+        kinds = message.get("kinds")
+        got = lucy_recall.answer(message, lucy_library.path(), self.embedder, self.engine, self.lock, touched, self.on_recall,
+                                 spaces=self.recall_spaces(kinds if isinstance(kinds, list) else [kinds] if isinstance(kinds, str) else None))
         with self.touch_lock:
             self.touched |= touched
         return got
@@ -269,6 +442,15 @@ class Librarian:
             lucy_library.touch(kdb, ids, self.clock())
 
     # -- indexing ----------------------------------------------------------------------------------------------------
+    def load_model(self, kdb):
+        """Load the fast space's embedder now (after the initialization consent's download) and its engine."""
+        self.embedder = lucy_spaces.load("fast")
+        self.reason = lucy_embed.reason()
+        with lucy_library.write(kdb):
+            lucy_library.set_meta(kdb, "librarian.model", getattr(self.embedder, "model", None) or f"none: {self.reason}")
+        self._load_engine(kdb)
+        self.dreamer = None
+
     def _index(self, kdb, name, halt):
         """One indexer's pass. True when it finished (recorded in meta pass.<name>); False when stopped or paused."""
         import lucytop.knowledge.indexers as lucy_indexers
@@ -285,7 +467,7 @@ class Librarian:
         self._totals[name] = kdb.execute("SELECT COUNT(*) FROM docs WHERE source=?", (name,)).fetchone()[0]
         embedder = self.embedder if self.engine is not None else None
         if self.registry is None:
-            counts = lucy_indexers.run(name, kdb, embedder, halt, self.progress)
+            counts = lucy_indexers.run(name, kdb, embedder, halt, self.progress, batch=self.batches.pop(name, None))
         else:
             counts = ix.run(kdb, halt)
         if halt():
@@ -366,6 +548,8 @@ class Librarian:
             except ValueError:
                 continue   # a task name masking would change is never stored as an id
             stored += 1
+            if self.mind is not None:   # a notable event: the voice's state of mind is kept (a snapshot, on the mind loop)
+                self.mind.notable(item["voice"], "focus_closed", item["task"])
             if hashes:
                 texts = lucy_library.texts(kdb, hashes)
                 try:
@@ -380,20 +564,33 @@ class Librarian:
             self.sync(kdb)
         return stored
 
+    def idle(self):
+        """The dreaming gate (dream.idle: the owner and the machine idle, on AC unless dream.on_battery); a failing
+        check counts as awake."""
+        import lucytop.knowledge.dream as lucy_dream
+        try:
+            return bool(lucy_dream.idle(self.clock(), self._state())[0])
+        except Exception:
+            return False
+
+    def batch(self, space="fast"):
+        """Texts embedded per locked step (design 38 §3.4): knowledge.spaces.<space>.batch_idle under the dreaming
+        gate, else batch_awake (<= 8, so the engine lock is held about 70 ms at most while the owner works); a space
+        without its own value uses fast's."""
+        key = "batch_idle" if self.idle() else "batch_awake"
+        return max(1, int(lucy_spaces.cfg(space).get(key) or lucy_spaces.cfg("fast").get(key) or 1))
+
     def memories(self, kdb):
-        """Memory upkeep while idle: embed new memories into the engine (memory.index; saved with the snapshot), then
-        the candidates. Not while paused or keyword-only."""
+        """Memory upkeep: embed up to one batch() of new memories into the engine (memory.index under the lock; saved
+        with the snapshot), then the candidates. Not while paused or keyword-only."""
         if self.engine is None or self.paused():
             return 0
         import lucytop.knowledge.memory as lucy_memory
+        size = self.batch()
         with self.lock:
-            added = lucy_memory.index(self._state(), self.engine, self.embedder, self.clock())
+            added = lucy_memory.index(self._state(), self.engine, self.embedder, self.clock(), limit=size)
         if added:
-            try:
-                with self.lock:
-                    self.engine.save(snapshot_path())
-            except OSError as exc:
-                self.report("snapshot save", exc)
+            self._save("fast")
         return added+self.candidates(kdb)
 
     def _once(self, name, fn):
@@ -415,6 +612,70 @@ class Librarian:
             m.close()
         return f"{n} hypotheses retired" if n else None
 
+    def _with_mind(self, fn):
+        """fn(a Mind on its own connection to mind.sqlite3, beside the mind loop's; WAL), closed after."""
+        import lucytop.knowledge.mind as lucy_mind
+        m = lucy_mind.Mind(state=self._state(), clock=self.clock)
+        try:
+            return fn(m)
+        finally:
+            m.close()
+
+    def _reflect(self, stop):
+        """Dreaming's reflect step: one mind_reflect run over the working subgraph (idle: something new is enough)."""
+        import lucytop.knowledge.reflect as lucy_reflect
+        if stop() or self.paused():
+            return None
+        run = self._with_mind(lambda m: lucy_reflect.queue_reflection(m, self._state(), idle=True, now=self.clock()))
+        return f"queued {run}" if run else None
+
+    def _test_hypotheses(self, stop):
+        """Dreaming's test_hypotheses step: the next mind.hypotest_batch open hypotheses against trusted evidence."""
+        import lucytop.knowledge.hypotest as lucy_hypotest
+        got = self._with_mind(lambda m: lucy_hypotest.test_hypotheses(m, self.clock(), halt=stop))
+        if not got["tested"]:
+            return None
+        return (f"tested {got['tested']} hypotheses: {got['confirmed']} confirmed, {got['contradicted']} contradicted, "
+                f"{got['decisions']} decisions")
+
+    def _norms(self, kdb, stop):
+        """Dreaming's norms step: the norm docs for a new window (once per window, library meta norms.version; the
+        collector's facts into the mind), then one fold of the change batches they cover (their engine rows marked
+        archived)."""
+        import lucytop.knowledge.norms as lucy_norms
+        now, said = self.clock(), []
+        version = lucy_norms.window(now)[2]
+        if lucy_library.meta(kdb, "norms.version") != version:
+            emb = self.embedder if self.engine is not None else None
+            got = self._with_mind(lambda m: lucy_norms.build(self._state(), kdb, now, mind=m, embedder=emb, halt=stop))
+            if not stop():   # a pass cut short is built again (idempotent) the next time
+                with lucy_library.write(kdb):
+                    lucy_library.set_meta(kdb, "norms.version", version)
+            if got["docs"]:
+                self.sync(kdb)
+                said.append(f"{got['docs']} norms ({version})")
+        if not stop():
+            folded = lucy_norms.fold(kdb, now)
+            if folded:
+                self._archived(kdb, folded)
+                said.append(f"{len(folded)} change chunks folded")
+        return "; ".join(said) or None
+
+    def _archived(self, kdb, chunks):
+        """Mark the engine rows of chunks the library archived (recall's vector leg skips them)."""
+        marks = ",".join("?"*len(chunks))
+        eids = [lucy_recall.engine_id(c, h) for c, h in kdb.execute(f"SELECT id, hash FROM chunks WHERE id IN ({marks})", list(chunks))]
+        changed = set()
+        with self.lock:
+            for space, engine in self.engines.items():
+                for eid in eids:
+                    vec = engine.vector(eid)
+                    if vec is not None:
+                        engine.add([eid], vec.reshape(1, -1), [{**engine.meta(eid), "archived": True}])
+                        changed.add(space)
+        for space in changed:
+            self._save(space)
+
     def dreamer_for(self, kdb):
         """The Dreamer with the librarian's seams plugged in."""
         import lucytop.knowledge.dream as lucy_dream
@@ -429,7 +690,9 @@ class Librarian:
             return f"asked {len(asked)} summaries" if asked else None
         return lucy_dream.Dreamer(self.engine, embedder=self.embedder if self.engine is not None else None,
                                   archive_chunks=self._once("archive", archive), resummarise=self._once("resummarise", resummarise),
-                                  hypotheses=self._once("hypotheses", self._cap), clock=self.clock)
+                                  hypotheses=self._once("hypotheses", self._cap), reflect=self._reflect,
+                                  norms=lambda stop: self._norms(kdb, stop), test_hypotheses=self._test_hypotheses,
+                                  clock=self.clock)
 
     def dream(self, kdb, stop):
         """One dream() while idle: steps until the owner or the machine is busy, F12, stop(), or nothing is left."""
@@ -469,7 +732,7 @@ class Librarian:
         mind_stop = threading.Event()
         try:
             if self.embedder is LOAD:
-                self.embedder = lucy_embed.load()
+                self.embedder = lucy_spaces.load("fast")   # MiniLM (none: keyword-only); the long space loads on need
                 self.reason = lucy_embed.reason()
             with lucy_library.write(kdb):
                 lucy_library.set_meta(kdb, "librarian.model", getattr(self.embedder, "model", None) or f"none: {self.reason}")
@@ -487,7 +750,14 @@ class Librarian:
             first = lucy_library.meta(kdb, "first_pass")
             if first:
                 self.first_done.set()
-            queue = self.queue = [] if first else list(ORDER)
+            import lucytop.knowledge.init as lucy_init
+            self.init = lucy_init.Runner(self)
+            try:
+                initial = self.init.boot()   # the first baseline (init.first_start) once, or an interrupted run resumed
+            except Exception as exc:
+                self.report("init", exc)
+                initial = False
+            queue = self.queue = [] if first or initial else list(ORDER)
             last_sweep = float(lucy_library.meta(kdb, "sweep.at") or first or 0)
             last_flush = last_memory = last_dream = time.monotonic()
 
@@ -501,6 +771,11 @@ class Librarian:
                     payload = e.get("payload") if isinstance(e.get("payload"), dict) else {}
                     if e.get("topic") == "task.finished" and payload.get("name") == SUMMARY_TASK and payload.get("state") == "done":
                         self.finished.append(payload.get("run"))
+                    if e.get("topic") == "init.run":
+                        try:
+                            self.init.start(payload.get("name"), payload.get("by") or "?")
+                        except Exception as exc:
+                            self.report("init", exc)
                     if e.get("topic") == "knowledge.reindex":
                         name = (e.get("payload") or {}).get("name") if isinstance(e.get("payload"), dict) else None
                         queue += [n for n in ([name] if name in ORDER else ORDER) if n not in queue]
@@ -512,9 +787,13 @@ class Librarian:
                         self.report(f"indexer {queue[0]}", exc)
                         done = True   # one failing indexer never stalls the rest; the next sweep tries again
                     if done:
+                        try:
+                            self.init.indexed(kdb, queue[0])
+                        except Exception as exc:
+                            self.report("init", exc)
                         queue.pop(0)
                         self.halted = False
-                        if not queue and full:
+                        if not queue and full and not self.init.active:
                             self._finished_pass(kdb, not self.first_done.is_set())
                             last_sweep = self.clock()
                             self.first_done.set()
@@ -522,6 +801,25 @@ class Librarian:
                         self.halted = True
                     continue
                 self.halted = bool(queue)
+                if not self.paused():   # an initialization step (F12 holds it), then the consent's approved download
+                    try:
+                        if self.init.consent_step(kdb) and "lucytop" not in queue:
+                            queue.append("lucytop")   # a pass embeds every chunk still missing a vector
+                        got = self.init.next(kdb) if not queue else None
+                    except Exception as exc:
+                        self.report("init", exc)
+                        got = None
+                    if got and got[0] == "index":
+                        if got[2]:
+                            self.batches[got[1]] = int(got[2])
+                        queue.append(got[1])
+                        continue
+                    if got and got[0] == "done" and got[2]:
+                        self._finished_pass(kdb, not self.first_done.is_set())
+                        last_sweep = self.clock()
+                        self.first_done.set()
+                    if queue:
+                        continue
                 while self.finished and not self.paused():
                     try:
                         self.summary_done(kdb, self.finished.pop(0))
@@ -537,13 +835,17 @@ class Librarian:
                         self.memories(kdb)
                     except Exception as exc:
                         self.report("memories", exc)
+                    try:
+                        self.spaces_step(kdb, halt)
+                    except Exception as exc:
+                        self.report("spaces", exc)
                 if not queue and self.first_done.is_set() and time.monotonic()-last_dream >= lucy_config.number("knowledge.dream_seconds", DREAM_SECONDS) and not self.paused():
                     last_dream = time.monotonic()
                     try:
                         self.dream(kdb, halt)
                     except Exception as exc:
                         self.report("dreaming", exc)
-                if not queue and self.clock()-last_sweep >= float(setting("sweep_hours"))*3600:
+                if not queue and not self.init.active and self.clock()-last_sweep >= float(setting("sweep_hours"))*3600:
                     queue = self.queue = list(ORDER)
                     continue
                 if time.monotonic()-last_flush >= float(setting("access_flush_seconds")):
@@ -552,6 +854,7 @@ class Librarian:
                         self._flush(kdb)
                     except Exception as exc:
                         self.report("last_access", exc)
+                self.save_snapshots()
                 lucy_embed.idle_check()
                 state = self.mind_status()
                 if state != told and not state.startswith("running"):   # said once per change: the owner sees it
@@ -571,6 +874,8 @@ class Librarian:
                 stop.wait(.5)
         finally:
             mind_stop.set()
+            if self.init is not None:
+                self.init.stopping.set()
             if mind is not None:
                 mind.join(lucy_config.number("knowledge.stop_wait", 5))
             if server is not None:
@@ -581,6 +886,10 @@ class Librarian:
                 self._flush(kdb)
             except Exception:
                 pass
+            try:
+                self.save_snapshots(force=True)   # at shutdown: what changed since the last save
+            except Exception as exc:
+                self.report("snapshot save", exc)
             kdb.close()
             gone.set()
             keeper.join(lucy_config.number("knowledge.stop_wait", 5))

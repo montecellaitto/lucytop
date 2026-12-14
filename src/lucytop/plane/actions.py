@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from typing import Callable, NamedTuple
 
 import lucytop.core.config as lucy_config
-import lucytop.core.marks as lucy_marks
+import lucytop.plane.statusline as lucy_statusline
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
@@ -53,7 +53,7 @@ def _write(db):
     """One transaction; once it commits, the tmux status marks are refreshed (bounded, best-effort)."""
     with db:
         yield
-    lucy_marks.refresh(db)
+    lucy_statusline.refresh(db)
 
 
 def digest(payload):
@@ -239,6 +239,23 @@ def record_decided(db, kind, title, risk, source, payload, by, ok: bool) -> int:
     return i
 
 
+SELF_APPLIED = ("optimizer", "rollback")   # the kinds a guarded self-modification row may have (✓ promoted, ↺ gone back)
+
+
+def record_self_applied(db, kind, title, payload, source="librarian") -> int:
+    """A row born done for a guarded self-modification (knowledge/selfmod.py): ✓ a promotion (kind optimizer) or ↺ a
+    revert or restore (kind rollback), decided_by "selfmod", so the owner sees every self-applied change in Command &
+    Decisions. Never an owner door, never open, never decided again. Inside the caller's transaction (its version rows
+    and this row commit together)."""
+    _check(kind, "safe")
+    if kind not in SELF_APPLIED:
+        raise ValueError(f"not a self-modification kind: {kind!r}")
+    now = _now()
+    i = _insert(db, kind, title, "safe", source, payload, None, now, now, "done", now, "selfmod")
+    _log(db, get(db, i), "recorded", source)
+    return i
+
+
 def reconcile(db) -> int:
     """Every running action (its runner died) -> unknown, note "interrupted"; never retried."""
     ids = _ids(db, "SELECT id FROM actions WHERE state='running'")
@@ -327,6 +344,9 @@ def _check_for(db, a):
 
 
 MODEL_VERBS = ("load", "unload", "pull", "remove", "stop")   # what an approved model action may carry out (models/actions.py)
+LIBRARIAN_VERBS = ("reembed", "install")   # model actions the librarian carries out itself (knowledge/embed.py step_switch), never the
+MODEL_VERBS += LIBRARIAN_VERBS   # task runner: a re-embed of one or more kinds (plan 35 T3, design 26 §4.10); install: the
+# initialization consent's MiniLM download through core/install.py step_model (plan 35 T14, knowledge/init.py)
 
 
 def _model_check(a):
@@ -381,7 +401,7 @@ def decide(db, id, verb, by) -> str:
                 pass
         return f"rejected #{id} {a.kind}: {a.title}"
     if a.kind in LUCY_REFUSED and by == "lucy-prompt":
-        raise ValueError("approve " + {"command": "commands", "memory": "memories"}[a.kind] + " in Lucy Control")
+        raise ValueError("approve " + {"command": "commands", "memory": "memories", "model": "model actions"}[a.kind] + " in Lucy Control")
     if a.kind in AT_ONCE:
         if a.kind not in OWNER and _blocked(db):
             raise ValueError(WAITING)

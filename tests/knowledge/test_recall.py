@@ -176,3 +176,114 @@ def test_recall_bounded_wait(lib, settings):
     assert took < 0.3+0.2+0.25, took
     assert [h["why"] for h in hits] == ["keywords"]
     assert lucy_recall.notice().startswith("keyword search only")
+
+
+# ---- plan 35 T2 (K-b): rerank on the hits' stored vectors ----------------------------------------------------------
+
+def _rerank_library(lib, emb):
+    put(lib, emb, "m:kw", "disk full printer paper toner printer paper toner")   # keywords and a little meaning
+    put(lib, emb, "m:mean", "storage low space volume")                           # meaning only: the closest
+    put(lib, emb, "m:lp", "printer paper toner")                                  # neither
+    return engine_for(lib, emb)
+
+
+def test_rerank_reorders_by_meaning(lib, settings):
+    settings(knowledge__rerank__weight=0.5, knowledge__rerank__top=30)
+    emb = ConceptEmbedder()
+    eng = _rerank_library(lib, emb)
+    plain = lucy_recall.search(lib, "disk full", emb, eng, k=3)
+    assert plain[0]["id"] == "m:kw"                      # found both ways: fusion puts it first
+    ranked = lucy_recall.search(lib, "disk full", emb, eng, k=3, rerank=True)
+    assert ranked[0]["id"] == "m:mean"                   # the cosine of the stored vectors lifts the closest meaning
+    assert [h["score"] for h in ranked] == sorted((h["score"] for h in ranked), reverse=True)
+    assert all("skipped" not in h["why"] for h in ranked)
+    assert {h["id"] for h in ranked} == {h["id"] for h in plain}
+
+
+def test_rerank_bounded_keeps_order(lib, settings, monkeypatch):
+    settings(knowledge__rerank__weight=0.5, knowledge__recall_wait=0.3)
+    emb = ConceptEmbedder()
+    eng = _rerank_library(lib, emb)
+    plain = lucy_recall.search(lib, "disk full", emb, eng, k=3)
+    clock = iter(range(0, 10**6, 10))   # every reading is 10 s later: the deadline has passed by the first check
+    monkeypatch.setattr(lucy_recall, "_clock", lambda: float(next(clock)))
+    late = lucy_recall.search(lib, "disk full", emb, eng, k=3, rerank=True)
+    assert [h["id"] for h in late] == [h["id"] for h in plain]                  # the order is kept
+    assert [h["score"] for h in late] == [h["score"] for h in plain]
+    assert all(h["why"] == p["why"]+"+rerank skipped" for h, p in zip(late, plain))
+    keywords = lucy_recall.search(lib, "disk full", None, None, k=3, rerank=True)   # no vectors here: skipped, said so
+    assert keywords and all(h["why"].endswith("+rerank skipped") for h in keywords)
+
+
+def test_rerank_uses_stored_vectors_within_wait(lib, settings):
+    settings(knowledge__rerank__weight=0.5)
+    emb = ConceptEmbedder()
+    eng = _rerank_library(lib, emb)
+    read = []
+    real = eng.vector
+    eng.vector = lambda id: read.append(id) or real(id)
+    emb.calls.clear()
+    server = serve(lucy_library.path(), emb, eng)
+    try:
+        began = time.monotonic()
+        hits = lucy_recall.recall("disk full", k=3, rerank=True)
+        took = time.monotonic()-began
+    finally:
+        server.stop()
+    assert lucy_recall.notice() == ""
+    assert hits[0]["id"] == "m:mean" and all("skipped" not in h["why"] for h in hits)
+    assert emb.calls == [["disk full"]]          # only the query was embedded: no hit is re-embedded
+    assert read and all(i in eng.ids() for i in read)   # the hits' stored rows were read from the engine
+    assert took < 5   # within the librarian's answer (recall_wait bounds the caller; a hung rerank would fall back)
+
+
+def test_rerank_request_flag():
+    assert lucy_recall.request("disk")["rerank"] is False
+    assert lucy_recall.request("disk", rerank=True)["rerank"] is True
+    with pytest.raises(ValueError):
+        lucy_recall.request("disk", rerank="yes")
+
+
+# ---- design 37 R2: the librarian's answer has a hard deadline --------------------------------------------------------
+
+def test_answer_deadline_falls_back_to_keywords(lib, settings, monkeypatch):
+    settings(knowledge__recall_deadline=0.2)
+    emb = ConceptEmbedder()
+    put(lib, emb, "m:df", "df reports disk full on a volume")
+    put(lib, emb, "m:quota", "storage low space")   # meaning only
+    eng = engine_for(lib, emb)
+    clock = [100.0]
+    monkeypatch.setattr(lucy_recall, "_clock", lambda: clock[0])
+    on_time = lucy_recall.answer({"query": "disk full", "k": 5}, lucy_library.path(), emb, eng, threading.Lock())
+    assert "notice" not in on_time and {h["id"] for h in on_time["hits"]} == {"m:df", "m:quota"}
+
+    class Slow(ConceptEmbedder):   # the query embedding takes 1 s (a busy librarian): past the 0.2 s deadline
+        def embed(self, texts):
+            clock[0] += 1.0
+            return super().embed(texts)
+    late = lucy_recall.answer({"query": "disk full", "k": 5}, lucy_library.path(), Slow(), eng, threading.Lock())
+    assert late["notice"] == lucy_recall.LATE
+    assert [h["id"] for h in late["hits"]] == ["m:df"] and all(h["why"] == "keywords" for h in late["hits"])
+    held = threading.Lock()
+    held.acquire()   # an embed batch holds the engine lock past the deadline: the vector leg is not waited for
+    try:
+        clock[0] = 200.0
+        monkeypatch.setattr(lucy_recall, "_wait", lambda by: 0.01)
+        late = lucy_recall.answer({"query": "disk full", "k": 5}, lucy_library.path(), emb, eng, held)
+    finally:
+        held.release()
+    assert late["notice"] == lucy_recall.LATE and [h["id"] for h in late["hits"]] == ["m:df"]
+
+
+def test_recall_notice_per_thread_and_from_the_librarian(lib, monkeypatch):
+    put(lib, None, "m:ls", "ls lists directory contents")
+    monkeypatch.setattr(lucy_recall, "ask", lambda message, wait, path=None: {"hits": [], "notice": lucy_recall.LATE})
+    assert lucy_recall.recall("directory") == [] and lucy_recall.notice() == lucy_recall.LATE
+    seen = []
+    t = threading.Thread(target=lambda: seen.append(lucy_recall.notice()))
+    t.start()
+    t.join()
+    assert seen == [""]   # another thread's last recall said nothing
+    monkeypatch.setattr(lucy_recall, "ask", lambda message, wait, path=None: {"hits": []})
+    lucy_recall.recall("directory")
+    assert lucy_recall.notice() == ""

@@ -218,6 +218,7 @@ Closes 25 E3. Lucy Control becomes **one curses view** with a section list on th
 - The Meta Prompter's draft list becomes part of Decisions; asking Lucy for a change is `?` on any row.
 - Internal pane keys the live session relies on stay valid (the old `@lucy_ctl_*` keys map to sections; MCP `read_pane` keys map to sections).
 - Plan 19 Tasks 8–9 keep their data and row functions as section renderers; their split-pane layout steps are dropped.
+- **Built (plan 36, Dec 14):** Home is the grid of tiles with Lazy under it, Lucy Control is the console with sections and the leaf pane, each window has an AI column (F4 Lucy, F9 Luke); reattach upgrades the old layout in place (Lucy and Lazy kept, the old CC pane restarts as Luke) and the old pane keys stay as aliases.
 
 ## One Lucy, plus a Planner on the bus (owner, Dec 13)
 
@@ -390,6 +391,7 @@ Stage 4 (vector store, hybrid retrieval / RAG, memories with semantic novelty, `
 - (owner, Dec 13) **Memories:** hard (true by source, e.g. an app's help pages; versioned, no decay) and soft (from experience; decay, coalesce, fragment). A memory can be an episode, a relation, a hypothesis to test later, a snapshot of a state of mind, or an index pointing to a collection; memories point to memories. Very fluid, like the state of mind.
 - (owner, Dec 13) **The librarian is conservative** when changing memory-management prompts and rules, to avoid overfitting current tasks: held-out probes across history, multi-day trials, small steps, cooldowns, a weekly cap. Design 26 §4.14.
 - (owner, Dec 13: "we can work on this later but we need a baseline build in" / "yes") **Design 26 approved with its §7 calls** (memory tools pre-allowed for both voices; reflection by Claude, local when unavailable). **Build a baseline first (Stage 4a, design 26 §8)**; the refinements (anticipation, reflection, fragmenting, hypothesis testing, guarded self-modification, rerank, Ollama switch, Mind window) follow as Stage 4b.
+- **Stage 4b delivered (plan 35, Dec 14):** maturity promotion, rerank, the embedder switch and embedding spaces, anticipation and semantic jumps, snapshots, norms, bridge ideas, reflection and concept labels, hypothesis testing, guarded self-modification (scope, versions, checkpoints, freeze; I21), the novelty gate, initialization recipes and the Mind window; trials, probes and rollback (plan 35 T10) follow.
 - (owner, Dec 13) Stage 4a plan written: `29_Plan_Stage4a_Knowledge_Baseline.md` (after plan 20). **School** TODO for later: `30_TODO_School.md` (learning by reading, experiencing, doing tasks and observing the owner; exams and a report card).
 
 ## Linux targets (owner, Dec 13: "both")

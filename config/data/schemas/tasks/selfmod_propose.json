@@ -1,0 +1,24 @@
+{
+ "type": "object",
+ "required": [
+  "name",
+  "why"
+ ],
+ "properties": {
+  "name": {
+   "type": "string",
+   "maxLength": 80
+  },
+  "value": {
+   "type": "number"
+  },
+  "text": {
+   "type": "string",
+   "maxLength": 20000
+  },
+  "why": {
+   "type": "string",
+   "maxLength": 300
+  }
+ }
+}

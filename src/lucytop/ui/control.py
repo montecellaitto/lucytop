@@ -58,6 +58,10 @@ NO_CLAUDE=f"Claude Code is not running in {lucy_panes.CONTROL_NAME}"
 MAYBE_TYPED=f"may have been typed into {lucy_panes.CONTROL_NAME} — check there before pressing ? again"
 WAITING=f"{lucy_panes.CONTROL_NAME} is waiting for an answer — answer it there first"
 TYPED=f"typed into {lucy_panes.CONTROL_NAME} (no Enter): finish the question there"
+# `?` asks Lucy (plan 36 T10; ui/column.ask_lucy): she comes into Lucy Control's AI column; the CC pane is Luke.
+ASK={"typed":"typed into Lucy (no Enter): finish the question there","open":"Lucy is not open — reattach LucyTop to reopen her",
+     "notclaude":"Claude Code is not running in Lucy's pane","waiting":"Lucy is waiting for an answer — answer it there first",
+     "maybe":"may have been typed into Lucy — check there before pressing ? again"}
 # Claude Code showing a question or permission dialog: typed text and Enter could answer it.
 QUESTION=re.compile(r"Do you want to|❯\s*\d+\.")
 QUESTION_LINES=15   # last non-blank lines of the Lucy Claude · Control pane checked for one
@@ -522,7 +526,7 @@ def ai_lines(got,width,selected=0,now=None):
         when=datetime.fromtimestamp(r["at"]).strftime("%H:%M:%S")
         text=(f"  {when}  {r['role'] or '-':<9} {r['provider']}/{r['model'] or 'default'}  {(r['ms'] or 0)/1000:.1f}s  {r['outcome']}  "
               f"{size_text(r['in_bytes'] or 0)}→{size_text(r['out_bytes'] or 0)}")
-        out.append((lucy_layout.fit(text,width),"bad" if r["outcome"]!="ok" else "norm",None))
+        out.append((lucy_layout.fit(text,width),"dim" if str(r["outcome"]).startswith("skipped") else "bad" if r["outcome"]!="ok" else "norm",None))
     if not got["calls"]:
         out.append(("  (no calls yet)","dim",None))
     return out
@@ -1527,24 +1531,24 @@ class Control:
         self.external=run
 
     def ask(self,a):
-        """? on a row: type "about decision #<id>: " into Lucy Claude · Control without Enter (send_request), on the pool;
-        the owner finishes the question there."""
+        """? on a row: bring Lucy into Lucy Control's AI column and type "about decision #<id>: " into her input without
+        Enter (ui/column.ask_lucy, after her pane checks), on the pool; the owner finishes the question there."""
+        import lucytop.ui.column as lucy_column
         def done(result,error):
             self.working=""
             if error is None:
-                self.message=(TYPED,False)
+                self.message=(ASK["typed"],False)
             elif isinstance(error,Waiting):
-                self.message=(WAITING,True)
+                self.message=(ASK["waiting"],True)
             elif isinstance(error,NotClaude):
-                self.message=(NO_CLAUDE,True)
+                self.message=(ASK["notclaude"],True)
             elif isinstance(error,MaybeTyped):
-                self.message=(MAYBE_TYPED,True)
+                self.message=(ASK["maybe"],True)
             elif isinstance(error,LookupError):
-                self.message=(NOT_OPEN,True)
-                self.submit("heal",self.heal,lambda result,error:None)
+                self.message=(ASK["open"],True)
             else:
                 self.message=(f"not sent: {error}",True)
-        self.work(lambda:send_request(self.tmux,f"about decision #{a.id}: "),done,"asking Lucy…")
+        self.work(lambda:lucy_column.ask_lucy(f"about decision #{a.id}: ","control",self.tmux),done,"asking Lucy…")
 
     def _prompt_done(self,name):
         def done(result,error):
@@ -2133,7 +2137,8 @@ def running_row():
             if not isinstance(d,dict):
                 continue
             last=db.execute("SELECT state,created,ended FROM tasks WHERE name=? ORDER BY created DESC, rowid DESC LIMIT 1",(name,)).fetchone()
-            calls=db.execute("SELECT COUNT(*) FROM llm_calls WHERE at>=? AND task IN (SELECT id FROM tasks WHERE name=?)",(day,name)).fetchone()[0]
+            calls=db.execute("SELECT COUNT(*) FROM llm_calls WHERE at>=? AND COALESCE(outcome,'')<>? AND task IN (SELECT id FROM tasks WHERE name=?)",
+                           (day,lucy_tasks.GATE_OUTCOME,name)).fetchone()[0]
             trigger=d.get("trigger") if isinstance(d.get("trigger"),dict) else {}
             kind,value=next(iter(trigger.items()),("?",""))
             tasks.append({"name":name,"trigger":f"every {value}s" if kind=="every" else f"{kind} {value}","enabled":d.get("enabled") is not False,
@@ -2160,7 +2165,7 @@ def _model_light(verb,server,model):
 def _model_heavy(verb,server):
     import lucytop.models.actions as lucy_model_actions
     i=lucy_model_actions.heavy(verb,server,None,"control")
-    return f"Filed #{i} ({verb} {server}) in Command & Decisions: approve it there"
+    return f"Filed #{i} ({verb} {server}) in Decisions (F8 0): approve it there"
 
 
 def knowledge_row():
@@ -2246,6 +2251,51 @@ def _reindex(name):
     return f"Asked the librarian to re-check {name or 'every indexer'}"
 
 
+# Guarded self-modification (plan 35 T12): the Knowledge section's Self-modification rows. Control is an owner door: it
+# passes the literal "control" (selfmod.OWNER_DOORS / UNFREEZE_DOORS), never a value from a model or a voice.
+def selfmod_data():
+    """knowledge/trial.py status(): enabled, the trial with its numbers, the watch, the last outcome, the self-modified
+    names (newest version each) and the newest selfmod.ui_checkpoints checkpoints."""
+    import lucytop.knowledge.trial as lucy_trial
+    got=lucy_trial.status()
+    got["checkpoints"]=got["checkpoints"][:max(0,int(lucy_config.number("selfmod.ui_checkpoints",3)))]
+    return got
+
+
+def selfmod_versions(name=None):
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    head=f"# Self-modification versions{' · '+name if name else ''}"
+    return f"{head}\n\n```\n{lucy_selfmod.versions_text(name)}\n```\n\nr reverts a name's newest version · c restores a checkpoint · o freezes or unfreezes (each ⚠)\n"
+
+
+def selfmod_freeze(on):
+    """o on a Self-modification row, after its ⚠: freeze (on) or unfreeze it."""
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    if on:
+        lucy_selfmod.freeze()
+        return "Self-modification frozen: nothing is self-applied"
+    lucy_selfmod.unfreeze(by="control")
+    return "Self-modification enabled"
+
+
+def selfmod_revert(name,version):
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    try:
+        n=lucy_selfmod.revert(name,int(version),by="control")
+    except ValueError as exc:
+        return f"⊘ not reverted: {exc}"
+    return f"Reverted {name} to before v{version} (v{n})"
+
+
+def selfmod_restore(label):
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    try:
+        moved=lucy_selfmod.restore(label,by="control")
+    except ValueError as exc:
+        return f"⊘ not restored: {exc}"
+    return f"Restored checkpoint {label}: "+(", ".join(moved) if moved else "nothing differed")
+
+
 def ai_data():
     """The AI view's data: each LLM profile (provider/model, fallbacks, its check() problems), each registry provider
     (available or why, billing, 24 h usage) and the newest llm_calls. Providers are probed on their own threads (the
@@ -2284,10 +2334,18 @@ def ai_data():
         known=all(provider in answered or provider not in lucy_llm.ADAPTERS for provider,_ in lucy_llm.route(name))
         profiles.append({"name":name,"role":p["role"],"provider":p["provider"],"model":p["model"],"fallbacks":p["fallbacks"] or [],
                          "problems":lucy_llm.check(name) if known else None})
+    import lucytop.plane.tasks as lucy_tasks
+    t=time.localtime()
     with lucy_store.connect() as db:
         calls=[dict(r) for r in db.execute("SELECT at,role,provider,model,ms,in_bytes,out_bytes,outcome FROM llm_calls "
                                            "ORDER BY id DESC LIMIT ?",(AI_CALLS,))]
-    return {"profiles":profiles,"providers":providers,"calls":calls}
+        gate=lucy_tasks.gate_counts(db,time.mktime((t.tm_year,t.tm_mon,t.tm_mday,0,0,0,0,0,-1)))
+        try:   # the self-modification paired probes' calls and tokens today against their budget (knowledge/trial.py)
+            import lucytop.knowledge.trial as lucy_trial
+            probes=lucy_trial.probe_spend(db,time.mktime((t.tm_year,t.tm_mon,t.tm_mday,0,0,0,0,0,-1)))
+        except Exception as exc:
+            probes={"error":lucy_secrets.clean(str(exc) or type(exc).__name__)}
+    return {"profiles":profiles,"providers":providers,"calls":calls,"gate":gate,"probes":probes}
 
 
 def _preview(name):

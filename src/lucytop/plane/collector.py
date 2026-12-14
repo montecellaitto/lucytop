@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 
 import lucytop.core.config as lucy_config
-import lucytop.core.marks as lucy_marks
+import lucytop.plane.statusline as lucy_statusline
 import lucytop.core.secrets as lucy_secrets
 import lucytop.plane.store as store
 
@@ -75,6 +75,14 @@ def _supervise(stop):
 
 
 SUPERVISE = supervise = _supervise   # tests swap supervise; SUPERVISE keeps the real one
+
+
+def _start_logs(stop):
+    import lucytop.lucy.log_summary as lucy_log_summary
+    return lucy_log_summary.start_publisher(stop)
+
+
+START_LOGS = start_logs = _start_logs   # tests swap start_logs; START_LOGS keeps the real one
 
 
 def _run(name, fn):
@@ -231,7 +239,7 @@ class Collector:
         if beat and self.scope in ("all", "service") and (self.marking is None or self.marking.done()):
             # the tmux marks follow time too (an action expiring soon) and a restarted tmux server: on the pool, at
             # most one at a time, and only a call that changes them
-            self.marking = self.pool.submit(lucy_marks.refresh, None, True, store.path())
+            self.marking = self.pool.submit(lucy_statusline.refresh, None, True, store.path())
         watched = store.wanted(db, self.host, now)
         if watched:
             self.quiet_for = 0.0
@@ -377,11 +385,23 @@ class Collector:
             self.report(exc, "bus")
             return None
 
+    def _logs(self, stop):
+        """The logs.batch publisher (lucy/log_summary.py Publisher) for the scopes that hold the collector-all lock:
+        one per data folder, whether or not any Logs view is open. None when log_summary.publisher is off."""
+        if self.scope not in ("all", "service"):
+            return None
+        try:
+            return start_logs(stop)
+        except Exception as exc:
+            self.report(exc, "logs publisher")
+            return None
+
     def run(self, stop=None):
         stop = stop or threading.Event()
         server = self._bus()
         done = threading.Event()   # set when this collector stops or leaves: its children go with it
         children = supervise(done) if self.scope in ("all", "service") else None
+        logs = self._logs(done)
         try:
             while not stop.is_set():
                 try:
@@ -396,6 +416,8 @@ class Collector:
             done.set()
             for child in children or ():
                 child.join(10)
+            if logs is not None:
+                logs.join(5)
             if server is not None:   # subscribers fall back to polling the events table
                 server.stop()
         self.close()

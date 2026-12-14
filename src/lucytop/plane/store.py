@@ -16,7 +16,7 @@ import lucytop.core.config as lucy_config
 import lucytop.core.secrets as lucy_secrets
 from lucytop.lazy.baseline import private
 
-SCHEMA_VERSION = 2   # 2: plan 29 (one migration, _migrate): legacy knowledge tables out, memories redefined
+SCHEMA_VERSION = 3   # 2: plan 29 (one migration, _migrate): legacy knowledge tables out, memories redefined; 3: llm_calls token columns
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS versions(kind TEXT, version TEXT, created REAL, body 
 CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, name TEXT, state TEXT, created REAL, started REAL, ended REAL,
   input TEXT, output TEXT, error TEXT);
 CREATE TABLE IF NOT EXISTS llm_calls(id INTEGER PRIMARY KEY, at REAL, role TEXT, provider TEXT, model TEXT, ms REAL,
-  in_bytes INTEGER, out_bytes INTEGER, outcome TEXT, task TEXT);
+  in_bytes INTEGER, out_bytes INTEGER, outcome TEXT, task TEXT, tokens_in INTEGER, tokens_out INTEGER, tokens_cache_read INTEGER);
 CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY, kind TEXT, ref TEXT, host TEXT, at REAL, text TEXT, meta TEXT);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, topic TEXT, source TEXT, payload TEXT);
 CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, kind TEXT, title TEXT, risk TEXT, source TEXT, payload TEXT,
@@ -141,6 +141,10 @@ def _migrate(db):
             for statement in SCHEMA.split(";"):
                 if statement.strip():
                     db.execute(statement)
+            have = {r[1] for r in db.execute("SELECT * FROM pragma_table_info('llm_calls')")}   # version 3: token columns (NULL on old rows)
+            for column in ("tokens_in", "tokens_out", "tokens_cache_read"):
+                if column not in have:
+                    db.execute(f"ALTER TABLE llm_calls ADD COLUMN {column} INTEGER")
             db.execute("INSERT OR REPLACE INTO meta VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
         db.execute("COMMIT")
     except BaseException:

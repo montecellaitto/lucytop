@@ -57,10 +57,15 @@ def security():
     term, panes, mcp, cfg, secrets, claude, cat, guard = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
                                                                              "lucy_config.py", "lucy_secrets.py", "lucy_llm_claude.py",
                                                                              "lucy_tools.py", "lucy_guard.py"))
+    keys = load("lucy_keys.py")
+    selfmod, settings = load("lucy_selfmod.py"), load("lucy_settings.py")
     tools = sorted(fn.__name__ for fn in mcp.TOOLS)
     return {"CHECKS": {k: list(v) for k, v in term.CHECKS.items()},
             "claude_args": claude.ClaudeCLI().argv("PROMPT", None, cli="CLI"),   # the provider sandbox flags (llm gateway)
             "ALLOWED": list(panes.ALLOWED),
+            "LUKE_ALLOWED": list(panes.LUKE_ALLOWED),   # plan 36 T5: Luke (CC), owner-approved = Lucy's list
+            "luke_flags": list(panes.LUKE_FLAGS),       # plan 36 T5: Luke's sandbox flags (no native tools)
+            "luke_tools": sorted(fn.__name__ for fn in mcp.luke_tools()),
             "DENIED": list(cfg.DENIED),
             "always_ask": [n for n in tools if "mcp__lucytop__"+n not in panes.ALLOWED],
             "tools": tools,
@@ -72,6 +77,9 @@ def security():
             "catalog_deletes": sorted(cat.DELETES),
             "model_start_argv": {k: list(v) for k, v in sorted(load("lucy_models.py").START.items())},   # plan 34: the only server start lines
             "task_tools": [fn.__name__ for fn in mcp.task_tools((), "r")],
+            # the only checks hypothesis testing runs itself; any other proposed test becomes a Decision (plan 35 T8)
+            "knowledge.hypotest": {"READ_ONLY": list(load("lucy_hypotest.py").READ_ONLY),
+                                   "PROPOSED": list(load("lucy_hypotest.py").PROPOSED)},
             # the knowledge indexers' never-read list and fixed tools (argv built with placeholder arguments)
             "knowledge.guard": {"NEVER": list(guard.NEVER), "NAME_RULES": guard.NAME_RULES.pattern,
                                 "ROFF_REQUESTS": sorted(guard.ROFF_REQUESTS), "BENIGN_ESCAPES": guard.BENIGN_ESCAPES,
@@ -79,7 +87,25 @@ def security():
                                           "mandoc": guard.TOOLS["mandoc"]("/FILE"),
                                           "mdfind": {q: guard.TOOLS["mdfind"]("/ROOT", q) for q in sorted(guard.QUERIES)},
                                           "mdls": guard.TOOLS["mdls"]("/FILE"), "brew": guard.TOOLS["brew"](),
-                                          "git": guard.TOOLS["git"]("/REPO", "2000-01-01")}}}
+                                          "git": guard.TOOLS["git"]("/REPO", "2000-01-01")}},
+            "KEY_GUARD": {"DESTRUCTIVE": sorted(keys.DESTRUCTIVE), "CONFIRM_YES": sorted(keys.CONFIRM_YES),
+                          "VOICE_REFUSED": sorted(keys.VOICE_REFUSED), "MCP_NAMED_KEYS": sorted(mcp.NAMED_KEYS),   # plan 36: the key guard
+                          "RESERVED": sorted(keys.RESERVED)},
+            # guarded self-modification (plan 35 T9): what it may change, the code ranges, and what it may never touch
+            "knowledge.selfmod": {"PROMPTS": list(selfmod.SCOPE["prompts"]),
+                                  "TUNABLES": {k: list(v) for k, v in sorted(selfmod.SCOPE["tunables"].items())},
+                                  "PROTECTED_PROMPTS": list(selfmod.PROTECTED_PROMPTS),
+                                  "TUNABLE_ROOTS": list(selfmod.TUNABLE_ROOTS),
+                                  "PROTECTED_KEYS": list(selfmod.PROTECTED_KEYS), "MAX_STEP_CAP": selfmod.MAX_STEP_CAP,
+                                  "WRITERS": [w for w in settings.WRITERS],
+                                  "FLAT_FALLBACKS": list(selfmod.FLAT_FALLBACKS), "OWNER_DOORS": list(selfmod.OWNER_DOORS),
+                                  "UNFREEZE_DOORS": list(selfmod.UNFREEZE_DOORS),
+                                  "SELF_APPLIED": list(load("lucy_actions.py").SELF_APPLIED)},
+            # pre-beta security pass: constants that bound what init, approved model actions, MCP keys and embedders may do
+            "init": {"TARGETS": list(load("lucy_init.py").TARGETS), "JOBS": sorted(load("lucy_init.py").JOBS)},
+            "MODEL_VERBS": list(load("lucy_actions.py").MODEL_VERBS),
+            "mcp_keys": {"SEQUENCE": mcp.SEQUENCE.pattern, "GUARDED": sorted(mcp.GUARDED)},
+            "embedding": {"SPACES": dict(load("lucy_spaces.py").SPACES), "RUNTIMES": list(load("lucy_embed.py").RUNTIMES)}}
 
 
 def scratch_env(home):

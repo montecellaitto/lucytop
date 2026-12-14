@@ -1,0 +1,344 @@
+"""Plan 36 T10: the rebuilt Home and Lucy Control layouts on a scratch tmux server (never lucytop-main), the old pane keys
+mapped for Lucy's tools, the ⚠ guard across both views, and views that never block."""
+import os
+import shlex
+import subprocess
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
+
+import pytest
+
+import lucytop.cli as app
+import lucytop.lucy.mcp as lucy_mcp
+
+
+def fake(tag):
+    # exec keeps one process per pane, so its pid is the pane's for the pane's whole life
+    return ["sh", "-c", f"exec sleep 600 # {tag}"]
+
+
+class Server:
+    def __init__(self, socket):
+        self.socket = socket
+        self.main = ["tmux", "-L", socket, "-f", "/dev/null"]
+
+    def __call__(self, *args):
+        out = subprocess.run([*self.main, *args], capture_output=True, text=True, timeout=5)
+        if out.returncode:
+            raise RuntimeError(f"tmux {args[0]}: {out.stderr.strip()}")
+        return out.stdout.strip()
+
+    def fmt(self, target, text):
+        return self("display-message", "-p", "-t", target, text)
+
+    def opt(self, key):
+        return self("show-options", "-qv", "-t", "main", "@lucy_"+key)
+
+    def panes(self, window):
+        rows = self("list-panes", "-t", f"main:{window}", "-F", "#{pane_id}\t#{pane_pid}\t#{@lucy_title}\t#{pane_start_command}")
+        return {p: (pid, title, start) for p, pid, title, start in (r.split("\t", 3) for r in rows.splitlines())}
+
+    def geometry(self, pane):
+        return tuple(int(v) for v in self.fmt(pane, "#{pane_left} #{pane_top} #{pane_width} #{pane_height}").split())
+
+
+@pytest.fixture
+def server(real_tools, monkeypatch):
+    real_tools("tmux")
+    socket = f"lucytest-rebuild-{uuid.uuid4().hex[:10]}"
+    monkeypatch.setenv("LUCYTOP_SOCKET", socket)
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.delenv("TMUX_PANE", raising=False)
+    t = Server(socket)
+    monkeypatch.setattr(app, "MAIN", t.main)
+    commands = {"Home": fake("--home"), "B": fake("--lazy")}
+    monkeypatch.setattr(app, "pane_command", lambda key: commands["Home" if key in ("Home", *app.HOME_ALIASES) else key]
+                        if key != "C" else app.claude_command()[0])
+    monkeypatch.setattr(app.lucy_panes, "claude_argv", lambda which: fake(f"--launch {which}"))
+    monkeypatch.setattr(app, "console_command", lambda: fake("--console"))
+    monkeypatch.setattr(app, "leaf_start", lambda: fake("leaf"))
+    for name in ("start_collector", "start_control", "install_resize_hook"):
+        monkeypatch.setattr(app, name, lambda *a, **k: None)
+    monkeypatch.setattr(app.lucy_statusline, "refresh_soon", lambda *a, **k: None)
+    monkeypatch.setattr(app.shutil, "get_terminal_size", lambda *a: os.terminal_size((200, 50)))
+    path = None
+    try:
+        yield t
+    finally:
+        try:
+            path = t.fmt("main", "#{socket_path}")
+        except (RuntimeError, subprocess.SubprocessError):
+            pass
+        subprocess.run([*t.main, "kill-server"], capture_output=True, timeout=5)
+        if path and os.path.basename(path) == socket:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def attach(t):
+    with mock.patch("os.execvp") as execvp:
+        app.main_page()
+    assert execvp.call_args.args[1][-3:] == ["attach-session", "-t", "main"]
+    app.control_page()
+
+
+@pytest.mark.slow
+def test_fresh_layout_home_and_control(server):
+    t = server
+    attach(t)
+    home = t.panes("LucyTop")
+    grid, lucy, lazy = t.opt("Home"), t.opt("C"), t.opt("B")
+    assert set(home) == {grid, lucy, lazy}
+    assert home[grid][1] == app.HOME_TITLE and "--home" in home[grid][2]
+    assert "--launch C" in home[lucy][2] and "--lazy" in home[lazy][2]
+    gx, gy, gw, gh = t.geometry(grid)
+    lx, ly, lw, lh = t.geometry(lucy)
+    zx, zy, zw, zh = t.geometry(lazy)
+    assert lx > gx + gw and ly == gy and lh >= gh + zh         # the AI column: right, full height
+    assert zx == gx and zy > gy + gh - 1 and zw == gw          # Lazy under the grid, the grid's width
+    for key in ("T", "Rail", "Logs"):
+        assert t.opt(key) == grid
+    control = t.panes("Control")
+    console, leaf, luke = t.opt("ctl_console"), t.opt("ctl_leaf"), t.opt("ctl_claude")
+    assert set(control) == {console, leaf, luke}
+    assert control[console][1] == app.CONSOLE_TITLE and "--console" in control[console][2]
+    assert "--launch CC" in control[luke][2] and control[luke][1] == app.lucy_panes.CONTROL_NAME
+    cx, cy, cw, ch = t.geometry(console)
+    fx, fy, fw, fh = t.geometry(leaf)
+    kx, ky, kw, kh = t.geometry(luke)
+    assert kx > cx + cw and kh >= ch + fh and fx == cx and fy > cy
+    for kind in ("settings", "services", "prompts", "meta"):
+        assert t.opt("ctl_"+kind) == console
+    assert "--column-voice swap" in t("list-keys", "-T", "root", "MouseDown1Border")   # a click on the AI title swaps
+    for key in ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", str(app.lucy_config.get("ui.pause_key"))):
+        assert t("list-keys", "-T", "root", key)
+
+
+def old_layout(t):
+    """Today's layout before the rebuild: Home with Dashboard, Connections, Lucy, Lazy (banner and feed), Rail and Logs;
+    Lucy Control with Settings, Context & Prompts, Services & Tasks, Command & Decisions and the old CC column."""
+    t("new-session", "-d", "-s", "main", "-n", "LucyTop", "-x", "200", "-y", "50", *fake("--overview --main-pane"))
+    t("set-option", "-g", "remain-on-exit", "on")
+    panes = {"Home": t.fmt("main:LucyTop", "#{pane_id}")}
+    for key, flags, command in (("C", ["-h", "-f"], fake("--launch C")), ("B", ["-v"], fake("--lazy")),
+                                ("T", ["-h"], fake("--connections-pane")), ("Rail", ["-h", "-b", "-f"], fake("--rail")),
+                                ("Logs", ["-v"], fake("--system-log-pane")), ("header", ["-v", "-b"], fake("header")),
+                                ("feed", ["-v"], fake("feed"))):
+        target = panes["B"] if key in ("header", "feed") else panes["Rail"] if key == "Logs" else panes["Home"]
+        panes[key] = t("split-window", "-d", *flags, "-P", "-F", "#{pane_id}", "-t", target, *command)
+    titles = {"Home": "Dashboard     F2", "T": "Connections     F3", "C": "Lucy Claude     F4", "B": "Lazy Terminal     F5",
+              "Rail": "Rail     F6", "Logs": "Logs     F7", "header": "Lazy   ·   F5", "feed": "Activity Feed"}
+    for key, pane in panes.items():
+        t("set-option", "-p", "-t", pane, "@lucy_title", titles[key])
+        t("set-option", "-t", "main", "@lucy_"+key, pane)
+    t("new-window", "-d", "-t", "main:", "-n", "Control", *fake("--control-pane settings"))
+    ctl = {"settings": t.fmt("main:Control", "#{pane_id}")}
+    for kind, flags, target in (("claude", ["-h", "-f"], "settings"), ("prompts", ["-h"], "settings"),
+                                ("services", ["-v"], "settings"), ("meta", ["-v"], "prompts")):
+        ctl[kind] = t("split-window", "-d", *flags, "-P", "-F", "#{pane_id}", "-t", ctl[target],
+                      *fake("--launch CC" if kind == "claude" else f"--control-pane {kind}"))
+    for kind, title in (("settings", "Settings     F8"), ("claude", "Lucy Claude · Control"), ("prompts", "Context & Prompts"),
+                        ("services", "Services & Tasks"), ("meta", "Command & Decisions")):
+        t("set-option", "-p", "-t", ctl[kind], "@lucy_title", title)
+        t("set-option", "-t", "main", "@lucy_ctl_"+kind, ctl[kind])
+    return panes, ctl
+
+
+@pytest.mark.slow
+def test_reattach_keeps_voices_and_lazy(server):
+    """A reattach upgrades the old layout in place: Lucy, Lazy and Lazy's banner and feed keep their processes; the
+    Dashboard pane becomes the grid; Rail, Connections and Logs close; the old pane keys still name panes. A second
+    reattach changes nothing."""
+    t = server
+    panes, ctl = old_layout(t)
+    pids = {key: t.fmt(panes[key], "#{pane_pid}") for key in ("C", "B", "header", "feed")}
+    attach(t)
+    home = t.panes("LucyTop")
+    assert set(home) == {panes[k] for k in ("Home", "C", "B", "header", "feed")}
+    for key, pid in pids.items():
+        assert home[panes[key]][0] == pid, key                    # never restarted
+    grid = panes["Home"]
+    assert t.opt("Home") == grid and home[grid][1] == app.HOME_TITLE and "--home" in home[grid][2]
+    for key in ("T", "Rail", "Logs"):
+        assert t.opt(key) == grid                                  # old keys: the grid
+    assert t.fmt(panes["C"], "#{pane_left}") > t.fmt(grid, "#{pane_left}")
+    assert t("show-options", "-qv", "-t", "main", "@lucy_upgraded") == "1"
+    control = t.panes("Control")
+    console, leaf, luke = t.opt("ctl_console"), t.opt("ctl_leaf"), t.opt("ctl_claude")
+    assert console == ctl["settings"] and luke == ctl["claude"]
+    assert set(control) == {console, leaf, luke}
+    assert "--console" in control[console][2] and control[luke][1] == app.lucy_panes.CONTROL_NAME
+    for kind in ("settings", "services", "prompts", "meta"):
+        assert t.opt("ctl_"+kind) == console
+    # Once more: nothing restarted, nothing added or removed.
+    before = {**t.panes("LucyTop"), **t.panes("Control")}
+    attach(t)
+    after = {**t.panes("LucyTop"), **t.panes("Control")}
+    assert set(after) == set(before)
+    for pane in (panes["C"], panes["B"], panes["header"], panes["feed"], console, leaf, luke):
+        assert after[pane][0] == before[pane][0], pane
+    assert t("show-options", "-qv", "-t", "main", "@lucy_upgraded") == "0"
+
+
+def test_narrow_ai_column_then_lazy():
+    """Below grid_min the AI column narrows first (to ai_min), then Lazy's rows give way (to lazy_min_rows)."""
+    lay = app.lucy_config.get("ui.layout")
+    wide, rows = app.home_geometry(220, 50)
+    assert wide == min(100, round(220*lay["ai_share"])) and rows == round(50*lay["lazy_rows_share"])
+    narrow, _ = app.home_geometry(lay["grid_min"]+30, 50)
+    assert lay["ai_min"] <= narrow < round((lay["grid_min"]+30)*lay["ai_share"])
+    assert app.home_geometry(70, 50)[0] == lay["ai_min"]
+    _, short = app.home_geometry(200, 20)
+    assert lay["lazy_min_rows"] <= short < round(20*lay["lazy_rows_share"])
+    assert app.home_geometry(70, 50)[1] == rows                  # the width never takes Lazy's rows
+
+
+def test_read_pane_old_keys_map():
+    """read_pane's old keys render off-screen, never through a pane: T and Logs their tiles, Rail the grid, and
+    settings/services/prompts/meta the console's sections; CC is Luke's pane."""
+    calls = []
+    def tmux(*a):
+        calls.append(a)
+        if a[0] == "show-options":
+            return {"@lucy_ctl_claude": "%44"}.get(a[-1], "") + "\n"
+        return "screen of " + a[a.index("-t")+1]
+    with mock.patch.object(lucy_mcp, "tmux", side_effect=tmux):
+        for key, head in (("T", "Connections"), ("Logs", "Logs"), ("meta", "0 Decisions"), ("settings", "7 Settings"),
+                          ("services", "1 Running"), ("prompts", "5 Context"), ("Plans", "8 Plans"), ("3", "3 AI")):
+            got = lucy_mcp.read_pane(key, 300)
+            assert got.startswith(head), (key, got[:200])
+        assert not lucy_mcp.read_pane("Rail", 300).startswith("Error"), lucy_mcp.read_pane("Rail", 300)[:200]
+        assert not [c for c in calls if c[0] in ("capture-pane", "send-keys")]
+        assert lucy_mcp.read_pane("CC", 5) == "screen of %44"
+    assert "Rail" in lucy_mcp.ALIASES and lucy_mcp.TILE_KEYS["T"] == "connections"
+
+
+def test_dashboard_key_guard_on_new_views():
+    """While a ⚠ confirm shows on either view (the grid or the console), y and clicks are refused on both; Q never."""
+    screens = {"%1": "Home\n  network  ok", "%41": "0 Decisions\n⚠ approve #3 (draft · prompt)? y/n"}
+    sent = []
+    def tmux(*a):
+        if a[0] == "show-options":
+            return {"@lucy_Home": "%1", "@lucy_T": "%1", "@lucy_ctl_console": "%41"}.get(a[-1], "") + "\n"
+        if a[0] == "capture-pane":
+            return screens[a[a.index("-t")+1]]
+        if a[0] == "send-keys":
+            sent.append(a)
+        return ""
+    with mock.patch.object(lucy_mcp, "tmux", side_effect=tmux), mock.patch("time.sleep"):
+        for pane in ("Home", "T", "console"):
+            assert lucy_mcp.dashboard_key(pane, ["y"]).startswith("Error"), pane
+            assert lucy_mcp.dashboard_click(pane, "network").startswith("Error"), pane
+            assert lucy_mcp.dashboard_key(pane, ["Q"]).startswith("Error"), pane
+        assert sent == []
+        assert lucy_mcp.dashboard_key("console", ["n"]).startswith("OK")   # n / Escape still cancel
+        screens["%41"] = "0 Decisions\n  #3 draft"
+        assert lucy_mcp.dashboard_key("Home", ["y"]).startswith("OK")
+        assert not lucy_mcp.dashboard_key("Home", ["Q"]).startswith("OK")
+    assert all("Q" not in a for a in sent)
+
+
+@pytest.mark.slow
+@pytest.mark.serial
+def test_views_never_block():
+    """A section or a store read that hangs never holds a view or Lucy: the console draws at once with the load still
+    pending, and read_pane's off-screen render gives up after its bound."""
+    import lucytop.ui.console as lucy_console
+    gate = threading.Event()
+    class Hung:
+        index, name = 1, "Running"
+        def load(self, pool):
+            return pool.submit(gate.wait, 30)
+        def lines(self, data, w, sel):
+            return ["rows"]
+        def rows(self, data):
+            return []
+        def act(self, verb, key):
+            return None
+        def doc(self, key):
+            return None
+    pool = ThreadPoolExecutor(max_workers=2)
+    try:
+        began = time.monotonic()
+        con = lucy_console.Console(pool=pool, tmux=lambda *a, **k: "", sections=[Hung()])
+        con.open_section()
+        for _ in range(5):
+            con.tick()
+            con.key(ord("j"))
+        assert time.monotonic() - began < 0.5
+        with mock.patch.object(lucy_mcp, "render_section", lambda index: gate.wait(30) or []):
+            began = time.monotonic()
+            got = lucy_mcp.read_pane("services", 10)
+            assert got.startswith("Error") and "timed out" in got
+            assert time.monotonic() - began < lucy_mcp.READ_WAIT*2 + 1
+    finally:
+        gate.set()
+        pool.shutdown(wait=False)
+
+
+def mind_panes(t):
+    import lucytop.ui.mindwindow as mw
+    panes = t.panes("Mind")
+    return {k: next((p for p, (_, title, _) in panes.items() if title == mw.TITLES[k]), "") for k in mw.KINDS}, panes
+
+
+@pytest.mark.slow
+def test_mind_window_three_panes(server, monkeypatch):
+    """main:Mind: the Mind, Thoughts and Bus panes side by side (left to right), widths from ui.mind_window, found by
+    title; a second open adds nothing and restarts nothing; F10 is bound (the table's mind key) on every window."""
+    t = server
+    monkeypatch.setattr(app, "mind_command", lambda kind: fake(f"--mind-pane {kind}"))
+    attach(t)
+    found = app.mind_window()
+    kinds, panes = mind_panes(t)
+    assert found == kinds and all(kinds.values()) and len(panes) == 3
+    assert t.fmt("main", "#{window_name}") == "Mind"                         # selected
+    lefts = [t.geometry(kinds[k])[0] for k in ("mind", "thoughts", "bus")]
+    assert lefts == sorted(lefts) and len(set(lefts)) == 3
+    for k, pane in kinds.items():
+        assert f"--mind-pane {k}" in panes[pane][2] and t.opt("mind_"+k) == pane
+        assert t.geometry(pane)[1] == t.geometry(kinds["mind"])[1]            # side by side, same top
+    width = int(t.fmt("main:Mind", "#{window_width}"))
+    m, th, _ = app.mind_widths(width)
+    assert abs(t.geometry(kinds["mind"])[2]-m) <= 1 and abs(t.geometry(kinds["thoughts"])[2]-th) <= 1
+    pids = {p: v[0] for p, v in panes.items()}
+    app.mind_window()
+    _, again = mind_panes(t)
+    assert {p: v[0] for p, v in again.items()} == pids                        # nothing restarted, nothing added
+    assert "--mind-window" in t("list-keys", "-T", "root", "F10")
+    assert t("list-keys", "-T", "root", str(app.lucy_config.get("ui.pause_key")))   # F12 and ⏸ (the status line) everywhere
+
+
+@pytest.mark.slow
+def test_mind_window_heals_missing_pane(server, monkeypatch):
+    """A pane closed alone (c) comes back alone where it was, a dead one is respawned in place; the others keep their
+    processes. restore_main heals an open Mind window and never makes one."""
+    t = server
+    monkeypatch.setattr(app, "mind_command", lambda kind: fake(f"--mind-pane {kind}"))
+    attach(t)
+    assert app.mind_window(select=False, heal_only=True) == {} and "Mind" not in t("list-windows", "-t", "main", "-F", "#{window_name}")
+    app.mind_window()
+    kinds, panes = mind_panes(t)
+    t("kill-pane", "-t", kinds["thoughts"])                                    # closed alone
+    t("respawn-pane", "-k", "-t", kinds["bus"], "sh", "-c", "exit 0")          # dead (remain-on-exit keeps it)
+    deadline = time.monotonic()+5
+    while t.fmt(kinds["bus"], "#{pane_dead}") != "1" and time.monotonic() < deadline:
+        time.sleep(.05)
+    with mock.patch("os.execvp"):
+        app.main_page()                                                        # reattach: restore_main heals it
+    healed, now = mind_panes(t)
+    assert healed["mind"] == kinds["mind"] and now[kinds["mind"]][0] == panes[kinds["mind"]][0]   # never restarted
+    assert healed["thoughts"] and healed["thoughts"] != kinds["thoughts"] and "--mind-pane thoughts" in now[healed["thoughts"]][2]
+    assert healed["bus"] == kinds["bus"] and t.fmt(kinds["bus"], "#{pane_dead}") == "0" and "--mind-pane bus" in now[kinds["bus"]][2]
+    lefts = [t.geometry(healed[k])[0] for k in ("mind", "thoughts", "bus")]
+    assert lefts == sorted(lefts) and len(set(lefts)) == 3                     # back in its place, between the others
+    # the first pane gone too: it comes back on the left of the others
+    t("kill-pane", "-t", healed["mind"])
+    again = app.mind_window(select=False)
+    assert [t.geometry(again[k])[0] for k in ("mind", "thoughts", "bus")] == sorted(t.geometry(again[k])[0] for k in again)
+    assert again["thoughts"] == healed["thoughts"] and again["bus"] == healed["bus"]

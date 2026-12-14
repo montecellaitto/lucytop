@@ -976,6 +976,8 @@ def terminal_relay(root,env):
                     mark=data[len(prefix):len(prefix)+2]
                     data=data[len(prefix)+2:]
                     excerpt=output_excerpt(tail) if mark==b"E\a" and tail is not None else None
+                    if excerpt is not None:   # before the timing write: the Exit event (its own process) reads this file
+                        output.write_text(excerpt)
                     if mark[1]==7 and mark[:1] in (b"S",b"D",b"B",b"E"):
                         try:
                             recorder.mark(chr(mark[0]),excerpt=excerpt)
@@ -985,8 +987,6 @@ def terminal_relay(root,env):
                         tail=b""
                         output.unlink(missing_ok=True)
                     elif mark==b"E\a":
-                        if tail is not None:
-                            output.write_text(excerpt)
                         tail=None
             if 0 in ready:
                 keys=os.read(0,4096)

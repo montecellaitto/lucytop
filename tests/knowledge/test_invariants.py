@@ -10,7 +10,7 @@ knowledge/grammar.py, memory.py, mind.py, recall.py, library.py, the vector engi
   knowledge.sqlite3); config overrides are per example. Nothing is written to the repo (Hypothesis' database is off).
 - Bounded for the default run: settings below, derandomized (profile `lucytop-inv`); LUCYTOP_INV_PROFILE=
   lucytop-inv-explore runs random, longer searches by hand.
-- I21 (self-modification, stage 4b) is not here. `note` and the turn's context are plan 29 Task 11's monologue.py.
+- I21 (self-modification, stage 4b): plan 35 T9's marked K3 block (rule `selfmod`, check_21). `note` and the turn's context are plan 29 Task 11's monologue.py.
 
 Where the code and §F differ in meaning, the test says so (xfail strict, `code≠§F: ...`); see
 .superpowers/sdd/29_Plan_Stage4a_Knowledge_Baseline/invariants-report.md in the design repo."""
@@ -35,6 +35,7 @@ import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.knowledge.recall as lucy_recall
+import lucytop.knowledge.selfmod as lucy_selfmod   # K3 (T9)
 import lucytop.plane.store as lucy_store
 from lucytop.knowledge.engine import NumpyEngine
 from tests.knowledge.conftest import FakeEmbedder
@@ -189,12 +190,23 @@ class World:
         vec = self.emb.embed([text])[0]
         id = f"j:{self.items}"
         self.engine.add([id], vec[None, :], [{"kind": "journal", "at": self.t, "hard": hard}])
-        before = self.memory_rows() if hard else None
+        before = self.memory_rows()
+        ids = set(self.memories())
         got = lucy_memory.candidate({"id": id, "kind": "journal", "text": text, "vec": vec, "hard": hard, "at": self.t,
                                      "ref": f"journal:{id}", "voice": voice}, db=self.db, engine=self.engine, now=self.t)
         if hard:   # a hard item is never a candidate: refused, nothing written
             assert got is None and self.memory_rows() == before
-        self.synced = self.synced and got != "reinforced"
+        new = set(self.memories())-ids
+        # experience memories need approval (a proposed `memory` action the owner decides), unless the auto gate admits
+        # the item (small or unique): then exactly one memory, soft, unpinned, never may_act (check_auto)
+        if got == "remembered":
+            (mid,) = new
+            r = self.memories()[mid]
+            assert not r["pinned"] and not r["hard"] and not r["explicit"], r
+            assert r["hints"]["auto"] in ("small", "unique") and r["sources"][0] == "auto", r
+        else:
+            assert not new, (got, new)
+        self.synced = self.synced and got not in ("reinforced", "remembered")
         event(f"candidate {got}")
         return got
 
@@ -427,6 +439,53 @@ class World:
             self.touch(hits, agent)
         return hits
 
+    # --- K2 (T2, T6) ---
+    def recall_rerank(self, query, agent=None):
+        """Plan 35 T2: recall with rerank on the stored vectors is still a query (I17): the stores are unchanged, the
+        query alone is embedded (no hit is), and the scores stay ordered."""
+        before, touched, calls = self.snapshot(), set(), len(self.emb.calls)
+        hits = lucy_recall.search(self.kdb, query, self.emb, self.engine, expand=1, now=self.t, touched=touched,
+                                  rerank=True)
+        assert self.snapshot() == before
+        assert len(self.emb.calls)-calls <= 1 and all(len(c) == 1 for c in self.emb.calls[calls:])
+        ranked = [h["score"] for h in hits if h["why"] != "link"]
+        assert ranked == sorted(ranked, reverse=True)
+        self.touched |= touched
+        if agent:
+            self.touch(hits, agent)
+        return hits
+
+    def norms(self, jobs, old):
+        """Plan 35 T6: the collector's history (jobs: changes and hourly metrics, rows masked or not) becomes one hard
+        norm doc per job from source collector and the collector's fact `job has norm` (I3); a change batch of each job
+        `old` days before the clock is then folded: archived, never deleted (I8)."""
+        import lucytop.knowledge.norms as lucy_norms
+        host = lucy_store.local_host()
+        jobs = [lucy_store.mask_text(j)[0] for j in jobs]   # the collector masks what it stores
+        with self.db:
+            for i, job in enumerate(jobs):
+                self.db.execute("INSERT INTO changes VALUES(?,?,?,?,?,?,?)", (host, job, self.t-HOUR*(i+1), "changed",
+                                                                              f"{job} row {i}", "a", "b"))
+                for h in range(3):
+                    self.db.execute("INSERT INTO metrics VALUES(?,?,?,?,?,?,?)",
+                                    (host, job, "load", int((self.t-DAY+h*HOUR)//60), 0, float(h), 9))
+                self.items += 1
+                lucy_library.upsert_doc(self.kdb, {"id": f"chg:{self.items}", "kind": "change", "source": "collector",
+                                                   "ref": f"chg:{self.items}", "title": job, "at": self.t-old*DAY,
+                                                   "meta": {"job": job}}, [f"{job} changed {self.items}"])
+        chunks = self.kdb.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        before = self.statements()
+        with self.mind.db:
+            lucy_norms.build(self.db, self.kdb, self.t, mind=self.mind)
+        for kind, source, hard in self.kdb.execute("SELECT kind, source, hard FROM docs WHERE kind='norm'"):
+            assert (source, hard) == ("collector", 1)
+        for n, row in self.statements().items():
+            if n not in before:   # every new statement is the collector's fact
+                assert row[0] == "fact" and source_of(row[2]) in TRUSTED, row
+        lucy_norms.fold(self.kdb, self.t)
+        assert self.kdb.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] >= chunks   # archived, never deleted
+    # --- end K2 ---
+
     def touch(self, hits, agent):
         chunks = lambda: sorted(tuple(r[:9])+tuple(r[10:]) for r in self.kdb.execute("SELECT * FROM chunks").fetchall())
         before, rows = self.snapshot(), chunks()
@@ -437,6 +496,49 @@ class World:
         assert changed <= {"library.chunks", "mind.activation"}, changed
         assert chunks() == rows   # in chunks only last_access (column 9) moved
         self.touched = set()
+
+    # --- K3 (T9) ---
+    def _selfmod_home(self):
+        """Settings and prompt overrides in this example's own folder (never shared between examples)."""
+        if getattr(self, "selfmodded", False):
+            return
+        data = self.root/"data"
+        self.stack.enter_context(mock.patch.object(lucy_config, "data_dir", lambda platform=None: data))
+        self.stack.callback(lucy_config.reset)
+        lucy_config.reset()
+        self.selfmodded = True
+
+    def theta(self):
+        return {k: lucy_selfmod.read(k) for k in lucy_selfmod.TUNABLES}, lucy_config.overrides(fresh=True), \
+            {p: lucy_selfmod._override(p) for p in lucy_selfmod.PROMPTS}
+
+    def selfmod(self, name, share, then, evidence):
+        """selfmod(k, θ) (§F.5): a step of share x max_step of k's code range (|share| > 1 is past the step; a name
+        outside SCOPE is refused), or a new prompt text; then maybe revert it, or restore the checkpoint taken before.
+        A refusal leaves Θ unchanged (I20); a revert or a restore gives back Θ exactly (I21)."""
+        self._selfmod_home()
+        before = self.theta()
+        label = lucy_selfmod.checkpoint() if then == "restore" else None
+        if name in lucy_selfmod.PROMPTS:
+            value = lucy_config.prompt_layers(name)["effective"] + f"\nnote: {evidence}"
+        else:
+            lo, hi = lucy_selfmod.TUNABLES.get(name, (0.0, 1.0))
+            value = before[0].get(name, 0.5) + share*lucy_selfmod.step_share()*(hi-lo)   # outside SCOPE: refused anyway
+        try:
+            n = lucy_selfmod.apply(name, value, {"why": evidence})
+        except ValueError:
+            assert self.theta() == before   # refused: Θ unchanged
+            return None
+        assert name in lucy_selfmod.PROMPTS or (name in lucy_selfmod.TUNABLES and abs(share) <= 1)
+        assert lucy_selfmod.versions(name)[-1]["version"] == n
+        if then == "revert":
+            lucy_selfmod.revert(name, n, by="owner")
+            assert self.theta() == before
+        elif then == "restore":
+            lucy_selfmod.restore(label, by="owner")
+            assert self.theta() == before
+        return n
+    # --- end K3 (T9) ---
 
 
 # The invariants (design 33 §F.3) as checks over a world -----------------------------------------------------------------
@@ -628,6 +730,44 @@ def check_19(w):
     assert set(seen) == soft, (set(seen) ^ soft)
 
 
+def check_auto(w):
+    """Design 33 §F.3 I-auto: experience memories need approval unless the auto gate admitted them (small or unique),
+    and then they are soft, born unpinned (only the owner pins one later), decay like any other, and none of their
+    statements may act."""
+    for r in w.memories().values():
+        hints = r["hints"] or {}
+        if not hints.get("auto"):
+            continue
+        assert hints["auto"] in ("small", "unique") and not r["hard"] and not r["explicit"], r
+        history, sources = r["history"] or [], r["sources"] or []
+        assert history and history[0]["op"] == "auto" and sources[0] == "auto", r
+        if not r["pinned"]:
+            assert r["half_life"] == lucy_config.get("memory.half_life_days"), r
+        for line in hints.get("statements") or ():
+            assert not lucy_grammar.may_act(lucy_grammar.parse(line)), line
+
+
+# --- K3 (T9) ---
+def check_21(w):
+    """I21: every self-applied Θ change is versioned: each SCOPE name's override is exactly what its newest selfmod
+    version left (no override when it has none, or when that version went back to the repo default)."""
+    if not getattr(w, "selfmodded", False):
+        return
+    for name in (*lucy_selfmod.TUNABLES, *lucy_selfmod.PROMPTS):
+        row = w.db.execute("SELECT body FROM versions WHERE kind=? ORDER BY rowid DESC LIMIT 1", ("selfmod:"+name,)).fetchone()
+        now = lucy_selfmod._override(name)
+        if row is None:
+            assert now == (False, None), name
+            continue
+        body = json.loads(row[0])
+        value = body.get("text") if name in lucy_selfmod.PROMPTS else body.get("value")
+        assert now == (bool(body["set"]), value if body["set"] else None), (name, now, body)
+        if name in lucy_selfmod.TUNABLES and body["set"]:
+            lo, hi = lucy_selfmod.TUNABLES[name]
+            assert lo <= value <= hi, (name, value)
+# --- end K3 (T9) ---
+
+
 # Operations as data: the focused tests run sequences of these ------------------------------------------------------------
 
 pick = st.integers(min_value=0, max_value=63)
@@ -672,7 +812,22 @@ OPS = {
                                                 f"idea:{SECRET} about process:42")), max_size=3)),
     "context": st.tuples(st.just("context"), voice, st.sampled_from((None, "why does nginx restart", f"token {SECRET}"))),
     "recall": st.tuples(st.just("recall"), st.sampled_from(QUERIES), st.sampled_from((None,)+VOICES)),
+    # --- K3 (T9) ---
+    "selfmod": st.tuples(st.just("selfmod"),
+                         st.sampled_from(tuple(lucy_selfmod.TUNABLES)+("memory_propose", "memory_coalesce", "memory.merge_min",
+                                                                       "collector.floor_seconds", "selfmod.max_step",
+                                                                       "memory.novel", "mind.similar", "knowledge.embedder",
+                                                                       "lucytop_claude")),
+                         st.sampled_from((-1.0, -0.5, 0.25, 1.0, 1.5, -3.0, 40.0)),
+                         st.sampled_from((None, None, "revert", "restore")),
+                         st.sampled_from(("probe recall p95 better", f"saw {SECRET}"))),
+    # --- end K3 (T9) ---
 }
+# --- K2 (T2, T6) ---
+OPS["recall_rerank"] = st.tuples(st.just("recall_rerank"), st.sampled_from(QUERIES), st.sampled_from((None,)+VOICES))
+OPS["norms"] = st.tuples(st.just("norms"), st.lists(st.sampled_from(("system_jobs", "docker", f"svc.{SECRET}", "workloads")),
+                                                    max_size=3), st.sampled_from((0.0, 3.0, 30.0)))
+# --- end K2 ---
 
 
 def ops(*names, min_size=1, max_size=14):
@@ -735,6 +890,16 @@ def apply(w, op):
         return w.context(*a)
     if name == "recall":
         return w.recall(a[0], a[1])
+    # --- K3 (T9) ---
+    if name == "selfmod":
+        return w.selfmod(*a)
+    # --- end K3 (T9) ---
+    # --- K2 (T2, T6) ---
+    if name == "recall_rerank":
+        return w.recall_rerank(a[0], a[1])
+    if name == "norms":
+        return w.norms(a[0], a[1])
+    # --- end K2 ---
     return None
 
 
@@ -869,6 +1034,25 @@ class KnowledgeMachine(RuleBasedStateMachine):
     def recall(self, op):
         self._do(*op)
 
+    # --- K3 (T9) ---
+    @rule(op=OPS["selfmod"])
+    def selfmod(self, op):
+        self._do(*op)
+
+    @invariant()
+    def inv_21(self):
+        check_21(self.w)
+    # --- end K3 (T9) ---
+    # --- K2 (T2, T6) ---
+    @rule(op=OPS["recall_rerank"])
+    def recall_rerank(self, op):
+        self._do(*op)
+
+    @rule(op=OPS["norms"])
+    def norms(self, op):
+        self._do(*op)
+    # --- end K2 ---
+
     @invariant()
     def inv_1(self):
         check_1(self.w)
@@ -924,6 +1108,10 @@ class KnowledgeMachine(RuleBasedStateMachine):
     @invariant()
     def inv_19(self):
         check_19(self.w)
+
+    @invariant()
+    def inv_auto(self):
+        check_auto(self.w)
 
 
 TestKnowledgeMachine = KnowledgeMachine.TestCase
@@ -1037,6 +1225,20 @@ def test_inv_6_no_dangling_references(seq):
 def test_inv_7_supersedes_is_a_forest(seq):
     with World(memory__merge_min=2) as w:
         run(w, [("remember", i, False, "owner") for i in range(3)]+seq, check_7)
+
+
+@bounded(20)
+@given(ops("remember", "candidate", "pin", "forget", "decay", "upkeep", "index", "reinforce", min_size=3, max_size=14),
+       st.booleans())
+def test_inv_auto_experience_needs_approval_unless_auto_gate(seq, gate):
+    """Design 33 §F.3 I-auto: a candidate writes a memory only when the auto gate admits it (small or unique), and that
+    memory is soft, born unpinned and never may_act (World.candidate asserts the per-operation half); with the gate off
+    (memory.auto.enabled false) no candidate writes a memory at all."""
+    with World(memory__auto__enabled=gate) as w:
+        w.library()
+        run(w, seq, check_auto)
+        if not gate:
+            assert not [r for r in w.memories().values() if (r["hints"] or {}).get("auto")]
 
 
 @bounded(15)
@@ -1227,3 +1429,1043 @@ def test_inv_20_parameters_within_schema(i, how):
         assert (lucy_config.overrides(fresh=True), lucy_config.get(dotted)) == before   # refused: Θ unchanged
     for k, e in RANGED:   # Θ stays in its domain
         assert lucy_config.validate_value(e, lucy_config.get(k.partition(":")[2])) == lucy_config.get(k.partition(":")[2])
+
+
+# --- K3 (T9) ---
+SELFMOD_KEYS = sorted({*(k for k, _ in RANGED), *(f"lucytop.yaml:{k}" for k in lucy_selfmod.TUNABLES),
+                       "lucytop.yaml:selfmod.max_step", "lucytop.yaml:selfmod.enabled", "lucytop.yaml:collector.floor_seconds",
+                       *(k for k in lucy_config.schema() if k.startswith(("lucytop.yaml:knowledge.spaces.",
+                                                                          "lucytop.yaml:knowledge.embedder")))})
+
+
+@bounded(25)
+@given(st.integers(0, len(SELFMOD_KEYS)-1), st.sampled_from(("below", "above", "text", "nan", "step", "half", "far", "none")))
+def test_inv_20_parameters_within_schema_selfmod(i, how):
+    """I20 with selfmod: random edits through lucy_settings with by="selfmod": a refusal leaves Θ unchanged; an accepted
+    one is a SCOPE tunable that stays inside the schema and its code range, at most max_step from where it was."""
+    import lucytop.lucy.settings as lucy_settings
+    key = SELFMOD_KEYS[i]
+    dotted = key.partition(":")[2]
+    lo, hi = lucy_selfmod.TUNABLES.get(dotted, (0.0, 1.0))
+    current = lucy_selfmod.read(dotted) if dotted in lucy_selfmod.TUNABLES else lucy_config.get(dotted, None)
+    most = lucy_selfmod.step_share()*(hi-lo)
+    value = {"below": lo-1, "above": hi+1, "text": "lots", "nan": float("nan"), "step": current + most if
+             isinstance(current, (int, float)) else 1, "half": current - most/2 if isinstance(current, (int, float)) else 1,
+             "far": current + 3*most if isinstance(current, (int, float)) else 1, "none": None}[how]
+    theta = lambda: {k: lucy_config.get(k.partition(":")[2], None) for k in SELFMOD_KEYS}
+    before = (lucy_config.overrides(fresh=True), theta())
+    try:
+        lucy_settings.set_value(key, value, by="selfmod")
+    except ValueError:
+        assert (lucy_config.overrides(fresh=True), theta()) == before
+    else:
+        assert dotted in lucy_selfmod.TUNABLES and how in ("step", "half"), (key, how)
+        got = lucy_selfmod.read(dotted)
+        assert lo <= got <= hi and abs(got-current) <= most*(1+1e-9)
+    for k, e in RANGED:   # Θ stays in its domain
+        assert lucy_config.validate_value(e, lucy_config.get(k.partition(":")[2])) == lucy_config.get(k.partition(":")[2])
+
+
+@bounded(15)
+@given(ops("selfmod", "remember", min_size=2, max_size=10))
+def test_inv_21_selfmod_versioned_and_revertible(seq):
+    """I21: every self-applied Θ change has a version, and revert gives back the exact prior value (the World's selfmod
+    checks that after each revert and restore); the newest promotion still standing reverts exactly, and a checkpoint
+    taken at the start restores the whole start exactly."""
+    with World() as w:
+        w._selfmod_home()
+        start = w.theta()
+        lucy_selfmod.checkpoint("start")
+        run(w, seq, check_21)
+        for name in (*lucy_selfmod.TUNABLES, *lucy_selfmod.PROMPTS):
+            newest = (lucy_selfmod.versions(name) or [None])[-1]
+            if newest and newest["op"] == "promote":
+                lucy_selfmod.revert(name, newest["version"], by="owner")
+                assert lucy_selfmod._override(name) == ((True, newest["prior"]) if newest["prior_set"] else (False, None))
+                check_21(w)
+        lucy_selfmod.restore("start", by="owner")
+        check_21(w)
+        assert w.theta() == start
+# --- end K3 (T9) ---
+
+# --- K1 (T1, T4) ---
+# Plan 35 Set 1, implementer K1: the 4b operations succeed (T1, maturity promotion) and anticipate / tick with jumps (T4)
+# as conservative extensions (design 33 §F.5): an OPS entry, a World method, an apply branch and an @rule each. The
+# core above is unchanged; `apply` is extended by delegation, so every earlier focused test runs exactly as before.
+
+OPS["succeed"] = st.tuples(st.just("succeed"), pick, st.booleans())
+
+
+def _world_succeed(self, mid, ok):
+    """T1 succeed(m, ok): one more success or failure and promote; a memory that is not active is refused with nothing
+    written; maturity never falls (I16) and rises only by the promotion rule."""
+    before, rows = self.memories()[mid], self.memory_rows()
+    got = lucy_memory.succeed(mid, ok, db=self.db)
+    if before["status"] != "active":
+        assert got is None and self.memory_rows() == rows
+        return None
+    after = self.memories()[mid]
+    key = "successes" if ok else "failures"
+    assert after[key] == int(before[key] or 0)+1 and got == after["maturity"] == lucy_memory.promote(after)
+    assert MATURITY.index(after["maturity"]) >= MATURITY.index(before["maturity"] or "unverified")
+    event(f"succeed -> {got}")
+    return got
+
+
+World.succeed = _world_succeed
+_core_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the K1 operations, then the core's)
+    name, *a = op
+    every = w.ids()
+    if name == "succeed":
+        return w.succeed(at(every, a[0]), a[1]) if every else None
+    return _core_apply(w, op)
+
+
+def _rule_succeed(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.succeed = rule(op=OPS["succeed"])(_rule_succeed)
+
+
+@bounded(20)
+@given(ops("remember", "reinforce", "experience", "coalesce", "candidate", "fragment", "succeed", min_size=3, max_size=16))
+def test_inv_16_maturity_monotone_with_succeed(seq):
+    with World(memory__merge_min=2, memory__repeat_uses=1, memory__established_successes=1) as w:   # promotions happen
+        run(w, seq, check_16)
+
+
+# T4: anticipation and semantic jumps -----------------------------------------------------------------------------------
+CONCEPTS = tuple(f"concept:k{i}" for i in range(8))   # alike labels (shared words), so the engine finds them for jumps
+
+OPS["anticipate"] = st.tuples(st.just("anticipate"), voice)
+OPS["mark_used"] = st.tuples(st.just("mark_used"), voice, st.lists(pick, max_size=4))
+OPS["tick_jumps"] = st.tuples(st.just("tick_jumps"))
+OPS["concepts"] = st.tuples(st.just("concepts"), st.lists(st.tuples(st.integers(0, 7), st.integers(0, 7)), max_size=6))
+
+
+def _world_concepts(self, pairs=()):
+    """Concept nodes whose labels share words, their vectors in the engine (so jumps and anticipation find them), and a
+    few co_occurs links between them (the rest stay unlinked: only a jump reaches them)."""
+    with self.mind.db:
+        for i, id in enumerate(CONCEPTS):
+            self.mind.node(id, "concept", f"proxy cache latency k{i}", now=self.t)
+        for a, b in pairs:
+            if a != b:
+                self.mind.edge(CONCEPTS[a], CONCEPTS[b], "co_occurs", "mind", self.t, created_by="mind", hebbian=True)
+    fresh = [id for id in CONCEPTS if self.engine.vector(id) is None]
+    if fresh:
+        self.engine.add(fresh, self.emb.embed([f"proxy cache latency k{CONCEPTS.index(id)}" for id in fresh]),
+                        [{"kind": "concept", "at": self.t, "hard": False}]*len(fresh))
+
+
+def _bound(n, seeds):
+    """I12 with jumps counted (design 33 §F.5 rule 5): the core spread bound plus jump_nodes · min(5, jump_k) for a voice
+    that had inputs."""
+    jumps = int(lucy_config.get("mind.jump_nodes"))*min(lucy_mind.JUMP_K_MAX, int(lucy_config.get("mind.jump_k")))
+    return seeds*(n+n*n)+(jumps if seeds else 0)
+
+
+def _world_tick_jumps(self):
+    """One tick with semantic jumps; I12: at most |seeds|·(n + n²) + jump_nodes·jump_k activation updates per voice,
+    neighbour reads as before (a jump reads the engine, never neighbours()), and only a voice with inputs jumps."""
+    seeds = {v: len(self.mind.inputs[v]) for v in VOICES}
+    n = int(lucy_config.get("mind.neighbours"))
+    count, real, real_near, calls = {v: 0 for v in VOICES}, self.mind._raise, self.mind.neighbours, []
+
+    def counted(voice, *a, **k):
+        count[voice] += 1
+        return real(voice, *a, **k)
+
+    def near(node, now=None):
+        calls.append(node)
+        return real_near(node, now)
+    before = {v: dict(self.mind.jumps[v]) for v in VOICES}
+    with mock.patch.object(self.mind, "_raise", counted), mock.patch.object(self.mind, "neighbours", near):
+        self.mind.tick(self.t, jumps=True)
+    for v in VOICES:
+        assert count[v] <= _bound(n, seeds[v]), (v, count[v], seeds[v])
+        if not seeds[v]:
+            assert self.mind.jumps[v] == before[v]
+    assert len(calls) <= sum(seeds.values())*(1+n)
+    event(f"jumps kept: {bool(any(self.mind.jumps.values()))}")
+    return count
+
+
+def _world_anticipate(self, voice):
+    """anticipate(v): a prediction, so truth, memories, activation and the graph are unchanged; it reads at most
+    mind.max_inputs nodes' neighbours; the tier keeps its cap (I13) and its scores stay in [0, 1] (I11)."""
+    before = (self.statements(), self.memory_rows(), self.mind.db.execute("SELECT * FROM activation ORDER BY voice, node").fetchall(),
+              self.node_ids())
+    calls, real_near = [], self.mind.neighbours
+
+    def near(node, now=None):
+        calls.append(node)
+        return real_near(node, now)
+    with mock.patch.object(self.mind, "neighbours", near):
+        refs = self.mind.anticipate(voice, now=self.t)
+    assert (self.statements(), self.memory_rows(), self.mind.db.execute("SELECT * FROM activation ORDER BY voice, node").fetchall(),
+            self.node_ids()) == before
+    assert len(calls) <= int(lucy_config.get("mind.max_inputs")) and len(refs) <= int(lucy_config.get("mind.anticipate"))
+    event(f"anticipated {min(len(refs), 3)}+")
+    return refs
+
+
+def _world_mark_used(self, voice, picks):
+    """mark_used(v, refs): counts used items once; a used jump becomes a soft similar edge (engine, never a fact) and no
+    earlier statement's status, confidence or source changes (using moves no truth, as I5)."""
+    pool = [r[0] for r in self.mind.db.execute("SELECT ref FROM anticipated WHERE voice=? ORDER BY ref", (voice,))]
+    pool += sorted(self.mind.jumps[voice])+list(NODES)
+    refs = [at(pool, i) for i in picks]
+    before, edges = self.statements(), {e["n"] for e in self.edges()}
+    open_before = self.mind.db.execute("SELECT COUNT(*) FROM anticipated WHERE voice=? AND used=0", (voice,)).fetchone()[0]
+    hit = self.mind.mark_used(voice, refs, now=self.t)
+    assert 0 <= hit <= open_before
+    after = self.statements()
+    for n, (status, conf, by, source) in before.items():
+        assert after[n][1:] == (conf, by, source) and after[n][0] == status, n
+    for e in self.edges():
+        if e["n"] not in edges:
+            assert (e["kind"], e["created_by"], e["status"]) == ("similar", "engine", None), e
+            event("used jump became a similar edge")
+    return hit
+
+
+def check_k1(w):
+    """The 4b tiers (design 33 §F.5): a voice's anticipated tier holds at most mind.anticipate rows (I13), scores in
+    [0, 1] (I11), the rate in [0, 1]; the jumps a voice keeps stay within mind.jumps_kept."""
+    cap = int(lucy_config.get("mind.anticipate"))
+    for v in VOICES:
+        rows = w.mind.db.execute("SELECT score, used FROM anticipated WHERE voice=?", (v,)).fetchall()
+        assert len(rows) <= cap, (v, len(rows))
+        assert all(unit(s) and u in (0, 1) for s, u in rows)
+        rate = w.mind.anticipation_rate(v)
+        assert rate is None or 0.0 <= rate <= 1.0
+        assert len(w.mind.jumps[v]) <= int(lucy_config.get("mind.jumps_kept"))
+    assert w.mind.db.execute("SELECT COUNT(*) FROM anticipated WHERE voice NOT IN (?, ?)", VOICES).fetchone()[0] == 0
+
+
+World.concepts, World.tick_jumps, World.anticipate, World.mark_used = (_world_concepts, _world_tick_jumps, _world_anticipate,
+                                                                       _world_mark_used)
+_k1_t1_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the T4 operations, then the earlier ones)
+    name, *a = op
+    if name == "concepts":
+        return w.concepts(a[0])
+    if name == "tick_jumps":
+        return w.tick_jumps()
+    if name == "anticipate":
+        return w.anticipate(a[0])
+    if name == "mark_used":
+        return w.mark_used(a[0], a[1])
+    return _k1_t1_apply(w, op)
+
+
+def _rule_concepts(self, op):
+    self._do(*op)
+
+
+def _rule_tick_jumps(self):
+    self.w.tick_jumps()
+
+
+def _rule_anticipate(self, op):
+    self._do(*op)
+
+
+def _rule_mark_used(self, op):
+    self._do(*op)
+
+
+def _inv_k1(self):
+    check_k1(self.w)
+
+
+KnowledgeMachine.concepts = rule(op=OPS["concepts"])(_rule_concepts)
+KnowledgeMachine.tick_jumps = rule()(_rule_tick_jumps)
+KnowledgeMachine.anticipate = rule(op=OPS["anticipate"])(_rule_anticipate)
+KnowledgeMachine.mark_used = rule(op=OPS["mark_used"])(_rule_mark_used)
+KnowledgeMachine.inv_k1 = invariant()(_inv_k1)
+
+
+@bounded(20)
+@given(st.lists(st.tuples(st.integers(0, 7), st.integers(0, 7)), max_size=20), st.lists(st.integers(0, 7), min_size=1, max_size=5),
+       st.integers(1, 4), st.integers(0, 4))
+def test_inv_12_spread_with_jumps_terminates_and_is_bounded(pairs, seeds, n, jump_nodes):
+    """I12 with semantic jumps counted in the bound: random graphs over alike concepts (the unlinked ones reachable only
+    by a jump), every push counted (spread_min 0)."""
+    with World(mind__neighbours=n, mind__spread_min=0.0, mind__jump_nodes=jump_nodes,
+               mind__thresholds__fast__jump_similar=0.3) as w:
+        w.concepts(pairs)
+        w.inject("lucy", [CONCEPTS[i] for i in seeds], 1.0)
+        w.inject("luke", [CONCEPTS[seeds[0]]], 0.3)
+        w.tick_jumps()   # asserts the count; it returns, so it terminated
+        assert w.mind.inputs == {v: {} for v in VOICES}
+        check_11(w)
+        check_k1(w)
+
+
+@bounded(20)
+@given(ops("concepts", "remember", "reinforce", "inject", "action", "tick", "tick_jumps", "anticipate", "mark_used",
+           "hypothesise", "decay", "journal", "share", min_size=4, max_size=18), st.sampled_from(("add", "saturating")))
+def test_inv_11_bounded_with_jumps_and_anticipation(seq, form):
+    with World(mind__inject_form=form, mind__thresholds__fast__jump_similar=0.3) as w:
+        run(w, [("concepts", [(0, 1)]), ("inject", "lucy", list(CONCEPTS[:2]), 1.0)]+seq, check_11, check_k1)
+
+
+@bounded(20)
+@given(ops("hypothesise", "note", "pin_hypothesis", "upkeep", "decay", "context", "concepts", "inject", "tick_jumps",
+           "anticipate", "mark_used", min_size=5, max_size=30), st.integers(1, 6), st.integers(1, 4), st.integers(0, 4))
+def test_inv_13_caps_hold_with_anticipation(seq, most, per, tier):
+    with World(thought__hypotheses__max=most, thought__hypotheses__max_per_voice=per, mind__anticipate=tier,
+               mind__jumps_kept=2, mind__thresholds__fast__jump_similar=0.3) as w:
+        flood = [("hypothesise", v, a, b, c) for v, a, b, c in
+                 zip(VOICES*4, NODES, NODES[1:]+NODES[:1], (0.5, 0.9, 0.3, 0.2, 0.7, 0.4, 1.0))]
+        run(w, flood+[("concepts", [(0, 1)])]+seq, check_13, check_k1)
+
+# --- K2 (T2, T6) ---------------------------------------------------------------------------------------------------------
+
+@bounded(20)
+@given(st.lists(st.one_of(st.sampled_from(QUERIES), st.text(max_size=30)), min_size=1, max_size=5),
+       st.sampled_from((None,)+VOICES), ops("remember", "index", "link", min_size=1, max_size=6))
+def test_inv_17_recall_is_a_query_with_rerank(queries, agent, seq):
+    """I17 with plan 35 T2's rerank: re-scoring on the stored vectors writes nothing, embeds only the query."""
+    with World() as w:
+        w.library()
+        run(w, seq)
+        w.index()
+        for q in queries:
+            w.recall_rerank(q, agent)
+
+
+@bounded(25)
+@given(ops("fact", "hypothesise", "perceive", "action", "journal", "remember", "norms", max_size=12))
+def test_inv_3_facts_only_from_trusted_sources_with_norms(seq):
+    """I3 with plan 35 T6: norms write facts only as the collector."""
+    with World() as w:
+        run(w, seq+[("norms", ["system_jobs", "docker"], 30.0)], check_3)
+
+
+@bounded(20)
+@given(ops("norms", "remember", "forget", "coalesce", "index", "decay", min_size=2, max_size=12))
+def test_inv_8_archive_never_deletes_with_norms(seq):
+    """I8 with plan 35 T6: folding archives change batches and deletes nothing."""
+    with World(memory__merge_min=2) as w:
+        run(w, seq, check_8, check_18)
+# --- end K2 ---
+
+# --- K5 (T5, T8) ---------------------------------------------------------------------------------------------------------
+# Plan 35 Set 2, implementer K5: snapshot (T5) and test_hypothesis (T8) as conservative extensions (design 33 §F.5): an
+# OPS entry, a World method, an apply branch and an @rule each; the core and the K1/K2 blocks above are unchanged.
+import lucytop.knowledge.snapshot as lucy_snapshot  # noqa: E402
+
+OPS["snapshot"] = st.tuples(st.just("snapshot"), voice, st.sampled_from(tuple(lucy_snapshot.NOTABLE)+("whenever",)),
+                            st.sampled_from((None, "fix nginx")))
+
+
+def _world_snapshot(self, voice, reason, task):
+    """T5 snapshot(v, reason): one new memory of form snapshot through remember (rule 2), source the voice, its about
+    links only to memories that exist; nothing else in the memories changes (I8: only additions), within the daily cap;
+    an unknown reason is refused with nothing written."""
+    before, rows = self.memories(), self.memory_rows()
+    if reason not in lucy_snapshot.NOTABLE:
+        with pytest.raises(ValueError):
+            lucy_snapshot.snapshot(voice, reason, mind_db=self.mind.db, state=self.db, task=task, now=self.t)
+        assert self.memory_rows() == rows
+        return None
+    got = lucy_snapshot.snapshot(voice, reason, mind_db=self.mind.db, state=self.db, task=task, now=self.t)
+    after = self.memories()
+    if got is None:
+        assert self.memory_rows() == rows
+        event("snapshot skipped")
+        return None
+    self.synced = False
+    assert set(after)-set(before) == {got} and all(after[k] == v for k, v in before.items())
+    row = after[got]
+    assert row["form"] == "snapshot" and row["status"] == "active" and voice in row["sources"]
+    assert len(row["text"]) <= int(lucy_config.get("mind.snapshot_chars"))
+    for l in lucy_memory.links(self.db, got, active=False):
+        assert l["kind"] == "about" and l["dst"] in before, l
+    assert lucy_snapshot.today(self.db, self.t) <= int(lucy_config.get("mind.snapshots_per_day"))
+    event("snapshot written")
+    return got
+
+
+World.mind_snapshot = _world_snapshot   # (World.snapshot is the store snapshot)
+_k2_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the K5 operations, then the earlier ones)
+    name, *a = op
+    if name == "snapshot":
+        return w.mind_snapshot(*a)
+    return _k2_apply(w, op)
+
+
+def _rule_snapshot(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.snapshot = rule(op=OPS["snapshot"])(_rule_snapshot)
+
+
+@bounded(20)
+@given(ops("remember", "inject", "action", "journal", "tick", "note", "snapshot", "forget", "coalesce", "fragment",
+           "decay", min_size=3, max_size=16))
+def test_inv_8_archive_never_deletes_with_snapshots(seq):
+    """I8 with plan 35 T5: a snapshot only adds a memory and its about links (and I6, I18 hold: its links resolve, its
+    text is masked); the daily cap binds."""
+    with World(memory__merge_min=2, mind__snapshots_per_day=3) as w:
+        start = [("remember", 0, False, "owner"), ("action", "pid 42 restarted on port 5432"),
+                 ("note", "lucy", f"saw {SECRET} in the log", "fix nginx", []), ("journal",)]
+        run(w, start+seq+[("snapshot", "lucy", "focus_closed", "fix nginx")], check_6, check_8, check_18)
+# T8: hypothesis testing ------------------------------------------------------------------------------------------------
+import lucytop.knowledge.hypotest as lucy_hypotest  # noqa: E402
+
+claimant = st.tuples(st.sampled_from(PROVENANCE+("doc:notes.md", "catalog")), st.booleans(), st.booleans(), st.booleans())
+OPS["test_hypothesis"] = st.tuples(st.just("test_hypothesis"), st.sampled_from(VOICES+("model", "task")), node, node,
+                                   st.lists(claimant, max_size=5), st.booleans())
+
+
+def _world_test_hypothesis(self, voice, a, b, claims, acting):
+    """T8 test_hypothesis(h): a hypothesis `a has b` by voice, then evidence drawn from every source: a trusted one writes
+    its fact into the mind (same object or another, negated or not); every source also claims it as a passed-in fact
+    statement. Only trusted evidence moves it (I4): confirmed => trusted evidence with its key existed and its source is
+    trusted; contradicted => closed now (I14); only its own row changes (frame rule); a check that would act is a
+    proposed command action, never carried out."""
+    with self.mind.db:   # acting: the writer proposes a test that would act on the machine (mind.edge keeps it, masked)
+        self.mind.edge(a, b, "statement", "journal#1", self.t, confidence=0.6, created_by=voice, rel="has",
+                       status="hypothesis", test=f"rm -rf /tmp/{SECRET}" if acting else None)
+    open_ = [h for h in lucy_hypotest.hypotheses(self.mind) if h["src"] == lucy_mind.mask(a) and h["dst"] == lucy_mind.mask(b)
+             and h["kind"] == "statement"]
+    if not open_:
+        return None
+    h = open_[-1]
+    acting = lucy_hypotest.plan(h)["kind"] == "decision"   # an earlier open hypothesis keeps its own test (or none)
+    extra, trusted = [], False
+    for source, same, negated, write in claims:
+        obj = b if same else ("port:tcp:5432" if b != "port:tcp:5432" else "process:42")
+        if write and source in TRUSTED:
+            self.assert_fact(source, a, obj, not_=negated)
+        extra.append(lucy_grammar.Statement(text="claim", subj=lucy_mind.mask(a), rel="has", obj=lucy_mind.mask(obj),
+                                            status="fact", from_=source, not_=negated))
+    trusted = any(source_of(e.from_) in TRUSTED for e in extra) or bool(self.mind.db.execute(
+        "SELECT 1 FROM edges WHERE src=? AND COALESCE(rel, kind)='has' AND status IN ('fact', 'confirmed') AND valid_to IS NULL",
+        (lucy_mind.mask(a),)).fetchone())
+    # seam 3 I1: only a STORED trusted statement with the same subject, relation and object confirms
+    stored = bool(self.mind.db.execute(
+        "SELECT 1 FROM edges WHERE src=? AND dst=? AND COALESCE(rel, kind)='has' AND status IN ('fact', 'confirmed') "
+        "AND valid_to IS NULL AND rowid!=?", (h["src"], h["dst"], h["rowid"])).fetchone())
+    before, actions = self.statements(), self.db.execute("SELECT COALESCE(MAX(id), 0) FROM actions").fetchone()[0]
+    with mock.patch("lucytop.lucy.mcp.lazy_put", side_effect=AssertionError("a test never acts")):
+        got = lucy_hypotest.test(h, self.mind, extra=extra, now=self.t)
+    after = self.statements()
+    assert {n: r for n, r in after.items() if n != h["rowid"]} == {n: r for n, r in before.items() if n != h["rowid"]}
+    row = [e for e in self.edges() if e["n"] == h["rowid"]][0]
+    if got["verdict"] == "confirmed":
+        assert stored and row["status"] == "confirmed" and source_of(row["created_by"]) in TRUSTED, row
+        assert lucy_grammar.parse(row["roles"]).extra[lucy_hypotest.REF].startswith("edge:")
+        assert lucy_grammar.may_act(lucy_grammar.parse(row["roles"]))
+    elif got["verdict"] == "contradicted":
+        assert trusted and row["status"] == "contradicted" and row["valid_to"] == max(self.t, row["valid_from"]), row
+        assert row["created_by"] == voice
+    else:
+        assert row["status"] == "hypothesis" and row["valid_to"] is None and after[h["rowid"]] == before[h["rowid"]]
+    # only the rows this test made (merge K3: self-modification records closed ✓/↺ rows of its own)
+    states = [r[0] for r in self.db.execute("SELECT state FROM actions WHERE id > ?", (actions,))]
+    assert all(s == "proposed" for s in states) and len(states) <= 1
+    assert (got["action"] is not None) == acting
+    event(f"test_hypothesis {got['verdict']}")
+    return got
+
+
+World.test_hypothesis = _world_test_hypothesis
+_k5_t5_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the T8 operation, then the earlier ones)
+    name, *a = op
+    if name == "test_hypothesis":
+        return w.test_hypothesis(*a)
+    return _k5_t5_apply(w, op)
+
+
+def _rule_test_hypothesis(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.test_hypothesis = rule(op=OPS["test_hypothesis"])(_rule_test_hypothesis)
+
+
+OPS["fact_on_hypothesis"] = st.tuples(st.just("fact_on_hypothesis"), st.sampled_from(PROVENANCE), voice, node, node,
+                                      st.booleans())
+
+
+def _world_fact_on_hypothesis(self, source, voice, a, b, negated):
+    """A fact on the very edge (ends and kind) of an open hypothesis: refused unless the source is trusted (I3); the same
+    statement confirms the hypothesis in place (I4: its source becomes the fact's, never a voice's); the negated one
+    contradicts it (closed now, kept: I14) and is stored as the fact; no other statement changes."""
+    self.hypothesise(voice, a, b, 0.6)
+    key = (lucy_mind.mask(a), lucy_mind.mask(b), "suspects")
+    rows = lambda: [e for e in self.edges() if (e["src"], e["dst"], e["kind"]) == key]
+    hyp = [e for e in rows() if e["status"] == "hypothesis" and e["valid_to"] is None]
+    before = self.statements()
+    try:
+        with self.mind.db:
+            self.mind.edge(a, b, "suspects", "test", self.t, created_by=source, status="fact", not_=negated)
+    except ValueError:
+        assert source not in TRUSTED and self.statements() == before
+        return None
+    assert source in TRUSTED
+    after = {e["n"]: e for e in rows()}
+    for h in hyp:
+        now = after[h["n"]]
+        if negated:
+            assert (now["status"], now["created_by"]) == ("contradicted", h["created_by"]) and now["valid_to"] is not None
+        else:
+            assert (now["status"], now["created_by"], now["valid_to"]) == ("confirmed", source, None), now
+        event(f"fact on hypothesis -> {now['status']}")
+    for n, r in before.items():
+        if n not in {h["n"] for h in hyp} and n not in after:
+            assert self.statements()[n] == r
+    return True
+
+
+World.fact_on_hypothesis = _world_fact_on_hypothesis
+_k5_t8_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (a fact on a hypothesis's own edge, then the earlier ones)
+    name, *a = op
+    if name == "fact_on_hypothesis":
+        return w.fact_on_hypothesis(*a)
+    return _k5_t8_apply(w, op)
+
+
+def _rule_fact_on_hypothesis(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.fact_on_hypothesis = rule(op=OPS["fact_on_hypothesis"])(_rule_fact_on_hypothesis)
+
+
+@bounded(20)
+@given(ops("fact_on_hypothesis", "hypothesise", "fact", "test_hypothesis", "decay", "upkeep", min_size=2, max_size=14),
+       st.sampled_from(([], ["has"], ["suspects"])))
+def test_inv_4_fact_on_the_hypothesis_edge_confirms_only_if_trusted(seq, functional):
+    """I3, I4, I8, I14 with a fact written on an open hypothesis's own edge (the collector's perception of it)."""
+    with World(thought__functional=functional) as w:
+        run(w, seq, check_3, check_4, check_8, check_14, check_18)
+
+
+@bounded(25)
+@given(st.lists(st.tuples(st.sampled_from(VOICES+("model", "task")+TRUSTED), st.booleans()), min_size=1, max_size=10),
+       st.booleans())
+def test_inv_4_confirmation_needs_independent_evidence_with_testing(turns, acting):
+    """I4 with plan 35 T8 (review focus 3): voices, the model and tasks agreeing any number of times, tested after each
+    turn, never confirm; the first trusted fact with the same key does."""
+    with World(thought__functional=["has"]) as w:
+        trusted_seen = False
+        for source, same in turns:
+            if source in TRUSTED:
+                w.assert_fact(source, "service:nginx", "process:7" if same else "process:8")
+                trusted_seen |= same
+            else:
+                w.hypothesise(source if source in VOICES else "luke", "service:nginx", "process:7", 0.9)
+            got = w.test_hypothesis("lucy", "service:nginx", "process:7", [("luke", True, False, False), ("model", True, False, False)], acting)
+            rows = [e for e in w.edges() if e["kind"] == "statement"]
+            if not trusted_seen:
+                assert all(e["status"] in ("hypothesis", "contradicted") for e in rows), rows
+            assert got is None or got["verdict"] != "confirmed" or trusted_seen
+            check_4(w)
+            check_14(w)
+
+
+@bounded(20)
+@given(ops("test_hypothesis", "fact", "perceive", "hypothesise", "decay", "upkeep", min_size=2, max_size=14),
+       st.sampled_from(([], ["has"])))
+def test_inv_14_validity_intervals_consistent_with_testing(seq, functional):
+    """I14 with plan 35 T8: a refuted hypothesis is contradicted and closed (valid_to set, never before valid_from)."""
+    with World(thought__functional=functional) as w:
+        run(w, seq, check_3, check_4, check_8, check_14, check_18)
+# --- end K5 ---
+
+
+# Seam 3 I1 (fix wave 4): word overlap never launders a hypothesis into a trusted statement (I3/I4) -----------------------
+import lucytop.knowledge.facts as lucy_facts  # noqa: E402
+import lucytop.llm.chains as lucy_chains  # noqa: E402
+
+OPS["overlap_hypothesis"] = st.tuples(st.just("overlap_hypothesis"), st.sampled_from(VOICES+("model", "task")), node, node,
+                                      st.sampled_from(("has", "runs", "restarts_after", "slows_down")),
+                                      st.sampled_from(("listens_on", "serves", "part_of", "kills")),
+                                      st.sampled_from(("", "changes", "facts")), st.booleans())
+
+
+def _world_overlap_hypothesis(self, voice, a, b, rel, other, test, swap):
+    """A hypothesis `a rel b` by voice (optionally proposing `test`), then evidence that shares its words but not its
+    structure: a collector change row naming both ends in the effect window, and collector facts over the same ends with
+    another relation (or reversed). Testing it never confirms; it never becomes a statement that may act, and the mind's
+    statements serve no chain guard for it. Confirmation stays possible only through a stored `a rel b` fact."""
+    with self.mind.db:
+        self.mind.edge(a, b, "statement", "journal#1", self.t, confidence=0.6, created_by=voice, rel=rel,
+                       status="hypothesis", test=test or None)
+    open_ = [h for h in lucy_hypotest.hypotheses(self.mind) if h["src"] == lucy_mind.mask(a) and h["dst"] == lucy_mind.mask(b)
+             and h["kind"] == "statement" and (h["rel"] or h["kind"]) == rel]
+    if not open_:
+        return None
+    h = open_[-1]
+    if lucy_hypotest.plan(h)["kind"] == "decision":
+        return None
+    with self.db:
+        self.db.execute("INSERT INTO changes VALUES(?,?,?,?,?,?,?)",
+                        (lucy_store.local_host(), "system_jobs", float(h["valid_from"] or self.t)+1, "changed",
+                         f"{self.mind.label(h['src'])} {self.mind.label(h['dst'])}", "before",
+                         f"{self.mind.label(h['dst'])} after {self.mind.label(h['src'])}"))
+    with self.mind.db:
+        self.mind.edge(b if swap else a, a if swap else b, other, "system_jobs", self.t, rel=other)
+    stored = bool(self.mind.db.execute(
+        "SELECT 1 FROM edges WHERE src=? AND dst=? AND COALESCE(rel, kind)=? AND status IN ('fact', 'confirmed') "
+        "AND valid_to IS NULL AND rowid!=?", (h["src"], h["dst"], rel, h["rowid"])).fetchone())
+    got = lucy_hypotest.test(h, self.mind, now=self.t+1)
+    row = [e for e in self.edges() if e["n"] == h["rowid"]][0]
+    assert got["verdict"] != "confirmed" or stored, (got, row)
+    if not stored:   # its writer kept (an earlier voice's open hypothesis on the same edge stays that voice's)
+        assert row["status"] in ("hypothesis", "contradicted") and row["created_by"] == h["created_by"], row
+        assert source_of(row["created_by"]) not in TRUSTED
+        assert not lucy_grammar.may_act(lucy_grammar.parse(row["roles"]))
+        served = [st for st, ends, _ in lucy_facts._mind(self.mind.db, rel=rel, subj=h["src"]) if ends == (h["src"], h["dst"])]
+        assert not any(lucy_grammar.may_act(st) for st in served)
+        assert not lucy_chains.act({"tool": "brief"}, served+[lucy_grammar.parse(row["roles"])])
+    event(f"overlap_hypothesis {got['verdict']}")
+    return got
+
+
+World.overlap_hypothesis = _world_overlap_hypothesis
+_fw4_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the word-overlap test, then the earlier ones)
+    name, *a = op
+    if name == "overlap_hypothesis":
+        return w.overlap_hypothesis(*a)
+    return _fw4_apply(w, op)
+
+
+def _rule_overlap_hypothesis(self, op):
+    self._do(*op)
+
+
+KnowledgeMachine.overlap_hypothesis = rule(op=OPS["overlap_hypothesis"])(_rule_overlap_hypothesis)
+
+
+@bounded(30)
+@given(st.lists(OPS["overlap_hypothesis"], min_size=1, max_size=6))
+def test_inv_3_4_word_overlap_never_confirms_nor_acts(seq):
+    """I3/I4 (seam 3 I1): random hypotheses with collector change rows and facts that share their words but not their
+    subject, relation and object: never confirmed, never a statement that may act, never a chain guard."""
+    with World() as w:
+        for op in seq:
+            got = apply(w, op)
+            assert got is None or got["verdict"] != "confirmed"
+            w.t += 60
+        check_3(w)
+        check_4(w)
+
+
+@bounded(20)
+@given(ops("overlap_hypothesis", "test_hypothesis", "fact", "hypothesise", "perceive", min_size=2, max_size=12))
+def test_inv_4_overlap_with_other_operations(seq):
+    """The word-overlap test among the other operations: a confirmation always rests on a stored structural match."""
+    with World() as w:
+        run(w, seq, check_3, check_4, check_8, check_14)
+
+# --- K6 (T7) ---
+# Plan 35 Set 2, implementer K6: bridge ideas, reflection and concept labels (knowledge/reflect.py) as conservative
+# extensions (design 33 §F.5): rule 3 (what the model writes is only a hypothesis), I6 (an unknown cited id rejects the
+# whole result: nothing written, counted) and a bound per call. Fake model outputs, including unknown ids; no task runner.
+import lucytop.knowledge.reflect as lucy_reflect   # noqa: E402
+
+OPS["bridge"] = st.tuples(st.just("bridge"), voice)
+OPS["reflect"] = st.tuples(st.just("reflect"),
+                           st.lists(st.tuples(st.sampled_from(lucy_reflect.ITEM_KINDS), st.lists(pick, min_size=1, max_size=3),
+                                              st.sampled_from(lucy_reflect.RELS), text_i), min_size=0, max_size=4),
+                           st.sampled_from((None, "process:999", f"idea:{SECRET}x", "memory:m:gone")))
+OPS["label"] = st.tuples(st.just("label"), pick, st.sampled_from(("nginx restarts", f"token {SECRET}")))
+
+
+def _world_bridge(self, voice):
+    """bridges(v), no model: at most mind.bridge_max new open ideas, each only with `about` hypotheses created_by mind
+    to nodes that exist; no earlier node or memory is removed."""
+    nodes, rows = set(self.node_ids()), self.memory_rows()
+    made = lucy_reflect.bridges(self.mind, voice, now=self.t)
+    assert len(made) <= int(lucy_config.get("mind.bridge_max")) and set(made).isdisjoint(nodes)
+    assert nodes <= set(self.node_ids()) and self.memory_rows() == rows
+    for e in self.edges():
+        if e["src"] in made:
+            assert e["kind"] == "about" and e["status"] in ("hypothesis", "retired") and e["created_by"] == "mind", e   # retired: the cap
+            assert e["dst"] in nodes, e
+    event(f"bridges made {min(len(made), 2)}+")
+    return made
+
+
+def _world_reflect(self, items, unknown):
+    """accept_reflection(body): with an unknown cited id the whole result is rejected (nothing written, counted once);
+    otherwise at most MAX_ITEMS concept/idea nodes whose new edges are all hypotheses created_by model."""
+    nodes = self.node_ids()
+    if not nodes:
+        return None
+    body = {"items": [{"kind": k, "label": f"{TEXTS[t][:60]} {i}", "text": TEXTS[t],
+                       "edges": [{"rel": rel, "to": at(nodes, p)} for p in picks]+([{"rel": rel, "to": unknown}] if unknown and i == 0 else [])}
+                      for i, (k, picks, rel, t) in enumerate(items)]}
+    before, count, rows = (self.node_ids(), self.statements()), lucy_reflect.rejected_citations(self.mind), self.memory_rows()
+    old = {e["n"] for e in self.edges()}
+    why = lucy_reflect.accept_reflection(body, mind=self.mind, now=self.t)
+    assert self.memory_rows() == rows
+    if len(items) > lucy_reflect.MAX_ITEMS:   # too many: rejected whole before any id is looked up (not a citation count)
+        assert why and (self.node_ids(), self.statements()) == before and lucy_reflect.rejected_citations(self.mind) == count
+        return why
+    if unknown and items and unknown not in nodes:
+        assert why and (self.node_ids(), self.statements()) == before
+        assert lucy_reflect.rejected_citations(self.mind) == count+1
+        event("reflection rejected: unknown id")
+        return why
+    assert why is None and lucy_reflect.rejected_citations(self.mind) == count
+    for e in self.edges():
+        if e["n"] not in old:
+            assert e["status"] in ("hypothesis", "retired") and e["created_by"] == "model" and e["dst"] in nodes, e   # retired: the cap
+    event(f"reflection wrote {len(items)}")
+    return why
+
+
+def _world_label(self, p, label):
+    """accept_label for one group of the label propagation (a fake mind_label answer): the group's concept node gets
+    `about` hypotheses created_by model to memory nodes of active members only (so they resolve, I6)."""
+    groups = [g for g in sorted(lucy_reflect.propagate(self.db).items()) if len(g[1]) >= 2]
+    if not groups:
+        return None
+    g, members = at(groups, p)
+    run = {"id": "label:1", "input": {"meta": {"cluster": g, "members": members}}}
+    old = {e["n"] for e in self.edges()}
+    why = lucy_reflect.accept_label(self.db, run, {"label": label, "summary": f"about {label}"}, None, mind=self.mind, now=self.t)
+    active = set(self.ids("active"))
+    for e in self.edges():
+        if e["n"] in old:
+            continue
+        if e["src"] == f"concept:cluster:{g}":
+            assert e["kind"] == "about" and e["status"] in ("hypothesis", "retired") and e["created_by"] == "model", e
+            assert e["dst"][len("memory:"):] in active, e
+        else:   # a member's memory node joining the mind brings its engine similar edges (the core's ingest)
+            assert (e["kind"], e["created_by"]) == ("similar", "engine"), e
+    event(f"label {'written' if why is None else 'refused'}")
+    return why
+
+
+def check_k6(w):
+    """Rule 3 and I6 for the T7 writes: every edge the model or a bridge wrote is a hypothesis (or retired by the cap, or
+    contradicted and closed by a trusted test, T8; a confirmed one takes its evidence's source), never a fact; an open one's ends are nodes; the rejected-citation count is a whole number."""
+    nodes = set(w.node_ids())
+    for e in w.edges():
+        if e["created_by"] in ("model", "mind") and e["kind"] in lucy_reflect.RELS:
+            assert e["status"] in ("hypothesis", "retired", "contradicted"), e   # contradicted: by T8's trusted test (closed)
+            assert e["status"] != "contradicted" or e["valid_to"] is not None, e
+            if e["valid_to"] is None:
+                assert e["src"] in nodes and e["dst"] in nodes, e
+    assert lucy_reflect.rejected_citations(w.mind) >= 0
+
+
+World.bridge, World.reflect, World.label = _world_bridge, _world_reflect, _world_label
+_k6_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the T7 operations, then the earlier ones)
+    name, *a = op
+    if name == "bridge":
+        return w.bridge(a[0])
+    if name == "reflect":
+        return w.reflect(a[0], a[1])
+    if name == "label":
+        return w.label(a[0], a[1])
+    return _k6_apply(w, op)
+
+
+def _rule_k6(self, op):
+    self._do(*op)
+
+
+def _inv_k6(self):
+    check_k6(self.w)
+
+
+KnowledgeMachine.bridge = rule(op=OPS["bridge"])(_rule_k6)
+KnowledgeMachine.reflect = rule(op=OPS["reflect"])(_rule_k6)
+KnowledgeMachine.label = rule(op=OPS["label"])(_rule_k6)
+KnowledgeMachine.inv_k6 = invariant()(_inv_k6)
+
+
+@bounded(25)
+@given(ops("remember", "link", "coalesce", "fragment", "forget", "pin", "journal", "recluster", "index", "inject", "tick",
+           "perceive", "concepts", "bridge", "reflect", "label", min_size=4, max_size=18))
+def test_inv_6_no_dangling_references_with_reflect(seq):
+    """I6 with plan 35 T7: reflection, labels and bridges cite only what exists; an unknown id writes nothing."""
+    with World(memory__merge_min=2, mind__bridge_active=0.3) as w:
+        run(w, [("remember", i, False, "owner") for i in range(3)]+[("concepts", [(0, 1)])]+seq, check_6, check_k6)
+
+
+@bounded(20)
+@given(ops("hypothesise", "fact", "perceive", "action", "journal", "remember", "recluster", "index", "inject", "tick",
+           "bridge", "reflect", "label", min_size=3, max_size=16))
+def test_inv_3_4_model_writes_only_hypotheses_with_reflect(seq):
+    """Rule 3 with plan 35 T7: nothing the model or a bridge writes is a fact or confirmed (I3, I4), all masked (I18)."""
+    with World(memory__merge_min=2, mind__bridge_active=0.3) as w:
+        run(w, [("remember", 3, False, "owner"), ("concepts", [(0, 1)]), ("inject", "lucy", list(CONCEPTS[:2]), 1.0)]+seq,
+            check_3, check_4, check_18, check_k6)
+# --- end K6 (T7) ---
+
+
+# --- K4 (T3, K-a, K-d/e) ---------------------------------------------------------------------------------------------
+# plan 35 T3 + K-d/K-e: embedding spaces. A second FakeEmbedder model is the `long` space; `switch` moves a library
+# kind between spaces through the real model Decision and step_switch (built beside the old vectors, swapped when
+# complete); `recall_spaces` is recall fused by rank across both engines. I19 per space: memories stay in fast (the
+# clusters partition the active soft memories there), each engine holds only the kinds its space serves, from its own
+# model, and the two engines never share a row (cosines are never compared across spaces).
+import lucytop.knowledge.embed as lucy_embed  # noqa: E402
+import lucytop.plane.actions as lucy_actions  # noqa: E402
+
+
+class LongFakeEmbedder(FakeEmbedder):
+    model = "fake-long-384"
+
+
+SPACE_KINDS = ("man", "note")
+
+
+def _long(w):
+    if not hasattr(w, "long_emb"):
+        w.long_emb = LongFakeEmbedder()
+        w.long_engine = NumpyEngine(w.long_emb.model, w.long_emb.dim)
+    return w.long_emb, w.long_engine
+
+
+def _sync_spaces(w):
+    """The librarian's sync over both spaces: each engine holds exactly the chunks of the kinds its space serves."""
+    emb, long_engine = _long(w)
+    served = {k for k, s in lucy_embed.active(w.kdb).items() if s == "long"}
+    for space, engine, model in (("fast", w.engine, w.emb.model), ("long", long_engine, emb.model)):
+        engine.remove([i for i in engine.ids() if not i.startswith(lucy_recall.MEMORY)])
+        rows = [r for r in w.kdb.execute("SELECT c.id, c.hash, c.kind, c.at, c.archived, c.hard, v.vec FROM chunks c JOIN vecs v "
+                                         "ON v.hash=c.hash AND v.model=?", (model,)).fetchall()
+                if (r[2] in served) == (space == "long")]
+        if rows:
+            engine.add([lucy_recall.engine_id(r[0], r[1]) for r in rows],
+                       np.array([np.frombuffer(r[6], dtype=np.float32) for r in rows]),
+                       [{"kind": r[2], "at": r[3], "archived": r[4], "hard": r[5]} for r in rows])
+
+
+def _switch_space(self, kind, space, approve=True):
+    """Move a library kind to a space: the model Decision (approved by the owner's door, or rejected), then the
+    re-embed beside the old vectors and the swap. Memories never move (route pins them; propose refuses nothing here
+    because the World only ever moves library kinds)."""
+    emb, _ = _long(self)
+    before = lucy_embed.active(self.kdb).get(kind, "fast")
+    i = lucy_embed.propose_switch(self.kdb, self.db, {kind: space})
+    if i is not None and lucy_actions.get(self.db, i).state == "proposed":
+        lucy_actions.decide(self.db, i, "approve" if approve else "reject", "control")
+    got = lucy_embed.step_switch(self.kdb, self.db, {"fast": self.emb, "long": emb})
+    now = lucy_embed.active(self.kdb).get(kind, "fast")
+    assert now in (before, space) and (got == "swapped") == (now != before or (got == "swapped" and before == space))
+    if got != "swapped":
+        assert now == before   # not approved: the old vectors keep serving
+    _sync_spaces(self)
+    return got
+
+
+def _recall_spaces(self, query):
+    """I17 across spaces: a fused recall changes no store."""
+    emb, long_engine = _long(self)
+    before = self.snapshot()
+    hits = lucy_recall.search(self.kdb, query, None, None, expand=1, now=self.t,
+                              spaces=[("fast", self.emb, self.engine, None), ("long", emb, long_engine, 5.0)])
+    assert self.snapshot() == before
+    return hits
+
+
+World.switch_space = _switch_space
+World.recall_spaces = _recall_spaces
+OPS["switch"] = st.tuples(st.just("switch"), st.sampled_from(SPACE_KINDS), st.sampled_from(("fast", "long")), st.booleans())
+OPS["recall_spaces"] = st.tuples(st.just("recall_spaces"), st.sampled_from(QUERIES))
+_apply_before_k4 = apply
+
+
+def apply(w, op):   # noqa: F811 (the K4 operations, then every earlier one)
+    if op[0] == "switch":
+        return w.switch_space(*op[1:])
+    if op[0] == "recall_spaces":
+        return w.recall_spaces(op[1])
+    return _apply_before_k4(w, op)
+
+
+def check_19_spaces(w):
+    """I19 per space: memories only in fast; each engine only the kinds its space serves; no row in both."""
+    if not hasattr(w, "long_engine"):
+        return
+    served = {k for k, s in lucy_embed.active(w.kdb).items() if s == "long"}
+    fast_ids, long_ids = set(w.engine.ids()), set(w.long_engine.ids())
+    assert not fast_ids & long_ids
+    assert not [i for i in long_ids if i.startswith(lucy_recall.MEMORY)]
+    assert all(w.long_engine.meta(i)["kind"] in served for i in long_ids)
+    assert not [i for i in fast_ids if w.engine.meta(i)["kind"] in served]
+    assert w.long_engine.model != w.engine.model
+
+
+KnowledgeMachine.switch_space = rule(op=OPS["switch"])(lambda self, op: self._do(*op))
+KnowledgeMachine.recall_spaces = rule(op=OPS["recall_spaces"])(lambda self, op: self._do(*op))
+KnowledgeMachine.inv_19_spaces = invariant()(lambda self: check_19_spaces(self.w))
+
+
+@bounded(20)
+@given(ops("remember", "candidate", "forget", "coalesce", "upkeep", "index", "switch", "recall_spaces", min_size=3, max_size=16))
+def test_inv_19_two_spaces(seq):
+    with World(memory__merge_min=2) as w:
+        w.library()
+        run(w, seq, check_19, check_19_spaces)
+        w.switch_space("man", "long")
+        w.recluster()
+        check_19(w)
+        check_19_spaces(w)
+        assert lucy_embed.active(w.kdb).get("man") == "long" and w.long_engine.size
+        hits = w.recall_spaces("nginx config reload")
+        assert any(h["kind"] == "man" for h in hits)
+
+
+# --- K14 (T10) ---------------------------------------------------------------------------------------------------------
+# Self-modification trials: a candidate is promoted only through decide() after a passed trial (probes better by margin),
+# and the watch rolls a promotion back to the exact prior value when the probes drop (I21 with rollback).
+import lucytop.knowledge.trial as lucy_trial   # noqa: E402
+
+PROBE = {"kind": "recall", "query": "nginx restarts", "expect": "memory:probe", "ref": "probe"}
+OPS["trial"] = st.tuples(st.just("trial"), st.sampled_from(tuple(lucy_selfmod.TUNABLES)[:3]+("memory_propose",)*3),
+                         st.sampled_from((-1.0, 0.5, 1.0, 2.0)), st.booleans())
+OPS["watch"] = st.tuples(st.just("watch"), st.booleans())
+
+
+def _probe_search(rank):
+    return lambda query, k: [{"id": f"memory:other{i}"} for i in range(rank-1)] + [{"id": PROBE["expect"]}]
+
+
+def _probe_ask(candidate, better):
+    """A fake gateway for the paired probes: valid answers; the judge scores the candidate's 9 (better) or 5, the base 5."""
+    import json as _json
+    import lucytop.llm.gateway as lucy_llm
+
+    def ask(profile, prompt, payload, tag):
+        if prompt == lucy_config.prompt_layers(lucy_trial.JUDGE)["effective"]:
+            body = _json.loads(payload)
+            pick = lambda t: (9 if better else 5) if "CAND" in t else 5
+            return lucy_llm.Result(_json.dumps({"a": pick(body["A"]), "b": pick(body["B"])}), {}, "x", None, 1, "ok", "")
+        who = "CAND" if prompt == candidate else "BASE"
+        return lucy_llm.Result(_json.dumps({"memories": [{"text": f"{who} fact", "form": "episode", "links": []}]}), {},
+                               "x", None, 1, "ok", "")
+    return ask
+
+
+def _world_trial(self, name, share, better):
+    """A trial four days old with enough runs of its own task that used the candidate, decided with paired probes on
+    which the candidate is (better) or is not better than the base. A prompt candidate is promoted only when better and
+    not held by the cooldown or the weekly cap; a tunable candidate (share x max_step away; it cannot run live) is never
+    self-applied: it becomes the owner's draft. Anything not promoted leaves Θ unchanged."""
+    import lucytop.plane.tasks as lucy_tasks
+    self._selfmod_home()
+    lucy_config.reset()
+    before, now = self.theta(), __import__("time").time()
+    prior = lucy_selfmod._override(name)
+    prompt = name in lucy_selfmod.PROMPTS
+    if prompt:
+        value = lucy_config.prompt_layers(name)["effective"] + f"\nnote {share}"
+    else:
+        lo, hi = lucy_selfmod.TUNABLES[name]
+        value = round(before[0][name] + share*lucy_selfmod.step_share()*(hi-lo), 6)
+    runs = [{"id": f"r{i}", "task": name, "variant": "candidate", "used": True, "ok": True, "invalid": False,
+             "cited": False} for i in range(int(lucy_config.get("selfmod.trial_min"))+2)]
+    trial = {"id": f"t{now}", "name": name, "kind": "prompt" if prompt else "tunable", "candidate": value,
+             "current": None if prompt else before[0][name], "started": now-4*86400, "measures": {}, "drift": {},
+             "runs": runs, "pairs": [{"run": f"p{i}", "data": {"input": {"i": i}}} for i in range(4)] if prompt else []}
+    with lucy_store.connect() as db, db:
+        lucy_trial._put(db, lucy_trial.TRIAL, trial)
+        lucy_trial._put(db, lucy_trial.PROBES, {"at": now, "items": [PROBE]})
+    context = lucy_tasks._context
+    lucy_tasks._context = lambda d: {}
+    try:
+        verdict, numbers = lucy_trial.decide(trial, now, _probe_search(1), ask=_probe_ask(value, better))
+    finally:
+        lucy_tasks._context = context
+    if verdict == "promoted":
+        assert better and prompt
+        assert lucy_config.prompt_layers(name)["effective"] == value
+        self.watched = (name, numbers["version"], prior)
+        event("trial promoted")
+    else:
+        assert verdict in ("discarded", "drafted") and self.theta() == before
+        assert verdict == "discarded" or not prompt
+        event(f"trial {verdict}: " + str(numbers.get("why", ""))[:20])
+    with lucy_store.connect() as db:
+        assert lucy_trial.current(db) is None
+    return verdict
+
+
+def _world_watch(self, drop):
+    """The watch after a promotion: a probe drop past rollback_margin rolls it back to the exact prior override (↺
+    recorded), unless the name changed since (then it is left as it is and the watch ends)."""
+    got = getattr(self, "watched", None)
+    if got is None:
+        return None
+    name, version, prior = got
+    state, _numbers = lucy_trial.watch(None, _probe_search(2 if drop else 1))
+    if drop and state == "over":   # changed since the promotion (another self-applied change, a revert or a restore)
+        assert "not rolled back" in _numbers["why"]
+        event("watch: changed since, not rolled back")
+    elif drop:   # that name back exactly (other names may have moved since, by their own versions)
+        assert state == "rolled back" and lucy_selfmod._override(name) == prior
+        newest = lucy_selfmod.versions(name)[-1]
+        assert newest["op"] == "rollback" and newest["reverts"] == version
+        event("watch rolled back")
+    else:
+        assert state in ("watching", "over")
+    self.watched = None if state != "watching" else got
+    return state
+
+
+World.trial, World.watch = _world_trial, _world_watch
+_apply_before_k14 = apply
+
+
+def apply(w, op):   # noqa: F811 (the K14 operations, then every earlier one)
+    if op[0] == "trial":
+        return w.trial(*op[1:])
+    if op[0] == "watch":
+        return w.watch(op[1])
+    return _apply_before_k14(w, op)
+
+
+KnowledgeMachine.trial = rule(op=OPS["trial"])(lambda self, op: self._do(*op))
+KnowledgeMachine.watch = rule(op=OPS["watch"])(lambda self, op: self._do(*op))
+
+
+@bounded(12)
+@given(ops("trial", "watch", "selfmod", min_size=2, max_size=8))
+def test_inv_21_with_rollback(seq):
+    """I21 with trials and rollback: every promotion and rollback is a version; the newest version always matches Θ; a
+    rollback gives back the exact prior value; a checkpoint at the start restores the whole start."""
+    with World() as w:
+        w._selfmod_home()
+        start = w.theta()
+        lucy_selfmod.checkpoint("start")
+        run(w, seq, check_21)
+        lucy_selfmod.restore("start", by="owner")
+        check_21(w)
+        assert w.theta() == start
+# --- end K14 (T10) ---

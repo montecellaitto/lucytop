@@ -107,3 +107,39 @@ def test_failed_migration_leaves_no_md(monkeypatch):
     assert (folder/"lazy_intent.yaml").exists()
     assert not [p for p in folder.iterdir() if p.name.endswith(".tmp")]
     assert lucy_config.prompt_layers("lazy_intent")["effective"] == "mine"
+
+
+def test_voice_prompts_describe_the_rebuilt_layout():
+    """Plan 36 T11: Lucy's and Luke's prompts name the rebuilt layout (the Home grid and its tiles, Lucy Control's
+    console sections, the AI column) and the old pane keys as aliases; no prompt describes the replaced panes."""
+    lucy = lucy_config.prompt_layers("lucytop_claude")["base"]
+    luke = lucy_config.prompt_layers("luke")["base"]
+    for text in (lucy, luke):
+        for word in ("grid", "console", "tile", "section", "F9"):
+            assert word in text, word
+        for old in ("Rail (F6)  Rail pane", "T    (F3)  Connections:", "Logs (F7)  Logs pane", "Dashboard pane",
+                    "(Home, T, C, B, Rail, Logs)", "Settings, Services & Tasks, Context & Prompts, Command & Decisions"):
+            assert old not in text, old
+    assert 'read_pane("services")' in lucy and "dashboard_key(\"console\"" in lucy
+    assert "restart_pane(key)  restart a dead grid" in lucy
+
+
+def test_personal_prompt_override_is_picked_up_and_removing_it_restores_the_base():
+    """Prompts are files, not code: a personal <data folder>/prompts/<name>.md is used by the next prompt() call, and
+    removing it restores the repo prompt. A prompt exists only as a repo file (config/prompts/*.md is the list), so a
+    personal file can only override one."""
+    import lucytop.ui.control as lucy_control
+    names = lucy_control.prompt_names()
+    assert names == sorted(p.stem for p in (lucy_config.ROOT/"config"/"prompts").glob("*.md")) and "log_summary" in names
+    base = lucy_config.prompt_layers("log_summary")["base"]
+    folder = lucy_config.data_dir()/"prompts"
+    folder.mkdir(parents=True)
+    mine = folder/"log_summary.md"
+    mine.write_text(lucy_config.prompt_file_text(base+"\nPersonal line."), encoding="utf-8")
+    assert lucy_config.prompt("log_summary").endswith("Personal line.") and lucy_config.prompt_layers("log_summary")["yours"]
+    mine.unlink()
+    assert lucy_config.prompt("log_summary") == string.Template(base).substitute() and lucy_config.prompt_layers("log_summary")["yours"] is None
+    (folder/"only_mine.md").write_text("not a repo prompt\n", encoding="utf-8")
+    assert "only_mine" not in lucy_control.prompt_names()
+    with pytest.raises(OSError):
+        lucy_config.prompt("only_mine")

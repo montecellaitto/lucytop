@@ -498,6 +498,32 @@ def test_runner_chain_waits_on_decision_and_resumes(calls, db, runner):
     assert "hv" in lucy_mcp.chains() and "done" in lucy_mcp.chains()
 
 
+def test_luke_chain_runs_as_the_calling_voice(calls, db, runner, monkeypatch):
+    """Seam 2 I1: chain_run carries the calling voice from the server's pane (never from args); a luke chain runs only
+    from Luke's server and under luke's grades (light inline, heavy a Decision); Luke cannot run a lucy chain."""
+    monkeypatch.setitem(tools.CATALOG, "t_lk", tools.Tool("t_lk", "test tool", "light", frozenset({"luke"}), lambda: "lk"))
+    monkeypatch.setitem(tools.CATALOG, "t_hk", tools.Tool("t_hk", "test tool", "heavy", frozenset({"luke"}),
+                                                          lambda path="": f"heavy {path}"))
+    monkeypatch.setenv("LUCY_PANE", "CC")
+    approve_shortcut(db, yaml.safe_dump({"name": "lk", "role": "luke", "steps": [
+        {"tool": "t_lk", "as": "a"}, {"tool": "t_hk", "args": {"path": "/q"}, "as": "h"}, {"stop": "${a} ${h}"}]}))
+    monkeypatch.setenv("LUCY_PANE", "C")
+    assert "is a luke chain" in lucy_mcp.chain_run("lk", {})
+    approve_shortcut(db, yaml.safe_dump({"name": "lc", "role": "lucy", "steps": [{"stop": "x"}]}))
+    monkeypatch.setenv("LUCY_PANE", "CC")
+    assert "is a lucy chain" in lucy_mcp.chain_run("lc", {})
+    assert lucy_mcp.chain_run("lk", {}).startswith("OK:")
+    (r,) = tasks.runs(db, "chain:lk")
+    assert r["input"]["meta"]["by"] == "luke"
+    drain(runner, db)
+    r = tasks.runs(db, "chain:lk")[0]
+    assert r["state"] == "waiting" and [n for n, _ in calls] == []   # the light luke step ran inline (not a fake), heavy waits
+    actions.decide(db, r["input"]["waiting_action"], "approve", "control")
+    drain(runner, db)
+    r = tasks.runs(db, "chain:lk")[0]
+    assert r["state"] == "done" and r["output"]["message"] == "lk heavy /q"
+
+
 def test_every_step_journaled(calls, db):
     res = run(make([{"set": "a", "value": "1"}, {"if": "${a} == 1", "then": [{"tool": "t_echo", "args": {"text": SECRET}}]},
                     {"stop": "bye"}]), run_id="j1")

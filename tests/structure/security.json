@@ -79,7 +79,9 @@
   "--setting-sources",
   "",
   "--system-prompt",
-  "PROMPT"
+  "PROMPT",
+  "--output-format",
+  "json"
  ],
  "ALLOWED": [
   "mcp__lucytop__snapshot",
@@ -112,6 +114,10 @@
   "mcp__lucytop__chains",
   "mcp__lucytop__chain_run",
   "mcp__lucytop__chain_propose",
+  "mcp__lucytop__plan_save",
+  "mcp__lucytop__plan_handoff",
+  "mcp__lucytop__plan_status",
+  "mcp__lucytop__plan_result",
   "mcp__lucytop__recall",
   "mcp__lucytop__mind",
   "mcp__lucytop__facts",
@@ -122,6 +128,119 @@
   "mcp__lucytop__models",
   "mcp__lucytop__model_load",
   "mcp__lucytop__model_unload"
+ ],
+ "LUKE_ALLOWED": [
+  "mcp__lucytop__snapshot",
+  "mcp__lucytop__inspect",
+  "mcp__lucytop__report",
+  "mcp__lucytop__layout",
+  "mcp__lucytop__brief",
+  "mcp__lucytop__summary",
+  "mcp__lucytop__changes",
+  "mcp__lucytop__events",
+  "mcp__lucytop__read_pane",
+  "mcp__lucytop__lazy_feed",
+  "mcp__lucytop__focus",
+  "mcp__lucytop__zoom",
+  "mcp__lucytop__dashboard_key",
+  "mcp__lucytop__dashboard_click",
+  "mcp__lucytop__restart_pane",
+  "mcp__lucytop__fix_layout",
+  "mcp__lucytop__runbook",
+  "mcp__lucytop__runbook_save",
+  "mcp__lucytop__propose",
+  "mcp__lucytop__drafts",
+  "mcp__lucytop__current",
+  "mcp__lucytop__decisions",
+  "mcp__lucytop__tasks",
+  "mcp__lucytop__task_run",
+  "mcp__lucytop__task_cancel",
+  "mcp__lucytop__providers",
+  "mcp__lucytop__preview",
+  "mcp__lucytop__chains",
+  "mcp__lucytop__chain_run",
+  "mcp__lucytop__chain_propose",
+  "mcp__lucytop__plan_save",
+  "mcp__lucytop__plan_handoff",
+  "mcp__lucytop__plan_status",
+  "mcp__lucytop__plan_result",
+  "mcp__lucytop__recall",
+  "mcp__lucytop__mind",
+  "mcp__lucytop__facts",
+  "mcp__lucytop__remember",
+  "mcp__lucytop__pin",
+  "mcp__lucytop__forget",
+  "mcp__lucytop__note",
+  "mcp__lucytop__models",
+  "mcp__lucytop__model_load",
+  "mcp__lucytop__model_unload"
+ ],
+ "luke_flags": [
+  "--strict-mcp-config",
+  "--tools",
+  "",
+  "--disallowedTools",
+  "Bash,BashOutput,KillShell,Edit,MultiEdit,Write,Read,Glob,Grep,LS,NotebookEdit,NotebookRead,WebFetch,WebSearch,Task,Agent,Skill,SlashCommand",
+  "--permission-mode",
+  "default"
+ ],
+ "luke_tools": [
+  "approve",
+  "brief",
+  "chain_propose",
+  "chain_run",
+  "chains",
+  "changes",
+  "current",
+  "dashboard_click",
+  "dashboard_confirm",
+  "dashboard_key",
+  "decisions",
+  "dismiss_ask",
+  "drafts",
+  "events",
+  "facts",
+  "fix_layout",
+  "focus",
+  "forget",
+  "inspect",
+  "layout",
+  "lazy_feed",
+  "lazy_request",
+  "mind",
+  "model_load",
+  "model_pull",
+  "model_remove",
+  "model_unload",
+  "models",
+  "note",
+  "pause",
+  "pin",
+  "plan_handoff",
+  "plan_result",
+  "plan_save",
+  "plan_status",
+  "preview",
+  "propose",
+  "providers",
+  "read_pane",
+  "recall",
+  "reject",
+  "remember",
+  "report",
+  "restart_pane",
+  "run_tests",
+  "runbook",
+  "runbook_save",
+  "server_start",
+  "server_stop",
+  "setting",
+  "snapshot",
+  "summary",
+  "task_cancel",
+  "task_run",
+  "tasks",
+  "zoom"
  ],
  "DENIED": [
   "lucytop.yaml:paths.*",
@@ -139,6 +258,7 @@
   "lucytop.yaml:llm.profiles.*.timeout",
   "lucytop.yaml:models.light_free_mb_min",
   "lucytop.yaml:knowledge.models.*",
+  "lucytop.yaml:knowledge.spaces.*.enabled",
   "data/lazy_route.yaml:careful",
   "data/lazy_route.yaml:careful.*",
   "data/connections.yaml:telemetry",
@@ -195,6 +315,10 @@
   "note",
   "pause",
   "pin",
+  "plan_handoff",
+  "plan_result",
+  "plan_save",
+  "plan_status",
   "preview",
   "propose",
   "providers",
@@ -233,6 +357,18 @@
   "End",
   "Enter",
   "Escape",
+  "F1",
+  "F10",
+  "F11",
+  "F12",
+  "F2",
+  "F3",
+  "F4",
+  "F5",
+  "F6",
+  "F7",
+  "F8",
+  "F9",
   "Home",
   "Left",
   "PageDown",
@@ -254,6 +390,468 @@
   "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b",
   "\\beyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+"
  ],
+ "catalog": {
+  "snapshot": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "inspect": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "report": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "layout": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "brief": [
+   "read",
+   [
+    "lucy",
+    "luke",
+    "native",
+    "task"
+   ]
+  ],
+  "summary": [
+   "read",
+   [
+    "lucy",
+    "luke",
+    "native",
+    "task"
+   ]
+  ],
+  "changes": [
+   "read",
+   [
+    "lucy",
+    "luke",
+    "native",
+    "task"
+   ]
+  ],
+  "events": [
+   "read",
+   [
+    "lucy",
+    "luke",
+    "task"
+   ]
+  ],
+  "read_pane": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "lazy_feed": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "focus": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "zoom": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "dashboard_key": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "dashboard_click": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "dashboard_confirm": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "restart_pane": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "fix_layout": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "lazy_request": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "runbook": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "runbook_save": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "propose": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "drafts": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "current": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "setting": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "run_tests": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "decisions": [
+   "read",
+   [
+    "lucy",
+    "luke",
+    "task"
+   ]
+  ],
+  "tasks": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "task_run": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "task_cancel": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "providers": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "preview": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "chains": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "chain_run": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "chain_propose": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "plan_save": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "plan_handoff": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "plan_status": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "plan_result": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "recall": [
+   "read",
+   [
+    "lucy",
+    "luke",
+    "task"
+   ]
+  ],
+  "mind": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "facts": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "remember": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "pin": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "forget": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "note": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "dismiss_ask": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "models": [
+   "read",
+   [
+    "lucy",
+    "luke",
+    "task"
+   ]
+  ],
+  "model_load": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "model_unload": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "model_pull": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "model_remove": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "server_start": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "server_stop": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "approve": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "reject": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "pause": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "journal_slice": [
+   "read",
+   [
+    "task"
+   ]
+  ],
+  "task_result": [
+   "read",
+   [
+    "task"
+   ]
+  ],
+  "read_file": [
+   "heavy",
+   [
+    "task"
+   ]
+  ],
+  "init_step": [
+   "light",
+   [
+    "task"
+   ]
+  ],
+  "run_command": [
+   "command",
+   [
+    "task"
+   ]
+  ]
+ },
+ "catalog_deletes": [
+  "model_remove",
+  "server_stop"
+ ],
+ "model_start_argv": {
+  "lmstudio": [
+   "lms",
+   "server",
+   "start"
+  ],
+  "ollama": [
+   "ollama",
+   "serve"
+  ]
+ },
+ "task_tools": [
+  "request_tool"
+ ],
+ "knowledge.hypotest": {
+  "READ_ONLY": [
+   "facts",
+   "changes"
+  ],
+  "PROPOSED": [
+   "test",
+   "check"
+  ]
+ },
  "knowledge.guard": {
   "NEVER": [
    "~/.ssh",
@@ -321,67 +919,6 @@
    "~/Library/Application Support/LucyTop"
   ],
   "NAME_RULES": "(?i)\\.env\\b|\\.ssh/|keychain|credentials",
-  "TOOLS": {
-   "man_w": [
-    "man",
-    "-w",
-    "PAGE"
-   ],
-   "man": [
-    "man",
-    "PAGE"
-   ],
-   "mandoc": [
-    "mandoc",
-    "-T",
-    "utf8",
-    "/FILE"
-   ],
-   "mdfind": {
-    "recent": [
-     "mdfind",
-     "kMDItemLastUsedDate >= $time.today(-30)",
-     "-onlyin",
-     "/ROOT"
-    ],
-    "used": [
-     "mdfind",
-     "kMDItemUseCount >= 1",
-     "-onlyin",
-     "/ROOT"
-    ]
-   },
-   "mdls": [
-    "mdls",
-    "-name",
-    "kMDItemUseCount",
-    "-name",
-    "kMDItemLastUsedDate",
-    "/FILE"
-   ],
-   "brew": [
-    "brew",
-    "info",
-    "--json=v2",
-    "--installed"
-   ],
-   "git": [
-    "git",
-    "-c",
-    "core.fsmonitor=",
-    "-c",
-    "log.showSignature=false",
-    "-C",
-    "/REPO",
-    "log",
-    "--no-show-signature",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--name-only",
-    "--since=2000-01-01",
-    "--format="
-   ]
-  },
   "ROFF_REQUESTS": [
    "%A",
    "%B",
@@ -563,384 +1100,316 @@
    "ul",
    "vs"
   ],
-  "BENIGN_ESCAPES": "&}{([fse-|^0c%hvozlLD'`_~:/,tapudrkx "
+  "BENIGN_ESCAPES": "&}{([fse-|^0c%hvozlLD'`_~:/,tapudrkx ",
+  "TOOLS": {
+   "man_w": [
+    "man",
+    "-w",
+    "PAGE"
+   ],
+   "man": [
+    "man",
+    "PAGE"
+   ],
+   "mandoc": [
+    "mandoc",
+    "-T",
+    "utf8",
+    "/FILE"
+   ],
+   "mdfind": {
+    "recent": [
+     "mdfind",
+     "kMDItemLastUsedDate >= $time.today(-30)",
+     "-onlyin",
+     "/ROOT"
+    ],
+    "used": [
+     "mdfind",
+     "kMDItemUseCount >= 1",
+     "-onlyin",
+     "/ROOT"
+    ]
+   },
+   "mdls": [
+    "mdls",
+    "-name",
+    "kMDItemUseCount",
+    "-name",
+    "kMDItemLastUsedDate",
+    "/FILE"
+   ],
+   "brew": [
+    "brew",
+    "info",
+    "--json=v2",
+    "--installed"
+   ],
+   "git": [
+    "git",
+    "-c",
+    "core.fsmonitor=",
+    "-c",
+    "log.showSignature=false",
+    "-C",
+    "/REPO",
+    "log",
+    "--no-show-signature",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--name-only",
+    "--since=2000-01-01",
+    "--format="
+   ]
+  }
  },
- "catalog": {
-  "snapshot": [
-   "read",
-   [
-    "lucy"
-   ]
+ "KEY_GUARD": {
+  "DESTRUCTIVE": [
+   "always_allow",
+   "approve",
+   "forget",
+   "reject",
+   "restore",
+   "revert",
+   "run",
+   "stop",
+   "undo"
   ],
-  "inspect": [
-   "read",
-   [
-    "lucy"
-   ]
+  "CONFIRM_YES": [
+   "Y",
+   "y"
   ],
-  "report": [
-   "read",
-   [
-    "lucy"
-   ]
+  "VOICE_REFUSED": [
+   "edit",
+   "restore",
+   "revert",
+   "set",
+   "window"
   ],
-  "layout": [
-   "read",
-   [
-    "lucy"
-   ]
+  "MCP_NAMED_KEYS": [
+   "BSpace",
+   "BTab",
+   "C-v",
+   "Down",
+   "End",
+   "Enter",
+   "Escape",
+   "F1",
+   "F10",
+   "F11",
+   "F12",
+   "F2",
+   "F3",
+   "F4",
+   "F5",
+   "F6",
+   "F7",
+   "F8",
+   "F9",
+   "Home",
+   "Left",
+   "PageDown",
+   "PageUp",
+   "Right",
+   "Space",
+   "Tab",
+   "Up"
   ],
-  "brief": [
-   "read",
-   [
-    "lucy",
-    "native",
-    "task"
-   ]
-  ],
-  "summary": [
-   "read",
-   [
-    "lucy",
-    "native",
-    "task"
-   ]
-  ],
-  "changes": [
-   "read",
-   [
-    "lucy",
-    "native",
-    "task"
-   ]
-  ],
-  "events": [
-   "read",
-   [
-    "lucy",
-    "task"
-   ]
-  ],
-  "read_pane": [
-   "read",
-   [
-    "lucy"
-   ]
-  ],
-  "lazy_feed": [
-   "read",
-   [
-    "lucy"
-   ]
-  ],
-  "focus": [
-   "light",
-   [
-    "lucy"
-   ]
-  ],
-  "zoom": [
-   "light",
-   [
-    "lucy"
-   ]
-  ],
-  "dashboard_key": [
-   "light",
-   [
-    "lucy"
-   ]
-  ],
-  "dashboard_click": [
-   "light",
-   [
-    "lucy"
-   ]
-  ],
-  "dashboard_confirm": [
-   "heavy",
-   [
-    "lucy"
-   ]
-  ],
-  "restart_pane": [
-   "light",
-   [
-    "lucy"
-   ]
-  ],
-  "fix_layout": [
-   "light",
-   [
-    "lucy"
-   ]
-  ],
-  "lazy_request": [
-   "heavy",
-   [
-    "lucy"
-   ]
-  ],
-  "runbook": [
-   "read",
-   [
-    "lucy"
-   ]
-  ],
-  "runbook_save": [
-   "light",
-   [
-    "lucy"
-   ]
-  ],
-  "propose": [
-   "light",
-   [
-    "lucy"
-   ]
-  ],
-  "drafts": [
-   "read",
-   [
-    "lucy"
-   ]
-  ],
-  "current": [
-   "read",
-   [
-    "lucy"
-   ]
-  ],
-  "setting": [
-   "heavy",
-   [
-    "lucy"
-   ]
-  ],
-  "run_tests": [
-   "heavy",
-   [
-    "lucy"
-   ]
-  ],
-  "decisions": [
-   "read",
-   [
-    "lucy",
-    "task"
-   ]
-  ],
-  "tasks": [
-   "read",
-   [
-    "lucy"
-   ]
-  ],
-  "task_run": [
-   "light",
-   [
-    "lucy"
-   ]
-  ],
-  "task_cancel": [
-   "light",
-   [
-    "lucy"
-   ]
-  ],
-  "providers": [
-   "read",
-   [
-    "lucy"
-   ]
-  ],
-  "preview": [
-   "read",
-   [
-    "lucy"
-   ]
-  ],
-  "chains": [
-   "read",
-   [
-    "lucy",
-    "luke"
-   ]
-  ],
-  "chain_run": [
-   "light",
-   [
-    "lucy",
-    "luke"
-   ]
-  ],
-  "chain_propose": [
-   "light",
-   [
-    "lucy",
-    "luke"
-   ]
-  ],
-  "recall": [
-   "read",
-   [
-    "lucy",
-    "luke",
-    "task"
-   ]
-  ],
-  "mind": [
-   "read",
-   [
-    "lucy",
-    "luke"
-   ]
-  ],
-  "facts": [
-   "read",
-   [
-    "lucy",
-    "luke"
-   ]
-  ],
-  "remember": [
-   "light",
-   [
-    "lucy",
-    "luke"
-   ]
-  ],
-  "pin": [
-   "light",
-   [
-    "lucy",
-    "luke"
-   ]
-  ],
-  "forget": [
-   "light",
-   [
-    "lucy",
-    "luke"
-   ]
-  ],
-  "note": [
-   "light",
-   [
-    "lucy",
-    "luke"
-   ]
-  ],
-  "dismiss_ask": [
-   "heavy",
-   [
-    "lucy",
-    "luke"
-   ]
-  ],
-  "approve": [
-   "heavy",
-   [
-    "lucy"
-   ]
-  ],
-  "reject": [
-   "heavy",
-   [
-    "lucy"
-   ]
-  ],
-  "pause": [
-   "heavy",
-   [
-    "lucy"
-   ]
-  ],
-  "journal_slice": [
-   "read",
-   [
-    "task"
-   ]
-  ],
-  "task_result": [
-   "read",
-   [
-    "task"
-   ]
-  ],
-  "read_file": [
-   "heavy",
-   [
-    "task"
-   ]
-  ],
-  "run_command": [
-   "command",
-   [
-    "task"
-   ]
-  ],
-  "models": [
-   "read",
-   [
-    "lucy",
-    "luke",
-    "task"
-   ]
-  ],
-  "model_load": [
-   "light",
-   [
-    "lucy"
-   ]
-  ],
-  "model_unload": [
-   "light",
-   [
-    "lucy"
-   ]
-  ],
-  "model_pull": [
-   "heavy",
-   [
-    "lucy"
-   ]
-  ],
-  "model_remove": [
-   "heavy",
-   [
-    "lucy"
-   ]
-  ],
-  "server_start": [
-   "heavy",
-   [
-    "lucy"
-   ]
-  ],
-  "server_stop": [
-   "heavy",
-   [
-    "lucy"
-   ]
+  "RESERVED": [
+   "N",
+   "Q",
+   "Y",
+   "n",
+   "y"
   ]
  },
- "catalog_deletes": [
-  "model_remove",
-  "server_stop"
+ "knowledge.selfmod": {
+  "PROMPTS": [
+   "memory_propose",
+   "memory_coalesce",
+   "memory_fragment",
+   "file_summary",
+   "mind_reflect",
+   "mind_label"
+  ],
+  "TUNABLES": {
+   "memory.archive_floor": [
+    0.01,
+    0.2
+   ],
+   "memory.link_discount": [
+    0.2,
+    0.8
+   ],
+   "memory.reinforce": [
+    0.05,
+    0.5
+   ],
+   "memory.thresholds.fast.fragment_split": [
+    0.4,
+    0.8
+   ],
+   "memory.thresholds.fast.join": [
+    0.65,
+    0.95
+   ],
+   "memory.thresholds.fast.merge_similarity": [
+    0.75,
+    0.97
+   ],
+   "memory.thresholds.fast.novel": [
+    0.55,
+    0.9
+   ],
+   "memory.thresholds.fast.novel_similarity": [
+    0.6,
+    0.9
+   ],
+   "mind.eta": [
+    0.02,
+    0.5
+   ],
+   "mind.floor": [
+    0.001,
+    0.05
+   ],
+   "mind.gain": [
+    0.2,
+    1.0
+   ],
+   "mind.recall_gain": [
+    0.1,
+    0.8
+   ],
+   "mind.share_gain": [
+    0.05,
+    0.6
+   ],
+   "mind.spread_factor": [
+    0.2,
+    0.8
+   ],
+   "mind.spread_min": [
+    0.01,
+    0.2
+   ],
+   "mind.thresholds.fast.jump_similar": [
+    0.55,
+    0.9
+   ],
+   "mind.thresholds.fast.similar": [
+    0.6,
+    0.9
+   ]
+  },
+  "PROTECTED_PROMPTS": [
+   "lucytop_claude",
+   "luke",
+   "lucy_control_claude",
+   "lazy_agent",
+   "lazy_intent",
+   "meta_prompter",
+   "selfmod_propose",
+   "selfmod_judge",
+   "optimize_recipe",
+   "optimize_sage"
+  ],
+  "TUNABLE_ROOTS": [
+   "memory",
+   "mind"
+  ],
+  "PROTECTED_KEYS": [
+   "selfmod.*",
+   "llm.*",
+   "llm.profiles.*",
+   "tasks.*",
+   "knowledge.*",
+   "knowledge.spaces.*",
+   "knowledge.embedder",
+   "knowledge.embedder.*",
+   "claude.*",
+   "paths.*",
+   "actions.*",
+   "pause.*",
+   "*calls_per_day*",
+   "*budget*",
+   "*provider*",
+   "*model*",
+   "*embedder*",
+   "*spaces*",
+   "*allow*",
+   "*never*",
+   "*guard*",
+   "*mask*",
+   "*secret*",
+   "memory.auto.*"
+  ],
+  "MAX_STEP_CAP": 0.5,
+  "WRITERS": [
+   null,
+   "selfmod"
+  ],
+  "FLAT_FALLBACKS": [
+   "memory.novel_similarity",
+   "memory.novel",
+   "memory.join",
+   "memory.merge_similarity",
+   "memory.fragment_split",
+   "mind.similar",
+   "mind.jump_similar"
+  ],
+  "OWNER_DOORS": [
+   "owner",
+   "cli",
+   "control"
+  ],
+  "UNFREEZE_DOORS": [
+   "cli",
+   "control"
+  ],
+  "SELF_APPLIED": [
+   "optimizer",
+   "rollback"
+  ]
+ },
+ "init": {
+  "TARGETS": [
+   "index",
+   "job",
+   "recipe"
+  ],
+  "JOBS": [
+   "collector_pass",
+   "machine_md",
+   "summary_build"
+  ]
+ },
+ "MODEL_VERBS": [
+  "load",
+  "unload",
+  "pull",
+  "remove",
+  "stop",
+  "reembed",
+  "install"
  ],
- "model_start_argv": {
-  "lmstudio": [
-   "lms",
-   "server",
-   "start"
-  ],
-  "ollama": [
-   "ollama",
-   "serve"
+ "mcp_keys": {
+  "SEQUENCE": "\\[<|\\[\\d+(;\\d*)*[~A-Za-z]",
+  "GUARDED": [
+   "Enter",
+   "Y",
+   "y"
   ]
  },
- "task_tools": [
-  "request_tool"
- ]
+ "embedding": {
+  "SPACES": {
+   "fast": "minilm",
+   "long": "ollama"
+  },
+  "RUNTIMES": [
+   "minilm",
+   "ollama",
+   "none"
+  ]
+ }
 }

@@ -1,14 +1,17 @@
 {
- "Home": "{PY} {REPO}/lucytop.py --overview --main-pane",
- "T": "{PY} {REPO}/lucytop.py --connections-pane",
- "Rail": "{PY} {REPO}/lucytop.py --overview --main-pane --rail",
- "Logs": "{PY} {REPO}/lucytop.py --system-log-pane",
+ "Home": "{PY} {REPO}/lucytop.py --home",
+ "T": "{PY} {REPO}/lucytop.py --home",
+ "Rail": "{PY} {REPO}/lucytop.py --home",
+ "Logs": "{PY} {REPO}/lucytop.py --home",
  "B": "/usr/bin/env LUCY_DASHBOARD=1 {PY} {REPO}/lucytop.py --lazy",
  "C": "{PY} {REPO}/lucy_panes.py --launch C",
- "ctl:settings": "{PY} {REPO}/lucytop.py --control-pane settings",
- "ctl:services": "{PY} {REPO}/lucytop.py --control-pane services",
- "ctl:prompts": "{PY} {REPO}/lucytop.py --control-pane prompts",
- "ctl:meta": "{PY} {REPO}/lucytop.py --control-pane meta",
+ "ctl:settings": "{PY} {REPO}/lucytop.py --console",
+ "ctl:services": "{PY} {REPO}/lucytop.py --console",
+ "ctl:prompts": "{PY} {REPO}/lucytop.py --console",
+ "ctl:meta": "{PY} {REPO}/lucytop.py --console",
  "ctl:claude": "{PY} {REPO}/lucy_panes.py --launch CC",
- "header": "{PY} {REPO}/lazy_header.py /scratch/lazy %5"
+ "header": "{PY} {REPO}/lazy_header.py /scratch/lazy %5",
+ "mind:mind": "{PY} {REPO}/lucytop.py --mind-pane mind",
+ "mind:thoughts": "{PY} {REPO}/lucytop.py --mind-pane thoughts",
+ "mind:bus": "{PY} {REPO}/lucytop.py --mind-pane bus"
 }

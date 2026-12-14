@@ -5,7 +5,7 @@ its tools: the grant plus request_tool; built-in tools stay off."""
 import json
 
 import lucytop.core.config as lucy_config
-from lucytop.llm.adapters import Adapter
+from lucytop.llm.adapters import Adapter, tokens
 
 
 class ClaudeCLI(Adapter):
@@ -29,4 +29,17 @@ class ClaudeCLI(Adapter):
             config = {"mcpServers": {self.SERVER: {"type": "stdio", "command": server[0], "args": list(server[1:])}}}
             names = ",".join(f"mcp__{self.SERVER}__{n}" for n in (*grant, "request_tool"))
             args[5:5] = ["--mcp-config", json.dumps(config), "--allowedTools", names]   # after --strict-mcp-config
+        args += ["--output-format", "json"]   # the answer arrives as {"result", "usage"}: unwrap() reads both
         return args+["--model", model] if model else args
+
+    def unwrap(self, raw):
+        """(answer bytes, tokens) from the CLI's JSON result; anything else is the answer itself with no tokens."""
+        try:
+            doc = json.loads(raw)
+            text = doc["result"]
+        except (ValueError, KeyError, TypeError):
+            return raw, None
+        if not isinstance(text, str):
+            return raw, None
+        usage = doc.get("usage") if isinstance(doc.get("usage"), dict) else {}
+        return text.encode(), tokens(usage.get("input_tokens"), usage.get("output_tokens"), usage.get("cache_read_input_tokens"))

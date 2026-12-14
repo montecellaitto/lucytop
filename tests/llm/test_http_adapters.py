@@ -71,6 +71,8 @@ def test_ollama_call_ok(fake_server, use):
     assert chat["body"]["messages"][0] == {"role": "system", "content": "sys"} and "ghp_" not in json.dumps(chat["body"])
     assert not any(h.lower() in ("authorization", "x-api-key", "cookie") for h in chat["headers"])
     assert outcomes() == ["ok"]
+    with lucy_store.connect() as db:
+        assert [tuple(x) for x in db.execute("SELECT tokens_in, tokens_out, tokens_cache_read FROM llm_calls")] == [(11, 7, None)]
 
 
 def test_openai_compatible_call_ok(fake_server, use):
@@ -84,6 +86,9 @@ def test_openai_compatible_call_ok(fake_server, use):
     r = lucy_llm.call("test", "sys", "", provider="lmstudio", source="control")   # model None: the server's first model
     assert r.ok and r.text == "x"*1024 and r.usage["truncated"] and r.usage["out_bytes"] == 1024
     assert fake_server.chats()[-1]["body"]["model"] == "llama3"
+    lucy_journal.flush(2)
+    with lucy_store.connect() as db:
+        assert [tuple(x) for x in db.execute("SELECT tokens_in, tokens_out, tokens_cache_read FROM llm_calls ORDER BY id")][0] == (13, 5, 4)
 
 
 def test_http_caps_local_and_catalog(fake_server):

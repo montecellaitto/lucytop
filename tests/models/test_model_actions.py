@@ -204,7 +204,7 @@ def test_stop_refuses_foreign_pid(fake, db, monkeypatch, live_proc):
     with pytest.raises(ValueError, match="no pid known"):
         model_actions.heavy("stop", "ollama", None, "lucy")
     # a pid known from discovery but not started through LucyTop: a command handed to the owner, never a kill here
-    monkeypatch.setattr(jobs, "listening", lambda db=None: [("ollama", 4321, fake.port)])
+    monkeypatch.setattr(jobs, "sockets", lambda: [("ollama", 4321, "127.0.0.1", fake.port)])   # loopback-bound (seam 4 I1)
     a = actions.get(db, model_actions.heavy("stop", "ollama", None, "lucy"))
     assert a.kind == "command" and a.payload["command"] == "kill -TERM 4321" and a.risk == "deletes"
     # proven started: a model action; the live argv[0] check right before the kill refuses a foreign process
@@ -275,14 +275,15 @@ def test_stop_refuses_a_wrong_port(fake, db, live_proc):
         model_actions.heavy("stop", "ollama", None, "lucy")
 
 
-def test_defaults_are_drafts(fake, db):
-    draft = model_actions.defaults("ollama", "llama3", {"num_ctx": 8192, "keep_alive": "30m"})
-    assert draft.kind == "setting" and draft.target == "lucytop.yaml:models.defaults"
-    assert "ollama · llama3" in draft.text and "num_ctx=8192" in draft.text
-    assert lucy_config.get("models.defaults") == {}
+def test_defaults_are_validated_drafts(fake, db):
+    """Saved defaults are propose() drafts of models.defaults, checked like a load's options (seam 4 M4)."""
+    import lucytop.lucy.drafts as lucy_drafts
+    draft = lucy_drafts.create("setting", "lucytop.yaml:models.defaults", "ollama · llama3: num_ctx=8192 keep_alive=30m", "why")
+    assert draft.kind == "setting" and lucy_config.get("models.defaults") == {}
     assert [a.kind for a in actions.listing(db)] == ["draft"]
-    with pytest.raises(ValueError):
-        model_actions.defaults("ollama", "llama3", {"seed": 1})
+    for bad in ("ollama · llama3: num_ctx=abc", "ollama · llama3: seed=1", "llama3: num_ctx=1", "ollama · llama3: fast"):
+        with pytest.raises(ValueError):
+            lucy_drafts.create("setting", "lucytop.yaml:models.defaults", bad, "why")
 
 
 def test_saved_defaults_apply_to_a_load(fake, db, settings):
@@ -300,12 +301,14 @@ BEFORE = ("snapshot", "inspect", "report", "layout", "brief", "summary", "change
 
 
 def test_allowed_gains_exactly_models_load_unload():
-    gained = set(lucy_panes.ALLOWED) - {"mcp__lucytop__"+n for n in BEFORE}
+    plans = {"plan_save", "plan_handoff", "plan_status", "plan_result"}   # plan 36 T6 (merged): not plan 34's
+    gained = set(lucy_panes.ALLOWED) - {"mcp__lucytop__"+n for n in (*BEFORE, *plans)}
     assert gained == {"mcp__lucytop__models", "mcp__lucytop__model_load", "mcp__lucytop__model_unload"}
     assert lucy_panes.ALLOWED == tools.allowed("lucy")
     assert tools.CATALOG["models"].grade == "read" and tools.CATALOG["models"].roles == {"lucy", "luke", "task"}
     for name in ("model_load", "model_unload"):
-        assert tools.CATALOG[name].grade == "light" and tools.CATALOG[name].roles == {"lucy"}
+        # Luke holds exactly Lucy's tools (owner ruling, design 28 §4.6, plan 36): light model tools for both voices
+        assert tools.CATALOG[name].grade == "light" and tools.CATALOG[name].roles == {"lucy", "luke"}
     for name in ("model_pull", "model_remove", "server_start", "server_stop"):
         assert tools.CATALOG[name].grade == "heavy" and "mcp__lucytop__"+name not in lucy_panes.ALLOWED
     assert {"model_remove", "server_stop"} <= tools.DELETES

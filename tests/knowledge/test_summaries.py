@@ -198,7 +198,7 @@ def test_task_is_shipped_valid_and_never_on_a_timer():
     assert prompt["meta"] is True and prompt["description"].strip()
     profile = lucy_config.get("llm.profiles.memory_text")
     assert profile["needs"] == ["notools"] and profile["provider"] == "claude"
-    assert profile["fallbacks"] == ["ollama"]   # a local fallback; never a metered one
+    assert profile["fallbacks"] == [{"provider": "ollama", "allow_metered": False}]   # a local fallback; never a metered one (plan 35 K-f)
 
 
 def test_prompt_names_every_payload_key(lib, store):

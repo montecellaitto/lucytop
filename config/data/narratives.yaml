@@ -6,7 +6,22 @@
 # skipped, and a row no template says anything about reads as one plain sentence (`column is value, ...`).
 # Collector rows are narrated with context host, job and at (the reading's time); every value is masked.
 # Status `fact` from the collector: perceptions are evidence (design 32 §6). Nothing here grants any access.
+# The format is config/data/schemas/narratives.yaml. Yours: <data folder>/narratives.yaml wins as a whole when it is
+# valid (Settings `e` on the file target data/narratives.yaml, or Lucy's propose kind file with that target); a broken
+# one is refused with its reasons and this file keeps working. Code keeps only the generic narrate(records, mapping).
 version: 1
+# How a relation reads in a sentence (grammar narrate): a `be` relation reads "is <words>" (was / will be in the past
+# and future tense); a verb is [present, past, base]. Any other relation reads as its words (slows_down: slows down).
+be: {is_a: a, part_of: part of, same_as: the same as, about: about, derived_from: derived from}
+verbs:
+  has: [has, had, have]
+  supports: [supports, supported, support]
+  contradicts: [contradicts, contradicted, contradict]
+  follows: [follows, followed, follow]
+  runs: [runs, ran, run]
+  listens_on: [listens on, listened on, listen on]
+  serves: [serves, served, serve]
+  contains: [contains, contained, contain]
 sources:
   # Every collector job stores (label, value) display rows in latest/history (plane/store.py row_key/row_value).
   collector.cpu: &reading
@@ -19,11 +34,45 @@ sources:
   collector.network: *reading
   collector.interface_details: *reading
   collector.firewall: *reading
-  collector.docker: *reading
+  collector.docker:        # its rules read the display rows only when the reading keeps no records
+    <<: *reading
+    perceive:
+      - match: {label: 'Container · (?P<name>.+)'}
+        say: "container:${name} is_a container {label: ${name}}"
   collector.inventory: *reading
   collector.accounts: *reading
-  collector.workloads: *reading
-  collector.system_jobs: *reading
+  # The state of mind perceives a job through its `perceive` rules (knowledge/mind.py perceive), applied to each row
+  # in order (or to each structured record when the job keeps them and its `.records` source has rules):
+  # `<id> is_a <type> {label, ref, weak, <meta>}` declares an entity (weak: true: its label never replaces a known one;
+  # a whole-number meta value is kept as a number), `<id> <relation> <id>` a structural edge (a fact from the collector,
+  # closed when a later reading no longer shows it). A job without rules is perceived as one entity per row.
+  collector.workloads:
+    <<: *reading
+    perceive:
+      - match: {label: 'Program (?P<pid>\d+)', value: '(?P<path>.*?(?P<base>[^/]+)/*)'}
+        say: "process:${pid} is_a process {label: ${base} (pid ${pid}), ref: ${path}, pid: ${pid}, name: ${base}}"
+      - match: {label: 'User (?P<pid>\d+)', value: '(?P<user>.+)'}
+        say:
+          - "service:${user} is_a service {label: ${user}}"
+          - "process:${pid} is_a process {label: pid ${pid}, pid: ${pid}, weak: true}"
+          - "service:${user} runs process:${pid}"
+      - match: {label: 'TCP (?P<pid>\d+)', value: '(?P<proc>[^·]*?)(?: · (?P<user>[^·]*?)(?: · (?P<addrs>[^·]*?)(?: · (?P<service>[^·]*?))?)?)?(?: · .*)?'}
+        find: {listening: {in: addrs, re: '(?:^|, )[^,]*:(?P<port>\d+)(?=,|$)'}}
+        say:
+          - "process:${pid} is_a process {label: ${proc} (pid ${pid}), pid: ${pid}, name: ${proc}}"
+          - "port:tcp:${listening[].port} is_a port {label: port ${listening[].port}/tcp, port: ${listening[].port}, proto: tcp}"
+          - "process:${pid} listens_on port:tcp:${listening[].port}"
+          - "service:${service} is_a service {label: ${service}}"
+          - "port:tcp:${listening[].port} serves service:${service}"
+  collector.system_jobs:   # one identity row per service: System · <label>, PID n | inactive
+    <<: *reading
+    perceive:
+      - match: {label: 'System · (?P<service>.+)'}
+        say: "service:${service} is_a service {label: ${service}}"
+      - match: {label: 'System · (?P<service>.+)', value: 'PID (?P<pid>\d+).*'}
+        say:
+          - "process:${pid} is_a process {label: pid ${pid}, pid: ${pid}, weak: true}"
+          - "service:${service} runs process:${pid}"
   collector.applications: *reading
   collector.power: *reading
   collector.volumes: *reading
@@ -42,6 +91,21 @@ sources:
   # connections job's rows [group, name, state, detail] (jobs/connections.py collect).
   collector.docker.records:
     say: "${name} is_a container {in: ${host}, when: ${at}, from: collector, status: fact, image: ${image}, state: ${state}, health: ${health}}"
+    perceive:
+      - match: {name: '.+'}
+        find: {published: {in: ports, re: ':(?P<port>\d+)->\d+/(?P<proto>tcp|udp)'}}
+        say:
+          - "container:${name} is_a container {label: ${name}}"
+          - "image:${image} is_a image {label: ${image}}"
+          - "container:${name} runs image:${image}"
+          - "project:${project} is_a compose project {label: ${project}}"
+          - "project:${project} contains container:${name}"
+          - "port:${published[].proto}:${published[].port} is_a port {label: port ${published[].port}/${published[].proto}, port: ${published[].port}, proto: ${published[].proto}}"
+          - "container:${name} listens_on port:${published[].proto}:${published[].port}"
+      - match: {name: '.+', state: running, pid: '[1-9]\d*'}
+        say:
+          - "process:${pid} is_a process {label: pid ${pid}, pid: ${pid}, weak: true}"
+          - "container:${name} runs process:${pid}"
   collector.connections.records:
     columns: [group, name, state, detail]
     say: "${name} is ${state} {of: ${group}, in: ${host}, when: ${at}, from: collector, status: fact, detail: ${detail}}"
@@ -63,3 +127,48 @@ sources:
   lazy.advice:
     columns: [id, created, stage, note]
     say: "lazy advised ${note} {stage: ${stage}, when: ${created}, from: catalog#${id}}"
+  # The catalog and the recipes as statements (design 32 §12; knowledge/grammar.py tool_statements, recipe_statements):
+  # the records are generated from the tool catalog and the recipes themselves, the phrasing is here. They describe
+  # only (never may_act): the grade stays the catalog's.
+  catalog.tool:            # {name, grade, roles, purpose}
+    say: "${name} is_a tool {from: catalog, status: fact, grade: ${grade}, roles: ${roles}, purpose: ${purpose}}"
+  catalog.parameter:       # {tool, name, default}: one per parameter of the tool's function
+    say: "${tool} needs ${name} {from: catalog, status: fact, default: ${default}}"
+  recipe:                  # {name, kind}: context, chain or runbook
+    say: "${name} is_a recipe {from: recipe:${name}, status: fact, kind: ${kind}}"
+  recipe.source:           # a context recipe's source {recipe, source, roles: its other keys}
+    roles_from: roles
+    say: "${recipe} has source ${source} {from: recipe:${recipe}, status: fact}"
+  recipe.uses:             # a runbook recipe names a tool {recipe, tool}
+    say: "${recipe} uses ${tool} {from: recipe:${recipe}, status: fact}"
+  # A chain step {recipe, step (`step 2.then.1`), <its own keys>} reads through recipe.step.<the first of its keys with a source here>.
+  recipe.step.tool:
+    say: "${step} uses ${tool} {from: recipe:${recipe}, in: ${recipe}, status: fact, as: ${as}}"
+  recipe.step.if:
+    say: "${step} checks condition {from: recipe:${recipe}, in: ${recipe}, status: fact, cond: ${if}}"
+  recipe.step.while:
+    say: "${step} checks condition {from: recipe:${recipe}, in: ${recipe}, status: fact, cond: ${while}}"
+  recipe.step.for_each:
+    say: "${step} loops_over ${for_each} {from: recipe:${recipe}, in: ${recipe}, status: fact}"
+  recipe.step.set:
+    say: "${step} sets ${set} {from: recipe:${recipe}, in: ${recipe}, status: fact}"
+  recipe.step.stop:
+    say: "${step} stops run {from: recipe:${recipe}, in: ${recipe}, status: fact}"
+  recipe.step.follows:     # {recipe, step, prev}: each step follows the one before it in the same block
+    say: "${step} follows ${prev} {from: recipe:${recipe}, in: ${recipe}, status: fact}"
+  # The norms' rule text (knowledge/norms.py render): one sentence per record, a norm doc's lines. prose: true: plain
+  # sentences with ${path}, never read as statements.
+  norm:                    # {job, version, per_day}
+    prose: true
+    say: "What is normal for ${job} (${version}): about ${per_day} changed readings per day."
+  norm.metric:             # {job, label, mean, p10, p90, hours}: one per label, the busiest first
+    prose: true
+    say: "${job} · ${label}: mean ${mean}, p10 ${p10}, p90 ${p90} over ${hours} hours."
+  norm.change:             # {job, label, per_day}: one per label, the most frequent first
+    prose: true
+    say: "${job} · ${label}: changes about ${per_day} times per day."
+  # An automatic memory (knowledge/memory.py auto_write: small or highly unique, kept with no Decision): its journal
+  # line, its thought (--thoughts) and its mention in the brief. prose: true: a plain sentence, never read as a statement.
+  memory.auto:             # {id, text, why}: why is small or unique
+    prose: true
+    say: "remembered: ${text} (${why}, ${id})"
