@@ -39,7 +39,7 @@ class AI(sources.Base):
         out = [("Roles", "head")]
         off = got.get("offline") if isinstance(got, dict) and "error" not in got else None
         for word, key, where in VOICES:   # B48: their true state first (their provider answering unavailable)
-            state = control.role_state([], off) if off else "available"
+            state = control.role_state([], dict(off, until=None)) if off else "available"   # a voice is never held
             text = f"{word:<10} {state} · Claude Code (interactive, not a gateway call) · {where} · prompt {lucy_panes.PROMPTS[key]}"
             out.append(sources.pick(text, sel == f"role:{word}", w, "bad" if off else "norm"))
         listed = control.ai_lines(got, max(1, w-11), -1)

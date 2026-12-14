@@ -2434,7 +2434,8 @@ def ai_data():
         if off and v.get("ok"):
             v["ok"],v["why"]=False,off["reason"]
     for p in profiles:
-        p["offline"],p["paused"]=offline.get(p["provider"]),paused and p["role"]=="task"
+        off=offline.get(p["provider"])   # only background (task) roles are held; Lazy's calls still try
+        p["offline"],p["paused"]=(off if p["role"]=="task" or not off else dict(off,until=None)),paused and p["role"]=="task"
     return {"profiles":profiles,"providers":providers,"calls":calls,"gate":gate,"probes":probes,
             "offline":offline.get(str(lucy_config.get("llm.offline.provider")))}
 
@@ -2442,11 +2443,11 @@ def ai_data():
 def role_state(problems,offline=None,paused=False,now=None):
     """B48: a role's true state: unavailable with the reason (a route problem, or its provider answering unavailable,
     with "paused until HH:MM" while its background runs wait), paused (F12, background roles), else available."""
-    if problems:
-        return f"unavailable — {problems[0]}"
-    if offline:
+    if offline:   # first: a fallback's own problem (ollama not running) must not hide the primary's outage
         held=offline.get("until") and offline["until"]>(time.time() if now is None else now)
         return f"unavailable — {offline['reason']}"+(f" · paused until {datetime.fromtimestamp(offline['until']).strftime('%H:%M')}" if held else "")
+    if problems:
+        return f"unavailable — {problems[0]}"
     return "paused (F12)" if paused else "available"
 
 
