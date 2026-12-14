@@ -201,16 +201,20 @@ def read_only(file=None, wait=0.5):
     return db
 
 
-def edge_decay(weight, seen, now):
-    """A soft edge's weight now: halved every mind.edge_half_life_days since it was last seen (reinforced)."""
+def edge_decay(weight, seen, now, half_life_days=None):
+    """A soft edge's weight now: halved every mind.edge_half_life_days (or half_life_days: a trial replay's value) since
+    it was last seen (reinforced)."""
     if weight is None:
         return 0.0
     age = max(0.0, float(now)-float(seen or 0))
-    return float(weight)*0.5**(age/(86400*float(setting("edge_half_life_days"))))
+    days = setting("edge_half_life_days") if half_life_days is None else half_life_days
+    return float(weight)*0.5**(age/(86400*float(days)))
 
 
-def decayed(a, t, now):
-    return float(a)*math.exp(-max(0.0, now-float(t))/(60*float(setting("tau_minutes"))))
+def decayed(a, t, now, tau_minutes=None):
+    """Activation a set at t, decayed to now by mind.tau_minutes (or tau_minutes: a trial replay's value)."""
+    tau = setting("tau_minutes") if tau_minutes is None else tau_minutes
+    return float(a)*math.exp(-max(0.0, now-float(t))/(60*float(tau)))
 
 
 class Mind:
