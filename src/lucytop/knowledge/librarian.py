@@ -446,6 +446,8 @@ class Librarian:
                                        search=self.page_search, placed=placed)
             if placed and self.on_recall is not None:   # the recalled pages that went in wake their page nodes
                 self.on_recall(voice, placed)
+            if placed:   # plan 42 T9: they entered attention (stacks_gist counts episodes); on the journal's writer
+                self._attended(voice, placed)
             token = None
             if voice in lucy_monologue.PANE_OF:   # the hook sends this token back only once it got this context
                 token = os.urandom(8).hex()
@@ -466,6 +468,13 @@ class Librarian:
         with self.touch_lock:
             self.touched |= touched
         return got
+
+    def _attended(self, voice, placed):
+        """Record, off this thread (the journal's background writer), that these pages entered voice's turn context."""
+        import lucytop.knowledge.stacktidy as lucy_stacktidy
+        import lucytop.plane.journal as lucy_journal
+        refs, now = [{"ref": p.get("ref")} for p in placed if isinstance(p, dict)], self.clock()
+        lucy_journal.later(lambda db: lucy_stacktidy.note_attention(db, voice, refs, now))
 
     def _flush(self, kdb):
         with self.touch_lock:

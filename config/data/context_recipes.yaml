@@ -67,6 +67,9 @@ recipes:
   mind_label:
     budget_bytes: 8192        # the group's member texts are the run's input, not context
     sources: []
+  stacks_refresh:
+    budget_bytes: 8192        # the page and its related excerpts are the run's input, not context
+    sources: []
   selfmod_propose:
     budget_bytes: 8192        # the target, its current value or prompt, and the measures are the run's input, not context
     sources: []

@@ -87,7 +87,8 @@ def seams(log, result="did it"):
 # -- dreaming ---------------------------------------------------------------------------------------------------------
 
 def test_dream_order_with_4b_steps(state, trial):
-    order = list(dream.STEPS)
+    assert list(dream.STEPS[2:2+len(dream.STACKS)]) == list(dream.STACKS)   # plan 42 T9: the Stacks tidy after fragment
+    order = [s for s in dream.STEPS if s not in dream.STACKS]
     assert order[:2] == ["coalesce", "fragment"] and order[2:7] == list(NEW)
     assert order[7:] == ["centroids", "archive", "hypotheses", "catch_up", "resummarise"]
     log = []

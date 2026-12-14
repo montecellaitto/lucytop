@@ -1745,8 +1745,6 @@ STACK_NOTES = "## Notes from {voice}"
 STACK_ROUTE = ('propose it instead: propose("stack", "{ref}", <the whole page body>, why) files a draft the owner '
                'approves in Decisions')
 APPEND_ONLY = ("people",)   # stack kinds a voice only appends to (a dated note), whatever the page's cloud opt-in says
-STACK_WRITES = "stacks.writes"   # store meta: the voices' write stamps over the last hour (stacks.writes_per_hour)
-STACK_HOUR = 3600
 
 
 def _stacks():
@@ -1790,12 +1788,8 @@ def _append_only(ref, page):
 
 
 def _owners(page):
-    """True when the page counts as the owner's (fail closed): created by the owner, or by no known author (a page
-    made by hand), or last updated by the owner."""
-    st = _stacks()
-    stamp = lambda f: page.meta.get(f) if isinstance(page.meta.get(f), dict) else {}
-    made = stamp("created").get("by")
-    return made == st.OWNER or made not in st.AUTHORS or stamp("updated").get("by") == st.OWNER
+    """True when the page counts as the owner's (stacks.owners: fail closed)."""
+    return _stacks().owners(page)
 
 
 def _by(meta):
@@ -1840,44 +1834,16 @@ def _note(old_body, voice, text):
 
 
 def _stack_limit():
-    st = _stacks()
-    return max(0, min(int(lucy_config.number("stacks.writes_per_hour", 30)), st.CAPS["writes_per_hour"]))
+    return _stacks().writes_limit()
 
 
 def _stack_spend(now):
-    """Count one voice write against stacks.writes_per_hour (rolling hour, both voices together) in one write
-    transaction (BEGIN IMMEDIATE): False, nothing counted, when the hour is full."""
-    import lucytop.plane.store as lucy_store
-    with lucy_store.connect() as db:
-        with db:
-            if not db.in_transaction:
-                db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT value FROM meta WHERE key=?", (STACK_WRITES,)).fetchone()
-            try:
-                stamps = json.loads(row[0]) if row else []
-            except (TypeError, ValueError):
-                stamps = []
-            stamps = [t for t in stamps if isinstance(t, (int, float)) and now-STACK_HOUR < t <= now+1] if isinstance(stamps, list) else []
-            if len(stamps) >= _stack_limit():
-                return False
-            db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (STACK_WRITES, json.dumps(stamps+[now])))
-            return True
+    """Count one voice write against stacks.writes_per_hour (knowledge/stacks.py spend: shared with dreaming's tidy)."""
+    return _stacks().spend(now)
 
 
 def _stack_refund(at):
-    import lucytop.plane.store as lucy_store
-    with lucy_store.connect() as db:
-        with db:
-            if not db.in_transaction:
-                db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT value FROM meta WHERE key=?", (STACK_WRITES,)).fetchone()
-            try:
-                stamps = json.loads(row[0]) if row else []
-            except (TypeError, ValueError):
-                return
-            if isinstance(stamps, list) and at in stamps:
-                stamps.remove(at)
-                db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (STACK_WRITES, json.dumps(stamps)))
+    _stacks().refund(at)
 
 
 def _stack_gate(voice):

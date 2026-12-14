@@ -574,16 +574,22 @@
 "lucytop.yaml:stacks.log_like.min_lines": {"type": "int", "min": 1, "max": 10000, "desc": "A page body with at least this many non-blank lines is checked for being a log", "apply": "live"}
 "lucytop.yaml:stacks.log_like.max_share": {"type": "float", "min": 0, "max": 1, "desc": "A page is refused as a log when more than this share of its lines look like machine readings or event lines", "apply": "live"}
 "lucytop.yaml:stacks.sets.max_depth": {"type": "int", "min": 2, "max": 32, "desc": "Levels of set membership followed at most (sets inside sets; floor 2, cap 32 in code); a write that would make a set contain itself, or nest deeper than this, is refused", "apply": "live"}
-"lucytop.yaml:stacks.tidy.enabled": {"type": "bool", "desc": "Dreaming tidies the Stacks (indexes, links; merges only as stack_merge Decisions)", "apply": "live"}
+"lucytop.yaml:stacks.tidy.enabled": {"type": "bool", "desc": "Dreaming tidies the Stacks (index pages, gists, cohere, concept pages; merges and sets only as drafts for the owner)", "apply": "live"}
 "lucytop.yaml:stacks.tidy.pages_per_dream": {"type": "int", "min": 0, "max": 1000, "desc": "Stacks pages one dream looks at", "apply": "live"}
 "lucytop.yaml:stacks.tidy.merges_per_day": {"type": "int", "min": 0, "max": 100, "desc": "stack_merge proposals at most per day", "apply": "live"}
-"lucytop.yaml:stacks.tidy.similar": {"type": "float", "min": 0.5, "max": 1, "desc": "Fast-space cosine at which two Stacks pages count as duplicates", "apply": "live"}
-"lucytop.yaml:stacks.tidy.index_pages": {"type": "bool", "desc": "Keep a short index page per stack (author librarian)", "apply": "live"}
+"lucytop.yaml:stacks.tidy.dup_similar": {"type": "float", "min": 0.5, "max": 1, "desc": "Fast-space cosine at which two Stacks pages count as duplicates (a stack_merge draft)", "apply": "live"}
+"lucytop.yaml:stacks.tidy.index_pages": {"type": "bool", "desc": "Keep a short index page per stack (<kind>/_index.md, author librarian)", "apply": "live"}
+"lucytop.yaml:stacks.tidy.sets_per_day": {"type": "int", "min": 0, "max": 20, "desc": "Set proposals (drafts) from strong memory clusters at most per day", "apply": "live"}
+"lucytop.yaml:stacks.tidy.set_min": {"type": "int", "min": 2, "max": 100, "desc": "Memories a cluster needs before it is proposed as a set", "apply": "live"}
 "lucytop.yaml:stacks.cohere.max_shrink": {"type": "float", "min": 0, "max": 1, "desc": "A voice change (or cohere revision) shrinking a page's body by more than this share becomes a draft for the owner instead", "apply": "live"}
+"lucytop.yaml:stacks.cohere.overlap": {"type": "float", "min": 0.5, "max": 1, "desc": "Cohere revises a page only when a newer memory or page overlaps it at least this much (fast-space cosine)", "apply": "live"}
+"lucytop.yaml:stacks.cohere.min_interval": {"type": "float", "min": 1, "max": 720, "desc": "Hours: a page revised more recently than this is skipped by cohere (anti-thrash; floor 1 in code)", "apply": "live"}
+"lucytop.yaml:stacks.cohere.per_day": {"type": "int", "min": 0, "max": 50, "desc": "Cohere revisions dreaming queues per day at most (cap 50 in code)", "apply": "live"}
 "lucytop.yaml:stacks.context.k": {"type": "int", "min": 0, "max": 20, "desc": "Relevant Stacks pages at most in each Lucy/Luke turn", "apply": "live"}
 "lucytop.yaml:stacks.context.max_bytes": {"type": "int", "min": 0, "max": 65536, "desc": "Bytes of Stacks page text at most per turn", "apply": "live"}
 "lucytop.yaml:stacks.gist.min_episodes": {"type": "int", "min": 1, "max": 100, "desc": "A page that entered attention in at least this many distinct episodes gets a gist memory", "apply": "live"}
 "lucytop.yaml:stacks.gist.window_days": {"type": "int", "min": 1, "max": 365, "desc": "Days the gist's episode count looks back", "apply": "live"}
+"lucytop.yaml:stacks.gist.min_days": {"type": "int", "min": 1, "max": 365, "desc": "Distinct days those episodes must fall on", "apply": "live"}
 "lucytop.yaml:stacks.gist.max_chars": {"type": "int", "min": 50, "max": 2000, "desc": "Characters of one Stacks gist memory", "apply": "live"}
 "lucytop.yaml:stacks.gist.per_dream": {"type": "int", "min": 0, "max": 50, "desc": "Stacks gists one dream writes at most", "apply": "live"}
 "lucytop.yaml:initiative.levels.lucy": {"type": "int", "min": 0, "max": 3, "desc": "Lucy's initiative: 0 Quiet, 1 Notice, 2 Suggest, 3 Act light (owner only)", "apply": "live"}

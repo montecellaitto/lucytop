@@ -237,10 +237,12 @@ AFTER = {"optimize": "lucytop.lazy.optimize:accept", "optimize_sage": "lucytop.l
          "memory_propose": "lucytop.knowledge.memory:accept", "memory_coalesce": "lucytop.knowledge.dream:accept",
          "memory_fragment": "lucytop.knowledge.dream:accept_fragment",
          "mind_reflect": "lucytop.knowledge.reflect:accept", "mind_label": "lucytop.knowledge.reflect:accept_label",
-         "log_summary": "lucytop.lucy.log_summary:accept", "selfmod_propose": "lucytop.knowledge.trial:accept"}
+         "log_summary": "lucytop.lucy.log_summary:accept", "selfmod_propose": "lucytop.knowledge.trial:accept",
+         "stacks_refresh": "lucytop.knowledge.stacktidy:accept"}
 
 
-CODE_QUEUED = frozenset({"selfmod_propose"})   # queued only by their code with a meta (knowledge/trial.py review): no demand runs
+CODE_QUEUED = frozenset({"selfmod_propose", "stacks_refresh"})   # queued only by their code with a meta (knowledge/trial.py
+# review, knowledge/stacktidy.py cohere): no demand runs
 
 
 def _after(name):

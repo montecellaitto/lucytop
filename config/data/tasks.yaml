@@ -134,3 +134,15 @@ selfmod_propose:               # plan 35 T10: the self-modification review (know
   budget: {calls_per_day: 2, in_bytes_per_day: 2000000}
   priority: low
   enabled: true
+stacks_refresh:                # plan 42 T9: dreaming's cohere pass queues ONE Stacks page that entered attention recently and that newer
+  prompt: stacks_refresh       # memories or pages overlap (stacks.cohere.*). Hypothesis-only: the page's statements stay hypotheses and
+  profile: memory_text         # nothing is acted on. Its revision applies as one librarian commit (revertable) only to a page a voice or
+  recipe: stacks_refresh       # the librarian wrote; an owner page, instructions/, a big shrink or a fixed-text change becomes a stack draft
+  trigger: {demand: stacks_refresh}   # (knowledge/stacktidy.py accept). A page no cloud model may see is queued only for a loopback route
+  tools: []
+  output: {schema: stacks_refresh}
+  destination: result
+  budget: {calls_per_day: 6, in_bytes_per_day: 2000000}
+  gate: {subject: input.page.path}    # the novelty gate (tasks.gate defaults): the page and its new excerpts, against that page's earlier runs
+  priority: low
+  enabled: true

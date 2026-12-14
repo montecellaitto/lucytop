@@ -201,12 +201,21 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
 - Sets (owner: "or groups of them, sets can be elements of sets"): a page with `members: [memory:<id>, stack:<page id>,
   set:<page id>]` (the `sets` kind holds them). A write that would make a set contain itself, directly or through other
   sets, is refused. `stacks.sets.max_depth` 8: levels followed at most (floor 2, cap 32 in code). Fail closed: a set whose membership still goes on past that depth is refused ("this set nests deeper than N levels").
-- `stacks.tidy.*`: dreaming's tidy steps: `enabled` true, `pages_per_dream` 20, `merges_per_day` 3 (merges are
-  `stack_merge` Decisions), `similar` 0.92 (duplicate cosine, fast space), `index_pages` true.
+- `stacks.tidy.*`: dreaming's tidy steps (`knowledge/stacktidy.py`): `enabled` true, `pages_per_dream` 20,
+  `merges_per_day` 3, `dup_similar` 0.92 (duplicate cosine, fast space: a `stack_merge` proposal, a `stack` draft the
+  owner approves, never an automatic merge), `index_pages` true (`<kind>/_index.md`, no model call), `sets_per_day` 1
+  and `set_min` 4 (a strong memory cluster proposed as a set, a draft only). Every tidy write is authored `librarian`,
+  committed, journaled, narrated and revertable, counts against `stacks.writes_per_hour`, and runs only while
+  dreaming: never under F12, while the owner is active, or with `stacks.autonomous` false.
 - `stacks.context.k` 3, `max_bytes` 4096: relevant pages per Lucy/Luke turn, fenced as data.
-- `stacks.gist.min_episodes` 3, `window_days` 14, `max_chars` 400, `per_dream` 2: a page that entered attention in
-  `min_episodes` distinct episodes within `window_days` gets one short gist memory, admitted through the auto gate or a
-  memory Decision.
+- `stacks.gist.min_episodes` 3, `min_days` 3, `window_days` 30, `max_chars` 400, `per_dream` 2: a page that entered
+  attention (an assembled turn context; a recall hit alone never counts) in `min_episodes` distinct episodes on
+  `min_days` distinct days within `window_days` gets one short gist memory, admitted through the auto gate or a memory
+  Decision; a page change makes its gist stale (a new one follows). A `people/` gist stays local-only.
+- `stacks.cohere.overlap` 0.8, `min_interval` 24 (hours), `per_day` 6: dreaming's cohere pass (task `stacks_refresh`)
+  revises a page that entered attention recently when a newer memory or page overlaps it; a page by a voice or the
+  librarian gets one librarian commit (one revert puts it back), an owner page, `instructions/`, a big shrink or a
+  changed fixed text a draft; `people/` only through a loopback model, else skipped.
 
 Initiative (design 41 §3; `src/lucytop/plane/initiative.py`): how much the voices do unasked. Only the owner changes a
 level (the owner's doors); no voice tool, task or selfmod can (`initiative.*` and `stacks.*` are selfmod-protected).

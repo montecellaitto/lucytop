@@ -65,6 +65,22 @@ def _text(kind, target):
         raise ValueError(str(exc)) from None
 
 
+STACK_DRAFT_FIELDS = ("title", "members")   # front matter a stack draft's text may carry (a proposed set, plan 42 T9)
+
+
+def _stack_text(text):
+    """(front matter, body) of a stack draft's text: a leading --- block sets only STACK_DRAFT_FIELDS (a proposed
+    set's title and members); any other text is the whole body."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    if not text.startswith("---\n"):
+        return {}, text
+    try:
+        meta, body = lucy_stacks.parse(text)
+    except lucy_stacks.Refused:
+        return {}, text
+    return {k: meta[k] for k in STACK_DRAFT_FIELDS if k in meta}, body
+
+
 def _hash(kind, target):
     return hashlib.sha256(_text(kind, target).encode("utf-8")).hexdigest()
 
@@ -272,7 +288,8 @@ def _apply(draft_id):
         elif draft.kind == "stack":   # the owner's approval: written as the owner (plan 42 safety amendment rule 2)
             import lucytop.knowledge.stacks as lucy_stacks
             try:
-                lucy_stacks.write(_stack_path(draft.target), draft.text, {}, author=lucy_stacks.OWNER,
+                meta, body = _stack_text(draft.text)
+                lucy_stacks.write(_stack_path(draft.target), body, meta, author=lucy_stacks.OWNER,
                                   why=f"approved draft {draft.id}: {draft.why}")
             except lucy_stacks.Refused as exc:
                 raise ValueError(str(exc)) from None
