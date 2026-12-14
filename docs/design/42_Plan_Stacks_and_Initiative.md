@@ -431,3 +431,58 @@ The owner said: "attention is what is actually in the context and relational min
   - a stream per voice replaces the shared monologue.
 
   T6 builds on the per-voice streams once mind2 has merged.
+
+## Amendment: LucyTop's own theory of mind lives in Stacks and memories (Dec 14, owner; quote in 23)
+
+**New task T12, Seeds.** It runs after T4 and T5, in Set 3 beside T6, T8 and T9. Its files are disjoint from theirs: `config/data/stacks/seed/`, `config/data/memory/seed.yaml`, `knowledge/seed.py` and the prompts.
+
+1. **The seed book: `config/data/stacks/seed/books/how-our-mind-works.md`.**
+   - Linked pages are allowed if the book reads better split. The author is the owner.
+   - The content is written from 23's Dec 14 entries, in plain language:
+     - attention, focus and consciousness: the stream guides, and acts go on the bus;
+     - Stacks → mind → memory, and the gist;
+     - who reads and writes what: Stacks are books, journals and projects, not logs;
+     - the bicameral roles (Luke advises, Lucy acts) and the librarian's summaries;
+     - the safety lines: drafts only, the listed exceptions, F12, and voice-written pages count as data.
+   - It carries ```statements blocks: owner facts where the owner ruled, and hypotheses otherwise.
+   - **Seeding:** on first start, and whenever a seed page is missing, it is committed to the Stacks repo as an owner commit. An edited page is never overwritten. The safety amendment's rules apply, so voices only propose changes.
+2. **Seed memories: `config/data/memory/seed.yaml`.**
+   - It holds 5–8 short memories, pinned, with source owner and provenance linking to the book page.
+   - They are seeded once and idempotently. Everything else forms through the gist path.
+3. **The owner profile: `people/owner.md`.**
+   - It is a stub of preferences taken from 23's quotes: short answers, decides fast, density over summaries, wants control.
+   - It is seeded with `cloud: allowed` off. The owner can turn it on.
+4. **Kinds.** `books/` and `journals/` join `stacks.kinds`. This is in T1. Journals are the voices' dated, curated reflections, and the no-logs rule applies to them.
+5. **Prompts.**
+   - `lucy.md` and `luke.md` point to the book ("how your mind works is in books/how-our-mind-works; recall it when unsure") instead of restating the model.
+   - Prompt growth stays minimal. `prompt_golden.json` is re-recorded deliberately.
+6. **Tests (3, within the plan's cap, now 39):**
+   - seeding is idempotent and never overwrites an owner edit;
+   - seed memories are pinned and owner-sourced;
+   - the book is recallable and enters attention.
+
+## Amendment: everything in the Stacks and memories is in the vector store (Dec 14, owner: "all the things in the stacks and memories should be part of the vector store for RAG")
+
+This is folded into T4, the indexer, with the test in T4's table.
+
+1. **Coverage.**
+   - Every Stacks page of every kind is chunked, embedded and in FTS: books, journals, projects, people, ideas, remember, instructions, research, references, media cards and the seed book.
+   - Every memory is too: seed, gist, auto, owner and voice, pinned or not.
+   - Archived pages and memories stay indexed. They are ranked down and never dropped.
+   - `people/` pages are embedded locally like everything else. The cloud boundary filters them at recall (T3), not at indexing.
+2. **Freshness.**
+   - A `stack.write` event triggers the librarian, coalesced by `stacks.index_coalesce_ms`, so a page is re-embedded right after its commit.
+   - Memories are embedded on write, as today.
+   - The mtime sweep stays the backstop for owner edits.
+   - Chunks are re-embedded only when their hash changes.
+3. **Spaces.**
+   - `fast` is always used.
+   - `long` is used too when it is on and the route sends that kind there.
+   - The two are never mixed.
+4. **One recall.**
+   - Recall returns memories and Stacks chunks in one fused list (RRF plus recency and importance), each labelled by kind and path so a voice can cite it.
+   - When the librarian is down, it falls back to keywords only, with the existing notice.
+5. **Test.** One parametrized test, within T4's count:
+   - after a write of each kind plus a memory, each one has `fast` vectors and FTS rows within the coalesce window, and recall finds each;
+   - an archived page is still found, but ranked lower;
+   - `people/` hits are absent from a cloud-route recall and present in a local one.
