@@ -36,6 +36,7 @@ WIDE_OPTION, WIDE_WIDTH_OPTION = "@lucy_status_wide", "@lucy_status_wide_w"   # 
 # (ui.status.decisions_words), shown beside the long bar when both fit; its width is "unset" (never chosen) until set
 COMPACT_OPTION, COMPACT_WIDTH_OPTION = "@lucy_status_compact", "@lucy_status_compact_w"   # B70: the line without the host
 # and with LucyTop's use short, for the narrowest bar when the whole line does not fit beside it (never cut mid-mark)
+BARE_OPTION, BARE_WIDTH_OPTION = "@lucy_status_bare", "@lucy_status_bare_w"   # B70: compact without LucyTop's own use
 MIN_OPTION, MIN_WIDTH_OPTION = "@lucy_status_min", "@lucy_status_min_w"   # B70: ⚖ n and ⏸ alone, the last resort
 VOICES = {"C": "Lucy", "CC": "Luke"}   # handoff key (= the bar's range) -> the voice's name
 
@@ -114,9 +115,9 @@ def words(decisions):
     return re.sub(r"⚖ (\d+)", lambda m: form.format(n=m.group(1), key=key), decisions)
 
 
-def line(db, marks=None, wide=False, compact=False):
+def line(db, marks=None, wide=False, compact=False, own=True):
     """The status line's text (tmux markup) from the store; wide: ⚖ n in words (words()); compact (B70): no host, and
-    LucyTop's own use short."""
+    LucyTop's own use short; own=False: without LucyTop's own use (the bare line, B70)."""
     import lucytop.plane.handoff as lucy_handoff
     import lucytop.plane.store as lucy_store
     paused, decisions = marks or _values(db)
@@ -146,6 +147,8 @@ def line(db, marks=None, wide=False, compact=False):
         except Exception:
             continue
     try:   # B57: LucyTop's own use, yellow past the warn levels
+        if not own:
+            raise LookupError("left out")
         own = own_now()
         text = own_text(own, short=compact)
         if text:
@@ -244,15 +247,16 @@ def refresh(db=None, changed_only=False, file=None) -> None:
     try:
         def read(conn):
             marks = _values(conn)
-            return marks, write(conn, marks), line(conn, marks, wide=True), work(conn), line(conn, marks, compact=True)
+            return (marks, write(conn, marks), line(conn, marks, wide=True), work(conn), line(conn, marks, compact=True),
+                    line(conn, marks, compact=True, own=False))
         if db is None:
             import lucytop.plane.store as lucy_store
             with closing(lucy_store.open_db(file, create=False)) as own:
-                marks, text, wide, busy, compact = read(own)
+                marks, text, wide, busy, compact, bare = read(own)
         else:
-            marks, text, wide, busy, compact = read(db)
+            marks, text, wide, busy, compact, bare = read(db)
         least = " · ".join(f"#[range=user|{r}]{v}#[norange]" for r, v in ((DECISIONS, marks[1]), (PAUSE, marks[0])) if v)
-        values = (*marks, text, wide, busy, compact, least)
+        values = (*marks, text, wide, busy, compact, bare, least)
         socket = target_socket()
         if socket is None:
             return None
@@ -265,6 +269,7 @@ def refresh(db=None, changed_only=False, file=None) -> None:
                     ";", "set-option", "-g", WIDE_OPTION, wide, ";", "set-option", "-g", WIDE_WIDTH_OPTION, str(width(wide)+1-paused_cells),
                     ";", "set-option", "-g", WORK_OPTION, busy+" · " if busy else "", ";", "set-option", "-g", WORK_WIDTH_OPTION, str(width(busy)+3 if busy else 0),
                     ";", "set-option", "-g", COMPACT_OPTION, compact, ";", "set-option", "-g", COMPACT_WIDTH_OPTION, str(width(compact)+1-paused_cells),
+                    ";", "set-option", "-g", BARE_OPTION, bare, ";", "set-option", "-g", BARE_WIDTH_OPTION, str(width(bare)+1-paused_cells),
                     ";", "set-option", "-g", MIN_OPTION, least, ";", "set-option", "-g", MIN_WIDTH_OPTION, str(width(least)+1-paused_cells)],
                    capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=float(lucy_config.get("ui.marks_timeout")))
         if getattr(got, "returncode", 1) == 0:

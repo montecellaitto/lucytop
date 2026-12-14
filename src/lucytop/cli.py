@@ -486,7 +486,7 @@ def bottom_bar(compact):
     main_call("set-option","-g",lucy_statusline.WIDE_WIDTH_OPTION,"9999")
     if not main_call("show-options","-gqv",lucy_statusline.WORK_WIDTH_OPTION).strip().isdigit():
         main_call("set-option","-g",lucy_statusline.WORK_WIDTH_OPTION,"9999")   # B10: no work words until the status line sets them   # words only once the status line set them (B26)
-    for name in (lucy_statusline.COMPACT_WIDTH_OPTION,lucy_statusline.MIN_WIDTH_OPTION):   # B70: unset until the status line sets them
+    for name in (lucy_statusline.COMPACT_WIDTH_OPTION,lucy_statusline.BARE_WIDTH_OPTION,lucy_statusline.MIN_WIDTH_OPTION):   # B70: unset until the status line sets them
         if not main_call("show-options","-gqv",name).strip().isdigit():
             main_call("set-option","-g",name,"9999")
     main_call("set-option","-t","main","status-format[0]",status_format(tiers))
@@ -550,9 +550,10 @@ def status_format(tiers):
     def chosen(pick,i=0):   # the first tier (widest first) whose bar fits beside the status line, else tiny
         return pick("tiny") if i>=len(order) else "#{?"+room(tiers[order[i]][0])+","+pick(order[i])+","+chosen(pick,i+1)+"}"
     def line(t):   # B26: ⚖ n in words beside a long bar when both fit
-        if t=="tiny":   # B70: the narrowest bar never cuts a mark: the whole line, else compact, else ⚖ n and ⏸ alone
+        if t=="tiny":   # B70: the narrowest bar never cuts a mark: the whole line, else compact, else bare (no own use), else ⚖ n and ⏸ alone
             return ("#{?"+room(tiers[t][0])+",#{@lucy_status},#{?"+room(tiers[t][0],lucy_statusline.COMPACT_WIDTH_OPTION)+
-                    ",#{"+lucy_statusline.COMPACT_OPTION+"},#{"+lucy_statusline.MIN_OPTION+"}}}")
+                    ",#{"+lucy_statusline.COMPACT_OPTION+"},#{?"+room(tiers[t][0],lucy_statusline.BARE_WIDTH_OPTION)+
+                    ",#{"+lucy_statusline.BARE_OPTION+"},#{"+lucy_statusline.MIN_OPTION+"}}}}")
         if not t.startswith("long"):
             return "#{@lucy_status}"
         return "#{?"+room(tiers[t][0],lucy_statusline.WIDE_WIDTH_OPTION)+",#{"+lucy_statusline.WIDE_OPTION+"},#{@lucy_status}}"

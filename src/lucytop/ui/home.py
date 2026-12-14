@@ -728,7 +728,8 @@ class Home:
                 head += "  · "+str(lucy_config.get("llm.offline.short"))
             if self.own:       # B57: LucyTop's own CPU and memory, said where you look first
                 import lucytop.plane.statusline as lucy_statusline
-                head += "  · "+lucy_statusline.own_text(self.own)
+                full = "  · "+lucy_statusline.own_text(self.own)
+                head += full if len(head)+len(full) <= w-1 else "  · "+lucy_statusline.own_text(self.own, short=True)   # never cut
         head, hint = overview.fit_header(head, hint, w+1, back=False)
         out = [(head.ljust(max(0, w-len(hint)))+hint, "head")]
         self._map, self.hits, self.titles = (), (), {}

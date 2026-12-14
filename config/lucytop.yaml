@@ -302,7 +302,7 @@ ui:
     hint: "{title}: {open} or a click on its ▸ title opens it{also} · {inspect} inspects it · {ask} asks Lucy about it"   # the dim line over the footer naming what the selected tile does ({title}, the keys ui.keys binds to {open} {inspect} {ask}; {also} is hint_fkey when an F-key zooms the tile); plain text, never clickable
     hint_fkey: " · {fkey} zooms it from anywhere"
     hint_min_rows: 10         # the hint line shows only when Home is at least this many rows tall
-    guide: "First steps: ① Running now, no consent needed: setup reads this Mac (apps, manuals, settings, file names; macOS asks before your folders) so search works by words. Waiting for your yes: the search model download (about 90 MB, search by meaning), in F8 Lucy Control › Decisions ② F1 keys ③ F10 Lucy's mind"   # the first-start strip under Home's header (B5; B56: what runs without consent and what waits), wrapped at words to guide_lines; its ✕ button (or h) hides it, remembered in <data folder>/ui_state.json
+    guide: "First steps: ① Waiting for your yes: the search model download (about 90 MB, search by meaning) in F8 Lucy Control › Decisions. Running now without asking: setup reads this Mac (apps, manuals, settings, file names; macOS asks before your folders) so search works by words ② F1 keys ③ F10 Lucy's mind"   # the first-start strip under Home's header (B5; B56: what runs without consent and what waits), wrapped at words to guide_lines; its ✕ button (or h) hides it, remembered in <data folder>/ui_state.json
     guide_lines: 4
     guide_button: "✕ h hide"
     empty_logs: "No log lines yet · the collector publishes the system log here and Lucy's log summary follows"   # the Logs tile before the first line
