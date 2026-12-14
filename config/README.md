@@ -38,6 +38,7 @@ Kept in code on purpose (security boundaries and fixed facts, not tunables): the
 ## Embedders, embedding spaces and model tiers (plan 35 K4; design 38)
 
 - `knowledge.embedder` (`minilm`): the embedding runtime, one of `minilm` (ONNX on the CPU), `ollama` (the registry's loopback ollama, `POST /api/embed`) or `none` (keyword-only). `knowledge.ollama_model` (`nomic-embed-text`) is the ollama embedding model; `knowledge.ollama_timeout` (30) bounds one `/api/embed` request. A kind's vectors change model only after a `model` Decision (verb `reembed`, carried out by the librarian, never the task runner): the new vectors are built beside the old ones (keyed chunk hash and model) and that kind swaps when its set is complete (`knowledge/embed.py` `propose_switch`, `step_switch`, `switching`).
+- `knowledge.sort_by_length` (true): texts are embedded in slices cut from the texts sorted by length, so a slice is not padded to one long outlier (rows come back in order). `knowledge.truncate.{statement,change}` (64): tokens of a text of that kind the embedder reads. `knowledge.spaces.fast.batch_awake` (8, at most 8) and `batch_idle` (32): texts embedded per locked step while the owner works (the engine lock is held about 70 ms) and under the dreaming gate (`dream.idle_minutes`, `cpu_max`, `on_battery`).
 
 ## Personal overrides
 

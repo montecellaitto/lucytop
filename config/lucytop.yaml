@@ -279,6 +279,10 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   embedder: minilm            # the embedding runtime (plan 35 T3): minilm (ONNX on the CPU), ollama (the registry's loopback ollama, knowledge.ollama_model) or none (keyword-only); a kind's vectors change model only after a model Decision (a re-embed, built beside the old vectors, swapped when complete)
   ollama_model: nomic-embed-text   # the ollama embedding model (knowledge.embedder ollama, and the long space); pulled by the owner (a model Decision), never by the librarian
   ollama_timeout: 30          # seconds at most for one ollama /api/embed request (per socket read; loopback only)
+  sort_by_length: true        # embed texts sorted by length (a slice is not padded to one long outlier; rows come back in order)
+  truncate: {statement: 64, change: 64}   # tokens of a text of this kind the embedder reads (short kinds never pay for a long tail)
+  spaces:                     # embedding spaces (design 38): the set of spaces and their runtimes are fixed in code (knowledge/spaces.py)
+    fast: {batch_awake: 8, batch_idle: 32}   # texts embedded per locked step while the owner works (<= 8: the engine lock ~70 ms) / under the dreaming gate
   idle_unload_s: 600          # seconds without an embedding before the model is unloaded (it loads again on the next use)
   max_mb: 2048                # knowledge.sqlite3 size cap (used pages); over it the librarian evicts archived soft chunks, oldest first (hard chunks of present docs never)
   target_pct: 90              # an eviction pass goes down to this percent of max_mb

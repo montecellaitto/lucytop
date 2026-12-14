@@ -380,14 +380,30 @@ class Librarian:
             self.sync(kdb)
         return stored
 
+    def idle(self):
+        """The dreaming gate (dream.idle: the owner and the machine idle, on AC unless dream.on_battery); a failing
+        check counts as awake."""
+        import lucytop.knowledge.dream as lucy_dream
+        try:
+            return bool(lucy_dream.idle(self.clock(), self._state())[0])
+        except Exception:
+            return False
+
+    def batch(self, space="fast"):
+        """Texts embedded per locked step (design 38 §3.4): knowledge.spaces.<space>.batch_idle under the dreaming
+        gate, else batch_awake (<= 8, so the engine lock is held about 70 ms at most while the owner works)."""
+        cfg = lucy_config.get("knowledge.spaces."+space) or {}
+        return max(1, int(cfg.get("batch_idle" if self.idle() else "batch_awake") or 1))
+
     def memories(self, kdb):
-        """Memory upkeep while idle: embed new memories into the engine (memory.index; saved with the snapshot), then
-        the candidates. Not while paused or keyword-only."""
+        """Memory upkeep: embed up to one batch() of new memories into the engine (memory.index under the lock; saved
+        with the snapshot), then the candidates. Not while paused or keyword-only."""
         if self.engine is None or self.paused():
             return 0
         import lucytop.knowledge.memory as lucy_memory
+        size = self.batch()
         with self.lock:
-            added = lucy_memory.index(self._state(), self.engine, self.embedder, self.clock())
+            added = lucy_memory.index(self._state(), self.engine, self.embedder, self.clock(), limit=size)
         if added:
             try:
                 with self.lock:

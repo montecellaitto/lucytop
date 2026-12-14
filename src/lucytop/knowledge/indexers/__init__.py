@@ -12,6 +12,7 @@ Indexing belongs to the librarian (Task 7) only, never a UI or collector thread.
 for Task 7. embedder=None indexes keyword-only (docs and FTS, no vectors)."""
 from typing import Callable, Iterable, Protocol
 
+import lucytop.knowledge.embed as lucy_embed
 import lucytop.knowledge.guard as lucy_guard
 import lucytop.knowledge.library as lucy_library
 from lucytop.knowledge.indexers import apps, filemap, lucytop_docs, manuals, settings, usage
@@ -131,8 +132,9 @@ def _embed(db, embedder, hashes, counts):
     hashes = [h for h in hashes if h in texts]
     if not hashes:
         return True
-    try:
-        vecs = embedder.embed([texts[h] for h in hashes])
+    kinds = dict(db.execute(f"SELECT hash, kind FROM chunks WHERE hash IN ({','.join('?'*len(hashes))})", hashes).fetchall())
+    try:   # the per-kind cut (knowledge.truncate) and the length-sorted slices (knowledge/embed.py)
+        vecs = lucy_embed.embed_texts(embedder, [texts[h] for h in hashes], [kinds.get(h) for h in hashes])
     except Exception:
         counts["errors"] += 1
         return False

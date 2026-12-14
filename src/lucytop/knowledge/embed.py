@@ -103,6 +103,34 @@ def _read(path):
         os.close(fd)
 
 
+def tokens(text):
+    """A rough token count, as the indexers chunk (indexers/base.py tokens): a word or four characters, whichever is more."""
+    text = str(text)
+    return max(len(text.split()), len(text)//4)
+
+
+def slices(texts, size):
+    """Index lists of at most size texts each: in order, or (knowledge.sort_by_length) shortest first, so each slice
+    holds texts of about one length and pads little (design 38 §3.4)."""
+    order = list(range(len(texts)))
+    if lucy_config.get("knowledge.sort_by_length"):
+        order.sort(key=lambda i: tokens(texts[i]))
+    return [order[i:i+size] for i in range(0, len(order), max(1, int(size)))]
+
+
+def truncate(text, kind):
+    """text cut to knowledge.truncate.<kind> tokens (a word or four characters each), at a word boundary; unchanged
+    for a kind without a cut. Short kinds (statement, change) never pay for a long tail."""
+    most = (lucy_config.get("knowledge.truncate") or {}).get(kind)
+    text = str(text)
+    if not most or tokens(text) <= int(most):
+        return text
+    out = " ".join(text.split()[:int(most)])
+    if len(out) > 4*int(most):
+        out = out[:4*int(most)].rsplit(" ", 1)[0] if " " in out[:4*int(most)] else out[:4*int(most)]
+    return out
+
+
 class MiniLM:
     """One ONNX session and its tokenizer; embed() runs in slices of knowledge.embed_batch, mean-pools over the attention mask and normalises."""
 
@@ -113,15 +141,17 @@ class MiniLM:
         self.dim = last if isinstance(last, int) else 384
 
     def embed(self, texts):
-        """Rows for texts, run in slices of knowledge.embed_batch texts, so peak memory is bounded whatever len(texts)."""
+        """Rows for texts, run in slices of knowledge.embed_batch texts, so peak memory is bounded whatever len(texts).
+        With knowledge.sort_by_length the slices are cut from the texts sorted by length (design 38 §3.4), so a slice is
+        not padded to one long outlier; the rows come back in the order of texts."""
         import numpy as np
         texts = [str(t) for t in texts]
         if not texts:
             return np.zeros((0, self.dim), dtype=np.float32)
         size = max(1, int(lucy_config.get("knowledge.embed_batch")))
         out = np.empty((len(texts), self.dim), dtype=np.float32)
-        for start in range(0, len(texts), size):
-            out[start:start+size] = self._batch(texts[start:start+size])
+        for rows in slices(texts, size):
+            out[rows] = self._batch([texts[i] for i in rows])
         _touch()
         return out
 
@@ -430,5 +460,9 @@ def describe():
 
 
 def embed_texts(embedder, texts, kinds=None):
-    """embedder.embed(texts): the one entry the library's embedding goes through."""
-    return embedder.embed(list(texts))
+    """embedder.embed(texts) after the per-kind cut (truncate; kinds: one kind per text, or None): the entry the
+    library's own embedding goes through (indexers, the switch)."""
+    texts = list(texts)
+    if kinds is not None:
+        texts = [truncate(t, k) for t, k in zip(texts, kinds)]
+    return embedder.embed(texts)

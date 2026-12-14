@@ -397,15 +397,16 @@ def _meta(db, key, default=None):
     return default if row is None else _loads(row[0], default)
 
 
-def index(db, engine, embedder, now=None) -> int:
+def index(db, engine, embedder, now=None, limit=None) -> int:
     """The librarian's pass over memories: embeds active memories missing from the engine (outside any transaction),
     adds them (kind memory) and joins them to clusters; drops memories no longer active from the engine and their
-    clusters. Returns how many were embedded."""
+    clusters. limit: at most this many embedded per call (the librarian's batch_awake / batch_idle, design 38 §3.4).
+    Returns how many were embedded."""
     np = _numpy()
     have = {i[len(PREFIX):] for i in engine.ids() if i.startswith(PREFIX)}
     active = {r["id"]: r for r in db.execute("SELECT id, text, created, hard FROM memories WHERE status='active'")}
     gone = sorted(have-set(active))
-    new = [active[i] for i in active if i not in have]
+    new = [active[i] for i in active if i not in have][:limit]
     if gone:
         engine.remove([PREFIX+i for i in gone])
         with db:
