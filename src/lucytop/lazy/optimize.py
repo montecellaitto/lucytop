@@ -187,7 +187,8 @@ def wait(run,name):
 
 
 def _settle(version,verb):
-    """A version applied or rolled back here: its open optimizer action is decided at the cli door the same way."""
+    """A version applied or rolled back here: its open optimizer action is decided at the cli door the same way. Applying
+    is the owner's own act (a settings change, not background AI work), so F12 does not hold it."""
     import lucytop.plane.actions as lucy_actions
     import lucytop.plane.store as lucy_store
     with lucy_store.connect() as db:
@@ -200,7 +201,7 @@ def _settle(version,verb):
                     continue
                 if a.state=="proposed":
                     lucy_actions.approve(db,a.id,"cli")
-                if lucy_actions.start(db,a.id):
+                if lucy_actions._begin(db,a.id):   # the owner's own act: never paused (F12 pauses background work)
                     lucy_actions.finish(db,a.id,True,note="applied with lazy optimize apply")
             except ValueError:
                 pass

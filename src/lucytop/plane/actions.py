@@ -203,6 +203,12 @@ def start(db, id, check: Callable[[Action], str | None] | None = None) -> bool:
     arguments changed since approval) turns it stale instead, and it never runs."""
     if _blocked(db):
         return False
+    return _begin(db, id, check)
+
+
+def _begin(db, id, check=None):
+    """approved -> running with start()'s re-check but no pause gate: an owner door carrying out its own approval
+    (an optimizer proposal applied from the CLI)."""
     a = get(db, id)
     if a is None or a.state != "approved":
         return False

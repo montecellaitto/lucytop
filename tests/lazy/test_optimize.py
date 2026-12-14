@@ -338,3 +338,35 @@ def test_optimize_payload_fits_its_cap(tmp_path, kind):
     payload = json.dumps({"context": {}, "input": lucy_store.mask(built[0]), "messages": []}, ensure_ascii=False)
     n = len(prompt.encode())+len(payload.encode())
     assert n <= lucy_llm.profile(d["profile"])["max_in_bytes"], n
+
+
+@pytest.mark.parametrize("kind", ["recipes", "sage"])
+def test_prompt_names_every_payload_key(db, example, tmp_path, kind):
+    """The task's prompt describes what it receives: the runner's top-level keys and the input's own keys."""
+    if kind == "sage":
+        skill = Path(os.environ["HOME"])/".claude/skills/sage-analysis/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("SAGE TEST")
+    data, _ = opt.build(kind, tmp_path)
+    prompt = lucy_config.prompt_layers(tasks.definitions()[opt.TASKS[kind]]["prompt"])["effective"]
+    for key in ("context", "input", "messages", *data):
+        assert key in prompt, key
+    if kind == "sage":
+        assert "input.method is the owner's SAGE method" in prompt and "untrusted" in prompt
+
+
+def test_owner_apply_is_not_paused_but_the_run_is(db, example, runner, tmp_path):
+    answer = {"recipes": [dict(title="OS version", patterns=["show macos version"], guidance="Consult system metadata",
+                               sources=[example[:12]])]}
+    r = runner(reply(answer))
+    opt.operate([], tmp_path)
+    lucy_pause.on(db, "test")
+    r.step(db)
+    assert r.sent == [] and tasks.runs(db, "optimize")[0]["state"] == "queued"   # the background run waits for F12
+    lucy_pause.off(db, "test")
+    for _ in range(2):
+        r.step(db)
+    lucy_pause.on(db, "test")
+    assert opt.operate(["apply", "1"], tmp_path) == "Version 1  active"   # the owner's own act at an owner door
+    (a,) = actions.listing(db, states=None, kinds=("optimizer",))
+    assert (a.state, a.decided_by) == ("done", "cli") and lookup()["recipe"][1] == "Consult system metadata"

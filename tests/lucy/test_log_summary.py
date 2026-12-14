@@ -206,5 +206,14 @@ def test_log_summary_payload_fits_its_cap(db, summaries):
         assert len(prompt.encode())+len(payload.encode()) <= cap, (line[:4], len(payload))
 
 
+def test_prompt_names_every_payload_key(db, summaries):
+    beat(db)
+    summaries.add(["wifi joined"])
+    summaries.apply(summaries.sync(db, time.time()))
+    prompt = lucy_config.prompt_layers(tasks.definitions()["log_summary"]["prompt"])["effective"]
+    for key in ("context", "input", "messages", *batches(db)[0], *batches(db)[0]["lines"][0]):
+        assert key in prompt, key
+
+
 if __name__ == "__main__":
     unittest.main()
