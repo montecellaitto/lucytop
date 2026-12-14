@@ -1227,3 +1227,118 @@ def test_inv_20_parameters_within_schema(i, how):
         assert (lucy_config.overrides(fresh=True), lucy_config.get(dotted)) == before   # refused: Θ unchanged
     for k, e in RANGED:   # Θ stays in its domain
         assert lucy_config.validate_value(e, lucy_config.get(k.partition(":")[2])) == lucy_config.get(k.partition(":")[2])
+
+
+# --- K4 (T3, K-a, K-d/e) ---------------------------------------------------------------------------------------------
+# plan 35 T3 + K-d/K-e: embedding spaces. A second FakeEmbedder model is the `long` space; `switch` moves a library
+# kind between spaces through the real model Decision and step_switch (built beside the old vectors, swapped when
+# complete); `recall_spaces` is recall fused by rank across both engines. I19 per space: memories stay in fast (the
+# clusters partition the active soft memories there), each engine holds only the kinds its space serves, from its own
+# model, and the two engines never share a row (cosines are never compared across spaces).
+import lucytop.knowledge.embed as lucy_embed  # noqa: E402
+import lucytop.plane.actions as lucy_actions  # noqa: E402
+
+
+class LongFakeEmbedder(FakeEmbedder):
+    model = "fake-long-384"
+
+
+SPACE_KINDS = ("man", "note")
+
+
+def _long(w):
+    if not hasattr(w, "long_emb"):
+        w.long_emb = LongFakeEmbedder()
+        w.long_engine = NumpyEngine(w.long_emb.model, w.long_emb.dim)
+    return w.long_emb, w.long_engine
+
+
+def _sync_spaces(w):
+    """The librarian's sync over both spaces: each engine holds exactly the chunks of the kinds its space serves."""
+    emb, long_engine = _long(w)
+    served = {k for k, s in lucy_embed.active(w.kdb).items() if s == "long"}
+    for space, engine, model in (("fast", w.engine, w.emb.model), ("long", long_engine, emb.model)):
+        engine.remove([i for i in engine.ids() if not i.startswith(lucy_recall.MEMORY)])
+        rows = [r for r in w.kdb.execute("SELECT c.id, c.hash, c.kind, c.at, c.archived, c.hard, v.vec FROM chunks c JOIN vecs v "
+                                         "ON v.hash=c.hash AND v.model=?", (model,)).fetchall()
+                if (r[2] in served) == (space == "long")]
+        if rows:
+            engine.add([lucy_recall.engine_id(r[0], r[1]) for r in rows],
+                       np.array([np.frombuffer(r[6], dtype=np.float32) for r in rows]),
+                       [{"kind": r[2], "at": r[3], "archived": r[4], "hard": r[5]} for r in rows])
+
+
+def _switch_space(self, kind, space, approve=True):
+    """Move a library kind to a space: the model Decision (approved by the owner's door, or rejected), then the
+    re-embed beside the old vectors and the swap. Memories never move (route pins them; propose refuses nothing here
+    because the World only ever moves library kinds)."""
+    emb, _ = _long(self)
+    before = lucy_embed.active(self.kdb).get(kind, "fast")
+    i = lucy_embed.propose_switch(self.kdb, self.db, {kind: space})
+    if i is not None and lucy_actions.get(self.db, i).state == "proposed":
+        lucy_actions.decide(self.db, i, "approve" if approve else "reject", "control")
+    got = lucy_embed.step_switch(self.kdb, self.db, {"fast": self.emb, "long": emb})
+    now = lucy_embed.active(self.kdb).get(kind, "fast")
+    assert now in (before, space) and (got == "swapped") == (now != before or (got == "swapped" and before == space))
+    if got != "swapped":
+        assert now == before   # not approved: the old vectors keep serving
+    _sync_spaces(self)
+    return got
+
+
+def _recall_spaces(self, query):
+    """I17 across spaces: a fused recall changes no store."""
+    emb, long_engine = _long(self)
+    before = self.snapshot()
+    hits = lucy_recall.search(self.kdb, query, None, None, expand=1, now=self.t,
+                              spaces=[("fast", self.emb, self.engine, None), ("long", emb, long_engine, 5.0)])
+    assert self.snapshot() == before
+    return hits
+
+
+World.switch_space = _switch_space
+World.recall_spaces = _recall_spaces
+OPS["switch"] = st.tuples(st.just("switch"), st.sampled_from(SPACE_KINDS), st.sampled_from(("fast", "long")), st.booleans())
+OPS["recall_spaces"] = st.tuples(st.just("recall_spaces"), st.sampled_from(QUERIES))
+_apply_before_k4 = apply
+
+
+def apply(w, op):   # noqa: F811 (the K4 operations, then every earlier one)
+    if op[0] == "switch":
+        return w.switch_space(*op[1:])
+    if op[0] == "recall_spaces":
+        return w.recall_spaces(op[1])
+    return _apply_before_k4(w, op)
+
+
+def check_19_spaces(w):
+    """I19 per space: memories only in fast; each engine only the kinds its space serves; no row in both."""
+    if not hasattr(w, "long_engine"):
+        return
+    served = {k for k, s in lucy_embed.active(w.kdb).items() if s == "long"}
+    fast_ids, long_ids = set(w.engine.ids()), set(w.long_engine.ids())
+    assert not fast_ids & long_ids
+    assert not [i for i in long_ids if i.startswith(lucy_recall.MEMORY)]
+    assert all(w.long_engine.meta(i)["kind"] in served for i in long_ids)
+    assert not [i for i in fast_ids if w.engine.meta(i)["kind"] in served]
+    assert w.long_engine.model != w.engine.model
+
+
+KnowledgeMachine.switch_space = rule(op=OPS["switch"])(lambda self, op: self._do(*op))
+KnowledgeMachine.recall_spaces = rule(op=OPS["recall_spaces"])(lambda self, op: self._do(*op))
+KnowledgeMachine.inv_19_spaces = invariant()(lambda self: check_19_spaces(self.w))
+
+
+@bounded(20)
+@given(ops("remember", "candidate", "forget", "coalesce", "upkeep", "index", "switch", "recall_spaces", min_size=3, max_size=16))
+def test_inv_19_two_spaces(seq):
+    with World(memory__merge_min=2) as w:
+        w.library()
+        run(w, seq, check_19, check_19_spaces)
+        w.switch_space("man", "long")
+        w.recluster()
+        check_19(w)
+        check_19_spaces(w)
+        assert lucy_embed.active(w.kdb).get("man") == "long" and w.long_engine.size
+        hits = w.recall_spaces("nginx config reload")
+        assert any(h["kind"] == "man" for h in hits)

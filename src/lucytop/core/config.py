@@ -30,6 +30,8 @@ DENIED = ("lucytop.yaml:paths.*", "lucytop.yaml:claude.*", "lucytop.yaml:collect
           "lucytop.yaml:models.light_free_mb_min",   # the free-memory threshold's floor: Lucy's free loads never go below it
           # what the installer downloads for the knowledge library (URLs) and the sha256 each file must match.
           "lucytop.yaml:knowledge.models.*",
+          # plan 35 K-e: an embedding space is turned on only by an approved model Decision (knowledge/spaces.py)
+          "lucytop.yaml:knowledge.spaces.*.enabled",
           # data tables: what feeds a safety or privacy judgement stays in the repo file.
           "data/lazy_route.yaml:careful", "data/lazy_route.yaml:careful.*",          # destructive commands (second opinion)
           "data/connections.yaml:telemetry", "data/connections.yaml:telemetry.*",    # what is flagged as telemetry

@@ -282,7 +282,10 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   sort_by_length: true        # embed texts sorted by length (a slice is not padded to one long outlier; rows come back in order)
   truncate: {statement: 64, change: 64}   # tokens of a text of this kind the embedder reads (short kinds never pay for a long tail)
   spaces:                     # embedding spaces (design 38): the set of spaces and their runtimes are fixed in code (knowledge/spaces.py)
-    fast: {batch_awake: 8, batch_idle: 32}   # texts embedded per locked step while the owner works (<= 8: the engine lock ~70 ms) / under the dreaming gate
+    fast: {batch_awake: 8, batch_idle: 32, query_prefix: ""}   # MiniLM on the CPU (knowledge.threads, max_tokens, chunk_tokens), always on; texts embedded per locked step while the owner works (<= 8: the engine lock ~70 ms) / under the dreaming gate; query_prefix: put before a recall query only (never a stored chunk), for an instruction-style embedder
+    long: {enabled: false, idle_only: true, keep_alive: -1, query_wait: 0.05, max_tokens: 1024, batch_idle: 32, query_prefix: ""}   # nomic-embed-text (knowledge.ollama_model) over loopback ollama, on the GPU: off until a model Decision turns it on (enabled is repo-only); builds only while idle and when the GPU is free (no LLM loaded, or free memory >= models.free_mb_min); recall waits query_wait seconds for its query, then skips it (+long skipped)
+  route: {memory: fast, episode: fast, journal: fast, change: fast, statement: fast, file_summary: fast, project: fast, settings: fast, lucytop_doc: fast, manual: fast, man: fast}   # the space each kind lives in (fast or long; memories stay in fast for good); a change re-embeds that kind only after a model Decision and swaps when complete
+  space_threads: 2            # threads that embed recall queries for the spaces outside this process (a slow one is skipped past its query_wait)
   idle_unload_s: 600          # seconds without an embedding before the model is unloaded (it loads again on the next use)
   max_mb: 2048                # knowledge.sqlite3 size cap (used pages); over it the librarian evicts archived soft chunks, oldest first (hard chunks of present docs never)
   target_pct: 90              # an eviction pass goes down to this percent of max_mb

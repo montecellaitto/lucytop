@@ -139,6 +139,7 @@
   "lucytop.yaml:llm.profiles.*.timeout",
   "lucytop.yaml:models.light_free_mb_min",
   "lucytop.yaml:knowledge.models.*",
+  "lucytop.yaml:knowledge.spaces.*.enabled",
   "data/lazy_route.yaml:careful",
   "data/lazy_route.yaml:careful.*",
   "data/connections.yaml:telemetry",

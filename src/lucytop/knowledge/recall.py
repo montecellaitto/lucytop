@@ -202,27 +202,81 @@ def _out(hit, score, why):
             "score": round(float(score), 6), "why": why, "at": float(hit["at"] or 0), "hard": bool(hit["hard"])}
 
 
+_pool, _pool_lock = None, threading.Lock()
+
+
+def _space_pool():
+    """The small pool that embeds a query for the spaces outside this process (ollama over loopback), so a slow one
+    never holds recall: it is waited on for its query_wait only (knowledge.space_threads threads)."""
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+            _pool = ThreadPoolExecutor(max_workers=lucy_config.number("knowledge.space_threads", 2),
+                                       thread_name_prefix="lucytop-space")
+        return _pool
+
+
+def meaning(spaces, query, kinds, since, n, lock=None):
+    """The vector legs of recall across embedding spaces (design 38 §3.2): ([keys of each space, best first], [spaces
+    skipped]). spaces: [(name, embedder, engine, wait)]; a space with a wait embeds the query on the space pool
+    (started first, so the spaces run in parallel) and is skipped when it does not answer within wait seconds or
+    fails; one with wait None (the in-process CPU space) embeds inline and is never skipped. A space's query_prefix is
+    put before the query (never before a stored chunk). Each space searches only
+    its own engine with the same masks: cosines are never compared across spaces, only ranks are fused."""
+    import lucytop.knowledge.spaces as lucy_spaces
+    started, lists, skipped = {}, [], []
+    live = [(name, emb, eng, wait) for name, emb, eng, wait in spaces if emb is not None and eng is not None and eng.size]
+
+    def text(name):   # knowledge.spaces.<s>.query_prefix: the query only, never a stored chunk (design 38 §3.7)
+        return str(lucy_spaces.cfg(name).get("query_prefix") or "")+query
+    for name, emb, eng, wait in live:
+        if wait is not None:
+            started[name] = (_space_pool().submit(emb.embed, [text(name)]), time.monotonic())
+    vecs = {}
+    for name, emb, eng, wait in live:
+        if wait is None:
+            vecs[name] = emb.embed([text(name)])[0]
+    for name, emb, eng, wait in live:
+        if wait is None:
+            continue
+        future, at = started[name]
+        try:
+            vecs[name] = future.result(timeout=max(0.0, float(wait)-(time.monotonic()-at)))[0]
+        except Exception:   # past its wait, or the space failed: the others and the keywords still answer
+            future.cancel()
+            skipped.append(name)
+    for name, emb, eng, wait in live:
+        if name in vecs:
+            try:
+                with lock or nullcontext():
+                    found = eng.search(vecs[name], n, {"kinds": kinds, "since": since, "archived": False})
+            except ValueError:   # an answer of another size than the engine's: that space is skipped
+                skipped.append(name)
+                continue
+            lists.append([eid if eid.startswith(MEMORY) else eid.rsplit(":", 1)[0] for eid, _ in found])
+    return lists, skipped
+
+
 def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, now=None, lock=None, touched=None,
-           deadline=None):
+           deadline=None, spaces=None):
     """Hybrid search over the library connection db (see the module doc). embedder/engine None: keywords only.
-    touched (a set) receives the chunk ids returned, for the librarian's batched last_access bump."""
+    spaces: [(name, embedder, engine, wait)] for recall across embedding spaces (meaning()); None means the one pair
+    embedder/engine. A skipped space adds "+<space> skipped" to every hit's why. touched (a set) receives the chunk ids
+    returned, for the librarian's batched last_access bump."""
     now = time.time() if now is None else now
     query = mask(query)
     n, rrf = int(setting("recall_candidates")), float(setting("rrf_k"))
     _bounded(db, deadline)
     try:
-        meaning = []
-        if embedder is not None and engine is not None and engine.size:
-            vec = embedder.embed([query])[0]
-            with lock or nullcontext():
-                found = engine.search(vec, n, {"kinds": kinds, "since": since, "archived": False})
-            meaning = [eid if eid.startswith(MEMORY) else eid.rsplit(":", 1)[0] for eid, _ in found]
+        lists, skipped = meaning(spaces if spaces is not None else [("fast", embedder, engine, None)], query, kinds, since,
+                                 n, lock)
         try:
             words = _keywords(db, query, kinds, since, n)
         except sqlite3.OperationalError:   # interrupted at the deadline, or an unreadable index: no keyword leg
             words = []
         score, legs, rows = {}, {}, {}
-        for leg, keys in (("meaning", meaning), ("keywords", [key for key, _ in words])):
+        for leg, keys in [("meaning", keys) for keys in lists]+[("keywords", [key for key, _ in words])]:
             for rank, key in enumerate(keys):
                 score[key] = score.get(key, 0.0)+1.0/(rrf+rank+1)
                 legs.setdefault(key, set()).add(leg)
@@ -236,7 +290,7 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
                     since is not None and float(hit["at"] or 0) < since):
                 continue
             total = base+_boost(hit, now)
-            why = "both" if len(legs[key]) == 2 else next(iter(legs[key]))
+            why = ("both" if len(legs[key]) == 2 else next(iter(legs[key])))+"".join(f" +{sp} skipped" for sp in skipped)
             if hit["id"] not in best or total > best[hit["id"]][0]:
                 best[hit["id"]] = (total, hit, why)
         ranked = sorted(best.values(), key=lambda b: -b[0])[:k]
@@ -363,8 +417,8 @@ def recall(query, kinds=None, k=10, since=None, agent=None, expand=0):
     return fallback(req)
 
 
-def answer(message, path, embedder, engine, lock, touched=None, on_recall=None):
-    """The librarian's reply to one request dict (see Server)."""
+def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, spaces=None):
+    """The librarian's reply to one request dict (see Server); spaces: as search()."""
     try:
         req = request(message.get("query"), message.get("kinds"), message.get("k", 10), message.get("since"),
                       message.get("agent"), message.get("expand", 0))
@@ -373,7 +427,7 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None):
     db = open_library(path, float(setting("fallback_wait")))
     try:
         hits = search(db, req["query"], embedder, engine, req["kinds"], req["k"], req["since"], req["expand"], lock=lock,
-                      touched=touched)
+                      touched=touched, spaces=spaces)
     finally:
         db.close()
     if on_recall is not None and req["agent"]:

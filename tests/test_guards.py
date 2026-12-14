@@ -124,7 +124,8 @@ GATEWAY_EXEMPT = {"lucy/panes.py": "Lucy Claude's interactive panes are not stat
                   "models/actions.py": "model actions: a start is a command handed to the owner, never run here",
                   # plan 35 T3: the knowledge embedder names the ollama runtime and asks its loopback /api/embed for
                   # vectors (Ollama.embed refuses another base); never a chat call (test_knowledge_embed_never_chats)
-                  "knowledge/embed.py": "embeddings over loopback ollama (/api/embed), never a model chat call"}
+                  "knowledge/embed.py": "embeddings over loopback ollama (/api/embed), never a model chat call",
+                  "knowledge/spaces.py": "names the long space's runtime (fixed in code); embeds only through knowledge/embed.py"}
 # (module, exact snippet on the line): why it is not a provider call. Each entry is one known line.
 GATEWAY_ALLOWED = {
     ("core/config.py", "def claude_cli("): "the CLI lookup's own definition",

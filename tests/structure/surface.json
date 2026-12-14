@@ -1050,12 +1050,23 @@
   "FILES",
   "MAX_FILE",
   "MiniLM",
+  "OllamaEmbedder",
+  "RUNTIMES",
+  "active",
+  "describe",
+  "embed_texts",
   "folder",
   "idle_check",
   "last_used",
   "load",
   "pins",
+  "propose_switch",
   "reason",
+  "slices",
+  "step_switch",
+  "switching",
+  "tokens",
+  "truncate",
   "unload"
  ],
  "lucy_library.py": [
@@ -1601,5 +1612,24 @@
   "proof",
   "saved_defaults",
   "start_command"
+ ],
+ "lucy_spaces.py": [
+  "DEFAULT",
+  "PINNED",
+  "SPACES",
+  "cfg",
+  "cut",
+  "enable",
+  "enabled",
+  "gpu_free",
+  "load",
+  "may_build",
+  "moves",
+  "names",
+  "query_wait",
+  "route",
+  "served",
+  "serving",
+  "snapshot"
  ]
 }

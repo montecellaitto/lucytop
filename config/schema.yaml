@@ -115,6 +115,16 @@
 "lucytop.yaml:knowledge.truncate.change": {"type": "int", "min": 8, "max": 512, "desc": "Tokens of a change batch the embedder reads", "apply": "live"}
 "lucytop.yaml:knowledge.spaces.fast.batch_awake": {"type": "int", "min": 1, "max": 8, "desc": "Texts the fast space embeds per locked step while the owner works (at most 8: the engine lock is held about 70 ms)", "apply": "live"}
 "lucytop.yaml:knowledge.spaces.fast.batch_idle": {"type": "int", "min": 1, "max": 512, "desc": "Texts the fast space embeds per locked step under the dreaming gate", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.fast.query_prefix": {"type": "str", "pattern": "^[^\\n]{0,200}$", "desc": "Text put before a recall query in the fast space (never before a stored chunk): for an instruction-style embedder", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.long.query_prefix": {"type": "str", "pattern": "^[^\\n]{0,200}$", "desc": "Text put before a recall query in the long space (never before a stored chunk): for an instruction-style embedder", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.long.idle_only": {"type": "bool", "desc": "The long space embeds only under the dreaming gate (idle)", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.long.keep_alive": {"type": "int", "min": -1, "max": 86400, "desc": "Seconds ollama keeps the long space's model loaded after a request (-1: pinned)", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.long.query_wait": {"type": "float", "min": 0.01, "max": 1, "desc": "Seconds recall waits for the long space's query embedding before skipping it (+long skipped)", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.long.max_tokens": {"type": "int", "min": 16, "max": 8192, "desc": "Tokens of one text the long space reads", "apply": "live"}
+"lucytop.yaml:knowledge.spaces.long.batch_idle": {"type": "int", "min": 1, "max": 512, "desc": "Texts the long space embeds per step (it builds only while idle)", "apply": "live"}
+"lucytop.yaml:knowledge.route.*": {"type": "choice", "choices": ["fast", "long"], "desc": "The embedding space this kind lives in; a change re-embeds that kind only after a model Decision", "apply": "live"}
+"lucytop.yaml:knowledge.route.memory": {"type": "choice", "choices": ["fast"], "desc": "Memories stay in the fast space for good (clustering compares them with each other)", "apply": "live"}
+"lucytop.yaml:knowledge.space_threads": {"type": "int", "min": 1, "max": 8, "desc": "Threads that embed recall queries for the spaces outside the librarian process", "apply": "restart"}
 "lucytop.yaml:knowledge.idle_unload_s": {"type": "int", "min": 30, "max": 86400, "desc": "Seconds without an embedding before the model is unloaded (loaded again on the next use)", "apply": "live"}
 "lucytop.yaml:knowledge.max_mb": {"type": "int", "min": 64, "max": 1048576, "desc": "Size cap of knowledge.sqlite3 in MB (used pages); over it archived soft chunks are evicted oldest first, hard chunks of present docs never", "apply": "live"}
 "lucytop.yaml:knowledge.target_pct": {"type": "int", "min": 10, "max": 100, "desc": "An eviction pass of knowledge.sqlite3 goes down to this percent of knowledge.max_mb", "apply": "live"}
