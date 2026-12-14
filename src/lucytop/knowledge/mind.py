@@ -350,7 +350,7 @@ class Mind:
         got = lucy_hypotest.plan({"src": src, "dst": dst, "kind": kind, "rel": rel, "roles": lucy_grammar.render(st),
                                   "valid_from": now})
         if (got["kind"] == "decision" and got["command"] == text) or \
-                (text.casefold() in lucy_hypotest.READ_ONLY and got["kind"] == text.casefold()):
+                (text.casefold() in lucy_hypotest.READ_ONLY and got["read_only"]):   # a core relation is checked by facts
             return text
         raise ValueError(f"a proposed test that does not read back as one: {text!r}")
 

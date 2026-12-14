@@ -10,13 +10,18 @@ A hypothesis is an open mind statement (an edge with status `hypothesis`, writte
   `command` action for the owner (once per hypothesis; never run here, no tool, no command, no model).
 - test(h, mind) gathers the evidence, then judges it with the grammar (I4): only evidence that may act (a `fact` or
   `confirmed` statement from the collector, an index or the owner: grammar.ACTORS) counts. A trusted match calls
-  grammar.confirm and the hypothesis becomes `confirmed`, its source the evidence's; a trusted conflict (the same
+  grammar.confirm and the hypothesis becomes `confirmed`, its source the evidence's and its `evidence` role the stored
+  statement's id (`edge:<rowid>`, or the store it was read from). Only a STORED statement whose compact form says the
+  same subject, relation and object confirms (seam 3 I1): statements a caller passes in (`extra`) may contradict but
+  never confirm, and a `changes` check never makes a statement at all: change rows that name the subject and object
+  are only cited (`cited`), the hypothesis stays open. A trusted conflict (the same
   statement negated, or another object of a relation in thought.functional) makes it `contradicted` with
   valid_to = now (I14; ruling Q5: never retired); trusted evidence both ways, or none, leaves it unchanged. Voices,
   the model, tasks and documents agreeing any number of times confirm nothing: their likelihood ratio is 1.
 - test_hypotheses(mind) tests the next `mind.hypotest_batch` open hypotheses (a rowid cursor in mind meta, wrapping),
   checking halt() between them: one bounded dreaming step (wired by plan 35 T11).
 Everything written is masked; nothing is deleted (I8): a status changes, the row stays."""
+import dataclasses
 import json
 import re
 import time
@@ -65,7 +70,8 @@ def plan(h) -> dict:
     if proposed is not None and proposed.casefold() not in READ_ONLY:
         return {"kind": "decision", "read_only": False, "command": lucy_mind.mask(proposed)[:COMMAND_CHARS],
                 "read": plan({**h, "roles": ""})}
-    kind = proposed.casefold() if proposed else ("facts" if rel in lucy_grammar.CORE else "changes")
+    # a core relation is always checked against facts: a writer's `test: changes` never weakens it (seam 3 I1)
+    kind = "facts" if rel in lucy_grammar.CORE else (proposed.casefold() if proposed else "changes")
     if kind == "facts":
         return {"kind": "facts", "read_only": True, "pattern": {"subj": h["src"], "rel": rel, "obj": h["dst"]}}
     since = float(h.get("valid_from") or 0)
@@ -81,33 +87,52 @@ def _labels(mind, h):
     return mind.label(h["src"]), mind.label(h["dst"])
 
 
+REF = "evidence"   # the confirmed hypothesis's role naming the stored statement that confirmed it
+
+
 def evidence(h, mind, check, extra=(), sources=SOURCES) -> list:
-    """Statements bearing on h from the check (bounded): mind statements in node ids, the other sources' and the
-    caller's extra ones as they are. Masked like everything the stores hold."""
+    """Stored statements bearing on h (bounded), each with its id in extra[REF]: the mind's open
+    edges with h's subject and relation (their source is the row's created_by, never the text's claim), then, for a
+    `facts` check, the other sources' (REF: facts:<sources>). The caller's extra ones follow as they are, with no REF: they never confirm. A
+    `changes` check's word matches are no statements (see cited). Masked like everything the stores hold."""
     out, rel = [], _rel(h)
-    if check["kind"] == "facts":
-        for st, ends, closed in lucy_facts._mind(mind.db, rel=rel, subj=h["src"]):
-            if not closed and ends:
-                st.subj, st.obj = ends
+    if check["kind"] in READ_ONLY:   # a `changes` check also takes a stored fact that says the same (its relation too)
+        rows = mind.db.execute(
+            "SELECT rowid, src, dst, roles, status, created_by FROM edges WHERE COALESCE(rel, kind)=? AND valid_to IS NULL "
+            "AND rowid!=? AND roles IS NOT NULL AND status IN ('fact', 'confirmed') "
+            "AND (src=? OR src IN (SELECT id FROM nodes WHERE label=? COLLATE NOCASE)) ORDER BY rowid DESC LIMIT ?",
+            (rel, h.get("rowid", -1), h["src"], h["src"], int(setting("hypotest_scan")))).fetchall()
+        for rowid, src, dst, roles, status, by in rows:
+            st = lucy_grammar.parse(roles)
+            if st.formal():
+                st.subj, st.obj, st.status, st.from_ = src, dst, status, by
+                st.extra[REF] = f"edge:{rowid}"
                 out.append(st)
-            if len(out) >= int(setting("hypotest_scan")):
-                break
+    if check["kind"] == "facts":   # the catalog, recipes, docs and memories hold core relations only
         label, _ = _labels(mind, h)
         try:
-            out += lucy_facts.find({"subj": label, "rel": rel}, sources=sources)
+            got = lucy_facts.find({"subj": label, "rel": rel}, sources=sources)
         except Exception:   # a store that can't be read gives no evidence
-            pass
-    elif check["kind"] == "changes":
-        subj, obj = (_words(x) for x in _labels(mind, h))
-        rows = mind.state().execute("SELECT label, before, after FROM changes WHERE at>=? AND at<=? ORDER BY at LIMIT ?",
-                                    (check["since"], check["until"], int(setting("hypotest_scan")))).fetchall()
-        for label, before, after in rows:
-            seen = _words(f"{label or ''} {before or ''} {after or ''}")
-            if subj & seen and obj & seen:
-                out.append(lucy_grammar.Statement(text=lucy_mind.mask(f"{label}: {after or before or ''}"), subj=h["src"],
-                                                  rel=rel, obj=h["dst"], status="fact", from_="collector"))
-                break
-    return out+list(extra)
+            got = []
+        for st in got:
+            st.extra[REF] = "facts:"+",".join(sources)
+        out += got
+    return out+[dataclasses.replace(st, extra={k: v for k, v in st.extra.items() if k != REF}) for st in extra]
+
+
+def cited(h, mind, check) -> list:
+    """For a `changes` check: the collector's change rows in the window whose words name both h's subject and object,
+    as masked text (at most one). Only cited: word overlap is never a statement, never evidence that confirms."""
+    if check["kind"] != "changes":
+        return []
+    subj, obj = (_words(x) for x in _labels(mind, h))
+    rows = mind.state().execute("SELECT label, before, after FROM changes WHERE at>=? AND at<=? ORDER BY at LIMIT ?",
+                                (check["since"], check["until"], int(setting("hypotest_scan")))).fetchall()
+    for label, before, after in rows:
+        seen = _words(f"{label or ''} {before or ''} {after or ''}")
+        if subj & seen and obj & seen:
+            return [lucy_mind.mask(f"{label}: {after or before or ''}")]
+    return []
 
 
 def _conflict(h, e):
@@ -131,19 +156,22 @@ def judge(h, mind, found):
     for e in found:
         if not lucy_grammar.may_act(e):
             continue
-        if any(lucy_grammar.confirm(f, e).status == "confirmed" for f in forms):
+        if e.extra.get(REF) and any(lucy_grammar.confirm(f, e).status == "confirmed" for f in forms):
             yes.append(e)
         elif any(_conflict(f, e) for f in forms):
             no.append(e)
     return yes, no
 
 
-def _rewrite(mind, h, status, by, now, close=False):
-    """The hypothesis row's new status (and source), its statement re-rendered and masked; closed when close."""
+def _rewrite(mind, h, status, by, now, close=False, ref=None):
+    """The hypothesis row's new status (and source), its statement re-rendered and masked (ref: the confirming
+    statement's id, kept as its REF role); closed when close."""
     old = _formal(h)
     st = lucy_mind.statement(mind.label(h["src"]), _rel(h), mind.label(h["dst"]), from_=by, status=status,
                              conf=None if h.get("confidence") in (None, 1.0) else round(float(h["confidence"]), 3),
                              **{k: getattr(old, k) for k in lucy_mind.ROLES}, test=old.extra.get(lucy_mind.TEST))
+    if ref:
+        st.extra[REF] = ref
     sql = "UPDATE edges SET status=?, created_by=?, text=?, roles=?"+(", valid_to=MAX(?, valid_from)" if close else "")
     args = [status, by, lucy_mind.mask(st.text), lucy_mind.mask(lucy_grammar.render(st))]+([now] if close else [])
     return mind.db.execute(sql+" WHERE rowid=? AND status='hypothesis' AND valid_to IS NULL",
@@ -166,16 +194,18 @@ def _decide(mind, h, check):
 
 def test(h, mind, *, extra=(), now=None, sources=SOURCES) -> dict:
     """Test hypothesis h (see the module doc): {"verdict": confirmed|contradicted|unchanged|decision, "plan",
-    "evidence" (texts), "action" (the Decision's id, for an acting check)}."""
+    "evidence" (texts), "cited" (change rows a `changes` check found: never a confirmation), "action" (the Decision's
+    id, for an acting check)}."""
     now = mind.clock() if now is None else float(now)
     check, action = plan(h), None
     if check["kind"] == "decision":
         action = _decide(mind, h, check)
         check = {**check["read"], "decision": check["command"]}
     yes, no = judge(h, mind, evidence(h, mind, check, extra, sources))
-    out = {"plan": check, "action": action, "evidence": [lucy_mind.mask(e.text) for e in yes+no][:5], "verdict": "unchanged"}
+    out = {"plan": check, "action": action, "evidence": [lucy_mind.mask(e.text) for e in yes+no][:5], "verdict": "unchanged",
+           "cited": cited(h, mind, check)}
     if yes and not no:
-        if _rewrite(mind, h, "confirmed", lucy_mind.mask(yes[0].from_), now):   # judge() confirmed it (grammar.confirm)
+        if _rewrite(mind, h, "confirmed", lucy_mind.mask(yes[0].from_), now, ref=lucy_mind.mask(yes[0].extra[REF])):   # judge() confirmed it (grammar.confirm)
             out["verdict"] = "confirmed"
     elif no and not yes:
         if _rewrite(mind, h, "contradicted", h.get("created_by"), now, close=True):
