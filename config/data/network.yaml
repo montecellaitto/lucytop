@@ -13,3 +13,10 @@ roles:
   "vlan": "Virtual LAN interface"
   "ipsec": "IPsec tunnel"
   "p2p": "Peer-to-peer link"
+# B62: the Network tile's TCP listeners say who can reach each one; rows reachable from your network show in the
+# warning colour (a wildcard bind or a specific non-loopback address), loopback-only ones as this Mac only.
+reach:
+  header: "Reachable from"
+  All: "Your network"
+  Bound: "Your network (one address)"
+  Local: "This Mac only"

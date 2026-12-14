@@ -379,10 +379,15 @@ def _confirm_mark(text):
 
 
 def signal_target(idx,node,target):
-    """(pid, name) of the process t / K would signal: the selected row's process, else the opened one; or None."""
+    """(pid, name) of the process t / K would signal: the selected row's process, else the opened one, else the one
+    process of an opened app or program (B43); or None."""
     for key in (target,node):
         if key and key[0]=="pid" and key in idx.nodes:
             return key[1],idx.nodes[key].get("Name",key[1])
+    if node and node[0] in ("app","program"):
+        procs=[k for k in idx.links.get(node,{}) if k[0]=="pid" and k in idx.nodes]
+        if len(procs)==1:
+            return procs[0][1],idx.nodes[procs[0]].get("Name",procs[0][1])
     return None
 
 
@@ -486,11 +491,34 @@ def ancestors(idx, key):
         chain.append(key)
 
 
+def _percent(text):
+    try:
+        return float(str(text).rstrip("%"))
+    except (TypeError,ValueError):
+        return 0.0
+
+
+def branch_use(idx, key, memo=None):
+    """(CPU %, memory %) of a process and every process under it (B64: which branch is heavy), memoised per index."""
+    memo=memo if memo is not None else idx.__dict__.setdefault("_branch",{})
+    if key in memo:
+        return memo[key]
+    memo[key]=(0.0,0.0)   # a cycle (refused at build, kept safe here) adds nothing
+    fields=idx.nodes.get(key,{})
+    cpu,mem=_percent(fields.get("CPU")),_percent(fields.get("Memory"))
+    for child in relatives(idx,key,"Child"):
+        c,m_=branch_use(idx,child,memo)
+        cpu,mem=cpu+c,mem+m_
+    memo[key]=(cpu,mem)
+    return memo[key]
+
+
 def family(idx, root, expanded):
-    """Only expand the selected branch. Never guess ancestry from names."""
+    """Only expand the selected branch. Never guess ancestry from names. B64: each line says its branch's CPU and
+    memory (itself and everything under it), and branches sort heaviest CPU first."""
+    heavy=lambda k:(-branch_use(idx,k)[0],idx.title(k).casefold())
     stack=[(root,0)] if root else [(k,0) for k in reversed(sorted(
-        (k for k in idx.nodes if k[0]=="pid" and not relatives(idx,k,"Parent")),
-        key=lambda k:(not bool(relatives(idx,k,"Child")),idx.title(k).casefold())))]
+        (k for k in idx.nodes if k[0]=="pid" and not relatives(idx,k,"Parent")),key=heavy))]
     seen=set()
     while stack:
         key,depth=stack.pop()
@@ -503,9 +531,11 @@ def family(idx, root, expanded):
         label=idx.title(key).removeprefix("PID  ")
         if idx.nodes[key]["Name"]==key[1]:
             label="PID "+key[1]+"   name unavailable"
-        yield "  "*min(depth,12)+marker+" "+label+(f"  ({len(kids)} {'child' if len(kids)==1 else 'children'})" if kids else ""),key
+        cpu,mem=branch_use(idx,key)
+        use=f"   CPU {cpu:.1f}% · RAM {mem:.1f}%"+(" (branch)" if kids else "")
+        yield "  "*min(depth,12)+marker+" "+label+(f"  ({len(kids)} {'child' if len(kids)==1 else 'children'})" if kids else "")+use,key
         if opened:
-            stack.extend((child,depth+1) for child in reversed(kids))
+            stack.extend((child,depth+1) for child in reversed(sorted(kids,key=heavy)))
 
 
 def lineage(idx,key,expanded):
@@ -693,7 +723,7 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
             put(0,title+stamp,c.A_REVERSE)
             put(1,status_line(idx,node,width),c.A_BOLD)
         else:
-            put(1,("Process tree   ▸ branch   › inspect" if tree else "/ "+query+("_" if typing else "")),c.A_REVERSE)
+            put(1,("Process tree   ▸ branch   › inspect   heaviest CPU first (a branch counts everything under it)" if tree else "/ "+query+("_" if typing else "")),c.A_REVERSE)
         if last!=(query,node,width,typing,h):
             lines=[]
             continuations=set()
@@ -754,12 +784,14 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
         put(h-2,"  ".join(p for p in (f"{selected+1}/{len(lines)}",section,"[ ] groups  › open  Space fold  ← → history") if p))
         pin=pin_path(idx,node) if allow_pin and not typing else None
         if pin:
-            put(h-1,"[F Pin program]  Esc back   R refresh   / search",c.A_REVERSE)
+            put(h-1,"[F Pin program]  Esc back   t stop  K kill   R refresh   / search",c.A_REVERSE)
         elif notice and not typing:   # the last t / K outcome, until the next key
             put(h-1,notice,c.A_BOLD)
         else:
-            # The back hint comes first so it survives narrow panes.
-            sig=" t stop  K kill  " if signal_target(idx,node,lines[selected][1]) else " "
+            # The back hint comes first so it survives narrow panes. B43: t / K show on every process page (the tree,
+            # a process, an app or program with processes), so stopping is never a hidden key.
+            process_page=tree or (node is not None and node[0] in ("pid","app","program")) or bool(signal_target(idx,node,lines[selected][1]))
+            sig=" t stop  K kill  " if process_page else " "
             put(h-1,f"Esc back  {sig} H tree   / search   R refresh   ! gaps" if not typing else "Esc cancel   Enter search   Type a name or port:5432")
         screen.refresh()
         try:
@@ -802,9 +834,13 @@ def explore(screen,read_key,query="",typing=False,program=None,workload=None,all
             got=signal_target(idx,node,lines[selected][1])
             notice=ask_signal(screen,read_key,put,h,*got,verb) if got else "t / K act on a process: select one first"
             continue
-        # Esc, q, Q and Backspace all go back one level; only the dashboard quits.
+        # Esc, q and Backspace go back one level; Q too, and inside Home the grid then asks to quit (B40).
         if key in ("\x1b","q","Q",c.KEY_BACKSPACE,"\x7f","\b"):
-            return
+            return "quit" if key=="Q" else None
+        nav=lucy_keys.navigation("home",key)   # B61: g/G and Home/End the first/last row, PgUp/PgDn a page (B8)
+        if nav in ("top","bottom"):
+            selected=0 if nav=="top" else max(0,len(lines)-1)
+            continue
         if key in (c.KEY_DOWN,"j",c.KEY_UP,"k",c.KEY_NPAGE,c.KEY_PPAGE):
             selected+={c.KEY_UP:-1,"k":-1,c.KEY_NPAGE:cap,c.KEY_PPAGE:-cap}.get(key,1)
         elif key in ("[","]") and markers:

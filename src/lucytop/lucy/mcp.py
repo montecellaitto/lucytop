@@ -671,6 +671,9 @@ def dashboard_key(key: str, keys: list[str] | str):
                             "it back on. Tell the commander the exact key or the --selfmod command")
             if not named and not text:   # each character is a key here
                 bad = next((ch for ch in k if ch in refused), None)
+                if bad is not None and lucy_keys.lookup("home", bad) == "quit":   # refused on every view (owner ruling)
+                    return (f"Error: {bad!r} would quit LucyTop at the top of Home (B40): never sent by a voice. Escape "
+                            "goes back; ask the commander to quit")
                 if bad is not None:
                     return (f"Error: {bad!r} would {lucy_keys.VERBS.get(lucy_keys.lookup(scope, bad), 'edit')}: a voice never "
                             "edits, sets, saves or opens windows through the views (control keys included). Change a "

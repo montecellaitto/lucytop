@@ -36,7 +36,9 @@ def options(argv, every=False):
     """{option: value} of the set-option -g commands in one tmux call (the marks; every=True adds @lucy_status)."""
     got = {argv[i+2]: argv[i+3] for i, w in enumerate(argv) if w == "set-option" and argv[i+1] == "-g"}
     return got if every else {k: v for k, v in got.items() if k not in ("@lucy_status", "@lucy_status_w", marks.WIDE_OPTION, marks.WIDE_WIDTH_OPTION,
-                                                                   marks.WORK_OPTION, marks.WORK_WIDTH_OPTION)}
+                                                                   marks.WORK_OPTION, marks.WORK_WIDTH_OPTION, marks.COMPACT_OPTION,
+                                                                   marks.COMPACT_WIDTH_OPTION, marks.MIN_OPTION, marks.MIN_WIDTH_OPTION,
+                                                                   marks.BARE_OPTION, marks.BARE_WIDTH_OPTION)}   # B70
 
 
 def test_marks_refresh_sets_options(db, runner, monkeypatch):

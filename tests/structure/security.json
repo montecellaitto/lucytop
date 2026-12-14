@@ -1300,6 +1300,7 @@
   "VOICE_REFUSED": [
    "edit",
    "kill",
+   "quit",
    "restart_service",
    "restore",
    "revert",

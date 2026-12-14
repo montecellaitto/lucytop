@@ -1,3 +1,5 @@
+import pytest
+import curses
 import unittest
 from lucytop.ui.explorer import Index
 import lucytop.ui.overview as ui
@@ -325,3 +327,23 @@ def test_t_and_K_signal_the_selected_process_behind_a_marked_confirm(monkeypatch
     assert len(sets) == 3 and all(a[a.index("-t")+1] == "%7" for a in sets)
     assert sum(1 for a in marks if "-u" in a and "@lucy_confirm" in a) == 3   # cleared after each answer
     assert any("cancelled" in t for t in drawn) and any("Sent SIGTERM to 42" in t for t in drawn)
+
+
+@pytest.mark.parametrize("key, row", [("G", "3/3"), ("g", "1/3"), (curses.KEY_END, "3/3"), (curses.KEY_HOME, "1/3")])
+def test_tree_first_last_row_and_quit(key, row, monkeypatch):
+    """B61 regression: g/G and Home/End go to the process tree's first/last row; B43: t / K show on its footer;
+    B64: a branch says its CPU and memory; B40: Q leaves with "quit" (Home then asks ⚠), Esc with nothing."""
+    from unittest.mock import Mock
+    import lucytop.ui.explorer as ex
+    idx = ex.Index()
+    idx.processes("1 0 root S 1.0 1.0 01:00 launchd\n10 1 me S 5.0 2.0 01:00 shell\n11 10 me R 3.0 1.0 01:00 worker\n")
+    monkeypatch.setattr(ex, "build", lambda fresh=False: idx)
+    screen = Mock()
+    screen.getmaxyx.return_value = (30, 120)
+    drawn = []
+    screen.addnstr.side_effect = lambda y, x, text, *a: drawn.append((y, text))
+    keys_in = iter([" ", "j", " ", "G" if key in ("g", curses.KEY_HOME) else "g", key, "Q"])
+    assert ex.explore(screen, lambda _: next(keys_in), "tree:") == "quit"
+    last = [t for y, t in drawn][-40:]
+    assert [t for y, t in drawn if t.startswith(("1/", "2/", "3/"))][-1].startswith(row)   # the position line
+    assert any("t stop" in t and "K kill" in t for t in last) and any("(branch)" in t for t in last)

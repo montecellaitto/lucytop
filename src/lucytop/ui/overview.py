@@ -399,7 +399,7 @@ def card_row(name, key, text, j, inner):
         return [(left.ljust(inner-len(key)),"norm")]+([(key,"front" if key=="Front" else "norm")] if key else [])
     if name=="network":
         heading = str(key).startswith("── ")
-        style = colour+"_b" if heading or key=="primary" else "uline" if key=="header" else "norm"
+        style = colour+"_b" if heading or key=="primary" else "uline" if key=="header" else "warn_text" if key=="exposed" else "norm"   # B62
         return [(fit(key if heading else text,inner).ljust(inner),style)]
     if name=="docker":
         if str(key).startswith("── "):
@@ -556,15 +556,48 @@ HELP = [("LucyTop","? or Esc to close"),("Q","Quit LucyTop"),("1–7 / Tab","Sel
         ("F  U","Pin in inspector  ·  clear pin"),("▸ › ▾","Expand  ·  open link  ·  collapse")]
 
 
+def HOME_ACTIONS(paused,zoom):
+    """B39: the footer of a view Home opens (a tile's zoom, the classic dashboard): the common keys first, as on the
+    grid (Esc back, F1 help, ? ask Lucy, / find, Space hold), then this view's own keys; Q quits (⚠ on the grid)."""
+    return [("Esc Back","\x1b"),("F1 Help",c.KEY_F1),("? Ask Lucy","?"),("/ Find","/"),("Space Resume" if paused else "Space Hold"," "),
+            ("I Inspect","I"),("H Tree","H"),("L Logs","L"),("M Monitor","M"),("V View","V"),("R Refresh","R"),
+            ("Z Back" if zoom else "Z Zoom","Z"),(CONNECTIONS_KEY+" Connections",CONNECTIONS_KEY),("Q Quit…","Q")]
+
+
+def ask_lucy(text):
+    """? inside a view Home opens (B39): type text into Lucy's input without Enter (ui/column.ask_lucy) on a daemon
+    thread; returns what to say now."""
+    import threading
+    def run():
+        try:
+            import lucytop.ui.column as lucy_column
+            lucy_column.ask_lucy(text,"home")
+        except Exception:
+            pass
+    threading.Thread(target=run,name="lucytop-ask",daemon=True).start()
+    return "typing into Lucy (F4, no Enter): finish the question there"
+
+
 def header_name(main_page):
     """The name in the header line: the Dashboard pane inside LucyTop's tmux layout, else the whole app."""
     return "Dashboard" if main_page else "LucyTop"
 
 
-def help_lines(h,width):
+HOME_HELP = [("Keys here","F1 or any key closes"),("Esc / q","Back (to the grid)"),("Q","Quit LucyTop (asks ⚠ on the grid)"),
+             ("?","Ask Lucy about the panel in focus"),("1–7 / Tab","Select a panel"),("Enter / Z","Expand or restore"),
+             ("Arrows / wheel","Scroll focused panel"),("Space","Hold or resume the readings"),("R","Refresh all"),
+             ("L","Live macOS system log"),("M","Monitor: ports, processes, services, report"),("I  /","Inspect  ·  search"),
+             ("H  [ ]","Process tree  ·  jump groups"),("V","Summary or verbose"),
+             (CONNECTIONS_KEY,"Connections: Wi-Fi, VPN, sensors, devices"),("S","Reveal or hide serial"),
+             ("F  U","Pin in inspector  ·  clear pin"),("▸ › ▾","Expand  ·  open link  ·  collapse"),
+             ("F12","Pause LucyTop's background AI work")]   # B39: the same grammar as the grid
+
+
+def help_lines(h,width,home=False):
     """Aligned help rows; when the pane is too short, the last row says more is hidden."""
-    stop=max(len(k) for k,_ in HELP)+2
-    lines=[fit(k.ljust(stop)+v,width-2) for k,v in HELP]
+    rows=HOME_HELP if home else HELP
+    stop=max(len(k) for k,_ in rows)+2
+    lines=[fit(k.ljust(stop)+v,width-2) for k,v in rows]
     room=max(1,h-1)
     if len(lines)>room:
         lines=lines[:room-1]+[f"… {len(lines)-room+1} more (enlarge pane)"]
@@ -614,6 +647,8 @@ def overview(screen,args,read_key,open_view=None):
     focus = list(PANELS).index(args.panel) if args.panel else visible[0]
     zoom = bool(args.panel)
     modal = bool(getattr(args,"modal",False))
+    home = bool(getattr(args,"home",False))   # B39: inside Home, the one key grammar: F1 help, ? ask Lucy, Esc/q back, Q quit (⚠ on Home), Space hold
+    quit_asked = False
     offsets = [0]*7
     # Scroll positions kept separately for the grid and the zoomed panel.
     kept = {False:[0]*7, True:[0]*7}
@@ -889,6 +924,8 @@ def overview(screen,args,read_key,open_view=None):
                 put(1,0,"Enlarge terminal or press Enter for details",w-1)
             actions = [("Q Quit","Q"),("L Logs","L"),("/ Find","/"),("I Inspect","I"),("H Tree","H"),("V View","V"),("R Refresh","R"),("P Resume" if paused else "P Pause","P"),
                        ("Z Back" if zoom else "Z Zoom","Z"),("M Monitor","M")]+([] if getattr(args,"home",False) else [("D Report","D")])+[(CONNECTIONS_KEY+" Connections",CONNECTIONS_KEY),("? Help","?")]   # B32: inside Home, D is the Dashboard
+            if home:   # B39: this view's keys in Home's grammar (core/keys.py), its own keys after them
+                actions = [(label,key) for label,key in HOME_ACTIONS(paused,zoom)]
             if main_page:
                 actions=[]
             if confirming:
@@ -911,7 +948,7 @@ def overview(screen,args,read_key,open_view=None):
                 x+=len(text)+1
             if help_open:
                 width=min(w-2,52)
-                tips=help_lines(h,width)
+                tips=help_lines(h,width,home)
                 for j,line in enumerate(tips):
                     put(max(0,(h-len(tips))//2)+j,max(0,(w-width)//2),("  "+line).ljust(width),width,c.A_REVERSE)
             screen.refresh()
@@ -936,6 +973,21 @@ def overview(screen,args,read_key,open_view=None):
                 continue
             if key in ("q",c.KEY_BACKSPACE,"\x7f","\b",c.KEY_LEFT) and zoom:
                 key="\x1b"
+            if home and (key=="Q" or key in ("q","\x1b") and not zoom):   # B39/B40: back to the grid; Q asks there to quit (⚠)
+                if help_open and key!="Q":
+                    help_open=False
+                    continue
+                quit_asked = key=="Q"
+                break
+            if home and (key==c.KEY_F1 or help_open):   # B39: F1 is the one help key
+                help_open=not help_open and key==c.KEY_F1
+                continue
+            if home and key=="?":   # B39: ? asks Lucy about the panel in focus, typed into her input without Enter
+                notice=ask_lucy(f"about the {PANELS[list(PANELS)[focus]][0]} panel: ")
+                continue
+            if home and key in ("p","P"):   # B39: Space holds (one meaning); p pins on Home, never pauses here
+                notice="Space holds the readings here; F12 pauses LucyTop's background AI work"
+                continue
             if key=="q" and (main_page or args.dashboard_pane):
                 if help_open:
                     help_open=False
@@ -1075,6 +1127,7 @@ def overview(screen,args,read_key,open_view=None):
                     zoom=False
                 if result=="quit":
                     if not (main_page or args.dashboard_pane):
+                        quit_asked=home   # B40: Q in the Inspector inside Home: back to the grid, which asks
                         break
                     confirming=True
                 screen.clear()
@@ -1121,6 +1174,7 @@ def overview(screen,args,read_key,open_view=None):
                     if busy:
                         mark_busy(False)
                 if result=="quit":
+                    quit_asked=home
                     break
                 confirming = result=="confirm"
                 notice="" if confirming else result or ""
@@ -1163,3 +1217,4 @@ def overview(screen,args,read_key,open_view=None):
         samples.pool.shutdown(wait=False,cancel_futures=True)
         if svc:
             svc.close()
+    return "quit" if quit_asked else None
