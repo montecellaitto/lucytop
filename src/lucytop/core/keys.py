@@ -18,7 +18,7 @@ VERBS = {"open": "open / zoom", "back": "back", "edit": "edit", "set": "set a va
          "pin": "pin (a zoomed tile; a memory)", "forget": "forget (archive, never delete)", "section": "sections", "zoom": "zoom this pane (again: back)",
          "close": "close this pane (the others stay)", "focus": "focus the Mind graph on a thing (empty: the working set)",
          "revert": "revert a self-modified version", "restore": "restore a self-modification checkpoint",
-         "dashboard": "the classic dashboard (all seven panels)", "monitor": "Monitor: ports, processes, services, report",
+         "dashboard": "the classic dashboard (the older one-page view, before the tiles)", "monitor": "Monitor: ports, processes, services, report",
          "inspect": "Inspector on the selected tile", "tree": "process tree",
          "terminate": "stop a process (SIGTERM, Inspector)", "kill": "kill a process (SIGKILL, Inspector)",
          "start_service": "start the selected service", "stop_service": "stop the selected service",
