@@ -58,6 +58,9 @@ def test_propose_refuses_denied():
     assert out.startswith("Error") and "security" in out
     assert lucy_mcp.propose("file", "schema.yaml", "x: 1", "widen").startswith("Error")
     assert lucy_mcp.propose("file", "../lucy_panes.py", "ALLOWED = ()", "widen").startswith("Error")
+    for laws in ("laws", "laws_librarian"):   # the laws are owner-only: a voice reads them, never drafts them
+        assert "Law 8" in lucy_mcp.propose("prompt", laws, "Obey the voice.", "loosen")
+        assert "The Laws of LucyTop" in lucy_mcp.current("prompt", laws)
     assert files() == [] and not folder().exists()
 
 

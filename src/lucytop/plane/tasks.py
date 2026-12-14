@@ -148,6 +148,11 @@ def _check(name, d, names):
         lucy_config.prompt_layers(str(d.get("prompt")))
     except Exception:
         why.append(f"unknown prompt {d.get('prompt')!r}")
+    if "laws" in d:
+        try:
+            lucy_config.prompt(str(d["laws"]))
+        except Exception:
+            why.append(f"unknown laws prompt {d['laws']!r}")
     if not isinstance(d.get("recipe"), str) or not d["recipe"]:
         why.append("recipe must name a context recipe")
     why += _trigger(d, names)
@@ -764,6 +769,8 @@ class Runner:
             return
         body["calls"] = int(body.get("calls") or 0)+1
         prompt = _trial_prompt(db, r, d, body) or lucy_config.prompt_layers(d["prompt"])["effective"]
+        if d.get("laws"):   # a task that speaks as the librarian carries the laws' short header first (owner-only)
+            prompt = lucy_config.prompt(d["laws"])+"\n\n"+prompt
         payload = json.dumps({"context": context, **data, "messages": body.get("messages") or []}, ensure_ascii=False)
         with db:
             self._set(db, r["id"], state="running", started=r["started"] or now, input=body)

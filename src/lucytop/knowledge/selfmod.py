@@ -30,7 +30,9 @@ SCOPE = MappingProxyType({"prompts": PROMPTS, "tunables": TUNABLES})
 
 # Never in scope, whatever SCOPE says: the voices' own prompts, the Meta Prompter's and the self-modification proposer's.
 PROTECTED_PROMPTS = ("lucytop_claude", "luke", "lucy_control_claude", "lazy_agent", "lazy_intent", "meta_prompter",
-                     "selfmod_propose", "selfmod_judge", "optimize_recipe", "optimize_sage")
+                     "selfmod_propose", "selfmod_judge", "optimize_recipe", "optimize_sage", "laws", "laws_librarian")
+# The Laws of LucyTop (doc 48, Law 8): owner-only. A voice or task may read them (current) but never draft them (propose).
+OWNER_PROMPTS = ("laws", "laws_librarian")
 # Tunables must sit under these; everything else (budgets, providers, the guard, selfmod.* itself) is outside.
 TUNABLE_ROOTS = ("memory", "mind")
 PROTECTED_KEYS = ("selfmod.*", "llm.*", "llm.profiles.*", "tasks.*", "knowledge.*", "knowledge.spaces.*",
