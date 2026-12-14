@@ -101,10 +101,10 @@ def security():
                                   "FLAT_FALLBACKS": list(selfmod.FLAT_FALLBACKS), "OWNER_DOORS": list(selfmod.OWNER_DOORS),
                                   "UNFREEZE_DOORS": list(selfmod.UNFREEZE_DOORS),
                                   "SELF_APPLIED": list(load("lucy_actions.py").SELF_APPLIED),
-                                  # plan 46 T3: self-tuning's carve-out, pacing classes and floors, and signals
+                                  # plan 46 T3: self-tuning's carve-out, classes, the unread-signal watch cap, and signals
                                   "KNOWLEDGE": {k: list(v) for k, v in sorted(selfmod.KNOWLEDGE.items())},
-                                  "CLASS": dict(sorted(selfmod.CLASS.items())), "MIN_DAYS": dict(selfmod.MIN_DAYS),
-                                  "PER_DAY_MAX": selfmod.PER_DAY_MAX, "COUNT_RANGE_MAX": selfmod.COUNT_RANGE_MAX, "SIGNAL": dict(sorted(selfmod.SIGNAL.items())),
+                                  "CLASS": dict(sorted(selfmod.CLASS.items())), "WATCH_DAYS": dict(selfmod.WATCH_DAYS),
+                                  "COUNT_RANGE_MAX": selfmod.COUNT_RANGE_MAX, "SIGNAL": dict(sorted(selfmod.SIGNAL.items())),
                                   # plan 46 T4: the research prior each tunable moves toward (45a §2)
                                   "PRIOR": dict(sorted(selfmod.PRIOR.items()))},
             # pre-beta security pass: constants that bound what init, approved model actions, MCP keys and embedders may do

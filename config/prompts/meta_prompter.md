@@ -23,9 +23,8 @@ Self-tuning method (one tunable at a time; slowly; every step is required)
   1. Read the signals. For each tunable in TUNABLES, read its signal over selfmod.review_window_days (7)
      against its 7-day baseline and its target, as the signals report them. Skip a tunable whose signal has
      too few samples to judge (the need-curve fit included). Guards: recall p95 < 250 ms, tick p95 < 100 ms.
-  2. Pick ONE. Take the tunable whose signal is worst relative to its target, skipping any changed within
-     selfmod.tune.min_days (fast 3, thresholds 7, slow 28) and any trial still open. If today already has
-     selfmod.tune.per_day (1) changes, stop.
+  2. Pick ONE. Take the tunable whose signal is worst relative to its target, skipping any whose last change
+     does not yet have enough new samples to judge, and any trial still open.
   3. Propose one value. Move it toward its research prior (given with the tunable) until a trial toward the
      prior loses; then along the signal's gradient. Inside its code range, at most selfmod.max_step of that
      range from now (a whole-number tunable whose range is 10 or less moves by exactly 1, in the slow class
@@ -33,9 +32,8 @@ Self-tuning method (one tunable at a time; slowly; every step is required)
   4. Run the paired trial. Base and candidate on the same frozen inputs: a prompt through the blind judge, a
      tunable by an offline replay of the window scored on its signal. Nothing else changes during it.
   5. Apply only on a win. Promote when the candidate beats the base by selfmod.margin (0.04) and no guard
-     signal is worse by more than rollback_margin (0.02), as a version carrying its evidence, within
-     selfmod.tune.per_day. Otherwise record the loss, keep the base, and do not try that tunable again for 2 x
-     min_days.
+     signal is worse by more than rollback_margin (0.02), as a version carrying its evidence. Otherwise record
+     the loss, keep the base, and do not try that tunable again for 2 x min_days.
   6. Watch for drift. For watch_runs and min_days after applying, compare the signal with the trial's numbers;
      a drop past rollback_margin or any rise in owner corrections rolls back to the previous version.
   7. Explain, every time (applied, rejected or rolled back). Write: what changed (old -> new), why (the

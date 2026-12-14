@@ -16,12 +16,12 @@ import lucytop.plane.store as lucy_store
 SECRET = "ghp_" + "a"*36
 NAME = "mind.tau_minutes"
 FACTS = {"applied": {"old": 30, "new": 41, "prior": 30, "signal": "working_set_hit", "value": 0.41, "baseline": 0.4,
-                     "rows": 120, "delta": "+0.0123", "margin": 0.02, "days": 3, "back_to": "the default (30)"},
-         "rejected": {"old": 30, "prior": 30, "rows": 120, "reasons": ["19: lost", "41: lost"], "days": 6},
-         "rolled_back": {"old": 41, "new": "30", "why": "working_set_hit fell 0.1", "days": 3},
-         "over": {"signal": "working_set_hit", "value": 0.42, "was": 0.41, "days": 3, "back_to": "30"},
+                     "rows": 120, "delta": "+0.0123", "margin": 0.02, "wait": "3 days", "back_to": "the default (30)"},
+         "rejected": {"old": 30, "prior": 30, "rows": 120, "reasons": ["19: lost", "41: lost"], "wait": "6 days"},
+         "rolled_back": {"old": 41, "new": "30", "why": "working_set_hit fell 0.1", "wait": "3 days"},
+         "over": {"signal": "working_set_hit", "value": 0.42, "was": 0.41, "wait": "3 days", "back_to": "30"},
          "owner_changed": {"why": "owner corrections rose"},
-         "unknown": {"signal": "working_set_hit", "days": 6},
+         "unknown": {"signal": "working_set_hit", "wait": "6 days"},
          "skipped": {"why": "not enough history yet"}}
 
 

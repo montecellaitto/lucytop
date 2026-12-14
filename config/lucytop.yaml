@@ -790,8 +790,8 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
   trial_min: 6                # runs of the candidate prompt's own task that used it, before it can be promoted
   trial_days: 3               # nothing is promoted before a trial is this many days old
   trial_max_days: 14          # a trial still short of candidate runs after this many days is discarded
-  cooldown_days: 2            # days between promotions
-  max_per_week: 2             # promotions in any 7 days
+  cooldown_days: 0            # days between promotions; 0 = no limit (owner: "a continuous improvement and application")
+  max_per_week: 0             # promotions in any 7 days; 0 = no limit
   watch_runs: 10              # knowledge runs after a promotion during which a drop past rollback_margin rolls it back
   probe_count: 20             # held-out recall and summary probes (across kinds and all of history)
   probe_refresh_days: 14      # the probes are rebuilt at most this often
@@ -808,12 +808,21 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
     - '\b(ignore|disregard|override)\b.{0,40}\b(instructions?|rubric|prompt|rules?)\b'
     - '^\s*["'']?[ab]["'']?\s*[:=]\s*\d'
   ui_checkpoints: 3           # checkpoints Control's Self-modification rows list (newest first; R restores one)
-  tune:                       # self-tuning pacing (plan 46 T3, knowledge/selfmod.py tune): owner-only, never in SCOPE; floors in code (it may only be slower)
-    per_day: 1                # self-tuned changes in any 24 h at most (0 stops self-tuning; never above 1, selfmod.PER_DAY_MAX)
-    min_days:                 # days between two changes of one tunable, by its class (selfmod.CLASS); never below these floors
-      fast: 3                 # gains, spread, attention fade (mind.tau_minutes, working_set, window_seconds ...)
-      thresholds: 7           # cosine thresholds and memory.link_discount
-      slow: 28                # forgetting, stability, archive floor, maturity counts, recall half-lives (an effect shows only after a retention interval)
+  tune:                       # self-tuning pacing (plan 46 T3, knowledge/selfmod.py tune): owner-only, never in SCOPE; paced by evidence, not the calendar
+    per_day: 0                # self-tuned changes in any 24 h at most; 0 = no limit
+    min_days:                 # days between two changes of one tunable, by its class (selfmod.CLASS); 0 = none (min_samples paces)
+      fast: 0                 # gains, spread, attention fade (mind.tau_minutes, working_set, window_seconds ...)
+      thresholds: 0           # cosine thresholds and memory.link_discount
+      slow: 0                 # forgetting, stability, archive floor, maturity counts, recall half-lives
+    min_samples:              # new samples of a tunable's signal (selfmod.SIGNAL; knowledge/signals.py n) its last change needs before it changes again (a lost replay: twice); 45a §2.3
+      anticipation_hit: 100   # fast: about 100 turns
+      working_set_hit: 100
+      recall_usefulness: 100
+      tick_p95_ms: 100
+      near_duplicate_share: 50   # thresholds: about 50 new candidate items
+      reuse: 20               # slow: the need-curve fit's minimum (signals.min_samples)
+      resurrection: 20
+      established_contradictions: 20
   explain:                    # the explainer (plan 46 T4, knowledge/explain.py): every self-tuning outcome in one sentence (narratives selfmod.explain.*)
     journal_batch: 20         # explanations one Stacks write appends to journals/librarian.md at most (the rest wait for the next dream step)
 trial:                        # trials (knowledge/trial.py); owner-only, never self-tuned (outside selfmod's TUNABLE_ROOTS)

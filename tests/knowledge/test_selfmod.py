@@ -80,7 +80,7 @@ def test_scope_excludes_security_lists():
     for name, (lo, hi) in tunables.items():
         assert name.split(".")[0] in ("memory", "mind", "stacks") or name in lucy_selfmod.KNOWLEDGE, name
         assert not name.startswith(("selfmod.", "llm.", "tasks.", "claude.", "paths.")), name
-        assert lucy_selfmod.CLASS[name] in lucy_selfmod.MIN_DAYS and lucy_selfmod.SIGNAL[name], name
+        assert lucy_selfmod.CLASS[name] in lucy_selfmod.WATCH_DAYS and lucy_selfmod.SIGNAL[name], name
         entry = lucy_config.spec(f"lucytop.yaml:{name}")
         assert entry["type"] in ("int", "float") and entry["min"] <= lo < hi <= entry["max"], name
         node = lucy_config.base("config/lucytop.yaml")
@@ -501,9 +501,9 @@ TUNED = "mind.tau_minutes"   # fast class, a replay model, signal working_set_hi
 
 
 def reading(value=0.4, corrections=0, reason=None):
-    """A signals(now, names) stand-in: every signal at value with enough samples and a baseline (owner_corrections at
-    corrections)."""
-    return lambda now, names: {n: {"name": n, "value": corrections if n == "owner_corrections" else value, "n": 50,
+    """A signals(now, names, since) stand-in: every signal at value with 50 samples and a baseline (owner_corrections
+    at corrections)."""
+    return lambda now, names, since=None: {n: {"name": n, "value": corrections if n == "owner_corrections" else value, "n": 50,
                                     "baseline": value, "ok": False, "reason": reason} for n in names}
 
 
@@ -593,26 +593,25 @@ def test_tune_refuses_names_outside_tunables(monkeypatch, name, rng):
 
 @pytest.mark.parametrize("name", ["mind.tau_minutes", "mind.thresholds.fast.similar", "memory.half_life_days",
                                   "knowledge.half_life_days.default", "memory.repeat_uses"])
-def test_tune_paces_per_class_and_per_day(settings, name):
-    settings(**{"selfmod.cooldown_days": 0})   # the trials' own cooldown off: only the class and the day pace here
-    days = lucy_selfmod.min_days(name)
-    assert days == lucy_selfmod.MIN_DAYS[lucy_selfmod.CLASS[name]]
-    if lucy_selfmod._whole(name) and lucy_selfmod.max_move(name) == 1:   # a count moved by 1 is always slow (28 days)
-        assert lucy_selfmod.CLASS[name] == "slow" and days == 28
-    settings(**{f"selfmod.tune.min_days.{lucy_selfmod.CLASS[name]}": 1})   # a setting under the floor never speeds it up
-    assert lucy_selfmod.min_days(name) == days
+def test_tune_paces_by_evidence(settings, name):
+    need, sig = lucy_selfmod.min_samples(name), lucy_selfmod.SIGNAL[name]
+    assert need == lucy_config.get(f"selfmod.tune.min_samples.{sig}") > 0
+    assert lucy_selfmod.min_days(name) == lucy_selfmod.per_day() == 0   # the defaults: no calendar limit, no count
+
+    def counts(n):   # n new samples of every signal since a change
+        return lambda now, names, since=None: {k: {"n": n} for k in names}
     t0 = __import__("time").time()
     lucy_selfmod.apply(name, step(name, 0.5), {"t": 1}, via="tune")
-    other = next(n for n in lucy_selfmod.TUNABLES if lucy_selfmod.CLASS[n] != lucy_selfmod.CLASS[name])
+    other = next(n for n in lucy_selfmod.TUNABLES if n != name)
     with lucy_store.connect() as db:
-        assert lucy_selfmod.paced(db, name, t0+(days-0.5)*DAY)          # the same name inside its class's days
-        assert lucy_selfmod.paced(db, name, t0+0.2*DAY)                 # never twice in a day, whatever the class
-        assert lucy_selfmod.paced(db, other, t0+0.5*DAY)                # per_day: one self-tuned change in any 24 h
-        assert lucy_selfmod.paced(db, other, t0+1.5*DAY) is None
-        assert lucy_selfmod.paced(db, name, t0+(days+0.5)*DAY) is None
-        assert lucy_selfmod.paced(db, name, t0-5*DAY)                   # a clock gone back: the stored stamp still counts
-    settings(**{"selfmod.tune.per_day": 5})                            # a setting over PER_DAY_MAX is held to it
-    assert lucy_selfmod.per_day() == lucy_selfmod.PER_DAY_MAX == 1
+        assert lucy_selfmod.paced(db, name, t0+60, counts(need-1))            # waits for min_samples of its signal
+        assert lucy_selfmod.paced(db, name, t0+60, counts(need)) is None      # then proceeds, minutes later
+        assert lucy_selfmod.paced(db, other, t0+60, counts(0)) is None        # 0 = no limit: per_day, cooldown, week
+        assert lucy_selfmod.paced(db, name, t0-5*DAY, counts(need))           # a clock gone back: the stamp still counts
+        settings(**{"selfmod.tune.per_day": 1, f"selfmod.tune.min_days.{lucy_selfmod.CLASS[name]}": 2})
+        assert lucy_selfmod.paced(db, other, t0+60, counts(0))                # the owner's own limits still bind
+        assert lucy_selfmod.paced(db, name, t0+DAY+60, counts(need))
+        assert lucy_selfmod.paced(db, name, t0+2*DAY+60, counts(need)) is None
 
 
 @pytest.mark.parametrize("when", ["before", "during"])
@@ -639,6 +638,42 @@ def test_tune_freeze_blocks_and_revert_restores_exactly(settings, monkeypatch, w
     assert {r.name: r.status for r in lucy_audit.run(0)}["changes"] == lucy_audit.PASS
     lucy_selfmod.revert(TUNED, numbers["version"], by="cli")   # I21: revert restores exactly
     assert overrides() == before and lucy_selfmod.read(TUNED) == 30
+    if when == "during":
+        return
+    # event-driven: a T1 flush with new samples kicks one pass in the background; freeze and F12 still stop it
+    import sqlite3
+    import threading
+    import types
+    import lucytop.knowledge.dream as lucy_dream
+    import lucytop.knowledge.mind as lucy_mind
+    import lucytop.knowledge.signals as lucy_signals
+    import lucytop.plane.pause as lucy_pause
+    ran = []
+    monkeypatch.setattr(lucy_selfmod, "tune_step", lambda: ran.append(1))
+    monkeypatch.setattr(lucy_dream, "_tmux_activity", lambda: None)
+    monkeypatch.setattr(lucy_dream, "_cpu", lambda db, now: 0.0)
+    loop, kicked = lucy_mind.Loop(threading.Event()), []
+    loop.mind = types.SimpleNamespace(db=sqlite3.connect(":memory:"))
+    loop.on_samples = lambda: kicked.append(lucy_selfmod.kick())
+
+    def flush(new=True):
+        kicked.clear()
+        if new:
+            lucy_signals.log_recall("lucy", [{"id": "memory:1"}])
+        loop._signals(__import__("time").monotonic())
+        for thread in kicked:
+            thread and thread.join(5)
+        return len(ran)
+    assert flush(new=False) == 0 and not kicked            # nothing new written: no pass
+    assert flush() == 1                                     # new samples: one pass
+    with lucy_selfmod._kicked:                              # coalesced: a pass in flight drops the next kick
+        assert flush() == 1 and kicked == [None]
+    lucy_selfmod.freeze()
+    assert flush() == 1 and kicked == [None]
+    lucy_selfmod.unfreeze(by="cli")
+    with lucy_store.connect() as db:
+        lucy_pause.on(db, "cli")
+    assert flush() == 1 and kicked[0] is not None           # F12: the pass starts, idle says no, nothing runs
 
 
 @pytest.mark.parametrize("drop, corrections, want", [
@@ -662,7 +697,7 @@ def test_tune_rolls_back_on_regression(settings, drop, corrections, want):
     if drop == "owner":
         assert lucy_selfmod.read(TUNED) == 70 and lucy_selfmod.watch_tune(t0+2*DAY, signals=reading())[0] is None
         return
-    if drop is None:   # unknown past 2 x min_days: ends explained, the change stands
+    if drop is None:   # unknown past 2 x its class's WATCH_DAYS (no new samples enough): ends explained, the change stands
         assert lucy_selfmod.watch_tune(t0+7*DAY, signals=reading(None))[0] == "over" and lucy_selfmod.read(TUNED) == 85
         return
     if want == "rolled back":
@@ -672,6 +707,6 @@ def test_tune_rolls_back_on_regression(settings, drop, corrections, want):
                 "SELECT payload FROM events WHERE topic='selfmod.explained' ORDER BY id")]
         assert outcomes[-1] == "rolled_back"
         assert lucy_selfmod.tune(TUNED, now=t0+2*DAY, window=winning(TUNED, 85, 2*3600), signals=reading())[0] == "skipped"
-        assert lucy_selfmod.read(TUNED) == 30   # never retried within its class's days
+        assert lucy_selfmod.read(TUNED) == 30   # never retried before min_samples new samples (50 of 100 here)
     else:
         assert lucy_selfmod.read(TUNED) == 85

@@ -255,6 +255,7 @@ def test_cooldown_and_weekly_cap(settings):
     def go(extra):
         t = start(now, prompt=ptext(extra))
         return lucy_trial.decide(t, now, search(1), ask=ask_for(t))
+    settings(selfmod__cooldown_days=2)   # the defaults are 0: no limit (below)
     assert go("One.")[0] == "promoted"
     verdict, numbers = go("Two.")
     assert verdict == "discarded" and "cooldown" in numbers["why"] and len(promotions()) == 1
@@ -263,10 +264,11 @@ def test_cooldown_and_weekly_cap(settings):
     assert verdict == "discarded" and "weekly cap" in numbers["why"] and len(promotions()) == 1
     settings(selfmod__max_per_week=2)
     assert go("Four.")[0] == "promoted" and len(promotions()) == 2
-    settings(selfmod__max_per_week=5)
+    settings(selfmod__max_per_week=0)    # 0: no limit
+    assert go("Five.")[0] == "promoted" and len(promotions()) == 3
     lucy_selfmod.freeze()
-    verdict, numbers = go("Five.")
-    assert verdict == "discarded" and numbers["why"] == "frozen" and len(promotions()) == 2
+    verdict, numbers = go("Six.")
+    assert verdict == "discarded" and numbers["why"] == "frozen" and len(promotions()) == 3
 
 
 def test_guard_measure_worse_discards():

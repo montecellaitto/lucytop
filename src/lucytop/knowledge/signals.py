@@ -465,25 +465,26 @@ def baseline(mind_db, name, now=None):
     return (round(sum(vals)/len(vals), 4) if len(vals) >= want else None), len(vals)
 
 
-def compute(now=None, state=None, mind_db=None, similar=None, names=NAMES) -> dict:
+def compute(now=None, state=None, mind_db=None, similar=None, names=NAMES, since=None) -> dict:
     """{name: {name, value, n, baseline, days, target, ok, reason}} (see the module doc). state: a state.sqlite3
-    connection (else one is opened); mind_db: a mind.sqlite3 connection (else a read-only one, or none yet)."""
+    connection (else one is opened); mind_db: a mind.sqlite3 connection (else a read-only one, or none yet). since:
+    the window starts there instead (self-tuning counts the samples since a change; SCAN still bounds each read)."""
     if state is None:
         with lucy_store.connect() as own:
-            return compute(now, own, mind_db, similar, names)
+            return compute(now, own, mind_db, similar, names, since)
     own = None
     if mind_db is None:
         import lucytop.knowledge.mind as lucy_mind
         mind_db = own = lucy_mind.read_only()
     try:
-        return _compute(time.time() if now is None else float(now), state, mind_db, similar, names)
+        return _compute(time.time() if now is None else float(now), state, mind_db, similar, names, since)
     finally:
         if own is not None:
             own.close()
 
 
-def _compute(now, state, mind_db, similar, names):
-    since = now-float(setting("window_days"))*DAY
+def _compute(now, state, mind_db, similar, names, since=None):
+    since = now-float(setting("window_days"))*DAY if since is None else float(since)
     raw = _existing(state, mind_db, since, now) if set(names) & set(NAMES[:8]) else {}
     new = {"recall_usefulness": lambda: _usefulness(mind_db, since, now),
            "resurrection": lambda: _resurrection(state, mind_db, since, now, similar),
