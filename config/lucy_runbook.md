@@ -29,7 +29,7 @@ window; nothing restarts. A click on the column's title swaps the voice. Window 
 | T, Rail, Logs | F3, F6, F7 | old keys: the grid | read_pane("T") is the Connections tile, ("Logs") the Logs tile, ("Rail") the whole grid; dashboard_key/click on them go to the grid |
 | C | F4 | Lucy | in an AI column; if you are Luke, it is the other voice: never send keys here |
 | B | F5 | Lazy Terminal, under the grid | the commander's shell; only lazy_request |
-| console | F8 | Lucy Control's console | sections 0 Decisions, 1 Running, 2 Activity, 3 AI, 4 Models·GPU, 5 Context, 6 Knowledge, 7 Settings, 8 Plans; read_pane("<section name or digit>") renders one off-screen |
+| console | F8 | Lucy Control's console | sections 0 Decisions, 1 Running, 2 Activity, 3 AI, 4 Models·GPU, 5 Context, 6 Knowledge, 7 Settings, 8 Plans, 9 Stacks; read_pane("<section name or digit>") renders one off-screen |
 | settings, services, prompts, meta | F8 | old keys: console sections 7, 1, 5, 0 | read_pane only (rendered off-screen) |
 | leaf | F8 | the leaf pane under the console | the selected row's document, live; read_pane only |
 | CC | F9 | Luke · advises | in an AI column: the planning voice, its own conversation and no native tools; if you are Lucy, never send keys here (`?` on a row types "about …: " into Lucy, without Enter) |
@@ -69,7 +69,7 @@ One grammar in both views (F1 shows it, with any key the owner remapped; `ui.key
   the copy and names it) · w opens it in a new terminal window. Decisions (0): a approve, x reject (each `⚠`
   repeating id, kind, title, risk, h: tag), e edit a draft, ? asks Lucy. Running (1): rows for the collector,
   tasks (! run now), pause (o), store, journal, bus, System (live diagrams in the leaf), install. Activity (2): a Config
-  in motion row (live), then the journal by episode. Plans (8): a Luke plan's leaf document is its live progress. Models·GPU (4): a server row (o start/stop: a ▶
+  in motion row (live), then the journal by episode. Plans (8): a Luke plan's leaf document is its live progress. Stacks (9): recent changes (Enter: the diff) and pages per stack (Enter: the page with its fixed text and computed Referenced by / In sets); every write there (e edit, S add to a set, r revert ⚠, F archive ⚠) is the commander's: use stack_* tools or propose("stack", …) instead. Running's Initiative rows show each voice's level and budget; only the commander changes a level (= or o, ⚠). Models·GPU (4): a server row (o start/stop: a ▶
   command or a decision), its model rows (! load, s unload), GPU and memory. Context (5): prompts and the summary spec
   (d diff, v versions, u undo). Knowledge (6): Librarian (o on/off, ! re-checks every indexer), one row per indexer
   (! re-checks it; refused while the librarian is not running), Mind, Thoughts, Memories (Enter lists them), one row

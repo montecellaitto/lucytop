@@ -1263,6 +1263,7 @@
   "VOICE_REFUSED": [
    "edit",
    "kill",
+   "make_set",
    "restart_service",
    "restore",
    "revert",
@@ -1825,6 +1826,16 @@
     "-n",
     "{n}",
     "--format=%H%x1f%an%x1f%aI%x1f%s",
+    "--",
+    "{paths}"
+   ],
+   "changes": [
+    "log",
+    "-n",
+    "{n}",
+    "--name-only",
+    "--no-renames",
+    "--format=%x1e%H%x1f%an%x1f%aI%x1f%s",
     "--",
     "{paths}"
    ],

@@ -248,7 +248,7 @@ ui:
   keys:                       # the one key grammar (design 28 §3), key -> verb; core/keys.py checks it at start (collisions per scope), F1 shows it. The ⚠ y/n answer, Q and which verbs confirm stay in code
     common: {Enter: open, Esc: back, q: back, e: edit, "=": set, o: toggle, "!": run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window, O: start_service, X: stop_service, E: restart_service, g: top, G: bottom}   # every view (Home and Lucy Control); O/X/E start, stop, restart the selected launchd service (the services view, Control's Running service rows; ⚠, never from a voice); ! runs (⚠); g/G go to the top/bottom in every scrolling view (B8; PgUp/PgDn page, Home/End top/bottom too); w pops the thing under focus out in a new terminal window (B9)
     home: {p: pin, D: dashboard, M: monitor, I: inspect, H: tree, t: terminate, K: kill, h: guide}   # Home only: D the classic dashboard (the original overview, its seven system panels on one page), M the Monitor (ports, processes, services, report), I the Inspector on the selected tile, H the process tree; t / K stop (SIGTERM) / kill (SIGKILL) the selected process in the Inspector, each behind ⚠; h shows or hides the first-steps strip (remembered)
-    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, "9": section, p: pin, F: forget, r: revert, R: restore}   # Lucy Control only: digits switch sections (9 Stacks: Enter opens a page, e edits it, / finds, r reverts a change, F archives a page ⚠); p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows); r/R revert a self-modified version / restore a checkpoint (Self-modification rows, ⚠; R, not c: c closes a pane in the Mind window)
+    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, "9": section, p: pin, F: forget, r: revert, R: restore, S: make_set}   # Lucy Control only: digits switch sections (9 Stacks: Enter opens a page, e edits it, / finds, r reverts a change, F archives a page ⚠, S adds the page to a set); p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows); r/R revert a self-modified version / restore a checkpoint (Self-modification rows, ⚠; R, not c: c closes a pane in the Mind window)
     mind: {z: zoom, c: close, f: focus, m: graph, "*": all, i: facts, T: raw}  # the Mind window's three panes (mind, thoughts, bus): z zooms one, c closes it alone, f focuses the Mind graph on a thing, m shows the graph (again: the working sets), i every machine fact; * in the Bus pane shows every event (again: bus.default_filter); T in Thoughts and Bus the raw view (again: the chat)
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F10: mind, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key; F10 the Mind window (keys.free_fkeys() lists what is left: F11)
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
@@ -291,6 +291,7 @@ ui:
         compact: "! compacts the store file (VACUUM, ⚠)"
         install: "! upgrades from this checkout (⚠)"
         pause: "o pauses or resumes background AI work (same as F12)"
+        "initiative:*": "= sets this voice's initiative level 0–3 · o turns it off or back to its configured level (each asks ⚠)"
         "*": "Enter shows this process in the leaf · o turns it on or off where it can be · ! runs it where it can be (each asks ⚠)"
       Activity: "Enter opens this episode in the leaf · everything shown is masked"
       AI: "Enter shows this role's prompt or this profile's context preview · = on a profile row sets its model"
@@ -299,9 +300,9 @@ ui:
       Knowledge: "Enter shows this row in the leaf · ! re-checks or runs it · o turns the librarian on or off (each asks ⚠)"
       Settings: "= sets this value · Enter shows the setting whole (a pattern or list too), then its file, in the leaf · e edits that file · / filters · u undoes (⚠)"
       Plans: "Enter shows this plan in the leaf: Luke's plans with each step's state, then the design docs"
-      Stacks: "Enter opens this page in the leaf · e edits it · / finds a page · r reverts this change · F archives the page (each change asks ⚠; nothing is deleted)"
+      Stacks: "Enter opens this page in the leaf (a change: its diff) · e edits it · / finds a page · S adds it to a set · r reverts this change · F archives the page (each asks ⚠; nothing is deleted)"
     help:                     # lines F1 adds in Lucy Control under the keys
-      - "The left column lists the sections (0–8, or a click); the right, the selected section's rows; the leaf pane under it follows the selected row."
+      - "The left column lists the sections (0–9, or a click); the right, the selected section's rows; the leaf pane under it follows the selected row."
       - "The dim line over the footer says what the selected row does; the reversed chips in the footer press their keys."
       - "F8 opens Decisions while decisions wait: what Lucy and Luke propose applies only after your a and y."
   empty:                      # empty states (B5; wording from docs/guide): what a list will show and how it gets there
@@ -868,6 +869,9 @@ stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py)
     window_days: 30           # ... within this many days gets a short gist memory (through the auto gate or a memory Decision, never directly)
     max_chars: 400            # characters of one gist
     per_dream: 2              # gists one dream writes at most
+  control:                    # Lucy Control's section 9, Stacks, and lucytop.py --stacks (plan 42 T10): read on the console's pool
+    changes: 20               # recent changes listed (who, what, age), newest first; never above stackgit.LOG_CAP (500)
+    pages: 400                # page rows listed at most, all kinds together (/ finds among them); the rest say "+N more"
 initiative:                   # Initiative (design 41 §3, plan 42; plane/initiative.py): how much the voices do unasked. Owner-only: the levels change only through the owner's doors, never a voice, a task or selfmod; the gate table, the hard caps (initiative.CAPS), MAX_LEVEL 3 and the quiet-time floor are in code
   levels: {lucy: 2, luke: 2}  # per voice: 0 Quiet · 1 Notice · 2 Suggest · 3 Act light (Luke: his catalog's light tools only)
   events: [task.finished, plan.result, service.action, memory.novel, store.evicted, models.pull]   # bus topics (fnmatch) that may nudge an idle voice; no timer; level 0 never nudges

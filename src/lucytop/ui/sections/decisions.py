@@ -82,7 +82,10 @@ class Decisions(sources.Base):
             return self.refuse(f"stale: {stale}")
         if verb == "approve" and time.time() > a.expires:
             return self.refuse(f"#{a.id} expired: it can't be approved")
-        return self.confirm(f"{verb.capitalize()} {self.describe(a)}?", outcome, a, verb)
+        facts = ((self.data or {}).get("facts") or {}).get(a.id) if verb == "approve" else None
+        said = (f" {facts[0]} fixed block{'' if facts[0] == 1 else 's'} / {facts[1]} member{'' if facts[1] == 1 else 's'}"
+                " become your facts." if facts else "")
+        return self.confirm(f"{verb.capitalize()} {self.describe(a)}?{said}", outcome, a, verb)
 
     def always(self, a):
         """A: always allow needs a grant draft on data/tasks.yaml:<task>.tools, which the schema keeps locked (a

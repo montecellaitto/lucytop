@@ -16,6 +16,7 @@ The boundaries here are in code (security list; pinned in tests/structure/securi
 - Every change goes through commit() (plan 42 T2's knowledge/stackgit.py when it exists, else unversioned), under one
   file lock per Stacks folder with a bounded wait (stacks.lock_wait).
 LOCAL_FENCE is the marker the gateway (T3) looks for: text carrying it never goes to a non-loopback route."""
+import contextvars
 import datetime as _dt
 import errno
 import fcntl
@@ -59,6 +60,31 @@ MEMBER = re.compile(r"(memory|stack|set):([A-Za-z0-9][\w:.-]{0,79})")   # a set'
 SETS_DEPTH_FLOOR = 2              # stacks.sets.max_depth never below this (owner: "sets can be elements of sets")
 SETS_DEPTH_CAP = 32               # nor above this
 _LINK = re.compile(r"\[\[([^\[\]\n|]{1,300})(?:\|[^\[\]\n]*)?\]\]")
+
+
+AUTONOMOUS = "autonomous"   # front matter the write sets itself (never a caller): true when the newest change was a
+# voice's own, unasked (an initiative turn; plan 42 T6 carry): the page says "on her own". Any other write drops it.
+_UNASKED = contextvars.ContextVar("stacks_unasked", default=False)
+
+
+@contextmanager
+def unasked():
+    """Writes and archives made inside are a voice's own, unasked (lucy/mcp.py, in an initiative turn): each stamps
+    autonomous: true into the page's front matter."""
+    token = _UNASKED.set(True)
+    try:
+        yield
+    finally:
+        _UNASKED.reset(token)
+
+
+def _stamp_unasked(meta):
+    """meta with autonomous: true for an unasked write, without it for any other (in place; returns meta)."""
+    if _UNASKED.get():
+        meta[AUTONOMOUS] = True
+    else:
+        meta.pop(AUTONOMOUS, None)
+    return meta
 
 
 class Refused(ValueError):
@@ -941,6 +967,7 @@ def write(path, body, meta, *, author, base=None, why, door=None):
         new.setdefault("title", parts[-1][:-3])
         new["created"] = old.get("created") if isinstance(old.get("created"), dict) else stamp
         new["updated"] = stamp
+        _stamp_unasked(new)
         ordered = {k: new[k] for k in FIELDS if k in new}
         ordered.update({k: v for k, v in new.items() if k not in ordered})
         data = render(_mask(ordered), masked).encode("utf-8")
@@ -980,7 +1007,7 @@ def archive(path, *, author, why=None):
         lucy_config.private_folder(root.joinpath(*dest).parent)
         _walk(root, dest)
         os.rename(src, root.joinpath(*dest))   # a move: the page's bytes are kept
-        meta = {**meta, "status": "archived", "updated": {"by": author, "at": _now()}}
+        meta = _stamp_unasked({**meta, "status": "archived", "updated": {"by": author, "at": _now()}})
         _put(root, dest, render(_mask(meta), _mask(body)).encode("utf-8"))
         message = _mask((why or f"archive {'/'.join(parts)[:-3]}").strip())
         def undo():

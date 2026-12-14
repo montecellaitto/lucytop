@@ -217,6 +217,13 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
   revises a page that entered attention recently when a newer memory or page overlaps it; a page by a voice or the
   librarian gets one librarian commit (one revert puts it back), an owner page, `instructions/`, a big shrink or a
   changed fixed text a draft; `people/` only through a loopback model, else skipped.
+- `stacks.control.changes` 20, `stacks.control.pages` 400 (plan 42 T10): Lucy Control's section 9, Stacks, lists the
+  recent changes (who, what, age; Enter shows the diff in the leaf, `r` reverts one behind ⚠: the librarian's newest
+  change goes back to the page before it, any other to the text before that change) and the pages per stack (`/`
+  finds, Enter opens one with its fixed text marked and its computed "Referenced by" and "In sets", `e` edits it in
+  `$EDITOR` in a new terminal, `S` adds it to a set, `F` archives it behind ⚠). Every write there is the owner's,
+  through the door `control` (`lucytop.py --stacks …`: the door `cli`), so its fixed text is recorded as the owner's.
+  A voice's unasked write stamps `autonomous: true` in the page's front matter; its turn context says "on her own".
 
 Initiative (design 41 §3; `src/lucytop/plane/initiative.py`): how much the voices do unasked. Only the owner changes a
 level (the owner's doors); no voice tool, task or selfmod can (`initiative.*` and `stacks.*` are selfmod-protected).
@@ -238,6 +245,10 @@ level (the owner's doors); no voice tool, task or selfmod can (`initiative.*` an
   ("attempted", then its outcome) and narrated "on my own initiative"; task and chain runs it queues carry the origin.
   A handoff Luke makes in such a turn starts one for Lucy, at the lower of the two levels (dropped at her level 0,
   held by F12).
+- Lucy Control's Running section (1) has one Initiative row per voice: its level, the hour's nudges and acts against the
+  budget, today's count, ⏸ under F12, and a line when a turn mark LucyTop set never began a turn. `=` sets a level,
+  `o` turns it off (0) or back to `initiative.levels.<voice>`, each behind ⚠ (the door `control`);
+  `lucytop.py --initiative status | set VOICE N` is the same at the command line (the door `cli`).
 - `initiative.typing_seconds` 30 (5..300 in code): any other prompt is the owner's and ends the mark, unless the mark
   is younger than this, when the turn stays gated (fail toward gating).
 

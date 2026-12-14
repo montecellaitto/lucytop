@@ -5,17 +5,26 @@ third-party launchd agents and daemons, found by their plists; O starts, X stops
 ⚠ after a live re-check; a system daemon's sudo line goes to Lazy; the never-touch list is refused before the ⚠). The rows are today's Services &
 Tasks rows (ui/control.py renderers); row keys follow the grammar: ! (run) runs (rebuild, prune, compact, upgrade, a task
 now), o turns on/off, Enter opens a view (Event bus: the live bus feed in the leaf pane, / filters topics, Space
-holds, Enter shows an event's JSON); each destructive one behind ⚠."""
+holds, Enter shows an event's JSON); each destructive one behind ⚠.
+Plan 42 T10: one Initiative row per voice (initiative:<voice>): its level and name, the hour's nudges and acts against
+initiative.budget.*, today's count, ⏸ while F12 pauses initiative, and a second line when a turn mark LucyTop set never
+began a turn (stale past initiative.typing_seconds: the owner's next prompt there clears it). = sets the level 0-3 and o
+turns it off (0) or back to initiative.levels.<voice>, each behind ⚠ through the owner door control
+(initiative.set_level(..., by="control")); owner-only rows: a voice never answers that ⚠."""
+import json
 import subprocess
 import time
 
 import lucytop.core.config as lucy_config
 import lucytop.core.install as lucy_install
+import lucytop.core.keys as lucy_keys
 import lucytop.core.text as lucy_layout
 import lucytop.plane.access as lucy_access
 import lucytop.ui.control as control
 import lucytop.ui.services as lucy_services
 import lucytop.ui.sources as sources
+
+INITIATIVE = "initiative:"   # initiative:<voice>, one row per voice
 
 def own_usage():
     """LucyTop's own processes (command line naming this checkout or lucytop): summed CPU %, resident bytes, count."""
@@ -40,7 +49,7 @@ def own_usage():
 
 class Running(sources.Base):
     name, index = "Running", 1
-    verbs = ('open', 'run', 'toggle')   # the verbs its rows act on: the console's footer hints (a click runs the key)
+    verbs = ('open', 'run', 'toggle', 'set')   # the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def __init__(self):
         super().__init__()
@@ -60,7 +69,7 @@ class Running(sources.Base):
             except Exception as exc:
                 self.extra["services"] = {"error": lucy_layout.fit(f"{type(exc).__name__}: {exc}", 200)}
         return {"services": services, "extra": dict(self.extra), "knowledge": sources.knowledge_data(),
-                "models": sources.models_gpu(), "own": own_usage()}
+                "models": sources.models_gpu(), "own": own_usage(), "initiative": sources._alone(initiative_data)}
 
     # ---- rendering
     def blocks(self, data, w):
@@ -80,6 +89,7 @@ class Running(sources.Base):
                 ("compact", [lucy_layout.fit("           compact the store file (VACUUM) · g", w-2)]),
                 ("access", m[-1:]), ("install", [control.install_line(extra, w-2)])]
         out += [(key, [line]) for key, line in run if key == "pause"]
+        out += initiative_blocks(data.get("initiative"), w)
         out += self.service_blocks(extra.get("services"), w)
         out.append((None, svc[2:]))   # the collector's jobs: cadence, last collected
         return out
@@ -107,6 +117,52 @@ class Running(sources.Base):
             return None
         _, domain, label = key.split("|", 2)
         return next((e for e in got if e.domain == domain and e.label == label), None)
+
+    @staticmethod
+    def owner_only(key):
+        """The Initiative rows are the owner's: a voice never presses o or answers their ⚠ (a level change)."""
+        return isinstance(key, str) and key.startswith(INITIATIVE)
+
+    def initial(self, verb, key):
+        v = self.voice(key) if verb == "set" else None
+        return None if v is None else str(v["level"])
+
+    def voice(self, key):
+        got = (self.data or {}).get("initiative") or {}
+        return next((v for v in got.get("voices") or () if isinstance(key, str) and INITIATIVE+v["voice"] == key), None)
+
+    def act(self, verb, key, value=None):
+        """= on an Initiative row: the typed level asks its ⚠ first (a level change is the owner's, behind ⚠)."""
+        if verb == "set" and isinstance(key, str) and key.startswith(INITIATIVE) and value is not None:
+            out = self.step(verb, key, value)
+            if isinstance(out, sources.Step) and out.job is not None:
+                return lucy_keys.Confirm(out.text, lambda: self.submit(out.job))
+            return sources.done(out.text) if isinstance(out, sources.Step) else out
+        return super().act(verb, key, value)
+
+    def initiative_step(self, verb, key, value=None):
+        v = self.voice(key)
+        if v is None:
+            return self.refuse("still loading…")
+        name = v["voice"].capitalize()
+        if verb == "set":
+            if value is None:
+                return sources.done("= types a level 0–3")
+            try:
+                n = int(str(value).strip())
+            except ValueError:
+                n = -1
+            if not 0 <= n <= 3:
+                return self.refuse("a level is 0 Quiet, 1 Notice, 2 Suggest or 3 Act light")
+            return self.confirm(f"Set {name}'s initiative to {n} {LEVELS[n]} (now {v['level']} {LEVELS[v['level']]})?",
+                                set_initiative, v["voice"], n, "control")
+        if verb == "toggle":
+            n = 0 if v["level"] else v["configured"]
+            return self.confirm(f"Turn {name}'s initiative {'off (0 Quiet)' if n == 0 else f'back on: {n} {LEVELS[n]}'}?",
+                                set_initiative, v["voice"], n, "control")
+        if verb == "open":
+            return self.show(key, lambda: initiative_view(v))
+        return self.refuse("= sets the level and o turns it off or back on (each asks ⚠)")
 
     def refusal(self, verb, key):
         """Service control refused before its ⚠: not a service row, the never-touch list, a state it cannot act on."""
@@ -168,6 +224,8 @@ class Running(sources.Base):
         extra = (self.data or {}).get("extra") or {}
         running = extra.get("running") or {}
         task = next((t for t in running.get("tasks") or () if f"task:{t['name']}" == key), None)
+        if isinstance(key, str) and key.startswith(INITIATIVE):
+            return self.initiative_step(verb, key, value)
         if verb in lucy_services.SERVICE_VERBS:
             why = self.refusal(verb, key)
             if why:
@@ -243,6 +301,89 @@ class Running(sources.Base):
             return self.ask(sources.librarian_question((self.data or {}).get("knowledge") or {}), sources.set_librarian,
                             sources.librarian_on((self.data or {}).get("knowledge") or {}))
         return sources.done("o acts on Collector, Librarian, Claude Code access, Journal, Task runner, a task and Pause")
+
+
+LEVELS = {0: "Quiet", 1: "Notice", 2: "Suggest", 3: "Act light"}   # initiative.NAMES (the words shown)
+
+
+def initiative_data(now=None):
+    """{"paused", "voices": [{voice, level, configured, budget, today: {nudge, act}, stale: mark at or None}]}, read
+    from the store (never made here: before it exists the configured levels, nothing used)."""
+    import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.store as lucy_store
+    now = time.time() if now is None else now
+    config = {v: lucy_initiative._clamp_level(lucy_config.get(f"initiative.levels.{v}", lucy_initiative.DEFAULT_LEVEL))
+              for v in lucy_initiative.VOICES}
+    configured = {v: n or lucy_initiative.DEFAULT_LEVEL for v, n in config.items()}   # o's "back on" is never 0
+    if not lucy_store.path().exists():
+        return {"paused": False, "voices": [{"voice": v, "level": config[v], "configured": configured[v], "budget": None,
+                                             "today": {}, "stale": None} for v in lucy_initiative.VOICES]}
+    day = time.mktime(time.localtime(now)[:3]+(0, 0, 0, 0, 0, -1))
+    out = []
+    with lucy_store.connect() as db:
+        try:
+            paused = lucy_pause.blocks(db, lucy_initiative.SOURCE)
+        except Exception:
+            paused = True
+        rows = db.execute("SELECT refs FROM journal WHERE source=? AND at>=?", (lucy_initiative.SOURCE, day)).fetchall()
+        for voice in lucy_initiative.VOICES:
+            today = {"nudge": 0, "act": 0}
+            for (refs,) in rows:
+                try:
+                    got = json.loads(refs or "{}")
+                except ValueError:
+                    continue
+                if isinstance(got, dict) and got.get("voice") == voice and got.get("initiative") in today:
+                    today[got["initiative"]] += 1
+            mark = lucy_initiative.turn_mark(voice, db)
+            at = mark.get("at") if isinstance(mark, dict) else None
+            stale = at if isinstance(at, (int, float)) and not mark.get("began") and now-at >= lucy_initiative.typing_seconds() else None
+            out.append({"voice": voice, "level": lucy_initiative.level(voice, db), "configured": configured[voice],
+                        "budget": lucy_initiative.budget(voice, db, now), "today": today, "stale": stale})
+    return {"paused": paused, "voices": out}
+
+
+def initiative_lines(got, width, now=None):
+    """[(row key, [lines])] for the Initiative rows (also --initiative status)."""
+    if got is None:
+        return [(INITIATIVE+"lucy", [lucy_layout.fit("Initiative reading…", width)])]
+    if "error" in got:
+        return [(INITIATIVE+"lucy", [lucy_layout.fit(f"Initiative unavailable: {got['error']}", width)])]
+    now = time.time() if now is None else now
+    out = []
+    for v in got.get("voices") or ():
+        b = v.get("budget") or {}
+        used = lambda what: f"{(b.get(what) or {}).get('used', 0)}/{(b.get(what) or {}).get('limit', '?')}"
+        line = (f"Initiative {v['voice'].capitalize():<5} {v['level']} {LEVELS.get(v['level'], '?')} · this hour "
+                f"{used('nudges_per_hour')} nudges, {used('acts_per_hour')} acts · today {v['today'].get('nudge', 0)} "
+                f"nudges, {v['today'].get('act', 0)} acts" + (" · ⏸ F12" if got.get("paused") else ""))
+        lines = [lucy_layout.fit(line, width)]
+        if v.get("stale"):
+            lines.append(lucy_layout.fit(f"  a nudge set {control.age_text(now-v['stale'])} ago never began a turn"
+                                         " (stale: your next prompt there clears it)", width))
+        out.append((INITIATIVE+v["voice"], lines))
+    return out
+
+
+def initiative_blocks(got, w):
+    return initiative_lines(got, w-2)
+
+
+def initiative_view(v):
+    b = v.get("budget") or {}
+    lines = [f"# Initiative · {v['voice'].capitalize()}", "", f"Level {v['level']} {LEVELS.get(v['level'], '?')} "
+             f"(configured {v['configured']}). 0 Quiet · 1 Notice · 2 Suggest · 3 Act light.", ""]
+    lines += [f"- {what}: {got.get('used', 0)} of {got.get('limit', '?')}" for what, got in b.items()]
+    lines += ["", "= sets the level, o turns it off or back to the configured level; each asks ⚠ and is journaled."]
+    return "\n".join(lines)+"\n"
+
+
+def set_initiative(voice, n, door):
+    """The owner's level change (door control or cli): initiative.set_level journals, versions and publishes it."""
+    import lucytop.plane.initiative as lucy_initiative
+    got = lucy_initiative.set_level(voice, int(n), by=door)
+    return f"{voice.capitalize()}'s initiative is {got} {LEVELS[got]}"
 
 
 SECTION = Running()

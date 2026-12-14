@@ -428,7 +428,7 @@ def journal_hook(key, stdin=None, out=None, started=None, hard=False):
             signal.signal(signal.SIGALRM, lambda *_: (sys.stdout.flush(), late and os.write(1, late), os._exit(0)))
             signal.setitimer(signal.ITIMER_REAL, max(0.01, deadline-time.monotonic()))
         if key not in PROMPTS:
-            return 0
+            return _pre_answer(out, None, hard) if pre else 0   # pre:<a key no voice has>: deny (fail closed)
         stdin, out = stdin or sys.stdin.buffer, out or sys.stdout
         if pre:
             return _pre_answer(out, _pre_hook(key, stdin, deadline), hard)

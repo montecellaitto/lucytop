@@ -224,6 +224,44 @@ def revert(rel, *, by):
     return lucy_stackgit.revert(rel, entries[1].sha, by=by)
 
 
+MERGE_WHY = re.compile(r"stack_merge: (\S+) duplicates (\S+) \(")   # duplicates()'s why: the folded page, then the kept one
+
+
+def folded(why, target):
+    """The page an approved stack_merge draft folded into target (kind/slug.md), or None: the why duplicates() wrote,
+    naming target as the page kept."""
+    got = MERGE_WHY.match(str(why or ""))
+    if not got:
+        return None
+    try:
+        fold, keep = lucy_stacks.ref(got.group(1)), lucy_stacks.ref(got.group(2))
+    except lucy_stacks.Refused:
+        return None
+    return fold+".md" if keep == lucy_stacks.ref(target) and fold != keep and not fold.startswith(lucy_stacks.ARCHIVE+"/") else None
+
+
+def archive_folded(fold, keep, draft_id, door):
+    """After the owner approved a stack_merge draft (an owner door): the folded page is put away as the owner's
+    archive (a move, never a delete), journaled and published (stack.archive). Returns the archived path."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    if door not in lucy_selfmod.OWNER_DOORS+("lazy",):   # lazy: the owner approving at the Lazy Terminal
+        raise lucy_stacks.Refused(f"only the owner archives a folded page, not {door!r}")
+    dest = lucy_stacks.archive(fold, author=lucy_stacks.OWNER,
+                               why=f"folded into {lucy_stacks.ref(keep)} (approved draft {draft_id})")
+    ref, to = lucy_stacks.ref(fold), lucy_stacks.ref(dest)
+    record = {"by": "You", "voice": lucy_stacks.OWNER, "ref": ref, "kind": ref.split("/")[0], "to": to, "own": "",
+              "why": f"folded into {lucy_stacks.ref(keep)}"}
+    with lucy_store.connect() as db:
+        with db:
+            lucy_journal.record_now(db, "control" if door == "control" else "user", "action",
+                                    lucy_grammar.say("stack.archive", record),
+                                    refs={"stack": ref, "act": "stack.archive", "by": lucy_stacks.OWNER, "door": door,
+                                          "draft": draft_id})
+            lucy_store.publish(db, "stack.archive", lucy_stacks.OWNER, record, commit=False)
+    return dest
+
+
 def _draft(target, text, why, run=None):
     import lucytop.lucy.drafts as lucy_drafts
     return lucy_drafts.create("stack", target, text, why, source=AUTHOR, run=run).id
